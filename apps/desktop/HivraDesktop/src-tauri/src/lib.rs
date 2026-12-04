@@ -12,11 +12,12 @@
 mod host_mode;
 mod sign_in;
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_deep_link::DeepLinkExt;
@@ -43,7 +44,13 @@ const USER_AGENT: &str = concat!(
     "Version/17.0 Safari/605.1.15 HivraDesktop/",
     env!("CARGO_PKG_VERSION")
 );
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(target_os = "macos")]
+const USER_AGENT: &str = concat!(
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) ",
+    "Version/17.0 Safari/605.1.15 HivraDesktop/",
+    env!("CARGO_PKG_VERSION")
+);
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 const USER_AGENT: &str = concat!("HivraDesktop/", env!("CARGO_PKG_VERSION"));
 
 fn platform() -> &'static str {
@@ -145,6 +152,76 @@ fn save_window_bounds(app: &AppHandle, bounds: WindowBounds) {
     }
 }
 
+const PROBE_CACHE_TTL_SECS: u64 = 86_400;
+const CACHED_PROBE_UNKNOWN: u8 = 0;
+const CACHED_PROBE_FALSE: u8 = 1;
+const CACHED_PROBE_TRUE: u8 = 2;
+
+#[derive(Serialize, Deserialize)]
+struct CachedProbe {
+    origin: String,
+    supported: bool,
+    saved_at_unix_secs: u64,
+}
+
+fn now_unix_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn origin_key(url: &Url) -> String {
+    let host = url.host_str().unwrap_or("");
+    match url.port_or_known_default() {
+        Some(port) => format!("{}://{host}:{port}", url.scheme()),
+        None => format!("{}://{host}", url.scheme()),
+    }
+}
+
+fn parse_cached_probe(raw: &str, expected_origin: &str, now_secs: u64) -> Option<bool> {
+    let entry: CachedProbe = serde_json::from_str(raw).ok()?;
+    if entry.origin != expected_origin {
+        return None;
+    }
+    if now_secs.saturating_sub(entry.saved_at_unix_secs) > PROBE_CACHE_TTL_SECS {
+        return None;
+    }
+    Some(entry.supported)
+}
+
+fn serialize_cached_probe(origin: &str, supported: bool, now_secs: u64) -> Option<String> {
+    serde_json::to_string(&CachedProbe {
+        origin: origin.to_string(),
+        supported,
+        saved_at_unix_secs: now_secs,
+    })
+    .ok()
+}
+
+fn probe_cache_path(app: &AppHandle) -> Option<std::path::PathBuf> {
+    app.path().app_cache_dir().ok().map(|dir| dir.join("probe-cache.json"))
+}
+
+fn load_cached_probe(app: &AppHandle, connection: &Url) -> Option<bool> {
+    let path = probe_cache_path(app)?;
+    let raw = std::fs::read_to_string(path).ok()?;
+    parse_cached_probe(&raw, &origin_key(connection), now_unix_secs())
+}
+
+fn save_cached_probe(app: &AppHandle, connection: &Url, supported: bool) {
+    let Some(path) = probe_cache_path(app) else { return };
+    let Some(serialized) = serialize_cached_probe(&origin_key(connection), supported, now_unix_secs()) else {
+        return;
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(path, serialized);
+    });
+}
+
 struct Shell {
     connection: Url,
     /// Shared pooled HTTP client (reuses TLS root certs and warm connections).
@@ -152,6 +229,8 @@ struct Shell {
     /// Startup probe status for browser sign-in availability.
     probe_tx: watch::Sender<ProbeState>,
     probe_rx: watch::Receiver<ProbeState>,
+    /// Last-known browser sign-in support loaded from disk cache (0=unknown, 1=false, 2=true).
+    cached_supported: AtomicU8,
     /// True once a same-origin remote page finishes loading in the main window.
     has_loaded_remote: AtomicBool,
     /// Last known logical window size/maximized state, persisted only on close/exit.
@@ -159,6 +238,27 @@ struct Shell {
     /// The person chose the website's own sign-in page instead.
     embedded: Mutex<bool>,
     pending: Mutex<Option<(sign_in::Request, sign_in::Intent)>>,
+}
+
+impl Shell {
+    fn effective_probe_state(&self) -> ProbeState {
+        let live = *self.probe_rx.borrow();
+        if live != ProbeState::Pending {
+            return live;
+        }
+        match self.cached_supported.load(Ordering::Acquire) {
+            CACHED_PROBE_TRUE => ProbeState::Ready(true),
+            CACHED_PROBE_FALSE => ProbeState::Ready(false),
+            _ => ProbeState::Pending,
+        }
+    }
+
+    fn set_cached_supported(&self, supported: bool) {
+        self.cached_supported.store(
+            if supported { CACHED_PROBE_TRUE } else { CACHED_PROBE_FALSE },
+            Ordering::Release,
+        );
+    }
 }
 
 fn build_http_client() -> reqwest::Client {
@@ -365,7 +465,12 @@ async fn run_probe(app: AppHandle) -> ProbeState {
         .send()
         .await;
     let state = match outcome {
-        Ok(response) => ProbeState::Ready(response.status().as_u16() == 400),
+        Ok(response) => {
+            let supported = response.status().as_u16() == 400;
+            shell.set_cached_supported(supported);
+            save_cached_probe(&app, &shell.connection, supported);
+            ProbeState::Ready(supported)
+        }
         Err(_) => ProbeState::Unreachable,
     };
     let _ = shell.probe_tx.send(state);
@@ -388,15 +493,26 @@ async fn open_hivra(app: AppHandle, retry: Option<bool>) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn begin_sign_in(app: AppHandle, intent: String) -> Result<(), String> {
-    let shell = app.state::<Shell>();
-    let intent = sign_in::Intent::parse(&intent);
-    let request = sign_in::Request::new();
-    let url = request
-        .browser_url(&shell.connection, intent)
-        .ok_or("This connection can't open browser sign-in.")?;
-    *shell.pending.lock().unwrap() = Some((request, intent));
-    app.opener().open_url(url.as_str(), None::<&str>).map_err(|_| "Couldn't open your browser.".to_string())
+async fn begin_sign_in(app: AppHandle, intent: String) -> Result<(), String> {
+    let url = {
+        let shell = app.state::<Shell>();
+        let intent = sign_in::Intent::parse(&intent);
+        let request = sign_in::Request::new();
+        let url = request
+            .browser_url(&shell.connection, intent)
+            .ok_or("This connection can't open browser sign-in.")?;
+        *shell.pending.lock().unwrap() = Some((request, intent));
+        url
+    };
+    let open_app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        open_app
+            .opener()
+            .open_url(url.as_str(), None::<&str>)
+            .map_err(|_| "Couldn't open your browser.".to_string())
+    })
+    .await
+    .map_err(|_| "Couldn't open your browser.".to_string())?
 }
 
 fn reopen_url(
@@ -407,16 +523,22 @@ fn reopen_url(
 }
 
 #[tauri::command]
-fn reopen_browser(app: AppHandle) -> Result<(), String> {
-    let shell = app.state::<Shell>();
+async fn reopen_browser(app: AppHandle) -> Result<(), String> {
     let url = {
+        let shell = app.state::<Shell>();
         let pending = shell.pending.lock().unwrap();
         reopen_url(&pending, &shell.connection)
     };
     if let Some(url) = url {
-        app.opener()
-            .open_url(url.as_str(), None::<&str>)
-            .map_err(|_| "Couldn't open your browser.".to_string())?;
+        let open_app = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            open_app
+                .opener()
+                .open_url(url.as_str(), None::<&str>)
+                .map_err(|_| "Couldn't open your browser.".to_string())
+        })
+        .await
+        .map_err(|_| "Couldn't open your browser.".to_string())??;
     }
     Ok(())
 }
@@ -596,13 +718,28 @@ fn should_reset_embedded(url: &Url, connection: &Url) -> bool {
     same_origin(url, connection) && !sign_in::is_sign_in_page(url, connection)
 }
 
+const LINUX_PERF_CSS: &str = "html[data-hivra-platform=\"linux\"]{--hg-glass-blur:0px}html[data-hivra-platform=\"linux\"] body::before{filter:none}html[data-hivra-platform=\"linux\"] .hg-glass,html[data-hivra-platform=\"linux\"] .etched-card{-webkit-backdrop-filter:none;backdrop-filter:none;background:var(--hg-surface)}html[data-hivra-platform=\"linux\"] .hg-glass-strong,html[data-hivra-platform=\"linux\"] .chat-input-composer,html[data-hivra-platform=\"linux\"] .chat-input-drop-overlay{-webkit-backdrop-filter:none;backdrop-filter:none;background:var(--hg-surface-2)}";
+
+fn desktop_init_script(platform_name: &str) -> String {
+    if platform_name == "linux" {
+        let css_json = serde_json::to_string(LINUX_PERF_CSS).unwrap_or_else(|_| "\"\"".to_string());
+        format!(
+            "(function(){{var p='linux';var c={css_json};var a=function(){{var d=document.documentElement;if(!d)return;d.dataset.hivraPlatform=p;d.style.setProperty('--hg-glass-blur','0px');if(!document.getElementById('hivra-linux-perf')){{var s=document.createElement('style');s.id='hivra-linux-perf';s.textContent=c;(document.head||d).appendChild(s);}}}};a();if(!document.documentElement)document.addEventListener('DOMContentLoaded',a,{{once:true}});}})();"
+        )
+    } else {
+        format!(
+            "(function(){{var p='{platform_name}';var a=function(){{if(document.documentElement)document.documentElement.dataset.hivraPlatform=p;}};a();if(!document.documentElement)document.addEventListener('DOMContentLoaded',a,{{once:true}});}})();"
+        )
+    }
+}
+
 fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let bounds = load_window_bounds(app);
     *app.state::<Shell>().window_bounds.lock().unwrap() = bounds;
     let handle = app.clone();
     let page_load_handle = app.clone();
     let new_window_handle = app.clone();
-    let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+    let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
         .title("Hivra")
         .inner_size(bounds.width, bounds.height)
         .min_inner_size(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)
@@ -611,10 +748,7 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         // Mica needs transparency on Windows. Linux WebKitGTK only composites a
         // transparent window reliably under a compositor, so it stays opaque there.
         .transparent(cfg!(windows))
-        .initialization_script(format!(
-            "document.documentElement.dataset.hivraPlatform='{}';",
-            platform()
-        ))
+        .initialization_script(desktop_init_script(platform()))
         .on_navigation(move |url| {
             if url.scheme() == "hivra" {
                 let shell = handle.state::<Shell>();
@@ -641,7 +775,7 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
             }
             let embedded = *shell.embedded.lock().unwrap();
             if sign_in::is_sign_in_page(url, &shell.connection) {
-                match decide_sign_in_interception(*shell.probe_rx.borrow(), embedded) {
+                match decide_sign_in_interception(shell.effective_probe_state(), embedded) {
                     SignInRouteAction::RedirectWelcome => {
                         let handle = handle.clone();
                         tauri::async_runtime::spawn(async move { navigate(&handle, local_page("welcome.html")) });
@@ -697,7 +831,10 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
                 NewWindowAction::Deny => NewWindowResponse::Deny,
             }
         })
-        .build()?;
+;
+    #[cfg(not(windows))]
+    let builder = builder.background_color(tauri::window::Color(247, 247, 247, 255));
+    let window = builder.build()?;
     let event_handle = app.clone();
     let event_window = window.clone();
     window.on_window_event(move |event| match event {
@@ -836,6 +973,7 @@ pub fn run() {
             http: build_http_client(),
             probe_tx,
             probe_rx,
+            cached_supported: AtomicU8::new(CACHED_PROBE_UNKNOWN),
             has_loaded_remote: AtomicBool::new(false),
             window_bounds: Mutex::new(WindowBounds::default()),
             embedded: Mutex::new(false),
@@ -865,6 +1003,12 @@ pub fn run() {
             // Create the window immediately, and run OS protocol registration +
             // the browser sign-in capability probe in parallel so first paint is
             // never blocked on xdg-mime or a network round-trip.
+            {
+                let shell = handle.state::<Shell>();
+                if let Some(cached) = load_cached_probe(&handle, &shell.connection) {
+                    shell.set_cached_supported(cached);
+                }
+            }
             build_window(&handle)?;
             let probe_handle = handle.clone();
             tauri::async_runtime::spawn(async move {
@@ -916,8 +1060,35 @@ mod tests {
         assert!(USER_AGENT.contains(concat!("HivraDesktop/", env!("CARGO_PKG_VERSION"))));
         #[cfg(windows)]
         assert!(USER_AGENT.contains("Windows NT"));
+        #[cfg(target_os = "macos")]
+        assert!(USER_AGENT.contains("Macintosh"));
         #[cfg(target_os = "linux")]
         assert!(!USER_AGENT.contains("Windows NT"));
+    }
+
+    #[test]
+    fn desktop_init_script_disables_software_blur_only_on_linux() {
+        let linux = desktop_init_script("linux");
+        assert!(linux.contains("hivra-linux-perf"));
+        assert!(linux.contains("--hg-glass-blur:0px"));
+
+        for other in ["windows", "macos"] {
+            let script = desktop_init_script(other);
+            assert!(script.contains(other));
+            assert!(!script.contains("hivra-linux-perf"));
+            assert!(!script.contains("--hg-glass-blur:0px"));
+        }
+    }
+
+    #[test]
+    fn probe_cache_round_trips_and_enforces_origin_and_ttl() {
+        let origin = "https://hivra.cloud:443";
+        let serialized = serialize_cached_probe(origin, true, 1_000).expect("serialize");
+        assert_eq!(parse_cached_probe(&serialized, origin, 1_500), Some(true));
+        assert_eq!(parse_cached_probe(&serialized, "https://canary.hermesos.cloud:443", 1_500), None);
+        assert_eq!(parse_cached_probe(&serialized, origin, 1_000 + PROBE_CACHE_TTL_SECS), Some(true));
+        assert_eq!(parse_cached_probe(&serialized, origin, 1_000 + PROBE_CACHE_TTL_SECS + 1), None);
+        assert_eq!(parse_cached_probe("not-json", origin, 1_500), None);
     }
 
     #[test]

@@ -3,6 +3,7 @@ const SIN_TILT = Math.sin(0.4);
 const TWO_PI = Math.PI * 2;
 const DOT_COUNT = 90;
 const ALPHA_BUCKETS = 8;
+const MIN_FRAME_MS = 32;
 
 const SPHERE_COORDS = new Float32Array(DOT_COUNT * 3);
 {
@@ -27,7 +28,9 @@ export function createOrb(canvas, size = 48) {
   const ratio = Math.min(window.devicePixelRatio || 1, 2);
   canvas.width = canvas.height = Math.round(size * ratio);
   canvas.style.width = canvas.style.height = `${size}px`;
-  const context = canvas.getContext("2d");
+  const context =
+    canvas.getContext("2d", { alpha: true, desynchronized: true }) ||
+    canvas.getContext("2d");
 
   const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
   const themeQuery = window.matchMedia("(prefers-color-scheme: dark)");
@@ -48,6 +51,7 @@ export function createOrb(canvas, size = 48) {
 
   let frame = 0;
   let running = false;
+  let lastDraw = 0;
 
   const drawFrame = (time) => {
     context.clearRect(0, 0, canvas.width, canvas.height);
@@ -99,7 +103,10 @@ export function createOrb(canvas, size = 48) {
   const tick = (time) => {
     frame = 0;
     if (!running || document.hidden) return;
-    drawFrame(time);
+    if (still || lastDraw === 0 || time - lastDraw >= MIN_FRAME_MS) {
+      lastDraw = time;
+      drawFrame(time);
+    }
     if (!still) {
       frame = requestAnimationFrame(tick);
     }
@@ -108,6 +115,7 @@ export function createOrb(canvas, size = 48) {
   const start = () => {
     if (running) return;
     running = true;
+    lastDraw = 0;
     refreshInk();
     if (!document.hidden) {
       frame = requestAnimationFrame(tick);
@@ -130,6 +138,7 @@ export function createOrb(canvas, size = 48) {
         frame = 0;
       }
     } else if (!frame) {
+      lastDraw = 0;
       frame = requestAnimationFrame(tick);
     }
   };
@@ -144,6 +153,7 @@ export function createOrb(canvas, size = 48) {
   const onMotionChange = (event) => {
     still = event.matches;
     if (running && !document.hidden && !frame) {
+      lastDraw = 0;
       frame = requestAnimationFrame(tick);
     }
   };
