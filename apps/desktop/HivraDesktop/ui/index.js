@@ -6,7 +6,7 @@ const orb = createOrb(orbCanvas);
 
 const showLoading = () => {
   orbCanvas.hidden = false;
-  $("status").textContent = "Opening Hivra…";
+  $("status").textContent = "Opening Hivra\u2026";
   $("status").hidden = false;
   $("error").hidden = true;
   $("retry-actions").hidden = true;
@@ -23,19 +23,23 @@ const showError = (message) => {
   $("retry").focus();
 };
 
-const connect = () => {
+const connect = (retry = false) => {
   showLoading();
-  window.__TAURI__.core.invoke("open_hivra").catch((message) => {
+  window.__TAURI__.core.invoke("open_hivra", { retry }).catch((message) => {
     showError(typeof message === "string" ? message : "");
   });
 };
 
-$("retry").addEventListener("click", connect);
+$("retry").addEventListener("click", () => connect(true));
 document.addEventListener("keydown", (event) => {
   if (event.key === "Enter" && !$("retry-actions").hidden) {
-    connect();
+    connect(true);
   }
 });
 window.addEventListener("pagehide", () => orb.destroy());
 
-connect();
+if (new URLSearchParams(window.location.search).get("offline") === "1") {
+  showError("");
+} else {
+  connect(false);
+}

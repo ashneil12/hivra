@@ -3,11 +3,12 @@ use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use serde::{Deserialize, Serialize};
 use url::Url;
 use std::collections::HashMap;
+use std::io::Read;
 use std::net::{SocketAddr, UdpSocket};
 use std::process::{Child, Command, Stdio};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    Arc, Mutex,
+    Arc, Mutex, OnceLock,
 };
 use std::thread;
 use std::time::{Duration, Instant};
@@ -627,8 +628,22 @@ pub fn discover_lan_hosts_on(timeout_ms: u64, port: u16, targets: &[&str]) -> Ve
     list
 }
 
-fn collect_capabilities(lid_closed_awake: bool) -> HostCapabilities {
-    let cpu_cores = thread::available_parallelism().map(|n| n.get()).unwrap_or(2);
+const TOOL_CAPS_TTL: Duration = Duration::from_secs(300);
+const MAX_COMMAND_OUTPUT_BYTES: usize = 262_144;
+const MAX_COMMAND_OUTPUT_CHARS: usize = 65_536;
+
+static HARDWARE_SPECS: OnceLock<(usize, u64)> = OnceLock::new();
+static TOOL_CAPS_CACHE: OnceLock<Mutex<Option<(Instant, bool, bool)>>> = OnceLock::new();
+
+fn cached_hardware_specs() -> (usize, u64) {
+    *HARDWARE_SPECS.get_or_init(|| {
+        let cpu_cores = thread::available_parallelism().map(|n| n.get()).unwrap_or(2);
+        let memory_gb = detect_system_memory_gb();
+        (cpu_cores, memory_gb)
+    })
+}
+
+fn probe_tool_capabilities() -> (bool, bool) {
     let docker_available = Command::new("docker")
         .arg("--version")
         .stdout(Stdio::null())
@@ -647,7 +662,26 @@ fn collect_capabilities(lid_closed_awake: bool) -> HostCapabilities {
     } else {
         false
     };
-    let memory_gb = detect_system_memory_gb();
+    (docker_available, wsl_available)
+}
+
+pub fn collect_capabilities_cached(lid_closed_awake: bool) -> HostCapabilities {
+    let (cpu_cores, memory_gb) = cached_hardware_specs();
+    let cache = TOOL_CAPS_CACHE.get_or_init(|| Mutex::new(None));
+    let now = Instant::now();
+    if let Some((captured_at, docker_available, wsl_available)) = *cache.lock().unwrap() {
+        if now.duration_since(captured_at) < TOOL_CAPS_TTL {
+            return HostCapabilities {
+                cpu_cores,
+                memory_gb,
+                docker_available,
+                wsl_available,
+                lid_closed_awake,
+            };
+        }
+    }
+    let (docker_available, wsl_available) = probe_tool_capabilities();
+    *cache.lock().unwrap() = Some((Instant::now(), docker_available, wsl_available));
     HostCapabilities {
         cpu_cores,
         memory_gb,
@@ -686,6 +720,35 @@ fn detect_system_memory_gb() -> u64 {
     8
 }
 
+struct PollControl {
+    stop: AtomicBool,
+    notify: tokio::sync::Notify,
+}
+
+impl PollControl {
+    fn new() -> Self {
+        Self {
+            stop: AtomicBool::new(false),
+            notify: tokio::sync::Notify::new(),
+        }
+    }
+
+    fn is_stopped(&self) -> bool {
+        self.stop.load(Ordering::Acquire)
+    }
+
+    fn stop(&self) {
+        self.stop.store(true, Ordering::Release);
+        self.notify.notify_waiters();
+    }
+}
+
+fn wake_udp_responder(port: u16) {
+    if let Ok(sock) = UdpSocket::bind("127.0.0.1:0") {
+        let _ = sock.send_to(b"hivra-stop", ("127.0.0.1", port));
+    }
+}
+
 struct ActiveHostMode {
     pairing_code: String,
     lid_closed_awake: bool,
@@ -695,6 +758,17 @@ struct ActiveHostMode {
     inhibit_child: Option<Child>,
 }
 
+impl Drop for ActiveHostMode {
+    fn drop(&mut self) {
+        self.stop_flag.store(true, Ordering::Release);
+        wake_udp_responder(self.discovery_port);
+        if let Some(mut child) = self.inhibit_child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
 pub struct HostModeManager {
     node_id: String,
     name: Mutex<String>,
@@ -702,6 +776,7 @@ pub struct HostModeManager {
     paired_hub_url: Mutex<Option<String>>,
     heartbeat_token: Mutex<Option<String>>,
     active: Mutex<Option<ActiveHostMode>>,
+    poll_control: Mutex<Option<Arc<PollControl>>>,
 }
 
 impl HostModeManager {
@@ -716,7 +791,12 @@ impl HostModeManager {
             paired_hub_url: Mutex::new(None),
             heartbeat_token: Mutex::new(None),
             active: Mutex::new(None),
+            poll_control: Mutex::new(None),
         }
+    }
+
+    pub fn shutdown(&self) {
+        let _ = self.disable();
     }
 
     pub fn update_settings(&self, next: HostSettings) -> HostModeStatus {
@@ -768,6 +848,11 @@ impl HostModeManager {
                 *self.name.lock().unwrap() = trimmed.to_string();
             }
         }
+        if self.active.lock().unwrap().is_some() {
+            return Ok(self.status());
+        }
+
+        let capabilities = collect_capabilities_cached(lid_closed);
         let mut guard = self.active.lock().unwrap();
         if guard.is_some() {
             drop(guard);
@@ -812,43 +897,54 @@ impl HostModeManager {
 
         let stop_flag = Arc::new(AtomicBool::new(false));
         let thread_stop = Arc::clone(&stop_flag);
+        let thread_settings = Arc::clone(&self.settings);
         let node_id = self.node_id.clone();
         let name = self.name.lock().unwrap().clone();
         let pairing_hint = mask_pairing_code(&pairing_code);
-        let capabilities = collect_capabilities(lid_closed);
+        let platform = current_platform().to_string();
+        let arch = std::env::consts::ARCH.to_string();
 
         let socket = UdpSocket::bind(format!("0.0.0.0:{DEFAULT_DISCOVERY_PORT}"))
             .or_else(|_| UdpSocket::bind("0.0.0.0:0"))
             .map_err(|e| format!("Could not bind LAN discovery socket: {e}"))?;
         let discovery_port = socket.local_addr().map(|a| a.port()).unwrap_or(DEFAULT_DISCOVERY_PORT);
-        let _ = socket.set_read_timeout(Some(Duration::from_millis(250)));
 
         thread::spawn(move || {
             let mut buf = [0u8; 2048];
-            while !thread_stop.load(Ordering::Relaxed) {
-                if let Ok((len, sender)) = socket.recv_from(&mut buf) {
-                    if let Ok(probe) = serde_json::from_slice::<DiscoverProbe>(&buf[..len]) {
-                        if probe.protocol == HIVRA_LAN_PROTOCOL && probe.kind == "discover" {
-                            let beacon = HostBeacon {
-                                protocol: HIVRA_LAN_PROTOCOL.to_string(),
-                                kind: "host-beacon".to_string(),
-                                nonce: probe.nonce,
-                                node_id: node_id.clone(),
-                                name: name.clone(),
-                                hostname: name.clone(),
-                                platform: current_platform().to_string(),
-                                arch: std::env::consts::ARCH.to_string(),
-                                daemon_port: DEFAULT_DAEMON_PORT,
-                                ssh_port: 22,
-                                lan_addresses: vec![],
-                                pairing_hint: pairing_hint.clone(),
-                                capabilities: capabilities.clone(),
-                            };
-                            if let Ok(payload) = serde_json::to_vec(&beacon) {
-                                let _ = socket.send_to(&payload, sender);
+            while !thread_stop.load(Ordering::Acquire) {
+                match socket.recv_from(&mut buf) {
+                    Ok((len, sender)) => {
+                        if thread_stop.load(Ordering::Acquire) {
+                            break;
+                        }
+                        if !thread_settings.lock().unwrap().lan_discoverable {
+                            continue;
+                        }
+                        if let Ok(probe) = serde_json::from_slice::<DiscoverProbe>(&buf[..len]) {
+                            if probe.protocol == HIVRA_LAN_PROTOCOL && probe.kind == "discover" {
+                                let beacon = HostBeacon {
+                                    protocol: HIVRA_LAN_PROTOCOL.to_string(),
+                                    kind: "host-beacon".to_string(),
+                                    nonce: probe.nonce,
+                                    node_id: node_id.clone(),
+                                    name: name.clone(),
+                                    hostname: name.clone(),
+                                    platform: platform.clone(),
+                                    arch: arch.clone(),
+                                    daemon_port: DEFAULT_DAEMON_PORT,
+                                    ssh_port: 22,
+                                    lan_addresses: vec![],
+                                    pairing_hint: pairing_hint.clone(),
+                                    capabilities: capabilities.clone(),
+                                };
+                                if let Ok(payload) = serde_json::to_vec(&beacon) {
+                                    let _ = socket.send_to(&payload, sender);
+                                }
                             }
                         }
                     }
+                    Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(_) => break,
                 }
             }
         });
@@ -866,37 +962,43 @@ impl HostModeManager {
     }
 
     pub fn disable(&self) -> HostModeStatus {
-        let mut guard = self.active.lock().unwrap();
-        if let Some(mut state) = guard.take() {
-            state.stop_flag.store(true, Ordering::Relaxed);
-            if let Some(mut child) = state.inhibit_child.take() {
-                let _ = child.kill();
-            }
-            if cfg!(target_os = "windows") {
-                for cmd in windows_restore_power_commands() {
-                    let _ = Command::new(cmd[0])
-                        .args(&cmd[1..])
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null())
-                        .status();
-                }
+        if let Some(control) = self.poll_control.lock().unwrap().take() {
+            control.stop();
+        }
+        let had_active = {
+            let mut guard = self.active.lock().unwrap();
+            guard.take().is_some()
+        };
+        if had_active && cfg!(target_os = "windows") {
+            for cmd in windows_restore_power_commands() {
+                let _ = Command::new(cmd[0])
+                    .args(&cmd[1..])
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
             }
         }
-        drop(guard);
         self.status()
     }
 
     pub async fn enable_from_deep_link(
-        &self,
+        self: &Arc<Self>,
         req: HostEnableDeepLink,
         http: reqwest::Client,
     ) -> Result<HostModeStatus, String> {
         *self.settings.lock().unwrap() = req.settings.clone();
-        let _ = self.enable(req.name.clone(), req.settings.lid_closed_awake)?;
+        let manager_for_enable = Arc::clone(self);
+        let enable_name = req.name.clone();
+        let lid_closed = req.settings.lid_closed_awake;
+        let _ = tokio::task::spawn_blocking(move || manager_for_enable.enable(enable_name, lid_closed))
+            .await
+            .map_err(|e| format!("Host Mode enable worker failed: {e}"))??;
 
         let node_id = self.node_id.clone();
         let name = self.name.lock().unwrap().clone();
-        let capabilities = collect_capabilities(req.settings.lid_closed_awake);
+        let capabilities = tokio::task::spawn_blocking(move || collect_capabilities_cached(lid_closed))
+            .await
+            .map_err(|e| format!("Capability probe failed: {e}"))?;
 
         let claim_url = format!("{}/api/infrastructure/lan-hosts/claim", req.hub_url);
         let payload = serde_json::json!({
@@ -939,12 +1041,12 @@ impl HostModeManager {
         *self.paired_hub_url.lock().unwrap() = Some(req.hub_url.clone());
         *self.heartbeat_token.lock().unwrap() = Some(heartbeat_token.clone());
 
-        let stop_flag = {
-            let guard = self.active.lock().unwrap();
-            guard.as_ref().map(|a| a.stop_flag.clone())
-        };
-
-        if let Some(stop_flag) = stop_flag {
+        let is_active = self.active.lock().unwrap().is_some();
+        if is_active {
+            let next_control = Arc::new(PollControl::new());
+            if let Some(prev) = self.poll_control.lock().unwrap().replace(Arc::clone(&next_control)) {
+                prev.stop();
+            }
             let hub_url = req.hub_url;
             let poll_node_id = self.node_id.clone();
             let poll_settings = Arc::clone(&self.settings);
@@ -955,7 +1057,7 @@ impl HostModeManager {
                     heartbeat_token,
                     poll_node_id,
                     poll_settings,
-                    stop_flag,
+                    next_control,
                 )
                 .await;
             });
@@ -974,18 +1076,44 @@ fn clamp_remote_settings(local: &HostSettings, remote: HostSettings) -> HostSett
     }
 }
 
+pub(crate) fn next_poll_delay(consecutive_errors: u32, executed_command: bool) -> Duration {
+    if executed_command {
+        return Duration::from_millis(250);
+    }
+    if consecutive_errors == 0 {
+        return Duration::from_secs(2);
+    }
+    let shift = consecutive_errors.min(4);
+    Duration::from_secs((2u64 << shift).min(30))
+}
+
 async fn run_remote_control_poll_loop(
     http: reqwest::Client,
     hub_url: String,
     token: String,
     node_id: String,
     shared_settings: Arc<Mutex<HostSettings>>,
-    stop_flag: Arc<AtomicBool>,
+    control: Arc<PollControl>,
 ) {
     let poll_url = format!("{hub_url}/api/infrastructure/lan-hosts/poll");
-    while !stop_flag.load(Ordering::Relaxed) {
+    let mut consecutive_errors: u32 = 0;
+
+    while !control.is_stopped() {
         let mut settings = shared_settings.lock().unwrap().clone();
-        let caps = collect_capabilities(settings.lid_closed_awake);
+        let lid_closed = settings.lid_closed_awake;
+        let caps = match tokio::task::spawn_blocking(move || collect_capabilities_cached(lid_closed)).await {
+            Ok(c) => c,
+            Err(_) => HostCapabilities {
+                cpu_cores: 2,
+                memory_gb: 8,
+                docker_available: false,
+                wsl_available: false,
+                lid_closed_awake: lid_closed,
+            },
+        };
+        if control.is_stopped() {
+            break;
+        }
         let res = http
             .post(&poll_url)
             .header("authorization", format!("Bearer {token}"))
@@ -998,9 +1126,13 @@ async fn run_remote_control_poll_loop(
             .send()
             .await;
 
+        let mut executed_command = false;
+        let mut poll_ok = false;
+
         if let Ok(resp) = res {
             if resp.status().is_success() {
                 if let Ok(json) = resp.json::<serde_json::Value>().await {
+                    poll_ok = true;
                     let data = json.get("data").unwrap_or(&json);
                     if let Some(s) = data.get("settings") {
                         if let Ok(parsed) = serde_json::from_value::<HostSettings>(s.clone()) {
@@ -1012,10 +1144,16 @@ async fn run_remote_control_poll_loop(
                         let cmd_id = cmd_obj.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
                         let kind = cmd_obj.get("kind").and_then(|v| v.as_str()).unwrap_or("shell").to_string();
                         let command = cmd_obj.get("command").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                        let timeout_secs = cmd_obj
+                            .get("timeoutSeconds")
+                            .and_then(|v| v.as_u64())
+                            .unwrap_or(60)
+                            .clamp(5, 300);
                         if !cmd_id.is_empty() {
+                            executed_command = true;
                             let s_clone = settings.clone();
                             let result_payload = tokio::task::spawn_blocking(move || {
-                                execute_remote_command(&kind, &command, &s_clone)
+                                execute_remote_command(&kind, &command, &s_clone, Duration::from_secs(timeout_secs))
                             })
                             .await
                             .unwrap_or_else(|_| serde_json::json!({
@@ -1039,11 +1177,118 @@ async fn run_remote_control_poll_loop(
             }
         }
 
-        tokio::time::sleep(Duration::from_secs(2)).await;
+        if poll_ok {
+            consecutive_errors = 0;
+        } else {
+            consecutive_errors = consecutive_errors.saturating_add(1);
+        }
+
+        if control.is_stopped() {
+            break;
+        }
+        let delay = next_poll_delay(consecutive_errors, executed_command);
+        let _ = tokio::time::timeout(delay, control.notify.notified()).await;
     }
 }
 
-fn execute_remote_command(kind: &str, command: &str, settings: &HostSettings) -> serde_json::Value {
+fn read_capped<R: Read>(mut reader: R, max_bytes: usize) -> Vec<u8> {
+    let mut captured = Vec::new();
+    let mut scratch = [0u8; 8192];
+    loop {
+        match reader.read(&mut scratch) {
+            Ok(0) => break,
+            Ok(n) => {
+                if captured.len() < max_bytes {
+                    let take = (max_bytes - captured.len()).min(n);
+                    captured.extend_from_slice(&scratch[..take]);
+                }
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        }
+    }
+    captured
+}
+
+pub(crate) fn run_shell_with_timeout(command: &str, timeout: Duration) -> serde_json::Value {
+    let spawn_result = if cfg!(target_os = "windows") {
+        Command::new("cmd")
+            .args(["/C", command])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+    } else {
+        Command::new("sh")
+            .args(["-lc", command])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+    };
+
+    let mut child = match spawn_result {
+        Ok(c) => c,
+        Err(err) => {
+            return serde_json::json!({
+                "status": "failed",
+                "exitCode": 1,
+                "stdout": "",
+                "stderr": err.to_string(),
+            });
+        }
+    };
+
+    let stdout_handle = child
+        .stdout
+        .take()
+        .map(|out| thread::spawn(move || read_capped(out, MAX_COMMAND_OUTPUT_BYTES)));
+    let stderr_handle = child
+        .stderr
+        .take()
+        .map(|err| thread::spawn(move || read_capped(err, MAX_COMMAND_OUTPUT_BYTES)));
+
+    let deadline = Instant::now() + timeout;
+    let mut timed_out = false;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break Some(st),
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    timed_out = true;
+                    let _ = child.kill();
+                    break child.wait().ok();
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            Err(_) => break None,
+        }
+    };
+
+    let out_bytes = stdout_handle.and_then(|h| h.join().ok()).unwrap_or_default();
+    let err_bytes = stderr_handle.and_then(|h| h.join().ok()).unwrap_or_default();
+    let stdout = String::from_utf8_lossy(&out_bytes)
+        .chars()
+        .take(MAX_COMMAND_OUTPUT_CHARS)
+        .collect::<String>();
+    let stderr = String::from_utf8_lossy(&err_bytes)
+        .chars()
+        .take(MAX_COMMAND_OUTPUT_CHARS)
+        .collect::<String>();
+    let code = status.and_then(|s| s.code()).unwrap_or(1);
+
+    serde_json::json!({
+        "status": if timed_out { "timed_out" } else if code == 0 { "completed" } else { "failed" },
+        "exitCode": code,
+        "stdout": stdout,
+        "stderr": stderr,
+    })
+}
+
+fn execute_remote_command(
+    kind: &str,
+    command: &str,
+    settings: &HostSettings,
+    timeout: Duration,
+) -> serde_json::Value {
     match kind {
         "shell" => {
             if !settings.allow_remote_commands {
@@ -1054,30 +1299,7 @@ fn execute_remote_command(kind: &str, command: &str, settings: &HostSettings) ->
                     "stderr": "Remote commands are disabled in this host's Customize settings."
                 });
             }
-            let output = if cfg!(target_os = "windows") {
-                Command::new("cmd").args(["/C", command]).output()
-            } else {
-                Command::new("sh").args(["-lc", command]).output()
-            };
-            match output {
-                Ok(out) => {
-                    let stdout = String::from_utf8_lossy(&out.stdout).chars().take(65536).collect::<String>();
-                    let stderr = String::from_utf8_lossy(&out.stderr).chars().take(65536).collect::<String>();
-                    let code = out.status.code().unwrap_or(1);
-                    serde_json::json!({
-                        "status": if code == 0 { "completed" } else { "failed" },
-                        "exitCode": code,
-                        "stdout": stdout,
-                        "stderr": stderr,
-                    })
-                }
-                Err(err) => serde_json::json!({
-                    "status": "failed",
-                    "exitCode": 1,
-                    "stdout": "",
-                    "stderr": err.to_string(),
-                }),
-            }
+            run_shell_with_timeout(command, timeout)
         }
         "screenshot" => {
             if !settings.allow_screen_stream {
@@ -1115,6 +1337,17 @@ fn capture_screen_jpeg_payload() -> serde_json::Value {
             .status()
             .map(|s| s.success())
             .unwrap_or(false)
+    } else if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        Command::new("grim")
+            .args(["-t", "jpeg", &tmp.to_string_lossy()])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+            || Command::new("scrot")
+                .arg(&tmp)
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false)
     } else {
         Command::new("scrot")
             .arg(&tmp)
@@ -1319,5 +1552,54 @@ mod tests {
         assert!(tmp.join(".hivra").join("cli.json").exists());
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn poll_delay_accelerates_after_command_and_backs_off_on_errors() {
+        assert_eq!(next_poll_delay(0, true), Duration::from_millis(250));
+        assert_eq!(next_poll_delay(3, true), Duration::from_millis(250));
+        assert_eq!(next_poll_delay(0, false), Duration::from_secs(2));
+        assert_eq!(next_poll_delay(1, false), Duration::from_secs(4));
+        assert_eq!(next_poll_delay(2, false), Duration::from_secs(8));
+        assert_eq!(next_poll_delay(3, false), Duration::from_secs(16));
+        assert_eq!(next_poll_delay(4, false), Duration::from_secs(30));
+        assert_eq!(next_poll_delay(10, false), Duration::from_secs(30));
+    }
+
+    #[test]
+    fn shell_with_timeout_completes_caps_output_and_enforces_timeout() {
+        let ok = run_shell_with_timeout("echo hello-hivra", Duration::from_secs(5));
+        assert_eq!(ok["status"], "completed");
+        assert_eq!(ok["exitCode"], 0);
+        assert!(ok["stdout"].as_str().unwrap_or("").contains("hello-hivra"));
+
+        let slow_cmd = if cfg!(target_os = "windows") { "ping -n 6 127.0.0.1" } else { "sleep 5" };
+        let start = Instant::now();
+        let timed = run_shell_with_timeout(slow_cmd, Duration::from_millis(150));
+        assert_eq!(timed["status"], "timed_out");
+        assert!(start.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn host_mode_responder_honors_lan_discoverable_and_stops_promptly() {
+        let manager = HostModeManager::new();
+        let status = manager.enable(Some("TestHost".into()), false).expect("enable host mode");
+        assert!(status.enabled);
+        let port = status.discovery_port;
+
+        let found_when_enabled = discover_lan_hosts_on(400, port, &["127.0.0.1"]);
+        assert_eq!(found_when_enabled.len(), 1);
+        assert_eq!(found_when_enabled[0].name, "TestHost");
+
+        let mut hidden = status.settings;
+        hidden.lan_discoverable = false;
+        manager.update_settings(hidden);
+        let found_when_hidden = discover_lan_hosts_on(250, port, &["127.0.0.1"]);
+        assert!(found_when_hidden.is_empty());
+
+        let stop_start = Instant::now();
+        let stopped = manager.disable();
+        assert!(!stopped.enabled);
+        assert!(stop_start.elapsed() < Duration::from_secs(2));
     }
 }
