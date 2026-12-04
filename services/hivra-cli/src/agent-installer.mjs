@@ -89,13 +89,35 @@ function resolveT3CodePaths(homeDir, platform, env) {
   return existing || candidates[candidates.length - 1];
 }
 
+function resolveClaudeDesktopPaths(homeDir, platform, env) {
+  if (platform === "darwin") {
+    const dir = path.join(homeDir, "Library", "Application Support", "Claude");
+    return { detectDir: dir, configPath: path.join(dir, "claude_desktop_config.json") };
+  }
+  if (platform === "win32") {
+    const appData = env.APPDATA || path.join(homeDir, "AppData", "Roaming");
+    const dir = path.join(appData, "Claude");
+    return { detectDir: dir, configPath: path.join(dir, "claude_desktop_config.json") };
+  }
+  const dir = path.join(homeDir, ".config", "Claude");
+  return { detectDir: dir, configPath: path.join(dir, "claude_desktop_config.json") };
+}
+
 export function getAgentDefinitions({
   homeDir = os.homedir(),
   platform = process.platform,
   env = process.env,
 } = {}) {
   const t3 = resolveT3CodePaths(homeDir, platform, env);
+  const claudeDesktop = resolveClaudeDesktopPaths(homeDir, platform, env);
   return [
+    {
+      id: "claude-desktop",
+      name: "Claude Desktop",
+      format: "json-mcpServers",
+      detectPaths: [claudeDesktop.configPath, claudeDesktop.detectDir],
+      configPath: claudeDesktop.configPath,
+    },
     {
       id: "t3-code",
       name: "T3 Code",

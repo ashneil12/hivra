@@ -88,8 +88,12 @@ export function packageWorkspace({ cwd = process.cwd() } = {}) {
   const changedFiles = [];
 
   if (isGit) {
-    gitHeadSha = gitExec(absCwd, ["rev-parse", "HEAD"], { allowFail: true }).trim() || null;
-    gitBranch = gitExec(absCwd, ["rev-parse", "--abbrev-ref", "HEAD"], { allowFail: true }).trim() || null;
+    const revLines = gitExec(absCwd, ["rev-parse", "HEAD", "--abbrev-ref", "HEAD"], { allowFail: true })
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    gitHeadSha = revLines[0] || null;
+    gitBranch = revLines[1] || null;
     gitRemoteUrl = gitExec(absCwd, ["remote", "get-url", "origin"], { allowFail: true }).trim() || null;
 
     const rawDiff = gitExec(absCwd, ["diff", "HEAD"], { allowFail: true });
@@ -98,10 +102,9 @@ export function packageWorkspace({ cwd = process.cwd() } = {}) {
       redactedSecretMatches += (diffPatch.match(/\[REDACTED\]/g) || []).length;
     }
 
-    const trackedChanged = gitExec(absCwd, ["diff", "--name-only", "HEAD"], { allowFail: true })
-      .split(/\r?\n/)
-      .map((s) => s.trim())
-      .filter(Boolean);
+    const trackedChanged = [...new Set(
+      [...rawDiff.matchAll(/^\+\+\+ b\/(.+)$/gm)].map((m) => m[1].trim()).filter(Boolean),
+    )];
     for (const f of trackedChanged) {
       if (isSecretPath(f)) {
         excludedSecretPaths.push(f);
@@ -217,7 +220,7 @@ export function buildMoveBundle({
   };
 
   const jsonPayload = JSON.stringify(payloadObj);
-  const compressed = zlib.gzipSync(Buffer.from(jsonPayload, "utf8")).toString("base64");
+  const compressed = zlib.gzipSync(Buffer.from(jsonPayload, "utf8"), { level: 6 }).toString("base64");
   if (Buffer.byteLength(compressed, "utf8") > MAX_TOTAL_BUNDLE_BYTES) {
     throw new Error("Packaged move bundle exceeds 6 MiB limit; commit large files or use --sync mutagen.");
   }

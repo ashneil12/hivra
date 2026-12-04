@@ -20,6 +20,7 @@ import { startMcpStdio } from "./mcp-server.mjs";
 import { autoEnrollSharedMemory, getSharedMemoryLocalStatus, runMemoryCommand } from "./memory-bridge.mjs";
 import {
   askPeer,
+  broadcastPeerMessage,
   deriveLocalPeerId,
   ensureMeshDaemon,
   isMeshDaemonHealthy,
@@ -169,7 +170,7 @@ function helpText() {
     "  hivra login [--url <url>] [--tier observe|workspace-coop|fleet-operator] [--no-agents] [--no-browser]",
     "  hivra setup [--no-mcp|--with-mcp] [--tier observe|workspace-coop|fleet-operator] [--accept-memory-consent] [--dry-run] [--json]",
     "  hivra mem <brief|recall|remember|read|forget|list|handoff|claim|status>   Zero-MCP Shared Memory",
-    "  hivra peer <ls|status|send|ask|inbox>                                     Unified Local + Cloud Agent Mesh",
+    "  hivra peer <ls|status|send|ask|broadcast|inbox>                           Unified Local + Cloud Agent Mesh",
     "  hivra move <cloud|local|status|rollback> [--mode transfer|delegate]       Local <-> Cloud Lift-and-Shift",
     "  hivra guide [--json]                  Plain-English summary of everything connected right now",
     "  hivra doctor [--json]                 End-to-end health check",
@@ -508,7 +509,27 @@ export async function runCli(
       return 0;
     }
 
-    throw new Error("Usage: hivra peer <ls|status|send|ask|inbox>");
+    if (sub === "broadcast") {
+      const body = positionals.slice(2).join(" ").trim();
+      if (!body) throw new Error('Usage: hivra peer broadcast "<message>" [--thread <id>]');
+      const res = await broadcastPeerMessage(
+        {
+          body,
+          fromPeerId: typeof flags.from === "string" ? flags.from : deriveLocalPeerId(),
+          threadId: typeof flags.thread === "string" ? flags.thread : undefined,
+          kind: typeof flags.kind === "string" ? flags.kind : "note",
+        },
+        { socketPath },
+      );
+      emit(res, {
+        json,
+        stdout,
+        lines: [`BROADCAST  delivered to ${res.delivered?.length ?? 0} online peer(s) (thread: ${res.thread_id})`],
+      });
+      return 0;
+    }
+
+    throw new Error("Usage: hivra peer <ls|status|send|ask|broadcast|inbox>");
   }
 
   if (cmd === "move") {

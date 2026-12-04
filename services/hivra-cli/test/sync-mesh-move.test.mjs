@@ -5,10 +5,13 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { installHivraForAgents } from "../src/agent-installer.mjs";
+import { detectCodingAgents, installHivraForAgents } from "../src/agent-installer.mjs";
 import { runCli } from "../src/cli.mjs";
 import {
   askPeer,
+  broadcastPeerMessage,
+  deriveLocalPeerId,
+  detectGitBranchSafe,
   listPeers,
   readPeerInbox,
   reportPresence,
@@ -170,11 +173,11 @@ test("Local Agent Mesh Unix socket: presence, passive hook inbox, secret scrubbi
       { socketPath },
     );
 
-    // Passive hook delivery injects untrusted-framed message directly into Claude Code
+    // Passive hook delivery injects untrusted-framed message directly into Claude Code (1-RPC /v1/hook-tick)
     const hookRes = await runAgentHook({
       runtime: "claude",
       event: "prompt",
-      stdinPayload: { cwd: path.join(tmpDir, "app"), session_id: "sess_claude_1", prompt: "continue" },
+      stdinPayload: { cwd: path.join(tmpDir, "app"), prompt: "continue" },
       cwd: path.join(tmpDir, "app"),
       homeDir: tmpDir,
       socketPath,
@@ -514,5 +517,73 @@ test("moveToCloud auto-resolves running cloud box, runs remote restore, purges b
     assert.ok(fs.readFileSync(restoredSessionPath, "utf8").includes(remoteTargetDir));
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test("Pass-4: Claude Desktop detection, multi-player same-repo sessions, broadcast, and zero-fork .git/HEAD reader", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-pass4-"));
+  const socketPath = path.join(tmpDir, "mesh.sock");
+  const daemon = await startMeshDaemon({
+    socketPath,
+    homeDir: tmpDir,
+    enableCloudBridge: false,
+  });
+
+  try {
+    // 1. Official Claude Desktop auto-detection on macOS & Linux
+    const claudeDesktopDir = path.join(tmpDir, "Library", "Application Support", "Claude");
+    fs.mkdirSync(claudeDesktopDir, { recursive: true });
+    const detected = detectCodingAgents({ homeDir: tmpDir, platform: "darwin", env: {} });
+    const desktopEntry = detected.find((a) => a.id === "claude-desktop");
+    assert.ok(desktopEntry?.detected, "Claude Desktop should be detected on macOS");
+
+    // 2. Zero-fork .git/HEAD reader handles both standard repo & worktree pointer file
+    const repoDir = path.join(tmpDir, "my-repo");
+    fs.mkdirSync(path.join(repoDir, ".git"), { recursive: true });
+    fs.writeFileSync(path.join(repoDir, ".git", "HEAD"), "ref: refs/heads/feat/fast-mesh\n", "utf8");
+    assert.equal(detectGitBranchSafe(repoDir), "feat/fast-mesh");
+
+    const wtDir = path.join(tmpDir, "my-wt");
+    const wtGitDir = path.join(tmpDir, "wt-gitdir");
+    fs.mkdirSync(wtDir, { recursive: true });
+    fs.mkdirSync(wtGitDir, { recursive: true });
+    fs.writeFileSync(path.join(wtDir, ".git"), `gitdir: ${wtGitDir}\n`, "utf8");
+    fs.writeFileSync(path.join(wtGitDir, "HEAD"), "ref: refs/heads/wt-branch\n", "utf8");
+    assert.equal(detectGitBranchSafe(wtDir), "wt-branch");
+
+    // 3. Two simultaneous Claude Code players in the SAME repo get distinct peer IDs & see each other
+    const p1Id = deriveLocalPeerId({ runtime: "claude-code", cwd: repoDir, sessionRef: "player-aaaa1111" });
+    const p2Id = deriveLocalPeerId({ runtime: "claude-code", cwd: repoDir, sessionRef: "player-bbbb2222" });
+    assert.notEqual(p1Id, p2Id);
+
+    await runAgentHook({
+      runtime: "claude",
+      event: "prompt",
+      stdinPayload: { cwd: repoDir, session_id: "player-aaaa1111", prompt: "Working on frontend" },
+      cwd: repoDir,
+      homeDir: tmpDir,
+      socketPath,
+    });
+    const p2Start = await runAgentHook({
+      runtime: "claude",
+      event: "session-start",
+      stdinPayload: { cwd: repoDir, session_id: "player-bbbb2222" },
+      cwd: repoDir,
+      homeDir: tmpDir,
+      socketPath,
+    });
+    assert.ok(p2Start.additionalContext?.includes("[HIVRA ONLINE AGENTS]"));
+    assert.ok(p2Start.additionalContext?.includes(p1Id));
+
+    // 4. Broadcast delivers to all sibling peers in parallel
+    const bc = await broadcastPeerMessage(
+      { fromPeerId: p2Id, body: "API contract frozen on v2" },
+      { socketPath },
+    );
+    assert.equal(bc.delivered.length, 1);
+    assert.equal(bc.delivered[0].peer_id, p1Id);
+  } finally {
+    await daemon.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

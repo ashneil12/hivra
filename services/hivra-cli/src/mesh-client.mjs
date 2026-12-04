@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -114,20 +114,51 @@ export async function ensureMeshDaemon({
   return { started: false, socketPath, warning: "Mesh daemon did not become healthy in time" };
 }
 
+/**
+ * Zero-fork git branch reader (<0.1ms): walks upward for .git/HEAD (supporting
+ * both standard repositories and git worktree pointer files).
+ */
 export function detectGitBranchSafe(cwd = process.cwd()) {
   try {
-    return execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
-      cwd,
-      encoding: "utf8",
-      timeout: 300,
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
+    let dir = path.resolve(cwd || process.cwd());
+    for (let depth = 0; depth < 24; depth += 1) {
+      const dotGit = path.join(dir, ".git");
+      if (fs.existsSync(dotGit)) {
+        const stat = fs.statSync(dotGit);
+        let headPath = null;
+        if (stat.isDirectory()) {
+          headPath = path.join(dotGit, "HEAD");
+        } else if (stat.isFile()) {
+          const pointer = fs.readFileSync(dotGit, "utf8").trim();
+          const match = pointer.match(/^gitdir:\s*(.+)$/i);
+          if (match) {
+            const gitDir = path.resolve(dir, match[1].trim());
+            headPath = path.join(gitDir, "HEAD");
+          }
+        }
+        if (headPath && fs.existsSync(headPath)) {
+          const head = fs.readFileSync(headPath, "utf8").trim();
+          if (head.startsWith("ref: refs/heads/")) {
+            return head.slice("ref: refs/heads/".length).trim();
+          }
+          if (head.startsWith("ref: ")) {
+            return head.slice("ref: ".length).trim();
+          }
+          return head ? head.slice(0, 10) : null;
+        }
+        return null;
+      }
+      const parent = path.dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
   } catch {
-    return null;
+    // Ignore unreadable paths.
   }
+  return null;
 }
 
-export function deriveLocalPeerId({ runtime = "local-cli", cwd = process.cwd() } = {}) {
+export function deriveLocalPeerId({ runtime = "local-cli", cwd = process.cwd(), sessionRef } = {}) {
   const safeRuntime = String(runtime || "local-cli")
     .toLowerCase()
     .replace(/[^a-z0-9_-]+/g, "-")
@@ -137,7 +168,16 @@ export function deriveLocalPeerId({ runtime = "local-cli", cwd = process.cwd() }
     .toLowerCase()
     .replace(/[^a-z0-9_-]+/g, "-")
     .slice(0, 48);
-  return `local:${safeRuntime}:${folder || "workspace"}`;
+  const base = `local:${safeRuntime}:${folder || "workspace"}`;
+  if (typeof sessionRef === "string" && sessionRef.trim()) {
+    const shortId = sessionRef
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "")
+      .slice(-8);
+    if (shortId) return `${base}:${shortId}`;
+  }
+  return base;
 }
 
 export async function listPeers({ socketPath = resolveMeshSocketPath(), location, timeoutMs = 1500 } = {}) {
@@ -241,6 +281,39 @@ export async function askPeer(
   return res.body;
 }
 
+export async function broadcastPeerMessage(
+  {
+    body,
+    fromPeerId = deriveLocalPeerId(),
+    threadId,
+    kind = "note",
+    hopDepth,
+    traceId,
+  },
+  { socketPath = resolveMeshSocketPath(), env = process.env, timeoutMs = 4000 } = {},
+) {
+  const currentDepth =
+    hopDepth !== undefined ? Number(hopDepth) : Number(env?.HIVRA_MESH_DEPTH || 0);
+  const res = await meshHttpRequest({
+    socketPath,
+    method: "POST",
+    reqPath: "/v1/broadcast",
+    body: {
+      from_peer_id: fromPeerId,
+      thread_id: threadId || crypto.randomUUID(),
+      kind,
+      hop_depth: currentDepth,
+      trace_id: traceId || crypto.randomUUID(),
+      body,
+    },
+    timeoutMs,
+  });
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(res.body?.error || `Failed to broadcast peer message (HTTP ${res.status})`);
+  }
+  return res.body;
+}
+
 export async function readPeerInbox(
   peerId,
   { ack = false, includeDelivered = false, socketPath = resolveMeshSocketPath(), timeoutMs = 400 } = {},
@@ -290,12 +363,12 @@ export async function runAgentHook({
 
   const normalizedRuntime = runtime === "claude" ? "claude-code" : String(runtime || "custom").toLowerCase();
   const effectiveCwd = typeof stdinPayload?.cwd === "string" && stdinPayload.cwd.trim() ? stdinPayload.cwd.trim() : cwd;
-  const peerId = deriveLocalPeerId({ runtime: normalizedRuntime, cwd: effectiveCwd });
-  const gitBranch = detectGitBranchSafe(effectiveCwd);
   const sessionRef =
     typeof stdinPayload?.session_id === "string" && stdinPayload.session_id.trim()
       ? stdinPayload.session_id.trim()
       : undefined;
+  const peerId = deriveLocalPeerId({ runtime: normalizedRuntime, cwd: effectiveCwd, sessionRef });
+  const gitBranch = detectGitBranchSafe(effectiveCwd);
 
   const stateMap = {
     "session-start": "idle",
@@ -319,34 +392,46 @@ export async function runAgentHook({
     }
   }
 
-  // Best-effort presence update (<15ms timeout, never blocks agent)
-  await reportPresence(
-    {
-      peer_id: peerId,
-      runtime: normalizedRuntime,
-      location: "local",
-      host_label: os.hostname(),
-      repo_root: effectiveCwd,
-      git_branch: gitBranch || undefined,
-      session_ref: sessionRef,
-      state,
-      summary,
-      capabilities: ["memory", "mesh_inbox", "mesh_wake", "move_cloud"],
-    },
-    { socketPath, timeoutMs: 120 },
-  ).catch(() => {});
+  const wantsInbox = ["session-start", "prompt", "working", "done"].includes(event);
+  const presencePayload = {
+    peer_id: peerId,
+    runtime: normalizedRuntime,
+    location: "local",
+    host_label: os.hostname(),
+    repo_root: effectiveCwd,
+    git_branch: gitBranch || undefined,
+    session_ref: sessionRef,
+    state,
+    summary,
+    capabilities: ["memory", "mesh_inbox", "mesh_wake", "move_cloud"],
+  };
+
+  // Single 1-RPC /v1/hook-tick (presence + inbox + sibling peers) in parallel with memory_brief on session-start
+  const [tickRes, brief] = await Promise.all([
+    meshHttpRequest({
+      socketPath,
+      method: "POST",
+      reqPath: "/v1/hook-tick",
+      body: {
+        presence: presencePayload,
+        ack: wantsInbox,
+        include_peers: event === "session-start",
+      },
+      timeoutMs: 120,
+    })
+      .then((r) => (r.status === 200 ? r.body : null))
+      .catch(() => null),
+    event === "session-start"
+      ? getMemoryBriefSafe({ brainStateDir, timeoutMs: 2500, fetchImpl })
+      : Promise.resolve(null),
+  ]);
 
   const contextParts = [];
-
+  if (brief) contextParts.push(brief);
   if (event === "session-start") {
-    const brief = await getMemoryBriefSafe({ brainStateDir, timeoutMs: 2500, fetchImpl });
-    if (brief) contextParts.push(brief);
     const delegation = readDelegationBanner(homeDir);
     if (delegation) contextParts.push(delegation);
-
-    // Turn-1 awareness of sibling online local & cloud agents
-    const onlinePeers = await listPeers({ socketPath, timeoutMs: 80 }).catch(() => []);
-    const siblings = onlinePeers.filter((p) => p && p.peer_id && p.peer_id !== peerId).slice(0, 8);
+    const siblings = Array.isArray(tickRes?.siblings) ? tickRes.siblings : [];
     if (siblings.length > 0) {
       const lines = [
         "[HIVRA ONLINE AGENTS]",
@@ -374,15 +459,8 @@ export async function runAgentHook({
     }
   }
 
-  // Passive <10ms inbox delivery for official Claude Code & Codex apps
-  if (["session-start", "prompt", "working", "done"].includes(event)) {
-    const inbox = await readPeerInbox(peerId, { ack: true, socketPath, timeoutMs: 80 }).catch(() => ({
-      messages: [],
-      formatted: [],
-    }));
-    if (Array.isArray(inbox.formatted) && inbox.formatted.length > 0) {
-      contextParts.push(inbox.formatted.join("\n\n"));
-    }
+  if (wantsInbox && Array.isArray(tickRes?.formatted) && tickRes.formatted.length > 0) {
+    contextParts.push(tickRes.formatted.join("\n\n"));
   }
 
   if (contextParts.length === 0) {

@@ -951,21 +951,9 @@ async fn run_unified_agent_setup(
 
 #[tauri::command]
 async fn get_unified_mesh_roster() -> Result<serde_json::Value, String> {
-    tauri::async_runtime::spawn_blocking(|| {
-        let peers_args = vec!["peer".to_string(), "ls".to_string(), "--json".to_string()];
-        let moves_args = vec!["move".to_string(), "status".to_string(), "--json".to_string()];
-        let peers = host_mode::run_hivra_cli_json(&peers_args)
-            .ok()
-            .and_then(|v| v.get("peers").cloned())
-            .unwrap_or_else(|| serde_json::json!([]));
-        let moves = host_mode::run_hivra_cli_json(&moves_args)
-            .ok()
-            .and_then(|v| v.get("moves").cloned())
-            .unwrap_or_else(|| serde_json::json!([]));
-        Ok(serde_json::json!({ "peers": peers, "moves": moves }))
-    })
-    .await
-    .map_err(|e| format!("Roster task failed: {e}"))?
+    tauri::async_runtime::spawn_blocking(host_mode::read_unified_mesh_roster_fast)
+        .await
+        .map_err(|e| format!("Roster task failed: {e}"))
 }
 
 #[tauri::command]

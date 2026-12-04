@@ -1655,6 +1655,88 @@ pub fn build_peer_send_args(to_peer_id: &str, body: &str) -> Result<Vec<String>,
     ])
 }
 
+pub fn read_local_moves_from_dir(dir: &std::path::Path) -> Vec<serde_json::Value> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(_) => return Vec::new(),
+    };
+    let mut moves: Vec<serde_json::Value> = entries
+        .flatten()
+        .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("json"))
+        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+        .filter_map(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+        .collect();
+    moves.sort_by(|a, b| {
+        let ta = a.get("updated_at").or_else(|| a.get("created_at")).and_then(|v| v.as_str()).unwrap_or("");
+        let tb = b.get("updated_at").or_else(|| b.get("created_at")).and_then(|v| v.as_str()).unwrap_or("");
+        tb.cmp(ta)
+    });
+    moves.truncate(25);
+    moves
+}
+
+fn resolve_local_mesh_socket_path() -> Option<std::path::PathBuf> {
+    if let Ok(raw) = std::env::var("HIVRA_MESH_SOCKET") {
+        let t = raw.trim();
+        if !t.is_empty() {
+            return Some(std::path::PathBuf::from(t));
+        }
+    }
+    if let Ok(rt) = std::env::var("HIVRA_RUNTIME_DIR") {
+        let t = rt.trim();
+        if !t.is_empty() {
+            return Some(std::path::PathBuf::from(t).join("mesh.sock"));
+        }
+    }
+    if let Ok(xdg) = std::env::var("XDG_RUNTIME_DIR") {
+        let t = xdg.trim();
+        if !t.is_empty() {
+            return Some(std::path::PathBuf::from(t).join("hivra").join("mesh.sock"));
+        }
+    }
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
+    Some(std::path::PathBuf::from(home).join(".local").join("state").join("hivra").join("run").join("mesh.sock"))
+}
+
+#[cfg(unix)]
+pub fn query_mesh_peers_unix(socket_path: &std::path::Path) -> Option<Vec<serde_json::Value>> {
+    use std::io::{Read, Write};
+    use std::os::unix::net::UnixStream;
+    let mut stream = UnixStream::connect(socket_path).ok()?;
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(150)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(150)));
+    stream
+        .write_all(b"GET /v1/peers HTTP/1.1\r\nHost: hivra.local\r\nConnection: close\r\n\r\n")
+        .ok()?;
+    let mut raw = String::new();
+    let _ = stream.read_to_string(&mut raw);
+    let body = raw.split_once("\r\n\r\n")?.1.trim();
+    let parsed: serde_json::Value = serde_json::from_str(body).ok()?;
+    parsed.get("peers")?.as_array().cloned()
+}
+
+#[cfg(not(unix))]
+pub fn query_mesh_peers_unix(_socket_path: &std::path::Path) -> Option<Vec<serde_json::Value>> {
+    None
+}
+
+pub fn read_unified_mesh_roster_fast() -> serde_json::Value {
+    let peers = resolve_local_mesh_socket_path()
+        .and_then(|sock| query_mesh_peers_unix(&sock))
+        .unwrap_or_else(|| {
+            let peers_args = vec!["peer".to_string(), "ls".to_string(), "--json".to_string()];
+            run_hivra_cli_json(&peers_args)
+                .ok()
+                .and_then(|v| v.get("peers").and_then(|p| p.as_array()).cloned())
+                .unwrap_or_default()
+        });
+    let moves = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(|h| read_local_moves_from_dir(&std::path::PathBuf::from(h).join(".hivra").join("moves")))
+        .unwrap_or_default();
+    serde_json::json!({ "peers": peers, "moves": moves })
+}
+
 pub fn run_hivra_cli_json(args: &[String]) -> Result<serde_json::Value, String> {
     let output = silent_command("hivra")
         .args(args)
@@ -1968,5 +2050,26 @@ mod tests {
         assert_eq!(send_args[1], "send");
         assert!(build_peer_send_args("--evil", "hi").is_err());
         assert!(build_peer_send_args("local:codex:app", "   ").is_err());
+    }
+
+    #[test]
+    fn fast_local_moves_reader_parses_and_sorts_newest_first() {
+        let dir = std::env::temp_dir().join(format!("hivra-moves-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("m1.json"),
+            r#"{"move_id":"m1","updated_at":"2026-12-04T10:00:00Z","state":"active"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("m2.json"),
+            r#"{"move_id":"m2","updated_at":"2026-12-04T12:00:00Z","state":"active"}"#,
+        )
+        .unwrap();
+        let moves = read_local_moves_from_dir(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(moves.len(), 2);
+        assert_eq!(moves[0].get("move_id").and_then(|v| v.as_str()), Some("m2"));
     }
 }

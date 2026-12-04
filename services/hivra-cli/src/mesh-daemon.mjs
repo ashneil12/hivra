@@ -165,6 +165,19 @@ export class LocalMeshStore {
         this.inboxes.delete(peerId);
       }
     }
+    for (const [msgId, msg] of this.messagesById.entries()) {
+      if (Date.parse(msg.expires_at) <= t) this.messagesById.delete(msgId);
+    }
+    for (const [edge, timestamps] of this.edgeTimestamps.entries()) {
+      const recent = timestamps.filter((ts) => t - ts < 3_600_000);
+      if (recent.length > 0) this.edgeTimestamps.set(edge, recent);
+      else this.edgeTimestamps.delete(edge);
+    }
+    while (this.traceVisited.size > 500) {
+      const oldestKey = this.traceVisited.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.traceVisited.delete(oldestKey);
+    }
   }
 
   upsertPresence(input, { location = "local" } = {}) {
@@ -401,79 +414,97 @@ export async function startMeshDaemon({
     }
   }
 
+  let inFlightSync = null;
   async function syncWithCloudBridge() {
     if (!enableCloudBridge) return;
-    try {
-      const bDir = resolveBrainStateDir(brainStateDir);
-      const cfg = loadBrainConfig(bDir);
-      if (!cfg?.gatewayUrl || !cfg?.orgId || !cfg?.principalId) return;
-      const token = await getAccessToken({ stateDir: bDir, fetchImpl, timeoutMs: 4000 });
-      const base = stripTrailingSlashes(cfg.gatewayUrl);
-      const headers = {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-      };
+    if (inFlightSync) return inFlightSync;
+    inFlightSync = (async () => {
+      try {
+        const bDir = resolveBrainStateDir(brainStateDir);
+        const cfg = loadBrainConfig(bDir);
+        if (!cfg?.gatewayUrl || !cfg?.orgId || !cfg?.principalId) return;
+        const token = await getAccessToken({ stateDir: bDir, fetchImpl, timeoutMs: 4000 });
+        const base = stripTrailingSlashes(cfg.gatewayUrl);
+        const headers = {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        };
 
-      // Publish local non-secret presence summaries
-      for (const localPeer of store.listPeers({ location: "local" })) {
-        await fetchImpl(`${base}/api/agent-network/mesh/presence`, {
-          method: "POST",
-          headers,
-          body: JSON.stringify({
-            peer_id: localPeer.peer_id,
-            runtime: localPeer.runtime,
-            location: "local",
-            host_label: localPeer.host_label,
-            repo_label: localPeer.repo_label,
-            git_branch: localPeer.git_branch,
-            state: localPeer.state,
-            summary: localPeer.summary,
-            capabilities: localPeer.capabilities,
-            ttl_seconds: 90,
-          }),
-        }).catch(() => {});
-      }
+        const localPeers = store.listPeers({ location: "local" });
+        const [, presenceRes, inboxRes] = await Promise.all([
+          Promise.all(
+            localPeers.map((localPeer) =>
+              fetchImpl(`${base}/api/agent-network/mesh/presence`, {
+                method: "POST",
+                headers,
+                body: JSON.stringify({
+                  peer_id: localPeer.peer_id,
+                  runtime: localPeer.runtime,
+                  location: "local",
+                  host_label: localPeer.host_label,
+                  repo_label: localPeer.repo_label,
+                  git_branch: localPeer.git_branch,
+                  state: localPeer.state,
+                  summary: localPeer.summary,
+                  capabilities: localPeer.capabilities,
+                  ttl_seconds: 90,
+                }),
+              }).catch(() => {}),
+            ),
+          ),
+          fetchImpl(`${base}/api/agent-network/mesh/presence`, { headers }).catch(() => null),
+          fetchImpl(`${base}/api/agent-network/mesh/messages`, { headers }).catch(() => null),
+        ]);
 
-      // Pull active peers from cloud
-      const presenceRes = await fetchImpl(`${base}/api/agent-network/mesh/presence`, { headers });
-      if (presenceRes.ok) {
-        const parsed = await presenceRes.json();
-        const peers = parsed?.data?.peers ?? parsed?.peers ?? [];
-        store.replaceCloudPeers(peers.filter((p) => p.location === "cloud"));
-      }
+        if (presenceRes?.ok) {
+          const parsed = await presenceRes.json();
+          const peers = parsed?.data?.peers ?? parsed?.peers ?? [];
+          store.replaceCloudPeers(peers.filter((p) => p.location === "cloud"));
+        }
 
-      // Pull queued cloud->local inbox messages (SM-M6: inbox delivery ONLY, never remote exec)
-      const inboxRes = await fetchImpl(`${base}/api/agent-network/mesh/messages`, { headers });
-      if (inboxRes.ok) {
-        const parsed = await inboxRes.json();
-        const messages = parsed?.data?.messages ?? parsed?.messages ?? [];
-        for (const msg of messages) {
-          try {
-            store.enqueueMessage({
-              message_id: msg.messageId || msg.message_id,
-              thread_id: msg.threadId || msg.thread_id,
-              from_peer_id: msg.fromPeerId || msg.from_peer_id,
-              from_principal_id: msg.fromPrincipalId || msg.from_principal_id,
-              to_peer_id: msg.toPeerId || msg.to_peer_id,
-              kind: msg.kind || "note",
-              delivery_mode: "inbox", // Force inbox-only for cloud->local (SM-M6)
-              hop_depth: Number(msg.hopDepth ?? msg.hop_depth ?? 0),
-              trace_id: msg.traceId || msg.trace_id || crypto.randomUUID(),
-              body: msg.bodyMd || msg.body_md || msg.body || "",
-              artifacts: msg.artifacts || [],
-            });
-            await fetchImpl(
-              `${base}/api/agent-network/mesh/messages/${encodeURIComponent(msg.messageId || msg.message_id)}/ack`,
-              { method: "POST", headers, body: JSON.stringify({ status: "delivered" }) },
-            ).catch(() => {});
-          } catch {
-            // Ignore duplicate or rejected message.
+        if (inboxRes?.ok) {
+          const parsed = await inboxRes.json();
+          const messages = parsed?.data?.messages ?? parsed?.messages ?? [];
+          const ackIds = [];
+          for (const msg of messages) {
+            try {
+              const id = msg.messageId || msg.message_id;
+              store.enqueueMessage({
+                message_id: id,
+                thread_id: msg.threadId || msg.thread_id,
+                from_peer_id: msg.fromPeerId || msg.from_peer_id,
+                from_principal_id: msg.fromPrincipalId || msg.from_principal_id,
+                to_peer_id: msg.toPeerId || msg.to_peer_id,
+                kind: msg.kind || "note",
+                delivery_mode: "inbox", // Force inbox-only for cloud->local (SM-M6)
+                hop_depth: Number(msg.hopDepth ?? msg.hop_depth ?? 0),
+                trace_id: msg.traceId || msg.trace_id || crypto.randomUUID(),
+                body: msg.bodyMd || msg.body_md || msg.body || "",
+                artifacts: msg.artifacts || [],
+              });
+              if (id) ackIds.push(id);
+            } catch {
+              // Ignore duplicate or rejected message.
+            }
+          }
+          if (ackIds.length > 0) {
+            await Promise.all(
+              ackIds.map((id) =>
+                fetchImpl(
+                  `${base}/api/agent-network/mesh/messages/${encodeURIComponent(id)}/ack`,
+                  { method: "POST", headers, body: JSON.stringify({ status: "delivered" }) },
+                ).catch(() => {}),
+              ),
+            );
           }
         }
+      } catch {
+        // Cloud bridge is strictly best-effort so local mesh works offline.
+      } finally {
+        inFlightSync = null;
       }
-    } catch {
-      // Cloud bridge is strictly best-effort so local mesh works offline.
-    }
+    })();
+    return inFlightSync;
   }
 
   async function forwardMessageToCloud(envelope, targetPeer) {
@@ -597,6 +628,54 @@ export async function startMeshDaemon({
         const body = await readJsonBody(req);
         const peer = store.upsertPresence(body, { location: "local" });
         return sendJson(res, 200, { ok: true, peer });
+      }
+
+      // Single 1-RPC fast path for runtime hooks (<1.5ms): upsert presence + read inbox + optional sibling peers
+      if (req.method === "POST" && pathname === "/v1/hook-tick") {
+        const body = await readJsonBody(req);
+        const peer = store.upsertPresence(body.presence || body, { location: "local" });
+        const messages = store.readInbox(peer.peer_id, { ack: body.ack !== false });
+        const siblings = body.include_peers
+          ? store.listPeers().filter((p) => p.peer_id !== peer.peer_id).slice(0, 8)
+          : [];
+        return sendJson(res, 200, {
+          ok: true,
+          peer,
+          siblings,
+          messages,
+          formatted: messages.map(formatUntrustedPeerEnvelope),
+        });
+      }
+
+      if (req.method === "POST" && pathname === "/v1/broadcast") {
+        const body = await readJsonBody(req);
+        const fromPeerId = stripControlChars(body.from_peer_id || "", 160);
+        const siblings = store.listPeers().filter((p) => p.peer_id !== fromPeerId);
+        const delivered = [];
+        const errors = [];
+        const threadId = stripControlChars(body.thread_id || crypto.randomUUID(), 120);
+        const traceId = stripControlChars(body.trace_id || crypto.randomUUID(), 120);
+        await Promise.all(
+          siblings.map(async (target) => {
+            try {
+              const env = store.enqueueMessage({
+                ...body,
+                from_peer_id: fromPeerId,
+                to_peer_id: target.peer_id,
+                thread_id: threadId,
+                trace_id: traceId,
+                message_id: crypto.randomUUID(),
+              });
+              if (target.location === "cloud") {
+                await forwardMessageToCloud(env, target);
+              }
+              delivered.push({ peer_id: target.peer_id, location: target.location, message_id: env.message_id });
+            } catch (e) {
+              errors.push({ peer_id: target.peer_id, error: e instanceof Error ? e.message : String(e) });
+            }
+          }),
+        );
+        return sendJson(res, 200, { ok: true, thread_id: threadId, delivered, errors });
       }
 
       if (req.method === "GET" && pathname === "/v1/inbox") {
