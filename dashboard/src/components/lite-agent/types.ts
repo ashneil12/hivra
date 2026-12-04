@@ -176,8 +176,18 @@ export interface BackgroundTask {
   title: string;
   status: "queued" | "running" | "awaiting_approval" | "completed" | "failed" | "cancelled";
   approvalSummary: string | null;
+  approvalKind?: "home_cua" | "home_exec" | "agent" | null;
+  approvalTargetId?: string | null;
   progressText?: string | null;
+  previewImageUrl?: string | null;
   result: string | null;
+}
+
+export interface CuaGrant {
+  targetId: string;
+  sessionId: string;
+  expiresAt: string;
+  remainingMs: number;
 }
 
 export type ScheduleChannel = "web" | "push" | "telegram" | "whatsapp" | "discord" | "webhook";
@@ -331,12 +341,18 @@ export const STARTER_PROMPTS = [
   "Set up a quick daily morning check-in",
 ] as const;
 
-export async function liteApi<T>(method: string, path: string, body?: unknown): Promise<T> {
+export async function liteApi<T>(
+  method: string,
+  path: string,
+  body?: unknown,
+  options?: { signal?: AbortSignal },
+): Promise<T> {
   const response = await fetch(`${API}${path}`, {
     method,
     headers: body === undefined ? undefined : { "content-type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
     cache: "no-store",
+    ...(options?.signal ? { signal: options.signal } : {}),
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {

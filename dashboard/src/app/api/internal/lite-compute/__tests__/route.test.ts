@@ -535,64 +535,65 @@ describe("POST /api/internal/lite-compute", () => {
       activeWindow: "Google Chrome",
     });
 
-    mockLoadOwnedRow.mockResolvedValueOnce(cloudRow).mockResolvedValueOnce(cloudRow);
-    mockRunLinkedCommand
-      .mockResolvedValueOnce({
-        status: "ran",
-        exitCode: 0,
-        stdout: Buffer.from(
-          `HIVRA_CUA_JSON ${JSON.stringify({
-            ok: true,
-            action: "click",
-            display: "x11::0",
-            mappedX: 960,
-            mappedY: 540,
-          })}\n`,
-        ),
-        stderr: Buffer.alloc(0),
-        stdoutTruncated: false,
-        stderrTruncated: false,
-        durationMs: 18,
-      })
-      .mockResolvedValueOnce({
-        status: "ran",
-        exitCode: 0,
-        stdout: Buffer.from(
-          `HIVRA_CUA_JSON ${JSON.stringify({
-            ok: true,
+    mockLoadOwnedRow.mockResolvedValueOnce(cloudRow);
+    mockRunLinkedCommand.mockResolvedValueOnce({
+      status: "ran",
+      exitCode: 0,
+      stdout: Buffer.from(
+        `HIVRA_CUA_JSON ${JSON.stringify({
+          ok: true,
+          action: "key",
+          completedSteps: 3,
+          display: "x11::0",
+          mappedX: 960,
+          mappedY: 540,
+          screenshot: {
             imageDataUrl: fakeJpeg,
             screenWidth: 1920,
             screenHeight: 1080,
             imageWidth: 1280,
             imageHeight: 720,
             display: "x11::0",
+            frameHash: "a1b2c3d4e5f60718",
             bytes: 120,
-          })}\n`,
-        ),
-        stderr: Buffer.alloc(0),
-        stdoutTruncated: false,
-        stderrTruncated: false,
-        durationMs: 35,
-      });
+          },
+        })}\n`,
+      ),
+      stderr: Buffer.alloc(0),
+      stdoutTruncated: false,
+      stderrTruncated: false,
+      durationMs: 28,
+    });
 
     const actRes = await POST(
       signedReq({
         action: "computer_action",
         targetKind: "cloud_computer",
         targetId: CLOUD_VM_ID,
-        desktopAction: { type: "click", x: 640, y: 360 },
+        steps: [
+          { type: "click", x: 640, y: 360 },
+          { type: "type", text: "hivra.cloud" },
+          { type: "key", keys: "Return" },
+        ],
         imageWidth: 1280,
         imageHeight: 720,
       }),
     );
     expect(actRes.status).toBe(200);
+    expect(mockRunLinkedCommand).toHaveBeenCalledTimes(2);
     expect(await actRes.json()).toMatchObject({
       ok: true,
       kind: "cloud_computer",
-      action: "click",
+      action: "key",
+      completedSteps: 3,
       mappedX: 960,
       mappedY: 540,
-      screenshot: { imageDataUrl: fakeJpeg, imageWidth: 1280, imageHeight: 720 },
+      screenshot: {
+        imageDataUrl: fakeJpeg,
+        imageWidth: 1280,
+        imageHeight: 720,
+        frameHash: "a1b2c3d4e5f60718",
+      },
     });
 
     const unapprovedHome = await POST(

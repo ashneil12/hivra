@@ -23,13 +23,20 @@ import {
   COMPUTER_USE_TOOLS,
   buildVisionFrameMessage,
   extractScreenFrame,
+  formatHumanToolProgress,
   frameToAttachment,
-  parseWorkerDesktopAction,
+  parseWorkerCaptureRegion,
+  parseWorkerDesktopSteps,
   parseWorkerTargetKind,
+  parseWorkerWaitAfterMs,
   removeStaleVisionFramesInMessages,
   replaceVisionFramesForCheckpoint,
-  summarizeDesktopAction,
+  summarizeDesktopSteps,
   type CapturedScreenFrame,
+  type PendingHomeCuaCall,
+  type TargetFrameState,
+  type WorkerCaptureRegion,
+  type WorkerComputerUseTargetKind,
   type WorkerDesktopAction,
 } from "./computer-use";
 import { callBrainBridge, extractBrainToolText, resolveBrainConfig, type BrainBackend, type BrainConfig } from "./brain";
@@ -129,10 +136,12 @@ const MAX_TOOL_ROUNDS = 3;
 const MAX_CUA_TOOL_ROUNDS = 6;
 const MAX_BACKGROUND_TOOL_ROUNDS = 6;
 const MAX_DURABLE_TASK_ROUNDS = 24;
-const TASK_RESUME_DELAY_MS = 2_000;
+const TASK_RESUME_DELAY_MS = 1_000;
 const TASK_JOB_POLL_RESUME_DELAY_MS = 12_000;
 const TASK_LEASE_MS = 180_000;
 const MAX_TASK_STATE_BYTES = 260_000;
+const CUA_GRANT_TTL_MS = 10 * 60_000;
+const ANY_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_SEARCHES_PER_TURN = 2;
 const MAX_BACKGROUND_SEARCHES = 8;
 const BRAIN_BRIEF_CACHE_TTL_MS = 5_000;
@@ -161,6 +170,9 @@ function ensureColumn(
     | "state_json"
     | "progress_text"
     | "resume_at"
+    | "preview_data_url"
+    | "approval_kind"
+    | "approval_target_id"
     | "trusted"
     | "origin_session_id"
     | "last_outcome"
@@ -1410,6 +1422,7 @@ export interface WatchView {
 }
 
 export type TaskStatus = "queued" | "running" | "awaiting_approval" | "completed" | "failed" | "cancelled";
+export type TaskApprovalKind = "home_cua" | "home_exec" | "agent";
 
 export interface TaskView {
   id: string;
@@ -1418,10 +1431,20 @@ export interface TaskView {
   instructions: string;
   status: TaskStatus;
   approvalSummary: string | null;
+  approvalKind: TaskApprovalKind | null;
+  approvalTargetId: string | null;
   progressText: string | null;
+  previewImageUrl: string | null;
   result: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface CuaGrantView {
+  targetId: string;
+  sessionId: string;
+  expiresAt: string;
+  remainingMs: number;
 }
 
 interface DurableTaskCheckpoint {
@@ -1433,6 +1456,10 @@ interface DurableTaskCheckpoint {
   allowCompute: boolean;
   actions: MessageAction[];
   latestAttachment?: MessageAttachment;
+  frameStateByTarget?: Record<string, TargetFrameState>;
+  pendingHomeCua?: PendingHomeCuaCall;
+  pendingRoundFrame?: CapturedScreenFrame;
+  remainingToolCalls?: ToolCall[];
 }
 
 function trimMemoryBudget(text: string, maxChars = MAX_BRAIN_BRIEF_CHARS): string {
@@ -1472,6 +1499,33 @@ function parseTaskCheckpoint(raw: string | null | undefined): DurableTaskCheckpo
     ) {
       return null;
     }
+    const parsedLatestAttachment =
+      parsed.latestAttachment &&
+      typeof parsed.latestAttachment === "object" &&
+      parsed.latestAttachment.kind === "image" &&
+      typeof parsed.latestAttachment.dataUrl === "string" &&
+      INLINE_IMAGE_DATA_URL.test(parsed.latestAttachment.dataUrl)
+        ? parsed.latestAttachment
+        : undefined;
+    const frameStateByTarget: Record<string, TargetFrameState> | undefined =
+      parsed.frameStateByTarget && typeof parsed.frameStateByTarget === "object" && !Array.isArray(parsed.frameStateByTarget)
+        ? parsed.frameStateByTarget
+        : undefined;
+    const pendingHomeCua =
+      parsed.pendingHomeCua && typeof parsed.pendingHomeCua === "object" && !Array.isArray(parsed.pendingHomeCua)
+        ? parsed.pendingHomeCua
+        : undefined;
+    const pendingRoundFrame =
+      parsed.pendingRoundFrame &&
+      typeof parsed.pendingRoundFrame === "object" &&
+      !Array.isArray(parsed.pendingRoundFrame) &&
+      typeof parsed.pendingRoundFrame.imageDataUrl === "string" &&
+      INLINE_IMAGE_DATA_URL.test(parsed.pendingRoundFrame.imageDataUrl)
+        ? parsed.pendingRoundFrame
+        : undefined;
+    const remainingToolCalls = Array.isArray(parsed.remainingToolCalls)
+      ? (parsed.remainingToolCalls as ToolCall[])
+      : undefined;
     return {
       version: 1,
       messages: stripOrphanLeadingTools(parsed.messages as ChatMessage[]),
@@ -1483,6 +1537,11 @@ function parseTaskCheckpoint(raw: string | null | undefined): DurableTaskCheckpo
       allowWebSearch: parsed.allowWebSearch !== false,
       allowCompute: parsed.allowCompute !== false,
       actions: sanitizeMessageActions(parsed.actions),
+      ...(parsedLatestAttachment ? { latestAttachment: parsedLatestAttachment } : {}),
+      ...(frameStateByTarget ? { frameStateByTarget } : {}),
+      ...(pendingHomeCua ? { pendingHomeCua } : {}),
+      ...(pendingRoundFrame ? { pendingRoundFrame } : {}),
+      ...(remainingToolCalls && remainingToolCalls.length > 0 ? { remainingToolCalls } : {}),
     };
   } catch {
     return null;
@@ -1490,8 +1549,9 @@ function parseTaskCheckpoint(raw: string | null | undefined): DurableTaskCheckpo
 }
 
 function serializeTaskCheckpoint(checkpoint: DurableTaskCheckpoint): string {
-  const cloned = stripOrphanLeadingTools(checkpoint.messages.map((m) => ({ ...m })));
-  replaceVisionFramesForCheckpoint(cloned);
+  const cloned = replaceVisionFramesForCheckpoint(
+    stripOrphanLeadingTools(checkpoint.messages.map((m) => ({ ...m }))),
+  );
   const working: DurableTaskCheckpoint = {
     ...checkpoint,
     messages: cloned,
@@ -1500,6 +1560,11 @@ function serializeTaskCheckpoint(checkpoint: DurableTaskCheckpoint): string {
   let byteLen = encoder.encode(encoded).length;
   if (byteLen > MAX_TASK_STATE_BYTES && working.latestAttachment) {
     delete working.latestAttachment;
+    encoded = JSON.stringify(working);
+    byteLen = encoder.encode(encoded).length;
+  }
+  if (byteLen > MAX_TASK_STATE_BYTES && working.pendingRoundFrame) {
+    delete working.pendingRoundFrame;
     encoded = JSON.stringify(working);
     byteLen = encoder.encode(encoded).length;
   }
@@ -1601,6 +1666,7 @@ export class LiteAgent extends DurableObject<Env> {
   private memoryStamp = 0;
   private runningWatches = new Set<string>();
   private runningSchedules = new Set<string>();
+  private runningTasks = new Set<string>();
   private runningProactiveCheck = false;
   private brainReadCache = new Map<
     string,
@@ -1636,7 +1702,13 @@ export class LiteAgent extends DurableObject<Env> {
     ensureColumn(this.sql, "tasks", "state_json", "TEXT");
     ensureColumn(this.sql, "tasks", "progress_text", "TEXT");
     ensureColumn(this.sql, "tasks", "resume_at", "INTEGER");
+    ensureColumn(this.sql, "tasks", "preview_data_url", "TEXT");
+    ensureColumn(this.sql, "tasks", "approval_kind", "TEXT");
+    ensureColumn(this.sql, "tasks", "approval_target_id", "TEXT");
     this.sql.exec(`CREATE INDEX IF NOT EXISTS tasks_created ON tasks (created_at DESC)`);
+    this.sql.exec(
+      `CREATE TABLE IF NOT EXISTS cua_grants (target_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, expires_at INTEGER NOT NULL, created_at TEXT NOT NULL)`,
+    );
     this.sql.exec(
       `CREATE TABLE IF NOT EXISTS fleet_usage (member_id TEXT NOT NULL, day TEXT NOT NULL, used INTEGER NOT NULL, PRIMARY KEY (member_id, day))`,
     );
@@ -2002,6 +2074,14 @@ export class LiteAgent extends DurableObject<Env> {
 
   deleteSession(owner: string, sessionId: string): void {
     this.assertOwner(owner);
+    const now = new Date().toISOString();
+    this.sql.exec(`DELETE FROM cua_grants WHERE session_id = ?`, sessionId);
+    this.sql.exec(
+      `UPDATE tasks SET status = 'cancelled', state_json = NULL, progress_text = NULL, preview_data_url = NULL, resume_at = NULL, updated_at = ?
+       WHERE session_id = ? AND status IN ('queued', 'running', 'awaiting_approval')`,
+      now,
+      sessionId,
+    );
     this.sql.exec(`DELETE FROM messages WHERE session_id = ?`, sessionId);
     this.sql.exec(`DELETE FROM sessions WHERE id = ?`, sessionId);
   }
@@ -2047,6 +2127,133 @@ export class LiteAgent extends DurableObject<Env> {
       });
   }
 
+  private mapTaskRow(r: {
+    id: string;
+    session_id: string;
+    title: string;
+    instructions: string;
+    status: TaskStatus;
+    approval_summary: string | null;
+    approval_kind: string | null;
+    approval_target_id: string | null;
+    progress_text: string | null;
+    preview_data_url: string | null;
+    result: string | null;
+    created_at: string;
+    updated_at: string;
+  }): TaskView {
+    const isActive = r.status === "queued" || r.status === "running" || r.status === "awaiting_approval";
+    const approvalKind: TaskApprovalKind | null =
+      r.approval_kind === "home_cua" || r.approval_kind === "home_exec" || r.approval_kind === "agent"
+        ? r.approval_kind
+        : null;
+    const previewImageUrl =
+      isActive && r.preview_data_url && INLINE_IMAGE_DATA_URL.test(r.preview_data_url) ? r.preview_data_url : null;
+    return {
+      id: r.id,
+      sessionId: r.session_id,
+      title: r.title,
+      instructions: r.instructions,
+      status: r.status,
+      approvalSummary: r.approval_summary,
+      approvalKind,
+      approvalTargetId: r.approval_target_id,
+      progressText: r.progress_text,
+      previewImageUrl,
+      result: r.result,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    };
+  }
+
+  private pruneExpiredCuaGrants(nowMs = Date.now()): void {
+    this.sql.exec(`DELETE FROM cua_grants WHERE expires_at <= ?`, nowMs);
+  }
+
+  private hasActiveCuaGrant(targetId: string, sessionId: string): boolean {
+    const normalized = targetId.trim().toLowerCase();
+    const nowMs = Date.now();
+    this.pruneExpiredCuaGrants(nowMs);
+    const row = this.sql
+      .exec<{ expires_at: number }>(
+        `SELECT expires_at FROM cua_grants WHERE LOWER(target_id) = ? AND session_id = ? AND expires_at > ?`,
+        normalized,
+        sessionId,
+        nowMs,
+      )
+      .toArray()[0];
+    return Boolean(row);
+  }
+
+  private upsertCuaGrant(targetId: string, sessionId: string): CuaGrantView {
+    const normalized = targetId.trim().toLowerCase();
+    const nowMs = Date.now();
+    const expiresAtMs = nowMs + CUA_GRANT_TTL_MS;
+    const createdAt = new Date(nowMs).toISOString();
+    this.sql.exec(`DELETE FROM cua_grants WHERE LOWER(target_id) = ?`, normalized);
+    this.sql.exec(
+      `INSERT INTO cua_grants (target_id, session_id, expires_at, created_at) VALUES (?, ?, ?, ?)`,
+      normalized,
+      sessionId,
+      expiresAtMs,
+      createdAt,
+    );
+    return {
+      targetId: normalized,
+      sessionId,
+      expiresAt: new Date(expiresAtMs).toISOString(),
+      remainingMs: CUA_GRANT_TTL_MS,
+    };
+  }
+
+  listCuaGrants(owner: string): CuaGrantView[] {
+    this.assertOwner(owner);
+    const nowMs = Date.now();
+    this.pruneExpiredCuaGrants(nowMs);
+    return this.sql
+      .exec<{ target_id: string; session_id: string; expires_at: number }>(
+        `SELECT target_id, session_id, expires_at FROM cua_grants WHERE expires_at > ? ORDER BY expires_at DESC`,
+        nowMs,
+      )
+      .toArray()
+      .map((r) => ({
+        targetId: r.target_id.toLowerCase(),
+        sessionId: r.session_id,
+        expiresAt: new Date(r.expires_at).toISOString(),
+        remainingMs: Math.max(0, r.expires_at - nowMs),
+      }));
+  }
+
+  revokeCuaGrant(owner: string, targetId: string): { revoked: boolean; tasks: TaskView[]; cuaGrants: CuaGrantView[] } {
+    this.assertOwner(owner);
+    const normalized = targetId.trim().toLowerCase();
+    const existingRows = this.sql
+      .exec<{ session_id: string }>(`SELECT session_id FROM cua_grants WHERE LOWER(target_id) = ?`, normalized)
+      .toArray();
+    const existed = existingRows.length > 0;
+    this.sql.exec(`DELETE FROM cua_grants WHERE LOWER(target_id) = ?`, normalized);
+    const now = new Date().toISOString();
+    this.sql.exec(
+      `UPDATE tasks SET status = 'cancelled', state_json = NULL, progress_text = NULL, preview_data_url = NULL, resume_at = NULL, updated_at = ?
+       WHERE LOWER(COALESCE(approval_target_id, '')) = ? AND status IN ('queued', 'running', 'awaiting_approval')`,
+      now,
+      normalized,
+    );
+    for (const row of existingRows) {
+      this.sql.exec(
+        `UPDATE tasks SET status = 'cancelled', state_json = NULL, progress_text = NULL, preview_data_url = NULL, resume_at = NULL, updated_at = ?
+         WHERE session_id = ? AND kind = 'agent' AND status IN ('queued', 'running', 'awaiting_approval')`,
+        now,
+        row.session_id,
+      );
+    }
+    return {
+      revoked: existed,
+      tasks: this.listTasks(owner),
+      cuaGrants: this.listCuaGrants(owner),
+    };
+  }
+
   listTasks(owner: string): TaskView[] {
     this.assertOwner(owner);
     return this.sql
@@ -2057,24 +2264,18 @@ export class LiteAgent extends DurableObject<Env> {
         instructions: string;
         status: TaskStatus;
         approval_summary: string | null;
+        approval_kind: string | null;
+        approval_target_id: string | null;
         progress_text: string | null;
+        preview_data_url: string | null;
         result: string | null;
         created_at: string;
         updated_at: string;
-      }>(`SELECT id, session_id, title, instructions, status, approval_summary, progress_text, result, created_at, updated_at FROM tasks ORDER BY created_at DESC LIMIT 50`)
+      }>(
+        `SELECT id, session_id, title, instructions, status, approval_summary, approval_kind, approval_target_id, progress_text, preview_data_url, result, created_at, updated_at FROM tasks ORDER BY created_at DESC LIMIT 50`,
+      )
       .toArray()
-      .map((r) => ({
-        id: r.id,
-        sessionId: r.session_id,
-        title: r.title,
-        instructions: r.instructions,
-        status: r.status,
-        approvalSummary: r.approval_summary,
-        progressText: r.progress_text,
-        result: r.result,
-        createdAt: r.created_at,
-        updatedAt: r.updated_at,
-      }));
+      .map((r) => this.mapTaskRow(r));
   }
 
   private getTaskOrThrow(taskId: string): TaskView {
@@ -2086,25 +2287,20 @@ export class LiteAgent extends DurableObject<Env> {
         instructions: string;
         status: TaskStatus;
         approval_summary: string | null;
+        approval_kind: string | null;
+        approval_target_id: string | null;
         progress_text: string | null;
+        preview_data_url: string | null;
         result: string | null;
         created_at: string;
         updated_at: string;
-      }>(`SELECT id, session_id, title, instructions, status, approval_summary, progress_text, result, created_at, updated_at FROM tasks WHERE id = ?`, taskId)
+      }>(
+        `SELECT id, session_id, title, instructions, status, approval_summary, approval_kind, approval_target_id, progress_text, preview_data_url, result, created_at, updated_at FROM tasks WHERE id = ?`,
+        taskId,
+      )
       .toArray()[0];
     if (!row) throw new HttpError(404, "task_not_found");
-    return {
-      id: row.id,
-      sessionId: row.session_id,
-      title: row.title,
-      instructions: row.instructions,
-      status: row.status,
-      approvalSummary: row.approval_summary,
-      progressText: row.progress_text,
-      result: row.result,
-      createdAt: row.created_at,
-      updatedAt: row.updated_at,
-    };
+    return this.mapTaskRow(row);
   }
 
   private appendAssistantMessage(
@@ -2218,22 +2414,225 @@ export class LiteAgent extends DurableObject<Env> {
 
   private enqueueHomeExecApprovalTask(
     sessionId: string,
-    input: { title: string; approvalSummary: string; payload: Record<string, unknown> },
+    input: {
+      title: string;
+      approvalSummary: string;
+      payload: Record<string, unknown>;
+      approvalKind?: TaskApprovalKind;
+      approvalTargetId?: string;
+    },
   ): string {
     const taskId = crypto.randomUUID();
     const now = new Date().toISOString();
     const instructions = `${HOME_EXEC_PREFIX}${JSON.stringify(input.payload)}`;
     this.sql.exec(
-      `INSERT INTO tasks (id, session_id, title, instructions, kind, status, approval_summary, result, created_at, updated_at) VALUES (?, ?, ?, ?, 'home_exec', 'awaiting_approval', ?, NULL, ?, ?)`,
+      `INSERT INTO tasks (id, session_id, title, instructions, kind, status, approval_summary, approval_kind, approval_target_id, result, created_at, updated_at) VALUES (?, ?, ?, ?, 'home_exec', 'awaiting_approval', ?, ?, ?, NULL, ?, ?)`,
       taskId,
       sessionId,
       input.title,
       instructions,
       input.approvalSummary.slice(0, 500),
+      input.approvalKind ?? "home_exec",
+      input.approvalTargetId ?? null,
       now,
       now,
     );
     return taskId;
+  }
+
+  private async executeComputeScreenTool(
+    owner: string,
+    input:
+      | {
+          kind: "computer_see";
+          targetId: string;
+          targetKind: WorkerComputerUseTargetKind;
+          maxWidth?: number;
+          region?: WorkerCaptureRegion;
+          ownerApproved?: boolean;
+        }
+      | {
+          kind: "computer_action";
+          targetId: string;
+          targetKind: WorkerComputerUseTargetKind;
+          steps: WorkerDesktopAction[];
+          imageWidth?: number;
+          imageHeight?: number;
+          captureAfter: boolean;
+          waitAfterMs?: number;
+          maxWidth?: number;
+          ownerApproved?: boolean;
+        },
+    opts: {
+      frameStateByTarget?: Record<string, TargetFrameState>;
+      pendingFrames?: CapturedScreenFrame[];
+      onSideEffect?: () => void;
+    },
+  ): Promise<{ toolResult: string; unchangedNote?: string }> {
+    const computeConfig = resolveComputeConfig(this.env);
+    const agentId = this.get("agent_id");
+    if (!computeConfig || !agentId) return { toolResult: "error: computer bridge is not configured" };
+
+    const priorState = opts.frameStateByTarget?.[input.targetId];
+    if (input.kind === "computer_see") {
+      const regionPayload = input.region
+        ? {
+            ...input.region,
+            ...(priorState?.imageWidth && priorState?.imageHeight
+              ? { imageWidth: priorState.imageWidth, imageHeight: priorState.imageHeight }
+              : {}),
+          }
+        : undefined;
+      try {
+        const res = await callComputeBridge(computeConfig, {
+          account: owner,
+          agentId,
+          timeoutMs: 55_000,
+          payload: {
+            action: "computer_see",
+            targetKind: input.targetKind,
+            targetId: input.targetId,
+            ...(input.maxWidth ? { maxWidth: input.maxWidth } : {}),
+            ...(regionPayload ? { region: regionPayload } : {}),
+            ...(input.ownerApproved ? { ownerApproved: true } : {}),
+          },
+        });
+        if (res.status !== 200 || res.body.ok !== true) {
+          return { toolResult: JSON.stringify(res.body) };
+        }
+        const frame = extractScreenFrame(res.body, input.targetId, input.targetKind);
+        if (!frame) return { toolResult: JSON.stringify({ ok: false, error: "invalid_capture_image" }) };
+        opts.pendingFrames?.push(frame);
+        if (opts.frameStateByTarget && frame.cropOriginX === undefined && frame.imageWidth > 0 && frame.imageHeight > 0) {
+          opts.frameStateByTarget[input.targetId] = {
+            imageWidth: frame.imageWidth,
+            imageHeight: frame.imageHeight,
+            screenWidth: frame.screenWidth,
+            screenHeight: frame.screenHeight,
+            ...(frame.frameHash ? { frameHash: frame.frameHash } : {}),
+            unchangedStreak: 0,
+          };
+        }
+        return {
+          toolResult: JSON.stringify({
+            ok: true,
+            captured: true,
+            screenWidth: frame.screenWidth,
+            screenHeight: frame.screenHeight,
+            imageWidth: frame.imageWidth,
+            imageHeight: frame.imageHeight,
+            display: frame.display,
+            ...(frame.activeWindow ? { activeWindow: frame.activeWindow } : {}),
+            ...(frame.cropOriginX !== undefined
+              ? {
+                  cropOriginX: frame.cropOriginX,
+                  cropOriginY: frame.cropOriginY,
+                  cropWidth: frame.cropWidth,
+                  cropHeight: frame.cropHeight,
+                }
+              : {}),
+            bytes: frame.bytes,
+          }),
+        };
+      } catch (error) {
+        return { toolResult: `error: failed to capture screen (${String(error)})` };
+      }
+    }
+
+    const effectiveImageWidth = input.imageWidth ?? priorState?.imageWidth;
+    const effectiveImageHeight = input.imageHeight ?? priorState?.imageHeight;
+    const singleAction = input.steps.length === 1 ? input.steps[0] : undefined;
+    try {
+      const res = await callComputeBridge(computeConfig, {
+        account: owner,
+        agentId,
+        timeoutMs: 75_000,
+        payload: {
+          action: "computer_action",
+          targetKind: input.targetKind,
+          targetId: input.targetId,
+          ...(singleAction ? { desktopAction: singleAction } : {}),
+          steps: input.steps,
+          ...(effectiveImageWidth ? { imageWidth: effectiveImageWidth } : {}),
+          ...(effectiveImageHeight ? { imageHeight: effectiveImageHeight } : {}),
+          captureAfter: input.captureAfter,
+          ...(input.waitAfterMs !== undefined ? { waitAfterMs: input.waitAfterMs } : {}),
+          ...(input.maxWidth ? { maxWidth: input.maxWidth } : {}),
+          ...(input.ownerApproved ? { ownerApproved: true } : {}),
+        },
+      });
+      if (res.status !== 200 || res.body.ok !== true) {
+        return { toolResult: JSON.stringify(res.body) };
+      }
+      opts.onSideEffect?.();
+      const rawShot =
+        res.body.screenshot && typeof res.body.screenshot === "object" && !Array.isArray(res.body.screenshot)
+          ? (res.body.screenshot as Record<string, unknown>)
+          : null;
+      const frame = rawShot ? extractScreenFrame(rawShot, input.targetId, input.targetKind) : null;
+      let screenChanged: boolean | undefined;
+      let unchangedNote: string | undefined;
+      if (frame) {
+        opts.pendingFrames?.push(frame);
+        if (priorState?.frameHash && frame.frameHash) {
+          screenChanged = frame.frameHash !== priorState.frameHash;
+          const nextStreak = screenChanged ? 0 : priorState.unchangedStreak + 1;
+          if (opts.frameStateByTarget && frame.imageWidth > 0 && frame.imageHeight > 0) {
+            opts.frameStateByTarget[input.targetId] = {
+              imageWidth: frame.imageWidth,
+              imageHeight: frame.imageHeight,
+              screenWidth: frame.screenWidth,
+              screenHeight: frame.screenHeight,
+              frameHash: frame.frameHash,
+              unchangedStreak: nextStreak,
+            };
+          }
+          if (!screenChanged && nextStreak >= 2) {
+            unchangedNote =
+              "Notice: the screen looks unchanged after 2 consecutive actions. Try adjusting coordinates, focusing the window, pressing Escape, or waiting.";
+          }
+        } else if (opts.frameStateByTarget && frame.imageWidth > 0 && frame.imageHeight > 0) {
+          opts.frameStateByTarget[input.targetId] = {
+            imageWidth: frame.imageWidth,
+            imageHeight: frame.imageHeight,
+            screenWidth: frame.screenWidth,
+            screenHeight: frame.screenHeight,
+            ...(frame.frameHash ? { frameHash: frame.frameHash } : {}),
+            unchangedStreak: 0,
+          };
+        }
+      }
+      const completedSteps =
+        typeof res.body.completedSteps === "number" && Number.isFinite(res.body.completedSteps)
+          ? res.body.completedSteps
+          : input.steps.length;
+      return {
+        toolResult: JSON.stringify({
+          ok: true,
+          action: input.steps[input.steps.length - 1]?.type ?? "action",
+          completedSteps,
+          display: res.body.display ?? frame?.display ?? "desktop",
+          ...(typeof res.body.mappedX === "number" ? { mappedX: res.body.mappedX } : {}),
+          ...(typeof res.body.mappedY === "number" ? { mappedY: res.body.mappedY } : {}),
+          ...(frame
+            ? {
+                captured: true,
+                screenWidth: frame.screenWidth,
+                screenHeight: frame.screenHeight,
+                imageWidth: frame.imageWidth,
+                imageHeight: frame.imageHeight,
+                ...(frame.activeWindow ? { activeWindow: frame.activeWindow } : {}),
+                ...(screenChanged !== undefined ? { screenChanged } : {}),
+              }
+            : {}),
+          ...(unchangedNote ? { hint: unchangedNote } : {}),
+          ...(typeof res.body.captureWarning === "string" ? { captureWarning: res.body.captureWarning } : {}),
+        }),
+        ...(unchangedNote ? { unchangedNote } : {}),
+      };
+    } catch (error) {
+      return { toolResult: `error: failed to drive screen (${String(error)})` };
+    }
   }
 
   private isTaskCancelled(taskId: string): boolean {
@@ -2242,6 +2641,21 @@ export class LiteAgent extends DurableObject<Env> {
   }
 
   private async executeBackgroundTask(
+    taskId: string,
+    provider: ModelProvider,
+    allowWebSearch = true,
+    allowCompute = true,
+  ): Promise<void> {
+    if (this.runningTasks.has(taskId)) return;
+    this.runningTasks.add(taskId);
+    try {
+      await this.runBackgroundTaskLocked(taskId, provider, allowWebSearch, allowCompute);
+    } finally {
+      this.runningTasks.delete(taskId);
+    }
+  }
+
+  private async runBackgroundTaskLocked(
     taskId: string,
     provider: ModelProvider,
     allowWebSearch = true,
@@ -2383,16 +2797,27 @@ export class LiteAgent extends DurableObject<Env> {
               kind: "computer_see";
               targetId: string;
               maxWidth?: number;
+              region?: WorkerCaptureRegion;
             }
           | {
               kind: "computer_action";
               targetId: string;
-              desktopAction: WorkerDesktopAction;
+              desktopAction?: WorkerDesktopAction;
+              steps?: WorkerDesktopAction[];
               imageWidth?: number;
               imageHeight?: number;
               captureAfter?: boolean;
+              waitAfterMs?: number;
               maxWidth?: number;
             };
+        const homeSteps =
+          spec.kind === "computer_action"
+            ? Array.isArray(spec.steps) && spec.steps.length > 0
+              ? spec.steps
+              : spec.desktopAction
+                ? [spec.desktopAction]
+                : []
+            : [];
         const res =
           spec.kind === "coding_agent"
             ? await callComputeBridge(computeConfig, {
@@ -2420,6 +2845,7 @@ export class LiteAgent extends DurableObject<Env> {
                     targetKind: "home_computer",
                     targetId: spec.targetId,
                     ...(spec.maxWidth ? { maxWidth: spec.maxWidth } : {}),
+                    ...(spec.region ? { region: spec.region } : {}),
                     ownerApproved: true,
                   },
                 })
@@ -2432,10 +2858,12 @@ export class LiteAgent extends DurableObject<Env> {
                       action: "computer_action",
                       targetKind: "home_computer",
                       targetId: spec.targetId,
-                      desktopAction: spec.desktopAction,
+                      ...(homeSteps.length === 1 ? { desktopAction: homeSteps[0] } : {}),
+                      ...(homeSteps.length > 0 ? { steps: homeSteps } : {}),
                       ...(spec.imageWidth ? { imageWidth: spec.imageWidth } : {}),
                       ...(spec.imageHeight ? { imageHeight: spec.imageHeight } : {}),
                       ...(spec.captureAfter !== undefined ? { captureAfter: spec.captureAfter } : {}),
+                      ...(spec.waitAfterMs !== undefined ? { waitAfterMs: spec.waitAfterMs } : {}),
                       ...(spec.maxWidth ? { maxWidth: spec.maxWidth } : {}),
                       ownerApproved: true,
                     },
@@ -2459,7 +2887,7 @@ export class LiteAgent extends DurableObject<Env> {
             (typeof res.body.error === "string" && res.body.error) ||
             `Command failed (${res.status})`;
           this.sql.exec(
-            `UPDATE tasks SET status = 'failed', result = ?, state_json = NULL, progress_text = NULL, resume_at = NULL, updated_at = ? WHERE id = ? AND status <> 'cancelled'`,
+            `UPDATE tasks SET status = 'failed', result = ?, state_json = NULL, progress_text = NULL, preview_data_url = NULL, resume_at = NULL, updated_at = ? WHERE id = ? AND status <> 'cancelled'`,
             errMsg,
             doneAt,
             taskId,
@@ -2479,7 +2907,7 @@ export class LiteAgent extends DurableObject<Env> {
           if (spec.kind === "computer_see" && !frame) {
             const errMsg = "Captured screen image was empty or invalid.";
             this.sql.exec(
-              `UPDATE tasks SET status = 'failed', result = ?, state_json = NULL, progress_text = NULL, resume_at = NULL, updated_at = ? WHERE id = ? AND status <> 'cancelled'`,
+              `UPDATE tasks SET status = 'failed', result = ?, state_json = NULL, progress_text = NULL, preview_data_url = NULL, resume_at = NULL, updated_at = ? WHERE id = ? AND status <> 'cancelled'`,
               errMsg,
               doneAt,
               taskId,
@@ -2495,9 +2923,9 @@ export class LiteAgent extends DurableObject<Env> {
           const desc =
             spec.kind === "computer_see"
               ? `Captured desktop screen on your computer${frame ? ` (${frame.imageWidth}×${frame.imageHeight})` : ""}.`
-              : `Done: ${summarizeDesktopAction(spec.desktopAction)} on your computer.${captureWarning}`;
+              : `Done: ${summarizeDesktopSteps(homeSteps)} on your computer.${captureWarning}`;
           this.sql.exec(
-            `UPDATE tasks SET status = 'completed', result = ?, state_json = NULL, progress_text = NULL, resume_at = NULL, updated_at = ? WHERE id = ? AND status <> 'cancelled'`,
+            `UPDATE tasks SET status = 'completed', result = ?, state_json = NULL, progress_text = NULL, preview_data_url = NULL, resume_at = NULL, updated_at = ? WHERE id = ? AND status <> 'cancelled'`,
             desc,
             doneAt,
             taskId,
@@ -2514,7 +2942,7 @@ export class LiteAgent extends DurableObject<Env> {
         const combined = [hint, stdout, stderr ? `stderr:\n${stderr}` : ""].filter(Boolean).join("\n\n") || `(exit ${exitCode}, no output)`;
         const summary = combined.slice(0, 4000);
         this.sql.exec(
-          `UPDATE tasks SET status = 'completed', result = ?, state_json = NULL, progress_text = NULL, resume_at = NULL, updated_at = ? WHERE id = ? AND status <> 'cancelled'`,
+          `UPDATE tasks SET status = 'completed', result = ?, state_json = NULL, progress_text = NULL, preview_data_url = NULL, resume_at = NULL, updated_at = ? WHERE id = ? AND status <> 'cancelled'`,
           summary,
           doneAt,
           taskId,
@@ -2549,9 +2977,188 @@ export class LiteAgent extends DurableObject<Env> {
           ];
       let resultText = "All set on that task.";
       let latestBgAttachment: MessageAttachment | undefined = checkpoint?.latestAttachment;
-      const startRound = checkpoint ? checkpoint.round : 0;
-      const chunkEndRound = Math.min(MAX_DURABLE_TASK_ROUNDS, startRound + MAX_BACKGROUND_TOOL_ROUNDS);
+      const frameStateByTarget: Record<string, TargetFrameState> = checkpoint?.frameStateByTarget
+        ? { ...checkpoint.frameStateByTarget }
+        : {};
+      let startRound = checkpoint ? checkpoint.round : 0;
       let pausedForContinuation = false;
+
+      const savePauseForHomeCua = (
+        pending: PendingHomeCuaCall,
+        roundIndex: number,
+        remainingCalls: ToolCall[],
+        pendingRoundFrame?: CapturedScreenFrame,
+      ): void => {
+        const pauseCheckpoint = serializeTaskCheckpoint({
+          version: 1,
+          messages,
+          round: roundIndex,
+          searchRemaining: searchBudget.remaining,
+          allowWebSearch: effectiveAllowSearch,
+          allowCompute: effectiveAllowCompute,
+          actions: workerActions,
+          ...(latestBgAttachment ? { latestAttachment: latestBgAttachment } : {}),
+          ...(Object.keys(frameStateByTarget).length > 0 ? { frameStateByTarget } : {}),
+          pendingHomeCua: pending,
+          ...(pendingRoundFrame ? { pendingRoundFrame } : {}),
+          ...(remainingCalls.length > 0 ? { remainingToolCalls: remainingCalls } : {}),
+        });
+        const previewUrl =
+          pendingRoundFrame?.imageDataUrl ??
+          (latestBgAttachment?.kind === "image" ? latestBgAttachment.dataUrl : null);
+        this.sql.exec(
+          `UPDATE tasks SET status = 'awaiting_approval', approval_kind = 'home_cua', approval_target_id = ?, approval_summary = ?, progress_text = ?, preview_data_url = COALESCE(?, preview_data_url), state_json = ?, resume_at = NULL, updated_at = ? WHERE id = ? AND status <> 'cancelled'`,
+          pending.targetId.toLowerCase(),
+          pending.approvalSummary.slice(0, 500),
+          pending.title.slice(0, 80),
+          previewUrl,
+          pauseCheckpoint,
+          new Date().toISOString(),
+          taskId,
+        );
+      };
+
+      const applyRoundFrames = (roundFrames: CapturedScreenFrame[], unchangedNote: string | undefined, hadDriveCall: boolean): void => {
+        if (roundFrames.length > 0) {
+          const latestFrame = roundFrames[roundFrames.length - 1];
+          latestBgAttachment = frameToAttachment(latestFrame);
+          this.sql.exec(
+            `UPDATE tasks SET preview_data_url = ?, updated_at = ? WHERE id = ? AND status = 'running'`,
+            latestFrame.imageDataUrl,
+            new Date().toISOString(),
+            taskId,
+          );
+          removeStaleVisionFramesInMessages(messages);
+          messages.push(buildVisionFrameMessage(latestFrame, unchangedNote ? { unchangedNote } : undefined));
+        } else if (hadDriveCall) {
+          latestBgAttachment = undefined;
+        }
+      };
+
+      if (checkpoint?.pendingHomeCua) {
+        const pending = checkpoint.pendingHomeCua;
+        const resumeRound = checkpoint.round;
+        const isLastResumeRound = resumeRound === MAX_DURABLE_TASK_ROUNDS - 1;
+        this.sql.exec(
+          `UPDATE tasks SET approval_target_id = ?, progress_text = ?, resume_at = ?, updated_at = ? WHERE id = ? AND status = 'running'`,
+          pending.targetId.toLowerCase(),
+          pending.title.slice(0, 80),
+          Date.now() + TASK_LEASE_MS,
+          new Date().toISOString(),
+          taskId,
+        );
+        const resumedFrames: CapturedScreenFrame[] = checkpoint.pendingRoundFrame ? [checkpoint.pendingRoundFrame] : [];
+        let resumedUnchangedNote: string | undefined;
+        const execPending =
+          pending.kind === "computer_see"
+            ? await this.executeComputeScreenTool(
+                owner,
+                {
+                  kind: "computer_see",
+                  targetId: pending.targetId,
+                  targetKind: "home_computer",
+                  ...(pending.maxWidth ? { maxWidth: pending.maxWidth } : {}),
+                  ...(pending.region ? { region: pending.region } : {}),
+                  ownerApproved: true,
+                },
+                { frameStateByTarget, pendingFrames: resumedFrames },
+              )
+            : await this.executeComputeScreenTool(
+                owner,
+                {
+                  kind: "computer_action",
+                  targetId: pending.targetId,
+                  targetKind: "home_computer",
+                  steps: pending.steps,
+                  ...(pending.imageWidth ? { imageWidth: pending.imageWidth } : {}),
+                  ...(pending.imageHeight ? { imageHeight: pending.imageHeight } : {}),
+                  captureAfter: pending.captureAfter,
+                  ...(pending.waitAfterMs !== undefined ? { waitAfterMs: pending.waitAfterMs } : {}),
+                  ...(pending.maxWidth ? { maxWidth: pending.maxWidth } : {}),
+                  ownerApproved: true,
+                },
+                { frameStateByTarget, pendingFrames: resumedFrames },
+              );
+        if (this.isTaskCancelled(taskId)) return;
+        resumedUnchangedNote = execPending.unchangedNote;
+        const remaining = checkpoint.remainingToolCalls ?? [];
+        let pendingToolResult = execPending.toolResult;
+        if (isLastResumeRound && remaining.length === 0) {
+          pendingToolResult +=
+            "\n\n[Final tool round finished. Write your final natural reply directly to the owner now without calling any more tools.]";
+        }
+        messages.push({ role: "tool", tool_call_id: pending.toolCallId, content: pendingToolResult });
+
+        let pausedAgain = false;
+        let hadDrive = pending.kind === "computer_action";
+        for (let rIdx = 0; rIdx < remaining.length; rIdx++) {
+          if (this.isTaskCancelled(taskId)) return;
+          this.sql.exec(`UPDATE tasks SET resume_at = ? WHERE id = ? AND status = 'running'`, Date.now() + TASK_LEASE_MS, taskId);
+          const call = remaining[rIdx];
+          if (call.function.name === "drive_screen") hadDrive = true;
+          let pausedCall: PendingHomeCuaCall | null = null;
+          let toolResult = allowedWorkerTools.has(call.function.name)
+            ? await this.runTool(owner, call, {
+                sessionId: existing.session_id,
+                taskId,
+                provider,
+                maxConcurrentTasks: 5,
+                memoryMode,
+                allowWebSearch: hasSearch,
+                allowCompute: hasCompute,
+                allowApps: hasApps,
+                allowPrivilegedTools: true,
+                searchBudget,
+                pendingActions: workerActions,
+                pendingFrames: resumedFrames,
+                frameStateByTarget,
+                onUnchangedNote: (note) => {
+                  resumedUnchangedNote = note;
+                },
+                onPauseForHomeCua: (p) => {
+                  pausedCall = p;
+                },
+              })
+            : `error: tool ${call.function.name} is not available to background workers`;
+          if (pausedCall) {
+            const carriedFrame = resumedFrames.length > 0 ? resumedFrames[resumedFrames.length - 1] : undefined;
+            if (carriedFrame) {
+              latestBgAttachment = frameToAttachment(carriedFrame);
+            }
+            savePauseForHomeCua(pausedCall, resumeRound, remaining.slice(rIdx + 1), carriedFrame);
+            pausedAgain = true;
+            break;
+          }
+          if (isLastResumeRound && rIdx === remaining.length - 1) {
+            toolResult +=
+              "\n\n[Final tool round finished. Write your final natural reply directly to the owner now without calling any more tools.]";
+          }
+          messages.push({ role: "tool", tool_call_id: call.id, content: toolResult });
+        }
+        if (pausedAgain) return;
+        applyRoundFrames(resumedFrames, resumedUnchangedNote, hadDrive);
+        startRound = resumeRound + 1;
+        const afterResumeCheckpoint = serializeTaskCheckpoint({
+          version: 1,
+          messages,
+          round: startRound,
+          searchRemaining: searchBudget.remaining,
+          allowWebSearch: effectiveAllowSearch,
+          allowCompute: effectiveAllowCompute,
+          actions: workerActions,
+          ...(latestBgAttachment ? { latestAttachment: latestBgAttachment } : {}),
+          ...(Object.keys(frameStateByTarget).length > 0 ? { frameStateByTarget } : {}),
+        });
+        this.sql.exec(
+          `UPDATE tasks SET state_json = ?, resume_at = ?, updated_at = ? WHERE id = ? AND status = 'running'`,
+          afterResumeCheckpoint,
+          Date.now() + TASK_LEASE_MS,
+          new Date().toISOString(),
+          taskId,
+        );
+      }
+
+      const chunkEndRound = Math.min(MAX_DURABLE_TASK_ROUNDS, startRound + MAX_BACKGROUND_TOOL_ROUNDS);
 
       for (let round = startRound; round <= chunkEndRound; round++) {
         if (this.isTaskCancelled(taskId)) return;
@@ -2567,9 +3174,10 @@ export class LiteAgent extends DurableObject<Env> {
             allowCompute: effectiveAllowCompute,
             actions: workerActions,
             ...(latestBgAttachment ? { latestAttachment: latestBgAttachment } : {}),
+            ...(Object.keys(frameStateByTarget).length > 0 ? { frameStateByTarget } : {}),
           });
           const resumeAt = Date.now() + TASK_RESUME_DELAY_MS;
-          const progress = `Step ${round}/${MAX_DURABLE_TASK_ROUNDS} · Continuing…`;
+          const progress = `Step ${round} · Continuing…`;
           this.sql.exec(
             `UPDATE tasks SET state_json = ?, progress_text = ?, resume_at = ?, updated_at = ? WHERE id = ? AND status = 'running'`,
             nextCheckpoint,
@@ -2601,20 +3209,28 @@ export class LiteAgent extends DurableObject<Env> {
         messages.push({ role: "assistant", content: choice.content, tool_calls: choice.toolCalls });
         const isLastDurableToolRound = round === MAX_DURABLE_TASK_ROUNDS - 1;
         let waitingOnDetachedJob = false;
-        const primaryToolName = choice.toolCalls[0]?.function.name ?? "tool";
+        const primaryTool = choice.toolCalls[0];
+        const humanProgress = primaryTool
+          ? formatHumanToolProgress(primaryTool.function.name, primaryTool.function.arguments)
+          : "Working";
         this.sql.exec(
           `UPDATE tasks SET progress_text = ?, updated_at = ? WHERE id = ? AND status = 'running'`,
-          `Step ${round + 1}/${MAX_DURABLE_TASK_ROUNDS} · ${primaryToolName.replace(/_/g, " ")}`,
+          `${humanProgress} · step ${round + 1}`,
           new Date().toISOString(),
           taskId,
         );
         const roundFrames: CapturedScreenFrame[] = [];
+        let roundUnchangedNote: string | undefined;
+        let pausedForHomeApproval = false;
         for (let idx = 0; idx < choice.toolCalls.length; idx++) {
           if (this.isTaskCancelled(taskId)) return;
+          this.sql.exec(`UPDATE tasks SET resume_at = ? WHERE id = ? AND status = 'running'`, Date.now() + TASK_LEASE_MS, taskId);
           const call = choice.toolCalls[idx];
+          let pausedCall: PendingHomeCuaCall | null = null;
           let toolResult = allowedWorkerTools.has(call.function.name)
             ? await this.runTool(owner, call, {
                 sessionId: existing.session_id,
+                taskId,
                 provider,
                 maxConcurrentTasks: 5,
                 memoryMode,
@@ -2625,8 +3241,24 @@ export class LiteAgent extends DurableObject<Env> {
                 searchBudget,
                 pendingActions: workerActions,
                 pendingFrames: roundFrames,
+                frameStateByTarget,
+                onUnchangedNote: (note) => {
+                  roundUnchangedNote = note;
+                },
+                onPauseForHomeCua: (p) => {
+                  pausedCall = p;
+                },
               })
             : `error: tool ${call.function.name} is not available to background workers`;
+          if (pausedCall) {
+            const carriedFrame = roundFrames.length > 0 ? roundFrames[roundFrames.length - 1] : undefined;
+            if (carriedFrame) {
+              latestBgAttachment = frameToAttachment(carriedFrame);
+            }
+            savePauseForHomeCua(pausedCall, round, choice.toolCalls.slice(idx + 1), carriedFrame);
+            pausedForHomeApproval = true;
+            break;
+          }
           if (
             (call.function.name === "start_background_job" && toolResult.includes('"status":"running"')) ||
             (call.function.name === "check_background_job" && toolResult.includes('"state":"running"'))
@@ -2638,14 +3270,15 @@ export class LiteAgent extends DurableObject<Env> {
           }
           messages.push({ role: "tool", tool_call_id: call.id, content: toolResult });
         }
-        if (roundFrames.length > 0) {
-          const latestFrame = roundFrames[roundFrames.length - 1];
-          latestBgAttachment = frameToAttachment(latestFrame);
-          removeStaleVisionFramesInMessages(messages);
-          messages.push(buildVisionFrameMessage(latestFrame));
-        } else if (choice.toolCalls.some((c) => c.function.name === "drive_screen")) {
-          latestBgAttachment = undefined;
+        if (pausedForHomeApproval) {
+          pausedForContinuation = true;
+          break;
         }
+        applyRoundFrames(
+          roundFrames,
+          roundUnchangedNote,
+          choice.toolCalls.some((c) => c.function.name === "drive_screen"),
+        );
         if (waitingOnDetachedJob && !isLastDurableToolRound) {
           const nextCheckpoint = serializeTaskCheckpoint({
             version: 1,
@@ -2656,12 +3289,13 @@ export class LiteAgent extends DurableObject<Env> {
             allowCompute: effectiveAllowCompute,
             actions: workerActions,
             ...(latestBgAttachment ? { latestAttachment: latestBgAttachment } : {}),
+            ...(Object.keys(frameStateByTarget).length > 0 ? { frameStateByTarget } : {}),
           });
           const resumeAt = Date.now() + TASK_JOB_POLL_RESUME_DELAY_MS;
           this.sql.exec(
             `UPDATE tasks SET state_json = ?, progress_text = ?, resume_at = ?, updated_at = ? WHERE id = ? AND status = 'running'`,
             nextCheckpoint,
-            `Step ${round + 1}/${MAX_DURABLE_TASK_ROUNDS} · Waiting on cloud job…`,
+            `Waiting on cloud job · step ${round + 1}`,
             resumeAt,
             new Date().toISOString(),
             taskId,
@@ -2678,6 +3312,8 @@ export class LiteAgent extends DurableObject<Env> {
           allowWebSearch: effectiveAllowSearch,
           allowCompute: effectiveAllowCompute,
           actions: workerActions,
+          ...(latestBgAttachment ? { latestAttachment: latestBgAttachment } : {}),
+          ...(Object.keys(frameStateByTarget).length > 0 ? { frameStateByTarget } : {}),
         });
         this.sql.exec(
           `UPDATE tasks SET state_json = ?, resume_at = ?, updated_at = ? WHERE id = ? AND status = 'running'`,
@@ -2691,7 +3327,7 @@ export class LiteAgent extends DurableObject<Env> {
       if (this.isTaskCancelled(taskId)) return;
       const doneAt = new Date().toISOString();
       this.sql.exec(
-        `UPDATE tasks SET status = 'completed', result = ?, state_json = NULL, progress_text = NULL, resume_at = NULL, updated_at = ? WHERE id = ? AND status <> 'cancelled'`,
+        `UPDATE tasks SET status = 'completed', result = ?, state_json = NULL, progress_text = NULL, preview_data_url = NULL, resume_at = NULL, updated_at = ? WHERE id = ? AND status <> 'cancelled'`,
         resultText,
         doneAt,
         taskId,
@@ -2706,7 +3342,7 @@ export class LiteAgent extends DurableObject<Env> {
       const failureCode = httpErr ? httpErr.code : "task_failed";
       console.warn(JSON.stringify({ event: "lite_background_task_failed", taskId, code: failureCode, error: String(error) }));
       this.sql.exec(
-        `UPDATE tasks SET status = 'failed', result = ?, state_json = NULL, progress_text = NULL, resume_at = NULL, updated_at = ? WHERE id = ? AND status <> 'cancelled'`,
+        `UPDATE tasks SET status = 'failed', result = ?, state_json = NULL, progress_text = NULL, preview_data_url = NULL, resume_at = NULL, updated_at = ? WHERE id = ? AND status <> 'cancelled'`,
         failureCode,
         doneAt,
         taskId,
@@ -2722,19 +3358,37 @@ export class LiteAgent extends DurableObject<Env> {
     }
   }
 
-  async approveTask(owner: string, taskId: string, approved: boolean): Promise<TaskView> {
+  async approveTask(
+    owner: string,
+    taskId: string,
+    approved: boolean,
+    grantMode: "once" | "session_10m" = "once",
+  ): Promise<TaskView> {
     this.assertOwner(owner);
     const task = this.getTaskOrThrow(taskId);
     if (task.status !== "awaiting_approval") throw new HttpError(409, "task_not_awaiting_approval");
     const now = new Date().toISOString();
     if (!approved) {
-      this.sql.exec(`UPDATE tasks SET status = 'cancelled', updated_at = ? WHERE id = ?`, now, taskId);
+      this.sql.exec(
+        `UPDATE tasks SET status = 'cancelled', state_json = NULL, progress_text = NULL, preview_data_url = NULL, resume_at = NULL, updated_at = ? WHERE id = ?`,
+        now,
+        taskId,
+      );
       this.appendAssistantMessage(task.sessionId, `Cancelled **${task.title}**.`);
       return this.getTaskOrThrow(taskId);
     }
     const provider = this.resolveProviders(owner, this.ownKey())[0];
     if (!provider) throw new HttpError(503, "no_model_configured");
-    this.sql.exec(`UPDATE tasks SET status = 'queued', updated_at = ? WHERE id = ?`, now, taskId);
+    if (grantMode === "session_10m" && task.approvalKind === "home_cua" && task.approvalTargetId) {
+      this.upsertCuaGrant(task.approvalTargetId, task.sessionId);
+    }
+    this.sql.exec(
+      `UPDATE tasks SET status = 'queued', approval_summary = NULL, resume_at = ?, updated_at = ? WHERE id = ?`,
+      Date.now() + TASK_LEASE_MS,
+      now,
+      taskId,
+    );
+    await this.rearmNextAlarm();
     this.scheduleBackgroundTask(taskId, provider);
     return this.getTaskOrThrow(taskId);
   }
@@ -2747,7 +3401,7 @@ export class LiteAgent extends DurableObject<Env> {
     }
     const now = new Date().toISOString();
     this.sql.exec(
-      `UPDATE tasks SET status = 'cancelled', state_json = NULL, progress_text = NULL, resume_at = NULL, updated_at = ? WHERE id = ?`,
+      `UPDATE tasks SET status = 'cancelled', state_json = NULL, progress_text = NULL, preview_data_url = NULL, resume_at = NULL, updated_at = ? WHERE id = ?`,
       now,
       taskId,
     );
@@ -2974,6 +3628,7 @@ export class LiteAgent extends DurableObject<Env> {
     call: ToolCall,
     ctx: {
       sessionId: string;
+      taskId?: string;
       provider: ModelProvider;
       maxConcurrentTasks: number;
       memoryMode: "brain" | "memory_worker" | "local" | "none";
@@ -2986,6 +3641,9 @@ export class LiteAgent extends DurableObject<Env> {
       searchBudget: { remaining: number; limit: number };
       pendingActions?: MessageAction[];
       pendingFrames?: CapturedScreenFrame[];
+      frameStateByTarget?: Record<string, TargetFrameState>;
+      onUnchangedNote?: (note: string) => void;
+      onPauseForHomeCua?: (pending: PendingHomeCuaCall) => void;
       onBilling?: (billing: ManagedBillingReceipt) => void;
       onSideEffect?: () => void;
     },
@@ -3033,19 +3691,22 @@ export class LiteAgent extends DurableObject<Env> {
       const taskId = crypto.randomUUID();
       const now = new Date().toISOString();
       const status: TaskStatus = requiresApproval ? "awaiting_approval" : "queued";
+      const queuedLeaseAt = requiresApproval ? null : Date.now() + TASK_LEASE_MS;
       this.sql.exec(
-        `INSERT INTO tasks (id, session_id, title, instructions, kind, status, approval_summary, result, created_at, updated_at) VALUES (?, ?, ?, ?, 'agent', ?, ?, NULL, ?, ?)`,
+        `INSERT INTO tasks (id, session_id, title, instructions, kind, status, approval_summary, resume_at, result, created_at, updated_at) VALUES (?, ?, ?, ?, 'agent', ?, ?, ?, NULL, ?, ?)`,
         taskId,
         ctx.sessionId,
         title,
         instructions,
         status,
         approvalSummary,
+        queuedLeaseAt,
         now,
         now,
       );
       ctx.onSideEffect?.();
       if (!requiresApproval) {
+        await this.rearmNextAlarm();
         this.scheduleBackgroundTask(taskId, ctx.provider, ctx.allowWebSearch, ctx.allowCompute);
       }
       return JSON.stringify({ taskId, status, title });
@@ -3273,61 +3934,94 @@ export class LiteAgent extends DurableObject<Env> {
       const computeConfig = resolveComputeConfig(this.env);
       const agentId = this.get("agent_id");
       if (!computeConfig || !agentId) return "error: computer bridge is not configured";
-      const targetId = typeof args.targetId === "string" ? args.targetId.trim() : "";
+      const targetId = typeof args.targetId === "string" ? args.targetId.trim().toLowerCase() : "";
       const targetKind = parseWorkerTargetKind(args.targetKind);
       const maxWidth =
         typeof args.maxWidth === "number" && Number.isFinite(args.maxWidth)
           ? Math.min(1440, Math.max(480, Math.round(args.maxWidth)))
           : undefined;
+      const region = args.region === undefined ? undefined : parseWorkerCaptureRegion(args.region) ?? null;
+      if (region === null) {
+        return "error: region must have x, y, width (>= 64), and height (>= 64)";
+      }
       const reason = typeof args.reason === "string" && args.reason.trim() ? args.reason.trim().slice(0, 120) : "";
       if (!targetId || !targetKind) {
         return "error: targetId and targetKind ('cloud_computer', 'gvisor_sandbox', or 'home_computer') are required";
       }
       if (targetKind === "home_computer") {
-        const taskId = this.enqueueHomeExecApprovalTask(ctx.sessionId, {
-          title: (reason || "Capture desktop screen").slice(0, 80),
-          approvalSummary: reason || "Capture a screenshot of your computer screen",
-          payload: { kind: "computer_see", targetId, ...(maxWidth ? { maxWidth } : {}) },
-        });
-        ctx.onSideEffect?.();
-        return JSON.stringify({
-          taskId,
-          status: "awaiting_approval",
-          message: "Waiting for your owner to click Approve above chat before viewing their home computer screen.",
-        });
-      }
-      try {
-        const res = await callComputeBridge(computeConfig, {
-          account: owner,
-          agentId,
-          timeoutMs: 55_000,
-          payload: {
-            action: "computer_see",
-            targetKind,
-            targetId,
-            ...(maxWidth ? { maxWidth } : {}),
-          },
-        });
-        if (res.status !== 200 || res.body.ok !== true) {
-          return JSON.stringify(res.body);
+        const hasGrant = this.hasActiveCuaGrant(targetId, ctx.sessionId);
+        if (!hasGrant) {
+          const title = (reason || (region ? "Zoom in on desktop screen" : "View desktop screen")).slice(0, 80);
+          const approvalSummary = reason || "View your computer screen";
+          if (ctx.onPauseForHomeCua) {
+            ctx.onPauseForHomeCua({
+              kind: "computer_see",
+              toolCallId: call.id,
+              targetId,
+              ...(maxWidth ? { maxWidth } : {}),
+              ...(region ? { region } : {}),
+              title,
+              approvalSummary,
+            });
+            return "";
+          }
+          const taskId = this.enqueueHomeExecApprovalTask(ctx.sessionId, {
+            title,
+            approvalSummary,
+            approvalKind: "home_cua",
+            approvalTargetId: targetId,
+            payload: {
+              kind: "computer_see",
+              targetId,
+              ...(maxWidth ? { maxWidth } : {}),
+              ...(region ? { region } : {}),
+            },
+          });
+          ctx.onSideEffect?.();
+          return JSON.stringify({
+            taskId,
+            status: "awaiting_approval",
+            message:
+              "Waiting for your owner to click Allow 10 min or Once above chat before viewing their home computer screen.",
+          });
         }
-        const frame = extractScreenFrame(res.body, targetId, targetKind);
-        if (!frame) return JSON.stringify({ ok: false, error: "invalid_capture_image" });
-        ctx.pendingFrames?.push(frame);
-        return JSON.stringify({
-          ok: true,
-          captured: true,
-          screenWidth: frame.screenWidth,
-          screenHeight: frame.screenHeight,
-          imageWidth: frame.imageWidth,
-          imageHeight: frame.imageHeight,
-          display: frame.display,
-          ...(frame.activeWindow ? { activeWindow: frame.activeWindow } : {}),
-          bytes: frame.bytes,
-        });
-      } catch (error) {
-        return `error: failed to capture screen (${String(error)})`;
+        if (ctx.taskId) {
+          this.sql.exec(`UPDATE tasks SET approval_target_id = ? WHERE id = ?`, targetId, ctx.taskId);
+        }
+        const ran = await this.executeComputeScreenTool(
+          owner,
+          {
+            kind: "computer_see",
+            targetId,
+            targetKind,
+            ...(maxWidth ? { maxWidth } : {}),
+            ...(region ? { region } : {}),
+            ownerApproved: true,
+          },
+          {
+            frameStateByTarget: ctx.frameStateByTarget,
+            pendingFrames: ctx.pendingFrames,
+            onSideEffect: ctx.onSideEffect,
+          },
+        );
+        return ran.toolResult;
       }
+      const ran = await this.executeComputeScreenTool(
+        owner,
+        {
+          kind: "computer_see",
+          targetId,
+          targetKind,
+          ...(maxWidth ? { maxWidth } : {}),
+          ...(region ? { region } : {}),
+        },
+        {
+          frameStateByTarget: ctx.frameStateByTarget,
+          pendingFrames: ctx.pendingFrames,
+          onSideEffect: ctx.onSideEffect,
+        },
+      );
+      return ran.toolResult;
     }
 
     if (call.function.name === "drive_screen") {
@@ -3337,13 +4031,14 @@ export class LiteAgent extends DurableObject<Env> {
       const computeConfig = resolveComputeConfig(this.env);
       const agentId = this.get("agent_id");
       if (!computeConfig || !agentId) return "error: computer bridge is not configured";
-      const targetId = typeof args.targetId === "string" ? args.targetId.trim() : "";
+      const targetId = typeof args.targetId === "string" ? args.targetId.trim().toLowerCase() : "";
       const targetKind = parseWorkerTargetKind(args.targetKind);
       if (!targetId || !targetKind) {
         return "error: targetId and targetKind ('cloud_computer', 'gvisor_sandbox', or 'home_computer') are required";
       }
-      const parsedAction = parseWorkerDesktopAction(args);
-      if (!parsedAction.ok) return `error: ${parsedAction.error}`;
+      const parsedSteps = parseWorkerDesktopSteps(args);
+      if (!parsedSteps.ok) return `error: ${parsedSteps.error}`;
+      const steps = parsedSteps.steps;
       const imageWidth =
         typeof args.imageWidth === "number" && Number.isFinite(args.imageWidth) && args.imageWidth > 0
           ? Math.round(args.imageWidth)
@@ -3352,78 +4047,103 @@ export class LiteAgent extends DurableObject<Env> {
         typeof args.imageHeight === "number" && Number.isFinite(args.imageHeight) && args.imageHeight > 0
           ? Math.round(args.imageHeight)
           : undefined;
-      const captureAfter = targetKind === "home_computer" ? args.captureAfter === true : args.captureAfter !== false;
+      const waitAfterMs = parseWorkerWaitAfterMs(args.waitAfterMs);
       const reason = typeof args.reason === "string" && args.reason.trim() ? args.reason.trim().slice(0, 120) : "";
 
       if (targetKind === "home_computer") {
-        const actionSummary = summarizeDesktopAction(parsedAction.action);
-        const captureDisclosure = captureAfter ? " and take a screenshot afterward" : "";
-        const taskId = this.enqueueHomeExecApprovalTask(ctx.sessionId, {
-          title: (reason || actionSummary).slice(0, 80),
-          approvalSummary: `${actionSummary} on your computer${captureDisclosure}${reason ? ` (${reason})` : ""}`,
-          payload: {
+        const hasGrant = this.hasActiveCuaGrant(targetId, ctx.sessionId);
+        const captureAfter = hasGrant || ctx.onPauseForHomeCua ? args.captureAfter !== false : args.captureAfter === true;
+        if (!hasGrant) {
+          const actionSummary = summarizeDesktopSteps(steps);
+          const captureDisclosure = captureAfter ? " and take a screenshot afterward" : "";
+          const title = (reason || actionSummary).slice(0, 80);
+          const approvalSummary = `${actionSummary} on your computer${captureDisclosure}${reason ? ` (${reason})` : ""}`;
+          if (ctx.onPauseForHomeCua) {
+            ctx.onPauseForHomeCua({
+              kind: "computer_action",
+              toolCallId: call.id,
+              targetId,
+              steps,
+              ...(imageWidth ? { imageWidth } : {}),
+              ...(imageHeight ? { imageHeight } : {}),
+              captureAfter,
+              ...(waitAfterMs !== undefined ? { waitAfterMs } : {}),
+              title,
+              approvalSummary,
+            });
+            return "";
+          }
+          const taskId = this.enqueueHomeExecApprovalTask(ctx.sessionId, {
+            title,
+            approvalSummary,
+            approvalKind: "home_cua",
+            approvalTargetId: targetId,
+            payload: {
+              kind: "computer_action",
+              targetId,
+              steps,
+              ...(steps.length === 1 ? { desktopAction: steps[0] } : {}),
+              ...(imageWidth ? { imageWidth } : {}),
+              ...(imageHeight ? { imageHeight } : {}),
+              captureAfter,
+              ...(waitAfterMs !== undefined ? { waitAfterMs } : {}),
+            },
+          });
+          ctx.onSideEffect?.();
+          return JSON.stringify({
+            taskId,
+            status: "awaiting_approval",
+            message:
+              "Waiting for your owner to click Allow 10 min or Once above chat before controlling their home computer.",
+          });
+        }
+        if (ctx.taskId) {
+          this.sql.exec(`UPDATE tasks SET approval_target_id = ? WHERE id = ?`, targetId, ctx.taskId);
+        }
+        const ran = await this.executeComputeScreenTool(
+          owner,
+          {
             kind: "computer_action",
             targetId,
-            desktopAction: parsedAction.action,
+            targetKind,
+            steps,
             ...(imageWidth ? { imageWidth } : {}),
             ...(imageHeight ? { imageHeight } : {}),
             captureAfter,
+            ...(waitAfterMs !== undefined ? { waitAfterMs } : {}),
+            ownerApproved: true,
           },
-        });
-        ctx.onSideEffect?.();
-        return JSON.stringify({
-          taskId,
-          status: "awaiting_approval",
-          message: "Waiting for your owner to click Approve above chat before controlling their home computer.",
-        });
+          {
+            frameStateByTarget: ctx.frameStateByTarget,
+            pendingFrames: ctx.pendingFrames,
+            onSideEffect: ctx.onSideEffect,
+          },
+        );
+        if (ran.unchangedNote) ctx.onUnchangedNote?.(ran.unchangedNote);
+        return ran.toolResult;
       }
 
-      try {
-        const res = await callComputeBridge(computeConfig, {
-          account: owner,
-          agentId,
-          timeoutMs: 75_000,
-          payload: {
-            action: "computer_action",
-            targetKind,
-            targetId,
-            desktopAction: parsedAction.action,
-            ...(imageWidth ? { imageWidth } : {}),
-            ...(imageHeight ? { imageHeight } : {}),
-            captureAfter,
-          },
-        });
-        if (res.status !== 200 || res.body.ok !== true) {
-          return JSON.stringify(res.body);
-        }
-        ctx.onSideEffect?.();
-        const rawShot =
-          res.body.screenshot && typeof res.body.screenshot === "object" && !Array.isArray(res.body.screenshot)
-            ? (res.body.screenshot as Record<string, unknown>)
-            : null;
-        const frame = rawShot ? extractScreenFrame(rawShot, targetId, targetKind) : null;
-        if (frame) ctx.pendingFrames?.push(frame);
-        return JSON.stringify({
-          ok: true,
-          action: parsedAction.action.type,
-          display: res.body.display ?? frame?.display ?? "desktop",
-          ...(typeof res.body.mappedX === "number" ? { mappedX: res.body.mappedX } : {}),
-          ...(typeof res.body.mappedY === "number" ? { mappedY: res.body.mappedY } : {}),
-          ...(frame
-            ? {
-                captured: true,
-                screenWidth: frame.screenWidth,
-                screenHeight: frame.screenHeight,
-                imageWidth: frame.imageWidth,
-                imageHeight: frame.imageHeight,
-                ...(frame.activeWindow ? { activeWindow: frame.activeWindow } : {}),
-              }
-            : {}),
-          ...(typeof res.body.captureWarning === "string" ? { captureWarning: res.body.captureWarning } : {}),
-        });
-      } catch (error) {
-        return `error: failed to drive screen (${String(error)})`;
-      }
+      const captureAfter = args.captureAfter !== false;
+      const ran = await this.executeComputeScreenTool(
+        owner,
+        {
+          kind: "computer_action",
+          targetId,
+          targetKind,
+          steps,
+          ...(imageWidth ? { imageWidth } : {}),
+          ...(imageHeight ? { imageHeight } : {}),
+          captureAfter,
+          ...(waitAfterMs !== undefined ? { waitAfterMs } : {}),
+        },
+        {
+          frameStateByTarget: ctx.frameStateByTarget,
+          pendingFrames: ctx.pendingFrames,
+          onSideEffect: ctx.onSideEffect,
+        },
+      );
+      if (ran.unchangedNote) ctx.onUnchangedNote?.(ran.unchangedNote);
+      return ran.toolResult;
     }
 
     if (call.function.name === "delegate_coding_agent") {
@@ -4282,6 +5002,7 @@ export class LiteAgent extends DurableObject<Env> {
       : [];
     const searchBudget = { remaining: MAX_SEARCHES_PER_TURN, limit: MAX_SEARCHES_PER_TURN };
     const pendingActions: MessageAction[] = [];
+    const frameStateByTarget: Record<string, TargetFrameState> = {};
     let latestScreenFrame: CapturedScreenFrame | null = null;
     let usedScreenTools = false;
     let latestBilling: ManagedBillingReceipt | undefined;
@@ -4333,6 +5054,7 @@ export class LiteAgent extends DurableObject<Env> {
       const nextMaxRounds = usedScreenTools ? MAX_CUA_TOOL_ROUNDS : MAX_TOOL_ROUNDS;
       const isLastToolRound = round === nextMaxRounds - 1;
       const roundFrames: CapturedScreenFrame[] = [];
+      let roundUnchangedNote: string | undefined;
       const runOneTool = (call: ToolCall) => this.runTool(owner, call, {
         sessionId: ctx.sessionId,
         provider,
@@ -4347,6 +5069,10 @@ export class LiteAgent extends DurableObject<Env> {
         searchBudget,
         pendingActions,
         pendingFrames: roundFrames,
+        frameStateByTarget,
+        onUnchangedNote: (note) => {
+          roundUnchangedNote = note;
+        },
         onBilling: (b) => {
           latestBilling = mergeBillingReceipt(latestBilling, b);
         },
@@ -4376,7 +5102,9 @@ export class LiteAgent extends DurableObject<Env> {
       if (roundFrames.length > 0) {
         latestScreenFrame = roundFrames[roundFrames.length - 1];
         removeStaleVisionFramesInMessages(messages);
-        messages.push(buildVisionFrameMessage(latestScreenFrame));
+        messages.push(
+          buildVisionFrameMessage(latestScreenFrame, roundUnchangedNote ? { unchangedNote: roundUnchangedNote } : undefined),
+        );
       } else if (choice.toolCalls.some((c) => c.function.name === "drive_screen")) {
         latestScreenFrame = null;
       }
@@ -4719,7 +5447,7 @@ export class LiteAgent extends DurableObject<Env> {
       .toArray()[0]?.next_run_at;
     const nextTaskResume = this.sql
       .exec<{ next_resume_at: number }>(
-        `SELECT MIN(resume_at) AS next_resume_at FROM tasks WHERE status = 'running' AND resume_at IS NOT NULL`,
+        `SELECT MIN(resume_at) AS next_resume_at FROM tasks WHERE status IN ('running', 'queued') AND resume_at IS NOT NULL`,
       )
       .toArray()[0]?.next_resume_at;
     const nextProactive = this.nextProactiveWakeMs();
@@ -6155,18 +6883,19 @@ export class LiteAgent extends DurableObject<Env> {
     if (!owner) return;
     const now = Date.now();
     const dueTasks = this.sql
-      .exec<{ id: string; session_id: string; title: string; state_json: string | null }>(
-        `SELECT id, session_id, title, state_json FROM tasks WHERE status = 'running' AND resume_at IS NOT NULL AND resume_at <= ? ORDER BY resume_at ASC LIMIT 2`,
+      .exec<{ id: string; session_id: string; title: string; status: TaskStatus; state_json: string | null }>(
+        `SELECT id, session_id, title, status, state_json FROM tasks WHERE status IN ('running', 'queued') AND resume_at IS NOT NULL AND resume_at <= ? ORDER BY resume_at ASC LIMIT 2`,
         now,
       )
       .toArray();
     if (dueTasks.length > 0) {
       const provider = this.resolveProviders(owner, this.ownKey())[0];
       for (const task of dueTasks) {
+        if (this.runningTasks.has(task.id)) continue;
         const ckpt = parseTaskCheckpoint(task.state_json);
-        if (!provider || !ckpt) {
+        if (!provider || (task.status === "running" && !ckpt)) {
           this.sql.exec(
-            `UPDATE tasks SET status = 'failed', result = ?, state_json = NULL, progress_text = NULL, resume_at = NULL, updated_at = ? WHERE id = ? AND status = 'running'`,
+            `UPDATE tasks SET status = 'failed', result = ?, state_json = NULL, progress_text = NULL, preview_data_url = NULL, resume_at = NULL, updated_at = ? WHERE id = ? AND status IN ('running', 'queued')`,
             provider ? "checkpoint_corrupted" : "no_model_configured",
             new Date().toISOString(),
             task.id,
@@ -6179,7 +6908,7 @@ export class LiteAgent extends DurableObject<Env> {
         }
         this.sql.exec(`UPDATE tasks SET resume_at = ? WHERE id = ?`, now + TASK_LEASE_MS, task.id);
         try {
-          await this.executeBackgroundTask(task.id, provider, ckpt.allowWebSearch, ckpt.allowCompute);
+          await this.executeBackgroundTask(task.id, provider, ckpt?.allowWebSearch ?? true, ckpt?.allowCompute ?? true);
         } catch (error) {
           console.warn(JSON.stringify({ event: "lite_durable_task_alarm_failed", taskId: task.id, error: String(error) }));
         }
@@ -7004,17 +7733,25 @@ async function route(request: Request, env: Env): Promise<Response> {
 
   if (parts[3] === "tasks") {
     if (parts.length === 4 && method === "GET") {
-      return json(200, { tasks: await agent.listTasks(owner) });
+      return json(200, { tasks: await agent.listTasks(owner), cuaGrants: await agent.listCuaGrants(owner) });
     }
     const taskId = parts[4] ?? "";
     if (!OBJECT_ID.test(taskId)) throw new HttpError(404, "task_not_found");
     if (parts.length === 6 && parts[5] === "approve" && method === "POST") {
       const approved = input.approved === true;
-      return json(200, { task: await agent.approveTask(owner, taskId, approved) });
+      const grantMode = input.grantMode === "session_10m" ? "session_10m" : "once";
+      const task = await agent.approveTask(owner, taskId, approved, grantMode);
+      return json(200, { task, cuaGrants: await agent.listCuaGrants(owner) });
     }
     if (parts.length === 6 && parts[5] === "cancel" && method === "POST") {
       return json(200, { task: await agent.cancelTask(owner, taskId) });
     }
+  }
+
+  if (parts[3] === "cua-grants" && parts.length === 6 && parts[5] === "revoke" && method === "POST") {
+    const targetId = parts[4] ?? "";
+    if (!ANY_UUID.test(targetId)) throw new HttpError(404, "target_not_found");
+    return json(200, await agent.revokeCuaGrant(owner, targetId));
   }
 
   if (parts[3] === "sessions") {

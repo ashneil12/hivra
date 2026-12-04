@@ -61,7 +61,9 @@ export function useModalBehavior(open: boolean, onClose: () => void, containerRe
     window.addEventListener("keydown", onKey);
     return () => {
       window.removeEventListener("keydown", onKey);
-      prevFocus?.focus();
+      if (prevFocus && prevFocus.isConnected) {
+        prevFocus.focus();
+      }
     };
   }, [open, containerRef]);
 }

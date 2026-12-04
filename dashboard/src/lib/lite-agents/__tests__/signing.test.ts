@@ -45,6 +45,9 @@ describe("lite worker signing", () => {
     expect(isAllowedLiteRoute("DELETE", `/v1/agents/${AGENT}/watches/${SESSION}`)).toBe(true);
     expect(isAllowedLiteRoute("POST", `/v1/agents/${AGENT}/watches/${SESSION}/check`)).toBe(true);
     expect(isAllowedLiteRoute("POST", `/v1/agents/${AGENT}/proactive/check`)).toBe(true);
+    expect(isAllowedLiteRoute("POST", `/v1/agents/${AGENT}/cua-grants/${SESSION}/revoke`)).toBe(true);
+    expect(isAllowedLiteRoute("GET", `/v1/agents/${AGENT}/cua-grants/${SESSION}/revoke`)).toBe(false);
+    expect(isAllowedLiteRoute("POST", `/v1/agents/${AGENT}/cua-grants/not-a-uuid/revoke`)).toBe(false);
     expect(isAllowedLiteRoute("GET", `/v1/agents/${AGENT}/watches?maxActiveWatches=99`)).toBe(false);
     expect(isAllowedLiteRoute("DELETE", `/v1/agents/${AGENT}/proactive/check`)).toBe(false);
     expect(isAllowedLiteRoute("GET", `/v1/agents/${AGENT}/watches/${SESSION}/check`)).toBe(false);

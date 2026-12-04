@@ -1913,4 +1913,147 @@ describe("LiteAgentApp", () => {
     expect(await screen.findByRole("button", { name: "View screen.jpg" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "View evil.jpg" })).not.toBeInTheDocument();
   });
+
+  it("supports Allow 10 min home CUA pass, live preview lightbox, 1-click Stop revocation, and collapsed multi-task strip", async () => {
+    const HOME_ID = "22222222-2222-4222-8222-222222222222";
+    const fakeJpeg = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q==";
+    const futureExpiry = new Date(Date.now() + 580_000).toISOString();
+    let granted = false;
+    let revoked = false;
+    const postedBodies: Array<{ url: string; body: unknown }> = [];
+
+    const agentFixture = {
+      id: AGENT_ID,
+      name: "Pip",
+      persona: "Helpful personal assistant.",
+      vibe: "default",
+      modelProvider: "managed",
+      preferredModel: "deepseek-v4-1-flash",
+      hasOwnKey: false,
+      webSearch: true,
+      proactiveMode: "on",
+      proactiveStatus: null,
+      sharedMemoryConnected: false,
+      compute: {
+        canUseHomeComputer: true,
+        canUseCloudSandbox: true,
+        targets: [{ id: HOME_ID, kind: "home_computer", name: "Ash's Mac", online: true, status: "online" }],
+      },
+      sessions: [{ id: SESSION_ID, title: "Desktop workflow", updatedAt: "2026-12-04T21:00:00Z" }],
+      channels: { telegramConnected: false, whatsappConnected: false, discordConnected: false, webhookConnected: false },
+      notes: [],
+    };
+
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = init?.method ?? "GET";
+      if (url.endsWith("/api/lite-agents/me")) {
+        return jsonResponse({
+          agents: [{ id: AGENT_ID, name: "Pip", createdAt: "2026-12-02T00:00:00Z", avatarUrl: null }],
+          allowance: { day: "2026-12-04", used: 1, limit: 20 },
+          limits: { maxAgents: 1, maxSessions: 256 },
+          modelsConfigured: true,
+        });
+      }
+      if (url.endsWith("/api/lite-agents/models")) {
+        return jsonResponse({
+          managedDefaultModel: "deepseek-v4-1-flash",
+          managedModels: [{ id: "deepseek-v4-1-flash", label: "DeepSeek V4.1 Flash", recommended: true }],
+          codex: { connected: false, needsReconnect: false, defaultModel: "gpt-6.2-sol", models: [] },
+        });
+      }
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}`)) return jsonResponse({ agent: agentFixture });
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}/tasks`) && method === "GET") {
+        return jsonResponse({
+          tasks: granted
+            ? [
+                {
+                  id: "task-cua-1",
+                  sessionId: SESSION_ID,
+                  title: "Open Linear inbox",
+                  status: "running",
+                  approvalSummary: null,
+                  progressText: "Opening linear.app · step 2",
+                  previewImageUrl: fakeJpeg,
+                  result: null,
+                },
+                {
+                  id: "task-bg-2",
+                  sessionId: SESSION_ID,
+                  title: "Check GitHub PRs",
+                  status: "running",
+                  approvalSummary: null,
+                  progressText: "Searching PRs · step 1",
+                  previewImageUrl: "https://evil.example/nope.png",
+                  result: null,
+                },
+              ]
+            : [
+                {
+                  id: "task-cua-1",
+                  sessionId: SESSION_ID,
+                  title: "Open Linear inbox",
+                  status: "awaiting_approval",
+                  approvalSummary: "Click (420, 80) on your computer and take a screenshot afterward",
+                  approvalKind: "home_cua",
+                  approvalTargetId: HOME_ID,
+                  progressText: "Open Linear inbox",
+                  previewImageUrl: fakeJpeg,
+                  result: null,
+                },
+              ],
+          cuaGrants:
+            granted && !revoked
+              ? [{ targetId: HOME_ID, sessionId: SESSION_ID, expiresAt: futureExpiry, remainingMs: 580_000 }]
+              : [],
+        });
+      }
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}/tasks/task-cua-1/approve`) && method === "POST") {
+        postedBodies.push({ url, body: init?.body ? JSON.parse(String(init.body)) : null });
+        granted = true;
+        return jsonResponse({
+          task: { id: "task-cua-1", status: "queued" },
+          cuaGrants: [{ targetId: HOME_ID, sessionId: SESSION_ID, expiresAt: futureExpiry, remainingMs: 580_000 }],
+        });
+      }
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}/cua-grants/${HOME_ID}/revoke`) && method === "POST") {
+        postedBodies.push({ url, body: init?.body ? JSON.parse(String(init.body)) : null });
+        revoked = true;
+        return jsonResponse({ revoked: true, tasks: [], cuaGrants: [] });
+      }
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}/schedules`)) return jsonResponse({ schedules: [], usedToday: 0, dailyLimit: 3 });
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}/watches`)) return jsonResponse({ watches: [], limits: { maxActive: 1, minIntervalMinutes: 1440 } });
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}/sessions/${SESSION_ID}`)) return jsonResponse({ messages: [] });
+      if (url.includes("/api/composio/")) return jsonResponse({ configured: false, hasKey: false, keyPreview: null, connectedApps: [], items: [] });
+      if (url.includes("/api/pwa/push/config")) return jsonResponse({ success: true, data: { enabled: false, subscribedCount: 0, endpoints: [] } });
+      return jsonResponse({});
+    }) as unknown as typeof fetch;
+
+    render(<LiteAgentApp />);
+
+    const allow10mBtn = await screen.findByRole("button", { name: /Allow 10 min/i });
+    expect(screen.getByRole("button", { name: /^Once$/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Deny$/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Inspect live desktop preview for Open Linear inbox/i })).toBeInTheDocument();
+
+    fireEvent.click(allow10mBtn);
+
+    expect(await screen.findByText(/Screen control active on/i)).toBeInTheDocument();
+    expect(screen.getByText(/10m left/i)).toBeInTheDocument();
+    expect(screen.getByText("2 tasks running")).toBeInTheDocument();
+    expect(postedBodies[0]).toEqual({
+      url: `/api/lite-agents/agents/${AGENT_ID}/tasks/task-cua-1/approve`,
+      body: { approved: true, grantMode: "session_10m" },
+    });
+
+    const detailsBtn = screen.getByRole("button", { name: /Details/i });
+    expect(detailsBtn).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(detailsBtn);
+    expect(screen.getByText("Check GitHub PRs")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Inspect live desktop preview for Check GitHub PRs/i })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Stop screen control on Ash's Mac/i }));
+    await waitFor(() => expect(screen.queryByText(/Screen control active on/i)).not.toBeInTheDocument());
+    expect(postedBodies[1]?.url).toBe(`/api/lite-agents/agents/${AGENT_ID}/cua-grants/${HOME_ID}/revoke`);
+  });
 });

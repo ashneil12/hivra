@@ -3601,3 +3601,351 @@ test('see_screen and drive_screen on home_computer require owner Approve and web
   assert.ok(!webhookToolNames.includes('see_screen'));
   assert.ok(!webhookToolNames.includes('drive_screen'));
 });
+
+test('background home CUA pauses in-task, resumes smoothly under Allow 10 min pass with batched steps and auto-dimensions, and revokes immediately', async (t) => {
+  const HOME_ID = '22222222-2222-4222-8222-222222222222';
+  const frame1 = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q==';
+  const frame2 = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q==';
+  const computePayloads = [];
+  let bgRound = 0;
+
+  const { call } = await worker(t, {
+    bindings: {
+      LITE_DAILY_MESSAGES: '10',
+      COMPUTE_BRIDGE_URL: 'https://compute.example.test/api/internal/lite-compute',
+    },
+    script: (host, body) => {
+      if (host === 'compute.example.test') {
+        computePayloads.push(body);
+        if (body.action === 'computer_see') {
+          return {
+            status: 200,
+            body: {
+              ok: true,
+              kind: 'home_computer',
+              imageDataUrl: frame1,
+              screenWidth: 1512,
+              screenHeight: 982,
+              imageWidth: 1280,
+              imageHeight: 832,
+              display: 'macos:macos',
+              activeWindow: 'Google Chrome',
+              frameHash: '1111222233334444',
+              bytes: 160,
+            },
+          };
+        }
+        if (body.action === 'computer_action') {
+          return {
+            status: 200,
+            body: {
+              ok: true,
+              kind: 'home_computer',
+              action: 'key',
+              completedSteps: Array.isArray(body.steps) ? body.steps.length : 1,
+              display: 'macos:macos',
+              mappedX: 500,
+              mappedY: 320,
+              screenshot: {
+                imageDataUrl: frame2,
+                screenWidth: 1512,
+                screenHeight: 982,
+                imageWidth: 1280,
+                imageHeight: 832,
+                display: 'macos:macos',
+                activeWindow: 'Linear',
+                frameHash: '5555666677778888',
+                bytes: 160,
+              },
+            },
+          };
+        }
+        return { status: 200, body: { ok: true } };
+      }
+
+      const sys = typeof body.messages?.[0]?.content === 'string' ? body.messages[0].content : '';
+      const isWorker = sys.includes('focused background worker');
+      if (!isWorker) {
+        const hasToolResult = body.messages.some((m) => m.role === 'tool');
+        if (!hasToolResult) {
+          return {
+            status: 200,
+            body: {
+              choices: [{
+                message: {
+                  role: 'assistant',
+                  content: null,
+                  tool_calls: [{
+                    id: 'call_dispatch_cua',
+                    type: 'function',
+                    function: {
+                      name: 'dispatch_task',
+                      arguments: JSON.stringify({
+                        title: 'Check Linear inbox on Mac',
+                        instructions: 'Inspect the Mac screen, navigate to Linear, and report back.',
+                      }),
+                    },
+                  }],
+                },
+              }],
+            },
+          };
+        }
+        return reply('On it. Watching your Mac workflow quietly from the task bar.');
+      }
+
+      bgRound += 1;
+      if (bgRound === 1) {
+        return {
+          status: 200,
+          body: {
+            choices: [{
+              message: {
+                role: 'assistant',
+                content: null,
+                tool_calls: [{
+                  id: 'call_bg_see',
+                  type: 'function',
+                  function: {
+                    name: 'see_screen',
+                    arguments: JSON.stringify({
+                      targetId: HOME_ID,
+                      targetKind: 'home_computer',
+                      reason: 'Inspect browser window on Mac',
+                    }),
+                  },
+                }],
+              },
+            }],
+          },
+        };
+      }
+      if (bgRound === 2) {
+        return {
+          status: 200,
+          body: {
+            choices: [{
+              message: {
+                role: 'assistant',
+                content: null,
+                tool_calls: [{
+                  id: 'call_bg_drive',
+                  type: 'function',
+                  function: {
+                    name: 'drive_screen',
+                    arguments: JSON.stringify({
+                      targetId: HOME_ID,
+                      targetKind: 'home_computer',
+                      steps: [
+                        { type: 'click', x: 420, y: 80 },
+                        { type: 'type', text: 'https://linear.app' },
+                        { type: 'key', keys: 'Return' },
+                      ],
+                      reason: 'Open Linear in Chrome',
+                    }),
+                  },
+                }],
+              },
+            }],
+          },
+        };
+      }
+      const lastTool = [...body.messages].reverse().find((m) => m.role === 'tool');
+      assert.match(lastTool.content, /"screenChanged":true/);
+      assert.match(lastTool.content, /"completedSteps":3/);
+      return reply('Opened Linear on your Mac — inbox is clear.');
+    },
+  });
+
+  const { agentId, sessionId } = await agentWithSession(call);
+  const sendRes = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, {
+    content: 'Open Linear on my Mac and check my inbox',
+  });
+  assert.equal(sendRes.status, 200);
+  await new Promise((r) => setTimeout(r, 120));
+
+  assert.equal(computePayloads.length, 0);
+  const beforeApprove = await call('user_alice', 'GET', `/v1/agents/${agentId}/tasks`);
+  assert.equal(beforeApprove.status, 200);
+  assert.equal(beforeApprove.body.tasks.length, 1);
+  assert.equal(beforeApprove.body.cuaGrants.length, 0);
+  const paused = beforeApprove.body.tasks[0];
+  assert.equal(paused.status, 'awaiting_approval');
+  assert.equal(paused.approvalKind, 'home_cua');
+  assert.equal(paused.approvalTargetId, HOME_ID);
+
+  const msgsWhilePaused = await call('user_alice', 'GET', `/v1/agents/${agentId}/sessions/${sessionId}`);
+  assert.equal(msgsWhilePaused.body.messages.filter((m) => m.role === 'assistant').length, 1);
+
+  const approved = await call('user_alice', 'POST', `/v1/agents/${agentId}/tasks/${paused.id}/approve`, {
+    approved: true,
+    grantMode: 'session_10m',
+  });
+  assert.equal(approved.status, 200);
+  assert.equal(approved.body.cuaGrants.length, 1);
+  assert.equal(approved.body.cuaGrants[0].targetId, HOME_ID);
+
+  await new Promise((r) => setTimeout(r, 180));
+
+  assert.equal(computePayloads.length, 2);
+  assert.equal(computePayloads[0].action, 'computer_see');
+  assert.equal(computePayloads[0].ownerApproved, true);
+  assert.equal(computePayloads[1].action, 'computer_action');
+  assert.equal(computePayloads[1].ownerApproved, true);
+  assert.equal(computePayloads[1].steps.length, 3);
+  assert.equal(computePayloads[1].imageWidth, 1280);
+  assert.equal(computePayloads[1].imageHeight, 832);
+
+  const afterDone = await call('user_alice', 'GET', `/v1/agents/${agentId}/tasks`);
+  assert.equal(afterDone.body.tasks.length, 1);
+  assert.equal(afterDone.body.tasks[0].status, 'completed');
+  assert.equal(afterDone.body.tasks[0].previewImageUrl, null, 'preview image clears after completion');
+  assert.equal(afterDone.body.cuaGrants.length, 1);
+
+  const msgsAfter = await call('user_alice', 'GET', `/v1/agents/${agentId}/sessions/${sessionId}`);
+  const assistantMsgs = msgsAfter.body.messages.filter((m) => m.role === 'assistant');
+  assert.equal(assistantMsgs.length, 2);
+  assert.match(assistantMsgs[1].content, /Opened Linear on your Mac/);
+  assert.equal(assistantMsgs[1].attachments?.[0]?.dataUrl, frame2);
+
+  const revoked = await call('user_alice', 'POST', `/v1/agents/${agentId}/cua-grants/${HOME_ID}/revoke`, {});
+  assert.equal(revoked.status, 200);
+  assert.equal(revoked.body.revoked, true);
+  assert.equal(revoked.body.cuaGrants.length, 0);
+});
+
+test('Once approval on a multi-step home CUA task runs one step then re-pauses without granting a 10m pass', async (t) => {
+  const HOME_ID = '33333333-3333-4333-8333-333333333333';
+  const frame1 = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q==';
+  let bgRound = 0;
+
+  const { call } = await worker(t, {
+    bindings: {
+      LITE_DAILY_MESSAGES: '10',
+      COMPUTE_BRIDGE_URL: 'https://compute.example.test/api/internal/lite-compute',
+    },
+    script: (host, body) => {
+      if (host === 'compute.example.test') {
+        if (body.action === 'computer_see') {
+          return {
+            status: 200,
+            body: {
+              ok: true,
+              kind: 'home_computer',
+              imageDataUrl: frame1,
+              screenWidth: 1440,
+              screenHeight: 900,
+              imageWidth: 1280,
+              imageHeight: 800,
+              display: 'macos:macos',
+              frameHash: 'aaaa1111bbbb2222',
+              bytes: 160,
+            },
+          };
+        }
+        return { status: 200, body: { ok: true } };
+      }
+
+      const sys = typeof body.messages?.[0]?.content === 'string' ? body.messages[0].content : '';
+      if (!sys.includes('focused background worker')) {
+        if (!body.messages.some((m) => m.role === 'tool')) {
+          return {
+            status: 200,
+            body: {
+              choices: [{
+                message: {
+                  role: 'assistant',
+                  content: null,
+                  tool_calls: [{
+                    id: 'call_dispatch_once',
+                    type: 'function',
+                    function: {
+                      name: 'dispatch_task',
+                      arguments: JSON.stringify({
+                        title: 'Two-step Mac check',
+                        instructions: 'See screen then click button.',
+                      }),
+                    },
+                  }],
+                },
+              }],
+            },
+          };
+        }
+        return reply('Started.');
+      }
+      bgRound += 1;
+      if (bgRound === 1) {
+        return {
+          status: 200,
+          body: {
+            choices: [{
+              message: {
+                role: 'assistant',
+                content: null,
+                tool_calls: [{
+                  id: 'call_see_once',
+                  type: 'function',
+                  function: {
+                    name: 'see_screen',
+                    arguments: JSON.stringify({ targetId: HOME_ID, targetKind: 'home_computer' }),
+                  },
+                }],
+              },
+            }],
+          },
+        };
+      }
+      return {
+        status: 200,
+        body: {
+          choices: [{
+            message: {
+              role: 'assistant',
+              content: null,
+              tool_calls: [{
+                id: 'call_click_once',
+                type: 'function',
+                function: {
+                  name: 'drive_screen',
+                  arguments: JSON.stringify({
+                    targetId: HOME_ID,
+                    targetKind: 'home_computer',
+                    action: 'click',
+                    x: 100,
+                    y: 200,
+                  }),
+                },
+              }],
+            },
+          }],
+        },
+      };
+    },
+  });
+
+  const { agentId, sessionId } = await agentWithSession(call);
+  await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, {
+    content: 'Check my Mac then click',
+  });
+  await new Promise((r) => setTimeout(r, 120));
+
+  const t1 = (await call('user_alice', 'GET', `/v1/agents/${agentId}/tasks`)).body.tasks[0];
+  assert.equal(t1.status, 'awaiting_approval');
+
+  const approveOnce = await call('user_alice', 'POST', `/v1/agents/${agentId}/tasks/${t1.id}/approve`, {
+    approved: true,
+    grantMode: 'once',
+  });
+  assert.equal(approveOnce.status, 200);
+  assert.equal(approveOnce.body.cuaGrants.length, 0);
+  await new Promise((r) => setTimeout(r, 150));
+
+  const t2Res = await call('user_alice', 'GET', `/v1/agents/${agentId}/tasks`);
+  assert.equal(t2Res.body.tasks.length, 1, 'still one single task, no duplicate cards');
+  assert.equal(t2Res.body.tasks[0].id, t1.id);
+  assert.equal(t2Res.body.tasks[0].status, 'awaiting_approval');
+  assert.match(t2Res.body.tasks[0].approvalSummary, /Click \(100, 200\)/);
+  assert.equal(t2Res.body.tasks[0].previewImageUrl, frame1, 'keeps live preview thumbnail while paused');
+  assert.equal(t2Res.body.cuaGrants.length, 0);
+});

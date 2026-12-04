@@ -58,6 +58,7 @@ export function liteSignatureHeaders(
 }
 
 const ID = "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
+const ANY_UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 
 /**
  * The Worker routes a browser may reach through Hivra, by method. Anything else
@@ -75,6 +76,7 @@ const ALLOWED: Array<[method: string, pattern: RegExp]> = [
   ["POST", new RegExp(`^/v1/agents/${ID}/sessions/${ID}/(?:(?:managed|own-key)-)?messages$`)],
   ["GET", new RegExp(`^/v1/agents/${ID}/tasks$`)],
   ["POST", new RegExp(`^/v1/agents/${ID}/tasks/${ID}/(?:approve|cancel)$`)],
+  ["POST", new RegExp(`^/v1/agents/${ID}/cua-grants/${ANY_UUID}/revoke$`, "i")],
   ["GET", new RegExp(`^/v1/agents/${ID}/schedules$`)],
   ["POST", new RegExp(`^/v1/agents/${ID}/schedules$`)],
   ["PATCH", new RegExp(`^/v1/agents/${ID}/schedules/${ID}$`)],

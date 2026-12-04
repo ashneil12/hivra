@@ -123,6 +123,7 @@ export async function POST(request: Request) {
         targetKind: body.targetKind,
         targetId,
         maxWidth: body.maxWidth,
+        region: body.region,
         ownerApproved: body.ownerApproved,
       });
       return noStoreJson(res, res.ok ? 200 : res.status);
@@ -135,9 +136,11 @@ export async function POST(request: Request) {
         targetKind: body.targetKind,
         targetId,
         action: body.desktopAction,
+        steps: body.steps,
         imageWidth: body.imageWidth,
         imageHeight: body.imageHeight,
         captureAfter: body.captureAfter,
+        waitAfterMs: body.waitAfterMs,
         maxWidth: body.maxWidth,
         ownerApproved: body.ownerApproved,
       });
