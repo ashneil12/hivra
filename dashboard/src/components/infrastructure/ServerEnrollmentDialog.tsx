@@ -3,6 +3,7 @@
 import { AlertTriangle, ArrowRight, CheckCircle2, ExternalLink, KeyRound, Loader2, RefreshCw, SquareTerminal, X } from "lucide-react";
 import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { useLatestRef } from "@/hooks/primitives";
 
 import { pollWhenVisible } from "@/lib/poll-when-visible";
 import { InfrastructureApiError } from "@/lib/infrastructure/client";
@@ -163,10 +164,8 @@ export function ServerEnrollmentDialog({
   const phase = state.kind === "ready" ? state.enrollment.phase : null;
   // Read through refs: the page passes new inline callbacks on every render, and
   // those must not restart the poll (or abort its request).
-  const onChangedRef = useRef(onChanged);
-  const onConnectionsChangedRef = useRef(onConnectionsChanged);
-  useEffect(() => { onChangedRef.current = onChanged; }, [onChanged]);
-  useEffect(() => { onConnectionsChangedRef.current = onConnectionsChanged; }, [onConnectionsChanged]);
+  const onChangedRef = useLatestRef(onChanged);
+  const onConnectionsChangedRef = useLatestRef(onConnectionsChanged);
   useEffect(() => {
     if (!enrollmentId || (phase !== "issued" && phase !== "reported")) return;
     const controller = new AbortController();
@@ -186,7 +185,7 @@ export function ServerEnrollmentDialog({
       controller.abort();
       window.clearInterval(timer);
     };
-  }, [enrollmentId, phase]);
+  }, [enrollmentId, phase, onChangedRef, onConnectionsChangedRef]);
 
   async function renew() {
     if (state.kind !== "ready") return;

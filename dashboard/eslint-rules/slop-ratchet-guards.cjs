@@ -11,8 +11,8 @@ const DEFAULT_BASELINE_PATH = path.join(
 );
 
 const SERVER_ONLY_IMPORT_RE =
-  /^@\/lib\/(?:services|hetzner|proxmox|server)(?:\/|$)|^@\/lib\/supabase\/admin$/;
-const UI_ONLY_IMPORT_RE = /^(?:react|react-dom|next\/navigation)(?:\/|$)|^@\/components\//;
+  /^@\/lib\/(?:services|hetzner|proxmox|server|recovery|ops)(?:\/|$)|^@\/lib\/supabase\/admin$/;
+const UI_ONLY_IMPORT_RE = /^(?:react|react-dom|next\/navigation)(?:\/|$)|^@\/(?:components|hooks)\//;
 const RAW_TIMER_NAMES = new Set([
   "setTimeout",
   "setInterval",
@@ -46,15 +46,24 @@ function normalizeRelPath(filename) {
 }
 
 function isTypeOnlyImportDeclaration(node) {
-  if (node.importKind === "type") return true;
+  if (node.importKind === "type" || node.exportKind === "type") return true;
   if (
     Array.isArray(node.specifiers) &&
     node.specifiers.length > 0 &&
-    node.specifiers.every((s) => s.importKind === "type")
+    node.specifiers.every((s) => s.importKind === "type" || s.exportKind === "type")
   ) {
     return true;
   }
   return false;
+}
+
+function getLiteralString(node) {
+  if (!node) return null;
+  if (node.type === "Literal" && typeof node.value === "string") return node.value;
+  if (node.type === "TemplateLiteral" && node.expressions.length === 0) {
+    return node.quasis[0]?.value?.cooked ?? null;
+  }
+  return null;
 }
 
 function getCeiling(context, category) {
@@ -74,25 +83,39 @@ const noServerImportInClient = {
     type: "problem",
     docs: {
       description:
-        "Disallow runtime imports of server-only modules from client components or client libs",
+        "Disallow runtime imports or re-exports of server-only modules from client components, hooks, or client libs",
     },
     schema: [],
   },
   create(context) {
+    function checkSource(node, source) {
+      if (typeof source !== "string") return;
+      if (SERVER_ONLY_IMPORT_RE.test(source)) {
+        context.report({
+          node,
+          message:
+            'Client code must not runtime-import server module "' +
+            source +
+            '". Call an API route or use "import type" / move shared pure helpers out of server modules.',
+        });
+      }
+    }
+
     return {
       ImportDeclaration(node) {
-        const source = node.source?.value;
-        if (typeof source !== "string") return;
         if (isTypeOnlyImportDeclaration(node)) return;
-        if (SERVER_ONLY_IMPORT_RE.test(source)) {
-          context.report({
-            node,
-            message:
-              'Client code must not runtime-import server module "' +
-              source +
-              '". Call an API route or use "import type" / move shared pure helpers out of server modules.',
-          });
-        }
+        checkSource(node, node.source?.value);
+      },
+      ExportNamedDeclaration(node) {
+        if (!node.source || isTypeOnlyImportDeclaration(node)) return;
+        checkSource(node, node.source.value);
+      },
+      ExportAllDeclaration(node) {
+        if (node.exportKind === "type") return;
+        checkSource(node, node.source?.value);
+      },
+      ImportExpression(node) {
+        checkSource(node, getLiteralString(node.source));
       },
     };
   },
@@ -103,25 +126,39 @@ const noUiImportInServices = {
     type: "problem",
     docs: {
       description:
-        "Disallow runtime imports of React/UI modules inside backend services or API routes",
+        "Disallow runtime imports of React/UI modules inside backend services, billing, infra, recovery, ops, or API routes",
     },
     schema: [],
   },
   create(context) {
+    function checkSource(node, source) {
+      if (typeof source !== "string") return;
+      if (UI_ONLY_IMPORT_RE.test(source)) {
+        context.report({
+          node,
+          message:
+            'Server service/API code must not runtime-import UI module "' +
+            source +
+            '". Keep server orchestration pure and decoupled from React UI.',
+        });
+      }
+    }
+
     return {
       ImportDeclaration(node) {
-        const source = node.source?.value;
-        if (typeof source !== "string") return;
         if (isTypeOnlyImportDeclaration(node)) return;
-        if (UI_ONLY_IMPORT_RE.test(source)) {
-          context.report({
-            node,
-            message:
-              'Server service/API code must not runtime-import UI module "' +
-              source +
-              '". Keep server orchestration pure and decoupled from React UI.',
-          });
-        }
+        checkSource(node, node.source?.value);
+      },
+      ExportNamedDeclaration(node) {
+        if (!node.source || isTypeOnlyImportDeclaration(node)) return;
+        checkSource(node, node.source.value);
+      },
+      ExportAllDeclaration(node) {
+        if (node.exportKind === "type") return;
+        checkSource(node, node.source?.value);
+      },
+      ImportExpression(node) {
+        checkSource(node, getLiteralString(node.source));
       },
     };
   },
@@ -150,7 +187,9 @@ function getRawTimerName(node) {
     node.callee.type === "MemberExpression" &&
     !node.callee.computed &&
     node.callee.object.type === "Identifier" &&
-    (node.callee.object.name === "window" || node.callee.object.name === "globalThis") &&
+    (node.callee.object.name === "window" ||
+      node.callee.object.name === "globalThis" ||
+      node.callee.object.name === "self") &&
     node.callee.property.type === "Identifier" &&
     RAW_TIMER_NAMES.has(node.callee.property.name)
   ) {
@@ -164,7 +203,7 @@ const noNewUseEffect = {
     type: "problem",
     docs: {
       description:
-        "Disallow new useEffect calls in product UI beyond the ratcheted file baseline",
+        "Disallow new useEffect calls in product UI and custom hooks beyond the ratcheted file baseline",
     },
     schema: [
       {
@@ -202,7 +241,7 @@ const noNewRawTimers = {
     type: "problem",
     docs: {
       description:
-        "Disallow new raw setTimeout/setInterval/rAF/rIC calls in product UI beyond the ratcheted file baseline",
+        "Disallow new raw setTimeout/setInterval/rAF/rIC calls in product UI and custom hooks beyond the ratcheted file baseline",
     },
     schema: [
       {

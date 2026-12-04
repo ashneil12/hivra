@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useLatestRef } from "@/hooks/primitives";
 import { Loader2, RefreshCw } from "lucide-react";
 import {
   confirmProviderResize,
@@ -68,8 +69,7 @@ export function ProviderResizePanel({ agent, onChanged, onFeedbackChange }: {
   const targetRef = useRef("");
   // Read through a ref: the page passes a new inline onChanged on every render,
   // and load must not be recreated (and re-fetched) because of it.
-  const onChangedRef = useRef(onChanged);
-  useEffect(() => { onChangedRef.current = onChanged; }, [onChanged]);
+  const onChangedRef = useLatestRef(onChanged);
 
   const load = useCallback(async () => {
     try {
@@ -123,7 +123,7 @@ export function ProviderResizePanel({ agent, onChanged, onFeedbackChange }: {
     } finally {
       setLoading(false);
     }
-  }, [agent.id]);
+  }, [agent.id, onChangedRef]);
 
   useEffect(() => {
     void load();
