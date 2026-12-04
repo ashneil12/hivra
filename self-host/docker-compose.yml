@@ -18,12 +18,31 @@ services:
       timeout: 5s
       retries: 20
 
+  migrate:
+    image: ${HIVRA_IMAGE:-ghcr.io/ashneil12/hivra:latest}
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    entrypoint: ["/app/self-host/scripts/run-migrations.sh"]
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGUSER: ${POSTGRES_USER:-postgres}
+      PGDATABASE: ${POSTGRES_DB:-hivra}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    networks:
+      - hivra_net
+
   postgrest:
     image: postgrest/postgrest:v12.2.8
     restart: unless-stopped
     depends_on:
       postgres:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     environment:
       PGRST_DB_URI: postgres://authenticator:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-hivra}
       PGRST_DB_SCHEMAS: public
@@ -40,10 +59,13 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       postgrest:
         condition: service_started
     environment:
       HIVRA_AUTH_MODE: local
+      HIVRA_SKIP_MIGRATIONS: "1"
       NEXT_PUBLIC_HIVRA_AGENTS: "1"
       HIVRA_LOCAL_AVATAR_DIR: /data/avatars
       NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://127.0.0.1:3000}

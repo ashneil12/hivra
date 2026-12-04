@@ -3,6 +3,12 @@ set -euo pipefail
 
 HIVRA_RAW_BASE="${HIVRA_RAW_BASE:-https://raw.githubusercontent.com/ashneil12/hivra/main/self-host}"
 HIVRA_DIR="${HIVRA_DIR:-$HOME/.hivra}"
+HIVRA_PORT_EXPLICIT=0
+HIVRA_DOMAIN_EXPLICIT=0
+HIVRA_IMAGE_EXPLICIT=0
+if [ -n "${HIVRA_PORT:-}" ]; then HIVRA_PORT_EXPLICIT=1; fi
+if [ -n "${HIVRA_DOMAIN:-}" ]; then HIVRA_DOMAIN_EXPLICIT=1; fi
+if [ -n "${HIVRA_IMAGE:-}" ]; then HIVRA_IMAGE_EXPLICIT=1; fi
 HIVRA_PORT="${HIVRA_PORT:-3000}"
 HIVRA_DOMAIN="${HIVRA_DOMAIN:-}"
 HIVRA_IMAGE="${HIVRA_IMAGE:-ghcr.io/ashneil12/hivra:latest}"
@@ -58,16 +64,19 @@ while [ $# -gt 0 ]; do
     --port)
       [ $# -ge 2 ] || die "Missing value for --port"
       HIVRA_PORT="$2"
+      HIVRA_PORT_EXPLICIT=1
       shift 2
       ;;
     --domain)
       [ $# -ge 2 ] || die "Missing value for --domain"
       HIVRA_DOMAIN="$2"
+      HIVRA_DOMAIN_EXPLICIT=1
       shift 2
       ;;
     --image)
       [ $# -ge 2 ] || die "Missing value for --image"
       HIVRA_IMAGE="$2"
+      HIVRA_IMAGE_EXPLICIT=1
       shift 2
       ;;
     --from-source)
@@ -183,7 +192,13 @@ fi
 ENV_FILE="$WORK_DIR/.env"
 
 generate_env_python() {
-  python3 - "$ENV_FILE" "$HIVRA_PORT" "$HIVRA_DOMAIN" "$HIVRA_IMAGE" <<'PYEOF'
+  local py_port=""
+  local py_domain=""
+  local py_image=""
+  if [ "$HIVRA_PORT_EXPLICIT" -eq 1 ]; then py_port="$HIVRA_PORT"; fi
+  if [ "$HIVRA_DOMAIN_EXPLICIT" -eq 1 ]; then py_domain="$HIVRA_DOMAIN"; fi
+  if [ "$HIVRA_IMAGE_EXPLICIT" -eq 1 ]; then py_image="$HIVRA_IMAGE"; fi
+  python3 - "$ENV_FILE" "$py_port" "$py_domain" "$py_image" <<'PYEOF'
 import base64
 import hashlib
 import hmac
@@ -193,8 +208,8 @@ import secrets
 import sys
 import time
 
-env_path, port_raw, domain, image = sys.argv[1], sys.argv[2], sys.argv[3].strip(), sys.argv[4].strip()
-port = int(port_raw)
+env_path, port_raw, domain, image = sys.argv[1], sys.argv[2].strip(), sys.argv[3].strip(), sys.argv[4].strip()
+port = int(port_raw) if port_raw else None
 public_default = "super-secret-jwt-token-with-at-least-32-characters-long"
 
 existing = {}
@@ -241,11 +256,12 @@ if local_jwt == pgrst_secret:
     local_jwt = secrets.token_hex(32)
 
 effective_domain = (domain or existing.get("HIVRA_DOMAIN", "")).strip()
-effective_port = port or existing.get("HIVRA_PORT", "3000")
+effective_port = port if port is not None else int(existing.get("HIVRA_PORT", "3000") or "3000")
+effective_image = image or existing.get("HIVRA_IMAGE") or "ghcr.io/ashneil12/hivra:latest"
 app_url = f"https://{effective_domain}" if effective_domain else f"http://127.0.0.1:{effective_port}"
 merged = dict(existing)
 merged.update({
-    "HIVRA_IMAGE": existing.get("HIVRA_IMAGE") or image,
+    "HIVRA_IMAGE": effective_image,
     "HIVRA_PORT": str(effective_port),
     "HIVRA_BIND_HOST": existing.get("HIVRA_BIND_HOST") or "127.0.0.1",
     "HIVRA_DOMAIN": effective_domain,
@@ -280,8 +296,14 @@ PYEOF
 
 say "Ensuring installation secrets in $ENV_FILE (0600)..."
 if [ "$SECRET_RUNTIME" = "node" ]; then
-  NODE_ARGS=(--out "$ENV_FILE" --port "$HIVRA_PORT" --image "$HIVRA_IMAGE")
-  if [ -n "$HIVRA_DOMAIN" ]; then
+  NODE_ARGS=(--out "$ENV_FILE")
+  if [ "$HIVRA_PORT_EXPLICIT" -eq 1 ]; then
+    NODE_ARGS+=(--port "$HIVRA_PORT")
+  fi
+  if [ "$HIVRA_IMAGE_EXPLICIT" -eq 1 ]; then
+    NODE_ARGS+=(--image "$HIVRA_IMAGE")
+  fi
+  if [ "$HIVRA_DOMAIN_EXPLICIT" -eq 1 ] && [ -n "$HIVRA_DOMAIN" ]; then
     NODE_ARGS+=(--domain "$HIVRA_DOMAIN")
   fi
   node "$SCRIPT_DIR/scripts/generate-secrets.mjs" "${NODE_ARGS[@]}" >/dev/null

@@ -412,24 +412,25 @@ export async function withdrawAllHermesTokensForUser(
   // ────────────────────────────────────────────────────────────────────
   let claimId: string | null = null;
   if (supabaseAdmin) {
+    const claimInsertRow = {
+      user_id: params.userId,
+      status: "in_flight" as const,
+      amount_raw: balance.balanceRaw,
+      recipient,
+      // $HERMESOS rows keep their original shape; a $HIVRA row names its
+      // token so the ledger never reads it as $HermesOS.
+      ...(hivraToken
+        ? {
+            chain: "base",
+            token_symbol: hivraToken.symbol,
+            token_address: hivraToken.address,
+            token_decimals: hivraToken.decimals,
+          }
+        : {}),
+    };
     let { data: claim, error: claimErr } = await supabaseAdmin
       .from("bankr_withdrawals")
-      .insert({
-        user_id: params.userId,
-        status: "in_flight",
-        amount_raw: balance.balanceRaw,
-        recipient,
-        // $HERMESOS rows keep their original shape; a $HIVRA row names its
-        // token so the ledger never reads it as $HermesOS.
-        ...(hivraToken
-          ? {
-              chain: "base",
-              token_symbol: hivraToken.symbol,
-              token_address: hivraToken.address,
-              token_decimals: hivraToken.decimals,
-            }
-          : {}),
-      })
+      .insert(claimInsertRow)
       .select("id")
       .single();
     if (claimErr) {
@@ -469,12 +470,7 @@ export async function withdrawAllHermesTokensForUser(
         if (clearedStale) {
           const retry = await supabaseAdmin
             .from("bankr_withdrawals")
-            .insert({
-              user_id: params.userId,
-              status: "in_flight",
-              amount_raw: balance.balanceRaw,
-              recipient,
-            })
+            .insert(claimInsertRow)
             .select("id")
             .single();
           claim = retry.data;
