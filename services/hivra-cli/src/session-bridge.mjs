@@ -260,6 +260,30 @@ function assertMethodPermitted(method, { homeDir = os.homedir(), env = process.e
   }
 }
 
+const DAEMON_UNAVAILABLE_CODES = new Set([
+  "ENOENT",
+  "ECONNREFUSED",
+  "ENOTSOCK",
+  "ECONNRESET",
+  "EPIPE",
+]);
+
+function isDaemonUnavailableError(err) {
+  return Boolean(err && typeof err.code === "string" && DAEMON_UNAVAILABLE_CODES.has(err.code));
+}
+
+async function requestWithAutoStart(reqOpts, { socketPath, homeDir, env, tier, autoStart }) {
+  try {
+    return await unixHttpRequest({ socketPath, ...reqOpts });
+  } catch (err) {
+    if (!autoStart || !isDaemonUnavailableError(err)) {
+      throw err;
+    }
+    await ensureSessionDaemon({ socketPath, homeDir, env, tier });
+    return await unixHttpRequest({ socketPath, ...reqOpts });
+  }
+}
+
 export async function callSessionApi(
   method,
   params = {},
@@ -275,17 +299,16 @@ export async function callSessionApi(
 ) {
   assertMethodPermitted(method, { homeDir, env, tier });
   const resolvedSocket = socketPath || resolveSessionSocketPath({ homeDir, env });
-  if (autoStart) {
-    await ensureSessionDaemon({ socketPath: resolvedSocket, homeDir, env, tier });
-  }
-  const res = await unixHttpRequest({
-    socketPath: resolvedSocket,
-    method: "POST",
-    reqPath: "/v1/api/call",
-    body: { method, params },
-    token,
-    timeoutMs,
-  });
+  const res = await requestWithAutoStart(
+    {
+      method: "POST",
+      reqPath: "/v1/api/call",
+      body: { method, params },
+      token,
+      timeoutMs,
+    },
+    { socketPath: resolvedSocket, homeDir, env, tier, autoStart },
+  );
   if (res.status >= 400 || (res.body && res.body.ok === false)) {
     const msg = res.body?.error || `Session daemon returned HTTP ${res.status}`;
     const err = new Error(msg);
@@ -304,15 +327,14 @@ export async function listSessionApi({
   autoStart = true,
 } = {}) {
   const resolvedSocket = socketPath || resolveSessionSocketPath({ homeDir, env });
-  if (autoStart) {
-    await ensureSessionDaemon({ socketPath: resolvedSocket, homeDir, env });
-  }
-  const res = await unixHttpRequest({
-    socketPath: resolvedSocket,
-    method: "GET",
-    reqPath: "/v1/api/list",
-    token,
-  });
+  const res = await requestWithAutoStart(
+    {
+      method: "GET",
+      reqPath: "/v1/api/list",
+      token,
+    },
+    { socketPath: resolvedSocket, homeDir, env, autoStart },
+  );
   if (res.status >= 400) {
     throw new Error(res.body?.error || `Session daemon returned HTTP ${res.status}`);
   }
@@ -330,15 +352,14 @@ export async function describeSessionApi(
   } = {},
 ) {
   const resolvedSocket = socketPath || resolveSessionSocketPath({ homeDir, env });
-  if (autoStart) {
-    await ensureSessionDaemon({ socketPath: resolvedSocket, homeDir, env });
-  }
-  const res = await unixHttpRequest({
-    socketPath: resolvedSocket,
-    method: "GET",
-    reqPath: `/v1/api/describe?method=${encodeURIComponent(String(methodName || ""))}`,
-    token,
-  });
+  const res = await requestWithAutoStart(
+    {
+      method: "GET",
+      reqPath: `/v1/api/describe?method=${encodeURIComponent(String(methodName || ""))}`,
+      token,
+    },
+    { socketPath: resolvedSocket, homeDir, env, autoStart },
+  );
   if (res.status >= 400) {
     throw new Error(res.body?.error || `Session daemon returned HTTP ${res.status}`);
   }

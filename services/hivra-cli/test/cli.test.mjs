@@ -2188,3 +2188,37 @@ test("hivra_session_run, hivra_session_manage(wait/clear_done), and hivra_attent
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("session-bridge calls daemon directly in 1 HTTP round trip without preflight /v1/health", async () => {
+  const http = await import("node:http");
+  const { callSessionApi, listSessionApi, describeSessionApi } = await import("../src/session-bridge.mjs");
+
+  const dir = mkdtempSync(path.join(os.tmpdir(), "hivra-1rtt-"));
+  const socketPath = path.join(dir, "sessiond.sock");
+  const seenPaths = [];
+
+  const server = http.createServer((req, res) => {
+    seenPaths.push(req.url);
+    res.writeHead(200, { "Content-Type": "application/json" });
+    if (req.url === "/v1/api/list") {
+      res.end(JSON.stringify({ ok: true, result: { methods: ["session.list"] } }));
+    } else if (req.url?.startsWith("/v1/api/describe")) {
+      res.end(JSON.stringify({ ok: true, result: { name: "session.list" } }));
+    } else {
+      res.end(JSON.stringify({ ok: true, result: { sessions: [] } }));
+    }
+  });
+
+  await new Promise((resolve) => server.listen(socketPath, resolve));
+  try {
+    await callSessionApi("session.list", {}, { socketPath, homeDir: dir, tier: "workspace-coop" });
+    await listSessionApi({ socketPath, homeDir: dir });
+    await describeSessionApi("session.list", { socketPath, homeDir: dir });
+
+    assert.equal(seenPaths.filter((p) => p === "/v1/health").length, 0);
+    assert.deepEqual(seenPaths, ["/v1/api/call", "/v1/api/list", "/v1/api/describe?method=session.list"]);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

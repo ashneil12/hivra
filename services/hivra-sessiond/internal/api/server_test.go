@@ -388,4 +388,10 @@ func TestFilteredRunWaitClearDoneAndCoalescedAttachStream(t *testing.T) {
 	if !sawHello || !sawExit || !strings.Contains(decoded.String(), "STREAM_LINE_1") || !strings.Contains(decoded.String(), "STREAM_LINE_2") {
 		t.Fatalf("attach stream mismatch: hello=%v exit=%v output=%q", sawHello, sawExit, decoded.String())
 	}
+
+	// 5. Direct O(1) session.view lookup
+	viewRes := call("session.view", map[string]any{"session_id": runRes["session_id"]})
+	if viewRes["session_id"] != runRes["session_id"] {
+		t.Fatalf("session.view mismatch: got %+v", viewRes)
+	}
 }

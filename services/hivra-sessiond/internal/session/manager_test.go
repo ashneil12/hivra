@@ -271,3 +271,26 @@ func TestManagerClearDoneInboxPreservesBlockedAndWorking(t *testing.T) {
 		}
 	}
 }
+
+func TestManagerGetSessionViewDirectLookup(t *testing.T) {
+	mgr := NewManager(ManagerConfig{ComputerID: "computer:view-direct"})
+	v1, _, err := mgr.CreateSession(SpawnOptions{
+		Label:   "backend",
+		Command: []string{"/bin/sh", "-c", "sleep 0.1"},
+		Shell:   "none",
+	})
+	if err != nil {
+		t.Fatalf("CreateSession failed: %v", err)
+	}
+	gotByID, err := mgr.GetSessionView(v1.SessionID)
+	if err != nil || gotByID.SessionID != v1.SessionID || gotByID.Label != "backend" {
+		t.Fatalf("GetSessionView by ID failed: view=%+v err=%v", gotByID, err)
+	}
+	gotByLabel, err := mgr.GetSessionView("backend")
+	if err != nil || gotByLabel.SessionID != v1.SessionID {
+		t.Fatalf("GetSessionView by label failed: view=%+v err=%v", gotByLabel, err)
+	}
+	if _, err := mgr.GetSessionView("does-not-exist"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expected ErrNotFound for missing session, got %v", err)
+	}
+}

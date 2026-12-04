@@ -443,6 +443,11 @@ func runTerm(cli *cliClient, args []string) int {
 	case "wait":
 		fs := flag.NewFlagSet("term wait", flag.ContinueOnError)
 		sess := fs.String("s", defaultSess, "Session")
+		showOutput := fs.Bool("output", false, "Print captured output on exit")
+		capLines := fs.Int("lines", 200, "Max trailing lines to capture")
+		grep := fs.String("grep", "", "Case-insensitive substring filter for captured output")
+		ctxLines := fs.Int("context", 0, "Context lines around --grep matches (0-10)")
+		asJSON := fs.Bool("json", false, "JSON output")
 		if err := fs.Parse(rest); err != nil {
 			return exitBadArgs
 		}
@@ -450,12 +455,33 @@ func runTerm(cli *cliClient, args []string) int {
 		if fs.NArg() > 0 {
 			blkTarget = fs.Arg(0)
 		}
-		res, code, err := cli.call("block.wait", map[string]any{"session_id": *sess, "block_id": blkTarget})
+		params := map[string]any{"session_id": *sess, "block_id": blkTarget}
+		if *showOutput || strings.TrimSpace(*grep) != "" || *asJSON {
+			if *capLines > 0 {
+				params["capture_lines"] = *capLines
+			}
+			if strings.TrimSpace(*grep) != "" {
+				params["grep"] = strings.TrimSpace(*grep)
+				params["context_lines"] = *ctxLines
+			}
+		}
+		res, code, err := cli.call("block.wait", params)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "Error:", err)
 			return code
 		}
-		return int(res.(map[string]any)["exit_code"].(float64))
+		resMap := res.(map[string]any)
+		if *asJSON {
+			printJSON(res)
+		} else if *showOutput || strings.TrimSpace(*grep) != "" {
+			if out, ok := resMap["output"].(string); ok && out != "" {
+				fmt.Print(out)
+				if !strings.HasSuffix(out, "\n") {
+					fmt.Println()
+				}
+			}
+		}
+		return int(resMap["exit_code"].(float64))
 
 	case "capture":
 		fs := flag.NewFlagSet("term capture", flag.ContinueOnError)
