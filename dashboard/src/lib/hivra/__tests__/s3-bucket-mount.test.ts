@@ -33,8 +33,8 @@ describe("s3-bucket-mount", () => {
   });
 
   it("keeps credentials strictly in stdin (never in script), verifies pinned rclone SHA-256, and defaults read-only", () => {
-    const accessKeyFixture = "AKIA_TEST_FIXTURE_KEY_001";
-    const secretFixture = "SECRET_TEST_FIXTURE_VALUE_XYZ987";
+    const accessKeyFixture = "demo-key-id-001";
+    const secretFixture = "demo-signing-val-001";
 
     const payload = buildS3BucketMountPayload({
       bucket: "hivra-datasets",
