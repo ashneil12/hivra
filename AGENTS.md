@@ -32,7 +32,7 @@ Owner decision (2026-09-30): copy may call Hivra open source and self-hostable a
 
 - Commit each successfully confirmed fix, feature, or milestone.
 - Work on a branch and use a pull request unless the repository owner has explicitly selected another contribution flow.
-- Never deploy, publish, purchase capacity, or mutate a live environment without explicit authority for that exact target.
+- **End-to-end execution (default):** Once a task is assigned, execute through investigation, implementation, adjacent bug fixes, verification, PR creation, and merging verified PRs into `canary` without pausing to ask for confirmation between steps. Make sensible technical defaults yourself. Still never purchase capacity, publish external releases, or mutate production environments without the owner's go-ahead, and never run Vercel CLI commands from this open-source repository.
 - Every real bug fix should include a regression test unless there is a specific reason it cannot. If a test is not added, write down the reason.
 - Prefer root-cause fixes. Do not hide failures behind retries, fallbacks, or friendlier logging unless diagnosis shows that is the correct fix.
 - Add useful error logging where it helps find the real cause, especially at integration boundaries, but do not treat logging as the fix by itself.
@@ -93,4 +93,4 @@ For dashboard changes, `cd dashboard && npm run verify:plan -- --risk <tiny|norm
 
 ## Plain English
 
-This public repo (`ashneil12/hivra`) is strictly the Apache-2.0 open-source core and self-host stack. Managed SaaS hosting (`hivra.cloud` and `canary.hermesos.cloud`), commercial marketing/billing/token/ops routes, and `HivraMac` live in private `ashneil12/hivra-cloud`. Small changes get small checks; core changes get stronger checks.
+This public repo (`ashneil12/hivra`) is strictly the Apache-2.0 open-source core and self-host stack. Managed SaaS hosting (`hivra.cloud` and `canary.hermesos.cloud`), commercial marketing/billing/token/ops routes, and `HivraMac` live in private `ashneil12/hivra-cloud`. Small changes get small checks; core changes get stronger checks. End substantive agent handoffs with a short conversational Plain English summary paragraph.
