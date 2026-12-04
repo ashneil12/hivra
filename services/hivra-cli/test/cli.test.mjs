@@ -1920,3 +1920,21 @@ test("Rich 1-call hivra_guide, single-RPC hivra_session_run(wait:true), and para
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("detectInstalledTools scans PATH in-process without spawning which, and detectGpuInfo fast-paths Apple Silicon", () => {
+  const binDir = mkdtempSync(path.join(os.tmpdir(), "hivra-path-"));
+  try {
+    const fakeNode = path.join(binDir, "node");
+    const fakeGit = path.join(binDir, "git");
+    writeFileSync(fakeNode, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    writeFileSync(fakeGit, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    const found = detectInstalledTools({ env: { PATH: binDir }, platform: "darwin" });
+    assert.deepEqual(found, ["git", "node"]);
+
+    const gpu = detectGpuInfo({ platform: "darwin", arch: "arm64" });
+    assert.equal(gpu?.vendor, "apple");
+    assert.ok(gpu?.vramGb > 0);
+  } finally {
+    rmSync(binDir, { recursive: true, force: true });
+  }
+});

@@ -1,18 +1,74 @@
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import os from "node:os";
 
 import { detectCodingAgents } from "./agent-installer.mjs";
 import { loadCliConfig, resolveCliDir } from "./config.mjs";
 import { HubClient } from "./hub-client.mjs";
 import { detectGpuInfo, detectInstalledTools, probeLocalLlmRuntimes } from "./local-runtimes.mjs";
-import { detectMutagen } from "./project-sync.mjs";
+import { detectMutagen, installMutagenHint } from "./project-sync.mjs";
 import { DEFAULT_AGENT_NETWORK_NAME, inspectAgentSubnet } from "./sandbox-network.mjs";
 import {
   checkSessionDaemonHealth,
   findCompanionBinary,
   readAgentPolicy,
 } from "./session-bridge.mjs";
-import { detectTailnetStatus } from "./tailnet.mjs";
+import { detectTailnetStatus, detectTailnetStatusAsync } from "./tailnet.mjs";
+
+function execFileAsync(bin, args, timeout) {
+  return new Promise((resolve, reject) => {
+    try {
+      execFile(bin, args, { encoding: "utf8", timeout }, (err, stdout) => {
+        if (err) reject(err);
+        else resolve(String(stdout || ""));
+      });
+    } catch (err) {
+      reject(err);
+    }
+  });
+}
+
+async function inspectAgentSubnetAsync(networkName) {
+  try {
+    const raw = await execFileAsync("docker", ["network", "inspect", networkName, "--format", "{{json .}}"], 5_000);
+    const parsed = JSON.parse(raw);
+    const subnet = parsed?.IPAM?.Config?.[0]?.Subnet || null;
+    return {
+      dockerAvailable: true,
+      exists: true,
+      networkExists: true,
+      networkName,
+      id: parsed?.Id ? String(parsed.Id).slice(0, 12) : null,
+      internal: Boolean(parsed?.Internal),
+      subnet,
+    };
+  } catch {
+    let dockerAvailable = false;
+    try {
+      await execFileAsync("docker", ["info", "--format", "{{.ServerVersion}}"], 3_000);
+      dockerAvailable = true;
+    } catch {
+      dockerAvailable = false;
+    }
+    return {
+      dockerAvailable,
+      exists: false,
+      networkExists: false,
+      networkName,
+      id: null,
+      internal: false,
+      subnet: null,
+    };
+  }
+}
+
+async function detectMutagenAsync() {
+  try {
+    const version = (await execFileAsync("mutagen", ["version"], 1_500)).trim();
+    return { installed: true, version: version || "unknown" };
+  } catch {
+    return { installed: false, version: null, installHint: installMutagenHint() };
+  }
+}
 
 export async function runDoctor({
   cliDir,
@@ -43,22 +99,33 @@ export async function runDoctor({
 
   const runtimesPromise = probeLocalLlmRuntimes({ fetchImpl });
   const sessionHealthPromise = checkSessionDaemonHealth({ homeDir, env });
+  const useAsyncSubprocesses = execImpl === execFileSync;
 
-  // Run synchronous local checks while async probes are in flight.
+  const subnetPromise = useAsyncSubprocesses
+    ? inspectAgentSubnetAsync(DEFAULT_AGENT_NETWORK_NAME)
+    : Promise.resolve(inspectAgentSubnet({ networkName: DEFAULT_AGENT_NETWORK_NAME, execImpl }));
+  const tailnetPromise = useAsyncSubprocesses
+    ? detectTailnetStatusAsync()
+    : Promise.resolve(detectTailnetStatus({ execImpl }));
+  const mutagenPromise = useAsyncSubprocesses
+    ? detectMutagenAsync()
+    : Promise.resolve(detectMutagen({ execImpl }));
+
+  // Fast in-process checks run while all network and subprocess probes are in flight.
   const agents = detectCodingAgents({ homeDir, platform, env });
-  const subnetStatus = inspectAgentSubnet({ networkName: DEFAULT_AGENT_NETWORK_NAME, execImpl });
   const gpu = detectGpuInfo({ platform, execImpl });
-  const tools = detectInstalledTools({ execImpl });
-  const tailnet = detectTailnetStatus({ execImpl });
-  const mutagen = detectMutagen({ execImpl });
+  const tools = detectInstalledTools({ execImpl, env, platform });
   const policy = readAgentPolicy({ homeDir, env });
   const sessiondBin = findCompanionBinary("hivra-sessiond", { homeDir, env });
 
-  const [hubAuthRes, fleetRes, runtimes, sessionHealth] = await Promise.all([
+  const [hubAuthRes, fleetRes, runtimes, sessionHealth, subnetStatus, tailnet, mutagen] = await Promise.all([
     hubAuthPromise,
     fleetPromise,
     runtimesPromise,
     sessionHealthPromise,
+    subnetPromise,
+    tailnetPromise,
+    mutagenPromise,
   ]);
 
   const checks = [];

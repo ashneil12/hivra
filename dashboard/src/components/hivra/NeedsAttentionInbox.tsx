@@ -123,7 +123,12 @@ export function NeedsAttentionInbox({ instanceId, onSelectItem }: NeedsAttention
               }}
             >
               <span>Needs your attention</span>
-              <span>{items.length}</span>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                <kbd style={{ fontSize: 10, padding: "1px 4px", borderRadius: 4, border: "1px solid rgba(148, 163, 184, 0.25)", color: "#cbd5e1" }}>
+                  ⌘⇧A
+                </kbd>
+                <span>{items.length}</span>
+              </span>
             </div>
 
             {items.map((item) => {

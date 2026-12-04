@@ -164,4 +164,22 @@ describe("ShellTerminalWorkspace Rex-class UX (OSC 7501, Inbox, Palette, Nav, Fi
     fireEvent.click(screen.getByTestId("palette-action-copy_agent_setup"));
     expect(screen.getByTestId("terminal-action-notice")).toHaveTextContent("Copied setup command");
   });
+
+  it("navigates and triggers command palette actions using only keyboard arrows and Enter", async () => {
+    render(<ShellTerminalWorkspace instanceId="inst_kbd" isActive />);
+
+    fireEvent.keyDown(screen.getByTestId("shell-terminal-workspace"), {
+      key: "p",
+      metaKey: true,
+      shiftKey: true,
+    });
+    const filterInput = screen.getByRole("textbox", { name: /filter commands/i });
+    fireEvent.change(filterInput, { target: { value: "rename" } });
+    fireEvent.keyDown(filterInput, { key: "ArrowDown" });
+    fireEvent.keyDown(filterInput, { key: "Enter" });
+
+    await waitFor(() => {
+      expect(screen.getByRole("textbox", { name: /rename active tab/i })).toBeInTheDocument();
+    });
+  });
 });
