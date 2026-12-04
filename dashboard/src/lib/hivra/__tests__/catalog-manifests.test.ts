@@ -59,7 +59,8 @@ describe("universal catalog manifests", () => {
 
   it("validates every registered manifest against CatalogAppManifestSchema", () => {
     for (const manifest of UNIVERSAL_CATALOG_MANIFESTS) {
-      expect(() => CatalogAppManifestSchema.parse(manifest)).not.toThrow();
+      const parsed = CatalogAppManifestSchema.parse(manifest);
+      expect(JSON.stringify(manifest)).toBe(JSON.stringify(parsed));
     }
   });
 
