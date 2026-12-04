@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { useLatestRef } from "@/hooks/primitives";
 import { AlertTriangle, CalendarClock, Info, KeyRound, Loader2, Pause, Play, Unlink } from "lucide-react";
 
 import { ComputerContractPanel, type ComputerContractPanelAgent } from "@/components/hivra/ComputerContractPanel";
@@ -358,8 +359,7 @@ export function DigitalOceanAgentWorkspace({
   const [dismissed, setDismissed] = useState(() => ({ agentId, revision: readDismissed(agentId) }));
   if (dismissed.agentId !== agentId) setDismissed({ agentId, revision: readDismissed(agentId) });
   const [historyVersion, setHistoryVersion] = useState(0);
-  const onDeletedRef = useRef(onDeleted);
-  useEffect(() => { onDeletedRef.current = onDeleted; }, [onDeleted]);
+  const onDeletedRef = useLatestRef(onDeleted);
 
   // A setup note sent from Manage is a new run: reload the conversation so it
   // shows as Hivra's card, not as a reply to nothing.
@@ -396,7 +396,7 @@ export function DigitalOceanAgentWorkspace({
         if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : "This agent could not be loaded.");
       });
     return () => controller.abort();
-  }, [agentId]);
+  }, [agentId, onDeletedRef]);
 
   const reportProblem = useCallback((cause: ManagedSessionApiError) => setProblem(cause), []);
 

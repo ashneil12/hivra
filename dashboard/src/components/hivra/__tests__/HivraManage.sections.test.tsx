@@ -254,10 +254,10 @@ describe("sections", () => {
     expect(screen.queryByRole("button", { name: "Open Resources" })).not.toBeInTheDocument();
   });
 
-  it("shows a private network failure while another section is open, and opens it", () => {
+  it("shows a private network failure while another section is open, and opens it", async () => {
     renderManage(ubuntuRow);
     openSection("Private network");
-    fireEvent.click(screen.getByRole("button", { name: "Fail private access" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Fail private access" }));
     expect(screen.queryByRole("button", { name: "Open Private network" })).not.toBeInTheDocument();
     openSection("Overview");
     expect(screen.getByRole("alert")).toHaveTextContent("Private connection could not be verified");
@@ -279,10 +279,10 @@ describe("sections", () => {
     expect(panel).toHaveFocus();
   });
 
-  it("moves focus into the section a banner opens", () => {
+  it("moves focus into the section a banner opens", async () => {
     renderManage(ubuntuRow);
     openSection("Private network");
-    fireEvent.click(screen.getByRole("button", { name: "Fail private access" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Fail private access" }));
     openSection("Overview");
     const open = screen.getByRole("button", { name: "Open Private network" });
     open.focus();
@@ -389,5 +389,17 @@ describe("deep links", () => {
       window.dispatchEvent(new PopStateEvent("popstate"));
     });
     expect(selectedSection()).toBe("Recovery");
+  });
+
+  it("mounts secondary sections lazily on first visit and keeps them mounted after switching away", async () => {
+    renderManage(ubuntuRow);
+    // Unopened secondary section has its ARIA tabpanel landmark but has not mounted its panel yet.
+    expect(screen.queryByText("Private access panel")).not.toBeInTheDocument();
+    openSection("Private network");
+    expect(await screen.findByText("Private access panel")).toBeVisible();
+    // Switching away hides the panel without unmounting it so drafts and feedback survive.
+    openSection("Overview");
+    expect(screen.getByText("Private access panel")).toBeInTheDocument();
+    expect(screen.getByText("Private access panel")).not.toBeVisible();
   });
 });

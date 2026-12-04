@@ -65,3 +65,52 @@ test("floats the detected published OS first with a recommendation label and ski
   expect(screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["For macOS", "For Windows", "For Linux"]);
   expect(screen.queryByText("Recommended for this computer")).not.toBeInTheDocument();
 });
+
+test("shows the Windows unsigned verification notice and checksums until signed, and hides it when signed or pending", () => {
+  const view = render(<DownloadsSection downloads={{
+    macos: { status: "pending", href: null },
+    windows: {
+      status: "published",
+      href: "https://releases.example.test/Hivra-setup.exe",
+      label: "For Windows 10 and 11 (64-bit).",
+      signed: false,
+      checksumsHref: "https://releases.example.test/SHA256SUMS.txt",
+    },
+    linux: { status: "pending", href: null },
+  }} />);
+
+  const notice = screen.getByRole("complementary", { name: "Windows verification notice" });
+  expect(notice).toHaveTextContent("Not yet verified by Microsoft.");
+  expect(notice).toHaveTextContent(/Keep anyway/i);
+  expect(notice).toHaveTextContent(/Run anyway/i);
+  expect(notice).toHaveTextContent(/Smart App Control/i);
+  expect(screen.getByRole("link", { name: "SHA-256 checksums" })).toHaveAttribute(
+    "href",
+    "https://releases.example.test/SHA256SUMS.txt",
+  );
+
+  view.rerender(<DownloadsSection downloads={{
+    macos: { status: "pending", href: null },
+    windows: {
+      status: "published",
+      href: "https://releases.example.test/Hivra-setup.exe",
+      label: "For Windows 10 and 11 (64-bit).",
+      signed: true,
+      checksumsHref: "https://releases.example.test/SHA256SUMS.txt",
+    },
+    linux: { status: "pending", href: null },
+  }} />);
+  expect(screen.queryByRole("complementary", { name: "Windows verification notice" })).not.toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "SHA-256 checksums" })).toHaveAttribute(
+    "href",
+    "https://releases.example.test/SHA256SUMS.txt",
+  );
+
+  view.rerender(<DownloadsSection downloads={{
+    macos: { status: "pending", href: null },
+    windows: { status: "pending", href: null },
+    linux: { status: "pending", href: null },
+  }} />);
+  expect(screen.queryByRole("complementary", { name: "Windows verification notice" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "SHA-256 checksums" })).not.toBeInTheDocument();
+});

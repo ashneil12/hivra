@@ -193,4 +193,53 @@ describe("GET /api/cron/reconcile-subscription-state", () => {
     expect(response.status).toBe(401);
     expect(reconcileSubscriptionState).not.toHaveBeenCalled();
   });
+
+  it("reports manual-review ops events in parallel and isolates per-entry report failures", async () => {
+    (reconcileSubscriptionState as jest.Mock).mockResolvedValue({
+      scanned: 3,
+      pendingReset: 0,
+      paidAccessReset: 0,
+      pendingActivatedFromStripe: 0,
+      canceledTerminalStripe: 0,
+      skippedOpenCheckout: 0,
+      skippedRecentPending: 0,
+      skippedStripeGrant: 0,
+      skippedStaleRow: 0,
+      manualReview: 3,
+      runtimeRowsUpdated: 0,
+      runtimeRowsChanged: 0,
+      errors: 0,
+      entries: [
+        { userId: "user_1", plan: "operator", status: "active", stripeSubscriptionId: "m1", stripeCustomerId: "c1", action: "manual_review" },
+        { userId: "user_2", plan: "operator", status: "active", stripeSubscriptionId: "m2", stripeCustomerId: "c2", action: "manual_review" },
+        { userId: "user_3", plan: "operator", status: "active", stripeSubscriptionId: "m3", stripeCustomerId: "c3", action: "manual_review" },
+      ],
+    });
+
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const resolvers: Array<() => void> = [];
+    (reportOpsEvent as jest.Mock).mockImplementation(async (event: { userId?: string }) => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise<void>((resolve) => {
+        resolvers.push(resolve);
+        if (resolvers.length === 3) {
+          for (const fn of resolvers) fn();
+        }
+      });
+      inFlight -= 1;
+      if (event.userId === "user_2") {
+        throw new Error("ops_events insert timeout");
+      }
+    });
+
+    const response = await GET(request());
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(maxInFlight).toBeGreaterThanOrEqual(2);
+    expect(reportOpsEvent).toHaveBeenCalledTimes(3);
+    expect(body.data.manualReview).toBe(3);
+  });
 });

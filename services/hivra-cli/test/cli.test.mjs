@@ -1939,6 +1939,37 @@ test("detectInstalledTools scans PATH in-process without spawning which, and det
   }
 });
 
+test("hivra_session_manage action='wait' blocks once and returns exit_code + output without polling", async () => {
+  const calls = [];
+  const mockBridge = {
+    readAgentPolicy: () => ({ tier: "workspace-coop", exists: true, path: "/tmp/p.json" }),
+    findCompanionBinary: () => null,
+    checkSessionDaemonHealth: async () => ({ running: true }),
+    callSessionApi: async (method, params) => {
+      calls.push({ method, params });
+      if (method === "block.wait") return { block_id: "blk_7", exit_code: 0 };
+      if (method === "block.capture") return { block_id: "blk_7", content: "build-finished-ok" };
+      return {};
+    },
+    listSessionApi: async () => ({ methods: [] }),
+    describeSessionApi: async () => ({}),
+  };
+  const dir = mkdtempSync(path.join(os.tmpdir(), "hivra-wait-"));
+  try {
+    const res = await handleMcpMessage(
+      { jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "hivra_session_manage", arguments: { action: "wait", target: "blk_7", lines: 80 } } },
+      { cliDir: dir, homeDir: dir, sessionBridge: mockBridge },
+    );
+    const payload = JSON.parse(res.result.content[0].text);
+    assert.equal(payload.exit_code, 0);
+    assert.equal(payload.output, "build-finished-ok");
+    assert.deepEqual(calls.map((c) => c.method), ["block.wait", "block.capture"]);
+    assert.equal(calls[1].params.lines, 80);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("session-bridge: resolveSessionSocketPath honors HIVRA_SERVER and observe tier allows block.wait", async () => {
   const { resolveSessionSocketPath, callSessionApi } = await import("../src/session-bridge.mjs");
   const sock = resolveSessionSocketPath({

@@ -183,8 +183,53 @@ describe("ShellTerminalWorkspace Rex-class UX (OSC 7501, Inbox, Palette, Nav, Fi
     });
   });
 
+  it("clears completed items with 1 click while keeping waiting tabs visible", async () => {
+    window.localStorage.setItem(
+      getTerminalWorkspaceStorageKey("inst_clear"),
+      JSON.stringify({
+        panelHeight: 280,
+        terminalCounter: 2,
+        activeTabId: "tab_1",
+        tabs: [
+          { id: "tab_1", title: "Build", status: "active" },
+          { id: "tab_2", title: "Agent", status: "idle" },
+        ],
+      })
+    );
+
+    render(<ShellTerminalWorkspace instanceId="inst_clear" isActive />);
+    fireEvent.click(screen.getByRole("button", { name: /^agent$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^build$/i }));
+
+    act(() => {
+      capturedProps.get("tab_1")?.onProgramStatusChange?.({
+        state: "done",
+        app: "npm",
+        msg: "Build succeeded",
+        recordId: "",
+        updatedAt: "2026-12-04T14:00:00.000Z",
+      });
+      capturedProps.get("tab_2")?.onProgramStatusChange?.({
+        state: "blocked",
+        kind: "permission",
+        app: "claude",
+        msg: "Run migration?",
+        recordId: "",
+        updatedAt: "2026-12-04T14:01:00.000Z",
+      });
+    });
+
+    fireEvent.click(screen.getByTestId("needs-attention-pill"));
+    expect(screen.getByTestId("attention-clear-done")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("attention-clear-done"));
+
+    await waitFor(() => {
+      expect(screen.queryByText("Build succeeded")).not.toBeInTheDocument();
+      expect(screen.getByText("Run migration?")).toBeInTheDocument();
+    });
+  });
+
   it("keeps CommandPalettePrompt ArrowUp/ArrowDown relative to clampedIndex when list shrinks", () => {
-    const { CommandPalettePrompt } = require("@/components/hivra/CommandPalettePrompt");
     const onSelectAction = jest.fn();
     const actions = [
       { name: "a1", title: "Alpha" },

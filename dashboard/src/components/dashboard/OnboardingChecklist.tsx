@@ -33,7 +33,9 @@ import {
   type HivraAgent,
   type PlanInfo,
 } from "@/lib/hivra/agent-api";
-import { UpgradePaywallModal, type PaywallFeature } from "@/components/billing/UpgradePaywallModal";
+import dynamic from "next/dynamic";
+import type { PaywallFeature } from "@/components/billing/UpgradePaywallModal";
+const UpgradePaywallModal = dynamic(() => import("@/components/billing/UpgradePaywallModal").then((m) => ({ default: m.UpgradePaywallModal })), { ssr: false });
 import { buildAgentLaunchHref } from "@/lib/hivra/launch-navigation";
 
 const ONBOARDING_CHECKLIST_DISMISSED_KEY = "hermes:onboarding_checklist_dismissed";
