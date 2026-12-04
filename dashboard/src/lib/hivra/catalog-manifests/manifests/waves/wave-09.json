@@ -7283,8 +7283,8 @@
         "ES_HOST": "elasticsearch",
         "ES_PORT": "9200"
       },
-      "proxyMode": "standard",
-      "dropAllCaps": false
+      "dropAllCaps": false,
+      "proxyMode": "standard"
     },
     "seo": {
       "metaTitle": "Docker Diskover Hosting: Self-Hosted Open-Source App",
