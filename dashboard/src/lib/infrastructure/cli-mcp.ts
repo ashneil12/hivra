@@ -3,7 +3,6 @@ import "server-only";
 import crypto from "node:crypto";
 import { z } from "zod";
 
-import { CUSTOM_SERVICE_STARTERS } from "@/lib/custom-services";
 import {
   executeGvisorComputerCommand,
   GvisorComputerError,
@@ -15,235 +14,38 @@ import { launchHivraAgentForUser } from "@/lib/hivra/launch-agent";
 import { isActiveComputeStatus } from "@/lib/hivra/resource-gate";
 import {
   hasCliScope,
-  type CliHubScope,
   type ResolvedHubUser,
 } from "@/lib/infrastructure/cli-auth";
+import {
+  CLI_MCP_INSTRUCTIONS,
+  CLI_MCP_PROTOCOL_VERSION,
+  CLI_MCP_SERVER_INFO,
+  CLI_MCP_TOOLS,
+  SUPPORTED_MCP_PROTOCOL_VERSIONS,
+  type CliMcpToolDefinition,
+} from "@/lib/infrastructure/cli-mcp-tools";
+import { resolveCliDeploymentDestination } from "@/lib/infrastructure/cli-placement";
 import { listLanHostNodes } from "@/lib/infrastructure/lan-hosts";
 import {
   CreateCustomServiceInputSchema,
   UpdateCustomServiceInputSchema,
   createCustomServiceForUser,
   deleteCustomServiceForUser,
+  escapeIlikeExact,
   listCustomServicesForUser,
   listHermesInstancesForUser,
   updateCustomServiceForUser,
 } from "@/lib/services/custom-services-service";
 import { supabaseAdmin } from "@/lib/supabase";
 
-export const CLI_MCP_PROTOCOL_VERSION = "2025-03-26";
-export const SUPPORTED_MCP_PROTOCOL_VERSIONS = new Set(["2025-03-26", "2024-11-05"]);
-export const CLI_MCP_SERVER_INFO = {
-  name: "hivra",
-  version: "1.0.0",
-} as const;
-
-export const CLI_MCP_INSTRUCTIONS = [
-  "You are connected to the user's Hivra account via Remote MCP.",
-  "Use hivra_list_instances to discover their Hermes computers and hivra_create_custom_service / hivra_update_custom_service / hivra_list_custom_services / hivra_delete_custom_service to host scoped HTTPS services on their Pro+ Hermes computers.",
-  "Use hivra_list_computers, hivra_launch_computer, hivra_computer_lifecycle, and hivra_exec_on_computer for on-demand Hivra cloud sandboxes.",
-  "Every custom service authToken (hsvc_...) is returned only once on creation or rotation — save or show it clearly to the user.",
-].join(" ");
-
-export interface CliMcpToolDefinition {
-  name: string;
-  description: string;
-  requiredScopes: readonly CliHubScope[];
-  anyScope?: boolean;
-  inputSchema: Record<string, unknown>;
-}
-
-export const CLI_MCP_TOOLS: readonly CliMcpToolDefinition[] = [
-  {
-    name: "hivra_whoami",
-    description:
-      "Confirm the connected Hivra account, granted token scopes, and summary counts of Hermes instances, cloud computers, and paired LAN hosts.",
-    requiredScopes: ["computers:read", "hosts:read"],
-    anyScope: true,
-    inputSchema: {
-      type: "object",
-      properties: {},
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "hivra_list_instances",
-    description:
-      "List the user's Hermes computers (ID, name, status, gateway URL, custom service count) and whether their plan supports Custom Services.",
-    requiredScopes: ["computers:read"],
-    inputSchema: {
-      type: "object",
-      properties: {},
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "hivra_list_custom_services",
-    description:
-      "List custom HTTPS services configured on a Hermes computer. Set probe=true to check live listening status and redacted log tails.",
-    requiredScopes: ["computers:read"],
-    inputSchema: {
-      type: "object",
-      required: ["instance"],
-      properties: {
-        instance: {
-          type: "string",
-          description: "Hermes computer ID or exact name (from hivra_list_instances).",
-        },
-        probe: {
-          type: "boolean",
-          description: "When true, SSH-probes live listening status and recent redacted logs.",
-        },
-      },
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "hivra_create_custom_service",
-    description:
-      "Create a scoped HTTPS custom service on a Pro+ Hermes computer at /services/<slug>. Optionally scaffolds a starter app (python-sqlite or node-http) and returns the one-time hsvc_ auth token.",
-    requiredScopes: ["computers:manage"],
-    inputSchema: {
-      type: "object",
-      required: ["instance", "name", "slug", "port"],
-      properties: {
-        instance: {
-          type: "string",
-          description: "Hermes computer ID or exact name.",
-        },
-        name: { type: "string", description: "Display name (1-64 chars)." },
-        slug: {
-          type: "string",
-          description: "URL path segment under /services/<slug> (lowercase letters, digits, hyphens).",
-        },
-        port: {
-          type: "integer",
-          description: "Local TCP port the service listens on inside the container (e.g. 8100).",
-        },
-        startCommand: {
-          type: "string",
-          description: "Optional background command supervised across restarts (e.g. 'python3 server.py').",
-        },
-        workingDir: {
-          type: "string",
-          description: "Working directory under /workspace or /home/hermes/.hermes (default /workspace).",
-        },
-        enabled: { type: "boolean", description: "Whether the service route is enabled (default true)." },
-        scaffoldStarter: {
-          type: "string",
-          enum: [...CUSTOM_SERVICE_STARTERS],
-          description: "Optional non-destructive starter file to create if not already present.",
-        },
-      },
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "hivra_update_custom_service",
-    description:
-      "Edit, toggle enabled, restart (restart=true), or rotate the scoped auth token (rotateToken=true) on a Hermes custom service.",
-    requiredScopes: ["computers:manage"],
-    inputSchema: {
-      type: "object",
-      required: ["instance", "service"],
-      properties: {
-        instance: { type: "string", description: "Hermes computer ID or exact name." },
-        service: { type: "string", description: "Custom service ID or slug." },
-        name: { type: "string" },
-        slug: { type: "string" },
-        port: { type: "integer" },
-        startCommand: { type: ["string", "null"] },
-        workingDir: { type: ["string", "null"] },
-        enabled: { type: "boolean" },
-        restart: { type: "boolean", description: "Restart the supervised background service." },
-        rotateToken: {
-          type: "boolean",
-          description: "Mint a new scoped hsvc_ token and immediately invalidate the old one.",
-        },
-      },
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "hivra_delete_custom_service",
-    description: "Remove a custom service route and stop its supervised process on a Hermes computer.",
-    requiredScopes: ["computers:manage"],
-    inputSchema: {
-      type: "object",
-      required: ["instance", "service"],
-      properties: {
-        instance: { type: "string", description: "Hermes computer ID or exact name." },
-        service: { type: "string", description: "Custom service ID or slug." },
-      },
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "hivra_list_computers",
-    description: "List active Hivra cloud computers (sandboxes) and paired home/office LAN hosts.",
-    requiredScopes: ["computers:read"],
-    inputSchema: {
-      type: "object",
-      properties: {},
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "hivra_launch_computer",
-    description: "Launch an on-demand Hivra cloud computer (linux-terminal, claude-code, codex, hermes, etc.).",
-    requiredScopes: ["computers:launch"],
-    inputSchema: {
-      type: "object",
-      required: ["name"],
-      properties: {
-        name: { type: "string", description: "Computer name (1-60 chars)." },
-        type: {
-          type: "string",
-          enum: ["linux-terminal", "claude-code", "codex", "hermes", "openclaw", "agent-zero", "aeon"],
-          default: "linux-terminal",
-        },
-        cpu: { type: "number", minimum: 0.5, maximum: 32, default: 2 },
-        ram: { type: "integer", minimum: 1, maximum: 128, default: 4 },
-        targetId: { type: "string", description: "Optional self-managed target UUID." },
-      },
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "hivra_computer_lifecycle",
-    description: "Inspect, start, stop, or resize a Hivra gVisor cloud computer.",
-    requiredScopes: ["computers:manage"],
-    inputSchema: {
-      type: "object",
-      required: ["computer", "action"],
-      properties: {
-        computer: { type: "string", description: "Cloud computer ID or exact name." },
-        action: { type: "string", enum: ["inspect", "start", "stop", "resize"] },
-        cpu: { type: "number", minimum: 0.5, maximum: 32 },
-        ramGb: { type: "integer", minimum: 1, maximum: 128 },
-      },
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "hivra_exec_on_computer",
-    description: "Run a shell command or argv array inside a running Hivra gVisor cloud computer.",
-    requiredScopes: ["computers:exec"],
-    inputSchema: {
-      type: "object",
-      required: ["computer"],
-      properties: {
-        computer: { type: "string", description: "Cloud computer ID or exact name." },
-        command: { type: "string", description: "Shell command to run." },
-        argv: {
-          type: "array",
-          items: { type: "string" },
-          description: "Alternative argv array instead of a shell command string.",
-        },
-      },
-      additionalProperties: false,
-    },
-  },
-];
+export {
+  CLI_MCP_INSTRUCTIONS,
+  CLI_MCP_PROTOCOL_VERSION,
+  CLI_MCP_SERVER_INFO,
+  CLI_MCP_TOOLS,
+  SUPPORTED_MCP_PROTOCOL_VERSIONS,
+  type CliMcpToolDefinition,
+};
 
 export interface CliMcpContext {
   resolved: ResolvedHubUser;
@@ -367,16 +169,29 @@ async function listUserCloudComputers(userId: string) {
 async function resolveCloudComputerId(userId: string, nameOrId: string): Promise<string> {
   const key = nameOrId.trim();
   if (UUID_REGEX.test(key)) return key;
-  const computers = await listUserCloudComputers(userId);
-  const needle = key.toLowerCase();
-  const matches = computers.filter((c) => c.name.trim().toLowerCase() === needle);
+  if (!supabaseAdmin) {
+    throw new Error("Database unavailable.");
+  }
+  const { data, error } = await supabaseAdmin
+    .from("hivra_agents")
+    .select("id, name, status")
+    .eq("user_id", userId)
+    .neq("status", "deleted")
+    .ilike("name", escapeIlikeExact(key))
+    .limit(5);
+  if (error) {
+    throw new Error("Failed to resolve cloud computer.");
+  }
+  const matches = (Array.isArray(data) ? data : []).filter((row) =>
+    isActiveComputeStatus((row as { status?: unknown }).status),
+  );
   if (matches.length === 0) {
     throw new Error(`Cloud computer "${key}" not found.`);
   }
   if (matches.length > 1) {
     throw new Error(`Multiple cloud computers are named "${key}". Specify the computer ID instead.`);
   }
-  return matches[0].id;
+  return String((matches[0] as { id: unknown }).id);
 }
 
 async function callCliMcpTool(
@@ -533,15 +348,20 @@ async function callCliMcpTool(
         if (!parsed.success) {
           return toolResult({ error: parsed.error.issues[0]?.message ?? "Invalid arguments." }, true);
         }
+        const resolvedDeployment = await resolveCliDeploymentDestination(
+          context.resolved.userId,
+          parsed.data.targetId,
+        );
+        if (!resolvedDeployment.ok) {
+          return toolResult({ error: resolvedDeployment.error }, true);
+        }
         const launchBody: Record<string, unknown> = {
           type: parsed.data.type,
           name: parsed.data.name,
           cpu: parsed.data.cpu,
           ram: parsed.data.ram,
           launchRequestId: crypto.randomUUID(),
-          deployment: parsed.data.targetId
-            ? { mode: "self-managed", targetId: parsed.data.targetId }
-            : { mode: "hivra-managed" },
+          deployment: resolvedDeployment.deployment,
         };
         if (parsed.data.type === "linux-terminal") {
           launchBody.computerProfile = "linux-terminal";
@@ -721,4 +541,70 @@ export async function handleCliMcpRequest(
     id: msg.id ?? null,
     error: { code: -32601, message: `Method not found: ${msg.method}` },
   };
+}
+
+export const MAX_MCP_BATCH_SIZE = 10;
+
+const READ_ONLY_BATCH_TOOLS = new Set([
+  "hivra_whoami",
+  "hivra_list_instances",
+  "hivra_list_computers",
+]);
+
+function isReadOnlyMcpRpc(entry: unknown): boolean {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false;
+  const msg = entry as { method?: unknown; params?: Record<string, unknown> };
+  if (
+    msg.method === "initialize" ||
+    msg.method === "ping" ||
+    msg.method === "tools/list" ||
+    msg.method === "notifications/initialized" ||
+    msg.method === "notifications/cancelled"
+  ) {
+    return true;
+  }
+  if (msg.method === "tools/call") {
+    const toolName = typeof msg.params?.name === "string" ? msg.params.name.trim() : "";
+    if (READ_ONLY_BATCH_TOOLS.has(toolName)) return true;
+    if (toolName === "hivra_list_custom_services") {
+      const args = msg.params?.arguments as Record<string, unknown> | undefined;
+      return args?.probe !== true;
+    }
+  }
+  return false;
+}
+
+export async function handleCliMcpPayload(
+  rpcPayload: unknown,
+  context: CliMcpContext,
+): Promise<Record<string, unknown> | Record<string, unknown>[] | null> {
+  if (!Array.isArray(rpcPayload)) {
+    return handleCliMcpRequest(rpcPayload, context);
+  }
+  if (rpcPayload.length === 0 || rpcPayload.length > MAX_MCP_BATCH_SIZE) {
+    return {
+      jsonrpc: "2.0",
+      id: null,
+      error: {
+        code: -32600,
+        message: `Invalid JSON-RPC batch: expected 1 to ${MAX_MCP_BATCH_SIZE} requests.`,
+      },
+    };
+  }
+
+  const allReadOnly = rpcPayload.every(isReadOnlyMcpRpc);
+  const rawResults: Array<Record<string, unknown> | null> = allReadOnly
+    ? await Promise.all(rpcPayload.map((item) => handleCliMcpRequest(item, context)))
+    : await (async () => {
+        const out: Array<Record<string, unknown> | null> = [];
+        for (const item of rpcPayload) {
+          out.push(await handleCliMcpRequest(item, context));
+        }
+        return out;
+      })();
+
+  const responses = rawResults.filter(
+    (entry): entry is Record<string, unknown> => entry !== null,
+  );
+  return responses.length === 0 ? null : responses;
 }

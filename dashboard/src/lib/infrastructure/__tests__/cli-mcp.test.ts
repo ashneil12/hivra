@@ -14,6 +14,7 @@ const mockObserveGvisor = jest.fn();
 const mockMutateGvisor = jest.fn();
 const mockExecGvisor = jest.fn();
 const mockFrom = jest.fn();
+const mockResolveCliDeploymentDestination = jest.fn();
 
 jest.mock("@/lib/infrastructure/cli-auth", () => {
   const actual = jest.requireActual("@/lib/infrastructure/cli-auth");
@@ -37,6 +38,10 @@ jest.mock("@/lib/services/custom-services-service", () => {
 
 jest.mock("@/lib/infrastructure/lan-hosts", () => ({
   listLanHostNodes: (...args: unknown[]) => mockListLanHostNodes(...args),
+}));
+
+jest.mock("@/lib/infrastructure/cli-placement", () => ({
+  resolveCliDeploymentDestination: (...args: unknown[]) => mockResolveCliDeploymentDestination(...args),
 }));
 
 jest.mock("@/lib/hivra/launch-agent", () => ({
@@ -395,5 +400,103 @@ describe("cli-mcp handler & /api/cli/mcp route", () => {
     );
     expect(invalidParamsRes.status).toBe(200);
     expect((await invalidParamsRes.json()).error?.code).toBe(-32602);
+
+    // JSON-RPC 2.0 batching: parallel read-only batch returns array of responses
+    const batchRes = await mcpPost(
+      new NextRequest("https://hivra.cloud/api/cli/mcp", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${FAKE_CLI_TOKEN}`,
+        },
+        body: JSON.stringify([
+          { jsonrpc: "2.0", id: 21, method: "ping" },
+          { jsonrpc: "2.0", method: "notifications/initialized" },
+          { jsonrpc: "2.0", id: 22, method: "tools/list" },
+        ]),
+      }),
+    );
+    expect(batchRes.status).toBe(200);
+    const batchBody = await batchRes.json();
+    expect(Array.isArray(batchBody)).toBe(true);
+    expect(batchBody).toHaveLength(2);
+    expect(batchBody[0].id).toBe(21);
+    expect(batchBody[1].id).toBe(22);
+
+    // Notification-only batch returns 202
+    const notifBatchRes = await mcpPost(
+      new NextRequest("https://hivra.cloud/api/cli/mcp", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${FAKE_CLI_TOKEN}`,
+        },
+        body: JSON.stringify([{ jsonrpc: "2.0", method: "notifications/initialized" }]),
+      }),
+    );
+    expect(notifBatchRes.status).toBe(202);
+
+    // Empty batch returns -32600
+    const emptyBatchRes = await mcpPost(
+      new NextRequest("https://hivra.cloud/api/cli/mcp", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${FAKE_CLI_TOKEN}`,
+        },
+        body: JSON.stringify([]),
+      }),
+    );
+    expect(emptyBatchRes.status).toBe(200);
+    expect((await emptyBatchRes.json()).error?.code).toBe(-32600);
+  });
+
+  it("resolves self-managed targetId placement via resolveCliDeploymentDestination on hivra_launch_computer", async () => {
+    const targetId = "00000000-0000-4000-8000-000000000010";
+    const connectionId = "00000000-0000-4000-8000-000000000020";
+    mockResolveCliDeploymentDestination.mockResolvedValueOnce({
+      ok: true,
+      deployment: {
+        mode: "self-managed",
+        connectionId,
+        targetId,
+        expectedConnectionRevision: 3,
+      },
+    });
+    mockLaunchHivraAgentForUser.mockResolvedValueOnce(
+      new Response(JSON.stringify({ success: true, data: { id: "agent-1" } }), { status: 201 }),
+    );
+    const res = await handleCliMcpRequest(
+      {
+        jsonrpc: "2.0",
+        id: 30,
+        method: "tools/call",
+        params: {
+          name: "hivra_launch_computer",
+          arguments: { name: "runner-1", targetId },
+        },
+      },
+      {
+        resolved: {
+          userId: "user_1",
+          authMethod: "cli_token",
+          scopes: ["computers:launch"],
+          tokenId: "tok_1",
+        },
+        hubUrl: "https://hivra.cloud",
+      },
+    );
+    expect((res?.result as { isError?: boolean }).isError).toBeUndefined();
+    expect(mockLaunchHivraAgentForUser).toHaveBeenCalledWith(
+      "user_1",
+      expect.objectContaining({
+        deployment: {
+          mode: "self-managed",
+          connectionId,
+          targetId,
+          expectedConnectionRevision: 3,
+        },
+      }),
+    );
   });
 });
