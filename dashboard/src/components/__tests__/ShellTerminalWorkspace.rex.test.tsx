@@ -164,4 +164,68 @@ describe("ShellTerminalWorkspace Rex-class UX (OSC 7501, Inbox, Palette, Nav, Fi
     fireEvent.click(screen.getByTestId("palette-action-copy_agent_setup"));
     expect(screen.getByTestId("terminal-action-notice")).toHaveTextContent("Copied setup command");
   });
+
+  it("navigates and triggers command palette actions using only keyboard arrows and Enter", async () => {
+    render(<ShellTerminalWorkspace instanceId="inst_kbd" isActive />);
+
+    fireEvent.keyDown(screen.getByTestId("shell-terminal-workspace"), {
+      key: "p",
+      metaKey: true,
+      shiftKey: true,
+    });
+    const filterInput = screen.getByRole("textbox", { name: /filter commands/i });
+    fireEvent.change(filterInput, { target: { value: "rename" } });
+    fireEvent.keyDown(filterInput, { key: "ArrowDown" });
+    fireEvent.keyDown(filterInput, { key: "Enter" });
+
+    await waitFor(() => {
+      expect(screen.getByRole("textbox", { name: /rename active tab/i })).toBeInTheDocument();
+    });
+  });
+
+  it("clears completed items with 1 click while keeping waiting tabs visible", async () => {
+    window.localStorage.setItem(
+      getTerminalWorkspaceStorageKey("inst_clear"),
+      JSON.stringify({
+        panelHeight: 280,
+        terminalCounter: 2,
+        activeTabId: "tab_1",
+        tabs: [
+          { id: "tab_1", title: "Build", status: "active" },
+          { id: "tab_2", title: "Agent", status: "idle" },
+        ],
+      })
+    );
+
+    render(<ShellTerminalWorkspace instanceId="inst_clear" isActive />);
+    fireEvent.click(screen.getByRole("button", { name: /^agent$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^build$/i }));
+
+    act(() => {
+      capturedProps.get("tab_1")?.onProgramStatusChange?.({
+        state: "done",
+        app: "npm",
+        msg: "Build succeeded",
+        recordId: "",
+        updatedAt: "2026-12-04T14:00:00.000Z",
+      });
+      capturedProps.get("tab_2")?.onProgramStatusChange?.({
+        state: "blocked",
+        kind: "permission",
+        app: "claude",
+        msg: "Run migration?",
+        recordId: "",
+        updatedAt: "2026-12-04T14:01:00.000Z",
+      });
+    });
+
+    fireEvent.click(screen.getByTestId("needs-attention-pill"));
+    expect(screen.getByTestId("attention-clear-done")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("attention-clear-done"));
+
+    await waitFor(() => {
+      expect(screen.queryByText("Build succeeded")).not.toBeInTheDocument();
+      expect(screen.getByText("Run migration?")).toBeInTheDocument();
+    });
+  });
 });

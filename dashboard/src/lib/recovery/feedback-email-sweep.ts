@@ -116,24 +116,28 @@ export async function runFeedbackEmailSweep(opts?: {
   const iso = (msAgo: number) => new Date(now.getTime() - msAgo).toISOString();
   const columns = "user_id, plan, status, created_at, updated_at, upgraded_at";
 
-  const { data: paidRows, error: paidErr } = await db
-    .from("hermes_subscriptions")
-    .select(columns)
-    .eq("status", "active")
-    .in("plan", [...FUNNEL_PAID_PLANS])
-    .lte("created_at", iso(FEEDBACK_CHECKIN_MIN_PAID_DAYS * DAY_MS))
-    .order("user_id")
-    .limit(QUERY_LIMIT);
+  const [
+    { data: paidRows, error: paidErr },
+    { data: cancelRows, error: cancelErr },
+  ] = await Promise.all([
+    db
+      .from("hermes_subscriptions")
+      .select(columns)
+      .eq("status", "active")
+      .in("plan", [...FUNNEL_PAID_PLANS])
+      .lte("created_at", iso(FEEDBACK_CHECKIN_MIN_PAID_DAYS * DAY_MS))
+      .order("user_id")
+      .limit(QUERY_LIMIT),
+    db
+      .from("hermes_subscriptions")
+      .select(columns)
+      .eq("status", "canceled")
+      .gte("updated_at", iso(CANCEL_FEEDBACK_MAX_DAYS * DAY_MS))
+      .lte("updated_at", iso(CANCEL_FEEDBACK_MIN_DAYS * DAY_MS))
+      .order("user_id")
+      .limit(QUERY_LIMIT),
+  ]);
   throwOnError("paid subscription query failed", paidErr);
-
-  const { data: cancelRows, error: cancelErr } = await db
-    .from("hermes_subscriptions")
-    .select(columns)
-    .eq("status", "canceled")
-    .gte("updated_at", iso(CANCEL_FEEDBACK_MAX_DAYS * DAY_MS))
-    .lte("updated_at", iso(CANCEL_FEEDBACK_MIN_DAYS * DAY_MS))
-    .order("user_id")
-    .limit(QUERY_LIMIT);
   throwOnError("cancelled subscription query failed", cancelErr);
 
   const dueByUser = new Map<string, FeedbackEmailKey>();
@@ -146,13 +150,17 @@ export async function runFeedbackEmailSweep(opts?: {
   if (userIds.length === 0) return summary;
 
   const alreadySent = new Set<string>();
-  for (const ids of chunk(userIds, IN_CHUNK_SIZE)) {
-    const { data, error } = await db
-      .from("lifecycle_email_sends")
-      .select("user_id, email_key")
-      .in("user_id", ids)
-      .in("email_key", ["feedback_checkin", "cancel_feedback"])
-      .limit(QUERY_LIMIT);
+  const sentChunks = await Promise.all(
+    chunk(userIds, IN_CHUNK_SIZE).map((ids) =>
+      db
+        .from("lifecycle_email_sends")
+        .select("user_id, email_key")
+        .in("user_id", ids)
+        .in("email_key", ["feedback_checkin", "cancel_feedback"])
+        .limit(QUERY_LIMIT),
+    ),
+  );
+  for (const { data, error } of sentChunks) {
     throwOnError("lifecycle_email_sends query failed", error);
     for (const row of (data ?? []) as Array<{ user_id: string; email_key: string }>) {
       alreadySent.add(`${row.user_id}:${row.email_key}`);
@@ -173,58 +181,69 @@ export async function runFeedbackEmailSweep(opts?: {
     planned.length = batchSize;
   }
 
-  for (const { userId, key } of planned) {
-    try {
-      if (!clerkSecret) {
-        summary.skipped_no_email += 1;
-        continue;
+  const SEND_CONCURRENCY = 6;
+  let nextIdx = 0;
+  const workerCount = Math.min(SEND_CONCURRENCY, planned.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (true) {
+        const idx = nextIdx;
+        nextIdx += 1;
+        if (idx >= planned.length) return;
+        const { userId, key } = planned[idx];
+        try {
+          if (!clerkSecret) {
+            summary.skipped_no_email += 1;
+            continue;
+          }
+          const recipient = await resolveClerkRecipient(clerkSecret, userId);
+          if (!recipient) {
+            summary.skipped_no_email += 1;
+            continue;
+          }
+          const res = await sendFeedbackEmail(key, {
+            email: recipient.email,
+            firstName: recipient.firstName,
+            idempotencyKey: `feedback_${key}_${userId}`,
+          });
+          if (!res.sent) {
+            summary.failed += 1;
+            continue;
+          }
+          const { error: insertErr } = await db
+            .from("lifecycle_email_sends")
+            .upsert(
+              { user_id: userId, email_key: key },
+              { onConflict: "user_id,email_key", ignoreDuplicates: true }
+            );
+          if (insertErr) {
+            summary.failed += 1;
+            log.warn("feedback email sent but ledger insert failed", {
+              source: LOG_SOURCE,
+              userId,
+              emailKey: key,
+              errorMessage: insertErr.message,
+            });
+            continue;
+          }
+          summary[key] += 1;
+          posthogClient.capture({
+            distinctId: userId,
+            event: "feedback_email_sent",
+            properties: { email_key: key, $insert_id: `feedback_email_sent_${key}_${userId}` },
+          });
+        } catch (err) {
+          summary.failed += 1;
+          log.warn("feedback email send failed", {
+            source: LOG_SOURCE,
+            userId,
+            emailKey: key,
+            errorMessage: err instanceof Error ? err.message : String(err),
+          });
+        }
       }
-      const recipient = await resolveClerkRecipient(clerkSecret, userId);
-      if (!recipient) {
-        summary.skipped_no_email += 1;
-        continue;
-      }
-      const res = await sendFeedbackEmail(key, {
-        email: recipient.email,
-        firstName: recipient.firstName,
-        idempotencyKey: `feedback_${key}_${userId}`,
-      });
-      if (!res.sent) {
-        summary.failed += 1;
-        continue;
-      }
-      const { error: insertErr } = await db
-        .from("lifecycle_email_sends")
-        .upsert(
-          { user_id: userId, email_key: key },
-          { onConflict: "user_id,email_key", ignoreDuplicates: true }
-        );
-      if (insertErr) {
-        summary.failed += 1;
-        log.warn("feedback email sent but ledger insert failed", {
-          source: LOG_SOURCE,
-          userId,
-          emailKey: key,
-          errorMessage: insertErr.message,
-        });
-        continue;
-      }
-      summary[key] += 1;
-      posthogClient.capture({
-        distinctId: userId,
-        event: "feedback_email_sent",
-        properties: { email_key: key, $insert_id: `feedback_email_sent_${key}_${userId}` },
-      });
-    } catch (err) {
-      summary.failed += 1;
-      log.warn("feedback email send failed", {
-        source: LOG_SOURCE,
-        userId,
-        emailKey: key,
-        errorMessage: err instanceof Error ? err.message : String(err),
-      });
-    }
-  }
+    }),
+  );
 
   try {
     await posthogClient.flush();

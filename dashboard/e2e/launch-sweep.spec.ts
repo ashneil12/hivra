@@ -237,7 +237,14 @@ async function runTarget(browser: Browser, env: SweepEnv, target: SweepTarget): 
         if (!recorder.result.passed && recorder.result.agentId) {
           recorder.result.evidence = await agentEvidence(env.supabaseUrl, env.serviceRoleKey, recorder.result.agentId);
         }
-        const result = await destroyRunResources(context.request, env.baseUrl, resourceRunId);
+        const result = await destroyRunResources(
+          context.request,
+          env.baseUrl,
+          resourceRunId,
+          30,
+          15_000,
+          () => verifyAuditSession(page, env.baseUrl, userId),
+        );
         const onRecord = await agentsStillOnRecord(env.supabaseUrl, env.serviceRoleKey, userId,
           env.certification ? undefined : auditAgentName(resourceRunId));
         if (!onRecord) throw new Error('Could not verify Canary agent records');

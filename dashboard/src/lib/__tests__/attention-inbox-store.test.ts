@@ -2,6 +2,7 @@ import {
   TerminalNavigationHistory,
   clearAllAttentionForTests,
   clearBlockAttention,
+  clearCompletedAttention,
   getAttentionInboxSnapshot,
   publishBlockAttention,
 } from "@/lib/attention-inbox-store";
@@ -84,5 +85,33 @@ describe("AttentionInboxStore, TerminalNavigationHistory, and declarative action
     if (ok.ok) {
       expect(renderActionCommand(action.commandTemplate, ok.coerced)).toBe("git switch -c feat/rex");
     }
+  });
+});
+
+describe("clearCompletedAttention", () => {
+  it("clears done and error items while preserving blocked items needing approval", () => {
+    clearAllAttentionForTests();
+    publishBlockAttention("inst_c", "tab_wait", "Agent", {
+      state: "blocked",
+      kind: "permission",
+      recordId: "",
+      updatedAt: "2026-12-04T14:00:00.000Z",
+    });
+    publishBlockAttention("inst_c", "tab_done", "Build", {
+      state: "done",
+      recordId: "",
+      updatedAt: "2026-12-04T14:01:00.000Z",
+    });
+    publishBlockAttention("inst_c", "tab_err", "Tests", {
+      state: "error",
+      recordId: "",
+      updatedAt: "2026-12-04T14:02:00.000Z",
+    });
+
+    const cleared = clearCompletedAttention("inst_c");
+    expect(cleared.sort()).toEqual(["tab_done", "tab_err"]);
+    const remaining = getAttentionInboxSnapshot();
+    expect(remaining).toHaveLength(1);
+    expect(remaining[0].tabId).toBe("tab_wait");
   });
 });
