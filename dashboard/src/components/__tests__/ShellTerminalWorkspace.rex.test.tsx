@@ -332,12 +332,14 @@ describe("ShellTerminalWorkspace Rex-class UX (OSC 7501, Inbox, Palette, Nav, Fi
 
   it("opens a new tab with Alt+N and clears finished notifications via the command palette", async () => {
     publishBlockAttention("inst_w7", "tab_done", "Build", {
+      recordId: "build-done",
       state: "done",
       app: "vite",
       msg: "Build succeeded",
       updatedAt: new Date(Date.now() - 1000).toISOString(),
     });
     publishBlockAttention("inst_w7", "tab_wait", "Claude", {
+      recordId: "claude-wait",
       state: "blocked",
       kind: "permission",
       app: "claude",
