@@ -1,3 +1,4 @@
+import { formatHostLoginCommand, type HostInvocation, type HostLoginCommand } from "./proxmox/host-login-command";
 import { createHash, randomBytes } from "crypto";
 import { spawn } from "child_process";
 
@@ -1611,30 +1612,6 @@ function spawnWithInput(
     });
     child.stdin.end(input);
   });
-}
-
-/** One host script run. `loginCommand`/`loginInput` are today's exact SSH
- * command and stdin; `script`/`stdin` are what the sudo transport frames
- * instead, for connections whose privilege is "sudo". */
-type HostLoginCommand =
-  | { kind: "bash-stdin" }
-  | { kind: "base64-script"; encodedScript: string };
-
-type HostInvocation = {
-  loginCommand: HostLoginCommand;
-  loginInput: string;
-  script: string;
-  stdin: string;
-};
-
-function formatHostLoginCommand(loginCommand: HostLoginCommand): string {
-  if (loginCommand.kind === "bash-stdin") {
-    return "bash -s";
-  }
-  if (!/^[A-Za-z0-9+/=]+$/.test(loginCommand.encodedScript)) {
-    throw new Error("Invalid encoded Proxmox host script");
-  }
-  return `/bin/bash -c "$(printf '%s' '${loginCommand.encodedScript}' | /usr/bin/base64 --decode)"`;
 }
 
 /**
