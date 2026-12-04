@@ -32,6 +32,7 @@ import { log } from "@/lib/logger";
 import { reportOpsEvent } from "@/lib/ops-events";
 import { supabaseAdmin } from "@/lib/supabase";
 import { hasAnyPaidEntitlement } from "@/lib/billing/paid-entitlement-guard";
+import { runByHostWithConcurrency } from "@/lib/recovery/host-concurrency";
 
 export const dynamic = "force-dynamic";
 // Pass B makes one SSH-backed purgeArchive() per due row up to batchSize=100; a
@@ -68,6 +69,7 @@ async function handle(req: NextRequest) {
   if (!cronSecret) return apiError("Cron secret is not configured", 500);
   if (!verifyBearerHeader(req, cronSecret)) return apiError("Unauthorized", 401);
   if (!supabaseAdmin) return apiError("Database not configured", 500);
+  const db = supabaseAdmin;
 
   const enabled = envBool("COLD_STORAGE_RETENTION_ENABLED", false);
   const freeDays = Math.max(7, envInt("COLD_STORAGE_RETENTION_FREE_DAYS", 60));
@@ -191,39 +193,49 @@ async function handle(req: NextRequest) {
     if (dueCandidates.length > 0 && !purgeHost) {
       return apiError("COLD_STORAGE_PURGE_HOST is required when archive purging is enabled", 500);
     }
-    for (const row of dueCandidates) {
-      let result: ColdPurgeResult;
-      try {
-        result = await purgeArchive(supabaseAdmin, row.id, { hostSlug: purgeHost! });
-      } catch (err) {
-        purgeResults.failed += 1;
-        purgeResults.perInstance.push({
-          id: row.id,
-          ok: false,
-          reason: err instanceof Error ? err.message : String(err),
-        });
-        continue;
-      }
-      if (result.ok) {
-        purgeResults.purged += 1;
-        purgeResults.perInstance.push({ id: row.id, ok: true });
-        log.info("purged cold archive", {
-          source: LOG_SOURCE,
-          instanceId: row.id,
-          trashUri: result.trashUri,
-        });
-      } else {
-        purgeResults.failed += 1;
-        purgeResults.perInstance.push({ id: row.id, ok: false, reason: result.reason });
-        log.warn("purge failed", {
-          source: LOG_SOURCE,
-          instanceId: row.id,
-          failureType: "cold_purge_failed",
-          reason: result.reason,
-          message: result.message,
-        });
-      }
-    }
+    const perInstanceSlots: Array<{ id: string; ok: boolean; reason?: string } | undefined> =
+      new Array(dueCandidates.length);
+    await runByHostWithConcurrency(
+      dueCandidates.map((row, index) => ({ row, index })),
+      () => purgeHost!,
+      async ({ row, index }) => {
+        let result: ColdPurgeResult;
+        try {
+          result = await purgeArchive(db, row.id, { hostSlug: purgeHost! });
+        } catch (err) {
+          purgeResults.failed += 1;
+          perInstanceSlots[index] = {
+            id: row.id,
+            ok: false,
+            reason: err instanceof Error ? err.message : String(err),
+          };
+          return;
+        }
+        if (result.ok) {
+          purgeResults.purged += 1;
+          perInstanceSlots[index] = { id: row.id, ok: true };
+          log.info("purged cold archive", {
+            source: LOG_SOURCE,
+            instanceId: row.id,
+            trashUri: result.trashUri,
+          });
+        } else {
+          purgeResults.failed += 1;
+          perInstanceSlots[index] = { id: row.id, ok: false, reason: result.reason };
+          log.warn("purge failed", {
+            source: LOG_SOURCE,
+            instanceId: row.id,
+            failureType: "cold_purge_failed",
+            reason: result.reason,
+            message: result.message,
+          });
+        }
+      },
+      { perHostConcurrency: 2, maxGlobalConcurrency: 8 },
+    );
+    purgeResults.perInstance = perInstanceSlots.filter(
+      (entry): entry is { id: string; ok: boolean; reason?: string } => entry !== undefined,
+    );
   }
 
   log.info("cold-retention sweep complete", {
