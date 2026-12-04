@@ -235,9 +235,14 @@ jobs:
         run: NODE_OPTIONS=--experimental-vm-modules npm run test:unit -- --maxWorkers=2 --forceExit --shard=${{ matrix.shard }}/${{ strategy.job-total }}
 
   jest-integration:
-    name: Jest integration (serial)
+    name: Jest integration (shard ${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
+    strategy:
+      # Report every failing shard, not just the first one.
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     defaults:
       run:
         working-directory: dashboard
@@ -263,10 +268,10 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: dashboard/.jest-cache
-          key: jest-integration-${{ runner.os }}-${{ hashFiles('dashboard/jest.config.js', 'dashboard/package-lock.json') }}-${{ github.sha }}
+          key: jest-integration-${{ runner.os }}-${{ matrix.shard }}-${{ hashFiles('dashboard/jest.config.js', 'dashboard/package-lock.json') }}-${{ github.sha }}
           restore-keys: |
-            jest-integration-${{ runner.os }}-${{ hashFiles('dashboard/jest.config.js', 'dashboard/package-lock.json') }}-
-            jest-integration-${{ runner.os }}-
+            jest-integration-${{ runner.os }}-${{ matrix.shard }}-${{ hashFiles('dashboard/jest.config.js', 'dashboard/package-lock.json') }}-
+            jest-integration-${{ runner.os }}-${{ matrix.shard }}-
 
       # Browser regression suites (recovery-control styles, desktop handoff)
       # launch headless Chromium; install it only in this integration job.
@@ -311,11 +316,12 @@ jobs:
           echo "$RESTIC_DIR" >> "$GITHUB_PATH"
 
       # Playwright, uv Python, real restic, and PostgreSQL/PGlite suites run
-      # serially (--runInBand via test:ci) to avoid worker races and timeouts.
-      - name: Run integration-serial jest suites
+      # serially (--runInBand via test:ci) inside each duration-balanced shard
+      # to avoid worker races and timeouts while cutting wall time in half.
+      - name: Run integration-serial jest shard
         env:
           HIVRA_JEST_SUITE: integration-serial
-        run: NODE_OPTIONS=--experimental-vm-modules npm run test:ci
+        run: NODE_OPTIONS=--experimental-vm-modules npm run test:ci -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
 
   build:
     name: Production build
