@@ -4,7 +4,8 @@
 const fs = require("node:fs");
 const path = require("node:path");
 
-const PATCH_MARKER = "/* hivra-ssh2-mlkem768x25519-sha256-v2 */";
+const PATCH_MARKER = "/* hivra-ssh2-mlkem768x25519-sha256-v3 */";
+const PREVIOUS_PATCH_MARKER = "/* hivra-ssh2-mlkem768x25519-sha256-v2 */";
 
 const CONSTANTS_TARGET = `const curve25519Supported = (typeof crypto.diffieHellman === 'function'
                              && typeof crypto.generateKeyPairSync === 'function'
@@ -47,6 +48,79 @@ const CONSTANTS_EXPORT_TARGET = `  curve25519Supported,
 const CONSTANTS_EXPORT_REPLACEMENT = `  curve25519Supported,
   mlkem768Supported,
   eddsaSupported,`;
+
+const CONSTANTS_HOSTKEY_TARGET = `const DEFAULT_SERVER_HOST_KEY = [
+  'ecdsa-sha2-nistp256',
+  'ecdsa-sha2-nistp384',
+  'ecdsa-sha2-nistp521',
+  'rsa-sha2-512', // RFC 8332
+  'rsa-sha2-256', // RFC 8332
+  'ssh-rsa',
+];`;
+
+const CONSTANTS_HOSTKEY_REPLACEMENT = `const DEFAULT_SERVER_HOST_KEY = [
+  'ecdsa-sha2-nistp256',
+  'ecdsa-sha2-nistp384',
+  'ecdsa-sha2-nistp521',
+  'rsa-sha2-512', // RFC 8332
+  'rsa-sha2-256', // RFC 8332
+];`;
+
+const CONSTANTS_CIPHER_TARGET = `let DEFAULT_CIPHER = [
+  // http://tools.ietf.org/html/rfc5647
+  'aes128-gcm@openssh.com',
+  'aes256-gcm@openssh.com',
+
+  // http://tools.ietf.org/html/rfc4344#section-4
+  'aes128-ctr',
+  'aes192-ctr',
+  'aes256-ctr',
+];
+if (cpuInfo && cpuInfo.flags && !cpuInfo.flags.aes) {
+  // We know for sure the CPU does not support AES acceleration
+  if (bindingAvailable)
+    DEFAULT_CIPHER.unshift('chacha20-poly1305@openssh.com');
+  else
+    DEFAULT_CIPHER.push('chacha20-poly1305@openssh.com');
+} else if (bindingAvailable && cpuInfo && cpuInfo.arch === 'x86') {
+  // Places chacha20-poly1305 immediately after GCM ciphers since GCM ciphers
+  // seem to outperform it on x86, but it seems to be faster than CTR ciphers
+  DEFAULT_CIPHER.splice(4, 0, 'chacha20-poly1305@openssh.com');
+} else {
+  DEFAULT_CIPHER.push('chacha20-poly1305@openssh.com');
+}`;
+
+const CONSTANTS_CIPHER_REPLACEMENT = `let DEFAULT_CIPHER = [
+  // Prefer 256-bit AEAD first (128-bit post-quantum symmetric margin)
+  'aes256-gcm@openssh.com',
+  'chacha20-poly1305@openssh.com',
+  'aes128-gcm@openssh.com',
+  'aes256-ctr',
+  'aes128-ctr',
+];
+if (cpuInfo && cpuInfo.flags && !cpuInfo.flags.aes && bindingAvailable) {
+  DEFAULT_CIPHER = [
+    'chacha20-poly1305@openssh.com',
+    'aes256-gcm@openssh.com',
+    'aes128-gcm@openssh.com',
+    'aes256-ctr',
+    'aes128-ctr',
+  ];
+}`;
+
+const CONSTANTS_MAC_TARGET = `const DEFAULT_MAC = [
+  'hmac-sha2-256-etm@openssh.com',
+  'hmac-sha2-512-etm@openssh.com',
+  'hmac-sha1-etm@openssh.com',
+  'hmac-sha2-256',
+  'hmac-sha2-512',
+  'hmac-sha1',
+].filter(canUseMAC);`;
+
+const CONSTANTS_MAC_REPLACEMENT = `const DEFAULT_MAC = [
+  'hmac-sha2-512-etm@openssh.com',
+  'hmac-sha2-256-etm@openssh.com',
+].filter(canUseMAC);`;
 
 const KEX_CRYPTO_TARGET = `  generateKeyPairSync,
   randomFillSync,
@@ -286,6 +360,19 @@ function patchSsh2Dir(ssh2Root) {
     throw new Error("patch-ssh2-pq-kex: partial patch detected; reinstall ssh2 cleanly");
   }
 
+  const hasPrevConstants = origConstants.includes(PREVIOUS_PATCH_MARKER);
+  const hasPrevKex = origKex.includes(PREVIOUS_PATCH_MARKER);
+  if (hasPrevConstants && hasPrevKex) {
+    let nextConstants = replaceOnce(origConstants, PREVIOUS_PATCH_MARKER, PATCH_MARKER, "constants.upgradeMarker");
+    nextConstants = replaceOnce(nextConstants, CONSTANTS_HOSTKEY_TARGET, CONSTANTS_HOSTKEY_REPLACEMENT, "constants.DEFAULT_SERVER_HOST_KEY");
+    nextConstants = replaceOnce(nextConstants, CONSTANTS_CIPHER_TARGET, CONSTANTS_CIPHER_REPLACEMENT, "constants.DEFAULT_CIPHER");
+    nextConstants = replaceOnce(nextConstants, CONSTANTS_MAC_TARGET, CONSTANTS_MAC_REPLACEMENT, "constants.DEFAULT_MAC");
+    const nextKex = replaceOnce(origKex, PREVIOUS_PATCH_MARKER, PATCH_MARKER, "kex.upgradeMarker");
+    writeAtomic(constantsPath, nextConstants);
+    writeAtomic(kexPath, nextKex);
+    return { status: "upgraded", constantsPath, kexPath };
+  }
+
   const hasNativeConstants = origConstants.includes("'mlkem768x25519-sha256'");
   const hasNativeKex = origKex.includes("'mlkem768x25519-sha256'");
   if (hasNativeConstants && hasNativeKex && !origConstants.includes("hivra-ssh2-mlkem768x25519-sha256")) {
@@ -297,6 +384,9 @@ function patchSsh2Dir(ssh2Root) {
 
   let nextConstants = replaceOnce(origConstants, CONSTANTS_TARGET, CONSTANTS_REPLACEMENT, "constants.curve25519Supported");
   nextConstants = replaceOnce(nextConstants, CONSTANTS_KEX_TARGET, CONSTANTS_KEX_REPLACEMENT, "constants.DEFAULT_KEX");
+  nextConstants = replaceOnce(nextConstants, CONSTANTS_HOSTKEY_TARGET, CONSTANTS_HOSTKEY_REPLACEMENT, "constants.DEFAULT_SERVER_HOST_KEY");
+  nextConstants = replaceOnce(nextConstants, CONSTANTS_CIPHER_TARGET, CONSTANTS_CIPHER_REPLACEMENT, "constants.DEFAULT_CIPHER");
+  nextConstants = replaceOnce(nextConstants, CONSTANTS_MAC_TARGET, CONSTANTS_MAC_REPLACEMENT, "constants.DEFAULT_MAC");
   nextConstants = replaceOnce(nextConstants, CONSTANTS_EXPORT_TARGET, CONSTANTS_EXPORT_REPLACEMENT, "constants.exports");
 
   let nextKex = replaceOnce(origKex, KEX_CRYPTO_TARGET, KEX_CRYPTO_REPLACEMENT, "kex.crypto");
@@ -313,9 +403,15 @@ function verifyRuntimePqKex(dashboardRoot) {
   const constantsPath = require.resolve("ssh2/lib/protocol/constants", { paths: [dashboardRoot] });
   delete require.cache[constantsPath];
   const constants = require(constantsPath);
-  if (!constants.mlkem768Supported || constants.DEFAULT_KEX[0] !== "mlkem768x25519-sha256") {
+  const firstCipher = constants.DEFAULT_CIPHER[0];
+  const validCipher = firstCipher === "aes256-gcm@openssh.com" || firstCipher === "chacha20-poly1305@openssh.com";
+  const allEtMMacs = constants.DEFAULT_MAC.length > 0 && constants.DEFAULT_MAC.every((m) => m.endsWith("-etm@openssh.com") && !m.includes("sha1"));
+  const noSha1HostKey = !constants.DEFAULT_SERVER_HOST_KEY.includes("ssh-rsa");
+  if (!constants.mlkem768Supported || constants.DEFAULT_KEX[0] !== "mlkem768x25519-sha256"
+      || !validCipher || constants.DEFAULT_CIPHER.includes("aes192-ctr")
+      || !allEtMMacs || !noSha1HostKey) {
     throw new Error(
-      `patch-ssh2-pq-kex: runtime verification failed (mlkem768Supported=${constants.mlkem768Supported}, firstKex=${constants.DEFAULT_KEX[0]})`
+      `patch-ssh2-pq-kex: runtime verification failed (mlkem768Supported=${constants.mlkem768Supported}, firstKex=${constants.DEFAULT_KEX[0]}, firstCipher=${firstCipher})`
     );
   }
 }
@@ -330,4 +426,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { patchSsh2Dir, verifyRuntimePqKex, PATCH_MARKER };
+module.exports = { patchSsh2Dir, verifyRuntimePqKex, PATCH_MARKER, PREVIOUS_PATCH_MARKER };
