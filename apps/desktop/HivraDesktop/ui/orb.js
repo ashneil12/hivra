@@ -1,11 +1,27 @@
-// A small dotted "thinking orb" (the website's activity indicator), drawn on
-// a canvas: dots on a slowly turning sphere. Still when Reduce motion is on,
-// pauses when the window is hidden, and caches the theme colour instead of
-// calling getComputedStyle() on every animation frame.
-
 const COS_TILT = Math.cos(0.4);
 const SIN_TILT = Math.sin(0.4);
 const TWO_PI = Math.PI * 2;
+const DOT_COUNT = 90;
+const ALPHA_BUCKETS = 8;
+
+const SPHERE_COORDS = new Float32Array(DOT_COUNT * 3);
+{
+  const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+  for (let i = 0; i < DOT_COUNT; i++) {
+    const y = 1 - (i / (DOT_COUNT - 1)) * 2;
+    const radius = Math.sqrt(1 - y * y);
+    const theta = i * goldenAngle;
+    const base = i * 3;
+    SPHERE_COORDS[base] = Math.cos(theta) * radius;
+    SPHERE_COORDS[base + 1] = y;
+    SPHERE_COORDS[base + 2] = Math.sin(theta) * radius;
+  }
+}
+
+const BUCKET_ALPHAS = new Float32Array(ALPHA_BUCKETS);
+for (let b = 0; b < ALPHA_BUCKETS; b++) {
+  BUCKET_ALPHAS[b] = 0.18 + ((b + 0.5) / ALPHA_BUCKETS) * 0.72;
+}
 
 export function createOrb(canvas, size = 48) {
   const ratio = Math.min(window.devicePixelRatio || 1, 2);
@@ -23,15 +39,12 @@ export function createOrb(canvas, size = 48) {
   };
   refreshInk();
 
-  const count = 90;
-  const dots = new Array(count);
-  const goldenAngle = Math.PI * (3 - Math.sqrt(5));
-  for (let i = 0; i < count; i++) {
-    const y = 1 - (i / (count - 1)) * 2;
-    const radius = Math.sqrt(1 - y * y);
-    const theta = i * goldenAngle;
-    dots[i] = [Math.cos(theta) * radius, y, Math.sin(theta) * radius];
-  }
+  // Per-frame scratch buffers: x, y, radius, bucket index for each dot.
+  const projX = new Float32Array(DOT_COUNT);
+  const projY = new Float32Array(DOT_COUNT);
+  const projR = new Float32Array(DOT_COUNT);
+  const projB = new Uint8Array(DOT_COUNT);
+  const bucketCounts = new Uint8Array(ALPHA_BUCKETS);
 
   let frame = 0;
   let running = false;
@@ -41,22 +54,46 @@ export function createOrb(canvas, size = 48) {
     const angle = still ? 0.6 : time / 1600;
     const cosA = Math.cos(angle);
     const sinA = Math.sin(angle);
-    const centre = canvas.width / 2;
+    const centre = canvas.width * 0.5;
     const scale = canvas.width * 0.42;
-    context.fillStyle = ink;
 
-    for (let i = 0; i < count; i++) {
-      const [x, y, z] = dots[i];
+    bucketCounts.fill(0);
+    for (let i = 0; i < DOT_COUNT; i++) {
+      const base = i * 3;
+      const x = SPHERE_COORDS[base];
+      const y = SPHERE_COORDS[base + 1];
+      const z = SPHERE_COORDS[base + 2];
       const rx = x * cosA + z * sinA;
       const rz = -x * sinA + z * cosA;
       const ty = y * COS_TILT - rz * SIN_TILT;
       const tz = y * SIN_TILT + rz * COS_TILT;
-      const depth = (tz + 1) / 2;
-      context.globalAlpha = 0.18 + depth * 0.72;
+      const depth = (tz + 1) * 0.5;
+      let bucket = (depth * ALPHA_BUCKETS) | 0;
+      if (bucket < 0) bucket = 0;
+      else if (bucket >= ALPHA_BUCKETS) bucket = ALPHA_BUCKETS - 1;
+      projX[i] = centre + rx * scale;
+      projY[i] = centre + ty * scale;
+      projR[i] = (0.8 + depth * 1.3) * ratio;
+      projB[i] = bucket;
+      bucketCounts[bucket]++;
+    }
+
+    context.fillStyle = ink;
+    for (let b = 0; b < ALPHA_BUCKETS; b++) {
+      if (bucketCounts[b] === 0) continue;
+      context.globalAlpha = BUCKET_ALPHAS[b];
       context.beginPath();
-      context.arc(centre + rx * scale, centre + ty * scale, (0.8 + depth * 1.3) * ratio, 0, TWO_PI);
+      for (let i = 0; i < DOT_COUNT; i++) {
+        if (projB[i] !== b) continue;
+        const cx = projX[i];
+        const cy = projY[i];
+        const r = projR[i];
+        context.moveTo(cx + r, cy);
+        context.arc(cx, cy, r, 0, TWO_PI);
+      }
       context.fill();
     }
+    context.globalAlpha = 1;
   };
 
   const tick = (time) => {

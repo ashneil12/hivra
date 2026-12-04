@@ -14,6 +14,10 @@ const optScreen = document.getElementById("opt-screen");
 const optAgents = document.getElementById("opt-agents");
 const optLan = document.getElementById("opt-lan");
 
+let toggling = false;
+let scanning = false;
+let settingsSeq = 0;
+
 function readSettings() {
   return {
     lidClosedAwake: Boolean(optLid?.checked),
@@ -34,7 +38,7 @@ function renderStatus(status) {
     if (optLan) optLan.checked = Boolean(status.settings.lanDiscoverable);
   }
   if (status.enabled) {
-    const hubSuffix = status.pairedHubUrl ? ` — connected to ${status.pairedHubUrl}` : "";
+    const hubSuffix = status.pairedHubUrl ? ` \u2014 connected to ${status.pairedHubUrl}` : "";
     statusEl.textContent = `Host Mode active on "${status.name}" (${status.platform}, ${status.powerMode})${hubSuffix}.`;
     pairingCodeEl.textContent = status.pairingCode || "";
     pairingBox.hidden = false;
@@ -49,8 +53,13 @@ function renderStatus(status) {
 }
 
 async function scanLan() {
-  if (!invoke || !lanListEl) return;
-  lanListEl.textContent = "Scanning local Wi-Fi…";
+  if (!invoke || !lanListEl || scanning) return;
+  scanning = true;
+  if (scanBtn) {
+    scanBtn.disabled = true;
+    scanBtn.textContent = "Scanning Wi-Fi\u2026";
+  }
+  lanListEl.textContent = "Scanning local Wi-Fi\u2026";
   try {
     const hosts = await invoke("discover_lan_hosts", { timeoutMs: 1200 });
     lanListEl.textContent = "";
@@ -62,34 +71,75 @@ async function scanLan() {
     }
     for (const h of hosts) {
       const li = document.createElement("li");
-      li.textContent = `${h.name} (${h.platform}/${h.arch}) · ${h.address}:${h.daemonPort} · code ${h.pairingHint}`;
+      li.textContent = `${h.name} (${h.platform}/${h.arch}) \u00b7 ${h.address}:${h.daemonPort} \u00b7 code ${h.pairingHint}`;
       lanListEl.appendChild(li);
     }
   } catch {
     lanListEl.textContent = "Could not scan local network.";
+  } finally {
+    scanning = false;
+    if (scanBtn) {
+      scanBtn.disabled = false;
+      scanBtn.textContent = "Scan Wi-Fi for nearby Hivra computers";
+    }
   }
 }
 
 for (const el of [optLid, optCmd, optScreen, optAgents, optLan]) {
   el?.addEventListener("change", async () => {
     if (!invoke) return;
-    const status = await invoke("host_mode_update_settings", { settings: readSettings() });
-    renderStatus(status);
+    const seq = ++settingsSeq;
+    try {
+      const status = await invoke("host_mode_update_settings", { settings: readSettings() });
+      if (seq === settingsSeq) {
+        renderStatus(status);
+      }
+    } catch {
+      if (seq === settingsSeq && statusEl) {
+        statusEl.textContent = "Could not update Host Mode permissions.";
+      }
+    }
   });
 }
 
 enableBtn?.addEventListener("click", async () => {
-  if (!invoke) return;
-  const settings = readSettings();
-  await invoke("host_mode_update_settings", { settings });
-  const status = await invoke("host_mode_enable", { lidClosed: settings.lidClosedAwake });
-  renderStatus(status);
+  if (!invoke || toggling) return;
+  toggling = true;
+  enableBtn.disabled = true;
+  enableBtn.textContent = "Enabling Host Mode\u2026";
+  try {
+    const settings = readSettings();
+    await invoke("host_mode_update_settings", { settings });
+    const status = await invoke("host_mode_enable", { lidClosed: settings.lidClosedAwake });
+    renderStatus(status);
+  } catch (err) {
+    if (statusEl) {
+      statusEl.textContent = `Could not enable Host Mode: ${err}`;
+    }
+  } finally {
+    toggling = false;
+    enableBtn.disabled = false;
+    enableBtn.textContent = "Turn this computer into a Hivra Host";
+  }
 });
 
 disableBtn?.addEventListener("click", async () => {
-  if (!invoke) return;
-  const status = await invoke("host_mode_disable");
-  renderStatus(status);
+  if (!invoke || toggling) return;
+  toggling = true;
+  disableBtn.disabled = true;
+  disableBtn.textContent = "Stopping Host Mode\u2026";
+  try {
+    const status = await invoke("host_mode_disable");
+    renderStatus(status);
+  } catch (err) {
+    if (statusEl) {
+      statusEl.textContent = `Could not stop Host Mode: ${err}`;
+    }
+  } finally {
+    toggling = false;
+    disableBtn.disabled = false;
+    disableBtn.textContent = "Stop Host Mode & restore power";
+  }
 });
 
 scanBtn?.addEventListener("click", scanLan);
