@@ -16,6 +16,7 @@ import {
 } from "@/lib/services/cold-storage-service";
 import { log } from "@/lib/logger";
 import { reportOpsEvent } from "@/lib/ops-events";
+import { runByHostWithConcurrency } from "@/lib/recovery/host-concurrency";
 import { supabaseAdmin } from "@/lib/supabase";
 import { resolveColdStorageAuditHost } from "./audit-config";
 
@@ -25,6 +26,8 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 800;
 
 const LOG_SOURCE = "cron:cold-storage-audit";
+const AUDIT_CONCURRENCY = 4;
+const AUDIT_WALL_BUDGET_MS = 720_000;
 
 function envInt(name: string, fallback: number): number {
   const v = process.env[name]?.trim();
@@ -92,45 +95,62 @@ async function handle(req: NextRequest) {
     perInstance: [] as Array<{ id: string; ok: boolean; reason?: string; message?: string }>,
   };
 
-  for (const row of candidates) {
-    let result: ColdVerifyResult;
-    try {
-      result = await verifyArchiveIntegrity(
-        supabaseAdmin,
-        row.id,
-        { mode: "slice", hostSlug: auditHost }
-      );
-    } catch (err) {
-      results.failed += 1;
-      results.perInstance.push({
-        id: row.id,
-        ok: false,
-        reason: "exception",
-        message: err instanceof Error ? err.message : String(err),
-      });
-      continue;
-    }
-    if (result.ok) {
-      results.succeeded += 1;
-      results.perInstance.push({ id: row.id, ok: true });
-    } else {
-      results.failed += 1;
-      results.perInstance.push({
-        id: row.id,
-        ok: false,
-        reason: result.reason,
-        message: result.message,
-      });
-      log.warn("cold-storage audit found a problem", {
-        source: LOG_SOURCE,
-        failureType: "cold_audit_failed",
-        instanceId: row.id,
-        reason: result.reason,
-        message: result.message,
-        archiveUri: result.archiveUri,
-      });
-    }
-  }
+  const db = supabaseAdmin;
+  const auditStartedAt = Date.now();
+  const isOverBudget = () => Date.now() - auditStartedAt >= AUDIT_WALL_BUDGET_MS;
+  const perInstanceSlots: Array<
+    { id: string; ok: boolean; reason?: string; message?: string } | undefined
+  > = new Array(candidates.length);
+
+  await runByHostWithConcurrency(
+    candidates.map((row, index) => ({ row, index })),
+    () => auditHost,
+    async ({ row, index }) => {
+      if (isOverBudget()) return;
+      let result: ColdVerifyResult;
+      try {
+        result = await verifyArchiveIntegrity(db, row.id, { mode: "slice", hostSlug: auditHost });
+      } catch (err) {
+        results.failed += 1;
+        perInstanceSlots[index] = {
+          id: row.id,
+          ok: false,
+          reason: "exception",
+          message: err instanceof Error ? err.message : String(err),
+        };
+        return;
+      }
+      if (result.ok) {
+        results.succeeded += 1;
+        perInstanceSlots[index] = { id: row.id, ok: true };
+      } else {
+        results.failed += 1;
+        perInstanceSlots[index] = {
+          id: row.id,
+          ok: false,
+          reason: result.reason,
+          message: result.message,
+        };
+        log.warn("cold-storage audit found a problem", {
+          source: LOG_SOURCE,
+          failureType: "cold_audit_failed",
+          instanceId: row.id,
+          reason: result.reason,
+          message: result.message,
+          archiveUri: result.archiveUri,
+        });
+      }
+    },
+    {
+      perHostConcurrency: AUDIT_CONCURRENCY,
+      maxGlobalConcurrency: AUDIT_CONCURRENCY,
+      shouldStop: isOverBudget,
+    },
+  );
+  results.perInstance = perInstanceSlots.filter(
+    (entry): entry is { id: string; ok: boolean; reason?: string; message?: string } =>
+      entry !== undefined,
+  );
 
   log.info("cold-storage audit complete", {
     source: LOG_SOURCE,
