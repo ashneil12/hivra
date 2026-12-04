@@ -97,6 +97,37 @@ export const MCP_TOOLS = [
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
   },
   {
+    name: "hivra_list_instances",
+    description:
+      "List your Hermes computers (ID, name, status, gateway URL, custom service count) and Custom Services plan eligibility.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "hivra_manage_custom_services",
+    description:
+      "List, probe, create, update, restart, rotate tokens, or delete scoped HTTPS custom services (/services/<slug>) on a Pro+ Hermes computer.",
+    inputSchema: {
+      type: "object",
+      required: ["action", "instance"],
+      properties: {
+        action: {
+          type: "string",
+          enum: ["list", "probe", "create", "update", "restart", "rotate_token", "delete"],
+        },
+        instance: { type: "string", description: "Hermes computer ID or exact name." },
+        service: { type: "string", description: "Custom service ID or slug (for update/restart/rotate_token/delete)." },
+        name: { type: "string" },
+        slug: { type: "string" },
+        port: { type: "number" },
+        startCommand: { type: ["string", "null"] },
+        workingDir: { type: ["string", "null"] },
+        enabled: { type: "boolean" },
+        scaffoldStarter: { type: "string", enum: ["python-sqlite", "node-http"] },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     name: "hivra_exec_on_host",
     description:
       "Run a shell command on a paired home laptop or spare-laptop Hivra Host over outbound HTTPS and return stdout, stderr, and exit code.",
@@ -649,6 +680,57 @@ export async function callHubTool(
           lanHostCount: all.lanHosts.length,
           lanHosts: all.lanHosts,
         });
+      }
+
+      case "hivra_list_instances":
+        return toolResult(await client.listInstances());
+
+      case "hivra_manage_custom_services": {
+        const action = String(args?.action || "list");
+        const instance = String(args?.instance || "").trim();
+        if (!instance) return toolResult({ error: "Provide a Hermes instance name or ID." }, true);
+        if (action === "list") {
+          return toolResult(await client.listCustomServices(instance, { probe: false }));
+        }
+        if (action === "probe") {
+          return toolResult(await client.listCustomServices(instance, { probe: true }));
+        }
+        if (action === "create") {
+          return toolResult(
+            await client.createCustomService(instance, {
+              name: String(args?.name || ""),
+              slug: String(args?.slug || ""),
+              port: Number(args?.port || 0),
+              ...(args?.startCommand !== undefined ? { startCommand: args.startCommand } : {}),
+              ...(args?.workingDir !== undefined ? { workingDir: args.workingDir } : {}),
+              ...(args?.enabled !== undefined ? { enabled: Boolean(args.enabled) } : {}),
+              ...(typeof args?.scaffoldStarter === "string"
+                ? { scaffoldStarter: args.scaffoldStarter }
+                : {}),
+            }),
+          );
+        }
+        const service = String(args?.service || "").trim();
+        if (!service) return toolResult({ error: "Provide a custom service ID or slug." }, true);
+        if (action === "restart") {
+          return toolResult(await client.updateCustomService(instance, service, { restart: true }));
+        }
+        if (action === "rotate_token") {
+          return toolResult(await client.updateCustomService(instance, service, { rotateToken: true }));
+        }
+        if (action === "update") {
+          const patch = {};
+          for (const key of ["name", "slug", "port", "startCommand", "workingDir", "enabled"]) {
+            if (args && Object.prototype.hasOwnProperty.call(args, key) && args[key] !== undefined) {
+              patch[key] = args[key];
+            }
+          }
+          return toolResult(await client.updateCustomService(instance, service, patch));
+        }
+        if (action === "delete") {
+          return toolResult(await client.deleteCustomService(instance, service));
+        }
+        return toolResult({ error: `Unsupported custom service action: ${action}` }, true);
       }
 
       case "hivra_exec_on_host": {

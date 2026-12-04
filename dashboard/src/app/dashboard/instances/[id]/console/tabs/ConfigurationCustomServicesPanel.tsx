@@ -1,6 +1,6 @@
 'use client';
-
 import { useCallback, useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import {
   Check,
   ChevronDown,
@@ -686,8 +686,8 @@ export function ConfigurationCustomServicesPanel({
           at no extra hosting cost. Each service gets its own{' '}
           <strong>service-only bearer token</strong> — it never grants access to your agent
           dashboard or chat. Store SQLite or app data under <code>/workspace</code> (or{' '}
-          <code>$HIVRA_SERVICE_DATA_DIR</code>) and provide a start command so both data and the
-          background process survive restarts and updates.
+          <code>$HIVRA_SERVICE_DATA_DIR</code>) and provide a start command so both data and the background process survive restarts and updates.{' '}
+          <Link href="/dashboard/settings/agents" style={{ textDecoration: 'underline', fontWeight: 600 }}>Connect an external agent →</Link>
         </p>
 
         {loading && (

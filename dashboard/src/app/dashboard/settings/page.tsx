@@ -22,6 +22,7 @@ import {
   MonitorSmartphone,
   Palette,
   Sun,
+  Terminal,
   Trash2,
   UserRound,
   Wallet,
@@ -216,6 +217,13 @@ export default function SettingsPage() {
   ];
   const connectionRows: LinkRowItem[] = [
     { id: 'api-keys', href: '/dashboard/vault', icon: KeyRound, title: hub.rows.apiKeys.title, description: hub.rows.apiKeys.description },
+    {
+      id: 'connect-agents',
+      href: '/dashboard/settings/agents',
+      icon: Terminal,
+      title: 'Connect External Agents',
+      description: 'Let Claude Code, Cursor, Codex, Hermes, or any MCP agent on your computer manage Hivra for you',
+    },
   ];
   const toolkitRows: LinkRowItem[] = [
     { id: 'memory', href: '/dashboard/settings/memory', icon: BrainCircuit, title: hub.rows.memory.title, description: hub.rows.memory.description },
