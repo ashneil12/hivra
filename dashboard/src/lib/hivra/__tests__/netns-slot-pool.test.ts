@@ -11,7 +11,9 @@ import {
   NETNS_POOL_MAX_SLOTS,
   parseNetnsAcquireReceipt,
   parseNetnsPoolStatusReceipt,
+  parseNetnsPruneReceipt,
   parseNetnsReleaseReceipt,
+  parseNetnsWarmReceipt,
   validateNetnsOwnerId,
   validateNetnsSlotId,
 } from "../netns-slot-pool";
@@ -113,6 +115,13 @@ describe("netns-slot-pool", () => {
       activeCount: 0,
     });
     expect(parseNetnsPoolStatusReceipt(statusOut)?.free).toEqual([0, 1, 2]);
+    expect(parseNetnsWarmReceipt(JSON.stringify({ ok: true, action: "warm", created: [0, 1], freeCount: 2, activeCount: 0 }))?.created).toEqual([0, 1]);
+    expect(parseNetnsPruneReceipt(JSON.stringify({ ok: true, action: "prune", destroyed: [1], freeCount: 1, activeCount: 0 }))?.destroyed).toEqual([1]);
+
+    // Malformed / out-of-range receipts return null instead of throwing
+    expect(parseNetnsAcquireReceipt(JSON.stringify({ ok: true, action: "acquire", ownerId: "a", slot: { slot_id: 99999 }, freeCount: 0, activeCount: 1 }))).toBeNull();
+    expect(parseNetnsReleaseReceipt(JSON.stringify({ ok: true, action: "release", slotId: -1, freeCount: 0, activeCount: 0 }))).toBeNull();
+    expect(parseNetnsPoolStatusReceipt(JSON.stringify({ ok: true, action: "status", free: [0], active: [], freeCount: 1, activeCount: 0 }))).toBeNull();
   });
 
   it("passes Python unit test suite provisioner/test_hivra_netns_pool.py", () => {
