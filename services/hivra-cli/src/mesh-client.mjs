@@ -91,6 +91,32 @@ export async function isMeshDaemonHealthy({ socketPath = resolveMeshSocketPath()
   }
 }
 
+function acquireStartupLock(lockPath, staleMs = 5000) {
+  const dir = path.dirname(lockPath);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const fd = fs.openSync(lockPath, "wx", 0o600);
+      fs.writeFileSync(fd, `${process.pid}\n`, "utf8");
+      fs.closeSync(fd);
+      return true;
+    } catch (err) {
+      if (err?.code !== "EEXIST") return false;
+      try {
+        const stat = fs.statSync(lockPath);
+        if (Date.now() - stat.mtimeMs > staleMs) {
+          fs.unlinkSync(lockPath);
+          continue;
+        }
+      } catch {
+        continue;
+      }
+      return false;
+    }
+  }
+  return false;
+}
+
 export async function ensureMeshDaemon({
   socketPath = resolveMeshSocketPath(),
   env = process.env,
@@ -99,21 +125,39 @@ export async function ensureMeshDaemon({
   if (await isMeshDaemonHealthy({ socketPath })) {
     return { started: false, socketPath };
   }
-  const child = spawn(process.execPath, [CLI_BIN_PATH, "mesh", "serve", "--socket", socketPath], {
-    env: { ...env, HIVRA_MESH_SOCKET: socketPath },
-    detached: true,
-    stdio: "ignore",
-  });
-  child.unref();
 
-  const deadline = Date.now() + waitMs;
-  while (Date.now() < deadline) {
-    if (await isMeshDaemonHealthy({ socketPath, timeoutMs: 250 })) {
-      return { started: true, socketPath };
+  const lockPath = `${socketPath}.start.lock`;
+  const acquired = acquireStartupLock(lockPath);
+  try {
+    if (acquired) {
+      if (await isMeshDaemonHealthy({ socketPath, timeoutMs: 200 })) {
+        return { started: false, socketPath };
+      }
+      const child = spawn(process.execPath, [CLI_BIN_PATH, "mesh", "serve", "--socket", socketPath], {
+        env: { ...env, HIVRA_MESH_SOCKET: socketPath },
+        detached: true,
+        stdio: "ignore",
+      });
+      child.unref();
     }
-    await new Promise((r) => setTimeout(r, 60));
+
+    const deadline = Date.now() + waitMs;
+    while (Date.now() < deadline) {
+      if (await isMeshDaemonHealthy({ socketPath, timeoutMs: 250 })) {
+        return { started: acquired, socketPath };
+      }
+      await new Promise((r) => setTimeout(r, 60));
+    }
+    return { started: false, socketPath, warning: "Mesh daemon did not become healthy in time" };
+  } finally {
+    if (acquired) {
+      try {
+        if (fs.existsSync(lockPath)) fs.unlinkSync(lockPath);
+      } catch {
+        // Ignore lock cleanup error.
+      }
+    }
   }
-  return { started: false, socketPath, warning: "Mesh daemon did not become healthy in time" };
 }
 
 export async function stopMeshDaemon({

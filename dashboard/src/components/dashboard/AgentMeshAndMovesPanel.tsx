@@ -107,6 +107,9 @@ export function AgentMeshAndMovesPanel() {
     }
   };
 
+  const localPeers = data.peers.filter((p) => p.location !== "cloud");
+  const cloudPeers = data.peers.filter((p) => p.location === "cloud");
+
   return (
     <section
       aria-label="Local and Cloud Agent Mesh"
@@ -164,31 +167,47 @@ export function AgentMeshAndMovesPanel() {
             No online local or cloud agents reporting presence right now.
           </p>
         ) : (
-          <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, display: "grid", gap: 6 }}>
-            {data.peers.map((peer) => {
-              const badge = stateBadgeStyle(peer.state);
-              return (
-                <li key={peer.peerId}>
-                  <strong>[{peer.location === "cloud" ? "Cloud" : "Local"}]</strong>{" "}
-                  <code>{peer.peerId}</code> ({peer.runtime}){" "}
-                  <span
-                    style={{
-                      padding: "1px 6px",
-                      borderRadius: 999,
-                      fontSize: 11,
-                      fontWeight: 600,
-                      background: badge.background,
-                      color: badge.color,
-                    }}
-                  >
-                    {peer.state}
-                  </span>
-                  {peer.gitBranch ? <span> [{peer.gitBranch}]</span> : null}
-                  {peer.summary ? <span>: {peer.summary}</span> : null}
-                </li>
-              );
-            })}
-          </ul>
+          <div style={{ display: "grid", gap: 10 }}>
+            {[
+              { title: `Local Agents (${localPeers.length})`, list: localPeers },
+              { title: `Cloud Agents (${cloudPeers.length})`, list: cloudPeers },
+            ]
+              .filter((g) => g.list.length > 0)
+              .map((group) => (
+                <div key={group.title}>
+                  <div style={{ fontSize: 12, fontWeight: 600, opacity: 0.75, marginBottom: 4 }}>
+                    {group.title}
+                  </div>
+                  <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, display: "grid", gap: 6 }}>
+                    {group.list.map((peer) => {
+                      const badge = stateBadgeStyle(peer.state);
+                      return (
+                        <li key={peer.peerId}>
+                          <strong>[{peer.location === "cloud" ? "Cloud" : "Local"}]</strong>{" "}
+                          <code>{peer.peerId}</code> ({peer.runtime}
+                          {peer.hostLabel ? ` · ${peer.hostLabel}` : ""}){" "}
+                          <span
+                            style={{
+                              padding: "1px 6px",
+                              borderRadius: 999,
+                              fontSize: 11,
+                              fontWeight: 600,
+                              background: badge.background,
+                              color: badge.color,
+                            }}
+                          >
+                            {peer.state}
+                          </span>
+                          {peer.repoLabel ? <span> {peer.repoLabel}</span> : null}
+                          {peer.gitBranch ? <span> [{peer.gitBranch}]</span> : null}
+                          {peer.summary ? <span>: {peer.summary}</span> : null}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              ))}
+          </div>
         )}
       </div>
 

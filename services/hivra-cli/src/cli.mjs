@@ -863,20 +863,50 @@ export async function runCli(
     }
 
     if (sub === "inbox") {
-      const peerId = typeof flags.peer === "string" ? flags.peer : positionals[2] || deriveLocalPeerId();
-      const res = await readPeerInbox(peerId, {
-        ack: Boolean(flags.ack),
-        includeDelivered: Boolean(flags.all),
-        socketPath,
-      });
-      emit(res, {
-        json,
-        stdout,
-        lines:
-          res.formatted?.length > 0
-            ? res.formatted
-            : [`No unread peer messages for ${peerId}.`],
-      });
+      const explicitPeer = typeof flags.peer === "string" ? flags.peer : positionals[2] || "";
+      if (explicitPeer) {
+        const res = await readPeerInbox(explicitPeer, {
+          ack: Boolean(flags.ack),
+          includeDelivered: Boolean(flags.all),
+          socketPath,
+        });
+        emit(res, {
+          json,
+          stdout,
+          lines:
+            res.formatted?.length > 0
+              ? res.formatted
+              : [`No unread peer messages for ${explicitPeer}.`],
+        });
+        return 0;
+      }
+      const cwdResolved = path.resolve(process.cwd());
+      const defaultPeerId = deriveLocalPeerId({ cwd: cwdResolved });
+      const onlineLocal = await listPeers({ socketPath, location: "local" }).catch(() => []);
+      const targetPeerIds = new Set([defaultPeerId]);
+      for (const p of onlineLocal) {
+        if (p?.repo_root && path.resolve(p.repo_root) === cwdResolved) {
+          targetPeerIds.add(p.peer_id);
+        }
+      }
+      const results = await Promise.all(
+        [...targetPeerIds].map((pid) =>
+          readPeerInbox(pid, { ack: Boolean(flags.ack), includeDelivered: Boolean(flags.all), socketPath }),
+        ),
+      );
+      const messages = results.flatMap((r) => (Array.isArray(r?.messages) ? r.messages : []));
+      const formatted = results.flatMap((r) => (Array.isArray(r?.formatted) ? r.formatted : []));
+      emit(
+        { ok: true, peer_id: defaultPeerId, checked_peers: [...targetPeerIds], messages, formatted },
+        {
+          json,
+          stdout,
+          lines:
+            formatted.length > 0
+              ? formatted
+              : [`No unread peer messages for ${defaultPeerId}.`],
+        },
+      );
       return 0;
     }
 
@@ -1233,6 +1263,15 @@ export async function runCli(
         health = { status: "unreachable", error: error instanceof Error ? error.message : String(error) };
       }
     }
+    const features = loadFeatures(stateDir);
+    const sharedMemory = getSharedMemoryLocalStatus({
+      brainStateDir: typeof flags["brain-state-dir"] === "string" ? flags["brain-state-dir"] : undefined,
+    });
+    const meshSocket = typeof flags.socket === "string" ? flags.socket : resolveMeshSocketPath({ homeDir });
+    const meshRunning = await isMeshDaemonHealthy({ socketPath: meshSocket, timeoutMs: 120 }).catch(() => false);
+    const meshPeers = meshRunning ? await listPeers({ socketPath: meshSocket, timeoutMs: 180 }).catch(() => []) : [];
+    const meshGrouped = partitionPeersByLocation(meshPeers);
+    const enabledFeatureCount = Object.values(features).filter(Boolean).length;
     const payload = {
       hub: { url: cfg.url, authenticated: Boolean(cfg.token), email: cfg.email, health },
       localHost: {
@@ -1240,6 +1279,18 @@ export async function runCli(
         name: identity.name,
         pairedHubUrl: identity.pairedHubUrl,
         capabilities: collectLocalCapabilities(),
+      },
+      features,
+      sharedMemory: {
+        enabled: Boolean(features["shared-memory"]),
+        enrolled: Boolean(sharedMemory.enrolled),
+        gatewayUrl: sharedMemory.gatewayUrl || null,
+      },
+      agentMesh: {
+        enabled: Boolean(features["agent-mesh"]),
+        running: meshRunning,
+        localCount: meshGrouped.localCount,
+        cloudCount: meshGrouped.cloudCount,
       },
     };
     emit(payload, {
@@ -1249,6 +1300,9 @@ export async function runCli(
         `Hub      : ${cfg.url || "(not logged in)"} (${health?.status || "unconfigured"})`,
         `Host node: ${identity.name} [${identity.nodeId}]`,
         `Paired   : ${identity.pairedHubUrl || "not paired"}`,
+        `Memory   : ${!features["shared-memory"] ? "disabled" : sharedMemory.enrolled ? "enrolled" : "not enrolled"}`,
+        `Mesh     : ${!features["agent-mesh"] ? "disabled" : meshRunning ? `running (${meshGrouped.localCount} local, ${meshGrouped.cloudCount} cloud)` : "stopped (starts on demand)"}`,
+        `Features : ${enabledFeatureCount}/${Object.keys(features).length} enabled (run 'hivra features' to manage)`,
       ],
     });
     return 0;
@@ -2014,6 +2068,36 @@ export async function runCli(
     return 0;
   }
 
-  stderr.write(`Unknown command: ${positionals.join(" ")}\nRun \`hivra help\` for usage.\n`);
+  const knownCommands = [
+    "login", "setup", "features", "cli", "mesh", "mem", "peer", "move",
+    "uninstall", "guide", "doctor", "status", "version", "agents", "host",
+    "hosts", "computers", "exec", "files", "jobs", "instances", "services",
+    "sync", "tailnet", "previews", "models", "secrets", "fleet", "auth", "mcp", "help",
+  ];
+  const levenshtein = (a, b) => {
+    const m = a.length;
+    const n = b.length;
+    const dp = Array.from({ length: m + 1 }, (_, i) => [i]);
+    for (let j = 1; j <= n; j += 1) dp[0][j] = j;
+    for (let i = 1; i <= m; i += 1) {
+      for (let j = 1; j <= n; j += 1) {
+        const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+        dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost);
+      }
+    }
+    return dp[m][n];
+  };
+  let best = null;
+  let bestDist = 3;
+  const typed = String(cmd || "").toLowerCase();
+  for (const candidate of knownCommands) {
+    const d = levenshtein(typed, candidate);
+    if (d < bestDist) {
+      bestDist = d;
+      best = candidate;
+    }
+  }
+  const hint = best ? ` Did you mean \`hivra ${best}\`?` : "";
+  stderr.write(`Unknown command: ${positionals.join(" ")}.${hint}\nRun \`hivra help\` for usage.\n`);
   return 1;
 }

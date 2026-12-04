@@ -325,12 +325,28 @@ function renderMeshRoster(data) {
     meshRosterEl.appendChild(li);
     return;
   }
-  for (const peer of peers) {
-    const li = document.createElement("li");
-    const loc = peer.location === "cloud" ? "Cloud" : "Local";
-    const branch = peer.git_branch ? ` [${peer.git_branch}]` : "";
-    const summary = peer.summary ? ` — ${peer.summary}` : "";
-    li.textContent = `[${loc}] ${peer.peer_id} (${peer.runtime}) · ${peer.state}${branch}${summary} `;
+  const localPeers = peers.filter((p) => p.location !== "cloud");
+  const cloudPeers = peers.filter((p) => p.location === "cloud");
+  const groups = [
+    { label: `LOCAL AGENTS (this computer — ${localPeers.length})`, list: localPeers },
+    { label: `CLOUD AGENTS (Hivra Cloud — ${cloudPeers.length})`, list: cloudPeers },
+  ];
+  for (const group of groups) {
+    if (group.list.length === 0) continue;
+    const header = document.createElement("li");
+    header.style.fontWeight = "600";
+    header.style.opacity = "0.85";
+    header.textContent = group.label;
+    meshRosterEl.appendChild(header);
+    for (const peer of group.list) {
+      const li = document.createElement("li");
+      const loc = peer.location === "cloud" ? "CLOUD" : "LOCAL";
+      const where = peer.location === "cloud"
+        ? (peer.computer_id ? ` · ${peer.computer_id}` : "")
+        : (peer.host_label ? ` · ${peer.host_label}` : "");
+      const branch = peer.git_branch ? ` [${peer.git_branch}]` : "";
+      const summary = peer.summary ? ` — ${peer.summary}` : "";
+      li.textContent = `[${loc}] ${peer.peer_id} (${peer.runtime}${where}) · ${peer.state}${branch}${summary} `;
     const moveBtn = document.createElement("button");
     moveBtn.textContent = peer.location === "cloud" ? "Pull to Local" : "Move to Cloud";
     moveBtn.style.marginLeft = "8px";
@@ -369,8 +385,9 @@ function renderMeshRoster(data) {
         if (agentSetupStatusEl) agentSetupStatusEl.textContent = `Message failed: ${err}`;
       }
     });
-    li.appendChild(msgBtn);
-    meshRosterEl.appendChild(li);
+      li.appendChild(msgBtn);
+      meshRosterEl.appendChild(li);
+    }
   }
 }
 
@@ -430,4 +447,17 @@ if (invoke) {
   void refreshCliAndFeatures();
   void scanLan();
   void refreshMeshRoster();
+
+  // Auto-refresh live roster every 10s while window is visible so newly opened agents appear automatically.
+  window.setInterval(() => {
+    if (document.visibilityState === "visible") {
+      void refreshMeshRoster();
+    }
+  }, 10_000);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      void refreshMeshRoster();
+      void refreshCliAndFeatures();
+    }
+  });
 }

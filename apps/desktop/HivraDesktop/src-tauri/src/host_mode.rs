@@ -2044,19 +2044,78 @@ pub struct CliInstallStatus {
     pub node_install_hint: Option<String>,
 }
 
+#[derive(Debug, Clone)]
+struct CachedCliProbe {
+    cli_path: Option<String>,
+    cli_version: Option<String>,
+    node_version: Option<String>,
+    npm_installed: bool,
+    sessiond_path: Option<String>,
+}
+
+static CLI_PROBE_CACHE: OnceLock<Mutex<Option<(Instant, CachedCliProbe)>>> = OnceLock::new();
+const CLI_PROBE_CACHE_TTL: Duration = Duration::from_secs(15);
+
+pub fn invalidate_cli_probe_cache() {
+    let lock = CLI_PROBE_CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(mut guard) = lock.lock() {
+        *guard = None;
+    }
+}
+
+fn probe_cli_tools_cached(home: Option<&std::path::Path>) -> CachedCliProbe {
+    let lock = CLI_PROBE_CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = lock.lock() {
+        if let Some((at, ref cached)) = *guard {
+            if at.elapsed() < CLI_PROBE_CACHE_TTL {
+                return cached.clone();
+            }
+        }
+    }
+
+    let cli_bin = find_hivra_cli_binary(home);
+    let sessiond_name = if cfg!(windows) { "hivra-sessiond.exe" } else { "hivra-sessiond" };
+    let sessiond_bin = find_companion_in_common_paths(sessiond_name, home);
+    let cli_bin_str = cli_bin.as_ref().map(|p| p.to_string_lossy().to_string());
+    let npm_program = if cfg!(windows) { "npm.cmd" } else { "npm" };
+
+    // Run all 3 version probes in parallel so cold probe stays fast.
+    let (cli_version, node_version, npm_installed) = std::thread::scope(|s| {
+        let cli_handle = s.spawn(|| {
+            cli_bin_str
+                .as_deref()
+                .and_then(|p| command_first_line(p, &["--version"]))
+        });
+        let node_handle = s.spawn(|| command_first_line("node", &["--version"]));
+        let npm_handle = s.spawn(|| command_first_line(npm_program, &["--version"]).is_some());
+        (
+            cli_handle.join().ok().flatten(),
+            node_handle.join().ok().flatten(),
+            npm_handle.join().unwrap_or(false),
+        )
+    });
+
+    let probe = CachedCliProbe {
+        cli_path: cli_bin_str,
+        cli_version,
+        node_version,
+        npm_installed,
+        sessiond_path: sessiond_bin.map(|p| p.to_string_lossy().to_string()),
+    };
+    if let Ok(mut guard) = lock.lock() {
+        *guard = Some((Instant::now(), probe.clone()));
+    }
+    probe
+}
+
 pub fn detect_cli_install_status() -> CliInstallStatus {
     let home = user_home_dir();
-    let cli_bin = find_hivra_cli_binary(home.as_deref());
-    let cli_version = cli_bin
-        .as_deref()
-        .and_then(|p| command_first_line(&p.to_string_lossy(), &["--version"]));
-
-    let node_version = command_first_line("node", &["--version"]);
-    let npm_program = if cfg!(windows) { "npm.cmd" } else { "npm" };
-    let npm_installed = command_first_line(npm_program, &["--version"]).is_some();
-
-    let sessiond_name = if cfg!(windows) { "hivra-sessiond.exe" } else { "hivra-sessiond" };
-    let sessiond_bin = find_companion_in_common_paths(sessiond_name, home.as_deref());
+    let tools = probe_cli_tools_cached(home.as_deref());
+    let cli_bin = tools.cli_path.clone();
+    let cli_version = tools.cli_version;
+    let node_version = tools.node_version;
+    let npm_installed = tools.npm_installed;
+    let sessiond_bin = tools.sessiond_path;
 
     let mesh_running = resolve_local_mesh_socket_path()
         .map(|sock| {
@@ -2092,13 +2151,13 @@ pub fn detect_cli_install_status() -> CliInstallStatus {
 
     CliInstallStatus {
         cli_installed: cli_bin.is_some(),
-        cli_path: cli_bin.map(|p| p.to_string_lossy().to_string()),
+        cli_path: cli_bin,
         cli_version,
         node_installed: node_version.is_some(),
         node_version,
         npm_installed,
         sessiond_installed: sessiond_bin.is_some(),
-        sessiond_path: sessiond_bin.map(|p| p.to_string_lossy().to_string()),
+        sessiond_path: sessiond_bin,
         mesh_running,
         shared_memory_enrolled,
         detected_agents,
@@ -2148,13 +2207,16 @@ pub fn install_hivra_cli_one_click() -> serde_json::Value {
                 })
                 .unwrap_or_else(std::env::temp_dir);
             return match install_cli_shim_at(&bin_dir, &entry_path) {
-                Ok(shim) => serde_json::json!({
+                Ok(shim) => {
+                    invalidate_cli_probe_cache();
+                    serde_json::json!({
                     "ok": true,
                     "method": "local-shim",
                     "message": format!("Installed Hivra CLI shim at {}", shim.display()),
                     "shimPath": shim.to_string_lossy(),
                     "status": detect_cli_install_status(),
-                }),
+                })
+                }
                 Err(err) => serde_json::json!({
                     "ok": false,
                     "message": format!("Could not write CLI shim: {err}"),
@@ -2182,6 +2244,7 @@ pub fn install_hivra_cli_one_click() -> serde_json::Value {
 
     match output {
         Ok(out) if out.status.success() => {
+            invalidate_cli_probe_cache();
             let after = detect_cli_install_status();
             serde_json::json!({
                 "ok": true,
@@ -2604,5 +2667,20 @@ mod tests {
         let bc = build_peer_broadcast_args("Syncing main branch").unwrap();
         assert_eq!(bc, vec!["peer", "broadcast", "Syncing main branch", "--json"]);
         assert!(build_peer_broadcast_args("   ").is_err());
+    }
+
+    #[test]
+    fn cli_probe_cache_is_fast_and_invalidates_cleanly() {
+        invalidate_cli_probe_cache();
+        let _first = detect_cli_install_status();
+        let started = Instant::now();
+        let second = detect_cli_install_status();
+        assert!(
+            started.elapsed() < Duration::from_millis(50),
+            "cached detect_cli_install_status took {:?}",
+            started.elapsed()
+        );
+        assert_eq!(second.features.shared_memory, read_feature_flags_at(&user_home_dir().unwrap_or_else(std::env::temp_dir)).shared_memory);
+        invalidate_cli_probe_cache();
     }
 }

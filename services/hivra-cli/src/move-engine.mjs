@@ -55,6 +55,7 @@ function gitExec(cwd, args, { allowFail = false } = {}) {
     return execFileSync("git", args, {
       cwd,
       encoding: "utf8",
+      timeout: 30_000,
       maxBuffer: 8 * 1024 * 1024,
       stdio: ["ignore", "pipe", "pipe"],
     });

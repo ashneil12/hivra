@@ -155,10 +155,15 @@ export class LocalMeshStore {
     this.traceVisited = new Map();
     /** @type {Map<string, number[]>} */
     this.edgeTimestamps = new Map();
+    this._lastPruneMs = 0;
   }
 
-  pruneExpired() {
+  pruneExpired({ force = false } = {}) {
     const t = this.now();
+    if (!force && t - this._lastPruneMs < 1000) {
+      return;
+    }
+    this._lastPruneMs = t;
     for (const [peerId, rec] of this.localPeers.entries()) {
       if (rec._expiresAtMs <= t) this.localPeers.delete(peerId);
     }
@@ -391,6 +396,41 @@ export class LocalMeshStore {
     msg.acked_at = new Date(this.now()).toISOString();
     return msg;
   }
+
+  exportUnreadInboxSnapshot() {
+    this.pruneExpired({ force: true });
+    const out = [];
+    for (const list of this.inboxes.values()) {
+      for (const msg of list) {
+        if (msg && msg.status === "queued") {
+          out.push(msg);
+          if (out.length >= 500) return out;
+        }
+      }
+    }
+    return out;
+  }
+
+  importInboxSnapshot(envelopes = []) {
+    if (!Array.isArray(envelopes) || envelopes.length === 0) return 0;
+    const nowMs = this.now();
+    let loaded = 0;
+    for (const msg of envelopes) {
+      if (!msg || typeof msg !== "object" || msg.status !== "queued") continue;
+      if (!msg.message_id || !msg.to_peer_id || !msg.from_peer_id) continue;
+      if (Date.parse(msg.expires_at) <= nowMs) continue;
+      if (this.messagesById.has(msg.message_id)) continue;
+      const inbox = this.inboxes.get(msg.to_peer_id) || [];
+      inbox.push(msg);
+      if (inbox.length > MAX_INBOX_PER_PEER) {
+        inbox.splice(0, inbox.length - MAX_INBOX_PER_PEER);
+      }
+      this.inboxes.set(msg.to_peer_id, inbox);
+      this.messagesById.set(msg.message_id, msg);
+      loaded += 1;
+    }
+    return loaded;
+  }
 }
 
 export async function startMeshDaemon({
@@ -402,12 +442,49 @@ export async function startMeshDaemon({
   fetchImpl = globalThis.fetch,
   execImpl = execFile,
   enableCloudBridge = true,
+  enablePersistence = true,
   cloudSyncIntervalMs = 20_000,
 } = {}) {
   const store = new LocalMeshStore();
   const isWindows = process.platform === "win32";
   const tcpToken = isWindows ? crypto.randomBytes(32).toString("hex") : null;
   const tcpDiscoveryPath = `${socketPath}.json`;
+  const inboxSnapshotPath = `${socketPath}.inbox.json`;
+
+  let persistTimer = null;
+  function flushInboxSnapshotNow() {
+    if (!enablePersistence) return;
+    if (persistTimer) {
+      clearTimeout(persistTimer);
+      persistTimer = null;
+    }
+    try {
+      const queued = store.exportUnreadInboxSnapshot();
+      if (queued.length === 0) {
+        if (fs.existsSync(inboxSnapshotPath)) fs.unlinkSync(inboxSnapshotPath);
+        return;
+      }
+      const tmp = `${inboxSnapshotPath}.tmp.${process.pid}.${Date.now()}`;
+      fs.writeFileSync(tmp, JSON.stringify({ version: 1, messages: queued }), { encoding: "utf8", mode: 0o600 });
+      try {
+        fs.chmodSync(tmp, 0o600);
+      } catch {
+        // Ignore on platforms without POSIX chmod.
+      }
+      fs.renameSync(tmp, inboxSnapshotPath);
+    } catch {
+      // Persistence is strictly best-effort.
+    }
+  }
+
+  function scheduleInboxPersist() {
+    if (!enablePersistence || persistTimer) return;
+    persistTimer = setTimeout(() => {
+      persistTimer = null;
+      flushInboxSnapshotNow();
+    }, 200);
+    persistTimer.unref?.();
+  }
   const dir = path.dirname(socketPath);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   if (!isWindows && fs.existsSync(socketPath)) {
@@ -418,9 +495,22 @@ export async function startMeshDaemon({
     }
   }
 
+  if (enablePersistence && fs.existsSync(inboxSnapshotPath)) {
+    try {
+      const raw = JSON.parse(fs.readFileSync(inboxSnapshotPath, "utf8"));
+      store.importInboxSnapshot(raw?.messages);
+    } catch {
+      // Ignore corrupt inbox snapshot.
+    }
+  }
+
   let inFlightSync = null;
-  async function syncWithCloudBridge() {
+  let consecutiveSyncFailures = 0;
+  let nextAllowedSyncAtMs = 0;
+  async function syncWithCloudBridge({ force = false } = {}) {
     if (!enableCloudBridge) return;
+    if (!isFeatureEnabled("agent-mesh", cliDir)) return;
+    if (!force && Date.now() < nextAllowedSyncAtMs) return;
     if (inFlightSync) return inFlightSync;
     inFlightSync = (async () => {
       try {
@@ -492,6 +582,7 @@ export async function startMeshDaemon({
             }
           }
           if (ackIds.length > 0) {
+            scheduleInboxPersist();
             await Promise.all(
               ackIds.map((id) =>
                 fetchImpl(
@@ -502,8 +593,18 @@ export async function startMeshDaemon({
             );
           }
         }
+        if (presenceRes?.ok || inboxRes?.ok) {
+          consecutiveSyncFailures = 0;
+          nextAllowedSyncAtMs = 0;
+        } else {
+          consecutiveSyncFailures += 1;
+          const backoffMs = Math.min(300_000, Math.max(cloudSyncIntervalMs, 10_000) * Math.pow(2, Math.min(consecutiveSyncFailures, 4)));
+          nextAllowedSyncAtMs = Date.now() + backoffMs;
+        }
       } catch {
-        // Cloud bridge is strictly best-effort so local mesh works offline.
+        consecutiveSyncFailures += 1;
+        const backoffMs = Math.min(300_000, Math.max(cloudSyncIntervalMs, 10_000) * Math.pow(2, Math.min(consecutiveSyncFailures, 4)));
+        nextAllowedSyncAtMs = Date.now() + backoffMs;
       } finally {
         inFlightSync = null;
       }
@@ -630,7 +731,7 @@ export async function startMeshDaemon({
 
       if (req.method === "GET" && pathname === "/v1/peers") {
         if (parsedUrl.searchParams.get("refresh") === "1") {
-          await syncWithCloudBridge().catch(() => {});
+          await syncWithCloudBridge({ force: true }).catch(() => {});
         }
         const loc = parsedUrl.searchParams.get("location") || undefined;
         return sendJson(res, 200, { ok: true, peers: store.listPeers({ location: loc }) });
@@ -647,6 +748,7 @@ export async function startMeshDaemon({
         const body = await readJsonBody(req);
         const peer = store.upsertPresence(body.presence || body, { location: "local" });
         const messages = store.readInbox(peer.peer_id, { ack: body.ack !== false });
+        if (body.ack !== false && messages.length > 0) scheduleInboxPersist();
         const siblings = body.include_peers
           ? store.listPeers().filter((p) => p.peer_id !== peer.peer_id).slice(0, 8)
           : [];
@@ -699,6 +801,7 @@ export async function startMeshDaemon({
         const resolved = store.findPeer(peerId);
         const key = resolved?.peer_id || peerId;
         const messages = store.readInbox(key, { ack, includeDelivered });
+        if (ack && messages.length > 0) scheduleInboxPersist();
         return sendJson(res, 200, {
           ok: true,
           peer_id: key,
@@ -729,6 +832,7 @@ export async function startMeshDaemon({
         const target = resolution.peer;
         const resolvedTo = target?.peer_id || body.to_peer_id;
         const envelope = store.enqueueMessage({ ...body, to_peer_id: resolvedTo });
+        scheduleInboxPersist();
         if (target?.location === "cloud") {
           const cloudRes = await forwardMessageToCloud(envelope, target);
           return sendJson(res, 201, { ok: true, routed: "cloud", envelope, cloud: cloudRes });
@@ -741,6 +845,7 @@ export async function startMeshDaemon({
         const messageId = decodeURIComponent(parts[3] || "");
         const body = await readJsonBody(req);
         const updated = store.ackMessage(messageId, body.status || "delivered");
+        scheduleInboxPersist();
         return sendJson(res, 200, { ok: true, message: updated });
       }
 
@@ -866,6 +971,7 @@ export async function startMeshDaemon({
     if (stopped) return;
     stopped = true;
     if (syncTimer) clearInterval(syncTimer);
+    flushInboxSnapshotNow();
     await new Promise((resolve) => server.close(() => resolve()));
     if (isWindows && fs.existsSync(tcpDiscoveryPath)) {
       try {

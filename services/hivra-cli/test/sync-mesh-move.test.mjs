@@ -8,6 +8,8 @@ import test from "node:test";
 import { detectCodingAgents, installHivraForAgents } from "../src/agent-installer.mjs";
 import { runCli } from "../src/cli.mjs";
 import { MCP_INSTRUCTIONS } from "../src/mcp-server.mjs";
+import { getMemoryBriefSafe, invalidateBriefCache, writeBriefCache } from "../src/memory-bridge.mjs";
+import { ensureAgentKeyPair, saveConfig as saveBrainConfig } from "../../hivra-agent-link/src/key-store.mjs";
 import {
   askPeer,
   broadcastPeerMessage,
@@ -938,6 +940,114 @@ test("agent self-awareness: MCP_INSTRUCTIONS covers all features and SessionStar
     assert.ok(aloneStart.additionalContext.includes("hivra features"));
   } finally {
     await daemon.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("performance, reliability & UX: SWR memory brief cache + offline fallback, daemon restart inbox durability, typo hint & rich status", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-pass8-"));
+  const cliDir = path.join(tmpDir, ".hivra");
+  const brainDir = path.join(tmpDir, "brain");
+  const socketPath = path.join(tmpDir, "mesh.sock");
+
+  try {
+    // 1. Shared Memory brief cache: fresh hit avoids network, offline fallback returns cached brief, invalidation clears it
+    const kp = ensureAgentKeyPair(brainDir);
+    saveBrainConfig(brainDir, {
+      gatewayUrl: "https://hivra.cloud",
+      orgId: "00000000-0000-4000-8000-000000000010",
+      principalId: "00000000-0000-4000-8000-000000000021",
+      publicKey: kp.publicKey,
+    });
+
+    let fetchCount = 0;
+    const mockOnlineFetch = async (url) => {
+      fetchCount += 1;
+      const u = String(url);
+      if (u.includes("/brain/challenge")) {
+        return new Response(JSON.stringify({ nonce: "n-cache-1" }), { status: 200 });
+      }
+      if (u.includes("/brain/token")) {
+        return new Response(JSON.stringify({ token: "hvra_brain_v1.a.b", accessToken: "hvra_brain_v1.a.b", expiresIn: 3600 }), { status: 200 });
+      }
+      return new Response(
+        JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: "Pinned: project uses TypeScript" }] } }),
+        { status: 200 },
+      );
+    };
+
+    const firstBrief = await getMemoryBriefSafe({ brainStateDir: brainDir, fetchImpl: mockOnlineFetch, freshTtlMs: 60_000 });
+    assert.equal(firstBrief, "Pinned: project uses TypeScript");
+    const countAfterFirst = fetchCount;
+
+    // Second call hits local cache with ZERO network calls
+    const secondBrief = await getMemoryBriefSafe({ brainStateDir: brainDir, fetchImpl: mockOnlineFetch, freshTtlMs: 60_000 });
+    assert.equal(secondBrief, "Pinned: project uses TypeScript");
+    assert.equal(fetchCount, countAfterFirst);
+
+    // Offline fallback when TTL expired and gateway fails
+    const offlineBrief = await getMemoryBriefSafe({
+      brainStateDir: brainDir,
+      freshTtlMs: 0,
+      fetchImpl: async () => { throw new Error("offline"); },
+    });
+    assert.ok(offlineBrief?.includes("Pinned: project uses TypeScript"));
+    assert.ok(offlineBrief?.includes("[Offline cache"));
+
+    // Cache invalidation clears cached brief
+    invalidateBriefCache(brainDir);
+    const afterInvalidate = await getMemoryBriefSafe({
+      brainStateDir: brainDir,
+      freshTtlMs: 60_000,
+      fetchImpl: async () => { throw new Error("offline"); },
+    });
+    assert.equal(afterInvalidate, null);
+    writeBriefCache(brainDir, "Sanity write");
+
+    // 2. Mesh daemon restart durability: unread inbox survives stop + restart
+    let daemon1 = await startMeshDaemon({ socketPath, cliDir, homeDir: tmpDir, enableCloudBridge: false });
+    daemon1.store.upsertPresence({ peer_id: "local:codex:durable-app", runtime: "codex", state: "idle" });
+    await sendPeerMessage(
+      { fromPeerId: "local:claude-code:durable-app", toPeerId: "local:codex:durable-app", body: "Survive restart please" },
+      { socketPath },
+    );
+    await daemon1.stop();
+    daemon1 = null;
+
+    const daemon2 = await startMeshDaemon({ socketPath, cliDir, homeDir: tmpDir, enableCloudBridge: false });
+    try {
+      const recovered = await readPeerInbox("local:codex:durable-app", { ack: true, socketPath });
+      assert.equal(recovered.messages.length, 1);
+      assert.equal(recovered.messages[0].body, "Survive restart please");
+
+      // 3. Rich hivra status includes features, sharedMemory & agentMesh
+      let statusOut = "";
+      const statusCode = await runCli(["status", "--socket", socketPath, "--brain-state-dir", brainDir, "--json"], {
+        cliDir,
+        homeDir: tmpDir,
+        stdout: { write: (s) => { statusOut += s; } },
+        stderr: { write: () => {} },
+      });
+      assert.equal(statusCode, 0);
+      const statusJson = JSON.parse(statusOut);
+      assert.ok(statusJson.features);
+      assert.equal(statusJson.agentMesh.running, true);
+      assert.equal(statusJson.sharedMemory.enrolled, true);
+    } finally {
+      await daemon2.stop();
+    }
+
+    // 4. Smart typo suggestion on unknown CLI command
+    let errOut = "";
+    const typoCode = await runCli(["featuers"], {
+      cliDir,
+      homeDir: tmpDir,
+      stdout: { write: () => {} },
+      stderr: { write: (s) => { errOut += s; } },
+    });
+    assert.equal(typoCode, 1);
+    assert.ok(errOut.includes("Did you mean `hivra features`?"));
+  } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

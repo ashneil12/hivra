@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -40,15 +41,71 @@ export function getSharedMemoryLocalStatus({ brainStateDir } = {}) {
   };
 }
 
+export function briefCachePath(brainStateDir) {
+  return path.join(resolveStateDir(brainStateDir), "brief-cache.json");
+}
+
+export function readBriefCache(brainStateDir) {
+  try {
+    const file = briefCachePath(brainStateDir);
+    if (!fs.existsSync(file)) return null;
+    const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (typeof parsed?.text === "string" && parsed.text.trim() && Number.isFinite(parsed?.cachedAtMs)) {
+      return { text: parsed.text.trim(), cachedAtMs: Number(parsed.cachedAtMs) };
+    }
+  } catch {
+    // Ignore corrupt cache file.
+  }
+  return null;
+}
+
+export function writeBriefCache(brainStateDir, text) {
+  const cleaned = String(text || "").trim();
+  if (!cleaned) return;
+  try {
+    const file = briefCachePath(brainStateDir);
+    const dir = path.dirname(file);
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const tmp = `${file}.tmp.${process.pid}.${Date.now()}`;
+    fs.writeFileSync(tmp, `${JSON.stringify({ text: cleaned, cachedAtMs: Date.now() })}\n`, { mode: 0o600 });
+    try {
+      fs.chmodSync(tmp, 0o600);
+    } catch {
+      // Ignore on platforms without POSIX chmod.
+    }
+    fs.renameSync(tmp, file);
+  } catch {
+    // Cache writes are strictly best-effort.
+  }
+}
+
+export function invalidateBriefCache(brainStateDir) {
+  try {
+    const file = briefCachePath(brainStateDir);
+    if (fs.existsSync(file)) fs.unlinkSync(file);
+  } catch {
+    // Ignore unlink errors.
+  }
+}
+
 export async function getMemoryBriefSafe({
   brainStateDir,
-  timeoutMs = 2500,
+  timeoutMs = 1500,
+  freshTtlMs = 90_000,
+  offlineMaxAgeMs = 24 * 3600_000,
   fetchImpl = globalThis.fetch,
 } = {}) {
+  const dir = resolveStateDir(brainStateDir);
+  const cfg = loadConfig(dir);
+  if (!cfg) return null;
+
+  const cached = readBriefCache(dir);
+  const now = Date.now();
+  if (cached && freshTtlMs > 0 && now - cached.cachedAtMs < freshTtlMs) {
+    return cached.text;
+  }
+
   try {
-    const dir = resolveStateDir(brainStateDir);
-    const cfg = loadConfig(dir);
-    if (!cfg) return null;
     const resp = await callTool({
       stateDir: dir,
       name: "memory_brief",
@@ -57,11 +114,19 @@ export async function getMemoryBriefSafe({
       timeoutMs,
     });
     const extracted = extractTextFromMcpResponse(resp);
-    if (extracted.isError || !extracted.text.trim()) return null;
-    return extracted.text.trim();
+    if (!extracted.isError && extracted.text.trim()) {
+      const freshText = extracted.text.trim();
+      writeBriefCache(dir, freshText);
+      return freshText;
+    }
   } catch {
-    return null;
+    // Fall through to offline cache fallback below.
   }
+
+  if (cached && now - cached.cachedAtMs <= offlineMaxAgeMs) {
+    return `${cached.text}\n\n[Offline cache — showing last synced Shared Memory brief]`;
+  }
+  return null;
 }
 
 export async function autoEnrollSharedMemory({
@@ -241,6 +306,13 @@ export async function runMemoryCommand(
     fetchImpl,
   });
   const extracted = extractTextFromMcpResponse(resp);
+  if (!extracted.isError) {
+    if (action === "brief" && extracted.text.trim()) {
+      writeBriefCache(dir, extracted.text.trim());
+    } else if (action === "remember" || action === "forget" || action === "handoff" || action === "claim") {
+      invalidateBriefCache(dir);
+    }
+  }
   return {
     ok: !extracted.isError,
     tool: toolName,
