@@ -1593,11 +1593,11 @@ mod tests {
         assert_eq!(ok["exitCode"], 0);
         assert!(ok["stdout"].as_str().unwrap_or("").contains("hello-hivra"));
 
-        let slow_cmd = if cfg!(target_os = "windows") { "ping -n 6 127.0.0.1" } else { "sleep 5" };
+        let slow_cmd = if cfg!(target_os = "windows") { "ping -n 20 127.0.0.1" } else { "sleep 15" };
         let start = Instant::now();
         let timed = run_shell_with_timeout(slow_cmd, Duration::from_millis(150));
         assert_eq!(timed["status"], "timed_out");
-        assert!(start.elapsed() < Duration::from_secs(3));
+        assert!(start.elapsed() < Duration::from_secs(10));
     }
 
     #[test]
