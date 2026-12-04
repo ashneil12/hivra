@@ -12,11 +12,12 @@
 mod host_mode;
 mod sign_in;
 
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use tauri::webview::NewWindowResponse;
-use tauri::{AppHandle, Emitter, Manager, State, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::webview::{NewWindowResponse, PageLoadEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_opener::OpenerExt;
@@ -61,6 +62,24 @@ enum ProbeState {
     Unreachable,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SignInRouteAction {
+    Allow,
+    RedirectWelcome,
+    WaitForProbe,
+}
+
+fn decide_sign_in_interception(probe: ProbeState, embedded: bool) -> SignInRouteAction {
+    if embedded {
+        return SignInRouteAction::Allow;
+    }
+    match probe {
+        ProbeState::Ready(true) => SignInRouteAction::RedirectWelcome,
+        ProbeState::Pending => SignInRouteAction::WaitForProbe,
+        ProbeState::Ready(false) | ProbeState::Unreachable => SignInRouteAction::Allow,
+    }
+}
+
 struct Shell {
     connection: Url,
     /// Shared pooled HTTP client (reuses TLS root certs and warm connections).
@@ -68,21 +87,17 @@ struct Shell {
     /// Startup probe status for browser sign-in availability.
     probe_tx: watch::Sender<ProbeState>,
     probe_rx: watch::Receiver<ProbeState>,
+    /// True once a same-origin remote page finishes loading in the main window.
+    has_loaded_remote: AtomicBool,
     /// The person chose the website's own sign-in page instead.
     embedded: Mutex<bool>,
     pending: Mutex<Option<(sign_in::Request, sign_in::Intent)>>,
 }
 
-impl Shell {
-    fn browser_sign_in_supported(&self) -> bool {
-        *self.probe_rx.borrow() == ProbeState::Ready(true)
-    }
-}
-
 fn build_http_client() -> reqwest::Client {
     reqwest::Client::builder()
         .user_agent(USER_AGENT)
-        .pool_max_idle_per_host(1)
+        .pool_max_idle_per_host(4)
         .pool_idle_timeout(Duration::from_secs(30))
         .tcp_nodelay(true)
         .connect_timeout(Duration::from_secs(5))
@@ -143,6 +158,59 @@ fn repair_desktop_entry(contents: &str, exec: &str) -> Option<String> {
 /// generic xdg-open fallback used by several Linux desktops does not implement
 /// Exec quoting and then sends the callback to a browser instead of the app.
 /// Rewrite simple paths to the compatible unquoted form after registration.
+#[cfg(any(target_os = "linux", test))]
+fn is_desktop_entry_ready(contents: &str, exec: &str) -> bool {
+    if repair_desktop_entry(contents, exec).is_some() {
+        return false;
+    }
+    let expected_exec = if can_use_unquoted_desktop_exec(exec) {
+        format!("{exec} %u")
+    } else {
+        format!("\"{exec}\" %u")
+    };
+    let mut has_exec = false;
+    let mut has_mime = false;
+    for line in contents.lines() {
+        if let Some((key, value)) = line.split_once('=') {
+            let key = key.trim();
+            let value = value.trim();
+            if key == "Exec" && value == expected_exec {
+                has_exec = true;
+            } else if key == "MimeType" && value.split(';').any(|entry| entry.trim() == "x-scheme-handler/hivra") && value.ends_with(';') {
+                has_mime = true;
+            }
+        }
+    }
+    has_exec && has_mime
+}
+
+#[cfg(target_os = "linux")]
+fn is_linux_handler_registered(app: &AppHandle) -> bool {
+    let Ok(binary) = tauri::utils::platform::current_exe() else { return false };
+    let Some(file_name) = binary.file_name().and_then(|name| name.to_str()).map(|n| format!("{n}-handler.desktop")) else {
+        return false;
+    };
+    let exec = app
+        .env()
+        .appimage
+        .clone()
+        .unwrap_or_else(|| binary.into_os_string())
+        .to_string_lossy()
+        .into_owned();
+    let Ok(data_dir) = app.path().data_dir() else { return false };
+    let target = data_dir.join("applications").join(&file_name);
+    let Ok(contents) = std::fs::read_to_string(&target) else { return false };
+    if !is_desktop_entry_ready(&contents, &exec) {
+        return false;
+    }
+    std::process::Command::new("xdg-mime")
+        .args(["query", "default", "x-scheme-handler/hivra"])
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .is_some_and(|out| String::from_utf8_lossy(&out.stdout).trim() == file_name)
+}
+
 #[cfg(target_os = "linux")]
 fn repair_linux_handler_exec(app: &AppHandle) -> Result<(), String> {
     let binary = tauri::utils::platform::current_exe().map_err(|error| error.to_string())?;
@@ -238,23 +306,14 @@ async fn run_probe(app: AppHandle) -> ProbeState {
 }
 
 #[tauri::command]
-async fn open_hivra(app: AppHandle) -> Result<(), String> {
-    let mut rx = app.state::<Shell>().probe_rx.clone();
-    let mut state = *rx.borrow_and_update();
-    if state == ProbeState::Pending {
-        while rx.changed().await.is_ok() {
-            state = *rx.borrow_and_update();
-            if state != ProbeState::Pending {
-                break;
-            }
+async fn open_hivra(app: AppHandle, retry: Option<bool>) -> Result<(), String> {
+    let is_retry = retry.unwrap_or(false);
+    let state = *app.state::<Shell>().probe_rx.borrow();
+    if is_retry || state == ProbeState::Unreachable {
+        let next = run_probe(app.clone()).await;
+        if next == ProbeState::Unreachable {
+            return Err("Couldn't reach Hivra. Check your internet connection and try again.".into());
         }
-    }
-    if state == ProbeState::Unreachable {
-        // Retry on demand (for example when the user clicks "Try again").
-        state = run_probe(app.clone()).await;
-    }
-    if state == ProbeState::Unreachable {
-        return Err("Couldn't reach Hivra. Check your internet connection and try again.".into());
     }
     let connection = app.state::<Shell>().connection.clone();
     navigate(&app, connection);
@@ -380,7 +439,7 @@ fn confirm_and_enable_host(app: &AppHandle, host_req: host_mode::HostEnableDeepL
             let nav_handle = app_handle.clone();
             let http = app_handle.state::<Shell>().http.clone();
             tauri::async_runtime::spawn(async move {
-                let manager = nav_handle.state::<host_mode::HostModeManager>();
+                let manager = Arc::clone(&*nav_handle.state::<Arc<host_mode::HostModeManager>>());
                 if let Err(err) = manager.enable_from_deep_link(host_req, http).await {
                     eprintln!("hivra: host mode deep-link enable failed: {err}");
                 }
@@ -472,6 +531,7 @@ fn should_reset_embedded(url: &Url, connection: &Url) -> bool {
 
 fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let handle = app.clone();
+    let page_load_handle = app.clone();
     let new_window_handle = app.clone();
     let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
         .title("Hivra")
@@ -509,15 +569,45 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
                 *shell.embedded.lock().unwrap() = false;
                 return true;
             }
-            let supported = shell.browser_sign_in_supported();
             let embedded = *shell.embedded.lock().unwrap();
-            if supported && !embedded && sign_in::is_sign_in_page(url, &shell.connection) {
-                // Our own welcome screen instead of the website's sign-in page.
-                let handle = handle.clone();
-                tauri::async_runtime::spawn(async move { navigate(&handle, local_page("welcome.html")) });
-                return false;
+            if sign_in::is_sign_in_page(url, &shell.connection) {
+                match decide_sign_in_interception(*shell.probe_rx.borrow(), embedded) {
+                    SignInRouteAction::RedirectWelcome => {
+                        let handle = handle.clone();
+                        tauri::async_runtime::spawn(async move { navigate(&handle, local_page("welcome.html")) });
+                        return false;
+                    }
+                    SignInRouteAction::WaitForProbe => {
+                        let handle = handle.clone();
+                        let target_url = url.clone();
+                        let mut rx = shell.probe_rx.clone();
+                        tauri::async_runtime::spawn(async move {
+                            let mut state = *rx.borrow_and_update();
+                            while state == ProbeState::Pending && rx.changed().await.is_ok() {
+                                state = *rx.borrow_and_update();
+                            }
+                            match state {
+                                ProbeState::Ready(true) => navigate(&handle, local_page("welcome.html")),
+                                ProbeState::Ready(false) => navigate(&handle, target_url),
+                                ProbeState::Unreachable | ProbeState::Pending => {
+                                    navigate(&handle, local_page("index.html?offline=1"))
+                                }
+                            }
+                        });
+                        return false;
+                    }
+                    SignInRouteAction::Allow => return true,
+                }
             }
             true
+        })
+        .on_page_load(move |_window, payload| {
+            if matches!(payload.event(), PageLoadEvent::Finished) {
+                let shell = page_load_handle.state::<Shell>();
+                if same_origin(payload.url(), &shell.connection) {
+                    shell.has_loaded_remote.store(true, Ordering::Release);
+                }
+            }
         })
         .on_new_window(move |url, _features| {
             let connection = new_window_handle.state::<Shell>().connection.clone();
@@ -577,39 +667,53 @@ fn check_for_updates(app: AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 #[tauri::command]
-fn host_mode_status(host: State<'_, host_mode::HostModeManager>) -> host_mode::HostModeStatus {
+fn host_mode_status(host: State<'_, Arc<host_mode::HostModeManager>>) -> host_mode::HostModeStatus {
     host.status()
 }
 
 #[tauri::command]
-fn host_mode_enable(
-    host: State<'_, host_mode::HostModeManager>,
+async fn host_mode_enable(
+    host: State<'_, Arc<host_mode::HostModeManager>>,
     name: Option<String>,
     lid_closed: Option<bool>,
 ) -> Result<host_mode::HostModeStatus, String> {
-    host.enable(name, lid_closed.unwrap_or(true))
+    let manager = Arc::clone(&*host);
+    let lid_closed = lid_closed.unwrap_or(true);
+    tokio::task::spawn_blocking(move || manager.enable(name, lid_closed))
+        .await
+        .map_err(|e| format!("Host Mode worker failed: {e}"))?
 }
 
 #[tauri::command]
-fn host_mode_disable(host: State<'_, host_mode::HostModeManager>) -> host_mode::HostModeStatus {
-    host.disable()
+async fn host_mode_disable(
+    host: State<'_, Arc<host_mode::HostModeManager>>,
+) -> Result<host_mode::HostModeStatus, String> {
+    let manager = Arc::clone(&*host);
+    tokio::task::spawn_blocking(move || manager.disable())
+        .await
+        .map_err(|e| format!("Host Mode worker failed: {e}"))
 }
 
 #[tauri::command]
 fn host_mode_update_settings(
-    host: State<'_, host_mode::HostModeManager>,
+    host: State<'_, Arc<host_mode::HostModeManager>>,
     settings: host_mode::HostSettings,
 ) -> host_mode::HostModeStatus {
     host.update_settings(settings)
 }
 
 #[tauri::command]
-fn discover_lan_hosts(timeout_ms: Option<u64>) -> Vec<host_mode::DiscoveredLanHost> {
-    host_mode::discover_lan_hosts_on(
-        timeout_ms.unwrap_or(1500),
-        host_mode::DEFAULT_DISCOVERY_PORT,
-        &[host_mode::HIVRA_MULTICAST_ADDR, "255.255.255.255", "127.0.0.1"],
-    )
+async fn discover_lan_hosts(timeout_ms: Option<u64>) -> Vec<host_mode::DiscoveredLanHost> {
+    let timeout = timeout_ms.unwrap_or(1500);
+    tokio::task::spawn_blocking(move || {
+        host_mode::discover_lan_hosts_on(
+            timeout,
+            host_mode::DEFAULT_DISCOVERY_PORT,
+            &[host_mode::HIVRA_MULTICAST_ADDR, "255.255.255.255", "127.0.0.1"],
+        )
+    })
+    .await
+    .unwrap_or_default()
 }
 
 pub fn run() {
@@ -634,10 +738,11 @@ pub fn run() {
             http: build_http_client(),
             probe_tx,
             probe_rx,
+            has_loaded_remote: AtomicBool::new(false),
             embedded: Mutex::new(false),
             pending: Mutex::new(None),
         })
-        .manage(host_mode::HostModeManager::new())
+        .manage(Arc::new(host_mode::HostModeManager::new()))
         .invoke_handler(tauri::generate_handler![
             open_hivra,
             begin_sign_in,
@@ -664,12 +769,20 @@ pub fn run() {
             build_window(&handle)?;
             let probe_handle = handle.clone();
             tauri::async_runtime::spawn(async move {
-                let _ = run_probe(probe_handle).await;
+                if run_probe(probe_handle.clone()).await == ProbeState::Unreachable
+                    && !probe_handle.state::<Shell>().has_loaded_remote.load(Ordering::Acquire)
+                {
+                    navigate(&probe_handle, local_page("index.html?offline=1"));
+                }
             });
             #[cfg(any(windows, target_os = "linux"))]
             {
                 let reg_handle = handle.clone();
                 std::thread::spawn(move || {
+                    #[cfg(target_os = "linux")]
+                    if is_linux_handler_registered(&reg_handle) {
+                        return;
+                    }
                     if let Err(error) = reg_handle.deep_link().register("hivra") {
                         eprintln!("hivra: couldn't register the hivra:// browser handoff: {error}");
                     }
@@ -684,8 +797,13 @@ pub fn run() {
             }
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running Hivra");
+        .build(tauri::generate_context!())
+        .expect("error while building Hivra")
+        .run(|app, event| {
+            if matches!(event, RunEvent::Exit) {
+                app.state::<Arc<host_mode::HostModeManager>>().shutdown();
+            }
+        });
 }
 
 #[cfg(test)]
@@ -818,6 +936,32 @@ mod tests {
         let url = reopen_url(&pending, &connection).expect("reopen url");
         assert_eq!(url, request.browser_url(&connection, sign_in::Intent::SignIn).unwrap());
         assert_eq!(reopen_url(&None, &connection), None);
+    }
+
+    #[test]
+    fn sign_in_interception_waits_for_pending_probe_and_respects_embedded_override() {
+        assert_eq!(decide_sign_in_interception(ProbeState::Ready(true), false), SignInRouteAction::RedirectWelcome);
+        assert_eq!(decide_sign_in_interception(ProbeState::Pending, false), SignInRouteAction::WaitForProbe);
+        assert_eq!(decide_sign_in_interception(ProbeState::Ready(false), false), SignInRouteAction::Allow);
+        assert_eq!(decide_sign_in_interception(ProbeState::Unreachable, false), SignInRouteAction::Allow);
+        assert_eq!(decide_sign_in_interception(ProbeState::Ready(true), true), SignInRouteAction::Allow);
+        assert_eq!(decide_sign_in_interception(ProbeState::Pending, true), SignInRouteAction::Allow);
+    }
+
+    #[test]
+    fn desktop_entry_readiness_detects_matching_and_stale_handlers() {
+        let exec = "/opt/hivra/hivra-desktop";
+        let ready = format!("[Desktop Entry]\nExec={exec} %u\nMimeType=x-scheme-handler/hivra;\n");
+        assert!(is_desktop_entry_ready(&ready, exec));
+
+        let quoted = format!("[Desktop Entry]\nExec=\"{exec}\" %u\nMimeType=x-scheme-handler/hivra;\n");
+        assert!(!is_desktop_entry_ready(&quoted, exec));
+
+        let other_exec = "[Desktop Entry]\nExec=/old/hivra-desktop %u\nMimeType=x-scheme-handler/hivra;\n";
+        assert!(!is_desktop_entry_ready(other_exec, exec));
+
+        let missing_semi = format!("[Desktop Entry]\nExec={exec} %u\nMimeType=x-scheme-handler/hivra\n");
+        assert!(!is_desktop_entry_ready(&missing_semi, exec));
     }
 
     #[test]
