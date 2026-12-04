@@ -171,13 +171,13 @@
           "mountPath": "/config"
         }
       ],
-      "proxyMode": "standard",
-      "dropAllCaps": false,
       "env": {
         "PUID": "1000",
         "PGID": "1000",
         "TZ": "UTC"
-      }
+      },
+      "dropAllCaps": false,
+      "proxyMode": "standard"
     },
     "seo": {
       "metaTitle": "Wireshark Hosting: Self-Hosted Open-Source App",
@@ -264,13 +264,13 @@
           "mountPath": "/config"
         }
       ],
-      "proxyMode": "standard",
-      "dropAllCaps": false,
       "env": {
         "PUID": "1000",
         "PGID": "1000",
         "TZ": "UTC"
-      }
+      },
+      "dropAllCaps": false,
+      "proxyMode": "standard"
     },
     "seo": {
       "metaTitle": "Libreoffice Hosting: Self-Hosted Open-Source App",
@@ -357,13 +357,13 @@
           "mountPath": "/config"
         }
       ],
-      "proxyMode": "standard",
-      "dropAllCaps": false,
       "env": {
         "PUID": "1000",
         "PGID": "1000",
         "TZ": "UTC"
-      }
+      },
+      "dropAllCaps": false,
+      "proxyMode": "standard"
     },
     "seo": {
       "metaTitle": "Bambustudio Hosting: Self-Hosted Open-Source App",
@@ -450,13 +450,13 @@
           "mountPath": "/config"
         }
       ],
-      "proxyMode": "standard",
-      "dropAllCaps": false,
       "env": {
         "PUID": "1000",
         "PGID": "1000",
         "TZ": "UTC"
-      }
+      },
+      "dropAllCaps": false,
+      "proxyMode": "standard"
     },
     "seo": {
       "metaTitle": "Blender Hosting: Self-Hosted Open-Source App",
@@ -543,13 +543,13 @@
           "mountPath": "/config"
         }
       ],
-      "proxyMode": "standard",
-      "dropAllCaps": false,
       "env": {
         "PUID": "1000",
         "PGID": "1000",
         "TZ": "UTC"
-      }
+      },
+      "dropAllCaps": false,
+      "proxyMode": "standard"
     },
     "seo": {
       "metaTitle": "Firefox Hosting: Self-Hosted Open-Source App",
@@ -636,13 +636,13 @@
           "mountPath": "/config"
         }
       ],
-      "proxyMode": "standard",
-      "dropAllCaps": false,
       "env": {
         "PUID": "1000",
         "PGID": "1000",
         "TZ": "UTC"
-      }
+      },
+      "dropAllCaps": false,
+      "proxyMode": "standard"
     },
     "seo": {
       "metaTitle": "Inkscape Hosting: Self-Hosted Open-Source App",
