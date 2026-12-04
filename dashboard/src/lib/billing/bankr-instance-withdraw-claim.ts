@@ -1,6 +1,13 @@
 import type { SupabaseLike } from "@/lib/billing/bankr-instance-wallets";
 import type { InstanceBankrWithdrawResult } from "@/lib/billing/bankr-instance-withdraw";
 import { BankrTransferHttpError } from "@/lib/billing/bankr-withdraw";
+import {
+  BANKR_WITHDRAWAL_STAGE_PRE_SEND,
+  WITHDRAWAL_ALREADY_IN_FLIGHT_MESSAGE,
+  WITHDRAWAL_RECONCILIATION_REQUIRED_MESSAGE,
+  markWithdrawalClaimBroadcastAttempted,
+  resolveInFlightClaimConflict,
+} from "@/lib/billing/bankr-withdraw-helpers";
 import { log } from "@/lib/logger";
 
 type QueryError = { code?: string; message?: string; details?: string; hint?: string } | null;
@@ -44,6 +51,7 @@ function withdrawalClaimPayload(
   return {
     user_id: params.userId,
     status: "in_flight",
+    stage: BANKR_WITHDRAWAL_STAGE_PRE_SEND,
     amount_raw: params.amountRaw,
     recipient: params.recipient,
     ...(includeTokenMetadata
@@ -67,6 +75,92 @@ function isWithdrawalClaimTokenSchemaDrift(error: QueryError): boolean {
   );
 }
 
+async function insertClaimRow(
+  db: SupabaseLike,
+  payload: Record<string, unknown>
+): Promise<{ data: unknown; error: QueryError }> {
+  return claimTable(db).insert(payload).select("id").single();
+}
+
+function extractClaimResult(
+  data: unknown
+): { claimId: string | null; result?: InstanceBankrWithdrawResult } {
+  const claimId = typeof (data as { id?: unknown } | null)?.id === "string" ? (data as { id: string }).id : null;
+  if (!claimId) {
+    return {
+      claimId: null,
+      result: {
+        status: "transfer_failed",
+        errorMessage: "Failed to record withdrawal claim: missing claim id",
+      },
+    };
+  }
+  return { claimId };
+}
+
+async function handleClaimConflict(params: {
+  db: SupabaseLike;
+  userId: string;
+  payload: Record<string, unknown>;
+  rpcUrl?: string;
+  fetchImpl?: typeof fetch;
+}): Promise<{ claimId: string | null; result?: InstanceBankrWithdrawResult }> {
+  const resolution = await resolveInFlightClaimConflict({
+    db: params.db,
+    userId: params.userId,
+    rpcUrl: params.rpcUrl,
+    fetchImpl: params.fetchImpl,
+  });
+
+  if (resolution.action === "retry_insert") {
+    const retry = await insertClaimRow(params.db, params.payload);
+    if (!retry.error) {
+      return extractClaimResult(retry.data);
+    }
+    if (retry.error.code === "23505") {
+      return {
+        claimId: null,
+        result: {
+          status: "already_in_flight",
+          errorMessage: WITHDRAWAL_ALREADY_IN_FLIGHT_MESSAGE,
+        },
+      };
+    }
+    return {
+      claimId: null,
+      result: {
+        status: "transfer_failed",
+        errorMessage: `Failed to record withdrawal claim: ${retry.error.message ?? "unknown error"}`,
+      },
+    };
+  }
+
+  if (resolution.action === "reconciliation_required") {
+    log.warn("agent wallet withdrawal blocked by stale broadcast_attempted claim requiring reconciliation", {
+      source: "agent-wallet-withdraw",
+      failureType: "withdrawal_broadcast_reconciliation_required",
+      userId: params.userId,
+      claimId: resolution.claimId,
+      txHash: resolution.txHash,
+    });
+    return {
+      claimId: null,
+      result: {
+        status: "already_in_flight",
+        errorMessage: WITHDRAWAL_RECONCILIATION_REQUIRED_MESSAGE,
+      },
+    };
+  }
+
+  return {
+    claimId: null,
+    result: {
+      status: "already_in_flight",
+      errorMessage: WITHDRAWAL_ALREADY_IN_FLIGHT_MESSAGE,
+    },
+  };
+}
+
 export async function createWithdrawalClaim(params: {
   userId: string;
   amountRaw: string;
@@ -76,13 +170,11 @@ export async function createWithdrawalClaim(params: {
   tokenAddress: string | null;
   tokenDecimals: number;
   db: SupabaseLike | null | undefined;
+  rpcUrl?: string;
+  fetchImpl?: typeof fetch;
 }): Promise<{ claimId: string | null; result?: InstanceBankrWithdrawResult }> {
   // Fail closed if there's no DB client. The `bankr_withdrawals` in-flight
-  // claim row is the only cross-process double-withdraw guard (the in-memory
-  // lock in the route is per-container and useless across serverless
-  // instances). Returning `{ claimId: null }` here would let the caller fall
-  // through to submitBankrTransfer with NO lock — refuse instead, mirroring
-  // the user-wallet withdraw path (bankr-withdraw.ts).
+  // claim row is the authoritative cross-process double-withdraw guard.
   if (!params.db) {
     return {
       claimId: null,
@@ -94,23 +186,11 @@ export async function createWithdrawalClaim(params: {
     };
   }
 
-  const { data, error } = await claimTable(params.db)
-    .insert(withdrawalClaimPayload(params, true))
-    .select("id")
-    .single();
+  const primaryPayload = withdrawalClaimPayload(params, true);
+  const { data, error } = await insertClaimRow(params.db, primaryPayload);
 
   if (!error) {
-    const claimId = typeof (data as { id?: unknown } | null)?.id === "string" ? (data as { id: string }).id : null;
-    if (!claimId) {
-      return {
-        claimId: null,
-        result: {
-          status: "transfer_failed",
-          errorMessage: "Failed to record withdrawal claim: missing claim id",
-        },
-      };
-    }
-    return { claimId };
+    return extractClaimResult(data);
   }
 
   if (isWithdrawalClaimTokenSchemaDrift(error)) {
@@ -122,35 +202,21 @@ export async function createWithdrawalClaim(params: {
       missingColumnError: error.message ?? null,
     });
 
-    const legacy = await claimTable(params.db)
-      .insert(withdrawalClaimPayload(params, false))
-      .select("id")
-      .single();
+    const legacyPayload = withdrawalClaimPayload(params, false);
+    const legacy = await insertClaimRow(params.db, legacyPayload);
 
     if (!legacy.error) {
-      const claimId = typeof (legacy.data as { id?: unknown } | null)?.id === "string"
-        ? (legacy.data as { id: string }).id
-        : null;
-      if (!claimId) {
-        return {
-          claimId: null,
-          result: {
-            status: "transfer_failed",
-            errorMessage: "Failed to record withdrawal claim: missing claim id",
-          },
-        };
-      }
-      return { claimId };
+      return extractClaimResult(legacy.data);
     }
 
     if (legacy.error.code === "23505") {
-      return {
-        claimId: null,
-        result: {
-          status: "already_in_flight",
-          errorMessage: "A withdraw is already in flight for this account. Wait for it to settle before retrying.",
-        },
-      };
+      return handleClaimConflict({
+        db: params.db,
+        userId: params.userId,
+        payload: legacyPayload,
+        rpcUrl: params.rpcUrl,
+        fetchImpl: params.fetchImpl,
+      });
     }
 
     return {
@@ -163,13 +229,13 @@ export async function createWithdrawalClaim(params: {
   }
 
   if (error.code === "23505") {
-    return {
-      claimId: null,
-      result: {
-        status: "already_in_flight",
-        errorMessage: "A withdraw is already in flight for this account. Wait for it to settle before retrying.",
-      },
-    };
+    return handleClaimConflict({
+      db: params.db,
+      userId: params.userId,
+      payload: primaryPayload,
+      rpcUrl: params.rpcUrl,
+      fetchImpl: params.fetchImpl,
+    });
   }
 
   return {
@@ -267,6 +333,35 @@ export async function executeClaimedTransfer(params: {
         },
       };
     }
+  }
+
+  const broadcastMarked = await markWithdrawalClaimBroadcastAttempted({
+    db: params.db,
+    claimId: params.claimId,
+  });
+  if (!broadcastMarked.ok) {
+    log.error("agent wallet withdrawal stage transition failed; refusing to broadcast", new Error(broadcastMarked.errorMessage), {
+      source: "bankr-instance-withdraw",
+      failureType: "withdrawal_stage_transition_failed",
+      claimId: params.claimId,
+      userId: params.userId,
+    });
+    await finalizeWithdrawalClaim({
+      claimId: params.claimId,
+      db: params.db,
+      status: "cancelled",
+      errorMessage: broadcastMarked.errorMessage,
+    });
+    return {
+      ok: false,
+      result: {
+        status: "transfer_failed",
+        errorMessage: broadcastMarked.errorMessage,
+        amountRaw: params.amountRaw,
+        amountDisplay: params.amountDisplay,
+        recipientAddress: params.recipient,
+      },
+    };
   }
 
   let txHash: string | null;

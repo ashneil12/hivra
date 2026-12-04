@@ -158,11 +158,15 @@ describe("withdrawHermesTokensForInstance", () => {
     expect(insertPayloads[1]).toMatchObject({
       user_id: "user_123",
       status: "in_flight",
+      stage: "claimed_pre_send",
       amount_raw: "2500000000000000000000000",
       recipient: "0x1111111111111111111111111111111111111111",
     });
     expect(insertPayloads[1]).not.toHaveProperty("chain");
     expect(updatePayloads[0]).toMatchObject({
+      stage: "broadcast_attempted",
+    });
+    expect(updatePayloads[1]).toMatchObject({
       status: "submitted",
       tx_hash: "0xwithdraw",
     });
@@ -216,11 +220,14 @@ describe("withdrawHermesTokensForInstance", () => {
     // lock forever. It must now be surfaced — and the withdrawal must still
     // report success (the transfer already happened).
     const single = jest.fn(async () => ({ data: { id: "claim_1" }, error: null }));
-    const releaseEq = jest.fn(async () => ({ data: null, error: { message: "release boom" } }));
+    const updateEq = jest
+      .fn()
+      .mockResolvedValueOnce({ data: null, error: null })
+      .mockResolvedValueOnce({ data: null, error: { message: "release boom" } });
     const db = {
       from: jest.fn(() => ({
         insert: jest.fn(() => ({ select: jest.fn(() => ({ single })) })),
-        update: jest.fn(() => ({ eq: releaseEq })),
+        update: jest.fn(() => ({ eq: updateEq })),
       })),
     } as never;
 
@@ -370,7 +377,8 @@ describe("withdrawHermesTokensForInstance", () => {
     const from = (db as unknown as { from: jest.Mock }).from;
     const updateFns = [...new Set(from.mock.results.map((r) => r.value.update as jest.Mock))];
     const updates = updateFns.flatMap((u) => u.mock.calls);
-    expect(updates).toHaveLength(0);
+    expect(updates).toEqual([[expect.objectContaining({ stage: "broadcast_attempted" })]]);
+    expect(updates[0][0]).not.toHaveProperty("status");
   });
 
   it("releases the withdrawal claim when Bankr refuses the transfer with a 4xx", async () => {
@@ -390,7 +398,10 @@ describe("withdrawHermesTokensForInstance", () => {
     const from = (db as unknown as { from: jest.Mock }).from;
     const updateFns = [...new Set(from.mock.results.map((r) => r.value.update as jest.Mock))];
     const updates = updateFns.flatMap((u) => u.mock.calls);
-    expect(updates).toEqual([[expect.objectContaining({ status: "failed" })]]);
+    expect(updates).toEqual([
+      [expect.objectContaining({ stage: "broadcast_attempted" })],
+      [expect.objectContaining({ status: "failed" })],
+    ]);
   });
 
   it("withdraws an explicit Base ERC-20 token to the saved destination", async () => {
