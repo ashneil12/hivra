@@ -1,0 +1,139 @@
+{
+  "slug": "pleaseprintit",
+  "checkedAt": "2026-12-01T07:05:52.527Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "neodk2004/pleaseprintit is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "neodk2004/pleaseprintit",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/neodk2004/pleaseprintit:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/neodk2004/pleaseprintit:latest",
+        "digest": "sha256:74b4b5371dad1f6213627cb35f869b7ba6658db522f4dc066a7f8b29a8350125",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-pleaseprintit-eq2u98",
+        "hostPort": 3645,
+        "image": "ghcr.io/neodk2004/pleaseprintit:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-pleaseprintit-eq2u98",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3645:8000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-pleaseprintit-eq2u98-pleaseprintit-data:/data",
+          "ghcr.io/neodk2004/pleaseprintit:latest"
+        ],
+        "pullStdout": "\nb99131f36f36: Verifying Checksum\nb99131f36f36: Download complete\nb99131f36f36: Pull complete\n08f840a094e6: Download complete\n08f840a094e6: Pull complete\n25e676b6385f: Download complete\n25e676b6385f: Pull complete\nebf42a5c9ef1: Verifying Checksum\nebf42a5c9ef1: Download complete\nebf42a5c9ef1: Pull complete\nDigest: sha256:74b4b5371dad1f6213627cb35f869b7ba6658db522f4dc066a7f8b29a8350125\nStatus: Downloaded newer image for ghcr.io/neodk2004/pleaseprintit:latest\nghcr.io/neodk2004/pleaseprintit:latest\n",
+        "runStdout": "97e0086a3b12115ab6f9e3a8e4a98a233cd8a0efc68f01d94ac608fa132baa80",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "42.05MiB / 7.652GiB",
+        "memBytes": 44092621
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-pleaseprintit-eq2u98",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /; form POST -> 401",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 62408,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"de\" data-design=\"werkstatt\"><head><meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n<meta name=\"robots\" content=\"noindex, nofollow\">\n<title>PleasePrintit</title>\n<meta name=\"theme-color\" content=\"#f5f3ef\" media=\"(prefers-color-scheme: light)\">\n<meta name=\"theme-color\" content=\"#111214\" media=\"(prefers-color-s",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/theme.js",
+          "status": 200
+        },
+        "formPost": {
+          "path": "/login",
+          "status": 401,
+          "location": null,
+          "bodyHead": "<!doctype html>\n<html lang=\"de\" data-design=\"werkstatt\"><head><meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n<meta name=\"robots\" content=\"noindex, nofollow\">\n<title>PleasePrintit</title>\n<meta name=\"theme-color\" content=\"#f5f3ef\" media=\"(prefers-color-scheme: light)\">\n<meta name=\"theme-color\" content=\"#111214\" media=\"(prefers-color-s"
+        },
+        "loginProbe": {
+          "status": 401,
+          "bodyHead": "<!doctype html>\n<html lang=\"de\" data-design=\"werkstatt\"><head><meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n<meta name=\"robots\" content=\"noindex, nofollow\">\n<title>PleasePrintit</title>\n<meta name=\"theme-color\" content=\"#f5f3ef\" media"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 42.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 44092621,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

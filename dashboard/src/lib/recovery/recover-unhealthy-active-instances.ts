@@ -411,7 +411,9 @@ async function releaseIfProxmoxVmMissing(
       config: stripProxmoxInfrastructure(row.config, "vm_missing_across_fleet"),
       updated_at: nowIso,
     })
-    .eq("id", row.id);
+    .eq("id", row.id)
+    .eq("lifecycle_state", "active")
+    .is("deleted_at", null);
 
   if (error) {
     log.error(
@@ -576,7 +578,7 @@ export async function runRecoverUnhealthyActiveInstancesSweep(): Promise<Recover
 
   // Sort by firstUnhealthyAt ascending so the longest-broken instances
   // are repaired first when MAX_REPAIRS_PER_RUN bites.
-  const sorted = [...candidates].sort((a, b) => {
+  const sorted = candidates.toSorted((a, b) => {
     const at = Date.parse(a.firstUnhealthyAt);
     const bt = Date.parse(b.firstUnhealthyAt);
     return (Number.isFinite(at) ? at : Infinity) -

@@ -137,7 +137,7 @@ if (spec.kind === "codex") {
         block += "\n[mcp_servers." + String(s.name) + ".env]\n";
         for (const k of Object.keys(s.env)) block += k + " = " + JSON.stringify(String(s.env[k])) + "\n";
       }
-      t = t.replace(/\s+$/, "") + "\n\n" + block;
+      t = t.trimEnd() + "\n\n" + block;
     }
   }
   const tmp = p + ".hivra." + process.pid;

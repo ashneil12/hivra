@@ -1,0 +1,136 @@
+{
+  "slug": "crosswatch",
+  "checkedAt": "2026-12-03T00:29:51.112Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "cenodude/CrossWatch is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "cenodude/CrossWatch",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/cenodude/crosswatch:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/cenodude/crosswatch:latest",
+        "digest": "sha256:15c04b9d8d0ade335bd9233441a00fd31a483128179cc07e0074fffcbeffe63f",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 15.1s",
+      "evidence": {
+        "container": "hivra-verify-crosswatch-zqr6gw",
+        "hostPort": 4118,
+        "image": "ghcr.io/cenodude/crosswatch:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-crosswatch-zqr6gw",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4118:8787",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-crosswatch-zqr6gw-crosswatch-config:/config",
+          "ghcr.io/cenodude/crosswatch:latest"
+        ],
+        "pullStdout": "mplete\n94f0409d9d14: Pull complete\n7339e23fd3c6: Pull complete\n3a0827a3dabd: Pull complete\n2d86eb1361c1: Pull complete\n96a9f6d386a0: Pull complete\n84fcd1855be4: Pull complete\nb4239735bce7: Pull complete\na48d95b13f2f: Pull complete\n1e498aa0fb16: Pull complete\n76a5977aa5a7: Pull complete\n83e5a443e128: Pull complete\nDigest: sha256:15c04b9d8d0ade335bd9233441a00fd31a483128179cc07e0074fffcbeffe63f\nStatus: Downloaded newer image for ghcr.io/cenodude/crosswatch:latest\nghcr.io/cenodude/crosswatch:latest\n",
+        "runStdout": "1b1f3d31cd71ec0019f2aa62028505b064f633400ac07263fc5bd15d30f97e70",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 15.1,
+          "attempts": 8
+        },
+        "memUsage": "148.6MiB / 7.747GiB",
+        "memBytes": 155818394
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-crosswatch-zqr6gw",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 50566,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html><html lang=\"en\" data-cw-media-card=\"full\" data-cw-art=\"t\" data-cw-art-ov=\"\" data-cw-reconnect=\"ANILIST BINGEBASE CROSSWATCH EMBY FLICKLIST JELLYFIN KITSU MDBLIST MOVIEPARADISE MYANIMELIST NUVIO PLEX PUNCHPLAY SILO SIMKL STREMIO TMDB TOFA TRAKT WETRAKR\"><head>\n<meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>CrossWatch</title>\n<script>w",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/locales/en.js?v=v0.15.0.1795698211",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"detail\":\"Method Not Allowed\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 148.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 155818394,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

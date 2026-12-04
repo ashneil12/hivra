@@ -1,0 +1,137 @@
+{
+  "slug": "ai-pdf-autofiller",
+  "checkedAt": "2026-12-03T08:16:24.953Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "lindseystead/ai-pdf-autofiller is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "lindseystead/ai-pdf-autofiller",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/lindseystead/ai-pdf-autofiller:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/lindseystead/ai-pdf-autofiller:latest",
+        "digest": "sha256:dd918414e906754f3901d552e5dae4c62b0992956cc4e84dd8091bc85aa91684",
+        "platforms": [
+          "linux/amd64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-ai-pdf-autofiller-7x978p",
+        "hostPort": 4026,
+        "image": "ghcr.io/lindseystead/ai-pdf-autofiller:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-ai-pdf-autofiller-7x978p",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:4026:8000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-ai-pdf-autofiller-7x978p-data:/data",
+          "ghcr.io/lindseystead/ai-pdf-autofiller:latest"
+        ],
+        "pullStdout": "ete\n17c4ebc617d6: Verifying Checksum\n17c4ebc617d6: Download complete\n75b6a36c64a1: Pull complete\n6912e23eb445: Pull complete\nbbc5a1223747: Pull complete\nf69e025844d7: Pull complete\nfe4ee692f959: Pull complete\n17c4ebc617d6: Pull complete\nde14e198c9b5: Pull complete\n40fb272ef92e: Pull complete\nDigest: sha256:dd918414e906754f3901d552e5dae4c62b0992956cc4e84dd8091bc85aa91684\nStatus: Downloaded newer image for ghcr.io/lindseystead/ai-pdf-autofiller:latest\nghcr.io/lindseystead/ai-pdf-autofiller:latest\n",
+        "runStdout": "8b15fa7308a82cb230869d84e52daaeea21474236bb635d4feb9e978dd4b99a8",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "74.22MiB / 7.747GiB",
+        "memBytes": 77825311
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-ai-pdf-autofiller-7x978p",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 307 / -> 200 /playground",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 64964,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 307,
+            "location": "/playground"
+          },
+          {
+            "hop": 2,
+            "path": "/playground",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/playground",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"UTF-8\" />\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n  <title>PDF Autofiller — Playground</title>\n  <style>\n    :root {\n      --bg: #0b1020;\n      --panel: #121a2f;\n      --panel-2: #1a2440;\n      --text: #e8edf8;\n      --muted: #9aa8c7;\n      --accent: #5b8cff;\n      --accent-2: #3dd6c6;\n      --danger: #ff6b",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "{\"detail\":\"Not Found\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 74.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 77825311,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,0 +1,136 @@
+{
+  "slug": "dompetku",
+  "checkedAt": "2026-12-03T05:54:33.916Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "ilramdhan/dompetku is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "ilramdhan/dompetku",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/ilramdhan/dompetku:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/ilramdhan/dompetku:latest",
+        "digest": "sha256:3055f32346313902abe41e6d5087df0557b911f68056a74ca6546fcebbb68d61",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.5s",
+      "evidence": {
+        "container": "hivra-verify-dompetku-yjymss",
+        "hostPort": 3924,
+        "image": "ghcr.io/ilramdhan/dompetku:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-dompetku-yjymss",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3924:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-dompetku-yjymss-data:/data",
+          "ghcr.io/ilramdhan/dompetku:latest"
+        ],
+        "pullStdout": " Download complete\nd3531b7a4f21: Pull complete\nbf5c4f278357: Verifying Checksum\nbf5c4f278357: Download complete\nddcee9e51d95: Verifying Checksum\nddcee9e51d95: Download complete\nddcee9e51d95: Pull complete\n5cef607e5e75: Pull complete\n3e52994cb01f: Pull complete\n68035f1f80eb: Pull complete\nbf5c4f278357: Pull complete\nDigest: sha256:3055f32346313902abe41e6d5087df0557b911f68056a74ca6546fcebbb68d61\nStatus: Downloaded newer image for ghcr.io/ilramdhan/dompetku:latest\nghcr.io/ilramdhan/dompetku:latest\n",
+        "runStdout": "54ab5c95c85a1e01d95b791271aebe2140350dcfeeff2ac8d36d23ce16d7cf06",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.5,
+          "attempts": 2
+        },
+        "memUsage": "43.51MiB / 7.747GiB",
+        "memBytes": 45623542
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-dompetku-yjymss",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 65445,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html><html lang=\"id\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\"/><link rel=\"preload\" as=\"image\" href=\"/logo.svg\"/><link rel=\"stylesheet\" href=\"/assets/styles-BDn_EWdn.css\" data-precedence=\"default\"/><title>Dompetku — Pencatat Keuangan Open Source &amp; Self-Hosted Expense Tracker</title><meta name=\"description\" con",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-ePHuuc5A.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!DOCTYPE html><html lang=\"id\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\"/><link rel=\"preload\" as=\"image\" href=\"/logo.svg\"/><link rel=\"stylesheet\" href=\"/assets/styles-BDn_EWdn.css\" data-precedence=\"default\"/><title>Masuk — Do"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 43.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 45623542,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

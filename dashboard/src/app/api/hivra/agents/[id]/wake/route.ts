@@ -5,9 +5,8 @@
 // (it has to be started, not woken), and an error when it cannot be woken.
 
 export const runtime = "nodejs";
-// The wake itself can take a restore (up to 120 s) plus the public health check (30 s), and
-// the work that outlives the 45 s answer runs through after(), which the limit also covers.
-export const maxDuration = 180;
+// The invocation also covers the hibernate slot wait, restore and health check in after().
+export const maxDuration = 350;
 
 import { after, type NextRequest } from "next/server";
 import { auth } from "@clerk/nextjs/server";
@@ -15,12 +14,18 @@ import { enforceAuthenticatedRouteRateLimit } from "@/lib/authenticated-rate-lim
 import { isSameOriginMutationRequest } from "@/app/api/infrastructure/connections/request-security";
 import { supabaseAdmin } from "@/lib/supabase";
 import { apiSuccess, apiError, handleApiError } from "@/lib/api-response";
-import { ensureHivraAgentAwake } from "@/lib/hivra/agent-wake";
+import { ensureHivraAgentAwake, MANAGED_WAKE_WORK_BUDGET_MS } from "@/lib/hivra/agent-wake";
+import { isAgentAwake } from "@/lib/hivra/agent-sleep-store";
 import { HOSTED_COMPUTE_REQUIRES_PLAN_MESSAGE } from "@/lib/billing/hosted-compute";
+import { allowsOwnerChatPrewake } from "@/lib/hivra/owner-chat-prewake";
+import { waitForPublicChatGateway } from "@/lib/hivra/public-chat-wake";
 
 const WAKE_WAIT_MS = 45_000;
+const CHAT_GATEWAY_WAIT_MS = 8_000;
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const startMs = Date.now();
+  const workDeadlineMs = startMs + MANAGED_WAKE_WORK_BUDGET_MS;
   try {
     const { id } = await params;
     const { userId } = await auth();
@@ -35,10 +40,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     });
     if (limited) return limited;
 
+    const source = (await req.json().catch(() => null))?.source;
     // Owner scope first: ensureHivraAgentAwake reads by id alone.
     const { data: agent, error } = await supabaseAdmin
       .from("hivra_agents")
-      .select("id")
+      .select("id,status,deployment_mode,computer_substrate,deployment_target_id,infrastructure_connection_id,canary_qa_holder_expires_at,seat_funding,sleep_state,sleep_stored_at,type,chat_url,cf_hostname,api_token")
       .eq("id", id)
       .eq("user_id", userId)
       .maybeSingle();
@@ -47,10 +53,38 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     }
     if (!agent) return apiError("Agent not found", 404);
 
+    const chatOpen = source === "chat-open";
+    const chat = source === "chat" || source === "chat-typing" || chatOpen;
+    const requireChatGateway = chat && allowsOwnerChatPrewake(agent);
+    if (source === "chat-typing" && !requireChatGateway) return apiError("Typing wake is unavailable for this computer.", 403);
+    if (chatOpen && !requireChatGateway) return apiError("Chat open wake is unavailable for this computer.", 403);
     const result = await ensureHivraAgentAwake(String(agent.id), {
-      trigger: "open",
+      trigger: chat && !chatOpen ? "action" : "open",
+      portableOwnerId: userId,
+      ...(!isAgentAwake(agent) ? {
+        knownAsleepRow: {
+          user_id: userId,
+          deployment_mode: agent.deployment_mode,
+          computer_substrate: agent.computer_substrate,
+          deployment_target_id: agent.deployment_target_id,
+          infrastructure_connection_id: agent.infrastructure_connection_id,
+          canary_qa_holder_expires_at: agent.canary_qa_holder_expires_at,
+        },
+      } : {}),
       waitMs: WAKE_WAIT_MS,
+      workDeadlineMs,
       onBackground: (work) => after(() => work),
+      ...(requireChatGateway ? {
+        chatGateway: {
+          signal: req.signal,
+          deadlineMs: startMs + WAKE_WAIT_MS,
+          expected: {
+            chat_url: agent.chat_url,
+            cf_hostname: agent.cf_hostname,
+            api_token: agent.api_token,
+          },
+        },
+      } : {}),
     });
 
     if (result.state === "cold") {
@@ -62,7 +96,29 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       });
     }
     if (result.state === "awake") {
-      const response = apiSuccess({ state: result.state, ...(result.wakeMs !== undefined ? { wakeMs: result.wakeMs } : {}) });
+      if (requireChatGateway) {
+        const { data: current, error: readError } = await supabaseAdmin
+          .from("hivra_agents")
+          .select("status,deployment_mode,computer_substrate,seat_funding,sleep_stored_at,type,sleep_state,operation_kind,chat_url,cf_hostname,api_token")
+          .eq("id", id)
+          .eq("user_id", userId)
+          .maybeSingle();
+        const deadline = Math.min(startMs + WAKE_WAIT_MS, Date.now() + CHAT_GATEWAY_WAIT_MS);
+        const alreadyVerified = result.chatGatewayReady === true && !req.signal.aborted && Date.now() < deadline;
+        if (readError || !current || !allowsOwnerChatPrewake(current) || current.type !== agent.type ||
+            current.chat_url !== agent.chat_url || current.cf_hostname !== agent.cf_hostname || current.api_token !== agent.api_token ||
+            (current.sleep_state != null && current.sleep_state !== "awake") || current.operation_kind === "delete" ||
+            (!alreadyVerified && !(await waitForPublicChatGateway(current, deadline, req.signal)))) {
+          return apiError("Your computer woke up, but chat couldn’t reach it. Try again in a moment.", 503, undefined, {
+            state: "failed", reason: "public_chat_not_ready",
+          });
+        }
+      }
+      const response = apiSuccess({
+        state: result.state,
+        ...(result.wakeMs !== undefined ? { wakeMs: result.wakeMs } : {}),
+        ...(result.sleepGeneration !== undefined ? { sleepGeneration: result.sleepGeneration } : {}),
+      });
       response.headers.set("Cache-Control", "no-store");
       return response;
     }

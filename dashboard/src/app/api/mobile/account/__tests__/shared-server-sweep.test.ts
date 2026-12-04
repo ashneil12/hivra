@@ -249,10 +249,19 @@ function installDb() {
         }),
       };
     }
-    if (table === "device_tokens") {
+    if (table === "device_tokens" || table === "user_memory" || table === "apple_iap_account_tokens") {
       return { delete: jest.fn().mockReturnValue({ eq: jest.fn().mockResolvedValue({ error: null }) }) };
     }
-    return { update: jest.fn().mockReturnValue({ eq: jest.fn().mockResolvedValue({ error: null }) }) };
+    return {
+      update: jest.fn().mockReturnValue({
+        eq: jest.fn().mockReturnValue({
+          neq: jest.fn().mockResolvedValue({ error: null }),
+          is: jest.fn().mockResolvedValue({ error: null }),
+          then: (resolve: (value: unknown) => unknown, reject: (reason: unknown) => unknown) =>
+            Promise.resolve({ error: null }).then(resolve, reject),
+        }),
+      }),
+    };
   });
 }
 

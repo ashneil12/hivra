@@ -1,0 +1,134 @@
+{
+  "slug": "argonfetch",
+  "checkedAt": "2026-12-03T09:33:46.440Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "ArgonFetch/ArgonFetch is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "ArgonFetch/ArgonFetch",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/argonfetch/argonfetch:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/argonfetch/argonfetch:latest",
+        "digest": "sha256:9e0ef95ea0d5375e275cb8b818c6acddbb3586cf70b9532e20d2a56ead3d4b95",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-argonfetch-748upx",
+        "hostPort": 4411,
+        "image": "ghcr.io/argonfetch/argonfetch:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-argonfetch-748upx",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4411:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-argonfetch-748upx-data:/data",
+          "ghcr.io/argonfetch/argonfetch:latest"
+        ],
+        "pullStdout": "aafb1f: Pull complete\n1519aa3236d4: Pull complete\n576babc1099f: Pull complete\n3812bb4e6ae7: Pull complete\n6c37f686a48b: Pull complete\n073ef5601d7e: Verifying Checksum\n073ef5601d7e: Download complete\n073ef5601d7e: Pull complete\n4f4fb700ef54: Pull complete\n39cf0888edc5: Pull complete\n969c311076a8: Pull complete\nDigest: sha256:9e0ef95ea0d5375e275cb8b818c6acddbb3586cf70b9532e20d2a56ead3d4b95\nStatus: Downloaded newer image for ghcr.io/argonfetch/argonfetch:latest\nghcr.io/argonfetch/argonfetch:latest\n",
+        "runStdout": "cc3e68c38a978ecd5d1548e7b8a173b425b1e6ea276f125f2aa3fa06e7b518de",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "62.72MiB / 7.747GiB",
+        "memBytes": 65766687
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-argonfetch-748upx",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 63065,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\" data-beasties-container>\n<head><link rel=\"preconnect\" href=\"https://fonts.gstatic.com\" crossorigin>\n  <meta charset=\"utf-8\">\n  <title>ArgonFetch</title>\n  <base href=\"/\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <link rel=\"icon\" type=\"image/x-icon\" href=\"favicon.ico\">\n  <style>@font-face{font-family:'Space Grotesk';font-style:normal;f",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/main-5W66TWHK.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 500,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 62.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 65766687,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

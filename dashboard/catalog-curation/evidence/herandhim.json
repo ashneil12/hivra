@@ -1,0 +1,136 @@
+{
+  "slug": "herandhim",
+  "checkedAt": "2026-12-01T08:11:10.692Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "ericwang915/HerAndHim is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "ericwang915/HerAndHim",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/ericwang915/herandhim:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/ericwang915/herandhim:latest",
+        "digest": "sha256:3995ee0bc64917cef38aaa0a50dfa0e0a1680dc01a8e6e1b26defb494aed01de",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4s",
+      "evidence": {
+        "container": "hivra-verify-herandhim-n61x96",
+        "hostPort": 3630,
+        "image": "ghcr.io/ericwang915/herandhim:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-herandhim-n61x96",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3630:7788",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-herandhim-n61x96-herandhim:/data",
+          "ghcr.io/ericwang915/herandhim:latest"
+        ],
+        "pullStdout": "ing Checksum\n4f4fb700ef54: Download complete\n4047a481f105: Verifying Checksum\na67985ed9cc1: Verifying Checksum\na67985ed9cc1: Download complete\na67985ed9cc1: Pull complete\n4047a481f105: Pull complete\nf2cacbf77683: Pull complete\ncd38106f6422: Pull complete\n2aa665de9f30: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:3995ee0bc64917cef38aaa0a50dfa0e0a1680dc01a8e6e1b26defb494aed01de\nStatus: Downloaded newer image for ghcr.io/ericwang915/herandhim:latest\nghcr.io/ericwang915/herandhim:latest\n",
+        "runStdout": "055bd9bd29fc6c7e7daae8d8e04e95771469ea28b8863da1915164e18a91cb57",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4,
+          "attempts": 3
+        },
+        "memUsage": "197.5MiB / 7.652GiB",
+        "memBytes": 207093760
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-herandhim-n61x96",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 62318,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\" class=\"h-full\">\n<head>\n  <meta charset=\"UTF-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n  <title>her & him</title>\n  <link rel=\"icon\" type=\"image/png\" href=\"/static/favicon.png\">\n  <!-- The dashboard is dark-only. Say so, so the browser draws its own\n       widgets (select popups, scrollbars, autofill) with light text too. -->\n  <met",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/vendor/tailwind-3.4.17.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 401,
+          "bodyHead": "{\"ok\":false,\"error\":\"access token required\",\"authRequired\":true}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 197.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 207093760,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

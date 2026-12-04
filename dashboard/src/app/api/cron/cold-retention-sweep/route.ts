@@ -31,6 +31,7 @@ import { purgeArchive, type ColdPurgeResult } from "@/lib/services/cold-storage-
 import { log } from "@/lib/logger";
 import { reportOpsEvent } from "@/lib/ops-events";
 import { supabaseAdmin } from "@/lib/supabase";
+import { hasAnyPaidEntitlement } from "@/lib/billing/paid-entitlement-guard";
 
 export const dynamic = "force-dynamic";
 // Pass B makes one SSH-backed purgeArchive() per due row up to batchSize=100; a
@@ -125,19 +126,20 @@ async function handle(req: NextRequest) {
 
     const { data: paidCandidates, error: paidErr } = await supabaseAdmin
       .from("hermes_instances")
-      .select("id, archived_at, resource_tier, entitlement_state")
+      .select("id, user_id, archived_at, resource_tier, entitlement_state")
       .eq("lifecycle_state", "cold_archived")
       .is("lifecycle_substate", null)
       .neq("resource_tier", "credit_base")
-      .in("entitlement_state", ["cancelled", "past_due"])
+      .eq("entitlement_state", "suspended")
       .lt("archived_at", paidMarkBefore)
       .is("scheduled_deletion_at", null)
       .is("deleted_at", null)
       .limit(batchSize);
     if (paidErr) return apiError(`paid-tier candidate query failed: ${paidErr.message}`, 500);
 
-    for (const row of (paidCandidates ?? []) as Array<{ id: string; archived_at: string | null }>) {
+    for (const row of (paidCandidates ?? []) as Array<{ id: string; user_id?: string | null; archived_at: string | null }>) {
       if (!row.archived_at) continue;
+      if (row.user_id && (await hasAnyPaidEntitlement(row.user_id))) continue;
       const scheduled = new Date(new Date(row.archived_at).getTime() + paidDays * day).toISOString();
       const upd = await supabaseAdmin
         .from("hermes_instances")

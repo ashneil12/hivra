@@ -1,0 +1,147 @@
+{
+  "slug": "camkeep",
+  "checkedAt": "2026-12-03T07:21:09.784Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "r0n9/camkeep is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "r0n9/camkeep",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/r0n9/camkeep:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/r0n9/camkeep:latest",
+        "digest": "sha256:5bc937e612f8abba26dee2f11f6b80f1e78c57318aea00e19a3c7c93a65de4d9",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.2s",
+      "evidence": {
+        "container": "hivra-verify-camkeep-xzaz52",
+        "hostPort": 4207,
+        "image": "ghcr.io/r0n9/camkeep:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-camkeep-xzaz52",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4207:9110",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-camkeep-xzaz52-config:/app/config",
+          "-v",
+          "hivra-verify-camkeep-xzaz52-records:/app/records",
+          "ghcr.io/r0n9/camkeep:latest"
+        ],
+        "pullStdout": "sum\n96cf841351c0: Download complete\n66bee8ed5057: Verifying Checksum\n66bee8ed5057: Download complete\n52fd03537df9: Download complete\n52fd03537df9: Pull complete\nd0c28c55c01d: Pull complete\n218252ab6818: Pull complete\ndfddd576cca5: Pull complete\n96cf841351c0: Pull complete\n9839b2dcd9a8: Pull complete\n66bee8ed5057: Pull complete\nDigest: sha256:5bc937e612f8abba26dee2f11f6b80f1e78c57318aea00e19a3c7c93a65de4d9\nStatus: Downloaded newer image for ghcr.io/r0n9/camkeep:latest\nghcr.io/r0n9/camkeep:latest\n",
+        "runStdout": "d2adfa4974d47f3d5481c0fdfae13d0e0e7e3b36beb143ce6fe22b180fd83a72",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.2,
+          "attempts": 2
+        },
+        "memUsage": "36.21MiB / 7.747GiB",
+        "memBytes": 37968937
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-camkeep-xzaz52",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /login?next=%2F; form POST -> 401",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 53880,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/login?next=%2F"
+          },
+          {
+            "hop": 2,
+            "path": "/login?next=%2F",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/login?next=%2F",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>\n    <meta charset=\"utf-8\">\n    <script>\n        (function () {\n            var path = window.location.pathname;\n            var prefix = path.startsWith('/app/camkeep') ? '/app/camkeep' : '';\n            window.__BASE_PATH__ = prefix;\n            if (prefix) {\n                document.write('<base href=\"' + prefix + '/\">');\n            }\n        })();\n   ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/js/tailwindcss.min.js",
+          "status": 200
+        },
+        "formPost": {
+          "path": "/login",
+          "status": 401,
+          "location": null,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>\n    <meta charset=\"utf-8\">\n    <script>\n        (function () {\n            var path = window.location.pathname;\n            var prefix = path.startsWith('/app/camkeep') ? '/app/camkeep' : '';\n            window.__BASE_PATH__ = prefix;\n            if (prefix) {\n                document.write('<base href=\"' + prefix + '/\">');\n            }\n        })();\n   "
+        },
+        "loginProbe": {
+          "status": 401,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>\n    <meta charset=\"utf-8\">\n    <script>\n        (function () {\n            var path = window.location.pathname;\n            var prefix = path.startsWith('/app/camkeep') ? '/app/camkeep' : '';\n            window.__BASE_PATH__ = prefix;\n            if (prefix"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 36.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 37968937,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -12,11 +12,14 @@ import {
   type RefObject,
 } from "react";
 
+import NavigationLink from "@/components/ui/NavigationLink";
 import { SafePortal } from "@/components/ui/SafePortal";
 import { matchesFleetQuery } from "@/lib/hivra/fleet-sections";
 import type { UnifiedAgent } from "@/lib/hivra/unified-agent";
+import { canPrewakeAgent, prewakeAgent, scheduleHoverPrewake } from "@/lib/hivra/prewake-cache";
 import { unifiedStateLabel } from "@/lib/hivra/unified-agent";
 import { recentShortcutsShown, switcherGroups } from "@/lib/workspace/recent-order";
+import { recentSurfaceLabel } from "@/lib/workspace/recent-presentation";
 import type { RecentVisit } from "@/lib/workspace/recents";
 
 const MENU_MIN_WIDTH = 360;
@@ -41,6 +44,7 @@ export interface AgentSwitcherMenuProps {
    */
   recents?: readonly RecentVisit[];
   onSelect: (agent: UnifiedAgent, keyboardOrigin: boolean) => void;
+  onPrefetch?: (agent: UnifiedAgent) => void;
   /**
    * `restoreFocus: false` means focus already went somewhere the person chose
    * (a Terminal, Desktop or Browser frame), so the host must not pull it back
@@ -52,8 +56,10 @@ export interface AgentSwitcherMenuProps {
   onOpenTestGuide?: () => void;
 }
 
-function agentMeta(agent: UnifiedAgent): string {
-  return `${agent.typeLabel} · ${unifiedStateLabel(agent.state)}`;
+function agentMeta(agent: UnifiedAgent, surfaceLabel?: string | null): string {
+  return surfaceLabel
+    ? `${agent.typeLabel} · ${unifiedStateLabel(agent.state)} · ${surfaceLabel}`
+    : `${agent.typeLabel} · ${unifiedStateLabel(agent.state)}`;
 }
 
 function optionId(uid: string): string {
@@ -105,6 +111,7 @@ function AgentSwitcherPanel({
   anchorRef,
   recents = NO_RECENTS,
   onSelect,
+  onPrefetch,
   onClose,
   onRetryHermes,
   onRetryHivra,
@@ -112,6 +119,8 @@ function AgentSwitcherPanel({
 }: AgentSwitcherMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const cancelHoverPrewakeRef = useRef<(() => void) | null>(null);
+  useEffect(() => () => cancelHoverPrewakeRef.current?.(), []);
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [query, setQuery] = useState("");
   // The 1–9 keys work only where their hints show (not on a touch screen).
@@ -242,6 +251,10 @@ function AgentSwitcherPanel({
     [agents, normalizedQuery, recents, selectedUid],
   );
   const recent = sections.find((section) => section.key === "recent")?.items ?? [];
+  const recentByUid = useMemo(
+    () => new Map(recents.map((visit) => [visit.uid, visit])),
+    [recents],
+  );
 
   // The arrow keys walk this flat order, so it has to match the DOM order the
   // sections render in — not the raw agent array, which interleaves the two.
@@ -396,6 +409,9 @@ function AgentSwitcherPanel({
                   const selected = agent.uid === selectedUid;
                   const active = index === clampedIndex;
                   const shortcut = shortcuts && section.key === "recent" && !normalizedQuery && position < 9 ? String(position + 1) : undefined;
+                  const recentVisit = section.key === "recent" ? recentByUid.get(agent.uid) : undefined;
+                  const surfaceLabel = recentVisit ? recentSurfaceLabel(recentVisit.tab, agent) : null;
+                  const meta = agentMeta(agent, surfaceLabel);
                   return (
                     <button
                       key={agent.uid}
@@ -407,9 +423,28 @@ function AgentSwitcherPanel({
                       role="option"
                       aria-selected={selected}
                       aria-keyshortcuts={shortcut}
-                      title={`${agent.name} — ${agentMeta(agent)}`}
-                      onMouseEnter={() => setActiveIndex(index)}
-                      onFocus={() => setActiveIndex(index)}
+                      title={`${agent.name} — ${meta}`}
+                      onMouseEnter={() => {
+                        setActiveIndex(index);
+                        onPrefetch?.(agent);
+                        cancelHoverPrewakeRef.current?.();
+                        cancelHoverPrewakeRef.current = !selected && canPrewakeAgent(agent)
+                          ? scheduleHoverPrewake(agent.id)
+                          : null;
+                      }}
+                      onMouseLeave={() => {
+                        cancelHoverPrewakeRef.current?.();
+                        cancelHoverPrewakeRef.current = null;
+                      }}
+                      onPointerDown={() => {
+                        cancelHoverPrewakeRef.current?.();
+                        cancelHoverPrewakeRef.current = null;
+                        if (!selected && canPrewakeAgent(agent)) prewakeAgent(agent.id);
+                      }}
+                      onFocus={() => {
+                        setActiveIndex(index);
+                        onPrefetch?.(agent);
+                      }}
                       onClick={(event) => onSelect(agent, event.detail === 0)}
                       className={[
                         "flex min-h-[44px] w-full min-w-0 items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left outline-none transition-colors duration-100",
@@ -434,7 +469,7 @@ function AgentSwitcherPanel({
                           ) : null}
                         </span>
                         <span className="block truncate text-[12px] font-normal leading-[1.35] text-[var(--text-muted)]">
-                          {agentMeta(agent)}
+                          {meta}
                         </span>
                       </span>
                       {selected ? (
@@ -457,18 +492,23 @@ function AgentSwitcherPanel({
           )}
         </div>
 
-        <a href="/dashboard?runtimes=1" className="mt-1 flex min-h-[40px] items-center rounded-[10px] border-t border-[var(--hg-stroke-subtle)] px-2.5 text-[12.5px] text-[var(--text-secondary)] outline-none hover:bg-[var(--hg-fill-1)] hover:text-[var(--hg-text)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--hg-focus)]">
+        <NavigationLink
+          href="/dashboard?runtimes=1"
+          onClick={() => onClose()}
+          className="mt-1 flex min-h-[40px] items-center rounded-[10px] border-t border-[var(--hg-stroke-subtle)] px-2.5 text-[12.5px] text-[var(--text-secondary)] outline-none hover:bg-[var(--hg-fill-1)] hover:text-[var(--hg-text)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--hg-focus)]"
+        >
           All agents and computers
-        </a>
+        </NavigationLink>
 
         <div className="flex shrink-0 items-center gap-1">
-          <a
+          <NavigationLink
             href="/dashboard/launch"
+            onClick={() => onClose()}
             className="flex min-h-[40px] min-w-0 flex-1 items-center gap-2 rounded-[10px] px-2.5 text-[12.5px] font-semibold text-[var(--hg-text)] outline-none hover:bg-[var(--hg-fill-1)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--hg-focus)]"
           >
             <Plus aria-hidden="true" size={14} />
             Launch an agent or computer
-          </a>
+          </NavigationLink>
           {/* The test guide used to be an unlabelled book glyph in the header.
               It is a contributor-facing panel, not a per-task tool, so it is
               written out and kept in the menu's footer rather than the bar. */}

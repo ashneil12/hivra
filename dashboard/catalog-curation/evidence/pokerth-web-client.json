@@ -1,0 +1,140 @@
+{
+  "slug": "pokerth-web-client",
+  "checkedAt": "2026-12-01T06:07:33.009Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "narmod/pokerth-web-client is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "narmod/pokerth-web-client",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/narmod/pokerth-web-client:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/narmod/pokerth-web-client:latest",
+        "digest": "sha256:4b0b5e81d88128f5e7f559de6832be9e0123b5944da677a12bf7d305a72f7ac1",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "linux/arm/v7",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 8.1s",
+      "evidence": {
+        "container": "hivra-verify-pokerth-web-client-fnzvvn",
+        "hostPort": 3531,
+        "image": "ghcr.io/narmod/pokerth-web-client:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-pokerth-web-client-fnzvvn",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3531:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-pokerth-web-client-fnzvvn-pokerth-stats:/data",
+          "-v",
+          "hivra-verify-pokerth-web-client-fnzvvn-pokerth-app:/srv/app",
+          "ghcr.io/narmod/pokerth-web-client:latest"
+        ],
+        "pullStdout": "Pull complete\nfa88c121dac0: Pull complete\nd08248ca8e5f: Pull complete\nd54c15ead419: Pull complete\n9208bc46a49a: Verifying Checksum\n9208bc46a49a: Download complete\n9208bc46a49a: Pull complete\n1adc6522ca0e: Pull complete\n139f01f85208: Pull complete\n486d2c461a4f: Pull complete\n09e10c38d08c: Pull complete\nDigest: sha256:4b0b5e81d88128f5e7f559de6832be9e0123b5944da677a12bf7d305a72f7ac1\nStatus: Downloaded newer image for ghcr.io/narmod/pokerth-web-client:latest\nghcr.io/narmod/pokerth-web-client:latest\n",
+        "runStdout": "36c6f30144e32a2d4262b61b002bbb4c0083cb21566b95b4e64c8dc84e7d9cff",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 8.1,
+          "attempts": 5
+        },
+        "memUsage": "108.3MiB / 7.652GiB",
+        "memBytes": 113560781
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-pokerth-web-client-fnzvvn",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 56793,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\" translate=\"no\">\n<head>\n<meta charset=\"UTF-8\">\n\n  <!-- Disable Google Translate's automatic translation banner. The page is\n       already bilingual (EN/FR) via the i18n module, which also syncs the\n       <html lang> attribute to the active language. We don't want the\n       browser to overlay a translation on top of our own. -->\n  <meta name=\"google\" content=\"notra",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/modules/errreport.mjs",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "Not found"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 108.3MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 113560781,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,0 +1,142 @@
+{
+  "slug": "navilist",
+  "checkedAt": "2026-12-03T05:45:11.025Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "ofernander/naviList is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "ofernander/naviList",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/ofernander/navilist:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/ofernander/navilist:latest",
+        "digest": "sha256:92b474592b6210f7f8d4d5e72cbb2d0cab562e6fc387a6c45a3ccd652c375fa0",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.8s",
+      "evidence": {
+        "container": "hivra-verify-navilist-b0r7g4",
+        "hostPort": 3911,
+        "image": "ghcr.io/ofernander/navilist:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-navilist-b0r7g4",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3911:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-navilist-b0r7g4-data:/app/data",
+          "ghcr.io/ofernander/navilist:latest"
+        ],
+        "pullStdout": "mplete\nd17f077ada11: Pull complete\nbda5d7ef971f: Pull complete\n13e45b12880f: Pull complete\ncd322d0ddd02: Pull complete\nd81e9424bae0: Pull complete\n26319f17eb0d: Pull complete\n83eb902d489d: Pull complete\nd7a220fbe757: Pull complete\n2c3f6b0158ee: Pull complete\n4d8b295c801c: Pull complete\n973f5b0669a7: Pull complete\nDigest: sha256:92b474592b6210f7f8d4d5e72cbb2d0cab562e6fc387a6c45a3ccd652c375fa0\nStatus: Downloaded newer image for ghcr.io/ofernander/navilist:latest\nghcr.io/ofernander/navilist:latest\n",
+        "runStdout": "c216562f9c9e7c597af73852c6b2dda947f13517c463e28825174aeaf71b2b78",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.8,
+          "attempts": 2
+        },
+        "memUsage": "22.81MiB / 7.747GiB",
+        "memBytes": 23918019
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-navilist-b0r7g4",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /playlists",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 62065,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/playlists"
+          },
+          {
+            "hop": 2,
+            "path": "/playlists",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/playlists",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"UTF-8\" />\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n  <title>naviList</title>\n  <link rel=\"icon\" href=\"/assets/favicon.webp\" type=\"image/webp\" />\n  <link rel=\"stylesheet\" href=\"/css/main.css\" />\n  <script>document.documentElement.setAttribute(\"data-theme\", localStorage.getItem(\"navilist_theme\") || \"auto\");</s",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/js/theme.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"UTF-8\" />\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n  <title>404 - naviList</title>\n  <link rel=\"icon\" href=\"/assets/favicon.webp\" type=\"image/webp\" />\n  <link rel=\"stylesheet\" href=\"/css/main.css\" />\n</head>\n<"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 22.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 23918019,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,0 +1,136 @@
+{
+  "slug": "lovely-eye",
+  "checkedAt": "2026-12-03T07:36:46.263Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "RevoTale/lovely-eye is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "RevoTale/lovely-eye",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/revotale/lovely-eye:v2 linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/revotale/lovely-eye:v2",
+        "digest": "sha256:ffb33f251cac7ef330c51f4493389a5b1e55a825a6dbe09a0a62ee88f33b6021",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-lovely-eye-sar7vt",
+        "hostPort": 4232,
+        "image": "ghcr.io/revotale/lovely-eye:v2",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-lovely-eye-sar7vt",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4232:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-lovely-eye-sar7vt-data:/data",
+          "ghcr.io/revotale/lovely-eye:v2"
+        ],
+        "pullStdout": "9215c: Download complete\nbde23d7f0e33: Verifying Checksum\nbde23d7f0e33: Download complete\nbf7e88a33fcc: Verifying Checksum\nbf7e88a33fcc: Download complete\na049610d7030: Pull complete\n51693f2f8a9a: Pull complete\n01daec737bd3: Pull complete\nbf7e88a33fcc: Pull complete\n66510009215c: Pull complete\nbde23d7f0e33: Pull complete\nDigest: sha256:ffb33f251cac7ef330c51f4493389a5b1e55a825a6dbe09a0a62ee88f33b6021\nStatus: Downloaded newer image for ghcr.io/revotale/lovely-eye:v2\nghcr.io/revotale/lovely-eye:v2\n",
+        "runStdout": "0ce0ef8faf7120b1592b93a1f63bb400c8a4816329555d1918834030a24932b8",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "10.23MiB / 7.747GiB",
+        "memBytes": 10726932
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-lovely-eye-sar7vt",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 60279,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <base href=\"/\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"./favicon.svg\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <meta name=\"description\" content=\"Lovely Eye - Privacy-friendly web analytics dashboard\" />\n    <title>Lovely Eye Dashboard</title>\n    <script>\n      (() => {\n",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/config.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "Method Not Allowed\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 10.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 10726932,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

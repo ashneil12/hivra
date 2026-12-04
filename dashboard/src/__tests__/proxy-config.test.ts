@@ -80,7 +80,20 @@ describe("proxy config", () => {
   it("keeps /api/instances/:id/aeon-gate out of the Clerk proxy matcher", async () => {
     const { config } = await import("@/proxy");
 
-    expect(apiExclusions(config.matcher)).toEqual(["instances/[^/]+/aeon-gate$", "infrastructure/first-boot/enroll$", "infrastructure/server-enrollments/report$", "infrastructure/home-connector/install$", "infrastructure/home-connector/enrol$", "activity/ingest$", "activity/collector/renew$", "agent-link$", "agent-bridge$", "hivra/bridge/install$", "hivra/bridge/enrol$", "hivra/ingress/wake-report$", "hivra/ingress/wake-request$"]);
+    expect(apiExclusions(config.matcher)).toEqual(["instances/[^/]+/aeon-gate$", "infrastructure/first-boot/enroll$", "infrastructure/server-enrollments/report$", "infrastructure/home-connector/install$", "infrastructure/home-connector/enrol$", "activity/ingest$", "activity/collector/renew$", "agent-link$", "agent-bridge$", "agent-network/brain/mcp$", "hivra/bridge/install$", "hivra/bridge/enrol$", "hivra/ingress/wake-report$", "hivra/ingress/wake-request$"]);
+  });
+
+  it("routes only the exact brain MCP capability path around Clerk", async () => {
+    const { config } = await import("@/proxy");
+    expect(unstable_doesMiddlewareMatch({ config, url: "/api/agent-network/brain/mcp" })).toBe(false);
+    for (const url of [
+      "/api/agent-network/brain/mcp/extra",
+      "/api/agent-network/brain/mcp-other",
+      "/api/account/shared-memory",
+      "/api/agent-network/brain/join",
+    ]) {
+      expect(unstable_doesMiddlewareMatch({ config, url })).toBe(true);
+    }
   });
 
   // The exclusion used to end at "aeon-gate" with no `$`, unlike every other

@@ -1,0 +1,131 @@
+{
+  "slug": "kiwix-js",
+  "checkedAt": "2026-12-03T08:43:11.312Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "kiwix/kiwix-js is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "kiwix/kiwix-js",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/kiwix/kiwix-moz-extension:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/kiwix/kiwix-moz-extension:latest",
+        "digest": "sha256:08c22a2dd9193ed9577b703a71825992773c59aa29d74584aa039e472c411e14",
+        "platforms": [
+          "linux/amd64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-kiwix-js-ekiphk",
+        "hostPort": 4218,
+        "image": "ghcr.io/kiwix/kiwix-moz-extension:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-kiwix-js-ekiphk",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:4218:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-kiwix-js-ekiphk-data:/data",
+          "ghcr.io/kiwix/kiwix-moz-extension:latest"
+        ],
+        "pullStdout": "38104bf1: Pull complete\n64037f37b167: Verifying Checksum\n64037f37b167: Download complete\n64037f37b167: Pull complete\n32092f10b616: Verifying Checksum\n32092f10b616: Download complete\nb888d1320d3f: Verifying Checksum\nb888d1320d3f: Download complete\n32092f10b616: Pull complete\nb888d1320d3f: Pull complete\nDigest: sha256:08c22a2dd9193ed9577b703a71825992773c59aa29d74584aa039e472c411e14\nStatus: Downloaded newer image for ghcr.io/kiwix/kiwix-moz-extension:latest\nghcr.io/kiwix/kiwix-moz-extension:latest\n",
+        "runStdout": "cb9e124afc92f44682042ef6b942418a779578b715f86b4e8457b55396825fb7",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "38.11MiB / 7.747GiB",
+        "memBytes": 39961231
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-kiwix-js-ekiphk",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 64346,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html>\n<!-- This file will be used by dockerfile-browser-extension to provide a redirect from the server's html directory to\n    the implementation. This is a convenience to any user who may visit the root of the server. However, note that\n    this is out of the scope of the Service Worker in the implementation's subdirectory, so this redirect will only\n    work if the client is on",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx/1.31.8</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 38.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 39961231,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

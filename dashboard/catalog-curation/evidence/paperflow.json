@@ -1,0 +1,132 @@
+{
+  "slug": "paperflow",
+  "checkedAt": "2026-12-03T09:10:01.877Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "TylerMorrison21/paperflow is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "TylerMorrison21/paperflow",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/tylermorrison21/paperflow:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/tylermorrison21/paperflow:latest",
+        "digest": "sha256:a413b04ea8f4551cdb1dda1f1eae375de914612bff39f79accc336f25c9c2aa6",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 10.9s",
+      "evidence": {
+        "container": "hivra-verify-paperflow-pcjhni",
+        "hostPort": 4346,
+        "image": "ghcr.io/tylermorrison21/paperflow:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-paperflow-pcjhni",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:4346:8000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-paperflow-pcjhni-data:/data",
+          "ghcr.io/tylermorrison21/paperflow:latest"
+        ],
+        "pullStdout": "07a5b45: Pull complete\ne35b92e2619d: Pull complete\n7524aba74b8c: Pull complete\n749124d047a9: Pull complete\ncba4f938a581: Pull complete\nc1635eb6e974: Pull complete\nf42333fd0128: Pull complete\nb3735ef3a733: Pull complete\n6424a7d41c72: Pull complete\n59c7e3b78dd6: Pull complete\nd4b68ac03778: Pull complete\nDigest: sha256:a413b04ea8f4551cdb1dda1f1eae375de914612bff39f79accc336f25c9c2aa6\nStatus: Downloaded newer image for ghcr.io/tylermorrison21/paperflow:latest\nghcr.io/tylermorrison21/paperflow:latest\n",
+        "runStdout": "c587622b35534478e21883a6f5dbee4622c57e52660ae4dcad02293f6a5a232b",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 10.9,
+          "attempts": 6
+        },
+        "memUsage": "154.3MiB / 7.747GiB",
+        "memBytes": 161795277
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-paperflow-pcjhni",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 65160,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"UTF-8\" />\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n  <title>PaperFlow Local UI</title>\n  <link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\" />\n  <style>\n    @import url(\"https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&family=JetBrains+Mono:wght@400;600&display=swap\");\n\n    :roo",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "{\"detail\":\"Not Found\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 154.3MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 161795277,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

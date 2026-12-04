@@ -1,0 +1,136 @@
+{
+  "slug": "omini",
+  "checkedAt": "2026-12-01T07:34:01.530Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "riccardoalv/omini is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "riccardoalv/omini",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/riccardoalv/omini:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/riccardoalv/omini:latest",
+        "digest": "sha256:665ceee1ea1cf1aee42ab0170d111cff204a8e07b1b15e725c6f936ba44b747c",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-omini-k2ivdj",
+        "hostPort": 3771,
+        "image": "ghcr.io/riccardoalv/omini:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-omini-k2ivdj",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3771:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-omini-k2ivdj-data:/data",
+          "ghcr.io/riccardoalv/omini:latest"
+        ],
+        "pullStdout": "ll complete\n831f03a450e1: Pull complete\n4fab8d51c512: Verifying Checksum\n4fab8d51c512: Download complete\n4fab8d51c512: Pull complete\n50dca7100a68: Verifying Checksum\n50dca7100a68: Download complete\n50dca7100a68: Pull complete\n46c2024d98d1: Verifying Checksum\n46c2024d98d1: Download complete\n46c2024d98d1: Pull complete\nDigest: sha256:665ceee1ea1cf1aee42ab0170d111cff204a8e07b1b15e725c6f936ba44b747c\nStatus: Downloaded newer image for ghcr.io/riccardoalv/omini:latest\nghcr.io/riccardoalv/omini:latest\n",
+        "runStdout": "3e91d988b14bd07201f076b75a2d0970e687ae5498c3bd31cc01829ca29f16bd",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "13.72MiB / 7.652GiB",
+        "memBytes": 14386463
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-omini-k2ivdj",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 51779,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" href=\"/favicon.svg\" type=\"image/svg+xml\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <meta name=\"color-scheme\" content=\"dark light\" />\n    <title>Omini</title>\n    <script type=\"module\" crossorigin src=\"/assets/index-CNPcf0yi.js\"></script>\n    <link rel=\"modulepreload",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-CNPcf0yi.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" href=\"/favicon.svg\" type=\"image/svg+xml\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <meta name=\"color-scheme\" content=\"dark light\" />\n    <title>Omini</title>\n    <scr"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 13.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 14386463,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

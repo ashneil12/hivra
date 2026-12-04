@@ -157,10 +157,12 @@ export async function handleWorkspaceCloudSubscriptionDeleted(
   subscription: Stripe.Subscription
 ): Promise<void> {
   if (!supabaseAdmin) return;
-  const { error } = await supabaseAdmin
+  const nowIso = new Date().toISOString();
+  const { data: canceledRows, error } = await supabaseAdmin
     .from("workspace_cloud_subscriptions")
-    .update({ status: "canceled", updated_at: new Date().toISOString() })
-    .eq("stripe_subscription_id", subscription.id);
+    .update({ status: "canceled", updated_at: nowIso })
+    .eq("stripe_subscription_id", subscription.id)
+    .select("user_id");
   if (error) {
     log.error(
       "failed to cancel workspace_cloud subscription",
@@ -172,6 +174,55 @@ export async function handleWorkspaceCloudSubscriptionDeleted(
       }
     );
     throw new Error(error.message);
+  }
+  // Only wipe the pool and suspend instances when this exact subscription still owns
+  // the user's workspace_cloud_subscriptions row. If 0 rows matched, a newer subscription
+  // already superseded it and falling back to metadata.user_id would nuke an active pool.
+  const resolvedUserId =
+    Array.isArray(canceledRows) && typeof (canceledRows[0] as { user_id?: unknown })?.user_id === "string"
+      ? (canceledRows[0] as { user_id: string }).user_id
+      : null;
+
+  if (!resolvedUserId) {
+    log.info("workspace_cloud subscription.deleted did not match active row — skipping pool wipe", {
+      source: LOG_SOURCE,
+      subscriptionId: subscription.id,
+    });
+    return;
+  }
+
+  await upsertPool({
+    userId: resolvedUserId,
+    productSurface: "workspace_cloud",
+    cpuBudget: 0,
+    ramBudgetMb: 0,
+    agentSlots: 0,
+    status: "canceled",
+  });
+  const { error: suspendError } = await supabaseAdmin
+    .from("hermes_instances")
+    .update({
+      status: "stopped",
+      lifecycle_state: "suspended",
+      entitlement_state: "suspended",
+      entitlement_reason: "subscription_canceled",
+      entitlement_suspended_at: nowIso,
+      last_lifecycle_transition_at: nowIso,
+      updated_at: nowIso,
+    })
+    .eq("user_id", resolvedUserId)
+    .eq("product_surface", "workspace_cloud")
+    .is("deleted_at", null)
+    .not("status", "in", '("deleted","scheduled_for_deletion")')
+    .not("lifecycle_state", "in", '("deleted","deleting","cold_archived","pending_deletion","archiving","restoring")');
+  if (suspendError) {
+    log.error("failed to suspend workspace_cloud instances on cancellation", new Error(suspendError.message), {
+      source: LOG_SOURCE,
+      failureType: "workspace_cloud_instance_suspend_failed",
+      subscriptionId: subscription.id,
+      userId: resolvedUserId,
+    });
+    throw new Error(suspendError.message);
   }
 }
 

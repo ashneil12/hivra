@@ -3879,10 +3879,10 @@ describe("BANKR_* reconcile for user-connected wallets (bankrRuntimeReconcile)",
     // the full script, the body does not depend on the deployment environment.
     // When intentionally changing this body, verify it and re-pin the hash.
     describe("pins the state-seed script of every run without a reconcile", () => {
-      const PRESERVE_BODY_SHA256 = "5a0b9ecb61e33456f6b2f5fbe4eeff09980745586e16f4564e4dfa8071718256";
-      const PRESERVE_BODY_LENGTH = 12812;
-      const MANAGED_VENICE_PRESERVE_BODY_SHA256 = "e7b61b1fe9cc7f689bb57b5262b0fc916332188462fa6da6df4a0819474e3588";
-      const MANAGED_VENICE_PRESERVE_BODY_LENGTH = 16850;
+      const PRESERVE_BODY_SHA256 = "6190b8fbe4eabd0caad15d74051fb14adaf82cdd573274564b478f5302ab6ded";
+      const PRESERVE_BODY_LENGTH = 13145;
+      const MANAGED_VENICE_PRESERVE_BODY_SHA256 = "2b47ca130666b2285d41d7736340fe20eef0684412792203947170cd2738560f";
+      const MANAGED_VENICE_PRESERVE_BODY_LENGTH = 17183;
 
       function body(p: WebUIDeployParams): string {
         const full = script(p);

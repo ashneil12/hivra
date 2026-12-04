@@ -1,0 +1,23 @@
+[Unit]
+Description=Hivra Rex-Class Durable Session Daemon
+After=network-online.target
+Requires=hivra-sessiond.socket
+
+[Service]
+Type=simple
+User=bux
+Group=bux
+ExecStart=/usr/local/bin/hivra-sessiond --socket /run/hivra/sessiond.sock --state /var/lib/hivra-sessiond/state.json --restore=true
+Restart=on-failure
+RestartSec=2
+StateDirectory=hivra-sessiond
+StateDirectoryMode=0700
+RuntimeDirectory=hivra
+RuntimeDirectoryMode=0700
+KillMode=process
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/hivra-sessiond /run/hivra /home/bux /tmp
+
+[Install]
+WantedBy=multi-user.target

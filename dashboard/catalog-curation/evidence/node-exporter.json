@@ -1,0 +1,140 @@
+{
+  "slug": "node-exporter",
+  "checkedAt": "2026-12-02T21:11:45.967Z",
+  "gitSha": "bbedae136b167eca936ecd43c8fbadf6ddfbe198",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "prometheus/node_exporter is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "prometheus/node_exporter",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "quay.io/prometheus/node-exporter:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "quay.io/prometheus/node-exporter:latest",
+        "digest": "sha256:011e2d12c5bff759b90804bda642664775d7b4b127bf5148539bb82d3f590bb7",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown",
+          "linux/arm/v7",
+          "unknown/unknown",
+          "linux/ppc64le",
+          "unknown/unknown",
+          "linux/riscv64",
+          "unknown/unknown",
+          "linux/s390x",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0s",
+      "evidence": {
+        "container": "hivra-verify-node-exporter-ywzmvx",
+        "hostPort": 3875,
+        "image": "quay.io/prometheus/node-exporter:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-node-exporter-ywzmvx",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3875:9100",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-node-exporter-ywzmvx-host:/host",
+          "quay.io/prometheus/node-exporter:latest"
+        ],
+        "pullStdout": "1a689ef: Pulling fs layer\n734c60f10d57: Verifying Checksum\n734c60f10d57: Download complete\n7e81a0a185d1: Verifying Checksum\n7e81a0a185d1: Download complete\n7e81a0a185d1: Pull complete\n328941a689ef: Verifying Checksum\n328941a689ef: Download complete\n734c60f10d57: Pull complete\n328941a689ef: Pull complete\nDigest: sha256:011e2d12c5bff759b90804bda642664775d7b4b127bf5148539bb82d3f590bb7\nStatus: Downloaded newer image for quay.io/prometheus/node-exporter:latest\nquay.io/prometheus/node-exporter:latest\n",
+        "runStdout": "88a614f4be1654373025061995e374ef252342b7a6830902c681e1caea859409",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0,
+          "attempts": 1
+        },
+        "memUsage": "9.203MiB / 7.747GiB",
+        "memBytes": 9650045
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-node-exporter-ywzmvx",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 62085,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>node_exporter</title>\n    <style>body {\n  font-family: -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica Neue,Arial,Noto Sans,Liberation Sans,sans-serif,Apple Color Emoji,Segoe UI Emoji,Segoe UI Symbol,Noto Color Emoji;\n  margin: 0;\n}\nheader {\n  backgr",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404 page not found\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 9.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 9650045,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

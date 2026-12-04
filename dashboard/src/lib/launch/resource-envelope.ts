@@ -126,6 +126,10 @@ export const LAUNCH_RESOURCE_POLICY: Record<LaunchProfileId, LaunchResourcePolic
     floor: { cpu: 4, ram: 8 },
     recommended: { cpu: 4, ram: 8, maximumCpu: 4, maximumRam: 8 },
   },
+  "github-app": {
+    floor: { cpu: 1, ram: 2 },
+    recommended: pinned(1, 2),
+  },
   ...(Object.fromEntries(
     UNIVERSAL_CATALOG_MANIFESTS.map((manifest) => [
       manifest.id,

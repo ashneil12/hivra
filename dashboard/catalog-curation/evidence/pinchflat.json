@@ -1,0 +1,138 @@
+{
+  "slug": "pinchflat",
+  "checkedAt": "2026-12-01T02:48:58.582Z",
+  "gitSha": "2eb6a0dfe6d7efaa9f94f56a195bb70dc7485b02",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "kieraneglin/pinchflat is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "kieraneglin/pinchflat",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/kieraneglin/pinchflat:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/kieraneglin/pinchflat:latest",
+        "digest": "sha256:01b4f98aabaf3f5fe394213f7a32578c9e84e42080f52e2f8334021a4473b202",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 6.1s",
+      "evidence": {
+        "container": "hivra-verify-pinchflat-g7btf2",
+        "hostPort": 3357,
+        "image": "ghcr.io/kieraneglin/pinchflat:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-pinchflat-g7btf2",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3357:8945",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-pinchflat-g7btf2-config:/config",
+          "-v",
+          "hivra-verify-pinchflat-g7btf2-downloads:/downloads",
+          "ghcr.io/kieraneglin/pinchflat:latest"
+        ],
+        "pullStdout": "oad complete\nc78fded08017: Pull complete\n00ef2a521be0: Verifying Checksum\n00ef2a521be0: Download complete\nf30e9580df5c: Verifying Checksum\nf30e9580df5c: Download complete\n0e5df0fc317f: Pull complete\nfe91e05e27aa: Pull complete\ne8f60222a171: Pull complete\nf30e9580df5c: Pull complete\n00ef2a521be0: Pull complete\nDigest: sha256:01b4f98aabaf3f5fe394213f7a32578c9e84e42080f52e2f8334021a4473b202\nStatus: Downloaded newer image for ghcr.io/kieraneglin/pinchflat:latest\nghcr.io/kieraneglin/pinchflat:latest\n",
+        "runStdout": "844844237fea4cbb571aa87423eb70659ba44325c7d8031fdd92f19e84f06ec0",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 6.1,
+          "attempts": 4
+        },
+        "memUsage": "355.1MiB / 7.652GiB",
+        "memBytes": 372349338
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-pinchflat-g7btf2",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 61921,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"utf-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n    <meta name=\"csrf-token\" content=\"BwNzEFkVEWtlEX8cb109BGABOU4UJSkXqk1UlvpX2NON_-SpYcwzLPAu\">\n    <title>\n      Pinchflat\n    </title>\n    <link phx-track-static rel=\"stylesheet\" href=\"/assets/app-84c55c57753816656f5134f541d32ba5.css?vsn=d\">\n    <link rel=",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/app-521b5c83d8b2f79295a25943104e99d5.js?vsn=d",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 500,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 355.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 372349338,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -8,6 +8,16 @@
 import { reconcileBankrEnvAfterHivraBoot } from "@/lib/agent-wallets/hivra-lane";
 import { logHivraAgentEvent } from "@/lib/hivra/agent-events";
 import { captureHivraAgentComputerReady } from "@/lib/hivra/agent-ready-telemetry";
+import {
+  needsDashboardAppPublicReadiness,
+  verifyDashboardAppPublicRuntime,
+} from "@/lib/hivra/catalog-app-readiness";
+import { sendAgentLaunchReadyEmail } from "@/lib/email/agent-launch-ready";
+import {
+  formatProvisionStageLabel,
+  isProvisionStage,
+  mapHostLaunchStageToProvisionStage,
+} from "@/lib/hivra/provision-callback";
 import { validateHivraHostRunningResult } from "@/lib/hivra/agent-host-result";
 import {
   describeHivraAgentExecutionContextError,
@@ -24,6 +34,7 @@ import {
   releaseHivraAgentOperation,
 } from "@/lib/hivra/agent-operation-store";
 import { verifiedDestroyHivraVmScript } from "@/lib/hivra/delete-hivra-agent";
+import { scheduleAutoHostIngressEnrollment } from "@/lib/hivra/ingress/auto-enroll";
 import { verifyLinuxServerPublicRuntime } from "@/lib/hivra/linux-server-readiness";
 import { shellQuote } from "@/lib/hivra/proxmox-target";
 import { log } from "@/lib/logger";
@@ -190,14 +201,26 @@ export async function advanceProxmoxProvisionPoll(
         : `if grep -Fxq ${shellQuote(`HIVRA_OPERATION_ID ${provisionOperationId}`)} ${shellQuote(startLog)} 2>/dev/null; then
   printf 'HIVRA_OPERATION_RECEIPT %s\\n' ${shellQuote(provisionOperationId)}
 fi`;
+      // Only query qm config once the provisioner has emitted its terminal
+      // result marker; skipping qm config on intermediate polls cuts SSH poll
+      // latency roughly in half while keeping the same ownership gate.
       const provisionOwnershipProbe =
         convergenceOperationKind === "provision" &&
         context.infrastructureBindingTagEnforced &&
         current.allocation_operation_id === provisionOperationId
-          ? `TAGS="$(qm config ${vmid} 2>/dev/null | sed -n 's/^tags:[[:space:]]*//p')"
-if printf '%s\\n' "$TAGS" | tr ';' '\\n' | grep -Fxq ${shellQuote(context.infrastructureBindingTag)} \
-  && printf '%s\\n' "$TAGS" | tr ';' '\\n' | grep -Fxq ${shellQuote(`hivra-op-${provisionOperationId.replace(/-/g, "")}`)}; then
-  printf 'HIVRA_PROVIDER_OWNERSHIP %s\\n' ${shellQuote(provisionOperationId)}
+          ? `if [ -n "$MARKER" ]; then
+  TAGS="$(qm config ${vmid} 2>/dev/null | sed -n 's/^tags:[[:space:]]*//p')"
+  if printf '%s\\n' "$TAGS" | tr ';' '\\n' | grep -Fxq ${shellQuote(context.infrastructureBindingTag)} \
+    && printf '%s\\n' "$TAGS" | tr ';' '\\n' | grep -Fxq ${shellQuote(`hivra-op-${provisionOperationId.replace(/-/g, "")}`)}; then
+    printf 'HIVRA_PROVIDER_OWNERSHIP %s\\n' ${shellQuote(provisionOperationId)}
+  fi
+fi`
+          : "";
+      const provisionStageProbe =
+        convergenceOperationKind === "provision"
+          ? `if [ -z "$MARKER" ]; then
+  STAGE_LINE="$(grep -oE 'HIVRA_LAUNCH_STAGE ([0-9a-f-]+ )?[a-z0-9_]+'  ${shellQuote(convergenceLog)} 2>/dev/null | tail -1 || true)"
+  if [ -n "$STAGE_LINE" ]; then printf '%s\\n' "$STAGE_LINE"; fi
 fi`
           : "";
       // Claude Code / Codex Proxmox computers: the reporter install outcome the
@@ -212,6 +235,7 @@ if [ -n "$MARKER" ]; then printf '%s\\n' "$MARKER"; fi
 ${activityCollectorProbe}
 ${startReceiptProbe}
 ${provisionOwnershipProbe}
+${provisionStageProbe}
 ${provisionSecret ? `if printf '%s' "$MARKER" | grep -q '"ready":true' && [ -f ${shellQuote(provisionSecret)} ]; then
   TOKEN="$(tr -d '[:space:]' < ${shellQuote(provisionSecret)})"
   if [ "\${#TOKEN}" -eq 64 ] && ! printf '%s' "$TOKEN" | grep -q '[^0-9a-f]'; then
@@ -245,6 +269,24 @@ fi` : ""}`;
       const providerOwnershipObserved = outputLines.some(
         (candidate) => candidate.trim() === `HIVRA_PROVIDER_OWNERSHIP ${provisionOperationId}`,
       );
+      const hostStageMatch = outputLines
+        .map((candidate) => candidate.trim().match(/^HIVRA_LAUNCH_STAGE\s+(?:[0-9a-f-]+\s+)?([a-z0-9_]+)$/))
+        .find((candidate) => candidate);
+      const parsedHostStage = hostStageMatch?.[1]
+        ? mapHostLaunchStageToProvisionStage(hostStageMatch[1])
+        : null;
+      const payloadStage =
+        typeof compatibilityPayload?.stage === "string" && isProvisionStage(compatibilityPayload.stage)
+          ? compatibilityPayload.stage
+          : null;
+      const liveStage = parsedHostStage ?? payloadStage;
+      if (!line && liveStage) {
+        current = {
+          ...current,
+          provision_stage: liveStage,
+          provision_stage_label: formatProvisionStageLabel(liveStage),
+        };
+      }
       if (line) {
         try {
           const j = JSON.parse(line) as {
@@ -411,6 +453,25 @@ fi` : ""}`;
                 operationKind: convergenceOperationKind,
               });
               if (!readiness.ok) {
+                const isTransientTransportProbeFailure =
+                  !capabilityResult.ok &&
+                  (readiness.failureCode === "capability_probe_failed" ||
+                    readiness.failureCode === "capability_missing" ||
+                    /ssh|timeout|timed out|connection|refused|reset|unreachable|guest agent|boot/i.test(
+                      String(capabilityResult.error || capabilityResult.stderr || ""),
+                    ));
+                if (isTransientTransportProbeFailure) {
+                  log.warn("linux desktop capability probe failed transiently; leaving provisioning for retry", {
+                    source: "hivra/agents/[id]",
+                    failureType: "hivra_linux_desktop_capability_probe_transient",
+                    userId,
+                    agentId: current.id,
+                    vmid,
+                    operationKind: convergenceOperationKind,
+                    capabilityFailureCode: readiness.failureCode,
+                  });
+                  return { agent: current, stop: true };
+                }
                 await releaseHivraAgentOperation({
                   userId,
                   agentId: String(current.id),
@@ -436,6 +497,28 @@ fi` : ""}`;
                   .eq("user_id", userId)
                   .maybeSingle();
                 return { agent: failed || current, stop: true };
+              }
+            } else if (
+              convergenceOperationKind === "provision" &&
+              !(typeof current.provisioned_at === "string" && current.provisioned_at) &&
+              needsDashboardAppPublicReadiness(typeof current.type === "string" ? current.type : null)
+            ) {
+              const appReadiness = await verifyDashboardAppPublicRuntime(
+                typeof current.type === "string" ? current.type : null,
+                validatedResult.value.chatUrl,
+                validatedResult.value.apiToken,
+              );
+              if (!appReadiness.ok) {
+                log.info("catalog app container is still starting; holding provisioning state", {
+                  source: "hivra/agents/[id]",
+                  failureType: `hivra_catalog_app_${appReadiness.failureCode}`,
+                  userId,
+                  agentId: current.id,
+                  agentType: current.type,
+                  vmid,
+                  operationKind: convergenceOperationKind,
+                });
+                return { agent: current, stop: true };
               }
             }
             const isFirstProvision =
@@ -522,6 +605,11 @@ fi` : ""}`;
                   ? "remote_desktop_capability_receipt"
                   : "host_ready_result",
               });
+              void sendAgentLaunchReadyEmail({
+                userId,
+                agentId: String(current.id),
+                agentName: typeof current.name === "string" ? current.name : null,
+              }).catch(() => undefined);
             }
             const { data: updated, error: reloadError } = await supabaseAdmin
               .from("hivra_agents")
@@ -548,24 +636,40 @@ fi` : ""}`;
                   errorMessage: walletError instanceof Error ? walletError.message : String(walletError),
                 });
               }
+              if (isFirstProvision) {
+                scheduleAutoHostIngressEnrollment(current, { trigger: "provision" });
+              }
             }
           } else if (j.ready === false) {
+            if (!nMinusOneCompatibility && convergenceOperationKind !== "provision" && !operationReceiptObserved) {
+              log.warn("ignoring unreceipted j.ready=false result to avoid premature failure", {
+                source: "hivra/agents/[id]",
+                failureType: "hivra_agent_unreceipted_ready_false",
+                userId,
+                agentId: current.id,
+                operationKind: convergenceOperationKind,
+                vmid,
+              });
+              return { agent: current, stop: true };
+            }
             const reportedError = typeof j.error === "string"
               ? j.error.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 240)
               : "";
-            const failureMessage = reportedError || "Provisioning failed on the selected host.";
+            const isProvisionFailure = convergenceOperationKind === "provision";
+            const failureMessage = reportedError || (isProvisionFailure
+              ? "Provisioning failed on the selected host."
+              : "Lifecycle operation did not finish cleanly on the selected host.");
             const released = await releaseHivraAgentOperation({
               userId,
               agentId: String(current.id),
               operationId: provisionOperationId,
               error: failureMessage,
-              markError: true,
+              markError: isProvisionFailure,
             });
-            // This terminal transition is the last automatic owner of the
-            // named tunnel/CNAME created before kickoff. Only the guarded
-            // release winner may remove it; a losing poll may be observing an
-            // operation another request already advanced to a live box.
-            if (released && (current.cf_tunnel_id || current.cf_hostname)) {
+            // Never destroy an existing live computer's Cloudflare tunnel on
+            // start/restart/resize failures; only initial provision teardown
+            // owns removing the pre-provisioned tunnel.
+            if (released && isProvisionFailure && (current.cf_tunnel_id || current.cf_hostname)) {
               await deleteBoxTunnel({
                 tunnelId: current.cf_tunnel_id,
                 hostname: current.cf_hostname,

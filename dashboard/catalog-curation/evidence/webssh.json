@@ -1,0 +1,153 @@
+{
+  "slug": "webssh",
+  "checkedAt": "2026-12-01T05:04:25.329Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "bifrost0x/webssh is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "bifrost0x/webssh",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/bifrost0x/webssh:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/bifrost0x/webssh:latest",
+        "digest": "sha256:66682aada12c3e66c0876596a8a3d39da1c36ac482d08aa6b98b8dc6b5b79c9e",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-webssh-kqk6ph",
+        "hostPort": 3415,
+        "image": "ghcr.io/bifrost0x/webssh:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-webssh-kqk6ph",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3415:5000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-webssh-kqk6ph-webssh-data:/app/data",
+          "-v",
+          "hivra-verify-webssh-kqk6ph-webssh-recovery:/app/recovery",
+          "ghcr.io/bifrost0x/webssh:latest"
+        ],
+        "pullStdout": "fying Checksum\nf636cce28073: Download complete\nf636cce28073: Pull complete\n014ff04816c4: Download complete\n014ff04816c4: Pull complete\n4f4fb700ef54: Verifying Checksum\n4f4fb700ef54: Download complete\n91d90eb0c655: Verifying Checksum\n91d90eb0c655: Download complete\n91d90eb0c655: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:66682aada12c3e66c0876596a8a3d39da1c36ac482d08aa6b98b8dc6b5b79c9e\nStatus: Downloaded newer image for ghcr.io/bifrost0x/webssh:latest\nghcr.io/bifrost0x/webssh:latest\n",
+        "runStdout": "08d3de6c4aff2e3f033ebd9cfbc4550cca7d2e7e02f48b280ae6f529ade725fd",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "47.98MiB / 7.652GiB",
+        "memBytes": 50310676
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-webssh-kqk6ph",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 302 /login?next=%2F -> 200 /register; form POST -> 400",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 52568,
+        "proxyMode": "loopback-origin",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/login?next=%2F"
+          },
+          {
+            "hop": 2,
+            "path": "/login?next=%2F",
+            "status": 302,
+            "location": "/register"
+          },
+          {
+            "hop": 3,
+            "path": "/register",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/register",
+        "bodyHead": "\n<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <meta charset=\"UTF-8\">\n    <link rel=\"icon\" data-theme-logo type=\"image/svg+xml\" href=\"/static/images/webssh-logo.svg?v=0f1ec23d3108a3bf\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <meta name=\"app-root\" content=\"\">\n    <title data-i18n=\"auth.registerPageTitle\">Create account · WebSSH</title>\n    <link rel=\"stylesheet",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/js/branding.js?v=9d6a00a73d3e076c",
+          "status": 200
+        },
+        "formPost": {
+          "path": "/register",
+          "status": 400,
+          "location": null,
+          "bodyHead": "\n<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <meta charset=\"UTF-8\">\n    <link rel=\"icon\" data-theme-logo type=\"image/svg+xml\" href=\"/static/images/webssh-logo.svg?v=0f1ec23d3108a3bf\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <meta name=\"app-root\" content=\"\">\n    <title>WebSSH</title>\n    <link rel=\"stylesheet\" href=\"/static/vendor/material-icons/material-icons"
+        },
+        "loginProbe": {
+          "status": 400,
+          "bodyHead": "{\"success\":false,\"code\":\"csrf_expired\",\"error\":\"This page expired. Reload it and try again.\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 48.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 50310676,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

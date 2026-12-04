@@ -1,0 +1,143 @@
+{
+  "slug": "flashpaper",
+  "checkedAt": "2026-12-03T01:54:26.823Z",
+  "gitSha": "c9c4916c19f0567f7cc3f1bcc4f71c85af940311",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "AndrewPaglusch/FlashPaper is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "AndrewPaglusch/FlashPaper",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/andrewpaglusch/flashpaper:v2 linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/andrewpaglusch/flashpaper:v2",
+        "digest": "sha256:7c36cf64eb3ceb80ce107bbc79adb53bdf684c90ca8bc1ba81dda1e8aafe5c9a",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "linux/arm/v6",
+          "linux/arm/v7",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-flashpaper-julz3l",
+        "hostPort": 3993,
+        "image": "ghcr.io/andrewpaglusch/flashpaper:v2",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-flashpaper-julz3l",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3993:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-flashpaper-julz3l-data:/var/www/html/data",
+          "ghcr.io/andrewpaglusch/flashpaper:v2"
+        ],
+        "pullStdout": "te\n1e505c38f6f1: Pull complete\n028883d8a20c: Pull complete\n802ee6204672: Pull complete\n03c4b50e3975: Pull complete\n929390c412fa: Pull complete\n66eb2ef9e216: Pull complete\n8c70a4b6ac92: Pull complete\n80f928c7ef41: Pull complete\nd5e4a282172f: Pull complete\n055e1218d388: Pull complete\n93cb9e0614cc: Pull complete\nDigest: sha256:7c36cf64eb3ceb80ce107bbc79adb53bdf684c90ca8bc1ba81dda1e8aafe5c9a\nStatus: Downloaded newer image for ghcr.io/andrewpaglusch/flashpaper:v2\nghcr.io/andrewpaglusch/flashpaper:v2\n",
+        "runStdout": "8a8650d9f2f5dba0f17ccdc4af659e4213a2d79224c713aa6f02f069bf6d9fc4",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "54MiB / 7.747GiB",
+        "memBytes": 56623104
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-flashpaper-julz3l",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /; form POST -> 200",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 60690,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\" data-bs-theme=\"auto\">\n\t<head>\n\t\t<!--\n\t\t######################################################################################\n\t\t# Copyright (c) 2017-2026 Andrew Paglusch                                            #\n\t\t# https://raw.githubusercontent.com/AndrewPaglusch/FlashPaper/master/LICENSE         #\n\t\t##############################################################",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/js/color-toggle.js",
+          "status": 200
+        },
+        "formPost": {
+          "path": "/",
+          "status": 200,
+          "location": null,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\" data-bs-theme=\"auto\">\n\t<head>\n\t\t<!--\n\t\t######################################################################################\n\t\t# Copyright (c) 2017-2026 Andrew Paglusch                                            #\n\t\t# https://raw.githubusercontent.com/AndrewPaglusch/FlashPaper/master/LICENSE         #\n\t\t##############################################################"
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx/1.30.7</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 54.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 56623104,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

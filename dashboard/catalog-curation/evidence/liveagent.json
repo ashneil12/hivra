@@ -1,0 +1,134 @@
+{
+  "slug": "liveagent",
+  "checkedAt": "2026-12-02T22:11:36.533Z",
+  "gitSha": "0b7d560551348dcae3a87fd914a9a127ffa2c5f2",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Stack-Cairn/LiveAgent is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "Stack-Cairn/LiveAgent",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/stack-cairn/liveagent-gateway:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/stack-cairn/liveagent-gateway:latest",
+        "digest": "sha256:25278fa703046e4e3b91c17cd2180a2c2a7c3d178f6cbb6c391072fa9ff15e35",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0.1s",
+      "evidence": {
+        "container": "hivra-verify-liveagent-furh07",
+        "hostPort": 3887,
+        "image": "ghcr.io/stack-cairn/liveagent-gateway:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-liveagent-furh07",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3887:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-liveagent-furh07-liveagent-gateway-data:/var/lib/liveagent",
+          "ghcr.io/stack-cairn/liveagent-gateway:latest"
+        ],
+        "pullStdout": "1: Download complete\n892154089bd1: Verifying Checksum\n892154089bd1: Download complete\nbdee1896c206: Download complete\n26d102fdf1c8: Verifying Checksum\n26d102fdf1c8: Download complete\n7f1aa0b5c351: Pull complete\n892154089bd1: Pull complete\nbdee1896c206: Pull complete\n26d102fdf1c8: Pull complete\nDigest: sha256:25278fa703046e4e3b91c17cd2180a2c2a7c3d178f6cbb6c391072fa9ff15e35\nStatus: Downloaded newer image for ghcr.io/stack-cairn/liveagent-gateway:latest\nghcr.io/stack-cairn/liveagent-gateway:latest\n",
+        "runStdout": "d5105a68d1d04f267d3bc488921a3fa809d3d6741ea20fb310af025786f308e1",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0.1,
+          "attempts": 1
+        },
+        "memUsage": "6.25MiB / 7.747GiB",
+        "memBytes": 6553600
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-liveagent-furh07",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 65149,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"zh-CN\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\" />\n    <title>LiveAgent Gateway</title>\n    <script type=\"module\" crossorigin src=\"/assets/index-3QQTQaA0.js\"></script>\n    <link rel=\"modulepreload\" crossorigin href=\"/assets/chunk-DseTP",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-3QQTQaA0.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!doctype html>\n<html lang=\"zh-CN\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\" />\n    <title>LiveAgent Gateway</title>\n    <script type=\"module\" crossorigin src=\"/ass"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 6.3MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 6553600,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

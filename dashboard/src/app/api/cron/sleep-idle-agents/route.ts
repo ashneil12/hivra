@@ -6,6 +6,7 @@ import { recordCronHeartbeat } from "@/lib/cron-heartbeat";
 import { log } from "@/lib/logger";
 import { runSleepIdleSweep } from "@/lib/hivra/sleep-idle-sweep";
 import { runManagedGvisorIdlePilot } from "@/lib/hivra/gvisor-computer-service";
+import { isCanonicalGitCanaryDeployment } from "@/lib/hivra/canonical-git-canary";
 import { isIdleRamReclaimEnabled } from "@/lib/hivra/idle-ram-reclaim";
 import { runIdleRamReclaimSweep } from "@/lib/hivra/idle-ram-reclaim-sweep";
 
@@ -44,7 +45,7 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const [summary, gvisorPilot] = await Promise.all([
+    const [summary, gvisorPilot, portableWakeFailed] = await Promise.all([
       runSleepIdleSweep(),
       runManagedGvisorIdlePilot().catch((error: unknown) => {
         log.error("Managed gVisor idle pilot sweep failed", error instanceof Error ? error : new Error(String(error)), {
@@ -53,6 +54,19 @@ export async function GET(req: NextRequest) {
         });
         return "error" as const;
       }),
+      (async () => {
+        if (!isCanonicalGitCanaryDeployment()) return false;
+        try {
+          const { resumeManagedPortableKvmOwnerWake } = await import("@/lib/hivra/portable-kvm/managed-wake");
+          await resumeManagedPortableKvmOwnerWake();
+          return false;
+        } catch {
+          log.error("Portable KVM owner wake sweep failed", new Error("Portable KVM wake step failed"), {
+            source: "sleep-idle-agents", failureType: "portable_kvm_wake_sweep_failed",
+          });
+          return true;
+        }
+      })(),
     ]);
     const reclaimSummary = await runIdleRamReclaimSweep().catch((error: unknown) => {
       log.error("Idle RAM reclaim sweep failed", error instanceof Error ? error : new Error(String(error)), {
@@ -69,7 +83,7 @@ export async function GET(req: NextRequest) {
       };
     });
     // Stamp only a real run without errors; a skipped run touches nothing.
-    if (!summary.skipped && summary.errors === 0) await recordCronHeartbeat("sleep-idle-agents");
+    if (!summary.skipped && summary.errors === 0 && !portableWakeFailed) await recordCronHeartbeat("sleep-idle-agents");
     return apiSuccess({
       ...summary,
       ...(gvisorPilot === "disabled" ? {} : { gvisorPilot }),

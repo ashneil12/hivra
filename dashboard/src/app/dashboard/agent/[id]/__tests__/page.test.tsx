@@ -9,6 +9,7 @@ import { resetResourceInventory, resourceInventory } from "@/lib/workspace/resou
 import { manageCapabilitiesFor } from "@/lib/hivra/manage-capabilities";
 import { SETTLED_AGENT_POLL_MS } from "@/lib/hivra/agent-status-poll";
 import { resetAgentSoftwareForTests } from "@/components/hivra/useAgentSoftware";
+import type { ChatWakeReadiness } from "@/lib/hivra/chat-wake-readiness";
 
 
 const pushMock = jest.fn();
@@ -75,11 +76,13 @@ jest.mock("@/components/workspace/useWorkspaceAgents", () => ({
 }));
 
 const mockChatMounts = jest.fn();
+const mockChatWakeScope = jest.fn();
 jest.mock("@/components/hivra/HivraChat", () => ({
-  HivraChat: function MockHivraChat() {
+  HivraChat: function MockHivraChat({ guestPaused, typingWakeGeneration, preWakeOnOpen, wakeReadiness }: { guestPaused?: boolean; typingWakeGeneration?: number; preWakeOnOpen?: boolean; wakeReadiness?: ChatWakeReadiness }) {
     const { useEffect } = jest.requireActual<typeof import("react")>("react");
     useEffect(() => { mockChatMounts(); }, []);
-    return <div>Chat panel</div>;
+    useEffect(() => { mockChatWakeScope(wakeReadiness); }, [wakeReadiness]);
+    return <div data-guest-paused={guestPaused} data-typing-wake-generation={typingWakeGeneration} data-prewake-on-open={preWakeOnOpen}>Chat panel</div>;
   },
 }));
 
@@ -224,9 +227,16 @@ describe("AgentPage", () => {
     // A page with no Hivra chat starts with the sidebar hidden; these tests reach surfaces through its rows.
     window.localStorage.setItem("hivra:agent-sidebar-collapsed:no-chat", "false");
     window.localStorage.setItem("hivra:agent-pill-intro-seen", "1");
-    global.fetch = jest.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({ success: true, agentKind: "claude", surfaceAuth: "post-cookie-v1" }),
+    global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/app/") || url.endsWith("/openbot/") || url.endsWith("/nuphos/")) {
+        return { ok: false, status: 0, type: "opaqueredirect" };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ success: true, agentKind: "claude", surfaceAuth: "post-cookie-v1" }),
+      };
     }) as unknown as typeof fetch;
     mockGetAgent.mockResolvedValue({
       id: "agent_123",
@@ -2890,6 +2900,21 @@ describe("AgentPage", () => {
       expect(mockWakeAgent).not.toHaveBeenCalled();
     });
 
+    it("opens the composer on the first sleeping paid chat read instead of starting a separate page wake", async () => {
+      const paidKvm = { ...napping, deployment_mode: "hivra-managed", computer_substrate: "proxmox-kvm", owner_chat_prewake: true };
+      mockGetAgent.mockResolvedValue(paidKvm);
+      render(<AgentPage />);
+      const composer = await screen.findByText("Chat panel");
+      expect(composer).toHaveAttribute("data-guest-paused", "true");
+      expect(composer).toHaveAttribute("data-prewake-on-open", "true");
+      expect(mockWakeAgent).not.toHaveBeenCalled();
+      mockGetAgent.mockResolvedValue({ ...paidKvm, sleep_state: "awake", sleep_generation: 6 });
+      fireEvent(document, new Event("visibilitychange"));
+      await waitFor(() => expect(composer).toHaveAttribute("data-guest-paused", "false"));
+      expect(composer).toHaveAttribute("data-prewake-on-open", "false");
+      expect(mockChatMounts).toHaveBeenCalledTimes(1);
+    });
+
     it("opens the surfaces and says how long the wake took once it is awake", async () => {
       mockWakeAgent.mockResolvedValue({ state: "awake", wakeMs: 1400 });
       mockGetAgent.mockResolvedValueOnce(napping).mockResolvedValue(awakeRow);
@@ -2931,6 +2956,95 @@ describe("AgentPage", () => {
       expect(await screen.findByText("Waking up your agent")).toBeVisible();
     });
 
+    it.each([undefined, true])("retains coding chat through sleep with typing-wake capability %s", async (capability) => {
+      const kvm = { ...awakeRow, deployment_mode: "hivra-managed", computer_substrate: "proxmox-kvm" };
+      mockGetAgent.mockResolvedValue({ ...kvm, owner_chat_prewake: capability });
+      render(<AgentPage />);
+      const composer = await screen.findByText("Chat panel");
+      expect(composer).toHaveAttribute("data-guest-paused", "false");
+      if (capability) expect(composer).toHaveAttribute("data-typing-wake-generation", "6");
+      else expect(composer).not.toHaveAttribute("data-typing-wake-generation");
+      expect(mockWakeAgent).not.toHaveBeenCalled();
+      mockGetAgent.mockResolvedValue({ ...kvm, owner_chat_prewake: capability, sleep_state: "hibernated", sleep_generation: 7 });
+      fireEvent(document, new Event("visibilitychange"));
+      await waitFor(() => expect(composer).toHaveAttribute("data-guest-paused", "true"));
+      expect(composer).toHaveAttribute("data-prewake-on-open", "false");
+      if (capability) expect(composer).toHaveAttribute("data-typing-wake-generation", "7");
+      else expect(composer).not.toHaveAttribute("data-typing-wake-generation");
+      expect(screen.getByText("Chat panel")).toBe(composer);
+      expect(screen.queryByText("Waking up your agent")).not.toBeInTheDocument();
+      fireEvent.keyDown(window, { key: "a" });
+      expect(mockWakeAgent).not.toHaveBeenCalled();
+      mockGetAgent.mockResolvedValue({ ...kvm, sleep_generation: 8 });
+      fireEvent(document, new Event("visibilitychange"));
+      await waitFor(() => expect(composer).toHaveAttribute("data-guest-paused", "false"));
+      expect(mockChatMounts).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([["hibernating", "hibernated"], ["draining", "napping"]])("preserves the typing wake from %s to %s, but not across a new sleep", async (claim, asleep) => {
+      const kvm = { ...awakeRow, deployment_mode: "hivra-managed", computer_substrate: "proxmox-kvm", owner_chat_prewake: true };
+      mockGetAgent.mockResolvedValue(kvm);
+      render(<AgentPage />);
+      const composer = await screen.findByText("Chat panel");
+      const observe = async (sleep_state: string, sleep_generation: number) => {
+        mockGetAgent.mockResolvedValue({ ...kvm, sleep_state, sleep_generation });
+        fireEvent(document, new Event("visibilitychange"));
+        await waitFor(() => expect(composer).toHaveAttribute("data-typing-wake-generation", String(sleep_generation)));
+      };
+      await observe(claim, 7);
+      const scope: ChatWakeReadiness = mockChatWakeScope.mock.lastCall?.[0];
+      const verify = jest.fn(() => new Promise<"native_connected">(() => {}));
+      let attempt!: ReturnType<ChatWakeReadiness["start"]>;
+      await act(async () => { attempt = scope.start(new AbortController().signal, verify); });
+      for (const [state, generation] of [[asleep, 8], ["waking", 9], ["awake", 10]] as const) {
+        await observe(state, generation);
+        expect(mockChatWakeScope.mock.lastCall?.[0]).toBe(scope);
+        expect(attempt.signal.aborted).toBe(false);
+      }
+      await observe(claim, 11);
+      expect(mockChatWakeScope.mock.lastCall?.[0]).not.toBe(scope);
+      expect(attempt.signal.aborted).toBe(true);
+      await expect(attempt.result).resolves.toBe("unavailable");
+    });
+
+    it.each(["owner", "session"])("keeps one scope through its own wake and cancels it on %s change", async boundary => {
+      const clerk = jest.requireMock<typeof import("@clerk/nextjs")>("@clerk/nextjs");
+      const auth = jest.spyOn(clerk, "useAuth");
+      const kvm = { ...awakeRow, deployment_mode: "hivra-managed", computer_substrate: "proxmox-kvm", owner_chat_prewake: true };
+      try {
+        mockGetAgent.mockResolvedValue(kvm);
+        const { rerender } = render(<AgentPage />);
+        const composer = await screen.findByText("Chat panel");
+        mockGetAgent.mockResolvedValue({ ...kvm, sleep_state: "hibernated", sleep_generation: 7 });
+        fireEvent(document, new Event("visibilitychange"));
+        await waitFor(() => expect(composer).toHaveAttribute("data-typing-wake-generation", "7"));
+        const scope: ChatWakeReadiness = mockChatWakeScope.mock.lastCall?.[0];
+        const verify = jest.fn(() => new Promise<"native_connected">(() => {}));
+        let attempt!: ReturnType<ChatWakeReadiness["start"]>;
+        await act(async () => { attempt = scope.start(new AbortController().signal, verify); });
+        for (const [sleep_state, sleep_generation] of [["waking", 8], ["awake", 9]] as const) {
+          mockGetAgent.mockResolvedValue({ ...kvm, sleep_state, sleep_generation });
+          fireEvent(document, new Event("visibilitychange"));
+          await waitFor(() => expect(composer).toHaveAttribute("data-typing-wake-generation", String(sleep_generation)));
+          expect(mockChatWakeScope.mock.lastCall?.[0]).toBe(scope);
+          expect(attempt.signal.aborted).toBe(false);
+        }
+        expect(mockChatReadiness).toHaveBeenCalledTimes(1);
+        auth.mockReturnValue({
+          isLoaded: true, isSignedIn: true,
+          userId: boundary === "owner" ? "replacement-user" : "user_123",
+          sessionId: boundary === "session" ? "replacement-session" : "session_123",
+        } as ReturnType<typeof clerk.useAuth>);
+        mockGetAgent.mockResolvedValue(null);
+        rerender(<AgentPage />);
+        expect(attempt.signal.aborted).toBe(true);
+        await expect(attempt.result).resolves.toBe("unavailable");
+        expect(screen.queryByText("Chat panel")).not.toBeInTheDocument();
+      } finally {
+        auth.mockRestore();
+      }
+    });
+
     it("leaves an agent that reads awake alone, and ignores sleep entirely with the switch off", async () => {
       mockGetAgent.mockResolvedValue(awakeRow);
       const view = render(<AgentPage />);
@@ -2944,6 +3058,48 @@ describe("AgentPage", () => {
       expect(await screen.findByText("Chat panel")).toBeInTheDocument();
       expect(screen.queryByText("Waking up your agent")).not.toBeInTheDocument();
       expect(mockWakeAgent).not.toHaveBeenCalled();
+    });
+
+    it("holds a booting /app/ surface on Hivra's styled starting screen and shows Starting on the pill until 303 ready", async () => {
+      let appReady = false;
+      global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/api/meta")) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ agentKind: "catalog-app", surfaceAuth: "post-cookie-v1", bootId: "boot_12345678" }),
+          };
+        }
+        if (url.endsWith("/app/")) {
+          return appReady
+            ? { ok: false, status: 0, type: "opaqueredirect" }
+            : { ok: true, status: 200, text: async () => "<h1>Starting openbot…</h1>" };
+        }
+        return { ok: true, status: 200, json: async () => ({}) };
+      }) as unknown as typeof fetch;
+      mockGetAgent.mockResolvedValue({
+        id: "agent_123",
+        type: "dufs",
+        name: "openbot",
+        status: "running",
+        cpu: 2,
+        ram: 4,
+        chat_url: "https://box.example.com",
+        api_token: "box-token",
+      });
+
+      render(<AgentPage />);
+      expect(await screen.findByText("Starting openbot…")).toBeVisible();
+      // Never mounts the raw box hold iframe while starting.
+      expect(screen.queryByTitle("Dufs · dashboard")).not.toBeInTheDocument();
+      // Pill reflects Starting instead of a false-ready green dot.
+      expect(await screen.findByRole("button", { name: "openbot, Starting. Show controls" })).toBeInTheDocument();
+
+      appReady = true;
+      const frame = await screen.findByTitle("Dufs · dashboard", {}, { timeout: 4_000 });
+      expect(frame).toBeInTheDocument();
+      expect(screen.queryByText("Starting openbot…")).not.toBeInTheDocument();
     });
   });
 });

@@ -1,0 +1,233 @@
+{
+  "slug": "threatmapper",
+  "checkedAt": "2026-12-02T22:09:38.865Z",
+  "gitSha": "0b7d560551348dcae3a87fd914a9a127ffa2c5f2",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "deepfence/ThreatMapper is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "deepfence/ThreatMapper",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "6 service images have linux/amd64",
+      "evidence": {
+        "services": [
+          {
+            "name": "deepfence-file-server",
+            "ref": "quay.io/deepfenceio/deepfence_file_server_ce:2.5.8",
+            "digest": "sha256:dcd3b173ccadfb860a43182d6b1845cce50b01716703d5ff29c81b3be35ee7a1",
+            "platforms": [
+              "linux/amd64",
+              "unknown/unknown"
+            ]
+          },
+          {
+            "name": "deepfence-postgres",
+            "ref": "quay.io/deepfenceio/deepfence_postgres_ce:2.5.8",
+            "digest": "sha256:c6cc52e02643dbfdf16e6c5f45d3fe12031eb968246a3f0a2f878aadcda67f25",
+            "platforms": [
+              "linux/amd64",
+              "unknown/unknown"
+            ]
+          },
+          {
+            "name": "deepfence-redis",
+            "ref": "quay.io/deepfenceio/deepfence_redis_ce:2.5.8",
+            "digest": "sha256:1a7467b1346fec292ef01d76382437891776526373a4642141392915f3f05f81",
+            "platforms": [
+              "linux/amd64",
+              "unknown/unknown"
+            ]
+          },
+          {
+            "name": "deepfence-neo4j",
+            "ref": "quay.io/deepfenceio/deepfence_neo4j_ce:2.5.8",
+            "digest": "sha256:29bd30b5bf34979c5aa2642232dd77029596e1253d522cb27a9e5952d4618962",
+            "platforms": [
+              "linux/amd64",
+              "unknown/unknown"
+            ]
+          },
+          {
+            "name": "deepfence-console-agent",
+            "ref": "quay.io/deepfenceio/deepfence_agent_ce:2.5.8",
+            "digest": "sha256:630163d0d7ec4a5a36b8efc4dcd4973b526e79ffed484d9be1aef38556f51ca7",
+            "platforms": [
+              "linux/amd64",
+              "unknown/unknown"
+            ]
+          },
+          {
+            "name": "deepfence-router",
+            "ref": "quay.io/deepfenceio/deepfence_router_ce:2.5.8",
+            "digest": "sha256:dc9bba174751356fffea5fb4ac95be4f583575bac45f052918ec955d566c6422",
+            "platforms": [
+              "linux/amd64",
+              "unknown/unknown"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "stack up; health / -> 200 in 20.6s across 6 container(s)",
+      "evidence": {
+        "project": "hivra-verify-threatmapper-fjybww",
+        "composeFile": "/var/folders/b4/8qh0t36j0_g9srqzx1g5t3z40000gn/T/hivra-verify-stack-threatmapper-DYGj4Y/rendered/compose.yaml",
+        "renderedDir": "/var/folders/b4/8qh0t36j0_g9srqzx1g5t3z40000gn/T/hivra-verify-stack-threatmapper-DYGj4Y/rendered",
+        "renderStdout": "{\"outDir\":\"/var/folders/b4/8qh0t36j0_g9srqzx1g5t3z40000gn/T/hivra-verify-stack-threatmapper-DYGj4Y/rendered\"}",
+        "defaultPlatform": "linux/amd64",
+        "pullStdout": "",
+        "upStdout": "",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 20.6,
+          "attempts": 3
+        },
+        "containerCount": 6,
+        "perContainerMem": [
+          {
+            "id": "9c5796b02294",
+            "memUsage": "111.9MiB / 7.747GiB",
+            "memBytes": 117335654
+          },
+          {
+            "id": "86797b138bbf",
+            "memUsage": "93.02MiB / 7.747GiB",
+            "memBytes": 97538540
+          },
+          {
+            "id": "456ddbcfa50b",
+            "memUsage": "268MiB / 7.747GiB",
+            "memBytes": 281018368
+          },
+          {
+            "id": "31942f5b2e23",
+            "memUsage": "5.742MiB / 7.747GiB",
+            "memBytes": 6020923
+          },
+          {
+            "id": "9fcb4ffdd7d5",
+            "memUsage": "10.5MiB / 7.747GiB",
+            "memBytes": 11010048
+          },
+          {
+            "id": "963f07224ab7",
+            "memUsage": "53.39MiB / 7.747GiB",
+            "memBytes": 55983473
+          }
+        ],
+        "memBytes": 568907006
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "6 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-threatmapper-fjybww-deepfence-neo4j-1",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          },
+          {
+            "name": "hivra-verify-threatmapper-fjybww-deepfence-postgres-1",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          },
+          {
+            "name": "hivra-verify-threatmapper-fjybww-deepfence-console-agent-1",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          },
+          {
+            "name": "hivra-verify-threatmapper-fjybww-deepfence-router-1",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          },
+          {
+            "name": "hivra-verify-threatmapper-fjybww-deepfence-redis-1",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          },
+          {
+            "name": "hivra-verify-threatmapper-fjybww-deepfence-file-server-1",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 64389,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html>\n<head>\n    <title>SeaweedFS 30GB 4.03 bcce8d164c5387608207e4e935f24d6ca4a95f6a</title>\n    <link rel=\"stylesheet\" href=\"/seaweedfsstatic/bootstrap/3.3.1/css/bootstrap.min.css\">\n</head>\n<body>\n<div class=\"container\">\n    <div class=\"page-header\">\n        <h1>\n            <a href=\"https://github.com/seaweedfs/seaweedfs\"><img src=\"/seaweedfsstatic/seaweed50x50.png\"></img></a>\n ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/seaweedfsstatic/bootstrap/3.3.1/css/bootstrap.min.css",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "{\"error\":\"volume id login not found: Unknown volume id login\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 542.6MiB vs floor 2GB*0.8=1.6GiB",
+      "evidence": {
+        "memBytes": 568907006,
+        "floorRamGb": 2
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

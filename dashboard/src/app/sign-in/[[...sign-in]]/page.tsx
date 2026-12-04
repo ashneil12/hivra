@@ -1,4 +1,5 @@
 import { SignIn } from "@clerk/nextjs";
+import { headers } from "next/headers";
 import Link from "next/link";
 import { FunnelHeader } from "@/components/layout/LandingHeader";
 import { AUTH_CARD_ELEMENTS, authCardAppearance } from "@/components/auth/auth-card-appearance";
@@ -9,17 +10,31 @@ import { isLocalAuthMode } from "@/lib/self-host/config";
 import { buildAgentLaunchHref, launchProfileForAgentType } from "@/lib/hivra/launch-navigation";
 import { buildAgentTypeQuery, resolveWelcomeAgentTypeKey } from "@/lib/welcome-agent-catalog";
 
+function resolveRedirectPath(raw: unknown, requestHost: string | null): string | undefined {
+  const direct = safeInternalPath(raw);
+  if (direct) return direct;
+  if (typeof raw !== "string" || !requestHost || !/^https?:\/\//i.test(raw)) return undefined;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.host !== requestHost || parsed.username || parsed.password) return undefined;
+    return safeInternalPath(`${parsed.pathname}${parsed.search}${parsed.hash}`) ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export default async function SignInPage({
   searchParams,
 }: {
   searchParams: Promise<{ [key: string]: string | string[] | undefined }>
 }) {
-  const resolvedParams = await searchParams;
+  const [resolvedParams, headerStore] = await Promise.all([searchParams, headers()]);
   const planParam = typeof resolvedParams?.plan === "string" ? resolvedParams.plan : undefined;
   const plan = planParam && planParam in PLANS ? (planParam as PlanKey) : undefined;
   const agentTypeParam = typeof resolvedParams?.agentType === "string" ? resolvedParams.agentType : undefined;
   const agentTypeQuery = buildAgentTypeQuery(resolveWelcomeAgentTypeKey(agentTypeParam));
-  const requestedRedirect = safeInternalPath(resolvedParams?.redirect_url) ?? undefined;
+  const requestHost = headerStore.get("x-forwarded-host") ?? headerStore.get("host");
+  const requestedRedirect = resolveRedirectPath(resolvedParams?.redirect_url, requestHost);
   // An agent a link asked for opens its plan in Launch. Otherwise Home: it
   // lists a returning owner's agents and computers, and offers Launch to an
   // account that has none yet.

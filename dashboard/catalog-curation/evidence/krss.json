@@ -1,0 +1,136 @@
+{
+  "slug": "krss",
+  "checkedAt": "2026-12-01T05:41:37.011Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "kue02/Krss is GPL-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "kue02/Krss",
+        "spdx_id": "GPL-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/kue02/krss:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/kue02/krss:latest",
+        "digest": "sha256:839f2c3fc6185e5c067a8b7a4575b788e9e4b79648ac18e6b50429a7ea3477ff",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-krss-fjp8am",
+        "hostPort": 3490,
+        "image": "ghcr.io/kue02/krss:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-krss-fjp8am",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3490:8090",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-krss-fjp8am-data:/app/data",
+          "ghcr.io/kue02/krss:latest"
+        ],
+        "pullStdout": "9eb51f: Download complete\nee1ca49eb51f: Pull complete\n2aff8a180928: Verifying Checksum\n2aff8a180928: Download complete\n2aff8a180928: Pull complete\n3be61978ec3d: Verifying Checksum\n3be61978ec3d: Download complete\n3be61978ec3d: Pull complete\nbd2991f300e1: Verifying Checksum\nbd2991f300e1: Download complete\nbd2991f300e1: Pull complete\nDigest: sha256:839f2c3fc6185e5c067a8b7a4575b788e9e4b79648ac18e6b50429a7ea3477ff\nStatus: Downloaded newer image for ghcr.io/kue02/krss:latest\nghcr.io/kue02/krss:latest\n",
+        "runStdout": "be1a89c4d7ab441ffed0c7ee5514f4a991ae2860760b8f3ada105e1ccde66069",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "12.89MiB / 7.652GiB",
+        "memBytes": 13516145
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-krss-fjp8am",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 55426,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta\n      name=\"viewport\"\n      content=\"width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover\"\n    />\n    <meta name=\"color-scheme\" content=\"light dark\" />\n    <meta\n      name=\"theme-color\"\n      media=\"(prefers-color-scheme: light)\"\n      content=\"#F5F5F5\"\n    />\n    <meta\n     ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/app-CYqJD9KW.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"message\":\"Method Not Allowed\"}\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 12.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 13516145,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

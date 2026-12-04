@@ -1,0 +1,136 @@
+{
+  "slug": "wemo-ops-center",
+  "checkedAt": "2026-12-03T08:39:57.068Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "qrussell/wemo-ops-center is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "qrussell/wemo-ops-center",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/qrussell/wemo-ops-server:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/qrussell/wemo-ops-server:latest",
+        "digest": "sha256:12684eb94f2f626113b32ff7f2e0ecaf552486ced5b85462dc6f6909f988d482",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-wemo-ops-center-ji1n4z",
+        "hostPort": 4197,
+        "image": "ghcr.io/qrussell/wemo-ops-server:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-wemo-ops-center-ji1n4z",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4197:5050",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-wemo-ops-center-ji1n4z-wemo-data:/data",
+          "ghcr.io/qrussell/wemo-ops-server:latest"
+        ],
+        "pullStdout": "a77f52ccd: Pull complete\nfcbeeb45cd1c: Pull complete\n8504fffaf272: Pull complete\nb0fa800fb5bc: Pull complete\n55c93896ae8a: Pull complete\n03c9721dc39f: Pull complete\n783433d7d8c9: Pull complete\n5536891cb41a: Pull complete\nea814e80bbac: Pull complete\nd2cd32c93035: Pull complete\n983ca5b32f3c: Pull complete\nDigest: sha256:12684eb94f2f626113b32ff7f2e0ecaf552486ced5b85462dc6f6909f988d482\nStatus: Downloaded newer image for ghcr.io/qrussell/wemo-ops-server:latest\nghcr.io/qrussell/wemo-ops-server:latest\n",
+        "runStdout": "60e12dc8722a7f8973515b94d5179ce63b7d01bca5c73920607dbbbb7e4ef943",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "41.4MiB / 7.747GiB",
+        "memBytes": 43411046
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-wemo-ops-center-ji1n4z",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 62284,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no\">\n    <title>Wemo Ops</title>\n    <link rel=\"stylesheet\" href=\"/static/css/style.css\">\n</head>\n<body>\n    <div class=\"app-bar\">\n        <div class=\"brand\">WEMO OPS</div>\n        <div style=\"display:flex; gap:10px; align-ite",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/js/script.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!doctype html>\n<html lang=en>\n<title>404 Not Found</title>\n<h1>Not Found</h1>\n<p>The requested URL was not found on the server. If you entered the URL manually please check your spelling and try again.</p>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 41.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 43411046,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,0 +1,136 @@
+{
+  "slug": "laps-webui",
+  "checkedAt": "2026-12-03T09:08:23.421Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Seji64/LAPS-WebUI is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "Seji64/LAPS-WebUI",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/seji64/laps-webui:1.7 linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/seji64/laps-webui:1.7",
+        "digest": "sha256:191f49a7f7106188760958a95387acdbd4c2bf9daaefc1aa2a7cd4b77c4439fa",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 5.4s",
+      "evidence": {
+        "container": "hivra-verify-laps-webui-kjapmx",
+        "hostPort": 4341,
+        "image": "ghcr.io/seji64/laps-webui:1.7",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-laps-webui-kjapmx",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:4341:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-laps-webui-kjapmx-data:/data",
+          "ghcr.io/seji64/laps-webui:1.7"
+        ],
+        "pullStdout": "ownload complete\nf2b4ef06ff01: Pull complete\ncc5f75342e9d: Pull complete\n371202940c24: Pull complete\n1cd530f65c97: Pull complete\nac6f29623db7: Pull complete\ne3ea09d21297: Pull complete\n0708b59a8927: Pull complete\n4f4fb700ef54: Pull complete\nda7068344706: Pull complete\n8fa4bfee498d: Pull complete\nc18531cdad3b: Pull complete\nDigest: sha256:191f49a7f7106188760958a95387acdbd4c2bf9daaefc1aa2a7cd4b77c4439fa\nStatus: Downloaded newer image for ghcr.io/seji64/laps-webui:1.7\nghcr.io/seji64/laps-webui:1.7\n",
+        "runStdout": "1c2d917f361f2eb297e4d73f90bcd5a5c81d33f19858d4317c9af1d7bfc7cb41",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 5.4,
+          "attempts": 3
+        },
+        "memUsage": "108.7MiB / 7.747GiB",
+        "memBytes": 113980211
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-laps-webui-kjapmx",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 64283,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "\n<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <meta charset=\"utf-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0 maximum-scale=1.0, user-scalable=no\"/>\n    <base href=\"/\" />\n    <meta name=\"theme-color\" content=\"#90A4AE\" />\n    <link href=\"https://fonts.googleapis.com/css?family=Roboto:300,400,500,700&display=swap\" rel=\"stylesheet\" />\n    <link href=\"_content/CodeBeam",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_framework/blazor.server.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 400,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 108.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 113980211,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

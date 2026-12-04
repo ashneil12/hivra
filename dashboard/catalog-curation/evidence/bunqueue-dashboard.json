@@ -1,0 +1,136 @@
+{
+  "slug": "bunqueue-dashboard",
+  "checkedAt": "2026-12-03T08:11:44.657Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "egeominotti/bunqueue-dashboard is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "egeominotti/bunqueue-dashboard",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/egeominotti/bunqueue-dashboard:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/egeominotti/bunqueue-dashboard:latest",
+        "digest": "sha256:8a4851a3cbb850d5e16d9ec696b749195409b110ec75255e9bf5534324e018e8",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-bunqueue-dashboard-vgzicw",
+        "hostPort": 3957,
+        "image": "ghcr.io/egeominotti/bunqueue-dashboard:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-bunqueue-dashboard-vgzicw",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3957:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-bunqueue-dashboard-vgzicw-data:/data",
+          "ghcr.io/egeominotti/bunqueue-dashboard:latest"
+        ],
+        "pullStdout": "Checksum\ne73e929364c5: Download complete\nd741ee1608f3: Pull complete\n44ebfda0e505: Pull complete\n5b34d3207db0: Pull complete\n20c15ff4d113: Pull complete\n4f4fb700ef54: Pull complete\neac1f0b95113: Pull complete\n70597358bf2e: Pull complete\nef88623ae8e3: Pull complete\ne73e929364c5: Pull complete\nDigest: sha256:8a4851a3cbb850d5e16d9ec696b749195409b110ec75255e9bf5534324e018e8\nStatus: Downloaded newer image for ghcr.io/egeominotti/bunqueue-dashboard:latest\nghcr.io/egeominotti/bunqueue-dashboard:latest\n",
+        "runStdout": "91fba9ef4648fa21030e28e9a15c8c6bc52049ef5d9f13c5a330c80885fb3b18",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "14.43MiB / 7.747GiB",
+        "memBytes": 15130952
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-bunqueue-dashboard-vgzicw",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 62106,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\" data-theme=\"dark\">\n  <head>\n    <!-- The standalone server rewrites this validated root to BASE_PATH. It\n         also keeps relative build assets rooted correctly on static SPA deep links. -->\n    <base href=\"/\" data-bunqueue-base />\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <meta name=\"color-schem",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-BGb3Degz.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 14.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 15130952,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

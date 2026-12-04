@@ -1,0 +1,142 @@
+{
+  "slug": "wg-ez",
+  "checkedAt": "2026-12-03T03:18:22.449Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "wg-ez/wg-ez is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "wg-ez/wg-ez",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/wg-ez/wg-ez:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/wg-ez/wg-ez:latest",
+        "digest": "sha256:167bee3074738784c1d49ee22a43323ea7c725f4ddeb7425551a250332c655a9",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 11.1s",
+      "evidence": {
+        "container": "hivra-verify-wg-ez-a2wmvl",
+        "hostPort": 3597,
+        "image": "ghcr.io/wg-ez/wg-ez:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-wg-ez-a2wmvl",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3597:51821",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-wg-ez-a2wmvl-data:/data",
+          "ghcr.io/wg-ez/wg-ez:latest"
+        ],
+        "pullStdout": " Checksum\n2aad047577c0: Download complete\n4f4fb700ef54: Verifying Checksum\n4f4fb700ef54: Download complete\n3992c00567b7: Pull complete\n440f9a2c2e8f: Pull complete\n07870dfdfb41: Pull complete\n6acfa96ef3a6: Pull complete\n4cc2c0dd4077: Pull complete\n8ba822ba6e01: Pull complete\n2aad047577c0: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:167bee3074738784c1d49ee22a43323ea7c725f4ddeb7425551a250332c655a9\nStatus: Downloaded newer image for ghcr.io/wg-ez/wg-ez:latest\nghcr.io/wg-ez/wg-ez:latest\n",
+        "runStdout": "682591c9a384696253fc5e4be5763fd2474771ad3d6d5d29fd2f6498a2848ac8",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 11.1,
+          "attempts": 4
+        },
+        "memUsage": "3.738MiB / 7.747GiB",
+        "memBytes": 3919577
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-wg-ez-a2wmvl",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 303 / -> 200 /setup/1",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 58941,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 303,
+            "location": "/setup/1"
+          },
+          {
+            "hop": 2,
+            "path": "/setup/1",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/setup/1",
+        "bodyHead": "<!DOCTYPE html>\n\n<html lang=\"en\" data-theme=\"system\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    <meta name=\"htmx-config\" content='{\"includeIndicatorStyles\":false}' />\n    <title>Setup · wg-ez</title>\n    <link rel=\"icon\" href=\"/static/img/favicon.svg\" />\n    <link rel=\"stylesheet\" href=\"/static/css/app.css\" />\n    <script s",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/vendor/htmx.min.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 3.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 3919577,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

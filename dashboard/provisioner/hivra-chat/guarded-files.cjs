@@ -4,7 +4,7 @@ const path = require('node:path');
 
 // This is a dashboard disclosure guard, not a sandbox for code running as the
 // computer's owner. In particular, an owner can deliberately copy credentials.
-const SECRET_RE = /(\.credentials\.(?:json|ya?ml)|(?:^|\/)\.env(?:\.|$)|browser\.env|auth\.json|api-token|llm-provider\.json|\/\.ssh(?:\/|$)|token|secret|\.pem$|\.key$)/i;
+const SECRET_RE = /(\.credentials\.(?:json|ya?ml)|(?:^|\/)[^/]*\.env(?:\.|$)|auth\.json|api-token|llm-provider\.json|\/\.ssh(?:\/|$)|token|secret|\.pem$|\.key$)/i;
 function protectedPath(filename) {
   return SECRET_RE.test(filename) || /(?:^|\/)\.dsh(?:\/|$)/.test(filename)
     || /(?:^|\/)\.hivra\/deepseek(?:\/|$)/.test(filename)
@@ -53,9 +53,17 @@ function createGuardedFiles(home) {
       if (!file.info.isFile()) throw denied();
       if (file.info.size > limit) throw Object.assign(new Error('file too large'), { code: 'HIVRA_FILE_SIZE' });
       // Bound the actual read as well as stat: another process may append.
-      let bytes = Buffer.allocUnsafe(Math.min(Math.max(0, file.info.size), limit) + 1), size = 0;
+      // Size the buffer to the file's reported size (capped at limit) so tiny
+      // files do not allocate 512 KiB on every read.
+      const initialCap = Math.min(Math.max(0, file.info.size), limit) + 1;
+      let bytes = Buffer.allocUnsafe(initialCap);
+      let size = 0;
       while (size <= limit) {
-        if (size === bytes.length) { const g = Buffer.allocUnsafe(Math.min(bytes.length * 2, limit + 1)); bytes.copy(g, 0, 0, size); bytes = g; }
+        if (size === bytes.length) {
+          const grown = Buffer.allocUnsafe(Math.min(bytes.length * 2, limit + 1));
+          bytes.copy(grown, 0, 0, size);
+          bytes = grown;
+        }
         const count = fs.readSync(file.fd, bytes, size, bytes.length - size, size);
         if (!count) break;
         size += count;

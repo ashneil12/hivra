@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { describeProbeError } from "./probe-errors";
 import { auth } from "@clerk/nextjs/server";
 
 import { fetchFirstReachableGatewayResponse } from "@/lib/agent-gateway";
@@ -112,46 +113,6 @@ function getGatewayHost(baseUrl: string): string {
   } catch {
     return baseUrl.replace(/^https?:\/\//, "").split("/")[0] || "unknown";
   }
-}
-
-function extractProbeErrorCode(err: unknown): string | undefined {
-  if (!err || typeof err !== "object") return undefined;
-
-  const direct = (err as { code?: unknown }).code;
-  if (typeof direct === "string") return direct;
-
-  const cause = (err as { cause?: unknown }).cause;
-  const causeCode = extractProbeErrorCode(cause);
-  if (causeCode) return causeCode;
-
-  const errors = (err as { errors?: unknown }).errors;
-  if (Array.isArray(errors)) {
-    for (const inner of errors) {
-      const innerCode = extractProbeErrorCode(inner);
-      if (innerCode) return innerCode;
-    }
-  }
-
-  return undefined;
-}
-
-function describeProbeError(err: unknown): {
-  probeReason: string;
-  probeErrorName: string;
-  probeErrorCode?: string;
-} {
-  if (err instanceof Error) {
-    return {
-      probeReason: err.message || err.name,
-      probeErrorName: err.name,
-      probeErrorCode: extractProbeErrorCode(err),
-    };
-  }
-
-  return {
-    probeReason: String(err),
-    probeErrorName: typeof err,
-  };
 }
 
 async function probeWebuiGateway(params: {
@@ -631,11 +592,13 @@ export async function GET(
     );
   }
 
-  let spaShellProbe = await probeWebuiGateway({
-    baseUrl,
-    instanceIpv4,
-    pathname: isWebuiBackend ? WEBUI_SPA_SHELL_PROBE_PATH : GATEWAY_SIDECAR_READINESS_PROBE_PATH,
-  });
+  let spaShellProbe = isWebuiBackend
+    ? await probeWebuiGateway({
+        baseUrl,
+        instanceIpv4,
+        pathname: WEBUI_SPA_SHELL_PROBE_PATH,
+      })
+    : gatewayProbe;
   const spaShellNeededRecovery = isWebuiBackend && shouldAttemptCaddyfileRecovery(spaShellProbe);
 
   if (spaShellNeededRecovery) {

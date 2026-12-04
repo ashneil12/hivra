@@ -45,6 +45,7 @@ import {
   resolveDeliveryChannel,
   resolveSeedBatchSize,
   runStandingTaskSeedSweep,
+  buildJitteredStandingTaskSchedule,
   STANDING_TASK_SCHEDULE,
   STANDING_TASK_NAME,
   type SeedCandidateRow,
@@ -216,7 +217,7 @@ describe("runStandingTaskSeedSweep", () => {
     expect(createBoxStandingTask).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({
-        schedule: STANDING_TASK_SCHEDULE,
+        schedule: buildJitteredStandingTaskSchedule("inst_1"),
         name: STANDING_TASK_NAME,
         deliver: "local",
         prompt: expect.stringContaining("Grow my newsletter"),

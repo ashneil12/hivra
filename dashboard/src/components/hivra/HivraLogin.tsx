@@ -353,7 +353,7 @@ export function HivraLogin({
               value={code}
               onChange={(e) => setCode(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter") void complete();
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) void complete();
               }}
               aria-label="Authorization code"
               placeholder="Paste the authorization code"

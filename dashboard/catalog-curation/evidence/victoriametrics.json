@@ -1,0 +1,138 @@
+{
+  "slug": "victoriametrics",
+  "checkedAt": "2026-12-02T19:17:52.764Z",
+  "gitSha": "c12a681065ddd4b0fd60442f0d7fda1bddab311f",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "VictoriaMetrics/VictoriaMetrics is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "VictoriaMetrics/VictoriaMetrics",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "quay.io/victoriametrics/victoria-metrics:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "quay.io/victoriametrics/victoria-metrics:latest",
+        "digest": "sha256:322a7a92fdcc269280e9c38af94c83bc76827a31b792acbc60e44394e7f29c20",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm/v7",
+          "linux/arm64",
+          "linux/ppc64le",
+          "linux/386",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health /health -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-victoriametrics-gdv68r",
+        "hostPort": 3537,
+        "image": "quay.io/victoriametrics/victoria-metrics:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-victoriametrics-gdv68r",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3537:8428",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-victoriametrics-gdv68r-data:/victoria-metrics-data",
+          "quay.io/victoriametrics/victoria-metrics:latest"
+        ],
+        "pullStdout": ": Waiting\nd3531b7a4f21: Verifying Checksum\nd3531b7a4f21: Download complete\n3c9ea0c65842: Verifying Checksum\n3c9ea0c65842: Download complete\nd3531b7a4f21: Pull complete\n3c9ea0c65842: Pull complete\n543388bc5543: Verifying Checksum\n543388bc5543: Download complete\n543388bc5543: Pull complete\nDigest: sha256:322a7a92fdcc269280e9c38af94c83bc76827a31b792acbc60e44394e7f29c20\nStatus: Downloaded newer image for quay.io/victoriametrics/victoria-metrics:latest\nquay.io/victoriametrics/victoria-metrics:latest\n",
+        "runStdout": "85affd8b9a1b39094c38997f6c1717a08dff03baf10d2ef3d6b742739b201a61",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "9.68MiB / 7.747GiB",
+        "memBytes": 10150216
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-victoriametrics-gdv68r",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 50524,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<h2>Single-node VictoriaMetrics</h2></br>Version victoria-metrics-20261120-184949-tags-v1.157.0-0-g1cc50e8a51<br>See docs at <a href='https://docs.victoriametrics.com/'>https://docs.victoriametrics.com/</a></br>Useful endpoints:</br><a href=\"vmui\">vmui</a> - Web UI<br/><a href=\"targets\">targets</a> - status for discovered active targets<br/><a href=\"service-discovery\">service-discovery</a> - label",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 400,
+          "bodyHead": "unsupported path requested: \"/login\"\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 9.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 10150216,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

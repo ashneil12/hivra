@@ -1,0 +1,66 @@
+# Self-hosted Tier B (`gbrain`) stack for Hivra Shared Memory.
+#
+# Security boundaries (see docs/superpowers/specs/2026-12-01-shared-memory-system.md):
+# - Never co-locate `gbrain` inside an agent computer (NET-1).
+# - PostgreSQL is reachable only on the private `gbrain_internal` Docker network.
+# - `gbrain` binds to 127.0.0.1 (loopback) ONLY; only the Hivra Brain MCP Gateway
+#   should talk to it over localhost or a private authenticated tunnel.
+# - Automatic update checks are disabled.
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${GBRAIN_PG_DB:-gbrain}
+      POSTGRES_USER: ${GBRAIN_PG_USER:-gbrain}
+      POSTGRES_PASSWORD: ${GBRAIN_PG_PASSWORD:?Set GBRAIN_PG_PASSWORD in .env}
+    volumes:
+      - gbrain_pgdata:/var/lib/postgresql/data
+    networks:
+      - gbrain_internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${GBRAIN_PG_USER:-gbrain} -d ${GBRAIN_PG_DB:-gbrain}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  gbrain:
+    # Pinned release tag (never :latest). Override GBRAIN_IMAGE in .env to upgrade deliberately.
+    image: ${GBRAIN_IMAGE:-ghcr.io/garrytan/gbrain:0.12.0}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://${GBRAIN_PG_USER:-gbrain}:${GBRAIN_PG_PASSWORD:?Set GBRAIN_PG_PASSWORD in .env}@postgres:5432/${GBRAIN_PG_DB:-gbrain}
+      GBRAIN_HOST: 0.0.0.0
+      GBRAIN_PORT: 8787
+      GBRAIN_DATA_DIR: /var/lib/gbrain
+      GBRAIN_API_KEY: ${GBRAIN_API_KEY:?Set GBRAIN_API_KEY in .env}
+      GBRAIN_DISABLE_UPDATE_CHECK: "1"
+      NO_UPDATE_NOTIFIER: "1"
+    ports:
+      # Loopback-only binding so gbrain is never exposed to the public internet.
+      - "127.0.0.1:${GBRAIN_PORT:-8787}:8787"
+    volumes:
+      - gbrain_data:/var/lib/gbrain
+    networks:
+      - gbrain_internal
+      - gbrain_loopback
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+networks:
+  gbrain_internal:
+    driver: bridge
+    internal: true
+  gbrain_loopback:
+    driver: bridge
+
+volumes:
+  gbrain_pgdata:
+  gbrain_data:

@@ -1,4 +1,4 @@
-import { UNIVERSAL_CATALOG_IDS } from "@/lib/hivra/catalog-manifests";
+import { UNIVERSAL_CATALOG_IDS } from "@/lib/hivra/catalog-manifests/ids";
 import type { PortableLaunchResourceId } from "@/lib/hivra/launch-navigation";
 import type { LaunchProfileId, LaunchStage } from "@/lib/launch/contracts";
 import type { PlanKey } from "@/lib/subscription/plans";
@@ -66,7 +66,7 @@ const TEMPLATE_REFERENCE = matching(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);
 const RESOURCE_ID = /^[A-Za-z0-9_-]{1,256}$/;
 
 export const NATIVE_LAUNCH_PROFILES = everyMember<LaunchProfileId>()([
-  "claude-code", "codex", "hermes", "hermes-computer", "openclaw", "agent-zero", "openbot", "nuphos", "aeon", "deepseek-harness",
+  "claude-code", "codex", "hermes", "hermes-computer", "openclaw", "agent-zero", "openbot", "nuphos", "aeon", "deepseek-harness", "github-app",
   "ubuntu-desktop", "ubuntu-server", "linux-terminal", "claude-code-sandbox", "omarchy", "windows",
   ...UNIVERSAL_CATALOG_IDS,
 ]);
@@ -109,6 +109,7 @@ function ruleFor(route: readonly string[]): Rule {
         { name: "profile", value: oneOfOrMatching(NATIVE_LAUNCH_PROFILES, CATALOG_SLUG, NON_PROFILE_SLUGS) },
         { name: "template", value: TEMPLATE_REFERENCE },
         { name: "templateToken", value: TEMPLATE_REFERENCE }, { name: "targetId", value: UUID },
+        { name: "fromLite", value: UUID },
         { name: "draft", value: LAUNCH_DRAFT }, { name: "upgraded", value: oneOf("1", ...NATIVE_UPGRADE_PLANS) },
         { name: "stage", value: LAUNCH_STAGE },
       ],

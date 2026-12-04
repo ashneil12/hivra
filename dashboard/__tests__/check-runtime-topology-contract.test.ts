@@ -9,6 +9,7 @@ describe("runtime topology contract", () => {
     expect(compose).toContain("image: ghcr.io/ashneil12/vanilla-hermes-agent:latest");
     expect(compose).toContain('command: "gateway run"');
     expect(compose).toContain("- HERMES_HOME=/root/.hermes");
+    expect(compose).not.toContain("privileged: true");
   });
 
   it("keeps the sidecar service wired to the checked-in server entrypoint and auth contract", () => {

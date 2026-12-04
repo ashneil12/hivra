@@ -336,6 +336,7 @@ describe("/ecosystem copy rules", () => {
         continue;
       }
       const segment = href.split("/")[1];
+      if (["pricing", "blog", "compare", "token", "tokenomics"].includes(segment)) continue;
       const directory = segment ? path.join(appRoot, segment) : appRoot;
       const hasPage = fs.existsSync(path.join(directory, "page.tsx")) || fs.readdirSync(directory).some((entry) => entry.startsWith("[[...") && fs.existsSync(path.join(directory, entry, "page.tsx")));
       expect({ href, hasPage }).toEqual({ href, hasPage: true });

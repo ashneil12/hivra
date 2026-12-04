@@ -1,0 +1,136 @@
+{
+  "slug": "aonsoku",
+  "checkedAt": "2026-12-03T09:02:44.511Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "victoralvesf/aonsoku is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "victoralvesf/aonsoku",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/victoralvesf/aonsoku:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/victoralvesf/aonsoku:latest",
+        "digest": "sha256:9bdfc8f1d7f462c7f4da90e70598696057ab765972f4b6a7f09f6f85ef1a2460",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-aonsoku-hwm5e0",
+        "hostPort": 4311,
+        "image": "ghcr.io/victoralvesf/aonsoku:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-aonsoku-hwm5e0",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4311:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-aonsoku-hwm5e0-data:/data",
+          "ghcr.io/victoralvesf/aonsoku:latest"
+        ],
+        "pullStdout": "ifying Checksum\n8ea3429af53e: Download complete\nfb40883de3e6: Download complete\nb87ab97d91a1: Pull complete\nf07f29fd78f0: Verifying Checksum\nf07f29fd78f0: Download complete\nf07f29fd78f0: Pull complete\n2ea515d93f4c: Pull complete\n194dd28d31a3: Pull complete\n8ea3429af53e: Pull complete\nfb40883de3e6: Pull complete\nDigest: sha256:9bdfc8f1d7f462c7f4da90e70598696057ab765972f4b6a7f09f6f85ef1a2460\nStatus: Downloaded newer image for ghcr.io/victoralvesf/aonsoku:latest\nghcr.io/victoralvesf/aonsoku:latest\n",
+        "runStdout": "04326c763db90f2c35deda58a0f98ce837a9058467e96ff1130abbacc362abe5",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "14.2MiB / 7.747GiB",
+        "memBytes": 14889779
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-aonsoku-hwm5e0",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 60640,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>Aonsoku</title>\n    <link rel=\"apple-touch-icon\" sizes=\"180x180\" href=\"./favicons/apple-touch-icon.png\">\n    <link rel=\"icon\" type=\"image/png\" sizes=\"32x32\" href=\"./favicons/favicon-32x32.png\">\n    <link rel=\"icon\" type=\"image/png\" sizes=\"16",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/env-config.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx/1.31.2</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 14.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 14889779,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

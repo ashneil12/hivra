@@ -4,25 +4,25 @@ export const doc: DocPage = {
   slug: "linux-sandbox",
   section: "computers",
   title: "Linux Sandbox",
-  metaTitle: "Linux Sandbox: a locked-down terminal on your server",
-  metaDescription: "A small, locked-down Linux and Python workspace isolated with gVisor on an Ubuntu server you connect with one command.",
-  summary: "A small, locked-down Linux and Python workspace on a server you connected, isolated with gVisor.",
-  lastReviewed: "2026-11-17",
+  metaTitle: "Linux Sandbox: gVisor shell on your server or Hivra Cloud",
+  metaDescription: "A lightweight gVisor Linux and Python workspace with persistent files, on an Ubuntu server you connect or on Hivra Cloud where managed launch is enabled.",
+  summary: "A small, locked-down Linux and Python workspace isolated with gVisor, on a server you connected or on Hivra Cloud where managed launch is enabled.",
+  lastReviewed: "2026-12-01",
   status: "available",
   blocks: [
     {
       heading: "What it is and who it is for",
       paragraphs: [
-        "Linux Sandbox is a deliberately small computer: one Linux shell, Python 3.13 and a private, persistent folder called `/workspace`. It has no desktop, no public ports, no administrator access and no access to the folders of the server it runs on. It runs inside gVisor, which puts an application-kernel boundary between what runs in the sandbox and the host.",
-        "It suits developers and AI power users who already have an Ubuntu server and want a safe place to run scripts, try code they do not fully trust, or keep a small Python workspace that stays on between visits. Linux Sandbox is available today, with one condition: it needs a gVisor-ready server that you connected.",
-        "It is not an agent and it has no chat or agent sign-in. Today you work in it by running commands from its **Settings** page (see \"Run commands in the sandbox\"). If you want a desktop, use [Ubuntu Desktop](/docs/ubuntu-desktop). If you want a light headless computer that Hivra runs for you, read [Linux computer](/docs/linux-computer).",
+        "Linux Sandbox is a deliberately small computer: one Linux shell, Python 3.13 and a private, persistent folder called `/workspace`. It has no desktop, no public ports, no administrator access and no access to the folders of the host it runs on. It runs inside gVisor, which puts an application-kernel boundary between what runs in the sandbox and the host.",
+        "It suits developers and AI power users who want a safe place to run one-shot scripts, test code they do not fully trust, or keep a small Python workspace whose files stay on disk between visits. Linux Sandbox is available on a gVisor-ready Ubuntu server you connect with one command, and on Hivra Cloud (Light) on a paid plan on deployments where managed Linux Sandbox launch is enabled.",
+        "It is not an agent and it has no chat or agent sign-in. Today you work in it by running commands from its **Settings** page (see \"Run commands in the sandbox\"). If you want a desktop, use [Ubuntu Desktop](/docs/ubuntu-desktop). If you want a full headless virtual machine that Hivra runs for you, read [Linux computer](/docs/linux-computer).",
       ],
     },
     {
       heading: "Where it runs and what it costs",
       paragraphs: [
-        "Linux Sandbox runs on a gVisor-ready server you connect. Your account must be eligible to connect the server, and you pay your own provider for it. See [Linux sandboxes](/sandboxes) for the hosting options.",
-        "| | Linux Sandbox | Linux computer | Ubuntu Desktop |\n| --- | --- | --- | --- |\n| Runs on | A server you connected with the one command | Hivra Cloud | Hivra Cloud, or a Proxmox VE server you connected |\n| Hivra requirement | Account eligible to connect a server | Plan with Hivra Cloud | Plan with Hivra Cloud or eligibility to connect a server |\n| Interface | Run a command, with output | Terminal and Files | Desktop |",
+        "Linux Sandbox runs in two places, depending on what your deployment offers. On **your own server**, connect a compatible Ubuntu 22.04 or 24.04 x86 host with the one-command setup; your account must be eligible to connect a server, and you pay your own provider for it. On **Hivra Cloud**, deployments with managed Linux Sandbox enabled offer a Light sandbox on a paid plan with an enforced storage limit (Create or Start can be refused when storage is unavailable). See [Linux sandboxes](/sandboxes) for the current hosting options.",
+        "| | Linux Sandbox | Linux computer | Ubuntu Desktop |\n| --- | --- | --- | --- |\n| Runs on | A server you connected with the one command, or Hivra Cloud where managed launch is enabled | Hivra Cloud | Hivra Cloud, or a Proxmox VE server you connected |\n| Hivra requirement | Eligible account for a connected server, or a paid Hivra Cloud plan where managed launch is enabled | Plan with Hivra Cloud | Plan with Hivra Cloud or eligibility to connect a server |\n| Interface | Run a command, with output | Terminal and Files | Desktop |",
         "The one-command Ubuntu connect gives you Linux Sandbox and nothing more. Claude Code, Codex, OpenClaw, Agent Zero, Aeon and Ubuntu Desktop on your own hardware need a Proxmox VE server connected with SSH details. [Run agents on your own server](/docs/connect-your-own-server) covers both routes.",
       ],
     },
@@ -58,7 +58,7 @@ export const doc: DocPage = {
     {
       heading: "Launch a sandbox",
       paragraphs: [
-        "1. Open **Computers** and press **Launch computer**. You can also open **Browse operating systems**, find **Linux Sandbox** and press **Launch Linux Sandbox**.\n2. On the Choose step, pick the **Linux Sandbox** tile. It is only for a connected server, and Launch says so if none is ready: \"Linux Sandbox needs an Ubuntu server connected with the one-command setup.\"\n3. On the Review step, open **Where it runs** and choose **My infrastructure**, then your server. The panel is described as \"a compatible host you connected\" that uses its measured capacity, not Hivra plan compute.\n4. Press **Change** beside **Size** and pick a size (the table below), or **Customize** for your own reserved CPU and memory.\n5. Press **Launch**.",
+        "1. Open **Computers** and press **Launch computer**. You can also open **Browse operating systems**, find **Linux Sandbox** and press **Launch Linux Sandbox**.\n2. On the Choose step, pick the **Linux Sandbox** tile. On deployments where managed Linux Sandbox is off, Launch uses a connected Ubuntu server only and says so if none is ready.\n3. On the Review step, open **Where it runs** and choose **Hivra Cloud** (on a paid plan where managed Linux Sandbox launch is enabled) or **My infrastructure** and pick your connected Ubuntu server.\n4. Press **Change** beside **Size** and pick a size (the table below), or **Customize** for your own reserved CPU and memory on a connected server.\n5. Press **Launch**.",
         "![The Where it runs panel in Launch Review, with Hivra Cloud selected and My infrastructure greyed out until a host is ready](/images/docs/dash-launch-where.webp \"Launch Review with sample data, shown here for a Codex launch. Look at the My infrastructure card, which is unavailable until a host is ready, and the Add capacity link in the notice below it. For Linux Sandbox you choose My infrastructure here.\")",
         "If no server is ready, Launch blocks with \"Linux Sandbox needs a server you've connected, and none is ready for it yet.\" Use **Add capacity** to connect and prepare one without losing your place.",
         "![The Computers page with a Launch computer button, status filters, a search box and the collapsed Browse operating systems section](/images/docs/dash-computers.webp \"The Computers page, drawn with sample data of two Ubuntu Desktop computers. Look at the Launch computer button at the top right and the Browse operating systems section where Linux Sandbox is listed.\")",
@@ -108,18 +108,18 @@ export const doc: DocPage = {
     {
       heading: "What Hivra does and does not do",
       paragraphs: [
-        "- Hivra inspects first and changes the server only after you approve setup.\n- Hivra does not create a computer or buy anything while it sets up the server. Launch is its own step.\n- Managed Linux Sandbox is not a public Hivra Cloud offering.\n- Hivra does not filter the sandbox's outbound network traffic.\n- Hivra does not give a sandbox a desktop, public ports, host folders or administrator access.\n- Hivra does not put an agent in a Linux Sandbox yet.\n- Hivra does not guarantee that a server is compatible just because you connected it.\n- Hivra does not provide live usage or restore points for Linux Sandboxes yet.\n- Hivra does not become the operator of your server, and the host kernel stays under your control.",
+        "- Hivra inspects first and changes a connected server only after you approve setup.\n- Hivra does not create a computer or buy anything while it sets up a connected server. Launch is its own step.\n- Managed Linux Sandbox on Hivra Cloud requires a paid plan, an enabled deployment and available storage; each managed sandbox has an enforced storage limit.\n- Hivra does not filter the sandbox's outbound network traffic.\n- Hivra does not give a sandbox a desktop, public ports, host folders or administrator access.\n- Hivra does not put an agent in a Linux Sandbox yet.\n- Hivra does not guarantee that a server is compatible just because you connected it.\n- Hivra does not provide live usage or restore points for Linux Sandboxes yet.\n- On a connected server, Hivra does not become the operator of your server, and the host kernel stays under your control.",
       ],
     },
   ],
   faqs: [
     {
       q: "Do I need a paid plan for Linux Sandbox?",
-      a: "Linux Sandbox runs on a server you connected. Your account must be eligible to connect it. You pay your own provider for the server.",
+      a: "On a server you connected, you do not need a Hivra Cloud plan, though your account must be eligible to connect a server and you pay your own provider. On Hivra Cloud, managed Linux Sandbox (Light) requires a paid plan on deployments where managed launch is enabled.",
     },
     {
       q: "Can I use it on Hivra Cloud?",
-      a: "Managed Linux Sandbox is not available for general launch. For a terminal and files on a headless VM Hivra runs for you, use a Linux computer on a paid plan.",
+      a: "Yes, on deployments where managed Linux Sandbox launch is enabled, using a paid plan and subject to available storage. Check the Linux sandboxes page or Launch to see whether Hivra Cloud is offered on your deployment. For a full headless VM Hivra runs for you, use a Linux computer on a paid plan.",
     },
     {
       q: "Is gVisor the same as a virtual machine?",

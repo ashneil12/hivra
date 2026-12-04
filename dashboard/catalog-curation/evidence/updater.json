@@ -1,0 +1,139 @@
+{
+  "slug": "updater",
+  "checkedAt": "2026-12-02T23:43:37.480Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "liquidguru/docker-updater is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "liquidguru/docker-updater",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/liquidguru/docker-updater:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/liquidguru/docker-updater:latest",
+        "digest": "sha256:2cc83b205ab42b7dc27049109e755321bb903536dad17f732651782a9785379a",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-updater-sfvp8e",
+        "hostPort": 4002,
+        "image": "ghcr.io/liquidguru/docker-updater:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-updater-sfvp8e",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4002:9090",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-updater-sfvp8e-data:/app/data",
+          "ghcr.io/liquidguru/docker-updater:latest"
+        ],
+        "pullStdout": "c19: Download complete\nb20826707910: Pull complete\n72aeb3316d27: Pull complete\nc7eab424677a: Pull complete\n9f158b27cace: Pull complete\n97354f15bbbe: Pull complete\na0c6f97419d6: Pull complete\n31336b868b1c: Pull complete\nd261dfa30e9f: Pull complete\n68bac34d3e95: Pull complete\nce847baddc19: Pull complete\nDigest: sha256:2cc83b205ab42b7dc27049109e755321bb903536dad17f732651782a9785379a\nStatus: Downloaded newer image for ghcr.io/liquidguru/docker-updater:latest\nghcr.io/liquidguru/docker-updater:latest\n",
+        "runStdout": "dcc533e0a4ee32b26f932b1574efa733605e91f9d288f62ac7e5bd3c156b0295",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "69.38MiB / 7.747GiB",
+        "memBytes": 72750203
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-updater-sfvp8e",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /; form POST -> 302",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 52988,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<!-- Theme is rendered server-side rather than applied by JS on load, so the\n     page never paints in the wrong theme first and then flip. -->\n<html lang=\"en\" data-theme=\"github\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Docker Updater</title>\n<link rel=\"icon\" type=\"image/png\" href=\"/static/favicon.png\">\n<style>\n  *,",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/i18n.js",
+          "status": 200
+        },
+        "formPost": {
+          "path": "/logout",
+          "status": 302,
+          "location": "/",
+          "bodyHead": "<!doctype html>\n<html lang=en>\n<title>Redirecting...</title>\n<h1>Redirecting...</h1>\n<p>You should be redirected automatically to the target URL: <a href=\"/\">/</a>. If not, click the link.\n"
+        },
+        "loginProbe": {
+          "status": 302,
+          "bodyHead": "<!doctype html>\n<html lang=en>\n<title>Redirecting...</title>\n<h1>Redirecting...</h1>\n<p>You should be redirected automatically to the target URL: <a href=\"/\">/</a>. If not, click the link.\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 69.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 72750203,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

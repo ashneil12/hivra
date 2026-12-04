@@ -1,0 +1,142 @@
+{
+  "slug": "messer-swipe",
+  "checkedAt": "2026-12-03T01:38:42.047Z",
+  "gitSha": "c9c4916c19f0567f7cc3f1bcc4f71c85af940311",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "jakobbjelver/messer-swipe is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "jakobbjelver/messer-swipe",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/jakobbjelver/messer-swipe:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/jakobbjelver/messer-swipe:latest",
+        "digest": "sha256:420dc4998a8f615d6a6c4aaf0f62334493a634a6a710369c644227aaa7e383cc",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 14.3s",
+      "evidence": {
+        "container": "hivra-verify-messer-swipe-fxuixw",
+        "hostPort": 3938,
+        "image": "ghcr.io/jakobbjelver/messer-swipe:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-messer-swipe-fxuixw",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3938:4321",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-messer-swipe-fxuixw-messer-swipe-data:/app/data",
+          "ghcr.io/jakobbjelver/messer-swipe:latest"
+        ],
+        "pullStdout": "415f0a4: Pull complete\n05e03e2fd09b: Pull complete\nb54810cea7a7: Pull complete\ne73ca00c824f: Pull complete\n7ea92f038bf9: Pull complete\n3736b64c9557: Pull complete\nb855c23ca30f: Pull complete\nb47f8b76874a: Pull complete\n7a6891c5f280: Pull complete\na0a6aa5fe8ed: Pull complete\n9ba105f5bb1f: Pull complete\nDigest: sha256:420dc4998a8f615d6a6c4aaf0f62334493a634a6a710369c644227aaa7e383cc\nStatus: Downloaded newer image for ghcr.io/jakobbjelver/messer-swipe:latest\nghcr.io/jakobbjelver/messer-swipe:latest\n",
+        "runStdout": "8a481ada48de1584c63ce3ed4c6a43839512d27d1d6dddd5b843df1818ca3753",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 14.3,
+          "attempts": 7
+        },
+        "memUsage": "89.13MiB / 7.747GiB",
+        "memBytes": 93459579
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-messer-swipe-fxuixw",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 307 / -> 200 /login?callbackUrl=%2F",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 50834,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 307,
+            "location": "/login?callbackUrl=%2F"
+          },
+          {
+            "hop": 2,
+            "path": "/login?callbackUrl=%2F",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/login?callbackUrl=%2F",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover\"/><link rel=\"preload\" as=\"image\" href=\"/_next/static/media/favicon.38c_x6ce1nr5z.svg\"/><link rel=\"preload\" as=\"image\" href=\"/_next/static/media/favicon-dark.1ef6bgzzrxlsg.svg\"/><link rel=\"stylesheet\" href=\"/_next/stati",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_next/static/chunks/3y2efq9vamn6s.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "Method Not Allowed"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 89.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 93459579,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

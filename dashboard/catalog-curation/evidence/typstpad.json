@@ -1,0 +1,136 @@
+{
+  "slug": "typstpad",
+  "checkedAt": "2026-12-03T05:57:23.411Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "dbccccccc/TypstPad is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "dbccccccc/TypstPad",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/dbccccccc/typstpad:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/dbccccccc/typstpad:latest",
+        "digest": "sha256:ed3ea8a7221db9bb184c65f67f57b59f97e3dee2f0934a038fbbf99b243fa775",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-typstpad-ptvitn",
+        "hostPort": 3935,
+        "image": "ghcr.io/dbccccccc/typstpad:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-typstpad-ptvitn",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3935:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-typstpad-ptvitn-data:/data",
+          "ghcr.io/dbccccccc/typstpad:latest"
+        ],
+        "pullStdout": " Verifying Checksum\n1029f67203b2: Download complete\nde6a3e1f8881: Verifying Checksum\nde6a3e1f8881: Download complete\n1029f67203b2: Pull complete\nf2d05e13c1b5: Pull complete\n8d8ae259c50f: Pull complete\n8a8b659ec351: Download complete\n8a8b659ec351: Pull complete\n3ef0d31bd144: Pull complete\nde6a3e1f8881: Pull complete\nDigest: sha256:ed3ea8a7221db9bb184c65f67f57b59f97e3dee2f0934a038fbbf99b243fa775\nStatus: Downloaded newer image for ghcr.io/dbccccccc/typstpad:latest\nghcr.io/dbccccccc/typstpad:latest\n",
+        "runStdout": "2dc8584deb117da8d55318bfc43e42d8f5159d7de022badfa3fb7ec56fd69698",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "8.52MiB / 7.747GiB",
+        "memBytes": 8933868
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-typstpad-ptvitn",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 50326,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>TypstPad - Online Typst Formula Editor</title><meta name=\"description\" content=\"Create Typst math formulas online with live preview. Export PNG, SVG, JPG, HTML, or Typst source",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/theme-init.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>Page Not Found - TypstPad</title><meta name=\"description\" content=\"The page "
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 8.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 8933868,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

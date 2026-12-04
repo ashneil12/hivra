@@ -7,15 +7,14 @@
 import { AGENT_SLOTS } from "@/lib/subscription/agent-slots";
 import { isNuphosAgentEnabled } from "./nuphos-flag";
 import { isOpenBotAgentEnabled } from "./openbot-flag";
+import { GITHUB_APP_HOST_PORT, isGithubDeployEnabled } from "./github-deploy";
+import type { UniversalCatalogAppId } from "./catalog-manifests/ids";
 import {
-  catalogAppHostingDisclaimer,
-  catalogAppToAgentDef,
-  getCatalogAppManifest,
-  UNIVERSAL_CATALOG_MANIFESTS,
-  type UniversalCatalogAppId,
-} from "./catalog-manifests/index";
+  buildClientCatalogAgentDefs,
+  clientCatalogHostingDisclaimer,
+} from "./catalog-manifests/client-index";
 
-export type AgentId = "hermes" | "claude-code" | "codex" | "aeon" | "openclaw" | "agent-zero" | "openbot" | "nuphos" | "deepseek-harness" | "linux-desktop" | "linux-terminal" | UniversalCatalogAppId;
+export type AgentId = "hermes" | "claude-code" | "codex" | "aeon" | "openclaw" | "agent-zero" | "openbot" | "nuphos" | "deepseek-harness" | "linux-desktop" | "linux-terminal" | "github-app" | UniversalCatalogAppId;
 export type PlanTier = "free" | "pro" | "power";
 
 export interface AgentDef {
@@ -366,8 +365,28 @@ export const ALL_AGENTS: AgentDef[] = [
     managedVenice: true,
     llm: { wire: "openai", providers: ["venice"] },
   },
-  ...UNIVERSAL_CATALOG_MANIFESTS.map((manifest) => catalogAppToAgentDef(manifest)),
+  {
+    id: "github-app",
+    name: "GitHub App",
+    vendor: "Upstream GitHub repo",
+    tagline: "Deploy a public GitHub repository with Docker on your own Hivra computer.",
+    minPlan: "pro",
+    weight: 1,
+    browser: false,
+    badge: "BYO Repo",
+    accent: "#2563eb",
+    available: isGithubDeployEnabled(),
+    surface: "dashboard",
+    floor: { cpu: 1, ram: 2 },
+    dashboardPort: GITHUB_APP_HOST_PORT,
+    managedVenice: false,
+  },
+  ...buildClientCatalogAgentDefs(),
 ];
+
+const ALL_AGENTS_BY_ID: ReadonlyMap<string, AgentDef> = new Map(
+  ALL_AGENTS.map((agent) => [agent.id, agent]),
+);
 
 // Launch catalog for the welcome/deploy picker. All available agents are
 // launchable from the first-run flow — claude-code and codex are both BYO-login
@@ -392,7 +411,7 @@ export function resizeFloor(
   computerProfile?: string | null,
 ): { cpu: number; ram: number } {
   if (id === "linux-desktop" && computerProfile === "ubuntu-server") return { ...UBUNTU_SERVER_FLOOR };
-  const def = ALL_AGENTS.find((a) => a.id === id);
+  const def = ALL_AGENTS_BY_ID.get(id);
   const base = def?.floor ?? BASE_FLOOR;
   const withBrowser = browserOn && Boolean(def?.browser);
   return {
@@ -403,7 +422,7 @@ export function resizeFloor(
 
 // Whether an agent type consumes a slot but NOT the user's shared CPU/RAM pool.
 export function isPoolExempt(id: AgentId | string): boolean {
-  return Boolean(ALL_AGENTS.find((a) => a.id === id)?.poolExempt);
+  return Boolean(ALL_AGENTS_BY_ID.get(id)?.poolExempt);
 }
 
 interface PlanDef {
@@ -444,7 +463,7 @@ export function canLaunchAgent(agent: AgentDef, plan: PlanTier): LaunchCheck {
 }
 
 export function getAgent(id: AgentId | string): AgentDef | undefined {
-  return ALL_AGENTS.find((a) => a.id === id);
+  return ALL_AGENTS_BY_ID.get(id);
 }
 
 // Factual runtime and credential guidance shared by launch and Manage views.
@@ -482,9 +501,12 @@ export function hostingDisclaimer(def?: AgentDef, deploymentMode: "hivra-managed
   if (def.id === "agent-zero") {
     return `This hosts Agent Zero in a container on the agent's private virtual machine. Its dashboard is bound to localhost and reached through Hivra's authenticated gateway. Configure your own model provider in Agent Zero's Settings, or use a supported managed model option. ${credentialNotice} Hivra is an independent hosting service and isn't affiliated with or endorsed by the Agent Zero project.`;
   }
-  const catalogManifest = getCatalogAppManifest(def.id);
-  if (catalogManifest) {
-    return catalogAppHostingDisclaimer(catalogManifest, deploymentMode);
+  if (def.id === "github-app") {
+    return `This deploys the upstream container image you selected from GitHub unmodified onto your own private virtual machine and serves its interface through Hivra's authenticated gateway. You are responsible for complying with the upstream repository's license. ${credentialNotice} Hivra is an independent hosting service and isn't affiliated with or endorsed by the upstream project.`;
+  }
+  const catalogDisclaimer = clientCatalogHostingDisclaimer(def.id, deploymentMode);
+  if (catalogDisclaimer) {
+    return catalogDisclaimer;
   }
   const views = def.browser ? "chat, terminal, files, skills, and browser" : "chat, terminal, files, and skills";
   const authentication = def.id === "codex"

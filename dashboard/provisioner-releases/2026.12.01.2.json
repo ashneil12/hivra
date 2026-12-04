@@ -9,18 +9,23 @@
     },
     {
       "path": "PROVENANCE.md",
-      "bytes": 107135,
-      "sha256": "88f79c5801932b84adbc7137e62c5864ac97f00a13a169e9759164d1eea04e8b"
+      "bytes": 7623,
+      "sha256": "d5227cd8d21f8ac1726f042e73d0a043e920af9b70ef536d636b0b65bf3c6142"
     },
     {
       "path": "README.md",
-      "bytes": 60503,
-      "sha256": "72ad7baa2164f35331a95224510d4ecde316f1bbf7c07087c977eb0788ede8aa"
+      "bytes": 8747,
+      "sha256": "faa4ed3fadf82a883a9163f2d89f9940e062feb5a748ca9717b214d402a0fcef"
     },
     {
       "path": "VERSION",
       "bytes": 13,
       "sha256": "618b3c076f18eb8a1521e74bd92e3e81d785c8f5008064f26d2d123b13f54f81"
+    },
+    {
+      "path": "bux-bake-lock.json",
+      "bytes": 39076,
+      "sha256": "9a7ef606521ef8c7060beadbf3d50b00493bf817b5ccc4e46903d61dbea025af"
     },
     {
       "path": "bux-hivra-chat.service",
@@ -133,9 +138,19 @@
       "sha256": "b30a7bceab64826b655618a1e0c1bb0815fd878cf45545b2418f17596f0bbb32"
     },
     {
+      "path": "hivra-bux-bake.py",
+      "bytes": 4027,
+      "sha256": "09bc58367292dfec409f3d5046221ab8249cac1c10fb9e9ba8c8fff3f2e8db3e"
+    },
+    {
+      "path": "hivra-canary-memory-qa-clone.sh",
+      "bytes": 10990,
+      "sha256": "c6e4095ed49fe381b27b1cf3f34001b942777726b9ac065bf862c06940f2d8d5"
+    },
+    {
       "path": "hivra-catalog-app.py",
-      "bytes": 59785,
-      "sha256": "b6da5291faede33da235f1ad12f7ef3f48445c5a6bc1b616ebb7d57432da46f1"
+      "bytes": 61797,
+      "sha256": "049583032e82c7ba403bea0f388fbafbe384a04b75c3526e4eddc545946618d6"
     },
     {
       "path": "hivra-guest-ssh-known-hosts",
@@ -144,18 +159,18 @@
     },
     {
       "path": "hivra-host-capacity-admission",
-      "bytes": 22542,
-      "sha256": "d7b97b245c67ab141a260d3c513f2a1a06ba876f672f925ec1d042113bb79898"
+      "bytes": 39562,
+      "sha256": "f575902370c8cbca930d6863347c242364534b50269541d6de803284ffa2ea63"
     },
     {
       "path": "hivra-install-agent.py",
-      "bytes": 37325,
-      "sha256": "39d894dcd4129152f3be81bfe51b5d59d672ef699d2d78f220951a3a427bdd52"
+      "bytes": 38083,
+      "sha256": "07beaf131f5cf70222ecb95306b57af7e9b38cc3e59b7d9b1b5d9b8e9e8b8a47"
     },
     {
       "path": "hivra-provider-worker.py",
-      "bytes": 45216,
-      "sha256": "ab65e7234e81d99cf872e20b8060b87d22a1be6c28eb662d7f594a2b95c86707"
+      "bytes": 45316,
+      "sha256": "36a3ca30c88f38f93cfb6189abdbb1c06dcb19be0123b40cf89b8ba130468600"
     },
     {
       "path": "hivra-copy-desktop-image.py",
@@ -214,8 +229,8 @@
     },
     {
       "path": "hivra-chat/guarded-files.cjs",
-      "bytes": 6464,
-      "sha256": "c38b135cf213d4a6703f1dd1af44725fc6b6b08b1acc22d9f7955b1561c0c8d7"
+      "bytes": 6694,
+      "sha256": "2953d1728d38cf06fa2024e95cc52785e36d67a997b021af20e48d93324e5469"
     },
     {
       "path": "hivra-chat/agent-zero-editor.cjs",
@@ -229,13 +244,13 @@
     },
     {
       "path": "hivra-chat/chat-runs.cjs",
-      "bytes": 22023,
-      "sha256": "ab99d5e5792cd116d11d8bd7b90b51159c352b399d90252278491b7e24737c9f"
+      "bytes": 22540,
+      "sha256": "603400725a23a4e425071fa9111a843dc2a84bf00079d0c10debfc6c2ec2a21e"
     },
     {
       "path": "hivra-chat/server.js",
-      "bytes": 314903,
-      "sha256": "2776a05856d2522446bfe6adc3b261163a7b60f392f07121a85e8f1254eeae81"
+      "bytes": 316066,
+      "sha256": "66794bdaad16020cfd79b4741b0f8f4dd00c4d3cb8b456557de17fd61445de36"
     },
     {
       "path": "hivra-chat/workspace-access-policy.cjs",
@@ -263,9 +278,14 @@
       "sha256": "a4bbc3d14ce4c7cc5dc15ed9a14d3be0b35f7455c85c54d1b2943b83e49bb0a2"
     },
     {
+      "path": "hivra-hermes-standby.sh",
+      "bytes": 16248,
+      "sha256": "e9b2d3666b3f9238a2262226012313bd79453f3087265b4536e3f398ea96e7fc"
+    },
+    {
       "path": "hivra-provision-on-host.sh",
-      "bytes": 35396,
-      "sha256": "4dddaae503c1c49d35b3f66b6fb46ebeadd329237764111035c7e370ffdf5ebd"
+      "bytes": 43677,
+      "sha256": "5ba6da6c58537af89aadbb33283d58a5d0e8528ad5e075f969baba1a016f7dd1"
     },
     {
       "path": "hivra-start-on-host.sh",
@@ -289,8 +309,8 @@
     },
     {
       "path": "hivra-wake-proxy.py",
-      "bytes": 97063,
-      "sha256": "7ff6f5bbf7c2fa9ee33582ee6c91ffd0313fd02137c67030660fc04c9c038277"
+      "bytes": 97509,
+      "sha256": "2bf892082021d52cc0e6f99c4d91281ca3629c0d76b870071c32d25eadbaa750"
     },
     {
       "path": "hivra-wake-proxy.service",
@@ -334,8 +354,8 @@
     },
     {
       "path": "provision-claude-code-box.sh",
-      "bytes": 134150,
-      "sha256": "2ae09cfdee1634fe350df73333de019a593a378bb75d3b268e3d506684711187"
+      "bytes": 141046,
+      "sha256": "b97bebd3a9c4a252833471857c351777c4d02d1b3a0a9c1678f9eda05c97f8e1"
     },
     {
       "path": "remote-desktop/broker.cjs",

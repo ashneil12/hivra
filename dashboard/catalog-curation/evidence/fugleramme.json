@@ -1,0 +1,132 @@
+{
+  "slug": "fugleramme",
+  "checkedAt": "2026-12-01T02:53:21.357Z",
+  "gitSha": "2eb6a0dfe6d7efaa9f94f56a195bb70dc7485b02",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "arnegiacomo/fugleramme is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "arnegiacomo/fugleramme",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/arnegiacomo/fugleramme:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/arnegiacomo/fugleramme:latest",
+        "digest": "sha256:872cfdc39e1e5c4caa3480c8e792b7ad2723e07fef1c2943d44becc1526db7a6",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-fugleramme-zwrqfx",
+        "hostPort": 3374,
+        "image": "ghcr.io/arnegiacomo/fugleramme:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-fugleramme-zwrqfx",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3374:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-fugleramme-zwrqfx-fugleramme:/data",
+          "ghcr.io/arnegiacomo/fugleramme:latest"
+        ],
+        "pullStdout": "e\nfba9f6c172e7: Verifying Checksum\nfba9f6c172e7: Download complete\n4121e49ad40d: Verifying Checksum\n4121e49ad40d: Download complete\nf7cf2ee7d54f: Verifying Checksum\nf7cf2ee7d54f: Download complete\nf7cf2ee7d54f: Pull complete\n5667d0cdd350: Pull complete\nfba9f6c172e7: Pull complete\n4121e49ad40d: Pull complete\nDigest: sha256:872cfdc39e1e5c4caa3480c8e792b7ad2723e07fef1c2943d44becc1526db7a6\nStatus: Downloaded newer image for ghcr.io/arnegiacomo/fugleramme:latest\nghcr.io/arnegiacomo/fugleramme:latest\n",
+        "runStdout": "08e3319ebe2e027ba7bd7fa80565d46c0e7fe945babc64aa9813a88739ffb376",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "35.62MiB / 7.652GiB",
+        "memBytes": 37350277
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-fugleramme-zwrqfx",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 51629,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<!-- Saved to a home screen, it opens full-screen under its own icon. -->\n<meta name=\"mobile-web-app-capable\" content=\"yes\">\n<!-- The manifest's display does this from iOS 16.4; older iPads still read the meta. -->\n<meta name=\"apple-mobile-web-app-capable\" content=\"ye",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "not found"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 35.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 37350277,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

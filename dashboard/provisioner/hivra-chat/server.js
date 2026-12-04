@@ -230,7 +230,7 @@ function readCatalogAppMeta() {
     const raw = JSON.parse(fs.readFileSync(CATALOG_APP_META_FILE, "utf8"));
     if (!raw || typeof raw !== "object") return null;
     if (typeof raw.appId !== "string" || !/^[a-z][a-z0-9-]{1,38}[a-z0-9]$/.test(raw.appId)) return null;
-    const hostPort = Number.isInteger(raw.hostPort) && raw.hostPort >= 3200 && raw.hostPort <= 3999 ? raw.hostPort : null;
+    const hostPort = Number.isInteger(raw.hostPort) && raw.hostPort >= 3200 && raw.hostPort <= 4999 ? raw.hostPort : null;
     const healthPath = typeof raw.healthPath === "string" && raw.healthPath.startsWith("/") ? raw.healthPath : "/";
     const proxyMode = raw.proxyMode === "loopback-origin" ? "loopback-origin" : "standard";
     return {
@@ -1191,25 +1191,37 @@ function textFromContent(content) {
   if (Array.isArray(content)) return content.filter((b) => b && b.type === "text" && b.text).map((b) => b.text).join("\n");
   return "";
 }
-const TITLE_HEAD = 65536, titleCache = new Map();
-function headLines(file) {
+const SESSION_TITLE_HEAD_BYTES = 64 * 1024;
+const SESSION_TITLE_CACHE_MAX = 500;
+const SESSION_LIST_SCAN_LIMIT = 150;
+const sessionTitleCache = new Map();
+
+function readHeadLines(file, maxBytes) {
   const fd = fs.openSync(file, "r");
   try {
-    const b = Buffer.allocUnsafe(TITLE_HEAD);
-    return b.subarray(0, fs.readSync(fd, b, 0, TITLE_HEAD, 0)).toString("utf8").split("\n");
-  } finally { fs.closeSync(fd); }
+    const buf = Buffer.allocUnsafe(maxBytes);
+    const bytesRead = fs.readSync(fd, buf, 0, maxBytes, 0);
+    return buf.subarray(0, bytesRead).toString("utf8").split("\n");
+  } finally {
+    fs.closeSync(fd);
+  }
 }
-function cachedTitle(full, mtimeMs, parse) {
-  const hit = titleCache.get(full);
-  if (hit && hit.m === mtimeMs) return hit.t;
-  let t = ""; try { t = parse(full) || ""; } catch {}
-  if (titleCache.size >= 500) titleCache.delete(titleCache.keys().next().value);
-  titleCache.set(full, { m: mtimeMs, t });
-  return t;
+
+function cachedSessionTitle(full, mtimeMs, parseTitle) {
+  const hit = sessionTitleCache.get(full);
+  if (hit && hit.mtimeMs === mtimeMs) return hit.title;
+  let title = "";
+  try { title = parseTitle(full) || ""; } catch {}
+  if (sessionTitleCache.size >= SESSION_TITLE_CACHE_MAX) {
+    const oldestKey = sessionTitleCache.keys().next().value;
+    if (oldestKey !== undefined) sessionTitleCache.delete(oldestKey);
+  }
+  sessionTitleCache.set(full, { mtimeMs, title });
+  return title;
 }
 
 function parseClaudeJsonl(file, titleOnly) {
-  const lines = titleOnly ? headLines(file) : fs.readFileSync(file, "utf8").split("\n");
+  const lines = titleOnly ? readHeadLines(file, SESSION_TITLE_HEAD_BYTES) : fs.readFileSync(file, "utf8").split("\n");
   const messages = [];
   let title = "";
   for (const line of lines) {
@@ -1246,7 +1258,7 @@ function codexIdFromFile(f) {
 // the real prompt — filter those so the title/history is the actual conversation.
 const CODEX_INJECT_RE = /^#*\s*(AGENTS\.md|CLAUDE\.md)\s+instructions|<INSTRUCTIONS>|<environment_context>|<user_instructions>|<permissions/i;
 function parseCodexRollout(file, titleOnly) {
-  const lines = titleOnly ? headLines(file) : fs.readFileSync(file, "utf8").split("\n");
+  const lines = titleOnly ? readHeadLines(file, SESSION_TITLE_HEAD_BYTES) : fs.readFileSync(file, "utf8").split("\n");
   const messages = [];
   let title = "";
   for (const line of lines) {
@@ -1290,11 +1302,18 @@ function handleSessionsList(res) {
       }
     }
     candidates.sort((a, b) => b.updatedAt - a.updatedAt);
-    const out = [], isCodex = AGENT_KIND === "codex", parse = isCodex ? parseCodexRollout : parseClaudeJsonl;
-    for (let i = 0; i < Math.min(candidates.length, 150) && out.length < 100; i++) {
-      const c = candidates[i], title = cachedTitle(c.full, c.updatedAt, (f) => parse(f, true).title) || "Session";
-      if (isCodex && title === "Session") continue;
-      out.push({ id: c.id, title, updatedAt: c.updatedAt });
+    const out = [];
+    const scanLimit = Math.min(candidates.length, SESSION_LIST_SCAN_LIMIT);
+    for (let i = 0; i < scanLimit && out.length < 100; i++) {
+      const c = candidates[i];
+      if (AGENT_KIND === "codex") {
+        const title = cachedSessionTitle(c.full, c.updatedAt, (f) => parseCodexRollout(f, true).title) || "Session";
+        if (title === "Session") continue; // skip empty/instruction-only rollouts
+        out.push({ id: c.id, title, updatedAt: c.updatedAt });
+      } else {
+        const title = cachedSessionTitle(c.full, c.updatedAt, (f) => parseClaudeJsonl(f, true).title) || "Session";
+        out.push({ id: c.id, title, updatedAt: c.updatedAt });
+      }
     }
     jsonRes(res, 200, { sessions: out });
   } catch (e) { jsonRes(res, 500, { error: String((e && e.message) || e) }); }
@@ -2635,16 +2654,24 @@ function handleChat(req, res) {
     catch (e) { res.writeHead(400); return res.end("bad json"); }
     if (!message || typeof message !== "string") { res.writeHead(400); return res.end("no message"); }
 
-    // Attachments: previously-uploaded paths under HOME. codex takes them as -i
-    // flags; claude/generic get a path preamble and read the files themselves.
-    const images = admittedAttachmentPaths(imagesRaw);
+    // Attachments: previously-uploaded paths under HOME. Codex only accepts
+    // raster images via -i; non-image files (PDF, text, code, etc.) are passed
+    // as a path preamble so Codex can read them without failing CLI parsing.
+    const attachments = admittedAttachmentPaths(imagesRaw);
+    const CODEX_IMAGE_RE = /\.(?:png|jpe?g|gif|webp)$/i;
+    const codexImageAttachments = AGENT_KIND === "codex"
+      ? attachments.filter((p) => CODEX_IMAGE_RE.test(p))
+      : [];
+    const promptAttachments = AGENT_KIND === "codex"
+      ? attachments.filter((p) => !CODEX_IMAGE_RE.test(p))
+      : attachments;
     let sendMsg = message;
-    if (images.length && AGENT_KIND !== "codex") {
-      sendMsg = "Attached file(s) from the user — read them as needed:\n" + images.join("\n") + "\n\n" + message;
+    if (promptAttachments.length) {
+      sendMsg = "Attached file(s) from the user — read them as needed:\n" + promptAttachments.join("\n") + "\n\n" + message;
     }
 
     let spawnCfg;
-    try { spawnCfg = resolveChatSpawn(sendMsg, sessionId, AGENT_KIND === "codex" ? images : [], effort); }
+    try { spawnCfg = resolveChatSpawn(sendMsg, sessionId, codexImageAttachments, effort); }
     catch (error) { return llmApplicationFailure(res, error); }
     if (spawnCfg.error) { res.writeHead(400); return res.end(spawnCfg.error); }
     if (!CHAT_RUNS) return jsonRes(res, 409, { error: "agent chat is unavailable for this computer" });
@@ -3301,10 +3328,11 @@ function openclawStrip() {
 const HERMES_MOUNT = "/hermes";
 const HERMES_SIGN_IN = "/hermes-sign-in";
 const HERMES_DESKTOP_MOUNT = "/hermes-desktop";
+const HERMES_SOCKET_TICKET = HERMES_MOUNT + "/api/webapp/socket-ticket";
 const HERMES_DROPPED_HEADERS = ["forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-forwarded-port", "x-real-ip"];
 function hermesUnavailable(req, reason, port) {
   const operation = req.headers.upgrade ? "websocket"
-    : req.method === "POST" && req.url.split("?", 1)[0] === HERMES_MOUNT + "/api/webapp/socket-ticket" ? "socket_ticket" : "http";
+    : req.method === "POST" && req.url.split("?", 1)[0] === HERMES_SOCKET_TICKET ? "socket_ticket" : "http";
   const unit = port === HERMES_WEBAPP_PORT ? "hermes-gateway.service" : port === HERMES_PORT ? "bux-hermes.service" : undefined;
   const now = Date.now();
   if (!surfaceWatchdogProbe(req) && !hermesProxyFailures.some(event =>
@@ -3363,7 +3391,11 @@ function checkHermesWebapp(done) {
   probe.end();
 }
 if (AGENT_KIND === "hermes" && !ATTACHED) checkHermesWebapp();
-function hermesPort() {
+function hermesPort(req, pathname) {
+  if ((req.method === "POST" && (pathname === HERMES_SOCKET_TICKET || pathname === HERMES_MOUNT + "/webapp/window-session"))
+    || (req.method === "GET" && pathname === HERMES_MOUNT + "/webapp/launch")
+    || (pathname === HERMES_MOUNT + "/api/ws" && String(req.headers["sec-websocket-protocol"] || "").split(",")
+      .some(protocol => protocol.trim() === "hermes-gateway-v1"))) return HERMES_WEBAPP_PORT;
   if (Date.now() - hermesWebappCheckedAt > HERMES_WEBAPP_RECHECK_MS) checkHermesWebapp();
   return hermesWebappServing ? HERMES_WEBAPP_PORT : HERMES_PORT;
 }
@@ -3394,10 +3426,10 @@ function hermesSignIn(req, res) {
       });
   });
 }
-function hermesProxy(req, res) {
+function hermesProxy(req, res, pathname) {
   if (!authed(req)) return denyHtml(req, res);
   if (agentAppHold(req, res, "update_lock")) return;
-  const port = hermesPort();
+  const port = hermesPort(req, pathname);
   return proxyHttp(req, res, port, HERMES_MOUNT, false, hermesHeaders(Boolean(req.headers.origin), port));
 }
 
@@ -3657,9 +3689,11 @@ const CATALOG_APP_ENTRY = "/app";
 // answered those with the entry's 303, and a PUT redirected that way was
 // followed as a GET — the write never reached the app while its UI read the
 // root page's 200 as an upload success.
-const CATALOG_APP_GATEWAY_PATHS = OPENBOT_GATEWAY_PATHS.filter((p) => p !== OPENBOT_ENTRY);
+const CATALOG_APP_GATEWAY_PATHS = OPENBOT_GATEWAY_PATHS.filter((p) => p !== OPENBOT_ENTRY && p !== "/api/login");
+const CATALOG_APP_EXACT_GATEWAY_PATHS = ["/api/login/status", "/api/login/complete"];
 function catalogAppGatewayPath(u) {
-  return CATALOG_APP_GATEWAY_PATHS.some((prefix) => u === prefix || u.startsWith(prefix + "/"));
+  return CATALOG_APP_EXACT_GATEWAY_PATHS.includes(u)
+    || CATALOG_APP_GATEWAY_PATHS.some((prefix) => u === prefix || u.startsWith(prefix + "/"));
 }
 function catalogAppEntryPath(u) {
   return u === CATALOG_APP_ENTRY || u === CATALOG_APP_ENTRY + "/";
@@ -3712,7 +3746,7 @@ function catalogAppEntry(req, res) {
       200,
       "Starting " + safeName,
       "<h1>Starting " + safeName + "…</h1><p>" + safeName + " is starting on its computer. This page opens automatically when it is ready.</p>",
-      5,
+      2,
       CATALOG_APP_ENTRY,
     );
   });
@@ -5317,7 +5351,7 @@ const server = http.createServer((req, res) => {
   if (u === "/agent-zero" || u.startsWith("/agent-zero/")) return a0Proxy(req, res);
   // Hermes's own web UI (the official one, unmodified), prefix stripped.
   if (AGENT_KIND === "hermes" && req.method === "GET" && u === HERMES_SIGN_IN) return hermesSignIn(req, res);
-  if (hermesMounted(u)) return hermesProxy(req, res);
+  if (hermesMounted(u)) return hermesProxy(req, res, u);
   res.writeHead(404); res.end("not found");
 });
 
@@ -5366,7 +5400,7 @@ server.on("upgrade", (req, socket, head) => {
   else if (u.startsWith("/agent-zero")) { port = AGENT_ZERO_PORT; strip = "/agent-zero"; } // Agent Zero WS (served at root)
   else if (a0BrowserUpgrade || a0SocketIoUpgrade) port = AGENT_ZERO_PORT;
   else if (hermesDesktopUpgrade) { port = HERMES_PORT; strip = HERMES_DESKTOP_MOUNT; }
-  else if (hermesMounted(u)) { port = hermesPort(); strip = HERMES_MOUNT; } // Hermes's WebSockets (served at root)
+  else if (hermesMounted(u)) { port = hermesPort(req, u); strip = HERMES_MOUNT; } // Hermes's WebSockets (served at root)
   else if (AGENT_KIND === "openbot" && !openbotGatewayPath(u)) port = OPENBOT_PORT; // OpenBot's WebSockets (served at the root)
   else if (AGENT_KIND === "nuphos" && !nuphosGatewayPath(u)) port = NUPHOS_PORT; // the runtime's /acp and console sockets
   else if (AGENT_KIND === "catalog-app" && CATALOG_APP && CATALOG_APP.hostPort && !catalogAppGatewayPath(u)) port = CATALOG_APP.hostPort; // universal catalog app WebSockets

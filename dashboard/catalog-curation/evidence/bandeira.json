@@ -1,0 +1,136 @@
+{
+  "slug": "bandeira",
+  "checkedAt": "2026-12-03T08:12:32.845Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "felipekafuri/bandeira is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "felipekafuri/bandeira",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/felipekafuri/bandeira:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/felipekafuri/bandeira:latest",
+        "digest": "sha256:f6f58385204a5d2c961dadc04a9fef364d8570591f7b189ebf8195ed67afff2c",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-bandeira-u9xdem",
+        "hostPort": 3971,
+        "image": "ghcr.io/felipekafuri/bandeira:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-bandeira-u9xdem",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3971:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-bandeira-u9xdem-bandeira-data:/app/dbs",
+          "ghcr.io/felipekafuri/bandeira:latest"
+        ],
+        "pullStdout": "58eb53f8284: Download complete\na447a5de8f4e: Pull complete\n9c01c0ee96a1: Pull complete\n5d6f3dd9117f: Pull complete\nad5badb49771: Pull complete\n5a539a1410c5: Pull complete\n2743d2830451: Pull complete\n869c44e7b3a3: Pull complete\ne290fcab1ccc: Pull complete\n758eb53f8284: Pull complete\nce2f519e5626: Pull complete\nDigest: sha256:f6f58385204a5d2c961dadc04a9fef364d8570591f7b189ebf8195ed67afff2c\nStatus: Downloaded newer image for ghcr.io/felipekafuri/bandeira:latest\nghcr.io/felipekafuri/bandeira:latest\n",
+        "runStdout": "28e73bd1485bd5994fc1131405b869803eb7bb13d97f9fb6300041ec94035b42",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "12.37MiB / 7.747GiB",
+        "memBytes": 12970885
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-bandeira-u9xdem",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 62596,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\" class=\"dark\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <meta name=\"description\" content=\"Bandeira is a self-hosted, open-source feature flag service. Ships as a single binary with SQLite. Manage feature flags, rollout strategies, and A/B tests.\" />\n\n    \n    <link rel=\"icon\" type=\"image/sv",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/build/assets/app.y0x3k-Zc.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 400,
+          "bodyHead": "<!doctype html>\n<html lang=\"en\" class=\"dark\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <meta name=\"description\" content=\"Bandeira is a self-hosted, open-source feature flag service. Ships as a single binary with SQLite. Ma"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 12.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 12970885,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

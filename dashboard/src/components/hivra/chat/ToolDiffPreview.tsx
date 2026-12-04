@@ -7,8 +7,9 @@
 // removed and added. MonoCode draws the popover body with its file preview;
 // here the lines come straight from the Edit, MultiEdit or Write input.
 
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useId, useRef, type FocusEvent as ReactFocusEvent, type ReactNode } from "react";
 import { FileText, X } from "lucide-react";
+import { useHoverGrace } from "@/components/ui/tactile";
 import { Popover } from "./Popover";
 import { baseName, type DiffPreview } from "./toolInput";
 import styles from "./chat.module.css";
@@ -31,26 +32,25 @@ export function ToolDiffPreview({ preview, failed = false, children }: { preview
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const surface = useRef<HTMLDivElement>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const hovered = useRef(false);
-  const [open, setOpen] = useState(false);
+  const grace = useHoverGrace({ openDelayMs: 300, closeDelayMs: 180 });
+  const open = grace.open;
   const label = baseName(preview.path);
 
-  const clearTimer = () => clearTimeout(timer.current);
-  useEffect(() => () => clearTimeout(timer.current), []);
-
   const dismiss = (restoreFocus = false) => {
-    clearTimer();
-    // Restore before closing so focus does not reopen the preview.
     if (restoreFocus && surface.current?.contains(document.activeElement)) trigger.current?.focus();
     hovered.current = false;
-    setOpen(false);
+    grace.closeNow();
   };
-  const scheduleClose = () => {
-    clearTimer();
-    timer.current = setTimeout(() => {
-      if (!hovered.current && document.activeElement !== trigger.current && !surface.current?.contains(document.activeElement)) setOpen(false);
-    }, 180);
+  const leaveIfUnfocused = () => {
+    if (document.activeElement === trigger.current || surface.current?.contains(document.activeElement)) return;
+    grace.leave();
+  };
+  const handleBlur = (event: ReactFocusEvent) => {
+    if (hovered.current) return;
+    const next = event.relatedTarget as Node | null;
+    if (next && (next === trigger.current || surface.current?.contains(next))) return;
+    grace.leave();
   };
 
   const description = failed ? "Attempted changes, the tool did not complete" : preview.contentOnly ? "Written content, previous contents unavailable" : "Change preview";
@@ -69,21 +69,18 @@ export function ToolDiffPreview({ preview, failed = false, children }: { preview
         onPointerEnter={(event) => {
           if (event.pointerType === "touch") return;
           hovered.current = true;
-          clearTimer();
-          timer.current = setTimeout(() => setOpen(true), 300);
+          if (open) grace.cancel();
+          else grace.enter();
         }}
         onPointerLeave={() => {
           hovered.current = false;
-          scheduleClose();
+          leaveIfUnfocused();
         }}
-        onFocus={() => {
-          clearTimer();
-          setOpen(true);
-        }}
-        onBlur={scheduleClose}
+        onFocus={() => grace.openNow()}
+        onBlur={handleBlur}
         onClick={() => {
-          clearTimer();
-          setOpen((value) => !value);
+          if (open) grace.closeNow();
+          else grace.openNow();
         }}
         onKeyDown={(event) => {
           if (event.key === "Tab" && !event.shiftKey && open) {
@@ -118,14 +115,14 @@ export function ToolDiffPreview({ preview, failed = false, children }: { preview
           onDismiss={(reason) => dismiss(reason === "escape")}
           onPointerEnter={() => {
             hovered.current = true;
-            clearTimer();
+            grace.cancel();
           }}
           onPointerLeave={() => {
             hovered.current = false;
-            scheduleClose();
+            leaveIfUnfocused();
           }}
-          onFocus={() => clearTimer()}
-          onBlur={scheduleClose}
+          onFocus={grace.cancel}
+          onBlur={handleBlur}
         >
           <div className={styles.diffHead}>
             <span className={styles.diffHeadText}>{description}</span>

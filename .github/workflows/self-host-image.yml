@@ -1,0 +1,61 @@
+name: Self-host Docker image
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths:
+      - "dashboard/**"
+      - "self-host/**"
+      - ".github/workflows/self-host-image.yml"
+  pull_request:
+    paths:
+      - "self-host/**"
+      - ".github/workflows/self-host-image.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: self-host-image-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build self-host container image
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build and push self-host image
+        env:
+          GHCR_ACTOR: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO_OWNER: ${{ github.repository_owner }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          GIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          IMAGE="ghcr.io/$(printf '%s' "$REPO_OWNER" | tr '[:upper:]' '[:lower:]')/hivra"
+          SHORT_SHA="${GIT_SHA:0:12}"
+          TAGS=(-t "${IMAGE}:sha-${SHORT_SHA}")
+          if [ "$REF_TYPE" = "branch" ] && [ "$REF_NAME" = "main" ]; then
+            TAGS+=(-t "${IMAGE}:latest")
+          elif [ "$REF_TYPE" = "tag" ]; then
+            TAGS+=(-t "${IMAGE}:${REF_NAME}")
+          fi
+
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_ACTOR" --password-stdin
+            docker buildx build --file self-host/Dockerfile --push "${TAGS[@]}" .
+          else
+            docker buildx build --file self-host/Dockerfile "${TAGS[@]}" .
+          fi

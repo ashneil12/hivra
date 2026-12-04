@@ -1,0 +1,136 @@
+{
+  "slug": "epoint-sandbox",
+  "checkedAt": "2026-12-01T05:35:34.866Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "martian56/epoint-sandbox is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "martian56/epoint-sandbox",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/martian56/epoint-sandbox:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/martian56/epoint-sandbox:latest",
+        "digest": "sha256:03fb827e73d6c1884d1937c65cc3af1eeede5a0b0dd22d9cc5ff3ac624d1ee01",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4.1s",
+      "evidence": {
+        "container": "hivra-verify-epoint-sandbox-jnqhop",
+        "hostPort": 3484,
+        "image": "ghcr.io/martian56/epoint-sandbox:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-epoint-sandbox-jnqhop",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3484:8181",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-epoint-sandbox-jnqhop-data:/data",
+          "ghcr.io/martian56/epoint-sandbox:latest"
+        ],
+        "pullStdout": ": Verifying Checksum\n6a1cb4b74fd5: Download complete\n6a1cb4b74fd5: Pull complete\nb57d92696fd5: Pull complete\nda74231fcc21: Pull complete\n01d42754c7ee: Pull complete\nedbe8d8717c2: Pull complete\ne6af6c16263d: Pull complete\n12793d70d09c: Pull complete\n99919d4653fc: Pull complete\n1dcf5e8337b4: Pull complete\nDigest: sha256:03fb827e73d6c1884d1937c65cc3af1eeede5a0b0dd22d9cc5ff3ac624d1ee01\nStatus: Downloaded newer image for ghcr.io/martian56/epoint-sandbox:latest\nghcr.io/martian56/epoint-sandbox:latest\n",
+        "runStdout": "03c19d02c85467510319ed85e41ba8684cd75d315def1c467b2c384a4a87e4cd",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4.1,
+          "attempts": 3
+        },
+        "memUsage": "111.9MiB / 7.652GiB",
+        "memBytes": 117335654
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-epoint-sandbox-jnqhop",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 62072,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <link rel=\"icon\" type=\"image/x-icon\" href=\"/favicon.ico\" />\n    <title>Epoint Sandbox</title>\n    <script type=\"module\" crossorigin src=\"/assets/index-DYhHwLnX.js\"></script>\n    <link rel=\"stylesheet\" crossorigin href=\"/assets/index-DKPvD47d.css\">\n",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-DYhHwLnX.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"detail\":\"Method Not Allowed\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 111.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 117335654,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

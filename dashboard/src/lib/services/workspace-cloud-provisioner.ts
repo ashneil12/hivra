@@ -141,7 +141,7 @@ echo "[wc] injecting API key + clearing baked provider key + restarting gateway"
 # provider key. We deliberately leave API_SERVER_MODEL_NAME (the model id, not a
 # secret) so the gateway still starts and /health stays green; the provider key
 # being blank just means requests fail until the user connects.
-if ! "\${GUEST_SSH[@]}" "sed -i 's|^API_SERVER_KEY=.*|API_SERVER_KEY=\${KEY}|; s|^OPENROUTER_API_KEY=.*|OPENROUTER_API_KEY=|' /home/hermes/.hermes/.env && sudo systemctl restart hermes-gateway && echo INJECT_OK" </dev/null 2>&1; then
+if ! printf '%s' '${b64(p.apiKey)}' | "\${GUEST_SSH[@]}" 'umask 077 && KEY_VAL="$(base64 -d)" && python3 -c "import os, re, sys; p=\"/home/hermes/.hermes/.env\"; k=sys.argv[1]; s=open(p).read() if os.path.exists(p) else \"\"; s=re.sub(r\"^API_SERVER_KEY=.*\", lambda _: \"API_SERVER_KEY=\"+k, s, flags=re.M); s=re.sub(r\"^OPENROUTER_API_KEY=.*\", \"OPENROUTER_API_KEY=\", s, flags=re.M); fd=os.open(p+\".tmp\", os.O_WRONLY|os.O_CREAT|os.O_TRUNC|os.O_NOFOLLOW, 0o600); os.write(fd, s.encode()); os.close(fd); os.replace(p+\".tmp\", p)" "$KEY_VAL" && sudo systemctl restart hermes-gateway && echo INJECT_OK' 2>&1; then
   echo "[wc] FAIL key injection/restart returned non-zero"; exit 23
 fi
 
@@ -153,7 +153,7 @@ cat > "/etc/caddy/hermes.d/\${SUB}.caddy" <<CADDY
   reverse_proxy \${IP}:8642
 }
 CADDY
-systemctl restart caddy
+caddy validate --config /etc/caddy/Caddyfile && systemctl reload caddy
 
 echo "[wc] waiting for local agent health"
 healthy=0
@@ -171,10 +171,14 @@ function buildTeardownScript(vmid: number, subdomain: string): string {
   return `set -uo pipefail
 VMID=${vmid}
 rm -f "/etc/caddy/hermes.d/${subdomain}.caddy" || true
-systemctl restart caddy || true
+systemctl reload caddy || true
 qm stop "\${VMID}" >/dev/null 2>&1 || true
 sleep 3
 qm destroy "\${VMID}" --purge >/dev/null 2>&1 || true
+if qm status "\${VMID}" >/dev/null 2>&1; then
+  echo "[wc] FAIL vm \${VMID} still exists after destroy" >&2
+  exit 24
+fi
 echo "[wc] TEARDOWN_OK vmid=\${VMID}"
 `;
 }
@@ -427,12 +431,12 @@ export async function powerWorkspaceCloudAgent(params: {
   let cmd: string;
   if (params.action === "stop") {
     cmd =
-      `qm shutdown ${vmid} --timeout 60 2>&1 | tail -1 ` +
+      `set -o pipefail; qm shutdown ${vmid} --timeout 60 2>&1 | tail -1 ` +
       `|| qm stop ${vmid} 2>&1 | tail -1`;
   } else if (params.action === "start") {
-    cmd = `qm start ${vmid} 2>&1 | tail -1`;
+    cmd = `set -o pipefail; qm start ${vmid} 2>&1 | tail -1`;
   } else {
-    cmd = `qm reboot ${vmid} 2>&1 | tail -1`;
+    cmd = `set -o pipefail; qm reboot ${vmid} 2>&1 | tail -1`;
   }
   const res = await runProxmoxHostScript(cmd, laneEnv());
   if (!res.ok) return { ok: false, status: 500, error: `Failed to ${params.action} instance` };
@@ -461,9 +465,13 @@ export async function destroyWorkspaceCloudAgent(params: {
     .maybeSingle<{ id: string; proxmox_vmid: number | null; subdomain: string | null }>();
   if (!inst?.proxmox_vmid || !inst.subdomain) return { ok: false, status: 404, error: "Instance not found" };
 
-  await runProxmoxHostScript(buildTeardownScript(inst.proxmox_vmid, inst.subdomain), laneEnv()).catch(
-    () => undefined
+  const teardown = await runProxmoxHostScript(
+    buildTeardownScript(inst.proxmox_vmid, inst.subdomain),
+    laneEnv()
   );
+  if (!teardown.ok) {
+    return { ok: false, status: 502, error: "Failed to destroy Workspace Cloud VM" };
+  }
   await supabaseAdmin
     .from("hermes_instances")
     .update({ status: "deleted", lifecycle_state: "deleted", updated_at: new Date().toISOString() })

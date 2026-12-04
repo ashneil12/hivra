@@ -1,0 +1,136 @@
+{
+  "slug": "nextgba",
+  "checkedAt": "2026-12-01T04:17:34.264Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "nicotsx/nextgba is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "nicotsx/nextgba",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/nicotsx/nextgba:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/nicotsx/nextgba:latest",
+        "digest": "sha256:6715a06e5ee0d60115aab8c12a53207599e57477e257c2b5c8bb4c477c2eee44",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-nextgba-hfw796",
+        "hostPort": 3370,
+        "image": "ghcr.io/nicotsx/nextgba:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-nextgba-hfw796",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3370:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-nextgba-hfw796-data:/data",
+          "ghcr.io/nicotsx/nextgba:latest"
+        ],
+        "pullStdout": "cc170d29b: Verifying Checksum\nad7cc170d29b: Download complete\nad7cc170d29b: Pull complete\n429a73a5ac4c: Pull complete\n1a456893b376: Pull complete\n5c43b4babdc8: Pull complete\n2e196a57912c: Pull complete\n9302e4c94a3e: Pull complete\ne34f0de977b9: Verifying Checksum\ne34f0de977b9: Download complete\ne34f0de977b9: Pull complete\nDigest: sha256:6715a06e5ee0d60115aab8c12a53207599e57477e257c2b5c8bb4c477c2eee44\nStatus: Downloaded newer image for ghcr.io/nicotsx/nextgba:latest\nghcr.io/nicotsx/nextgba:latest\n",
+        "runStdout": "367c5c120ec56aecd33d0129348dfb30df4758b9ae083d799ad4b531cb1f3ef1",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "142.2MiB / 7.652GiB",
+        "memBytes": 149107507
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-nextgba-hfw796",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 57788,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en\"><head><link rel=\"icon\" href=\"data:image/x-icon;base64,AA\"/><link rel=\"stylesheet\" href=\"/assets/tailwind-BV8eG2tX.css\"/></head><body><link rel=\"modulepreload\" href=\"/assets/manifest-85442016.js\"/><link rel=\"modulepreload\" href=\"/assets/entry.client-DB2mbIyD.js\"/><link rel=\"modulepreload\" href=\"/assets/components-Cq9deIGK.js\"/><link rel=\"modulepreload\" href=\"/assets/i",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/tailwind-BV8eG2tX.css",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html><html lang=\"en\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\"/><title>Unhandled Thrown Response!</title></head><body><main style=\"font-family:system-ui, sans-serif;padding:2rem\"><h1 style=\"font-size:24px\">404<!-- -->"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 142.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 149107507,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

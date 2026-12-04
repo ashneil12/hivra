@@ -32,6 +32,7 @@
 // for the same defect class.
 
 import "server-only";
+import { trimTrailingSlashes } from "@/lib/string-utils";
 
 import { createHash } from "node:crypto";
 
@@ -489,7 +490,7 @@ export class WebUIClient {
 
   // ── Internals ─────────────────────────────────────────────────────────
   private normalizedBaseUrl(): string {
-    return this.cfg.baseUrl.replace(/\/+$/, "");
+    return trimTrailingSlashes(this.cfg.baseUrl);
   }
 
   private urlsForPath(path: string): string[] {

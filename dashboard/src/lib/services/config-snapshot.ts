@@ -34,15 +34,6 @@ import { buildHermesVmidBoundGuestSshPrelude, isHermesInstanceId } from "@/lib/p
 // Host staging script
 // ---------------------------------------------------------------------------------------
 
-// Mirror the allowlist excludes from host-config-snapshot.sh / backup-manifest.yaml. These
-// are applied on the HOST `sudo tar` reads so secret/state/binary material never even
-// leaves the guest; the in-function scanner is defense-in-depth on top of this.
-const TAR_EXCLUDES =
-  "--exclude=.env --exclude=*.env --exclude=secrets --exclude=auth.json --exclude=auth.* " +
-  "--exclude=sessions --exclude=logs --exclude=memories --exclude=*.db --exclude=*.sqlite* " +
-  "--exclude=cache --exclude=node_modules --exclude=__pycache__ --exclude=.venv " +
-  "--exclude=.curator_backups --exclude=*.tar.gz --exclude=*.tgz --exclude=*.zip";
-
 // Markers framing the staged-file payload on stdout. Everything between BEGIN and END is a
 // run of `FILE\t<relpath>\t<base64>` lines (one per staged file). base64 -w0 emits no tabs
 // or newlines and relpaths contain no tabs, so the framing is unambiguous.
@@ -67,10 +58,128 @@ export interface StagingTarget {
  * /etc/hivra/keys/vm-orchestrator key (never placed on the guest); diagnostics go to
  * stderr so they don't pollute the framed payload.
  */
+const GUEST_SNAPSHOT_COLLECTOR_PY = String.raw`import base64, os, re, stat, sys
+
+root = sys.argv[1]
+begin_marker = sys.argv[2]
+end_marker = sys.argv[3]
+
+SAFE_PROFILE = re.compile(r"^[A-Za-z0-9._-]+$")
+TOP_FILES = ("config.yaml", "SOUL.md", "channel_directory.json", "context_length_cache.yaml")
+PROFILE_FILES = ("config.yaml", "SOUL.md")
+SKIP_DIRS = {"secrets", "sessions", "logs", "memories", "cache", "node_modules", "__pycache__", ".venv", ".curator_backups"}
+SKIP_FILE_RE = re.compile(r"(^\.env$|\.env$|^auth\.|\.db$|\.sqlite3?$|\.tar\.gz$|\.tgz$|\.zip$|\.pem$|\.p12$|\.key$|secret|token)", re.IGNORECASE)
+MAX_FILE_BYTES = 256 * 1024
+MAX_TOTAL_BYTES = 8 * 1024 * 1024
+
+total_bytes = 0
+emitted = []
+
+def read_safe_regular(full_path):
+    global total_bytes
+    try:
+        fd = os.open(full_path, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size <= 0 or st.st_size > MAX_FILE_BYTES:
+            return None
+        if total_bytes + st.st_size > MAX_TOTAL_BYTES:
+            return None
+        chunks = []
+        remaining = st.st_size
+        while remaining > 0:
+            chunk = os.read(fd, min(remaining, 65536))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        data = b"".join(chunks)
+        if not data or b"\x00" in data:
+            return None
+        total_bytes += len(data)
+        return data
+    finally:
+        os.close(fd)
+
+def collect_file(full_path, rel_out):
+    if ".." in rel_out.split("/") or rel_out.startswith("/") or "\t" in rel_out or "\n" in rel_out or "\r" in rel_out:
+        return
+    data = read_safe_regular(full_path)
+    if data is not None:
+        emitted.append((rel_out, data))
+
+def collect_tree(base_dir, rel_prefix):
+    try:
+        st = os.lstat(base_dir)
+        if not stat.S_ISDIR(st.st_mode) or stat.S_ISLNK(st.st_mode):
+            return
+    except OSError:
+        return
+    for cur_dir, dirnames, filenames in os.walk(base_dir, topdown=True, followlinks=False):
+        dirnames[:] = sorted(
+            d for d in dirnames
+            if d not in SKIP_DIRS and d not in (".", "..")
+            and not os.path.islink(os.path.join(cur_dir, d))
+        )
+        for name in sorted(filenames):
+            if SKIP_FILE_RE.search(name):
+                continue
+            full = os.path.join(cur_dir, name)
+            rel_sub = os.path.relpath(full, base_dir).replace(os.sep, "/")
+            collect_file(full, f"{rel_prefix}/{rel_sub}")
+
+for f in TOP_FILES:
+    collect_file(os.path.join(root, f), f"hermes/{f}")
+
+collect_file(os.path.join(root, "cron", "jobs.json"), "hermes/cron/jobs.json")
+
+for d in ("skills", "orgs"):
+    collect_tree(os.path.join(root, d), f"hermes/{d}")
+
+profiles_dir = os.path.join(root, "profiles")
+try:
+    pst = os.lstat(profiles_dir)
+    if stat.S_ISDIR(pst.st_mode) and not stat.S_ISLNK(pst.st_mode):
+        for prof in sorted(os.listdir(profiles_dir)):
+            if prof in (".", "..") or not SAFE_PROFILE.match(prof):
+                continue
+            pdir = os.path.join(profiles_dir, prof)
+            try:
+                p_st = os.lstat(pdir)
+                if not stat.S_ISDIR(p_st.st_mode) or stat.S_ISLNK(p_st.st_mode):
+                    continue
+            except OSError:
+                continue
+            for f in PROFILE_FILES:
+                collect_file(os.path.join(pdir, f), f"hermes/profiles/{prof}/{f}")
+            for d in ("skills", "orgs"):
+                collect_tree(os.path.join(pdir, d), f"hermes/profiles/{prof}/{d}")
+except OSError:
+    pass
+
+emitted.sort(key=lambda item: item[0])
+sys.stdout.write(begin_marker + "\n")
+for rel_out, data in emitted:
+    sys.stdout.write(f"FILE\t{rel_out}\t{base64.b64encode(data).decode('ascii')}\n")
+sys.stdout.write(f"{end_marker} count={len(emitted)}\n")
+`;
+
+/**
+ * Build the bash that runs ON the PVE host (via runProxmoxHostScript) to collect the
+ * allowlisted config subset out of the guest's webui-state volume via VMID-bound SSH
+ * and a read-only guest Python collector (no host-side tar extraction or shell expansion
+ * of guest filenames).
+ */
 export function buildConfigSnapshotStagingScript(target: StagingTarget): string {
   const instanceId = shellSingleQuote(target.instanceId);
   const vmid = shellSingleQuote(String(target.vmid));
   const guestIp = shellSingleQuote(target.guestIp?.trim() ?? "");
+  if (!isHermesInstanceId(target.instanceId)) {
+    throw new Error(`Invalid expectedInstanceId for config snapshot: ${target.instanceId}`);
+  }
+  const collectorB64 = Buffer.from(GUEST_SNAPSHOT_COLLECTOR_PY, "utf8").toString("base64");
   // The snapshot reads the agent's config, so the guest is reached only over the
   // VMID-bound path: the host checks the VM's configured IP and name, then pins
   // SSH to the guest host key QEMU Guest Agent attests. A guest that can't be
@@ -80,71 +189,26 @@ export function buildConfigSnapshotStagingScript(target: StagingTarget): string 
     connectTimeoutSeconds: 15,
     quiet: true,
     callerOwnsExitTrap: true,
-    ...(isHermesInstanceId(target.instanceId) ? { expectedInstanceId: target.instanceId } : {}),
+    expectedInstanceId: target.instanceId,
   });
   return `set -euo pipefail
 INSTANCE_ID=${instanceId}
 VMID=${vmid}
-GUEST_IP=${guestIp}
-KEY="\${HERMES_VM_ORCHESTRATOR_KEY:-/etc/hivra/keys/vm-orchestrator}"
+PRIVATE_IP=${guestIp}
+VM_SSH_KEY_PATH="\${HERMES_VM_ORCHESTRATOR_KEY:-/etc/hivra/keys/vm-orchestrator}"
 if ! [[ "$INSTANCE_ID" =~ ^[0-9a-f-]{36}$ ]]; then echo "UNSAFE_INSTANCE_ID" >&2; exit 1; fi
-if [ -z "$GUEST_IP" ] && [ -n "$VMID" ]; then
-  GUEST_IP="$(qm config "$VMID" 2>/dev/null | sed -n 's#^ipconfig0:.*[^0-9]ip=\\([0-9][0-9.]\\{6,\\}\\).*#\\1#p' | head -1)"
+if [ -z "$PRIVATE_IP" ] && [ -n "$VMID" ]; then
+  PRIVATE_IP="$(qm config "$VMID" </dev/null 2>/dev/null | sed -n 's#^ipconfig0:.*[^0-9]ip=\\([0-9][0-9.]\\{6,\\}\\).*#\\1#p' | head -1)"
 fi
-[ -z "$GUEST_IP" ] && { echo "NO_GUEST_IP vmid=$VMID" >&2; exit 3; }
-STAGE=""
-trap 'rm -rf "\${STAGE:-/nonexistent-stage}"; cleanup_hivra_guest_ssh_identity 2>/dev/null || true' EXIT
-PRIVATE_IP="$GUEST_IP"
-VM_SSH_KEY_PATH="$KEY"
+[ -z "$PRIVATE_IP" ] && { echo "NO_GUEST_IP vmid=$VMID" >&2; exit 3; }
+trap 'cleanup_hivra_guest_ssh_identity 2>/dev/null || true' EXIT HUP INT TERM
 # No stored VMID: the prelude finds the single running VM configured with the IP.
 case "$VMID" in ""|*[!0-9]*) VMID="" ;; esac
 ${guestSshPrelude}
 V="/var/lib/docker/volumes/agent-\${INSTANCE_ID}_webui-state/_data"
-STAGE="$(mktemp -d /tmp/hermes-cfg-stage.XXXXXX)"
-mkdir -p "$STAGE/hermes"
-# NOTE: -n is load-bearing. This script is delivered to the host over bash -s stdin
-# (runProxmoxHostScript pipes it to the stream); without -n each inner ssh would inherit
-# and read-ahead that same stdin pipe to forward to the guest, slurping the rest of THIS
-# script and truncating execution to silence. -n redirects each inner ssh stdin from
-# /dev/null so the host bash keeps reading its own command stream. (The original
-# host-config-snapshot.sh dodged this by passing its body as an ssh ARG, not via stdin.)
-g() { "\${GUEST_SSH[@]}" "$@" </dev/null; }
-# Allowlisted top-level files (skip empties / absent).
-for f in config.yaml SOUL.md channel_directory.json context_length_cache.yaml; do
-  g "sudo test -f $V/$f && sudo cat $V/$f" > "$STAGE/hermes/$f" 2>/dev/null && [ -s "$STAGE/hermes/$f" ] || rm -f "$STAGE/hermes/$f"
-done
-# Allowlisted dirs via host-side sudo tar with secret/state/binary excludes.
-for d in skills orgs; do
-  g "sudo test -d $V/$d && sudo tar -C $V -cf - ${TAR_EXCLUDES} $d 2>/dev/null" | tar -C "$STAGE/hermes" -xf - 2>/dev/null || true
-done
-# cron/jobs.json only (never the cron logs/state).
-g "sudo test -f $V/cron/jobs.json && sudo cat $V/cron/jobs.json" > /tmp/_jobs.$$ 2>/dev/null && [ -s /tmp/_jobs.$$ ] && mkdir -p "$STAGE/hermes/cron" && mv /tmp/_jobs.$$ "$STAGE/hermes/cron/jobs.json" || rm -f /tmp/_jobs.$$
-# Per-profile: config/SOUL/skills/orgs only.
-if g "sudo test -d $V/profiles" 2>/dev/null; then
-  for p in $(g "sudo ls $V/profiles 2>/dev/null"); do
-    # SEC-05: $p comes from a tenant-controlled guest directory listing and is
-    # re-interpolated into guest shell commands + host paths — allowlist before use.
-    [[ "$p" =~ ^[a-zA-Z0-9_-]{1,64}$ ]] || continue
-    mkdir -p "$STAGE/hermes/profiles/$p"
-    for f in config.yaml SOUL.md; do
-      g "sudo test -f $V/profiles/$p/$f && sudo cat $V/profiles/$p/$f" > "$STAGE/hermes/profiles/$p/$f" 2>/dev/null && [ -s "$STAGE/hermes/profiles/$p/$f" ] || rm -f "$STAGE/hermes/profiles/$p/$f"
-    done
-    for d in skills orgs; do
-      g "sudo test -d $V/profiles/$p/$d && sudo tar -C $V/profiles/$p -cf - ${TAR_EXCLUDES} $d 2>/dev/null" | tar -C "$STAGE/hermes/profiles/$p" -xf - 2>/dev/null || true
-    done
-  done
-fi
-# Emit the staged subset as framed FILE lines. base64 -w0 keeps each file on one line.
-COUNT=0
-echo "${SNAPSHOT_FILES_BEGIN}"
-cd "$STAGE"
-while IFS= read -r -d '' file; do
-  rel="\${file#./}"
-  printf 'FILE\\t%s\\t%s\\n' "$rel" "$(base64 -w0 < "$file")"
-  COUNT=$((COUNT+1))
-done < <(find . -type f -print0 | sort -z)
-echo "${SNAPSHOT_FILES_END} count=$COUNT"
-echo "REMOTE_STAGE_OK files=$COUNT guest_ip=$GUEST_IP" >&2`;
+COLLECTOR_B64=${shellSingleQuote(collectorB64)}
+printf '%s' "$COLLECTOR_B64" | base64 -d | "\${GUEST_SSH[@]}" "sudo -n python3 - '$V' '${SNAPSHOT_FILES_BEGIN}' '${SNAPSHOT_FILES_END}'"
+echo "REMOTE_STAGE_OK guest_ip=$PRIVATE_IP" >&2`;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -185,7 +249,11 @@ export function parseStagedFiles(stdout: string): StagedFile[] {
     const parts = line.split("\t");
     if (parts.length !== 3) throw new Error(`malformed FILE line at index ${i}`);
     const [, relPath, b64] = parts;
-    if (!relPath || relPath.includes("..")) throw new Error(`unsafe staged path: ${relPath}`);
+    if (!relPath || relPath.startsWith("/") || relPath.includes("..") || relPath.includes("\0") || relPath.includes("\\")) throw new Error(`unsafe staged path: ${relPath}`);
+    const segs = relPath.split("/");
+    if (segs[0] === "hermes" && segs[1] === "profiles" && segs.length >= 3 && !/^[A-Za-z0-9._-]+$/.test(segs[2])) {
+      throw new Error(`unsafe staged path: ${relPath}`);
+    }
     files.push({ path: relPath, content: Buffer.from(b64, "base64") });
   }
   if (declaredCount !== -1 && declaredCount !== files.length) {

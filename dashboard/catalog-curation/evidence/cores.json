@@ -1,0 +1,130 @@
+{
+  "slug": "cores",
+  "checkedAt": "2026-12-03T08:56:04.478Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Levminer/cores is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "Levminer/cores",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/levminer/cores/server:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/levminer/cores/server:latest",
+        "digest": "sha256:c10fb226ceeb953b69dd04a58e337f8430a8f9988b40274cbcdb4208be56c848",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0s",
+      "evidence": {
+        "container": "hivra-verify-cores-se4hjj",
+        "hostPort": 4297,
+        "image": "ghcr.io/levminer/cores/server:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-cores-se4hjj",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4297:9001",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-cores-se4hjj-data:/data",
+          "ghcr.io/levminer/cores/server:latest"
+        ],
+        "pullStdout": "\naf130199dae7: Pulling fs layer\naf130199dae7: Verifying Checksum\naf130199dae7: Download complete\nb16f1b166780: Verifying Checksum\nb16f1b166780: Download complete\n8d0cde80b7e8: Verifying Checksum\n8d0cde80b7e8: Download complete\nb16f1b166780: Pull complete\n8d0cde80b7e8: Pull complete\naf130199dae7: Pull complete\nDigest: sha256:c10fb226ceeb953b69dd04a58e337f8430a8f9988b40274cbcdb4208be56c848\nStatus: Downloaded newer image for ghcr.io/levminer/cores/server:latest\nghcr.io/levminer/cores/server:latest\n",
+        "runStdout": "0aa362fac7ff63d9e6ede1418d410620cfaec7446efb512694f1eca27d9cdde8",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0,
+          "attempts": 1
+        },
+        "memUsage": "4.652MiB / 7.747GiB",
+        "memBytes": 4877976
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-cores-se4hjj",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 56467,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "{\"status\":200,\"build\":\"0.5.0\"}",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": false
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 4.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 4877976,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

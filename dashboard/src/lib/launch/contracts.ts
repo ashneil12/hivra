@@ -4,6 +4,11 @@ import {
   UNIVERSAL_CATALOG_MANIFESTS,
   type UniversalCatalogAppId,
 } from "@/lib/hivra/catalog-manifests";
+import type {
+  GitHubDeployRuntime,
+  GitHubDetectionSource,
+  GitHubLicenseCategory,
+} from "@/lib/hivra/github-deploy";
 import { recommendedResourceEnvelope } from "./resource-envelope";
 
 export const LAUNCH_DRAFT_SCHEMA_VERSION = 1 as const;
@@ -16,7 +21,7 @@ export type LaunchResourceKind = "agent" | "computer";
 /** "hermes" is the Hermes instance lane; "hermes-computer" is Hermes as a Hivra
  * computer (the official Hermes, its own web UI), offered where the Hermes
  * computer lane is on. Both are named Hermes to the owner. */
-export type LaunchAgentProfileId = "claude-code" | "codex" | "hermes" | "hermes-computer" | "openclaw" | "agent-zero" | "openbot" | "nuphos" | "aeon" | "deepseek-harness" | UniversalCatalogAppId;
+export type LaunchAgentProfileId = "claude-code" | "codex" | "hermes" | "hermes-computer" | "openclaw" | "agent-zero" | "openbot" | "nuphos" | "aeon" | "deepseek-harness" | "github-app" | UniversalCatalogAppId;
 export type LaunchComputerProfileId = "ubuntu-desktop" | "ubuntu-server" | "linux-terminal" | "claude-code-sandbox" | "omarchy" | "windows";
 export type LaunchProfileId = LaunchAgentProfileId | LaunchComputerProfileId;
 export type LaunchState = "idle" | "submitting" | "uncertain" | "accepted" | "failed";
@@ -139,6 +144,30 @@ export type LaunchModelAccess = {
 /** A saved template a draft starts from. */
 export type LaunchDraftTemplate = { id: string; name: string | null };
 
+/** Secret-free user-selected GitHub repository deployment state for github-app. */
+export type LaunchGitHubDeployDraft = {
+  sourceUrl: string;
+  repoFullName: string;
+  licenseSpdx: string | null;
+  licenseName: string | null;
+  licenseUrl: string;
+  licenseCategory: GitHubLicenseCategory;
+  licenseAccepted: boolean;
+  detectionSource: GitHubDetectionSource;
+  detectedFile: string | null;
+  warnings: string[];
+  runtime: GitHubDeployRuntime;
+};
+
+/** Identity and memory summary carried from a Personal Cloud Agent upgrade. */
+export type LaunchDraftLiteHandoff = {
+  liteAgentId: string;
+  name: string;
+  context: string;
+  noteCount: number;
+  sharedMemoryConnected: boolean;
+};
+
 /** A next step a correctable launch error can offer beside its message. */
 export type LaunchErrorAction =
   | { kind: "open"; label: string; href: string };
@@ -174,6 +203,10 @@ export type LaunchDraft = {
   /** The saved template this launch starts from, for the draft's profile.
    * Only its id and name: the server applies the rest at launch. */
   template: LaunchDraftTemplate | null;
+  /** Personal cloud agent details carried over when upgrading via "Give it a computer". */
+  liteHandoff?: LaunchDraftLiteHandoff | null;
+  /** User-selected GitHub repo spec when profileId === "github-app". */
+  githubDeploy?: LaunchGitHubDeployDraft | null;
   submittedDeployment: LaunchDeploymentSnapshot | null;
   /** When the first launch request was sent. Receipt-free lanes use it to
    * recognise the computer that request created. */
@@ -205,7 +238,7 @@ export type LaunchLane = "hivra-agent" | "hermes-instance" | "prepared-computer"
 export type ProfileDetailEntry = {
   resourceKind: LaunchResourceKind;
   name: string;
-  runtimeId: "codex" | "claude-code" | "hermes" | "openclaw" | "agent-zero" | "openbot" | "nuphos" | "aeon" | "deepseek-harness" | "linux-desktop" | "linux-terminal" | UniversalCatalogAppId;
+  runtimeId: "codex" | "claude-code" | "hermes" | "openclaw" | "agent-zero" | "openbot" | "nuphos" | "aeon" | "deepseek-harness" | "linux-desktop" | "linux-terminal" | "github-app" | UniversalCatalogAppId;
   /** Compatibility evidence required from the exact selected launch target.
    * This is deliberately separate from the guest runtime sent at launch: a
    * generic Linux desktop adapter is not evidence of Windows capability. */
@@ -495,13 +528,27 @@ export const PROFILE_DETAILS: Record<LaunchProfileId, ProfileDetailEntry> = {
     cpuOptions: [4],
     ramOptions: [8],
   },
+  "github-app": {
+    resourceKind: "agent",
+    name: "GitHub App",
+    runtimeId: "github-app",
+    placementRuntimeId: "catalog-app",
+    managedCapacity: "plan",
+    ownServer: true,
+    lane: "hivra-agent",
+    browser: "none",
+    sizing: "pinned",
+    recommended: { cpu: 1, ram: 2, maximumCpu: 1, maximumRam: 2, source: "recommended" },
+    cpuOptions: [1, 2, 4, 8],
+    ramOptions: [2, 4, 8, 16],
+  },
   ...UNIVERSAL_PROFILE_DETAILS,
 };
 
 /** The profiles a launch link, draft or tile may name. The native route
  * grammar mirrors this list. */
 export const LAUNCH_PROFILE_IDS: readonly LaunchProfileId[] = [
-  "claude-code", "codex", "hermes", "hermes-computer", "openclaw", "agent-zero", "openbot", "nuphos", "aeon", "deepseek-harness",
+  "claude-code", "codex", "hermes", "hermes-computer", "openclaw", "agent-zero", "openbot", "nuphos", "aeon", "deepseek-harness", "github-app",
   "ubuntu-desktop", "ubuntu-server", "linux-terminal", "claude-code-sandbox", "omarchy", "windows",
   ...UNIVERSAL_CATALOG_IDS,
 ];

@@ -287,20 +287,12 @@ async function fetchTokenPriceUsd(
 
   const url = `${baseUrl}/latest/dex/tokens/${tokenAddress}`;
 
-  const controller = new AbortController();
   const timeoutMs = options.timeoutMs ?? 8000;
-  const timeoutHandle = setTimeout(() => controller.abort(), timeoutMs);
-
-  let response: Response;
-  try {
-    response = await fetchImpl(url, {
-      method: "GET",
-      headers: { Accept: "application/json" },
-      signal: controller.signal,
-    });
-  } finally {
-    clearTimeout(timeoutHandle);
-  }
+  const response = await fetchImpl(url, {
+    method: "GET",
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(timeoutMs),
+  });
 
   if (!response.ok) {
     throw new PriceSourceHttpError(`DEXScreener price fetch failed status=${response.status}`, response.status);
@@ -378,7 +370,7 @@ export function _resetPlatformPriceReferenceCacheForTests() {
 }
 
 function median(values: number[]) {
-  const sorted = [...values].sort((a, b) => a - b);
+  const sorted = values.toSorted((a, b) => a - b);
   const mid = Math.floor(sorted.length / 2);
   return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
@@ -430,18 +422,11 @@ async function readPoolMedianCloseNative(
   const url =
     `${baseUrl}/networks/base/pools/${poolId}/ohlcv/minute` +
     `?aggregate=5&limit=${CANDLES_FETCHED}&currency=token&token=${tokenAddress}`;
-  const controller = new AbortController();
-  const timeoutHandle = setTimeout(() => controller.abort(), options.timeoutMs ?? 8000);
-  let response: Response;
-  try {
-    response = await fetchImpl(url, {
-      method: "GET",
-      headers: { Accept: "application/json" },
-      signal: controller.signal,
-    });
-  } finally {
-    clearTimeout(timeoutHandle);
-  }
+  const response = await fetchImpl(url, {
+    method: "GET",
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(options.timeoutMs ?? 8000),
+  });
   if (response.status === 404) {
     // A pool GeckoTerminal has not indexed yet (a new pool on launch day): no candle, not an outage.
     throw new NoCandleError(`GeckoTerminal does not know pool ${poolId} (status=404)`, 404);

@@ -1,0 +1,146 @@
+{
+  "slug": "zhiyu",
+  "checkedAt": "2026-12-01T08:42:05.000Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Songwo/zhiyu is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "Songwo/zhiyu",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/songwo/zhiyu-web:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/songwo/zhiyu-web:latest",
+        "digest": "sha256:dc4a3da1ca8053ef0910b395351e8d4bd7e813144bdcdd2f8a6116b7b190185a",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-zhiyu-13funz",
+        "hostPort": 3799,
+        "image": "ghcr.io/songwo/zhiyu-web:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-zhiyu-13funz",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3799:8848",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-zhiyu-13funz-zhiyu-data:/data",
+          "-v",
+          "hivra-verify-zhiyu-13funz-proc:/host/proc",
+          "-v",
+          "hivra-verify-zhiyu-13funz-os-release:/host/etc/os-release",
+          "ghcr.io/songwo/zhiyu-web:latest"
+        ],
+        "pullStdout": "ete\n554452bf9594: Pull complete\n9fe1c356e323: Pull complete\n404d0af3b8ba: Pull complete\nbdb2a8a5c989: Pull complete\n38fcd34c558e: Verifying Checksum\n38fcd34c558e: Download complete\n38fcd34c558e: Pull complete\n182061df896f: Pull complete\nda03523d0b39: Pull complete\n1d380428955f: Pull complete\n60decea1bc1f: Pull complete\nDigest: sha256:dc4a3da1ca8053ef0910b395351e8d4bd7e813144bdcdd2f8a6116b7b190185a\nStatus: Downloaded newer image for ghcr.io/songwo/zhiyu-web:latest\nghcr.io/songwo/zhiyu-web:latest\n",
+        "runStdout": "7cf806f07c881aded91468852e242f203b5a2b949fcaff4fc4b13447e10d6471",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "60.8MiB / 7.652GiB",
+        "memBytes": 63753421
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-zhiyu-13funz",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /login",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 51652,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/login"
+          },
+          {
+            "hop": 2,
+            "path": "/login",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/login",
+        "bodyHead": "<!doctype html>\n<html lang=\"zh-CN\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    <meta name=\"robots\" content=\"noindex\" />\n    <title>登录 · 知屿 Zhiyu</title>\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\" />\n    <link rel=\"stylesheet\" href=\"/login.css\" />\n  </head>\n  <body>\n    <main class=\"card\">\n      <img class=",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/login.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"error\":\"Method not allowed\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 60.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 63753421,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -47,6 +47,7 @@ describe("PostHogProvider bootstrap", () => {
     window.history.replaceState({}, "", "/test");
 
     await import("../PostHogProvider");
+    for (let _i = 0; _i < 6; _i++) await Promise.resolve();
 
     expect(mockInit).toHaveBeenCalledWith(
       expect.any(String),
@@ -82,6 +83,7 @@ describe("PostHogProvider bootstrap", () => {
     });
 
     await import("../PostHogProvider");
+    for (let _i = 0; _i < 6; _i++) await Promise.resolve();
 
     expect(mockInit).toHaveBeenCalledWith(
       expect.any(String),
@@ -112,6 +114,7 @@ describe("PostHogProvider bootstrap", () => {
     });
 
     await import("../PostHogProvider");
+    for (let _i = 0; _i < 6; _i++) await Promise.resolve();
 
     expect(mockInit).toHaveBeenCalledWith(
       expect.any(String),

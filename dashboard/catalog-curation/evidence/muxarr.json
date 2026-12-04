@@ -1,0 +1,144 @@
+{
+  "slug": "muxarr",
+  "checkedAt": "2026-12-01T03:16:01.768Z",
+  "gitSha": "2eb6a0dfe6d7efaa9f94f56a195bb70dc7485b02",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "KirovAir/muxarr is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "KirovAir/muxarr",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/kirovair/muxarr:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/kirovair/muxarr:latest",
+        "digest": "sha256:393248951e0fcc2f7d2354b396c1a8d305aab32d4dbff2c194d6f29f970e08f3",
+        "platforms": [
+          "linux/arm64",
+          "unknown/unknown",
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-muxarr-ourztm",
+        "hostPort": 3351,
+        "image": "ghcr.io/kirovair/muxarr:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-muxarr-ourztm",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3351:8183",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-muxarr-ourztm-appdata:/config",
+          "-v",
+          "hivra-verify-muxarr-ourztm-media:/media",
+          "ghcr.io/kirovair/muxarr:latest"
+        ],
+        "pullStdout": "1d1efcc1f: Verifying Checksum\ne1e1d1efcc1f: Download complete\n1cf7a4904438: Pull complete\n488bbb867558: Verifying Checksum\n488bbb867558: Download complete\n488bbb867558: Pull complete\nbebe5a7a822a: Pull complete\n19258d4bb767: Pull complete\n84d09d97880d: Pull complete\n5baed0bb10e9: Pull complete\ne1e1d1efcc1f: Pull complete\nDigest: sha256:393248951e0fcc2f7d2354b396c1a8d305aab32d4dbff2c194d6f29f970e08f3\nStatus: Downloaded newer image for ghcr.io/kirovair/muxarr:latest\nghcr.io/kirovair/muxarr:latest\n",
+        "runStdout": "96d4680dba49ba79f0828ead5fb9d34c6a34f4f99280071d39f7421bcba5614b",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "84.12MiB / 7.652GiB",
+        "memBytes": 88206213
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-muxarr-ourztm",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /setup",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 63964,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/setup"
+          },
+          {
+            "hop": 2,
+            "path": "/setup",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/setup",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <base href=\"/\">\n    <link rel=\"stylesheet\" href=\"lib/bootstrap/css/bootstrap.min.css\">\n    <link rel=\"stylesheet\" href=\"lib/bootstrap-icons/font/bootstrap-icons.min.css\">\n    <link rel=\"stylesheet\" href=\"app.y7oxhhaai3.css\" />\n    <link rel=\"stylesheet\" href=\"",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_framework/blazor.web.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 400,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 84.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 88206213,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

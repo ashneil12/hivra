@@ -44,7 +44,7 @@ export const JA_OVERRIDES: DeepPartial<BaseMarketingCopy> = {
       "bestFit": "おすすめ",
       "planGuidance": {
         "free": "接続できる自分のコンピューターやサーバーがあるなら、無料アカウントが最適です。Hivra が運用するコンピューターは含まれません。Hivra に運用してほしいときは、プランを選んでください。",
-        "operator": "Hivra Cloud は個人ビルダーや日常使いに最適で、3 つのエージェントを同時に動かせる余裕があります。",
+        "operator": "Hivra Cloud は個人ビルダーや日常使いに最適で、8 つのエージェントを同時に動かせる余裕があります。",
         "fleet": "より大きなサイズ（4 vCPU と 8 GB の RAM）は、マルチエージェントのワークフロー、ヘビーなブラウジング、すぐに多くのコンピュートが必要なチームに最適です。"
       },
       "createAccountTitle": "アカウントを作成してください。",
@@ -191,7 +191,7 @@ export const JA_OVERRIDES: DeepPartial<BaseMarketingCopy> = {
         "titleSeparator": "",
         "titleEmphasis": "ライブラリ",
         "titleSuffix": "。",
-        "intro": "実績のあるシステムプロンプトを備えた高度に専門化されたエージェントテンプレートをデプロイ。プレミアム Agency ブループリントからキュレーション。",
+        "intro": "専門的なエージェントの役割に合わせたシステムプロンプトをプレビューしてコピーできます。",
         "sourcePrefix": "テンプレートの提供元：",
         "sourceLinkLabel": "Michal Sitarzewski の Agency Agents",
         "sourceSuffix": "。",
@@ -199,11 +199,9 @@ export const JA_OVERRIDES: DeepPartial<BaseMarketingCopy> = {
         "featured": "注目",
         "allTemplates": "すべてのテンプレート",
         "viewPrompt": "プロンプトを見る",
-        "deploy": "デプロイ",
         "empty": "条件に一致するテンプレートが見つかりません",
         "copied": "コピーしました！",
         "copyPrompt": "プロンプトをコピー",
-        "deployTemplate": "このテンプレートをデプロイ",
         "closePreview": "プロンプトプレビューを閉じる",
         "categories": {
           "All": "すべて",

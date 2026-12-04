@@ -131,12 +131,16 @@ describe("GET /api/instances", () => {
         return {
           select: jest.fn().mockReturnValue({
             eq: jest.fn().mockReturnValue({
-              neq: jest.fn().mockReturnValue({
-                neq: jest.fn().mockReturnValue({
-                  order: jest.fn().mockReturnValue({
-                    returns: jest.fn().mockResolvedValue({
-                      data: instanceRows,
-                      error: null,
+              eq: jest.fn().mockReturnValue({
+                is: jest.fn().mockReturnValue({
+                  neq: jest.fn().mockReturnValue({
+                    neq: jest.fn().mockReturnValue({
+                      order: jest.fn().mockReturnValue({
+                        returns: jest.fn().mockResolvedValue({
+                          data: instanceRows,
+                          error: null,
+                        }),
+                      }),
                     }),
                   }),
                 }),
@@ -323,7 +327,9 @@ describe("GET /api/instances", () => {
     const statusNeqMock = jest
       .fn()
       .mockReturnValue({ neq: lifecycleNeqMock });
-    const eqMock = jest.fn().mockReturnValue({ neq: statusNeqMock });
+    const deletedAtIsMock = jest.fn().mockReturnValue({ neq: statusNeqMock });
+    const surfaceEqMock = jest.fn().mockReturnValue({ is: deletedAtIsMock });
+    const eqMock = jest.fn().mockReturnValue({ eq: surfaceEqMock });
     const selectMock = jest.fn().mockReturnValue({ eq: eqMock });
 
     (supabaseAdmin!.from as jest.Mock).mockImplementationOnce((table: string) => {
@@ -844,12 +850,16 @@ describe("GET /api/instances", () => {
       return {
         select: jest.fn().mockReturnValue({
           eq: jest.fn().mockReturnValue({
-            neq: jest.fn().mockReturnValue({
-              neq: jest.fn().mockReturnValue({
-                order: jest.fn().mockReturnValue({
-                  returns: jest.fn().mockResolvedValue({
-                    data: null,
-                    error: { message: "instances read replica 5 timed out" },
+            eq: jest.fn().mockReturnValue({
+              is: jest.fn().mockReturnValue({
+                neq: jest.fn().mockReturnValue({
+                  neq: jest.fn().mockReturnValue({
+                    order: jest.fn().mockReturnValue({
+                      returns: jest.fn().mockResolvedValue({
+                        data: null,
+                        error: { message: "instances read replica 5 timed out" },
+                      }),
+                    }),
                   }),
                 }),
               }),

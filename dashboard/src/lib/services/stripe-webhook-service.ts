@@ -1,4 +1,9 @@
 import Stripe from "stripe";
+import {
+  getCheckoutPaymentIntentId,
+  getInvoiceSubscriptionId,
+  getSubscriptionPeriod,
+} from "./stripe-webhook-parsers";
 import { supabaseAdmin } from "@/lib/supabase";
 import {
   LEGACY_STRIPE_PRICE_IDS,
@@ -62,35 +67,6 @@ async function runLifecycleStatusWriteWithRetry(
   }
 }
 
-function getInvoiceSubscriptionId(invoice: Stripe.Invoice): string | null {
-  const parentSub = invoice.parent?.subscription_details?.subscription;
-  if (typeof parentSub === "string") return parentSub;
-  if (parentSub && typeof parentSub === "object" && "id" in parentSub) {
-    return parentSub.id;
-  }
-  const legacy = (invoice as unknown as { subscription?: unknown }).subscription;
-  if (typeof legacy === "string") return legacy;
-  if (legacy && typeof legacy === "object" && "id" in legacy) {
-    return (legacy as { id: string }).id;
-  }
-  return null;
-}
-
-function getSubscriptionPeriod(subscription: Stripe.Subscription) {
-  const firstItem = subscription.items?.data?.[0];
-  const periodStart =
-    firstItem?.current_period_start ??
-    (subscription as unknown as { current_period_start?: number })
-      .current_period_start ??
-    subscription.start_date;
-  const periodEnd =
-    firstItem?.current_period_end ??
-    (subscription as unknown as { current_period_end?: number })
-      .current_period_end;
-
-  return { periodStart, periodEnd };
-}
-
 function getConfiguredStripePriceIds(planKey: PlanKey): string[] {
   const plan = PLANS[planKey];
   const priceIds = [plan.stripePriceId];
@@ -106,15 +82,6 @@ function getConfiguredStripePriceIds(planKey: PlanKey): string[] {
   // prices (subscriptions never migrate off the price they were created on).
   if (configured.length === 0) return configured;
   return [...configured, ...(LEGACY_STRIPE_PRICE_IDS[planKey] ?? [])];
-}
-
-function getCheckoutPaymentIntentId(session: Stripe.Checkout.Session): string | null {
-  const paymentIntent = session.payment_intent;
-  if (typeof paymentIntent === "string") return paymentIntent;
-  if (paymentIntent && typeof paymentIntent === "object" && "id" in paymentIntent) {
-    return paymentIntent.id;
-  }
-  return null;
 }
 
 export class StripeWebhookService {
@@ -963,15 +930,21 @@ export class StripeWebhookService {
         return;
       }
     } catch (err) {
-      // Stripe customer retrieve failed — log and proceed. We don't want a
-      // transient Stripe API error to lock out a legitimate webhook;
-      // Stripe will retry the webhook on a 5xx so the next delivery has
-      // another chance to confirm.
-      log.warn("customer cross-check failed, proceeding without it", {
+      const stripeErr = err as { code?: string; statusCode?: number } | null;
+      if (stripeErr?.code === "resource_missing" || stripeErr?.statusCode === 404) {
+        log.warn("customer not found in Stripe (resource_missing) — skipping subscription apply", {
+          source: LOG_SOURCE,
+          failureType: "subscription_customer_not_found",
+          subscriptionId: subscription.id,
+        });
+        return;
+      }
+      log.error("customer cross-check failed — aborting so Stripe retries webhook", err, {
         source: LOG_SOURCE,
         failureType: "subscription_customer_lookup_failed",
         subscriptionId: subscription.id,
-      }, err);
+      });
+      throw err;
     }
 
     const { periodStart, periodEnd } = getSubscriptionPeriod(subscription);
@@ -1107,14 +1080,63 @@ export class StripeWebhookService {
       await this.resumeBillingSuspendedInstances(userId);
     }
 
-    // Suspend instances when subscription transitions to past_due / canceled /
-    // unpaid via subscription.updated (e.g. trial ended with no payment method,
-    // or manual cancellation from Stripe dashboard). We SUSPEND (laddered,
-    // archivable, recoverable) rather than arm an immediate deletion fuse.
+    const nextStatus =
+      subscription.status === "active" || subscription.status === "trialing"
+        ? "active"
+        : subscription.status === "past_due"
+          ? "past_due"
+          : subscription.status === "incomplete"
+            ? "pending"
+            : "inactive";
+
+    const isNonActiveTransition =
+      subscription.status === "past_due" ||
+      subscription.status === "canceled" ||
+      subscription.status === "unpaid";
+
+    // Read the prior row before suspending or upserting:
+    //  1. Guard against an older/abandoned non-active subscription event clobbering
+    //     a different active subscription or suspending a paying user's instances.
+    //  2. Compute the write-once free->paid conversion stamp.
+    const { data: priorSubRow, error: priorSubReadError } = await supabaseAdmin
+      .from("hermes_subscriptions")
+      .select("stripe_subscription_id, plan, status, upgraded_at")
+      .eq("user_id", userId)
+      .maybeSingle();
+
+    if (nextStatus !== "active" && priorSubReadError) {
+      log.error("failed to read prior subscription before non-active transition — aborting for retry", priorSubReadError, {
+        source: LOG_SOURCE,
+        failureType: "prior_subscription_read_failed",
+        subscriptionId: subscription.id,
+        subscriptionStatus: subscription.status,
+        userId,
+      });
+      throw new Error(priorSubReadError.message || "Failed to read prior subscription state");
+    }
+
+    const boundSubId =
+      typeof (priorSubRow as { stripe_subscription_id?: unknown } | null)?.stripe_subscription_id === "string"
+        ? (priorSubRow as { stripe_subscription_id: string }).stripe_subscription_id
+        : null;
     if (
-      (subscription.status === "past_due" ||
-        subscription.status === "canceled" ||
-        subscription.status === "unpaid") &&
+      nextStatus !== "active" &&
+      priorSubRow?.status === "active" &&
+      boundSubId &&
+      boundSubId !== subscription.id
+    ) {
+      log.info("ignoring non-active event for superseded subscription while another subscription is active", {
+        source: LOG_SOURCE,
+        incomingSubscriptionId: subscription.id,
+        activeSubscriptionId: boundSubId,
+        incomingStatus: subscription.status,
+        userId,
+      });
+      return;
+    }
+
+    if (
+      isNonActiveTransition &&
       !(await this.findOtherLaneEntitlement(userId, `subscription_${subscription.status}`))
     ) {
       log.info("subscription moved to non-active state — suspending instances", {
@@ -1139,27 +1161,6 @@ export class StripeWebhookService {
       releasedTrialSleep = await releaseCardTrialSleep(userId);
     }
 
-    const nextStatus =
-      subscription.status === "active" || subscription.status === "trialing"
-        ? "active"
-        : subscription.status === "past_due"
-          ? "past_due"
-          : subscription.status === "incomplete"
-            ? "pending"
-            : "inactive";
-
-    // Conversion stamp (write-once): record the FIRST free->paid transition.
-    // Read the prior row before the blind upsert; stamp only when the prior
-    // plan was free/pending/absent AND the new state is paid+active. The keys
-    // are OMITTED from the upsert otherwise, so Stripe webhook redeliveries
-    // (and routine paid->paid updates) can never move the timestamp. If the
-    // prior-row read fails, skip stamping (fail closed) rather than risk
-    // re-stamping an already-converted user.
-    const { data: priorSubRow, error: priorSubReadError } = await supabaseAdmin
-      .from("hermes_subscriptions")
-      .select("plan, status, upgraded_at")
-      .eq("user_id", userId)
-      .maybeSingle();
 
     const isPaidActivation = planKey !== "free" && nextStatus === "active";
     const priorWasUnpaid =
@@ -1229,7 +1230,7 @@ export class StripeWebhookService {
         subscriptionId: subscription.id,
         userId,
       });
-      return;
+      throw new Error(upsertError.message || "Failed to upsert subscription");
     }
 
     // Phase 1: mirror the subscription budget into the explicit pool entity.
@@ -1473,6 +1474,7 @@ export class StripeWebhookService {
     return other;
   }
 
+
   static async restoreScheduledDeletions(userId: string) {
     if (!supabaseAdmin) return;
     const { powerOnServer } = await import("@/lib/hetzner/client");
@@ -1482,6 +1484,7 @@ export class StripeWebhookService {
       .from("hermes_instances")
       .select("id, name, host_id, hetzner_server_id, status, scheduled_deletion_at")
       .eq("user_id", userId)
+      .eq("product_surface", "hermesos")
       .eq("status", "scheduled_for_deletion")
       // A computer kept only as the undo for a Hermes move stays scheduled.
       .is("config->movedTo", null)
@@ -1548,8 +1551,9 @@ export class StripeWebhookService {
         updated_at: now,
       })
       .eq("user_id", userId)
+      .eq("product_surface", "hermesos")
       .neq("lifecycle_state", "suspended")
-      .not("lifecycle_state", "in", '("deleted","deleting")')
+      .not("lifecycle_state", "in", '("deleted","deleting","cold_archived","pending_deletion","archiving","restoring")')
       .not("status", "in", '("deleted","scheduled_for_deletion")')
       .is("deleted_at", null)
       .select("id");
@@ -1601,6 +1605,7 @@ export class StripeWebhookService {
         "id, config, proxmox_node, proxmox_vmid, host_id, infrastructure_provider"
       )
       .eq("user_id", userId)
+      .eq("product_surface", "hermesos")
       .eq("lifecycle_state", "suspended")
       .in("entitlement_reason", BILLING_SUSPEND_REASONS)
       .is("deleted_at", null);
@@ -1631,6 +1636,7 @@ export class StripeWebhookService {
         updated_at: now,
       })
       .eq("user_id", userId)
+      .eq("product_surface", "hermesos")
       .eq("lifecycle_state", "suspended")
       .in("entitlement_reason", BILLING_SUSPEND_REASONS)
       .is("deleted_at", null)
@@ -1981,7 +1987,7 @@ export class StripeWebhookService {
       ? existingSub.grace_period_ends_at!
       : new Date(Date.now() + PAYMENT_GRACE_HOURS * 60 * 60 * 1000).toISOString();
 
-    await supabaseAdmin
+    const { error: pastDueError } = await supabaseAdmin
       .from("hermes_subscriptions")
       .update({
         status: "past_due",
@@ -1990,15 +1996,21 @@ export class StripeWebhookService {
       })
       .eq("user_id", userId)
       .eq("stripe_subscription_id", subscriptionId);
-
-    // A failed invoice is often a transient decline; Stripe smart-retries over
-    // the next several days. NEVER arm VM destruction here — suspend instead so
-    // the data survives until either the retry succeeds (resume) or the
-    // subscription truly terminates and the laddered sweep takes over. A user
-    // still paid through another lane is not suspended at all.
-    if (!(await this.findOtherLaneEntitlement(userId, "invoice_payment_failed"))) {
-      await this.suspendInstancesForBilling(userId, "subscription_past_due");
+    if (pastDueError) {
+      log.error("failed to mark subscription past_due on payment failure", pastDueError, {
+        source: LOG_SOURCE,
+        failureType: "subscription_past_due_update_failed",
+        subscriptionId,
+        userId,
+      });
+      throw new Error(`Failed to mark subscription past_due: ${pastDueError.message}`);
     }
+
+    // Do NOT suspend instances at T=0 on a failed invoice: the 48-hour
+    // grace_period_ends_at window above gives Stripe smart-retries and the
+    // customer time to update their card. Once grace_period_ends_at elapses,
+    // reconcile-subscription-grace / dunning-grace-enforce suspends and powers
+    // off compute cleanly.
 
     // Dunning recovery email (flag-gated, at most once per invoice — see
     // lib/billing/dunning.ts). Isolated so an email-path throw can never fail

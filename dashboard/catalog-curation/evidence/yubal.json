@@ -1,0 +1,136 @@
+{
+  "slug": "yubal",
+  "checkedAt": "2026-12-01T03:01:17.681Z",
+  "gitSha": "2eb6a0dfe6d7efaa9f94f56a195bb70dc7485b02",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "guillevc/yubal is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "guillevc/yubal",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/guillevc/yubal:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/guillevc/yubal:latest",
+        "digest": "sha256:1447663d19eb69e4c6c6d274e979a99c4013a7d0a7666ca1bf2127612cd639eb",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4s",
+      "evidence": {
+        "container": "hivra-verify-yubal-edoppp",
+        "hostPort": 3200,
+        "image": "ghcr.io/guillevc/yubal:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-yubal-edoppp",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3200:8000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-yubal-edoppp-data:/data",
+          "ghcr.io/guillevc/yubal:latest"
+        ],
+        "pullStdout": "b2: Verifying Checksum\n180fa58c46b2: Download complete\n4f4fb700ef54: Verifying Checksum\n4f4fb700ef54: Download complete\n5679c62c3fdc: Pull complete\na2ce4016f512: Verifying Checksum\na2ce4016f512: Download complete\na2ce4016f512: Pull complete\nda174b0be7e5: Pull complete\n180fa58c46b2: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:1447663d19eb69e4c6c6d274e979a99c4013a7d0a7666ca1bf2127612cd639eb\nStatus: Downloaded newer image for ghcr.io/guillevc/yubal:latest\nghcr.io/guillevc/yubal:latest\n",
+        "runStdout": "9c2b04c35f9b014727b28c8004fbb7ffeffdfc52170b6711576d08fded568e5c",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4,
+          "attempts": 3
+        },
+        "memUsage": "104.9MiB / 7.652GiB",
+        "memBytes": 109995622
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-yubal-edoppp",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 50466,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\" class=\"dark\">\n  <head>\n    <base href=\"/\">\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"./favicon.svg\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>yubal - YouTube Music Downloader</title>\n    <script type=\"module\" crossorigin src=\"./assets/index-DIUz5c5c.js\"></script>\n    <link rel=\"modul",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-DIUz5c5c.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"detail\":\"Method Not Allowed\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 104.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 109995622,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

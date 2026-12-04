@@ -15,6 +15,7 @@ import {
   CATALOG_APP_PORT_MIN,
   CATALOG_APP_SLUG_RE,
   CATALOG_OSI_LICENSES,
+  CATALOG_SHARED_MEMORY_MODES,
   CatalogAppManifestSchema,
   type CatalogAppCategory,
   type CatalogAppIconKey,
@@ -23,12 +24,15 @@ import {
   type CatalogAppManifest,
   type CatalogAppRuntime,
   type CatalogOsiLicense,
+  type CatalogSharedMemoryMode,
 } from "./schema";
 import {
+  CATALOG_APP_GATEWAY_ENTRY,
+  isCatalogAppId,
   UNIVERSAL_CATALOG_IDS,
-  UNIVERSAL_CATALOG_MANIFESTS,
   type UniversalCatalogAppId,
-} from "./manifests/index";
+} from "./ids";
+import { UNIVERSAL_CATALOG_MANIFESTS } from "./manifests/index";
 
 export {
   buildCatalogAppLaunchSpec,
@@ -36,7 +40,10 @@ export {
   CATALOG_APP_PORT_MIN,
   CATALOG_APP_SLUG_RE,
   CATALOG_OSI_LICENSES,
+  CATALOG_SHARED_MEMORY_MODES,
   CatalogAppManifestSchema,
+  CATALOG_APP_GATEWAY_ENTRY,
+  isCatalogAppId,
   UNIVERSAL_CATALOG_IDS,
   UNIVERSAL_CATALOG_MANIFESTS,
 };
@@ -48,6 +55,7 @@ export type {
   CatalogAppManifest,
   CatalogAppRuntime,
   CatalogOsiLicense,
+  CatalogSharedMemoryMode,
   UniversalCatalogAppId,
 };
 
@@ -57,10 +65,6 @@ const MANIFEST_BY_ID: ReadonlyMap<string, CatalogAppManifest> = new Map(
 
 export function getCatalogAppManifest(id: unknown): CatalogAppManifest | undefined {
   return typeof id === "string" ? MANIFEST_BY_ID.get(id) : undefined;
-}
-
-export function isCatalogAppId(id: unknown): id is UniversalCatalogAppId {
-  return typeof id === "string" && MANIFEST_BY_ID.has(id);
 }
 
 export function isCatalogAppLaunchable(manifest: CatalogAppManifest, certifier = false): boolean {
@@ -78,9 +82,6 @@ export function catalogAppHostPort(manifest: CatalogAppManifest): number | null 
   if (manifest.runtime.kind === "docker-stack") return manifest.runtime.web.hostPort;
   return manifest.runtime.webService?.hostPort ?? null;
 }
-
-/** Default gateway entry path opened in the agent page's DashboardView iframe. */
-export const CATALOG_APP_GATEWAY_ENTRY = "/app/";
 
 /** Project a manifest into the canonical AgentDef shape used across Launch,
  * resource-gate, Manage, and the agent page. */

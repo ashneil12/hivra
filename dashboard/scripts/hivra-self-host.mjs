@@ -1295,7 +1295,7 @@ async function ensureNoRetainedComputers(values) {
   const checks = [
     ["agent computers", "hivra_agents?select=id&status=neq.deleted&limit=1"],
     ["legacy computers", "hermes_instances?select=id&status=neq.deleted&limit=1"],
-    ["provider capacity orders", "infrastructure_capacity_orders?select=id&limit=1"],
+    ["provider capacity orders", "infrastructure_capacity_orders?select=id&status=not.in.(deleted,provider_rejected,cleanup_abandoned,quoted)&limit=1"],
   ];
   for (const [label, query] of checks) {
     let response;

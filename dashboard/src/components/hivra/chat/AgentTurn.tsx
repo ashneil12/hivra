@@ -10,6 +10,7 @@
 
 import { memo, useEffect, useState } from "react";
 import { Check, Copy, MessageSquare, ThumbsDown, ThumbsUp } from "lucide-react";
+import { useImpactFrame } from "@/components/ui/tactile";
 import { copyTextToClipboard } from "@/lib/client/clipboard";
 import { AssistantMarkdown } from "./AgentMarkdown";
 import { WorkTrail } from "./WorkTrail";
@@ -27,6 +28,7 @@ export function replyMarkdown(m: ChatMessage): string {
 // Copy the whole reply. Icon-only; the check shows for a moment once copied.
 function MessageCopy({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
+  const impact = useImpactFrame("ok");
   // The "Copied" flash clears on its own timer, and that timer is cleared on unmount.
   useEffect(() => {
     if (!copied) return;
@@ -38,10 +40,14 @@ function MessageCopy({ text }: { text: string }) {
       type="button"
       aria-label="Copy message"
       title={copied ? "Copied" : "Copy message"}
-      className={`${styles.ghostButton} ${copied ? styles.ghostOk : ""}`}
+      className={[styles.ghostButton, copied ? styles.ghostOk : "", impact.className].filter(Boolean).join(" ")}
+      data-impact={impact.active ? "ok" : undefined}
       onClick={() => {
         void copyTextToClipboard(text).then((ok) => {
-          if (ok) setCopied(true);
+          if (ok) {
+            setCopied(true);
+            impact.trigger();
+          }
         });
       }}
     >

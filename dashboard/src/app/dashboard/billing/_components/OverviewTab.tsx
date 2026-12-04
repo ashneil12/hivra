@@ -2,8 +2,11 @@
 
 import { ArrowRight, ChevronRight, CreditCard, Loader2, RefreshCw, Shield, ShieldCheck } from "lucide-react";
 import { formatMicroUsd } from "@/components/billing/ManagedVeniceSubsidyBanner";
+import { PoolControlPanel } from "@/components/pools/PoolControlPanel";
 import { activePlanPriceLine } from "@/lib/billing/plan-display";
 import { ENTRY_PLAN_PRICE, ENTRY_PLAN_SIZE } from "@/lib/blog/plan-facts";
+import { DEFAULT_INSTANCE_DISK_GB } from "@/lib/storage-usage";
+import { PLANS, type PlanKey } from "@/lib/subscription/plans";
 import type { BillingController } from "../useBillingController";
 import type { BillingTabId } from "./billing-tabs";
 import { EmptyPlate, RatingPlate } from "./RatingPlate";
@@ -15,7 +18,7 @@ const NO_PLAN_TEXT = `Paid Hivra Cloud plans start at ${ENTRY_PLAN_PRICE} a mont
 /** The card trial's line on the plan plate: what the trial has and what full Pro adds. */
 export function cardTrialText(trialEndsAt: string): string {
   const ends = new Date(trialEndsAt).toLocaleDateString("en-GB", { day: "numeric", month: "long" });
-  return `Free trial until ${ends}: 1 agent with 1 vCPU and 2 GB, and it sleeps when idle. Full Pro gives you 3 agents, 2 vCPU, 4 GB and Keep awake. Your card is charged when the trial ends unless you cancel.`;
+  return `Free trial until ${ends}: 1 agent with 1 vCPU and 2 GB, and it sleeps when idle. Full Pro gives you 8 agents, 2 vCPU, 4 GB and Keep awake. Your card is charged when the trial ends unless you cancel.`;
 }
 
 /** The plate's idle-policy line for a free account that holds a Hivra-run computer. */
@@ -246,6 +249,30 @@ export function OverviewTab({
               <ArrowRight size={14} aria-hidden="true" />
             </button>
           }
+        />
+      )}
+
+      {hasPlan && plan && usage && plan.key in PLANS && plan.key !== "free" && (
+        <PoolControlPanel
+          planKey={plan.key as PlanKey}
+          persistPreference
+          agents={usage.instances.map((inst) => ({
+            id: inst.id,
+            name: inst.name,
+            status:
+              inst.status === "running"
+                ? "running"
+                : inst.status === "provisioning"
+                  ? "provisioning"
+                  : inst.status === "sleeping" || inst.status === "hibernated"
+                    ? "sleeping"
+                    : "stopped",
+            isolation: "kvm",
+            cpu: inst.cpu,
+            ramMb: inst.ram,
+            diskGb: inst.disk_size_gb ?? DEFAULT_INSTANCE_DISK_GB,
+            activeRuntimeMinutes: 0,
+          }))}
         />
       )}
 

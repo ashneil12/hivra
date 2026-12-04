@@ -1,0 +1,138 @@
+{
+  "slug": "nasdrop",
+  "checkedAt": "2026-12-01T07:20:26.959Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "littleweirdlab0514-web/NASDROP is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "littleweirdlab0514-web/NASDROP",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/littleweirdlab0514-web/nasdrop:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/littleweirdlab0514-web/nasdrop:latest",
+        "digest": "sha256:d13534d93f989d5e66d1e77d6794da0a7e8963d6d5792b9a17d8115b65e3ff90",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-nasdrop-5ss19g",
+        "hostPort": 3698,
+        "image": "ghcr.io/littleweirdlab0514-web/nasdrop:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-nasdrop-5ss19g",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3698:8791",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-nasdrop-5ss19g-nasdrop-config:/config",
+          "-v",
+          "hivra-verify-nasdrop-5ss19g-downloads:/downloads",
+          "ghcr.io/littleweirdlab0514-web/nasdrop:latest"
+        ],
+        "pullStdout": "ete\n46c11a3f933e: Verifying Checksum\n46c11a3f933e: Download complete\n46c11a3f933e: Pull complete\n8df36d3467b2: Pull complete\n21f5f0819650: Pull complete\n6b84531480e7: Pull complete\n4fab95055366: Pull complete\n34b3f2e8179f: Pull complete\n5aabd6108f5b: Pull complete\n421fa40ea4f1: Pull complete\nDigest: sha256:d13534d93f989d5e66d1e77d6794da0a7e8963d6d5792b9a17d8115b65e3ff90\nStatus: Downloaded newer image for ghcr.io/littleweirdlab0514-web/nasdrop:latest\nghcr.io/littleweirdlab0514-web/nasdrop:latest\n",
+        "runStdout": "e6158985dc78d8db39d69224a2bf8930f8e6c019c205cc53f961f7e5bad0bd46",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "28.68MiB / 7.652GiB",
+        "memBytes": 30073160
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-nasdrop-5ss19g",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 49876,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n  <meta name=\"theme-color\" content=\"#17201e\">\n  <title>NASDrop</title>\n  <link rel=\"icon\" type=\"image/png\" href=\"/nasdrop-icon.png?v=0.9.30\">\n  <link rel=\"stylesheet\" href=\"/style.css?v=0.9.30\">\n  <link rel=\"stylesheet\" href=\"/folder.css?v=0.9.30\">\n</head>\n<body>\n ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/i18n.js?v=0.9.30",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "{\"error\": \"찾을 수 없습니다.\", \"code\": \"not_found\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 28.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 30073160,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

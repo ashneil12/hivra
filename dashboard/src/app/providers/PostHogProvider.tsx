@@ -1,7 +1,6 @@
 'use client'
 
-import posthog from 'posthog-js'
-import type { BeforeSendFn, CaptureResult } from 'posthog-js'
+import type { BeforeSendFn, CaptureResult, PostHog } from 'posthog-js'
 import { Suspense, useEffect } from 'react'
 import { usePathname, useSearchParams } from 'next/navigation'
 
@@ -9,6 +8,8 @@ import {
   captureClient,
   flushPostHogQueue,
   disablePostHogClient,
+  getLoadedPostHog,
+  loadPostHogClient,
 } from '@/lib/telemetry/posthog-client'
 import { readStoredConsent } from '@/lib/consent/cookie-consent'
 import { isPrivateAnalyticsPath } from '@/lib/telemetry/analytics-private-routes'
@@ -202,11 +203,13 @@ let replaySuppressedByRoute = false;
 // throw keeps the privacy guarantee while keeping the route policy from
 // surfacing recurring exceptions.
 function toggleSessionRecordingSafely(action: 'stop' | 'start') {
+  const ph = getLoadedPostHog();
+  if (!ph) return;
   try {
     if (action === 'stop') {
-      posthog.stopSessionRecording();
+      ph.stopSessionRecording();
     } else {
-      posthog.startSessionRecording();
+      ph.startSessionRecording();
     }
   } catch {
     // Recorder script loaded without registering (see comment above). The
@@ -245,10 +248,11 @@ function scheduleReplaySuppressionReassert() {
       clearReplayReassertTimers();
       return;
     }
-    if (typeof posthog.sessionRecordingStarted !== 'function') return;
+    const ph = getLoadedPostHog();
+    if (!ph || typeof ph.sessionRecordingStarted !== 'function') return;
     let started = false;
     try {
-      started = posthog.sessionRecordingStarted();
+      started = ph.sessionRecordingStarted();
     } catch {
       return;
     }
@@ -261,7 +265,8 @@ function scheduleReplaySuppressionReassert() {
 function applyRouteRecordingPolicy(pathname: string | null | undefined) {
   if (!analyticsEnabled) return;
   if (isLocalhostHost()) return;
-  if (typeof posthog.stopSessionRecording !== 'function') return;
+  const ph = getLoadedPostHog();
+  if (!ph || typeof ph.stopSessionRecording !== 'function') return;
 
   if (isSensitiveRecordingPath(pathname)) {
     toggleSessionRecordingSafely('stop');
@@ -467,7 +472,8 @@ let pendingConsentAction: 'grant' | 'revoke' | undefined;
 
 function enableSessionRecordingRespectingRoutePolicy() {
   if (isLocalhostHost()) return;
-  if (typeof posthog.startSessionRecording !== 'function') return;
+  const ph = getLoadedPostHog();
+  if (!ph || typeof ph.startSessionRecording !== 'function') return;
   // Turn recording back on, then immediately re-apply the route policy so a
   // grant on a sensitive route does NOT start recording there. The policy
   // owns the stop/start decision for sensitive routes from here on.
@@ -491,9 +497,11 @@ export function grantAnalyticsConsent() {
     pendingConsentAction = 'grant';
     return;
   }
+  const ph = getLoadedPostHog();
+  if (!ph) return;
   try {
-    if (typeof posthog.opt_in_capturing === 'function') {
-      posthog.opt_in_capturing({ captureEventName: false });
+    if (typeof ph.opt_in_capturing === 'function') {
+      ph.opt_in_capturing({ captureEventName: false });
     }
   } catch {
     // Best-effort: a failed opt-in must never surface to the user.
@@ -514,12 +522,14 @@ export function revokeAnalyticsConsent() {
     pendingConsentAction = 'revoke';
     return;
   }
+  const ph = getLoadedPostHog();
+  if (!ph) return;
   try {
-    if (typeof posthog.stopSessionRecording === 'function') {
-      posthog.stopSessionRecording();
+    if (typeof ph.stopSessionRecording === 'function') {
+      ph.stopSessionRecording();
     }
-    if (typeof posthog.opt_out_capturing === 'function') {
-      posthog.opt_out_capturing();
+    if (typeof ph.opt_out_capturing === 'function') {
+      ph.opt_out_capturing();
     }
   } catch {
     // Best-effort.
@@ -574,7 +584,7 @@ if (typeof window !== 'undefined' && analyticsEnabled) {
   const isSensitiveLandingAtInit = () =>
     !isLocalhost && isSensitiveRecordingPath(window.location.pathname);
 
-  const posthogConfig: Parameters<typeof posthog.init>[1] & {
+  const posthogConfig: Parameters<PostHog['init']>[1] & {
     disable_external_dependency_loading?: boolean;
   } = {
     // Default: same-origin `/p` rewrite (proxied through Vercel — see
@@ -635,7 +645,10 @@ if (typeof window !== 'undefined' && analyticsEnabled) {
     before_send: dropBrowserExtensionNoise,
   };
 
-  const initPosthog = () => {
+  const initPosthog = async () => {
+    try {
+    const ph = await loadPostHogClient()
+    if (!ph) return
     // Decide suppression from the live pathname at the moment init actually
     // runs (not module load). When sensitive, disable recording in the init
     // config itself so posthog never even kicks off the lazy recorder-script
@@ -649,17 +662,17 @@ if (typeof window !== 'undefined' && analyticsEnabled) {
       replaySuppressedByRoute = true
     }
 
-    posthog.init(POSTHOG_KEY, posthogConfig)
+    ph.init(POSTHOG_KEY, posthogConfig)
 
     posthogInitialized = true
 
     if (isLocalhost) {
-      posthog.set_config({
+      ph.set_config({
         capture_dead_clicks: false,
         disable_session_recording: true,
       })
-      if (typeof posthog.stopSessionRecording === 'function') {
-        posthog.stopSessionRecording()
+      if (typeof ph.stopSessionRecording === 'function') {
+        ph.stopSessionRecording()
       }
     } else if (suppressRecordingAtInit) {
       // Sensitive landing: in addition to the disable flag above, issue a
@@ -690,7 +703,10 @@ if (typeof window !== 'undefined' && analyticsEnabled) {
     // may have already fired and queued their calls. Now that posthog is
     // initialized, drain the queue so those early events reach PostHog instead
     // of throwing pre-init (#129).
-    flushPostHogQueue()
+    flushPostHogQueue(ph)
+    } catch {
+      // Best-effort analytics init must never surface as an unhandled rejection.
+    }
   }
 
   // Defer PostHog init until after the page is interactive so it doesn't
@@ -729,7 +745,7 @@ function PostHogPageView() {
 
   // Handle Pageview and Conversion Catching
   useEffect(() => {
-    if (pathname && posthog) {
+    if (pathname) {
       captureSignupAttribution(pathname, searchParams)
       const normalizedPathname = normalizePagePath(pathname)
       let url = window.origin + normalizedPathname

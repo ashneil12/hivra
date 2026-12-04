@@ -158,7 +158,7 @@ describe("CommandPanel", () => {
       // Flag on + a sender → the managed Workflows list renders and the checklist
       // relabels its final step to "Run your first workflow" (not yet done).
       const runBtn = await screen.findByTestId("workflow-run-weekly-metrics-brief");
-      expect(screen.getByTestId("checklist-item:Run your first workflow")).toHaveAttribute("data-done", "false");
+      expect(await screen.findByTestId("checklist-item:Run your first workflow")).toHaveAttribute("data-done", "false");
 
       fireEvent.click(runBtn);
       expect(onRunWorkflow).toHaveBeenCalled();
@@ -259,5 +259,101 @@ describe("CommandPanel", () => {
     expect(panel).not.toHaveAttribute("data-sheet");
     expect(screen.getByTestId("command-panel-collapse")).toBeInTheDocument();
     expect(screen.queryByTestId("command-panel-console-link")).not.toBeInTheDocument();
+  });
+
+  it("preserves previously loaded digest on transient refresh failure and resets on instanceId change", async () => {
+    let failActivity = false;
+    global.fetch = jest.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/activity")) {
+        if (failActivity) return Promise.reject(new Error("transient"));
+        return Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve({
+              success: true,
+              data: {
+                state: "responding",
+                headline: "Working on quarterly report",
+                detail: "Active session in progress.",
+                lastActiveAt: null,
+                activeStreams: 1,
+                source: "webui",
+                recentSessions: [],
+                attentionItems: [],
+              },
+            }),
+        } as unknown as Response);
+      }
+      if (url.includes("/integrations")) {
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve({ data: { statuses: {} } }),
+        } as unknown as Response);
+      }
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({}) } as unknown as Response);
+    }) as unknown as typeof fetch;
+
+    const { rerender } = render(<CommandPanel instanceId="i1" instanceName="Bea" instanceStatus="running" />);
+    expect(await screen.findByText("Working on quarterly report")).toBeInTheDocument();
+
+    failActivity = true;
+    rerender(<CommandPanel instanceId="i1" instanceName="Bea" instanceStatus="restarting" />);
+    await waitFor(() => expect((global.fetch as jest.Mock).mock.calls.filter(([u]) => String(u).includes("/activity")).length).toBeGreaterThanOrEqual(2));
+    expect(screen.getByText("Working on quarterly report")).toBeInTheDocument();
+    expect(screen.queryByText("Activity unavailable")).not.toBeInTheDocument();
+
+    rerender(<CommandPanel instanceId="i2" instanceName="Cleo" instanceStatus="running" />);
+    await waitFor(() => expect(screen.queryByText("Working on quarterly report")).not.toBeInTheDocument());
+    expect(screen.queryByText("Activity unavailable")).not.toBeInTheDocument();
+  });
+
+  it("preserves connected channel statuses on transient refresh failure and allows retry", async () => {
+    let failIntegrations = false;
+    global.fetch = jest.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/activity")) {
+        return Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve({
+              success: true,
+              data: {
+                state: "idle",
+                headline: "Ready when you are",
+                detail: "Send a message in the chat to put your agent to work.",
+                lastActiveAt: null,
+                activeStreams: 0,
+                source: "webui",
+                recentSessions: [],
+                attentionItems: [],
+              },
+            }),
+        } as unknown as Response);
+      }
+      if (url.includes("/integrations")) {
+        if (failIntegrations) return Promise.reject(new Error("timeout"));
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve({ data: { statuses: { Telegram: { configured: true } } } }),
+        } as unknown as Response);
+      }
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({}) } as unknown as Response);
+    }) as unknown as typeof fetch;
+
+    const { rerender } = render(<CommandPanel instanceId="i1" instanceName="Bea" instanceStatus="running" />);
+    const toggle = await screen.findByTestId("command-panel-channels-toggle");
+    await waitFor(() => expect(toggle).toHaveTextContent(/1 connected/i));
+
+    failIntegrations = true;
+    rerender(<CommandPanel instanceId="i1" instanceName="Bea" instanceStatus="waking" />);
+    const notice = await screen.findByTestId("command-panel-channels-error");
+    expect(notice).toHaveTextContent(/Couldn't refresh channel status/i);
+    expect(toggle).toHaveTextContent(/1 connected/i);
+
+    failIntegrations = false;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.queryByTestId("command-panel-channels-error")).not.toBeInTheDocument());
+    expect(toggle).toHaveTextContent(/1 connected/i);
   });
 });

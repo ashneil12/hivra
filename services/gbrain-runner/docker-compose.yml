@@ -1,0 +1,58 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${GBRAIN_PG_DB:-gbrain}
+      POSTGRES_USER: ${GBRAIN_PG_USER:-gbrain}
+      POSTGRES_PASSWORD: ${GBRAIN_PG_PASSWORD:?Set GBRAIN_PG_PASSWORD in .env}
+    volumes:
+      - gbrain_runner_pgdata:/var/lib/postgresql/data
+    networks:
+      - gbrain_runner_internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${GBRAIN_PG_USER:-gbrain} -d ${GBRAIN_PG_DB:-gbrain}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  gbrain-runner:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      HOST: 0.0.0.0
+      PORT: 8790
+      HIVRA_GBRAIN_RUNNER_SECRET: ${HIVRA_GBRAIN_RUNNER_SECRET:?Set HIVRA_GBRAIN_RUNNER_SECRET in .env}
+      GBRAIN_DATABASE_URL: postgresql://${GBRAIN_PG_USER:-gbrain}:${GBRAIN_PG_PASSWORD:?Set GBRAIN_PG_PASSWORD in .env}@postgres:5432/${GBRAIN_PG_DB:-gbrain}
+      GBRAIN_DATA_ROOT: /var/lib/hivra-gbrain
+      GBRAIN_IDLE_TIMEOUT_MS: ${GBRAIN_IDLE_TIMEOUT_MS:-300000}
+      GBRAIN_DISABLE_UPDATE_CHECK: "1"
+      NO_UPDATE_NOTIFIER: "1"
+    ports:
+      - "127.0.0.1:${GBRAIN_RUNNER_PORT:-8790}:8790"
+    volumes:
+      - gbrain_runner_data:/var/lib/hivra-gbrain
+    networks:
+      - gbrain_runner_internal
+      - gbrain_runner_loopback
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+networks:
+  gbrain_runner_internal:
+    driver: bridge
+    internal: true
+  gbrain_runner_loopback:
+    driver: bridge
+
+volumes:
+  gbrain_runner_pgdata:
+  gbrain_runner_data:

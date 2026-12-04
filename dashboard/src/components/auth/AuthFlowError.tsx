@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect } from 'react';
-import posthog from 'posthog-js';
+import { captureExceptionClient, getPostHogSessionId } from "@/lib/telemetry/posthog-client";
 
 import { captureClientOpsEvent } from '@/lib/client/ops-events';
 
@@ -37,12 +37,12 @@ export default function AuthFlowError({
   useEffect(() => {
     const metadata = {
       digest: error.digest || null,
-      posthogSessionId: typeof posthog.get_session_id === 'function' ? posthog.get_session_id() : undefined,
+      posthogSessionId: getPostHogSessionId(),
       ...buildExceptionMetadata(error),
     };
 
-    if (typeof posthog.captureException === 'function') {
-      posthog.captureException(error, {
+    {
+      captureExceptionClient(error, {
         source: 'auth-error-boundary',
         route,
         ...metadata,

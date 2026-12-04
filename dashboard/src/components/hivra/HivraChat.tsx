@@ -9,19 +9,21 @@
 // retry and the welcome. How the chat looks lives in ./chat (the turn, the
 // work trail, the composer, the chat list), after MonoCode's transcript.
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { matchesMedia, useMediaQuery } from "@/lib/client/media-query";
-import posthog from "posthog-js";
 import { PanelLeft, Plus, RotateCcw } from "lucide-react";
 
 import { agentSleepUiEnabled } from "@/lib/hivra/agent-sleep-ui";
-import { boxChatRunEventsUrl, listBoxChatRuns, listBoxSessions, readBoxSession, stampAgentFirstUsage, stopBoxChatRun, uploadBoxFile, wakeAgent, type BoxChatRun, type BoxMessage } from "@/lib/hivra/agent-api";
+import { boxChatRunEventsUrl, listBoxChatRuns, listBoxSessions, readBoxSession, stampAgentFirstUsage, stopBoxChatRun, uploadBoxFile, wakeAgent, type BoxChatRun, type BoxMessage, type ChatWakeSource } from "@/lib/hivra/agent-api";
+import { inspectChatReadiness } from "@/lib/hivra/chat-readiness";
+import type { ChatWakeReadiness } from "@/lib/hivra/chat-wake-readiness";
 import { getGoal } from "@/lib/hivra/agent-identity";
 import { firstMessageStarters } from "@/lib/hivra/first-message-starters";
 import { startAgentWelcomeRun, isHiddenWelcomeTitle } from "@/lib/hivra/agent-welcome";
 import { getAdapter, type AgentKind, type ChatSink, type TurnOutcome } from "@/lib/hivra/agent-adapters";
 import { clientLog } from "@/lib/client/logger";
+import { useLatestRef, useManagedTimeout } from "@/hooks/primitives";
 import { captureClient } from "@/lib/telemetry/posthog-client";
 import { MemoryUsageBanner } from "@/components/memory/MemoryUsageBanner";
 import { useAgentChatListSlot } from "@/components/hivra/agent-shell/AgentChatListSlot";
@@ -152,6 +154,10 @@ export interface HivraChatProps {
  /** The computer this chat talks to, for the effort update the model picker offers (the same
  * in-place connection-service update as Manage's). Without it the picker points to Manage. */
  computerId?: string;
+ guestPaused?: boolean;
+ typingWakeGeneration?: number;
+ preWakeOnOpen?: boolean;
+ wakeReadiness?: ChatWakeReadiness;
  /** The effort update restarted the computer's connection service. */
  onConnectionServiceRestarted?: () => void;
 }
@@ -298,6 +304,7 @@ type RunStreamResult =
  | { kind: "superseded" };
 type RunFollowResult = RunStreamResult | { kind: "missing" } | { kind: "unreachable" };
 const RUN_RETRY_DELAYS_MS = [0, 1000, 2000, 4000, 8000, 15000];
+const CHAT_WAKE_RECHECK_MS = [1_000, 2_000, 4_000, 8_000, 15_000, 15_000];
 // While the computer swaps its agent CLI for the vetted version it answers a new
 // run with 503 agent_updating for a few seconds. Keep the message and send it
 // again, for about two minutes before giving up.
@@ -326,11 +333,21 @@ type TurnEnd =
  | { kind: "superseded" }
  | { kind: "aborted" }
  | { kind: "unreachable" }
+ | { kind: "wake_failed"; reason: string }
  | { kind: "refused"; status: number; reason: string };
+
+type ChatWakeResult = "ready" | Extract<TurnEnd, { kind: "superseded" | "wake_failed" }>;
+type ChatWake = {
+ controller: AbortController;
+ result: Promise<ChatWakeResult>;
+ waiting: number;
+ settled: boolean;
+};
 
 // What a reply says when its turn could not start (null: say nothing more).
 function turnFailureNote(end: TurnEnd): string | null {
  if (end.kind === "unreachable") return "⚠ Couldn't reach your agent. It may be starting up — try again in a moment.";
+ if (end.kind === "wake_failed") return "⚠ " + end.reason;
  if (end.kind === "refused") return end.reason ? "⚠ " + end.reason : "⚠ Your agent hit an error (HTTP " + end.status + "). Try again.";
  return null;
 }
@@ -381,13 +398,14 @@ function saveActiveId(boxUrl: string, id: string) {
  try { window.localStorage.setItem(keyFor(boxUrl) + "_active", id); } catch { /* ignore */ }
 }
 
-export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "claude", storageKey, token, goal, context, firstTask, emoji, instanceId, modelLabel, computerId, onConnectionServiceRestarted }: HivraChatProps) {
+export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "claude", storageKey, token, goal, context, firstTask, emoji, instanceId, modelLabel, computerId, guestPaused, typingWakeGeneration, preWakeOnOpen, wakeReadiness, onConnectionServiceRestarted }: HivraChatProps) {
  const skey = storageKey || boxUrl;
+ const retainAcrossSleep = guestPaused !== undefined;
+ const preWakeOnTyping = typingWakeGeneration !== undefined;
  // What the composer's pickers change on the computer: its model, its effort
  // levels and its access. The effort picked is sent with each turn.
- const controls = useBoxChatControls({ boxUrl, token, agentKind, storageKey: skey, modelLocked: Boolean((modelLabel || "").trim()), lockedModelName: (modelLabel || "").trim(), computerId, onConnectionServiceRestarted });
- const effortRef = useRef<string | null>(null);
- useEffect(() => { effortRef.current = controls.effort; }, [controls.effort]);
+ const controls = useBoxChatControls({ boxUrl, token, agentKind, storageKey: skey, modelLocked: Boolean((modelLabel || "").trim()), lockedModelName: (modelLabel || "").trim(), computerId, guestPaused, onConnectionServiceRestarted });
+  const effortRef = useLatestRef<string | null>(controls.effort);
  // The model name to surface in the composer. Falls back to the agent's CLI
  // default when no explicit override is wired (e.g. native Claude Code).
  const shownModel = (modelLabel || "").trim() || (agentKind === "claude" ? "Claude Code (default)" : `${agentName} (default)`);
@@ -411,8 +429,7 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  // in order, once the reply ends; Stop pauses the conversation's queue.
  const [queues, setQueues] = useState<Record<string, QueuedMessage[]>>({});
  const [pausedQueues, setPausedQueues] = useState<ReadonlySet<string>>(() => new Set());
- const queuesRef = useRef(queues);
- useEffect(() => { queuesRef.current = queues; }, [queues]);
+  const queuesRef = useLatestRef(queues);
  const setQueuePaused = useCallback((sessionId: string, paused: boolean) => {
  setPausedQueues((prev) => {
  if (prev.has(sessionId) === paused) return prev;
@@ -423,8 +440,7 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  }, []);
  const [boxHistoryChecked, setBoxHistoryChecked] = useState(false);
  const [hasBoxHistory, setHasBoxHistory] = useState(false);
- const hasBoxHistoryRef = useRef(false);
- useEffect(() => { hasBoxHistoryRef.current = hasBoxHistory; }, [hasBoxHistory]);
+  const hasBoxHistoryRef = useLatestRef(hasBoxHistory);
  // What the computer's run list says about the first-contact welcome: nothing
  // yet ("pending"), no welcome run ("none"), or one started elsewhere ("seen").
  const [welcomeOnBox, setWelcomeOnBox] = useState<"pending" | "none" | "seen">("pending");
@@ -443,6 +459,24 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  // Aborts this page's connection to a session's in-flight turn. The run itself
  // is detached on the box: only an explicit Stop (runRef's id) ends it.
  const abortRef = useRef(new Map<string, AbortController>());
+ const chatWakeRef = useRef<ChatWake | null>(null);
+ const typedWakeRef = useRef(false);
+ const guestPausedRef = useRef(guestPaused);
+ const sleepGenerationRef = useRef(typingWakeGeneration);
+ useLayoutEffect(() => () => {
+ chatWakeRef.current?.controller.abort();
+ chatWakeRef.current = null;
+ typedWakeRef.current = false;
+ }, [wakeReadiness, token]);
+ useEffect(() => {
+ guestPausedRef.current = guestPaused;
+ const newSleep = typingWakeGeneration !== undefined && sleepGenerationRef.current !== typingWakeGeneration;
+ if (newSleep) sleepGenerationRef.current = typingWakeGeneration;
+ if (!guestPaused || (!wakeReadiness && newSleep)) {
+ typedWakeRef.current = false;
+ if (chatWakeRef.current?.settled) chatWakeRef.current = null;
+ }
+ }, [guestPaused, typingWakeGeneration, wakeReadiness]);
  // The box run id of each session's in-flight turn, for Stop.
  const runRef = useRef(new Map<string, string>());
  // Set once the box has shown it runs turns detached (a `_run` line or a run list).
@@ -547,6 +581,9 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  useEffect(() => {
  const abortAll = () => {
  requestGenerationRef.current += 1;
+ chatWakeRef.current?.controller.abort();
+ chatWakeRef.current = null;
+ typedWakeRef.current = false;
  const controllers = [...abortRef.current.values()];
  abortRef.current.clear();
  for (const controller of controllers) controller.abort();
@@ -597,7 +634,7 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  }, [agentKind, boxUrl, changeAttachments, token]);
  // Files come one after another (a multi-file pick or a drop), each in turn.
  const uploadAttachment = useCallback((file: File) => {
- if (!token) return;
+ if (!token || guestPaused) return;
  uploadCountRef.current += 1;
  setUploading(true);
  uploadChainRef.current = uploadChainRef.current
@@ -607,7 +644,7 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  uploadCountRef.current -= 1;
  if (uploadCountRef.current === 0) setUploading(false);
  });
- }, [token, uploadOne]);
+ }, [guestPaused, token, uploadOne]);
  const removeAttachment = useCallback((path: string) => {
  releasePreviews(attachmentsRef.current.filter((x) => x.path === path));
  changeAttachments((prev) => prev.filter((x) => x.path !== path));
@@ -615,7 +652,7 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  // Files dropped anywhere on the chat attach to the composer.
  const columnRef = useRef<HTMLDivElement>(null);
  const rootRef = useRef<HTMLDivElement>(null);
- const fileDrag = useFileDrop({ root: columnRef, enabled: Boolean(token), onFiles: (files) => files.forEach(uploadAttachment) });
+ const fileDrag = useFileDrop({ root: columnRef, enabled: Boolean(token) && !guestPaused, onFiles: (files) => files.forEach(uploadAttachment) });
 
  // Load persisted sessions for this box (or start fresh), and re-open whichever
  // chat was active last time (falls back to the newest).
@@ -638,24 +675,28 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  setInput(window.localStorage.getItem(draftKey(skey, activeId)) || "");
  } catch { /* storage disabled */ }
  }, [activeId, skey]);
- // …and persist it (debounced) as the user types.
- const draftTimerRef = useRef<number | null>(null);
- useEffect(() => {
- if (!activeId) return;
- if (draftTimerRef.current) window.clearTimeout(draftTimerRef.current);
- draftTimerRef.current = window.setTimeout(() => {
+ const changeDraft = useCallback((draft: string) => {
+ setInput(draft);
+ if (!retainAcrossSleep || !activeId) return;
  try {
  const k = draftKey(skey, activeId);
- if (input) window.localStorage.setItem(k, input);
+ if (draft) window.localStorage.setItem(k, draft);
  else window.localStorage.removeItem(k);
  } catch { /* storage disabled */ }
- }, 400);
- return () => { if (draftTimerRef.current) window.clearTimeout(draftTimerRef.current); };
- }, [input, activeId, skey]);
+ }, [activeId, retainAcrossSleep, skey]);
+  useManagedTimeout(() => {
+    if (!activeId) return;
+    try {
+      const k = draftKey(skey, activeId);
+      if (input) window.localStorage.setItem(k, input);
+      else window.localStorage.removeItem(k);
+    } catch { /* storage disabled */ }
+  }, activeId ? 400 : null, `${skey}:${activeId}:${input}`);
 
  // Pull the box's REAL session history (the VM's own session store) and merge
  // it into the sidebar as stubs; each stub's messages load lazily on click.
  useEffect(() => {
+ if (guestPaused) return;
  let cancelled = false;
  setBoxHistoryChecked(false);
  setHasBoxHistory(false);
@@ -675,13 +716,14 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  });
  };
  void pull();
+ if (retainAcrossSleep) return () => { cancelled = true; };
  const onFocus = () => void pull();
  window.addEventListener("focus", onFocus);
  return () => {
  cancelled = true;
  window.removeEventListener("focus", onFocus);
  };
- }, [boxUrl, token]);
+ }, [boxUrl, guestPaused, retainAcrossSleep, token]);
 
  useEffect(() => {
  activeIdRef.current = activeId;
@@ -711,12 +753,8 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  // Leaving must not lose a reply's run id inside the save debounce: the next
  // visit uses it to pick the still-running reply back up. Closing the tab fires
  // pagehide; in-app navigation only unmounts the chat.
- const sessionsRef = useRef<Session[]>(sessions);
- const sessionsKeyRef = useRef<string | null>(null);
- useEffect(() => {
- sessionsRef.current = sessions;
- sessionsKeyRef.current = loadedKey;
- }, [sessions, loadedKey]);
+  const sessionsRef = useLatestRef<Session[]>(sessions);
+  const sessionsKeyRef = useLatestRef<string | null>(loadedKey);
  useEffect(() => {
  const flush = () => {
  if (sessionsKeyRef.current === skey) saveSessions(skey, sessionsRef.current);
@@ -726,7 +764,7 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  window.removeEventListener("pagehide", flush);
  flush();
  };
- }, [skey]);
+ }, [skey, sessionsKeyRef, sessionsRef]);
 
  const active = useMemo(() => sessions.find((s) => s.id === activeId) || sessions[0], [sessions, activeId]);
 
@@ -738,13 +776,13 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  setActiveId(s.id);
  if (matchesMedia(NARROW_QUERY)) setShowRail(false);
  onChatOpened?.();
- if (s.claudeSessionId && !s.loaded && s.messages.length === 0) {
+ if (!guestPaused && s.claudeSessionId && !s.loaded && s.messages.length === 0) {
  void readBoxSession(boxUrl, s.claudeSessionId, token).then((msgs) => {
  setSessions((prev) => prev.map((x) => (x.id === s.id && !x.loaded ? { ...x, messages: boxHistoryToChat(msgs), loaded: true } : x)));
  });
  }
  },
- [boxUrl, onChatOpened, token],
+ [boxUrl, guestPaused, onChatOpened, token],
  );
 
  // Smart autoscroll: follow the stream only while the user is at the bottom.
@@ -1024,18 +1062,112 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  [agentKind, setSessionBusy],
  );
 
+ const wakeChatGuest = useCallback(async (wakeId: string, caller: AbortSignal, source: ChatWakeSource): Promise<ChatWakeResult> => {
+ let failure: Extract<ChatWakeResult, { kind: "wake_failed" }> | undefined;
+ const inspect = async (signal: AbortSignal) => {
+ for (let step = 0; ; step++) {
+ const woke = await wakeAgent(wakeId, signal, source);
+ if (signal.aborted) return "unavailable" as const;
+ if (woke.state === "failed") {
+ failure = { kind: "wake_failed", reason: woke.message };
+ return "unavailable" as const;
+ }
+ if (woke.state === "awake") break;
+ if (step >= CHAT_WAKE_RECHECK_MS.length) {
+ failure = { kind: "wake_failed", reason: "Your computer is still waking. Try sending again in a moment." };
+ return "unavailable" as const;
+ }
+ await waitUnlessAborted(CHAT_WAKE_RECHECK_MS[step], signal);
+ if (signal.aborted) return "unavailable" as const;
+ }
+ const kind = agentKind === "codex" ? "codex" : "claude-code";
+ return wakeReadiness ? inspectChatReadiness(boxUrl, kind, token, signal) : inspectChatReadiness(boxUrl, kind, token);
+ };
+ const { result, signal } = wakeReadiness?.start(caller, inspect) ?? { result: inspect(caller), signal: caller };
+ const readiness = await result;
+ if (caller.aborted || signal.aborted) return { kind: "superseded" };
+ return readiness === "native_connected" || readiness === "provider_configured"
+ ? "ready"
+ : failure ?? { kind: "wake_failed", reason: "Your computer woke up, but chat isn’t ready. Try again once it’s connected." };
+ }, [agentKind, boxUrl, token, wakeReadiness]);
+
+ const startSharedWake = useCallback((wakeId: string, source: ChatWakeSource) => {
+ if (chatWakeRef.current) return chatWakeRef.current;
+ const controller = new AbortController();
+ const wake: ChatWake = {
+ controller,
+ waiting: 0,
+ settled: false,
+ result: wakeChatGuest(wakeId, controller.signal, source).then((result) => {
+ wake.settled = true;
+ if (chatWakeRef.current === wake && (result !== "ready" || !guestPausedRef.current)) chatWakeRef.current = null;
+ return result;
+ }),
+ };
+ chatWakeRef.current = wake;
+ return wake;
+ }, [wakeChatGuest]);
+
+ useEffect(() => {
+ const wakeId = computerId || instanceId;
+ if (!wakeId || !preWakeOnOpen || !preWakeOnTyping || !guestPaused || !wakeReadiness || !agentSleepUiEnabled()) return;
+ const wakeOnVisible = () => {
+ if (document.visibilityState !== "visible" || typedWakeRef.current) return;
+ typedWakeRef.current = true;
+ startSharedWake(wakeId, "chat-open");
+ };
+ wakeOnVisible();
+ document.addEventListener("visibilitychange", wakeOnVisible);
+ return () => document.removeEventListener("visibilitychange", wakeOnVisible);
+ }, [computerId, guestPaused, instanceId, preWakeOnOpen, preWakeOnTyping, startSharedWake, wakeReadiness]);
+
+ const preWake = useCallback((event: FormEvent<HTMLTextAreaElement>) => {
+ const inputType = (event.nativeEvent as InputEvent).inputType;
+ if (!event.isTrusted || (inputType !== "insertText" && inputType !== "insertCompositionText")
+ || !event.currentTarget.value.trim() || !preWakeOnTyping || !guestPaused || typedWakeRef.current || !agentSleepUiEnabled()) return;
+ const wakeId = computerId || instanceId;
+ if (!wakeId || !activeIdRef.current) return;
+ typedWakeRef.current = true;
+ startSharedWake(wakeId, "chat-typing");
+ }, [computerId, guestPaused, instanceId, preWakeOnTyping, startSharedWake]);
+
  // Carry a turn from its POST to its end, writing into the reply `runId` names.
  // The box runs the turn detached, so a stream that drops mid-turn re-attaches
  // through the run's log. A normal send and the first-contact welcome share
  // this path; each words its own failure to start.
  const driveTurn = useCallback(
- async (sessionId: string, runId: string, turn: TurnHandle, post: (signal: AbortSignal) => Promise<Response>, onAccepted?: () => void): Promise<TurnEnd> => {
+ async (sessionId: string, runId: string, turn: TurnHandle, post: (signal: AbortSignal) => Promise<Response>, onAccepted?: () => void, wakeBeforePost = false): Promise<TurnEnd> => {
  let resp: Response;
  let updatingDetail: { error?: unknown } | null = null;
  // A computer that was asleep when the message went out answers nothing (or
  // 503). Wake it and send again, once. Only where sleep is switched on.
  const wakeId = agentSleepUiEnabled() ? (computerId || instanceId || "") : "";
  let wakeTried = false;
+ const pendingWake = onAccepted ? chatWakeRef.current : null;
+ if ((wakeBeforePost || pendingWake) && wakeId) {
+ wakeTried = true;
+ const signal = turn.controller.signal;
+ updateRunMessage(sessionId, runId, (m) => ({ ...m, pending: "Waking up your agent. Your message will send in a moment." }));
+ const shared = pendingWake ?? (preWakeOnTyping || wakeReadiness ? startSharedWake(wakeId, "chat") : null);
+ let ready: ChatWakeResult;
+ if (shared) {
+ typedWakeRef.current = true;
+ shared.waiting++;
+ const cancelWake = () => {
+ if (--shared.waiting || shared.settled) return;
+ if (chatWakeRef.current === shared) chatWakeRef.current = null;
+ shared.controller.abort();
+ };
+ signal.addEventListener("abort", cancelWake, { once: true });
+ try { ready = await shared.result; }
+ finally {
+ signal.removeEventListener("abort", cancelWake);
+ if (!signal.aborted) shared.waiting--;
+ }
+ } else ready = await wakeChatGuest(wakeId, signal, "chat");
+ if (!turn.isCurrent() || signal.aborted || shared?.controller.signal.aborted) return { kind: "superseded" };
+ if (ready !== "ready") return ready;
+ }
  const wakeThenRetry = async (): Promise<boolean> => {
  wakeTried = true;
  updateRunMessage(sessionId, runId, (m) => ({ ...m, pending: "Waking up your agent. Your message will send in a moment." }));
@@ -1052,7 +1184,7 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  // User stops invalidate the turn before aborting. Any current failure
  // here is an unexpected transport error.
  if ((e as Error).name === "AbortError") return { kind: "aborted" };
- if (wakeId && !wakeTried && await wakeThenRetry()) continue;
+ if (!wakeReadiness && wakeId && !wakeTried && await wakeThenRetry()) continue;
  if (!turn.isCurrent()) return { kind: "superseded" };
  // The request may have reached the box before the connection failed.
  const recovered = await followRun(sessionId, runId, turn.isCurrent, turn.controller.signal, 2);
@@ -1067,9 +1199,9 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  // (the same runId, so a retry can never start it twice) and goes out again.
  const detail = (await resp.json().catch(() => null)) as { error?: unknown; code?: unknown } | null;
  if (!turn.isCurrent()) return { kind: "superseded" };
- if (detail?.code !== "agent_updating" && wakeId && !wakeTried && await wakeThenRetry()) continue;
+ if (!wakeReadiness && detail?.code !== "agent_updating" && wakeId && !wakeTried && await wakeThenRetry()) continue;
  if (!turn.isCurrent()) return { kind: "superseded" };
- if (detail?.code !== "agent_updating" || attempt >= AGENT_UPDATING_RETRY_MS.length) { updatingDetail = detail; break; }
+ if (wakeReadiness || detail?.code !== "agent_updating" || attempt >= AGENT_UPDATING_RETRY_MS.length) { updatingDetail = detail; break; }
  const cli = agentKind === "codex" ? "Codex" : "Claude Code";
  updateRunMessage(sessionId, runId, (m) => ({ ...m, pending: `Your computer is updating ${cli} to a new version. Your message will send in a moment.` }));
  await waitUnlessAborted(AGENT_UPDATING_RETRY_MS[attempt], turn.controller.signal);
@@ -1098,7 +1230,7 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  else updateRunMessage(sessionId, runId, (m) => ({ ...m, streaming: false, outcome: "error" }));
  return { kind: "settled" };
  },
- [agentKind, computerId, finalizeRun, followRun, instanceId, readRunStream, updateRunMessage],
+ [agentKind, computerId, finalizeRun, followRun, instanceId, preWakeOnTyping, readRunStream, startSharedWake, updateRunMessage, wakeChatGuest, wakeReadiness],
  );
 
  // `from` names a queued message going out: it goes to its own conversation with
@@ -1157,7 +1289,7 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  if (!window.localStorage.getItem(firstMessageKey)) {
  window.localStorage.setItem(firstMessageKey, "1");
  void stampAgentFirstUsage(skey);
- posthog.capture("agent_first_message_sent", {
+ captureClient("agent_first_message_sent", {
  box_id: skey,
  agent_kind: agentKind,
  lane: "hivra",
@@ -1169,13 +1301,14 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  }
  };
 
- const end = await driveTurn(sessionId, runId, turn, post, onAccepted);
+ const end = await driveTurn(sessionId, runId, turn, post, onAccepted, guestPaused);
  if (end.kind === "superseded") return;
  if (end.kind === "aborted") {
  updateRunMessage(sessionId, runId, (m) => ({ ...m, streaming: false, outcome: "error" }));
  } else if (end.kind !== "settled") {
  const note = turnFailureNote(end) ?? "";
- updateRunMessage(sessionId, runId, (m) => ({ ...m, text: note, streaming: false, outcome: "error" }));
+ updateRunMessage(sessionId, runId, (m) => ({ ...m, text: note, pending: undefined, streaming: false, outcome: "error" }));
+ if (end.kind === "wake_failed" && !from && activeIdRef.current === sessionId) setInput((draft) => draft || raw);
  setLastFailed(sessionId, text);
  }
  // A turn that could not start holds back what was queued behind it.
@@ -1183,7 +1316,7 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  turn.finish();
  if (end.kind === "settled") followIfOpen();
  },
- [agentKind, beginTurn, boxUrl, changeAttachments, driveTurn, releasePreviews, scrollDown, setLastFailed, setQueuePaused, updateSession, updateRunMessage, token, skey],
+ [agentKind, beginTurn, boxUrl, changeAttachments, driveTurn, effortRef, guestPaused, queuesRef, releasePreviews, scrollDown, sessionsRef, setLastFailed, setQueuePaused, updateSession, updateRunMessage, token, skey],
  );
 
  // Take back a welcome reply that never got going: the chat falls back to the
@@ -1261,15 +1394,15 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  turn.finish();
  if (activeIdRef.current === sessionId) scrollDown();
  });
- }, [agentKind, agentName, beginTurn, boxUrl, context, driveTurn, firstTask, goal, retractWelcome, scrollDown, skey, token, updateRunMessage, updateSession]);
+ }, [agentKind, agentName, beginTurn, boxUrl, context, driveTurn, firstTask, goal, retractWelcome, scrollDown, skey, token, updateRunMessage, updateSession, sessionsRef]);
 
  // The welcome starts once per computer, only once the chat knows it is new:
  // no conversation on the computer or in this browser, and no welcome in the
  // computer's run list (started on another device or in another view).
  const anyChatStarted = useMemo(() => sessions.some((s) => s.messages.length > 0 || Boolean(s.claudeSessionId)), [sessions]);
  useEffect(() => {
- if (loadedKey !== skey || !boxHistoryChecked || hasBoxHistory || welcomeOnBox !== "none") return;
- if (anyBusy || autoWelcomeAttemptedRef.current || anyChatStarted || !active) return;
+ if (guestPaused || loadedKey !== skey || !boxHistoryChecked || hasBoxHistory || welcomeOnBox !== "none") return;
+ if ((retainAcrossSleep && input.trim()) || anyBusy || autoWelcomeAttemptedRef.current || anyChatStarted || !active) return;
  if (readWelcomed(skey)) return;
  autoWelcomeAttemptedRef.current = true;
  // Fire the activation event once per box (the flag above makes this run at
@@ -1286,7 +1419,7 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  // Best-effort analytics only.
  }
  startWelcome(active.id, false);
- }, [active, agentKind, anyBusy, anyChatStarted, boxHistoryChecked, firstTask, hasBoxHistory, loadedKey, skey, startWelcome, welcomeOnBox]);
+ }, [active, agentKind, anyBusy, anyChatStarted, boxHistoryChecked, firstTask, guestPaused, hasBoxHistory, input, loadedKey, retainAcrossSleep, skey, startWelcome, welcomeOnBox]);
 
  // Stop a session's in-flight turn. The box keeps a detached run going without
  // this page, so Stop asks the box to end it; aborting the fetch also stops
@@ -1299,7 +1432,7 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  abortRef.current.delete(sessionId);
  runRef.current.delete(sessionId);
  turnStateRef.current.delete(sessionId);
- if (runId) {
+ if (runId && !guestPaused) {
  void stopBoxChatRun(boxUrl, runId, token).then((stopped) => {
  if (!stopped && runsSupportedRef.current) {
  clientLog.warn("chat run stop was not confirmed by the computer", { source: "hivra-chat", failureType: "hivra_chat_run_stop_unconfirmed", agentKind });
@@ -1314,7 +1447,7 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  // Stopping a reply must not start the next queued message on its own.
  if ((queuesRef.current[sessionId]?.length ?? 0) > 0) setQueuePaused(sessionId, true);
  setSessionBusy(sessionId, false);
- }, [agentKind, boxUrl, setQueuePaused, setSessionBusy, token, updateSession]);
+ }, [agentKind, boxUrl, guestPaused, setQueuePaused, setSessionBusy, token, updateSession, queuesRef]);
 
  // A reply whose run the computer has no log of. A welcome with no sign it
  // ever started never reached the computer (a reload while the computer was
@@ -1334,7 +1467,7 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  }
  }
  updateRunMessage(sessionId, runId, settleMissingRun);
- }, [agentKind, retractWelcome, updateRunMessage]);
+ }, [agentKind, retractWelcome, updateRunMessage, hasBoxHistoryRef, sessionsRef]);
 
  // Pick a reply back up from the box: follow it live if it is still running,
  // or rebuild it from the run's log if it finished while this page was away.
@@ -1417,7 +1550,7 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  setSessions((prev) => [created, ...prev.filter((s) => s.id === activeIdRef.current || !isUnopenedStubOf(s, run.agentSessionId))]);
  }
  void resumeRun(sessionId, run.runId);
- }, [boxUrl, resumeRun, token, updateSession]);
+ }, [boxUrl, resumeRun, token, updateSession, sessionsRef]);
 
  // When the chat opens or comes back into view, catch up with the box: replies
  // this page last saw unfinished (tab closed, laptop asleep, network lost) are
@@ -1459,7 +1592,7 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  } finally {
  if (resumingRef.current === generation) resumingRef.current = null;
  }
- }, [adoptRun, boxUrl, resumeRun, skey, token]);
+ }, [adoptRun, boxUrl, resumeRun, skey, token, sessionsRef]);
 
  // A reply whose run log aged out ("unknown") is complete in the box's own
  // history of the conversation: show that history in place of this chat's copy.
@@ -1477,10 +1610,11 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  if (abortRef.current.has(sessionId)) return;
  setSessions((prev) => prev.map((s) => (s.id === sessionId ? { ...s, messages: boxHistoryToChat(msgs), loaded: true } : s)));
  });
- }, [agentKind, boxUrl, token]);
+ }, [agentKind, boxUrl, token, sessionsRef]);
  useEffect(() => {
- if (loadedKey !== skey) return;
+ if (guestPaused || loadedKey !== skey) return;
  void resumeDetachedRuns();
+ if (retainAcrossSleep) return;
  const onWake = () => {
  if (document.visibilityState !== "hidden") void resumeDetachedRuns();
  };
@@ -1492,7 +1626,7 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  window.removeEventListener("online", onWake);
  document.removeEventListener("visibilitychange", onWake);
  };
- }, [loadedKey, resumeDetachedRuns, skey]);
+ }, [guestPaused, loadedKey, resumeDetachedRuns, retainAcrossSleep, skey]);
  const stop = useCallback(() => stopSession(activeIdRef.current), [stopSession]);
 
  // Send what was typed: now, or, while the agent is working, into the queue.
@@ -1517,7 +1651,7 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  const rest = (queuesRef.current[sessionId] ?? []).filter((q) => q.id !== id);
  setQueues((prev) => ({ ...prev, [sessionId]: rest }));
  if (rest.length === 0) setQueuePaused(sessionId, false);
- }, [setQueuePaused]);
+ }, [setQueuePaused, queuesRef]);
  const editQueued = useCallback((id: string, text: string) => {
  const sessionId = activeIdRef.current;
  setQueues((prev) => ({ ...prev, [sessionId]: (prev[sessionId] ?? []).map((q) => (q.id === id ? { ...q, text: text.trim() } : q)) }));
@@ -1525,14 +1659,14 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  const resumeQueue = useCallback(() => setQueuePaused(activeIdRef.current, false), [setQueuePaused]);
  // The next queued message goes out once its conversation's reply is over.
  useEffect(() => {
- if (loadedKey !== skey) return;
+ if (guestPaused || loadedKey !== skey) return;
  for (const [sessionId, items] of Object.entries(queues)) {
  if (items.length === 0 || pausedQueues.has(sessionId) || busyIds.has(sessionId) || abortRef.current.has(sessionId)) continue;
  const [next, ...rest] = items;
  setQueues((prev) => ({ ...prev, [sessionId]: rest }));
  void send(next.text, { sessionId, images: next.attachments.map((a) => a.path) });
  }
- }, [busyIds, loadedKey, pausedQueues, queues, send, skey]);
+ }, [busyIds, guestPaused, loadedKey, pausedQueues, queues, send, skey]);
  const openQueue = queues[activeId] ?? [];
 
  // Record a thumbs up/down on an assistant message and fire the funnel event.
@@ -1610,7 +1744,7 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  return next.length ? next : [fallback];
  });
  },
- [boxUrl, setLastFailed, setQueuePaused, stopSession, token],
+ [boxUrl, sessionsRef, setLastFailed, setQueuePaused, stopSession, token],
  );
 
  // Deleting has no undo, so it takes two taps: the first arms a red
@@ -1788,7 +1922,8 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  <ChatComposer
  agentName={agentName}
  input={input}
- onInputChange={setInput}
+ onInputChange={changeDraft}
+ onInput={preWakeOnTyping ? preWake : undefined}
  onSend={submit}
  onStop={stop}
  busy={busy}
@@ -1803,7 +1938,7 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  onQueueEdit={editQueued}
  onQueueResume={resumeQueue}
  fileDrag={fileDrag}
- canUpload={Boolean(token)}
+ canUpload={Boolean(token) && !guestPaused}
  attachments={attachments}
  onRemoveAttachment={removeAttachment}
  uploading={uploading}
@@ -1812,6 +1947,7 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  textareaRef={composerRef}
  dockRef={composerDockRef}
  >
+ {guestPaused && !busy ? <p role="status" className={chatStyles.retryRow}>{preWakeOnOpen ? "You can start typing now." : "Sending a message will wake your computer."}</p> : null}
  {showLatest && messages.length > 0 ? (
  <JumpToLatest
  onJump={() => {

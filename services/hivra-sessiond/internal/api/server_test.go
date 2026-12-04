@@ -1,0 +1,126 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ashneil12/hivra/services/hivra-sessiond/internal/session"
+)
+
+func TestUnixSocketAPIAndSelfDocumentation(t *testing.T) {
+	tmp, err := os.MkdirTemp("/tmp", "hs-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(tmp)
+	sock := filepath.Join(tmp, "s.sock")
+	mgr := session.NewManager(session.ManagerConfig{ComputerID: "computer:api-test", SocketPath: sock})
+	srv := NewServer(mgr, sock, "", nil)
+
+	go func() { _ = srv.ServeUnix() }()
+	defer func() { _ = srv.Shutdown(context.Background()) }()
+
+	client := &http.Client{
+		Transport: &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, "unix", sock)
+			},
+		},
+	}
+
+	// Wait for socket ready
+	var healthy bool
+	for i := 0; i < 30; i++ {
+		resp, err := client.Get("http://hivra/v1/health")
+		if err == nil && resp.StatusCode == 200 {
+			resp.Body.Close()
+			healthy = true
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !healthy {
+		t.Fatal("unix socket server did not become healthy")
+	}
+
+	// Self-describing API: describe session.run
+	descResp, err := client.Get("http://hivra/v1/api/describe?method=session.run")
+	if err != nil || descResp.StatusCode != 200 {
+		t.Fatalf("describe failed: err=%v resp=%v", err, descResp)
+	}
+	descResp.Body.Close()
+
+	// Strict additionalProperties check rejects misspelled argument
+	badBody, _ := json.Marshal(CallRequest{Method: "block.set_label", Params: map[string]any{"lable": "typo"}})
+	badResp, err := client.Post("http://hivra/v1/api/call", "application/json", bytes.NewReader(badBody))
+	if err != nil || badResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 on misspelled arg, got err=%v status=%d", err, badResp.StatusCode)
+	}
+	badResp.Body.Close()
+
+	// Create session running a real command, wait for exit, capture output
+	createBody, _ := json.Marshal(CallRequest{
+		Method: "session.create",
+		Params: map[string]any{
+			"label":   "demo",
+			"command": []any{"/bin/sh", "-c", "echo HIVRA_API_OK"},
+			"shell":   "none",
+		},
+	})
+	resp, err := client.Post("http://hivra/v1/api/call", "application/json", bytes.NewReader(createBody))
+	if err != nil || resp.StatusCode != 200 {
+		t.Fatalf("session.create failed: err=%v status=%v", err, resp)
+	}
+	var cr CallResponse
+	_ = json.NewDecoder(resp.Body).Decode(&cr)
+	resp.Body.Close()
+	resMap := cr.Result.(map[string]any)
+	blkID := resMap["block_id"].(string)
+
+	waitBody, _ := json.Marshal(CallRequest{Method: "block.wait", Params: map[string]any{"block_id": blkID}})
+	wResp, err := client.Post("http://hivra/v1/api/call", "application/json", bytes.NewReader(waitBody))
+	if err != nil || wResp.StatusCode != 200 {
+		t.Fatalf("block.wait failed: %v", err)
+	}
+	wResp.Body.Close()
+
+	capBody, _ := json.Marshal(CallRequest{Method: "block.capture", Params: map[string]any{"block_id": blkID, "trim": true}})
+	cResp, err := client.Post("http://hivra/v1/api/call", "application/json", bytes.NewReader(capBody))
+	if err != nil || cResp.StatusCode != 200 {
+		t.Fatalf("block.capture failed: %v", err)
+	}
+	var capCR CallResponse
+	_ = json.NewDecoder(cResp.Body).Decode(&capCR)
+	cResp.Body.Close()
+	content := capCR.Result.(map[string]any)["content"].(string)
+	if !strings.Contains(content, "HIVRA_API_OK") {
+		t.Fatalf("expected HIVRA_API_OK in captured screen, got %q", content)
+	}
+
+	// Security regression: file.read outside allowed workspace roots (e.g. /etc/passwd) MUST return 403
+	travBody, _ := json.Marshal(CallRequest{Method: "file.read", Params: map[string]any{"path": "/etc/passwd"}})
+	travResp, err := client.Post("http://hivra/v1/api/call", "application/json", bytes.NewReader(travBody))
+	if err != nil || travResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for out-of-root file.read, got err=%v status=%v", err, travResp.StatusCode)
+	}
+	travResp.Body.Close()
+
+	// Security regression: observe tier header MUST reject mutating block.write with 403
+	writeReqBody, _ := json.Marshal(CallRequest{Method: "block.write", Params: map[string]any{"block_id": blkID, "data": "x"}})
+	req, _ := http.NewRequest(http.MethodPost, "http://hivra/v1/api/call", bytes.NewReader(writeReqBody))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Hivra-Agent-Tier", "observe")
+	obsResp, err := client.Do(req)
+	if err != nil || obsResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for observe-tier block.write, got err=%v status=%v", err, obsResp.StatusCode)
+	}
+	obsResp.Body.Close()
+}

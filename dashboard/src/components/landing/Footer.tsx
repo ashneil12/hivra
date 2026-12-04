@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { ArrowUpRight } from "lucide-react";
-import { getDesktopDownloads, PUBLIC_PROJECT_LINKS } from "@/lib/public-project-links";
+import { getDesktopDownloads, getPublishedDesktopPlatforms, PUBLIC_PROJECT_LINKS } from "@/lib/public-project-links";
 import PublicLink, { LITEPAPER_HREF } from "../public-site/PublicLink";
 import { SHOW_FOUNDER_SECTION } from "./home/content";
 import styles from "../public-site/public-site.module.css";
@@ -40,7 +40,9 @@ const COLUMNS = [
 ];
 
 export default function Footer({ tokenSurfaces = false, freePlanClosed = false }: { tokenSurfaces?: boolean; freePlanClosed?: boolean } = {}) {
-  const mac = getDesktopDownloads().macos;
+  const downloads = getDesktopDownloads();
+  const published = getPublishedDesktopPlatforms(downloads);
+  const macOnly = published.length === 1 && published[0] === "macos";
   return (
     <footer className={styles.footer} data-public-footer>
       <div className={`${styles.footerTop} ${styles.footerCompact}`}>
@@ -54,12 +56,23 @@ export default function Footer({ tokenSurfaces = false, freePlanClosed = false }
             <nav key={column.title} aria-label={column.title}>
               <h2>{column.title}</h2>
               {column.links.map(({ label, href }) => {
-                const destination = href === "/download" ? mac.href : href;
+                let destination: string | null = href;
+                let linkLabel = label;
+                if (href === "/download") {
+                  if (published.length === 0) return null;
+                  if (macOnly) {
+                    destination = downloads.macos.href;
+                    linkLabel = "Download for Mac";
+                  } else {
+                    destination = "/download";
+                    linkLabel = "Download desktop app";
+                  }
+                }
                 if (!destination) return null;
                 const external = destination.startsWith("https://");
                 return (
                   <PublicLink key={href} href={destination} {...(external ? { target: "_blank", rel: "noopener noreferrer" } : {})}>
-                    {label}{external && <ArrowUpRight size={13} strokeWidth={1.5} aria-hidden="true" />}
+                    {linkLabel}{external && <ArrowUpRight size={13} strokeWidth={1.5} aria-hidden="true" />}
                   </PublicLink>
                 );
               })}

@@ -111,7 +111,7 @@ describe("PostHogIdentify identity stitching", () => {
     // Identify/reset/capture go through the init-safe client wrapper, which
     // queues until init flushes the queue. jsdom never runs the deferred init,
     // so mark PostHog ready here to mirror a completed init.
-    flushPostHogQueue();
+    flushPostHogQueue((jest.requireMock("posthog-js") as { default: unknown }).default as never);
   });
 
   it("does NOT reset an anonymous pre-auth visitor (the stitch fix)", () => {

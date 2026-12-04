@@ -1,0 +1,134 @@
+{
+  "slug": "clawmax",
+  "checkedAt": "2026-12-02T23:34:41.318Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Maximilien-ai/clawmax is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "Maximilien-ai/clawmax",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/maximilien-ai/clawmax-dashboard:v1.9.9 linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/maximilien-ai/clawmax-dashboard:v1.9.9",
+        "digest": "sha256:6493771e2fb5eb338560e2870a668dd8512b0e60b92d91b7a03259aa8d37835e",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 10s",
+      "evidence": {
+        "container": "hivra-verify-clawmax-xhemhh",
+        "hostPort": 3969,
+        "image": "ghcr.io/maximilien-ai/clawmax-dashboard:v1.9.9",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-clawmax-xhemhh",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3969:3001",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-clawmax-xhemhh-data:/data",
+          "ghcr.io/maximilien-ai/clawmax-dashboard:v1.9.9"
+        ],
+        "pullStdout": "l complete\n8ebbe968d51d: Pull complete\n66c567498377: Pull complete\nff83bfc9ea45: Pull complete\n5c16f7056b97: Pull complete\n439d3100f481: Pull complete\nb1ea2f2ef7ef: Pull complete\nd3dd9a6bf700: Pull complete\na3ab2611b639: Pull complete\n50fefed4c99f: Pull complete\n8f15c50d61b5: Pull complete\nDigest: sha256:6493771e2fb5eb338560e2870a668dd8512b0e60b92d91b7a03259aa8d37835e\nStatus: Downloaded newer image for ghcr.io/maximilien-ai/clawmax-dashboard:v1.9.9\nghcr.io/maximilien-ai/clawmax-dashboard:v1.9.9\n",
+        "runStdout": "c2dfb709735cdfcccf4f5009711ea51683a49b0aaea1685da12f6e9968f78498",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 10,
+          "attempts": 6
+        },
+        "memUsage": "510.4MiB / 7.747GiB",
+        "memBytes": 535193190
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-clawmax-xhemhh",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 63450,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <link rel=\"icon\" href=\"/assets/clawmax-favicon-Cca1Rqbr.png\" type=\"image/png\">\n    <title>ClawMax</title>\n    <script type=\"module\" crossorigin src=\"/assets/index-D3WTWftt.js\"></script>\n    <link rel=\"stylesheet\" crossorigin href=\"/assets/index-BYO",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-D3WTWftt.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot POST /login</pre>\n</body>\n</html>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 510.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 535193190,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

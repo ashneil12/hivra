@@ -1,4 +1,5 @@
 import type { ChangelogEntry } from "@/lib/changelog";
+import { trimTrailingSlashes } from "@/lib/string-utils";
 
 // Serialises the parsed changelog into an RSS 2.0 feed. Pure string-building so it
 // can be unit-tested without a Next runtime; the route handler at
@@ -54,7 +55,7 @@ export function buildChangelogRssFeed({
   lastUpdated,
   siteUrl,
 }: BuildChangelogRssOptions): string {
-  const base = siteUrl.replace(/\/+$/, "");
+  const base = trimTrailingSlashes(siteUrl);
   const changelogUrl = `${base}/changelog`;
   const feedUrl = `${changelogUrl}/rss.xml`;
 

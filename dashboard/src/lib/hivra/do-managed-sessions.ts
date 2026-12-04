@@ -515,10 +515,8 @@ async function validateVendorModelKey(harness: DigitalOceanHarness, model: Launc
   const request: { url: string; headers: Record<string, string> } = harness === "claude-code"
     ? { url: "https://api.anthropic.com/v1/models?limit=1", headers: { "x-api-key": model.apiKey, "anthropic-version": "2023-06-01" } }
     : { url: "https://api.openai.com/v1/models", headers: { Authorization: `Bearer ${model.apiKey}` } };
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8_000);
   try {
-    const response = await deps.fetch(request.url, { headers: request.headers, signal: controller.signal, cache: "no-store" });
+    const response = await deps.fetch(request.url, { headers: request.headers, signal: AbortSignal.timeout(8_000), cache: "no-store" });
     await response.body?.cancel().catch(() => undefined);
     if (response.status === 401 || response.status === 403) {
       throw new ManagedSessionError("model_key_rejected", harness === "claude-code"
@@ -528,8 +526,6 @@ async function validateVendorModelKey(harness: DigitalOceanHarness, model: Launc
   } catch (error) {
     if (error instanceof ManagedSessionError) throw error;
     log.warn("vendor model key could not be pre-validated", { source: LOG_SOURCE, failureType: "do_model_key_prevalidation_unreachable", harness });
-  } finally {
-    clearTimeout(timer);
   }
 }
 
@@ -638,15 +634,15 @@ async function observeSession(client: DigitalOceanManagedAgentsClient, row: Agen
 
 async function waitForSettledSession(client: DigitalOceanManagedAgentsClient, row: AgentRow, timeoutMs: number): Promise<AgentRow> {
   const deadline = Date.now() + timeoutMs;
-  let current = row;
+  let current = row, attempt = 0, lastStatus: string | undefined;
   for (;;) {
     const session = await observeSession(client, current);
-    current = await applyObservation(current, session);
     const status = session?.status;
-    if (status !== "SESSION_STATUS_PROVISIONING" && status !== "SESSION_STATUS_UNSPECIFIED"
-      && !(current.desired_state === "deleted" && status === "SESSION_STATUS_DESTROYING")) return current;
-    if (Date.now() >= deadline) return current;
-    await deps.sleep(POLL_INTERVAL_MS);
+    const settled = status !== "SESSION_STATUS_PROVISIONING" && status !== "SESSION_STATUS_UNSPECIFIED" && !(current.desired_state === "deleted" && status === "SESSION_STATUS_DESTROYING");
+    if (attempt === 0 || settled || status !== lastStatus) { current = await applyObservation(current, session); lastStatus = status; }
+    if (settled || Date.now() >= deadline) return current;
+    await deps.sleep(attempt === 0 ? Math.min(250, POLL_INTERVAL_MS) : attempt === 1 ? Math.min(500, POLL_INTERVAL_MS) : POLL_INTERVAL_MS);
+    attempt += 1;
   }
 }
 
@@ -934,18 +930,17 @@ export async function resolveManagedSessionApproval(
   }
 }
 
+export type ResolvedManagedSessionStream = Awaited<ReturnType<typeof liveSession>>;
 /** Authority check for the event relay, run before any stream bytes are sent. */
-export async function assertManagedSessionStreamable(userId: string, agentId: string): Promise<void> {
-  await liveSession(userId, agentId);
-}
+export async function assertManagedSessionStreamable(userId: string, agentId: string): Promise<ResolvedManagedSessionStream> { return liveSession(userId, agentId); }
 
 /** Live, sanitized event tail. Resume with the last event id Hivra delivered. */
 export async function* streamManagedSessionEvents(
   userId: string,
   agentId: string,
-  options: { after: string | null; signal: AbortSignal },
+  options: { after: string | null; signal: AbortSignal; resolved?: ResolvedManagedSessionStream },
 ): AsyncGenerator<ManagedSessionEvent, void, void> {
-  const { client, sessionId } = await liveSession(userId, agentId);
+  const { client, sessionId } = options.resolved ?? await liveSession(userId, agentId);
   try {
     for await (const event of client.streamEvents(sessionId, { replayFrom: options.after, signal: options.signal })) {
       const sanitized = sanitizeManagedSessionEvent(event);

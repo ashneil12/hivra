@@ -6,6 +6,7 @@
 
 import type { ProviderRuntimeUpdateStage } from "./provider-runtime-update-contract";
 import type { AgentId } from "./agent-catalog";
+import type { GitHubDeploySpec } from "./github-deploy";
 import type { InboxPrompt } from "@/lib/agent-inbox/types";
 import type { ComputerTemplateId } from "./computer-catalog";
 import { readHttpsAuthorizationUrl } from "@/lib/safe-http-url";
@@ -102,6 +103,7 @@ export interface HivraAgent {
    *  wake_failed. `status` stays `running` while the agent sleeps. Absent from
    *  an older server, which reads as awake. */
   sleep_state?: string | null;
+  sleep_stored_at?: string | null;
   /** Bumped on every sleep or wake change (a bigint, so a number or a string). */
   sleep_generation?: number | string | null;
   /** "Sleep when idle": `full` lets it nap, `off` keeps it awake. */
@@ -110,6 +112,7 @@ export interface HivraAgent {
   always_on?: boolean | null;
   /** Authoritative funding cohort for this one computer, once admission has assigned it. */
   seat_funding?: "paid" | "holder" | null;
+  owner_chat_prewake?: true;
 }
 
 export interface HivraAgentSnapshot {
@@ -171,12 +174,17 @@ export interface CreateAgentInput {
   /** Explicit placement authority. The server rejects an omitted destination;
    * callers must never infer or silently fall back to managed hosting. */
   deployment: AgentDeploymentDestination;
+  /** User-confirmed GitHub container deploy spec for type === "github-app". */
+  githubDeploySpec?: GitHubDeploySpec;
   /** Stable owner-generated receipt key for native Codex and Ubuntu launches.
    * Reuse this exact UUID after an uncertain response; never mint one per retry. */
   launchRequestId?: string;
   /** A saved template to start from (id or slug). The server checks the owner
    * may use it and applies its identity and skills; fields sent here win. */
   templateId?: string;
+  /** When explicitly true, excludes this newly launched agent from auto-joining
+   * the owner's Shared Memory network. Omitted otherwise. */
+  sharedMemoryOptOut?: boolean;
 }
 
 export class HivraLaunchInProgressError extends Error {
@@ -652,7 +660,7 @@ export const restoreAgentSnapshot = async (id: string, snapshotId: string): Prom
 
 /** How a wake request ended: up, still waking (ask again), or not possible. */
 export type WakeAgentResult =
-  | { state: "awake"; wakeMs: number | null }
+  | { state: "awake"; wakeMs: number | null; sleepGeneration?: number }
   | { state: "waking" }
   | { state: "failed"; message: string };
 
@@ -661,17 +669,26 @@ export type WakeAgentResult =
  * 202 means still waking. A network failure or any other answer is "failed",
  * never a throw, so the page can show a plain message and a button to try again.
  */
-export async function wakeAgent(id: string, signal?: AbortSignal): Promise<WakeAgentResult> {
+export type ChatWakeSource = "chat" | "chat-typing" | "chat-open";
+
+export async function wakeAgent(id: string, signal?: AbortSignal, source?: ChatWakeSource): Promise<WakeAgentResult> {
   try {
     const r = await fetch(`/api/hivra/agents/${encodeURIComponent(id)}/wake`, {
       method: "POST", cache: "no-store", signal,
+      ...(source ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source }) } : {}),
     });
     const j = await readJson(r);
     const data = j?.success === true && j.data && typeof j.data === "object" ? j.data as Record<string, unknown> : null;
     if (r.ok && data) {
       if (r.status === 202 || data.state === "waking") return { state: "waking" };
       const wakeMs = Number(data.wakeMs);
-      return { state: "awake", wakeMs: Number.isFinite(wakeMs) && wakeMs >= 0 ? wakeMs : null };
+      const rawGen = data.sleepGeneration;
+      const sleepGeneration = typeof rawGen === "number" && Number.isSafeInteger(rawGen) && rawGen >= 0 ? rawGen : undefined;
+      return {
+        state: "awake",
+        wakeMs: Number.isFinite(wakeMs) && wakeMs >= 0 ? wakeMs : null,
+        ...(sleepGeneration !== undefined ? { sleepGeneration } : {}),
+      };
     }
     return { state: "failed", message: typeof j?.error === "string" && j.error ? j.error : "Your agent could not be woken up. Try again in a moment." };
   } catch {

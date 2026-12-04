@@ -610,25 +610,100 @@ const recipes = Object.freeze({
     workerSha256: "af0165e37957ed653691ea5eab4d7e52060f299f04983f7d8fefbb392439793a",
     workerSize: 45216,
   }),
-  "2026.12.01.3": Object.freeze({
+  "2026.11.27.6": Object.freeze({
     protocol: "v1" as const,
-    workerSha256: "2c752ef4861eb92bca78fdacf72a3c2287969319992172a0ad160549a26b4351",
-    workerSize: 45216,
+    workerSha256: "0c4213acf5812372f865798531e5ee1d7c8edd46e5aeab1114c89dc0792282ec",
+    workerSize: 45316,
+  }),
+  "2026.12.03.2": Object.freeze({
+    protocol: "v1" as const,
+    workerSha256: "a1c76b978de69cea42289fd6c56c8e95f8a722e40bd6f9dbe6f69cfea0c766a9",
+    workerSize: 45316,
+  }),
+  "2026.12.03.1": Object.freeze({
+    protocol: "v1" as const,
+    workerSha256: "5dcb741f1bc050dc70febc3dd9a7bd4fe128a1c47ecaa9f8597c928391b5b9e8",
+    workerSize: 45316,
+  }),
+  "2026.12.02.4": Object.freeze({
+    protocol: "v1" as const,
+    workerSha256: "dbf8ec5cd4a1297c4fa3c56d9a298e553f269dd96c6091ea436562bf2ca5b74d",
+    workerSize: 45316,
+  }),
+  "2026.12.02.3": Object.freeze({
+    protocol: "v1" as const,
+    workerSha256: "af63fd2048fdf9b6370c8d6ec85cc73c0d465f5e2dd51db3a3ac6374e6ab28e0",
+    workerSize: 45316,
+  }),
+  "2026.12.02.2": Object.freeze({
+    protocol: "v1" as const,
+    workerSha256: "98c20072ac9068e3983266b25695cc01bb8f3c877a2a8ab5932ef7db785a90d7",
+    workerSize: 45316,
+  }),
+  "2026.12.02.1": Object.freeze({
+    protocol: "v1" as const,
+    workerSha256: "8ad5f1bed390756fde76409488de6676211349f06a6228372b9c0e0f4b81bd31",
+    workerSize: 45316,
   }),
   "2026.12.01.2": Object.freeze({
     protocol: "v1" as const,
-    workerSha256: "ab65e7234e81d99cf872e20b8060b87d22a1be6c28eb662d7f594a2b95c86707",
-    workerSize: 45216,
+    workerSha256: "36a3ca30c88f38f93cfb6189abdbb1c06dcb19be0123b40cf89b8ba130468600",
+    workerSize: 45316,
   }),
   "2026.12.01.1": Object.freeze({
     protocol: "v1" as const,
-    workerSha256: "bfc267d3e309fd11f537e2ae56109f65fca360c688fb7687218e45f2f0683929",
+    workerSha256: "3b5a67ead5e02ba059e448961aae3c06f5b98cc0798fa664a5f26cde5fc8e912",
+    workerSize: 45316,
+  }),
+  "2026.11.30.1": Object.freeze({
+    protocol: "v1" as const,
+    workerSha256: "8e78f2298f9c9ca7ad57fcc094ae5b30a2d2f8e3219ebc7c1e15ab267545fdfb",
+    workerSize: 45316,
+  }),
+  "2026.11.29.3": Object.freeze({
+    protocol: "v1" as const,
+    workerSha256: "883ba7bcb3ed603687a4b08a11edfc40a72ad2adeedd94f203649d8d0e26e3b8",
+    workerSize: 45316,
+  }),
+  "2026.11.29.2": Object.freeze({
+    protocol: "v1" as const,
+    workerSha256: "8a0028f08dd9213d885988cbe6b0ac1c5d0395b1e5d8f92c496b4a6ae7684c90",
+    workerSize: 45316,
+  }),
+  "2026.11.29.1": Object.freeze({
+    protocol: "v1" as const,
+    workerSha256: "47c67e884c2d48c7c8fb5ce0b240df2b1730c8f60b4c6060f897474b165cb085",
+    workerSize: 45316,
+  }),
+  "2026.11.28.3": Object.freeze({
+    protocol: "v1" as const,
+    workerSha256: "35c969b349f10848cce7e8e673cd9f26aaffd1467a7c15b6bba30d1bc2a849b9",
+    workerSize: 45316,
+  }),
+  "2026.11.28.2": Object.freeze({
+    protocol: "v1" as const,
+    workerSha256: "e2e2e50840f78364472900c1ac606c719e7d3936d04c8551fd46c3098645cb9c",
+    workerSize: 45316,
+  }),
+  "2026.11.28.1": Object.freeze({
+    protocol: "v1" as const,
+    workerSha256: "3e6f9d451d2f62e22ccfb71caf98621acc371860f7e2398e7b0d4bc14c72e832",
+    workerSize: 45316,
+  }),
+  "2026.11.27.7": Object.freeze({
+    protocol: "v1" as const,
+    workerSha256: "80c8befc38189a8fd270a74c39b08cc66d8455f5d43ff0dd46152c7efabce043",
+    workerSize: 45316,
+  }),
+  "2026.11.27.4": Object.freeze({
+    protocol: "v1" as const,
+    workerSha256: "61cf525c221420fa01bf087c18cb95f7bfcc3006bbb8b08893acbac564b1f695",
     workerSize: 45216,
   }),
-  "2026.11.29.5": Object.freeze({
+  "2026.11.27.5": Object.freeze({
     protocol: "v1" as const,
-    workerSha256: "1035bcb325638a3aab5903b11ebeb08d6f18ee0fa4f8a4bad0010728429fb77b",
-    workerSize: 45216,
+    workerSha256: "003e9bbb14b4a03fba84f1706ea4f32fd5bf48aadf5686c90a6f7e3fb2d2fb0b",
+    workerSize: 45316,
   }),
   "2026.11.27.3": Object.freeze({
     protocol: "v1" as const,

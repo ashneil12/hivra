@@ -1,0 +1,148 @@
+{
+  "slug": "specter-desktop",
+  "checkedAt": "2026-12-02T21:01:29.219Z",
+  "gitSha": "bbedae136b167eca936ecd43c8fbadf6ddfbe198",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "cryptoadvance/specter-desktop is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "cryptoadvance/specter-desktop",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/cryptoadvance/specter-desktop:v2.4.0 linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/cryptoadvance/specter-desktop:v2.4.0",
+        "digest": "sha256:c64d587a3563ea777b6b4c9d0032568fca015f82f3bc3314476cf2cc1bddde7e",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4.3s",
+      "evidence": {
+        "container": "hivra-verify-specter-desktop-ha55d4",
+        "hostPort": 3822,
+        "image": "ghcr.io/cryptoadvance/specter-desktop:v2.4.0",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-specter-desktop-ha55d4",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3822:25441",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-specter-desktop-ha55d4-data:/data",
+          "ghcr.io/cryptoadvance/specter-desktop:v2.4.0"
+        ],
+        "pullStdout": "plete\n2652f17e5c39: Pull complete\ne05849691eab: Verifying Checksum\ne05849691eab: Download complete\nbad3ebc3c104: Pull complete\n3aeb9bfc3fbb: Pull complete\n20b32079586b: Pull complete\ne8ae8c5e9bf3: Pull complete\ncfddb26cae3a: Pull complete\ne05849691eab: Pull complete\n6e277819954b: Pull complete\nDigest: sha256:c64d587a3563ea777b6b4c9d0032568fca015f82f3bc3314476cf2cc1bddde7e\nStatus: Downloaded newer image for ghcr.io/cryptoadvance/specter-desktop:v2.4.0\nghcr.io/cryptoadvance/specter-desktop:v2.4.0\n",
+        "runStdout": "3c0d39e6c87bef7da6f781279881f85ca377f641c41649ab891407044a91a445",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4.3,
+          "attempts": 3
+        },
+        "memUsage": "82.48MiB / 7.747GiB",
+        "memBytes": 86486548
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-specter-desktop-ha55d4",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 302 /welcome/ -> 200 /welcome/about",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 51831,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/welcome/"
+          },
+          {
+            "hop": 2,
+            "path": "/welcome/",
+            "status": 302,
+            "location": "/welcome/about"
+          },
+          {
+            "hop": 3,
+            "path": "/welcome/about",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/welcome/about",
+        "bodyHead": "<!DOCTYPE html>\n<html class=\"bg-dark-900 overflow-hidden max-h-screen\">\n\t<head>\n\t\t<title>Specter</title>\n\n\t\t<!-- Light mode favicon by default -->\n\t\t<link id=\"favicon\" rel=\"shortcut icon\" type=\"image/png\" href=\"/static/img/favicon-light-mode.png\"/>\n\t\t<script type=\"text/javascript\" src=\"/static/favicon.js\"></script>\n\n\t\t<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n\t\t<meta n",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/favicon.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html>\n    <head>\n        <link rel=\"shortcut icon\" type=\"image/png\" href=\"/static/img/favicon.png\"/>\n        <title>Specter</title>\n        <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n        <link rel=\"stylesheet\" type=\"text/css\" href=\"/static/output.css\""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 82.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 86486548,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,0 +1,136 @@
+{
+  "slug": "opengym",
+  "checkedAt": "2026-12-01T02:49:41.430Z",
+  "gitSha": "2eb6a0dfe6d7efaa9f94f56a195bb70dc7485b02",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "DuarteSantos8/openGym is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "DuarteSantos8/openGym",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/duartesantos8/opengym-web:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/duartesantos8/opengym-web:latest",
+        "digest": "sha256:e621677554302a0e1745e3b8c90acddc7d7149e118c4d683d51c13aa88f47d27",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-opengym-z4dlzw",
+        "hostPort": 3368,
+        "image": "ghcr.io/duartesantos8/opengym-web:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-opengym-z4dlzw",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3368:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-opengym-z4dlzw-data:/data",
+          "ghcr.io/duartesantos8/opengym-web:latest"
+        ],
+        "pullStdout": "2aec2284f: Download complete\nafb2aec2284f: Pull complete\n9c7a82d1578c: Download complete\n9c7a82d1578c: Pull complete\na211b2b6cb1c: Verifying Checksum\na211b2b6cb1c: Download complete\na211b2b6cb1c: Pull complete\nee757b2adfe1: Verifying Checksum\nee757b2adfe1: Download complete\nee757b2adfe1: Pull complete\nDigest: sha256:e621677554302a0e1745e3b8c90acddc7d7149e118c4d683d51c13aa88f47d27\nStatus: Downloaded newer image for ghcr.io/duartesantos8/opengym-web:latest\nghcr.io/duartesantos8/opengym-web:latest\n",
+        "runStdout": "11ed623ff053b7b4d5677a914e950d0a7eb44953e2929ed03636fb304080aba7",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "12.31MiB / 7.652GiB",
+        "memBytes": 12907971
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-opengym-z4dlzw",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 63147,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"UTF-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\">\n<script>\n  // Set direction before first paint so an RTL profile never flashes as LTR.\n  // The app re-applies this on every language change (lib/i18n.js setLang).\n  // i18n-core RTL_LANGS is the runtime source of truth — keep this list in sync.\n  tr",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-CS5jToT4.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 302,
+          "bodyHead": "<html>\r\n<head><title>302 Found</title></head>\r\n<body>\r\n<center><h1>302 Found</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 12.3MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 12907971,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

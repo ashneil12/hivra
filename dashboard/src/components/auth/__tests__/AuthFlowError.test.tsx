@@ -1,4 +1,5 @@
 /** @jest-environment jsdom */
+import { flushPostHogQueue } from "@/lib/telemetry/posthog-client";
 import "@testing-library/jest-dom";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
@@ -20,6 +21,7 @@ jest.mock("posthog-js", () => ({
 
 describe("AuthFlowError", () => {
   beforeEach(() => {
+    flushPostHogQueue(posthog as never);
     jest.clearAllMocks();
   });
 

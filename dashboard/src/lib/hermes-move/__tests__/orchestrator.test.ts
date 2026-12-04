@@ -88,7 +88,8 @@ function makeWorld(opts: { instance?: Partial<InstanceRow> } = {}) {
     async getMove(id) { const m = w.moves.get(id); return m ? { ...m } : null; },
     async claimLease(id, leaseUntil, nowIso) {
       const m = w.moves.get(id);
-      if (!m || (m.lease_until && m.lease_until > nowIso)) return null;
+      if (!m || ["done", "failed", "needs_attention", "undone"].includes(m.state)) return null;
+      if (m.lease_until && m.lease_until >= nowIso) return null;
       m.lease_until = leaseUntil;
       return { ...m };
     },
@@ -96,6 +97,13 @@ function makeWorld(opts: { instance?: Partial<InstanceRow> } = {}) {
       const m = w.moves.get(id)!;
       if (patch.state && !canMoveTransition(m.state, patch.state)) throw new Error(`illegal move ${m.state} -> ${patch.state}`);
       Object.assign(m, patch);
+    },
+    async patchMoveIfLease(id, expectedLeaseUntil, patch: MovePatch) {
+      const m = w.moves.get(id);
+      if (!m || m.lease_until !== expectedLeaseUntil) return false;
+      if (patch.state && !canMoveTransition(m.state, patch.state)) throw new Error(`illegal move ${m.state} -> ${patch.state}`);
+      Object.assign(m, patch);
+      return true;
     },
     async transitionMove(id, from, patch) {
       const m = w.moves.get(id);
@@ -360,6 +368,178 @@ describe("lease and idempotency", () => {
     expect(w.moves.get(id)).toMatchObject({ state: "launching", step_attempts: 7 });
     await advanceMove(id, deps);
     expect(w.moves.get(id)!.step).toBe("rollback-cleanup");
+  });
+
+  it("fences late writes when a stalled worker loses its lease to a newer worker", async () => {
+    const { w, deps } = makeWorld();
+    const { id } = await begin(deps);
+    await toPacking(deps, id);
+
+    let releaseWorkerA!: () => void;
+    const workerAStalled = new Promise<void>((resolve) => { releaseWorkerA = resolve; });
+    let markWorkerAEntered!: () => void;
+    const workerAEnteredPromise = new Promise<void>((resolve) => { markWorkerAEntered = resolve; });
+    const origSshOld = deps.sshOld;
+    let workerAEntered = false;
+    deps.sshOld = async (inst, cmd, timeoutMs) => {
+      if (!workerAEntered && cmd === "old:read:pack") {
+        workerAEntered = true;
+        markWorkerAEntered();
+        await workerAStalled;
+        return { ok: true, stdout: status("running"), stderr: "" };
+      }
+      return origSshOld(inst, cmd, timeoutMs);
+    };
+
+    const workerAPromise = advanceMove(id, deps);
+    await workerAEnteredPromise;
+    expect(workerAEntered).toBe(true);
+    const workerALease = w.moves.get(id)!.lease_until;
+    expect(workerALease).not.toBeNull();
+
+    w.clock += 3 * 60_000;
+    w.oldJobs.pack = status("done", { parts: PARTS, counts: COUNTS, managedModel: true, totalBytes: 10 });
+    const workerBResult = await advanceMove(id, deps);
+    expect(workerBResult).toMatchObject({ state: "uploading", step: "upload-running" });
+
+    const workerCLease = new Date(w.clock + 2 * 60_000).toISOString();
+    w.moves.get(id)!.lease_until = workerCLease;
+
+    releaseWorkerA();
+    const workerAResult = await workerAPromise;
+
+    expect(w.moves.get(id)).toMatchObject({
+      state: "uploading",
+      step: "upload-running",
+      lease_until: workerCLease,
+    });
+    expect(workerAResult).toMatchObject({
+      state: "uploading",
+      step: "upload-running",
+      lease_until: workerCLease,
+    });
+  });
+
+  it("aborts intermediate launch write without calling launch when lease was already lost", async () => {
+    const { w, deps } = makeWorld();
+    const { id } = await begin(deps);
+
+    const origGetInstance = deps.store.getInstance;
+    deps.store.getInstance = async (instId) => {
+      w.moves.get(id)!.lease_until = new Date(w.clock + 20 * 60_000).toISOString();
+      return origGetInstance(instId);
+    };
+
+    const result = await advanceMove(id, deps);
+    expect(w.calls).not.toContain("launch");
+    expect(w.moves.get(id)).toMatchObject({
+      state: "queued",
+      step: "queued",
+      step_attempts: 0,
+      lease_until: new Date(w.clock + 20 * 60_000).toISOString(),
+    });
+    expect(result?.state).toBe("queued");
+  });
+
+  it("aborts startPack before stopping the old instance when lease was already lost", async () => {
+    const { w, deps } = makeWorld();
+    const { id } = await begin(deps);
+    await advanceMove(id, deps); // launching/starting
+
+    const origGetInstance = deps.store.getInstance;
+    deps.store.getInstance = async (instId) => {
+      w.moves.get(id)!.lease_until = new Date(w.clock + 20 * 60_000).toISOString();
+      return origGetInstance(instId);
+    };
+
+    await advanceMove(id, deps);
+    expect(w.instance.status).toBe("running");
+    expect(w.calls).not.toContain("old:start:pack:64");
+    expect(w.moves.get(id)!.lease_until).toBe(new Date(w.clock + 20 * 60_000).toISOString());
+  });
+
+  it("aborts stepFinish before relinkWalletToAgent and storage.remove when lease is lost during VM shutdown", async () => {
+    const { w, deps } = makeWorld();
+    const { id } = await begin(deps);
+    await toPacking(deps, id);
+    w.oldJobs.pack = status("done", { parts: PARTS, counts: COUNTS, managedModel: false, totalBytes: 10 });
+    await advanceMove(id, deps);
+    w.oldJobs.upload = status("done", {});
+    await advanceMove(id, deps);
+    w.newJobs.unpack = status("done", { counts: COUNTS, gateway: "running" });
+    await advanceMove(id, deps);
+    expect(w.moves.get(id)!.state).toBe("finishing");
+
+    const stolenLease = new Date(w.clock + 20 * 60_000).toISOString();
+    const origShutdown = deps.shutdownOldVm;
+    deps.shutdownOldVm = async (inst) => {
+      const res = await origShutdown(inst);
+      w.moves.get(id)!.lease_until = stolenLease;
+      return res;
+    };
+
+    const result = await advanceMove(id, deps);
+    expect(w.wallet).toBe("instance");
+    expect(w.calls).not.toContain("wallet->agent");
+    expect(w.removed).toEqual([]);
+    expect(w.moves.get(id)).toMatchObject({ state: "finishing", lease_until: stolenLease });
+    expect(result?.state).toBe("finishing");
+  });
+
+  it("aborts startPack failure cleanup before restoring instance or deleting new computer when lease was lost", async () => {
+    const { w, deps } = makeWorld();
+    w.oldStartOk.pack = false;
+    const { id } = await begin(deps);
+    await advanceMove(id, deps); // launching/starting
+
+    const stolenLease = new Date(w.clock + 20 * 60_000).toISOString();
+    const origSshOld = deps.sshOld;
+    deps.sshOld = async (inst, cmd, timeoutMs) => {
+      const res = await origSshOld(inst, cmd, timeoutMs);
+      w.moves.get(id)!.lease_until = stolenLease;
+      return res;
+    };
+
+    await advanceMove(id, deps);
+    expect(w.instance.status).toBe("stopped");
+    expect(w.deleted).toEqual([]);
+    expect(w.moves.get(id)).toMatchObject({ state: "launching", lease_until: stolenLease });
+  });
+
+  it("aborts finishUndo before relinkWalletToInstance and deleteNewComputer when lease was lost", async () => {
+    const { w, deps } = makeWorld();
+    const { id } = await begin(deps);
+    await toPacking(deps, id);
+    w.oldJobs.pack = status("done", { parts: PARTS, counts: COUNTS, managedModel: false, totalBytes: 10 });
+    await advanceMove(id, deps);
+    w.oldJobs.upload = status("done", {});
+    await advanceMove(id, deps);
+    w.newJobs.unpack = status("done", { counts: COUNTS, gateway: "running" });
+    await advanceMove(id, deps);
+    await advanceMove(id, deps);
+    expect(w.moves.get(id)!.state).toBe("done");
+
+    await undoMove({ userId: USER, agentId: "agent-1" }, deps);
+    w.newJobs["stop-new-gateway"] = status("done");
+    await advanceMove(id, deps);
+    await advanceMove(id, deps);
+    await advanceMove(id, deps);
+    await advanceMove(id, deps);
+    w.oldJobs["restart-old"] = status("done");
+    await advanceMove(id, deps);
+    expect(w.moves.get(id)!.step).toBe("undo-cleanup");
+
+    const stolenLease = new Date(w.clock + 20 * 60_000).toISOString();
+    const origPatchInstance = deps.store.patchInstance;
+    deps.store.patchInstance = async (instId, patch) => {
+      await origPatchInstance(instId, patch);
+      w.moves.get(id)!.lease_until = stolenLease;
+    };
+
+    await advanceMove(id, deps);
+    expect(w.wallet).toBe("agent");
+    expect(w.deleted).toEqual([]);
+    expect(w.moves.get(id)).toMatchObject({ state: "undoing", step: "undo-cleanup", lease_until: stolenLease });
   });
 });
 

@@ -412,3 +412,12 @@ describe('next config', () => {
     expect(headers['permissions-policy']).toContain('geolocation=()');
   });
 });
+
+describe('outputFileTracingIncludes provisioner routes (P1-9)', () => {
+  it('includes provisioner and release manifests for provisioner-bundle and remote-desktop routes', () => {
+    const includes = nextConfig.outputFileTracingIncludes ?? {};
+    expect(includes['/api/hivra/agents/*/remote-desktop']).toEqual(
+      expect.arrayContaining(['./provisioner/**/*', './provisioner/.gitignore']),
+    );
+  });
+});

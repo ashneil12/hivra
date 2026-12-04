@@ -34,7 +34,10 @@ import hivra_overlay
 
 import model_tools  # noqa: F401 - import triggers discover_builtin_tools()
 from tools.registry import registry
-from toolsets import get_toolset, resolve_toolset
+try:
+    from tools.toolsets import get_toolset, resolve_toolset
+except ImportError:
+    from toolsets import get_toolset, resolve_toolset
 import tools.audio_generate_tool as audio_mod
 import tools.venice_extras_tool as extras_mod
 
@@ -331,7 +334,10 @@ class TestVeniceBackendsRegistered:
         assert transcription_registry.get_provider("venice") is not None
 
     def test_venice_is_not_a_builtin_name_that_would_shadow_the_plugin(self):
-        from tools.transcription_tools import BUILTIN_STT_PROVIDERS
+        try:
+            from speech.transcription.transcriber import BUILTIN_STT_PROVIDERS
+        except ImportError:
+            from tools.transcription_tools import BUILTIN_STT_PROVIDERS
         from tools.tts_tool import BUILTIN_TTS_PROVIDERS
 
         assert "venice" not in BUILTIN_TTS_PROVIDERS
@@ -366,5 +372,43 @@ class TestMediaConfigHonoring:
         monkeypatch.setattr(vi, "save_b64_image", lambda b64, prefix="": "/tmp/g.png")
         assert vi.VeniceImageGenProvider().generate("a cat")["success"] is True
         assert sent.get("style_preset") == "Neon Punk"
+
+
+class TestHivraCoreOverlayToolRegistration:
+    """Upstream v0.23.6+ uses an explicit _TOOL_MODULES tuple in discover_builtin_tools(),
+    so hivra-core must import all Hivra add-only tools/*.py modules unless safe_worker is active."""
+
+    def test_hivra_core_loads_all_overlay_tool_modules(self, monkeypatch):
+        import importlib
+        import importlib.util
+
+        plugin_path = REPO / "plugins" / "hivra-core" / "__init__.py"
+        spec = importlib.util.spec_from_file_location("_test_hivra_core_mod", plugin_path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        imported = []
+        monkeypatch.setattr(importlib, "import_module", lambda name: imported.append(name))
+        monkeypatch.setenv("HERMES_SAFE_WORKER", "0")
+        mod._register_overlay_tools()
+        assert set(imported) == set(mod._OVERLAY_TOOL_MODULES)
+
+    def test_hivra_core_skips_overlay_tools_when_safe_worker_enabled(self, monkeypatch):
+        import importlib
+        import importlib.util
+        import sys
+        import types
+
+        plugin_path = REPO / "plugins" / "hivra-core" / "__init__.py"
+        spec = importlib.util.spec_from_file_location("_test_hivra_core_safe", plugin_path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        fake_policy = types.SimpleNamespace(safe_worker_enabled=lambda: True)
+        monkeypatch.setitem(sys.modules, "agent.safe_worker_policy", fake_policy)
+        imported = []
+        monkeypatch.setattr(importlib, "import_module", lambda name: imported.append(name))
+        mod._register_overlay_tools()
+        assert imported == []
 
 

@@ -1,0 +1,148 @@
+{
+  "slug": "wiim-dashboard",
+  "checkedAt": "2026-12-01T07:17:56.968Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "illianoaoi/Wiim-Dashboard is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "illianoaoi/Wiim-Dashboard",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/illianoaoi/wiim-dashboard:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/illianoaoi/wiim-dashboard:latest",
+        "digest": "sha256:1608e5f229cdeeabcc48dda001cdc5dcdf0d943f664cb43dba72d8f9ffa7dc25",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-wiim-dashboard-n91uj7",
+        "hostPort": 3692,
+        "image": "ghcr.io/illianoaoi/wiim-dashboard:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-wiim-dashboard-n91uj7",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3692:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-wiim-dashboard-n91uj7-wiim-data:/data",
+          "ghcr.io/illianoaoi/wiim-dashboard:latest"
+        ],
+        "pullStdout": "load complete\nb54e2adc7ca0: Verifying Checksum\nb54e2adc7ca0: Download complete\n25f1d9b98741: Pull complete\n75f245031b1a: Pull complete\nea6ccd63bb84: Pull complete\n12cc26a5e3ce: Pull complete\n62aed0580602: Pull complete\nbb3382b3ccad: Pull complete\n48b364e3f700: Pull complete\nb54e2adc7ca0: Pull complete\nDigest: sha256:1608e5f229cdeeabcc48dda001cdc5dcdf0d943f664cb43dba72d8f9ffa7dc25\nStatus: Downloaded newer image for ghcr.io/illianoaoi/wiim-dashboard:latest\nghcr.io/illianoaoi/wiim-dashboard:latest\n",
+        "runStdout": "a00ecbf545cf9714ec7203821dab6872c9bff2a2c2e5ad02cf605778fcd0c208",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "72.75MiB / 7.652GiB",
+        "memBytes": 76283904
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-wiim-dashboard-n91uj7",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 307 / -> 307 /login -> 200 /setup",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 62295,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 307,
+            "location": "/login"
+          },
+          {
+            "hop": 2,
+            "path": "/login",
+            "status": 307,
+            "location": "/setup"
+          },
+          {
+            "hop": 3,
+            "path": "/setup",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/setup",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en\" class=\"dark\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\"/><link rel=\"stylesheet\" href=\"/_next/static/css/8fd0e29be448e4f1.css\" nonce=\"gAZicKKZVQse0nO3KEG3yw==\" data-precedence=\"next\"/><link rel=\"preload\" as=\"script\" fetchPriority=\"low\" nonce=\"gAZicKKZVQse0nO3KEG3yw==\" href=\"/_next/static/chunks/",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_next/static/chunks/4bd1b696-f785427dddbba9fb.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 307,
+          "bodyHead": "<!DOCTYPE html><html id=\"__next_error__\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\"/><link rel=\"preload\" as=\"script\" fetchPriority=\"low\" nonce=\"+CqLajyGIcOq8MNy7p37ZA==\" href=\"/_next/static/chunks/webpack-33c90cb3c292c55e.js\"/"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 72.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 76283904,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

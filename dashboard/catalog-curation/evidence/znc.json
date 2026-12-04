@@ -1,0 +1,139 @@
+{
+  "slug": "znc",
+  "checkedAt": "2026-12-02T21:56:56.126Z",
+  "gitSha": "0b7d560551348dcae3a87fd914a9a127ffa2c5f2",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "znc/znc is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "znc/znc",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "lscr.io/linuxserver/znc:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "lscr.io/linuxserver/znc:latest",
+        "digest": "sha256:66ec3391e1bbbc30f8033258cf7045c7d50567b9a060e29982c64ad92c972f21",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4.1s",
+      "evidence": {
+        "container": "hivra-verify-znc-qcuxpq",
+        "hostPort": 3777,
+        "image": "lscr.io/linuxserver/znc:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-znc-qcuxpq",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3777:6501",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-znc-qcuxpq-config:/config",
+          "lscr.io/linuxserver/znc:latest"
+        ],
+        "pullStdout": "rifying Checksum\nd7c57bdcfe56: Download complete\n00a4142f8439: Download complete\n8bc49be74fe0: Verifying Checksum\n8bc49be74fe0: Download complete\ncbc861c58237: Verifying Checksum\ncbc861c58237: Download complete\n00a4142f8439: Pull complete\nd7c57bdcfe56: Pull complete\ncbc861c58237: Pull complete\n8bc49be74fe0: Pull complete\nDigest: sha256:66ec3391e1bbbc30f8033258cf7045c7d50567b9a060e29982c64ad92c972f21\nStatus: Downloaded newer image for lscr.io/linuxserver/znc:latest\nlscr.io/linuxserver/znc:latest\n",
+        "runStdout": "b2f836227f02dc42f4059ebf8e1d566ec091e26467849036b20c8cead6c8c0df",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4.1,
+          "attempts": 3
+        },
+        "memUsage": "14.94MiB / 7.747GiB",
+        "memBytes": 15665725
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-znc-qcuxpq",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /; form POST -> 302",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 56093,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n\t<head>\n\t\t<meta charset=\"UTF-8\" />\n\t\t<title>ZNC - Web Frontend</title>\n\t\t<link rel=\"shortcut icon\" href=\"/favicon.ico\" type=\"image/x-icon\" />\n\t\t<link rel=\"stylesheet\" type=\"text/css\" href=\"/pub/_default_.css\" />\n\t\t<link rel=\"stylesheet\" type=\"text/css\" href=\"/skinfiles/_default_/global.css\" />\n\t\t<link rel=\"stylesheet\" type=\"text/css\" href=\"/pub/jquery-ui-sortable.1",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/pub/jquery-3.5.1.min.js",
+          "status": 200
+        },
+        "formPost": {
+          "path": "/login",
+          "status": 302,
+          "location": "/",
+          "bodyHead": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n<!DOCTYPE html>\r\n<html xmlns=\"http://www.w3.org/1999/xhtml\" lang=\"en\" xml:lang=\"en\">\r\n<head>\r\n<meta charset=\"UTF-8\"/>\r\n<title>302 Found</title>\r\n</head>\r\n<body>\r\n<h1>Found</h1>\r\n<p>The document has moved &lt;a href=&quot;/&quot;&gt;here&lt;/a&gt;.</p>\r\n<hr/>\r\n<p>ZNC 1.11.0-alpha1 - <a href=\"https://znc.in\">https://znc.in</a></p>\r\n</body>\r\n</html>\r\n"
+        },
+        "loginProbe": {
+          "status": 302,
+          "bodyHead": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n<!DOCTYPE html>\r\n<html xmlns=\"http://www.w3.org/1999/xhtml\" lang=\"en\" xml:lang=\"en\">\r\n<head>\r\n<meta charset=\"UTF-8\"/>\r\n<title>302 Found</title>\r\n</head>\r\n<body>\r\n<h1>Found</h1>\r\n<p>The document has moved &lt;a href=&quot;/&quot;&gt;here&lt;/a&gt;.</p>\r\n<hr/>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 14.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 15665725,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

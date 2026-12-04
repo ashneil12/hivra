@@ -1,0 +1,135 @@
+{
+  "slug": "ytmdl-web-v2",
+  "checkedAt": "2026-12-02T22:49:48.687Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "deepjyoti30/ytmdl-web-v2 is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "deepjyoti30/ytmdl-web-v2",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/deepjyoti30/ytmdl-web:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/deepjyoti30/ytmdl-web:latest",
+        "digest": "sha256:9229e9e2faedda8a2a236f161463de261137d90b0e2f2c23b815f1e7afba3b16",
+        "platforms": [
+          "linux/amd64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-ytmdl-web-v2-dyt063",
+        "hostPort": 3737,
+        "image": "ghcr.io/deepjyoti30/ytmdl-web:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-ytmdl-web-v2-dyt063",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3737:8082",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-ytmdl-web-v2-dyt063-data:/data",
+          "ghcr.io/deepjyoti30/ytmdl-web:latest"
+        ],
+        "pullStdout": "73866c: Verifying Checksum\nc3df7473866c: Download complete\n8b7dd3ed1dc3: Pull complete\n35497dd96569: Pull complete\n36664b6ce66b: Pull complete\n2d455521f76c: Pull complete\ndc9c4fdb83d6: Pull complete\n8056d2bcf3b6: Pull complete\n048aa1c95d32: Pull complete\nc3df7473866c: Pull complete\nd13817a8f2bb: Pull complete\nDigest: sha256:9229e9e2faedda8a2a236f161463de261137d90b0e2f2c23b815f1e7afba3b16\nStatus: Downloaded newer image for ghcr.io/deepjyoti30/ytmdl-web:latest\nghcr.io/deepjyoti30/ytmdl-web:latest\n",
+        "runStdout": "a46d1d386b989ed0e19686bd8051ff8176eb9e4ffaedf986060a73c1b7073817",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "9.73MiB / 7.747GiB",
+        "memBytes": 10202644
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-ytmdl-web-v2-dyt063",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 63732,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en-US\"><head><base href=\"/\"><meta charset=\"utf-8\"><meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><!--[if IE]><link rel=\"icon\" href=\"/favicon.ico\"><![endif]--><title>Ytmdl Web</title><meta name=\"theme-color\" content=\"#045D56\"><meta name=\"title\" content=\"Ytmdl Web\"><meta name=\"description\" content=\"Do",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/js/chunk-vendors.4889a9ef.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx/1.25.3</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 9.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 10202644,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

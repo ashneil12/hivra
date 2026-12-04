@@ -1,0 +1,136 @@
+{
+  "slug": "daily-stars-explorer",
+  "checkedAt": "2026-12-01T04:12:46.848Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "emanuelef/daily-stars-explorer is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "emanuelef/daily-stars-explorer",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/emanuelef/daily-stars-explorer:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/emanuelef/daily-stars-explorer:latest",
+        "digest": "sha256:0e351d8606eb88f5550268229b473903bb9c9cf9975555b65fec2ad0f4dca1f5",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0s",
+      "evidence": {
+        "container": "hivra-verify-daily-stars-explorer-5ay8rf",
+        "hostPort": 3339,
+        "image": "ghcr.io/emanuelef/daily-stars-explorer:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-daily-stars-explorer-5ay8rf",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3339:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-daily-stars-explorer-5ay8rf-data:/data",
+          "ghcr.io/emanuelef/daily-stars-explorer:latest"
+        ],
+        "pullStdout": "Pull complete\ne860f3151cc1: Verifying Checksum\ne860f3151cc1: Download complete\ne860f3151cc1: Pull complete\n32ff08b11a7e: Verifying Checksum\n32ff08b11a7e: Download complete\nb38fb3cd0fd1: Verifying Checksum\nb38fb3cd0fd1: Download complete\nb38fb3cd0fd1: Pull complete\n32ff08b11a7e: Pull complete\nDigest: sha256:0e351d8606eb88f5550268229b473903bb9c9cf9975555b65fec2ad0f4dca1f5\nStatus: Downloaded newer image for ghcr.io/emanuelef/daily-stars-explorer:latest\nghcr.io/emanuelef/daily-stars-explorer:latest\n",
+        "runStdout": "fff9ea8c51f292019853fedec612ca6abd97ee9fe5a862d105404ae43d4b8a7f",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0,
+          "attempts": 1
+        },
+        "memUsage": "4.258MiB / 7.652GiB",
+        "memBytes": 4464837
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-daily-stars-explorer-5ay8rf",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 51419,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/daily-stars-explorer/favicon.svg\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, viewport-fit=cover\" />\n    <title>GitHub Daily Stars Explorer</title>\n    <script type=\"module\" crossorigin src=\"/daily-stars-explorer/assets/index-BVgFFl18.js\"></script",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/daily-stars-explorer/assets/index-BVgFFl18.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "Cannot POST /login"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 4.3MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 4464837,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

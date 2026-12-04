@@ -141,6 +141,71 @@ function validateCurrentMigrations(migrationsDir) {
   }
 }
 
+function stripSqlComments(sql) {
+  return sql
+    .replace(/--[^\n]*/g, "")
+    .replace(/\/\*[\s\S]*?\*\//g, "");
+}
+
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function revokesObjectInLaterMigrations(kind, name, laterStrippedSqls) {
+  const escaped = escapeRegExp(name);
+  const stmtRe = new RegExp(
+    `\\brevoke\\b[^;]*\\bon\\s+(?:${kind}\\s+)?(?:public\\.)?"?${escaped}"?(?:\\s*\\([^)]*\\))?[^;]*\\bfrom\\b[^;]*`,
+    "gi",
+  );
+  for (const stripped of laterStrippedSqls) {
+    const matches = stripped.match(stmtRe);
+    if (!matches) continue;
+    const combined = matches.join("; ");
+    if (/\banon\b/i.test(combined) && /\bauthenticated\b/i.test(combined)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function validateAddedMigrationApiGrants(filename, sql, laterStrippedSqls = []) {
+  if (/--\s*allow-api-role-grant\s*:\s*\S+/i.test(sql)) {
+    return [];
+  }
+  const stripped = stripSqlComments(sql);
+
+  const createdTables = [...stripped.matchAll(/\bcreate\s+table\s+(?:if\s+not\s+exists\s+)?(?:public\.)?"?([a-z0-9_]+)"?/gi)].map((m) => m[1]);
+  const createdFuncs = [...stripped.matchAll(/\bcreate\s+(?:or\s+replace\s+)?function\s+(?:public\.)?"?([a-z0-9_]+)"?/gi)].map((m) => m[1]);
+
+  if (createdTables.length === 0 && createdFuncs.length === 0) {
+    return [];
+  }
+
+  const hasRevokeAnon = /\brevoke\b[^;]*\bfrom\b[^;]*\banon\b/i.test(stripped);
+  const hasRevokeAuth = /\brevoke\b[^;]*\bfrom\b[^;]*\bauthenticated\b/i.test(stripped);
+  if (hasRevokeAnon && hasRevokeAuth) {
+    return [];
+  }
+
+  const unlockedTargets = [
+    ...createdTables
+      .filter((t) => !revokesObjectInLaterMigrations("table", t, laterStrippedSqls))
+      .map((t) => `table public.${t}`),
+    ...createdFuncs
+      .filter((f) => !revokesObjectInLaterMigrations("function", f, laterStrippedSqls))
+      .map((f) => `function public.${f}`),
+  ];
+
+  if (unlockedTargets.length === 0) {
+    return [];
+  }
+
+  return [
+    `Added migration ${filename} creates ${unlockedTargets.join(", ")} without revoking anon/authenticated grants. Add explicit ` +
+      `"revoke all on <object> from public, anon, authenticated; grant ... to service_role;" (or annotate with "-- allow-api-role-grant: <reason>" when public API access is intentional).`,
+  ];
+}
+
 function parseNameStatus(output) {
   if (!output) {
     return [];
@@ -174,18 +239,42 @@ function main() {
 
   const changes = parseNameStatus(diffOutput);
   const violations = [];
+  const addedEntries = changes
+    .filter((fields) => fields[0][0] === "A")
+    .map((fields) => {
+      const addedPath = fields[1];
+      const addedName = path.basename(addedPath);
+      const addedSql = MIGRATION_NAME_RE.test(addedName)
+        ? git(repoRoot, ["show", `${head}:${addedPath}`])
+        : null;
+      return {
+        addedPath,
+        addedName,
+        addedSql,
+        strippedSql: addedSql ? stripSqlComments(addedSql) : "",
+      };
+    });
 
   for (const fields of changes) {
     const status = fields[0];
     const kind = status[0];
 
     if (kind === "A") {
-      const addedPath = fields[1];
-      const addedName = path.basename(addedPath);
-      if (!MIGRATION_NAME_RE.test(addedName)) {
+      const entry = addedEntries.find((e) => e.addedPath === fields[1]);
+      if (!MIGRATION_NAME_RE.test(entry.addedName)) {
         violations.push(
-          `Added migration has invalid filename: ${addedName}. Expected format YYYYMMDDHHMMSS_description.sql`,
+          `Added migration has invalid filename: ${entry.addedName}. Expected format YYYYMMDDHHMMSS_description.sql`,
         );
+      } else {
+        const laterStrippedSqls = addedEntries
+          .filter((other) => other.addedSql && other.addedName > entry.addedName)
+          .map((other) => other.strippedSql);
+        const grantViolations = validateAddedMigrationApiGrants(
+          entry.addedName,
+          entry.addedSql,
+          laterStrippedSqls,
+        );
+        violations.push(...grantViolations);
       }
       continue;
     }

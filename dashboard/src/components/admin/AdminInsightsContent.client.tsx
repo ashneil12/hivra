@@ -174,7 +174,7 @@ function Panel({ title, children }: { title: string; children: React.ReactNode }
 }
 
 function BarList({ items, format }: { items: BarItem[]; format: (n: number) => string }) {
-  const top = [...items].sort((a, b) => b.value - a.value).slice(0, 10);
+  const top = items.toSorted((a, b) => b.value - a.value).slice(0, 10);
   const max = Math.max(1, ...top.map((i) => i.value));
 
   if (top.length === 0) {
@@ -435,7 +435,7 @@ function CohortCell({ count, signups }: { count: number; signups: number }) {
 
 function WeeklyCohortTable({ cohorts }: { cohorts: ConversionFunnelStats['weeklyCohorts'] }) {
   // Newest cohort first — that's the one being watched.
-  const rows = [...cohorts].reverse();
+  const rows = cohorts.toReversed();
   return (
     <div style={{ overflowX: 'auto' }}>
       <table style={{ width: '100%', borderCollapse: 'collapse' }}>
@@ -570,7 +570,7 @@ function ActivationCell({
 
 function ActivationCohortTable({ cohorts }: { cohorts: ActivationCohortStats['cohorts'] }) {
   // Newest cohort first — that's the one being watched.
-  const rows = [...cohorts].reverse();
+  const rows = cohorts.toReversed();
   return (
     <div style={{ overflowX: 'auto' }}>
       <table style={{ width: '100%', borderCollapse: 'collapse' }}>

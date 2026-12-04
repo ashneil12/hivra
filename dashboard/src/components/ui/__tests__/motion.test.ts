@@ -2,6 +2,8 @@ import "@testing-library/jest-dom";
 
 import {
   buildHermesFadeSlideVariants,
+  getHitstopMs,
+  getImpactMs,
   hermesMotion,
 } from "../motion";
 
@@ -75,5 +77,14 @@ describe("buildHermesFadeSlideVariants", () => {
     expect(exitTransition).toMatchObject({
       duration: hermesMotion.duration.instant,
     });
+  });
+});
+
+describe("tactile motion tokens", () => {
+  it("returns hitstop and impact durations and collapses to 0ms when reduced motion is enabled", () => {
+    expect(getHitstopMs(false)).toBe(hermesMotion.tactile.hitstopMs);
+    expect(getHitstopMs(true)).toBe(0);
+    expect(getImpactMs(false)).toBe(hermesMotion.tactile.impactMs);
+    expect(getImpactMs(true)).toBe(0);
   });
 });

@@ -1,0 +1,136 @@
+{
+  "slug": "nexview",
+  "checkedAt": "2026-12-03T08:15:36.840Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "DerKezorm/nexview is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "DerKezorm/nexview",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/derkezorm/nexview:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/derkezorm/nexview:latest",
+        "digest": "sha256:a35f746d900ffe1bc400c281d178eff5cc699044792cbf513d2df7b2a00d1582",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 8.1s",
+      "evidence": {
+        "container": "hivra-verify-nexview-yftrn2",
+        "hostPort": 4019,
+        "image": "ghcr.io/derkezorm/nexview:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-nexview-yftrn2",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4019:8000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-nexview-yftrn2-data:/data",
+          "ghcr.io/derkezorm/nexview:latest"
+        ],
+        "pullStdout": "d complete\n174bfd419dd8: Pull complete\n42ebab0032b1: Pull complete\nb071bc53e731: Pull complete\n69d16b09cab6: Pull complete\needa2bcc235d: Pull complete\n755f51872d32: Pull complete\n5e491037f078: Pull complete\ndd8e80bab92e: Pull complete\na1e79c50f9da: Pull complete\n995312e63ebc: Pull complete\n12a85ad12583: Pull complete\nDigest: sha256:a35f746d900ffe1bc400c281d178eff5cc699044792cbf513d2df7b2a00d1582\nStatus: Downloaded newer image for ghcr.io/derkezorm/nexview:latest\nghcr.io/derkezorm/nexview:latest\n",
+        "runStdout": "a2e94fe6b59cafed5ecc0e67464325cdebd1ccd3ed9d5ffa70d6c439a06c55f1",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 8.1,
+          "attempts": 5
+        },
+        "memUsage": "150.3MiB / 7.747GiB",
+        "memBytes": 157600973
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-nexview-yftrn2",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 64391,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"de\" class=\"dark\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/logo.svg\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <!--\n      ⚠️ Absolut, nicht relativ: Das Backend schreibt beim Start jedes\n      href=\"/… auf href=\"{vorbau}/… um. Ein relatives \"manifest.webmanifest\"\n      löste sich dag",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-B5Ek8IEz.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"detail\":\"Method Not Allowed\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 150.3MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 157600973,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

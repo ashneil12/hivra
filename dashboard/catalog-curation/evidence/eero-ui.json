@@ -1,0 +1,136 @@
+{
+  "slug": "eero-ui",
+  "checkedAt": "2026-12-01T07:22:02.901Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "fulviofreitas/eero-ui is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "fulviofreitas/eero-ui",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/fulviofreitas/eero-ui:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/fulviofreitas/eero-ui:latest",
+        "digest": "sha256:6acce098b8d4eaf27bf5747a3c89c9cad0dd75d3d230fd9e7c55d2a8dc946358",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.2s",
+      "evidence": {
+        "container": "hivra-verify-eero-ui-t7olv8",
+        "hostPort": 3705,
+        "image": "ghcr.io/fulviofreitas/eero-ui:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-eero-ui-t7olv8",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3705:8000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-eero-ui-t7olv8-eero-data:/data",
+          "ghcr.io/fulviofreitas/eero-ui:latest"
+        ],
+        "pullStdout": "oad complete\n48f5f679b6dd: Pull complete\n5cf5f0baffd9: Verifying Checksum\n5cf5f0baffd9: Download complete\n1bada314d149: Pull complete\n23de5380d3ef: Pull complete\nfc5880842b65: Pull complete\n5cf5f0baffd9: Pull complete\nb8b1319049d6: Verifying Checksum\nb8b1319049d6: Download complete\nb8b1319049d6: Pull complete\nDigest: sha256:6acce098b8d4eaf27bf5747a3c89c9cad0dd75d3d230fd9e7c55d2a8dc946358\nStatus: Downloaded newer image for ghcr.io/fulviofreitas/eero-ui:latest\nghcr.io/fulviofreitas/eero-ui:latest\n",
+        "runStdout": "4f51977af29011b92fc975b9dc0a56cc830e6b0c1c9bacea1693887b4be15053",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.2,
+          "attempts": 2
+        },
+        "memUsage": "96.86MiB / 7.652GiB",
+        "memBytes": 101565071
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-eero-ui-t7olv8",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 52288,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n\t<head>\n\t\t<meta charset=\"utf-8\" />\n\t\t<link rel=\"icon\" href=\"/favicon.png\" />\n\t\t<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n\t\t<meta\n\t\t\tname=\"description\"\n\t\t\tcontent=\"Eero Network Dashboard - Monitor and manage your mesh network\"\n\t\t/>\n\t\t<title>Eero Dashboard</title>\n\t\t<script>\n\t\t\t// Theme bootstrap: set data-theme before first paint to avoi",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_app/immutable/assets/Modal.vBXEUCnm.css",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"detail\":\"Method Not Allowed\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 96.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 101565071,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

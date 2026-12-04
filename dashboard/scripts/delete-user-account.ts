@@ -193,6 +193,16 @@ async function loadStripeCustomerIds(
     if (row.stripe_customer_id) ids.add(row.stripe_customer_id);
   }
 
+  const { data: wsSubs, error: wsSubErr } = await supabase
+    .from("workspace_cloud_subscriptions")
+    .select("stripe_customer_id")
+    .eq("user_id", userId);
+  if (!wsSubErr) {
+    for (const row of (wsSubs || []) as SubscriptionRow[]) {
+      if (row.stripe_customer_id) ids.add(row.stripe_customer_id);
+    }
+  }
+
   if (stripe) {
     const escapedUserId = userId.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
     const byMetadata = await stripe.customers.search({

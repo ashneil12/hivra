@@ -44,7 +44,7 @@ export const KO_OVERRIDES: DeepPartial<BaseMarketingCopy> = {
       "bestFit": "최적 선택",
       "planGuidance": {
         "free": "연결할 내 컴퓨터나 서버가 있다면 무료 계정이 가장 잘 맞습니다. Hivra가 운영하는 컴퓨터는 포함되지 않으며, Hivra가 운영해 주기를 원하면 플랜을 선택하세요.",
-        "operator": "Hivra Cloud는 개인 빌더와 일상적인 사용에 가장 적합하며, 에이전트 3개를 동시에 실행할 여유가 있습니다.",
+        "operator": "Hivra Cloud는 개인 빌더와 일상적인 사용에 가장 적합하며, 에이전트 8개를 동시에 실행할 여유가 있습니다.",
         "fleet": "더 큰 사양(4 vCPU와 8 GB RAM)은 멀티 에이전트 워크플로, 무거운 브라우징, 즉각적으로 더 많은 컴퓨팅 여유를 원하는 팀에 가장 적합합니다."
       },
       "createAccountTitle": "계정을 만드세요.",
@@ -191,7 +191,7 @@ export const KO_OVERRIDES: DeepPartial<BaseMarketingCopy> = {
         "titleSeparator": " ",
         "titleEmphasis": "라이브러리",
         "titleSuffix": ".",
-        "intro": "검증된 시스템 프롬프트를 갖춘 고도로 전문화된 에이전트 템플릿을 배포하세요. 프리미엄 Agency 청사진에서 엄선되었습니다.",
+        "intro": "전문 에이전트 역할에 맞는 시스템 프롬프트를 미리 보고 복사할 수 있습니다.",
         "sourcePrefix": "템플릿 출처:",
         "sourceLinkLabel": "Michal Sitarzewski의 Agency Agents",
         "sourceSuffix": ".",
@@ -199,11 +199,9 @@ export const KO_OVERRIDES: DeepPartial<BaseMarketingCopy> = {
         "featured": "추천",
         "allTemplates": "모든 템플릿",
         "viewPrompt": "프롬프트 보기",
-        "deploy": "배포",
         "empty": "조건에 맞는 템플릿을 찾을 수 없습니다",
         "copied": "복사됨!",
         "copyPrompt": "프롬프트 복사",
-        "deployTemplate": "이 템플릿 배포",
         "closePreview": "프롬프트 미리보기 닫기",
         "categories": {
           "All": "전체",

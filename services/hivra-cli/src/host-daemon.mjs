@@ -1,0 +1,1185 @@
+import { execFile, spawn } from "node:child_process";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import dgram from "node:dgram";
+import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+
+import { loadOrCreateHostIdentity, stripTrailingSlashes, updateHostIdentity } from "./config.mjs";
+import { HostJobManager } from "./job-manager.mjs";
+import { listListeningServices } from "./local-runtimes.mjs";
+import { listMountedNasShares, planNasMount } from "./nas-storage.mjs";
+import { applyProjectSync, controlProjectSync, getProjectSyncStatus } from "./project-sync.mjs";
+import {
+  collectLocalCapabilities,
+  collectLocalCapabilitiesAsync,
+  DEFAULT_DAEMON_PORT,
+  DEFAULT_DISCOVERY_PORT,
+  formatHostBeacon,
+  generatePairingCode,
+  HIVRA_MULTICAST_ADDR,
+  listLanIpv4Addresses,
+  maskPairingCode,
+  normalizePlatform,
+  parseLanPacket,
+} from "./lan-discovery.mjs";
+import { applyPowerPolicy, restorePowerPolicy } from "./power-policy.mjs";
+import {
+  assertWithinWorkspace,
+  buildIsolatedDockerExecArgs,
+  DEFAULT_AGENT_NETWORK_NAME,
+  DEFAULT_AGENT_SUBNET_CIDR,
+  scrubSensitiveHostEnv,
+  writeEphemeralEnvFile,
+} from "./sandbox-network.mjs";
+
+const MAX_PAIR_FAILURES = 5;
+const PAIR_LOCKOUT_MS = 5 * 60 * 1000;
+const DEFAULT_HEARTBEAT_INTERVAL_MS = 30_000;
+
+function safeEqualStrings(a, b) {
+  const bufA = Buffer.from(String(a || ""), "utf8");
+  const bufB = Buffer.from(String(b || ""), "utf8");
+  if (bufA.length !== bufB.length) return false;
+  return timingSafeEqual(bufA, bufB);
+}
+
+function readJsonBody(req, maxBytes = 16_384) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    req.on("data", (chunk) => {
+      total += chunk.length;
+      if (total > maxBytes) {
+        reject(new Error("Payload too large"));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+      } catch {
+        reject(new Error("Invalid JSON"));
+      }
+    });
+    req.on("error", reject);
+  });
+}
+
+const ALLOWED_LAN_PAIR_CLAIM_ENDPOINTS = Object.freeze({
+  "https://hivra.cloud": {
+    origin: "https://hivra.cloud",
+    claimUrl: "https://hivra.cloud/api/infrastructure/lan-hosts/claim",
+  },
+  "https://www.hivra.cloud": {
+    origin: "https://www.hivra.cloud",
+    claimUrl: "https://www.hivra.cloud/api/infrastructure/lan-hosts/claim",
+  },
+  "http://127.0.0.1:3000": {
+    origin: "http://127.0.0.1:3000",
+    claimUrl: "http://127.0.0.1:3000/api/infrastructure/lan-hosts/claim",
+  },
+  "http://localhost:3000": {
+    origin: "http://localhost:3000",
+    claimUrl: "http://localhost:3000/api/infrastructure/lan-hosts/claim",
+  },
+});
+
+function resolvePrivateLanOrigin(parsed) {
+  const portNum = parsed.port ? Number.parseInt(parsed.port, 10) : parsed.protocol === "https:" ? 443 : 80;
+  if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) return null;
+  const proto = parsed.protocol === "https:" ? "https:" : parsed.protocol === "http:" ? "http:" : null;
+  if (!proto) return null;
+  const defaultPort = proto === "https:" ? 443 : 80;
+  const portSuffix = portNum === defaultPort ? "" : `:${portNum}`;
+
+  if (parsed.hostname === "localhost") {
+    return `${proto}//localhost${portSuffix}`;
+  }
+  const parts = parsed.hostname.split(".");
+  if (parts.length !== 4) return null;
+  const octets = parts.map((p) => (/^\d{1,3}$/.test(p) ? Number.parseInt(p, 10) : -1));
+  if (octets.some((n) => n < 0 || n > 255)) return null;
+  const [a, b, c, d] = octets;
+  const isPrivate =
+    (a === 127 && b === 0 && c === 0 && d === 1) ||
+    a === 10 ||
+    (a === 192 && b === 168) ||
+    (a === 172 && b >= 16 && b <= 31);
+  if (!isPrivate) return null;
+  return `${proto}//${a}.${b}.${c}.${d}${portSuffix}`;
+}
+
+export function assertSafeHubUrl(rawUrl, { allowCustomHttps = false } = {}) {
+  const cleaned = stripTrailingSlashes(rawUrl);
+  let parsed;
+  try {
+    parsed = new URL(cleaned);
+  } catch {
+    throw new Error("Invalid hub URL.");
+  }
+  if (Object.hasOwn(ALLOWED_LAN_PAIR_CLAIM_ENDPOINTS, parsed.origin)) {
+    return ALLOWED_LAN_PAIR_CLAIM_ENDPOINTS[parsed.origin].origin;
+  }
+
+  const privateOrigin = resolvePrivateLanOrigin(parsed);
+  if (privateOrigin) return privateOrigin;
+
+  if (allowCustomHttps && parsed.protocol === "https:") {
+    return parsed.origin;
+  }
+  throw new Error("Hub URL must be https://hivra.cloud or a private LAN address (use --hub on startup for custom HTTPS domains).");
+}
+
+export async function startHostDaemon({
+  cliDir,
+  name,
+  discoveryPort = DEFAULT_DISCOVERY_PORT,
+  daemonPort = DEFAULT_DAEMON_PORT,
+  bindHost = "0.0.0.0",
+  lidClosed = true,
+  keepAwake = true,
+  applyPower = false,
+  heartbeatIntervalMs = DEFAULT_HEARTBEAT_INTERVAL_MS,
+  pollIntervalMs = 2000,
+  allowRemoteCommands = true,
+  allowScreenStream = true,
+  lanDiscoverable = true,
+  agentIsolationMode = "host",
+  agentSubnetCidr = DEFAULT_AGENT_SUBNET_CIDR,
+  agentEgressPolicy = "internet-no-lan",
+  workspaceRoot = "",
+  hubUrl: initialHubUrl = "",
+  claimToken: initialClaimToken = "",
+  fetchImpl = globalThis.fetch,
+} = {}) {
+  let identity = loadOrCreateHostIdentity({ cliDir, name });
+  let pairingCode = generatePairingCode();
+  let failedAttempts = 0;
+  let lockedUntilMs = 0;
+  let heartbeatTimer = null;
+  let pollTimer = null;
+  let pollingBusy = false;
+  const localCeilings = {
+    allowRemoteCommands: Boolean(allowRemoteCommands),
+    allowScreenStream: Boolean(allowScreenStream),
+    lanDiscoverable: Boolean(lanDiscoverable),
+    agentIsolationMode: agentIsolationMode === "docker-subnet" ? "docker-subnet" : "host",
+    agentEgressPolicy: agentEgressPolicy === "offline" ? "offline" : agentEgressPolicy,
+    workspaceRoot: typeof workspaceRoot === "string" ? workspaceRoot.trim() : "",
+  };
+  let hostSettings = {
+    lidClosedAwake: lidClosed,
+    allowRemoteCommands: localCeilings.allowRemoteCommands,
+    allowScreenStream: localCeilings.allowScreenStream,
+    allowAgents: true,
+    lanDiscoverable: localCeilings.lanDiscoverable,
+    agentIsolationMode: localCeilings.agentIsolationMode,
+    agentSubnetCidr,
+    agentEgressPolicy: localCeilings.agentEgressPolicy,
+    workspaceRoot: localCeilings.workspaceRoot,
+    maxAgentCpu: 2,
+    maxAgentMemoryGb: 4,
+  };
+
+  function applyRemoteHostSettings(remote) {
+    const merged = { ...hostSettings, ...remote };
+    if (!localCeilings.allowRemoteCommands) merged.allowRemoteCommands = false;
+    if (!localCeilings.allowScreenStream) merged.allowScreenStream = false;
+    if (!localCeilings.lanDiscoverable) merged.lanDiscoverable = false;
+    if (localCeilings.agentIsolationMode === "docker-subnet") {
+      merged.agentIsolationMode = "docker-subnet";
+    }
+    if (localCeilings.agentEgressPolicy === "offline") {
+      merged.agentEgressPolicy = "offline";
+    }
+    if (localCeilings.workspaceRoot) {
+      const candidateRoot = typeof merged.workspaceRoot === "string" ? merged.workspaceRoot.trim() : "";
+      if (!candidateRoot) {
+        merged.workspaceRoot = localCeilings.workspaceRoot;
+      } else {
+        try {
+          merged.workspaceRoot = assertWithinWorkspace(localCeilings.workspaceRoot, candidateRoot);
+        } catch {
+          merged.workspaceRoot = localCeilings.workspaceRoot;
+        }
+      }
+    }
+    hostSettings = merged;
+  }
+
+  const powerResult = applyPower
+    ? applyPowerPolicy({ lidClosed, keepAwake, dryRun: false, cliDir })
+    : { applied: false, dryRun: true, plan: null, child: null };
+
+  let capabilities = collectLocalCapabilities({
+    lidClosedAwake: Boolean(lidClosed && (powerResult.applied || !applyPower)),
+  });
+  let stopped = false;
+  const refreshCapabilitiesAsync = async ({ reuseBase = false } = {}) => {
+    if (stopped) return;
+    try {
+      const next = await collectLocalCapabilitiesAsync({
+        lidClosedAwake: Boolean(lidClosed && (powerResult.applied || !applyPower)),
+        baseCapabilities: reuseBase ? capabilities : null,
+      });
+      if (!stopped) capabilities = next;
+    } catch {
+      // Keep previous capability snapshot on transient probe error.
+    }
+  };
+  const jobManager = new HostJobManager();
+  const sshFingerprintSha256 = createHash("sha256")
+    .update(identity.publicKeyPem)
+    .digest("base64");
+
+  const sendHeartbeat = async () => {
+    if (!identity.pairedHubUrl || !identity.heartbeatToken || typeof fetchImpl !== "function") {
+      return { sent: false };
+    }
+    try {
+      const response = await fetchImpl(`${identity.pairedHubUrl}/api/infrastructure/lan-hosts/heartbeat`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${identity.heartbeatToken}`,
+        },
+        body: JSON.stringify({
+          nodeId: identity.nodeId,
+          lanAddresses: listLanIpv4Addresses(),
+          daemonPort: actualDaemonPort,
+          capabilities,
+        }),
+      });
+      return { sent: response.ok, status: response.status };
+    } catch {
+      return { sent: false };
+    }
+  };
+
+  function runRemoteShell(rawCommand, { cwd, timeoutSeconds = 60, envVars = {} } = {}) {
+    return new Promise((resolve) => {
+      let command = String(rawCommand || "");
+      let mergedEnv = { ...(envVars || {}) };
+      if (command.trim().startsWith("{")) {
+        try {
+          const envl = JSON.parse(command);
+          if (envl && envl.__hivraShellEnvelope === 1 && typeof envl.command === "string") {
+            command = envl.command;
+            if (envl.env && typeof envl.env === "object") {
+              mergedEnv = { ...mergedEnv, ...envl.env };
+            }
+          }
+        } catch {
+          // Plain shell command starting with '{'.
+        }
+      }
+
+      let child;
+      let tempEnvFile = null;
+      let containerName = null;
+      let isDetachedGroup = false;
+      try {
+        const wsRoot = typeof hostSettings.workspaceRoot === "string" ? hostSettings.workspaceRoot.trim() : "";
+        if (hostSettings.agentIsolationMode === "docker-subnet") {
+          containerName = `hivra-cmd-${randomUUID().slice(0, 12)}`;
+          tempEnvFile = writeEphemeralEnvFile(mergedEnv, os.tmpdir());
+          const dockerArgs = buildIsolatedDockerExecArgs({
+            workspaceRoot: wsRoot || path.join(os.homedir(), ".hivra", "workspaces"),
+            cwd,
+            command,
+            networkName: DEFAULT_AGENT_NETWORK_NAME,
+            egressPolicy: hostSettings.agentEgressPolicy || "internet-no-lan",
+            maxCpu: hostSettings.maxAgentCpu || 2,
+            maxMemoryGb: hostSettings.maxAgentMemoryGb || 4,
+            envFilePath: tempEnvFile,
+            containerName,
+          });
+          child = spawn("docker", dockerArgs, {
+            env: process.env,
+            stdio: ["ignore", "pipe", "pipe"],
+          });
+        } else {
+          const spawnCwd = wsRoot ? assertWithinWorkspace(wsRoot, cwd || "") : (cwd || undefined);
+          const shellBin = process.platform === "win32" ? "cmd.exe" : "/bin/sh";
+          const shellArgs = process.platform === "win32" ? ["/C", command] : ["-lc", command];
+          isDetachedGroup = process.platform !== "win32";
+          child = spawn(shellBin, shellArgs, {
+            cwd: spawnCwd,
+            env: scrubSensitiveHostEnv(process.env, mergedEnv),
+            detached: isDetachedGroup,
+            stdio: ["ignore", "pipe", "pipe"],
+          });
+        }
+      } catch (guardErr) {
+        if (tempEnvFile) {
+          try { rmSync(tempEnvFile, { force: true }); } catch {}
+          tempEnvFile = null;
+        }
+        resolve({
+          status: "failed",
+          exitCode: 1,
+          stdout: "",
+          stderr: guardErr instanceof Error ? guardErr.message : String(guardErr),
+        });
+        return;
+      }
+      let stdout = "";
+      let stderr = "";
+      let timedOut = false;
+      let settled = false;
+      let sigkillTimer = null;
+      const cap = 65536;
+      const cleanupEnv = () => {
+        if (tempEnvFile) {
+          try { rmSync(tempEnvFile, { force: true }); } catch {}
+          tempEnvFile = null;
+        }
+      };
+      const finish = (result) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (sigkillTimer) clearTimeout(sigkillTimer);
+        cleanupEnv();
+        resolve(result);
+      };
+      const timer = setTimeout(() => {
+        timedOut = true;
+        if (containerName) {
+          try { execFile("docker", ["rm", "-f", containerName], { timeout: 5_000 }, () => {}); } catch {}
+        }
+        try {
+          if (isDetachedGroup && child.pid) process.kill(-child.pid, "SIGTERM");
+          else child.kill("SIGTERM");
+        } catch {
+          try { child.kill("SIGTERM"); } catch {}
+        }
+        sigkillTimer = setTimeout(() => {
+          try {
+            if (isDetachedGroup && child.pid) process.kill(-child.pid, "SIGKILL");
+            else child.kill("SIGKILL");
+          } catch {
+            try { child.kill("SIGKILL"); } catch {}
+          }
+          child.stdout?.destroy();
+          child.stderr?.destroy();
+          finish({ status: "timed_out", exitCode: 124, stdout, stderr: stderr || "Command timed out." });
+        }, 2000);
+        sigkillTimer.unref?.();
+      }, Math.max(5, Math.min(300, timeoutSeconds)) * 1000);
+
+      child.stdout?.on("data", (chunk) => {
+        if (stdout.length < cap) stdout += chunk.toString("utf8").slice(0, cap - stdout.length);
+      });
+      child.stderr?.on("data", (chunk) => {
+        if (stderr.length < cap) stderr += chunk.toString("utf8").slice(0, cap - stderr.length);
+      });
+      child.on("error", (err) => {
+        finish({ status: "failed", exitCode: 1, stdout, stderr: err.message });
+      });
+      child.on("close", (code) => {
+        const exitCode = typeof code === "number" ? code : 1;
+        finish({
+          status: timedOut ? "timed_out" : exitCode === 0 ? "completed" : "failed",
+          exitCode,
+          stdout,
+          stderr,
+        });
+      });
+    });
+  }
+
+  const MAX_HOST_FILE_BYTES = 256 * 1024;
+  const MAX_PROXY_BODY_BYTES = 512 * 1024;
+
+  function executeLoopbackHttpProxy(rawPayload, { timeoutSeconds = 15 } = {}) {
+    return new Promise((resolve) => {
+      if (hostSettings.agentEgressPolicy === "offline") {
+        resolve({ status: "failed", exitCode: 1, stdout: "", stderr: "Loopback proxy is disabled when host egress policy is offline." });
+        return;
+      }
+      let payload;
+      try {
+        payload = typeof rawPayload === "string" ? JSON.parse(rawPayload) : rawPayload;
+      } catch {
+        resolve({ status: "failed", exitCode: 1, stdout: "", stderr: "Invalid http_proxy JSON payload." });
+        return;
+      }
+      const port = Number.parseInt(String(payload?.port ?? ""), 10);
+      if (!Number.isInteger(port) || port < 1 || port > 65535) {
+        resolve({ status: "failed", exitCode: 1, stdout: "", stderr: "Proxy port must be 1..65535." });
+        return;
+      }
+      if (typeof actualDaemonPort === "number" && port === actualDaemonPort) {
+        resolve({ status: "failed", exitCode: 1, stdout: "", stderr: "Proxy cannot target the Hivra host daemon port." });
+        return;
+      }
+      const method = String(payload?.method || "GET").toUpperCase();
+      if (!["GET", "HEAD", "POST"].includes(method)) {
+        resolve({ status: "failed", exitCode: 1, stdout: "", stderr: "Proxy only supports GET, HEAD, or POST." });
+        return;
+      }
+      const rawPath = String(payload?.path || "/");
+      let pathValid = rawPath.startsWith("/") && rawPath.length <= 2048;
+      if (pathValid) {
+        for (let i = 0; i < rawPath.length; i += 1) {
+          const code = rawPath.charCodeAt(i);
+          if (code <= 0x20 || code >= 0x7f) {
+            pathValid = false;
+            break;
+          }
+        }
+      }
+      if (!pathValid) {
+        resolve({ status: "failed", exitCode: 1, stdout: "", stderr: "Proxy path must start with '/' and contain only printable ASCII characters." });
+        return;
+      }
+      const reqHeaders = {};
+      if (payload?.headers && typeof payload.headers === "object") {
+        for (const [k, v] of Object.entries(payload.headers)) {
+          const lk = k.toLowerCase();
+          if (["content-type", "accept"].includes(lk) && typeof v === "string" && !/[\r\n]/.test(v)) {
+            reqHeaders[lk] = v.slice(0, 256);
+          }
+        }
+      }
+      const bodyBuf = typeof payload?.bodyBase64 === "string" && payload.bodyBase64
+        ? Buffer.from(payload.bodyBase64, "base64")
+        : null;
+      if (bodyBuf && bodyBuf.length > MAX_PROXY_BODY_BYTES) {
+        resolve({ status: "failed", exitCode: 1, stdout: "", stderr: "Proxy request body exceeds 512 KB cap." });
+        return;
+      }
+      if (bodyBuf) {
+        reqHeaders["content-length"] = String(bodyBuf.length);
+      } else if (method === "POST") {
+        reqHeaders["content-length"] = "0";
+      }
+
+      const timeoutMs = Math.max(5_000, Math.min(60_000, Math.round((Number(timeoutSeconds) || 15) * 1000)));
+      let settled = false;
+      let req;
+      const done = (result) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(wallTimer);
+        resolve(result);
+      };
+      const wallTimer = setTimeout(() => {
+        const err = new Error(`Loopback service timed out after ${Math.round(timeoutMs / 1000)}s.`);
+        try { req?.destroy(err); } catch {}
+        done({ status: "timed_out", exitCode: 124, stdout: "", stderr: err.message });
+      }, timeoutMs);
+
+      try {
+        req = http.request(
+          {
+            hostname: "127.0.0.1",
+            port,
+            method,
+            path: rawPath,
+            headers: reqHeaders,
+            timeout: timeoutMs,
+          },
+          (res) => {
+            const chunks = [];
+            let total = 0;
+            let truncated = false;
+            const finishResponse = () => {
+              const full = Buffer.concat(chunks);
+              done({
+                status: "completed",
+                exitCode: 0,
+                stdout: "",
+                stderr: "",
+                resultJson: {
+                  statusCode: res.statusCode ?? 200,
+                  contentType: String(res.headers["content-type"] || "application/octet-stream"),
+                  bodyBase64: full.toString("base64"),
+                  bytes: full.length,
+                  truncated,
+                },
+              });
+            };
+            res.on("data", (chunk) => {
+              if (settled) return;
+              const remaining = MAX_PROXY_BODY_BYTES - total;
+              if (remaining <= 0) {
+                truncated = true;
+                finishResponse();
+                res.destroy();
+                req.destroy();
+                return;
+              }
+              const slice = chunk.length > remaining ? chunk.subarray(0, remaining) : chunk;
+              chunks.push(slice);
+              total += slice.length;
+              if (chunk.length > remaining || total >= MAX_PROXY_BODY_BYTES) {
+                truncated = chunk.length > remaining;
+                if (truncated) {
+                  finishResponse();
+                  res.destroy();
+                  req.destroy();
+                }
+              }
+            });
+            res.on("end", finishResponse);
+            res.on("error", (err) => {
+              done({
+                status: "failed",
+                exitCode: 1,
+                stdout: "",
+                stderr: err instanceof Error ? err.message : String(err),
+              });
+            });
+          },
+        );
+      } catch (err) {
+        done({
+          status: "failed",
+          exitCode: 1,
+          stdout: "",
+          stderr: err instanceof Error ? err.message : String(err),
+        });
+        return;
+      }
+      req.on("timeout", () => {
+        req.destroy(new Error(`Loopback service timed out after ${Math.round(timeoutMs / 1000)}s.`));
+      });
+      req.on("error", (err) => {
+        done({
+          status: "failed",
+          exitCode: 1,
+          stdout: "",
+          stderr: err instanceof Error ? err.message : String(err),
+        });
+      });
+      if (bodyBuf) req.write(bodyBuf);
+      req.end();
+    });
+  }
+
+  function executeHostFileRead(rawPayload) {
+    try {
+      const payload = typeof rawPayload === "string" && rawPayload.trim().startsWith("{")
+        ? JSON.parse(rawPayload)
+        : { path: String(rawPayload || "").trim() };
+      const requestedPath = String(payload?.path || "").trim();
+      if (!requestedPath) throw new Error("File path is required.");
+      const resolvedPath = assertWithinWorkspace(hostSettings.workspaceRoot || "", requestedPath);
+      const st = statSync(resolvedPath);
+      if (!st.isFile()) throw new Error("Target path is not a regular file.");
+      if (st.size > MAX_HOST_FILE_BYTES) {
+        throw new Error(`File size (${st.size} bytes) exceeds 256 KB transfer limit.`);
+      }
+      const buf = readFileSync(resolvedPath);
+      const sha256 = createHash("sha256").update(buf).digest("hex");
+      return {
+        status: "completed",
+        exitCode: 0,
+        stdout: "",
+        stderr: "",
+        resultJson: {
+          path: resolvedPath,
+          bytes: buf.length,
+          sha256,
+          contentBase64: buf.toString("base64"),
+        },
+      };
+    } catch (err) {
+      return {
+        status: "failed",
+        exitCode: 1,
+        stdout: "",
+        stderr: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
+  function executeHostFileWrite(rawPayload) {
+    try {
+      const payload = JSON.parse(String(rawPayload || "{}"));
+      const requestedPath = String(payload?.path || "").trim();
+      const contentBase64 = typeof payload?.contentBase64 === "string" ? payload.contentBase64 : "";
+      if (!requestedPath) throw new Error("File path is required.");
+      const buf = Buffer.from(contentBase64, "base64");
+      if (buf.length > MAX_HOST_FILE_BYTES) {
+        throw new Error(`File size (${buf.length} bytes) exceeds 256 KB transfer limit.`);
+      }
+      const resolvedPath = assertWithinWorkspace(hostSettings.workspaceRoot || "", requestedPath);
+      mkdirSync(path.dirname(resolvedPath), { recursive: true });
+      const tmpTarget = `${resolvedPath}.hivra-tmp-${randomUUID()}`;
+      writeFileSync(tmpTarget, buf);
+      renameSync(tmpTarget, resolvedPath);
+      const sha256 = createHash("sha256").update(buf).digest("hex");
+      return {
+        status: "completed",
+        exitCode: 0,
+        stdout: `Wrote ${buf.length} bytes to ${resolvedPath}`,
+        stderr: "",
+        resultJson: {
+          path: resolvedPath,
+          bytes: buf.length,
+          sha256,
+        },
+      };
+    } catch (err) {
+      return {
+        status: "failed",
+        exitCode: 1,
+        stdout: "",
+        stderr: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
+  function captureScreenJpeg() {
+    return new Promise((resolve) => {
+      const tmpPath = path.join(os.tmpdir(), `hivra-screen-${randomUUID()}.jpg`);
+      const finish = (err) => {
+        if (err) {
+          try { rmSync(tmpPath, { force: true }); } catch {}
+          resolve({ status: "failed", exitCode: 1, stdout: "", stderr: err.message || "Screen capture failed." });
+          return;
+        }
+        try {
+          const data = readFileSync(tmpPath);
+          rmSync(tmpPath, { force: true });
+          resolve({
+            status: "completed",
+            exitCode: 0,
+            stdout: "",
+            stderr: "",
+            resultJson: {
+              imageDataUrl: `data:image/jpeg;base64,${data.toString("base64")}`,
+              bytes: data.length,
+            },
+          });
+        } catch (readErr) {
+          resolve({ status: "failed", exitCode: 1, stdout: "", stderr: readErr.message });
+        }
+      };
+
+      if (process.platform === "darwin") {
+        execFile("/usr/sbin/screencapture", ["-x", "-t", "jpg", tmpPath], { timeout: 15_000 }, (err) => {
+          if (err) return finish(err);
+          execFile("/usr/bin/sips", ["-Z", "1280", "-s", "formatOptions", "60", tmpPath], { timeout: 10_000 }, () => finish(null));
+        });
+      } else if (process.platform === "win32") {
+        const safePsPath = tmpPath.replaceAll("'", "''");
+        const ps = `Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.SystemInformation]::VirtualScreen; $bmp=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g=[System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Left,$b.Top,0,0,$bmp.Size); $bmp.Save('${safePsPath}',[System.Drawing.Imaging.ImageFormat]::Jpeg); $g.Dispose(); $bmp.Dispose();`;
+        execFile("powershell", ["-NoProfile", "-Command", ps], { timeout: 15_000 }, (err) => finish(err));
+      } else {
+        execFile("scrot", [tmpPath], { timeout: 15_000 }, (err) => {
+          if (!err) return finish(null);
+          execFile("grim", ["-t", "jpeg", tmpPath], { timeout: 15_000 }, (err2) => finish(err2));
+        });
+      }
+    });
+  }
+
+  const pollOnce = async () => {
+    if (pollingBusy || !identity.pairedHubUrl || !identity.heartbeatToken || typeof fetchImpl !== "function") {
+      return { polled: false };
+    }
+    pollingBusy = true;
+    try {
+      const response = await fetchImpl(`${identity.pairedHubUrl}/api/infrastructure/lan-hosts/poll`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${identity.heartbeatToken}`,
+        },
+        body: JSON.stringify({
+          nodeId: identity.nodeId,
+          lanAddresses: listLanIpv4Addresses(),
+          daemonPort: actualDaemonPort,
+          capabilities,
+        }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!response.ok) return { polled: false, status: response.status };
+      const parsed = await response.json().catch(() => ({}));
+      const data = parsed?.data ?? parsed;
+      if (data?.settings && typeof data.settings === "object") {
+        applyRemoteHostSettings(data.settings);
+      }
+      const cmd = data?.command;
+      if (cmd && typeof cmd.id === "string") {
+        let result;
+        if (cmd.kind === "shell") {
+          result = hostSettings.allowRemoteCommands
+            ? await runRemoteShell(String(cmd.command || ""), {
+                cwd: typeof cmd.cwd === "string" ? cmd.cwd : undefined,
+                timeoutSeconds: typeof cmd.timeoutSeconds === "number" ? cmd.timeoutSeconds : 60,
+              })
+            : { status: "failed", exitCode: 1, stdout: "", stderr: "Remote commands disabled in host Customize settings." };
+        } else if (cmd.kind === "screenshot") {
+          result = hostSettings.allowScreenStream
+            ? await captureScreenJpeg()
+            : { status: "failed", exitCode: 1, stdout: "", stderr: "Screen capture disabled in host Customize settings." };
+        } else if (cmd.kind === "file_read") {
+          result = hostSettings.allowRemoteCommands
+            ? executeHostFileRead(cmd.command)
+            : { status: "failed", exitCode: 1, stdout: "", stderr: "Remote commands/files disabled in host settings." };
+        } else if (cmd.kind === "file_write") {
+          result = hostSettings.allowRemoteCommands
+            ? executeHostFileWrite(cmd.command)
+            : { status: "failed", exitCode: 1, stdout: "", stderr: "Remote commands/files disabled in host settings." };
+        } else if (cmd.kind === "job_start") {
+          if (!hostSettings.allowRemoteCommands) {
+            result = { status: "failed", exitCode: 1, stdout: "", stderr: "Remote jobs disabled in host settings." };
+          } else {
+            try {
+              const payload = typeof cmd.command === "string" && cmd.command.trim().startsWith("{")
+                ? JSON.parse(cmd.command)
+                : { command: String(cmd.command || "") };
+              const job = jobManager.start({
+                command: String(payload?.command || ""),
+                cwd: typeof payload?.cwd === "string" ? payload.cwd : (typeof cmd.cwd === "string" ? cmd.cwd : undefined),
+                envVars: payload?.env && typeof payload.env === "object" ? payload.env : {},
+                hostSettings,
+              });
+              result = { status: "completed", exitCode: 0, stdout: `Started ${job.id} (pid=${job.pid ?? "?"})`, stderr: "", resultJson: { job } };
+            } catch (err) {
+              result = { status: "failed", exitCode: 1, stdout: "", stderr: err instanceof Error ? err.message : String(err) };
+            }
+          }
+        } else if (cmd.kind === "job_status") {
+          result = { status: "completed", exitCode: 0, stdout: "", stderr: "", resultJson: { jobs: jobManager.list() } };
+        } else if (cmd.kind === "job_logs") {
+          try {
+            const payload = typeof cmd.command === "string" && cmd.command.trim().startsWith("{")
+              ? JSON.parse(cmd.command)
+              : { jobId: String(cmd.command || "").trim() };
+            const logsRes = jobManager.logs(payload.jobId, { tailLines: payload.tailLines });
+            result = { status: "completed", exitCode: 0, stdout: logsRes.stdout.slice(0, 65536), stderr: logsRes.stderr.slice(0, 65536), resultJson: logsRes };
+          } catch (err) {
+            result = { status: "failed", exitCode: 1, stdout: "", stderr: err instanceof Error ? err.message : String(err) };
+          }
+        } else if (cmd.kind === "job_kill") {
+          if (!hostSettings.allowRemoteCommands) {
+            result = { status: "failed", exitCode: 1, stdout: "", stderr: "Remote jobs disabled in host settings." };
+          } else {
+            try {
+              const payload = typeof cmd.command === "string" && cmd.command.trim().startsWith("{")
+                ? JSON.parse(cmd.command)
+                : { jobId: String(cmd.command || "").trim() };
+              const killed = jobManager.kill(payload.jobId);
+              result = { status: "completed", exitCode: 0, stdout: `Stopped ${killed.id}`, stderr: "", resultJson: { job: killed } };
+            } catch (err) {
+              result = { status: "failed", exitCode: 1, stdout: "", stderr: err instanceof Error ? err.message : String(err) };
+            }
+          }
+        } else if (cmd.kind === "service_list") {
+          if (!hostSettings.allowRemoteCommands) {
+            result = { status: "failed", exitCode: 1, stdout: "", stderr: "Remote service discovery disabled in host settings." };
+          } else {
+            const services = listListeningServices();
+            result = {
+              status: "completed",
+              exitCode: 0,
+              stdout: services.map((s) => `:${s.port} ${s.label || s.process || "service"}`).join("\n"),
+              stderr: "",
+              resultJson: { services },
+            };
+          }
+        } else if (cmd.kind === "http_proxy") {
+          result = hostSettings.allowRemoteCommands
+            ? await executeLoopbackHttpProxy(cmd.command, {
+                timeoutSeconds: typeof cmd.timeoutSeconds === "number" ? cmd.timeoutSeconds : 15,
+              })
+            : { status: "failed", exitCode: 1, stdout: "", stderr: "Remote preview proxy disabled in host settings." };
+        } else if (cmd.kind === "sync_apply") {
+          if (!hostSettings.allowRemoteCommands) {
+            result = { status: "failed", exitCode: 1, stdout: "", stderr: "Remote project sync disabled in host settings." };
+          } else {
+            try {
+              const payload = JSON.parse(String(cmd.command || "{}"));
+              const syncRes = applyProjectSync({
+                ...payload,
+                workspaceRoot: typeof hostSettings.workspaceRoot === "string" ? hostSettings.workspaceRoot.trim() : "",
+              });
+              result = {
+                status: syncRes.ok ? "completed" : "failed",
+                exitCode: syncRes.ok ? 0 : 1,
+                stdout: syncRes.stdout || "",
+                stderr: syncRes.error || "",
+                resultJson: syncRes,
+              };
+            } catch (err) {
+              result = { status: "failed", exitCode: 1, stdout: "", stderr: err instanceof Error ? err.message : String(err) };
+            }
+          }
+        } else if (cmd.kind === "sync_status") {
+          try {
+            const payload = cmd.command && String(cmd.command).trim().startsWith("{") ? JSON.parse(cmd.command) : {};
+            const st = getProjectSyncStatus({ slug: payload.slug || null });
+            result = { status: st.ok ? "completed" : "failed", exitCode: st.ok ? 0 : 1, stdout: "", stderr: st.error || "", resultJson: st };
+          } catch (err) {
+            result = { status: "failed", exitCode: 1, stdout: "", stderr: err instanceof Error ? err.message : String(err) };
+          }
+        } else if (cmd.kind === "sync_pause" || cmd.kind === "sync_resume" || cmd.kind === "sync_terminate") {
+          if (!hostSettings.allowRemoteCommands) {
+            result = { status: "failed", exitCode: 1, stdout: "", stderr: "Remote project sync disabled in host settings." };
+          } else {
+            try {
+              const payload = JSON.parse(String(cmd.command || "{}"));
+              const action = cmd.kind.replace("sync_", "");
+              const ctrl = controlProjectSync(action, payload);
+              result = { status: ctrl.ok ? "completed" : "failed", exitCode: ctrl.ok ? 0 : 1, stdout: ctrl.stdout || "", stderr: ctrl.ok ? "" : (ctrl.installHint || "Mutagen unavailable"), resultJson: ctrl };
+            } catch (err) {
+              result = { status: "failed", exitCode: 1, stdout: "", stderr: err instanceof Error ? err.message : String(err) };
+            }
+          }
+        } else if (cmd.kind === "nas_status") {
+          const shares = listMountedNasShares();
+          result = {
+            status: "completed",
+            exitCode: 0,
+            stdout: shares.map((s) => `${s.filesystem} -> ${s.mountPoint} (${s.availGb}/${s.sizeGb} GB)`).join("\n"),
+            stderr: "",
+            resultJson: { shares },
+          };
+        } else if (cmd.kind === "nas_mount") {
+          if (!hostSettings.allowRemoteCommands) {
+            result = { status: "failed", exitCode: 1, stdout: "", stderr: "Remote NAS mount planning disabled in host settings." };
+          } else {
+            try {
+              const payload = JSON.parse(String(cmd.command || "{}"));
+              const plan = planNasMount({ shareUri: payload.shareUri, mountPoint: payload.mountPoint });
+              result = { status: "completed", exitCode: 0, stdout: plan.command.join(" "), stderr: "", resultJson: { plan } };
+            } catch (err) {
+              result = { status: "failed", exitCode: 1, stdout: "", stderr: err instanceof Error ? err.message : String(err) };
+            }
+          }
+        } else if (cmd.kind === "desktop_stream_info") {
+          result = {
+            status: "completed",
+            exitCode: 0,
+            stdout: "",
+            stderr: "",
+            resultJson: {
+              screenCaptureAvailable: true,
+              lanAddresses: listLanIpv4Addresses(),
+            },
+          };
+        } else {
+          result = {
+            status: "failed",
+            exitCode: 1,
+            stdout: "",
+            stderr: `Command kind "${String(cmd.kind || "unknown")}" is not supported by the headless CLI host daemon.`,
+          };
+        }
+
+        await fetchImpl(`${identity.pairedHubUrl}/api/infrastructure/lan-hosts/commands/${encodeURIComponent(cmd.id)}/result`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${identity.heartbeatToken}`,
+          },
+          body: JSON.stringify(result),
+          signal: AbortSignal.timeout(20_000),
+        });
+        return { polled: true, executedCommandId: cmd.id };
+      }
+      return { polled: true, executedCommandId: null };
+    } catch {
+      return { polled: false };
+    } finally {
+      pollingBusy = false;
+    }
+  };
+
+  let heartbeatCount = 0;
+  const scheduleHeartbeats = () => {
+    if (heartbeatTimer) clearInterval(heartbeatTimer);
+    if (pollTimer) clearInterval(pollTimer);
+    if (!identity.pairedHubUrl || !identity.heartbeatToken) return;
+    heartbeatTimer = setInterval(() => {
+      heartbeatCount += 1;
+      if (heartbeatCount % 3 === 0) {
+        void refreshCapabilitiesAsync().then(() => sendHeartbeat());
+      } else {
+        void sendHeartbeat();
+      }
+    }, heartbeatIntervalMs);
+    heartbeatTimer.unref();
+    pollTimer = setInterval(() => {
+      void pollOnce();
+    }, Math.max(250, pollIntervalMs));
+    pollTimer.unref();
+  };
+
+  const httpServer = http.createServer(async (req, res) => {
+    const json = (status, body) => {
+      if (res.writableEnded) return;
+      res.writeHead(status, {
+        "content-type": "application/json",
+        "cache-control": "no-store",
+      });
+      res.end(JSON.stringify(body));
+    };
+    try {
+
+    if (req.method === "GET" && req.url === "/v1/health") {
+      return json(200, {
+        ok: true,
+        nodeId: identity.nodeId,
+        name: identity.name,
+        hostname: os.hostname(),
+        platform: normalizePlatform(process.platform),
+        arch: process.arch,
+        paired: Boolean(identity.pairedHubUrl && identity.heartbeatToken),
+        pairingHint: maskPairingCode(pairingCode),
+        capabilities,
+      });
+    }
+
+    if (req.method === "POST" && req.url === "/v1/pair") {
+      const now = Date.now();
+      if (lockedUntilMs > now) {
+        return json(429, { error: "Too many invalid pairing attempts. Try again later." });
+      }
+
+      let body;
+      try {
+        body = await readJsonBody(req);
+      } catch (error) {
+        return json(400, { error: error instanceof Error ? error.message : "Invalid request" });
+      }
+
+      const suppliedCode = typeof body?.pairingCode === "string" ? body.pairingCode.trim().toUpperCase() : "";
+      if (!suppliedCode || !safeEqualStrings(suppliedCode, pairingCode)) {
+        failedAttempts += 1;
+        if (failedAttempts >= MAX_PAIR_FAILURES) {
+          lockedUntilMs = now + PAIR_LOCKOUT_MS;
+          failedAttempts = 0;
+        }
+        return json(401, { error: "Invalid pairing code." });
+      }
+
+      failedAttempts = 0;
+      const rawHubUrl = typeof body?.hubUrl === "string" ? stripTrailingSlashes(body.hubUrl) : "";
+      const claimToken = typeof body?.claimToken === "string" ? body.claimToken.trim() : "";
+      const heartbeatToken = typeof body?.heartbeatToken === "string" ? body.heartbeatToken.trim() : "";
+
+      // Rotate pairing code immediately so each code is single-use.
+      pairingCode = generatePairingCode();
+
+      let claimedHost = null;
+      if (rawHubUrl && claimToken) {
+        const staticEndpoint = Object.hasOwn(ALLOWED_LAN_PAIR_CLAIM_ENDPOINTS, rawHubUrl)
+          ? ALLOWED_LAN_PAIR_CLAIM_ENDPOINTS[rawHubUrl]
+          : null;
+        if (!staticEndpoint) {
+          return json(400, {
+            error: "Custom hub URLs must be paired directly on the host with --hub <url> --claim-token <hvc_...>.",
+          });
+        }
+        try {
+          const claimed = await postStaticClaim(staticEndpoint, claimToken);
+          claimedHost = claimed.host;
+        } catch (error) {
+          return json(502, {
+            error: error instanceof Error ? error.message : "Failed to claim host token from hub.",
+          });
+        }
+      } else if (rawHubUrl && heartbeatToken) {
+        let safeHub;
+        try {
+          safeHub = assertSafeHubUrl(rawHubUrl);
+        } catch (error) {
+          return json(400, { error: error instanceof Error ? error.message : "Invalid hub URL." });
+        }
+        identity = updateHostIdentity({ pairedHubUrl: safeHub, heartbeatToken }, cliDir);
+        scheduleHeartbeats();
+        void sendHeartbeat();
+      }
+
+      return json(200, {
+        paired: true,
+        ...(claimedHost ? { host: claimedHost } : {}),
+        nodeId: identity.nodeId,
+        name: identity.name,
+        hostname: os.hostname(),
+        platform: normalizePlatform(process.platform),
+        arch: process.arch,
+        daemonPort: actualDaemonPort,
+        sshPort: 22,
+        sshHostFingerprintSha256: `SHA256:${sshFingerprintSha256}`,
+        lanAddresses: listLanIpv4Addresses(),
+        capabilities,
+      });
+    }
+
+    return json(404, { error: "Not found" });
+    } catch (error) {
+      return json(500, { error: error instanceof Error ? error.message : "Host daemon error." });
+    }
+  });
+
+  await new Promise((resolve, reject) => {
+    httpServer.once("error", reject);
+    httpServer.listen(daemonPort, bindHost, () => {
+      httpServer.off("error", reject);
+      resolve();
+    });
+  });
+
+  const actualDaemonPort = httpServer.address().port;
+
+  const udpSocket = dgram.createSocket({ type: "udp4", reuseAddr: true });
+  udpSocket.on("message", (msg, rinfo) => {
+    const packet = parseLanPacket(msg);
+    if (!hostSettings.lanDiscoverable) return;
+    if (!packet || packet.type !== "discover") return;
+    const beacon = Buffer.from(
+      formatHostBeacon({
+        nonce: packet.nonce,
+        nodeId: identity.nodeId,
+        name: identity.name,
+        daemonPort: actualDaemonPort,
+        pairingCode,
+        capabilities,
+      }),
+      "utf8",
+    );
+    try {
+      udpSocket.send(beacon, 0, beacon.length, rinfo.port, rinfo.address);
+    } catch {
+      // Best effort reply.
+    }
+  });
+
+  await new Promise((resolve, reject) => {
+    udpSocket.once("error", reject);
+    udpSocket.bind(discoveryPort, () => {
+      udpSocket.off("error", reject);
+      try {
+        udpSocket.addMembership(HIVRA_MULTICAST_ADDR);
+      } catch {
+        // Multicast membership optional on loopback-only interfaces.
+      }
+      resolve();
+    });
+  });
+
+  const actualDiscoveryPort = udpSocket.address().port;
+
+  function buildRegistrationPayload() {
+    return {
+      nodeId: identity.nodeId,
+      name: identity.name,
+      hostname: os.hostname(),
+      platform: normalizePlatform(process.platform),
+      arch: process.arch,
+      lanAddresses: listLanIpv4Addresses(),
+      daemonPort: actualDaemonPort,
+      sshPort: 22,
+      sshHostFingerprintSha256: `SHA256:${sshFingerprintSha256}`,
+      capabilities,
+      settings: { ...hostSettings },
+    };
+  }
+
+  async function finalizeClaimResponse(res, origin) {
+    const parsed = await res.json().catch(() => ({}));
+    const data = parsed?.data ?? parsed;
+    if (!res.ok || typeof data?.heartbeatToken !== "string") {
+      throw new Error(parsed?.error || `Hub claim failed (${res.status}).`);
+    }
+    identity = updateHostIdentity(
+      { pairedHubUrl: origin, heartbeatToken: data.heartbeatToken },
+      cliDir,
+    );
+    scheduleHeartbeats();
+    void sendHeartbeat();
+    return { host: data.host ?? null, hubUrl: origin };
+  }
+
+  // Called only from HTTP /v1/pair with a static constant endpoint entry so
+  // remote request input can never control outbound hostnames or URL paths.
+  async function postStaticClaim(endpoint, claimToken) {
+    const res = await fetchImpl(endpoint.claimUrl, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${claimToken}`,
+      },
+      body: JSON.stringify(buildRegistrationPayload()),
+      signal: AbortSignal.timeout(15_000),
+    });
+    return finalizeClaimResponse(res, endpoint.origin);
+  }
+
+  // Called only from local CLI startup args (--hub / --claim-token), never from HTTP.
+  async function claimFromStartupArgs(hubUrl, claimToken) {
+    const safeHub = assertSafeHubUrl(hubUrl, { allowCustomHttps: true });
+    const res = await fetchImpl(`${safeHub}/api/infrastructure/lan-hosts/claim`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${claimToken}`,
+      },
+      body: JSON.stringify(buildRegistrationPayload()),
+      signal: AbortSignal.timeout(15_000),
+    });
+    return finalizeClaimResponse(res, safeHub);
+  }
+
+  let initialClaimResult = null;
+  if (initialHubUrl && initialClaimToken) {
+    initialClaimResult = await claimFromStartupArgs(initialHubUrl, initialClaimToken);
+  }
+
+  scheduleHeartbeats();
+  const initialProbeTimer = setTimeout(() => {
+    void refreshCapabilitiesAsync({ reuseBase: true });
+  }, 25);
+  initialProbeTimer.unref?.();
+
+  return {
+    nodeId: identity.nodeId,
+    name: identity.name,
+    daemonPort: actualDaemonPort,
+    discoveryPort: actualDiscoveryPort,
+    getPairingCode: () => pairingCode,
+    capabilities,
+    powerResult,
+    initialClaimResult,
+    sendHeartbeat,
+    pollOnce,
+    async stop({ restorePower = false } = {}) {
+      stopped = true;
+      jobManager.stopAll();
+      if (heartbeatTimer) clearInterval(heartbeatTimer);
+      if (pollTimer) clearInterval(pollTimer);
+      try {
+        udpSocket.close();
+      } catch {
+        // Ignore already closed.
+      }
+      await new Promise((resolve) => {
+        httpServer.close(() => resolve());
+        httpServer.closeIdleConnections?.();
+        httpServer.closeAllConnections?.();
+      });
+      if (powerResult.child && !powerResult.child.killed) {
+        try {
+          powerResult.child.kill("SIGTERM");
+        } catch {
+          // Ignore.
+        }
+      }
+      if (restorePower) {
+        restorePowerPolicy({ cliDir });
+      }
+    },
+  };
+}

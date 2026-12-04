@@ -1,0 +1,142 @@
+{
+  "slug": "webatem",
+  "checkedAt": "2026-12-01T06:29:25.987Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "lucas-romanenko/webatem is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "lucas-romanenko/webatem",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/lucas-romanenko/webatem:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/lucas-romanenko/webatem:latest",
+        "digest": "sha256:83ecb194e26b4970fe4a862572ee013d7bb35a1408b95456c05e01bc71e5d741",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-webatem-sq1fqq",
+        "hostPort": 3549,
+        "image": "ghcr.io/lucas-romanenko/webatem:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-webatem-sq1fqq",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3549:8880",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-webatem-sq1fqq-webatem-data:/app/data",
+          "ghcr.io/lucas-romanenko/webatem:latest"
+        ],
+        "pullStdout": "860b8c9485dc: Pull complete\n095a52bcd3e6: Verifying Checksum\n095a52bcd3e6: Download complete\naaf9fd88c7e7: Verifying Checksum\naaf9fd88c7e7: Download complete\ndfab346697c0: Verifying Checksum\ndfab346697c0: Download complete\ndfab346697c0: Pull complete\n095a52bcd3e6: Pull complete\naaf9fd88c7e7: Pull complete\nDigest: sha256:83ecb194e26b4970fe4a862572ee013d7bb35a1408b95456c05e01bc71e5d741\nStatus: Downloaded newer image for ghcr.io/lucas-romanenko/webatem:latest\nghcr.io/lucas-romanenko/webatem:latest\n",
+        "runStdout": "b552b06e81e4ae5b74adceb5653e4aa7e019ab2ef3ef0d772247032b6b843f77",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "52.82MiB / 7.652GiB",
+        "memBytes": 55385784
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-webatem-sq1fqq",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /atem/",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 64055,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/atem/"
+          },
+          {
+            "hop": 2,
+            "path": "/atem/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/atem/",
+        "bodyHead": "<!-- app/atem_control/templates/connect.html - Clean version with only button loading -->\n\n\n<!DOCTYPE html>\n<html lang=\"en\" data-theme=\"dark\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>Connect to ATEM</title>\n\n    \n<link rel=\"stylesheet\" href=\"/static/css/atem_connect.css?v=5568d963fd\">\n<script src=\"/static/js/recent_lab",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/js/recent_label.js?v=07f769fe81",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "\n<!doctype html>\n<html lang=\"en\">\n<head>\n  <title>Not Found</title>\n</head>\n<body>\n  <h1>Not Found</h1><p>The requested resource was not found on this server.</p>\n</body>\n</html>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 52.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 55385784,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

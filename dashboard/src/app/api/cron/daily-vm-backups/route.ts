@@ -139,10 +139,12 @@ qm set "$VMID" --balloon "$TARGET_BALLOON_MB"
 echo "APPLIED_BALLOON target_balloon_mb=$TARGET_BALLOON_MB"
 if [ -n "$GUEST_IP" ] && [ -r /etc/hivra/keys/vm-orchestrator ]; then
   echo "GUEST_CACHE_DROP_BEGIN ip=$GUEST_IP"
-  GUEST_KNOWN_HOSTS=/tmp/hermes-daily-backup-guest-known-hosts
-  touch "$GUEST_KNOWN_HOSTS"
-  chmod 600 "$GUEST_KNOWN_HOSTS"
-  ssh -i /etc/hivra/keys/vm-orchestrator     -o BatchMode=yes     -o StrictHostKeyChecking=accept-new     -o UserKnownHostsFile="$GUEST_KNOWN_HOSTS"     -o ConnectTimeout=15     hermes@"$GUEST_IP" 'free -h; sudo -n sync; sudo -n sh -lc "echo 3 > /proc/sys/vm/drop_caches"; free -h'     2>&1 | sed 's/^/GUEST: /' || echo "GUEST_CACHE_DROP_FAILED ip=$GUEST_IP"
+  (
+    PRIVATE_IP="$GUEST_IP"
+    VM_SSH_KEY_PATH=/etc/hivra/keys/vm-orchestrator
+    ${buildHermesVmidBoundGuestSshPrelude({ sshUser: "hermes", expectedInstanceId: row.id, connectTimeoutSeconds: 15, quiet: true })}
+    "\${GUEST_SSH[@]}" -n 'free -h; sudo -n sync; sudo -n sh -lc "echo 3 > /proc/sys/vm/drop_caches"; free -h'
+  ) 2>&1 | sed 's/^/GUEST: /' || echo "GUEST_CACHE_DROP_FAILED ip=$GUEST_IP"
 else
   echo "GUEST_CACHE_DROP_SKIPPED guest_ip=$GUEST_IP key_present=$(test -r /etc/hivra/keys/vm-orchestrator && echo yes || echo no)"
 fi

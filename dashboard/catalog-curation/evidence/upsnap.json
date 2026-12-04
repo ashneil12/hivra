@@ -1,0 +1,140 @@
+{
+  "slug": "upsnap",
+  "checkedAt": "2026-12-03T04:40:24.686Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "seriousm4x/UpSnap is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "seriousm4x/UpSnap",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/seriousm4x/upsnap:5 linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/seriousm4x/upsnap:5",
+        "digest": "sha256:e01e61ac6bfbf34a2003364e1499faf2da0fba0a485e0f4b31c49b6576b95e9d",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "linux/arm/v6",
+          "linux/arm/v7",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.5s",
+      "evidence": {
+        "container": "hivra-verify-upsnap-vikqzq",
+        "hostPort": 3880,
+        "image": "ghcr.io/seriousm4x/upsnap:5",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-upsnap-vikqzq",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3880:8090",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-upsnap-vikqzq-data:/data",
+          "ghcr.io/seriousm4x/upsnap:5"
+        ],
+        "pullStdout": "6c: Verifying Checksum\nb54d0f84846c: Download complete\n89508f99e761: Verifying Checksum\n89508f99e761: Download complete\n6932b48abbe9: Download complete\nca702f2a32d8: Verifying Checksum\nca702f2a32d8: Download complete\nca702f2a32d8: Pull complete\nb54d0f84846c: Pull complete\n89508f99e761: Pull complete\n6932b48abbe9: Pull complete\nDigest: sha256:e01e61ac6bfbf34a2003364e1499faf2da0fba0a485e0f4b31c49b6576b95e9d\nStatus: Downloaded newer image for ghcr.io/seriousm4x/upsnap:5\nghcr.io/seriousm4x/upsnap:5\n",
+        "runStdout": "77ac398ae2a6755f1b481401c9583da263f5f09f701ea173234a73ce2c90be92",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.5,
+          "attempts": 2
+        },
+        "memUsage": "17.16MiB / 7.747GiB",
+        "memBytes": 17993564
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-upsnap-vikqzq",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 57551,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en-US\">\n\t<head>\n\t\t<meta charset=\"utf-8\" />\n\t\t<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n\t\t<link href=\"./_app/immutable/entry/start.C032VJwR.js\" rel=\"modulepreload\">\n\t\t<link href=\"./_app/immutable/chunks/Bzx7L_5O.js\" rel=\"modulepreload\">\n\t\t<link href=\"./_app/immutable/chunks/Bn5f2JcR.js\" rel=\"modulepreload\">\n\t\t<link href=\"./_app/immutable/entr",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_app/immutable/assets/dist.c2W8rUQ1.css",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "{\"data\":{},\"message\":\"The requested resource wasn't found.\",\"status\":404}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 17.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 17993564,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

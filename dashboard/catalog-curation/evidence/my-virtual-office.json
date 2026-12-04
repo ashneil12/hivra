@@ -1,0 +1,140 @@
+{
+  "slug": "my-virtual-office",
+  "checkedAt": "2026-12-01T08:40:50.990Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "eliautobot/my-virtual-office is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "eliautobot/my-virtual-office",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/eliautobot/my-virtual-office:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/eliautobot/my-virtual-office:latest",
+        "digest": "sha256:ad81eb2ad3a07a75d6533cd6dd816c7ef54c4edc7ae38fbfce60dd4c456810f6",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-my-virtual-office-3id1zp",
+        "hostPort": 3792,
+        "image": "ghcr.io/eliautobot/my-virtual-office:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-my-virtual-office-3id1zp",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3792:8090",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-my-virtual-office-3id1zp-openclaw:/openclaw",
+          "-v",
+          "hivra-verify-my-virtual-office-3id1zp-vo-data:/data",
+          "-v",
+          "hivra-verify-my-virtual-office-3id1zp-hermes:/data/hermes",
+          "ghcr.io/eliautobot/my-virtual-office:latest"
+        ],
+        "pullStdout": "ete\n74714cd34a77: Pull complete\ndad676c0be61: Pull complete\n70de71f4131a: Download complete\n68e71baab6f2: Verifying Checksum\n68e71baab6f2: Download complete\n68e71baab6f2: Pull complete\na2fc64f1c6cd: Pull complete\n9f7e7bce6b3e: Pull complete\n4f4fb700ef54: Pull complete\n70de71f4131a: Pull complete\nDigest: sha256:ad81eb2ad3a07a75d6533cd6dd816c7ef54c4edc7ae38fbfce60dd4c456810f6\nStatus: Downloaded newer image for ghcr.io/eliautobot/my-virtual-office:latest\nghcr.io/eliautobot/my-virtual-office:latest\n",
+        "runStdout": "c902bc7fc9bfd05806c450a155e7748adc616bfa5db695bdce69c85de69d1669",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "151.1MiB / 7.652GiB",
+        "memBytes": 158439834
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-my-virtual-office-3id1zp",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 50091,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, user-scalable=yes\">\n    <title>My Virtual Office</title>\n    <link rel=\"icon\" type=\"image/png\" href=\"favicon.png?v=e29f92c8f811\">\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"favicon.svg?v=5b79a95d582a\">\n    <link rel=\"apple-touch-icon\" href=\"icon-192.png\"",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/vo-auth.js?v=7424ef7ca0d0",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 151.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 158439834,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

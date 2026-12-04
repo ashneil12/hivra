@@ -1,0 +1,134 @@
+{
+  "slug": "ledger-home-finance",
+  "checkedAt": "2026-12-01T06:42:09.763Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "moeckjeremy/ledger-home-finance is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "moeckjeremy/ledger-home-finance",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/moeckjeremy/ledger-home-finance:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/moeckjeremy/ledger-home-finance:latest",
+        "digest": "sha256:6b2d359642247ebc29916621378611d90eb7515a60b2f6270dff9c52fa48e14a",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-ledger-home-finance-0wndse",
+        "hostPort": 3590,
+        "image": "ghcr.io/moeckjeremy/ledger-home-finance:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-ledger-home-finance-0wndse",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3590:4317",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-ledger-home-finance-0wndse-ledger-data:/data",
+          "ghcr.io/moeckjeremy/ledger-home-finance:latest"
+        ],
+        "pullStdout": "412228dfd5: Download complete\n99412228dfd5: Pull complete\n586ed578caed: Pull complete\nbc2c2b60fd2c: Pull complete\nc9e0fe36d2c6: Verifying Checksum\nc9e0fe36d2c6: Download complete\n1451157d3c7b: Pull complete\nc9e0fe36d2c6: Pull complete\n9cfceaa66935: Pull complete\nc722046144c1: Pull complete\nDigest: sha256:6b2d359642247ebc29916621378611d90eb7515a60b2f6270dff9c52fa48e14a\nStatus: Downloaded newer image for ghcr.io/moeckjeremy/ledger-home-finance:latest\nghcr.io/moeckjeremy/ledger-home-finance:latest\n",
+        "runStdout": "e6f7258129c83a0f4279b80affdf18b328fac0e6b79aff2353b52f80499c634b",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "75.49MiB / 7.652GiB",
+        "memBytes": 79157002
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-ledger-home-finance-0wndse",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 63540,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\" />\n    <meta name=\"apple-mobile-web-app-capable\" content=\"yes\" />\n    <meta name=\"mobile-web-app-capable\" content=\"yes\" />\n    <meta name=\"apple-mobile-web-app-title\" content=\"Ledger\" />\n    <meta name=\"apple-mobile-web-app-status-bar-st",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-BQqV1wid.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\" />\n    <meta name=\"apple-mobile-web-app-capable\" content=\"yes\" />\n    <meta name=\"mobile-web-app-capable\" content=\"yes\" />\n    <meta name"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 75.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 79157002,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

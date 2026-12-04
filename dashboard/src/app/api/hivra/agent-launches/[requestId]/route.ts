@@ -51,6 +51,20 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ requ
       agent: sanitizeHivraAgentRow(saved.agent) }));
     const gvisor = await findGvisorComputerByLaunchRequest(userId, requestId);
     if (!gvisor) return noStore(apiError("No saved launch was found for this request.", 404));
+    if (gvisor.status === "error") {
+      return noStore(apiError(
+        typeof gvisor.error === "string" && gvisor.error.trim()
+          ? gvisor.error
+          : "The saved launch stopped before a computer was accepted.",
+        409,
+        undefined,
+        {
+          code: "gvisor_launch_failed",
+          launchRequestId: requestId,
+          launch: { state: "failed", phase: "failed" },
+        },
+      ));
+    }
     if (gvisor.deployment_mode === "hivra-managed" && gvisor.status === "provisioning") {
       return noStore(apiSuccess({ launchRequestId: requestId, phase: "reconciling",
         launch: { state: "reconciling", phase: "reconciling" } }, 202));

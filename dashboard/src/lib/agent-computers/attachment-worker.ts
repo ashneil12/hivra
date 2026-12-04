@@ -368,10 +368,11 @@ async function progressAttach(ownerId: string, id: string, deps: Dependencies): 
   if (result.observation.journalPhase === "start_failed") {
     return await cleanUpAndFail(ownerId, state, computer, hostTarget, "start_failed", deps, letGo);
   }
-  // The activation never finished starting, and its deadlines have all
-  // passed: it ended (refused, crashed, or never ran) without Chat. Codex
-  // running but not answering after a finished activation stays held (T3).
-  if ((result.observation.journalPhase === "preparing" || result.observation.journalPhase === "start_requested")
+  // The activation never reached native_protocol_available and all of its
+  // deadlines have passed (whether stuck before or after service_started):
+  // clean up and fail cleanly instead of holding the computer lease forever.
+  if (((result.observation.journalPhase === "preparing" || result.observation.journalPhase === "start_requested")
+    || (result.observation.journalPhase === "service_started" && result.observation.state !== "process_running"))
     && settled(deps, state.activationDispatchedAt)) {
     return await cleanUpAndFail(ownerId, state, computer, hostTarget, "activation_unresolved", deps, letGo);
   }
@@ -501,11 +502,23 @@ Promise<AttachmentWorkProgress> {
       installationId: state.installation.installationId, state: "ready", grants: operation.grants, viewMounted: observed.viewMounted },
     built.contract, revision, operation.grants, computer, state, deps);
   }
+  const accessSettled = operation.dispatchedAt === undefined
+    ? true
+    : settled(deps, operation.dispatchedAt);
   if (observed.chatReady && observed.workspace === operation.previousGrants.workspace
     && observed.viewMounted === operation.previousGrants.workspace) {
+    if (!accessSettled) return held("access_in_progress");
     return await finishAccess(ownerId, id, operation.attachmentId, { version: 1, operationId: id,
-      installationId: state.installation.installationId, state: "restored", reason: "change_unconfirmed",
+      installationId: state.installation.installationId, state: "restored",
+      reason: operation.interruptReason === "computer_changed" ? "computer_changed" : "change_unconfirmed",
       viewMounted: observed.viewMounted }, built.contract, revision, operation.grants, computer, state, deps);
+  }
+  if (accessSettled && operation.dispatchedAt) {
+    const code = operation.interruptReason === "computer_changed" ? "computer_changed" : "access_unresolved";
+    return await deps.store.failOperation(ownerId, id, code, { version: 1, operationId: id,
+      installationId: state.installation.installationId, state: "restored", reason: code,
+      viewMounted: observed.viewMounted })
+      ? { kind: "access_change", id, state: "failed", reason: code } : held("failure_unconfirmed");
   }
   return held("access_unconfirmed");
 }
@@ -542,6 +555,12 @@ export async function progressAttachmentWork(item: AttachmentWorkItem, overrides
     log.warn("attached agent step held after an error", { source: "agent-computers/attachment-worker",
       failureType: "attachment_step_error", kind: item.kind, operationId: item.id }, error);
     return { kind: item.kind, id: item.id, state: "held", reason: "error" };
+  } finally {
+    try {
+      await deps.store.releaseWorkLease?.(item.kind, item.id);
+    } catch {
+      // Best-effort lease release; the 12-minute TTL still bounds worker failure.
+    }
   }
 }
 

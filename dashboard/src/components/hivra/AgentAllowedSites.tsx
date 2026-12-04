@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { useManageSectionVisible } from "./ManageLayout";
 import { Loader2 } from "lucide-react";
 import styles from "./AgentModelSettings.module.css";
 
@@ -34,6 +35,9 @@ const fromLines = (text: string) => text.split(/[\n,]+/).map(s => s.trim()).filt
 /** Which sites this computer may reach, enforced on its server. Renders nothing
  * unless the server offers it (NEXT_PUBLIC_HIVRA_ALLOWED_SITES on). */
 export function AgentAllowedSites({ agentId }: { agentId: string }) {
+  const visible = useManageSectionVisible();
+  const [opened, setOpened] = useState(visible);
+  if (visible && !opened) setOpened(true);
   const [view, setView] = useState<AllowedSitesView | null>(null);
   const [enabled, setEnabled] = useState(false);
   const [draft, setDraft] = useState("");
@@ -55,10 +59,11 @@ export function AgentAllowedSites({ agentId }: { agentId: string }) {
   }, [agentId]);
 
   useEffect(() => {
+    if (!opened) return;
     const controller = new AbortController();
     void load(controller.signal);
     return () => controller.abort();
-  }, [load]);
+  }, [load, opened]);
 
   if (!view && !error) return null;
 

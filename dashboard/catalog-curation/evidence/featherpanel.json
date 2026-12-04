@@ -1,0 +1,136 @@
+{
+  "slug": "featherpanel",
+  "checkedAt": "2026-12-01T03:11:21.592Z",
+  "gitSha": "2eb6a0dfe6d7efaa9f94f56a195bb70dc7485b02",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "MythicalLTD/FeatherPanel is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "MythicalLTD/FeatherPanel",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/mythicalltd/featherpanel-frontendv2:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/mythicalltd/featherpanel-frontendv2:latest",
+        "digest": "sha256:44adb53b6bf4589378e4787b0172ec13b28cbb5f79b101c803eff948505dd2c8",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.2s",
+      "evidence": {
+        "container": "hivra-verify-featherpanel-zfkbe4",
+        "hostPort": 3333,
+        "image": "ghcr.io/mythicalltd/featherpanel-frontendv2:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-featherpanel-zfkbe4",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3333:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-featherpanel-zfkbe4-data:/data",
+          "ghcr.io/mythicalltd/featherpanel-frontendv2:latest"
+        ],
+        "pullStdout": "oad complete\ne70c310c1a88: Verifying Checksum\ne70c310c1a88: Download complete\n03827e5eac20: Verifying Checksum\n03827e5eac20: Download complete\nd20b06e753c6: Pull complete\ne07a5a5f5c07: Pull complete\n52007189dc2d: Pull complete\ne70c310c1a88: Pull complete\n03827e5eac20: Pull complete\nDigest: sha256:44adb53b6bf4589378e4787b0172ec13b28cbb5f79b101c803eff948505dd2c8\nStatus: Downloaded newer image for ghcr.io/mythicalltd/featherpanel-frontendv2:latest\nghcr.io/mythicalltd/featherpanel-frontendv2:latest\n",
+        "runStdout": "c12c7f03f43c828d7ff84d6ea1260aa717169263e1213e4fe24fbf7b2f97acf8",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.2,
+          "attempts": 2
+        },
+        "memUsage": "153.8MiB / 7.652GiB",
+        "memBytes": 161270989
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-featherpanel-zfkbe4",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 56380,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en\" class=\"__variable_677553 __variable_3d6bb7 __variable_475119 __variable_82ed3c __variable_335e90 __variable_6c4d85 __variable_41444a __variable_859247 __variable_85e3ac __variable_85b0d2 __variable_1cc35d __variable_d3e0c8 __variable_032244 __variable_b24b96 __variable_ed0799 __variable_e151b1 __variable_7e0c7c __variable_c92dae __variable_0f87a9 __variable_d12293 __",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_next/static/chunks/3c2189b2-85253c2450b45c06.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 307,
+          "bodyHead": "/auth/login?redirect=%2Flogin"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 153.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 161270989,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

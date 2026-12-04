@@ -1,0 +1,145 @@
+{
+  "slug": "wizarr",
+  "checkedAt": "2026-12-02T20:52:10.373Z",
+  "gitSha": "bbedae136b167eca936ecd43c8fbadf6ddfbe198",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "wizarrrr/wizarr is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "wizarrrr/wizarr",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/wizarrrr/wizarr:v2026.10.1 linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/wizarrrr/wizarr:v2026.10.1",
+        "digest": "sha256:08f2c6de534ec7d36d39a4f55b7c5c379021ca881dc519c702aad0ddafbdc67a",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 10.1s",
+      "evidence": {
+        "container": "hivra-verify-wizarr-v47ret",
+        "hostPort": 3690,
+        "image": "ghcr.io/wizarrrr/wizarr:v2026.10.1",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-wizarr-v47ret",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3690:5690",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-wizarr-v47ret-database:/data/database",
+          "ghcr.io/wizarrrr/wizarr:v2026.10.1"
+        ],
+        "pullStdout": "mplete\nec1e59fd52b7: Pull complete\n231d5750ac3c: Pull complete\n955e3af2a3f8: Pull complete\nc7a53e9ea932: Pull complete\nd40f72b2dbdd: Pull complete\n220a2cc9e956: Pull complete\n313d9cf51d73: Pull complete\nf9a0e525b8c4: Pull complete\nee0fd54ebc73: Pull complete\nb65540bfcc3e: Pull complete\n8536f31f97c1: Pull complete\nDigest: sha256:08f2c6de534ec7d36d39a4f55b7c5c379021ca881dc519c702aad0ddafbdc67a\nStatus: Downloaded newer image for ghcr.io/wizarrrr/wizarr:v2026.10.1\nghcr.io/wizarrrr/wizarr:v2026.10.1\n",
+        "runStdout": "e0cecdab1913ff9e2f4ebd5a57c446035579544f40414b37f2c6a63a13f4f668",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 10.1,
+          "attempts": 5
+        },
+        "memUsage": "139MiB / 7.747GiB",
+        "memBytes": 145752064
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-wizarr-v47ret",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /setup/; form POST -> 200",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 60485,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/setup/"
+          },
+          {
+            "hop": 2,
+            "path": "/setup/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/setup/",
+        "bodyHead": "\n<!DOCTYPE html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"utf-8\">\n    \n    <link rel=\"stylesheet\"\n          href=\"/static/css/main.css?v=354f89a878c3\" />\n    \n    <script defer\n            src=\"/static/js/vendor/htmx.min.js?v=d6fdc75f204e\"></script>\n    <script defer\n            src=\"/static/js/vendor/htmx-preload.min.js?v=2ac8ccf77dee\"></script>\n    <link rel=\"icon\"\n          type=\"image/x-ic",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/js/vendor/htmx.min.js?v=d6fdc75f204e",
+          "status": 200
+        },
+        "formPost": {
+          "path": "/setup/",
+          "status": 200,
+          "location": null,
+          "bodyHead": "\n<!DOCTYPE html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"utf-8\">\n    \n    <link rel=\"stylesheet\"\n          href=\"/static/css/main.css?v=354f89a878c3\" />\n    \n    <script defer\n            src=\"/static/js/vendor/htmx.min.js?v=d6fdc75f204e\"></script>\n    <script defer\n            src=\"/static/js/vendor/htmx-preload.min.js?v=2ac8ccf77dee\"></script>\n    <link rel=\"icon\"\n          type=\"image/x-ic"
+        },
+        "loginProbe": {
+          "status": 302,
+          "bodyHead": "<!doctype html>\n<html lang=en>\n<title>Redirecting...</title>\n<h1>Redirecting...</h1>\n<p>You should be redirected automatically to the target URL: <a href=\"/setup/\">/setup/</a>. If not, click the link.\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 139.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 145752064,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

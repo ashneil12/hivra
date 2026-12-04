@@ -61,19 +61,20 @@ export function getTunnelConfig(
 // One GET to /zones/<id> gives us both the account id (needed for the cfd_tunnel
 // endpoints) and the zone apex name (needed to pin box hostnames one label deep so
 // Universal SSL covers them). A DNS-scoped token can read this. Cached per process.
-let cachedAccountId = "";
-let cachedZoneName = "";
+const resolvedZoneCache = new Map<string, { accountId: string; name: string }>();
 async function resolveZone(cfg: CloudflareTunnelConfig): Promise<{ accountId: string; name: string }> {
-  if (cachedZoneName && (cfg.accountId || cachedAccountId)) {
-    return { accountId: cfg.accountId || cachedAccountId, name: cachedZoneName };
+  const cached = resolvedZoneCache.get(cfg.zoneId);
+  if (cached && (cfg.accountId || cached.accountId)) {
+    return { accountId: cfg.accountId || cached.accountId, name: cached.name };
   }
   const zone = await cf<{ name?: string; account?: { id?: string } }>(cfg, `/zones/${cfg.zoneId}`);
-  cachedZoneName = zone.name ?? "";
-  cachedAccountId = zone.account?.id ?? "";
-  if (!cachedZoneName) throw new Error("could not read Cloudflare zone name");
-  const accountId = cfg.accountId || cachedAccountId;
+  const name = zone.name ?? "";
+  const fetchedAccountId = zone.account?.id ?? "";
+  if (!name) throw new Error("could not read Cloudflare zone name");
+  const accountId = cfg.accountId || fetchedAccountId;
   if (!accountId) throw new Error("could not derive Cloudflare account id from zone");
-  return { accountId, name: cachedZoneName };
+  resolvedZoneCache.set(cfg.zoneId, { accountId, name });
+  return { accountId, name };
 }
 
 async function resolveAccountId(cfg: CloudflareTunnelConfig): Promise<string> {
@@ -222,32 +223,45 @@ export async function createBoxTunnel(
     await opts.journal?.created({ tunnelId, hostname });
     if (typeof tunnel.token !== "string" || !tunnel.token) throw new Error("Cloudflare returned no tunnel credential");
 
-    await cf(cfg, `/accounts/${accountId}/cfd_tunnel/${tunnelId}/configurations`, {
-      method: "PUT",
-      signal,
-      body: JSON.stringify({
-        config: {
-          ingress: [
-            { hostname, service: `http://localhost:${port}` },
-            { service: "http_status:404" },
-          ],
-        },
+    // Ingress configuration and proxied CNAME creation both depend only on the
+    // journaled tunnelId, so run them concurrently to cut one Cloudflare RTT
+    // off every box launch. Capture dnsRecordId before rethrowing if either
+    // rejects so unjournaled cleanup deletes any created DNS record as well.
+    const [configResult, dnsResult] = await Promise.allSettled([
+      cf(cfg, `/accounts/${accountId}/cfd_tunnel/${tunnelId}/configurations`, {
+        method: "PUT",
+        signal,
+        body: JSON.stringify({
+          config: {
+            ingress: [
+              { hostname, service: `http://localhost:${port}` },
+              { service: "http_status:404" },
+            ],
+          },
+        }),
       }),
-    });
-
-    const dns = await cf<{ id: string }>(cfg, `/zones/${cfg.zoneId}/dns_records`, {
-      method: "POST",
-      signal,
-      body: JSON.stringify({
-        type: "CNAME",
-        name: hostname,
-        content: `${tunnelId}.cfargotunnel.com`,
-        proxied: true,
-        ttl: 1,
-        comment: `hivra box ${safeSlug}`,
+      cf<{ id: string }>(cfg, `/zones/${cfg.zoneId}/dns_records`, {
+        method: "POST",
+        signal,
+        body: JSON.stringify({
+          type: "CNAME",
+          name: hostname,
+          content: `${tunnelId}.cfargotunnel.com`,
+          proxied: true,
+          ttl: 1,
+          comment: `hivra box ${safeSlug}`,
+        }),
       }),
-    });
-    dnsRecordId = dns.id;
+    ]);
+    if (dnsResult.status === "fulfilled") {
+      dnsRecordId = dnsResult.value.id;
+    }
+    if (configResult.status === "rejected") {
+      throw configResult.reason;
+    }
+    if (dnsResult.status === "rejected") {
+      throw dnsResult.reason;
+    }
 
     log.info("cloudflare tunnel provisioned", { source: LOG_SOURCE, hostname, tunnelId });
     return { tunnelId, token: tunnel.token, hostname, url: `https://${hostname}`, dnsRecordId };

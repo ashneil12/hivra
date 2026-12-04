@@ -60,7 +60,7 @@ function checkPattern(pattern: unknown): void {
 function checkMatch(m: ProcessMatch): void {
   const tests = [m.comm, m.cmd, m.cmdAll, m.cgroup].filter((t) => t !== undefined);
   if (tests.length === 0) fail("process match");
-  if (m.comm && !m.comm.every((c) => typeof c === "string" && /^[\x21-\x7e]{1,15}$/.test(c))) fail("comm");
+  if (m.comm !== undefined && (m.comm.length === 0 || !m.comm.every((c) => typeof c === "string" && /^[\x21-\x7e]{1,15}$/.test(c)))) fail("comm");
   if (m.cmd !== undefined) checkPattern(m.cmd);
   if (m.cgroup !== undefined) checkPattern(m.cgroup);
   if (m.cmdAll && (m.cmdAll.length === 0 || !m.cmdAll.every((c) => typeof c === "string" && c.length > 0 && c.length < 64 && !c.includes("\0")))) fail("cmdAll");
@@ -83,7 +83,7 @@ function checkSchedule(s: ScheduleSource): void {
     if (s.profilesDir !== undefined) { checkPath(s.profilesDir); checkPath(s.profilePath); }
   } else if (s.kind === "json-next-run" || s.kind === "json-nonempty") {
     if (!KEY.test(s.key)) fail("schedule key");
-  } else if (s.kind !== "crontab" && s.kind !== "dir-nonempty") fail("schedule kind");
+  } else if (s.kind !== "crontab" && s.kind !== "dir-nonempty" && s.kind !== "openclaw-sqlite") fail("schedule kind");
 }
 function checkChannel(c: ChannelSource): void {
   if (c.owner) checkMatch(c.owner);

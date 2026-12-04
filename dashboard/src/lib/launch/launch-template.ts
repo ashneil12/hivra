@@ -1,4 +1,4 @@
-import { isCatalogAppId } from "@/lib/hivra/catalog-manifests";
+import { isCatalogAppId } from "@/lib/hivra/catalog-manifests/ids";
 import type { LaunchAgentProfileId } from "./contracts";
 
 /** A saved template a launch starts from, as far as Launch needs to know it:

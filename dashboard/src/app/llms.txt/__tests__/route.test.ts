@@ -5,12 +5,26 @@ import { GET } from "../route";
 import { SITE_DESCRIPTION } from "@/lib/brand-description";
 import { SITE_URL } from "@/lib/seo-urls";
 import { TOOL_ENTRIES } from "@/lib/tools/tool-catalog";
-import { generateStaticParams } from "@/app/compare/[slug]/page";
+import { paidKvmSleepAvailable } from "@/lib/hivra/paid-kvm-sleep-availability";
+
+jest.mock("@/lib/hivra/paid-kvm-sleep-availability", () => ({
+  paidKvmSleepAvailable: jest.fn(async () => false),
+}));
 
 const request = new Request("http://localhost/llms.txt");
 
 // Exercises the live /llms.txt route end-to-end against the shipped link map.
 describe("GET /llms.txt", () => {
+  it("does not advertise idle sleep when the host check is false or cache a positive result", async () => {
+    const claim = "Supported owner access wakes eligible computers with idle sleep turned on.";
+    expect(await (await GET(request)).text()).not.toContain(claim);
+
+    jest.mocked(paidKvmSleepAvailable).mockResolvedValueOnce(true);
+    const response = await GET(request);
+    expect(await response.text()).toContain(claim);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+  });
+
   it("returns 200 with a text/plain content-type", async () => {
     const res = await GET(request);
     expect(res.status).toBe(200);
@@ -88,11 +102,13 @@ describe("GET /llms.txt", () => {
       .map(url => new URL(url).pathname);
 
     expect(sitePaths.length).toBeGreaterThan(15);
-    // /tools/[slug] is one dynamic route; a tool page exists when its slug is in the catalog.
+    // /tools/[slug] is one dynamic route; commercial marketing/token routes are served by private ashneil12/hivra-cloud.
     const toolPaths = new Set(TOOL_ENTRIES.map(tool => `/tools/${tool.slug}`));
-    const comparePaths = new Set(generateStaticParams().map(({ slug }) => `/compare/${slug}`));
+    const managedSitePrefixes = ["/pricing", "/blog", "/compare", "/token", "/LITEPAPER.md", "/WHITEPAPER.md", "/TOKENOMICS.md"];
+    const isManagedSitePath = (pathname: string) =>
+      managedSitePrefixes.some(prefix => pathname === prefix || pathname.startsWith(`${prefix}/`));
     const missing = sitePaths.filter(pathname => {
-      if (toolPaths.has(pathname) || comparePaths.has(pathname)) return false;
+      if (toolPaths.has(pathname) || isManagedSitePath(pathname)) return false;
       if (pathname === "/") return !exists(path.join(appRoot, "page.tsx"));
       const relative = pathname.slice(1);
       const routeDir = path.join(appRoot, relative);

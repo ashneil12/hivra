@@ -1,0 +1,136 @@
+{
+  "slug": "hope-agent",
+  "checkedAt": "2026-12-02T22:12:46.360Z",
+  "gitSha": "0b7d560551348dcae3a87fd914a9a127ffa2c5f2",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "shiwenwen/hope-agent is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "shiwenwen/hope-agent",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/shiwenwen/hope-agent:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/shiwenwen/hope-agent:latest",
+        "digest": "sha256:919a7dc43a0e87a5785a41d708a8b599ea2223ee70258caa595f78c667643955",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 10.3s",
+      "evidence": {
+        "container": "hivra-verify-hope-agent-9ardha",
+        "hostPort": 3890,
+        "image": "ghcr.io/shiwenwen/hope-agent:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-hope-agent-9ardha",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3890:8420",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-hope-agent-9ardha-hope-data:/data",
+          "ghcr.io/shiwenwen/hope-agent:latest"
+        ],
+        "pullStdout": "d complete\n4f4fb700ef54: Download complete\n5ef511bc7652: Verifying Checksum\n5ef511bc7652: Download complete\n96816052bf50: Verifying Checksum\n96816052bf50: Download complete\n96816052bf50: Pull complete\n346587145f47: Pull complete\n5ef511bc7652: Pull complete\nefa89541c375: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:919a7dc43a0e87a5785a41d708a8b599ea2223ee70258caa595f78c667643955\nStatus: Downloaded newer image for ghcr.io/shiwenwen/hope-agent:latest\nghcr.io/shiwenwen/hope-agent:latest\n",
+        "runStdout": "d0305dfc7fed32f8313a89898b47597e00506242fd69101fa8f946c657a0cefe",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 10.3,
+          "attempts": 6
+        },
+        "memUsage": "83.26MiB / 7.747GiB",
+        "memBytes": 87304438
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-hope-agent-9ardha",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 49517,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/png\" href=\"/favicon.png\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>Hope Agent</title>\n    <script src=\"/theme-init.js\"></script>\n    <script type=\"module\" crossorigin src=\"/assets/index-v_6v-9Fn.js\"></script>\n    <link rel=\"modulepreload\" crossori",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/theme-init.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/png\" href=\"/favicon.png\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>Hope Agent</title>\n    <script src=\"/theme-init.js\"></script>\n    <script type=\""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 83.3MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 87304438,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

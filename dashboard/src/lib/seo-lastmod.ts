@@ -34,10 +34,10 @@ import { isAgentToolsEnabled } from "@/lib/tools/agent-tools-flag";
 export const PAGE_LAST_MODIFIED = {
   // New hero, sections, FAQ and identity markup in the copy overhaul, 2026-10-20
   // (before: 2026-09-30).
-  home: "2026-11-27",
+  home: "2026-12-01",
   // New text, sizes and FAQ in the copy overhaul, 2026-10-20 (before: 2026-09-30).
   // Its prices were last checked on PRICES_AS_OF (app/pricing/pricing-content.ts).
-  pricing: "2026-11-27",
+  pricing: "2026-12-01",
   // Hubs were rewritten for the copy overhaul, 2026-10-20 (before: 2026-09-30).
   featuresHub: "2026-11-27",
   agentsHub: "2026-11-27",
@@ -52,12 +52,9 @@ export const PAGE_LAST_MODIFIED = {
   featureDetail: "2026-10-20",
   // 2026-11-17: nine pages deepened and six new product comparisons added (the new pages are dated
   // by PRODUCT_FACTS_CHECKED in seo-urls.ts).
-  compareDetail: "2026-11-17",
-  // The /tools hub lists every tool; it and each tool page were rewritten in the
-  // copy overhaul, 2026-10-20 (before: 2026-09-30). Each tool page has its own
-  // date in TOOL_PAGE_LAST_MODIFIED below.
-  // The hub lists the agent tools only while their flag is on, which changes the page on 2026-11-12.
-  tools: isAgentToolsEnabled() ? "2026-11-12" : "2026-10-20",
+  compareDetail: "2026-12-01",
+  // The /tools hub lists every tool; gained 5 agent-native tools on 2026-12-02.
+  tools: "2026-12-02",
   // Phase-aware token copy and official accounts, 2026-09-24.
   token: "2026-09-24",
   // The founder note was rewritten in the copy overhaul, 2026-10-20 (before:
@@ -126,11 +123,20 @@ export const TOOL_PAGE_LAST_MODIFIED: Record<string, string> = {
   // and the tmux cheat sheet 2026-09-30 (added that day), and the three older
   // tools 2026-09-24 (restored and truth-checked).
   "claude-code-plan-calculator": "2026-10-20",
-  "agent-survival-check": "2026-10-20",
-  "ai-agent-hosting-cost-calculator": "2026-10-20",
-  "claude-code-limit-reset-calculator": "2026-10-20",
+  "agent-survival-check": "2026-12-01",
+  "ai-agent-hosting-cost-calculator": "2026-12-01",
+  "claude-code-limit-reset-calculator": "2026-12-01",
   "keep-mac-awake": "2026-10-20",
   "tmux-cheat-sheet": "2026-10-20",
+  "codex-pricing-calculator": "2026-12-01",
+  "claude-code-permissions-check": "2026-12-01",
+  "mac-mini-vs-cloud-cost": "2026-12-01",
+  "agents-md-generator": "2026-12-01",
+  "headless-agent-daemon-builder": "2026-12-02",
+  "subagent-cost-simulator": "2026-12-02",
+  "prompt-cache-auditor": "2026-12-02",
+  "agent-webhook-debugger": "2026-12-02",
+  "agent-preflight": "2026-12-02",
   ...(isAgentToolsEnabled() ? AGENT_TOOL_PAGE_LAST_MODIFIED : {}),
 };
 

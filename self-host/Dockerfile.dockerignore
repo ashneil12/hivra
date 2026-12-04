@@ -1,0 +1,15 @@
+.git
+**/node_modules
+**/.next
+**/.next.nosync
+**/.vercel
+**/.turbo
+**/coverage
+**/.jest-cache
+apps/
+contracts/
+memory/
+ops/
+services/
+agent-overlay/
+self-host/.env

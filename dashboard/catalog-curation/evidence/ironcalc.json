@@ -1,0 +1,157 @@
+{
+  "slug": "ironcalc",
+  "checkedAt": "2026-12-01T08:35:36.204Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "ironcalc/IronCalc is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "ironcalc/IronCalc",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "2 service images have linux/amd64",
+      "evidence": {
+        "services": [
+          {
+            "name": "server",
+            "ref": "ghcr.io/ironcalc/ironcalc-server:0.9.1",
+            "digest": "sha256:3e30978764d130ba4939218cb9e23b880eb8aac03095a390aea69b629cabdb86",
+            "platforms": [
+              "linux/amd64",
+              "unknown/unknown",
+              "linux/arm64",
+              "unknown/unknown"
+            ]
+          },
+          {
+            "name": "caddy",
+            "ref": "ghcr.io/ironcalc/ironcalc-caddy:0.9.1",
+            "digest": "sha256:90e6ebda9dd0a46d1910d0c459fb62e961067f5f9575b687268c0f85e51a34c4",
+            "platforms": [
+              "linux/amd64",
+              "unknown/unknown",
+              "linux/arm64",
+              "unknown/unknown"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "stack up; health / -> 200 in 2s across 2 container(s)",
+      "evidence": {
+        "project": "hivra-verify-ironcalc-nzwc78",
+        "composeFile": "/var/folders/b4/8qh0t36j0_g9srqzx1g5t3z40000gn/T/hivra-verify-stack-ironcalc-rcV6Kf/rendered/compose.yaml",
+        "renderedDir": "/var/folders/b4/8qh0t36j0_g9srqzx1g5t3z40000gn/T/hivra-verify-stack-ironcalc-rcV6Kf/rendered",
+        "renderStdout": "{\"outDir\":\"/var/folders/b4/8qh0t36j0_g9srqzx1g5t3z40000gn/T/hivra-verify-stack-ironcalc-rcV6Kf/rendered\"}",
+        "defaultPlatform": "host",
+        "pullStdout": "",
+        "upStdout": "",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "containerCount": 2,
+        "perContainerMem": [
+          {
+            "id": "2d1d53a3ed15",
+            "memUsage": "11.88MiB / 7.652GiB",
+            "memBytes": 12457083
+          },
+          {
+            "id": "f398983da4d8",
+            "memUsage": "3.086MiB / 7.652GiB",
+            "memBytes": 3235906
+          }
+        ],
+        "memBytes": 15692989
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "2 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-ironcalc-nzwc78-caddy-1",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          },
+          {
+            "name": "hivra-verify-ironcalc-nzwc78-server-1",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 59465,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/x-icon\" href=\"/favicon.ico?v=1\" />\n    <link rel=\"icon\" type=\"image/png\" sizes=\"32x32\" href=\"/favicon-32x32.png?v=1\" />\n    <link rel=\"icon\" type=\"image/png\" sizes=\"16x16\" href=\"/favicon-16x16.png?v=1\" />\n    <link rel=\"apple-touch-icon\" sizes=\"180x180\" href=\"/apple-touch-icon.png?v=1\" />\n    <l",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-COGjnhGW.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 15.0MiB vs floor 2GB*0.8=1.6GiB",
+      "evidence": {
+        "memBytes": 15692989,
+        "floorRamGb": 2
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

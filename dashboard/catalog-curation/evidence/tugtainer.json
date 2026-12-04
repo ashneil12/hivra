@@ -1,0 +1,136 @@
+{
+  "slug": "tugtainer",
+  "checkedAt": "2026-12-01T03:01:31.446Z",
+  "gitSha": "2eb6a0dfe6d7efaa9f94f56a195bb70dc7485b02",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Quenary/tugtainer is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "Quenary/tugtainer",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/quenary/tugtainer:2 linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/quenary/tugtainer:2",
+        "digest": "sha256:398a2ad09c43ded6719592e55371974a7298a62ac28c3406cd068b4ed9747568",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-tugtainer-2s2j18",
+        "hostPort": 3235,
+        "image": "ghcr.io/quenary/tugtainer:2",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-tugtainer-2s2j18",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3235:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-tugtainer-2s2j18-tugtainer-data:/tugtainer",
+          "ghcr.io/quenary/tugtainer:2"
+        ],
+        "pullStdout": "63897a1b40f: Download complete\n0fb176b75db9: Verifying Checksum\n0fb176b75db9: Download complete\n9c51dc088ae6: Verifying Checksum\n9c51dc088ae6: Download complete\n9c51dc088ae6: Pull complete\n27dfeb4682eb: Pull complete\n171e089668c5: Pull complete\nd0a0f128f83b: Pull complete\nb63897a1b40f: Pull complete\n0fb176b75db9: Pull complete\nDigest: sha256:398a2ad09c43ded6719592e55371974a7298a62ac28c3406cd068b4ed9747568\nStatus: Downloaded newer image for ghcr.io/quenary/tugtainer:2\nghcr.io/quenary/tugtainer:2\n",
+        "runStdout": "8f3145eb9065d2148b6044ed34046a62f7411b62e5c5f70d2120daf402ec1dcc",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "154.7MiB / 7.652GiB",
+        "memBytes": 162214707
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-tugtainer-2s2j18",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 50887,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\" data-beasties-container>\n  <head><link rel=\"preconnect\" href=\"https://fonts.gstatic.com\" crossorigin>\n    <meta charset=\"utf-8\">\n    <title>Tugtainer</title>\n    <base href=\"/\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n    <meta name=\"theme-color\" content=\"#faf9fd\" media=\"(prefers-color-scheme: light)\">\n    <meta name=\"theme-color\" co",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/main-W4H4LTH3.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx/1.26.3</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 154.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 162214707,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

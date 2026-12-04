@@ -24,6 +24,7 @@ import {
   type AgentSoftwareAgentRow,
 } from "@/lib/hivra/agent-software-service";
 import { noStore, UUID_V1_TO_8 } from "@/app/api/hivra/managed-sessions/route-support";
+import { runAfterResponse } from "@/lib/hivra/after-response";
 
 const AGENT_COLUMNS = "id, user_id, type, status, deployment_mode, computer_profile, computer_substrate, chat_url, cf_hostname, api_token";
 
@@ -58,8 +59,18 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     let record = await readAgentSoftwareRecord(agent.id, userId);
     const live = new URL(req.url).searchParams.get("live") === "1";
     // Only a running agent's computer is read; a stopped one answers from what is stored.
-    if (agent.status === "running" && (live || isAgentSoftwareStale(record, Date.now()))) {
-      record = await observeAgentSoftware(agent, subject, record);
+    // On background/passive reads where a stored reading already exists, return it
+    // immediately and refresh stale readings out-of-band (stale-while-revalidate).
+    if (agent.status === "running") {
+      if (live || record === null) {
+        record = await observeAgentSoftware(agent, subject, record);
+      } else if (isAgentSoftwareStale(record, Date.now())) {
+        const snapshot = record;
+        runAfterResponse(
+          () => observeAgentSoftware(agent, subject, snapshot),
+          { source: "api/hivra/agents/[id]/agent-software", failureType: "agent_software_swr_refresh_failed", userId, agentId: agent.id },
+        );
+      }
     }
     return noStore(apiSuccess(agentSoftwareResponse(agent, record, Date.now())));
   } catch (error) {

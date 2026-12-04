@@ -8,6 +8,7 @@
  * reports what it would set; `on` sets floors; `restore` gives every agent
  * that has a floor its full memory back.
  */
+import { allocationLockAcquired } from "@/lib/hivra/allocation-lock-audit";
 import { log } from "@/lib/logger";
 import { supabaseAdmin } from "@/lib/supabase";
 import { runProxmoxHostScript } from "@/lib/services/proxmox-instance-service";
@@ -16,6 +17,7 @@ import { resolveSleepTarget } from "@/lib/hivra/agent-wake";
 import { hostCapacityHostFilter } from "@/lib/hivra/capacity/classify";
 import { memoryFloorFor } from "@/lib/hivra/capacity/memory-floor";
 import { summarizeMemoryUse, type StoredMemoryUse } from "@/lib/hivra/capacity/memory-use";
+import { resolveKvmDensityMasterState } from "@/lib/hivra/capacity/density-rollout";
 
 type EnvLike = Record<string, string | undefined>;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the admin client is untyped here, as in the other sweeps
@@ -37,7 +39,11 @@ export type MemoryFloorsMode = "off" | "dry" | "on" | "restore";
 
 export function memoryFloorsMode(env: EnvLike = process.env): MemoryFloorsMode {
   const value = env.HIVRA_AGENT_MEMORY_FLOORS?.trim().toLowerCase();
-  return value === "dry" || value === "on" || value === "restore" ? value : "off";
+  if (value) return value === "dry" || value === "on" || value === "restore" ? value : "off";
+  const master = resolveKvmDensityMasterState(env);
+  if (master === "on") return "on";
+  if (master === "canary-default") return "dry";
+  return "off";
 }
 
 export type MemoryFloorScriptInput = { vmid: number; bindingTag: string; floorMb: number; expectMemoryMb: number };
@@ -88,6 +94,7 @@ FROM_MB="$BALLOON"
 # A floor is what placement reserves for the computer, so it moves under the host's allocation lock.
 exec 8>/run/lock/hivra-allocation.lock
 flock -w 30 8 || finish false lock_timeout "$BALLOON"
+${allocationLockAcquired("memory-floor-apply")}
 qm set "$VMID" --balloon "$FLOOR_MB" >/dev/null 2>&1 || finish false set_failed "$BALLOON"
 CONFIG="$(qm config "$VMID" 2>/dev/null)" || finish false unconfirmed "$BALLOON"
 # A change a running VM has not taken yet shows under pending, and the old value stays here.

@@ -415,23 +415,23 @@ describe("i18n refund, plan and token-access promises", () => {
     expect(guidance.fleet).toMatch(new RegExp(`\\b${PLANS.fleet.totalRam / 1024} (?:GB|Go)`));
   });
 
-  // "room for three agents" in each language. AGENT_SLOTS.operator is the count the text states; if it changes, this
+  // "room for eight agents" in each language. AGENT_SLOTS.operator is the count the text states; if it changes, this
   // assertion fails first and the words below must be rewritten in every language.
-  const THREE_AGENTS: Record<string, RegExp> = {
-    en: /three agents/,
-    "zh-CN": /三个 Agent/,
-    es: /tres agentes/,
-    "pt-BR": /três agentes/,
-    fr: /trois agents/,
-    de: /drei Agenten/,
-    ja: /3 つのエージェント/,
-    ko: /에이전트 3개/,
+  const EIGHT_AGENTS: Record<string, RegExp> = {
+    en: /eight agents/,
+    "zh-CN": /八个 Agent/,
+    es: /ocho agentes/,
+    "pt-BR": /oito agentes/,
+    fr: /huit agents/,
+    de: /acht Agenten/,
+    ja: /8 つのエージェント/,
+    ko: /에이전트 8개/,
   };
 
-  it.each(Object.keys(THREE_AGENTS))("%s: the entry plan guidance states the real agent slot count", (locale) => {
-    expect(AGENT_SLOTS.operator).toBe(3);
+  it.each(Object.keys(EIGHT_AGENTS))("%s: the entry plan guidance states the real agent slot count", (locale) => {
+    expect(AGENT_SLOTS.operator).toBe(8);
     const guidance = MARKETING_COPY[locale as keyof typeof MARKETING_COPY].getStarted.planGuidance;
-    expect(guidance.operator).toMatch(THREE_AGENTS[locale]);
+    expect(guidance.operator).toMatch(EIGHT_AGENTS[locale]);
   });
 
   it("explains the token-access cut-off with the real windows and no promise that the machine keeps running", () => {

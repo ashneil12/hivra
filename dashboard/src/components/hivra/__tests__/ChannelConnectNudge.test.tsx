@@ -1,4 +1,5 @@
 /** @jest-environment jsdom */
+import { flushPostHogQueue } from "@/lib/telemetry/posthog-client";
 import "@testing-library/jest-dom";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import posthog from "posthog-js";
@@ -36,6 +37,7 @@ function renderNudge(onConnect = jest.fn(), welcome = true) {
 
 describe("ChannelConnectNudge", () => {
   beforeEach(() => {
+    flushPostHogQueue(posthog as never);
     jest.clearAllMocks();
     window.localStorage.clear();
     (telegramStatus as jest.Mock).mockResolvedValue({ connected: false, active: false, ownerId: null });

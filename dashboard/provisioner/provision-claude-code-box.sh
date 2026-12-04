@@ -65,6 +65,7 @@ NODE_LINUX_X64_SHA256="${NODE_LINUX_X64_SHA256:-d60acfe00a2932254bb0ad20e01b0d74
 TTYD_VERSION="${TTYD_VERSION:-1.7.7}"
 TTYD_LINUX_X64_SHA256="${TTYD_LINUX_X64_SHA256:-8a217c968aba172e0dbf3f34447218dc015bc4d5e59bf51db2f2cd12b7be4f55}"
 AGENT_ZERO_IMAGE_DIGEST="${AGENT_ZERO_IMAGE_DIGEST:-}"  # default: the image's latest tag at launch
+AGENT_ZERO_BAKED="${HIVRA_AGENT_ZERO_BAKED:-0}"
 CDP_PORT="${CDP_PORT:-9222}"                    # local Chrome remote-debugging port
 PROFILE_DIR="${PROFILE_DIR:-/home/${AGENT_USER}/.browser-profile}"  # NON-default Chrome profile (Chrome 136+ gotcha)
 HIVRA_CHAT_PORT="${HIVRA_CHAT_PORT:-8080}"      # Hivra chat HTTP port
@@ -97,8 +98,17 @@ case "$HERMES_BAKED" in
   1) [ "$AGENT_KIND:$COMPUTER_SUBSTRATE" = hermes:proxmox-kvm ] || exit 1 ;;
   *) exit 1 ;;
 esac
+BUX_BAKED="${HIVRA_BUX_DEPENDENCIES_BAKED:-0}"
+UNIVERSAL_BASE_BAKED="${HIVRA_UNIVERSAL_BASE_BAKED:-0}"
+case "$BUX_BAKED:$AGENT_KIND:$COMPUTER_SUBSTRATE:${HIVRA_WANT_BROWSER:-}" in
+  0:*|1:claude:proxmox-kvm:0|1:codex:proxmox-kvm:0) ;;
+  *) printf '%s\n' 'unsupported baked bux dependency profile' >&2; exit 1 ;;
+esac
 uses_standalone_access_base() {
-  is_linux_computer || [ "$HERMES_BAKED" = 1 ]
+  is_linux_computer || [ "$HERMES_BAKED" = 1 ] || case "${AGENT_KIND:-}" in
+    catalog-app|openbot|nuphos|hermes) true ;;
+    *) false ;;
+  esac
 }
 # A private provider desktop worker must publish its ownership plan before
 # activating chat, Selkies or the broker. This mode only prepares the shared
@@ -155,6 +165,25 @@ c_bold=$'\033[1m'; c_dim=$'\033[2m'; c_green=$'\033[32m'; c_red=$'\033[31m'; c_r
 say()  { printf '%s==>%s %s\n' "$c_bold" "$c_reset" "$*"; }
 ok()   { printf '%s  ok%s %s\n' "$c_green" "$c_reset" "$*"; }
 warn() { printf '%s  ! %s %s\n' "$c_red" "$c_reset" "$*" >&2; }
+HERMES_GUEST_PHASE_START_CS=""
+hermes_guest_phase() {
+  [ "$HERMES_BAKED" = 1 ] || return 0
+  case "$1" in
+    start|base_ready|proxy_unit_written|profile_start|swap_ready|model_configured|native_ui_configured|services_start|native_dashboard_started|native_gateway_started|local_ready|receipt_verified) ;;
+    *) return 0 ;;
+  esac
+  local uptime ignored now
+  [ -r /proc/uptime ] || return 0
+  IFS=' ' read -r uptime ignored < /proc/uptime || return 0
+  [[ "$uptime" =~ ^[0-9]+[.][0-9]{2}$ ]] || return 0
+  now=$((10#${uptime/./}))
+  if [ "$1" = start ]; then
+    HERMES_GUEST_PHASE_START_CS="$now"
+  fi
+  [ -n "$HERMES_GUEST_PHASE_START_CS" ] && [ "$now" -ge "$HERMES_GUEST_PHASE_START_CS" ] || return 0
+  printf 'HIVRA_HERMES_GUEST_PHASE %s %d\n' "$1" "$(((now - HERMES_GUEST_PHASE_START_CS) * 10))" >&2 || true
+}
+hermes_guest_phase start
 # die() also leaves its own message (Hivra's fixed text) for hivra-install-agent.py,
 # which names it in the host log's "Hivra guest installation failure" line; the
 # guest is removed on failure, so this is the only trace of which step stopped.
@@ -257,6 +286,54 @@ fi
 [[ "$NODE_LINUX_X64_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "invalid Node.js checksum"
 [[ "$TTYD_LINUX_X64_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "invalid ttyd checksum"
 [ -z "$AGENT_ZERO_IMAGE_DIGEST" ] || [[ "$AGENT_ZERO_IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || die "invalid Agent Zero image digest"
+case "$AGENT_ZERO_BAKED" in
+  0) ;;
+  1) [ "$AGENT_KIND:$COMPUTER_SUBSTRATE" = agent-zero:proxmox-kvm ] || die "Agent Zero bake requires an Agent Zero Proxmox guest" ;;
+  *) die "invalid Agent Zero baked image flag" ;;
+esac
+read_agent_zero_bake_digest() {
+  python3 -I -B - "$1" <<'PYTHON'
+import json
+import os
+import re
+import stat
+import sys
+
+def unique(pairs):
+    if len({key for key, _ in pairs}) != len(pairs):
+        raise ValueError()
+    return dict(pairs)
+
+try:
+    with os.fdopen(os.open(sys.argv[1], os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), "rb") as source:
+        info = os.fstat(source.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022 or not 0 < info.st_size <= 2048:
+            raise ValueError()
+        data = json.loads(source.read(2049), object_pairs_hook=unique)
+    if (set(data) != {"schema", "kind", "baseImageSha256", "imageDigest", "archiveSha256"}
+            or type(data["schema"]) is not int or data["schema"] != 1 or data["kind"] != "agent-zero"):
+        raise ValueError()
+    for key in ("baseImageSha256", "archiveSha256", "imageDigest"):
+        if not re.fullmatch(("sha256:" if key == "imageDigest" else "") + "[0-9a-f]{64}", data[key]):
+            raise ValueError()
+    print(data["imageDigest"])
+except (OSError, ValueError, TypeError, KeyError, RecursionError):
+    sys.exit(1)
+PYTHON
+}
+
+if [ "$AGENT_ZERO_BAKED" = 1 ]; then
+  BAKED_A0_DIGEST="$(read_agent_zero_bake_digest /etc/hivra/agent-zero-bake.json)" \
+    || die "Agent Zero baked image marker is missing or invalid"
+  [ -z "$AGENT_ZERO_IMAGE_DIGEST" ] || [ "$AGENT_ZERO_IMAGE_DIGEST" = "$BAKED_A0_DIGEST" ] \
+    || die "Agent Zero digest does not match the selected baked image"
+  AGENT_ZERO_IMAGE_DIGEST="$BAKED_A0_DIGEST"
+  if [ -e /etc/systemd/system/hivra-agent-zero.service ] \
+    && ! grep -Eq "^ExecStart=.* agent0ai/agent-zero@${AGENT_ZERO_IMAGE_DIGEST}$" /etc/systemd/system/hivra-agent-zero.service; then
+    die "Agent Zero has already changed version; baked provisioning will not roll it back"
+  fi
+fi
+
 [[ "$CDP_PORT" =~ ^[0-9]+$ ]] && [ "$CDP_PORT" -ge 1 ] && [ "$CDP_PORT" -le 65535 ] \
   || die "CDP_PORT must be an integer from 1 to 65535"
 if [ -n "$ACCESS_HOSTNAME" ]; then
@@ -308,7 +385,7 @@ export DEBIAN_FRONTEND=noninteractive
 apt_get() {
   local attempt
   for attempt in 1 2 3 4; do
-    apt-get -o DPkg::Lock::Timeout=300 "$@" && return 0
+    apt-get -o DPkg::Lock::Timeout=300 -o Acquire::Languages=none "$@" && return 0
     [ "$attempt" -lt 4 ] || break
     warn "apt-get $1 failed (attempt ${attempt}/4); retrying in $((attempt * 10))s"
     sleep $((attempt * 10))
@@ -328,12 +405,24 @@ with_retries() {
 }
 if [ "$HERMES_BAKED" = 1 ]; then
   verify_hermes_bake
+elif [ "$BUX_BAKED" = 1 ]; then
+  if [ -e "$BUX_DIR" ] || [ -L "$BUX_DIR" ] || [ -e "$AGENT_HOME" ] || [ -L "$AGENT_HOME" ] \
+    || id "$AGENT_USER" >/dev/null 2>&1 || command -v claude >/dev/null 2>&1 || command -v codex >/dev/null 2>&1; then
+    die "baked bux dependencies require a fresh tenant"
+  fi
+  python3 -I "$SRC_DIR/hivra-bux-bake.py" verify "$BUX_REF" "$GH_VERSION" \
+    || die "baked bux dependency verification failed"
+  ok "verified baked bux dependencies"
+elif [ "$UNIVERSAL_BASE_BAKED" = 1 ]   && [ -f /etc/hivra/universal-base-bake.json ] && [ ! -L /etc/hivra/universal-base-bake.json ]   && [ "$(stat -c '%u:%g' /etc/hivra/universal-base-bake.json 2>/dev/null)" = "0:0" ]   && command -v curl >/dev/null 2>&1 && command -v git >/dev/null 2>&1   && command -v tmux >/dev/null 2>&1 && command -v qemu-ga >/dev/null 2>&1; then
+  ok "verified baked universal base packages"
 else
   apt_get update -y || die "apt-get update failed after retries"
-  apt_get install -y curl ca-certificates git wget gnupg tmux sudo xz-utils \
-    || die "base package installation failed after retries"
-  if [ "$COMPUTER_SUBSTRATE" = "proxmox-kvm" ]; then
-    apt_get install -y qemu-guest-agent || die "qemu-guest-agent installation failed after retries"
+  if [ "$COMPUTER_SUBSTRATE" = "proxmox-kvm" ] && ! command -v qemu-ga >/dev/null 2>&1; then
+    apt_get install -y --no-install-recommends curl ca-certificates git wget gnupg tmux sudo xz-utils qemu-guest-agent \
+      || die "base package installation failed after retries"
+  else
+    apt_get install -y --no-install-recommends curl ca-certificates git wget gnupg tmux sudo xz-utils \
+      || die "base package installation failed after retries"
   fi
 fi
 if [ "$COMPUTER_SUBSTRATE" = "proxmox-kvm" ]; then
@@ -341,6 +430,7 @@ if [ "$COMPUTER_SUBSTRATE" = "proxmox-kvm" ]; then
     || die "qemu-guest-agent failed to start"
 fi
 ok "base packages present"
+hermes_guest_phase base_ready
 
 # Hivra pins no agent version: each launch installs the newest release its
 # upstream publishes at this moment. After launch Hivra never changes it on its
@@ -358,7 +448,7 @@ latest_or_die() {
   value="$(with_retries npm_latest_version "$1")" || die "could not find the newest $1 release on npm"
   printf '%s\n' "$value"
 }
-if [ "$HERMES_BAKED" != 1 ]; then
+if ! uses_standalone_access_base; then
   if [ -z "${CLAUDE_CODE_VERSION:-}" ]; then CLAUDE_CODE_VERSION="$(latest_or_die @anthropic-ai/claude-code)"; fi
   if [ -z "${CODEX_CLI_VERSION:-}" ]; then CODEX_CLI_VERSION="$(latest_or_die @openai/codex)"; fi
   [[ "$CLAUDE_CODE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "CLAUDE_CODE_VERSION must be an x.y.z version"
@@ -379,7 +469,7 @@ case "$AGENT_KIND" in
     ;;
 esac
 
-if [ -z "$ACCESS_HOSTNAME" ] && { ! command -v cloudflared >/dev/null 2>&1 || ! cloudflared --version 2>/dev/null | grep -Fq "$CLOUDFLARED_VERSION"; }; then
+if ! uses_standalone_access_base && [ -z "$ACCESS_HOSTNAME" ] && { ! command -v cloudflared >/dev/null 2>&1 || ! cloudflared --version 2>/dev/null | grep -Fq "$CLOUDFLARED_VERSION"; }; then
   say "installing verified cloudflared ${CLOUDFLARED_VERSION}"
   CLOUDFLARED_TMP="$(mktemp /tmp/cloudflared.XXXXXX)"
   trap 'rm -f -- "${CLOUDFLARED_TMP:-}"' EXIT
@@ -448,23 +538,74 @@ if uses_standalone_access_base; then
     || die "existing desktop user has an unexpected home"
 
   NODE_ROOT="/opt/hivra/node-v${NODE_VERSION}-linux-x64"
+  NEED_CLOUDFLARED=0
+  if [ -z "$ACCESS_HOSTNAME" ] && { ! command -v cloudflared >/dev/null 2>&1 || ! cloudflared --version 2>/dev/null | grep -Fq "$CLOUDFLARED_VERSION"; }; then
+    NEED_CLOUDFLARED=1
+  fi
+  NEED_NODE=0
   if [ ! -x "${NODE_ROOT}/bin/node" ] || [ "$("${NODE_ROOT}/bin/node" --version 2>/dev/null || true)" != "v${NODE_VERSION}" ]; then
     [ "$HERMES_BAKED" != 1 ] || die "baked Hermes Node.js is missing or stale"
     [ ! -e "${NODE_ROOT}" ] || die "existing Node.js runtime differs from the pinned desktop runtime"
-    NODE_TMP_DIR="$(mktemp -d /tmp/hivra-node.XXXXXX)"
-    trap 'rm -rf -- "${NODE_TMP_DIR:-}"' EXIT
-    curl --fail --location --proto '=https' --tlsv1.2 --retry 3 --retry-connrefused --retry-delay 3 \
-      "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz" \
-      -o "${NODE_TMP_DIR}/node.tar.xz"
-    printf '%s  %s\n' "$NODE_LINUX_X64_SHA256" "${NODE_TMP_DIR}/node.tar.xz" | sha256sum -c - >/dev/null \
-      || die "Node.js archive checksum verification failed"
-    install -d -m 0755 /opt/hivra
-    # Vendor archives carry build-machine numeric owners. Do not give a local
-    # unprivileged UID ownership of the gateway's executable or its parents.
-    # Keep the checksum-pinned archive modes: the private worker uses umask077,
-    # but the bux service must still traverse and execute this root-owned tree.
+    NEED_NODE=1
+  fi
+  NEED_TTYD=0
+  if [ ! -x /usr/local/bin/ttyd ] || ! /usr/local/bin/ttyd --version 2>&1 | grep -Fq "$TTYD_VERSION"; then
+    [ "$HERMES_BAKED" != 1 ] || die "baked Hermes ttyd is missing or stale"
+    NEED_TTYD=1
+  fi
+
+  if [ "$NEED_CLOUDFLARED" = 1 ] || [ "$NEED_NODE" = 1 ] || [ "$NEED_TTYD" = 1 ]; then
+    STANDALONE_DL_DIR="$(mktemp -d /tmp/hivra-standalone-dl.XXXXXX)"
+    trap 'rm -rf -- "${STANDALONE_DL_DIR:-}"' EXIT
+    CF_PID="" NODE_PID="" TTYD_PID=""
+    if [ "$NEED_CLOUDFLARED" = 1 ]; then
+      say "downloading verified cloudflared ${CLOUDFLARED_VERSION}"
+      (
+        curl --fail --location --proto '=https' --tlsv1.2 --retry 3 --retry-connrefused --retry-delay 3 \
+          "https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/cloudflared-linux-amd64" \
+          -o "${STANDALONE_DL_DIR}/cloudflared" \
+        && printf '%s  %s\n' "$CLOUDFLARED_LINUX_AMD64_SHA256" "${STANDALONE_DL_DIR}/cloudflared" | sha256sum -c - >/dev/null
+      ) &
+      CF_PID=$!
+    fi
+    if [ "$NEED_NODE" = 1 ]; then
+      (
+        curl --fail --location --proto '=https' --tlsv1.2 --retry 3 --retry-connrefused --retry-delay 3 \
+          "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz" \
+          -o "${STANDALONE_DL_DIR}/node.tar.xz" \
+        && printf '%s  %s\n' "$NODE_LINUX_X64_SHA256" "${STANDALONE_DL_DIR}/node.tar.xz" | sha256sum -c - >/dev/null
+      ) &
+      NODE_PID=$!
+    fi
+    if [ "$NEED_TTYD" = 1 ]; then
+      (
+        curl --fail --location --proto '=https' --tlsv1.2 --retry 3 --retry-connrefused --retry-delay 3 \
+          "https://github.com/tsl0922/ttyd/releases/download/${TTYD_VERSION}/ttyd.x86_64" \
+          -o "${STANDALONE_DL_DIR}/ttyd" \
+        && printf '%s  %s\n' "$TTYD_LINUX_X64_SHA256" "${STANDALONE_DL_DIR}/ttyd" | sha256sum -c - >/dev/null
+      ) &
+      TTYD_PID=$!
+    fi
+    if [ -n "$CF_PID" ]; then
+      wait "$CF_PID" || die "cloudflared checksum verification failed"
+      install -o root -g root -m 0755 "${STANDALONE_DL_DIR}/cloudflared" /usr/local/bin/cloudflared
+      ok "installed $(cloudflared --version)"
+    fi
+    if [ -n "$TTYD_PID" ]; then
+      wait "$TTYD_PID" || die "ttyd binary checksum verification failed"
+      install -o root -g root -m 0755 "${STANDALONE_DL_DIR}/ttyd" /usr/local/bin/ttyd
+    fi
+    if [ -n "$NODE_PID" ]; then
+      wait "$NODE_PID" || die "Node.js archive checksum verification failed"
+      install -d -m 0755 /opt/hivra
+      NODE_TMP_DIR="$STANDALONE_DL_DIR"
+      # Vendor archives carry build-machine numeric owners. Do not give a local
+      # unprivileged UID ownership of the gateway's executable or its parents.
+      # Keep the checksum-pinned archive modes: the private worker uses umask077,
+      # but the bux service must still traverse and execute this root-owned tree.
     tar --no-same-owner -xJf "${NODE_TMP_DIR}/node.tar.xz" -C /opt/hivra
-    rm -rf -- "$NODE_TMP_DIR"
+    fi
+    rm -rf -- "$STANDALONE_DL_DIR"
     trap - EXIT
   fi
   for binary in node npm npx corepack; do
@@ -472,20 +613,6 @@ if uses_standalone_access_base; then
     ln -sfn "${NODE_ROOT}/bin/${binary}" "/usr/local/bin/${binary}"
   done
   [ "$(node --version)" = "v${NODE_VERSION}" ] || die "pinned Node.js runtime is unavailable"
-
-  if [ ! -x /usr/local/bin/ttyd ] || ! /usr/local/bin/ttyd --version 2>&1 | grep -Fq "$TTYD_VERSION"; then
-    [ "$HERMES_BAKED" != 1 ] || die "baked Hermes ttyd is missing or stale"
-    TTYD_TMP="$(mktemp /tmp/hivra-ttyd.XXXXXX)"
-    trap 'rm -f -- "${TTYD_TMP:-}"' EXIT
-    curl --fail --location --proto '=https' --tlsv1.2 --retry 3 --retry-connrefused --retry-delay 3 \
-      "https://github.com/tsl0922/ttyd/releases/download/${TTYD_VERSION}/ttyd.x86_64" \
-      -o "$TTYD_TMP"
-    printf '%s  %s\n' "$TTYD_LINUX_X64_SHA256" "$TTYD_TMP" | sha256sum -c - >/dev/null \
-      || die "ttyd binary checksum verification failed"
-    install -o root -g root -m 0755 "$TTYD_TMP" /usr/local/bin/ttyd
-    rm -f -- "$TTYD_TMP"
-    trap - EXIT
-  fi
   install -d -o root -g root -m 0755 "${BUX_DIR}" /var/log/bux
   cat > /etc/systemd/system/bux-ttyd.service <<'UNIT'
 [Unit]
@@ -561,7 +688,7 @@ run_public_bootstrap() (
 )
 
 ensure_bux_installed() {
-if id "${AGENT_USER}" >/dev/null 2>&1 && [ -x /usr/bin/claude ]; then
+if [ "${BUX_BAKED:-0}" != 1 ] && id "${AGENT_USER}" >/dev/null 2>&1 && [ -x /usr/bin/claude ]; then
   ok "bux already installed (user ${AGENT_USER} + claude present); skipping installer"
 else
   # HEAD identifies the checkout, not its mutable working-tree bytes. Never
@@ -569,6 +696,10 @@ else
   # (or a dashboard runtime which stripped the coding CLIs) needs trusted repair.
   [ "$BUX_CHECKOUT_CREATED" = 1 ] \
     || die "existing bux base is incomplete; trusted base repair is required"
+  if [ "${BUX_BAKED:-0}" = 1 ]; then
+    python3 -I "$SRC_DIR/hivra-bux-bake.py" patch "${BUX_DIR}/install.sh" \
+      || die "could not apply the baked dependency bypass to the reviewed bux installer"
+  fi
   # Only the checkout created by this invocation is eligible for root execution.
   # Point its two CLI downloads at the newest releases found above, so the
   # version installed is the one Hivra records.
@@ -956,6 +1087,7 @@ fi
 chmod 0644 /etc/systemd/system/bux-hivra-chat.service
 ok "installed /etc/systemd/system/bux-hivra-chat.service (port ${HIVRA_CHAT_PORT}, kind ${AGENT_KIND})"
 fi
+hermes_guest_phase proxy_unit_written
 # Chat turns run in detached runner processes (hivra-chat/chat-runs.cjs). A
 # gateway restart (runtime update, crash) must stop only the gateway itself and
 # leave in-flight agent runs working; the restarted gateway adopts them.
@@ -1358,6 +1490,7 @@ A0_REPO="agent0ai/agent-zero"
 
 # --- Docker engine (boxes are full VMs — no LXC-nesting problem here) ---
 if ! command -v docker >/dev/null 2>&1; then
+  [ "$AGENT_ZERO_BAKED" = 0 ] || die "baked Docker engine is missing"
   say "installing Docker from Ubuntu's signed package repository"
   apt_get install -y docker.io || die "docker.io package installation failed"
 fi
@@ -1372,6 +1505,12 @@ if [ -z "$AGENT_ZERO_IMAGE_DIGEST" ]; then
   [[ "$AGENT_ZERO_IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || die "could not read the Agent Zero image digest"
 fi
 A0_IMAGE="${A0_REPO}@${AGENT_ZERO_IMAGE_DIGEST}"
+A0_PULL_POLICY=""
+if [ "$AGENT_ZERO_BAKED" = 1 ]; then
+  [ "$(docker image inspect --format '{{.Id}} {{.Os}}/{{.Architecture}}' "$A0_IMAGE")" = "$AGENT_ZERO_IMAGE_DIGEST linux/amd64" ] \
+    || die "baked Agent Zero store is missing the pinned linux/amd64 image"
+  A0_PULL_POLICY="--pull=never "
+fi
 ok "Agent Zero image ${A0_IMAGE}"
 
 # --- Persisted state + basic-auth + (optional) managed model -> /opt/a0/.env ---
@@ -1508,10 +1647,12 @@ else
 fi
 
 # Pull the image by digest so the unit's first `docker run` starts fast.
-docker pull "${A0_IMAGE}" >/tmp/az-pull.log 2>&1 \
-  || die "Agent Zero image pull failed (see /tmp/az-pull.log)"
-docker image inspect "${A0_IMAGE}" >/dev/null 2>&1 \
-  || die "Agent Zero image digest is unavailable after pull"
+if [ "$AGENT_ZERO_BAKED" = 0 ]; then
+  docker pull "${A0_IMAGE}" >/tmp/az-pull.log 2>&1 \
+    || die "Agent Zero image pull failed (see /tmp/az-pull.log)"
+  docker image inspect "${A0_IMAGE}" >/dev/null 2>&1 \
+    || die "Agent Zero image digest is unavailable after pull"
+fi
 record_agent_app agent-zero "$AGENT_ZERO_IMAGE_DIGEST"
 
 # --- systemd unit: run the pinned image loopback-bound, env + state mounted ---
@@ -1533,7 +1674,7 @@ TimeoutStopSec=30
 Restart=always
 RestartSec=5
 ExecStartPre=-/usr/bin/docker rm -f hivra-agent-zero
-ExecStart=/usr/bin/docker run --rm --name hivra-agent-zero -v ${A0_ROOT}/.env:/a0/.env -v ${A0_ROOT}/usr:/a0/usr -p 127.0.0.1:${A0_PORT}:80 ${A0_IMAGE}
+ExecStart=/usr/bin/docker run ${A0_PULL_POLICY}--rm --name hivra-agent-zero -v ${A0_ROOT}/.env:/a0/.env -v ${A0_ROOT}/usr:/a0/usr -p 127.0.0.1:${A0_PORT}:80 ${A0_IMAGE}
 ExecStop=/usr/bin/docker stop -t 25 hivra-agent-zero
 [Install]
 WantedBy=multi-user.target
@@ -1803,6 +1944,7 @@ HERMES_PORT=9119
 HERMES_DIR="${AGENT_HOME}/.hermes"
 HERMES_BIN="${AGENT_HOME}/.local/bin/hermes"
 HERMES_INSTALL_URL="https://hermes-agent.nousresearch.com/install.sh"
+hermes_guest_phase profile_start
 HERMES_TMP="$(sudo -u "${AGENT_USER}" -H mktemp -d /tmp/hivra-hermes.XXXXXX)" \
   || die "could not create a Hermes install directory"
 
@@ -1814,6 +1956,7 @@ if ! swapon --show=NAME --noheadings 2>/dev/null | grep -q .; then
   grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
   ok "2G swapfile enabled (install headroom for small boxes)"
 fi
+hermes_guest_phase swap_ready
 
 if [ "$HERMES_BAKED" = 1 ]; then
   HERMES_VERSION="$BAKED_HERMES_VERSION"
@@ -1898,6 +2041,7 @@ else
   warn "no managed-Venice key at launch — Hermes starts unconfigured; set a model in its own settings"
 fi
 rm -rf -- "${HERMES_TMP}"
+hermes_guest_phase model_configured
 
 # What the agent page shows at /hermes is Hermes's Desktop workspace in a
 # browser (the Webapp), which Hermes's gateway serves on loopback once
@@ -1953,6 +2097,7 @@ WantedBy=multi-user.target
 UNIT
 chmod 0644 /etc/systemd/system/bux-hermes.service
 ok "Hermes dashboard service installed (127.0.0.1:${HERMES_PORT})"
+hermes_guest_phase native_ui_configured
 
 # Scheduled tasks and chat channels (Telegram, Discord, Slack) run inside
 # Hermes's gateway, a separate process from its dashboard. Upstream's advice
@@ -2022,11 +2167,13 @@ say "6/7  strip the base installer's coding-agent cruft (${AGENT_KIND} profile)"
 rm -f "${AGENT_HOME}/system-prompt.md" "${AGENT_HOME}/CLAUDE.md" "${AGENT_HOME}/AGENTS.md" \
       "${AGENT_HOME}/SOUL.md" "${AGENT_HOME}/.claude.json" 2>/dev/null || true
 rm -rf "${AGENT_HOME}/.codex" 2>/dev/null || true
-# Uninstall the coding CLIs: codex = the bux user's npm-global; claude = system npm
-# (/usr/lib/node_modules + /usr/bin/claude). rm-fallback if npm can't resolve them.
-sudo -iu "${AGENT_USER}" bash -lc 'npm uninstall -g @openai/codex >/dev/null 2>&1' || true
-npm uninstall -g @anthropic-ai/claude-code >/dev/null 2>&1 || true
-rm -rf /usr/lib/node_modules/@anthropic-ai/claude-code /usr/bin/claude 2>/dev/null || true
+if ! uses_standalone_access_base; then
+  # Uninstall the coding CLIs: codex = the bux user's npm-global; claude = system npm
+  # (/usr/lib/node_modules + /usr/bin/claude). rm-fallback if npm can't resolve them.
+  sudo -iu "${AGENT_USER}" bash -lc 'npm uninstall -g @openai/codex >/dev/null 2>&1' || true
+  npm uninstall -g @anthropic-ai/claude-code >/dev/null 2>&1 || true
+  rm -rf /usr/lib/node_modules/@anthropic-ai/claude-code /usr/bin/claude 2>/dev/null || true
+fi
 if is_linux_computer; then
   # No browser automation or agent skill contract survives on a plain computer.
   rm -rf "${AGENT_HOME}/.claude" "${AGENT_HOME}/.agents" 2>/dev/null || true
@@ -2113,6 +2260,7 @@ ok "git guard: .claude/settings.local.json is ignored and refused at commit"
 
 # ===========================================================================
 say "7/7  enable + start the services"
+hermes_guest_phase services_start
 # ===========================================================================
 systemctl daemon-reload
 start_native_terminals
@@ -2165,9 +2313,11 @@ if [ "$AGENT_KIND" = "hermes" ]; then
   systemctl enable --now bux-hermes.service >/dev/null 2>&1 \
     || die "Hermes service did not start"
   ok "bux-hermes enabled + started (Hermes web UI on 127.0.0.1:${HERMES_PORT}, mounted at /hermes)"
+  hermes_guest_phase native_dashboard_started
   if hermes_gateway_setup; then
     rm -f -- "${HERMES_GATEWAY_NOTE}"
     ok "Hermes gateway installed as a user service with linger (scheduled tasks and chat channels)"
+    hermes_guest_phase native_gateway_started
   elif [ "$HERMES_BAKED" = 1 ]; then
     die "baked Hermes gateway did not start"
   else
@@ -2181,29 +2331,30 @@ fi
 echo
 say "post-flight checks"
 wait_for_http() {
-  local url="$1" tries="${2:-60}" code
-  for _ in $(seq 1 "$tries"); do
+  local url="$1" tries="${2:-60}" max_tries code attempt
+  max_tries=$((tries * 2))
+  for attempt in $(seq 1 "$max_tries"); do
     code="$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' "$url" 2>/dev/null || true)"
     case "$code" in 2??|3??|401|403) return 0 ;; esac
-    sleep 2
+    if [ "$attempt" -le 10 ]; then sleep 0.5; else sleep 1; fi
   done
   return 1
 }
 wait_for_exact_http_200() {
-  local url="$1" code
-  for _ in $(seq 1 60); do
+  local url="$1" code attempt
+  for attempt in $(seq 1 120); do
     code="$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' "$url" 2>/dev/null || true)"
     [ "$code" = 200 ] && return 0
-    sleep 2
+    if [ "$attempt" -le 10 ]; then sleep 0.5; else sleep 1; fi
   done
   return 1
 }
 wait_for_unix_http_200() {
-  local socket="$1" url="$2" code
-  for _ in $(seq 1 60); do
+  local socket="$1" url="$2" code attempt
+  for attempt in $(seq 1 120); do
     code="$(curl -sS --max-time 5 --unix-socket "$socket" -o /dev/null -w '%{http_code}' "$url" 2>/dev/null || true)"
     [ "$code" = 200 ] && return 0
-    sleep 2
+    if [ "$attempt" -le 10 ]; then sleep 0.5; else sleep 1; fi
   done
   return 1
 }
@@ -2404,6 +2555,7 @@ fi
 # This private receipt deliberately excludes credentials, user files, browser
 # profiles, process environments and command lines. It is evidence for a later
 # release review, not an automatic release or redistribution approval.
+hermes_guest_phase local_ready
 BUNDLE_VERSION="$(tr -d '[:space:]' < "$SRC_DIR/VERSION")"
 RECEIPT_ARGS=(
   --provisioner-version "$BUNDLE_VERSION"
@@ -2427,6 +2579,7 @@ printf '%s\n' "$RECEIPT_RESULT" | grep -Eq '^HIVRA_RUNTIME_RECEIPT_V1 sha256=[0-
   && sha256sum -c --status runtime-notice-manifest.sha256) \
   || die "installed runtime evidence checksum verification failed"
 ok "$RECEIPT_RESULT"
+hermes_guest_phase receipt_verified
 
 if [ "$AGENT_KIND" = "aeon" ]; then
   LOGIN_HINT="sudo -iu ${AGENT_USER} gh auth login   (or paste a PAT in the dashboard Connect step)"

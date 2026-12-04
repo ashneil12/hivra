@@ -16,7 +16,7 @@
 // against pre-pairing runtimes.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import posthog from "posthog-js";
+import { captureClient } from "@/lib/telemetry/posthog-client";
 import { Loader2, Send, ExternalLink, Check } from "lucide-react";
 
 import {
@@ -68,7 +68,7 @@ export interface TelegramConnectAdapter {
 // Instrumentation must never make the connect flow throw.
 function captureChannelEvent(event: string, properties: Record<string, unknown>) {
   try {
-    posthog.capture(event, properties);
+    captureClient(event, properties);
   } catch {
     // Best-effort only.
   }
@@ -641,7 +641,7 @@ function TokenStep({
           value={botToken}
           onChange={(e) => setBotToken(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter") onContinue();
+            if (e.key === "Enter" && !e.nativeEvent.isComposing) onContinue();
           }}
           placeholder="123456789:ABCdef…"
           aria-label="Bot token"
@@ -764,7 +764,7 @@ function CodePairingStep({
           value={code}
           onChange={(e) => setCode(e.target.value.toUpperCase())}
           onKeyDown={(e) => {
-            if (e.key === "Enter") onSubmit();
+            if (e.key === "Enter" && !e.nativeEvent.isComposing) onSubmit();
           }}
           placeholder="ABCD2345"
           aria-label="Pairing code"
@@ -849,7 +849,7 @@ function ManualFallback({
             value={ownerId}
             onChange={(e) => setOwnerId(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter") onConnect();
+              if (e.key === "Enter" && !e.nativeEvent.isComposing) onConnect();
             }}
             placeholder="123456789"
             inputMode="numeric"

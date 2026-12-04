@@ -1,0 +1,136 @@
+{
+  "slug": "immich-convert-originals",
+  "checkedAt": "2026-12-01T05:29:14.330Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "fabianwimberger/immich-convert-originals is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "fabianwimberger/immich-convert-originals",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/fabianwimberger/immich-convert-originals:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/fabianwimberger/immich-convert-originals:latest",
+        "digest": "sha256:a88bc5ea90d13580437700097b66f56b956e29b51b90cffa0970c74786cdeae0",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-immich-convert-originals-wpusfs",
+        "hostPort": 3456,
+        "image": "ghcr.io/fabianwimberger/immich-convert-originals:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-immich-convert-originals-wpusfs",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3456:8000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-immich-convert-originals-wpusfs-data:/app/data",
+          "ghcr.io/fabianwimberger/immich-convert-originals:latest"
+        ],
+        "pullStdout": "a: Download complete\n2e7c2db0cf7a: Pull complete\ndad23d8101d1: Pull complete\nf0da931fc6c9: Pull complete\ne48c0c59703e: Pull complete\n1709ff41032f: Pull complete\n15583df2b5e7: Pull complete\n52dab360329a: Pull complete\nc3a43624130e: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:a88bc5ea90d13580437700097b66f56b956e29b51b90cffa0970c74786cdeae0\nStatus: Downloaded newer image for ghcr.io/fabianwimberger/immich-convert-originals:latest\nghcr.io/fabianwimberger/immich-convert-originals:latest\n",
+        "runStdout": "fc376e6671b27cd76bc62db2b8971f574b479b7608799cb50251cf1ab313d1ea",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "74.46MiB / 7.652GiB",
+        "memBytes": 78076969
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-immich-convert-originals-wpusfs",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 54560,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\" data-kf=\"immich-convert-originals\" data-density=\"leitstand\">\n<head>\n  <meta charset=\"utf-8\" />\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n  <title>Immich Library Converter</title>\n  <link rel=\"stylesheet\" href=\"css/kennfarbe.css\" />\n  <link rel=\"stylesheet\" href=\"css/styles.css\" />\n  <link rel=\"icon\" type=\"image/svg+xml\" href=\"data:imag",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/js/format-utils.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"detail\":\"Method Not Allowed\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 74.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 78076969,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

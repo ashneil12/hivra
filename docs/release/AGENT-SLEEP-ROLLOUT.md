@@ -52,7 +52,17 @@ existing managed rotation. A host must pass the normal placement and live
 admission checks. If none can take the request, normal placement can still
 choose a host with sleep off. An explicit operator host pin overrides the
 preference. Confirm the effective pin and rotation before testing a release;
-this preference neither expands the rotation nor opts a computer into sleep.
+this preference does not expand the rotation. On the canonical Git Canary
+deployment with the existing sleep and owner-wake flags acting, new eligible paid
+managed KVMs start with the two-tier policy (`full`): fast RAM nap after 5 idle
+minutes (waking in ~200–450 ms via host-ingress ticket), then disk hibernation
+after 45 minutes in nap (or earlier on demand via `makeRoomForWake` under host
+RAM pressure). Set `HIVRA_CANARY_DISK_ONLY_SLEEP=1` to revert new Canary paid
+launches to disk-only `t3` (12 idle minutes). Existing `t3` computers keep their
+direct-hibernate sweep path; a live session, job, terminal, unsupported channel
+or an unavailable safety signal still prevents sleep. Existing
+computers and holder seat terms keep their stored policy. Production launch
+defaults are unchanged.
 
 ## Checking it
 
@@ -70,9 +80,19 @@ select at, kind, trigger, from_state, to_state, duration_ms, reason, detail
 suspend, admission, start, resume, fixup), with `script_ms` for the host
 script and, for a wake, `total_ms` end to end.
 
-Agents with live chat channels (Discord, Slack, WhatsApp and similar) never
-sleep. Telegram is the exception below. An agent the idle check cannot read
-counts as busy.
+For schedules the guest probe understands, the sleep lease records
+`next_wake_at` before the host can suspend the VM. If the reservation fails
+or the host's last probe sees a different next job, the VM stays awake. A
+hibernate from a nap keeps the existing reservation. The sleep event for the
+original transition includes `next_job_at` and `scheduled_wake_at` when a job
+is pending. Compare a schedule-triggered wake with the guest scheduler's own
+run history: a wake event isn't proof that the job ran, and a job that only
+runs after an owner opens the computer doesn't count as a scheduled wake.
+
+Agents with a live chat channel that has no verified wake coverage stay awake.
+For Discord, an allowed DM list for catch-up does not cover a new DM, so a bot
+that accepts DMs stays awake even if one or more DM channels are on the list.
+An agent the idle check cannot read counts as busy.
 
 ## Wake on Telegram messages (Hermes)
 
@@ -107,14 +127,61 @@ agent that is asleep.
 | `HIVRA_FAST_WAKE` | server env | comma list of `timing`, `fast_healthz`, `fast_qm`, `early_finish`, `deferred_log`, or `all` |
 | `NEXT_PUBLIC_HIVRA_FAST_WAKE` | build env | `early_wake`: the page sends its wake beside its first read |
 
+On canonical Git Canary only, paid managed Proxmox KVM hibernate restores
+reuse one managed SSH connection across slot admission, restore and any
+fallback slot release, and claim an operation-scoped wake slot that the
+restore script releases inline after confirmed saved-state restore, guest
+fixup and ingress undrain. Managed hosts with a configured
+`PROXMOX_SSH_HOST_FINGERPRINT` remain strictly pinned; managed hosts without
+a configured fingerprint still reuse the single managed connection, while
+self-managed/BYO hosts, connectors, local mode, interrupted or leased ingress
+routes, disk boots, and production (`main`) keep their existing standalone
+paths. Naming `ssh_session` in `HIVRA_FAST_WAKE` also enables managed SSH
+session reuse for other Canary managed restores (`all` does not enable it).
+
+For a bounded Canary comparison, an operator can permit reuse on one paid KVM's
+active host-ingress row. The service-only `wake_ssh_session_until` must be
+within the next hour and `wake_ssh_session_generation` must match that exact
+cutover generation. Leave both unset for other computers, and clear them after
+the comparison. Expiry, rollback or a new generation ends the permit. There
+is no public request switch or production equivalent. Wake events record
+whether a session was requested and whether the restore command actually reused it.
+
+The separate `wake_host_slot_release_until` and
+`wake_host_slot_release_generation` permit uses the same exact-route and expiry
+rules. For a bounded strict hibernate restore, it claims an operation-specific
+slot in the existing host pool and releases it in the restore command after
+the VM is confirmed running and the guest and ingress fixups succeed. This
+keeps slot admission before channel disarm and the hard capacity check under
+the allocation lock. Wake events distinguish a requested rollout from a
+confirmed inline release. An ambiguous start retains its exact slot until it
+expires; the actor does not replay the restore to recover a missing receipt.
+
 `timing` adds `host_ms` and `ssh_ready_ms` to each wake's `detail`, which
 splits host time from connection time.
+
+A disk wake's `allocation_lock` step measures time spent waiting for the
+host-wide lock, before the locked state recheck and capacity check. On the
+affected Proxmox host, match that interval in the UTC journal:
+`journalctl --utc SYSLOG_IDENTIFIER=hivra-allocation-lock _UID=0 --since '<start>' --until '<end>'`.
+Look just before the wait as well: an acquisition records the operation, lock
+mode and acquiring shell or Python PID, not the time the lock was released.
+A launch may pass the same open lock to its provisioner child. Old sealed
+helper entry points and manual locks may not have an acquisition record;
+absence of a record is not evidence that the lock was free.
+
+A per-VM lock protects that VM's lifecycle, not the host's memory and CPU
+admission. Don't bypass the host lock on a disk restore: two unrelated starts
+could otherwise both pass against the same headroom before either is counted.
+Nap resumes don't acquire the host lock because their QEMU process already
+holds its memory.
 
 ## Host ingress and wake on any message
 
 The agent's public connector can move from its computer to the host, behind a
 small wake proxy, so a request wakes a napping agent; host doorbells and the
-Matrix push gateway wake it on email, Discord and Matrix messages. Every
+Matrix push gateway can wake it on eligible email and Matrix messages. The
+Discord doorbell can detect messages but does not guarantee DM replay. Every
 switch is off by default, and each one only ever keeps agents awake when it
 is off.
 
@@ -276,7 +343,7 @@ close to full. It never changes an agent or a host.
 | `HIVRA_AGENT_MEMORY_SAMPLING` | server env | `1`: the capacity check also records each running agent's memory use without file cache (read from the host, no guest command) into `hivra_agent_memory_use`: the last sample and a daily peak for 14 days. Needs migration `20261117170000`. Unset (default) is off |
 | `HIVRA_AGENT_MEMORY_FLOORS` | server env | `dry`: the daily memory floors run only reports what it would set. `on`: for each awake agent with at least a day of samples it sets the VM's balloon minimum to twice its measured peak plus 512 MB (never under 1 GB; an agent that uses most of its memory keeps all of it), so a host that runs short may take back unused memory. `restore`: gives every agent with a floor its full memory back. Honours `HIVRA_HOST_CAPACITY_HOSTS`. Needs migration `20261117180000`. Unset (default) is off |
 | `HIVRA_SLEEP_DROP_MEMORY_AFTER_DAYS` | server env | A number of days (1 to 365). An agent that has been in deep sleep that long has its saved memory dropped and keeps its disk: the sleep sweep frees the saved-memory volume on the host (at most 2 agents a run) and leaves a mark, and the next wake admits and boots the computer from its disk (slower than a restore: allow about a minute). A stopped computer without the mark is still never started by a wake. Needs migration `20261117190000`. Unset (default) is off: nothing is dropped, and the wake script is unchanged |
-| `HIVRA_SLEEP_STORE_AFTER_DAYS` | server env | A number of days (1 to 365). An agent whose saved memory was dropped and that has still not been used after this many days asleep has its disks packed into the backup storage and freed on the host. The computer itself (its number, settings and address) stays on the same host. The sleep sweep starts at most one such job per host at a time, uploads every disk, reads the copy back and compares it, checks the disk did not change meanwhile, and only then frees it and leaves a `stored` mark. A wake of a stored agent never boots the empty disks: it asks for the disks to come back, the sweep restores them ahead of any new packing on that host, and then wakes the agent (minutes, not seconds: about 3 on the first Canary test, of which the copy back was 68 s and the boot 35 s). The wake request also starts that work right after its response, and while an agent is on its way back the sweep looks again every few seconds within a run, so the wait is the copy and the boot rather than the sweep's once-a-minute clock. Bringing agents back keeps working when this setting is later unset. Needs `HIVRA_SLEEP_DROP_MEMORY_AFTER_DAYS`, the computer backup key and storage (`HIVRA_COMPUTER_BACKUP_KEY`), and migration `20261118010000`. Limits of this first version: the agent returns to the same host only, and a backup or packing job already running on that host is not interrupted, so a return waits for it. Unset (default) is off: nothing is packed |
+| `HIVRA_SLEEP_STORE_AFTER_DAYS` | server env | A number of days (1 to 365). An eligible holder-funded computer whose saved memory was dropped and that has still not been used after this many days asleep has its disks packed into the backup storage and freed on the host. The computer itself (its number, settings and address) stays on the same host. The sleep sweep starts at most one such job per host at a time, uploads every disk, reads the copy back and compares it, checks the disk did not change meanwhile, and only then frees it and leaves a `stored` mark. A wake of a stored agent never boots the empty disks: it asks for the disks to come back, the sweep restores them ahead of any new packing on that host, and then wakes the agent (minutes, not seconds: about 3 on the first Canary test, of which the copy back was 68 s and the boot 35 s). The wake request also starts that work right after its response, and while an agent is on its way back the sweep looks again every few seconds within a run, so the wait is the copy and the boot rather than the sweep's once-a-minute clock. Bringing agents back keeps working when this setting is later unset. Paid and unknown funding keys are not eligible for new disk offloads; this does not change normal sleep and wake or strand an already-offloaded computer. Needs `HIVRA_SLEEP_DROP_MEMORY_AFTER_DAYS`, the computer backup key and storage (`HIVRA_COMPUTER_BACKUP_KEY`), and migrations `20261118010000` and `20261128164100`. Limits: the agent returns to the same host only, and a backup or packing job already running on that host is not interrupted, so a return waits for it. Unset (default) is off: nothing is packed |
 | `HIVRA_WAKE_MAX_CONCURRENT_PER_HOST` | server env | How many deep-sleep wakes one server starts at once (1 to 32). A wake that finds them all taken waits for a turn, asking again every 3 s for up to 75 s while the agent shows as waking, and only then ends as `capacity_concurrency`. Each wake still passes the server's memory check. Measured on Canary: one wake takes 12 to 18 s; with two at once, ten together did not all fit the wait. Unset (default) is 4; the older `HERMES_WAKE_MAX_CONCURRENT_PER_HOST` is honoured when this is unset |
 | `HIVRA_WAKE_MAKES_ROOM` | server env | `on` lets a deep-sleep wake that the server refuses for memory (`capacity_host_ram`, or the start's own `capacity` check) make room first: the server's longest-idle napping computers go into deep sleep, one at a time, and the wake is asked again after each. At most 4 nappers and 45 s per wake; an awake computer is never touched, and a napper with a job due soon is skipped. The wake event records `room_deepened` and `room_ms`. Unset (default) refuses the wake as before |
 | `proxmox_hosts.wake_headroom_ram_mb` | database, per host | memory kept free for wakes (default 8192) |
@@ -361,3 +428,42 @@ The deep sleep script now settles this itself right after the save returns an er
 - The save failed: Proxmox has removed the partial state and kept the lock on purpose. The lock is taken off; a computer the save left paused is resumed, one whose QEMU died is left off.
 
 Nothing is done while a save is still running, and saved state that is recorded without that proof is never touched: it may be partial, and that still needs a person. Logs: `sleep_interrupted_save_recovered` (warning), `sleep_interrupted_save_not_recovered` (error).
+
+### Scoped Canary deep hibernate check
+
+The storage sweep can use a separate, short-lived operator scope on canonical
+Git Canary. It admits one exact signed holder computer, pins its owner,
+placement, original allocation and binding, and revalidates those values when
+claiming the store job. It does not enable normal disk offload for other
+computers, change the holder or paid entitlements, or change host settings.
+The scope is absent by default. Unstore and scheduled wake use the ordinary
+paths and keep working after this scope expires.
+
+Book the standing tenant and confirm holder funding in signed Launch Review
+and the billing API before creating a fixture. Require a real cold marker,
+an exact byte witness and enough time before the native job. Observe the
+scheduled wake before opening the guest again. Measure actual allocated thin
+blocks, not nominal disk size; verify the native job ran and signed Files
+still return the same bytes. Then disarm only this scope, delete the fixture
+through the ordinary signed route and verify the owned artifacts are absent.
+
+
+## KVM Density & Fast-Wake Controls (Canary Rollout)
+
+The KVM density stack adds four independent, default-off-in-production controls:
+
+- **`HIVRA_IDLE_RAM_RECLAIM_ENABLED`** (`#985`, `#992`, default `false`): enables zero-downtime idle RAM reclaim inside `/api/cron/sleep-idle-agents` for awake, running managed Proxmox KVMs idle for at least 15 minutes (60-minute per-VM cooldown, bounded by `HIVRA_IDLE_RAM_RECLAIM_MAX_PER_SWEEP`, default `3`). Verifies `KSM=0`, low host I/O and memory PSI, and `free-page-reporting=on`, lowers `page_reporting_order` from `9` to `2`, and runs a one-shot clean page cache drop without changing the configured balloon minimum.
+- **`HIVRA_AUTO_HOST_INGRESS_ON_LAUNCH`** (`#987`, default `false` on production, `true` on canonical Git Canary): schedules non-blocking host-ingress enrollment after first provision on paid managed Proxmox KVMs, failing open to guest ingress if enrollment does not complete, and pairs with `#983` SSH session reuse + inline slot release and overlapped `/healthz` + chat gateway readiness checks.
+- **`HIVRA_RECLAIM_AWARE_ADMISSION_ENABLED`** (`#990`, `#994`, default `false`): enables multi-wall density admission (`>= 8 GiB` `MemAvailable` reserve, `1.0x`/`1.5x`/`2.0x` reclaim ratio cap, physical CPU core cap, and LVM-thin data `<= 75%` + metadata `<= 60%` watermarks). `/api/cron/hivra-host-capacity` collects live read-only host telemetry (`physical_cores`, `ksm_run`, `/proc/pressure/memory` PSI, LVM `metadata_percent`, and per-sweep deltas for `/proc/vmstat` `pswpout`/`oom_kill`), counts both managed `hivra_agents` (using actual `cpu`/`cpu_max`) and active Proxmox `hermes_instances` seats, and stores `densityHost` + `densityReport` on `proxmox_hosts.capacity_reading`. During non-forced launches in both `launch-agent.ts` and classic Hermes placement (`instance-service.ts`), `selectAvoidingCriticalHosts` evaluates `evaluateDensityAdmission` against the incoming VM envelope (`ramMib`, `vcpus`, `diskGib`) and avoids refused hosts while failing open if every host is saturated.
+- **Layered Cold-State & Universal Two-Disk Standby KVM** (`#986`, `#991`): declarative runtime profiles split immutable host-cached base images (`scsi0` + shared runtime cache) from portable user state (`scsi1` Tier-0 `<50 MiB` Startup Pack + Tier-1 background hydrate + Tier-2 ephemeral exclusions) across core and Universal Catalog runtimes.
+
+- **Single-switch rollout (`HIVRA_KVM_DENSITY_ENABLED`)**:
+  - **Canonical Git Canary (`canary.hermesos.cloud`)**: automatically active when unset (`alerts=on`, `sampling=1`, `idleReclaim=1`, `reclaimAdmission=1`, `memoryFloors=dry`). Set `HIVRA_KVM_DENSITY_ENABLED=0` for an instant single-switch kill switch, or override any individual flag (e.g. `HIVRA_AGENT_MEMORY_FLOORS=on`).
+  - **Production (`hivra.cloud`)**: default `off`. When ready to ship after Canary verification, set **`HIVRA_KVM_DENSITY_ENABLED=1`** (enables all five controls including measured `--balloon` floors once 24h/100+ samples accumulate; `HIVRA_KVM_DENSITY_ENABLED=0` rolls the whole stack back in one switch).
+
+Granular per-flag activation order (all still override the master switch, keeping host `KSM=0`):
+
+1. `HIVRA_HOST_CAPACITY_ALERTS=on` + `HIVRA_AGENT_MEMORY_SAMPLING=1` (collect real `densityHost` telemetry and 24h per-VM memory peaks).
+2. `HIVRA_IDLE_RAM_RECLAIM_ENABLED=1` (zero-downtime `free-page-reporting=on` + `page_reporting_order=2` + clean page-cache drop across awake idle `hivra_agents` and `hermes_instances`).
+3. `HIVRA_AGENT_MEMORY_FLOORS=dry` → verify planned floors → `HIVRA_AGENT_MEMORY_FLOORS=on` (dynamically lower `--balloon` minimums based on measured peaks without forcing swap).
+4. `HIVRA_RECLAIM_AWARE_ADMISSION_ENABLED=1` (enforce 4-wall density admission in live placement across both agent lanes).

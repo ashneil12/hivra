@@ -1,0 +1,135 @@
+{
+  "slug": "pasted",
+  "checkedAt": "2026-12-03T07:33:49.882Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "dragynfruit/pasted is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "dragynfruit/pasted",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/dragynfruit/pasted:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/dragynfruit/pasted:latest",
+        "digest": "sha256:fe6c191966feed61fcbf06120bd1a01911ce878ecb4d39e9d7fa58bbc81b077a",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.8s",
+      "evidence": {
+        "container": "hivra-verify-pasted-dxk2lb",
+        "hostPort": 4229,
+        "image": "ghcr.io/dragynfruit/pasted:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-pasted-dxk2lb",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:4229:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-pasted-dxk2lb-data:/data",
+          "ghcr.io/dragynfruit/pasted:latest"
+        ],
+        "pullStdout": " layer\n4f4fb700ef54: Pulling fs layer\n4f4fb700ef54: Verifying Checksum\n4f4fb700ef54: Download complete\n881fc932939e: Verifying Checksum\n881fc932939e: Download complete\n5f0e55ee0d07: Verifying Checksum\n5f0e55ee0d07: Download complete\n881fc932939e: Pull complete\n5f0e55ee0d07: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:fe6c191966feed61fcbf06120bd1a01911ce878ecb4d39e9d7fa58bbc81b077a\nStatus: Downloaded newer image for ghcr.io/dragynfruit/pasted:latest\nghcr.io/dragynfruit/pasted:latest\n",
+        "runStdout": "3a5778f06266a27dde9305db73d8a09936e78f89b337e334fea922ea6cec4189",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.8,
+          "attempts": 2
+        },
+        "memUsage": "11MiB / 7.747GiB",
+        "memBytes": 11534336
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-pasted-dxk2lb",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /; form POST -> 422",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 59181,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n\n<head>\n    \n\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <link rel=\"shortcut icon\" type=\"image/png\" href=\"/favicon.png\">\n\n    <title>Home - Pasted</title>\n    \n<style>\n    #post {\n        display: grid;\n        grid-template-columns: 1fr 1fr;\n        gap: 1rem;\n        margin-bottom: 2rem;\n    }\n\n    @m",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "path": "/",
+          "status": 422,
+          "location": null,
+          "bodyHead": "Failed to deserialize form body: missing field `text`"
+        },
+        "loginProbe": {
+          "status": 415,
+          "bodyHead": "Form requests must have `Content-Type: application/x-www-form-urlencoded`"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 11.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 11534336,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

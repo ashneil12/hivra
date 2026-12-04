@@ -1,0 +1,136 @@
+{
+  "slug": "api-check",
+  "checkedAt": "2026-12-03T06:22:30.320Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "october-coder/api-check is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "october-coder/api-check",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/october-coder/api-check:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/october-coder/api-check:latest",
+        "digest": "sha256:c6e3f6934aecfdadbf68d2a4230f643394ee54186862fec5c56a916a78dba25f",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-api-check-ssh3ly",
+        "hostPort": 4008,
+        "image": "ghcr.io/october-coder/api-check:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-api-check-ssh3ly",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:4008:13000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-api-check-ssh3ly-you-path:/app/data",
+          "ghcr.io/october-coder/api-check:latest"
+        ],
+        "pullStdout": "42b2eb9ead7: Pull complete\n2dd0e3a0a14c: Pull complete\n43dc38a967ce: Pull complete\ncf78c4b69434: Pull complete\nbb27a33e70c8: Pull complete\n7d8cabbba585: Pull complete\na754e284a776: Pull complete\n4a5fcd8f039f: Pull complete\n8c355bbcb406: Pull complete\n7b2baa333fe3: Pull complete\n59068c190465: Pull complete\nDigest: sha256:c6e3f6934aecfdadbf68d2a4230f643394ee54186862fec5c56a916a78dba25f\nStatus: Downloaded newer image for ghcr.io/october-coder/api-check:latest\nghcr.io/october-coder/api-check:latest\n",
+        "runStdout": "bc96f7f866b71d5d5a545133e21169f5a4c46f052239b16630a687bea679494e",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "57.61MiB / 7.747GiB",
+        "memBytes": 60408463
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-api-check-ssh3ly",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 60886,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"zh-CN\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" href=\"./logo.png\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <meta name=\"description\" content=\"API CHECK by RICK and MegaSoft\" />\n    <meta name=\"keywords\" content=\"API CHECK,rick,DEV API,LINUX_DO\" />\n    <title>API CHECK</title>\n    <style></style>\n    <script ty",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-C6TeqQBL.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot POST /login</pre>\n</body>\n</html>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 57.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 60408463,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

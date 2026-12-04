@@ -1,0 +1,93 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hivra.cloud/contracts/session-protocol-v1.json",
+  "title": "Hivra Rex-Class Session Protocol v1",
+  "version": "1.0.0",
+  "osc7501": {
+    "states": [
+      "idle",
+      "working",
+      "done",
+      "blocked",
+      "error",
+      "clear"
+    ],
+    "blockedKinds": [
+      "permission",
+      "question",
+      "auth"
+    ],
+    "idPattern": "^[A-Za-z0-9_.+-]{1,32}(?:/[A-Za-z0-9_.+-]{1,32})*$",
+    "maxBytes": 4096,
+    "clearOnPromptOrExit": [
+      "working",
+      "blocked"
+    ],
+    "persistAcrossExit": [
+      "done",
+      "error"
+    ]
+  },
+  "osc7577": {
+    "requiredKeys": [
+      "pid",
+      "time",
+      "mac"
+    ],
+    "optionalKeys": [
+      "argv",
+      "cwd",
+      "clear",
+      "need"
+    ],
+    "macAlgorithm": "hmac-sha256",
+    "macHexLength": 64,
+    "maxSkewSeconds": 300,
+    "maxBytes": 16384,
+    "broadcastRawArgv": false
+  },
+  "permissionTiers": {
+    "observe": {
+      "allowedCategories": [
+        "read",
+        "inspect",
+        "events",
+        "docs"
+      ]
+    },
+    "workspace-coop": {
+      "allowedCategories": [
+        "read",
+        "inspect",
+        "events",
+        "docs",
+        "session.write",
+        "block.write",
+        "cp.workspace",
+        "forward.open",
+        "ui.prompt"
+      ]
+    },
+    "fleet-operator": {
+      "allowedCategories": [
+        "read",
+        "inspect",
+        "events",
+        "docs",
+        "session.write",
+        "block.write",
+        "cp.workspace",
+        "forward.open",
+        "ui.prompt",
+        "fleet.operate"
+      ]
+    }
+  },
+  "exitCodes": {
+    "ok": 0,
+    "error": 1,
+    "badArguments": 2,
+    "ambiguousTarget": 3,
+    "permissionDenied": 4
+  }
+}

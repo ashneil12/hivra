@@ -1,0 +1,135 @@
+{
+  "slug": "snd",
+  "checkedAt": "2026-12-03T01:46:47.640Z",
+  "gitSha": "c9c4916c19f0567f7cc3f1bcc4f71c85af940311",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "BigJk/snd is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "BigJk/snd",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/bigjk/snd:master linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/bigjk/snd:master",
+        "digest": "sha256:bb056364128e2eda533258b4901db4bf5371998582121d6bced70c76d74c5457",
+        "platforms": [
+          "linux/amd64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 10.2s",
+      "evidence": {
+        "container": "hivra-verify-snd-l39z6z",
+        "hostPort": 3970,
+        "image": "ghcr.io/bigjk/snd:master",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-snd-l39z6z",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3970:7123",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-snd-l39z6z-data:/data",
+          "ghcr.io/bigjk/snd:master"
+        ],
+        "pullStdout": "ksum\nb9b9b3715d03: Download complete\n320a994a2bab: Verifying Checksum\n320a994a2bab: Download complete\ncefc6562642d: Verifying Checksum\ncefc6562642d: Download complete\nb9b9b3715d03: Pull complete\ncc645b4c24f2: Pull complete\n5b42a7cd6196: Pull complete\ncefc6562642d: Pull complete\n5a72cee85b0b: Pull complete\n320a994a2bab: Pull complete\nDigest: sha256:bb056364128e2eda533258b4901db4bf5371998582121d6bced70c76d74c5457\nStatus: Downloaded newer image for ghcr.io/bigjk/snd:master\nghcr.io/bigjk/snd:master\n",
+        "runStdout": "5bcb244fcc6cf2fcaf745e8c639b3e0f74f112ecd4caa662f6cbf7992799326b",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 10.2,
+          "attempts": 6
+        },
+        "memUsage": "467.3MiB / 7.747GiB",
+        "memBytes": 489999565
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-snd-l39z6z",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 55780,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html class=\"h-100\" lang=\"en\">\n<head>\n  <script>self[\"MonacoEnvironment\"] = (function (paths) {\n          return {\n            globalAPI: false,\n            getWorkerUrl : function (moduleId, label) {\n              var result =  paths[label];\n              if (/^((http:)|(https:)|(file:)|(\\/\\/))/.test(result)) {\n                var currentUrl = String(window.location);\n            ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index.a31f1594.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"message\":\"Method Not Allowed\"}\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 467.3MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 489999565,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

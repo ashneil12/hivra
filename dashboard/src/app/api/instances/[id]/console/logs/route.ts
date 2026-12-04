@@ -1,7 +1,9 @@
 import { NextRequest } from 'next/server';
 import { apiSuccess, apiError, handleApiError } from '@/lib/api-response';
 import { sshExec } from '@/lib/hetzner/ssh';
-import { validateConsoleAccess, discoverContainerName } from '@/lib/services/console-helpers';
+import { validateConsoleAccess } from '@/lib/services/console-helpers';
+import { sanitizeDockerName } from '@/lib/services/profile-service';
+import { buildResolveAgentContainerScript } from "@/lib/services/agent-container";
 import { resolveHermesHomeDirFromConfig } from '@/lib/hermes-home';
 
 function classifyLogsFailure(result: { stderr?: string; error?: string }) {
@@ -44,13 +46,13 @@ export async function GET(
     if (access.errorResponse) return access.errorResponse;
     const { id, hostIp, instance, proxmoxHostConfig } = access;
 
-    const containerName = await discoverContainerName(hostIp, id, proxmoxHostConfig);
+    const baseContainerName = `agent-${sanitizeDockerName(id)}`;
     const hermesHomeDir = resolveHermesHomeDirFromConfig(instance?.config as Record<string, unknown> | undefined);
     const escapedHermesHomeDir = JSON.stringify(hermesHomeDir);
-    const escapedContainerName = JSON.stringify(containerName);
     const script = [
       'set -e',
-      `CONTAINER_NAME=${escapedContainerName}`,
+      buildResolveAgentContainerScript(baseContainerName, { varName: 'CONTAINER_NAME' }),
+      'CONTAINER_NAME="${CONTAINER_NAME:-' + baseContainerName + '}"',
       `EXPECTED_HERMES_HOME=${escapedHermesHomeDir}`,
       'if output=$(docker exec -e EXPECTED_HERMES_HOME="$EXPECTED_HERMES_HOME" "$CONTAINER_NAME" sh -lc \'',
       'HERMES_HOME="${HERMES_HOME:-$EXPECTED_HERMES_HOME}"',

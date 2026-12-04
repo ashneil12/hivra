@@ -1,0 +1,136 @@
+{
+  "slug": "recipe-jar",
+  "checkedAt": "2026-12-03T00:02:29.922Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "sbmagar13/recipe-jar is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "sbmagar13/recipe-jar",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/sbmagar13/recipe-jar:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/sbmagar13/recipe-jar:latest",
+        "digest": "sha256:add3bac98c05bfdd2b69f6049ea900b80854337605b998af3ad920a6bbe01687",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.6s",
+      "evidence": {
+        "container": "hivra-verify-recipe-jar-9p94p2",
+        "hostPort": 4062,
+        "image": "ghcr.io/sbmagar13/recipe-jar:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-recipe-jar-9p94p2",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4062:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-recipe-jar-9p94p2-data:/data",
+          "ghcr.io/sbmagar13/recipe-jar:latest"
+        ],
+        "pullStdout": " Verifying Checksum\n8b103edb72a7: Download complete\n5c8e282ceef7: Verifying Checksum\n5c8e282ceef7: Download complete\nd3531b7a4f21: Pull complete\n5c8e282ceef7: Pull complete\ne51951d495a7: Pull complete\nf04c63730cb3: Pull complete\na7bae972ca7c: Pull complete\n8b103edb72a7: Pull complete\n8bca7a08d5da: Pull complete\nDigest: sha256:add3bac98c05bfdd2b69f6049ea900b80854337605b998af3ad920a6bbe01687\nStatus: Downloaded newer image for ghcr.io/sbmagar13/recipe-jar:latest\nghcr.io/sbmagar13/recipe-jar:latest\n",
+        "runStdout": "dbc677bbff52de5dc6d371abe1c76cb84f2b592f31a272d0bad46a0da6c1325f",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.6,
+          "attempts": 2
+        },
+        "memUsage": "17.02MiB / 7.747GiB",
+        "memBytes": 17846764
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-recipe-jar-9p94p2",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 64876,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <script>\n      // Send the non-canonical hosts to the canonical domain so everyone's\n      // jar lives on one origin (browser storage is per-domain). Runs before the\n      // app loads; preview hash-URLs are untouched, so testing still works.\n      if (\n        location.hostname === 'recipe-jar.pages.dev' ||\n        locati",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-DMB-9Spz.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"error\":\"Method not allowed\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 17.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 17846764,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

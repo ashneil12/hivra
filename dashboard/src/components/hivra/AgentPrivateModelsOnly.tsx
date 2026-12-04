@@ -31,6 +31,7 @@ export function AgentPrivateModelsOnly({ agentId, refreshKey, onChange }: {
   agentId: string; refreshKey?: unknown; onChange?: (enabled: boolean) => void;
 }) {
   const [view, setView] = useState<AgentPrivateModelsOnlyView | null>(null);
+  const [optimisticEnabled, setOptimisticEnabled] = useState<boolean | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -43,6 +44,7 @@ export function AgentPrivateModelsOnly({ agentId, refreshKey, onChange }: {
       const next = await call(agentId, { signal });
       if (signal?.aborted) return;
       setView(next);
+      setOptimisticEnabled(null);
       setError(null);
       report.current?.(next?.enabled === true);
     } catch (cause) {
@@ -59,22 +61,28 @@ export function AgentPrivateModelsOnly({ agentId, refreshKey, onChange }: {
   if (!view && !error) return null;
 
   const save = async (enabled: boolean) => {
-    setSaving(true); setError(null); setNotice(null);
+    if (saving) return;
+    setSaving(true);
+    setOptimisticEnabled(enabled);
+    setError(null);
+    setNotice(null);
     try {
       const next = await call(agentId, {
         method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled }),
       });
       setView(next);
+      setOptimisticEnabled(null);
       report.current?.(next?.enabled === true);
       setNotice(enabled ? "Private models only is on. It applies to the next request." : "Private models only is off.");
     } catch (cause) {
+      setOptimisticEnabled(null);
       setError((cause as Error).message);
     } finally {
       setSaving(false);
     }
   };
 
-  const on = view?.enabled === true;
+  const on = optimisticEnabled ?? (view?.enabled === true);
   return <div className={styles.current} aria-label="Private models only">
     <div style={{ flex: 1 }}>
       <span className={styles.label}>Private models only</span>
@@ -89,7 +97,7 @@ export function AgentPrivateModelsOnly({ agentId, refreshKey, onChange }: {
         Web search and page fetching are not models, so they stay available. It covers the managed gateway only, not your own API key
         or the agent&apos;s native sign-in.</p>
       {view ? <div className={styles.actions}>
-        <button type="button" role="switch" aria-checked={on} className={on ? styles.quiet : styles.primary} disabled={saving}
+        <button type="button" role="switch" aria-checked={on} aria-busy={saving || undefined} className={on ? styles.quiet : styles.primary} disabled={saving}
           onClick={() => void save(!on)}>
           {saving ? <Loader2 size={14} className={styles.spinner} aria-hidden="true" /> : null}{on ? "Turn off" : "Turn on"}
         </button>

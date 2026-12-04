@@ -25,8 +25,10 @@ import { readAgentSoftwareRecords } from "@/lib/hivra/agent-cli-store";
 import { agentSoftwareSummaryFor, type AgentSoftwareAgentRow } from "@/lib/hivra/agent-software-service";
 import { hasStrictJsonContentType, isSameOriginMutationRequest, readBoundedJson } from "@/app/api/infrastructure/connections/request-security";
 import { enforceAuthenticatedRouteRateLimit } from "@/lib/authenticated-rate-limit";
+import { isSharedMemoryCompatibleType } from "@/lib/agent-network/brain-compatibility";
+import { recordBrainEnrollment } from "@/lib/agent-network/brain-store";
 import { launchHivraAgentForUser } from "@/lib/hivra/launch-agent";
-import { CANARY_QA_HOLDER_HEADER, canaryQaHolderDeadline } from "@/lib/hivra/canary-qa-holder";
+import { CANARY_QA_HOLDER_HEADER, readCanaryQaHolderEnrollment } from "@/lib/hivra/canary-qa-holder";
 
 export async function POST(request: NextRequest) {
   const response = await launchAgent(request);
@@ -51,16 +53,68 @@ async function launchAgent(request: NextRequest) {
     const limited = enforceAuthenticatedRouteRateLimit(request, { routeKey: "hivra_agent_launch", userId, limit: 10, windowMs: 5 * 60_000 });
     if (limited) return limited;
     const qaHeader = request.headers.get(CANARY_QA_HOLDER_HEADER);
-    if (qaHeader !== null && (qaHeader !== "1" || !canaryQaHolderDeadline(userId))) {
+    if (qaHeader !== null && (qaHeader !== "1" || !await readCanaryQaHolderEnrollment(userId))) {
       return apiError("Canary holder QA launch is not available.", 403);
     }
     const parsedBody = await readBoundedJson(request, 32 * 1024, 5000);
     if (!parsedBody.ok) return apiError("Send complete launch settings of at most 32 KB.", parsedBody.reason === "too_large" ? 413 : 400);
     if (!parsedBody.body || typeof parsedBody.body !== "object" || Array.isArray(parsedBody.body)) return apiError("Launch settings must be a JSON object.", 400);
     const body = parsedBody.body as Record<string, unknown>;
-    return qaHeader === "1"
+    const response = qaHeader === "1"
       ? await launchHivraAgentForUser(userId, body, { canaryQaHolder: true })
       : await launchHivraAgentForUser(userId, body);
+
+    if (
+      body.sharedMemoryOptOut === true &&
+      response.ok &&
+      isSharedMemoryCompatibleType(typeof body.type === "string" ? body.type : null)
+    ) {
+      try {
+        const cloned = (await response.clone().json()) as {
+          data?: { agent?: { id?: string }; id?: string };
+          agent?: { id?: string };
+          id?: string;
+        };
+        const createdAgentId =
+          cloned?.data?.agent?.id ?? cloned?.data?.id ?? cloned?.agent?.id ?? cloned?.id ?? null;
+        if (createdAgentId && supabaseAdmin) {
+          const [orgRes, mappingRes] = await Promise.all([
+            supabaseAdmin
+              .from("hivra_orgs")
+              .select("id")
+              .eq("kind", "personal")
+              .eq("personal_owner_user_id", userId)
+              .maybeSingle(),
+            supabaseAdmin
+              .from("hivra_canonical_source_mappings")
+              .select("agent_identity_id")
+              .eq("user_id", userId)
+              .eq("source_kind", "hivra")
+              .eq("source_id", createdAgentId)
+              .maybeSingle(),
+          ]);
+          const orgId = orgRes.data?.id ? String(orgRes.data.id) : null;
+          const identityId = mappingRes.data?.agent_identity_id
+            ? String(mappingRes.data.agent_identity_id)
+            : null;
+          if (orgId && identityId) {
+            await recordBrainEnrollment(supabaseAdmin, {
+              agentIdentityId: identityId,
+              orgId,
+              userId,
+              principalId: null,
+              optedOut: true,
+              status: "opted_out",
+              linkSeeded: false,
+            });
+          }
+        }
+      } catch {
+        // Best-effort: never fail a completed launch when recording an opt-out preference.
+      }
+    }
+
+    return response;
   } catch (err) {
     return handleApiError(err);
   }
@@ -106,8 +160,8 @@ export async function GET() {
     const covered = new Set(rows.filter((row) => agentSoftwareSubject(row) !== null).map((row) => String(row.id)));
     // What each agent is waiting on its owner for (empty while the inbox switch is off).
     const [software, prompts] = await Promise.all([
-      readAgentSoftwareRecords(userId, [...covered]),
-      openPromptsFor(rows.map((row) => String(row.id))),
+      covered.size > 0 ? readAgentSoftwareRecords(userId, [...covered]) : Promise.resolve(new Map()),
+      rows.length > 0 ? openPromptsFor(rows.map((row) => String(row.id))) : Promise.resolve({} as Awaited<ReturnType<typeof openPromptsFor>>),
     ]);
     const now = Date.now();
     const agents = rows.map((row) => {
@@ -119,7 +173,9 @@ export async function GET() {
       const summary = agentSoftwareSummaryFor(row as unknown as AgentSoftwareAgentRow, record, now);
       return summary ? { ...agent, agent_software: summary } : agent;
     });
-    return apiSuccess({ agents });
+    const response = apiSuccess({ agents });
+    response.headers.set("Cache-Control", "private, no-cache");
+    return response;
   } catch (err) {
     return handleApiError(err);
   }

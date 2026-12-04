@@ -1,0 +1,142 @@
+{
+  "slug": "alertmanager",
+  "checkedAt": "2026-12-02T18:55:19.075Z",
+  "gitSha": "c12a681065ddd4b0fd60442f0d7fda1bddab311f",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "prometheus/alertmanager is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "prometheus/alertmanager",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "quay.io/prometheus/alertmanager:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "quay.io/prometheus/alertmanager:latest",
+        "digest": "sha256:03d4e362b9948eee910802ddac55f9175b320862a2de1fdef5206c3213875a09",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm/v7",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown",
+          "linux/ppc64le",
+          "unknown/unknown",
+          "linux/s390x",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-alertmanager-3idj1l",
+        "hostPort": 3556,
+        "image": "quay.io/prometheus/alertmanager:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-alertmanager-3idj1l",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3556:9093",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-alertmanager-3idj1l-alertmanager:/alertmanager",
+          "quay.io/prometheus/alertmanager:latest"
+        ],
+        "pullStdout": "cksum\n831eff58f7ac: Download complete\na9dc67efdce6: Verifying Checksum\na9dc67efdce6: Download complete\n4f4fb700ef54: Download complete\na4568bd6663b: Pull complete\n831eff58f7ac: Pull complete\nb23f2ee40d57: Download complete\nb23f2ee40d57: Pull complete\na9dc67efdce6: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:03d4e362b9948eee910802ddac55f9175b320862a2de1fdef5206c3213875a09\nStatus: Downloaded newer image for quay.io/prometheus/alertmanager:latest\nquay.io/prometheus/alertmanager:latest\n",
+        "runStdout": "f9cd1b3ab007d4f6d1ac64d8bf7c38f7622b916ab745d104b01593195bc3ef95",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "16.2MiB / 7.747GiB",
+        "memBytes": 16986931
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-alertmanager-3idj1l",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 62536,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n    <head>\n        <meta charset=\"utf-8\">\n        <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, shrink-to-fit=no\">\n        <link rel=\"icon\" type=\"image/x-icon\" href=\"favicon.ico\" />\n        <title>Alertmanager</title>\n      <script type=\"module\" crossorigin src=\"./assets/index-CRJGYXfx.js\"></script>\n      <link rel=\"stylesheet\" crossorigin hre",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-CRJGYXfx.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404 page not found\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 16.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 16986931,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

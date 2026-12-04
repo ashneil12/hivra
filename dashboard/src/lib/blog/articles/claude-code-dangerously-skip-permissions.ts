@@ -31,7 +31,7 @@ export const article: BlogArticle = {
   metaDescription:
     "What Claude's --dangerously-skip-permissions flag skips, how it differs from auto mode, and where to run it so a mistake stays off your laptop.",
   publishedDate: "2026-10-02",
-  lastModified: "2026-10-02",
+  lastModified: "2026-12-01",
   readingTimeMin: 15,
   author: "Hivra team",
   tagline: "With the prompts off, the thing around Claude Code is your protection.",
@@ -52,7 +52,7 @@ export const article: BlogArticle = {
       paragraphs: [
         "Not by itself. Anthropic's docs say bypass mode offers no protection against prompt injection or unintended actions, so whatever surrounds Claude Code is the protection you have. Anthropic says to use the mode only in isolated environments such as containers, VMs or dev containers, and its warning adds \"without internet access\". On its [sandbox page](https://code.claude.com/docs/en/sandbox-environments) it says to always run the flag inside a container, a VM or the sandbox runtime, so file tools, MCP servers and hooks sit inside the boundary too. Each MCP server you connect is another way for outside content to reach the agent, so add only ones you trust: our [Claude Code MCP guide](/blog/claude-code-mcp) covers scopes, sign-in and what to check before you add one.",
         "It goes wrong in ordinary ways. The model points a delete at the wrong path, or reads a file or web page whose text steers it somewhere you never wanted it to go. Or it ends up holding a login, a key or a tool server you didn't mean to hand over. We don't know how often any of that happens, and we won't guess.",
-        "Isolation helps, with a limit Anthropic states itself. It cuts the impact of a breach and doesn't remove the risk: an agent with network access can still leak what it can read, and a writable project mount can still be changed.\n\nPeople reach for the flag because prompts wear them out. Anthropic's [engineering post on auto mode](https://www.anthropic.com/engineering/claude-code-auto-mode), dated 25 March 2026, says users approve 93% of permission prompts. A prompt you click through that often was never much of a guard.",
+        "Isolation helps, with a limit Anthropic states itself. It cuts the impact of a breach and doesn't remove the risk: an agent with network access can still leak what it can read, and a writable project mount can still be changed. To check what your own machine and credentials expose and build a narrower starter `settings.json`, use the [Claude Code and Codex permissions check](/tools/claude-code-permissions-check).\n\nPeople reach for the flag because prompts wear them out. Anthropic's [engineering post on auto mode](https://www.anthropic.com/engineering/claude-code-auto-mode), dated 25 March 2026, says users approve 93% of permission prompts. A prompt you click through that often was never much of a guard.",
       ],
     },
     {

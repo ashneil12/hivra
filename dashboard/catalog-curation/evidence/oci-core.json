@@ -1,0 +1,136 @@
+{
+  "slug": "oci-core",
+  "checkedAt": "2026-12-02T23:33:54.473Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "jsongmax/oci-core is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "jsongmax/oci-core",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/jsongmax/oci-core:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/jsongmax/oci-core:latest",
+        "digest": "sha256:3e58ec1b644a52f21f7f262dc88e15d76649f7fb55c424984111c956b3e3fb50",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-oci-core-wiul5l",
+        "hostPort": 3964,
+        "image": "ghcr.io/jsongmax/oci-core:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-oci-core-wiul5l",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3964:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-oci-core-wiul5l-ocicore-data:/app/data",
+          "ghcr.io/jsongmax/oci-core:latest"
+        ],
+        "pullStdout": "rifying Checksum\n458385b278a6: Download complete\ne22fbe57a5df: Verifying Checksum\ne22fbe57a5df: Download complete\nb86ec92994ac: Verifying Checksum\nb86ec92994ac: Download complete\n26089ff12bb1: Pull complete\n458385b278a6: Pull complete\n4f4fb700ef54: Pull complete\nb86ec92994ac: Pull complete\ne22fbe57a5df: Pull complete\nDigest: sha256:3e58ec1b644a52f21f7f262dc88e15d76649f7fb55c424984111c956b3e3fb50\nStatus: Downloaded newer image for ghcr.io/jsongmax/oci-core:latest\nghcr.io/jsongmax/oci-core:latest\n",
+        "runStdout": "3b84a244d6dcd3ba19aae1b49d60129ad0f0239943f426a29f97d2e357a3caa1",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "10.21MiB / 7.747GiB",
+        "memBytes": 10705961
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-oci-core-wiul5l",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 62809,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"zh-CN\" data-theme=\"dark\">\n<head>\n  <meta charset=\"UTF-8\" />\n  <link rel=\"icon\" type=\"image/svg+xml\" href=\"./favicon.svg\" />\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n  <title>OCI Core</title>\n  <!-- 刻意不引 Google Fonts。\n       三个理由，任何一个都足够：\n       1. 这是自托管的安全工具，每次加载都向第三方发一次请求，等于把\n          \"谁在什么时候用了这个面板\"持续泄露给 Google；\n       2. CSP 的 style-",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-BzSG4NVl.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"zh-CN\" data-theme=\"dark\">\n<head>\n  <meta charset=\"UTF-8\" />\n  <link rel=\"icon\" type=\"image/svg+xml\" href=\"./favicon.svg\" />\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n  <title>OCI Core</title>\n  <!-- 刻意不引 Google Fonts。\n       三个理由，任何一个都足够：\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 10.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 10705961,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

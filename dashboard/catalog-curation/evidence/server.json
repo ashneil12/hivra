@@ -1,0 +1,142 @@
+{
+  "slug": "server",
+  "checkedAt": "2026-12-01T04:28:53.751Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "music-assistant/server is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "music-assistant/server",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/music-assistant/server:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/music-assistant/server:latest",
+        "digest": "sha256:7a2c25e78ed47ee2752c6b6e0667e561f9c40195dd1f017d0adf20dedb7ad8e0",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-server-udhrma",
+        "hostPort": 3402,
+        "image": "ghcr.io/music-assistant/server:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-server-udhrma",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3402:8095",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-server-udhrma-data:/data",
+          "ghcr.io/music-assistant/server:latest"
+        ],
+        "pullStdout": "l complete\na84e6b9ccda5: Pull complete\na4b491915659: Pull complete\n7a13702c3907: Verifying Checksum\n7a13702c3907: Download complete\nff10dc81d3c9: Verifying Checksum\nff10dc81d3c9: Download complete\nff10dc81d3c9: Pull complete\n188ca2c427bb: Pull complete\n4f4fb700ef54: Pull complete\n7a13702c3907: Pull complete\nDigest: sha256:7a2c25e78ed47ee2752c6b6e0667e561f9c40195dd1f017d0adf20dedb7ad8e0\nStatus: Downloaded newer image for ghcr.io/music-assistant/server:latest\nghcr.io/music-assistant/server:latest\n",
+        "runStdout": "6d26593fe4fcdcc421cc74dcc1240b1c8ae12e55592071e8975932cc462cbcad",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "168.4MiB / 7.652GiB",
+        "memBytes": 176580198
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-server-udhrma",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /setup",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 56821,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "setup"
+          },
+          {
+            "hop": 2,
+            "path": "/setup",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/setup",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>Music Assistant - Create Admin Account</title>\n    <link rel=\"stylesheet\" href=\"resources/common.css\">\n    <style>\n        body {\n            min-height: 100vh;\n            display: flex;\n            justify-content: center;\n            align-item",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/resources/common.css",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 168.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 176580198,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

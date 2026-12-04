@@ -4,6 +4,7 @@ import { VENICE_RESPONSES_ENDPOINT, VENICE_RESPONSES_URL } from "./responses-pro
 import { apiError } from "@/lib/api-response";
 import { log } from "@/lib/logger";
 import {
+  getManagedVeniceWalletSummary,
   ManagedVeniceBalanceHeldError,
   ManagedVeniceInsufficientBalanceError,
   type ManagedVeniceWalletType,
@@ -40,7 +41,7 @@ import {
 import { tryGrantLaunchCredit } from "@/lib/venice/promo/service";
 import { getVenicePricingMap } from "@/lib/venice/live-pricing";
 import { getDashboardOrigin } from "@/lib/venice/managed-endpoints";
-import { verifyManagedVeniceProxyKey } from "@/lib/venice/proxy-keys";
+import { type VerifiedManagedVeniceProxyKey, verifyManagedVeniceProxyKey } from "@/lib/venice/proxy-keys";
 import { resolveManagedVeniceUpstreamKey } from "@/lib/venice/upstream-keys";
 import {
   captureManagedVeniceChatUsage,
@@ -157,6 +158,7 @@ export async function authorizeManagedVeniceChat(params: {
    * response never reaches it. Omitted, a reference is generated here.
    */
   referenceId?: string;
+  liteCanaryQa?: { ownerId: string; proxyKeyId: string; permitKey?: VerifiedManagedVeniceProxyKey };
   /** The caller the inference Worker saw, for the key-to-computer binding. Omitted for direct requests. */
   caller?: import("./key-binding").KeyBindingCaller;
 }): Promise<AuthorizeManagedVeniceChatResult> {
@@ -171,15 +173,25 @@ export async function authorizeManagedVeniceChat(params: {
   const { plaintextKey, body } = params;
   const protocol = params.protocol === "responses" ? "responses" : "chat";
 
-  if (!plaintextKey) {
+  const permitKey = params.liteCanaryQa?.permitKey;
+  if (!plaintextKey && !permitKey) {
     return { ok: false, response: apiError("Unauthorized", 401) };
   }
 
-  const verifiedKey = await verifyManagedVeniceProxyKey({ plaintextKey, ...(params.caller ? { caller: params.caller } : {}) });
+  const verifiedKey = permitKey ?? (plaintextKey ? await verifyManagedVeniceProxyKey({ plaintextKey, ...(params.caller ? { caller: params.caller } : {}) }) : null);
   if (!verifiedKey) {
     return { ok: false, response: apiError("Unauthorized", 401) };
   }
 
+  if (params.liteCanaryQa && (
+    verifiedKey.userId !== params.liteCanaryQa.ownerId ||
+    verifiedKey.id !== params.liteCanaryQa.proxyKeyId ||
+    verifiedKey.defaultWalletType !== "card" ||
+    body.stream !== false ||
+    protocol !== "chat"
+  )) {
+    return { ok: false, response: apiError("Unauthorized", 401) };
+  }
   if (typeof body.model !== "string" || !body.model.trim()) {
     return { ok: false, response: apiError("Model is required.", 400) };
   }
@@ -244,11 +256,30 @@ export async function authorizeManagedVeniceChat(params: {
     };
   }
 
+  if (params.liteCanaryQa && !permitKey && (await getManagedVeniceWalletSummary(verifiedKey.userId)).card.availableMicroUsd <= 0) {
+    return { ok: false, response: openAiCompatibleError({
+      status: 402, code: "managed_venice_insufficient_balance", type: "billing_error",
+      message: "Top up LLM credits before sending a managed reply.",
+    }) };
+  }
+
   // Live Venice pricing — fetched + cached at module level for 5 minutes.
   // Cache hits cost ~6× less than full input on most models; without this
   // every cache-served token bills at the input rate and we over-bill users.
   // Static catalog is the fallback when /v1/models is unreachable.
-  const livePricing = await getVenicePricingMap();
+  // Kick off pricing, private-model policy, and duplicate-reference check concurrently
+  // to avoid 3 sequential round-trips before reservation.
+  const referenceId = params.referenceId ?? randomUUID();
+  const [livePricing, privateOnly, existingRefOwner] = await Promise.all([
+    getVenicePricingMap(),
+    checkManagedVeniceAgentPrivateOnly({
+      key: verifiedKey,
+      model: body.model,
+      endpoint,
+      source: "managed-venice-chat",
+    }),
+    params.referenceId ? loadManagedVeniceReservationOwner(params.referenceId) : Promise.resolve(null),
+  ]);
   const pricingMap = livePricing.map;
 
   let unsizedInputParts = 0;
@@ -277,27 +308,11 @@ export async function authorizeManagedVeniceChat(params: {
     throw error;
   }
 
-  // "Private models only": an agent whose owner turned it on may call only
-  // models Venice marks private. Checked here, after the model is known to be
-  // a real one and before any hold, so chat, Responses and the off-Vercel
-  // Worker (which authorizes through this function) are all covered. A no-op
-  // while MANAGED_VENICE_AGENT_PRIVATE_ONLY_ENABLED is off.
-  const privateOnly = await checkManagedVeniceAgentPrivateOnly({
-    key: verifiedKey,
-    model: body.model,
-    endpoint,
-    source: "managed-venice-chat",
-  });
   if (!privateOnly.allowed) {
     return { ok: false, response: managedVenicePrivateOnlyResponse(privateOnly) };
   }
 
-  // Catalog staleness check. We don't fail closed — Venice may have re-priced
-  // models since our last snapshot and we'd rather charge the old rate than
-  // 503 the user. But page hard so the operator can refresh the catalog
-  // before the drift compounds across many requests.
   const staleness = checkVeniceChatPricingCatalogStaleness();
-  // Warn once per catalog snapshot per process, not on every request.
   if (staleness.stale && staleness.updatedAt !== lastWarnedStaleCatalogAt) {
     lastWarnedStaleCatalogAt = staleness.updatedAt;
     log.warn(
@@ -317,11 +332,7 @@ export async function authorizeManagedVeniceChat(params: {
     );
   }
 
-  const referenceId = params.referenceId ?? randomUUID();
-  // A caller-chosen reference must be new, for every user: reusing one would
-  // find the old (possibly settled) hold and forward a request with nothing
-  // held for it, or touch another user's hold (#167 second review).
-  if (params.referenceId && (await loadManagedVeniceReservationOwner(params.referenceId))) {
+  if (params.referenceId && existingRefOwner) {
     return {
       ok: false,
       response: apiError("Duplicate request reference.", 409, {
@@ -348,7 +359,7 @@ export async function authorizeManagedVeniceChat(params: {
 
   // A card-wallet user who redeemed the Venice code before their key was minted
   // gets the launch credit on their first request (flag-gated, best-effort).
-  if (walletType === "card") {
+  if (walletType === "card" && !params.liteCanaryQa) {
     await tryGrantLaunchCredit({ userId: verifiedKey.userId });
   }
 
@@ -356,6 +367,7 @@ export async function authorizeManagedVeniceChat(params: {
   try {
     budgeted = await reserveManagedVeniceChatWithinBalance({
       userId: verifiedKey.userId,
+      ...(permitKey ? { existingWalletAccountId: permitKey.accountId } : {}),
       proxyKeyId: verifiedKey.id,
       walletType,
       referenceId,

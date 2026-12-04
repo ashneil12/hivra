@@ -121,9 +121,25 @@ export async function loadAgentIngressState(
   const env = input.env ?? process.env;
   if (!hostIngressConfigured(env)) return { kind: "none" };
   try {
-    const row = await (deps.readRow ?? readAgentIngressRow)(agentId);
+    const readRowFn = deps.readRow ?? readAgentIngressRow;
+    const readHostFn = deps.readHost ?? readHostRow;
+    const hostPromise: Promise<{ ok: true; value: IngressHostRow | null } | { ok: false; error: unknown }> | null =
+      input.hostId
+        ? readHostFn(input.hostId).then(
+            (value) => ({ ok: true as const, value }),
+            (error) => ({ ok: false as const, error }),
+          )
+        : null;
+    const row = await readRowFn(agentId);
     if (!row) return { kind: "none" };
-    const host = await (deps.readHost ?? readHostRow)(input.hostId);
+    let host: IngressHostRow | null;
+    if (hostPromise) {
+      const resolvedHost = await hostPromise;
+      if (!resolvedHost.ok) throw resolvedHost.error;
+      host = resolvedHost.value;
+    } else {
+      host = await readHostFn(input.hostId);
+    }
     return { kind: "row", state: agentIngressStateFrom(row, host, { ...input, env }) };
   } catch {
     return { kind: "error" };

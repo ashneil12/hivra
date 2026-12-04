@@ -326,6 +326,16 @@ export async function hasExistingTokenHolderAccess(userId: string): Promise<bool
   if (rowsError) throw new Error("Failed to read token tier qualifications");
   if (Array.isArray(rows) && rows.length > 0) return true;
 
+  const { data: cloudRows, error: cloudRowsError } = await supabaseAdmin
+    .from("cloud_holder_qualifications")
+    .select("id")
+    .eq("user_id", userId)
+    .limit(1);
+  if (cloudRowsError && cloudRowsError.code !== "42P01" && cloudRowsError.code !== "PGRST205") {
+    throw new Error("Failed to read cloud holder qualifications");
+  }
+  if (Array.isArray(cloudRows) && cloudRows.length > 0) return true;
+
   const { data: wallets, error: walletsError } = await supabaseAdmin
     .from("user_wallets")
     .select("verification_method, metadata")

@@ -1,0 +1,136 @@
+{
+  "slug": "cantinarr",
+  "checkedAt": "2026-12-01T07:02:56.714Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "windoze95/cantinarr is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "windoze95/cantinarr",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/windoze95/cantinarr:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/windoze95/cantinarr:latest",
+        "digest": "sha256:c3bc34b8a4362721e3079b85b8e0bc0c697218e71dfe5fd1c804ac7506596a73",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-cantinarr-bn8036",
+        "hostPort": 3626,
+        "image": "ghcr.io/windoze95/cantinarr:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-cantinarr-bn8036",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3626:8585",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-cantinarr-bn8036-config:/config",
+          "ghcr.io/windoze95/cantinarr:latest"
+        ],
+        "pullStdout": "ownload complete\n9df947fa655f: Verifying Checksum\n9df947fa655f: Download complete\n06395b5f1599: Verifying Checksum\n06395b5f1599: Download complete\n06395b5f1599: Pull complete\n8373def8c6b7: Pull complete\n54ba2f66d00e: Pull complete\n9814feeba41c: Pull complete\n4f4fb700ef54: Pull complete\n9df947fa655f: Pull complete\nDigest: sha256:c3bc34b8a4362721e3079b85b8e0bc0c697218e71dfe5fd1c804ac7506596a73\nStatus: Downloaded newer image for ghcr.io/windoze95/cantinarr:latest\nghcr.io/windoze95/cantinarr:latest\n",
+        "runStdout": "918be98f0e61c45b378a435928cc38dc89c233a720ac299296a2cf97fe7f1eb2",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "16.21MiB / 7.652GiB",
+        "memBytes": 16997417
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-cantinarr-bn8036",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 58429,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html><html><head>\n  <!--\n    If you are serving your web app in a path other than the root, change the\n    href value below to reflect the base path you are serving from.\n\n    The path provided below has to start and end with a slash \"/\" in order for\n    it to work correctly.\n\n    For more details:\n    * https://developer.mozilla.org/en-US/docs/Web/HTML/Element/base\n\n    This is a placeh",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/flutter_bootstrap.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!DOCTYPE html><html><head>\n  <!--\n    If you are serving your web app in a path other than the root, change the\n    href value below to reflect the base path you are serving from.\n\n    The path provided below has to start and end with a slash \"/\" in order for\n    it to work correctly.\n\n    For more"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 16.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 16997417,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -22,6 +22,8 @@
 // receipt rather than the exit code. An unexpected shell failure still prints a
 // receipt (reason script_error, state unknown) and keeps its non-zero exit.
 
+import { allocationLockAcquired } from "@/lib/hivra/allocation-lock-audit";
+import { operationWakeSlotKey, WAKE_SLOT_DIR } from "@/lib/proxmox/wake-slot-path";
 import { isIPv4 } from "node:net";
 import { buildProxmoxVmOwnedByInstanceCheck } from "@/lib/services/proxmox/script-builders";
 import { isSafeGatewayHostname } from "@/lib/services/proxmox-gateway-caddy-site";
@@ -29,6 +31,15 @@ import { buildClassicHolderIdleProbe } from "@/lib/services/classic-holder-idle-
 import { hibernationDiscardBody } from "./agent-power-scripts";
 import { buildVmidBoundGuestExecPrelude } from "@/lib/hivra/vmid-bound-guest-exec";
 import { shellQuote } from "@/lib/hivra/proxmox-target";
+import {
+  CANARY_MEMORY_OVERCOMMIT_PROVISIONER_VERSIONS,
+  canaryMemoryOvercommitShell,
+  type CanaryMemoryOvercommit,
+} from "@/lib/infrastructure/host-capacity-policy";
+import {
+  FAST_WAKE_ADMISSION_FALLBACK_EXIT,
+  FAST_WAKE_ADMISSION_PROGRAM,
+} from "@/lib/hivra/sleep/fast-wake-admission-program";
 import {
   HOST_VM_CONTROL_INGRESS_PROGRAM,
   HOST_VM_CONTROL_PREFIX,
@@ -104,7 +115,7 @@ function assertTarget(vmid: number, bindingTag: string | null): string {
 // Shell building blocks
 // ---------------------------------------------------------------------------
 
-function receiptShell(kind: "sleep" | "wake"): string {
+function receiptShell(kind: "sleep" | "wake", inlineSlot = false): string {
   const prefix = kind === "sleep" ? SLEEP_RESULT_PREFIX.trim() : WAKE_RESULT_PREFIX.trim();
   const format = kind === "sleep"
     ? `'%s {"ok":%s,"vmid":%s,"tier":"%s","from":"%s","to":"%s","reason":"%s","ms":%s,"steps":{%s},"probe":%s}\\n' "$RECEIPT_PREFIX" "$OK" "$VMID" "$TIER" "$FROM" "$TO" "$REASON" "$(since_ms "$T0")" "$STEPS" "$PROBE_JSON"`
@@ -135,7 +146,9 @@ CONFIG=""
 CONFIG_FRESH=0
 OBS=unknown
 mark() { STEPS="\${STEPS:+$STEPS,}\\"$1\\":$(since_ms "$2")"; }
-emit() {
+${kind === "wake" ? `phase_clock() { local up; read -r up _ </proc/uptime || up=0.00; printf -v "$1" '%s' "$(( 10#\${up/./} * 10 ))"; }
+phase_mark() { local end; phase_clock end; STEPS="\${STEPS:+$STEPS,}\\"$1\\":$(( end >= $2 ? end - $2 : 0 ))"; }
+` : ""}emit() {
   [ "$EMITTED" = 0 ] || return 0
   EMITTED=1
   printf ${format}
@@ -157,7 +170,11 @@ on_exit() {
       awake|napping) if [ "\${ONBOOT_WAS:-}" = 1 ]; then qm set "$VMID" --onboot 1 >/dev/null 2>&1 && rm -f "$ONBOOT_MARK" || true; fi ;;
     esac
   fi
-  if [ "$EMITTED" = 0 ]; then OK=false; emit; fi
+${inlineSlot ? `  if [ "\${INLINE_SLOT_HELD:-0}" = 1 ] && { [ "\${START_DISPATCHED:-0}" = 0 ] || [ "\${OBS:-}" = awake ]; } && [ -n "\${WAKE_SLOT:-}" ]; then
+    rm -f -- "$WAKE_SLOT" 2>/dev/null || true
+    INLINE_SLOT_HELD=0
+  fi
+` : ""}  if [ "$EMITTED" = 0 ]; then OK=false; emit; fi
   # No lock descriptor outlives the script, whichever way it ends.
   exec 7>&- 8>&- 9>&-
   exit "$code"
@@ -379,7 +396,8 @@ export const INTERRUPTED_SAVE_SHELL = String.raw`recover_interrupted_save() {
   return 0
 }`.replaceAll("\\${", "${");
 
-function stateShell(fastConfig: boolean, classic = false): string {
+function stateShell(fastConfig: boolean, classic = false, wake = false): string {
+  const config = fastConfig ? "hivra_fast_qm" : "qm";
   return `# One config read serves the binding check and the first state read.
 read_state() {
   local out
@@ -387,10 +405,19 @@ read_state() {
   if [ "$CONFIG_FRESH" = 1 ]; then
     CONFIG_FRESH=0
   else
-    CONFIG="$(qm config "$VMID" 2>/dev/null)" || { CONFIG=""; return 1; }
+    CONFIG="$(${config} config "$VMID" 2>/dev/null)" || { CONFIG=""; return 1; }
   fi
   LOCK="$(printf '%s\\n' "$CONFIG" | awk '$1=="lock:" {print $2; exit}')"
-  if ! qmp_fast; then
+${fastConfig && wake ? `  if [ "$LOCK" = suspended ] && grep -Eq '^vmstate:[[:space:]]+[^[:space:]]+' <<<"$CONFIG" \\
+    && [ -d "$QEMU_RUN_DIR" ] && [ -r "$QEMU_RUN_DIR" ] && [ -x "$QEMU_RUN_DIR" ] \\
+    && [ ! -e "$QEMU_RUN_DIR/$VMID.pid" ] && [ ! -L "$QEMU_RUN_DIR/$VMID.pid" ] \\
+    && [ ! -e "$QEMU_RUN_DIR/$VMID.qmp" ] && [ ! -L "$QEMU_RUN_DIR/$VMID.qmp" ] \\
+    && [ ! -e "$QEMU_RUN_DIR/$VMID.qga" ] && [ ! -L "$QEMU_RUN_DIR/$VMID.qga" ]; then
+    ST=stopped
+    QMP=none
+    return 0
+  fi
+` : ""}  if ! qmp_fast; then
     out="$(qm status "$VMID" --verbose 2>/dev/null)" || return 1
     ST="$(printf '%s\\n' "$out" | awk '$1=="status:" {print $2; exit}')"
     QMP="$(printf '%s\\n' "$out" | awk '$1=="qmpstatus:" {print $2; exit}')"
@@ -413,7 +440,7 @@ observe() { if read_state; then OBS="$(tier_of)"; else OBS=unknown; fi; }
 ${classic ? "" : `require_binding() {
   [ -n "$EXPECTED_BINDING_TAG" ] || finish false binding_missing
   local tags
-  CONFIG="$(${fastConfig ? "hivra_fast_qm" : "qm"} config "$VMID" 2>/dev/null)" || finish false unreachable
+  CONFIG="$(${config} config "$VMID" 2>/dev/null)" || finish false unreachable
   tags="$(printf '%s\\n' "$CONFIG" | sed -n 's/^tags:[[:space:]]*//p')"
   printf '%s\\n' "$tags" | tr ';' '\\n' | grep -Fx -- "$EXPECTED_BINDING_TAG" >/dev/null \\
     || finish false binding_mismatch
@@ -527,8 +554,8 @@ type ScriptCoverage =
   | { kind: "telegram"; coverage: TelegramSleepCoverage }
   | { kind: "channels"; coverage: ChannelSleepCoverage; specs: readonly ChannelWakeSpec[] };
 
-function probeShell(manual: boolean, scriptCoverage: ScriptCoverage | null = null, profile: ProbeProfile | null = null): string {
-  if (scriptCoverage?.kind === "channels") return channelProbeShell(manual, scriptCoverage.coverage, scriptCoverage.specs, profile);
+function probeShell(manual: boolean, scriptCoverage: ScriptCoverage | null = null, profile: ProbeProfile | null = null, expectedNextJobAt?: string | null): string {
+  if (scriptCoverage?.kind === "channels") return channelProbeShell(manual, scriptCoverage.coverage, scriptCoverage.specs, profile, expectedNextJobAt);
   const coverage = scriptCoverage?.coverage ?? null;
   const program = profile
     ? idleProbeProgramFor({ telegram: coverage !== null, profile })
@@ -537,11 +564,11 @@ function probeShell(manual: boolean, scriptCoverage: ScriptCoverage | null = nul
 MANUAL=${manual ? 1 : 0}${coverage ? `
 HIVRA_COVERED_CHANNELS=${shellQuote(coverage.channels.join(","))}
 HIVRA_TG_FP=${shellQuote(coverage.fingerprint)}` : ""}
-${probeFunctionsShell(coverage ? ' HIVRA_COVERED_CHANNELS="$HIVRA_COVERED_CHANNELS" HIVRA_TG_FP="$HIVRA_TG_FP"' : "", probeCheckPerl(coverage !== null, coverage?.tag))}`;
+${probeFunctionsShell(coverage ? ' HIVRA_COVERED_CHANNELS="$HIVRA_COVERED_CHANNELS" HIVRA_TG_FP="$HIVRA_TG_FP"' : "", probeCheckPerl(coverage !== null, coverage?.tag), expectedNextJobAt)}`;
 }
 
 /** The general form: every covered channel is checked by its own predicate (see channelGatePerl). */
-function channelProbeShell(manual: boolean, coverage: ChannelSleepCoverage, specs: readonly ChannelWakeSpec[], profile: ProbeProfile | null = null): string {
+function channelProbeShell(manual: boolean, coverage: ChannelSleepCoverage, specs: readonly ChannelWakeSpec[], profile: ProbeProfile | null = null, expectedNextJobAt?: string | null): string {
   const generic = coverage.channels
     .map((tag) => specs.find((spec) => spec.probeTag === tag)?.channel)
     .filter((channel): channel is ChannelWakeChannel => Boolean(channel));
@@ -551,10 +578,20 @@ function channelProbeShell(manual: boolean, coverage: ChannelSleepCoverage, spec
 MANUAL=${manual ? 1 : 0}
 HIVRA_COVERED_CHANNELS=${shellQuote(coverage.channels.join(","))}
 HIVRA_CHANNEL_FPS=${shellQuote(channelFpsEnv(coverage.fingerprints))}
-${probeFunctionsShell(' HIVRA_COVERED_CHANNELS="$HIVRA_COVERED_CHANNELS" HIVRA_CHANNEL_FPS="$HIVRA_CHANNEL_FPS"', PROBE_CHECK_PERL_BASE.replace("__CHANNEL_CHECK__", () => channelGatePerl(specs, coverage.telegramTag)))}`;
+${probeFunctionsShell(' HIVRA_COVERED_CHANNELS="$HIVRA_COVERED_CHANNELS" HIVRA_CHANNEL_FPS="$HIVRA_CHANNEL_FPS"', PROBE_CHECK_PERL_BASE.replace("__CHANNEL_CHECK__", () => channelGatePerl(specs, coverage.telegramTag)), expectedNextJobAt)}`;
 }
 
-function probeFunctionsShell(checkEnv: string, checkPerl: string): string {
+function probeFunctionsShell(checkEnv: string, checkPerl: string, expectedNextJobAt?: string | null): string {
+  if (expectedNextJobAt !== undefined) {
+    checkEnv += ` HIVRA_EXPECTED_NEXT_JOB=${shellQuote(expectedNextJobAt ?? "")}`;
+    checkPerl = checkPerl.replace("my $busy = 0;", () => String.raw`my $scheduled = $d->{nextJobAt};
+my $expected = $ENV{HIVRA_EXPECTED_NEXT_JOB};
+unless (exists($d->{nextJobAt}) && ($expected eq "" ? !defined($scheduled) :
+    defined($scheduled) && !ref($scheduled) && $scheduled eq $expected)) {
+    print "schedule_changed\n"; exit 0;
+}
+my $busy = 0;`);
+  }
   return `run_probe() {
   local out lines line
   PROBE_JSON=null
@@ -580,7 +617,7 @@ probe_or_finish() {
   blocker="$(probe_blocker)" || finish false probe_failed "$FROM"
   case "$blocker" in
     ok) ;;
-    invalid) finish false probe_invalid "$FROM" ;;
+    invalid) finish false probe_invalid "$FROM" ;;${expectedNextJobAt !== undefined ? '\n    schedule_changed) finish false schedule_changed "$FROM" ;;' : ""}
     *) finish false active "$FROM" ;;
   esac
 }`;
@@ -1152,6 +1189,8 @@ export interface SleepHostScriptInput {
   tier: SleepScriptTier;
   /** A manual test sleep ignores the open page's own connections. */
   manual: boolean;
+  expectedNextJobAt?: string | null;
+  fromNap?: boolean;
   /** Live channels a Telegram wake covers. Off (null) by default: every live channel keeps the agent awake. */
   telegramCoverage?: TelegramSleepCoverage | null;
   /**
@@ -1198,15 +1237,18 @@ export const TRIM_SETTLE_SECONDS = 6;
  * free memory together, so free page reporting can hand whole blocks back.
  */
 export const TRIM_GUEST_COMMAND = "sync; echo 1 > /proc/sys/vm/drop_caches; echo 1 > /proc/sys/vm/compact_memory 2>/dev/null; exit 0";
+/** Before a hibernate (vmstate saved to disk), also drop clean slab dentries/inodes safely after sync. */
+export const TRIM_HIBERNATE_GUEST_COMMAND = "sync; echo 3 > /proc/sys/vm/drop_caches; echo 1 > /proc/sys/vm/compact_memory 2>/dev/null; exit 0";
 
 /** A failed trim never fails the sleep: the computer just sleeps with its cache. */
-function trimShell(enabled: boolean): string {
+function trimShell(enabled: boolean, tier: SleepScriptTier): string {
   if (!enabled) return "";
+  const command = tier === "hibernate" ? TRIM_HIBERNATE_GUEST_COMMAND : TRIM_GUEST_COMMAND;
   return `trim_memory() {
   local start
   start="$(now_ms)"
   if qga_lock; then
-    if run_vmid_bound_guest_exec /bin/sh -c ${shellQuote(TRIM_GUEST_COMMAND)} >/dev/null 2>&1; then
+    if run_vmid_bound_guest_exec /bin/sh -c ${shellQuote(command)} >/dev/null 2>&1; then
       qga_unlock
       sleep ${TRIM_SETTLE_SECONDS}
       mark trim "$start"
@@ -1274,12 +1316,12 @@ mark marker "$STEP"
 ` : ""}finish true napped napping`;
 }
 
-function hibernateBody(hostIngress = false, trimMemory = false, nappingOnly = false): string {
+function hibernateBody(hostIngress = false, trimMemory = false, nappingOnly = false, fromNap = false): string {
   return `STEP="$(now_ms)"
 read_state || finish false state_unreadable
 mark read_state "$STEP"
 FROM="$(tier_of)"
-case "$FROM" in ${nappingOnly ? "napping" : "awake|napping"}) ;; *) finish false not_sleepable "$FROM" ;; esac
+case "$FROM" in ${nappingOnly || fromNap ? "napping" : "awake|napping"}) ;; *) finish false not_sleepable "$FROM" ;; esac
 if [ "$FROM" = awake ]; then
   STEP="$(now_ms)"
   probe_or_finish
@@ -1397,14 +1439,14 @@ ${ctlShell()}
 ${input.fastConfigRead === true ? `${FAST_QM_SHELL}
 ` : ""}${stateShell(input.fastConfigRead === true)}
 ${nap ? "" : `${INTERRUPTED_SAVE_SHELL}
-`}${probeShell(input.manual === true, coverage, input.profile ?? null)}
+`}${probeShell(input.manual === true, coverage, input.profile ?? null, input.expectedNextJobAt)}
 ${hostIngress ? `${ingressShell()}
-` : ""}${trimShell(trimMemory)}install -d -m 0755 /run/lock
+` : ""}${trimShell(trimMemory, input.tier)}install -d -m 0755 /run/lock
 exec 9>/run/lock/hivra-vm-${input.vmid}.lock
 # Another script holds the computer. Whatever it does next, this one changes nothing: say what the host shows now.
 flock -x -n 9 || { require_binding; observe; finish false busy "$OBS"; }
 require_binding
-${nap ? napBody(hostIngress, hostIngress && coversTelegram(coverage), trimMemory) : hibernateBody(hostIngress, trimMemory)}
+${nap ? napBody(hostIngress, hostIngress && coversTelegram(coverage), trimMemory) : hibernateBody(hostIngress, trimMemory, false, input.fromNap === true)}
 `;
 }
 
@@ -1420,14 +1462,30 @@ export interface WakeAdmission {
   enforceCeilings: boolean;
   cpuDensityMilli: number;
   memoryDensityMilli: number;
+  overcommit?: { grant: CanaryMemoryOvercommit; helperSha256: string };
+}
+
+export interface InlineWakeSlotAdmission {
+  operationId: string;
+  neededRamMb: number;
+  cap: number;
+  waitForConcurrencySeconds: number;
 }
 
 export interface WakeHostScriptInput {
   vmid: number;
   bindingTag: string | null;
   admission: WakeAdmission;
+  slotOperationId?: string;
+  /** Claim and release the wake slot inside the same wake SSH script (mutually exclusive with slotOperationId). */
+  inlineSlotAdmission?: InlineWakeSlotAdmission;
   /** The binding check reads the VM's config file instead of starting the qm CLI. Off by default. */
   fastConfigRead?: boolean;
+  batchQemuAdmission?: boolean;
+  /** Single-pass Python capacity admission with automatic exit-75 fallback to hivra-host-capacity-admission. */
+  fastAdmission?: boolean;
+  /** Restore --onboot 1 asynchronously via systemd-run after the VM is up and undrained. */
+  asyncOnboot?: boolean;
   /** The guest fixup also drops stale outbound :443 connections (frozen long polls). Off by default. */
   killStaleSockets?: boolean;
   /**
@@ -1456,20 +1514,139 @@ function assertAdmission(admission: WakeAdmission): void {
   if (!ok) throw new Error("Invalid wake admission policy.");
 }
 
+const EMPTY_LOCAL_LXC_PROGRAM = String.raw`import json, os, socket, sys
+
+node = socket.gethostname().split(".")[0]
+root = "/etc/pve"
+if os.path.realpath(root + "/lxc") != root + "/nodes/" + node + "/lxc":
+    sys.exit(1)
+with os.scandir(root + "/lxc") as entries:
+    if next(entries, None) is not None:
+        sys.exit(1)
+with open(root + "/.vmlist", "rb") as f:
+    raw = f.read(1048577)
+if len(raw) > 1048576:
+    sys.exit(1)
+index = json.loads(raw)
+ids = index.get("ids")
+if type(index.get("version")) is not int or index["version"] < 0 or not isinstance(ids, dict):
+    sys.exit(1)
+for entry in ids.values():
+    if not isinstance(entry, dict) or not isinstance(entry.get("node"), str) or entry.get("type") not in ("lxc", "qemu"):
+        sys.exit(1)
+    if entry["node"] == node and entry["type"] == "lxc":
+        sys.exit(1)
+target = ids.get(sys.argv[1], {})
+sys.exit(not (target.get("node") == node and target.get("type") == "qemu"))`;
+
+function assertInlineSlotAdmission(slot: InlineWakeSlotAdmission): { slotPath: string; slotKey: string; needMb: number; cap: number; waitSeconds: number } {
+  const slotKey = operationWakeSlotKey(slot.operationId);
+  const needMb = Math.floor(slot.neededRamMb);
+  const cap = Math.floor(slot.cap);
+  const waitSeconds = Math.floor(slot.waitForConcurrencySeconds);
+  if (!Number.isFinite(needMb) || needMb < 0 || !Number.isInteger(cap) || cap < 1 || cap > 32
+    || !Number.isInteger(waitSeconds) || waitSeconds < 0 || waitSeconds > 120) {
+    throw new Error("Invalid inline wake slot admission.");
+  }
+  return { slotPath: `${WAKE_SLOT_DIR}/${slotKey}.slot`, slotKey, needMb, cap, waitSeconds };
+}
+
+function inlineSlotShell(slot: InlineWakeSlotAdmission): string {
+  const { slotPath, slotKey, needMb, cap, waitSeconds } = assertInlineSlotAdmission(slot);
+  return `WAKE_SLOT=${shellQuote(slotPath)}
+INLINE_SLOT_DIR=${shellQuote(WAKE_SLOT_DIR)}
+INLINE_SLOT_KEY=${shellQuote(slotKey)}
+INLINE_SLOT_NEED_MB=${needMb}
+INLINE_SLOT_CAP=${cap}
+INLINE_SLOT_WAIT=${waitSeconds}
+INLINE_SLOT_HELD=0
+INLINE_SLOT_WAITED=0
+START_DISPATCHED=0
+acquire_inline_slot() {
+  local deadline=$((SECONDS + INLINE_SLOT_WAIT)) rc=0 attempt=0
+  mkdir -p "$INLINE_SLOT_DIR" || { INLINE_SLOT_REASON=unavailable; return 1; }
+  while true; do
+    attempt=$((attempt + 1))
+    rc=0
+    (
+      set +e
+      local lock_dir="$INLINE_SLOT_DIR/.lock.d" have_lock=0 free_mb slot_list active=0
+      cleanup_slot_lock() { if [ "$have_lock" = "1" ]; then rmdir "$lock_dir" 2>/dev/null || true; fi; }
+      trap cleanup_slot_lock EXIT
+      find "$INLINE_SLOT_DIR" -maxdepth 1 -name '.lock.d' -mmin +1 -exec rm -rf {} + 2>/dev/null || true
+      for _ in $(seq 1 50); do
+        if [ "$attempt" -gt 1 ] && [ "$INLINE_SLOT_WAIT" -gt 0 ] && [ "$SECONDS" -ge "$deadline" ]; then exit 75; fi
+        if mkdir "$lock_dir" 2>/dev/null; then have_lock=1; break; fi
+        sleep 0.1
+      done
+      [ "$have_lock" = "1" ] || exit 73
+      find "$INLINE_SLOT_DIR" -maxdepth 1 -name '*.slot' -mmin +2 -delete 2>/dev/null || true
+      free_mb="$(free -m 2>/dev/null | awk '/^Mem:/ {print $7}')"
+      slot_list="$(find "$INLINE_SLOT_DIR" -maxdepth 1 -name '*.slot' ! -name "$INLINE_SLOT_KEY.slot" 2>/dev/null)" || exit 73
+      if [ -n "$slot_list" ]; then
+        active="$(printf '%s\n' "$slot_list" | wc -l | tr -d ' ')"
+      fi
+      [[ "$free_mb" =~ ^[0-9]+$ && "$active" =~ ^[0-9]+$ ]] || exit 73
+      if [ "$free_mb" -lt "$((INLINE_SLOT_NEED_MB + 512))" ]; then exit 74; fi
+      if [ "$active" -ge "$INLINE_SLOT_CAP" ]; then exit 75; fi
+      touch "$WAKE_SLOT" || exit 73
+      exit 0
+    ) || rc=$?
+    if [ "$rc" -eq 0 ]; then
+      INLINE_SLOT_HELD=1
+      return 0
+    fi
+    if [ "$rc" -eq 74 ]; then INLINE_SLOT_REASON=host_ram; return 1; fi
+    if [ "$rc" -eq 73 ]; then INLINE_SLOT_REASON=unavailable; return 1; fi
+    if [ "$rc" -eq 75 ] && [ "$INLINE_SLOT_WAIT" -gt 0 ] && [ "$((SECONDS + 2))" -lt "$deadline" ]; then
+      INLINE_SLOT_WAITED=1
+      sleep "1.$((RANDOM % 5))"
+      [ "$SECONDS" -lt "$deadline" ] && continue
+    fi
+    INLINE_SLOT_REASON=concurrency
+    return 1
+  done
+}
+`;
+}
+
 /** fastQmDefined: FAST_QM_SHELL already came earlier in the script, so it is not repeated here. */
-function wakeAdmissionShell(admission: WakeAdmission, fastQmDefined: boolean): string {
+function wakeAdmissionShell(admission: WakeAdmission, fastQmDefined: boolean, batchQemuAdmission = false, fastAdmission = false): string {
+  const overcommit = admission.overcommit;
+  if (overcommit && !/^[0-9a-f]{64}$/.test(overcommit.helperSha256)) throw new Error("Invalid Canary admission helper digest.");
   return `PROVISIONER_DIR=${shellQuote(admission.provisionerDirectory)}
 HOST_RESERVE_MB=${admission.hostReserveMb}
 ENFORCE_CEILINGS=${admission.enforceCeilings ? 1 : 0}
 CPU_DENSITY_MILLI=${admission.cpuDensityMilli}
 MEMORY_DENSITY_MILLI=${admission.memoryDensityMilli}
-${fastQmDefined ? "" : `${ADMISSION_FAST_QM_SHELL}
+${fastAdmission && !overcommit ? `FAST_ADMISSION_PROGRAM=${shellQuote(FAST_WAKE_ADMISSION_PROGRAM)}
+` : ""}${fastQmDefined ? "" : `${ADMISSION_FAST_QM_SHELL}
 `}run_admission() {
   (
-    qm() { hivra_fast_qm "$@"; }
+${fastAdmission && !overcommit ? `    local fast_rc=0
+    command python3 -I -B -c "$FAST_ADMISSION_PROGRAM" "$@" </dev/null >&2 || fast_rc=$?
+    if [ "$fast_rc" -eq 0 ]; then return 0; fi
+    if [ "$fast_rc" -ne ${FAST_WAKE_ADMISSION_FALLBACK_EXIT} ]; then return "$fast_rc"; fi
+` : ""}    qm() { hivra_fast_qm "$@"; }
     export -f qm hivra_fast_qm
     export PVE_QEMU_CONF_DIR QEMU_RUN_DIR
-    bash "$PROVISIONER_DIR/hivra-host-capacity-admission" "$@"
+${batchQemuAdmission && !overcommit ? `    if type -P pct >/dev/null; then
+      pct() {
+        if [ "$#" = 1 ] && [ "$1" = list ] && command python3 -I -B -c ${shellQuote(EMPTY_LOCAL_LXC_PROGRAM)} "$VMID" </dev/null 2>/dev/null; then
+          printf 'VMID\\n'
+        else
+          command pct "$@"
+        fi
+      }
+      export VMID
+      export -f pct
+    fi
+` : ""}${overcommit ? `    case "$(tr -d '[:space:]' < "$PROVISIONER_DIR/VERSION")" in
+      ${CANARY_MEMORY_OVERCOMMIT_PROVISIONER_VERSIONS.map(shellQuote).join("|")}) ;;
+      *) return 1 ;;
+    esac
+    [ "$(sha256sum "$PROVISIONER_DIR/hivra-host-capacity-admission" | cut -d ' ' -f1)" = ${shellQuote(overcommit.helperSha256)} ] || return 1
+` : ""}    ${canaryMemoryOvercommitShell(overcommit?.grant)}${batchQemuAdmission && !overcommit ? "HIVRA_CAPACITY_BATCH_QEMU=1 " : ""}bash "$PROVISIONER_DIR/hivra-host-capacity-admission" "$@"
   )
 }
 # The same reading of the VM's own config as the start helper.
@@ -1491,9 +1668,13 @@ capacity_inputs() {
 }`;
 }
 
-function wakeBody(hostIngress = false, coldStart = false, classic = false): string {
+function wakeBody(hostIngress = false, coldStart = false, classic = false, overcommit = false, scopedSlot = false, inlineSlot = false, asyncOnboot = false): string {
   // What the restore branch expects to find: saved memory, or (cold start) whichever of the two it saw first.
   const expect = coldStart ? '"$EXPECT"' : "hibernated";
+  const readCapacity = `    capacity_inputs || finish false capacity_inputs ${expect}
+${coldStart ? `    # A disk boot needs startup memory before the balloon can reclaim it.
+    if [ "$EXPECT" = cold ]; then TARGET_FLOOR_MB="$TARGET_MAX_MB"; fi
+` : ""}`;
   return `STEP="$(now_ms)"
 read_state || finish false state_unreadable
 mark read_state "$STEP"
@@ -1504,7 +1685,7 @@ fi
 ` : ""}FROM="$(tier_of)"
 ${classic ? `if [ "$FROM" != awake ] && [ ! -f "$CLASSIC_SLEEP_MARK" ]; then finish false sleep_not_owned "$FROM"; fi
 ` : ""}WOKE_REASON=resumed
-AGENT_WAIT=${WAKE_AGENT_WAIT_SECONDS}
+${scopedSlot ? "HAS_SAVED_STATE=false\n" : ""}AGENT_WAIT=${WAKE_AGENT_WAIT_SECONDS}
 STEP="$(now_ms)"
 case "$ST/$QMP/$LOCK" in
   running/paused/none)
@@ -1530,46 +1711,93 @@ ${coldStart ? `    EXPECT=hibernated
       AGENT_WAIT=${COLD_START_AGENT_WAIT_SECONDS}
       EXPECT=cold
     fi
-` : ""}    capacity_inputs || finish false capacity_inputs ${expect}
-${coldStart ? `    # A disk boot needs startup memory before the balloon can reclaim it.
-    if [ "$EXPECT" = cold ]; then TARGET_FLOOR_MB="$TARGET_MAX_MB"; fi
-` : ""}    install -d -m 0755 /run/lock
+` : ""}${overcommit ? "" : readCapacity}    install -d -m 0755 /run/lock
     exec 8>/run/lock/hivra-allocation.lock
-    flock -w 60 8 || finish false lock_timeout ${expect}
+    phase_clock PHASE
+    flock -w 60 8 || { phase_mark allocation_lock "$PHASE"; finish false lock_timeout ${expect}; }
+    phase_mark allocation_lock "$PHASE"
+    ${allocationLockAcquired("agent-disk-wake")}
     # The state may have changed while this waited for the lock.
-    read_state || finish false state_unreadable
-    [ "$(tier_of)" = ${expect} ] || finish false state_changed "$(tier_of)"
-${classic ? `    grep -Eq '^vmstate:[[:space:]]+[^[:space:]]+' <<<"$CONFIG" || finish false memory_missing unknown
-` : ""}    ADMIT="$(now_ms)"
+    phase_clock PHASE
+${overcommit ? "    require_binding\n" : ""}    read_state || { phase_mark locked_recheck "$PHASE"; finish false state_unreadable; }
+    [ "$(tier_of)" = ${expect} ] || { phase_mark locked_recheck "$PHASE"; finish false state_changed "$(tier_of)"; }
+${overcommit ? readCapacity : ""}${classic ? `    grep -Eq '^vmstate:[[:space:]]+[^[:space:]]+' <<<"$CONFIG" || { phase_mark locked_recheck "$PHASE"; finish false memory_missing unknown; }
+` : ""}${scopedSlot ? `    if [ "$WOKE_REASON" = restored ] && grep -Eq '^vmstate:[[:space:]]+[^[:space:]]+' <<<"$CONFIG"; then
+      HAS_SAVED_STATE=true
+    fi
+` : ""}    phase_mark locked_recheck "$PHASE"
+    ADMIT="$(now_ms)"
     if ! run_admission "$VMID" "$TARGET_FLOOR_MB" "$TARGET_MAX_MB" "$TARGET_MAX_CPU" \\
         "$HOST_RESERVE_MB" "$ENFORCE_CEILINGS" "$CPU_DENSITY_MILLI" "$MEMORY_DENSITY_MILLI" 0 </dev/null >&2; then
-      finish false capacity ${expect}
+      phase_mark hard_admission "$ADMIT"
+      finish false ${overcommit ? "capacity_pilot" : "capacity"} ${expect}
     fi
+    phase_mark hard_admission "$ADMIT"
     mark admission "$ADMIT"
-    # The VM process outlives this script, so it must not inherit the lock descriptors.
+${scopedSlot ? `    [ -n "$(find "$WAKE_SLOT" -maxdepth 0 -type f -mmin -2 -print -quit 2>/dev/null)" ] \\
+      && touch -c -d '+3 minutes' -- "$WAKE_SLOT" && [ -f "$WAKE_SLOT" ] \\
+      || finish false wake_slot_lost ${expect}
+` : ""}${overcommit ? `    WAKE_INTENT_DIR=/var/lib/hivra/provision-operations
+    WAKE_INTENT="$WAKE_INTENT_DIR/wake-$VMID.selected"
+    [[ "$EXPECTED_BINDING_TAG" =~ ^hivra-bind-[a-f0-9]{32}$ ]] && [ -d "$WAKE_INTENT_DIR" ] && [ ! -L "$WAKE_INTENT_DIR" ] \\
+      || finish false capacity_pilot ${expect}
+    WAKE_INTENT_TMP="$(mktemp "$WAKE_INTENT_DIR/.wake-$VMID.XXXXXX")" || finish false capacity_pilot ${expect}
+    if ! printf 'v1 %s %s %s\\n' "$VMID" "$EXPECTED_BINDING_TAG" "$TARGET_MAX_MB" >"$WAKE_INTENT_TMP" \\
+      || ! ln -T -- "$WAKE_INTENT_TMP" "$WAKE_INTENT"; then
+      rm -f -- "$WAKE_INTENT_TMP"
+      finish false capacity_pilot ${expect}
+    fi
+    rm -f -- "$WAKE_INTENT_TMP"
+` : ""}    # The VM process outlives this script, so it must not inherit the lock descriptors.
     START="$(now_ms)"
-    # Nor its stderr: the start leaves processes behind that held it, and with it
+${inlineSlot ? "    START_DISPATCHED=1\n" : ""}    # Nor its stderr: the start leaves processes behind that held it, and with it
     # the SSH session, open for about 25 s after the computer was already up.
     if ! command timeout -k 10 ${HIBERNATE_TIMEOUT_SECONDS} qm start "$VMID" 7>&- 8>&- 9>&- >/dev/null 2>"$START_ERR" </dev/null; then
+      phase_mark start_running "$START"
       observe
-      finish false start_failed "$OBS"
+      finish false ${overcommit ? "pilot_start_unconfirmed" : "start_failed"} "$OBS"
     fi
     mark start "$START"
     # The lock stays held until the computer is counted as running.
-    for _ in $(seq 1 30); do
+    for _ in $(seq 1 25); do
       if qmp_fast && [ "$QMP" = running ]; then OBS=awake; break; fi
-      observe
-      [ "$OBS" = awake ] && break
-      sleep 1
+      sleep 0.2
     done
-    [ "$OBS" = awake ] || finish false start_unconfirmed "$OBS"
-    flock -u 8
+    if [ "$OBS" != awake ]; then
+      for _ in $(seq 1 25); do
+        if qmp_fast && [ "$QMP" = running ]; then OBS=awake; break; fi
+        observe
+        [ "$OBS" = awake ] && break
+        sleep 1
+      done
+    fi
+    phase_mark start_running "$START"
+    [ "$OBS" = awake ] || finish false ${overcommit ? "pilot_start_unconfirmed" : "start_unconfirmed"} "$OBS"
+${overcommit ? `    require_binding
+    read_state && [ "$(tier_of)" = awake ] || finish false pilot_start_unconfirmed "$OBS"
+    PID_FILE="$QEMU_RUN_DIR/$VMID.pid"
+    [ -f "$PID_FILE" ] && [ ! -L "$PID_FILE" ] || finish false pilot_start_unconfirmed "$OBS"
+    WAKE_PID="$(cat "$PID_FILE")" || finish false pilot_start_unconfirmed "$OBS"
+    [[ "$WAKE_PID" =~ ^[1-9][0-9]*$ ]] \\
+      && tr '\\0' '\\n' <"/proc/$WAKE_PID/cmdline" | awk -v vmid="$VMID" '
+        ($0 "x") == (vmid "x") && previous == "-id" {matches++}
+        {previous=$0}
+        END {exit !(matches == 1)}
+      ' && [ "$(cat "$PID_FILE")" = "$WAKE_PID" ] || finish false pilot_start_unconfirmed "$OBS"
+    rm -- "$WAKE_INTENT" || finish false pilot_start_unconfirmed "$OBS"
+` : ""}    flock -u 8
     exec 8>&-
-    # Autostart comes back only if the hibernate turned it off.
+${asyncOnboot ? `    # Autostart comes back asynchronously once running; fall back to sync if systemd-run fails.
+    if [ -e "$ONBOOT_MARK" ]; then
+      if ! command -v systemd-run >/dev/null 2>&1 || ! systemd-run --unit="hivra-onboot-$VMID-$$" --collect --no-block --quiet /bin/bash -c 'exec 9>"/run/lock/hivra-vm-$1.lock"; flock -x -w 30 9 || exit 0; [ -e "$2" ] || exit 0; command timeout -k 5 30 qm set "$1" --onboot 1 </dev/null >/dev/null 2>&1 && rm -f "$2" || true' _ "$VMID" "$ONBOOT_MARK" 7>&- 8>&- 9>&- </dev/null >/dev/null 2>&1; then
+        qm set "$VMID" --onboot 1 >/dev/null 2>&1 && rm -f "$ONBOOT_MARK" || true
+      fi
+    fi
+` : `    # Autostart comes back only if the hibernate turned it off.
     if [ -e "$ONBOOT_MARK" ]; then
       qm set "$VMID" --onboot 1 >/dev/null 2>&1 && rm -f "$ONBOOT_MARK" || true
     fi
-${coldStart ? `    rm -f "${COLD_MARK_SHELL}" 2>/dev/null || true
+`}${coldStart ? `    rm -f "${COLD_MARK_SHELL}" 2>/dev/null || true
 ` : ""}    ;;
   running/running/none)
     WOKE_REASON=already
@@ -1592,6 +1820,7 @@ STEP="$(now_ms)"
 ${classic ? `# Classic uses a host Caddy route, so only correct the frozen guest clock.
 for _ in $(seq 1 "$AGENT_WAIT"); do
   if run_vmid_bound_guest_exec /bin/date -u -s "@$(date +%s)" </dev/null >/dev/null 2>&1; then
+    phase_mark guest_fixup "$STEP"
     if [ -e "$ONBOOT_MARK" ]; then
       qm set "$VMID" --onboot 1 >/dev/null && rm -f "$ONBOOT_MARK" || finish false onboot_failed awake
     fi
@@ -1600,13 +1829,17 @@ for _ in $(seq 1 "$AGENT_WAIT"); do
   fi
   sleep 1
 done
+phase_mark guest_fixup "$STEP"
 finish false guest_clock awake` : `ctl $((AGENT_WAIT + 45)) fixup "$VMID" "$AGENT_WAIT"
+if [ "$WOKE_REASON" = restored ]; then phase_mark guest_fixup "$STEP"; fi
 VIA="$CTL_VIA"
 TRIES="$CTL_TRIES"
 if [ -n "$CTL_STEPS" ]; then STEPS="\${STEPS:+$STEPS,}$CTL_STEPS"; fi
 mark fixup "$STEP"
 [ "$CTL_OK" = true ] || finish false "$CTL_REASON" awake
-finish true "$WOKE_REASON" awake`}`;
+${hostIngress ? `ingress_undrain\n` : ""}${scopedSlot ? `phase_clock PHASE
+if [ "$HAS_SAVED_STATE" = true ] && rm -- "$WAKE_SLOT" 2>/dev/null; then ${inlineSlot ? "INLINE_SLOT_HELD=0; " : ""}phase_mark slot_release "$PHASE"; fi
+` : ""}finish true "$WOKE_REASON" awake`}`;
 }
 
 /**
@@ -1626,25 +1859,43 @@ finish true "$WOKE_REASON" awake`}`;
 export function buildWakeHostScript(input: WakeHostScriptInput): string {
   const tag = assertTarget(input.vmid, input.bindingTag);
   assertAdmission(input.admission);
+  if (input.slotOperationId !== undefined && input.inlineSlotAdmission !== undefined) {
+    throw new Error("Wake script cannot use both external and inline wake slot admission.");
+  }
+  const slot = input.slotOperationId === undefined ? null : `${WAKE_SLOT_DIR}/${operationWakeSlotKey(input.slotOperationId)}.slot`;
+  const inlineSlot = input.inlineSlotAdmission !== undefined;
+  const scopedSlot = slot !== null || inlineSlot;
   return `set -euo pipefail
 VMID=${input.vmid}
 EXPECTED_BINDING_TAG=${shellQuote(tag)}
 # The host script itself arrives on stdin, so no command may read it.
 qm() { command timeout -k 5 30 qm "$@" </dev/null; }
-${receiptShell("wake")}
+${receiptShell("wake", inlineSlot)}
 ${ctlShell(input.killStaleSockets === true, input.hostIngress === true)}
 ${input.fastConfigRead === true ? `${FAST_QM_SHELL}
-` : ""}${stateShell(input.fastConfigRead === true)}
-${wakeAdmissionShell(input.admission, input.fastConfigRead === true)}
+` : ""}${stateShell(input.fastConfigRead === true, false, true)}
+${wakeAdmissionShell(input.admission, input.fastConfigRead === true, input.batchQemuAdmission === true, input.fastAdmission === true)}
 ${input.hostIngress === true ? `${ingressShell()}
-` : ""}install -d -m 0755 /run/lock
-# The sleep script holds this lock while it works. A wake never runs beside it:
+` : ""}${inlineSlot ? inlineSlotShell(input.inlineSlotAdmission!) : ""}install -d -m 0755 /run/lock
+${inlineSlot ? `phase_clock PHASE
+if ! acquire_inline_slot; then
+  if [ "$INLINE_SLOT_WAITED" = 1 ]; then STEPS="\${STEPS:+$STEPS,}\"slot_waited\":1"; fi
+  phase_mark slot_admission "$PHASE"
+  finish false "capacity_\${INLINE_SLOT_REASON:-unavailable}" hibernated
+fi
+if [ "$INLINE_SLOT_WAITED" = 1 ]; then STEPS="\${STEPS:+$STEPS,}\"slot_waited\":1"; fi
+phase_mark slot_admission "$PHASE"
+` : ""}# The sleep script holds this lock while it works. A wake never runs beside it:
 # it would see a computer that is about to be paused and report it awake. It
 # waits a little, then says busy with what the host shows, and changes nothing.
 exec 9>/run/lock/hivra-vm-${input.vmid}.lock
 flock -x -w ${WAKE_LOCK_WAIT_SECONDS} 9 || { require_binding; observe; finish false busy "$OBS"; }
+phase_clock PHASE
 require_binding
-${wakeBody(input.hostIngress === true, input.coldStart === true)}
+phase_mark binding "$PHASE"
+${slot ? `WAKE_SLOT=${shellQuote(slot)}
+[ -f "$WAKE_SLOT" ] && [ ! -L "$WAKE_SLOT" ] || finish false wake_slot_lost
+` : ""}${wakeBody(input.hostIngress === true, input.coldStart === true, false, Boolean(input.admission.overcommit), scopedSlot, inlineSlot, input.asyncOnboot === true)}
 `;
 }
 
@@ -1781,7 +2032,7 @@ function readReceiptBase(row: Record<string, unknown>, expectedVmid?: number): R
       || !Number.isInteger(row.ms) || (row.ms as number) < 0 || (row.ms as number) > MS_MAX
       || !steps || typeof steps !== "object" || Array.isArray(steps)) return null;
   const entries = Object.entries(steps as Record<string, unknown>);
-  if (entries.length > 16) return null;
+  if (entries.length > 24) return null;
   const timings: Record<string, number> = {};
   for (const [name, value] of entries) {
     if (!STEP_NAME.test(name) || !Number.isInteger(value) || (value as number) < 0 || (value as number) > MS_MAX) return null;

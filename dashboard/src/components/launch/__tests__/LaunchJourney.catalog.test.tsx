@@ -161,11 +161,15 @@ describe("every catalog agent launches in the Launch journey", () => {
     agentStatus = "provisioning";
     render(<LaunchJourney legacyHermesLane />);
     await screen.findByRole("heading", { name: "What do you want to launch?" });
-    fireEvent.click(screen.getByRole("button", { name: /^Claude Code/ }));
+    const claudeTile = screen.getByRole("button", { name: /^Claude Code/ });
+    expect(claudeTile).toHaveTextContent("Hivra Cloud · My server");
+    fireEvent.click(claudeTile);
     await reviewLaunch();
-    fireEvent.click(screen.getByRole("button", { name: "Launch Claude Code" }));
+    const launchBtn = screen.getByRole("button", { name: "Launch Claude Code" });
+    fireEvent.click(launchBtn);
 
     await screen.findByRole("heading", { name: "Claude Code 1 is setting up." });
+    expect(screen.getByTestId("launch-success-icon")).not.toHaveAttribute("data-impact");
     expect(screen.getByRole("status")).toHaveTextContent("Checking whether you can open your agent");
     expect(screen.getByTestId("launch-primary-action")).toHaveTextContent("Open Claude Code 1 now");
     expect(screen.queryByRole("link", { name: /Open my agent/ })).not.toBeInTheDocument();
@@ -175,6 +179,7 @@ describe("every catalog agent launches in the Launch journey", () => {
     const start = await screen.findByRole("link", { name: /Open my agent/ }, { timeout: 8000 });
     expect(start).toHaveAttribute("href", `/dashboard/agent/${AGENT_ID}?welcome=1&tab=terminal`);
     expect(screen.getByRole("heading", { name: "Your agent's computer is ready." })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId("launch-success-icon")).toHaveAttribute("data-impact", "ok"));
   }, 15000);
 
   it("says plainly when a launch failed instead of waiting", async () => {

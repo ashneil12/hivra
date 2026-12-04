@@ -169,4 +169,91 @@ describe("check-supabase-migration-hygiene", () => {
       );
     });
   });
+  it("fails when a new migration creates a table without revoking anon/authenticated grants (replays a91f6fe08)", () => {
+    const repoRoot = makeTempRepo();
+    const migrationsDir = path.join(repoRoot, "dashboard/supabase/migrations");
+
+    writeFile(
+      path.join(migrationsDir, "20260401000000_initial_schema.sql"),
+      "create table demo(id int);\n"
+    );
+    const base = commitAll(repoRoot, "base");
+
+    writeFile(
+      path.join(migrationsDir, "20261202120000_web_push_subscriptions.sql"),
+      "create table public.web_push_subscriptions (id uuid primary key);\nalter table public.web_push_subscriptions enable row level security;\n"
+    );
+    const head = commitAll(repoRoot, "head");
+
+    expect(() => runGuard(repoRoot, base, head)).toThrow(
+      "without revoking anon/authenticated grants"
+    );
+  });
+
+  it("allows a new table migration that explicitly revokes anon and authenticated grants", () => {
+    const repoRoot = makeTempRepo();
+    const migrationsDir = path.join(repoRoot, "dashboard/supabase/migrations");
+
+    writeFile(
+      path.join(migrationsDir, "20260401000000_initial_schema.sql"),
+      "create table demo(id int);\n"
+    );
+    const base = commitAll(repoRoot, "base");
+
+    writeFile(
+      path.join(migrationsDir, "20261202170000_web_push_subscriptions_secure.sql"),
+      "create table public.web_push_subscriptions (id uuid primary key);\nrevoke all on table public.web_push_subscriptions from public, anon, authenticated;\ngrant all on table public.web_push_subscriptions to service_role;\n"
+    );
+    const head = commitAll(repoRoot, "head");
+
+    expect(runGuard(repoRoot, base, head)).toContain(
+      "Supabase migration hygiene check passed"
+    );
+  });
+
+  it("allows an intentionally public table when annotated with -- allow-api-role-grant:", () => {
+    const repoRoot = makeTempRepo();
+    const migrationsDir = path.join(repoRoot, "dashboard/supabase/migrations");
+
+    writeFile(
+      path.join(migrationsDir, "20260401000000_initial_schema.sql"),
+      "create table demo(id int);\n"
+    );
+    const base = commitAll(repoRoot, "base");
+
+    writeFile(
+      path.join(migrationsDir, "20261202180000_public_catalog.sql"),
+      "-- allow-api-role-grant: intentionally readable by authenticated users via RLS\ncreate table public.public_catalog (id uuid primary key);\n"
+    );
+    const head = commitAll(repoRoot, "head");
+
+    expect(runGuard(repoRoot, base, head)).toContain(
+      "Supabase migration hygiene check passed"
+    );
+  });
+
+  it("allows an older added table migration when a later migration in the same range explicitly revokes its grants", () => {
+    const repoRoot = makeTempRepo();
+    const migrationsDir = path.join(repoRoot, "dashboard/supabase/migrations");
+
+    writeFile(
+      path.join(migrationsDir, "20260401000000_initial_schema.sql"),
+      "create table demo(id int);\n"
+    );
+    const base = commitAll(repoRoot, "base");
+
+    writeFile(
+      path.join(migrationsDir, "20261201190000_pool_prefs.sql"),
+      "create table public.user_pool_preferences (id uuid primary key);\n"
+    );
+    writeFile(
+      path.join(migrationsDir, "20261203190000_lockdown_pool_prefs.sql"),
+      "revoke all on table public.user_pool_preferences from public, anon, authenticated;\ngrant all on table public.user_pool_preferences to service_role;\n"
+    );
+    const head = commitAll(repoRoot, "head");
+
+    expect(runGuard(repoRoot, base, head)).toContain(
+      "Supabase migration hygiene check passed"
+    );
+  });
 });

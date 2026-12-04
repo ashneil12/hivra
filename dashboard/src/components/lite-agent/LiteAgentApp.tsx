@@ -1,580 +1,1826 @@
 "use client";
 
-import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowUp, Brain, Cloud, Cpu, Loader2, Plus, Settings2, Trash2, X } from "lucide-react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import {
+  ArrowUp,
+  Bell,
+  Brain,
+  Clock,
+  Cpu,
+  FileText,
+  ImagePlus,
+  KeyRound,
+  Layers,
+  Mic,
+  MicOff,
+  MoreHorizontal,
+  Palette,
+  PanelLeft,
+  Paperclip,
+  Phone,
+  Plus,
+  Send,
+  SlidersHorizontal,
+} from "lucide-react";
 
-/**
- * The free Lite cloud agent: create it, chat with it, tune it. Everything goes
- * through /api/lite-agents, which signs calls to the Lite agent Worker as the
- * signed-in user. Shown only while NEXT_PUBLIC_HIVRA_FREE_CLOUD_AGENT is on.
- */
+import { useWindowEvent } from "@/hooks/primitives/useDomEvent";
+import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
+import {
+  useComposioConnect,
+  useComposioConnectedApps,
+  useComposioKey,
+} from "@/lib/composio/use-composio-connect";
+import { splitIntoBubbles } from "@/lib/lite-agents/bubbles";
+import {
+  attachmentPayloadSize,
+  formatBytes,
+  MAX_ATTACHMENTS_PER_MESSAGE,
+  MAX_TOTAL_ATTACHMENTS_CHARS,
+  prepareChatAttachment,
+} from "./attachments";
+import {
+  AgentLimitModal,
+  ComputeSetupModal,
+  DeleteAgentModal,
+  ImageLightboxModal,
+} from "./LiteAgentModals";
+import { LiteAgentOnboarding } from "./LiteAgentOnboarding";
+import {
+  ActiveTasksBanner,
+  AllowanceLine,
+  FirstWinCard,
+  mergePolledMessages,
+  MessageActionsBlock,
+  PendingAttachmentsStrip,
+  TypingBubble,
+} from "./LiteAgentMessageActions";
+import { LiteAgentRail } from "./LiteAgentRail";
+import { LiteAgentSettingsDrawer } from "./LiteAgentSettingsDrawer";
+import { LiteAgentVoiceCallModal, useVoiceCallController } from "./LiteAgentVoiceCallModal";
+import { LiteBubbleMarkdown } from "./LiteBubbleMarkdown";
+import {
+  isSpeechRecognitionSupported,
+  startSpeechRecognition,
+  type SpeechSession,
+} from "./voice";
+import {
+  avatarInitial,
+  computeMessageRunMeta,
+  isStructuredBubble,
+  loadAgentVisualPrefs,
+  loadRailPreference,
+  resolveBubbleAccent,
+  saveAgentVisualPrefs,
+  saveRailPreference,
+  type LiteAgentVisualPrefs,
+} from "./bubble-theme";
+import {
+  STARTER_PROMPTS,
+  liteApi,
+  type Agent,
+  type Allowance,
+  type BackgroundTask,
+  type DrawerTab,
+  type EnsureSandboxResponse,
+  type Me,
+  type Message,
+  type MessageAttachment,
+  type ScheduleItem,
+} from "./types";
+import styles from "./LiteAgentApp.module.css";
 
-interface Allowance {
-  day: string;
-  used: number;
-  limit: number;
-}
-
-interface Me {
-  agents: Array<{ id: string; name: string; createdAt: string }>;
-  allowance: Allowance;
-  limits: { maxAgents: number; maxSessions: number };
-  modelsConfigured: boolean;
-}
-
-interface Agent {
-  id: string;
-  name: string;
-  persona: string;
-  usesOwnKey: boolean;
-  ownKeyModel: string | null;
-  notes: Array<{ id: number; text: string }>;
-  sessions: Array<{ id: string; title: string; updatedAt: string }>;
-}
-
-interface Message {
-  id: number | string;
-  role: "user" | "assistant";
-  content: string;
-}
-
-const API = "/api/lite-agents";
-
-const ERRORS: Record<string, string> = {
-  daily_limit: "You've used today's free messages. They come back at midnight UTC, or add your own model key in Settings.",
-  model_unavailable: "The model didn't answer. Your free message was given back, so try again in a moment.",
-  own_key_failed: "Your own model key didn't answer. Check it in Settings.",
-  no_model_configured: "Free agents aren't switched on here yet.",
-  not_configured: "Free agents aren't switched on here yet.",
-  agent_limit: "You already have your free agent.",
-  session_limit: "This agent has reached its chat limit. Delete an old chat to start a new one.",
-  worker_unreachable: "Couldn't reach your agent. Try again in a moment.",
-};
-
-async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const response = await fetch(`${API}${path}`, {
-    method,
-    headers: body === undefined ? undefined : { "content-type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-    cache: "no-store",
-  });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const code = typeof data?.error === "string" ? data.error : "unknown";
-    const error = new Error(ERRORS[code] ?? "Something went wrong. Try again.") as Error & { code?: string; data?: unknown };
-    error.code = code;
-    error.data = data;
-    throw error;
-  }
-  return data as T;
-}
-
-const PANEL: React.CSSProperties = {
-  border: "1px solid var(--etched-border)",
-  background: "var(--hg-fill-1)",
-  borderRadius: 16,
-};
-
-const BUTTON: React.CSSProperties = {
-  display: "inline-flex",
-  alignItems: "center",
-  justifyContent: "center",
-  gap: 6,
-  minHeight: 40,
-  padding: "0 14px",
-  borderRadius: 999,
-  border: "1px solid var(--etched-border)",
-  background: "transparent",
-  color: "var(--text-primary)",
-  fontSize: 13,
-  fontWeight: 600,
-  cursor: "pointer",
-};
-
-const PRIMARY: React.CSSProperties = { ...BUTTON, background: "var(--text-primary)", color: "var(--bg-primary, #fff)", border: "none" };
-
-const INPUT: React.CSSProperties = {
-  width: "100%",
-  boxSizing: "border-box",
-  padding: "10px 12px",
-  borderRadius: 12,
-  border: "1px solid var(--etched-border)",
-  background: "var(--hg-fill-1)",
-  color: "var(--text-primary)",
-  fontSize: 14,
-  fontFamily: "inherit",
-};
-
-function AllowanceLine({ allowance, ownKey }: { allowance: Allowance | null; ownKey: boolean }) {
-  if (ownKey) return <span>Using your own model key</span>;
-  if (!allowance) return null;
-  const left = Math.max(allowance.limit - allowance.used, 0);
-  return (
-    <span>
-      {left} of {allowance.limit} free messages left today
-    </span>
-  );
-}
-
-function CreateAgent({ onCreated }: { onCreated: (agent: Agent) => void }) {
-  const [name, setName] = useState("");
-  const [persona, setPersona] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const create = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (!name.trim()) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const { agent } = await api<{ agent: Agent }>("POST", "/agents", { name: name.trim(), persona: persona.trim() });
-      onCreated(agent);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <form onSubmit={create} style={{ ...PANEL, padding: "2rem clamp(1rem, 4vw, 2rem)", display: "grid", gap: 16, maxWidth: 560, margin: "0 auto" }}>
-      <span style={{ display: "inline-flex", alignItems: "center", gap: 8, color: "var(--text-secondary)", fontSize: 13 }}>
-        <Cloud size={16} /> Free, lives in the cloud, always there
-      </span>
-      <h1 className="serif" style={{ fontSize: "1.8rem", fontWeight: 600, margin: 0, lineHeight: 1.15 }}>
-        Meet your cloud agent
-      </h1>
-      <p style={{ margin: 0, color: "var(--text-secondary)", fontSize: 14, lineHeight: 1.6 }}>
-        Give it a name and it&apos;s ready. It remembers what you tell it and is there whenever you open Hivra.
-      </p>
-      <label style={{ display: "grid", gap: 6, fontSize: 13, fontWeight: 600 }}>
-        Name
-        <input style={INPUT} value={name} onChange={(e) => setName(e.target.value)} maxLength={60} placeholder="Pip" autoFocus />
-      </label>
-      <label style={{ display: "grid", gap: 6, fontSize: 13, fontWeight: 600 }}>
-        <span>
-          How should it behave? <span style={{ fontWeight: 400, color: "var(--text-muted)" }}>Optional</span>
-        </span>
-        <textarea
-          style={{ ...INPUT, minHeight: 88, resize: "vertical" }}
-          value={persona}
-          onChange={(e) => setPersona(e.target.value)}
-          maxLength={4000}
-          placeholder="Friendly and brief. Helps me plan my week and keep track of ideas."
-        />
-      </label>
-      {error && <p style={{ margin: 0, color: "var(--danger, #c0392b)", fontSize: 13 }}>{error}</p>}
-      <button type="submit" style={{ ...PRIMARY, minHeight: 44 }} disabled={busy || !name.trim()}>
-        {busy ? <Loader2 size={16} className="animate-spin" /> : null} Create my agent
-      </button>
-    </form>
-  );
-}
-
-function SettingsPanel({
-  agent,
-  onChange,
-  onDeleted,
-  onClose,
+function BubbleGroup({
+  message,
+  agentName,
+  followsSameRole,
+  followedBySameRole,
+  showSender,
+  instantReplies,
+  isLatestAssistant,
+  sending,
+  composioHasKey,
+  connectedAppSlugs,
+  launchingAppSlug,
+  connectedChannels,
+  onQuickReply,
+  onConnectApp,
+  onConnectChannel,
+  onBubbleRevealed,
+  onOpenImage,
 }: {
-  agent: Agent;
-  onChange: (agent: Agent) => void;
-  onDeleted: () => void;
-  onClose: () => void;
+  message: Message;
+  agentName: string;
+  followsSameRole: boolean;
+  followedBySameRole: boolean;
+  showSender: boolean;
+  instantReplies: boolean;
+  isLatestAssistant?: boolean;
+  sending?: boolean;
+  composioHasKey?: boolean;
+  connectedAppSlugs?: ReadonlySet<string>;
+  launchingAppSlug?: string | null;
+  connectedChannels?: { telegram: boolean; whatsapp: boolean; discord: boolean };
+  onQuickReply?: (text: string) => void;
+  onConnectApp?: (slug: string, label: string) => void;
+  onConnectChannel?: (channel: "telegram" | "whatsapp" | "discord" | "push") => void;
+  onBubbleRevealed?: () => void;
+  onOpenImage?: (img: { name: string; dataUrl: string }) => void;
 }) {
-  const [name, setName] = useState(agent.name);
-  const [persona, setPersona] = useState(agent.persona);
-  const [baseUrl, setBaseUrl] = useState("");
-  const [model, setModel] = useState("");
-  const [apiKey, setApiKey] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
-
-  const run = async (work: () => Promise<void>, done: string) => {
-    setBusy(true);
-    setMessage(null);
-    try {
-      await work();
-      setMessage(done);
-    } catch (e) {
-      setMessage((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const patch = (body: Record<string, unknown>, done: string) =>
-    run(async () => {
-      const { agent: next } = await api<{ agent: Agent }>("PATCH", `/agents/${agent.id}`, body);
-      onChange(next);
-    }, done);
-
-  return (
-    <aside style={{ ...PANEL, padding: "1.25rem", display: "grid", gap: 18, alignContent: "start" }}>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-        <strong style={{ fontSize: 15 }}>Settings</strong>
-        <button type="button" onClick={onClose} style={{ ...BUTTON, minHeight: 32, padding: "0 8px" }} aria-label="Close settings">
-          <X size={16} />
-        </button>
-      </div>
-
-      <section style={{ display: "grid", gap: 8 }}>
-        <label style={{ display: "grid", gap: 6, fontSize: 13, fontWeight: 600 }}>
-          Name
-          <input style={INPUT} value={name} onChange={(e) => setName(e.target.value)} maxLength={60} />
-        </label>
-        <label style={{ display: "grid", gap: 6, fontSize: 13, fontWeight: 600 }}>
-          Personality and instructions
-          <textarea style={{ ...INPUT, minHeight: 96, resize: "vertical" }} value={persona} onChange={(e) => setPersona(e.target.value)} maxLength={4000} />
-        </label>
-        <button type="button" style={BUTTON} disabled={busy || !name.trim()} onClick={() => patch({ name: name.trim(), persona: persona.trim() }, "Saved.")}>
-          Save
-        </button>
-      </section>
-
-      <section style={{ display: "grid", gap: 8 }}>
-        <strong style={{ fontSize: 13, display: "inline-flex", alignItems: "center", gap: 6 }}>
-          <Brain size={14} /> What it remembers
-        </strong>
-        {agent.notes.length === 0 ? (
-          <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>Nothing yet. Tell it something about you and it will keep it.</p>
-        ) : (
-          <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 6 }}>
-            {agent.notes.map((note) => (
-              <li key={note.id} style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: 13, lineHeight: 1.5 }}>
-                <span style={{ flex: 1 }}>{note.text}</span>
-                <button
-                  type="button"
-                  aria-label="Forget this"
-                  style={{ ...BUTTON, minHeight: 28, padding: "0 6px", border: "none" }}
-                  disabled={busy}
-                  onClick={() => patch({ deleteNote: note.id }, "Forgotten.")}
-                >
-                  <Trash2 size={14} />
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      <section style={{ display: "grid", gap: 8 }}>
-        <strong style={{ fontSize: 13 }}>Your own model key</strong>
-        <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)", lineHeight: 1.5 }}>
-          {agent.usesOwnKey
-            ? `Using your key with ${agent.ownKeyModel}. Messages don't count against the free allowance.`
-            : "Any OpenAI-compatible provider. With your own key there's no daily limit."}
-        </p>
-        {agent.usesOwnKey ? (
-          <button type="button" style={BUTTON} disabled={busy} onClick={() => patch({ ownKey: null }, "Back on the free allowance.")}>
-            Remove my key
-          </button>
-        ) : (
-          <>
-            <input style={INPUT} value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://api.provider.com/v1" />
-            <input style={INPUT} value={model} onChange={(e) => setModel(e.target.value)} placeholder="Model id" />
-            <input style={INPUT} value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="API key" type="password" autoComplete="off" />
-            <button
-              type="button"
-              style={BUTTON}
-              disabled={busy || !baseUrl.trim() || !model.trim() || !apiKey.trim()}
-              onClick={() =>
-                patch({ ownKey: { baseUrl: baseUrl.trim(), model: model.trim(), apiKey: apiKey.trim() } }, "Your key is set.").then(() => setApiKey(""))
-              }
-            >
-              Use my key
-            </button>
-          </>
-        )}
-      </section>
-
-      <section style={{ display: "grid", gap: 8 }}>
-        <button
-          type="button"
-          style={{ ...BUTTON, color: "var(--danger, #c0392b)" }}
-          disabled={busy}
-          onClick={() => {
-            if (!window.confirm(`Delete ${agent.name} and everything it remembers? This can't be undone.`)) return;
-            void run(async () => {
-              await api("DELETE", `/agents/${agent.id}`);
-              onDeleted();
-            }, "Deleted.");
-          }}
-        >
-          Delete this agent
-        </button>
-      </section>
-      {message && <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>{message}</p>}
-    </aside>
+  const allBubbles = useMemo(
+    () =>
+      message.role === "assistant"
+        ? message.bubbles && message.bubbles.length > 0
+          ? message.bubbles
+          : splitIntoBubbles(message.content)
+        : [message.content],
+    [message.role, message.bubbles, message.content],
   );
-}
 
-function Chat({ agent, allowance, setAllowance, onAgent }: {
-  agent: Agent;
-  allowance: Allowance | null;
-  setAllowance: (a: Allowance | null) => void;
-  onAgent: (agent: Agent) => void;
-}) {
-  const [sessionId, setSessionId] = useState<string | null>(agent.sessions[0]?.id ?? null);
-  const [messages, setMessages] = useState<Message[]>([]);
-  const [draft, setDraft] = useState("");
-  const [sending, setSending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const endRef = useRef<HTMLDivElement>(null);
+  const shouldStagger = Boolean(
+    !instantReplies &&
+      message.animate &&
+      message.role === "assistant" &&
+      allBubbles.length > 1 &&
+      !allBubbles.some((b) => isStructuredBubble(b)),
+  );
 
-  const refreshAgent = useCallback(async () => {
-    const { agent: next } = await api<{ agent: Agent }>("GET", `/agents/${agent.id}`);
-    onAgent(next);
-  }, [agent.id, onAgent]);
+  const [visibleCount, setVisibleCount] = useState(shouldStagger ? 1 : allBubbles.length);
 
   useEffect(() => {
-    if (!sessionId) {
+    if (!shouldStagger || visibleCount >= allBubbles.length) return;
+    const nextText = allBubbles[visibleCount] ?? "";
+    const delay = Math.min(520, Math.max(240, nextText.length * 5));
+    const timer = window.setTimeout(() => {
+      setVisibleCount((c) => Math.min(allBubbles.length, c + 1));
+      onBubbleRevealed?.();
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [shouldStagger, visibleCount, allBubbles, onBubbleRevealed]);
+
+  const effectiveCount = shouldStagger ? Math.min(visibleCount, allBubbles.length) : allBubbles.length;
+  const shown = allBubbles.slice(0, effectiveCount);
+  const stillTyping = effectiveCount < allBubbles.length;
+  const attachments = message.role === "user" ? message.attachments ?? [] : [];
+
+  return (
+    <div className={styles.turn} data-role={message.role} data-tight={followsSameRole ? "true" : "false"}>
+      {showSender && <small className={styles.sender}>{agentName}</small>}
+      {shown.map((bubble, idx) => {
+        const isLastShown = idx === shown.length - 1;
+        const showTail = isLastShown && !stillTyping && !followedBySameRole;
+        const wide = message.role === "assistant" && isStructuredBubble(bubble);
+        const showAttachments = idx === 0 && attachments.length > 0;
+        return (
+          <article
+            key={`${message.id}-${idx}`}
+            className={styles.bubble}
+            data-role={message.role}
+            data-tail={showTail ? "true" : "false"}
+            data-wide={wide ? "true" : "false"}
+            data-enter={message.animate ? "true" : "false"}
+          >
+            <div className={styles.bubbleContent}>
+              {showAttachments && (
+                <div className={styles.bubbleAttachments}>
+                  {attachments.map((att, attIdx) =>
+                    att.kind === "image" ? (
+                      <button
+                        key={`${att.name}-${attIdx}`}
+                        type="button"
+                        className={styles.bubbleImgBtn}
+                        onClick={() => onOpenImage?.({ name: att.name, dataUrl: att.dataUrl })}
+                        aria-label={`View ${att.name}`}
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={att.dataUrl} alt={att.name} className={styles.bubbleImgThumb} />
+                      </button>
+                    ) : (
+                      <span key={`${att.name}-${attIdx}`} className={styles.bubbleFileChip}>
+                        <FileText size={13} aria-hidden="true" />
+                        <span className={styles.bubbleFileName}>{att.name}</span>
+                        {att.sizeBytes ? (
+                          <span className={styles.bubbleFileSize}>{formatBytes(att.sizeBytes)}</span>
+                        ) : null}
+                      </span>
+                    ),
+                  )}
+                </div>
+              )}
+              {message.role === "assistant" ? (
+                <LiteBubbleMarkdown text={bubble} />
+              ) : bubble.trim() ? (
+                <span className={styles.bubbleUserText}>{bubble}</span>
+              ) : null}
+            </div>
+          </article>
+        );
+      })}
+      {stillTyping && <TypingBubble agentName={agentName} />}
+      {!stillTyping && message.role === "assistant" && message.actions && message.actions.length > 0 && (
+        <MessageActionsBlock
+          actions={message.actions}
+          isLatestAssistant={isLatestAssistant}
+          sending={sending}
+          composioHasKey={composioHasKey}
+          connectedAppSlugs={connectedAppSlugs}
+          launchingAppSlug={launchingAppSlug}
+          connectedChannels={connectedChannels}
+          onQuickReply={onQuickReply}
+          onConnectApp={onConnectApp}
+          onConnectChannel={onConnectChannel}
+        />
+      )}
+    </div>
+  );
+}
+
+export function LiteAgentApp({ explicitInference = false }: { explicitInference?: boolean }) {
+  const [me, setMe] = useState<Me | null>(null);
+  const [agent, setAgent] = useState<Agent | null>(null);
+  const [allowance, setAllowance] = useState<Allowance | null>(null);
+  const [tasks, setTasks] = useState<BackgroundTask[]>([]);
+  const [schedules, setSchedules] = useState<ScheduleItem[]>([]);
+  const [scheduleUsage, setScheduleUsage] = useState({ usedToday: 0, dailyLimit: 3 });
+  const [creating, setCreating] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [drawerTab, setDrawerTab] = useState<DrawerTab | null>(null);
+
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const [sessionFetchTick, setSessionFetchTick] = useState(0);
+  const [loadingMessages, setLoadingMessages] = useState(false);
+  const [creatingSession, setCreatingSession] = useState(false);
+  const [deletingSessionId, setDeletingSessionId] = useState<string | null>(null);
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [draft, setDraft] = useState("");
+  const [pendingAttachments, setPendingAttachments] = useState<MessageAttachment[]>([]);
+  const [draggingFiles, setDraggingFiles] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [inference, setInference] = useState<"" | "byok" | "managed">("");
+  const [chatError, setChatError] = useState<string | null>(null);
+
+  const [railCollapsed, setRailCollapsed] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    if (window.innerWidth <= 900) return true;
+    const saved = loadRailPreference();
+    return saved === "closed";
+  });
+  const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
+  const [plusMenuOpen, setPlusMenuOpen] = useState(false);
+  const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
+  const [prefs, setPrefs] = useState<LiteAgentVisualPrefs>({ accent: "blue", instantReplies: false });
+
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [deletingAgent, setDeletingAgent] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [computeModalOpen, setComputeModalOpen] = useState(false);
+  const [spinningSandbox, setSpinningSandbox] = useState(false);
+  const [sandboxStatus, setSandboxStatus] = useState<{ tone: "ok" | "error" | "info"; text: string } | null>(null);
+  const [limitModalOpen, setLimitModalOpen] = useState(false);
+  const [lightboxImage, setLightboxImage] = useState<{ name: string; dataUrl: string } | null>(null);
+  const [highlightAppSlug, setHighlightAppSlug] = useState<string | null>(null);
+  const [firstWinDismissed, setFirstWinDismissed] = useState(false);
+
+  const composioKey = useComposioKey();
+  const composioConnect = useComposioConnect();
+  const composioConnectedApps = useComposioConnectedApps();
+
+  const managedAttempt = useRef<{ id: string; sessionId: string; content: string } | null>(null);
+  const localNewSessionsRef = useRef<Set<string>>(new Set());
+  const selectSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+  const activeContextRef = useRef<{ agentId: string | null; sessionId: string | null }>({ agentId: null, sessionId: null });
+  const composerEpochRef = useRef(0);
+  const draftRef = useRef("");
+  const pendingAttachmentsRef = useRef<MessageAttachment[]>([]);
+  const endRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const headerMenuRef = useRef<HTMLElement>(null);
+  const headerMenuBtnRef = useRef<HTMLButtonElement>(null);
+  const plusMenuRef = useRef<HTMLDivElement>(null);
+  const plusBtnRef = useRef<HTMLButtonElement>(null);
+  const voiceEndCallRef = useRef<() => void>(() => {});
+  const voiceOpenRef = useRef(false);
+
+  const agentId = agent?.id ?? null;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      dictationSessionRef.current?.abort();
+      dictationSessionRef.current = null;
+      voiceEndCallRef.current();
+    };
+  }, []);
+
+  useEffect(() => {
+    activeContextRef.current = { agentId, sessionId };
+  }, [agentId, sessionId]);
+
+  useEffect(() => {
+    draftRef.current = draft;
+  }, [draft]);
+
+  useEffect(() => {
+    pendingAttachmentsRef.current = pendingAttachments;
+  }, [pendingAttachments]);
+
+  const scrollToEnd = useCallback(() => {
+    endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, []);
+
+  const syncAgentSummary = useCallback((updated: Agent) => {
+    if (!activeContextRef.current.agentId || updated.id === activeContextRef.current.agentId) {
+      setAgent(updated);
+    }
+    setMe((prev) =>
+      prev
+        ? {
+            ...prev,
+            agents: prev.agents.map((a) =>
+              a.id === updated.id
+                ? { ...a, name: updated.name, avatarUrl: updated.avatarUrl ?? null }
+                : a,
+            ),
+          }
+        : prev,
+    );
+  }, []);
+
+  const loadSchedules = useCallback(async (id: string) => {
+    try {
+      const data = await liteApi<{ schedules: ScheduleItem[]; usedToday: number; dailyLimit: number }>("GET", `/agents/${id}/schedules`);
+      setSchedules(data.schedules);
+      setScheduleUsage({ usedToday: data.usedToday, dailyLimit: data.dailyLimit });
+    } catch {
+      setSchedules([]);
+    }
+  }, []);
+
+  const selectAgent = useCallback(
+    async (id: string) => {
+      const seq = ++selectSeqRef.current;
+      setChatError(null);
+      setSandboxStatus(null);
+      try {
+        const { agent: full } = await liteApi<{ agent: Agent }>("GET", `/agents/${id}`);
+        if (seq !== selectSeqRef.current) return;
+        const switchedAgent = activeContextRef.current.agentId !== full.id;
+        if (switchedAgent) {
+          dictationSessionRef.current?.abort();
+          dictationSessionRef.current = null;
+          setDictating(false);
+          voiceEndCallRef.current();
+          localNewSessionsRef.current.clear();
+          composerEpochRef.current += 1;
+          setMessages([]);
+          setDraft("");
+          setPendingAttachments([]);
+          setInference("");
+        }
+        const nextSessionId = full.sessions[0]?.id ?? null;
+        activeContextRef.current = { agentId: full.id, sessionId: nextSessionId };
+        setAgent(full);
+        setSessionId(nextSessionId);
+        setSessionFetchTick((t) => t + 1);
+        setPrefs(loadAgentVisualPrefs(full.id));
+        setCreating(false);
+        const [taskResult] = await Promise.all([
+          liteApi<{ tasks: BackgroundTask[] }>("GET", `/agents/${id}/tasks`).catch(() => ({ tasks: [] as BackgroundTask[] })),
+          loadSchedules(id),
+        ]);
+        if (seq !== selectSeqRef.current) return;
+        setTasks(taskResult.tasks);
+      } catch (e) {
+        if (seq !== selectSeqRef.current) return;
+        setChatError((e as Error).message);
+      }
+    },
+    [loadSchedules],
+  );
+
+  const load = useCallback(
+    async (preferredAgentId?: string) => {
+      setLoadError(null);
+      try {
+        const data = await liteApi<Me>("GET", "/me");
+        setMe(data);
+        setAllowance(data.allowance);
+        const target = (preferredAgentId && data.agents.find((a) => a.id === preferredAgentId)) || data.agents[0];
+        if (target) {
+          await selectAgent(target.id);
+        } else {
+          setAgent(null);
+          setSessionId(null);
+          setMessages([]);
+          setTasks([]);
+          setSchedules([]);
+        }
+      } catch (e) {
+        setLoadError((e as Error).message);
+      }
+    },
+    [selectAgent],
+  );
+
+  useEffect(() => {
+    const timer = setTimeout(() => void load(), 0);
+    return () => clearTimeout(timer);
+  }, [load]);
+
+  useEffect(() => {
+    if (!agentId || !sessionId) {
       setMessages([]);
+      setLoadingMessages(false);
+      return;
+    }
+    if (localNewSessionsRef.current.has(sessionId)) {
+      setLoadingMessages(false);
       return;
     }
     let cancelled = false;
-    api<{ messages: Message[] }>("GET", `/agents/${agent.id}/sessions/${sessionId}`)
-      .then(({ messages: list }) => !cancelled && setMessages(list))
-      .catch((e) => !cancelled && setError((e as Error).message));
+    setLoadingMessages(true);
+    liteApi<{ messages: Message[] }>("GET", `/agents/${agentId}/sessions/${sessionId}`)
+      .then(({ messages: list }) => {
+        if (!cancelled) setMessages(list);
+      })
+      .catch((e) => {
+        if (!cancelled) setChatError((e as Error).message);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingMessages(false);
+      });
     return () => {
       cancelled = true;
     };
-  }, [agent.id, sessionId]);
+  }, [agentId, sessionId, sessionFetchTick]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages, sending]);
 
-  const newChat = async () => {
-    setError(null);
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
+  }, [draft]);
+
+  useEffect(() => {
+    if (!headerMenuOpen && !plusMenuOpen && !drawerTab && railCollapsed) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (headerMenuOpen && !headerMenuRef.current?.contains(target) && !headerMenuBtnRef.current?.contains(target)) {
+        setHeaderMenuOpen(false);
+      }
+      if (plusMenuOpen && !plusMenuRef.current?.contains(target) && !plusBtnRef.current?.contains(target)) {
+        setPlusMenuOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (deleteModalOpen || computeModalOpen || limitModalOpen || lightboxImage || voiceOpenRef.current) return;
+      if (headerMenuOpen) {
+        setHeaderMenuOpen(false);
+        headerMenuBtnRef.current?.focus();
+        return;
+      }
+      if (plusMenuOpen) {
+        setPlusMenuOpen(false);
+        plusBtnRef.current?.focus();
+        return;
+      }
+      if (drawerTab) {
+        setDrawerTab(null);
+        return;
+      }
+      if (!railCollapsed && typeof window !== "undefined" && window.innerWidth <= 900) {
+        setRailCollapsed(true);
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [headerMenuOpen, plusMenuOpen, drawerTab, railCollapsed, deleteModalOpen, computeModalOpen, limitModalOpen, lightboxImage]);
+
+  const refreshAgent = useCallback(async () => {
+    if (!agentId) return;
+    const { agent: next } = await liteApi<{ agent: Agent }>("GET", `/agents/${agentId}`);
+    syncAgentSummary(next);
+  }, [agentId, syncAgentSummary]);
+
+  const handleBilling = useCallback(
+    (billing: {
+      starterAllowance?: { claimed: boolean; remainingMicroUsd: number; remainingDailyMicroUsd?: number };
+      managedVeniceAvailableMicroUsd?: number;
+    }) => {
+      setMe((prev) => {
+        if (!prev?.entitlement) return prev;
+        return {
+          ...prev,
+          entitlement: {
+            ...prev.entitlement,
+            ...(billing.starterAllowance ? { starterAllowance: billing.starterAllowance } : {}),
+            ...(typeof billing.managedVeniceAvailableMicroUsd === "number"
+              ? { managedVeniceAvailableMicroUsd: billing.managedVeniceAvailableMicroUsd }
+              : {}),
+          },
+        };
+      });
+    },
+    [],
+  );
+
+  const actOnTask = useCallback(
+    async (taskId: string, action: "approve" | "deny" | "cancel") => {
+      if (!agentId || busyTaskId) return;
+      setBusyTaskId(taskId);
+      setChatError(null);
+      try {
+        if (action === "cancel") {
+          await liteApi("POST", `/agents/${agentId}/tasks/${taskId}/cancel`, {});
+        } else {
+          await liteApi("POST", `/agents/${agentId}/tasks/${taskId}/approve`, { approved: action === "approve" });
+        }
+        const { tasks: list } = await liteApi<{ tasks: BackgroundTask[] }>("GET", `/agents/${agentId}/tasks`);
+        if (activeContextRef.current.agentId === agentId) {
+          setTasks(list);
+          const updated = list.find((t) => t.id === taskId);
+          const currentSession = activeContextRef.current.sessionId;
+          if (
+            updated &&
+            updated.sessionId === currentSession &&
+            (updated.status === "completed" || updated.status === "failed") &&
+            currentSession
+          ) {
+            localNewSessionsRef.current.delete(currentSession);
+            void liteApi<{ messages: Message[] }>("GET", `/agents/${agentId}/sessions/${currentSession}`)
+              .then(({ messages: msgs }) => {
+                if (
+                  mountedRef.current &&
+                  activeContextRef.current.agentId === agentId &&
+                  activeContextRef.current.sessionId === currentSession
+                ) {
+                  setMessages((prev) => mergePolledMessages(prev, msgs));
+                }
+              })
+              .catch(() => {});
+          }
+        }
+      } catch (e) {
+        setChatError((e as Error).message);
+      } finally {
+        setBusyTaskId(null);
+      }
+    },
+    [agentId, busyTaskId],
+  );
+
+  const handleSpinSandbox = useCallback(async (): Promise<EnsureSandboxResponse | null> => {
+    if (!agent || spinningSandbox) return null;
+    setSpinningSandbox(true);
+    setSandboxStatus({ tone: "info", text: "Checking and preparing your Linux cloud sandbox..." });
     try {
-      const { session } = await api<{ session: { id: string } }>("POST", `/agents/${agent.id}/sessions`, {});
-      setSessionId(session.id);
-      await refreshAgent();
+      const res = await fetch("/api/lite-agents/ensure-sandbox", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ agentName: agent.name }),
+        cache: "no-store",
+      });
+      const data = (await res.json().catch(() => ({}))) as EnsureSandboxResponse;
+      if (!res.ok || !data.ok) {
+        const msg = data.error || "Could not start a cloud sandbox right now.";
+        setSandboxStatus({ tone: "error", text: msg });
+        return { ...data, ok: false, error: msg };
+      }
+      const msg =
+        data.message ||
+        (data.created
+          ? `Cloud sandbox "${data.target?.name || "Sandbox"}" is running and ready.`
+          : `Your cloud sandbox "${data.target?.name || "Sandbox"}" is already online.`);
+      setSandboxStatus({ tone: "ok", text: msg });
+      await refreshAgent().catch(() => {});
+      return data;
     } catch (e) {
-      setError((e as Error).message);
+      const msg = (e as Error).message || "Could not reach Hivra to start a sandbox.";
+      setSandboxStatus({ tone: "error", text: msg });
+      return { ok: false, error: msg };
+    } finally {
+      setSpinningSandbox(false);
+    }
+  }, [agent, spinningSandbox, refreshAgent]);
+
+  const handleStartCloudComputer = useCallback(
+    async (computerId: string, computerName: string) => {
+      setSandboxStatus({ tone: "info", text: `Starting ${computerName}…` });
+      try {
+        const res = await fetch(`/api/hivra/agents/${encodeURIComponent(computerId)}/action`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ action: "start" }),
+          cache: "no-store",
+        });
+        const data = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+        if (!res.ok) {
+          setSandboxStatus({
+            tone: "error",
+            text: data.error || data.message || `Could not start ${computerName}.`,
+          });
+          return;
+        }
+        setSandboxStatus({
+          tone: "ok",
+          text: `${computerName} is starting up — it usually takes 20–40 seconds to come online.`,
+        });
+        await refreshAgent().catch(() => {});
+      } catch (e) {
+        setSandboxStatus({
+          tone: "error",
+          text: (e as Error).message || `Could not reach Hivra to start ${computerName}.`,
+        });
+      }
+    },
+    [refreshAgent],
+  );
+
+  const confirmDeleteAgent = useCallback(async () => {
+    if (!agent || deletingAgent) return;
+    setDeletingAgent(true);
+    setDeleteError(null);
+    try {
+      await liteApi("DELETE", `/agents/${agent.id}`);
+      setDeleteModalOpen(false);
+      setDrawerTab(null);
+      await load();
+    } catch (e) {
+      setDeleteError((e as Error).message);
+    } finally {
+      setDeletingAgent(false);
+    }
+  }, [agent, deletingAgent, load]);
+
+  const updatePrefs = useCallback(
+    (next: LiteAgentVisualPrefs) => {
+      setPrefs(next);
+      if (agentId) saveAgentVisualPrefs(agentId, next);
+    },
+    [agentId],
+  );
+
+  const toggleRail = useCallback(() => {
+    setRailCollapsed((prev) => {
+      const next = !prev;
+      if (typeof window !== "undefined" && window.innerWidth > 900) {
+        saveRailPreference(next ? "closed" : "open");
+      }
+      return next;
+    });
+  }, []);
+
+  const collapseMobileRail = useCallback(() => {
+    if (typeof window !== "undefined" && window.innerWidth <= 900) {
+      setRailCollapsed(true);
+    }
+  }, []);
+
+  const runningTaskKey = tasks
+    .filter((t) => t.status === "queued" || t.status === "running")
+    .map((t) => t.id)
+    .sort()
+    .join(",");
+
+  useEffect(() => {
+    if (!agentId || !runningTaskKey) return;
+    let pollStopped = false;
+    const runningIds = new Set(runningTaskKey.split(","));
+    const timer = window.setInterval(() => {
+      void liteApi<{ tasks: BackgroundTask[] }>("GET", `/agents/${agentId}/tasks`)
+        .then(({ tasks: next }) => {
+          if (pollStopped || !mountedRef.current || activeContextRef.current.agentId !== agentId) return;
+          setTasks(next);
+          const currentSession = activeContextRef.current.sessionId;
+          const finishedOnSession = Boolean(
+            currentSession &&
+              next.some(
+                (t) =>
+                  runningIds.has(t.id) &&
+                  t.sessionId === currentSession &&
+                  (t.status === "completed" || t.status === "failed"),
+              ),
+          );
+          if (finishedOnSession && currentSession) {
+            localNewSessionsRef.current.delete(currentSession);
+            void liteApi<{ messages: Message[] }>("GET", `/agents/${agentId}/sessions/${currentSession}`)
+              .then(({ messages: list }) => {
+                if (
+                  !mountedRef.current ||
+                  activeContextRef.current.agentId !== agentId ||
+                  activeContextRef.current.sessionId !== currentSession
+                ) {
+                  return;
+                }
+                setMessages((prev) => mergePolledMessages(prev, list));
+              })
+              .catch(() => {});
+          }
+        })
+        .catch(() => {});
+    }, 1500);
+    return () => {
+      pollStopped = true;
+      window.clearInterval(timer);
+    };
+  }, [agentId, runningTaskKey]);
+
+  const addFilesToComposer = useCallback(async (files: FileList | File[]) => {
+    if (explicitInference) return;
+    const arr = Array.from(files);
+    if (arr.length === 0) return;
+    const startEpoch = composerEpochRef.current;
+    const startAgentId = activeContextRef.current.agentId;
+    setChatError(null);
+
+    const existing = pendingAttachmentsRef.current;
+    const availableSlots = Math.max(0, MAX_ATTACHMENTS_PER_MESSAGE - existing.length);
+    if (availableSlots === 0) {
+      setChatError(`You can attach up to ${MAX_ATTACHMENTS_PER_MESSAGE} files per message.`);
+      return;
+    }
+    if (arr.length > availableSlots) {
+      setChatError(`Only the first ${availableSlots} ${availableSlots === 1 ? "file was" : "files were"} added (max ${MAX_ATTACHMENTS_PER_MESSAGE} per message).`);
+    }
+
+    const batch = arr.slice(0, availableSlots);
+    const prepared: MessageAttachment[] = [];
+    for (const file of batch) {
+      try {
+        prepared.push(await prepareChatAttachment(file));
+      } catch (e) {
+        setChatError((e as Error).message);
+      }
+    }
+    if (
+      prepared.length === 0 ||
+      composerEpochRef.current !== startEpoch ||
+      activeContextRef.current.agentId !== startAgentId
+    ) {
+      return;
+    }
+
+    let overflowed = false;
+    setPendingAttachments((prev) => {
+      const next = [...prev];
+      let usedChars = next.reduce((sum, item) => sum + attachmentPayloadSize(item), 0);
+      for (const att of prepared) {
+        if (next.length >= MAX_ATTACHMENTS_PER_MESSAGE) {
+          overflowed = true;
+          break;
+        }
+        const size = attachmentPayloadSize(att);
+        if (usedChars + size > MAX_TOTAL_ATTACHMENTS_CHARS) {
+          overflowed = true;
+          continue;
+        }
+        next.push(att);
+        usedChars += size;
+      }
+      return next;
+    });
+    if (overflowed) {
+      setChatError("Total attachment size is too large for one message. Send fewer or smaller images.");
+    }
+    textareaRef.current?.focus();
+  }, [explicitInference]);
+
+  const currentHasUserMessage = messages.some((m) => m.role === "user");
+
+  const newChat = async () => {
+    if (!agentId || creatingSession || loadingMessages) return;
+    if (dictationSessionRef.current) stopDictation(true);
+    setChatError(null);
+    setPlusMenuOpen(false);
+    collapseMobileRail();
+    if (sessionId && !currentHasUserMessage) {
+      textareaRef.current?.focus();
+      return;
+    }
+    setCreatingSession(true);
+    try {
+      const { session } = await liteApi<{ session: { id: string; reused?: boolean } }>(
+        "POST",
+        `/agents/${agentId}/sessions`,
+        { reuseEmpty: true },
+      );
+      if (!session.reused) {
+        localNewSessionsRef.current.add(session.id);
+        setMessages([]);
+      }
+      setSessionId(session.id);
+      setSessionFetchTick((t) => t + 1);
+      await refreshAgent();
+      textareaRef.current?.focus();
+    } catch (e) {
+      setChatError((e as Error).message);
+    } finally {
+      setCreatingSession(false);
     }
   };
 
-  const send = async (event?: React.FormEvent) => {
-    event?.preventDefault();
-    const content = draft.trim();
-    if (!content || sending) return;
-    setError(null);
+  const deleteChatSession = async (targetSessionId: string) => {
+    if (!agentId || sending || deletingSessionId) return;
+    setDeletingSessionId(targetSessionId);
+    setChatError(null);
+    try {
+      await liteApi("DELETE", `/agents/${agentId}/sessions/${targetSessionId}`);
+      localNewSessionsRef.current.delete(targetSessionId);
+      const { agent: next } = await liteApi<{ agent: Agent }>("GET", `/agents/${agentId}`);
+      syncAgentSummary(next);
+      if (targetSessionId === sessionId) {
+        setMessages([]);
+        setSessionId(next.sessions[0]?.id ?? null);
+        setSessionFetchTick((t) => t + 1);
+      }
+    } catch (e) {
+      setChatError((e as Error).message);
+    } finally {
+      setDeletingSessionId(null);
+    }
+  };
+
+  const managed = explicitInference && inference === "managed";
+  const canAttach = !explicitInference;
+  const canSend = Boolean(
+    agent && (!explicitInference || (managed ? draft.trim().length <= 1000 : inference === "byok" && agent.usesOwnKey)),
+  );
+  const composerReady = Boolean(
+    (draft.trim() || (canAttach && pendingAttachments.length > 0)) && canSend && !sending,
+  );
+
+  const [dictating, setDictating] = useState(false);
+  const dictationSessionRef = useRef<SpeechSession | null>(null);
+  const dictationPrefixRef = useRef("");
+
+  const stopDictation = useCallback((abort = false) => {
+    const active = dictationSessionRef.current;
+    dictationSessionRef.current = null;
+    if (active) {
+      if (abort) active.abort();
+      else active.stop();
+    }
+    setDictating(false);
+  }, []);
+
+  const toggleDictation = useCallback(() => {
+    if (dictating) {
+      stopDictation(false);
+      return;
+    }
+    if (!isSpeechRecognitionSupported()) {
+      setChatError("Voice dictation needs Chrome, Safari, or Edge.");
+      return;
+    }
+    setChatError(null);
+    dictationPrefixRef.current = draftRef.current.trim();
+    const session = startSpeechRecognition({
+      continuous: true,
+      onStart: () => setDictating(true),
+      onInterim: (spoken) => {
+        const prefix = dictationPrefixRef.current;
+        setDraft(prefix ? `${prefix} ${spoken}` : spoken);
+      },
+      onFinal: (spoken) => {
+        const prefix = dictationPrefixRef.current;
+        setDraft(prefix ? `${prefix} ${spoken}` : spoken);
+      },
+      onError: (_code, message) => {
+        if (message) setChatError(message);
+        dictationSessionRef.current = null;
+        setDictating(false);
+      },
+      onEnd: () => {
+        dictationSessionRef.current = null;
+        setDictating(false);
+      },
+    });
+    if (!session) {
+      setChatError("Voice dictation needs Chrome, Safari, or Edge.");
+      return;
+    }
+    dictationSessionRef.current = session;
+    setDictating(true);
+  }, [dictating, stopDictation]);
+
+  useWindowEvent(
+    "pagehide",
+    () => {
+      if (dictationSessionRef.current) stopDictation(true);
+    },
+    dictating,
+  );
+
+  const sendText = async (
+    rawContent: string,
+    overrideAttachments?: MessageAttachment[],
+  ): Promise<Message | null> => {
+    if (!agent) return null;
+    if (dictationSessionRef.current) stopDictation(true);
+    const content = rawContent.trim();
+    const attachmentsToSend = canAttach ? (overrideAttachments ?? pendingAttachments) : [];
+    if ((!content && attachmentsToSend.length === 0) || sending || !canSend) return null;
+    const startAgentId = agent.id;
+    setChatError(null);
     setSending(true);
     let target = sessionId;
+    const pendingId = `pending-${Date.now()}`;
     try {
       if (!target) {
-        const { session } = await api<{ session: { id: string } }>("POST", `/agents/${agent.id}/sessions`, {});
+        const { session } = await liteApi<{ session: { id: string } }>("POST", `/agents/${startAgentId}/sessions`, {
+          reuseEmpty: true,
+        });
         target = session.id;
+        localNewSessionsRef.current.add(target);
+        activeContextRef.current = { agentId: startAgentId, sessionId: target };
         setSessionId(target);
       }
-      setMessages((list) => [...list, { id: `pending-${Date.now()}`, role: "user", content }]);
+      const nowIso = new Date().toISOString();
+      setMessages((list) => [
+        ...list,
+        {
+          id: pendingId,
+          role: "user",
+          content,
+          ...(attachmentsToSend.length > 0 ? { attachments: attachmentsToSend } : {}),
+          createdAt: nowIso,
+        },
+      ]);
       setDraft("");
-      const result = await api<{ reply: Message; allowance: Allowance | null }>(
-        "POST",
-        `/agents/${agent.id}/sessions/${target}/messages`,
-        { content },
-      );
-      setMessages((list) => [...list, result.reply]);
+      if (!overrideAttachments) setPendingAttachments([]);
+      const path = managed ? "managed-messages" : explicitInference ? "own-key-messages" : "messages";
+      if (managed && (managedAttempt.current?.sessionId !== target || managedAttempt.current?.content !== content)) {
+        managedAttempt.current = { id: crypto.randomUUID(), sessionId: target, content };
+      }
+      const payload = managed
+        ? { content, requestId: managedAttempt.current?.id }
+        : {
+            content,
+            ...(attachmentsToSend.length > 0 ? { attachments: attachmentsToSend } : {}),
+          };
+      const result = await liteApi<{
+        reply: Message;
+        allowance: Allowance | null;
+        billing?: {
+          starterAllowance?: { claimed: boolean; remainingMicroUsd: number; remainingDailyMicroUsd?: number };
+          managedVeniceAvailableMicroUsd?: number;
+        };
+      }>("POST", `/agents/${startAgentId}/sessions/${target}/${path}`, payload);
+      if (managed) managedAttempt.current = null;
       if (result.allowance) setAllowance(result.allowance);
-      await refreshAgent();
+      if (result.billing) handleBilling(result.billing);
+      const stillOnSession =
+        activeContextRef.current.agentId === startAgentId && activeContextRef.current.sessionId === target;
+      if (stillOnSession) {
+        setMessages((list) => {
+          const updated = list.map((m) => (m.id === pendingId ? { ...m, id: `sent-${Date.now()}` } : m));
+          if (updated.some((m) => String(m.id) === String(result.reply.id))) {
+            return updated;
+          }
+          return [...updated, { ...result.reply, animate: true }];
+        });
+      }
+      if (activeContextRef.current.agentId === startAgentId) {
+        await refreshAgent();
+        const nextTasksRes = await liteApi<{ tasks: BackgroundTask[] }>("GET", `/agents/${startAgentId}/tasks`).catch(() => null);
+        if (nextTasksRes && activeContextRef.current.agentId === startAgentId) {
+          setTasks(nextTasksRes.tasks);
+        }
+      }
+      return result.reply;
     } catch (e) {
-      const err = e as Error & { code?: string; data?: { allowance?: Allowance } };
-      setMessages((list) => list.filter((m) => !(typeof m.id === "string" && m.id.startsWith("pending-"))));
-      setDraft(content);
+      const err = e as Error & {
+        code?: string;
+        data?: {
+          allowance?: Allowance;
+          starterAllowance?: { claimed: boolean; remainingMicroUsd: number; remainingDailyMicroUsd?: number };
+        };
+      };
+      const stillOnSession =
+        activeContextRef.current.agentId === startAgentId && activeContextRef.current.sessionId === target;
+      if (err.code === "managed_credits_required" || err.code === "managed_request_already_used") {
+        managedAttempt.current = null;
+      }
+      if (err.code === "managed_request_already_used" && target && stillOnSession) {
+        const history = await liteApi<{ messages: Message[] }>("GET", `/agents/${startAgentId}/sessions/${target}`).catch(() => null);
+        if (history && activeContextRef.current.sessionId === target) setMessages(history.messages);
+      } else if (stillOnSession) {
+        setMessages((list) => list.filter((m) => m.id !== pendingId));
+        if (!draftRef.current) setDraft(content);
+        if (!overrideAttachments && attachmentsToSend.length > 0 && pendingAttachmentsRef.current.length === 0) {
+          setPendingAttachments(attachmentsToSend);
+        }
+      }
       if (err.data?.allowance) setAllowance(err.data.allowance);
-      setError(err.message);
+      if (err.data?.starterAllowance) handleBilling({ starterAllowance: err.data.starterAllowance });
+      if (stillOnSession) setChatError(err.message);
+      return null;
     } finally {
       setSending(false);
     }
   };
 
-  return (
-    <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 220px) minmax(0, 1fr)", gap: 16 }} className="lite-agent-chat">
-      <nav style={{ ...PANEL, padding: 10, display: "grid", gap: 4, alignContent: "start", maxHeight: "70vh", overflowY: "auto" }}>
-        <button type="button" style={{ ...BUTTON, justifyContent: "flex-start" }} onClick={newChat}>
-          <Plus size={14} /> New chat
-        </button>
-        {agent.sessions.map((session) => (
-          <button
-            key={session.id}
-            type="button"
-            onClick={() => setSessionId(session.id)}
-            style={{
-              ...BUTTON,
-              justifyContent: "flex-start",
-              border: "none",
-              fontWeight: session.id === sessionId ? 600 : 400,
-              background: session.id === sessionId ? "var(--hg-fill-2, var(--hg-fill-1))" : "transparent",
-              overflow: "hidden",
-              whiteSpace: "nowrap",
-              textOverflow: "ellipsis",
-              display: "block",
-              textAlign: "left",
-            }}
-          >
-            {session.title}
-          </button>
-        ))}
-      </nav>
+  const voiceCall = useVoiceCallController({
+    canSend,
+    onSendVoiceMessage: (spoken) => sendText(spoken, []),
+    onOpenChange: (isOpen) => {
+      voiceOpenRef.current = isOpen;
+    },
+  });
 
-      <section style={{ ...PANEL, display: "grid", gridTemplateRows: "1fr auto", minHeight: "60vh", maxHeight: "75vh" }}>
-        <div style={{ overflowY: "auto", padding: "1.25rem", display: "grid", gap: 12, alignContent: "start" }}>
-          {messages.length === 0 && !sending && (
-            <div style={{ color: "var(--text-secondary)", fontSize: 14, lineHeight: 1.6, padding: "2rem 0", textAlign: "center" }}>
-              Say hello to {agent.name}. Try “Remember that I work best in the mornings” or “Help me plan this week.”
-            </div>
-          )}
-          {messages.map((m) => (
-            <div
-              key={m.id}
-              style={{
-                justifySelf: m.role === "user" ? "end" : "start",
-                maxWidth: "min(80%, 640px)",
-                padding: "10px 14px",
-                borderRadius: 16,
-                fontSize: 14,
-                lineHeight: 1.55,
-                whiteSpace: "pre-wrap",
-                overflowWrap: "anywhere",
-                background: m.role === "user" ? "var(--hg-fill-2, var(--hg-fill-1))" : "transparent",
-                border: m.role === "user" ? "none" : "1px solid var(--etched-border)",
-              }}
-            >
-              {m.content}
-            </div>
-          ))}
-          {sending && (
-            <div style={{ justifySelf: "start", display: "inline-flex", gap: 8, alignItems: "center", color: "var(--text-secondary)", fontSize: 13 }}>
-              <Loader2 size={14} className="animate-spin" /> {agent.name} is thinking
-            </div>
-          )}
-          <div ref={endRef} />
-        </div>
-        <form onSubmit={send} style={{ borderTop: "1px solid var(--etched-border)", padding: 12, display: "grid", gap: 8 }}>
-          {error && <p style={{ margin: 0, fontSize: 13, color: "var(--danger, #c0392b)" }}>{error}</p>}
-          <div style={{ display: "flex", gap: 8, alignItems: "flex-end" }}>
-            <textarea
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  void send();
-                }
-              }}
-              maxLength={8000}
-              rows={1}
-              placeholder={`Message ${agent.name}`}
-              style={{ ...INPUT, minHeight: 44, maxHeight: 160, resize: "none" }}
-            />
-            <button type="submit" aria-label="Send" style={{ ...PRIMARY, minHeight: 44, width: 44, padding: 0 }} disabled={sending || !draft.trim()}>
-              <ArrowUp size={18} />
-            </button>
-          </div>
-          <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
-            <AllowanceLine allowance={allowance} ownKey={agent.usesOwnKey} />
-          </span>
-        </form>
-      </section>
-    </div>
-  );
-}
+  const runMeta = useMemo(() => computeMessageRunMeta(messages, sending), [messages, sending]);
 
-export function LiteAgentApp() {
-  const [me, setMe] = useState<Me | null>(null);
-  const [agent, setAgent] = useState<Agent | null>(null);
-  const [allowance, setAllowance] = useState<Allowance | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [showSettings, setShowSettings] = useState(false);
-
-  const load = useCallback(async () => {
-    setLoadError(null);
-    try {
-      const data = await api<Me>("GET", "/me");
-      setMe(data);
-      setAllowance(data.allowance);
-      const first = data.agents[0];
-      if (first) {
-        const { agent: full } = await api<{ agent: Agent }>("GET", `/agents/${first.id}`);
-        setAgent(full);
-      } else {
-        setAgent(null);
-      }
-    } catch (e) {
-      setLoadError((e as Error).message);
-    }
-  }, []);
-
-  useEffect(() => {
-    // Defer the first load so no state is set inside the effect body itself.
-    const timer = setTimeout(() => void load(), 0);
-    return () => clearTimeout(timer);
-  }, [load]);
+  const visibleSessions = useMemo(() => {
+    if (!agent) return [];
+    const keptBlankId =
+      agent.sessions.find((s) => s.title === "New chat" && s.id === sessionId)?.id ??
+      agent.sessions.find((s) => s.title === "New chat")?.id;
+    return agent.sessions.filter((s) => s.title !== "New chat" || s.id === keptBlankId);
+  }, [agent, sessionId]);
 
   if (loadError) {
     return (
-      <div style={{ ...PANEL, padding: "2rem", textAlign: "center", display: "grid", gap: 12, justifyItems: "center" }}>
-        <p style={{ margin: 0, color: "var(--text-secondary)" }}>{loadError}</p>
-        <button type="button" style={BUTTON} onClick={() => void load()}>
-          Try again
-        </button>
+      <div className={styles.root}>
+        <div className={styles.centerState}>
+          <div className={styles.errorCard}>
+            <p>{loadError}</p>
+            <button type="button" className={styles.secondaryPill} onClick={() => void load()}>
+              Try again
+            </button>
+          </div>
+        </div>
       </div>
     );
   }
 
   if (!me) {
     return (
-      <div style={{ display: "grid", placeItems: "center", minHeight: "40vh", color: "var(--text-secondary)" }}>
-        <Loader2 size={20} className="animate-spin" />
+      <div className={styles.root}>
+        <div className={styles.centerState}>
+          <ThinkingOrb state="breathing" size={32} label="Loading personal agent" />
+        </div>
       </div>
     );
   }
 
-  if (!agent) return <CreateAgent onCreated={(created) => { setAgent(created); void load(); }} />;
+  if (!agent || creating) {
+    return (
+      <LiteAgentOnboarding
+        canCancel={Boolean(agent)}
+        onCancel={() => setCreating(false)}
+        onCreated={(created, accent) => {
+          saveAgentVisualPrefs(created.id, { accent, instantReplies: false });
+          localNewSessionsRef.current.clear();
+          composerEpochRef.current += 1;
+          const firstSessionId = created.sessions[0]?.id ?? null;
+          activeContextRef.current = { agentId: created.id, sessionId: firstSessionId };
+          setPrefs({ accent, instantReplies: false });
+          setMessages([]);
+          setDraft("");
+          setPendingAttachments([]);
+          setTasks([]);
+          setSchedules([]);
+          setAgent(created);
+          setSessionId(firstSessionId);
+          setSessionFetchTick((t) => t + 1);
+          setCreating(false);
+          void liteApi<Me>("GET", "/me")
+            .then((data) => {
+              setMe(data);
+              setAllowance(data.allowance);
+            })
+            .catch(() => {});
+          void liteApi<{ agent: Agent }>("GET", `/agents/${created.id}`)
+            .then(({ agent: enriched }) => syncAgentSummary(enriched))
+            .catch(() => {});
+          void loadSchedules(created.id);
+        }}
+      />
+    );
+  }
+
+  const accentSpec = resolveBubbleAccent(prefs.accent);
+  const activeTasks = tasks.filter((t) => t.status === "queued" || t.status === "running" || t.status === "awaiting_approval");
+  const enabledSchedulesCount = schedules.filter((s) => s.enabled).length;
+  const connectedChannels = [
+    agent.channels?.telegramConnected && "Telegram",
+    agent.channels?.whatsappConnected && "WhatsApp",
+    agent.channels?.discordConnected && "Discord",
+    agent.channels?.webhookConnected && "Webhook",
+  ].filter(Boolean) as string[];
+  const allTargets = agent.compute?.targets ?? [];
+  const onlineTargets = allTargets.filter((t) => t.online);
+  const hasAnyComputer = allTargets.length > 0;
+  const atAgentLimit = me.agents.length >= me.limits.maxAgents;
+
+  const openDrawer = (tab: DrawerTab, options?: { keepHighlight?: boolean }) => {
+    setHeaderMenuOpen(false);
+    setPlusMenuOpen(false);
+    collapseMobileRail();
+    if (!options?.keepHighlight) setHighlightAppSlug(null);
+    setDrawerTab(tab);
+  };
+
+  const toggleDrawer = (tab: DrawerTab) => {
+    setHeaderMenuOpen(false);
+    setPlusMenuOpen(false);
+    collapseMobileRail();
+    setHighlightAppSlug(null);
+    setDrawerTab((cur) => (cur === tab ? null : tab));
+  };
+
+  const openComputeModal = () => {
+    setHeaderMenuOpen(false);
+    setPlusMenuOpen(false);
+    collapseMobileRail();
+    setSandboxStatus(null);
+    setComputeModalOpen(true);
+  };
+
+  const startCreating = () => {
+    if (dictationSessionRef.current) stopDictation(true);
+    voiceCall.endCall();
+    setHeaderMenuOpen(false);
+    setPlusMenuOpen(false);
+    setDrawerTab(null);
+    setHighlightAppSlug(null);
+    collapseMobileRail();
+    if (atAgentLimit) {
+      setLimitModalOpen(true);
+      return;
+    }
+    setCreating(true);
+  };
+
+  const agentInitial = avatarInitial(agent.name, "A");
 
   return (
-    <div style={{ display: "grid", gap: 16 }}>
-      <style>{`@media (max-width: 720px) { .lite-agent-chat { grid-template-columns: minmax(0, 1fr) !important; } .lite-agent-chat > nav { max-height: 140px !important; } }`}</style>
-      <header style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "center", justifyContent: "space-between" }}>
-        <div style={{ display: "grid", gap: 4 }}>
-          <h1 className="serif" style={{ fontSize: "1.6rem", fontWeight: 600, margin: 0 }}>{agent.name}</h1>
-          <span style={{ fontSize: 13, color: "var(--text-secondary)", display: "inline-flex", alignItems: "center", gap: 6 }}>
-            <Cloud size={14} /> Free cloud agent
-          </span>
-        </div>
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          <Link href="/dashboard/launch" style={{ ...BUTTON, textDecoration: "none" }}>
-            <Cpu size={14} /> Give it a computer
-          </Link>
-          <button type="button" style={BUTTON} onClick={() => setShowSettings((v) => !v)} aria-expanded={showSettings}>
-            <Settings2 size={14} /> Settings
-          </button>
-        </div>
-      </header>
-      {!me.modelsConfigured && !agent.usesOwnKey && (
-        <p style={{ ...PANEL, margin: 0, padding: "0.75rem 1rem", fontSize: 13, color: "var(--text-secondary)" }}>
-          Free messages aren&apos;t switched on here yet. Add your own model key in Settings to start chatting.
-        </p>
+    <div
+      className={styles.root}
+      style={
+        {
+          "--lite-bubble-bg": accentSpec.bg,
+          "--lite-bubble-ink": accentSpec.ink,
+        } as CSSProperties
+      }
+    >
+      {!railCollapsed && (
+        <button
+          type="button"
+          className={styles.railScrim}
+          aria-label="Close sidebar"
+          onClick={toggleRail}
+        />
       )}
-      <div style={{ display: "grid", gridTemplateColumns: showSettings ? "minmax(0, 1fr) minmax(260px, 340px)" : "minmax(0, 1fr)", gap: 16 }} className="lite-agent-layout">
-        <style>{`@media (max-width: 900px) { .lite-agent-layout { grid-template-columns: minmax(0, 1fr) !important; } }`}</style>
-        <Chat agent={agent} allowance={allowance} setAllowance={setAllowance} onAgent={setAgent} />
-        {showSettings && (
-          <SettingsPanel
-            agent={agent}
-            onChange={setAgent}
-            onDeleted={() => {
-              setShowSettings(false);
-              void load();
-            }}
-            onClose={() => setShowSettings(false)}
-          />
+
+      <LiteAgentRail
+        me={me}
+        agent={agent}
+        agentInitial={agentInitial}
+        railCollapsed={railCollapsed}
+        sending={sending}
+        sessionId={sessionId}
+        visibleSessions={visibleSessions}
+        deletingSessionId={deletingSessionId}
+        enabledSchedulesCount={enabledSchedulesCount}
+        composioHasKey={composioKey.hasKey}
+        composioAppsCount={composioConnectedApps.apps.size}
+        connectedChannels={connectedChannels}
+        onlineTargetsCount={onlineTargets.length}
+        hasAnyComputer={hasAnyComputer}
+        onSelectAgent={(id) => void selectAgent(id)}
+        onStartCreating={startCreating}
+        onNewChat={() => void newChat()}
+        onSelectSession={(nextId) => {
+          if (nextId !== sessionId) {
+            if (dictationSessionRef.current) stopDictation(true);
+            if (sessionId) localNewSessionsRef.current.delete(sessionId);
+            setMessages([]);
+            setChatError(null);
+            setSessionId(nextId);
+          }
+          collapseMobileRail();
+        }}
+        onDeleteSession={(id) => void deleteChatSession(id)}
+        onOpenDrawer={openDrawer}
+        onToggleDrawer={toggleDrawer}
+        onOpenComputeModal={openComputeModal}
+      />
+
+      <section className={styles.conversation}>
+        <header className={styles.header}>
+          <div className={styles.headerSide}>
+            <button
+              type="button"
+              className={styles.glassCircleBtn}
+              aria-label={railCollapsed ? "Open sidebar" : "Collapse sidebar"}
+              aria-expanded={!railCollapsed}
+              aria-controls="lite-agent-rail"
+              onClick={toggleRail}
+            >
+              <PanelLeft size={17} />
+            </button>
+          </div>
+
+          <div className={styles.headerIdentity}>
+            <button
+              type="button"
+              className={styles.headerAvatarButton}
+              aria-label={`Customize ${agent.name}`}
+              onClick={() => openDrawer("agent")}
+            >
+              <span className={styles.headerAvatar} aria-hidden="true">
+                {agent.avatarUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={agent.avatarUrl} alt="" className={styles.avatarImg} />
+                ) : (
+                  agentInitial
+                )}
+                <span className={styles.onlineDot} />
+              </span>
+            </button>
+            <h1 className={styles.headerNamePill}>
+              <button
+                type="button"
+                className={styles.headerNameTrigger}
+                onClick={() => openDrawer("agent")}
+              >
+                {agent.name}
+              </button>
+            </h1>
+          </div>
+
+          <div className={`${styles.headerSide} ${styles.headerSideEnd}`}>
+            <button
+              type="button"
+              className={styles.glassCircleBtn}
+              aria-label="Start voice call"
+              data-active={voiceCall.open ? "true" : "false"}
+              onClick={() => {
+                if (dictationSessionRef.current) stopDictation(true);
+                setHeaderMenuOpen(false);
+                setPlusMenuOpen(false);
+                voiceEndCallRef.current = voiceCall.endCall;
+                voiceCall.startCall();
+              }}
+            >
+              <Phone size={15} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className={styles.glassCircleBtn}
+              aria-label="Settings"
+              aria-expanded={drawerTab !== null}
+              data-active={drawerTab !== null ? "true" : "false"}
+              onClick={() => toggleDrawer("agent")}
+            >
+              <SlidersHorizontal size={16} />
+              {activeTasks.length > 0 && <span className={styles.badgeDot} aria-hidden="true" />}
+            </button>
+            <button
+              ref={headerMenuBtnRef}
+              type="button"
+              className={styles.glassCircleBtn}
+              aria-label="More options"
+              aria-expanded={headerMenuOpen}
+              aria-controls="lite-agent-header-menu"
+              onClick={() => {
+                setPlusMenuOpen(false);
+                setHeaderMenuOpen((open) => !open);
+              }}
+            >
+              <MoreHorizontal size={18} />
+            </button>
+          </div>
+        </header>
+
+        {headerMenuOpen && (
+          <nav
+            ref={headerMenuRef}
+            id="lite-agent-header-menu"
+            className={styles.headerMenu}
+            aria-label="Personal agent options"
+          >
+            <button type="button" className={styles.menuItem} onClick={() => openDrawer("checkins")}>
+              <span className={styles.menuItemLeft}>
+                <Bell size={15} />
+                <span>Daily check-ins</span>
+              </span>
+              <span className={styles.menuItemMeta}>{enabledSchedulesCount}</span>
+            </button>
+            <button type="button" className={styles.menuItem} onClick={() => openDrawer("apps")}>
+              <span className={styles.menuItemLeft}>
+                <Layers size={15} />
+                <span>Apps (Composio)</span>
+              </span>
+              {composioKey.hasKey && (
+                <span className={styles.menuItemMeta}>
+                  {composioConnectedApps.apps.size > 0 ? composioConnectedApps.apps.size : "Linked"}
+                </span>
+              )}
+            </button>
+            <button type="button" className={styles.menuItem} onClick={() => openDrawer("channels")}>
+              <span className={styles.menuItemLeft}>
+                <Send size={15} />
+                <span>Channels &amp; computers</span>
+              </span>
+              {connectedChannels.length > 0 && (
+                <span className={styles.menuItemMeta}>{connectedChannels.length}</span>
+              )}
+            </button>
+            <button type="button" className={styles.menuItem} onClick={() => openDrawer("agent")}>
+              <span className={styles.menuItemLeft}>
+                <Brain size={15} />
+                <span>Memory &amp; bubbles</span>
+              </span>
+            </button>
+            <button type="button" className={styles.menuItem} onClick={() => openDrawer("credits")}>
+              <span className={styles.menuItemLeft}>
+                <KeyRound size={15} />
+                <span>Credits &amp; own key</span>
+              </span>
+            </button>
+            <div className={styles.menuDivider} />
+            <button type="button" className={styles.menuItem} onClick={openComputeModal}>
+              <span className={styles.menuItemLeft}>
+                <Cpu size={15} />
+                <span>{hasAnyComputer ? "Computers & sandboxes" : "Give it a computer"}</span>
+              </span>
+            </button>
+            <button type="button" className={styles.menuItem} onClick={startCreating}>
+              <span className={styles.menuItemLeft}>
+                <Plus size={15} />
+                <span>New personal agent</span>
+              </span>
+              <span className={styles.menuItemMeta}>
+                {me.agents.length}/{me.limits.maxAgents}
+              </span>
+            </button>
+          </nav>
         )}
-      </div>
+
+        <div className={styles.transcript} aria-live="polite">
+          <div className={styles.thread}>
+            {messages.length === 0 && !sending && (
+              <div className={styles.emptyThread}>
+                <div className={styles.emptyAvatar} aria-hidden="true">
+                  {agent.avatarUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={agent.avatarUrl} alt="" className={styles.avatarImg} />
+                  ) : (
+                    agentInitial
+                  )}
+                </div>
+                <h2 className={styles.emptyHeading}>Hey, I&apos;m {agent.name}</h2>
+                <p className={styles.emptyCopy}>
+                  Tell me what you do and what&apos;s eating your time right now. I&apos;ll help you knock out a quick win or set up a daily check-in.
+                </p>
+                {!explicitInference && (
+                  <div className={styles.starterRow}>
+                    {STARTER_PROMPTS.map((prompt) => (
+                      <button
+                        key={prompt}
+                        type="button"
+                        className={styles.starterPill}
+                        onClick={() => void sendText(prompt, [])}
+                      >
+                        {prompt}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {!explicitInference &&
+                  !firstWinDismissed &&
+                  (connectedChannels.length === 0 || !composioKey.hasKey) && (
+                    <FirstWinCard
+                      agentName={agent.name}
+                      connectedChannels={connectedChannels}
+                      composioHasKey={composioKey.hasKey}
+                      connectedAppsCount={composioConnectedApps.apps.size}
+                      onDismiss={() => setFirstWinDismissed(true)}
+                      onOpenChannels={() => openDrawer("channels")}
+                      onOpenApps={() => {
+                        setHighlightAppSlug(null);
+                        openDrawer("apps");
+                      }}
+                    />
+                  )}
+              </div>
+            )}
+
+            {messages.map((msg, idx) => {
+              const meta = runMeta[idx];
+              return (
+                <Fragment key={msg.id}>
+                  {meta?.stamp && (
+                    <div className={styles.stamp}>
+                      <time dateTime={msg.createdAt}>
+                        <b>{meta.stamp.day}</b> {meta.stamp.time}
+                      </time>
+                    </div>
+                  )}
+                  <BubbleGroup
+                    message={msg}
+                    agentName={agent.name}
+                    followsSameRole={meta?.followsSameRole ?? false}
+                    followedBySameRole={meta?.followedBySameRole ?? false}
+                    showSender={meta?.showSender ?? false}
+                    instantReplies={prefs.instantReplies}
+                    isLatestAssistant={idx === messages.length - 1 && msg.role === "assistant"}
+                    sending={sending}
+                    composioHasKey={composioKey.hasKey}
+                    connectedAppSlugs={composioConnectedApps.apps}
+                    launchingAppSlug={composioConnect.launching}
+                    connectedChannels={{
+                      telegram: Boolean(agent.channels?.telegramConnected),
+                      whatsapp: Boolean(agent.channels?.whatsappConnected),
+                      discord: Boolean(agent.channels?.discordConnected),
+                    }}
+                    onQuickReply={(text) => void sendText(text, [])}
+                    onConnectApp={(slug, label) => {
+                      if (!composioKey.hasKey) {
+                        setHighlightAppSlug(label || slug);
+                        openDrawer("apps", { keepHighlight: true });
+                        return;
+                      }
+                      void composioConnect.launch(slug).then((res) => {
+                        if (!res.ok) {
+                          setChatError(res.message || `Couldn't start ${label} connection.`);
+                        }
+                      });
+                    }}
+                    onConnectChannel={(ch) => {
+                      openDrawer(ch === "push" ? "checkins" : "channels");
+                    }}
+                    onBubbleRevealed={scrollToEnd}
+                    onOpenImage={setLightboxImage}
+                  />
+                </Fragment>
+              );
+            })}
+
+            {sending && <TypingBubble agentName={agent.name} />}
+            <div ref={endRef} />
+          </div>
+        </div>
+
+        <div
+          className={`${styles.composerDock} ${draggingFiles ? styles.composerDockDrag : ""}`}
+          onDragOver={(e) => {
+            if (canAttach && Array.from(e.dataTransfer.types).includes("Files")) {
+              e.preventDefault();
+              if (!draggingFiles) setDraggingFiles(true);
+            }
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+              setDraggingFiles(false);
+            }
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDraggingFiles(false);
+            if (canAttach && e.dataTransfer.files?.length) {
+              void addFilesToComposer(e.dataTransfer.files);
+            }
+          }}
+        >
+          {!explicitInference && !me.modelsConfigured && !agent.usesOwnKey && agent.modelProvider !== "codex" && (
+            <div className={styles.noticeBanner}>
+              Cloud replies aren&apos;t switched on here yet. Add your own model key in Settings to start chatting.
+            </div>
+          )}
+
+          <ActiveTasksBanner
+            tasks={activeTasks}
+            busyTaskId={busyTaskId}
+            onActOnTask={(taskId, action) => void actOnTask(taskId, action)}
+          />
+
+          <input
+            ref={imageInputRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/gif"
+            multiple
+            className={styles.hiddenFileInput}
+            onChange={(e) => {
+              if (e.target.files) void addFilesToComposer(e.target.files);
+              e.target.value = "";
+            }}
+          />
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".txt,.md,.markdown,.json,.csv,.tsv,.xml,.yaml,.yml,.sql,.sh,.js,.jsx,.ts,.tsx,.py,.rb,.go,.rs,.html,.css,.log"
+            multiple
+            className={styles.hiddenFileInput}
+            onChange={(e) => {
+              if (e.target.files) void addFilesToComposer(e.target.files);
+              e.target.value = "";
+            }}
+          />
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void sendText(draft);
+            }}
+            style={{ display: "grid", gap: 6 }}
+          >
+            {chatError && <p className={styles.composerError} role="alert">{chatError}</p>}
+
+            <PendingAttachmentsStrip
+              attachments={pendingAttachments}
+              onRemove={(idx) => setPendingAttachments((prev) => prev.filter((_, i) => i !== idx))}
+            />
+
+            {explicitInference && (
+              <label className={styles.explicitModeRow}>
+                Inference for this chat
+                <select
+                  className={styles.select}
+                  value={inference}
+                  disabled={sending}
+                  onChange={(e) => {
+                    setInference(e.target.value === "managed" ? "managed" : e.target.value === "byok" ? "byok" : "");
+                  }}
+                >
+                  <option value="">Choose an inference mode</option>
+                  <option value="byok" disabled={!agent.usesOwnKey}>My own model key</option>
+                  <option value="managed">Hivra credits (Preview)</option>
+                </select>
+              </label>
+            )}
+
+            <div className={styles.composerRow}>
+              <div className={styles.plusWrap}>
+                <button
+                  ref={plusBtnRef}
+                  type="button"
+                  className={styles.plusBtn}
+                  aria-label="Attach or quick actions"
+                  aria-haspopup="menu"
+                  aria-expanded={plusMenuOpen}
+                  onClick={() => {
+                    setHeaderMenuOpen(false);
+                    setPlusMenuOpen((open) => !open);
+                  }}
+                >
+                  <Plus size={18} />
+                </button>
+                {plusMenuOpen && (
+                  <div ref={plusMenuRef} className={styles.plusMenu} role="menu" aria-label="Attach and quick actions">
+                    {canAttach && (
+                      <>
+                        <div className={styles.menuSection}>Attach</div>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className={styles.menuItem}
+                          onClick={() => {
+                            setPlusMenuOpen(false);
+                            imageInputRef.current?.click();
+                          }}
+                        >
+                          <span className={styles.menuItemLeft}>
+                            <ImagePlus size={15} />
+                            <span>Add photos or images</span>
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className={styles.menuItem}
+                          onClick={() => {
+                            setPlusMenuOpen(false);
+                            fileInputRef.current?.click();
+                          }}
+                        >
+                          <span className={styles.menuItemLeft}>
+                            <Paperclip size={15} />
+                            <span>Attach files</span>
+                          </span>
+                        </button>
+                        <div className={styles.menuDivider} />
+                      </>
+                    )}
+                    <div className={styles.menuSection}>Shortcuts</div>
+                    <button type="button" role="menuitem" className={styles.menuItem} onClick={() => openDrawer("checkins")}>
+                      <span className={styles.menuItemLeft}>
+                        <Clock size={15} />
+                        <span>Daily check-ins</span>
+                      </span>
+                    </button>
+                    <button type="button" role="menuitem" className={styles.menuItem} onClick={() => openDrawer("channels")}>
+                      <span className={styles.menuItemLeft}>
+                        <Send size={15} />
+                        <span>Channels &amp; computers</span>
+                      </span>
+                    </button>
+                    {!hasAnyComputer && (
+                      <button type="button" role="menuitem" className={styles.menuItem} onClick={openComputeModal}>
+                        <span className={styles.menuItemLeft}>
+                          <Cpu size={15} />
+                          <span>Give it a computer</span>
+                        </span>
+                      </button>
+                    )}
+                    <button type="button" role="menuitem" className={styles.menuItem} onClick={() => openDrawer("agent")}>
+                      <span className={styles.menuItemLeft}>
+                        <Palette size={15} />
+                        <span>Name and bubbles</span>
+                      </span>
+                    </button>
+                    <button type="button" role="menuitem" className={styles.menuItem} onClick={() => openDrawer("credits")}>
+                      <span className={styles.menuItemLeft}>
+                        <KeyRound size={15} />
+                        <span>Credits &amp; model key</span>
+                      </span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div className={styles.composerPill}>
+                <textarea
+                  ref={textareaRef}
+                  aria-label={`Message ${agent.name}`}
+                  className={styles.composerInput}
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  onPaste={(e) => {
+                    if (!canAttach) return;
+                    let files = Array.from(e.clipboardData?.files ?? []);
+                    if (files.length === 0 && e.clipboardData?.items) {
+                      files = Array.from(e.clipboardData.items)
+                        .filter((item) => item.kind === "file")
+                        .map((item) => item.getAsFile())
+                        .filter((f): f is File => f !== null);
+                    }
+                    if (files.length > 0) {
+                      e.preventDefault();
+                      void addFilesToComposer(files);
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+                      e.preventDefault();
+                      void sendText(draft);
+                    }
+                  }}
+                  maxLength={managed ? 1000 : 8000}
+                  rows={1}
+                  placeholder={`Message ${agent.name}...`}
+                />
+                <button
+                  type="button"
+                  aria-label={dictating ? "Stop voice dictation" : "Dictate message"}
+                  aria-pressed={dictating}
+                  className={styles.micBtn}
+                  data-recording={dictating ? "true" : "false"}
+                  onClick={toggleDictation}
+                >
+                  {dictating ? <MicOff size={16} aria-hidden="true" /> : <Mic size={16} aria-hidden="true" />}
+                </button>
+                <button
+                  type="submit"
+                  aria-label="Send"
+                  className={styles.sendBtn}
+                  data-ready={composerReady ? "true" : "false"}
+                  disabled={!composerReady}
+                >
+                  <ArrowUp size={17} />
+                </button>
+              </div>
+            </div>
+
+            <div className={styles.composerFoot}>
+              {explicitInference ? (
+                <span>
+                  {inference === "managed" ? "One reply on Hivra credits. No tools or memory." : ""}
+                </span>
+              ) : (
+                <button type="button" className={styles.footTrigger} onClick={() => openDrawer("credits")}>
+                  <AllowanceLine allowance={allowance} ownKey={agent.usesOwnKey} modelProvider={agent.modelProvider} preferredModel={agent.preferredModel} entitlement={me.entitlement} />
+                </button>
+              )}
+
+              {(onlineTargets.length > 0 || connectedChannels.length > 0) && (
+                <div className={styles.footRight}>
+                  <button
+                    type="button"
+                    className={styles.footTrigger}
+                    onClick={() => (onlineTargets.length > 0 ? openComputeModal() : openDrawer("channels"))}
+                  >
+                    <span className={styles.statusDot} aria-hidden="true" />
+                    <span>
+                      {onlineTargets.length > 0
+                        ? `${onlineTargets.length} ${onlineTargets.length === 1 ? "computer" : "computers"} ready`
+                        : connectedChannels.join(", ")}
+                    </span>
+                  </button>
+                </div>
+              )}
+            </div>
+          </form>
+        </div>
+      </section>
+
+      {drawerTab && (
+        <button
+          type="button"
+          className={styles.detailsScrim}
+          aria-label="Close settings"
+          onClick={() => setDrawerTab(null)}
+        />
+      )}
+
+      {drawerTab && (
+        <LiteAgentSettingsDrawer
+          key={`drawer-${agent.id}`}
+          agent={agent}
+          entitlement={me.entitlement}
+          schedules={schedules}
+          scheduleUsage={scheduleUsage}
+          tab={drawerTab}
+          onTabChange={setDrawerTab}
+          prefs={prefs}
+          onPrefsChange={updatePrefs}
+          onChange={syncAgentSummary}
+          onRefreshAgent={refreshAgent}
+          onSchedulesChanged={() => loadSchedules(agent.id)}
+          onOpenComputeModal={openComputeModal}
+          highlightAppSlug={highlightAppSlug}
+          onAppsChanged={() => {
+            composioKey.refresh();
+            composioConnectedApps.refresh();
+          }}
+          onSpinSandbox={handleSpinSandbox}
+          spinningSandbox={spinningSandbox}
+          onRequestDelete={() => {
+            setDeleteError(null);
+            setDeleteModalOpen(true);
+          }}
+          onClose={() => {
+            setHighlightAppSlug(null);
+            setDrawerTab(null);
+          }}
+        />
+      )}
+
+      {deleteModalOpen && (
+        <DeleteAgentModal
+          key={`delete-${agent.id}`}
+          open={deleteModalOpen}
+          agentName={agent.name}
+          busy={deletingAgent}
+          error={deleteError}
+          onCancel={() => setDeleteModalOpen(false)}
+          onConfirm={confirmDeleteAgent}
+        />
+      )}
+
+      {computeModalOpen && (
+        <ComputeSetupModal
+          open={computeModalOpen}
+          agent={agent}
+          spinningSandbox={spinningSandbox}
+          sandboxStatus={sandboxStatus}
+          onSpinSandbox={handleSpinSandbox}
+          onStartCloudComputer={handleStartCloudComputer}
+          onClose={() => setComputeModalOpen(false)}
+        />
+      )}
+
+      {limitModalOpen && (
+        <AgentLimitModal
+          open={limitModalOpen}
+          currentCount={me.agents.length}
+          maxAgents={me.limits.maxAgents}
+          tier={me.entitlement?.tier}
+          onClose={() => setLimitModalOpen(false)}
+        />
+      )}
+
+      {lightboxImage && <ImageLightboxModal image={lightboxImage} onClose={() => setLightboxImage(null)} />}
+
+      <LiteAgentVoiceCallModal
+        controller={voiceCall}
+        agentName={agent.name}
+        agentAvatarUrl={agent.avatarUrl}
+      />
     </div>
   );
 }

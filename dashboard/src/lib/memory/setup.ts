@@ -1,3 +1,4 @@
+import { trimTrailingSlashes } from "@/lib/string-utils";
 // The copy-paste setup a person needs to give an agent their Hivra Memory.
 // Pure text so the dashboard page and its tests agree on every character.
 
@@ -30,11 +31,11 @@ export interface MemorySetupOption {
 }
 
 export function memoryMcpUrl(endpoint: string): string {
-  return `${endpoint.replace(/\/+$/, "")}/mcp`;
+  return `${trimTrailingSlashes(endpoint)}/mcp`;
 }
 
 export function memorySetupOptions(endpoint: string, key: string = MEMORY_KEY_PLACEHOLDER): MemorySetupOption[] {
-  const base = endpoint.replace(/\/+$/, "");
+  const base = trimTrailingSlashes(endpoint);
   const mcp = memoryMcpUrl(base);
   return [
     {

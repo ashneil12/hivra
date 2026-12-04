@@ -1,0 +1,136 @@
+{
+  "slug": "krita",
+  "checkedAt": "2026-12-02T19:33:15.377Z",
+  "gitSha": "c12a681065ddd4b0fd60442f0d7fda1bddab311f",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "KDE/krita is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "KDE/krita",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "lscr.io/linuxserver/krita:latest linux/amd64 only",
+      "evidence": {
+        "ref": "lscr.io/linuxserver/krita:latest",
+        "digest": "sha256:4d82c75ec6666f9770b34713658a87c1f654d4ec3bc33fc79c605e59dcde6a04",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 6.1s",
+      "evidence": {
+        "container": "hivra-verify-krita-bibmnu",
+        "hostPort": 3747,
+        "image": "lscr.io/linuxserver/krita:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-krita-bibmnu",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3747:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-krita-bibmnu-data:/config",
+          "lscr.io/linuxserver/krita:latest"
+        ],
+        "pullStdout": "e\n496f1b91b315: Verifying Checksum\n496f1b91b315: Download complete\n1d4224e043ac: Pull complete\n8994af554069: Pull complete\naa740e015828: Pull complete\n7ac24e23a671: Pull complete\n11ea2286d5ab: Pull complete\n9bc10f06b6d8: Pull complete\n08c9c2e20556: Pull complete\n496f1b91b315: Pull complete\n9a70e985e209: Pull complete\nDigest: sha256:4d82c75ec6666f9770b34713658a87c1f654d4ec3bc33fc79c605e59dcde6a04\nStatus: Downloaded newer image for lscr.io/linuxserver/krita:latest\nlscr.io/linuxserver/krita:latest\n",
+        "runStdout": "f670829768bf5354d5ae8c18f19447aa5b57430a89f2756e7a9a3421c0059102",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 6.1,
+          "attempts": 4
+        },
+        "memUsage": "377.3MiB / 7.747GiB",
+        "memBytes": 395627725
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-krita-bibmnu",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 62101,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><script>!function(){var e=new URL(document.URL);(e.username||e.password)&&(e.username=\"\",e.password=\"\",location.replace(e.href))}()</script><title>Selkies</title><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no\"><meta name=\"mobile-web-app-capable\" content=\"yes\"><meta name=\"apple-mobile-web-",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-B4cmJCK2.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 377.3MiB vs floor 2GB*0.8=1.6GiB",
+      "evidence": {
+        "memBytes": 395627725,
+        "floorRamGb": 2
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

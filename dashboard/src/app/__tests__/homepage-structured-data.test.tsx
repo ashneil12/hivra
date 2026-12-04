@@ -96,6 +96,19 @@ describe("homepage identity structured data", () => {
     const schema = findSchema(await LandingPage({}));
     const organization = nodeOf(schema, "Organization");
     expect(nodeOf(schema, "WebSite").publisher).toEqual({ "@id": organization["@id"] });
+    expect(nodeOf(schema, "SoftwareApplication").publisher).toEqual({ "@id": organization["@id"] });
+  });
+
+  it("publishes an ItemList linking the homepage directly to the five canonical agent pages", async () => {
+    const schema = findSchema(await LandingPage({}));
+    const itemList = nodeOf(schema, "ItemList") as { itemListElement: Array<{ position: number; name: string; url: string }> };
+    expect(itemList.itemListElement.map((item) => item.url)).toEqual([
+      "https://hivra.cloud/agents/hermes",
+      "https://hivra.cloud/agents/claude-code",
+      "https://hivra.cloud/agents/codex",
+      "https://hivra.cloud/agents/openclaw",
+      "https://hivra.cloud/agents/agent-zero",
+    ]);
   });
 
   it("contains no other company's product name and none of the retired claims anywhere in the markup", async () => {

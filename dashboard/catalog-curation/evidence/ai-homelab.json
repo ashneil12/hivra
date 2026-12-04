@@ -1,0 +1,136 @@
+{
+  "slug": "ai-homelab",
+  "checkedAt": "2026-12-01T07:34:37.767Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "weby-homelab/AI-HOMELAB is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "weby-homelab/AI-HOMELAB",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/open-webui/open-webui:main linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/open-webui/open-webui:main",
+        "digest": "sha256:ff7f7cbb4545aacec2c22d085b2bc406b299c119bd98747421124a1a6c03795f",
+        "platforms": [
+          "linux/arm64",
+          "unknown/unknown",
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 28.2s",
+      "evidence": {
+        "container": "hivra-verify-ai-homelab-4pe6d5",
+        "hostPort": 3759,
+        "image": "ghcr.io/open-webui/open-webui:main",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-ai-homelab-4pe6d5",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3759:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-ai-homelab-4pe6d5-open-webui:/app/backend/data",
+          "ghcr.io/open-webui/open-webui:main"
+        ],
+        "pullStdout": "15: Download complete\n9bb9ee4f87b0: Pull complete\naa7bc5d4fb9a: Pull complete\nee88644e038d: Download complete\n950bc6cf6464: Verifying Checksum\n950bc6cf6464: Download complete\n950bc6cf6464: Pull complete\nee88644e038d: Pull complete\nea20ddcddd1c: Pull complete\n293be22bedea: Pull complete\n0f7dbbf33915: Pull complete\nDigest: sha256:ff7f7cbb4545aacec2c22d085b2bc406b299c119bd98747421124a1a6c03795f\nStatus: Downloaded newer image for ghcr.io/open-webui/open-webui:main\nghcr.io/open-webui/open-webui:main\n",
+        "runStdout": "a2a06fd8c1d29a21d7795c1858a23022e557d26a9c84c9c9506b7708bf49b6b1",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 28.2,
+          "attempts": 15
+        },
+        "memUsage": "1.227GiB / 7.652GiB",
+        "memBytes": 1317481218
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-ai-homelab-4pe6d5",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 52724,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n\t<head>\n\t\t<meta charset=\"utf-8\" />\n\t\t<!-- LICENSE covers this Open WebUI branding surface, including name, logo,\n\t\tvisual, textual, symbolic identifiers, metadata, and surrounding UI.\n\t\tDo not alter, remove, obscure, or replace it except as LICENSE permits:\n\t\thttps://docs.openwebui.com/license. -->\n\t\t<link rel=\"icon\" type=\"image/png\" href=\"/static/favicon.png\" cros",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/loader.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"detail\":\"Method Not Allowed\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 1256.4MiB vs floor 2GB*0.8=1.6GiB",
+      "evidence": {
+        "memBytes": 1317481218,
+        "floorRamGb": 2
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

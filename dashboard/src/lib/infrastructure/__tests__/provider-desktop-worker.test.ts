@@ -57,6 +57,11 @@ describe("staged private desktop provider controller", () => {
     expect(() => buildProviderDesktopWorkerPlan({ ...request, identity: prior }, { ...clock, boottimeMs: Number.MAX_SAFE_INTEGER - 480_000 })).toThrow();
   });
   it.each([
+    ["2026.11.29.3", "63cfa6ad17a8986571c256585bd78f0ea3419247178e4f14938b94bf0b227bc6", "883ba7bcb3ed603687a4b08a11edfc40a72ad2adeedd94f203649d8d0e26e3b8"],
+    ["2026.11.29.2", "03e5dafec33febccf7578fab0026918f8ddd6e72d901cb31711a141df3da2f5b", "8a0028f08dd9213d885988cbe6b0ac1c5d0395b1e5d8f92c496b4a6ae7684c90"],
+    ["2026.11.29.1", "e04615247144a53c11d22c2eca484ed69fbe5b8c636d59f527c8c8660d205879", "47c67e884c2d48c7c8fb5ce0b240df2b1730c8f60b4c6060f897474b165cb085"],
+    ["2026.11.28.1", "0b8a869f7690b010cf92033f8947ee625f311883677f9e8a63690e4733511b50", "3e6f9d451d2f62e22ccfb71caf98621acc371860f7e2398e7b0d4bc14c72e832"],
+    ["2026.11.27.4", "56def4d17b574b992598d498b46a586e2c23dd5594281f23c7bb661ec3fa21a0", "61cf525c221420fa01bf087c18cb95f7bfcc3006bbb8b08893acbac564b1f695"],
     ["2026.11.15.2", "49a8f66e3fca1577e7932a2338de16e9c04d77bc9eb130ae81ccb7ac3a692cef", "3554ebbcc4a6e92eac4b5850937ba1179c590db300e4071156922d52aa6a6fbb"],
     ["2026.11.15.1", "4729a8faca0ab45d854ad48423ee6d87bfb94e818ce27599817998fdf2ababd8", "48b7c4637d228f9bff6e909dfa996f0822172e560194e78bf79be21d9f6fd635"],
     ["2026.11.14.1", "03f424cd434b5142c8f482c67ad5b2a61787a5404a2cb8ec6a2ecd4fec72fd04", "1187804561d2293138eda8162f23f4ce4f35e5fa86c9171c1b35a6f3254d789a"],
@@ -111,7 +116,7 @@ describe("staged private desktop provider controller", () => {
   });
   it("keeps .05.7 recovery pinned while admitting the bounded cold-start release", () => {
     const request = recovery();
-    expect(request.identity.bundle.provisionerVersion).toBe("2026.12.01.3");
+    expect(request.identity.bundle.provisionerVersion).toBe("2026.12.03.2");
     const prior = parseProviderDesktopWorkerIdentity({ ...request.identity, bundle: { ...request.identity.bundle,
       provisionerVersion: "2026.09.05.7", bundleSha256: "d3631ea66b7d74084e1f29e7795f2459e6e215c4f97a6e231ccf480f3cb9ba9b" } });
     const oldClock = { ...clock, boottimeMs: Number.MAX_SAFE_INTEGER - 480_000 };
@@ -120,42 +125,6 @@ describe("staged private desktop provider controller", () => {
     expect(plan.script).toContain("3bc2aca851d67270b801e0885ac161c4cd71d274bc74ead91732f7a5e786bbd0");
     expect(plan.script).not.toContain("b0a63fa4dd0f077d71e86bcdef4e7c7f46ecd15a1ac45d8479fdecf7ba94b12f");
     expect(() => buildProviderDesktopWorkerPlan(request, { ...clock, boottimeMs: Number.MAX_SAFE_INTEGER - 1_200_000 })).not.toThrow();
-  });
-  it("retains the .01.2 desktop identity and worker after the guest auth and TLS hardening release", () => {
-    const request = recovery();
-    const prior = { ...request.identity, bundle: { ...request.identity.bundle, provisionerVersion: "2026.12.01.2" as const,
-      bundleSha256: "6af734b2931710ade5b123ae69fa93fb3e161fb732821770159cdbd03d174c9a" } };
-    const plan = buildProviderDesktopWorkerPlan({ ...request, identity: prior }, clock);
-    expect(plan.identity).toEqual(prior);
-    expect(plan.script).toContain("ab65e7234e81d99cf872e20b8060b87d22a1be6c28eb662d7f594a2b95c86707");
-    expect(() => parseProviderDesktopWorkerIdentity({ ...prior, bundle: { ...prior.bundle, bundleSha256: request.identity.bundle.bundleSha256 } })).toThrow();
-  });
-  it("retains the .01.1 desktop identity and worker after the deepseek-harness CVE security release", () => {
-    const request = recovery();
-    const prior = { ...request.identity, bundle: { ...request.identity.bundle, provisionerVersion: "2026.12.01.1" as const,
-      bundleSha256: "d6fb4109ae9fcf8698045355de61c979caf3eac969a5a801ce47ee6c061a995d" } };
-    const plan = buildProviderDesktopWorkerPlan({ ...request, identity: prior }, clock);
-    expect(plan.identity).toEqual(prior);
-    expect(plan.script).toContain("bfc267d3e309fd11f537e2ae56109f65fca360c688fb7687218e45f2f0683929");
-    expect(() => parseProviderDesktopWorkerIdentity({ ...prior, bundle: { ...prior.bundle, bundleSha256: request.identity.bundle.bundleSha256 } })).toThrow();
-  });
-  it("retains the .29.5 desktop identity and worker after the guest runtime performance release", () => {
-    const request = recovery();
-    const prior = { ...request.identity, bundle: { ...request.identity.bundle, provisionerVersion: "2026.11.29.5" as const,
-      bundleSha256: "558f99c2f61d789283c2704a4f10bfcbcc09d3544c5e98000fee60e25d1f2fce" } };
-    const plan = buildProviderDesktopWorkerPlan({ ...request, identity: prior }, clock);
-    expect(plan.identity).toEqual(prior);
-    expect(plan.script).toContain("1035bcb325638a3aab5903b11ebeb08d6f18ee0fa4f8a4bad0010728429fb77b");
-    expect(() => parseProviderDesktopWorkerIdentity({ ...prior, bundle: { ...prior.bundle, bundleSha256: request.identity.bundle.bundleSha256 } })).toThrow();
-  });
-  it("retains the .27.3 desktop identity and worker after the stock boot release", () => {
-    const request = recovery();
-    const prior = { ...request.identity, bundle: { ...request.identity.bundle, provisionerVersion: "2026.11.27.3" as const,
-      bundleSha256: "db5527a2e26b32897a5c7719acb3f428eb2619ea472820a7c9169f064c49c87d" } };
-    const plan = buildProviderDesktopWorkerPlan({ ...request, identity: prior }, clock);
-    expect(plan.identity).toEqual(prior);
-    expect(plan.script).toContain("0b6bf6d183eb8fd4e7233895e54c663f945572e822cb18c2a886b28d36b588be");
-    expect(() => parseProviderDesktopWorkerIdentity({ ...prior, bundle: { ...prior.bundle, bundleSha256: request.identity.bundle.bundleSha256 } })).toThrow();
   });
   it("retains .05.6 recovery with its original worker instead of the current bundle", () => {
     const request = recovery(), prior = parseProviderDesktopWorkerIdentity({ ...request.identity, bundle: { ...request.identity.bundle,
@@ -172,6 +141,7 @@ describe("staged private desktop provider controller", () => {
       .map(row => [row.path, row.sha256, row.size, row.mode]);
     expect(plan.identity.desktopCleanup).toEqual({profile: "desktop-owned-services-v1",
       closureSha256: createHash("sha256").update(JSON.stringify(rows) + "\n").digest("hex")});
+    expect(manifest).toContainEqual(expect.objectContaining({ path: "hivra-hermes-standby.sh", mode: 0o700 }));
     expect(encodedRequest(plan.script)).toEqual({action: "start", identity: plan.identity, clock, manifest, launch: input.launch});
     expect(JSON.stringify(plan.identity)).not.toContain("fixture-private-tunnel");
     expect(plan.script).not.toContain("fixture-private-tunnel"); // Still private stdin, NEVER log scripts.

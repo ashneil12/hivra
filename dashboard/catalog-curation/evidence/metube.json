@@ -1,0 +1,136 @@
+{
+  "slug": "metube",
+  "checkedAt": "2026-12-01T02:44:18.734Z",
+  "gitSha": "2eb6a0dfe6d7efaa9f94f56a195bb70dc7485b02",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "alexta69/metube is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "alexta69/metube",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/alexta69/metube:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/alexta69/metube:latest",
+        "digest": "sha256:c423654da5b9d29b02a8092713607b906d63d17fd7e0a2f52228218a0d3e2a7b",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-metube-2yew4r",
+        "hostPort": 3335,
+        "image": "ghcr.io/alexta69/metube:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-metube-2yew4r",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3335:8081",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-metube-2yew4r-downloads:/downloads",
+          "ghcr.io/alexta69/metube:latest"
+        ],
+        "pullStdout": " complete\n093c3b5dab6f: Pull complete\nc794ddf3dfbe: Pull complete\nd0f983deeeb5: Pull complete\nd4ef18a966c7: Pull complete\n8ebbd877e752: Pull complete\nfe936ffefc50: Verifying Checksum\n07cd69b46e48: Pull complete\nfe936ffefc50: Pull complete\n358a8323a248: Pull complete\n565c53f5484f: Pull complete\nc9a17357db5f: Pull complete\nDigest: sha256:c423654da5b9d29b02a8092713607b906d63d17fd7e0a2f52228218a0d3e2a7b\nStatus: Downloaded newer image for ghcr.io/alexta69/metube:latest\nghcr.io/alexta69/metube:latest\n",
+        "runStdout": "49fa75f3c603425d720c92503c6cf80667d57fbd4ed30a3bd9359751ee4985d3",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "62.06MiB / 7.652GiB",
+        "memBytes": 65074627
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-metube-2yew4r",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 53986,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\" data-beasties-container>\n<head>\n  <meta charset=\"utf-8\">\n  <title>MeTube</title>\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <link rel=\"apple-touch-icon\" sizes=\"180x180\" href=\"assets/icons/apple-touch-icon.png\">\n  <link rel=\"icon\" type=\"image/png\" sizes=\"32x32\" href=\"assets/icons/favicon-32x32.png\">\n  <link rel=\"icon\" type=\"image/png\" si",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/polyfills-JRZRQHV2.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "405: Method Not Allowed"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 62.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 65074627,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

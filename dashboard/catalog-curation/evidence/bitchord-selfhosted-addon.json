@@ -1,0 +1,145 @@
+{
+  "slug": "bitchord-selfhosted-addon",
+  "checkedAt": "2026-12-03T08:41:25.813Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "rairulyle/bitchord-selfhosted-addon is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "rairulyle/bitchord-selfhosted-addon",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/rairulyle/bitchord-selfhosted-addon:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/rairulyle/bitchord-selfhosted-addon:latest",
+        "digest": "sha256:c9d28819c1888d11a41eb40fd119c980a2c2ad06bed9e910a4788582d45bfe0e",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0s",
+      "evidence": {
+        "container": "hivra-verify-bitchord-selfhosted-addon-kws4z5",
+        "hostPort": 4209,
+        "image": "ghcr.io/rairulyle/bitchord-selfhosted-addon:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-bitchord-selfhosted-addon-kws4z5",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4209:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-bitchord-selfhosted-addon-kws4z5-data:/data",
+          "ghcr.io/rairulyle/bitchord-selfhosted-addon:latest"
+        ],
+        "pullStdout": "dd46490d219: Download complete\n7c12895b777b: Pull complete\n3214acf345c0: Pull complete\n52630fc75a18: Pull complete\ndd64bf2dd177: Pull complete\nb839dfae01f6: Pull complete\nc3c9c2f21e6c: Pull complete\n5689407c3340: Pull complete\n0dd46490d219: Pull complete\nf4cd96777620: Pull complete\nDigest: sha256:c9d28819c1888d11a41eb40fd119c980a2c2ad06bed9e910a4788582d45bfe0e\nStatus: Downloaded newer image for ghcr.io/rairulyle/bitchord-selfhosted-addon:latest\nghcr.io/rairulyle/bitchord-selfhosted-addon:latest\n",
+        "runStdout": "8088bc811beffebbb5d4e132333628dc9bfd0a630c2a2951aa71b6ecfc1becae",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0,
+          "attempts": 1
+        },
+        "memUsage": "15.67MiB / 7.747GiB",
+        "memBytes": 16431186
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-bitchord-selfhosted-addon-kws4z5",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /setup; form POST -> 403",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 63255,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/setup"
+          },
+          {
+            "hop": 2,
+            "path": "/setup",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/setup",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta name=\"color-scheme\" content=\"light dark\">\n<title>Create a password · BitChord addon</title>\n<link rel=\"icon\" type=\"image/svg+xml\" href=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23212121' stroke-width='",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/setup/static/style.css?v=da3c1e93f12e949f",
+          "status": 200
+        },
+        "formPost": {
+          "path": "/setup/password",
+          "status": 403,
+          "location": null,
+          "bodyHead": "cross-site request refused\n"
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 15.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 16431186,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

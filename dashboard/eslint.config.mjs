@@ -2,6 +2,8 @@ import { defineConfig, globalIgnores } from "eslint/config";
 import nextVitals from "eslint-config-next/core-web-vitals";
 import nextTs from "eslint-config-next/typescript";
 import reactPlugin from "eslint-plugin-react";
+import { hivraGuardsPlugin } from "./eslint-rules/hivra-guards.cjs";
+import { hivraRatchetPlugin } from "./eslint-rules/slop-ratchet-guards.cjs";
 
 const eslintConfig = defineConfig([
   ...nextVitals,
@@ -49,6 +51,8 @@ const eslintConfig = defineConfig([
   {
     plugins: {
       react: reactPlugin,
+      hivra: hivraGuardsPlugin,
+      "hivra-ratchet": hivraRatchetPlugin,
     },
     settings: {
       react: {
@@ -68,6 +72,41 @@ const eslintConfig = defineConfig([
       // those have been fully migrated.
       "no-console": "warn",
     }
+  },
+  {
+    files: [
+      "**/src/**/*.{ts,tsx,js,mjs}",
+      "**/__tests__/**/*.{ts,tsx,js,mjs}",
+    ],
+    rules: {
+      "hivra/no-polynomial-trim-regex": "error",
+      "hivra/no-html-script-regex": "error",
+      "hivra/no-url-substring-host-check": "error",
+    },
+  },
+  {
+    files: [
+      "**/src/app/api/cron/**/*.ts",
+      "**/src/lib/recovery/**/*.ts",
+    ],
+    ignores: [
+      "**/__tests__/**",
+      "**/*.test.ts",
+    ],
+    rules: {
+      "hivra/no-bypassed-payer-guard": "error",
+    },
+  },
+  {
+    files: [
+      "**/__tests__/**/*.ts",
+      "**/__tests__/**/*.tsx",
+      "**/*.test.ts",
+      "**/*.test.tsx",
+    ],
+    rules: {
+      "hivra/no-unhygienic-test-fixtures": "error",
+    },
   },
   {
     files: ["**/*.cjs"],
@@ -119,5 +158,30 @@ const eslintConfig = defineConfig([
     },
   }
 ]);
+
+eslintConfig.push(
+  {
+    files: ["**/src/components/**/*.ts", "**/src/components/**/*.tsx", "**/src/lib/client/**/*.ts", "**/src/lib/client/**/*.tsx"],
+    ignores: ["**/__tests__/**", "**/__mocks__/**", "**/*.test.ts", "**/*.test.tsx"],
+    rules: {
+      "hivra-ratchet/no-server-import-in-client": "error",
+    },
+  },
+  {
+    files: ["**/src/lib/services/**/*.ts", "**/src/app/api/**/*.ts"],
+    ignores: ["**/__tests__/**", "**/__mocks__/**", "**/*.test.ts", "**/*.test.tsx"],
+    rules: {
+      "hivra-ratchet/no-ui-import-in-services": "error",
+    },
+  },
+  {
+    files: ["**/src/components/**/*.ts", "**/src/components/**/*.tsx", "**/src/app/**/*.ts", "**/src/app/**/*.tsx"],
+    ignores: ["**/src/app/api/**", "**/src/hooks/primitives/**", "**/__tests__/**", "**/__mocks__/**", "**/*.test.ts", "**/*.test.tsx"],
+    rules: {
+      "hivra-ratchet/no-new-use-effect": "error",
+      "hivra-ratchet/no-new-raw-timers": "error",
+    },
+  }
+);
 
 export default eslintConfig;

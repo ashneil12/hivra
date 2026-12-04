@@ -1,0 +1,131 @@
+{
+  "slug": "romarr",
+  "checkedAt": "2026-12-01T08:31:38.323Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "BlizzHacker/romarr is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "BlizzHacker/romarr",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/blizzhacker/romarr:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/blizzhacker/romarr:latest",
+        "digest": "sha256:b93f909ddc401a5ca34eab592057c8813756222c60ce87814edd9f4cf046fb6a",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "linux/arm/v7"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-romarr-xxrtjc",
+        "hostPort": 3751,
+        "image": "ghcr.io/blizzhacker/romarr:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-romarr-xxrtjc",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3751:6868",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-romarr-xxrtjc-config:/config",
+          "ghcr.io/blizzhacker/romarr:latest"
+        ],
+        "pullStdout": "nload complete\n1cda7335e0d5: Download complete\naee5546e6544: Pull complete\nbdbb5a3d7c6e: Pull complete\n1cda7335e0d5: Pull complete\n95282acb4b05: Verifying Checksum\n95282acb4b05: Download complete\n95282acb4b05: Pull complete\n8861ac12c345: Verifying Checksum\n8861ac12c345: Download complete\n8861ac12c345: Pull complete\nDigest: sha256:b93f909ddc401a5ca34eab592057c8813756222c60ce87814edd9f4cf046fb6a\nStatus: Downloaded newer image for ghcr.io/blizzhacker/romarr:latest\nghcr.io/blizzhacker/romarr:latest\n",
+        "runStdout": "dcc43ca2ca3da4077ca465e477c67778b9c24d38d22f9d51bb7eefe0a69a8f9e",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "48.47MiB / 7.652GiB",
+        "memBytes": 50824479
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-romarr-xxrtjc",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 55387,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\n<title>Set your password &middot; ROMarr</title>\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\"><style>\n*{box-sizing:border-box;margin:0;padding:0}\n\n/* ---- the theme -----------------------------------------------------------\n   One accent, three modes. Every ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "{\"error\": \"not found\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 48.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 50824479,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,0 +1,132 @@
+{
+  "slug": "xrdebug",
+  "checkedAt": "2026-12-03T06:58:24.482Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "xrdebug/xrdebug is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "xrdebug/xrdebug",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/xrdebug/xrdebug:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/xrdebug/xrdebug:latest",
+        "digest": "sha256:2158ade782cbd14839da1985e5e96a3dd58e33b03bbb806cb5cfc502118b0181",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-xrdebug-j3izs2",
+        "hostPort": 4131,
+        "image": "ghcr.io/xrdebug/xrdebug:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-xrdebug-j3izs2",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4131:27420",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-xrdebug-j3izs2-data:/data",
+          "ghcr.io/xrdebug/xrdebug:latest"
+        ],
+        "pullStdout": "plete\n2780920e5dbf: Pull complete\ne23f4c25d5db: Verifying Checksum\ne23f4c25d5db: Download complete\n7c12895b777b: Pull complete\n3214acf345c0: Pull complete\n52630fc75a18: Pull complete\ndd64bf2dd177: Pull complete\nb839dfae01f6: Pull complete\ndcaa5a89b0cc: Pull complete\n4db96f2c7ae9: Pull complete\ne23f4c25d5db: Pull complete\nDigest: sha256:2158ade782cbd14839da1985e5e96a3dd58e33b03bbb806cb5cfc502118b0181\nStatus: Downloaded newer image for ghcr.io/xrdebug/xrdebug:latest\nghcr.io/xrdebug/xrdebug:latest\n",
+        "runStdout": "c20d91d47af0b68fd370f722f10463a2f12ad7d3550c1e73e98dc1a91e05dcf3",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "9.574MiB / 7.747GiB",
+        "memBytes": 10039067
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-xrdebug-j3izs2",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 59434,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "\u001f�\b\u0000\u0000\u0000\u0000\u0000\u0000��Y��ؑ.�^�b��d&\u0019Yb��V]k\b�\u0000�`�7�y�i���m���<'���n����ۂ\b�q���|���q��\u001d\u0018�G�v������������e\u0016�_~���5�H�h^��?�����Q\u0000�����f��,ފ\u0007���B^֫�>�,����CԶ�����<\f�������-\u001f�՘�\u001f?|�n�e����D��9�f���\u001f?��@\u0004��Y�W⧧�,eUQ�?~$Q��\t�\u000b9g�\u0007�G�\u0015�����\u0006��\u0017)�/�j�t�[\u001f�.j�����5��⿒���(�[�V\u0017�_�\u0014���]4\u0017U�!�&���h���+�/��\u000b1���\u0016v8?��[N�n\u0014~��ű_��ng���ǿfI\u000e��\u00046J�b\u001e�>��\\�?!0��\u0007F��\u000f\u0018��ρ[�(ɾ��_,|!���~�\f�T�пR�\u000b7�g�߰c��'C;�L�͟\u000b�3\b���Hf",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "Method Not Allowed\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 9.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 10039067,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

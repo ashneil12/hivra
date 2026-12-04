@@ -1,0 +1,142 @@
+{
+  "slug": "mycart",
+  "checkedAt": "2026-12-03T04:30:16.785Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "shurco/mycart is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "shurco/mycart",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/shurco/mycart:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/shurco/mycart:latest",
+        "digest": "sha256:cfb7ee23efc3c4335b41ee6e77db1bbf5405b1aff33a52d8ee3c0cade61cf9c7",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.5s",
+      "evidence": {
+        "container": "hivra-verify-mycart-mmc97i",
+        "hostPort": 3845,
+        "image": "ghcr.io/shurco/mycart:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-mycart-mmc97i",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3845:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-mycart-mmc97i-data:/data",
+          "ghcr.io/shurco/mycart:latest"
+        ],
+        "pullStdout": " Pulling fs layer\n82c137681b57: Pulling fs layer\n4f4fb700ef54: Pulling fs layer\n4f4fb700ef54: Verifying Checksum\ncba00ae3da00: Verifying Checksum\ncba00ae3da00: Download complete\ncba00ae3da00: Pull complete\n82c137681b57: Verifying Checksum\n82c137681b57: Download complete\n82c137681b57: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:cfb7ee23efc3c4335b41ee6e77db1bbf5405b1aff33a52d8ee3c0cade61cf9c7\nStatus: Downloaded newer image for ghcr.io/shurco/mycart:latest\nghcr.io/shurco/mycart:latest\n",
+        "runStdout": "30b9ce57fe80ddaaaeacc498c63e94c7a7a6368a0e429b494d9e45ef854d45f0",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.5,
+          "attempts": 2
+        },
+        "memUsage": "23.78MiB / 7.747GiB",
+        "memBytes": 24935137
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-mycart-mmc97i",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 303 / -> 200 /_/install",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 53768,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 303,
+            "location": "/_/install"
+          },
+          {
+            "hop": 2,
+            "path": "/_/install",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/_/install",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <link rel=\"icon\" href=\"/_/favicon.ico\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    <link href=\"/_/_app/immutable/entry/start.BByVY_XN.js\" rel=\"modulepreload\">\n\t\t<link href=\"/_/_app/immutable/chunks/D8iIjlND.js\" rel=\"modulepreload\">\n\t\t<link href=\"/_/_app/immutable/chunks/hePW80VL.js\" rel",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_/_app/immutable/assets/svelte-french-toast.DZa4IRJe.css",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 303,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 23.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 24935137,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

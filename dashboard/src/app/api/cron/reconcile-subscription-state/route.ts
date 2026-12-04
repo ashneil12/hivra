@@ -14,6 +14,7 @@ const ROUTE = "/api/cron/reconcile-subscription-state";
 const MAX_REVIEW_ENTRIES = 25;
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 300;
 
 export async function GET(req: NextRequest) {
   const cronSecret = process.env.CRON_SECRET;

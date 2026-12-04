@@ -1,0 +1,145 @@
+{
+  "slug": "projectsend",
+  "checkedAt": "2026-12-02T21:55:45.970Z",
+  "gitSha": "0b7d560551348dcae3a87fd914a9a127ffa2c5f2",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "projectsend/projectsend is GPL-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "projectsend/projectsend",
+        "spdx_id": "GPL-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "lscr.io/linuxserver/projectsend:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "lscr.io/linuxserver/projectsend:latest",
+        "digest": "sha256:de254b02665885943935607c916885bace9faa3693d81ccf4bfaafdfe8aceb3c",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.3s",
+      "evidence": {
+        "container": "hivra-verify-projectsend-3pc16d",
+        "hostPort": 3702,
+        "image": "lscr.io/linuxserver/projectsend:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-projectsend-3pc16d",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3702:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-projectsend-3pc16d-config:/config",
+          "lscr.io/linuxserver/projectsend:latest"
+        ],
+        "pullStdout": "417f2ea62438: Verifying Checksum\n417f2ea62438: Download complete\nf50e986bc6a5: Verifying Checksum\nf50e986bc6a5: Download complete\n8deb288f338b: Verifying Checksum\n8deb288f338b: Download complete\n417f2ea62438: Pull complete\ne7e397f5ce20: Pull complete\n8deb288f338b: Pull complete\nf50e986bc6a5: Pull complete\nDigest: sha256:de254b02665885943935607c916885bace9faa3693d81ccf4bfaafdfe8aceb3c\nStatus: Downloaded newer image for lscr.io/linuxserver/projectsend:latest\nlscr.io/linuxserver/projectsend:latest\n",
+        "runStdout": "4e13d67341816cec4e5f695c49e05c579fd6121ae8dc983ebefc650495fd354e",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.3,
+          "attempts": 2
+        },
+        "memUsage": "87.22MiB / 7.747GiB",
+        "memBytes": 91456799
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-projectsend-3pc16d",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /install/make-config.php; form POST -> 200",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 55285,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "install/make-config.php"
+          },
+          {
+            "hop": 2,
+            "path": "/install/make-config.php",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/install/make-config.php",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n    <head>\n        <meta charset=\"utf-8\">\n        <meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n    \n        \n    <title>Install &raquo; ProjectSend</title>\n    <link rel=\"apple-touch-icon\" sizes=\"180x180\" href=\"../assets/img/favicon/apple-touch-icon.png\"><link rel=\"icon\" type=\"image/p",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/lib/jquery/jquery.min.js?v=3.6.1",
+          "status": 200
+        },
+        "formPost": {
+          "path": "/install/make-config.php",
+          "status": 200,
+          "location": null,
+          "bodyHead": "<!doctype html>\n<html lang=\"en\">\n    <head>\n        <meta charset=\"utf-8\">\n        <meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n    \n        \n    <title>Install &raquo; ProjectSend</title>\n    <link rel=\"apple-touch-icon\" sizes=\"180x180\" href=\"../assets/img/favicon/apple-touch-icon.png\"><link rel=\"icon\" type=\"image/p"
+        },
+        "loginProbe": {
+          "status": 302,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 87.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 91456799,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

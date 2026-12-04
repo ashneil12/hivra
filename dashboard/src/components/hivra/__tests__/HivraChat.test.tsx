@@ -11,15 +11,29 @@ Object.assign(globalThis, {
 import React from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import "@testing-library/jest-dom";
-import posthog from "posthog-js";
 
 import { CHAT_MARKDOWN_COMPONENTS, HivraChat } from "../HivraChat";
 import { EFFORT_POLL_MS } from "../chat/useBoxChatControls";
 import { AgentChatListSlotContext } from "../agent-shell/AgentChatListSlot";
 import { getBoxChatMeta, getBoxModel, getBoxRestrict, listBoxChatRuns, listBoxSessions, readBoxSession, setBoxModel, setBoxRestrict, stampAgentFirstUsage, updateAgentRuntime, AgentActionError, stopBoxChatRun, uploadBoxFile, wakeAgent } from "@/lib/hivra/agent-api";
 import { startAgentWelcomeRun } from "@/lib/hivra/agent-welcome";
+import { inspectChatReadiness } from "@/lib/hivra/chat-readiness";
+import { createChatWakeReadiness } from "@/lib/hivra/chat-wake-readiness";
+import { useChatReadiness } from "../useChatReadiness";
 import { clientLog } from "@/lib/client/logger";
 import { captureClient } from "@/lib/telemetry/posthog-client";
+
+let mockComposerInput: ((event: React.FormEvent<HTMLTextAreaElement>) => void) | undefined;
+jest.mock("../chat/ChatComposer", () => {
+  const actual: typeof import("../chat/ChatComposer") = jest.requireActual("../chat/ChatComposer");
+  return {
+    ...actual,
+    ChatComposer: (props: React.ComponentProps<typeof actual.ChatComposer>) => {
+      mockComposerInput = props.onInput;
+      return <actual.ChatComposer {...props} />;
+    },
+  };
+});
 
 jest.mock("@/lib/telemetry/posthog-client", () => ({
   captureClient: jest.fn(),
@@ -78,6 +92,8 @@ jest.mock("@/lib/hivra/agent-api", () => ({
   AgentActionError: jest.requireActual("@/lib/hivra/agent-api").AgentActionError,
   boxChatRunEventsUrl: (boxUrl: string, runId: string) => `${boxUrl}/api/chat/runs/${runId}/events`,
 }));
+
+jest.mock("@/lib/hivra/chat-readiness", () => ({ inspectChatReadiness: jest.fn() }));
 
 jest.mock("@/lib/hivra/agent-welcome", () => ({
   startAgentWelcomeRun: jest.fn(),
@@ -255,7 +271,7 @@ describe("HivraChat", () => {
   }
 
   function firstMessageCaptures() {
-    return (posthog.capture as jest.Mock).mock.calls.filter(
+    return (captureClient as jest.Mock).mock.calls.filter(
       ([event]) => event === "agent_first_message_sent"
     );
   }
@@ -770,6 +786,289 @@ describe("HivraChat", () => {
     afterEach(() => {
       if (previousFlag === undefined) delete process.env.NEXT_PUBLIC_HIVRA_AGENT_SLEEP;
       else process.env.NEXT_PUBLIC_HIVRA_AGENT_SLEEP = previousFlag;
+    });
+
+    it("retains a draft without passive wake and sends once after an explicit wake and readiness", async () => {
+      jest.useFakeTimers();
+      try {
+        window.localStorage.setItem("hivra:first-welcome:sleepdraft", "1");
+        (inspectChatReadiness as jest.Mock).mockResolvedValue("native_connected");
+        (wakeAgent as jest.Mock).mockResolvedValueOnce({ state: "waking" }).mockResolvedValueOnce({ state: "awake" });
+        const fetchMock = jest.fn().mockResolvedValue(chatResponse(goodReply()));
+        global.fetch = fetchMock as unknown as typeof fetch;
+        const chat = (guestPaused: boolean) => <HivraChat boxUrl="https://box.example.com" storageKey="sleep-draft" agentKind="codex" computerId="agent-1" guestPaused={guestPaused} />;
+        const { rerender } = render(chat(false));
+        const input = screen.getByRole("textbox");
+        fireEvent.change(input, { target: { value: "Keep my draft" } });
+        rerender(chat(true));
+        (listBoxSessions as jest.Mock).mockClear();
+        (listBoxChatRuns as jest.Mock).mockClear();
+        fireEvent.focus(window);
+        expect(input).toHaveValue("Keep my draft");
+        expect(listBoxSessions).not.toHaveBeenCalled();
+        expect(listBoxChatRuns).not.toHaveBeenCalled();
+        expect(wakeAgent).not.toHaveBeenCalled();
+        expect(fetchMock).not.toHaveBeenCalled();
+        await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Send message" })); });
+        expect(wakeAgent).toHaveBeenCalledWith("agent-1", expect.any(AbortSignal), "chat");
+        expect(fetchMock).not.toHaveBeenCalled();
+        await act(async () => { jest.advanceTimersByTime(1000); });
+        expect(await screen.findByText(/Back from my nap/)).toBeInTheDocument();
+        const posts = fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/api/chat"));
+        expect(posts).toHaveLength(1);
+        expect(JSON.parse(posts[0][1].body)).toMatchObject({ message: "Keep my draft", runId: expect.any(String) });
+        expect(inspectChatReadiness).toHaveBeenCalledWith("https://box.example.com", "codex", undefined);
+      } finally { jest.useRealTimers(); }
+    });
+
+    it("doesn't post when wake fails, keeps the draft and delivers once after the owner retries", async () => {
+      (wakeAgent as jest.Mock).mockResolvedValueOnce({ state: "failed", message: "No host headroom." }).mockResolvedValueOnce({ state: "awake" });
+      (inspectChatReadiness as jest.Mock).mockResolvedValue("native_connected");
+      const fetchMock = jest.fn().mockResolvedValue(chatResponse(goodReply()));
+      global.fetch = fetchMock as unknown as typeof fetch;
+      render(<HivraChat boxUrl="https://box.example.com" agentName="Atlas" agentKind="codex" computerId="agent-1" guestPaused />);
+      await sendMessage("Do not lose this");
+      expect(await screen.findByText(/No host headroom/)).toBeInTheDocument();
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(screen.getByRole("textbox")).toHaveValue("Do not lose this");
+      fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+      expect(await screen.findByText(/Back from my nap/)).toBeInTheDocument();
+      expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/api/chat"))).toHaveLength(1);
+    });
+
+    it("doesn't send if the owner leaves while a wake is pending", async () => {
+      let finishWake!: (value: { state: "awake" }) => void;
+      (wakeAgent as jest.Mock).mockReturnValue(new Promise((resolve) => { finishWake = resolve; }));
+      const fetchMock = jest.fn();
+      global.fetch = fetchMock as unknown as typeof fetch;
+      const { unmount } = render(<HivraChat boxUrl="https://box.example.com" agentName="Atlas" computerId="agent-1" guestPaused />);
+      await sendMessage("Do not send after leaving");
+      expect(wakeAgent).toHaveBeenCalledTimes(1);
+      const signal = (wakeAgent as jest.Mock).mock.calls[0][1] as AbortSignal;
+      unmount();
+      expect(signal.aborted).toBe(true);
+      await act(async () => { finishWake({ state: "awake" }); });
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("restores an unsubmitted draft on reopen without posting it", async () => {
+      (listBoxChatRuns as jest.Mock).mockResolvedValue([]);
+      const fetchMock = jest.fn();
+      global.fetch = fetchMock as unknown as typeof fetch;
+      window.localStorage.setItem("hivra_sessions_reopendraft", JSON.stringify([{
+        id: "stored-session", title: "Draft", messages: [], createdAt: 1, loaded: true,
+      }]));
+      window.localStorage.setItem("hivra_draft_reopendraft_stored-session", "Still a draft");
+      render(<HivraChat boxUrl="https://box.example.com" storageKey="reopen-draft" agentName="Atlas" computerId="agent-1" guestPaused={false} />);
+      expect(await screen.findByDisplayValue("Still a draft")).toBeInTheDocument();
+      expect(wakeAgent).not.toHaveBeenCalled();
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    const typingChat = (guestPaused = true, generation: number | null = 7) =>
+      <HivraChat boxUrl="https://box.example.com" storageKey="typing-wake" agentKind="codex" computerId="agent-1" guestPaused={guestPaused} typingWakeGeneration={generation ?? undefined} />;
+    function typeDraft(value: string, inputType = "insertText") {
+      const composer = screen.getByRole<HTMLTextAreaElement>("textbox");
+      fireEvent.change(composer, { target: { value } });
+      // jsdom cannot create a browser-trusted event; supply that event at the handler boundary.
+      mockComposerInput?.({ isTrusted: true, nativeEvent: { inputType }, currentTarget: composer } as unknown as React.FormEvent<HTMLTextAreaElement>);
+    }
+
+    it("waits for a visible owner chat and shares its one open wake and readiness with Send", async () => {
+      const visibility = jest.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+      let finishCheck!: (result: string) => void;
+      const readiness = new Promise((resolve) => { finishCheck = resolve; });
+      (inspectChatReadiness as jest.Mock).mockReturnValue(readiness);
+      (wakeAgent as jest.Mock).mockResolvedValue({ state: "awake" });
+      const fetchMock = jest.fn().mockResolvedValue(chatResponse(goodReply()));
+      global.fetch = fetchMock as unknown as typeof fetch;
+      const scope = createChatWakeReadiness();
+      try {
+        render(<HivraChat boxUrl="https://box.example.com" storageKey="open-wake" agentKind="codex" computerId="agent-1" guestPaused typingWakeGeneration={7} preWakeOnOpen wakeReadiness={scope} />);
+        expect(wakeAgent).not.toHaveBeenCalled();
+        visibility.mockReturnValue("visible");
+        await act(async () => {
+          fireEvent(document, new Event("visibilitychange"));
+          fireEvent(document, new Event("visibilitychange"));
+        });
+        expect(wakeAgent).toHaveBeenCalledTimes(1);
+        expect(wakeAgent).toHaveBeenCalledWith("agent-1", expect.any(AbortSignal), "chat-open");
+        expect(inspectChatReadiness).toHaveBeenCalledTimes(1);
+        expect(fetchMock).not.toHaveBeenCalled();
+        await act(async () => { typeDraft("Send after the same wake"); });
+        fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+        expect(wakeAgent).toHaveBeenCalledTimes(1);
+        expect(fetchMock).not.toHaveBeenCalled();
+        await act(async () => { finishCheck("native_connected"); });
+        expect(await screen.findByText(/Back from my nap/)).toBeInTheDocument();
+        expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/api/chat"))).toHaveLength(1);
+      } finally {
+        visibility.mockRestore();
+      }
+    });
+
+    it("wakes on the first trusted input after the chat pauses, before an owner row poll changes its generation", async () => {
+      (wakeAgent as jest.Mock).mockResolvedValue({ state: "awake" });
+      (inspectChatReadiness as jest.Mock).mockResolvedValue("provider_configured");
+      const { rerender } = render(typingChat(false, 6));
+      await act(async () => { typeDraft("H"); });
+      expect(wakeAgent).not.toHaveBeenCalled();
+      rerender(typingChat(true, 6));
+      await act(async () => { typeDraft("He"); });
+      expect(wakeAgent).toHaveBeenCalledTimes(1);
+      expect(wakeAgent).toHaveBeenCalledWith("agent-1", expect.any(AbortSignal), "chat-typing");
+    });
+
+    it("does not pre-wake on draft restoration, focus, synthetic input, paste or deletion", () => {
+      window.localStorage.setItem("hivra_sessions_typingwake", JSON.stringify([{
+        id: "stored-session", title: "Draft", messages: [], createdAt: 1, loaded: true,
+      }]));
+      window.localStorage.setItem("hivra_draft_typingwake_stored-session", "Saved draft");
+      render(typingChat());
+      const composer = screen.getByRole("textbox");
+      expect(composer).toHaveValue("Saved draft");
+      fireEvent.focus(composer);
+      fireEvent.keyDown(composer, { key: "a" });
+      fireEvent.input(composer, { inputType: "insertText", target: { value: "Synthetic" } });
+      typeDraft("Pasted", "insertFromPaste");
+      typeDraft("Paste", "deleteContentBackward");
+      expect(wakeAgent).not.toHaveBeenCalled();
+    });
+
+    it("starts one wake on typing, shares its pending readiness with Send, and only posts after readiness", async () => {
+      let finishCheck!: (result: string) => void;
+      const readiness = new Promise((resolve) => { finishCheck = resolve; });
+      (inspectChatReadiness as jest.Mock).mockReturnValue(readiness);
+      (wakeAgent as jest.Mock).mockResolvedValue({ state: "awake" });
+      const fetchMock = jest.fn().mockResolvedValue(chatResponse(goodReply()));
+      global.fetch = fetchMock as unknown as typeof fetch;
+      const { rerender } = render(typingChat());
+      await act(async () => { typeDraft("H"); typeDraft("Hello"); });
+      expect(wakeAgent).toHaveBeenCalledTimes(1);
+      expect(wakeAgent).toHaveBeenCalledWith("agent-1", expect.any(AbortSignal), "chat-typing");
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(inspectChatReadiness).toHaveBeenCalledTimes(1);
+      rerender(typingChat(false, null));
+      fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+      expect(fetchMock).not.toHaveBeenCalled();
+      await act(async () => { finishCheck("provider_configured"); });
+      expect(await screen.findByText(/Back from my nap/)).toBeInTheDocument();
+      expect(wakeAgent).toHaveBeenCalledTimes(1);
+      expect(inspectChatReadiness).toHaveBeenCalledTimes(1);
+      const posts = fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/api/chat"));
+      expect(posts).toHaveLength(1);
+      expect(JSON.parse(posts[0][1].body)).toMatchObject({ message: "Hello" });
+    });
+
+    it.each(["recovered", "auth refusal", "transport failure", "expired", "new sleep", "new credential", "ambiguous POST"])("coordinates the dashboard and Send: %s", async (scenario) => {
+      jest.useFakeTimers();
+      try {
+        const actual = jest.requireActual<typeof import("@/lib/hivra/chat-readiness")>("@/lib/hivra/chat-readiness");
+        jest.mocked(inspectChatReadiness).mockImplementation(actual.inspectChatReadiness);
+        const wake = deferred<{ state: "awake"; wakeMs: null }>();
+        jest.mocked(wakeAgent).mockReturnValue(wake.promise);
+        const retry = deferred<Response>();
+        const reads = jest.fn()
+          .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+          .mockReturnValueOnce(retry.promise);
+        const posts = jest.fn().mockImplementation(() => scenario === "ambiguous POST"
+          ? Promise.reject(new TypeError("Failed to fetch"))
+          : Promise.resolve(chatResponse(goodReply())));
+        global.fetch = jest.fn((url: string, options?: RequestInit) => {
+          if (url.endsWith("/api/login/status")) return reads(url, options);
+          if (url.endsWith("/api/chat")) return posts(url, options);
+          return Promise.reject(new TypeError("No run log in fixture"));
+        }) as unknown as typeof fetch;
+        const initial = createChatWakeReadiness();
+        function OwnerRow({ awake, scope, token }: { awake: boolean; scope: typeof initial; token: string }) {
+          const readiness = useChatReadiness("agent-1", awake ? "running" : undefined, "https://box.example.com", "claude-code", token, awake ? 1 : 0, scope);
+          return <>
+            <output aria-label="Owner readiness">{readiness ?? "checking"}</output>
+            <HivraChat boxUrl="https://box.example.com" storageKey="typing-wake" agentKind="claude" computerId="agent-1"
+              guestPaused={readiness !== "native_connected"} typingWakeGeneration={awake ? 9 : 7} wakeReadiness={scope} token={token} />
+          </>;
+        }
+        const { rerender } = render(<OwnerRow awake={false} scope={initial} token="fixture" />);
+        await act(async () => { typeDraft("Hello"); });
+        if (scenario !== "ambiguous POST") fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+        rerender(<OwnerRow awake scope={initial} token="fixture" />);
+        expect(reads).not.toHaveBeenCalled();
+        await act(async () => { wake.resolve({ state: "awake", wakeMs: null }); });
+        expect(reads).toHaveBeenCalledTimes(1);
+        expect(posts).not.toHaveBeenCalled();
+        await act(async () => { await jest.advanceTimersByTimeAsync(1000); });
+        expect(reads).toHaveBeenCalledTimes(2);
+        expect(posts).not.toHaveBeenCalled();
+        if (scenario === "new sleep" || scenario === "new credential") {
+          rerender(<OwnerRow awake={false} scope={createChatWakeReadiness()} token={scenario === "new credential" ? "replacement" : "fixture"} />);
+        }
+        await act(async () => {
+          if (scenario === "expired") await jest.advanceTimersByTimeAsync(10000);
+          if (scenario === "transport failure") retry.reject(new TypeError("Failed to fetch again"));
+          else retry.resolve({ ok: scenario !== "auth refusal", status: scenario === "auth refusal" ? 401 : 200, json: async () => ({ loggedIn: true }) } as Response);
+          await jest.advanceTimersByTimeAsync(1000);
+        });
+        if (scenario === "ambiguous POST") {
+          expect(posts).not.toHaveBeenCalled();
+          fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+          await act(async () => { await jest.advanceTimersByTimeAsync(5000); });
+        }
+        const admitted = scenario === "recovered" || scenario === "ambiguous POST";
+        expect(posts).toHaveBeenCalledTimes(admitted ? 1 : 0);
+        expect(wakeAgent).toHaveBeenCalledTimes(1);
+        expect(reads).toHaveBeenCalledTimes(2);
+        if (admitted) {
+          expect(screen.getByLabelText("Owner readiness")).toHaveTextContent("native_connected");
+          expect(JSON.parse(posts.mock.calls[0][1].body)).toMatchObject({ message: "Hello", runId: expect.any(String) });
+        }
+      } finally { jest.useRealTimers(); }
+    });
+
+    it("does not keep retrying a failed typing wake and leaves an explicit Send retry available", async () => {
+      (wakeAgent as jest.Mock).mockResolvedValueOnce({ state: "failed", message: "No host headroom." }).mockResolvedValueOnce({ state: "awake" });
+      (inspectChatReadiness as jest.Mock).mockResolvedValue("native_connected");
+      const fetchMock = jest.fn().mockResolvedValue(chatResponse(goodReply()));
+      global.fetch = fetchMock as unknown as typeof fetch;
+      render(typingChat());
+      await act(async () => { typeDraft("H"); });
+      typeDraft("Hello");
+      expect(screen.getByRole("textbox")).toHaveValue("Hello");
+      expect(wakeAgent).toHaveBeenCalledTimes(1);
+      expect(fetchMock).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+      expect(await screen.findByText(/Back from my nap/)).toBeInTheDocument();
+      expect(wakeAgent).toHaveBeenNthCalledWith(2, "agent-1", expect.any(AbortSignal), "chat");
+    });
+
+    it("does not reuse typing readiness from an older sleep generation", async () => {
+      (wakeAgent as jest.Mock).mockResolvedValue({ state: "awake" });
+      (inspectChatReadiness as jest.Mock).mockResolvedValue("native_connected");
+      const fetchMock = jest.fn().mockResolvedValue(chatResponse(goodReply()));
+      global.fetch = fetchMock as unknown as typeof fetch;
+      const { rerender } = render(typingChat());
+      await act(async () => { typeDraft("Hello"); });
+      expect(inspectChatReadiness).toHaveBeenCalledTimes(1);
+      rerender(typingChat(true, 9));
+      fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+      expect(await screen.findByText(/Back from my nap/)).toBeInTheDocument();
+      expect(wakeAgent).toHaveBeenNthCalledWith(2, "agent-1", expect.any(AbortSignal), "chat");
+      expect(inspectChatReadiness).toHaveBeenCalledTimes(2);
+    });
+
+    it("cancels a shared typing wake when the owner stops their pending send", async () => {
+      let finishWake!: (value: { state: "awake" }) => void;
+      (wakeAgent as jest.Mock).mockReturnValue(new Promise((resolve) => { finishWake = resolve; }));
+      const fetchMock = jest.fn();
+      global.fetch = fetchMock as unknown as typeof fetch;
+      render(typingChat());
+      typeDraft("Do not send");
+      fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+      const signal = (wakeAgent as jest.Mock).mock.calls[0][1] as AbortSignal;
+      fireEvent.click(screen.getByRole("button", { name: "Stop response" }));
+      expect(signal.aborted).toBe(true);
+      await act(async () => { finishWake({ state: "awake" }); });
+      expect(wakeAgent).toHaveBeenCalledTimes(1);
+      expect(fetchMock).not.toHaveBeenCalled();
     });
 
     it("wakes it after a network failure and sends the same message again", async () => {

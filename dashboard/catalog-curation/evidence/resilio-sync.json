@@ -1,0 +1,146 @@
+{
+  "slug": "resilio-sync",
+  "checkedAt": "2026-12-01T04:21:53.957Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "linuxserver/docker-resilio-sync is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "linuxserver/docker-resilio-sync",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "lscr.io/linuxserver/resilio-sync:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "lscr.io/linuxserver/resilio-sync:latest",
+        "digest": "sha256:338656e4d16b6ed3840dd3f24ef9c92726bd798de44a5fff633d3ccdba52c155",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-resilio-sync-157brz",
+        "hostPort": 3384,
+        "image": "lscr.io/linuxserver/resilio-sync:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-resilio-sync-157brz",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3384:8888",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-resilio-sync-157brz-config:/config",
+          "-v",
+          "hivra-verify-resilio-sync-157brz-downloads:/downloads",
+          "-v",
+          "hivra-verify-resilio-sync-157brz-data:/sync",
+          "lscr.io/linuxserver/resilio-sync:latest"
+        ],
+        "pullStdout": "6c9078df4a: Verifying Checksum\nb16c9078df4a: Download complete\n3df95e64379c: Verifying Checksum\n3df95e64379c: Download complete\n6991726eacaa: Verifying Checksum\n6991726eacaa: Download complete\n6991726eacaa: Pull complete\n3df95e64379c: Pull complete\n36c3ab39b23b: Pull complete\nb16c9078df4a: Pull complete\nDigest: sha256:338656e4d16b6ed3840dd3f24ef9c92726bd798de44a5fff633d3ccdba52c155\nStatus: Downloaded newer image for lscr.io/linuxserver/resilio-sync:latest\nlscr.io/linuxserver/resilio-sync:latest\n",
+        "runStdout": "c722a3c47c505b931679fe683d1b6fac4057cc61997ed57d6a8f48040e82343a",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "17.76MiB / 7.652GiB",
+        "memBytes": 18622710
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-resilio-sync-157brz",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 301 / -> 200 /gui/",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 64037,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 301,
+            "location": "/gui/"
+          },
+          {
+            "hop": 2,
+            "path": "/gui/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/gui/",
+        "bodyHead": "<!DOCTYPE html>\n<html>\n\t<head>\n\t\t<title>Sync</title>\n\t\t<meta http-equiv=\"Content-Type\" content=\"text/html; charset=utf-8\" />\n\t\t<meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\"/>\n\t\t<link rel=\"shortcut icon\" href=\"favicon.ico?v=2\" />\n\n\t\t<script type=\"text/javascript\" src=\"locales/en.2025-10-28.js\"></script>\n\t\t<script type=\"text/javascript\" src=\"js/app.2025-10-28.js\"></script>\n\n\t\t<link rel=\"icon\"",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/gui/locales/en.2025-10-28.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 400,
+          "bodyHead": "\r\ninvalid request"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 17.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 18622710,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

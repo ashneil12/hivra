@@ -13,7 +13,7 @@
 
 import { useEffect } from "react";
 import { CalendarClock, Database, Globe, Layers, Lock } from "lucide-react";
-import posthog from "posthog-js";
+import { captureClient } from "@/lib/telemetry/posthog-client";
 
 import { BillingDialog, billingDialogStyles as styles } from "@/components/billing/BillingDialog";
 import { PLANS, formatPrice } from "@/lib/subscription";
@@ -53,7 +53,7 @@ const FEATURE_CONTENT: Record<PaywallFeature, {
   agents: {
     icon: <Layers size={18} />,
     title: "Run a fleet of agents",
-    body: "The free account includes one agent on your own computer. A paid plan runs three at once, each with its own memory, tools, and job. Real work happening in parallel while you sleep.",
+    body: `The free account includes one agent on your own computer. A paid plan runs up to ${PLANS.operator.maxAgents} pooled agents at once, each with its own memory, tools, and job. Real work happening in parallel while you sleep.`,
     example: "e.g. one agent triaging your inbox, one tracking competitors, one shipping code, all at the same time.",
   },
   generic: {
@@ -66,7 +66,7 @@ const FEATURE_CONTENT: Record<PaywallFeature, {
 
 function capture(event: string, properties: Record<string, unknown>) {
   try {
-    posthog.capture(event, properties);
+    captureClient(event, properties);
   } catch {
     // Funnel observability must never break the paywall surface itself.
   }

@@ -20,6 +20,7 @@ function resolveSiteHost(): string {
 }
 
 const selfHostAuthEnabled = process.env.HIVRA_AUTH_MODE?.trim().toLowerCase() === "local";
+const standaloneBuild = process.env.HIVRA_STANDALONE_BUILD === "1";
 
 const selfHostOperationalSecretKeys = new Set([
   // Named access is part of the self-hosted deployment contract. These values
@@ -109,12 +110,14 @@ const nextConfig: NextConfig = {
   // in the full npm typecheck, not in the production build's compiler graph.
   typescript: {
     tsconfigPath: process.env.NODE_ENV === "production" ? "tsconfig.build.json" : "tsconfig.json",
+    ...(standaloneBuild ? { ignoreBuildErrors: true } : {}),
   },
+  ...(standaloneBuild ? { output: "standalone" as const } : {}),
   env: {
     NEXT_PUBLIC_BUILD_GENERATED_AT: buildGeneratedAt,
     NEXT_PUBLIC_HIVRA_AUTH_MODE: selfHostAuthEnabled ? "local" : "hosted",
   },
-  distDir: process.env.VERCEL ? ".next" : ".next.nosync", // Prevent iCloud Drive thrashing locally
+  distDir: process.env.VERCEL || standaloneBuild ? ".next" : ".next.nosync", // Prevent iCloud Drive thrashing locally
   trailingSlash: false,
   // Keep Next's default list and add the AI crawlers (src/lib/ai-crawlers.ts).
   // Setting this option replaces the default, so it must extend it.
@@ -210,20 +213,16 @@ const nextConfig: NextConfig = {
     // included: the operator route, the convergence cron, and the operator
     // desktop prepare (it syncs the Canary bundle first). Without these,
     // tracing ships a partial bundle with no dotfile and every sync fails.
-    "/api/ops/hivra/remote-desktop-guest": [
-      "./provisioner/**/*",
-      "./provisioner/.gitignore",
-    ],
-    "/api/ops/hivra/provisioner-bundle": [
-      "./provisioner/**/*",
-      "./provisioner/.gitignore",
-    ],
     "/api/cron/sync-managed-provisioner-bundles": [
       "./provisioner/**/*",
       "./provisioner/.gitignore",
     ],
     // The attach worker sends the pinned staging and lifecycle programs.
     "/api/cron/progress-agent-attachments": [
+      "./provisioner/**/*",
+      "./provisioner/.gitignore",
+    ],
+    "/api/hivra/agents/*/remote-desktop": [
       "./provisioner/**/*",
       "./provisioner/.gitignore",
     ],
@@ -238,27 +237,6 @@ const nextConfig: NextConfig = {
     "/api/infrastructure/home-connector/install": ["./bootstrap/home-connector/*"],
     // The local bridge's installer carries the bridge program and the connector module it imports.
     "/api/hivra/bridge/install": ["./bootstrap/local-bridge/*"],
-    // The four documents the token geo-policy applies to are not public files:
-    // each handler reads its full and token-free copy, staged by
-    // scripts/stage-litepaper.mjs, and picks one by the viewer's country
-    // (src/lib/compliance/token-geo-documents.ts). A handler without its files
-    // answers 500, so each one must carry them.
-    "/LITEPAPER.md": [
-      "./.generated/litepaper/full/LITEPAPER.md",
-      "./.generated/litepaper/restricted/LITEPAPER.md",
-    ],
-    "/WHITEPAPER.md": [
-      "./.generated/litepaper/full/WHITEPAPER.md",
-      "./.generated/litepaper/restricted/WHITEPAPER.md",
-    ],
-    "/TOKENOMICS.md": [
-      "./.generated/litepaper/full/TOKENOMICS.md",
-      "./.generated/litepaper/restricted/TOKENOMICS.md",
-    ],
-    "/docs/litepaper/index.html": [
-      "./.generated/litepaper/full/litepaper.html",
-      "./.generated/litepaper/restricted/litepaper.html",
-    ],
   },
   async redirects() {
     return [

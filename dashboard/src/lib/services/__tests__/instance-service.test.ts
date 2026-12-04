@@ -7201,16 +7201,24 @@ describe("InstanceService.createInstance host capacity", () => {
       }
       if (table === "hermes_instances") {
         const nots: Array<[string, string]> = [];
+        const isChecks: Array<[string, unknown]> = [];
         let hostScoped = false;
         const builder: Record<string, unknown> = {};
         const resolveRows = () => {
           if (!hostScoped) return { data: [], count: 0, error: null };
           siblingReads += 1;
-          return { data: applyNots(nots), error: null };
+          const filtered = applyNots(nots).filter((row) =>
+            isChecks.every(([column, value]) => ((row as Record<string, unknown>)[column] ?? null) === value)
+          );
+          return { data: filtered, error: null };
         };
         builder.select = jest.fn(() => builder);
         builder.eq = jest.fn((column: string) => {
           if (column === "host_id") hostScoped = true;
+          return builder;
+        });
+        builder.is = jest.fn((column: string, value: unknown) => {
+          isChecks.push([column, value]);
           return builder;
         });
         builder.not = jest.fn((column: string, _op: string, list: string) => {

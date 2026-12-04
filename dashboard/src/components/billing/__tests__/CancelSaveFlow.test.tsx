@@ -1,4 +1,5 @@
 /** @jest-environment jsdom */
+import { flushPostHogQueue } from "@/lib/telemetry/posthog-client";
 import "@testing-library/jest-dom";
 import { render, screen, fireEvent } from "@testing-library/react";
 import posthog from "posthog-js";
@@ -16,6 +17,7 @@ describe("CancelSaveFlow", () => {
   let fetchMock: jest.Mock;
 
   beforeEach(() => {
+    flushPostHogQueue(posthog as never);
     jest.clearAllMocks();
     fetchMock = jest.fn().mockResolvedValue({ ok: true });
     global.fetch = fetchMock as unknown as typeof fetch;
@@ -116,7 +118,7 @@ describe("CancelSaveFlow", () => {
     );
   });
 
-  it.each([["command"], ["free"], [null], ["not-a-plan"]])(
+  it.each([["free"], [null], ["not-a-plan"]])(
     "makes no yearly offer for plan %p, which has no yearly price",
     (plan) => {
       const { onCancelAnyway } = renderFlow({ plan });
@@ -131,7 +133,7 @@ describe("CancelSaveFlow", () => {
   it("computes yearly offer prices from PLANS", () => {
     expect(yearlyOfferPrices("operator")).toEqual({ planName: "Pro", monthly: 999, yearly: 7900, savingsPct: 34 });
     expect(yearlyOfferPrices("fleet")).toEqual({ planName: "Power", monthly: 1999, yearly: 14900, savingsPct: 38 });
-    expect(yearlyOfferPrices("command")).toBeNull();
+    expect(yearlyOfferPrices("command")).toEqual({ planName: "Command", monthly: 9900, yearly: 95000, savingsPct: 20 });
     expect(yearlyOfferPrices("toString")).toBeNull();
   });
 

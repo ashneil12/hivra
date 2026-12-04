@@ -3,10 +3,11 @@
 // computer. The sidebar doesn't list them, so ⌘K reads that list when opened.
 
 import '@testing-library/jest-dom';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import { DashboardResourceSwitcher } from '../DashboardResourceSwitcher';
 import type { DashboardResource } from '../dashboard-resources';
+import { recordVisit } from '@/lib/workspace/recents';
 import { resetResourceInventory } from '@/lib/workspace/resource-inventory';
 
 
@@ -28,7 +29,7 @@ beforeEach(() => {
   window.localStorage.clear();
   resetResourceInventory();
   global.fetch = jest.fn(async (url: RequestInfo | URL) => {
-    expect(String(url)).toBe('/api/hivra/attached-agents');
+    expect(String(url)).toBe('/api/hivra/attached-agents?summary=1');
     return { ok: true, status: 200, json: async () => ({ success: true, data: { enabled: true, agents: [
       { id: '77777777-7777-4777-8777-777777777777', phase: 'attached', agentName: 'Codex', computerId: COMPUTER_ID, computerName: 'MY_UBUNTU_DESKTOP', computerStatus: 'running' },
     ] } }) } as Response;
@@ -52,4 +53,22 @@ it('lists an agent added to a computer right after that computer, opening its Ch
   expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({
     uid: 'a-77777777-7777-4777-8777-777777777777', href: `/dashboard/agent/${COMPUTER_ID}?tab=chat`,
   }));
+});
+
+it('shows landing-surface scent on Recent items and triggers onPrefetch on hover and focus', () => {
+  recordVisit(computer.uid, 'desktop', { now: 1_000 });
+  recordVisit(agent.uid, 'box', { now: 2_000 });
+  const onPrefetch = jest.fn();
+  render(<DashboardResourceSwitcher resources={[agent, computer, other]} loading={false} errors={{ hermes: null, hivra: null }}
+    onSelect={jest.fn()} onPrefetch={onPrefetch} onClose={jest.fn()} onRefresh={jest.fn()} />);
+
+  const recentGroup = screen.getByRole('group', { name: 'Recent' });
+  const [recentAgent, recentComputer] = within(recentGroup).getAllByRole('option');
+  expect(recentAgent).toHaveTextContent('Computer › Terminal');
+  expect(recentComputer).toHaveTextContent('Desktop');
+
+  fireEvent.mouseEnter(recentAgent);
+  fireEvent.focus(recentComputer);
+  expect(onPrefetch).toHaveBeenCalledWith(agent);
+  expect(onPrefetch).toHaveBeenCalledWith(computer);
 });

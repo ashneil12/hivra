@@ -1,0 +1,887 @@
+import readline from "node:readline";
+
+import { loadCliConfig, loadOrCreateHostIdentity } from "./config.mjs";
+import { runDoctor } from "./doctor.mjs";
+import { detectTailnetStatus } from "./tailnet.mjs";
+import { HubClient } from "./hub-client.mjs";
+import { collectLocalCapabilities, discoverLanHosts } from "./lan-discovery.mjs";
+import { planPowerPolicy } from "./power-policy.mjs";
+import { pickNonCollidingSubnet, planAgentSubnet } from "./sandbox-network.mjs";
+
+const PROTOCOL_VERSION = "2024-11-05";
+const SERVER_INFO = {
+  name: "hivra-hub",
+  version: "0.1.0",
+};
+
+export const MCP_TOOLS = [
+  {
+    name: "hivra_status",
+    description: "Inspect the local Hivra CLI hub connection, local machine hardware capabilities, and Host Mode identity.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "hivra_discover_lan_hosts",
+    description: "Scan the local Wi-Fi/LAN for nearby laptops and home servers running Hivra Host Mode.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        timeoutMs: { type: "number", description: "UDP discovery timeout in milliseconds (default 2000)." },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_host_power_plan",
+    description: "Return the OS-specific lid-closed, plugged-in, low-power awake commands for turning this machine into a Hivra Host without executing them.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        platform: { type: "string", enum: ["win32", "darwin", "linux"] },
+        lidClosed: { type: "boolean" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_pair_lan_host",
+    description: "Pair a discovered LAN Hivra Host into the configured Hivra Hub using its 6-to-8 character pairing code.",
+    inputSchema: {
+      type: "object",
+      required: ["address", "pairingCode"],
+      properties: {
+        address: { type: "string", description: "Private LAN IPv4 address of the discovered host." },
+        port: { type: "number", description: "Host daemon HTTP port (default 41235)." },
+        pairingCode: { type: "string", description: "Pairing code displayed on the host machine." },
+        name: { type: "string", description: "Optional friendly host name." },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_list_hosts",
+    description: "List all registered cloud providers, Linux/Proxmox servers, and paired Home/LAN hosts in Hivra.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "hivra_list_targets",
+    description: "List ready deployment targets across connected Hivra hosts.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "hivra_list_computers",
+    description: "List both Hivra Cloud computers and paired home laptops available to this account.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "hivra_exec_on_host",
+    description:
+      "Run a shell command on a paired home laptop or spare-laptop Hivra Host over outbound HTTPS and return stdout, stderr, and exit code.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        host: { type: "string", description: "Paired host name, nodeId, or UUID" },
+        command: { type: "string", description: "Shell command to execute on the host" },
+        cwd: { type: "string", description: "Optional working directory on the host" },
+        timeoutSeconds: { type: "number", description: "Timeout in seconds (5-300, default 60)" },
+        secretsEnv: { type: "string", description: "Optional Fleet Secrets environment to inject server-side (zero-disk)" },
+        projectSlug: { type: "string", description: "Optional Fleet project slug for scoped secret overrides" },
+      },
+      required: ["host", "command"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_launch_computer",
+    description:
+      "Spin up a new on-demand Hivra Cloud gVisor Linux Sandbox (or agent computer) with idempotent launchRequestId support so coding agents can isolate builds, tests, or subagent tasks.",
+    inputSchema: {
+      type: "object",
+      required: ["name"],
+      properties: {
+        name: { type: "string", description: "Friendly name for the sandbox/computer (1-60 chars)." },
+        type: {
+          type: "string",
+          enum: ["linux-terminal", "claude-code", "codex", "hermes", "openclaw", "agent-zero", "aeon"],
+          description: "Computer or agent type (default: linux-terminal gVisor sandbox).",
+        },
+        cpu: { type: "number", description: "vCPU count (0.5-32, default 2)." },
+        ram: { type: "number", description: "RAM in GB (1-128, default 4)." },
+        targetId: { type: "string", description: "Optional self-managed gVisor target UUID." },
+        launchRequestId: { type: "string", description: "Optional idempotency UUID." },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_computer_lifecycle",
+    description:
+      "Inspect, start, stop, resize, or delete a Hivra Cloud gVisor sandbox or computer by name or UUID.",
+    inputSchema: {
+      type: "object",
+      required: ["computer", "action"],
+      properties: {
+        computer: { type: "string", description: "Cloud computer name or UUID." },
+        action: { type: "string", enum: ["inspect", "start", "stop", "resize", "delete"] },
+        cpu: { type: "number", description: "New vCPU count (only for resize)." },
+        ramGb: { type: "number", description: "New RAM in GB (only for resize)." },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_exec_on_computer",
+    description:
+      "Run a command inside a Hivra Cloud gVisor computer by computer name or ID and return stdout, stderr, and exit status.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        computer: { type: "string", description: "Cloud computer name or UUID" },
+        command: { type: "string", description: "Shell command string to run via /bin/sh -lc (alternative to argv)" },
+        argv: {
+          type: "array",
+          items: { type: "string" },
+          description: "Exact argv array to execute (alternative to command)",
+        },
+      },
+      required: ["computer"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_read_host_file",
+    description:
+      "Read a file (up to 256 KB, binary-safe base64) from a paired home laptop Hivra Host respecting its workspace root jail.",
+    inputSchema: {
+      type: "object",
+      required: ["host", "path"],
+      properties: {
+        host: { type: "string", description: "Paired host name, nodeId, or UUID." },
+        path: { type: "string", description: "File path relative to workspaceRoot (or absolute when unjailed)." },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_write_host_file",
+    description:
+      "Write a file atomically (up to 256 KB, UTF-8 text or base64) to a paired home laptop Hivra Host respecting its workspace root jail.",
+    inputSchema: {
+      type: "object",
+      required: ["host", "path"],
+      properties: {
+        host: { type: "string", description: "Paired host name, nodeId, or UUID." },
+        path: { type: "string", description: "Destination path on the host." },
+        content: { type: "string", description: "UTF-8 file content (alternative to contentBase64)." },
+        contentBase64: { type: "string", description: "Base64-encoded binary content (alternative to content)." },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_start_host_job",
+    description:
+      "Start a non-blocking async background job (build, test suite, dev server, or subagent) on a paired Hivra Host and return its jobId immediately.",
+    inputSchema: {
+      type: "object",
+      required: ["host", "command"],
+      properties: {
+        host: { type: "string", description: "Paired host name, nodeId, or UUID." },
+        command: { type: "string", description: "Shell command to run in the background." },
+        cwd: { type: "string", description: "Optional working directory (jailed if workspaceRoot is set)." },
+        envVarNames: {
+          type: "array",
+          items: { type: "string" },
+          description: "Optional local environment variable names to forward safely without putting secrets into prompts.",
+        },
+        secretsEnv: { type: "string", description: "Optional Fleet Secrets environment to inject server-side into this background job." },
+        projectSlug: { type: "string", description: "Optional Fleet project slug for scoped secret overrides." },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_host_jobs",
+    description:
+      "List background jobs, tail job logs, or kill a running process group on a paired Hivra Host.",
+    inputSchema: {
+      type: "object",
+      required: ["host", "action"],
+      properties: {
+        host: { type: "string", description: "Paired host name, nodeId, or UUID." },
+        action: { type: "string", enum: ["list", "logs", "kill"] },
+        jobId: { type: "string", description: "Required for logs and kill actions." },
+        tailLines: { type: "number", description: "Optional tail line count for logs (default 200)." },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_list_cli_keys",
+    description:
+      "List active connected CLI and coding-agent hub keys, their scopes, and last-used timestamps (or revoke one by ID).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        revokeId: { type: "string", description: "Optional key UUID to revoke immediately." },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_capture_host_screen",
+    description:
+      "Capture a live desktop screen frame or inspect desktop streaming availability on a paired Hivra Host.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        host: { type: "string", description: "Paired host name, nodeId, or UUID" },
+      },
+      required: ["host"],
+    },
+  },
+  {
+    name: "hivra_host_isolation_plan",
+    description:
+      "Plan a dedicated Docker agent subnet (auto-avoiding LAN CIDR collisions) and LAN-egress firewall isolation commands for a spare-laptop Hivra Host without executing them.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        subnetCidr: { type: "string", description: "Optional RFC1918 /24 subnet CIDR (e.g. 10.240.42.0/24)." },
+        egressPolicy: { type: "string", enum: ["internet-no-lan", "offline", "lan-allowed"] },
+        platform: { type: "string", enum: ["linux", "darwin", "win32"] },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_update_host_policy",
+    description:
+      "Update security, isolation, subnet, egress, workspace jail, or remote-access settings on a paired home laptop Hivra Host.",
+    inputSchema: {
+      type: "object",
+      required: ["host"],
+      properties: {
+        host: { type: "string", description: "Paired host name, nodeId, or UUID." },
+        allowAgents: { type: "boolean" },
+        allowRemoteCommands: { type: "boolean" },
+        allowScreenStream: { type: "boolean" },
+        lanDiscoverable: { type: "boolean" },
+        agentIsolationMode: { type: "string", enum: ["host", "docker-subnet"] },
+        agentSubnetCidr: { type: "string", description: "RFC1918 /24 subnet CIDR (e.g. 10.240.42.0/24)." },
+        agentEgressPolicy: { type: "string", enum: ["internet-no-lan", "offline", "lan-allowed"] },
+        workspaceRoot: { type: "string", description: "Optional workspace jail directory path (empty string clears)." },
+        maxAgentCpu: { type: "number" },
+        maxAgentMemoryGb: { type: "number" },
+        machineRole: { type: "string", enum: ["general", "main-hub", "cloud-overflow", "sync-peer", "jump-point", "nas-storage"] },
+        roleTags: { type: "array", items: { type: "string" } },
+        nasMountPoint: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_doctor",
+    description:
+      "Run end-to-end diagnostics checking Hivra Hub auth and active scopes, cloud & paired-host fleet readiness, 6 coding-agent MCP configs, Docker agent subnet health, and local GPU/Ollama/LM Studio/vLLM runtimes.",
+    inputSchema: {
+      type: "object",
+      properties: {},
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_list_host_services",
+    description:
+      "Discover listening local TCP services and dev/AI servers (Ollama, LM Studio, vLLM, Next.js, Vite, Postgres, Redis) on a paired Hivra Host.",
+    inputSchema: {
+      type: "object",
+      required: ["host"],
+      properties: {
+        host: { type: "string", description: "Paired host name, nodeId, or UUID." },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_manage_project_sync",
+    description:
+      "Manage shared project folders synced across your fleet computers via Mutagen (list, create, sync_now, status, pause, resume, delete).",
+    inputSchema: {
+      type: "object",
+      required: ["action"],
+      properties: {
+        action: { type: "string", enum: ["list", "create", "sync_now", "status", "pause", "resume", "delete"] },
+        projectId: { type: "string" },
+        name: { type: "string" },
+        slug: { type: "string" },
+        alphaHost: { type: "string", description: "Primary host name or ID." },
+        alphaPath: { type: "string" },
+        peerTargets: { type: "array", items: { type: "string" } },
+        syncMode: { type: "string", enum: ["two-way-safe", "two-way-resolved", "one-way-replica"] },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_manage_preview_links",
+    description:
+      "Inspect local Tailscale tailnet status and manage authenticated private preview links for local ports on paired Hivra Hosts.",
+    inputSchema: {
+      type: "object",
+      required: ["action"],
+      properties: {
+        action: { type: "string", enum: ["tailnet_status", "list", "create", "delete"] },
+        host: { type: "string" },
+        label: { type: "string" },
+        slug: { type: "string" },
+        targetPort: { type: "number" },
+        accessMode: { type: "string", enum: ["owner-only", "tailnet-direct"] },
+        previewId: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_fleet_models",
+    description:
+      "Inspect the pooled Fleet Model Gateway accounts & failover cooldowns, register a local Ollama/vLLM host into the pool, or send a routed chat completion.",
+    inputSchema: {
+      type: "object",
+      required: ["action"],
+      properties: {
+        action: { type: "string", enum: ["list", "add_local_host", "complete"] },
+        label: { type: "string" },
+        provider: { type: "string", enum: ["ollama-host", "vllm-host"] },
+        host: { type: "string" },
+        models: { type: "array", items: { type: "string" } },
+        model: { type: "string" },
+        prompt: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_manage_fleet_secrets",
+    description:
+      "Audit encrypted Fleet Secrets metadata (never returns raw secret values to model context) or delete a secret. Pass secretsEnv to hivra_dispatch_fleet_task or hivra_exec_on_host for zero-disk server-side injection.",
+    inputSchema: {
+      type: "object",
+      required: ["action"],
+      properties: {
+        action: { type: "string", enum: ["list", "delete"] },
+        secretId: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_dispatch_fleet_task",
+    description:
+      "Smart Fleet OS dispatcher & services board: inspect pinned network services/NAS shares, check health, or dispatch a workload to the best matching online host (role/GPU/RAM) with automatic Hivra Cloud overflow when laptops are offline.",
+    inputSchema: {
+      type: "object",
+      required: ["action"],
+      properties: {
+        action: { type: "string", enum: ["dispatch", "list_services", "pin_service", "check_service", "delete_service"] },
+        command: { type: "string" },
+        cwd: { type: "string" },
+        preferredRole: { type: "string", enum: ["general", "main-hub", "cloud-overflow", "sync-peer", "jump-point", "nas-storage"] },
+        requireGpu: { type: "boolean" },
+        minMemoryGb: { type: "number" },
+        allowCloudOverflow: { type: "boolean" },
+        secretsEnv: { type: "string" },
+        projectSlug: { type: "string" },
+        host: { type: "string" },
+        name: { type: "string" },
+        kind: { type: "string", enum: ["service", "nas-share", "runner", "dashboard", "database", "model-server"] },
+        port: { type: "number" },
+        healthPath: { type: "string" },
+        shareUri: { type: "string" },
+        mountPoint: { type: "string" },
+        serviceId: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_connect_hetzner",
+    description: "Connect a Hetzner Cloud project API token read from a local environment variable name (never pass raw tokens in tool arguments).",
+    inputSchema: {
+      type: "object",
+      required: ["name", "tokenEnvVar"],
+      properties: {
+        name: { type: "string", description: "Display name for the Hetzner connection." },
+        tokenEnvVar: { type: "string", description: "Environment variable name holding the Hetzner API token." },
+      },
+      additionalProperties: false,
+    },
+  },
+];
+
+function toolResult(payload, isError = false) {
+  return {
+    content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],
+    ...(isError ? { isError: true } : {}),
+  };
+}
+
+export async function callHubTool(
+  name,
+  args = {},
+  { cliDir, fetchImpl = globalThis.fetch, discoverImpl = discoverLanHosts } = {},
+) {
+  const client = new HubClient({ cliDir, fetchImpl });
+
+  try {
+    switch (name) {
+      case "hivra_status": {
+        const cfg = loadCliConfig(cliDir);
+        const identity = loadOrCreateHostIdentity({ cliDir });
+        let hubHealth = null;
+        if (cfg.url) {
+          try {
+            hubHealth = await client.health();
+          } catch (error) {
+            hubHealth = { status: "unreachable", error: error instanceof Error ? error.message : String(error) };
+          }
+        }
+        return toolResult({
+          hub: { url: cfg.url, authenticated: Boolean(cfg.token), email: cfg.email, health: hubHealth },
+          localHost: {
+            nodeId: identity.nodeId,
+            name: identity.name,
+            pairedHubUrl: identity.pairedHubUrl,
+            capabilities: collectLocalCapabilities(),
+          },
+        });
+      }
+
+      case "hivra_discover_lan_hosts": {
+        const timeoutMs = typeof args?.timeoutMs === "number" ? args.timeoutMs : 2000;
+        const hosts = await discoverImpl({ timeoutMs });
+        return toolResult({ count: hosts.length, hosts });
+      }
+
+      case "hivra_host_power_plan": {
+        const plan = planPowerPolicy({
+          platform: typeof args?.platform === "string" ? args.platform : process.platform,
+          lidClosed: args?.lidClosed !== false,
+          keepAwake: true,
+        });
+        return toolResult(plan);
+      }
+
+      case "hivra_pair_lan_host": {
+        const result = await client.pairLanHost({
+          address: String(args?.address || ""),
+          port: typeof args?.port === "number" ? args.port : 41235,
+          pairingCode: String(args?.pairingCode || ""),
+          name: typeof args?.name === "string" ? args.name : undefined,
+        });
+        return toolResult(result);
+      }
+
+      case "hivra_list_hosts": {
+        return toolResult(await client.listHosts());
+      }
+
+      case "hivra_list_targets": {
+        const targets = await client.listTargets();
+        return toolResult({ count: targets.length, targets });
+      }
+
+      case "hivra_list_computers": {
+        const all = await client.listAllComputersAndHosts();
+        return toolResult({
+          count: all.computers.length,
+          computers: all.computers,
+          lanHostCount: all.lanHosts.length,
+          lanHosts: all.lanHosts,
+        });
+      }
+
+      case "hivra_exec_on_host": {
+        const res = await client.execOnHost(String(args?.host || ""), {
+          kind: "shell",
+          command: String(args?.command || ""),
+          cwd: typeof args?.cwd === "string" ? args.cwd : undefined,
+          timeoutSeconds: typeof args?.timeoutSeconds === "number" ? args.timeoutSeconds : 60,
+          secretsEnv: typeof args?.secretsEnv === "string" ? args.secretsEnv : undefined,
+          projectSlug: typeof args?.projectSlug === "string" ? args.projectSlug : undefined,
+        });
+        return toolResult(res, res.command?.status === "failed");
+      }
+
+      case "hivra_launch_computer": {
+        const name = String(args?.name || "").trim();
+        if (!name) return toolResult({ error: "Provide a computer name." }, true);
+        const res = await client.launchCloudComputer({
+          name,
+          type: typeof args?.type === "string" ? args.type : "linux-terminal",
+          cpu: typeof args?.cpu === "number" ? args.cpu : 2,
+          ram: typeof args?.ram === "number" ? args.ram : 4,
+          targetId: typeof args?.targetId === "string" ? args.targetId : undefined,
+          launchRequestId: typeof args?.launchRequestId === "string" ? args.launchRequestId : undefined,
+        });
+        return toolResult(res);
+      }
+
+      case "hivra_computer_lifecycle": {
+        const computer = String(args?.computer || "").trim();
+        const action = String(args?.action || "").trim();
+        if (!computer || !action) {
+          return toolResult({ error: "Provide computer and action (inspect|start|stop|resize|delete)." }, true);
+        }
+        if (action === "inspect") {
+          return toolResult(await client.inspectCloudComputer(computer));
+        }
+        const res = await client.mutateCloudComputer(computer, {
+          action,
+          cpu: typeof args?.cpu === "number" ? args.cpu : undefined,
+          ramGb: typeof args?.ramGb === "number" ? args.ramGb : undefined,
+        });
+        return toolResult(res);
+      }
+
+      case "hivra_exec_on_computer": {
+        const computer = String(args?.computer || "").trim();
+        const argv = Array.isArray(args?.argv) ? args.argv.map(String) : undefined;
+        const command = typeof args?.command === "string" ? args.command.trim() : "";
+        if (!computer || ((!argv || argv.length === 0) && !command)) {
+          return toolResult({ error: "Provide computer and either command or argv." }, true);
+        }
+        const res = await client.execOnCloudComputer(computer, { argv, command });
+        return toolResult(res, res.result?.exitCode !== undefined && res.result.exitCode !== 0);
+      }
+
+      case "hivra_read_host_file": {
+        const res = await client.readHostFile(String(args?.host || ""), String(args?.path || ""));
+        return toolResult(res, res.command?.status === "failed");
+      }
+
+      case "hivra_write_host_file": {
+        const b64 = typeof args?.contentBase64 === "string"
+          ? args.contentBase64
+          : Buffer.from(String(args?.content ?? ""), "utf8").toString("base64");
+        const res = await client.writeHostFile(String(args?.host || ""), String(args?.path || ""), b64);
+        return toolResult(res, res.command?.status === "failed");
+      }
+
+      case "hivra_start_host_job": {
+        const env = {};
+        if (Array.isArray(args?.envVarNames)) {
+          for (const rawName of args.envVarNames) {
+            const name = String(rawName || "").trim();
+            if (/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(name) && process.env[name] !== undefined) {
+              env[name] = process.env[name];
+            }
+          }
+        }
+        const res = await client.startHostJob(String(args?.host || ""), {
+          command: String(args?.command || ""),
+          cwd: typeof args?.cwd === "string" ? args.cwd : undefined,
+          env,
+          secretsEnv: typeof args?.secretsEnv === "string" ? args.secretsEnv : undefined,
+          projectSlug: typeof args?.projectSlug === "string" ? args.projectSlug : undefined,
+        });
+        return toolResult(res, res.command?.status === "failed");
+      }
+
+      case "hivra_host_jobs": {
+        const host = String(args?.host || "");
+        const action = String(args?.action || "list");
+        if (action === "list") {
+          const res = await client.listHostJobs(host);
+          return toolResult(res, res.command?.status === "failed");
+        }
+        if (action === "logs") {
+          const res = await client.getHostJobLogs(host, String(args?.jobId || ""), {
+            tailLines: typeof args?.tailLines === "number" ? args.tailLines : 200,
+          });
+          return toolResult(res, res.command?.status === "failed");
+        }
+        if (action === "kill") {
+          const res = await client.killHostJob(host, String(args?.jobId || ""));
+          return toolResult(res, res.command?.status === "failed");
+        }
+        return toolResult({ error: "Action must be list, logs, or kill." }, true);
+      }
+
+      case "hivra_list_cli_keys": {
+        if (typeof args?.revokeId === "string" && args.revokeId.trim()) {
+          return toolResult(await client.revokeCliSession(args.revokeId.trim()));
+        }
+        return toolResult(await client.listCliSessions());
+      }
+
+      case "hivra_capture_host_screen": {
+        const res = await client.execOnHost(String(args?.host || ""), {
+          kind: "screenshot",
+          timeoutSeconds: 20,
+        });
+        return toolResult(res, res.command?.status === "failed");
+      }
+
+      case "hivra_host_isolation_plan": {
+        const cidr = typeof args?.subnetCidr === "string" && args.subnetCidr.trim()
+          ? args.subnetCidr.trim()
+          : pickNonCollidingSubnet();
+        const plan = planAgentSubnet({
+          subnetCidr: cidr,
+          egressPolicy: typeof args?.egressPolicy === "string" ? args.egressPolicy : "internet-no-lan",
+          platform: typeof args?.platform === "string" ? args.platform : process.platform,
+        });
+        return toolResult(plan);
+      }
+
+      case "hivra_update_host_policy": {
+        const hostName = String(args?.host || "").trim();
+        if (!hostName) return toolResult({ error: "Provide a host name or ID." }, true);
+        const target = await client.resolveHostId(hostName);
+        const patch = {};
+        for (const key of [
+          "allowAgents",
+          "allowRemoteCommands",
+          "allowScreenStream",
+          "lanDiscoverable",
+          "agentIsolationMode",
+          "agentSubnetCidr",
+          "agentEgressPolicy",
+          "workspaceRoot",
+          "maxAgentCpu",
+          "maxAgentMemoryGb",
+          "machineRole",
+          "roleTags",
+          "nasMountPoint",
+        ]) {
+          if (args && Object.prototype.hasOwnProperty.call(args, key) && args[key] !== undefined) {
+            patch[key] = args[key];
+          }
+        }
+        const updated = await client.updateHostSettings(target.id, patch);
+        return toolResult(updated);
+      }
+
+      case "hivra_doctor": {
+        const report = await runDoctor({ cliDir, fetchImpl });
+        return toolResult(report);
+      }
+
+      case "hivra_list_host_services": {
+        const hostName = String(args?.host || "").trim();
+        if (!hostName) return toolResult({ error: "Provide a host name or ID." }, true);
+        const res = await client.listHostServices(hostName);
+        return toolResult(res, res.command?.status === "failed");
+      }
+
+      case "hivra_manage_project_sync": {
+        const action = String(args?.action || "list");
+        if (action === "list") return toolResult({ projects: await client.listFleetProjects() });
+        if (action === "create") {
+          const host = await client.resolveHostId(String(args?.alphaHost || ""));
+          const peers = Array.isArray(args?.peerTargets) ? args.peerTargets.map((t) => ({ target: String(t) })) : [];
+          return toolResult(await client.createFleetProject({
+            name: String(args?.name || args?.slug || "Project"),
+            slug: String(args?.slug || ""),
+            alphaHostId: host.id,
+            alphaPath: String(args?.alphaPath || ""),
+            peerTargets: peers,
+            syncMode: String(args?.syncMode || "two-way-safe"),
+          }));
+        }
+        let targetProjectId = String(args?.projectId || "").trim();
+        const slugHint = String(args?.slug || "").trim();
+        if ((!targetProjectId || !/^[0-9a-f-]{36}$/i.test(targetProjectId)) && (targetProjectId || slugHint)) {
+          const needle = targetProjectId || slugHint;
+          const projects = await client.listFleetProjects();
+          const match = projects.find((p) => p.id === needle || p.slug === needle);
+          if (match) targetProjectId = match.id;
+        }
+        if (!targetProjectId) return toolResult({ error: "Provide projectId or slug." }, true);
+        if (action === "delete") return toolResult(await client.deleteFleetProject(targetProjectId));
+        return toolResult(await client.triggerFleetProject(targetProjectId, action));
+      }
+
+      case "hivra_manage_preview_links": {
+        const action = String(args?.action || "list");
+        if (action === "tailnet_status") return toolResult(detectTailnetStatus());
+        if (action === "list") return toolResult({ previews: await client.listFleetPreviews() });
+        if (action === "create") {
+          const host = await client.resolveHostId(String(args?.host || ""));
+          return toolResult(await client.createFleetPreview({
+            hostId: host.id,
+            label: String(args?.label || args?.slug || "Preview"),
+            slug: String(args?.slug || ""),
+            targetPort: Number(args?.targetPort),
+            accessMode: String(args?.accessMode || "owner-only"),
+          }));
+        }
+        if (action === "delete") return toolResult(await client.deleteFleetPreview(String(args?.previewId || "")));
+        return toolResult({ error: `Unsupported preview action: ${action}` }, true);
+      }
+
+      case "hivra_fleet_models": {
+        const action = String(args?.action || "list");
+        if (action === "list") return toolResult({ accounts: await client.listFleetModels() });
+        if (action === "add_local_host") {
+          const host = await client.resolveHostId(String(args?.host || ""));
+          return toolResult(await client.createFleetModelAccount({
+            label: String(args?.label || `${host.name} ${args?.provider || "ollama-host"}`),
+            provider: String(args?.provider || "ollama-host"),
+            hostId: host.id,
+            models: Array.isArray(args?.models) ? args.models.map(String) : [],
+          }));
+        }
+        if (action === "complete") {
+          return toolResult(await client.completeFleetChat({
+            model: String(args?.model || ""),
+            messages: [{ role: "user", content: String(args?.prompt || "") }],
+          }));
+        }
+        return toolResult({ error: `Unsupported model action: ${action}` }, true);
+      }
+
+      case "hivra_manage_fleet_secrets": {
+        const action = String(args?.action || "list");
+        if (action === "list") return toolResult({ secrets: await client.listFleetSecrets() });
+        if (action === "delete") return toolResult(await client.deleteFleetSecret(String(args?.secretId || "")));
+        return toolResult({ error: `Unsupported secret action: ${action}` }, true);
+      }
+
+      case "hivra_dispatch_fleet_task": {
+        const action = String(args?.action || "dispatch");
+        if (action === "list_services") return toolResult({ services: await client.listFleetServices() });
+        if (action === "check_service") return toolResult(await client.checkFleetServiceHealth(String(args?.serviceId || "")));
+        if (action === "delete_service") return toolResult(await client.deleteFleetService(String(args?.serviceId || "")));
+        if (action === "pin_service") {
+          const host = await client.resolveHostId(String(args?.host || ""));
+          return toolResult(await client.createFleetService({
+            hostId: host.id,
+            name: String(args?.name || "Service"),
+            kind: String(args?.kind || "service"),
+            ...(args?.port !== undefined ? { port: Number(args.port) } : {}),
+            ...(typeof args?.healthPath === "string" && args.healthPath.trim() ? { healthPath: args.healthPath.trim() } : {}),
+            ...(typeof args?.shareUri === "string" && args.shareUri.trim() ? { shareUri: args.shareUri.trim() } : {}),
+            ...(typeof args?.mountPoint === "string" && args.mountPoint.trim() ? { mountPoint: args.mountPoint.trim() } : {}),
+          }));
+        }
+        return toolResult(await client.dispatchFleetWorkload({
+          command: String(args?.command || ""),
+          ...(args?.cwd ? { cwd: String(args.cwd) } : {}),
+          ...(args?.preferredRole ? { preferredRole: String(args.preferredRole) } : {}),
+          requireGpu: Boolean(args?.requireGpu),
+          ...(args?.minMemoryGb !== undefined ? { minMemoryGb: Number(args.minMemoryGb) } : {}),
+          allowCloudOverflow: args?.allowCloudOverflow !== false,
+          ...(args?.secretsEnv ? { secretsEnv: String(args.secretsEnv) } : {}),
+          ...(args?.projectSlug ? { projectSlug: String(args.projectSlug) } : {}),
+        }));
+      }
+
+      case "hivra_connect_hetzner": {
+        const envVar = String(args?.tokenEnvVar || "").trim();
+        if (!/^[A-Z_][A-Z0-9_]*$/.test(envVar)) {
+          return toolResult({ error: "tokenEnvVar must be a valid uppercase environment variable name." }, true);
+        }
+        const apiToken = process.env[envVar]?.trim();
+        if (!apiToken) {
+          return toolResult({ error: `Environment variable ${envVar} is not set.` }, true);
+        }
+        const result = await client.connectHetzner({
+          name: String(args?.name || "Hetzner Cloud"),
+          apiToken,
+        });
+        return toolResult(result);
+      }
+
+      default:
+        return toolResult({ error: `Unknown tool: ${name}` }, true);
+    }
+  } catch (error) {
+    return toolResult(
+      { error: error instanceof Error ? error.message : String(error) },
+      true,
+    );
+  }
+}
+
+export async function handleMcpMessage(msg, deps = {}) {
+  if (!msg || typeof msg !== "object" || msg.jsonrpc !== "2.0" || typeof msg.method !== "string") {
+    return {
+      jsonrpc: "2.0",
+      id: msg && Object.prototype.hasOwnProperty.call(msg, "id") ? msg.id : null,
+      error: { code: -32600, message: "Invalid JSON-RPC 2.0 request" },
+    };
+  }
+
+  const isNotification = !Object.prototype.hasOwnProperty.call(msg, "id") || msg.id === undefined;
+
+  if (msg.method === "notifications/initialized" || msg.method === "notifications/cancelled") {
+    return null;
+  }
+
+  if (msg.method === "initialize") {
+    return {
+      jsonrpc: "2.0",
+      id: msg.id ?? null,
+      result: {
+        protocolVersion:
+          typeof msg.params?.protocolVersion === "string"
+            ? msg.params.protocolVersion
+            : PROTOCOL_VERSION,
+        capabilities: { tools: {} },
+        serverInfo: SERVER_INFO,
+      },
+    };
+  }
+
+  if (msg.method === "ping") {
+    return isNotification ? null : { jsonrpc: "2.0", id: msg.id, result: {} };
+  }
+
+  if (msg.method === "tools/list") {
+    return isNotification
+      ? null
+      : { jsonrpc: "2.0", id: msg.id, result: { tools: MCP_TOOLS } };
+  }
+
+  if (msg.method === "tools/call") {
+    const toolName = msg.params?.name;
+    const toolArgs = msg.params?.arguments ?? {};
+    const result = await callHubTool(toolName, toolArgs, deps);
+    return isNotification ? null : { jsonrpc: "2.0", id: msg.id, result };
+  }
+
+  if (isNotification) return null;
+  return {
+    jsonrpc: "2.0",
+    id: msg.id,
+    error: { code: -32601, message: `Method not found: ${msg.method}` },
+  };
+}
+
+export function startMcpStdio({
+  cliDir,
+  input = process.stdin,
+  output = process.stdout,
+  fetchImpl = globalThis.fetch,
+  discoverImpl = discoverLanHosts,
+} = {}) {
+  const rl = readline.createInterface({ input, crlfDelay: Infinity, terminal: false });
+  rl.on("line", async (line) => {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    let parsed;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      output.write(`${JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } })}\n`);
+      return;
+    }
+    const response = await handleMcpMessage(parsed, { cliDir, fetchImpl, discoverImpl });
+    if (response !== null) {
+      output.write(`${JSON.stringify(response)}\n`);
+    }
+  });
+  return rl;
+}

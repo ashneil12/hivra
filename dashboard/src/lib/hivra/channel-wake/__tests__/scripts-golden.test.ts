@@ -43,26 +43,26 @@ const EMAIL: ChannelWakeSpec = {
 };
 const SPECS = [EMAIL];
 
-describe("only Telegram on: byte-identical scripts", () => {
+describe("only Telegram on: script goldens", () => {
   // Taken from the code before the channel framework (merge 215a8f89). The
-  // port must change nothing for a Telegram-only sleep or wake. The sleep and
-  // probe values were taken again when the idle check stopped reading Hermes
-  // safety switches as chat channels; the wake values are the original ones.
-  it("keeps every sleep, probe and wake script exactly as before", () => {
+  // port must change nothing for a Telegram-only sleep or wake. Sleep and idle
+  // probe goldens include the OpenClaw SQLite scheduler reader, and wake
+  // goldens include the Hibernate timing breakdown.
+  it("pins the sleep, probe, and wake scripts", () => {
     expect(digest(buildSleepHostScript({ ...target, tier: "nap", manual: false, telegramCoverage: TG })))
-      .toBe("61e76cc493ecc5c775324cff266973954bf77288831cd3bf3dff7cc9a4d3a8e5");
+      .toBe("3de559fa827c5359a9f41ac959fc26563a38a963e5c05c181cd27b0fec09f5e0");
     expect(digest(buildSleepHostScript({ ...target, tier: "hibernate", manual: true, telegramCoverage: TG, fastConfigRead: true })))
-      .toBe("2960242b75a607516a43a58f4eb911bdb70edd1477a3e0336273693fc2475805");
+      .toBe("78c965185554dfcc728d031a93911ec746caa4c673a24bd17efce805ce10df9d");
     expect(digest(buildSleepHostScript({ ...target, tier: "nap", manual: false })))
-      .toBe("4c1360b7e232391ab9939d51b401f55d5b315b51954a2963bbef3c76b874ee08");
+      .toBe("0e2dbd1db0723810871482066af818cb4dc6b2e14ddc6e6ae7c120115fdcf2aa");
     expect(digest(buildIdleProbeHostScript(target, { telegram: true })))
-      .toBe("3e23d92953397537f1595374c879615ba4fd6ceb3404466a2d81adebda2e9d3c");
+      .toBe("8adb309a735272e0461c4eb36dd5a03cab1fb518cc2a615c0ca7bef61bc8ea36");
     expect(digest(buildIdleProbeHostScript(target)))
-      .toBe("249388893e6c0c7f330bfd5383c2a2c51109f87e86d4f34344601897e11d04ba");
+      .toBe("cd2ed17a796fedf965e79c39818c252c1c2f2d5a0639da15a2cf7644c37fe67f");
     expect(digest(buildWakeHostScript({ ...target, admission, killStaleSockets: true })))
-      .toBe("72364b82e417ec2bb0c0804bf4c87cc09cb3bf74ac66336418cf07030d57076e");
+      .toBe("0607cd9b78cbc0efa6cccb16328e97c0c20d13f8158dc955c2cb28c36463164d");
     expect(digest(buildWakeHostScript({ ...target, admission })))
-      .toBe("8ad925ebfdf85c7142ec9936216d1855b53a7e3fd1fff1cadade0835235abd01");
+      .toBe("423a1fe96bc554fafe87a00905fb4d37f319b0fefc6e3adb55a97f8227dec202");
     expect(digest(probeCheckPerl(true))).toBe("0f06351c81edca56943372443cce8196990507aae5b919df68dea119d1915fb4");
     expect(digest(probeCheckPerl(false))).toBe("34d60e88afa04451c81cf8d2e45dbb3ff911b4e480a05af4f5d32b0813826284");
   });

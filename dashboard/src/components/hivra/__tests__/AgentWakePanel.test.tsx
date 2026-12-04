@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 import "@testing-library/jest-dom";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { AgentWakePanel, WokeUpNote } from "../AgentWakePanel";
 import { formatWakeSeconds } from "../useAgentWake";
 
@@ -35,6 +35,36 @@ describe("AgentWakePanel", () => {
     rerender(<AgentWakePanel name="Atlas" failure={null} onRetry={onRetry} resting="manual" />);
     expect(screen.getByText(/You put Atlas to sleep for a test/)).toBeVisible();
     expect(container.textContent).not.toMatch(/[-–—]/);
+  });
+
+  it("sets honest expectations for hibernation and cold storage, with a live elapsed counter and no dashes", () => {
+    jest.useFakeTimers();
+    try {
+      const { container, rerender } = render(
+        <AgentWakePanel name="Atlas" failure={null} onRetry={jest.fn()} sleepState="hibernated" />,
+      );
+      expect(screen.getByRole("status")).toHaveTextContent("Waking up your agent");
+      expect(screen.getByText(/Atlas was hibernating while nobody used it/)).toBeVisible();
+      expect(screen.queryByText(/elapsed/)).not.toBeInTheDocument();
+      act(() => { jest.advanceTimersByTime(2_000); });
+      // Transitioning from hibernated -> waking must preserve hibernation copy and continuous elapsed time.
+      rerender(<AgentWakePanel name="Atlas" failure={null} onRetry={jest.fn()} sleepState="waking" />);
+      act(() => { jest.advanceTimersByTime(2_000); });
+      expect(screen.getByText("4 s elapsed")).toBeVisible();
+      expect(screen.getByText(/Atlas was hibernating while nobody used it/)).toBeVisible();
+      expect(container.textContent).not.toMatch(/[-–—]/);
+
+      rerender(<AgentWakePanel name="Atlas" failure={null} onRetry={jest.fn()} sleepState="hibernated" stored />);
+      expect(screen.getByRole("status")).toHaveTextContent("Restoring your agent");
+      expect(screen.getByText(/Atlas was archived while nobody used it/)).toBeVisible();
+      expect(container.textContent).not.toMatch(/[-–—]/);
+
+      rerender(<AgentWakePanel name="Atlas" failure={null} onRetry={jest.fn()} resting="idle" sleepState="hibernated" />);
+      expect(screen.getByRole("status")).toHaveTextContent("Your agent is hibernating");
+      expect(container.textContent).not.toMatch(/[-–—]/);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it("tells how long the wake took", () => {

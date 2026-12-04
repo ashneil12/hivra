@@ -1,0 +1,134 @@
+{
+  "slug": "bindarr",
+  "checkedAt": "2026-12-01T05:34:43.502Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "thenotoriousJeremy/bindarr is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "thenotoriousJeremy/bindarr",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/thenotoriousjeremy/bindarr:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/thenotoriousjeremy/bindarr:latest",
+        "digest": "sha256:bba55e95be49f5ad2281e8c6ef2958b7074c376e236363752332cffcbeaec985",
+        "platforms": [
+          "linux/arm64",
+          "linux/amd64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-bindarr-z18pu1",
+        "hostPort": 3462,
+        "image": "ghcr.io/thenotoriousjeremy/bindarr:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-bindarr-z18pu1",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3462:3001",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-bindarr-z18pu1-data:/data",
+          "ghcr.io/thenotoriousjeremy/bindarr:latest"
+        ],
+        "pullStdout": "hecksum\n532b3a73f416: Download complete\n72d14f8179cb: Verifying Checksum\n72d14f8179cb: Download complete\n72d14f8179cb: Pull complete\ndb549e4188b2: Pull complete\n605e9d30aa2e: Pull complete\nb832062efabf: Pull complete\nb740ae23586e: Pull complete\n7c14da500b94: Pull complete\n532b3a73f416: Pull complete\nDigest: sha256:bba55e95be49f5ad2281e8c6ef2958b7074c376e236363752332cffcbeaec985\nStatus: Downloaded newer image for ghcr.io/thenotoriousjeremy/bindarr:latest\nghcr.io/thenotoriousjeremy/bindarr:latest\n",
+        "runStdout": "cc8d3060ac49cd8e2f677a108ee94423655497ee74a328eb2500a7f0c9864e07",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "82.33MiB / 7.652GiB",
+        "memBytes": 86329262
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-bindarr-z18pu1",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 61094,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/logo.svg\" />\n    <!-- Installable app: the manifest, plus what iOS reads instead of it. Icons\n         come from scripts/pwa-icons.mjs. -->\n    <link rel=\"manifest\" href=\"/manifest.webmanifest\" />\n    <meta name=\"theme-color\" content=\"#0a0f1d\" />\n    <link rel=\"apple-touch-icon\" ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/theme-init.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot POST /login</pre>\n</body>\n</html>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 82.3MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 86329262,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

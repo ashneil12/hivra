@@ -1,0 +1,136 @@
+{
+  "slug": "paperless-starfruit",
+  "checkedAt": "2026-12-02T23:44:51.228Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "sabbaken/paperless-starfruit is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "sabbaken/paperless-starfruit",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/sabbaken/paperless-starfruit/api:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/sabbaken/paperless-starfruit/api:latest",
+        "digest": "sha256:f9f213debc728c10e7762cc2aafdc0af8a0823f3e51d080363b7805b529656ee",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4.1s",
+      "evidence": {
+        "container": "hivra-verify-paperless-starfruit-jbpcud",
+        "hostPort": 4006,
+        "image": "ghcr.io/sabbaken/paperless-starfruit/api:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-paperless-starfruit-jbpcud",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:4006:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-paperless-starfruit-jbpcud-paperless-starfruit-data:/data",
+          "ghcr.io/sabbaken/paperless-starfruit/api:latest"
+        ],
+        "pullStdout": "7e74: Download complete\n355a30c27a80: Verifying Checksum\n355a30c27a80: Download complete\nba8be34911c2: Download complete\nba8be34911c2: Pull complete\n696628b66b50: Pull complete\n9d58805976c1: Pull complete\n80cc79c2ce7b: Pull complete\n793278767e74: Pull complete\n355a30c27a80: Pull complete\nDigest: sha256:f9f213debc728c10e7762cc2aafdc0af8a0823f3e51d080363b7805b529656ee\nStatus: Downloaded newer image for ghcr.io/sabbaken/paperless-starfruit/api:latest\nghcr.io/sabbaken/paperless-starfruit/api:latest\n",
+        "runStdout": "2ea16e4267bf2622d2909eb220a0e63c66f039feaee08615431bf7e15c8fabf0",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4.1,
+          "attempts": 3
+        },
+        "memUsage": "129.5MiB / 7.747GiB",
+        "memBytes": 135790592
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-paperless-starfruit-jbpcud",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 54456,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <link rel=\"icon\" type=\"image/png\" href=\"/paperless-starfruit.png\" />\n    <title>Paperless Starfruit</title>\n    <script>\n      // Apply the saved/system theme before paint to avoid a flash.\n      // Reads the redux-persist blob written by the setti",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-Dv7C1Lin.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "{\"message\":\"Cannot POST /login\",\"error\":\"Not Found\",\"statusCode\":404}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 129.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 135790592,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

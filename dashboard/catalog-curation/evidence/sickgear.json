@@ -1,0 +1,136 @@
+{
+  "slug": "sickgear",
+  "checkedAt": "2026-12-02T21:56:27.137Z",
+  "gitSha": "0b7d560551348dcae3a87fd914a9a127ffa2c5f2",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "SickGear/SickGear is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "SickGear/SickGear",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "lscr.io/linuxserver/sickgear:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "lscr.io/linuxserver/sickgear:latest",
+        "digest": "sha256:02a16b30b0dbed163f021661fb11c8a67f943ce25dfdf3e398dfebf349ab8263",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 10.3s",
+      "evidence": {
+        "container": "hivra-verify-sickgear-ebb0nu",
+        "hostPort": 3715,
+        "image": "lscr.io/linuxserver/sickgear:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-sickgear-ebb0nu",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3715:8081",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-sickgear-ebb0nu-config:/config",
+          "lscr.io/linuxserver/sickgear:latest"
+        ],
+        "pullStdout": "6a1ff4da: Verifying Checksum\n31646a1ff4da: Download complete\nf6a4c3e338ed: Pull complete\n1a7e22a0faee: Pull complete\n872fab35859f: Pull complete\n89c014fd3381: Pull complete\nf5e71becf9d9: Pull complete\n4c61445abd62: Pull complete\n31646a1ff4da: Pull complete\nf6726ba3ebb0: Pull complete\n6c794094fec1: Pull complete\nDigest: sha256:02a16b30b0dbed163f021661fb11c8a67f943ce25dfdf3e398dfebf349ab8263\nStatus: Downloaded newer image for lscr.io/linuxserver/sickgear:latest\nlscr.io/linuxserver/sickgear:latest\n",
+        "runStdout": "952c74421672534ab673c627298323661f6ad47e7d47c30eab26648be0668dd7",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 10.3,
+          "attempts": 6
+        },
+        "memUsage": "138.1MiB / 7.747GiB",
+        "memBytes": 144808346
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-sickgear-ebb0nu",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 55676,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"robots\" content=\"noindex, nofollow, noarchive, nocache, noodp, noydir, noimageindex, nosnippet\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\">\n\n<title>SickGear - Loading...</title>\n<link rel=\"shortcut icon\" href=\"/images/ico/favicon.ico\">\n<link rel=\"apple-touch-ico",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/js/lib/jquery-2.2.4.min.js?v=155",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 403,
+          "bodyHead": "<html><title>403: Forbidden</title><body>403: Forbidden</body></html>"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 138.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 144808346,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

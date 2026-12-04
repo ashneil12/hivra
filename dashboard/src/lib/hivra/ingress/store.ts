@@ -6,6 +6,7 @@ import "server-only";
 // one. No credential is ever written here.
 
 import { supabaseAdmin } from "@/lib/supabase";
+import { isCanonicalGitCanaryDeployment } from "@/lib/hivra/canonical-git-canary";
 import type { AgentIngressMode, AgentIngressPhase } from "@/lib/hivra/ingress/config";
 
 export const INGRESS_LEASE_MS = 10 * 60 * 1000;
@@ -22,11 +23,15 @@ export interface AgentIngressRow {
   lease_id: string | null;
   lease_expires_at: string | null;
   updated_at: string | null;
+  wake_ssh_session_until?: string | null;
+  wake_ssh_session_generation?: number | null;
+  wake_host_slot_release_until?: string | null;
+  wake_host_slot_release_generation?: number | null;
 }
 
 export type IngressPatch = Partial<Pick<AgentIngressRow, "mode" | "phase" | "metrics_port" | "generation" | "last_error" | "vmid" | "host_id">>;
 
-const COLUMNS = "agent_id, vmid, host_id, mode, phase, metrics_port, generation, last_error, lease_id, lease_expires_at, updated_at";
+const COLUMNS = "agent_id, vmid, host_id, mode, phase, metrics_port, generation, last_error, lease_id, lease_expires_at, updated_at, wake_ssh_session_until, wake_ssh_session_generation";
 
 function db() {
   if (!supabaseAdmin) throw new Error("database_unavailable");
@@ -35,7 +40,10 @@ function db() {
 
 /** The agent's ingress row, or null when it has none. Throws when it cannot be read. */
 export async function readAgentIngressRow(agentId: string): Promise<AgentIngressRow | null> {
-  const { data, error } = await db().from("hivra_agent_ingress").select(COLUMNS).eq("agent_id", agentId).maybeSingle();
+  const columns = isCanonicalGitCanaryDeployment()
+    ? `${COLUMNS}, wake_host_slot_release_until, wake_host_slot_release_generation`
+    : COLUMNS;
+  const { data, error } = await db().from("hivra_agent_ingress").select(columns).eq("agent_id", agentId).maybeSingle();
   if (error) throw new Error("ingress_read_failed");
   return (data as AgentIngressRow | null) ?? null;
 }

@@ -1,0 +1,136 @@
+{
+  "slug": "aliangboard",
+  "checkedAt": "2026-12-01T08:42:07.917Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "aliang-one/aliangboard is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "aliang-one/aliangboard",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/aliang-one/aliangboard:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/aliang-one/aliangboard:latest",
+        "digest": "sha256:8a9dacb34f0ea80f62aced471b712a3f41bb225a4a9f7400eb9b6c3daf93746d",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-aliangboard-bq3sp7",
+        "hostPort": 3800,
+        "image": "ghcr.io/aliang-one/aliangboard:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-aliangboard-bq3sp7",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3800:8787",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-aliangboard-bq3sp7-aliangboard-data:/app/data",
+          "ghcr.io/aliang-one/aliangboard:latest"
+        ],
+        "pullStdout": "ccc9: Pull complete\na91cbc26aaf5: Pull complete\ne1ab0747d8eb: Pull complete\n6e26cd834eb0: Pull complete\nba46a688bd14: Pull complete\n21d91fbedc8a: Verifying Checksum\n21d91fbedc8a: Download complete\n21d91fbedc8a: Pull complete\n0be6e9193bdd: Pull complete\n0f721fce23f7: Pull complete\n43fb9bdbbb0f: Pull complete\nDigest: sha256:8a9dacb34f0ea80f62aced471b712a3f41bb225a4a9f7400eb9b6c3daf93746d\nStatus: Downloaded newer image for ghcr.io/aliang-one/aliangboard:latest\nghcr.io/aliang-one/aliangboard:latest\n",
+        "runStdout": "9f91df37a358050795c7c523f9acc027e47cdd0021b1e482598729c6702ecd17",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "36.29MiB / 7.652GiB",
+        "memBytes": 38052823
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-aliangboard-bq3sp7",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 51770,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"zh-CN\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <!-- 字体已自托管(@fontsource,见 src/main.js),不再依赖 Google Fonts CDN —— 离线 / 内网可用 -->\n    <!-- 首帧防白闪:CSS 加载前按偏好挂 dark 类(localStorage 兜底)。\n         默认 auto=定时(07:00–19:00 亮色),与 src/styles/t",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-DU9qbU3x.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "{\"message\":\"Not found\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 36.3MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 38052823,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

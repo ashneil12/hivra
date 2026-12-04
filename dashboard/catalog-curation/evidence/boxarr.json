@@ -1,0 +1,142 @@
+{
+  "slug": "boxarr",
+  "checkedAt": "2026-12-03T00:09:54.757Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "iongpt/boxarr is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "iongpt/boxarr",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/iongpt/boxarr:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/iongpt/boxarr:latest",
+        "digest": "sha256:0eae66c4b2ae0d1a01596becf74ac7cc174e53017bd51dd1c773746eca52b358",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4.7s",
+      "evidence": {
+        "container": "hivra-verify-boxarr-7nq8xq",
+        "hostPort": 4075,
+        "image": "ghcr.io/iongpt/boxarr:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-boxarr-7nq8xq",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4075:8888",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-boxarr-7nq8xq-config:/config",
+          "ghcr.io/iongpt/boxarr:latest"
+        ],
+        "pullStdout": " complete\nf54484c3921c: Verifying Checksum\nf54484c3921c: Download complete\ne8ca77f52ccd: Pull complete\nfcbeeb45cd1c: Pull complete\n31d56e286b75: Pull complete\nafe244e55ddf: Pull complete\ndfb8e391903a: Pull complete\nf54484c3921c: Pull complete\n56c72a83bee6: Pull complete\n7928f4c276bd: Pull complete\n34d93057b5e3: Pull complete\nDigest: sha256:0eae66c4b2ae0d1a01596becf74ac7cc174e53017bd51dd1c773746eca52b358\nStatus: Downloaded newer image for ghcr.io/iongpt/boxarr:latest\nghcr.io/iongpt/boxarr:latest\n",
+        "runStdout": "762efcd8cf62a7631cdc39e23fb0e35743754fcadd0247ad725c2b030861734f",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4.7,
+          "attempts": 3
+        },
+        "memUsage": "58.82MiB / 7.747GiB",
+        "memBytes": 61677240
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-boxarr-7nq8xq",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 307 / -> 200 /setup",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 52205,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 307,
+            "location": "/setup"
+          },
+          {
+            "hop": 2,
+            "path": "/setup",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/setup",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\" data-server-theme=\"light\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>Boxarr Setup</title>\n    <link rel=\"icon\" type=\"image/png\" href=\"/static/boxar-logo.png\">\n    <link rel=\"stylesheet\" href=\"/static/css/style.css\">\n    <script>\n        // Apply theme immediately to prevent flash\n        (",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/js/theme-manager.js?v=1",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"detail\":\"Method Not Allowed\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 58.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 61677240,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

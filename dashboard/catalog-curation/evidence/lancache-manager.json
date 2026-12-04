@@ -1,0 +1,138 @@
+{
+  "slug": "lancache-manager",
+  "checkedAt": "2026-12-01T05:51:39.467Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "regix1/lancache-manager is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "regix1/lancache-manager",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/regix1/lancache-manager:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/regix1/lancache-manager:latest",
+        "digest": "sha256:256b99a99936717246232cfba02d45d4ae7fba599b0378637165709fc9b223a0",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-lancache-manager-e1b379",
+        "hostPort": 3508,
+        "image": "ghcr.io/regix1/lancache-manager:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-lancache-manager-e1b379",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3508:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-lancache-manager-e1b379-data:/data",
+          "-v",
+          "hivra-verify-lancache-manager-e1b379-logs:/logs",
+          "-v",
+          "hivra-verify-lancache-manager-e1b379-cache:/cache",
+          "ghcr.io/regix1/lancache-manager:latest"
+        ],
+        "pullStdout": "Download complete\n2905445c5154: Verifying Checksum\n2905445c5154: Download complete\n2905445c5154: Pull complete\n29a2f1a6ca8c: Pull complete\ndf3035dc51c6: Pull complete\nd851efc3b29b: Pull complete\n8a98c9cd1a40: Pull complete\n795527d1a2b8: Pull complete\nf80591131ac5: Pull complete\n6eb0ac67a6d9: Pull complete\nDigest: sha256:256b99a99936717246232cfba02d45d4ae7fba599b0378637165709fc9b223a0\nStatus: Downloaded newer image for ghcr.io/regix1/lancache-manager:latest\nghcr.io/regix1/lancache-manager:latest\n",
+        "runStdout": "8ab036d3bdb6a5c715fc8a137bf83ad73fac99b300e4f5ace4116d5b1209b8b5",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "200.9MiB / 7.652GiB",
+        "memBytes": 210658918
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-lancache-manager-e1b379",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 51790,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>LANCache Manager</title>\n    <script>\n      // Apply cached theme immediately to prevent flash\n      (function() {\n        try {",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-3D-xAxfC.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>LANCache Manager</title>\n   "
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 200.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 210658918,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

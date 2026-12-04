@@ -58,7 +58,7 @@ export async function resolveDefaultHivraResource({
     return 2;
   };
 
-  const best = [...data].sort((a, b) => {
+  const best = data.toSorted((a, b) => {
     const byRank = rank(a.status) - rank(b.status);
     if (byRank !== 0) return byRank;
     // Both queries order by created_at desc, so ties keep newest-first.

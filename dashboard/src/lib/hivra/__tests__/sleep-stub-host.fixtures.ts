@@ -40,6 +40,7 @@ export interface HostState {
   configFail?: boolean;
   /** QMP: refuse connections, fail or ignore a stop or a cont. */
   qmpDown?: boolean;
+  qmpStatusDelay?: number;
   qmpStopFail?: boolean;
   /** The stop pauses the VM but answers with an error. */
   qmpStopFailPaused?: boolean;
@@ -109,9 +110,17 @@ elif a[0] == "resume":
     if s.get("resumeFail"): sys.exit(1)
     s["qmp"] = "running"; save()
 elif a[0] == "start":
+    if os.environ.get("STUB_WAKE_INTENT"):
+        intent = os.path.join(d, "provision-operations", "wake-" + a[1] + ".selected")
+        if not os.path.isfile(intent): sys.exit(9)
+        with open(os.path.join(d, "calls.log"), "a") as log:
+            log.write("wake intent present at start\n")
     if s.get("startFail"): sys.exit(1)
     if s["vmstate"] and "savedData" in s: s["volatileData"] = s.pop("savedData")
     if not s.get("startNoop"): s.update(status="running", qmp="running", lock="", vmstate=False)
+    if os.environ.get("STUB_WAKE_INTENT") and s["status"] == "running":
+        pid = open(os.path.join(d, "qemu.pid")).read()
+        open(os.path.join(d, "run", "qemu-server", a[1] + ".pid"), "w").write(pid)
     save()
 elif a[0] == "set":
     if s.get("setFail"): sys.exit(1)
@@ -180,6 +189,7 @@ class Qmp(socketserver.StreamRequestHandler):
                 out(o)
             if cmd == "qmp_capabilities": reply({"return": {}})
             elif cmd == "query-status":
+                if s.get("qmpStatusDelay"): time.sleep(s["qmpStatusDelay"])
                 reply({"return": {"status": s["qmp"], "running": s["qmp"] == "running", "singlestep": False}})
             elif cmd in ("stop", "cont"):
                 log("qmp " + cmd)
@@ -253,7 +263,11 @@ const FLOCK = `#!/usr/bin/env bash
 echo "flock $*" >> "$STUB_DIR/calls.log"
 case "$*" in
   "-x -n 9"|"-x -w 15 9") [ -z "\${STUB_FLOCK_BUSY:-}" ] || exit 1 ;;
-  "-w 60 8") [ -z "\${STUB_FLOCK_TIMEOUT:-}" ] || exit 1 ;;
+  "-w 60 8")
+    [ -z "\${STUB_FLOCK_TIMEOUT:-}" ] || exit 1
+    if [ -n "\${STUB_FLOCK_STATE:-}" ]; then printf '%s' "$STUB_FLOCK_STATE" > "$STUB_DIR/state.json"; fi
+    if [ -n "\${STUB_FLOCK_CONFIG:-}" ]; then printf '%s\n' "$STUB_FLOCK_CONFIG" > "$STUB_DIR/pve-qemu-server/${VMID}.conf"; fi
+    ;;
 esac
 exit 0
 `;
@@ -275,6 +289,9 @@ echo "admission $*" >> "$STUB_DIR/calls.log"
 if [ -n "\${STUB_ADMISSION_QM:-}" ]; then
   echo "admission-qm-config $(qm config "$1" | tr '\\n' ';')" >> "$STUB_DIR/calls.log"
   echo "admission-qm-status $(qm status "$1")" >> "$STUB_DIR/calls.log"
+fi
+if [ -n "\${STUB_ADMISSION_PCT:-}" ]; then
+  echo "admission-pct $(pct list)" >> "$STUB_DIR/calls.log"
 fi
 [ -z "\${STUB_ADMISSION_REFUSES:-}" ] || { echo "not enough memory" >&2; exit 1; }
 exit 0
@@ -356,16 +373,19 @@ if [ "$1" = -c ]; then wc -c < "$3"; else exec /usr/bin/stat "$@"; fi
         .replaceAll("/var/run/qemu-server", "@@QEMU@@")
         .replaceAll("/run/lock", "@@LOCK@@")
         .replaceAll("/var/lib/hivra-sleep", "@@MARK@@")
+        .replaceAll("/var/lib/hivra/provision-operations", "@@INTENTS@@")
         .replaceAll("/etc/pve/qemu-server", "@@PVECONF@@")
+        .replaceAll('"/etc/pve"', JSON.stringify(path.join(dir, "pve")))
         .replaceAll("/run/", `${runDir}/`)
         .replaceAll("@@QEMU@@", qemuDir)
         .replaceAll("@@LOCK@@", path.join(runDir, "lock"))
         .replaceAll("@@MARK@@", path.join(dir, "var-lib-hivra-sleep"))
+        .replaceAll("@@INTENTS@@", path.join(dir, "provision-operations"))
         .replaceAll("@@PVECONF@@", path.join(dir, "pve-qemu-server"));
       const pidFile = path.join(dir, "qemu.pid");
       rmSync(pidFile, { force: true });
       if (!options.socketless) {
-        const started = spawnSync("python3", [qemu, dir, qemuDir, String(VMID)], { stdio: "ignore", timeout: 15_000 });
+        const started = spawnSync("python3", [qemu, dir, qemuDir, String(VMID), "-id", String(VMID)], { stdio: "ignore", timeout: 15_000 });
         if (started.status !== 0) throw new Error("the fake QEMU did not start");
       }
       let result;

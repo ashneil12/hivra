@@ -10,6 +10,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, Copy, FileCode } from "lucide-react";
 import SyntaxHighlighter from "react-syntax-highlighter/dist/esm/prism-async-light";
+import { useImpactFrame } from "@/components/ui/tactile";
 import { copyTextToClipboard } from "@/lib/client/clipboard";
 import { prismLanguage } from "@/components/markdown/prism-languages";
 import { chatSyntaxTheme } from "./syntaxTheme";
@@ -22,6 +23,7 @@ interface ChatCodeBlockProps {
 
 export function CodeBlock({ language, value }: ChatCodeBlockProps) {
   const [copied, setCopied] = useState(false);
+  const impact = useImpactFrame("ok");
   const resetTimer = useRef<number | null>(null);
 
   useEffect(() => () => {
@@ -31,6 +33,7 @@ export function CodeBlock({ language, value }: ChatCodeBlockProps) {
   const handleCopy = async () => {
     if (!(await copyTextToClipboard(value))) return;
     setCopied(true);
+    impact.trigger();
     if (resetTimer.current !== null) window.clearTimeout(resetTimer.current);
     resetTimer.current = window.setTimeout(() => {
       setCopied(false);
@@ -50,7 +53,8 @@ export function CodeBlock({ language, value }: ChatCodeBlockProps) {
         </span>
         <button
           type="button"
-          className={`${styles.codeCopy} ${copied ? styles.codeCopied : ""}`}
+          className={[styles.codeCopy, copied ? styles.codeCopied : "", impact.className].filter(Boolean).join(" ")}
+          data-impact={impact.active ? "ok" : undefined}
           aria-label={copied ? "Copied" : "Copy code"}
           title={copied ? "Copied" : "Copy code"}
           onClick={() => { void handleCopy(); }}

@@ -1,0 +1,140 @@
+{
+  "slug": "polaris",
+  "checkedAt": "2026-12-03T06:12:31.442Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "simon-ding/polaris is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "simon-ding/polaris",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/simon-ding/polaris:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/simon-ding/polaris:latest",
+        "digest": "sha256:054b2fc769f11ccee443c3eaa46bad6b4f4817ec16b7ae938d6591823687fe7c",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "linux/arm/v7",
+          "linux/386",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.3s",
+      "evidence": {
+        "container": "hivra-verify-polaris-qa54ze",
+        "hostPort": 3979,
+        "image": "ghcr.io/simon-ding/polaris:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-polaris-qa54ze",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3979:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-polaris-qa54ze-data:/app/data",
+          "ghcr.io/simon-ding/polaris:latest"
+        ],
+        "pullStdout": " Download complete\n87141b3214c8: Verifying Checksum\n87141b3214c8: Download complete\n716d28f3e3fe: Verifying Checksum\n716d28f3e3fe: Download complete\nfce26c14bf50: Pull complete\nf2db2c0e0e02: Pull complete\nb8220bb5f128: Pull complete\n716d28f3e3fe: Pull complete\nd231dba2c302: Pull complete\n87141b3214c8: Pull complete\nDigest: sha256:054b2fc769f11ccee443c3eaa46bad6b4f4817ec16b7ae938d6591823687fe7c\nStatus: Downloaded newer image for ghcr.io/simon-ding/polaris:latest\nghcr.io/simon-ding/polaris:latest\n",
+        "runStdout": "640ae0a22d8c123e2d0f24d7a04b45c4cd1c5863b68124bd2761135111557f74",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.3,
+          "attempts": 2
+        },
+        "memUsage": "10.38MiB / 7.747GiB",
+        "memBytes": 10884219
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-polaris-qa54ze",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 56406,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html>\n<head>\n  <!--\n    If you are serving your web app in a path other than the root, change the\n    href value below to reflect the base path you are serving from.\n\n    The path provided below has to start and end with a slash \"/\" in order for\n    it to work correctly.\n\n    For more details:\n    * https://developer.mozilla.org/en-US/docs/Web/HTML/Element/base\n\n    This is a plac",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/flutter_bootstrap.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404 page not found"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 10.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 10884219,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

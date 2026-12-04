@@ -1,0 +1,136 @@
+{
+  "slug": "topola-viewer",
+  "checkedAt": "2026-12-03T08:44:40.278Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "PeWu/topola-viewer is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "PeWu/topola-viewer",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/pewu/topola-viewer:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/pewu/topola-viewer:latest",
+        "digest": "sha256:2875e9e54f017e4e74ddc3edc2f58fa363ce31ccd7debd99a40c0ffacb43da0f",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-topola-viewer-vnwdiy",
+        "hostPort": 4234,
+        "image": "ghcr.io/pewu/topola-viewer:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-topola-viewer-vnwdiy",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:4234:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-topola-viewer-vnwdiy-data:/data",
+          "ghcr.io/pewu/topola-viewer:latest"
+        ],
+        "pullStdout": " complete\ndb49c21efa46: Pull complete\n0131078a05b3: Verifying Checksum\n0131078a05b3: Download complete\n2b2fe4b93151: Verifying Checksum\n2b2fe4b93151: Download complete\nef43e981bc66: Verifying Checksum\nef43e981bc66: Download complete\nef43e981bc66: Pull complete\n0131078a05b3: Pull complete\n2b2fe4b93151: Pull complete\nDigest: sha256:2875e9e54f017e4e74ddc3edc2f58fa363ce31ccd7debd99a40c0ffacb43da0f\nStatus: Downloaded newer image for ghcr.io/pewu/topola-viewer:latest\nghcr.io/pewu/topola-viewer:latest\n",
+        "runStdout": "28613fea3d534048512dbf3c1b1fd6055404e8a4741e2f8381733d798ae3304a",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "33.38MiB / 7.747GiB",
+        "memBytes": 35001467
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-topola-viewer-vnwdiy",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 65308,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <!-- GOOGLE_ANALYTICS_START -->\n    <script async src=\"https://www.googletagmanager.com/gtag/js?id=G-32GXR2WF6S\"></script>\n    <script>\n      window.dataLayer = window.dataLayer || [];\n      function gtag(){dataLayer.push(arguments);}\n      gtag('js', new Date());\n      gtag('config', 'G-32GXR2WF6S');\n    </script>\n    <!-- GOOGLE_ANALYTICS_END -->\n   ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-BEE22A_q.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 33.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 35001467,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

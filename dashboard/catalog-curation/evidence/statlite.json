@@ -1,0 +1,136 @@
+{
+  "slug": "statlite",
+  "checkedAt": "2026-12-03T02:23:02.644Z",
+  "gitSha": "c9c4916c19f0567f7cc3f1bcc4f71c85af940311",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "PVRLabs/statlite is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "PVRLabs/statlite",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/pvrlabs/statlite:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/pvrlabs/statlite:latest",
+        "digest": "sha256:446104b0dc144ff8bb5bfefa3d0059988ac4c573f6f8548ec00b752bed7b8827",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-statlite-mgtg8k",
+        "hostPort": 4117,
+        "image": "ghcr.io/pvrlabs/statlite:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-statlite-mgtg8k",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4117:9090",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-statlite-mgtg8k-data:/data",
+          "ghcr.io/pvrlabs/statlite:latest"
+        ],
+        "pullStdout": "Verifying Checksum\n6e174226ea69: Download complete\n1e73dce5b5e2: Verifying Checksum\n1e73dce5b5e2: Download complete\n2436ff6eaac9: Verifying Checksum\n2436ff6eaac9: Download complete\n6e174226ea69: Pull complete\n410b3e756d36: Pull complete\n510411a9138a: Pull complete\n1e73dce5b5e2: Pull complete\n2436ff6eaac9: Pull complete\nDigest: sha256:446104b0dc144ff8bb5bfefa3d0059988ac4c573f6f8548ec00b752bed7b8827\nStatus: Downloaded newer image for ghcr.io/pvrlabs/statlite:latest\nghcr.io/pvrlabs/statlite:latest\n",
+        "runStdout": "b6b50a1739712257607a9f22e11c3389934e3800583fe428c85fa57fa8cf6940",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "11.7MiB / 7.747GiB",
+        "memBytes": 12268339
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-statlite-mgtg8k",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 62813,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"UTF-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n<title>StatLite</title>\n<link rel=\"icon\" type=\"image/png\" href=\"/static/statlite-icon.png\">\n<style>\n@font-face {\n  font-family: \"Orbitron\";\n  font-style: normal;\n  font-weight: 700;\n  font-display: swap;\n  src: url(\"/static/fonts/orbitron-2.001-700.woff2\") format(\"w",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/vendor/chart.4.6.1.min.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404 page not found\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 11.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 12268339,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

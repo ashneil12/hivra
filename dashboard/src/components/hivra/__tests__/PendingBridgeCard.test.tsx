@@ -92,4 +92,13 @@ describe("PendingBridgeCard", () => {
     await act(async () => { jest.advanceTimersByTime(BRIDGE_POLL_MS); });
     expect(await screen.findByRole("heading", { name: "Waiting for your OK" })).toBeInTheDocument();
   });
+
+  it("stops background interval polling when the account has zero enrolled bridge computers", async () => {
+    view = { computers: [], agents: [{ id: AGENT, name: "Claude" }], requests: [], allowances: [] };
+    const { container } = render(<PendingBridgeCard />);
+    await waitFor(() => expect(gets()).toBe(1));
+    await act(async () => { jest.advanceTimersByTime(BRIDGE_POLL_MS * 4); });
+    expect(container).toBeEmptyDOMElement();
+    expect(gets()).toBe(1);
+  });
 });

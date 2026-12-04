@@ -1,0 +1,150 @@
+{
+  "slug": "scrutiny",
+  "checkedAt": "2026-12-02T21:23:59.970Z",
+  "gitSha": "bbedae136b167eca936ecd43c8fbadf6ddfbe198",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "AnalogJ/scrutiny is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "AnalogJ/scrutiny",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/analogj/scrutiny:latest-omnibus linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/analogj/scrutiny:latest-omnibus",
+        "digest": "sha256:90062edac57a2bd891d641344184f5f730f19394b1124f6fc53904a3d8cb21c2",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 6.1s",
+      "evidence": {
+        "container": "hivra-verify-scrutiny-jrccel",
+        "hostPort": 3916,
+        "image": "ghcr.io/analogj/scrutiny:latest-omnibus",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-scrutiny-jrccel",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3916:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-scrutiny-jrccel-scrutiny:/opt/scrutiny/config",
+          "-v",
+          "hivra-verify-scrutiny-jrccel-influxdb2:/opt/scrutiny/influxdb",
+          "ghcr.io/analogj/scrutiny:latest-omnibus"
+        ],
+        "pullStdout": "0e040f7d1: Pull complete\n9f6473378eae: Pull complete\nd0e5d437e7fb: Pull complete\n29b109bc29d8: Pull complete\nf8b4c926de19: Pull complete\nd6bb4f3b45ba: Pull complete\n5c669ee5d1bf: Pull complete\na690f807face: Pull complete\nb64087828175: Pull complete\n109b37e4e24c: Pull complete\nb205fc368662: Pull complete\nDigest: sha256:90062edac57a2bd891d641344184f5f730f19394b1124f6fc53904a3d8cb21c2\nStatus: Downloaded newer image for ghcr.io/analogj/scrutiny:latest-omnibus\nghcr.io/analogj/scrutiny:latest-omnibus\n",
+        "runStdout": "3893a421290ae152334daa3232277924121204a1135383d268db1b7ab7e59ed0",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 6.1,
+          "attempts": 4
+        },
+        "memUsage": "123.9MiB / 7.747GiB",
+        "memBytes": 129918566
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-scrutiny-jrccel",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 301 /web -> 200 /web/",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 56105,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/web"
+          },
+          {
+            "hop": 2,
+            "path": "/web",
+            "status": 301,
+            "location": "/web/"
+          },
+          {
+            "hop": 3,
+            "path": "/web/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/web/",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en\"><head>\n        <meta charset=\"utf-8\">\n        <title>scrutiny</title>\n\n        <script>\n            document.write(`<base href=\"${window.location.pathname.split('/web').slice(0, 1)[0]}/web/\"/>`);\n        </script>\n\n        <meta name=\"viewport\" content=\"width=device-width, height=device-height, initial-scale=1.0, minimum-scale=1.0\">\n\n        <!-- Favicon -->\n        ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/web/runtime.cbcf33e855e09efb.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!DOCTYPE html><html lang=\"en\"><head>\n        <meta charset=\"utf-8\">\n        <title>scrutiny</title>\n\n        <script>\n            document.write(`<base href=\"${window.location.pathname.split('/web').slice(0, 1)[0]}/web/\"/>`);\n        </script>\n\n        <meta name=\"viewport\" content=\"width=device-wi"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 123.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 129918566,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

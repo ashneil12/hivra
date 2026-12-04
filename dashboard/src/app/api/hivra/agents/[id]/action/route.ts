@@ -1,3 +1,4 @@
+import { buildVmidBoundGuestSshPrelude } from "@/lib/hivra/vmid-bound-guest-ssh";
 import { hibernationDiscardBody, lifecycleMutationPrelude, lifecycleVmAuthorityBody, verifiedStopVmBody, verifiedStopVmScript } from "@/lib/hivra/agent-power-scripts";
 // Hivra agent lifecycle: stop / start / restart / force_stop / force_restart /
 // update_runtime / resize / snapshot / restore / rename.
@@ -104,54 +105,7 @@ import { lifecycleBusyResponse, lifecycleFailureResponse } from "@/lib/hivra/lif
 import { HOSTED_COMPUTE_REQUIRES_PLAN_MESSAGE } from "@/lib/billing/hosted-compute";
 import { markAgentAwake, wakeForUserAction, type WakeForActionResult } from "@/lib/hivra/sleep-aware";
 import { isAgentAwake } from "@/lib/hivra/agent-sleep-store";
-
-function clampInt(v: unknown, def: number, min: number, max: number): number {
-  const n = Math.floor(Number(v));
-  if (!Number.isFinite(n)) return def;
-  return Math.min(max, Math.max(min, n));
-}
-
-function clampCpu(v: unknown, def: number, min: number, max: number): number {
-  const n = Number(v);
-  if (!Number.isFinite(n)) return def;
-  const halfStep = Math.round(n * 2) / 2;
-  return Math.min(max, Math.max(min, halfStep));
-}
-
-function clampStr(v: unknown, max: number): string | null {
-  const s = typeof v === "string" ? v.trim() : "";
-  return s ? s.slice(0, max) : null;
-}
-
-// How a stop ended, printed by the host: "graceful" (the computer shut itself
-// down in time), "forced <waited> <budget>" (qm shutdown gave up after
-// <waited> seconds, measured on the host, of the <budget> it was given, so
-// qm stop switched it off) or "already" (it was off). Only "forced" changes
-// what the owner is told.
-const STOP_MODE_LINE = /^HIVRA_STOP_MODE (graceful|forced|already)\b(.*)$/m;
-
-/**
- * How Stop or Restart ended. `waitedSeconds` (the budget) only when qm
- * shutdown used the whole budget, i.e. the computer didn't shut down in time;
- * a shutdown that failed sooner (the guest refused, or the host couldn't ask
- * it) switched it off with no wait to report.
- */
-type StopOutcome = { forced: true; waitedSeconds?: number };
-
-function stopOutcome(stdout: string | undefined): StopOutcome | null {
-  const match = STOP_MODE_LINE.exec(stdout || "");
-  if (match?.[1] !== "forced") return null;
-  const [waited, budget] = match[2].trim().split(/\s+/).map(Number);
-  // `date +%s` steps in whole seconds, so a full wait can read one short.
-  const timedOut = Number.isInteger(waited) && Number.isInteger(budget) && budget > 0 && waited >= budget - 1;
-  return { forced: true, ...(timedOut ? { waitedSeconds: budget } : {}) };
-}
-
-/** The History reason for a Stop or Restart that had to switch the computer off. */
-function stopOutcomeEvent(outcome: StopOutcome | null): { detail?: { forced: true; reason: "shutdown_timeout" | "shutdown_failed" } } {
-  if (!outcome) return {};
-  return { detail: { forced: true, reason: outcome.waitedSeconds ? "shutdown_timeout" : "shutdown_failed" } };
-}
+import { clampCpu, clampInt, clampStr, stopOutcome, stopOutcomeEvent } from "./action-helpers";
 
 // Force off: switch the computer off at once, without asking it to shut
 // down. --overrule-shutdown also ends a shutdown already under way (PVE 8.1
@@ -1023,11 +977,7 @@ ${restorePrefix}${lifecycleVmAuthorityBody()}`
       return apiSuccess({ status: "stopped", forced: true });
     }
 
-    if (action === "start") {
-      // Try again on a computer in error. It must still have its computer: a
-      // launch that never finished is launched again, not started. Error rows
-      // are not counted in the plan's slots or pool, so bringing one back is
-      // admitted like a new launch of the same size before anything is sent.
+    const admitErrorAndWake = async (requireWakeHeadroom: boolean): Promise<ReturnType<typeof apiError> | null> => {
       if (agent.status === "error") {
         if (!errorKeepsComputer(agent)) {
           return apiError("This computer never finished setting up, so there is nothing to start. Delete it, then launch it again.", 409);
@@ -1046,22 +996,28 @@ ${restorePrefix}${lifecycleVmAuthorityBody()}`
             browser: false,
             mode: "launch",
             poolExempt: Boolean(agentDef?.poolExempt),
-            // The computer already exists at this size; the launch floor must not refuse it.
             floor: { cpu, ram },
             agentLabel: agentDef?.name,
           });
           if (!gate.ok) return apiError(gate.message, gate.status);
         }
       }
-      // Wake-admission: don't wake onto a host without headroom (OOM guard).
-      const cap = await checkHostWakeCapacity(Number(agent.ram) * 1024, env);
-      if (!cap.ok) return apiError("Host is at capacity — try again shortly", 503);
-      if (executionContext.kind === "self-managed" && cap.freeMb == null) {
-        return apiError(
-          "Hivra could not verify live memory headroom on this computer. Check the connection and try again.",
-          503,
-        );
+      if (requireWakeHeadroom) {
+        const cap = await checkHostWakeCapacity(Number(agent.ram) * 1024, env);
+        if (!cap.ok) return apiError("Host is at capacity — try again shortly", 503);
+        if (executionContext.kind === "self-managed" && cap.freeMb == null) {
+          return apiError(
+            "Hivra could not verify live memory headroom on this computer. Check the connection and try again.",
+            503,
+          );
+        }
       }
+      return null;
+    };
+
+    if (action === "start") {
+      const admissionDenied = await admitErrorAndWake(true);
+      if (admissionDenied) return admissionDenied;
       const operationId = await claimProviderOperation("start", "running");
       if (!operationId) return claimRefusedResponse();
       if (!await invalidateDesktopBeforePower(operationId)) return desktopInvalidationFailure();
@@ -1098,6 +1054,8 @@ ${restorePrefix}${lifecycleVmAuthorityBody()}`
     }
 
     if (action === "restart") {
+      const admissionDenied = await admitErrorAndWake(agent.status !== "running");
+      if (admissionDenied) return admissionDenied;
       const operationId = await claimProviderOperation("restart", "running");
       if (!operationId) return claimRefusedResponse();
       if (!await invalidateDesktopBeforePower(operationId)) return desktopInvalidationFailure();
@@ -1140,6 +1098,8 @@ ${restorePrefix}${lifecycleVmAuthorityBody()}`
     if (action === "force_restart") {
       const limited = forcePowerLimit();
       if (limited) return limited;
+      const admissionDenied = await admitErrorAndWake(agent.status !== "running");
+      if (admissionDenied) return admissionDenied;
       const operationId = await claimProviderOperation("restart", "running");
       if (!operationId) return apiError(FORCE_BUSY, 409);
       if (!await invalidateDesktopBeforePower(operationId)) return desktopInvalidationFailure();
@@ -1274,26 +1234,39 @@ ${restorePrefix}${lifecycleVmAuthorityBody()}`
             strict: true,
           }), "utf8").toString("base64")
         : null;
+      const cgroupSshPrelude = strictContainerCgroup
+        ? buildVmidBoundGuestSshPrelude({
+            sshUser: env.PROXMOX_VM_SSH_USER || "hermes",
+            connectTimeoutSeconds: 5,
+            callerOwnsExitTrap: true,
+          })
+        : "";
       const containerCgroupEnforcement = strictContainerCgroup ? `
 CGROUP_SCRIPT_B64=${shellQuote(strictContainerCgroup)}
 PREVIOUS_CGROUP_SCRIPT_B64=${shellQuote(previousContainerCgroup ?? "")}
+VMID=${shellQuote(String(vmid))}
 GUEST_IP=${shellQuote(`${subnetPrefix}.${octet}`)}
-GUEST_SSH_USER=${shellQuote(env.PROXMOX_VM_SSH_USER || "hermes")}
-GUEST_SSH_KEY=${shellQuote(executionContext.paths.vmSshKeyPath ?? "")}
+VM_KEY=${shellQuote(executionContext.paths.vmSshKeyPath ?? "")}
 apply_guest_cgroup() {
   local script_b64="$1"
-  local known_hosts
-  [ -r "$GUEST_SSH_KEY" ] || { echo "guest SSH key is unavailable for container ceiling enforcement" >&2; return 1; }
-  known_hosts="$(mktemp /tmp/hivra-envelope-known-hosts.XXXXXX)" || return 1
+  [ -r "$VM_KEY" ] || { echo "guest SSH key is unavailable for container ceiling enforcement" >&2; return 1; }
+  local qga_up=0
   for _ in $(seq 1 24); do
-    if printf '%s' "$script_b64" | base64 -d | ssh -i "$GUEST_SSH_KEY" -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$known_hosts" -o ConnectTimeout=5 "$GUEST_SSH_USER@$GUEST_IP" "sudo bash -s"; then
-      rm -f -- "$known_hosts"
-      return 0
-    fi
+    if timeout 5 qm guest cmd "$VMID" ping </dev/null >/dev/null 2>&1; then qga_up=1; break; fi
     sleep 5
   done
-  rm -f -- "$known_hosts"
-  return 1
+  [ "$qga_up" = "1" ] || { echo "guest agent unavailable for VMID-bound container ceiling enforcement" >&2; return 1; }
+  (
+    trap 'cleanup_hivra_guest_ssh_identity' EXIT HUP INT TERM
+    ${cgroupSshPrelude}
+    for _ in $(seq 1 24); do
+      if printf '%s' "$script_b64" | base64 -d | "\${GUEST_SSH[@]}" "sudo bash -s"; then
+        exit 0
+      fi
+      sleep 5
+    done
+    exit 1
+  )
 }
 ` : "";
       const r = await runProxmoxHostScript(

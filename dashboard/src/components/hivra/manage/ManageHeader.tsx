@@ -39,19 +39,49 @@ export function ManageHeader({
   chips?: ReactNode;
   renaming: boolean;
   disabled: boolean;
-  onRename: (name: string) => void;
+  onRename: (name: string) => void | Promise<unknown>;
   error?: ReactNode;
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(name);
+  const [optimisticName, setOptimisticName] = useState<string | null>(null);
+  const [prevName, setPrevName] = useState(name);
+  const [prevRenaming, setPrevRenaming] = useState(renaming);
+
+  if (name !== prevName) {
+    setPrevName(name);
+    if (optimisticName !== null) setOptimisticName(null);
+  } else if (optimisticName !== null && name === optimisticName) {
+    setOptimisticName(null);
+  }
+  if (renaming !== prevRenaming) {
+    setPrevRenaming(renaming);
+    if (prevRenaming && !renaming && Boolean(error) && optimisticName !== null) {
+      setOptimisticName(null);
+    }
+  }
+
+  const displayName = optimisticName ?? name;
   const trimmed = draft.trim();
   const valid = trimmed.length >= 1 && trimmed.length <= MANAGE_NAME_MAX;
   const save = () => {
     if (!valid || disabled) return;
     setEditing(false);
-    if (trimmed !== name) onRename(trimmed);
+    if (trimmed !== displayName) {
+      setOptimisticName(trimmed);
+      try {
+        const result = onRename(trimmed);
+        if (result && typeof (result as PromiseLike<unknown>).then === "function") {
+          void Promise.resolve(result).catch(() => {
+            setOptimisticName((current) => (current === trimmed ? null : current));
+          });
+        }
+      } catch {
+        setOptimisticName((current) => (current === trimmed ? null : current));
+      }
+    }
   };
-  const cancel = () => { setEditing(false); setDraft(name); };
+  const cancel = () => { setEditing(false); setDraft(displayName); };
 
   return (
     <>
@@ -68,7 +98,7 @@ export function ManageHeader({
               autoComplete="off"
               enterKeyHint="done"
               onKeyDown={(event) => {
-                if (event.key === "Enter") { event.preventDefault(); save(); }
+                if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); save(); }
                 if (event.key === "Escape") cancel();
               }}
               style={{ flex: "1 1 200px", minWidth: 0, padding: "7px 10px", minHeight: 40, boxSizing: "border-box", border: "1px solid var(--etched-border)", background: "var(--hg-fill-1)", color: "var(--ink-black)", fontSize: 18, fontFamily: "var(--font-display)", borderRadius: "var(--hg-radius-md)" }}
@@ -80,9 +110,9 @@ export function ManageHeader({
           </>
         ) : (
           <>
-            <h1 className="serif" style={{ margin: 0, fontSize: 26, fontWeight: 600, lineHeight: 1.2, color: "var(--ink-black)", flex: "1 1 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{name}</h1>
+            <h1 className="serif" style={{ margin: 0, fontSize: 26, fontWeight: 600, lineHeight: 1.2, color: "var(--ink-black)", flex: "1 1 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{displayName}</h1>
             {renaming ? <Loader2 size={14} aria-label="Renaming" style={{ ...manageSpin, color: "var(--text-muted)" }} /> : null}
-            <button type="button" onClick={() => { setDraft(name); setEditing(true); }} title="Rename" style={{ ...manageButtonGhost, padding: "6px 12px", minHeight: 36, cursor: "pointer", color: "var(--text-secondary)", flexShrink: 0 }}>
+            <button type="button" onClick={() => { setDraft(displayName); setEditing(true); }} title="Rename" style={{ ...manageButtonGhost, padding: "6px 12px", minHeight: 36, cursor: "pointer", color: "var(--text-secondary)", flexShrink: 0 }}>
               <Pencil size={12} /> Rename
             </button>
           </>

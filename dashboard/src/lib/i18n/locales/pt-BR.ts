@@ -44,7 +44,7 @@ export const PT_BR_OVERRIDES: DeepPartial<BaseMarketingCopy> = {
       "bestFit": "Melhor Opção",
       "planGuidance": {
         "free": "Uma conta gratuita é ideal se você tem um computador ou servidor próprio para conectar. Ela não inclui computador gerenciado pela Hivra; escolha um plano quando quiser que a Hivra rode um.",
-        "operator": "O Hivra Cloud é ideal para desenvolvedores solo e para o uso diário, com espaço para três agentes rodando ao mesmo tempo.",
+        "operator": "O Hivra Cloud é ideal para desenvolvedores solo e para o uso diário, com espaço para oito agentes rodando ao mesmo tempo.",
         "fleet": "O tamanho maior, com 4 vCPU e 8 GB de RAM, é ideal para workflows multi-agente, navegação mais intensa e equipes que querem mais margem de compute imediatamente."
       },
       "createAccountTitle": "Crie sua conta.",
@@ -191,7 +191,7 @@ export const PT_BR_OVERRIDES: DeepPartial<BaseMarketingCopy> = {
         "titleSeparator": " de ",
         "titleEmphasis": "prompts",
         "titleSuffix": ".",
-        "intro": "Deploy de templates de agentes altamente especializados com system prompts testados em produção. Curados do blueprint premium Agency.",
+        "intro": "Pré-visualize e copie prompts de sistema para funções especializadas de agentes.",
         "sourcePrefix": "Templates gentilmente fornecidos por",
         "sourceLinkLabel": "Agency Agents de Michal Sitarzewski",
         "sourceSuffix": ".",
@@ -199,11 +199,9 @@ export const PT_BR_OVERRIDES: DeepPartial<BaseMarketingCopy> = {
         "featured": "Destaque",
         "allTemplates": "Todos os modelos",
         "viewPrompt": "Ver prompt",
-        "deploy": "Implantar",
         "empty": "Nenhum template encontrado para os seus critérios",
         "copied": "Copiado!",
         "copyPrompt": "Copiar prompt",
-        "deployTemplate": "Implantar este modelo",
         "closePreview": "Fechar pré-visualização do prompt",
         "categories": {
           "All": "Tudo",

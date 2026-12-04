@@ -1,0 +1,136 @@
+{
+  "slug": "tidyquest",
+  "checkedAt": "2026-12-02T23:24:40.952Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "TidyQuest/TidyQuest is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "TidyQuest/TidyQuest",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/tidyquest/tidyquest:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/tidyquest/tidyquest:latest",
+        "digest": "sha256:0930182fb058a1a01c04a5789eb7074394d166283793b9a98e0e3b1db8ac36df",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-tidyquest-xwxsgc",
+        "hostPort": 3895,
+        "image": "ghcr.io/tidyquest/tidyquest:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-tidyquest-xwxsgc",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3895:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-tidyquest-xwxsgc-data:/data",
+          "ghcr.io/tidyquest/tidyquest:latest"
+        ],
+        "pullStdout": "e: Verifying Checksum\n76d83819a75e: Download complete\n46a4becac08b: Verifying Checksum\n46a4becac08b: Download complete\ne1b2bc425685: Pull complete\n381d4cc8d579: Pull complete\n7d8a5bbbd747: Pull complete\nfff5022ca461: Pull complete\n76d83819a75e: Pull complete\n4926a977e094: Pull complete\n46a4becac08b: Pull complete\nDigest: sha256:0930182fb058a1a01c04a5789eb7074394d166283793b9a98e0e3b1db8ac36df\nStatus: Downloaded newer image for ghcr.io/tidyquest/tidyquest:latest\nghcr.io/tidyquest/tidyquest:latest\n",
+        "runStdout": "1d80eae0deeeb5a1f53c844ee2bc2ea5bc265e8f881b3284c4187af30a4fcb3d",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "44.96MiB / 7.747GiB",
+        "memBytes": 47143977
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-tidyquest-xwxsgc",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 54457,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <!-- Adding it to a phone's home screen (guide: \"On your phone\") -->\n    <link rel=\"manifest\" href=\"/manifest.webmanifest\" />\n    <link rel=\"apple-touch-icon\" href=\"/apple-touch-icon.",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-BbkYOk_T.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot POST /login</pre>\n</body>\n</html>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 45.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 47143977,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

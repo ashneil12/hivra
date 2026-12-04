@@ -230,7 +230,7 @@ SSH_OPTS="${GUEST_SSH_PIN_OPTS[*]} -o ConnectTimeout=15 -o ServerAliveInterval=1
 rsync_pull() {
   local remote="$1" dest="$2"; shift 2
   local excludes=("$@")
-  local args=(-a --delete --partial --timeout=180 --rsync-path="sudo rsync" -e "ssh $SSH_OPTS")
+  local args=(-rlpt --no-devices --no-specials --no-super --safe-links --chmod=Fugo-s --delete --partial --timeout=180 --rsync-path="sudo rsync" -e "ssh $SSH_OPTS")
   local e; for e in "${excludes[@]}"; do args+=(--exclude "$e"); done
   local attempt
   for attempt in 1 2 3; do

@@ -14,8 +14,7 @@ import { enforceRateLimit } from "@/lib/rate-limit";
 async function ownerRequest(request: NextRequest, kind: "issue" | "revoke") {
   const { userId } = await auth();
   if (!userId) return { response: remoteDesktopResponse({ success: false }, 401) };
-  const key = "NEXT_PUBLIC_APP_URL";
-  if (request.nextUrl.search || !isSameOriginMutationRequest(request) || request.headers.get("origin") !== process.env[key]) {
+  if (request.nextUrl.search || !isSameOriginMutationRequest(request)) {
     return { response: remoteDesktopResponse({ success: false }, 403) };
   }
   if (!enforceRateLimit(`workspace_${kind}:${userId}`, { limit: kind === "issue" ? 12 : 120, windowMs: 60_000 }).success) {

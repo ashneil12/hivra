@@ -161,7 +161,7 @@
   font-size: 11.5px;
 }
 .toolSpacer { flex: 1; }
-.toolStatus { display: inline-flex; flex: none; align-items: center; }
+.toolStatus { display: inline-flex; flex: none; align-items: center; border-radius: 9999px; }
 .toolStatusText { color: var(--hg-text-3); font-size: 11.5px; }
 .toolRunning { animation: trailPulse 1.4s ease-in-out infinite; }
 .toolDone { color: var(--hg-text-3); }
@@ -431,6 +431,8 @@
   display: block;
   width: 100%;
   min-height: 44px;
+  field-sizing: content;
+  overflow-y: auto;
   padding: 12px 14px 6px;
   border: 0;
   border-radius: inherit;

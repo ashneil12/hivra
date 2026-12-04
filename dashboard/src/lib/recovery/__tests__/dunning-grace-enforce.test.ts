@@ -86,6 +86,13 @@ function stubInstances(candidates: Row[]) {
         if (col === "entitlement_reason") reasons = vals;
         return builder;
       }),
+      or: jest.fn((expr: string) => {
+        if (expr.includes("entitlement_reason")) {
+          const match = expr.match(/entitlement_reason\.in\.\(([^)]+)\)/);
+          if (match) reasons = match[1].split(",");
+        }
+        return builder;
+      }),
       not: jest.fn(() => builder),
       is: jest.fn(() => builder),
       then: (resolve: (v: unknown) => void) => {
@@ -402,7 +409,7 @@ describe("enforceGraceExpiredComputeStop", () => {
 // already suspended in the database but the VM is still running. Stripe's
 // "unpaid" status is written by the billing code as reason subscription_past_due.
 describe("sweepBillingSuspendedCompute", () => {
-  type SweepRow = Row & { lifecycle_state: string; deleted_at: string | null };
+  type SweepRow = Row & { product_surface?: string; lifecycle_state: string; deleted_at: string | null };
   let table: SweepRow[] = [];
   let writes = 0;
   let failUsers = new Set<string>();
@@ -420,6 +427,7 @@ describe("sweepBillingSuspendedCompute", () => {
     config: null,
     infrastructure_provider: "proxmox",
     entitlement_reason: "subscription_canceled",
+    product_surface: "hermesos",
     lifecycle_state: "suspended",
     deleted_at: null,
     ...overrides,
@@ -460,6 +468,18 @@ describe("sweepBillingSuspendedCompute", () => {
         },
         in: (col: string, vals: string[]) => {
           filters.push((r) => vals.includes(String((r as Record<string, unknown>)[col])));
+          return builder;
+        },
+        or: (expr: string) => {
+          const match = expr.match(/entitlement_reason\.in\.\(([^)]+)\)/);
+          const allowNull = expr.includes("entitlement_reason.is.null");
+          if (match || allowNull) {
+            const vals = match ? match[1].split(",") : [];
+            filters.push((r) => {
+              const v = (r as Record<string, unknown>).entitlement_reason ?? null;
+              return (allowNull && v === null) || vals.includes(String(v));
+            });
+          }
           return builder;
         },
         not: (col: string, _op: string, vals: string) => {

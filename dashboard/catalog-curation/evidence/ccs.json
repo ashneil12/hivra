@@ -1,0 +1,138 @@
+{
+  "slug": "ccs",
+  "checkedAt": "2026-12-02T22:10:33.579Z",
+  "gitSha": "0b7d560551348dcae3a87fd914a9a127ffa2c5f2",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "kaitranntt/ccs is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "kaitranntt/ccs",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/kaitranntt/ccs:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/kaitranntt/ccs:latest",
+        "digest": "sha256:fefd5390c8db1291f365bb52937c436b8bdc6e1eaf9d16e0ae52c15c369d5e29",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 6.2s",
+      "evidence": {
+        "container": "hivra-verify-ccs-17fuvj",
+        "hostPort": 3879,
+        "image": "ghcr.io/kaitranntt/ccs:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-ccs-17fuvj",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3879:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-ccs-17fuvj-ccs-home:/root/.ccs",
+          "-v",
+          "hivra-verify-ccs-17fuvj-ccs-logs:/var/log/ccs",
+          "ghcr.io/kaitranntt/ccs:latest"
+        ],
+        "pullStdout": "omplete\nb6a59d8e274b: Pull complete\n7a6f492e9055: Verifying Checksum\n7a6f492e9055: Download complete\n407f7890dba7: Pull complete\n4f4fb700ef54: Pull complete\nac3be79dfc4c: Pull complete\n7a6f492e9055: Pull complete\ne2de6a09e000: Pull complete\nb203e8f2bee4: Pull complete\ne6ebe7f7c8c8: Pull complete\n4ab0541175a2: Pull complete\nDigest: sha256:fefd5390c8db1291f365bb52937c436b8bdc6e1eaf9d16e0ae52c15c369d5e29\nStatus: Downloaded newer image for ghcr.io/kaitranntt/ccs:latest\nghcr.io/kaitranntt/ccs:latest\n",
+        "runStdout": "ea2ca7045fac91d2879f56ecca0a29d7d3e857d423b949ee706f0ddd619ca700",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 6.2,
+          "attempts": 4
+        },
+        "memUsage": "190.1MiB / 7.747GiB",
+        "memBytes": 199334298
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-ccs-17fuvj",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 64884,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>CCS Dashboard</title>\n    <meta name=\"description\" content=\"Claude Code Switch - Profile management dashboard\" />\n\n    <!-- Favicons -->\n    <link rel=\"icon\" type=\"image/x-icon\" href=\"/favicon.ico\" />\n    <link rel=\"icon\" type=\"image/png\" si",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-CcGVqYOy.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot POST /login</pre>\n</body>\n</html>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 190.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 199334298,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

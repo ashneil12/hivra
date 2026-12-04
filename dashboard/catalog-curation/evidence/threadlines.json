@@ -1,0 +1,138 @@
+{
+  "slug": "threadlines",
+  "checkedAt": "2026-12-03T03:49:51.683Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Threadlines/threadlines is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "Threadlines/threadlines",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/threadlines/threadlines:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/threadlines/threadlines:latest",
+        "digest": "sha256:238604511786184c34e72535636d01fbcdd5c8574af1d524d5e2d4f490dc920c",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4s",
+      "evidence": {
+        "container": "hivra-verify-threadlines-i17f3q",
+        "hostPort": 3932,
+        "image": "ghcr.io/threadlines/threadlines:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-threadlines-i17f3q",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3932:3773",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-threadlines-i17f3q-threadlines-home:/home/threadlines",
+          "-v",
+          "hivra-verify-threadlines-i17f3q-repos:/workspace",
+          "ghcr.io/threadlines/threadlines:latest"
+        ],
+        "pullStdout": "complete\n1255ce9cc4ba: Verifying Checksum\n1255ce9cc4ba: Download complete\n0bcda390e623: Verifying Checksum\n0bcda390e623: Download complete\n0bcda390e623: Pull complete\n1255ce9cc4ba: Pull complete\n2bdb623b47de: Pull complete\n57415c3274f3: Pull complete\n4f4fb700ef54: Pull complete\n5475810f525e: Pull complete\nDigest: sha256:238604511786184c34e72535636d01fbcdd5c8574af1d524d5e2d4f490dc920c\nStatus: Downloaded newer image for ghcr.io/threadlines/threadlines:latest\nghcr.io/threadlines/threadlines:latest\n",
+        "runStdout": "8edf3655027161e06efb4b9e72f0e67c34438320dad81e41629c46666ed0dcf3",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4,
+          "attempts": 3
+        },
+        "memUsage": "646.7MiB / 7.747GiB",
+        "memBytes": 678114099
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-threadlines-i17f3q",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 55405,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta\n      name=\"viewport\"\n      content=\"width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content\"\n    />\n    <!-- iPhone and iPad zoom the page into any text field whose text is under\n         16px, and the app's fields are mostly 13px. A maximum scale of 1 stops\n         that zoom; i",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-sJe5aljE.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 646.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 678114099,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

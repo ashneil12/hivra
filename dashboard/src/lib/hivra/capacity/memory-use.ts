@@ -5,6 +5,7 @@
  */
 import { resolveHivraProxmoxHost } from "@/lib/hivra/proxmox-target";
 import type { VmMemorySample } from "@/lib/hivra/capacity/host-probe";
+import { isKvmDensityBundleActive } from "@/lib/hivra/capacity/density-rollout";
 
 type EnvLike = Record<string, string | undefined>;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the admin client is untyped here, as in the other sweeps
@@ -15,9 +16,11 @@ const DAY_KEY = /^\d{4}-\d\d-\d\d$/;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const SAMPLE_MAX_MB = 4_194_304;
 
-/** HIVRA_AGENT_MEMORY_SAMPLING=1: the capacity sweep also records each running agent's memory use. Off unless exactly 1. */
+/** HIVRA_AGENT_MEMORY_SAMPLING=1, or active via HIVRA_KVM_DENSITY_ENABLED / Canonical Git Canary when unset. */
 export function agentMemorySamplingEnabled(env: EnvLike = process.env): boolean {
-  return env.HIVRA_AGENT_MEMORY_SAMPLING?.trim() === "1";
+  const raw = env.HIVRA_AGENT_MEMORY_SAMPLING?.trim();
+  if (raw) return raw === "1";
+  return isKvmDensityBundleActive(env);
 }
 
 export type MemoryUseDays = Record<string, { peak: number; n: number }>;

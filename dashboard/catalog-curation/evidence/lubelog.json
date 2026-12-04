@@ -1,0 +1,138 @@
+{
+  "slug": "lubelog",
+  "checkedAt": "2026-12-01T04:36:03.404Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "hargata/lubelog is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "hargata/lubelog",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/hargata/lubelogger:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/hargata/lubelogger:latest",
+        "digest": "sha256:cdfd841eea84b652cca5401dc7edfca9f400970ab472025246f92323b2ce36e1",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-lubelog-rjrddm",
+        "hostPort": 3408,
+        "image": "ghcr.io/hargata/lubelogger:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-lubelog-rjrddm",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3408:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-lubelog-rjrddm-data:/App/data",
+          "-v",
+          "hivra-verify-lubelog-rjrddm-keys:/root/.aspnet/DataProtection-Keys",
+          "ghcr.io/hargata/lubelogger:latest"
+        ],
+        "pullStdout": "bb01591d: Download complete\n6542099f24f2: Pull complete\n533d77466a3a: Pull complete\ndeed127594d2: Pull complete\nfcb0b85fa5cf: Pull complete\na65b4104d99b: Pull complete\n98ee3252113d: Verifying Checksum\n98ee3252113d: Download complete\n98ee3252113d: Pull complete\n62c5693fe7fe: Pull complete\ned6bbb01591d: Pull complete\nDigest: sha256:cdfd841eea84b652cca5401dc7edfca9f400970ab472025246f92323b2ce36e1\nStatus: Downloaded newer image for ghcr.io/hargata/lubelogger:latest\nghcr.io/hargata/lubelogger:latest\n",
+        "runStdout": "01fda2e989af261c1cce800425a6eb168ae3f55c54ecf1907e8d3f152938a4a8",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "42.71MiB / 7.652GiB",
+        "memBytes": 44784681
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-lubelog-rjrddm",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 49929,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\" data-bs-theme=\"light\">\n<head>\n    <meta charset=\"utf-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <meta name=\"apple-mobile-web-app-title\" content=\"LubeLogger\" />\n    <meta name=\"apple-mobile-web-app-capable\" content=\"yes\" />\n    <meta name=\"apple-mobile-web-app-status-bar-style\" content=\"black\">\n    <meta name=\"theme-color\" ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/lib/jquery/dist/jquery.min.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\" data-bs-theme=\"light\">\n<head>\n    <meta charset=\"utf-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <meta name=\"apple-mobile-web-app-title\" content=\"LubeLogger\" />\n    <meta name=\"apple-mobile-web-app-capable\" content=\"yes\" />\n "
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 42.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 44784681,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

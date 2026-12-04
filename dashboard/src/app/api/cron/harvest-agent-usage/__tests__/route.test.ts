@@ -151,6 +151,8 @@ function mockInstances(
   const builder = {
     select: jest.fn().mockReturnThis(),
     eq: jest.fn().mockReturnThis(),
+    is: jest.fn().mockReturnThis(),
+    or: jest.fn().mockReturnThis(),
     gt: jest.fn().mockReturnThis(),
     order: jest.fn().mockReturnThis(),
     limit: jest.fn().mockReturnThis(),
@@ -408,6 +410,8 @@ describe("GET /api/cron/harvest-agent-usage", () => {
       const self = () => builder;
       builder.select = jest.fn(self);
       builder.eq = jest.fn(self);
+      builder.is = jest.fn(self);
+      builder.or = jest.fn(self);
       builder.order = jest.fn(self);
       builder.gt = jest.fn((_col: string, value: string) => {
         cursor = value;

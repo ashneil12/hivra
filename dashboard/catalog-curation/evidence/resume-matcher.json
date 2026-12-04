@@ -1,0 +1,136 @@
+{
+  "slug": "resume-matcher",
+  "checkedAt": "2026-12-02T21:10:26.497Z",
+  "gitSha": "bbedae136b167eca936ecd43c8fbadf6ddfbe198",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "srbhr/Resume-Matcher is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "srbhr/Resume-Matcher",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/srbhr/resume-matcher:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/srbhr/resume-matcher:latest",
+        "digest": "sha256:95e4d5e564865534292b4ebe34a5f15613c9e23206b7e219ba53e8452fdcfeca",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 8.2s",
+      "evidence": {
+        "container": "hivra-verify-resume-matcher-ahsoml",
+        "hostPort": 3853,
+        "image": "ghcr.io/srbhr/resume-matcher:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-resume-matcher-ahsoml",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3853:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-resume-matcher-ahsoml-resume-data:/app/backend/data",
+          "ghcr.io/srbhr/resume-matcher:latest"
+        ],
+        "pullStdout": "lete\n62cc1d12783e: Pull complete\nd842f3772746: Pull complete\nfb3726d7f679: Pull complete\n4c6246e64db5: Pull complete\n222a2a6ab07b: Pull complete\nb7299afe7176: Pull complete\nd016c75595a2: Pull complete\n9055e63ab0d3: Pull complete\nfaa0ffdd825a: Pull complete\n711e2e2aecfc: Pull complete\n6f28eddb03ea: Pull complete\nDigest: sha256:95e4d5e564865534292b4ebe34a5f15613c9e23206b7e219ba53e8452fdcfeca\nStatus: Downloaded newer image for ghcr.io/srbhr/resume-matcher:latest\nghcr.io/srbhr/resume-matcher:latest\n",
+        "runStdout": "cf911ff68120a9a4c91a0a39ce89267fc24c585cad264e41100e0c0cccd6e890",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 8.2,
+          "attempts": 5
+        },
+        "memUsage": "471.8MiB / 7.747GiB",
+        "memBytes": 494718157
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-resume-matcher-ahsoml",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 61030,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en-US\" class=\"h-full\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><link rel=\"preload\" href=\"/_next/static/media/237858b39a32779d-s.p.2cyn07wtgehh0.woff2\" as=\"font\" crossorigin=\"\" type=\"font/woff2\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/3pp3mem1l006x.css\" data-precedence=\"next\"/><link rel=\"stylesheet\" href=",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_next/static/chunks/1k2w3nq2-wg_-.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html><html lang=\"en-US\" class=\"h-full\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/3pp3mem1l006x.css\" data-precedence=\"next\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/2h7lc65ada"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 471.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 494718157,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

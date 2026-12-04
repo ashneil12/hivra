@@ -1,0 +1,136 @@
+{
+  "slug": "resolvr-dns-dashboard",
+  "checkedAt": "2026-12-02T23:39:50.785Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "bassem-elsodany/resolvr-dns-dashboard is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "bassem-elsodany/resolvr-dns-dashboard",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/bassem-elsodany/resolvr-frontend:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/bassem-elsodany/resolvr-frontend:latest",
+        "digest": "sha256:c36a7d8a7e3576c3b126ca4d13c570b07abc75363a6942bf71c1e67e1109a2d2",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0s",
+      "evidence": {
+        "container": "hivra-verify-resolvr-dns-dashboard-gs0fwl",
+        "hostPort": 3989,
+        "image": "ghcr.io/bassem-elsodany/resolvr-frontend:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-resolvr-dns-dashboard-gs0fwl",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3989:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-resolvr-dns-dashboard-gs0fwl-data:/data",
+          "ghcr.io/bassem-elsodany/resolvr-frontend:latest"
+        ],
+        "pullStdout": "complete\n766d3311d5df: Pull complete\nccea4a153c59: Pull complete\n943c389642fa: Pull complete\nbc862a9910f5: Pull complete\nd766d06974fa: Pull complete\n1efec2485f45: Pull complete\nce36b5286626: Pull complete\n95b7fa05e1f4: Pull complete\n2af827f6ffdd: Pull complete\nb4b393440940: Pull complete\nDigest: sha256:c36a7d8a7e3576c3b126ca4d13c570b07abc75363a6942bf71c1e67e1109a2d2\nStatus: Downloaded newer image for ghcr.io/bassem-elsodany/resolvr-frontend:latest\nghcr.io/bassem-elsodany/resolvr-frontend:latest\n",
+        "runStdout": "12787ece79d2e5db4febd097dcb84ce1e9b93a8236713139f29ef7f602005b21",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0,
+          "attempts": 1
+        },
+        "memUsage": "14.2MiB / 7.747GiB",
+        "memBytes": 14889779
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-resolvr-dns-dashboard-gs0fwl",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 50045,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <!-- Everything below is relative to this, so the app also works under a path prefix\n         (Home Assistant ingress). The server rewrites it per request; at the site root it stays \"/\". -->\n    <base href=\"/\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"favicon.svg\" />\n    <link rel=\"alternate icon\" href=\"favicon.ico",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-C3M6S-yh.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx/1.31.6</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 14.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 14889779,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

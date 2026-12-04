@@ -1,0 +1,156 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+// DER prefix of an Ed25519 SubjectPublicKeyInfo; the raw 32 bytes follow.
+// Must match dashboard/src/lib/agent-network/agent-key.ts exactly.
+const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
+const RAW_ED25519_PUBLIC_KEY_BYTES = 32;
+
+export function resolveStateDir(stateDir) {
+  if (stateDir && typeof stateDir === "string") {
+    return path.resolve(stateDir);
+  }
+  if (process.env.HIVRA_BRAIN_LINK_DIR && process.env.HIVRA_BRAIN_LINK_DIR.trim()) {
+    return path.resolve(process.env.HIVRA_BRAIN_LINK_DIR.trim());
+  }
+  return path.join(os.homedir(), ".hivra", "brain-link");
+}
+
+function ensureStateDir(dir) {
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  try {
+    fs.chmodSync(dir, 0o700);
+  } catch {
+    // Ignore on filesystems that do not support POSIX chmod.
+  }
+}
+
+function extractRawPublicKeyBase64Url(publicKeyObject) {
+  const der = publicKeyObject.export({ type: "spki", format: "der" });
+  if (
+    der.length !== ED25519_SPKI_PREFIX.length + RAW_ED25519_PUBLIC_KEY_BYTES ||
+    !der.subarray(0, ED25519_SPKI_PREFIX.length).equals(ED25519_SPKI_PREFIX)
+  ) {
+    throw new Error("Unexpected Ed25519 SPKI DER encoding");
+  }
+  return der.subarray(ED25519_SPKI_PREFIX.length).toString("base64url");
+}
+
+/**
+ * Generates an Ed25519 keypair in <stateDir>/agent.key (mode 0600) if missing,
+ * or loads the existing one. Returns the privateKey KeyObject and the raw
+ * 32-byte public key encoded as 43-char base64url.
+ */
+export function ensureAgentKeyPair(stateDir) {
+  const dir = resolveStateDir(stateDir);
+  ensureStateDir(dir);
+  const keyPath = path.join(dir, "agent.key");
+
+  let privateKey;
+  if (fs.existsSync(keyPath)) {
+    const pem = fs.readFileSync(keyPath, "utf8");
+    privateKey = crypto.createPrivateKey(pem);
+    try {
+      fs.chmodSync(keyPath, 0o600);
+    } catch {
+      // Best-effort permission tightening.
+    }
+  } else {
+    const generated = crypto.generateKeyPairSync("ed25519");
+    privateKey = generated.privateKey;
+    const pem = privateKey.export({ type: "pkcs8", format: "pem" });
+    const tmpPath = `${keyPath}.tmp.${process.pid}.${Date.now()}`;
+    fs.writeFileSync(tmpPath, pem, { mode: 0o600 });
+    fs.chmodSync(tmpPath, 0o600);
+    fs.renameSync(tmpPath, keyPath);
+    fs.chmodSync(keyPath, 0o600);
+  }
+
+  const publicKeyObject = crypto.createPublicKey(privateKey);
+  const publicKey = extractRawPublicKeyBase64Url(publicKeyObject);
+
+  return {
+    stateDir: dir,
+    keyPath,
+    privateKey,
+    publicKey,
+  };
+}
+
+/**
+ * Signs [context, orgId.toLowerCase(), principalId.toLowerCase(), nonce].join("\n")
+ * with the agent's local Ed25519 private key and returns a base64url signature.
+ */
+export function signProof(stateDir, { context, orgId, principalId, nonce }) {
+  if (!context || !orgId || !principalId || !nonce) {
+    throw new Error("signProof requires context, orgId, principalId, and nonce");
+  }
+  const { privateKey } = ensureAgentKeyPair(stateDir);
+  const message = Buffer.from(
+    [
+      String(context),
+      String(orgId).toLowerCase(),
+      String(principalId).toLowerCase(),
+      String(nonce),
+    ].join("\n"),
+    "utf8",
+  );
+  const signature = crypto.sign(null, message, privateKey);
+  return signature.toString("base64url");
+}
+
+export function getConfigPath(stateDir) {
+  return path.join(resolveStateDir(stateDir), "config.json");
+}
+
+export function getKeyPath(stateDir) {
+  return path.join(resolveStateDir(stateDir), "agent.key");
+}
+
+export function loadConfig(stateDir) {
+  const configPath = getConfigPath(stateDir);
+  if (!fs.existsSync(configPath)) {
+    return null;
+  }
+  const raw = fs.readFileSync(configPath, "utf8");
+  const parsed = JSON.parse(raw);
+  if (!parsed || typeof parsed !== "object") {
+    return null;
+  }
+  if (!parsed.gatewayUrl || !parsed.orgId || !parsed.principalId || !parsed.publicKey) {
+    return null;
+  }
+  return {
+    gatewayUrl: String(parsed.gatewayUrl).replace(/\/+$/, ""),
+    orgId: String(parsed.orgId),
+    principalId: String(parsed.principalId),
+    publicKey: String(parsed.publicKey),
+  };
+}
+
+/**
+ * Persists only non-secret link metadata ({ gatewayUrl, orgId, principalId, publicKey })
+ * into <stateDir>/config.json with mode 0600. Never writes private keys, nonces, or tokens.
+ */
+export function saveConfig(stateDir, cfg) {
+  const dir = resolveStateDir(stateDir);
+  ensureStateDir(dir);
+  if (!cfg || !cfg.gatewayUrl || !cfg.orgId || !cfg.principalId || !cfg.publicKey) {
+    throw new Error("saveConfig requires gatewayUrl, orgId, principalId, and publicKey");
+  }
+  const sanitized = {
+    gatewayUrl: String(cfg.gatewayUrl).replace(/\/+$/, ""),
+    orgId: String(cfg.orgId),
+    principalId: String(cfg.principalId),
+    publicKey: String(cfg.publicKey),
+  };
+  const configPath = path.join(dir, "config.json");
+  const tmpPath = `${configPath}.tmp.${process.pid}.${Date.now()}`;
+  fs.writeFileSync(tmpPath, JSON.stringify(sanitized, null, 2) + "\n", { mode: 0o600 });
+  fs.chmodSync(tmpPath, 0o600);
+  fs.renameSync(tmpPath, configPath);
+  fs.chmodSync(configPath, 0o600);
+  return sanitized;
+}

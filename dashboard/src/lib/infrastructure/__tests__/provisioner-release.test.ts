@@ -22,13 +22,27 @@ import catalogDigestRelease from "../../../../provisioner-releases/2026.11.26.1.
 import hermesGuest503Release from "../../../../provisioner-releases/2026.11.27.1.json";
 import hermesBakeRelease from "../../../../provisioner-releases/2026.11.27.2.json";
 import admissionReaderRelease from "../../../../provisioner-releases/2026.11.27.3.json";
-import stockQgaRelease from "../../../../provisioner-releases/2026.11.29.5.json";
-import perfRuntimeRelease from "../../../../provisioner-releases/2026.12.01.1.json";
+import guestBootRelease from "../../../../provisioner-releases/2026.11.27.4.json";
+import hermesStandbyRelease from "../../../../provisioner-releases/2026.11.27.5.json";
+import preparedRuntimeRelease from "../../../../provisioner-releases/2026.11.27.6.json";
+import standbyDescriptionRelease from "../../../../provisioner-releases/2026.11.27.7.json";
+import hermesGuestPhaseRelease from "../../../../provisioner-releases/2026.11.28.1.json";
+import canaryMemoryOvercommitRelease from "../../../../provisioner-releases/2026.11.28.2.json";
+import singleRequestIngressRelease from "../../../../provisioner-releases/2026.11.29.1.json";
+import hermesReconnectRelease from "../../../../provisioner-releases/2026.11.29.2.json";
+import stockQgaRelease from "../../../../provisioner-releases/2026.11.29.3.json";
+import perfRuntimeRelease from "../../../../provisioner-releases/2026.11.30.1.json";
+import launchSpeedRelease from "../../../../provisioner-releases/2026.12.01.1.json";
 import harnessCveFixRelease from "../../../../provisioner-releases/2026.12.01.2.json";
-import authHardeningRelease from "../../../../provisioner-releases/2026.12.01.3.json";
-import { loadPortableProvisionerBundle } from "../connection-preparation";
+import provisionerTurboRelease from "../../../../provisioner-releases/2026.12.02.1.json";
+import callbackHeaderRelease from "../../../../provisioner-releases/2026.12.02.2.json";
+import catalogPortRangeRelease from "../../../../provisioner-releases/2026.12.02.3.json";
+import authHardeningRelease from "../../../../provisioner-releases/2026.12.02.4.json";
+import auditHardeningRelease from "../../../../provisioner-releases/2026.12.03.1.json";
+import containerSandboxRelease from "../../../../provisioner-releases/2026.12.03.2.json";
+import canaryMemoryQaCloneRelease from "../../../../provisioner-releases/2026.11.28.3.json";
+import { providerGuestWorkerRecipe } from "../provider-guest-worker-recipes";
 import catalogStackRuntimeRelease from "../../../../provisioner-releases/2026.11.20.5.json";
-import cliSetupContractRelease from "../../../../provisioner-releases/2026.11.20.4.json";
 import universalCatalogHardenedRelease from "../../../../provisioner-releases/2026.11.20.3.json";
 import universalCatalogRelease from "../../../../provisioner-releases/2026.11.20.2.json";
 import cliTransportRelease from "../../../../provisioner-releases/2026.11.20.1.json";
@@ -109,20 +123,104 @@ it("ships the direct sign-in gateway in 2026.11.21.1, keeping 2026.11.20.5 admit
   }
 });
 
-it("binds every reviewed portable provisioner asset to the immutable current release", async () => {
-  expect(authHardeningRelease.schema).toBe(1);
-  expect(authHardeningRelease.version).toBe(PORTABLE_HIVRA_PROVISIONER_VERSION);
-  expect(authHardeningRelease.files.map(file => file.path)).toEqual([...PORTABLE_HIVRA_PROVISIONER_BUNDLE_FILES]);
-  expect(authHardeningRelease.files.map(file => file.path)).toEqual(harnessCveFixRelease.files.map(file => file.path));
-  const previous = new Map(harnessCveFixRelease.files.map(file => [file.path, file.sha256]));
-  expect(authHardeningRelease.files.filter(file => file.sha256 !== previous.get(file.path)).map(file => file.path).sort())
-    .toEqual(["VERSION", "hivra-chat/server.js", "hivra-provider-worker.py"]);
-  for (const file of authHardeningRelease.files) {
+it("binds every reviewed portable provisioner asset to the immutable current release", () => {
+  expect(containerSandboxRelease.schema).toBe(1);
+  expect(containerSandboxRelease.version).toBe(PORTABLE_HIVRA_PROVISIONER_VERSION);
+  expect(containerSandboxRelease.files.map(file => file.path)).toEqual([...PORTABLE_HIVRA_PROVISIONER_BUNDLE_FILES]);
+  for (const file of containerSandboxRelease.files) {
     const content = readFileSync(path.join(process.cwd(), "provisioner", file.path));
     expect({ path: file.path, bytes: content.length, sha256: createHash("sha256").update(content).digest("hex") })
       .toEqual(file);
   }
-  await expect(loadPortableProvisionerBundle()).resolves.toHaveLength(authHardeningRelease.files.length);
+});
+
+it("seals the exact Proxmox standby description fix without changing runtime assets", () => {
+  const prior = new Map(preparedRuntimeRelease.files.map(file => [file.path, file.sha256]));
+  expect(standbyDescriptionRelease.files.map(file => file.path)).toEqual(preparedRuntimeRelease.files.map(file => file.path));
+  expect(standbyDescriptionRelease.files.filter(file => prior.get(file.path) !== file.sha256).map(file => file.path).sort())
+    .toEqual(["PROVENANCE.md", "VERSION", "hivra-hermes-standby.sh", "hivra-provider-worker.py"]);
+  for (const [version, manifest] of [
+    ["2026.11.27.5", hermesStandbyRelease],
+    ["2026.11.27.6", preparedRuntimeRelease],
+    ["2026.11.27.7", standbyDescriptionRelease],
+    ["2026.11.28.1", hermesGuestPhaseRelease],
+    ["2026.11.28.2", canaryMemoryOvercommitRelease],
+    ["2026.11.28.3", canaryMemoryQaCloneRelease],
+    ["2026.11.29.1", singleRequestIngressRelease],
+    ["2026.11.29.2", hermesReconnectRelease],
+    ["2026.11.29.3", stockQgaRelease],
+    ["2026.11.30.1", perfRuntimeRelease],
+    ["2026.12.01.1", launchSpeedRelease],
+    ["2026.12.01.2", harnessCveFixRelease],
+    ["2026.12.02.1", provisionerTurboRelease],
+    ["2026.12.02.2", callbackHeaderRelease],
+    ["2026.12.02.3", catalogPortRangeRelease],
+    ["2026.12.02.4", authHardeningRelease],
+    ["2026.12.03.1", auditHardeningRelease],
+    ["2026.12.03.2", containerSandboxRelease],
+  ] as const) {
+    expect(manifest.version).toBe(version);
+    const worker = manifest.files.find(file => file.path === "hivra-provider-worker.py");
+    if (!worker) throw new Error("Reviewed release has no provider worker");
+    expect(providerGuestWorkerRecipe(version)).toMatchObject({ workerSha256: worker.sha256, workerSize: worker.bytes });
+  }
+});
+
+it("seals the Canary memory admission helper and QA clone wrapper without changing guest runtime assets", () => {
+  const prior = new Map(hermesGuestPhaseRelease.files.map(file => [file.path, file.sha256]));
+  expect(canaryMemoryOvercommitRelease.files.map(file => file.path).filter(file => file !== "hivra-canary-memory-qa-clone.sh"))
+    .toEqual(hermesGuestPhaseRelease.files.map(file => file.path));
+  expect(canaryMemoryOvercommitRelease.files.filter(file => prior.get(file.path) !== file.sha256).map(file => file.path).sort())
+    .toEqual(["PROVENANCE.md", "VERSION", "hivra-canary-memory-qa-clone.sh", "hivra-host-capacity-admission", "hivra-provider-worker.py"]);
+});
+
+it("seals the one-request host proxy fix without changing guest runtime or admission assets", () => {
+  const prior = new Map(canaryMemoryQaCloneRelease.files.map(file => [file.path, file.sha256]));
+  expect(singleRequestIngressRelease.files.map(file => file.path)).toEqual(canaryMemoryQaCloneRelease.files.map(file => file.path));
+  expect(singleRequestIngressRelease.files.filter(file => prior.get(file.path) !== file.sha256).map(file => file.path).sort())
+    .toEqual(["PROVENANCE.md", "VERSION", "hivra-provider-worker.py", "hivra-wake-proxy.py"]);
+});
+
+it("seals the Hermes gateway reconnect fix without changing host proxy or admission assets", () => {
+  const prior = new Map(singleRequestIngressRelease.files.map(file => [file.path, file.sha256]));
+  expect(hermesReconnectRelease.files.map(file => file.path)).toEqual(singleRequestIngressRelease.files.map(file => file.path));
+  expect(hermesReconnectRelease.files.filter(file => prior.get(file.path) !== file.sha256).map(file => file.path).sort())
+    .toEqual(["PROVENANCE.md", "VERSION", "hivra-chat/server.js", "hivra-provider-worker.py"]);
+});
+
+it("seals the stock guest-agent package bootstrap fix without changing other runtime assets", () => {
+  const prior = new Map(hermesReconnectRelease.files.map(file => [file.path, file.sha256]));
+  expect(stockQgaRelease.files.map(file => file.path)).toEqual(hermesReconnectRelease.files.map(file => file.path));
+  expect(stockQgaRelease.files.filter(file => prior.get(file.path) !== file.sha256).map(file => file.path).sort())
+    .toEqual(["PROVENANCE.md", "VERSION", "hivra-provider-worker.py", "hivra-provision-on-host.sh"]);
+});
+
+it("seals the guest runtime performance optimizations in 2026.11.30.1 without changing host proxy or admission", () => {
+  const prior = new Map(stockQgaRelease.files.map(file => [file.path, file.sha256]));
+  expect(perfRuntimeRelease.files.map(file => file.path)).toEqual(stockQgaRelease.files.map(file => file.path));
+  expect(perfRuntimeRelease.files.filter(file => prior.get(file.path) !== file.sha256).map(file => file.path).sort())
+    .toEqual([
+      "PROVENANCE.md",
+      "VERSION",
+      "hivra-chat/chat-runs.cjs",
+      "hivra-chat/guarded-files.cjs",
+      "hivra-chat/server.js",
+      "hivra-provider-worker.py",
+      "local-browser-keeper.py",
+    ]);
+});
+
+it("seals the split Canary QA clone workflow without changing normal host admission", () => {
+  const prior = new Map(canaryMemoryOvercommitRelease.files.map(file => [file.path, file.sha256]));
+  expect(canaryMemoryQaCloneRelease.files.map(file => file.path)).toEqual(canaryMemoryOvercommitRelease.files.map(file => file.path));
+  expect(canaryMemoryQaCloneRelease.files.filter(file => prior.get(file.path) !== file.sha256).map(file => file.path).sort())
+    .toEqual(["PROVENANCE.md", "VERSION", "hivra-canary-memory-qa-clone.sh", "hivra-provider-worker.py"]);
+});
+
+it("seals the Hermes standby host changes without changing workload assets", () => {
+  const prior = new Map(guestBootRelease.files.map(file => [file.path, file.sha256]));
+  expect(hermesStandbyRelease.files.filter(file => prior.get(file.path) !== file.sha256).map(file => file.path).sort())
+    .toEqual(["PROVENANCE.md", "VERSION", "hivra-hermes-standby.sh", "hivra-provider-worker.py", "hivra-provision-on-host.sh"]);
 });
 
 it("seals the Hermes 503 diagnostics without changing other provisioner assets", () => {
@@ -141,12 +239,12 @@ it.each(["2026.09.05.5", "2026.09.05.6", "2026.09.05.7", "2026.09.05.8", "2026.0
 
 it("offers fresh provider desktop placement only for the current prepared bundle", () => {
   expect(providerProvisionerSupportsCatalogRuntime(PORTABLE_HIVRA_PROVIDER_VM_PROVISIONER_VERSION, "linux-desktop")).toBe(true);
-  for (const version of ["2026.09.04.2", "2026.09.05.9", "2026.09.05.10", "2026.09.06.1", "2026.09.06.2", "2026.09.06.3", "2026.09.07.1", catalogDigestRelease.version, "unknown"])
+  for (const version of ["2026.09.04.2", "2026.09.05.9", "2026.09.05.10", "2026.09.06.1", "2026.09.06.2", "2026.09.06.3", "2026.09.07.1", catalogDigestRelease.version, guestBootRelease.version, "unknown"])
     expect(providerProvisionerSupportsCatalogRuntime(version, "linux-desktop")).toBe(false);
 });
 
 it("keeps catalog app capability on both the current and previous provider releases", () => {
-  for (const version of [catalogDigestRelease.version, hermesGuest503Release.version, hermesBakeRelease.version, admissionReaderRelease.version]) {
+  for (const version of [catalogDigestRelease.version, hermesGuest503Release.version, hermesBakeRelease.version, admissionReaderRelease.version, guestBootRelease.version, hermesStandbyRelease.version]) {
     expect(portableProvisionerSupportsCatalogRuntime(version, "catalog-app")).toBe(true);
     expect(providerProvisionerSupportsCatalogRuntime(version, "catalog-app")).toBe(true);
   }
@@ -330,9 +428,10 @@ it("admits every retained and current provider bundle in SQL, bound to its seale
     "20260925110000_provider_release_admission_2026_09_24_4.sql", "20261007130000_provider_release_admission_2026_10_07_1.sql",
     "20261020110000_provider_release_admission_2026_10_20_1.sql", "20261020130000_provider_release_admission_2026_10_20_2.sql",
     "20261103120000_provider_release_admission_2026_11_03_1.sql", "20261110120000_provider_release_admission_2026_11_10_1.sql", "20261110180000_provider_release_admission_2026_11_10_2.sql", "20261110200000_provider_release_admission_2026_11_10_3.sql", "20261110220000_provider_release_admission_2026_11_10_4.sql", "20261111160000_provider_release_admission_2026_11_10_5.sql", "20261111180000_provider_release_admission_2026_11_11_1.sql", "20261111200000_provider_release_admission_2026_11_11_2.sql", "20261111220000_provider_release_admission_2026_11_11_3.sql", "20261111233000_provider_release_admission_2026_11_11_4.sql", "20261112100000_provider_release_admission_2026_11_11_5.sql", "20261112120000_provider_release_admission_2026_11_11_6.sql", "20261112160000_provider_release_admission_2026_11_11_7.sql", "20261112170000_provider_release_admission_2026_11_12_1.sql", "20261112180000_provider_release_admission_2026_11_12_2.sql", "20261112190000_provider_release_admission_2026_11_12_3.sql", "20261112210000_provider_release_admission_2026_11_12_4.sql", "20261113091000_provider_release_admission_2026_11_12_5.sql", "20261113103000_provider_release_admission_2026_11_13_1.sql", "20261113111000_provider_release_admission_2026_11_13_2.sql", "20261113121000_provider_release_admission_2026_11_13_3.sql", "20261113130000_provider_release_admission_2026_11_13_4.sql", "20261113140000_provider_release_admission_2026_11_13_5.sql", "20261113150000_provider_release_admission_2026_11_13_6.sql", "20261114120000_provider_release_admission_2026_11_14_1.sql", "20261115120000_provider_release_admission_2026_11_15_1.sql", "20261115130000_provider_release_admission_2026_11_15_2.sql", "20261115140000_provider_release_admission_2026_11_15_3.sql", "20261115150000_provider_release_admission_2026_11_15_5.sql", "20261116010000_provider_release_admission_2026_11_15_6.sql", "20261116020000_provider_release_admission_2026_11_15_7.sql",
-    "20261116030000_provider_release_admission_2026_11_15_7_resealed.sql", "20261116040000_provider_release_admission_2026_11_15_7_resealed_2.sql", "20261117120000_provider_release_admission_2026_11_17_1.sql", "20261117130000_provider_release_admission_2026_11_17_2.sql", "20261117140000_provider_release_admission_2026_11_17_3.sql", "20261117160000_provider_release_admission_2026_11_17_4.sql", "20261117200000_provider_release_admission_2026_11_17_5.sql", "20261117230000_provider_release_admission_2026_11_17_6.sql", "20261118060000_provider_release_admission_2026_11_17_7.sql", "20261118070000_provider_release_admission_2026_11_17_8.sql", "20261118080000_provider_release_admission_2026_11_17_9.sql", "20261118090000_provider_release_admission_2026_11_18_1.sql", "20261118150000_provider_release_admission_2026_11_18_2.sql", "20261118160000_provider_release_admission_2026_11_18_3.sql", "20261118170000_provider_release_admission_2026_11_18_4.sql", "20261118230000_provider_release_admission_2026_11_18_5.sql", "20261119151000_provider_release_admission_2026_11_19_1.sql", "20261120140000_provider_release_admission_2026_11_20_1.sql", "20261120161000_provider_release_admission_2026_11_20_2.sql", "20261120162000_provider_release_admission_2026_11_20_3.sql", "20261120163000_provider_release_admission_2026_11_20_4.sql", "20261121100000_provider_release_admission_2026_11_20_5.sql", "20261121170000_provider_release_admission_2026_11_21_1.sql", "20261122004000_provider_release_admission_2026_11_22_1.sql", "20261122162000_provider_release_admission_2026_11_22_2.sql", "20261123000000_provider_release_admission_2026_11_22_3.sql", "20261123120000_provider_release_admission_2026_11_23_1.sql", "20261125120000_provider_release_admission_2026_11_25_1.sql", "20261125204500_provider_release_admission_2026_11_25_2.sql", "20261126180500_provider_release_admission_2026_11_26_1.sql", "20261127171000_provider_release_admission_2026_11_27_1.sql", "20261127173200_provider_release_admission_2026_11_27_2.sql", "20261127181800_provider_release_admission_2026_11_27_3.sql", "20261129110900_provider_release_admission_2026_11_29_5.sql", "20261201005500_provider_release_admission_2026_12_01_1.sql", "20261201202000_provider_release_admission_2026_12_01_2.sql", "20261202225000_provider_release_admission_2026_12_01_3.sql"]
+    "20261116030000_provider_release_admission_2026_11_15_7_resealed.sql", "20261116040000_provider_release_admission_2026_11_15_7_resealed_2.sql", "20261117120000_provider_release_admission_2026_11_17_1.sql", "20261117130000_provider_release_admission_2026_11_17_2.sql", "20261117140000_provider_release_admission_2026_11_17_3.sql", "20261117160000_provider_release_admission_2026_11_17_4.sql", "20261117200000_provider_release_admission_2026_11_17_5.sql", "20261117230000_provider_release_admission_2026_11_17_6.sql", "20261118060000_provider_release_admission_2026_11_17_7.sql", "20261118070000_provider_release_admission_2026_11_17_8.sql", "20261118080000_provider_release_admission_2026_11_17_9.sql", "20261118090000_provider_release_admission_2026_11_18_1.sql", "20261118150000_provider_release_admission_2026_11_18_2.sql", "20261118160000_provider_release_admission_2026_11_18_3.sql", "20261118170000_provider_release_admission_2026_11_18_4.sql", "20261118230000_provider_release_admission_2026_11_18_5.sql", "20261119151000_provider_release_admission_2026_11_19_1.sql", "20261120140000_provider_release_admission_2026_11_20_1.sql", "20261120161000_provider_release_admission_2026_11_20_2.sql", "20261120162000_provider_release_admission_2026_11_20_3.sql", "20261120163000_provider_release_admission_2026_11_20_4.sql", "20261121100000_provider_release_admission_2026_11_20_5.sql", "20261121170000_provider_release_admission_2026_11_21_1.sql", "20261122004000_provider_release_admission_2026_11_22_1.sql", "20261122162000_provider_release_admission_2026_11_22_2.sql", "20261123000000_provider_release_admission_2026_11_22_3.sql", "20261123120000_provider_release_admission_2026_11_23_1.sql", "20261125120000_provider_release_admission_2026_11_25_1.sql", "20261125204500_provider_release_admission_2026_11_25_2.sql", "20261126180500_provider_release_admission_2026_11_26_1.sql", "20261127171000_provider_release_admission_2026_11_27_1.sql", "20261127173200_provider_release_admission_2026_11_27_2.sql", "20261127181800_provider_release_admission_2026_11_27_3.sql", "20261127194000_provider_release_admission_2026_11_27_4.sql", "20261127211500_provider_release_admission_2026_11_27_5.sql", "20261127220800_provider_release_admission_2026_11_27_6.sql", "20261127222300_provider_release_admission_2026_11_27_7.sql", "20261128005100_provider_release_admission_2026_11_28_1.sql",
+    "20261128162500_provider_release_admission_2026_11_28_2.sql", "20261128175300_provider_release_admission_2026_11_28_3.sql", "20261129053800_provider_release_admission_2026_11_29_1.sql", "20261129075300_provider_release_admission_2026_11_29_2.sql", "20261129083700_provider_release_admission_2026_11_29_3.sql", "20261130230000_provider_release_admission_2026_11_30_1.sql", "20261201193500_provider_release_admission_2026_12_01_1.sql", "20261201202500_provider_release_admission_2026_12_01_2.sql", "20261201230500_provider_release_admission_2026_12_02_1.sql", "20261202003000_provider_release_admission_2026_12_02_2.sql", "20261202181500_provider_release_admission_2026_12_02_3.sql", "20261202224500_provider_release_admission_2026_12_02_4.sql", "20261203030000_provider_release_admission_2026_12_03_1.sql", "20261203072000_provider_release_admission_2026_12_03_2.sql"]
     .map(name => readFileSync(`supabase/migrations/${name}`, "utf8")).join("\n");
-  for (const version of ["2026.09.15.1", "2026.09.15.2", "2026.09.21.1", "2026.09.22.1", "2026.09.22.2", "2026.09.24.1", "2026.09.24.2", "2026.09.24.3", "2026.09.24.4", "2026.10.07.1", "2026.10.20.1", "2026.10.20.2", "2026.11.03.1", "2026.11.10.1", "2026.11.10.2", "2026.11.10.3", "2026.11.10.4", "2026.11.10.5", "2026.11.11.1", "2026.11.11.2", "2026.11.11.3", "2026.11.11.4", "2026.11.11.5", "2026.11.11.6", "2026.11.11.7", "2026.11.12.1", "2026.11.12.2", "2026.11.12.3", "2026.11.12.4", "2026.11.12.5", "2026.11.13.1", "2026.11.13.2", "2026.11.13.3", "2026.11.13.4", "2026.11.13.5", "2026.11.13.6", "2026.11.14.1", "2026.11.15.1", "2026.11.15.2", "2026.11.15.3", "2026.11.15.5", "2026.11.15.6", "2026.11.15.7", "2026.11.17.1", "2026.11.26.1", "2026.11.27.1", "2026.11.27.2", "2026.11.27.3", "2026.11.29.5", "2026.12.01.1", "2026.12.01.2", PORTABLE_HIVRA_PROVIDER_VM_PROVISIONER_VERSION]) {
+  for (const version of ["2026.09.15.1", "2026.09.15.2", "2026.09.21.1", "2026.09.22.1", "2026.09.22.2", "2026.09.24.1", "2026.09.24.2", "2026.09.24.3", "2026.09.24.4", "2026.10.07.1", "2026.10.20.1", "2026.10.20.2", "2026.11.03.1", "2026.11.10.1", "2026.11.10.2", "2026.11.10.3", "2026.11.10.4", "2026.11.10.5", "2026.11.11.1", "2026.11.11.2", "2026.11.11.3", "2026.11.11.4", "2026.11.11.5", "2026.11.11.6", "2026.11.11.7", "2026.11.12.1", "2026.11.12.2", "2026.11.12.3", "2026.11.12.4", "2026.11.12.5", "2026.11.13.1", "2026.11.13.2", "2026.11.13.3", "2026.11.13.4", "2026.11.13.5", "2026.11.13.6", "2026.11.14.1", "2026.11.15.1", "2026.11.15.2", "2026.11.15.3", "2026.11.15.5", "2026.11.15.6", "2026.11.15.7", "2026.11.17.1", "2026.11.26.1", "2026.11.27.1", "2026.11.27.2", "2026.11.27.3", "2026.11.27.4", "2026.11.28.1", "2026.11.28.2", "2026.11.28.3", "2026.11.29.1", "2026.11.29.2", "2026.11.29.3", "2026.11.30.1", "2026.12.01.1", "2026.12.01.2", "2026.12.02.1", "2026.12.02.2", "2026.12.02.3", "2026.12.02.4", "2026.12.03.1", PORTABLE_HIVRA_PROVIDER_VM_PROVISIONER_VERSION]) {
     const manifest = JSON.parse(readFileSync(`provisioner-releases/${version}.json`, "utf8")) as typeof release;
     const rows = manifest.files.map(file => [file.path, file.sha256, file.bytes,
       file.path.endsWith(".sh") || ["hivra-browser-apply", "hivra-guest-ssh-known-hosts", "hivra-network-preflight", "hivra-tg-apply"].includes(file.path) ? 0o700 : 0o600])
@@ -1524,6 +1623,9 @@ it("keeps the current bundle inside the file count the provider worker accepts i
   const worker = readFileSync(path.join(process.cwd(), "provisioner/hivra-provider-worker.py"), "utf8");
   const cap = Number(/not 1 <= len\(manifest\) <= ([0-9]+):/.exec(worker)?.[1]);
   expect(cap).toBeGreaterThan(0);
-  expect(cliSetupContractRelease.files.length).toBeLessThanOrEqual(cap);
-  expect(PORTABLE_HIVRA_PROVISIONER_BUNDLE_FILES.length).toBe(cliSetupContractRelease.files.length);
+  expect(hermesStandbyRelease.files.length).toBeLessThanOrEqual(cap);
+  expect(standbyDescriptionRelease.files.length).toBeLessThanOrEqual(cap);
+  expect(PORTABLE_HIVRA_PROVISIONER_BUNDLE_FILES.length).toBe(canaryMemoryOvercommitRelease.files.length);
+  expect(canaryMemoryOvercommitRelease.files.length).toBeLessThanOrEqual(cap);
+  expect(canaryMemoryOvercommitRelease.files.reduce((sum, file) => sum + file.bytes, 0)).toBeLessThanOrEqual(2 * 1024 * 1024);
 });

@@ -1,4 +1,5 @@
 import { canonicalRequestPath } from "./canonical-request-path";
+import { trimTrailingSlashes } from "@/lib/string-utils";
 
 export type EmergencyMitigationResult = {
   status: 403 | 405 | 503;
@@ -17,6 +18,13 @@ const BLOCKED_INTERNAL_HEADERS = [
   "x-middleware-invoke",
 ] as const;
 
+const CLERK_AUTH_SERVER_ACTION_PATHS = [
+  "/sign-in",
+  "/sign-up",
+  "/desktop/sign-in",
+  "/sso-callback",
+] as const;
+
 const STATE_CHANGING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 function normalizePath(raw: string): string {
@@ -25,7 +33,7 @@ function normalizePath(raw: string): string {
   if (!trimmed) return "";
   const withLeadingSlash = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
   const withoutTrailing =
-    withLeadingSlash.length > 1 ? withLeadingSlash.replace(/\/+$/, "") : withLeadingSlash;
+    withLeadingSlash.length > 1 ? trimTrailingSlashes(withLeadingSlash) : withLeadingSlash;
   return withoutTrailing.toLowerCase();
 }
 
@@ -76,16 +84,21 @@ export function evaluateEmergencyMitigation(
     }
   }
 
-  const allowServerActions = env.HIVRA_ALLOW_SERVER_ACTIONS?.trim().toLowerCase() === "true";
-  if (!allowServerActions && request.headers.has("next-action")) {
+  const normalizedPath = normalizePath(pathname);
+
+  const rawAllowServerActions = env.HIVRA_ALLOW_SERVER_ACTIONS?.trim().toLowerCase();
+  const allowServerActions = rawAllowServerActions === "true";
+  const forceBlockAllServerActions = rawAllowServerActions === "false";
+  const isClerkAuthServerActionPath =
+    !forceBlockAllServerActions &&
+    CLERK_AUTH_SERVER_ACTION_PATHS.some((rule) => matchesPathRule(normalizedPath, rule));
+  if (!allowServerActions && !isClerkAuthServerActionPath && request.headers.has("next-action")) {
     return {
       status: 405,
       code: "server_actions_disabled",
       reason: "Server Actions are disabled on this deployment.",
     };
   }
-
-  const normalizedPath = normalizePath(pathname);
 
   const blockedPaths = parsePathRules(env.HIVRA_EMERGENCY_BLOCKED_PATHS);
   if (blockedPaths.some((rule) => matchesPathRule(normalizedPath, rule))) {

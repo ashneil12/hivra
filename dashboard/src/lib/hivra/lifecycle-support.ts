@@ -5,7 +5,7 @@
 // what Manage offers cannot drift from what the server will do. Pure and
 // isomorphic: no server imports, no I/O.
 
-import { UNIVERSAL_CATALOG_IDS } from "./catalog-manifests";
+import { UNIVERSAL_CATALOG_IDS } from "./catalog-manifests/ids";
 
 /** The stored-row fields these predicates read. Values are untrusted. */
 export interface LifecycleSupportRow {

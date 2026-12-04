@@ -353,9 +353,12 @@ async function fetchSweepCandidates(
     .in("resource_tier", Array.from(tiers))
     .or(NOT_HOLDER_SEAT_FILTER)
     .lt("last_activity_at", cutoffIso)
+    .is("deleted_at", null)
     .or(
       `last_agent_activity_at.is.null,last_agent_activity_at.lt.${cutoffIso}`
     )
+    .order("last_agent_probe_at", { ascending: false, nullsFirst: false })
+    .order("last_activity_at", { ascending: true })
     .limit(SWEEP_BATCH_LIMIT);
 
   if (error) {

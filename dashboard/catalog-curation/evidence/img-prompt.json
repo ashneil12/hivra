@@ -1,0 +1,136 @@
+{
+  "slug": "img-prompt",
+  "checkedAt": "2026-12-03T07:05:00.185Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "rockbenben/img-prompt is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "rockbenben/img-prompt",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/rockbenben/img-prompt:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/rockbenben/img-prompt:latest",
+        "digest": "sha256:bc137ef7a004e969eecb4f91601b0f7debe8047aea78175a9b1f3854a7ea5551",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0s",
+      "evidence": {
+        "container": "hivra-verify-img-prompt-uqtru8",
+        "hostPort": 4159,
+        "image": "ghcr.io/rockbenben/img-prompt:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-img-prompt-uqtru8",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4159:5666",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-img-prompt-uqtru8-data:/data",
+          "ghcr.io/rockbenben/img-prompt:latest"
+        ],
+        "pullStdout": "3643a29ec78: Download complete\n035563a816bc: Pull complete\n8b7018871fc0: Pull complete\n80be1286becf: Pull complete\nfb5b8b427747: Pull complete\nb7b7681a13d1: Pull complete\n1fe4c01dbbfe: Pull complete\n93643a29ec78: Pull complete\ne9548ce52a18: Pull complete\n89c30f616960: Pull complete\n5b8a5dede63b: Pull complete\nDigest: sha256:bc137ef7a004e969eecb4f91601b0f7debe8047aea78175a9b1f3854a7ea5551\nStatus: Downloaded newer image for ghcr.io/rockbenben/img-prompt:latest\nghcr.io/rockbenben/img-prompt:latest\n",
+        "runStdout": "8d525d6b8ba46100bf495874272ae62ef326a96ac62f002fbb63dd3cf6cc4212",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0,
+          "attempts": 1
+        },
+        "memUsage": "14.83MiB / 7.747GiB",
+        "memBytes": 15550382
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-img-prompt-uqtru8",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 62757,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<script src=\"/_next/static/chunks/0cz1d0mv5g_q7.js\" noModule=\"\"></script><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><link rel=\"preload\" as=\"script\" fetchPriority=\"low\" href=\"/_next/static/chunks/26dv2ky7agios.js\"/><script src=\"/_next/static/chunks/42rh-1w6v_akz.js\" async=\"\"></script><script src=\"/_next/static/chunks/2-a-62mzp4n3h.js\" async=\"\"></scri",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_next/static/chunks/0cz1d0mv5g_q7.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx/1.30.8</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 14.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 15550382,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

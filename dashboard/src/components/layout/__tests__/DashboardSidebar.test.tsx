@@ -26,6 +26,7 @@ const resources: DashboardResource[] = [
 ];
 const props = { userName: 'Test User', userEmail: 'test@example.com', resourceOwnerKey: 'owner-1' };
 const push = jest.fn();
+const prefetch = jest.fn();
 const refresh = jest.fn();
 let viewportWidth = 1280;
 let coarsePointer = false;
@@ -65,7 +66,7 @@ beforeEach(() => {
   });
   window.localStorage.clear();
   (usePathname as jest.Mock).mockReturnValue('/dashboard');
-  (useRouter as jest.Mock).mockReturnValue({ push });
+  (useRouter as jest.Mock).mockReturnValue({ push, prefetch });
   (useDashboardResources as jest.Mock).mockReturnValue({ resources, loading: false, errors: { hermes: null, hivra: null }, refresh });
   Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value() { this.setAttribute('open', ''); } });
   Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value() { this.removeAttribute('open'); } });
@@ -79,6 +80,25 @@ describe('DashboardSidebar', () => {
     const href = 'https://github.com/ashneil12/hivra/releases/download/mac-v0.3.0/Hivra.dmg';
     view.rerender(<DashboardSidebar {...props} macDownloadHref={href} />);
     expect(screen.getByRole('link', { name: 'Download for Mac' })).toHaveAttribute('href', href);
+  });
+
+  it('links to /download for multi-platform desktop downloads and hides the link inside the desktop app', () => {
+    const desktopDownload = { href: '/download', label: 'Desktop app', shortLabel: 'Desktop', external: false };
+    const view = render(<DashboardSidebar {...props} desktopDownload={desktopDownload} />);
+    expect(screen.getByRole('link', { name: 'Desktop app' })).toHaveAttribute('href', '/download');
+    view.unmount();
+
+    const originalUa = window.navigator.userAgent;
+    Object.defineProperty(window.navigator, 'userAgent', {
+      configurable: true,
+      value: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 HivraDesktop/0.1.0',
+    });
+    try {
+      render(<DashboardSidebar {...props} desktopDownload={desktopDownload} />);
+      expect(screen.queryByRole('link', { name: 'Desktop app' })).not.toBeInTheDocument();
+    } finally {
+      Object.defineProperty(window.navigator, 'userAgent', { configurable: true, value: originalUa });
+    }
   });
 
   it('starts expanded for a new preference and keeps work above secondary destinations', () => {
@@ -600,6 +620,19 @@ describe('DashboardSidebar', () => {
       fireEvent.change(input, { target: { value: 'ubuntu' } });
       expect(screen.getAllByRole('group').map((group) => group.getAttribute('aria-label'))).toEqual(['Recent']);
       expect(screen.getByRole('option')).toHaveTextContent('My desktop');
+      expect(screen.getByRole('option')).toHaveTextContent('Desktop');
+    });
+
+    it('dedupes router.prefetch when hovering or focusing switcher rows', () => {
+      opened(['x-desktop', 'desktop']);
+      render(<DashboardSidebar {...props} />);
+      openSwitcher();
+      const option = screen.getAllByRole('option')[0];
+      fireEvent.mouseEnter(option);
+      fireEvent.focus(option);
+      fireEvent.mouseEnter(option);
+      expect(prefetch).toHaveBeenCalledTimes(1);
+      expect(prefetch).toHaveBeenCalledWith('/dashboard/agent/desktop?tab=desktop');
     });
   });
 });

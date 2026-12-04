@@ -1,0 +1,140 @@
+{
+  "slug": "homeassistanttimemachine",
+  "checkedAt": "2026-12-03T09:03:14.743Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "saihgupr/HomeAssistantTimeMachine is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "saihgupr/HomeAssistantTimeMachine",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/saihgupr/homeassistanttimemachine:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/saihgupr/homeassistanttimemachine:latest",
+        "digest": "sha256:c4d06a126f8b77076df0a5978db6898f63c66be01a147a20b5baf08550df6795",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-homeassistanttimemachine-33md77",
+        "hostPort": 4314,
+        "image": "ghcr.io/saihgupr/homeassistanttimemachine:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-homeassistanttimemachine-33md77",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4314:54000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-homeassistanttimemachine-33md77-config:/config",
+          "-v",
+          "hivra-verify-homeassistanttimemachine-33md77-timemachine:/media/timemachine",
+          "-v",
+          "hivra-verify-homeassistanttimemachine-33md77-ha-time-machine-data:/data",
+          "ghcr.io/saihgupr/homeassistanttimemachine:latest"
+        ],
+        "pullStdout": "um\na1a34c669290: Download complete\n5990dbc8d622: Pull complete\n3722e830560e: Pull complete\n99412228dfd5: Pull complete\n8da69ba14e0b: Pull complete\nf92bbb15b760: Pull complete\n87b926d466ab: Pull complete\nae5eecbe468e: Pull complete\n055fa81391bd: Pull complete\na1a34c669290: Pull complete\nDigest: sha256:c4d06a126f8b77076df0a5978db6898f63c66be01a147a20b5baf08550df6795\nStatus: Downloaded newer image for ghcr.io/saihgupr/homeassistanttimemachine:latest\nghcr.io/saihgupr/homeassistanttimemachine:latest\n",
+        "runStdout": "2c7ee89e879ca9252d05e17a80f9f6f22bdd42b4ec4a5892e5bb10ed87bec01b",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "38.33MiB / 7.747GiB",
+        "memBytes": 40191918
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-homeassistanttimemachine-33md77",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 60980,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n\n<head>\n  <meta charset=\"UTF-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover\">\n  <meta name=\"apple-mobile-web-app-capable\" content=\"yes\">\n  <meta name=\"apple-mobile-web-app-status-bar-style\" content=\"black-translucent\">\n  <meta name=\"apple-mobile-web-app-title\" content=\"HA Time Mach",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/js/strings-language.js?v=2.5.0",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 302,
+          "bodyHead": "<p>Found. Redirecting to /login?error=1</p>"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 38.3MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 40191918,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,6 +1,12 @@
 # Supabase Migration Runbook
 
-Use this runbook from `/Users/example/Projects/Hermesdeploy/dashboard`.
+Use this runbook from `dashboard/` in the public `ashneil12/hivra` repository.
+
+> [!IMPORTANT]
+> After adding any new SQL file under `dashboard/supabase/migrations/`, regenerate `dashboard/src/lib/generated/migrations-manifest.ts` before committing:
+> ```bash
+> node dashboard/scripts/generate-migrations-manifest.cjs
+> ```
 
 ## Rules
 
@@ -70,7 +76,7 @@ Run `supabase migration list -p '<DB_PASSWORD>'` again after any repair.
 This repo now has a migration hygiene check:
 
 ```bash
-node scripts/check-supabase-migration-hygiene.cjs --base origin/main --head HEAD
+node scripts/check-supabase-migration-hygiene.cjs --base origin/canary --head HEAD
 ```
 
 What it allows:

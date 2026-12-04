@@ -9,7 +9,10 @@ jest.mock("@/lib/supabase", () => ({
     from: (table: string) => {
       const q: Record<string, unknown> = {};
       for (const m of ["select", "eq", "in", "limit"]) q[m] = () => q;
-      q.update = (patch: unknown) => { mockUpdate(table, patch); return q; };
+      q.update = (patch: unknown) => {
+        q.then = (resolve: (value: unknown) => unknown) => Promise.resolve(mockUpdate(table, patch)).then(resolve);
+        return q;
+      };
       q.maybeSingle = () => (table === "hivra_agents" ? mockReadRow() : mockHostRow());
       q.then = (resolve: (value: unknown) => unknown) => Promise.resolve(mockListRows(table)).then(resolve);
       return q;
@@ -226,8 +229,17 @@ describe("readSleepFacts", () => {
 });
 
 describe("resolveSleepTimings", () => {
-  it("defaults to 300 and 900 seconds and ignores nonsense", () => {
+  it("defaults to 300 and 900 seconds (2700 on Git Canary) and ignores nonsense", () => {
     expect(resolveSleepTimings({})).toEqual({ napAfterSeconds: 300, hibernateAfterSeconds: 900, horizonSeconds: 1200 });
+    const canaryEnv = {
+      VERCEL: "1", VERCEL_ENV: "production", VERCEL_PROJECT_PRODUCTION_URL: "canary.hermesos.cloud",
+      VERCEL_GIT_COMMIT_REF: "canary", VERCEL_GIT_REPO_OWNER: "ashneil12", VERCEL_GIT_REPO_SLUG: "hivra",
+    };
+    expect(resolveSleepTimings(canaryEnv)).toEqual({ napAfterSeconds: 300, hibernateAfterSeconds: 2700, horizonSeconds: 1200 });
+    expect(resolveSeatSleepTimings(eligibleRow({ seat_funding: "holder" }), canaryEnv))
+      .toMatchObject({ napAfterSeconds: 240, hibernateAfterSeconds: 720 });
+    expect(resolveSleepTimings({ ...canaryEnv, HIVRA_SLEEP_HIBERNATE_AFTER_SECONDS: "600" }))
+      .toEqual({ napAfterSeconds: 300, hibernateAfterSeconds: 600, horizonSeconds: 1200 });
     expect(resolveSleepTimings({ HIVRA_SLEEP_NAP_AFTER_SECONDS: "120", HIVRA_SLEEP_HIBERNATE_AFTER_SECONDS: "600" }))
       .toEqual({ napAfterSeconds: 120, hibernateAfterSeconds: 600, horizonSeconds: 1200 });
     expect(resolveSleepTimings({ HIVRA_SLEEP_NAP_AFTER_SECONDS: "abc", HIVRA_SLEEP_HIBERNATE_AFTER_SECONDS: "1" }).napAfterSeconds).toBe(300);
@@ -241,7 +253,7 @@ describe("sleepHivraAgent", () => {
     mockReadRow.mockResolvedValue({ data: eligibleRow(), error: null });
     mockHostRow.mockResolvedValue({ data: host, error: null });
     mockListRows.mockReturnValue({ data: [], error: null });
-    mockUpdate.mockReturnValue(undefined);
+    mockUpdate.mockReturnValue({ data: [{ id: AGENT_ID }], error: null });
     mockLapsed.mockResolvedValue(false);
     mockResolveTarget.mockResolvedValue({ ok: true, target });
     mockClaim.mockResolvedValue(4);
@@ -308,6 +320,56 @@ describe("sleepHivraAgent", () => {
     expect(ranScript("HIVRA_SLEEP_RESULT")).toBe(false);
   });
 
+  it("requires the full 12 idle minutes for direct paid Canary Hibernate", async () => {
+    const env = {
+      ...canary, NEXT_PUBLIC_HIVRA_AGENT_SLEEP: "1",
+      VERCEL: "1", VERCEL_ENV: "production", VERCEL_PROJECT_PRODUCTION_URL: "canary.hermesos.cloud",
+      VERCEL_GIT_COMMIT_REF: "canary", VERCEL_GIT_REPO_OWNER: "ashneil12", VERCEL_GIT_REPO_SLUG: "hivra",
+    };
+    const options = { tier: "hibernate", trigger: "sweep", env } as const;
+    mockReadRow.mockResolvedValue({ data: eligibleRow({
+      seat_funding: "paid", sleep_policy: "t3", bootstrapped_at: new Date(now() - 11 * 60_000).toISOString(),
+    }), error: null });
+    await expect(run(options)).resolves.toMatchObject({ outcome: "not_idle", reason: "hibernate_window_open" });
+    expect(mockRunScript).not.toHaveBeenCalled();
+
+    mockReadRow.mockResolvedValue({ data: eligibleRow({ seat_funding: "paid", sleep_policy: "t3" }), error: null });
+    stubScripts({ probe: probeLine({ lastUsedAt: "2026-11-12T11:49:00Z", terminalAttached: true }) });
+    await expect(run(options)).resolves.toMatchObject({
+      outcome: "not_idle", reasons: expect.arrayContaining(["terminal_attached", "recent_use"]),
+    });
+    expect(mockClaim).not.toHaveBeenCalled();
+
+    stubScripts({
+      probe: probeLine({ lastUsedAt: "2026-11-12T11:48:00Z" }),
+      sleep: sleepReceipt({ tier: "hibernate", to: "hibernated", reason: "hibernated" }),
+    });
+    await expect(run(options)).resolves.toMatchObject({ outcome: "slept", state: "hibernated" });
+    expect(mockClaim).toHaveBeenCalledWith(expect.objectContaining({ tier: "hibernate", manual: false }));
+    const sleepScript = String(mockRunScript.mock.calls.at(-1)?.[0]);
+    expect(sleepScript).toContain("drop_caches");
+    expect(sleepScript).toContain("hivra_fast_qm");
+
+    // Explicit HIVRA_SLEEP_TRIM_MEMORY=0 disables the Canary default.
+    stubScripts({
+      probe: probeLine({ lastUsedAt: "2026-11-12T11:48:00Z" }),
+      sleep: sleepReceipt({ tier: "hibernate", to: "hibernated", reason: "hibernated" }),
+    });
+    await expect(run({ ...options, env: { ...env, HIVRA_SLEEP_TRIM_MEMORY: "0" } })).resolves.toMatchObject({
+      outcome: "slept", state: "hibernated",
+    });
+    expect(String(mockRunScript.mock.calls.at(-1)?.[0])).not.toContain("drop_caches");
+
+    // Canary nap does not default-enable trimMemory (avoiding 6s lock stall on RAM pause).
+    mockReadRow.mockResolvedValue({ data: eligibleRow({ seat_funding: "paid", sleep_policy: "full" }), error: null });
+    stubScripts({
+      probe: probeLine({ lastUsedAt: "2026-11-12T11:48:00Z" }),
+      sleep: sleepReceipt({ tier: "nap", to: "napping", reason: "napped" }),
+    });
+    await expect(run({ tier: "nap", trigger: "sweep", env })).resolves.toMatchObject({ outcome: "slept", state: "napping" });
+    expect(String(mockRunScript.mock.calls.at(-1)?.[0])).not.toContain("drop_caches");
+  });
+
   it("skips when the probe is refused or unreadable", async () => {
     stubScripts({ probe: "HIVRA_IDLE_REFUSED asleep\n" });
     await expect(run({ tier: "nap", trigger: "sweep" })).resolves.toEqual({ outcome: "skipped", reason: "asleep" });
@@ -339,6 +401,9 @@ describe("sleepHivraAgent", () => {
     expect(mockUpdate).toHaveBeenCalledWith("hivra_agents", { next_wake_at: "2026-11-12T12:58:00.000Z" });
     // The sleep script carries the tag check and the lock.
     const script = String(mockRunScript.mock.calls.find((c) => String(c[0]).includes("HIVRA_SLEEP_RESULT"))![0]);
+    expect(mockUpdate.mock.invocationCallOrder[0]).toBeLessThan(mockRunScript.mock.invocationCallOrder[1]);
+    expect(mockUpdate.mock.invocationCallOrder[0]).toBeLessThan(mockFinish.mock.invocationCallOrder[0]);
+    expect(script).toContain("HIVRA_EXPECTED_NEXT_JOB='2026-11-12T13:00:00Z'");
     expect(script).toContain("hivra-tag-1");
     expect(script).toContain("flock -x -n 9");
   });
@@ -346,6 +411,19 @@ describe("sleepHivraAgent", () => {
   it("clears the next wake when the probe saw no job", async () => {
     await run({ tier: "nap", trigger: "sweep" });
     expect(mockUpdate).toHaveBeenCalledWith("hivra_agents", { next_wake_at: null });
+  });
+
+  it.each([
+    { data: null, error: { message: "write failed" } },
+    { data: [], error: null },
+  ])("does not put the VM to sleep when a schedule reservation cannot be confirmed", async (response) => {
+    mockUpdate.mockReturnValue(response);
+    stubScripts({ probe: probeLine({ nextJobAt: "2026-11-12T13:00:00Z" }) });
+    await expect(run({ tier: "nap", trigger: "sweep" })).resolves.toMatchObject({
+      outcome: "failed", state: "awake", reason: "schedule_reservation_failed",
+    });
+    expect(ranScript("HIVRA_SLEEP_RESULT")).toBe(false);
+    expect(mockFinish).toHaveBeenCalledWith(expect.objectContaining({ result: "awake" }));
   });
 
   it("passes manual through, and a manual sleep ignores the open page's connections", async () => {

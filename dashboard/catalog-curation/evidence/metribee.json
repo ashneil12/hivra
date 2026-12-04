@@ -1,0 +1,144 @@
+{
+  "slug": "metribee",
+  "checkedAt": "2026-12-01T07:55:38.046Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "nexmoe/MetriBee is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "nexmoe/MetriBee",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/nexmoe/metribee:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/nexmoe/metribee:latest",
+        "digest": "sha256:b570c832ecb7a219d79b5c6790fb2e460cc79a6e4aa3e727abd0ada19cb0bf75",
+        "platforms": [
+          "linux/arm64",
+          "unknown/unknown",
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-metribee-3756ou",
+        "hostPort": 3548,
+        "image": "ghcr.io/nexmoe/metribee:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-metribee-3756ou",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3548:5483",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-metribee-3756ou-data:/app/.data",
+          "-v",
+          "hivra-verify-metribee-3756ou-cache:/app/.cache",
+          "ghcr.io/nexmoe/metribee:latest"
+        ],
+        "pullStdout": " Pull complete\neb981cae168c: Pull complete\nfa60af2f6180: Pull complete\na7eab0748f23: Pull complete\n1d5f1d924ae2: Pull complete\n9c5bee50ab89: Pull complete\nd4a336012257: Pull complete\n1c9aa4cafc34: Pull complete\nc3403976e773: Pull complete\n5b0f867117f0: Pull complete\n6e143c16cc87: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:b570c832ecb7a219d79b5c6790fb2e460cc79a6e4aa3e727abd0ada19cb0bf75\nStatus: Downloaded newer image for ghcr.io/nexmoe/metribee:latest\nghcr.io/nexmoe/metribee:latest\n",
+        "runStdout": "fb50890803290def88c8ab53a56627e2a6224c3750246b951d776196942d3eab",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "123.6MiB / 7.652GiB",
+        "memBytes": 129603994
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-metribee-3756ou",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /signup",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 59771,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/signup"
+          },
+          {
+            "hop": 2,
+            "path": "/signup",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/signup",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\" class=\"dark\" style=\"color-scheme: dark\">\n<head>\n  <meta charset=\"UTF-8\" />\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n  <meta name=\"description\" content=\"Your Google Analytics 4 reports, in one workspace.\" />\n  <title>MetriBee</title>\n  <link rel=\"icon\" type=\"image/svg+xml\" href=\"/metribee/mark.svg\" />\n  <link rel=\"preload\" href=\"/fon",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/ui/assets/index-C6644Wri.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "{\"message\":\"Route POST:/login not found\",\"error\":\"Not Found\",\"statusCode\":404}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 123.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 129603994,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

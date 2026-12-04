@@ -88,6 +88,9 @@ Added 2026-09-25, after an audit found 21 test files in `dashboard/scripts` that
 
 ## Hosted enforcement limitation
 
+> [!NOTE]
+> **Update:** This repository is now public (`ashneil12/hivra`) with active branch protection (`Current tree safety`, `enforce_admins: true`). Never bypass branch protection with `--admin`. The paragraph below is kept as historical context from when the repo was private.
+
 The current GitHub repository plan for this private repo does not expose classic branch protection or rulesets through the API. That means this repo cannot currently rely on hosted required-status-check enforcement the normal way.
 
 Until that changes, the practical safety model is:

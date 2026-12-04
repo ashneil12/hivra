@@ -1,4 +1,6 @@
 import { BROWSER_SIDECAR_MIN_RAM_MB } from "@/lib/browser-sidecar/deployment-gate";
+import { buildProxmoxProvisionLockPrelude, type ProxmoxProvisionLockOptions } from "@/lib/services/proxmox/provision-lock";
+import { trimTrailingSlashes } from "@/lib/string-utils";
 import { DEFAULT_WAKE_ORIGIN } from "@/lib/services/caddy-wake-fallback";
 import type { InstanceBackend } from "@/lib/services/hetzner-instance-service";
 import {
@@ -563,6 +565,8 @@ fi
 echo "HERMES_TENANT_ISOLATION_READY"
 `;
 }
+export { buildProxmoxProvisionLockPrelude, type ProxmoxProvisionLockOptions };
+
 export function buildProxmoxProvisionScript(params: {
   instanceId: string;
   vmName: string;
@@ -676,24 +680,7 @@ set -euo pipefail
 # (qm -> kvm) inherit it, and POSIX file locks survive exec(2). Once any kvm
 # inherits the lock fd, the lock cannot be released until that VM exits, which
 # deadlocks every subsequent provision. mkdir leaves no fd behind.
-HERMES_PROXMOX_LOCK_DIR=/run/lock/hermes-proxmox-provision.lock.d
-HERMES_PROXMOX_LOCK_DEADLINE=$((SECONDS + 600))
-while ! mkdir "$HERMES_PROXMOX_LOCK_DIR" 2>/dev/null; do
-  if [ -d "$HERMES_PROXMOX_LOCK_DIR" ]; then
-    holder_pid="$(cat "$HERMES_PROXMOX_LOCK_DIR/pid" 2>/dev/null || true)"
-    if [ -n "$holder_pid" ] && ! kill -0 "$holder_pid" 2>/dev/null; then
-      rm -rf "$HERMES_PROXMOX_LOCK_DIR"
-      continue
-    fi
-  fi
-  if [ "$SECONDS" -ge "$HERMES_PROXMOX_LOCK_DEADLINE" ]; then
-    echo "Timed out waiting for hermes-proxmox provision lock" >&2
-    exit 1
-  fi
-  sleep 1
-done
-echo "$$" > "$HERMES_PROXMOX_LOCK_DIR/pid"
-trap 'rm -rf "$HERMES_PROXMOX_LOCK_DIR"' EXIT
+${buildProxmoxProvisionLockPrelude()}
 
 bash <<'HERMES_PROXMOX_LOCKED'
 set -euo pipefail
@@ -1547,7 +1534,7 @@ export function buildProxmoxDeleteScript(params: {
 }): string {
   assertValidProxmoxVmid(params.vmid);
   assertSafeGatewaySiteHost(params.gatewayHost);
-  const siteFile = `${params.caddySitesDir.replace(/\/+$/g, "")}/${params.gatewayHost}.caddy`;
+  const siteFile = `${trimTrailingSlashes(params.caddySitesDir)}/${params.gatewayHost}.caddy`;
   const gracefulTimeout = Math.max(0, Math.floor(params.gracefulShutdownTimeoutSeconds ?? 30));
 
   // Two-phase stop: try graceful first so the in-VM webui / sidecar / Caddy
@@ -1562,7 +1549,7 @@ export function buildProxmoxDeleteScript(params: {
   const powerDown = params.refuseIfRunning
     ? `  vm_state="$( (qm status ${params.vmid} 2>/dev/null || true) | sed -n 's/^status:[[:space:]]*//p' | head -1)"
   if [ "$vm_state" != "stopped" ]; then
-    echo "HERMES_PROXMOX_DELETE_VM_RUNNING_REFUSED ${params.vmid} state=$vm_state" >&2
+    echo "${DELETE_RUNNING_REFUSED_MARKER} ${params.vmid} state=$vm_state" >&2
     exit 44
   fi
 `
@@ -1647,7 +1634,7 @@ export function buildProxmoxCaddySiteCleanupScript(params: {
   gatewayHosts: string[];
   caddySitesDir: string;
 }): string {
-  const dir = params.caddySitesDir.replace(/\/+$/g, "");
+  const dir = trimTrailingSlashes(params.caddySitesDir);
   const rmBlock = params.gatewayHosts
     .map((h) => h.trim())
     .filter(Boolean)
@@ -1832,7 +1819,7 @@ export function buildProxmoxOrphanCleanupScript(params: {
 }): string {
   assertValidProxmoxVmid(params.vmid);
   assertSafeGatewaySiteHost(params.gatewayHost);
-  const siteFile = `${params.caddySitesDir.replace(/\/+$/g, "")}/${params.gatewayHost}.caddy`;
+  const siteFile = `${trimTrailingSlashes(params.caddySitesDir)}/${params.gatewayHost}.caddy`;
   return `#!/usr/bin/env bash
 set +e
 CLAIM_FILE=/run/hermes-vm-claims/${params.vmid}.claim
@@ -1856,6 +1843,7 @@ echo HERMES_PROXMOX_ORPHAN_CLEANUP done
 `;
 }
 /** Stderr marker for a dormant archive refused because the guest is not exactly stopped. */
+export const DELETE_RUNNING_REFUSED_MARKER = "HERMES_PROXMOX_DELETE_VM_RUNNING_REFUSED";
 export const DORMANT_ARCHIVE_NOT_STOPPED_MARKER = "HERMES_DORMANT_ARCHIVE_VM_NOT_STOPPED";
 
 export function buildProxmoxDormantArchiveScript(params: {
@@ -1919,7 +1907,7 @@ export function buildProxmoxDormantArchiveRemoveScript(params: {
   archiveDir: string;
   archivePath: string;
 }): string {
-  const archiveDir = params.archiveDir.replace(/\/+$/g, "");
+  const archiveDir = trimTrailingSlashes(params.archiveDir);
   return `#!/usr/bin/env bash
 set -euo pipefail
 ARCHIVE_DIR=${shQuote(archiveDir)}

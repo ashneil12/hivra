@@ -260,14 +260,15 @@ export interface ReleaseHealth {
 export async function loadReleaseHealth(db: SupabaseClient, releaseId: string): Promise<ReleaseHealth> {
   const { data, error } = await db
     .from("hermes_release_events")
-    .select("instance_id, kind, created_at")
+    .select("instance_id, kind, actor, created_at")
     .eq("release_id", releaseId)
     .in("kind", [...OUTCOME_KINDS])
     .order("created_at", { ascending: false })
     .limit(2000);
   if (error) throw new ReleaseStoreError("Failed to load release outcomes", 500);
   const latest = new Map<string, ReleaseEventKind>();
-  for (const row of (data ?? []) as Array<{ instance_id: string | null; kind: ReleaseEventKind }>) {
+  for (const row of (data ?? []) as Array<{ instance_id: string | null; kind: ReleaseEventKind; actor?: string | null }>) {
+    if (row.actor === "stale_attempt") continue;
     if (row.instance_id && !latest.has(row.instance_id)) latest.set(row.instance_id, row.kind);
   }
   let succeededBoxes = 0;
@@ -286,6 +287,7 @@ export interface BoxOutcome {
   /** Digest the box was asked to run (the release being judged). */
   targetDigest: string | null;
   detail?: string | null;
+  staleAttempt?: boolean;
 }
 
 /**
@@ -313,8 +315,9 @@ export async function recordBoxOutcome(
     kind: outcome.kind,
     digest: outcome.targetDigest,
     detail: outcome.detail,
+    actor: outcome.staleAttempt ? "stale_attempt" : null,
   });
-  if (!release || release.halted || outcome.kind === "updated") {
+  if (!release || release.halted || outcome.kind === "updated" || outcome.staleAttempt) {
     return { releaseId: release?.id ?? null, halted: false };
   }
 

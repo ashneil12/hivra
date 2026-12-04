@@ -1,4 +1,5 @@
 /** @jest-environment jsdom */
+import { flushPostHogQueue } from "@/lib/telemetry/posthog-client";
 import posthog from 'posthog-js';
 import {
   trackHandoffUrlMint,
@@ -16,6 +17,7 @@ const captureMock = posthog.capture as jest.Mock;
 
 describe('iframe-events telemetry', () => {
   beforeEach(() => {
+    flushPostHogQueue(posthog as never);
     jest.clearAllMocks();
   });
 

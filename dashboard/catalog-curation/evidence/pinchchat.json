@@ -1,0 +1,135 @@
+{
+  "slug": "pinchchat",
+  "checkedAt": "2026-12-03T08:49:44.297Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "MarlBurroW/pinchchat is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "MarlBurroW/pinchchat",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/marlburrow/pinchchat:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/marlburrow/pinchchat:latest",
+        "digest": "sha256:36c9087fefb1b87fb61157af670c9b108521d66c90c766436c0e067a7e2e2d81",
+        "platforms": [
+          "linux/amd64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-pinchchat-3x2ubm",
+        "hostPort": 4259,
+        "image": "ghcr.io/marlburrow/pinchchat:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-pinchchat-3x2ubm",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:4259:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-pinchchat-3x2ubm-data:/data",
+          "ghcr.io/marlburrow/pinchchat:latest"
+        ],
+        "pullStdout": "plete\na5008f4a4b25: Pull complete\nfbaed3f7fcbe: Verifying Checksum\nfbaed3f7fcbe: Download complete\n1d6d9ca55d56: Verifying Checksum\n1d6d9ca55d56: Download complete\n811e1e2556ba: Verifying Checksum\n811e1e2556ba: Download complete\nfbaed3f7fcbe: Pull complete\n1d6d9ca55d56: Pull complete\n811e1e2556ba: Pull complete\nDigest: sha256:36c9087fefb1b87fb61157af670c9b108521d66c90c766436c0e067a7e2e2d81\nStatus: Downloaded newer image for ghcr.io/marlburrow/pinchchat:latest\nghcr.io/marlburrow/pinchchat:latest\n",
+        "runStdout": "d3d5c99ea94b281b4122f2cd3c2c87bb87fb61c15795f6e9ad76e0a557ab452b",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "29.06MiB / 7.747GiB",
+        "memBytes": 30471619
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-pinchchat-3x2ubm",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 52233,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no\" />\n    <meta name=\"description\" content=\"A sleek, dark-themed webchat UI for OpenClaw — monitor sessions, stream responses, and inspect tool calls in real-time.\" />\n    <meta name=\"theme-color\" content=\"#1e1e24\" />\n   ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-Dvtfbts1.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx/1.31.1</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 29.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 30471619,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

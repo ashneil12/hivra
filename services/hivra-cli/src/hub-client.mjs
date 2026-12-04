@@ -1,0 +1,678 @@
+import crypto from "node:crypto";
+import { spawn } from "node:child_process";
+import { loadCliConfig, saveCliConfig, stripTrailingSlashes } from "./config.mjs";
+
+export const DEFAULT_TIMEOUT_MS = 10_000;
+
+function extractSessionToken(response) {
+  const setCookie =
+    typeof response.headers?.getSetCookie === "function"
+      ? response.headers.getSetCookie().join("; ")
+      : response.headers?.get("set-cookie") || "";
+  const match = setCookie.match(/hivra_operator_session=([^;\s]+)/);
+  return match ? match[1] : null;
+}
+
+function tryOpenBrowserUrl(url) {
+  try {
+    if (process.platform === "darwin") {
+      const child = spawn("open", [url], { stdio: "ignore", detached: true });
+      child.unref();
+      return true;
+    }
+    if (process.platform === "win32") {
+      const child = spawn("cmd", ["/c", "start", "", url], { stdio: "ignore", detached: true });
+      child.unref();
+      return true;
+    }
+    const child = spawn("xdg-open", [url], { stdio: "ignore", detached: true });
+    child.unref();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function generatePkcePair() {
+  const codeVerifier = crypto.randomBytes(32).toString("base64url");
+  const codeChallenge = crypto
+    .createHash("sha256")
+    .update(codeVerifier, "utf8")
+    .digest("base64url");
+  return { codeVerifier, codeChallenge };
+}
+
+export async function loginSelfHost({
+  url,
+  email,
+  password,
+  cliDir,
+  fetchImpl = globalThis.fetch,
+}) {
+  const baseUrl = stripTrailingSlashes(url);
+  if (!baseUrl) throw new Error("Hub URL is required (e.g. http://127.0.0.1:3000).");
+
+  const loginRes = await fetchImpl(`${baseUrl}/api/self-host/auth/login`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      origin: baseUrl,
+    },
+    body: JSON.stringify({ email, password }),
+    signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
+  });
+  const loginBody = await loginRes.json().catch(() => ({}));
+  if (!loginRes.ok) {
+    throw new Error(loginBody?.error || `Login failed (${loginRes.status}).`);
+  }
+
+  const cookieToken = extractSessionToken(loginRes);
+  if (!cookieToken) {
+    throw new Error("Hub login succeeded but did not issue an operator session cookie.");
+  }
+
+  const sessionRes = await fetchImpl(`${baseUrl}/api/self-host/auth/session`, {
+    headers: { cookie: `hivra_operator_session=${cookieToken}` },
+    signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
+  });
+  const sessionBody = await sessionRes.json().catch(() => ({}));
+  if (!sessionRes.ok || sessionBody?.authenticated !== true) {
+    throw new Error("Could not verify operator session for CLI bearer token.");
+  }
+
+  const bearerToken =
+    typeof sessionBody?.accessToken === "string" && sessionBody.accessToken.trim()
+      ? sessionBody.accessToken.trim()
+      : cookieToken;
+
+  const saved = saveCliConfig(
+    { url: baseUrl, token: bearerToken, email },
+    cliDir,
+  );
+  return { url: baseUrl, email, filePath: saved.filePath };
+}
+
+export async function loginWithBrowser({
+  url,
+  label = "Hivra CLI",
+  cliDir,
+  fetchImpl = globalThis.fetch,
+  openBrowser = true,
+  onUserCode = null,
+  pollIntervalMs = null,
+  timeoutMs = 5 * 60_000,
+}) {
+  const baseUrl = stripTrailingSlashes(url);
+  if (!baseUrl) throw new Error("Hub URL is required (e.g. https://hivra.cloud).");
+
+  const { codeVerifier, codeChallenge } = generatePkcePair();
+  const startRes = await fetchImpl(`${baseUrl}/api/cli/auth/start`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ codeChallenge, label }),
+    signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
+  });
+  const startBody = await startRes.json().catch(() => ({}));
+  if (!startRes.ok) {
+    throw new Error(startBody?.error || `Could not start browser login (${startRes.status}).`);
+  }
+  const session = startBody?.data ?? startBody;
+  if (!session?.deviceCode || !session?.userCode || !session?.verificationUrl) {
+    throw new Error("Hub returned an incomplete browser login session.");
+  }
+
+  const browserOpened = openBrowser ? tryOpenBrowserUrl(session.verificationUrl) : false;
+  if (typeof onUserCode === "function") {
+    onUserCode({
+      userCode: session.userCode,
+      verificationUrl: session.verificationUrl,
+      browserOpened,
+    });
+  }
+
+  const interval = pollIntervalMs ?? Math.max(1000, Number(session.intervalSeconds || 2) * 1000);
+  const deadline = Date.now() + timeoutMs;
+
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, interval));
+    const pollRes = await fetchImpl(`${baseUrl}/api/cli/auth/poll`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ deviceCode: session.deviceCode, codeVerifier }),
+      signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
+    });
+    const pollBody = await pollRes.json().catch(() => ({}));
+    if (!pollRes.ok) {
+      throw new Error(pollBody?.error || `Browser login failed (${pollRes.status}).`);
+    }
+    const payload = pollBody?.data ?? pollBody;
+    if (payload?.status === "approved" && typeof payload.token === "string") {
+      const saved = saveCliConfig(
+        { url: baseUrl, token: payload.token, email: null },
+        cliDir,
+      );
+      return {
+        url: baseUrl,
+        label: payload.label || label,
+        scopes: payload.scopes || [],
+        filePath: saved.filePath,
+      };
+    }
+  }
+
+  throw new Error("Timed out waiting for browser approval. Run `hivra login --url <url>` again.");
+}
+
+export async function exchangeOneTimeCode({
+  url,
+  code,
+  label = "Coding Agents",
+  cliDir,
+  fetchImpl = globalThis.fetch,
+}) {
+  const baseUrl = stripTrailingSlashes(url);
+  if (!baseUrl) throw new Error("Hub URL is required.");
+  const cleanCode = String(code || "").trim();
+  if (!cleanCode) throw new Error("Connect code is required.");
+
+  const res = await fetchImpl(`${baseUrl}/api/cli/auth/exchange`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ code: cleanCode, label }),
+    signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(body?.error || `Could not redeem connect code (${res.status}).`);
+  }
+  const payload = body?.data ?? body;
+  if (!payload?.token) {
+    throw new Error("Hub did not issue a CLI hub token.");
+  }
+
+  const saved = saveCliConfig(
+    { url: baseUrl, token: payload.token, email: null },
+    cliDir,
+  );
+  return {
+    url: baseUrl,
+    label: payload.label || label,
+    scopes: payload.scopes || [],
+    filePath: saved.filePath,
+  };
+}
+
+export class HubClient {
+  constructor({ url, token, cliDir, fetchImpl = globalThis.fetch } = {}) {
+    const saved = loadCliConfig(cliDir);
+    this.url = stripTrailingSlashes(url || saved.url || "");
+    this.token = token || saved.token || "";
+    this.fetchImpl = fetchImpl;
+  }
+
+  isConfigured() {
+    return Boolean(this.url && this.token);
+  }
+
+  async request(pathname, { method = "GET", body, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+    if (!this.url) throw new Error("No Hivra hub configured. Run `hivra login --url <url>` first.");
+    const headers = {
+      accept: "application/json",
+      ...(this.token ? { authorization: `Bearer ${this.token}` } : {}),
+      ...(body !== undefined ? { "content-type": "application/json" } : {}),
+      ...(!this.token && body !== undefined ? { origin: this.url } : {}),
+    };
+    const response = await this.fetchImpl(`${this.url}${pathname}`, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const parsed = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const err = new Error(parsed?.error || `Hub request ${method} ${pathname} failed (${response.status}).`);
+      err.status = response.status;
+      throw err;
+    }
+    return parsed;
+  }
+
+  async health() {
+    if (!this.url) throw new Error("No Hivra hub configured.");
+    const response = await this.fetchImpl(`${this.url}/api/self-host/health`, {
+      signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
+    });
+    if (response.status === 404) {
+      const hosted = await this.fetchImpl(`${this.url}/api/health`, {
+        signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
+      });
+      return hosted.json().catch(() => ({ status: hosted.ok ? "healthy" : "unhealthy" }));
+    }
+    return response.json().catch(() => ({ status: response.ok ? "healthy" : "unhealthy" }));
+  }
+
+  async listLanHosts() {
+    const lanHostsRes = await this.request("/api/infrastructure/lan-hosts");
+    return lanHostsRes?.data?.hosts ?? lanHostsRes?.hosts ?? [];
+  }
+
+  async listHosts() {
+    const [connectionsRes, lanHosts] = await Promise.all([
+      this.request("/api/infrastructure/connections").catch((err) => {
+        if (err && err.status === 401) throw err;
+        return { data: { connections: [] } };
+      }),
+      this.listLanHosts(),
+    ]);
+    return {
+      connections: connectionsRes?.data?.connections ?? connectionsRes?.connections ?? [],
+      lanHosts,
+    };
+  }
+
+  async listTargets() {
+    const res = await this.request("/api/infrastructure/targets");
+    return res?.data?.targets ?? res?.targets ?? [];
+  }
+
+  async registerLanHost(payload) {
+    const res = await this.request("/api/infrastructure/lan-hosts", {
+      method: "POST",
+      body: payload,
+    });
+    return res?.data ?? res;
+  }
+
+  async createClaimToken({ name, ttlSeconds = 300 } = {}) {
+    const res = await this.request("/api/infrastructure/lan-hosts/claim-token", {
+      method: "POST",
+      body: { ...(name ? { name } : {}), ttlSeconds },
+      timeoutMs: 15_000,
+    });
+    return res?.data ?? res;
+  }
+
+  async pairLanHost({ address, port = 41235, pairingCode, name }) {
+    const cleanAddr = String(address || "").trim();
+    const isPrivateLan =
+      cleanAddr === "127.0.0.1" ||
+      /^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(cleanAddr) ||
+      /^192\.168\.\d{1,3}\.\d{1,3}$/.test(cleanAddr) ||
+      /^172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}$/.test(cleanAddr);
+    if (!isPrivateLan) {
+      throw new Error("Only private LAN IPv4 addresses or 127.0.0.1 can be paired over LAN.");
+    }
+
+    const issued = await this.createClaimToken({ name });
+    if (!issued?.claimToken || !issued?.hubUrl) {
+      throw new Error("Hub did not return a host claim token.");
+    }
+
+    const daemonRes = await this.fetchImpl(`http://${cleanAddr}:${port}/v1/pair`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        pairingCode: String(pairingCode || "").trim().toUpperCase(),
+        hubUrl: issued.hubUrl,
+        claimToken: issued.claimToken,
+      }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    const daemonBody = await daemonRes.json().catch(() => ({}));
+    if (!daemonRes.ok) {
+      throw new Error(daemonBody?.error || `Host pairing failed (${daemonRes.status}).`);
+    }
+    return daemonBody;
+  }
+
+  async connectHetzner({ name, apiToken }) {
+    const res = await this.request("/api/infrastructure/connections", {
+      method: "POST",
+      body: {
+        kind: "hetzner_cloud",
+        name,
+        hetznerApiToken: apiToken,
+      },
+      timeoutMs: 20_000,
+    });
+    return res?.data ?? res;
+  }
+
+  async listAllComputersAndHosts() {
+    try {
+      const res = await this.request("/api/cli/computers");
+      const data = res?.data ?? res;
+      if (Array.isArray(data?.computers) || Array.isArray(data?.lanHosts)) {
+        return {
+          computers: Array.isArray(data.computers) ? data.computers : [],
+          lanHosts: Array.isArray(data.lanHosts) ? data.lanHosts : [],
+        };
+      }
+    } catch (err) {
+      if (!err || err.status !== 404) throw err;
+      // Fallback for older hubs without /api/cli/computers.
+    }
+    const [agentsRes, hosts] = await Promise.all([
+      this.request("/api/hivra/agents").catch((err) => {
+        if (err && err.status === 404) return { agents: [] };
+        throw err;
+      }),
+      this.listHosts(),
+    ]);
+    return {
+      computers: agentsRes?.agents ?? agentsRes?.data?.agents ?? [],
+      lanHosts: hosts.lanHosts ?? [],
+    };
+  }
+
+  async listComputers() {
+    const { computers } = await this.listAllComputersAndHosts();
+    return computers;
+  }
+
+  async resolveCloudComputer(nameOrId) {
+    const computers = await this.listComputers();
+    const needle = String(nameOrId || "").trim().toLowerCase();
+    const match = (computers || []).find(
+      (c) =>
+        String(c.id).toLowerCase() === needle ||
+        String(c.name || "").toLowerCase() === needle,
+    );
+    if (!match) {
+      throw new Error(`No Hivra Cloud computer matching "${nameOrId}". Run \`hivra computers list\`. `);
+    }
+    return match;
+  }
+
+  async launchCloudComputer({ name, type = "linux-terminal", cpu = 2, ram = 4, targetId, launchRequestId, timeoutMs = 180_000 } = {}) {
+    const body = {
+      name,
+      type,
+      cpu: Number(cpu),
+      ram: Number(ram),
+      ...(targetId ? { targetId } : {}),
+      launchRequestId: launchRequestId || crypto.randomUUID(),
+    };
+    const res = await this.request("/api/cli/computers", {
+      method: "POST",
+      body,
+      timeoutMs,
+    });
+    return res?.data ?? res;
+  }
+
+  async inspectCloudComputer(nameOrId) {
+    const computer = await this.resolveCloudComputer(nameOrId);
+    const res = await this.request(`/api/cli/computers/${encodeURIComponent(computer.id)}`);
+    return res?.data ?? res;
+  }
+
+  async mutateCloudComputer(nameOrId, { action, cpu, ramGb, timeoutMs = 120_000 } = {}) {
+    const computer = await this.resolveCloudComputer(nameOrId);
+    if (action === "delete") {
+      const res = await this.request(`/api/cli/computers/${encodeURIComponent(computer.id)}`, {
+        method: "DELETE",
+        timeoutMs,
+      });
+      return { computer, ...(res?.data ?? res) };
+    }
+    const res = await this.request(`/api/cli/computers/${encodeURIComponent(computer.id)}`, {
+      method: "PATCH",
+      body: {
+        action,
+        ...(cpu !== undefined ? { cpu: Number(cpu) } : {}),
+        ...(ramGb !== undefined ? { ramGb: Number(ramGb) } : {}),
+      },
+      timeoutMs,
+    });
+    return { computer, result: res?.data?.result ?? res?.result ?? res };
+  }
+
+  async execOnCloudComputer(nameOrId, { argv, command, timeoutMs = 120_000 } = {}) {
+    const computer = await this.resolveCloudComputer(nameOrId);
+    const body = Array.isArray(argv) && argv.length > 0 ? { argv } : { command: String(command || "") };
+    const res = await this.request(`/api/cli/computers/${encodeURIComponent(computer.id)}/exec`, {
+      method: "POST",
+      body,
+      timeoutMs,
+    });
+    return {
+      computer,
+      result: res?.data?.result ?? res?.result ?? res,
+    };
+  }
+
+  async resolveHostId(hostNameOrId) {
+    const lanHosts = await this.listLanHosts();
+    const needle = String(hostNameOrId || "").trim().toLowerCase();
+    const match = (lanHosts || []).find(
+      (h) =>
+        String(h.id).toLowerCase() === needle ||
+        String(h.nodeId).toLowerCase() === needle ||
+        String(h.name).toLowerCase() === needle,
+    );
+    if (!match) throw new Error(`No paired home host matching "${hostNameOrId}". Run \`hivra hosts list\`. `);
+    return match;
+  }
+
+  async updateHostSettings(hostId, settingsPatch) {
+    const res = await this.request(`/api/infrastructure/lan-hosts/${encodeURIComponent(hostId)}`, {
+      method: "PATCH",
+      body: settingsPatch,
+    });
+    return res?.data ?? res;
+  }
+
+  async queueHostCommand(hostId, { kind = "shell", command = "", cwd, timeoutSeconds = 60, secretsEnv, projectSlug } = {}) {
+    const res = await this.request(`/api/infrastructure/lan-hosts/${encodeURIComponent(hostId)}/commands`, {
+      method: "POST",
+      body: {
+        kind,
+        command,
+        ...(cwd ? { cwd } : {}),
+        timeoutSeconds,
+        ...(secretsEnv ? { secretsEnv } : {}),
+        ...(projectSlug ? { projectSlug } : {}),
+      },
+    });
+    return res?.data?.command ?? res?.command ?? res;
+  }
+
+  async listHostCommands(hostId, limit = 20) {
+    const res = await this.request(`/api/infrastructure/lan-hosts/${encodeURIComponent(hostId)}/commands?limit=${limit}`);
+    return res?.data?.commands ?? res?.commands ?? [];
+  }
+
+  async getHostCommand(hostId, commandId) {
+    try {
+      const res = await this.request(
+        `/api/infrastructure/lan-hosts/${encodeURIComponent(hostId)}/commands?commandId=${encodeURIComponent(commandId)}`,
+      );
+      if (res?.data?.command) return res.data.command;
+      const list = res?.data?.commands ?? res?.commands ?? [];
+      return list.find((c) => c.id === commandId) ?? null;
+    } catch (err) {
+      if (err && err.status !== 404 && err.status !== 400) throw err;
+      const list = await this.listHostCommands(hostId, 20);
+      return list.find((c) => c.id === commandId) ?? null;
+    }
+  }
+
+  async readHostFile(hostNameOrId, remotePath, { waitMs = 30_000 } = {}) {
+    return this.execOnHost(hostNameOrId, {
+      kind: "file_read",
+      command: JSON.stringify({ path: String(remotePath || "").trim() }),
+      timeoutSeconds: 30,
+      waitMs,
+    });
+  }
+
+  async writeHostFile(hostNameOrId, remotePath, contentBufferOrBase64, { waitMs = 30_000 } = {}) {
+    const contentBase64 = Buffer.isBuffer(contentBufferOrBase64)
+      ? contentBufferOrBase64.toString("base64")
+      : String(contentBufferOrBase64 || "");
+    return this.execOnHost(hostNameOrId, {
+      kind: "file_write",
+      command: JSON.stringify({ path: String(remotePath || "").trim(), contentBase64 }),
+      timeoutSeconds: 30,
+      waitMs,
+    });
+  }
+
+  async listCliSessions() {
+    const res = await this.request("/api/cli/sessions");
+    return res?.data ?? res;
+  }
+
+  async revokeCliSession(sessionId) {
+    const res = await this.request(`/api/cli/sessions/${encodeURIComponent(sessionId)}`, {
+      method: "DELETE",
+    });
+    return res?.data ?? res;
+  }
+
+  async startHostJob(hostNameOrId, { command, cwd, env = {}, secretsEnv, projectSlug, waitMs = 15_000 } = {}) {
+    return this.execOnHost(hostNameOrId, {
+      kind: "job_start",
+      command: JSON.stringify({ command, ...(cwd ? { cwd } : {}), ...(Object.keys(env).length ? { env } : {}) }),
+      cwd,
+      timeoutSeconds: 30,
+      secretsEnv,
+      projectSlug,
+      waitMs,
+    });
+  }
+
+  async listHostJobs(hostNameOrId, { waitMs = 15_000 } = {}) {
+    return this.execOnHost(hostNameOrId, { kind: "job_status", command: "{}", timeoutSeconds: 15, waitMs });
+  }
+
+  async getHostJobLogs(hostNameOrId, jobId, { tailLines = 200, waitMs = 15_000 } = {}) {
+    return this.execOnHost(hostNameOrId, {
+      kind: "job_logs",
+      command: JSON.stringify({ jobId, tailLines }),
+      timeoutSeconds: 15,
+      waitMs,
+    });
+  }
+
+  async killHostJob(hostNameOrId, jobId, { waitMs = 15_000 } = {}) {
+    return this.execOnHost(hostNameOrId, {
+      kind: "job_kill",
+      command: JSON.stringify({ jobId }),
+      timeoutSeconds: 15,
+      waitMs,
+    });
+  }
+
+  async listHostServices(hostNameOrId, { waitMs = 15_000 } = {}) {
+    return this.execOnHost(hostNameOrId, {
+      kind: "service_list",
+      command: "{}",
+      timeoutSeconds: 15,
+      waitMs,
+    });
+  }
+
+  async execOnHost(hostNameOrId, { kind = "shell", command = "", cwd, timeoutSeconds = 60, secretsEnv, projectSlug, waitMs } = {}) {
+    const host = await this.resolveHostId(hostNameOrId);
+    const queued = await this.queueHostCommand(host.id, { kind, command, cwd, timeoutSeconds, secretsEnv, projectSlug });
+    const effectiveWaitMs = typeof waitMs === "number"
+      ? waitMs
+      : Math.max(30_000, (Number(timeoutSeconds) || 60) * 1000 + 10_000);
+    const deadline = Date.now() + effectiveWaitMs;
+    while (Date.now() < deadline) {
+      const found = await this.getHostCommand(host.id, queued.id);
+      if (found && (found.status === "completed" || found.status === "failed" || found.status === "timed_out" || found.status === "cancelled")) {
+        return { host, command: found };
+      }
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    return { host, command: queued, timedOutWaiting: true };
+  }
+
+  // --- Fleet OS 5-Pillar Hub APIs ---
+  async listFleetProjects() {
+    const res = await this.request("/api/infrastructure/fleet/projects");
+    return res?.data?.projects ?? [];
+  }
+  async createFleetProject(body) {
+    const res = await this.request("/api/infrastructure/fleet/projects", { method: "POST", body });
+    return res?.data?.project ?? res;
+  }
+  async triggerFleetProject(projectId, action) {
+    const res = await this.request(`/api/infrastructure/fleet/projects/${encodeURIComponent(projectId)}`, {
+      method: "POST",
+      body: { action },
+    });
+    return res?.data ?? res;
+  }
+  async deleteFleetProject(projectId) {
+    const res = await this.request(`/api/infrastructure/fleet/projects/${encodeURIComponent(projectId)}`, { method: "DELETE" });
+    return res?.data ?? res;
+  }
+
+  async listFleetPreviews() {
+    const res = await this.request("/api/infrastructure/fleet/previews");
+    return res?.data?.previews ?? [];
+  }
+  async createFleetPreview(body) {
+    const res = await this.request("/api/infrastructure/fleet/previews", { method: "POST", body });
+    return res?.data?.preview ?? res;
+  }
+  async deleteFleetPreview(previewId) {
+    const res = await this.request(`/api/infrastructure/fleet/previews/${encodeURIComponent(previewId)}`, { method: "DELETE" });
+    return res?.data ?? res;
+  }
+
+  async listFleetModels() {
+    const res = await this.request("/api/infrastructure/fleet/models");
+    return res?.data?.accounts ?? [];
+  }
+  async createFleetModelAccount(body) {
+    const res = await this.request("/api/infrastructure/fleet/models", { method: "POST", body });
+    return res?.data?.account ?? res;
+  }
+  async deleteFleetModelAccount(accountId) {
+    const res = await this.request(`/api/infrastructure/fleet/models/${encodeURIComponent(accountId)}`, { method: "DELETE" });
+    return res?.data ?? res;
+  }
+  async completeFleetChat(body) {
+    return this.request("/api/infrastructure/fleet/models/completions", { method: "POST", body });
+  }
+
+  async listFleetSecrets() {
+    const res = await this.request("/api/infrastructure/fleet/secrets");
+    return res?.data?.secrets ?? [];
+  }
+  async upsertFleetSecret(body) {
+    const res = await this.request("/api/infrastructure/fleet/secrets", { method: "POST", body });
+    return res?.data?.secret ?? res;
+  }
+  async deleteFleetSecret(secretId) {
+    const res = await this.request(`/api/infrastructure/fleet/secrets/${encodeURIComponent(secretId)}`, { method: "DELETE" });
+    return res?.data ?? res;
+  }
+
+  async listFleetServices() {
+    const res = await this.request("/api/infrastructure/fleet/services");
+    return res?.data?.services ?? [];
+  }
+  async createFleetService(body) {
+    const res = await this.request("/api/infrastructure/fleet/services", { method: "POST", body });
+    return res?.data?.service ?? res;
+  }
+  async checkFleetServiceHealth(serviceId) {
+    const res = await this.request(`/api/infrastructure/fleet/services/${encodeURIComponent(serviceId)}`, { method: "POST" });
+    return res?.data?.service ?? res;
+  }
+  async deleteFleetService(serviceId) {
+    const res = await this.request(`/api/infrastructure/fleet/services/${encodeURIComponent(serviceId)}`, { method: "DELETE" });
+    return res?.data ?? res;
+  }
+
+  async dispatchFleetWorkload(body) {
+    const res = await this.request("/api/infrastructure/fleet/dispatch", { method: "POST", body });
+    return res?.data ?? res;
+  }
+}

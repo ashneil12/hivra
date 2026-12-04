@@ -90,6 +90,9 @@ describe("PostHog navigation session-replay suppression", () => {
     // Imported here (not statically) so the posthog mock object is initialized
     // first, and without resetModules so react stays shared with RTL.
     ({ PostHogProvider } = await import("../PostHogProvider"));
+    const { setLoadedPostHog } = await import("@/lib/telemetry/posthog-client");
+    setLoadedPostHog(mockPosthog as never);
+    for (let _i = 0; _i < 6; _i++) await Promise.resolve();
   });
 
   beforeEach(() => {

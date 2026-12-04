@@ -1,16 +1,18 @@
 /** @jest-environment node */
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
 import path from "node:path";
 import {
   buildIdleProbeHostScript, buildMemoryDropHostScript, buildSleepHostScript, buildWakeHostScript, idleVerdict, parseIdleProbeOutput,
   parseMemoryDropReceipt,
-  parseIdleProbeRefusal, parseSleepReceipt, parseWakeReceipt, TRIM_GUEST_COMMAND, type WakeAdmission,
+  parseIdleProbeRefusal, parseSleepReceipt, parseWakeReceipt, TRIM_GUEST_COMMAND, TRIM_HIBERNATE_GUEST_COMMAND, type WakeAdmission,
 } from "../agent-sleep-scripts";
 import { HOST_VM_CONTROL_PROGRAM, HOST_VM_CONTROL_SOCKETS_PROGRAM } from "../sleep/host-vm-control-program";
 import { IDLE_PROBE_PROGRAM } from "../sleep/idle-probe-program";
 import { shellQuote } from "../proxmox-target";
+import { CANARY_MEMORY_OVERCOMMIT_PROVISIONER_VERSIONS } from "@/lib/infrastructure/host-capacity-policy";
 import {
   AWAKE, COLD, HIBERNATED, NAPPING, TAG, VMID, makeHostHarness, probeLine, type HostHarness, type HostState,
 } from "./sleep-stub-host.fixtures";
@@ -30,17 +32,15 @@ function explain<T>(run: { stdout: string; stderr?: string }, parsed: T | null):
 }
 
 describe("script construction", () => {
-  // With every switch off, the scripts sent to a host are exactly the ones sent
-  // before the fast-wake and Telegram-wake work. These digests were taken from
-  // that earlier code. A change here changes every sleep and wake on every host,
-  // so update them only on purpose.
+  // Pin the scripts sent with every switch off. The wake golden includes the
+  // Hibernate timing breakdown; the sleep goldens are unchanged.
   //
   // The sleep scripts carry the idle probe program, which changed on purpose
   // (unflagged) when it learned Hermes's gateway_state.json and more channels:
   // that change can only keep more agents awake. So the sleep digests are taken
   // with the probe program cut out; they are the same values the earlier code
   // gives with its probe cut out. The probe has its own tests.
-  it("sends exactly the earlier scripts with every switch off", () => {
+  it("pins the default scripts, including the wake timing boundaries", () => {
     const digest = (text: string) => createHash("sha256").update(text).digest("hex");
     const withoutProbe = (text: string) => {
       expect(text).toContain(shellQuote(IDLE_PROBE_PROGRAM));
@@ -53,7 +53,16 @@ describe("script construction", () => {
     expect(digest(withoutProbe(buildSleepHostScript({ ...target, tier: "hibernate", manual: false }))))
       .toBe("6afca6eae86892fd2115fe862baa9f475e1dc777f6cc2d699bc5aa4b3b87314e");
     expect(digest(buildWakeHostScript({ ...target, admission })))
-      .toBe("8ad925ebfdf85c7142ec9936216d1855b53a7e3fd1fff1cadade0835235abd01");
+      .toBe("423a1fe96bc554fafe87a00905fb4d37f319b0fefc6e3adb55a97f8227dec202");
+  });
+
+  it("polls qmp_fast at 0.2s resolution right after qm start before falling back to observe", () => {
+    const script = buildWakeHostScript({ vmid: VMID, bindingTag: TAG, admission: ADMISSION("/opt/hivra") });
+    const fastIdx = script.indexOf("sleep 0.2");
+    const fallbackIdx = script.indexOf('if [ "$OBS" != awake ]; then');
+    expect(fastIdx).toBeGreaterThan(-1);
+    expect(fallbackIdx).toBeGreaterThan(fastIdx);
+    expect(spawnSync("bash", ["-n"], { input: script }).status).toBe(0);
   });
 
   it("trims memory only when asked, and only for a computer that is running", () => {
@@ -61,12 +70,40 @@ describe("script construction", () => {
     for (const tier of ["nap", "hibernate"] as const) {
       expect(buildSleepHostScript({ ...target, tier })).not.toContain("drop_caches");
       const trimmed = buildSleepHostScript({ ...target, tier, trimMemory: true });
-      expect(trimmed).toContain(shellQuote(TRIM_GUEST_COMMAND));
+      expect(trimmed).toContain(shellQuote(tier === "hibernate" ? TRIM_HIBERNATE_GUEST_COMMAND : TRIM_GUEST_COMMAND));
       expect(spawnSync("bash", ["-n"], { input: trimmed }).status).toBe(0);
     }
     // A paused computer cannot answer its guest agent: the hibernate trims only inside the awake branch.
     const hibernate = buildSleepHostScript({ ...target, tier: "hibernate", trimMemory: true });
     expect(hibernate).toMatch(/if \[ "\$FROM" = awake \]; then\n[^]*?probe_or_finish\n[^]*?  trim_memory\nfi/);
+  });
+
+  it("builds valid bash for fastAdmission, inlineSlotAdmission, and asyncOnboot and rejects conflicting slot options", () => {
+    const admission = ADMISSION("/opt/hivra");
+    const combined = buildWakeHostScript({
+      vmid: VMID,
+      bindingTag: TAG,
+      admission,
+      fastConfigRead: true,
+      batchQemuAdmission: true,
+      fastAdmission: true,
+      asyncOnboot: true,
+      inlineSlotAdmission: { operationId: "11111111-1111-4111-8111-111111111111", neededRamMb: 4096, cap: 4, waitForConcurrencySeconds: 30 },
+    });
+    expect(combined).toContain("FAST_ADMISSION_PROGRAM=");
+    expect(combined).toContain("acquire_inline_slot()");
+    expect(combined).toContain("INLINE_SLOT_HELD=0");
+    expect(combined).toContain("START_DISPATCHED=1");
+    expect(combined).toContain("systemd-run --unit=\"hivra-onboot-$VMID-$$\"");
+    expect(spawnSync("bash", ["-n"], { input: combined }).status).toBe(0);
+
+    expect(() => buildWakeHostScript({
+      vmid: VMID,
+      bindingTag: TAG,
+      admission,
+      slotOperationId: "11111111-1111-4111-8111-111111111111",
+      inlineSlotAdmission: { operationId: "11111111-1111-4111-8111-111111111111", neededRamMb: 4096, cap: 4, waitForConcurrencySeconds: 0 },
+    })).toThrow(/both external and inline/);
   });
 
   it("carries the sockets helper only in a wake that asks for it", () => {
@@ -191,6 +228,20 @@ host("sleep script against a stub host", () => {
     expect(calls.filter((c) => /^(qm (suspend|resume|start|set)|qmp (stop|cont)|qga )/.test(c))).toEqual([]);
 
   describe("nap", () => {
+    it.each([null, "2026-11-12T14:00:00Z"])("refuses a nap when the schedule changed after reserving the wake (%s)", (expectedNextJobAt) => {
+      const script = buildSleepHostScript({ vmid: VMID, bindingTag: TAG, tier: "nap", manual: false, expectedNextJobAt });
+      const run = h.run(script, withProbe(AWAKE, { nextJobAt: "2026-11-12T13:00:00Z" }));
+      expect(receipt(run)).toMatchObject({ ok: false, reason: "schedule_changed", to: "awake" });
+      expect(run.calls).not.toContain("qmp stop");
+    });
+
+    it("naps when the guest still has the scheduled job covered by the lease", () => {
+      const nextJobAt = "2026-11-12T13:00:00Z";
+      const script = buildSleepHostScript({ vmid: VMID, bindingTag: TAG, tier: "nap", manual: false, expectedNextJobAt: nextJobAt });
+      const run = h.run(script, withProbe(AWAKE, { nextJobAt }));
+      expect(receipt(run)).toMatchObject({ ok: true, to: "napping" });
+    });
+
     it("pauses an idle running computer and reports the probe", () => {
       const run = h.run(nap(), withProbe(AWAKE));
       expect(run.status).toBe(0);
@@ -445,6 +496,26 @@ host("wake script against a stub host", () => {
   const fixups = (calls: string[]) => calls.filter((c) => c.startsWith("qga exec "));
   const FIXUP = /^qga exec date -s @(\d{10})\.(\d{9}) >\/dev\/null; systemctl kill -s SIGKILL hivra-cf-tunnel; systemctl restart hivra-cf-tunnel$/;
 
+  it.each([false, true])("releases the host ingress drain only after guest fixup succeeds (fixup failed=%s)", (failed) => {
+    const client = path.join(h.dir, "ingress-cli.py");
+    writeFileSync(client, [
+      "import os, sys",
+      "with open(os.path.join(os.environ['STUB_DIR'], 'calls.log'), 'a') as log:",
+      "    print('ingress ' + ' '.join(sys.argv[1:]), file=log)",
+    ].join("\n"));
+    const script = quick(buildWakeHostScript({ vmid: VMID, bindingTag: TAG, admission: ADMISSION(h.provisionerDir), hostIngress: true }))
+      .replace(/^INGRESS_CLI=.*$/m, `INGRESS_CLI=${shellQuote(client)}`)
+      .replace(/^INGRESS_MARKER=.*$/m, `INGRESS_MARKER=${shellQuote(path.join(h.dir, "nap-marker"))}`);
+    const run = h.run(script, { ...HIBERNATED, ...(failed ? { execFailMatch: "date -s" } : {}) });
+    expect(receipt(run)).toMatchObject({ ok: !failed, to: "awake" });
+    const calls = run.calls.filter(c => c.startsWith("ingress "));
+    if (failed) expect(calls).toEqual([]);
+    else {
+      expect(calls).toEqual([`ingress ctl undrain ${VMID}`]);
+      expect(run.calls.indexOf(calls[0])).toBeGreaterThan(run.calls.findIndex(c => c.startsWith("qga exec ")));
+    }
+  });
+
   it("resumes a napping computer with QMP cont and runs the one fixup over the guest agent socket", () => {
     const before = Date.now();
     const run = h.run(wake(), NAPPING);
@@ -478,8 +549,9 @@ host("wake script against a stub host", () => {
   it("restores a hibernated computer under admission, holding the lock until it runs", () => {
     mkdirSync(path.dirname(onbootMark(h)), { recursive: true });
     writeFileSync(onbootMark(h), "");
-    const run = h.run(wake(), HIBERNATED);
-    expect(receipt(run)).toMatchObject({ ok: true, from: "hibernated", to: "awake", reason: "restored", via: "socket" });
+    const run = h.run(wake(), { ...HIBERNATED, qmpStatusDelay: 0.15 });
+    const r = receipt(run)!;
+    expect(r).toMatchObject({ ok: true, from: "hibernated", to: "awake", reason: "restored", via: "socket" });
     expect(run.state).toMatchObject({ status: "running", qmp: "running", lock: "", onboot: 1 });
     const at = (prefix: string) => run.calls.findIndex((c) => c.startsWith(prefix));
     expect(run.calls[at("admission")]).toBe("admission 1234 4096 4096 2 2048 1 1500 1200 0");
@@ -490,13 +562,84 @@ host("wake script against a stub host", () => {
     expect(at("flock -u 8")).toBeLessThan(at(`qm set ${VMID} --onboot 1`));
     expect(at(`qm set ${VMID} --onboot 1`)).toBeLessThan(at("qga exec"));
     expect(run.calls.some((c) => c === "qmp cont")).toBe(false);
-    expect(Object.keys(receipt(run)?.steps ?? {})).toEqual(expect.arrayContaining(["admission", "start", "fixup"]));
+    const phases = ["binding", "read_state", "allocation_lock", "locked_recheck", "hard_admission", "start_running", "guest_fixup"];
+    const wireSteps = run.stdout.match(/"steps":\{([^}]+)\}/)![1];
+    const keys = Array.from(wireSteps.matchAll(/"([a-z_]+)":/g), (match) => match[1]);
+    expect(keys.sort()).toEqual([...phases, "admission", "start", "resume", "fixup", "lock", "agent", "exec"].sort());
+    expect(phases.reduce((sum, key) => sum + r.steps[key], 0)).toBeLessThanOrEqual(r.ms);
+    expect(r.steps.start_running).toBeGreaterThanOrEqual(r.steps.start + 140);
+    expect(r.steps.resume).toBeGreaterThanOrEqual(r.steps.start_running + r.steps.allocation_lock + r.steps.locked_recheck + r.steps.hard_admission);
+    expect(r.steps.fixup).toBeGreaterThanOrEqual(r.steps.guest_fixup);
+    expect(run.calls.filter((call) => /^(qm |flock )/.test(call))).toEqual([
+      "flock -x -w 15 9", `qm config ${VMID}`, `qm status ${VMID} --verbose`,
+      "flock -w 60 8", `qm config ${VMID}`, `qm status ${VMID} --verbose`,
+      `qm start ${VMID}`, "flock -u 8", `qm set ${VMID} --onboot 1`,
+    ]);
+    expect(fixups(run.calls)).toHaveLength(1);
     expect(existsSync(onbootMark(h))).toBe(false);
     // With no mark the hibernate never turned autostart off, so the wake leaves it as it is.
     const unmarked = h.run(wake(), HIBERNATED);
     expect(receipt(unmarked)).toMatchObject({ ok: true, reason: "restored" });
     expect(unmarked.calls.some((c) => c.startsWith(`qm set ${VMID} --onboot`))).toBe(false);
     expect(unmarked.state.onboot).toBe(0);
+  });
+
+  it("releases only the exact operation slot after a successful admitted restore", () => {
+    const slotOperationId = "11111111-1111-4111-8111-111111111111";
+    const slots = path.join(h.dir, "slots");
+    const own = path.join(slots, `operation-${slotOperationId}.slot`);
+    const other = path.join(slots, "other.slot");
+    mkdirSync(slots);
+    writeFileSync(other, "");
+    const script = buildWakeHostScript({
+      vmid: VMID, bindingTag: TAG, admission: ADMISSION(h.provisionerDir), slotOperationId,
+    }).replace("/run/hermes-wake-slots", slots);
+    const missing = h.run(script, HIBERNATED);
+    expect(receipt(missing)).toMatchObject({ ok: false, reason: "wake_slot_lost" });
+    none(missing.calls);
+    writeFileSync(own, "");
+    const refused = h.run(script, HIBERNATED, { STUB_ADMISSION_REFUSES: "1" });
+    expect(receipt(refused)).toMatchObject({ ok: false, reason: "capacity" });
+    none(refused.calls);
+    expect(existsSync(own)).toBe(true);
+    const ambiguous = h.run(quick(script), { ...HIBERNATED, startNoop: true });
+    expect(receipt(ambiguous)).toMatchObject({ ok: false, reason: "start_unconfirmed" });
+    expect(existsSync(own)).toBe(true);
+    const restored = h.run(script, HIBERNATED);
+    expect(receipt(restored)).toMatchObject({ ok: true, reason: "restored", steps: { slot_release: expect.any(Number) } });
+    expect(restored.calls.indexOf("admission 1234 4096 4096 2 2048 1 1500 1200 0")).toBeLessThan(restored.calls.indexOf(`qm start ${VMID}`));
+    expect(fixups(restored.calls)).toHaveLength(1);
+    expect(existsSync(own)).toBe(false);
+    expect(existsSync(other)).toBe(true);
+  });
+
+  it("releases inline only on a locked saved-state restore with cold boot enabled", () => {
+    const slotOperationId = "22222222-2222-4222-8222-222222222222";
+    const slots = path.join(h.dir, "retained-state-slots");
+    const own = path.join(slots, `operation-${slotOperationId}.slot`);
+    const coldMark = path.join(h.dir, "var-lib-hivra-sleep", `cold-${VMID}`);
+    mkdirSync(slots);
+    const script = buildWakeHostScript({
+      vmid: VMID, bindingTag: TAG, admission: ADMISSION(h.provisionerDir), slotOperationId, coldStart: true,
+    }).replace("/run/hermes-wake-slots", slots);
+    writeFileSync(own, "");
+    const restore = h.run(script, HIBERNATED);
+    expect(receipt(restore)).toMatchObject({ ok: true, reason: "restored", steps: { slot_release: expect.any(Number) } });
+    expect(existsSync(own)).toBe(false);
+
+    writeFileSync(own, "");
+    mkdirSync(path.dirname(coldMark), { recursive: true });
+    writeFileSync(coldMark, `${TAG}\n`);
+    const boot = h.run(script, COLD);
+    expect(receipt(boot)).toMatchObject({ ok: true, reason: "cold_started" });
+    expect(receipt(boot)?.steps).not.toHaveProperty("slot_release");
+    expect(existsSync(own)).toBe(true);
+    expect(existsSync(coldMark)).toBe(false);
+
+    writeFileSync(own, "");
+    const missingState = h.run(script, { ...HIBERNATED, vmstate: false });
+    expect(receipt(missingState)?.steps).not.toHaveProperty("slot_release");
+    expect(existsSync(own)).toBe(true);
   });
 
   it("gives the admission helper fast qm reads from the host's own files, and the CLI for anything else", () => {
@@ -591,6 +734,37 @@ host("wake script against a stub host", () => {
       expect(configCalls(run)).toEqual([`qm config ${VMID}`]);
     });
 
+    it("reads the current file again under the allocation lock without a config CLI", () => {
+      const config = `tags: ${TAG}\nmemory: 4096\ncores: 2`;
+      writeConf(`${config}\nlock: suspended\nvmstate: local:vm-${VMID}-state`);
+      const restored = h.run(fastWake(), HIBERNATED);
+      expect(receipt(restored)).toMatchObject({ ok: true, reason: "restored" });
+      expect(configCalls(restored)).toEqual([]);
+
+      const changed = h.run(fastWake(), HIBERNATED, { STUB_FLOCK_CONFIG: config });
+      expect(receipt(changed)).toMatchObject({ ok: false, reason: "state_changed", to: "cold" });
+      expect(configCalls(changed)).toEqual([]);
+      expect(changed.calls.some(c => c.startsWith("admission ") || c.startsWith("qm start"))).toBe(false);
+    });
+
+    it("skips verbose status only for a saved VM with no runtime artifacts", () => {
+      const host = makeHostHarness({ socketless: true });
+      const pathToRun = "/var/run/qemu-server";
+      try {
+        const script = buildWakeHostScript({ vmid: VMID, bindingTag: TAG, admission: ADMISSION(host.provisionerDir), fastConfigRead: true });
+        const env = { STUB_ADMISSION_REFUSES: "1" };
+        const statusCall = `qm status ${VMID} --verbose`;
+        const stopped = host.run(`mkdir -p ${pathToRun}\n${script}`, HIBERNATED, env);
+        expect(receipt(stopped)).toMatchObject({ ok: false, reason: "capacity", to: "hibernated" });
+        expect(stopped.calls).not.toContain(statusCall);
+        expect(stopped.calls).toContain("flock -w 60 8");
+        expect(host.run(script, { ...HIBERNATED, vmstate: false }, env).calls).toContain(statusCall);
+        expect(host.run(`ln -s missing ${pathToRun}/${VMID}.qmp\n${script}`, HIBERNATED, env).calls).toContain(statusCall);
+      } finally {
+        host.cleanup();
+      }
+    });
+
     it("asks the CLI when there is no config file, and says unreachable when the CLI fails too", () => {
       const viaCli = h.run(fastWake(), NAPPING);
       expect(receipt(viaCli)).toMatchObject({ ok: true, reason: "resumed" });
@@ -635,16 +809,65 @@ host("wake script against a stub host", () => {
   it("does not start a hibernated computer the host has no room for", () => {
     const run = h.run(wake(), HIBERNATED, { STUB_ADMISSION_REFUSES: "1" });
     expect(receipt(run)).toMatchObject({ ok: false, reason: "capacity", from: "hibernated", to: "hibernated" });
+    expect(Object.keys(receipt(run)!.steps)).toEqual(["binding", "read_state", "allocation_lock", "locked_recheck", "hard_admission"]);
     none(run.calls);
+    expect(fixups(run.calls)).toEqual([]);
     expect(run.state.lock).toBe("suspended");
     const locked = h.run(wake(), HIBERNATED, { STUB_FLOCK_TIMEOUT: "1" });
     expect(receipt(locked)).toMatchObject({ ok: false, reason: "lock_timeout", to: "hibernated" });
+    expect(Object.keys(receipt(locked)!.steps)).toEqual(["binding", "read_state", "allocation_lock"]);
     none(locked.calls);
+  });
+
+  it("does not retry or start after batched hard admission refuses", () => {
+    const script = buildWakeHostScript({ vmid: VMID, bindingTag: TAG, admission: ADMISSION(h.provisionerDir), batchQemuAdmission: true });
+    const run = h.run(script, HIBERNATED, { STUB_ADMISSION_REFUSES: "1" });
+    expect(receipt(run)).toMatchObject({ ok: false, reason: "capacity", from: "hibernated", to: "hibernated" });
+    expect(run.calls.filter((call) => call.startsWith("admission "))).toEqual(["admission 1234 4096 4096 2 2048 1 1500 1200 0"]);
+    none(run.calls);
+  });
+
+  it("uses native LXC inventory when host metadata is occupied or incomplete", () => {
+    const node = hostname().split(".")[0];
+    const pve = path.join(h.dir, "pve");
+    const local = path.join(pve, "nodes", node, "lxc");
+    const index = path.join(pve, ".vmlist");
+    const pct = path.join(h.dir, "bin", "pct");
+    mkdirSync(local, { recursive: true });
+    symlinkSync(local, path.join(pve, "lxc"), "dir");
+    writeFileSync(pct, "#!/bin/sh\nprintf 'native-pct\\n'\n", { mode: 0o755 });
+    const helper = buildWakeHostScript({ vmid: VMID, bindingTag: TAG, admission: ADMISSION(h.provisionerDir), batchQemuAdmission: true });
+    const probe = () => h.run(helper, HIBERNATED, { STUB_ADMISSION_PCT: "1", STUB_ADMISSION_REFUSES: "1" }).calls;
+    const target = { [VMID]: { type: "qemu", node } };
+    writeFileSync(index, JSON.stringify({ version: 10, ids: { ...target, 901: { type: "lxc", node: "other" } } }));
+    expect(probe()).toContain("admission-pct VMID");
+    writeFileSync(path.join(local, "901.conf"), "memory: 512");
+    expect(probe()).toContain("admission-pct native-pct");
+    rmSync(path.join(local, "901.conf"));
+    writeFileSync(index, JSON.stringify({ version: 11, ids: { ...target, 901: { type: "lxc", node } } }));
+    expect(probe()).toContain("admission-pct native-pct");
+    writeFileSync(index, JSON.stringify({ version: 12, ids: {} }));
+    expect(probe()).toContain("admission-pct native-pct");
+    writeFileSync(index, "invalid");
+    expect(probe()).toContain("admission-pct native-pct");
+  });
+
+  it("measures the locked recheck and refuses a changed state before admission", () => {
+    const run = h.run(wake(), HIBERNATED, { STUB_FLOCK_STATE: JSON.stringify(NAPPING) });
+    const r = receipt(run)!;
+    expect(r).toMatchObject({ ok: false, reason: "state_changed", from: "hibernated", to: "napping" });
+    expect(Object.keys(r.steps)).toEqual(["binding", "read_state", "allocation_lock", "locked_recheck"]);
+    expect(run.calls.some((call) => call.startsWith("admission "))).toBe(false);
+    none(run.calls);
+    expect(fixups(run.calls)).toEqual([]);
   });
 
   it("keeps the lock and reports it when the start does not show running", () => {
     const run = h.run(quick(wake()), { ...HIBERNATED, startNoop: true });
-    expect(receipt(run)).toMatchObject({ ok: false, reason: "start_unconfirmed", to: "hibernated" });
+    expect(receipt(run)).toMatchObject({ ok: false, reason: "start_unconfirmed", to: "hibernated", steps: { start_running: expect.any(Number) } });
+    expect(receipt(run)?.steps).toHaveProperty("start");
+    expect(receipt(run)?.steps).not.toHaveProperty("resume");
+    expect(receipt(run)?.steps).not.toHaveProperty("guest_fixup");
     expect(run.calls.some((c) => c.startsWith("flock -u 8"))).toBe(false);
     expect(fixups(run.calls)).toEqual([]);
     const failed = h.run(wake(), { ...HIBERNATED, startFail: true });
@@ -750,6 +973,59 @@ host("wake script against a stub host", () => {
         expect(result.calls).toContain(`qm start ${VMID}`);
         expect(result.state.status).toBe("running");
       }
+    } finally {
+      fixture.cleanup();
+    }
+  });
+
+  it.each(CANARY_MEMORY_OVERCOMMIT_PROVISIONER_VERSIONS)("requires the exact admission helper and holds the allocation lock across a pilot restore on %s", version => {
+    const fixture = makeHostHarness();
+    try {
+      const helper = path.join(fixture.provisionerDir, "hivra-host-capacity-admission");
+      const intentDir = path.join(fixture.dir, "provision-operations");
+      mkdirSync(intentDir);
+      const intent = path.join(intentDir, `wake-${VMID}.selected`);
+      const bindingTag = `hivra-bind-${"a".repeat(32)}`;
+      const env = { STUB_WAKE_INTENT: "1" };
+      const grant = {
+        ratioMilli: 1100, validUntilEpoch: Math.floor(Date.now() / 1000) + 60, measuredGuests: [],
+        pressureBaseline: "00000000-0000-4000-8000-000000000042:0:17:0:24", hostId: "fixture-node-a", qaTemplateVmid: null,
+      };
+      const scriptBody = `#!/bin/bash
+set -eu
+[ -e /proc/$$/fd/8 ]
+[ "$HIVRA_CAPACITY_CANARY_OVERCOMMIT_MILLI" = "1100" ]
+[ "$1 $2 $3" = "${VMID} 1024 2048" ]
+printf '%s\\n' pilot_admission >&2
+`;
+      writeFileSync(helper, scriptBody);
+      const script = buildWakeHostScript({
+        vmid: VMID, bindingTag,
+        admission: {
+          ...ADMISSION(fixture.provisionerDir),
+          overcommit: { grant, helperSha256: createHash("sha256").update(scriptBody).digest("hex") },
+        },
+      });
+      const state = { ...HIBERNATED, tags: bindingTag, memory: 2048, balloon: 1024 };
+      writeFileSync(path.join(fixture.provisionerDir, "VERSION"), "2026.11.28.1\n");
+      expect(receipt(fixture.run(script, state, env))).toMatchObject({ ok: false, reason: "capacity_pilot" });
+      writeFileSync(path.join(fixture.provisionerDir, "VERSION"), `${version}\n`);
+      const admitted = fixture.run(script, state, env);
+      expect(receipt(admitted)).toMatchObject({ ok: true, reason: "restored" });
+      expect(admitted.stderr).toContain("pilot_admission");
+      expect(admitted.calls).toContain("wake intent present at start");
+      expect(existsSync(intent)).toBe(false);
+      const uncertain = fixture.run(script, { ...state, startFail: true }, env);
+      expect(receipt(uncertain)).toMatchObject({ ok: false, reason: "pilot_start_unconfirmed" });
+      expect(readFileSync(intent, "utf8")).toBe(`v1 ${VMID} ${bindingTag} 2048\n`);
+      const pending = fixture.run(script, state, env);
+      expect(receipt(pending)).toMatchObject({ ok: false, reason: "capacity_pilot" });
+      expect(pending.calls).not.toContain(`qm start ${VMID}`);
+      rmSync(intent);
+      writeFileSync(helper, scriptBody + "\n");
+      const changed = fixture.run(script, state, env);
+      expect(receipt(changed)).toMatchObject({ ok: false, reason: "capacity_pilot" });
+      expect(changed.calls).not.toContain(`qm start ${VMID}`);
     } finally {
       fixture.cleanup();
     }

@@ -1,0 +1,135 @@
+{
+  "slug": "wq-app",
+  "checkedAt": "2026-12-02T23:17:04.977Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "wq/wq is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "wq/wq",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/wq/base:main linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/wq/base:main",
+        "digest": "sha256:3a5a124dd7589da19c2b1fa683bae55c728f44b329c4af0546230fb21c02c8c0",
+        "platforms": [
+          "linux/amd64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 27.6s",
+      "evidence": {
+        "container": "hivra-verify-wq-app-vn6i0o",
+        "hostPort": 3807,
+        "image": "ghcr.io/wq/base:main",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-wq-app-vn6i0o",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3807:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-wq-app-vn6i0o-data:/data",
+          "ghcr.io/wq/base:main"
+        ],
+        "pullStdout": "mplete\n630c3a56946a: Pull complete\n0e613d1d9c4f: Pull complete\n2d97db22fb1e: Pull complete\n9a660996bb33: Pull complete\n6247a312cfc9: Pull complete\n4f4fb700ef54: Pull complete\n0b0f319f1f50: Pull complete\ncd487eb1f92e: Pull complete\n0c3382386a9e: Pull complete\n5c46a46e325e: Pull complete\n8ff1b46b27f4: Pull complete\n363b6fe540e0: Pull complete\nDigest: sha256:3a5a124dd7589da19c2b1fa683bae55c728f44b329c4af0546230fb21c02c8c0\nStatus: Downloaded newer image for ghcr.io/wq/base:main\nghcr.io/wq/base:main\n",
+        "runStdout": "3b0611d43950620fe20a1d2dff1c03b610037873c723a70f5d59a48db3d0a32c",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 27.6,
+          "attempts": 6
+        },
+        "memUsage": "320.3MiB / 7.747GiB",
+        "memBytes": 335858893
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-wq-app-vn6i0o",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 64951,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html>\n  <head>\n    <title>Demo</title>\n    <meta name=\"apple-mobile-web-app-capable\" content=\"yes\">\n    <link rel=\"manifest\" href=\"/manifest.json\">\n    <meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1,minimum-scale=1,user-scalable=yes\" />\n    <script type=\"module\">\n      import '/static/app/js/demo.js';\n    </script>\n    <link rel=\"stylesheet\" href",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/app/css/demo.css",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 403,
+          "bodyHead": "<!DOCTYPE html>\n<html>\n  <head>\n    <title>Demo</title>\n    <meta name=\"apple-mobile-web-app-capable\" content=\"yes\">\n    <link rel=\"manifest\" href=\"/manifest.json\">\n    <meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1,minimum-scale=1,user-scalable=yes\" />\n    <script"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 320.3MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 335858893,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -36,6 +36,7 @@ const UNDERCHARGE_ALERT_THRESHOLD_MICRO_USD = 5_000_000; // $5.00
 const NEGLIGIBLE_DELTA_MICRO_USD = 1;
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 300;
 
 interface UsageRow {
   id: string;
@@ -81,28 +82,48 @@ function readMetadata(value: unknown): Record<string, unknown> {
 // path for multi-modal is a follow-up.
 const CHAT_COMPLETIONS_ENDPOINT = "/api/v1/chat/completions";
 
+const USAGE_PAGE_SIZE = 1_000;
+
 async function fetchRecentUsageEvents(): Promise<{ rows: UsageRow[]; capHit: boolean }> {
   if (!supabaseAdmin) throw new Error("Supabase admin client not configured");
   const since = new Date(Date.now() - LOOKBACK_HOURS * 60 * 60 * 1_000).toISOString();
-  // Use the typed client's query builder directly (it returns a thenable) — no
-  // hand-rolled `as unknown` cast over a money-moving query.
-  const { data, error } = await supabaseAdmin
-    .from("managed_venice_usage_events")
-    .select(
-      "id, user_id, model, wallet_type, prompt_tokens, completion_tokens, actual_cost_micro_usd, charged_micro_usd, reference_id, created_at, metadata",
-    )
-    .eq("endpoint", CHAT_COMPLETIONS_ENDPOINT)
-    .gte("created_at", since)
-    .order("created_at", { ascending: true })
-    .limit(PER_RUN_USAGE_EVENT_CAP);
+  const rows: UsageRow[] = [];
 
-  if (error) {
-    throw new Error(error.message || "Failed to read managed_venice_usage_events");
+  for (let offset = 0; offset < PER_RUN_USAGE_EVENT_CAP; offset += USAGE_PAGE_SIZE) {
+    const remaining = PER_RUN_USAGE_EVENT_CAP - offset;
+    const pageLimit = Math.min(USAGE_PAGE_SIZE, remaining);
+    const ordered = supabaseAdmin
+      .from("managed_venice_usage_events")
+      .select(
+        "id, user_id, model, wallet_type, prompt_tokens, completion_tokens, actual_cost_micro_usd, charged_micro_usd, reference_id, created_at, metadata",
+      )
+      .eq("endpoint", CHAT_COMPLETIONS_ENDPOINT)
+      .gte("created_at", since)
+      .order("created_at", { ascending: true });
+
+    const withRange = ordered as unknown as {
+      order?: (col: string, opts: { ascending: boolean }) => typeof withRange;
+      range?: (from: number, to: number) => Promise<{ data: unknown; error: { message?: string } | null }>;
+      limit: (n: number) => Promise<{ data: unknown; error: { message?: string } | null }>;
+    };
+
+    if (typeof withRange.range === "function") {
+      const stableOrdered = typeof withRange.order === "function" ? withRange.order("id", { ascending: true }) : withRange;
+      const { data, error } = await stableOrdered.range!(offset, offset + pageLimit - 1);
+      if (error) throw new Error(error.message || "Failed to read managed_venice_usage_events");
+      const batch = Array.isArray(data) ? (data as unknown as UsageRow[]) : [];
+      rows.push(...batch);
+      if (batch.length < pageLimit) break;
+      continue;
+    }
+
+    const { data, error } = await ordered.limit(PER_RUN_USAGE_EVENT_CAP);
+    if (error) throw new Error(error.message || "Failed to read managed_venice_usage_events");
+    const batch = Array.isArray(data) ? (data as unknown as UsageRow[]) : [];
+    rows.push(...batch);
+    break;
   }
-  const rows = Array.isArray(data) ? (data as unknown as UsageRow[]) : [];
-  // The cap is a deliberate safety bound, but silently dropping the surplus
-  // means overcharges past row 5000 never get refunded with no signal. Flag it
-  // so the caller can escalate (the cap being hit is itself an incident).
+
   return { rows, capHit: rows.length >= PER_RUN_USAGE_EVENT_CAP };
 }
 

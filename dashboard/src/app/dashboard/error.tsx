@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect } from 'react';
-import posthog from 'posthog-js';
+import { captureExceptionClient, getPostHogSessionId } from "@/lib/telemetry/posthog-client";
 
 import { clientLog } from '@/lib/client/logger';
 
@@ -14,10 +14,10 @@ export default function DashboardError({
 }) {
   useEffect(() => {
     const posthogSessionId =
-      typeof posthog.get_session_id === 'function' ? posthog.get_session_id() : undefined;
+      getPostHogSessionId();
 
-    if (typeof posthog.captureException === 'function') {
-      posthog.captureException(error, {
+    {
+      captureExceptionClient(error, {
         source: 'dashboard-error-boundary',
         route: '/dashboard',
         digest: error.digest || null,

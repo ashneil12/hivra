@@ -19,6 +19,7 @@ import threading
 import time
 import fcntl
 import unittest
+from http.client import HTTPConnection
 
 HERE = Path(__file__).resolve().parent
 SCRIPT = HERE / "hivra-wake-proxy.py"
@@ -147,6 +148,10 @@ class FakeGuest(object):
                     writer.write(b"HTTP/1.1 503 Nope\r\nContent-Length: 4\r\n\r\nnope")
             elif path == b"/echo":
                 writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(head) + head)
+            elif path == b"/chat-stream":
+                writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\n"
+                             b"Transfer-Encoding: chunked\r\nConnection: keep-alive\r\n"
+                             b"Keep-Alive: timeout=5\r\n\r\n3\r\n{}\n\r\n0\r\n\r\n")
             elif path == b"/sse":
                 writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\ndata: one\n\n")
                 await writer.drain()
@@ -342,6 +347,21 @@ class RoutingTests(ProxyTestCase):
         self.assertIn(b"Connection: close", forwarded)
         self.assertNotIn(b"keep-alive", forwarded.lower())
 
+    def test_chunked_chat_response_does_not_advertise_origin_connection_reuse(self):
+        connection = HTTPConnection("127.0.0.1", self.h.port, timeout=5)
+        try:
+            for _ in range(2):
+                connection.request("POST", "/chat-stream", body=b"", headers={"Host": HOSTNAME})
+                response = connection.getresponse()
+                self.assertEqual(response.status, 200)
+                self.assertEqual(response.getheader("Connection"), "close")
+                self.assertIsNone(response.getheader("Keep-Alive"))
+                self.assertTrue(response.will_close)
+                self.assertEqual(response.read(), b"{}\n")
+        finally:
+            connection.close()
+        self.assertEqual(len(self.h.guest.heads), 2)
+
     def test_internal_paths_are_never_forwarded(self):
         for path in ("/__hivra/other", "/__HIVRA/x", "/%5F%5Fhivra/wake2", "/__hivra"):
             self.assertEqual(status_of(self.h.get(path)), 404, path)
@@ -356,6 +376,7 @@ class RoutingTests(ProxyTestCase):
             while b"\r\n\r\n" not in head:
                 head += sock.recv(4096)
             self.assertTrue(head.startswith(b"HTTP/1.1 101"))
+            self.assertIn(b"Connection: Upgrade\r\n", head)
             sock.sendall(b"hello")
             self.assertEqual(sock.recv(4096), b"echo:hello")
             stats = self.h.ctl({"cmd": "stats", "vmid": VMID})

@@ -1,0 +1,142 @@
+{
+  "slug": "comicarr",
+  "checkedAt": "2026-12-03T09:07:27.156Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "frankieramirez/comicarr is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "frankieramirez/comicarr",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/frankieramirez/comicarr:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/frankieramirez/comicarr:latest",
+        "digest": "sha256:7980586699c96dc5802dac2cfada89c85081f0b054780754d3fd09d7072b10d7",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4s",
+      "evidence": {
+        "container": "hivra-verify-comicarr-quyam1",
+        "hostPort": 4338,
+        "image": "ghcr.io/frankieramirez/comicarr:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-comicarr-quyam1",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4338:8090",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-comicarr-quyam1-config:/config",
+          "-v",
+          "hivra-verify-comicarr-quyam1-comics:/comics",
+          "-v",
+          "hivra-verify-comicarr-quyam1-manga:/manga",
+          "-v",
+          "hivra-verify-comicarr-quyam1-downloads:/downloads",
+          "ghcr.io/frankieramirez/comicarr:latest"
+        ],
+        "pullStdout": "ksum\n4f4fb700ef54: Download complete\n131958ea9c6f: Verifying Checksum\n131958ea9c6f: Download complete\nc0e78734ca9e: Verifying Checksum\nc0e78734ca9e: Download complete\n4e7a4c619399: Pull complete\n45262c6980c6: Pull complete\nc0e78734ca9e: Pull complete\n131958ea9c6f: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:7980586699c96dc5802dac2cfada89c85081f0b054780754d3fd09d7072b10d7\nStatus: Downloaded newer image for ghcr.io/frankieramirez/comicarr:latest\nghcr.io/frankieramirez/comicarr:latest\n",
+        "runStdout": "1e48eaf9f217671d1cd78683ef2bcf46659bde5cb7612264e0ffbe769b7fea5f",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4,
+          "attempts": 3
+        },
+        "memUsage": "126.7MiB / 7.747GiB",
+        "memBytes": 132854579
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-comicarr-quyam1",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 63747,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/x-icon\" href=\"/favicon.ico\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>Comicarr - Automated Comic Book Manager</title>\n    <script src=\"/theme-init.js\"></script>\n    <script type=\"module\" crossorigin src=\"/assets/index-ByFQ1qv5.js\"></script>\n    <l",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/theme-init.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 403,
+          "bodyHead": "{\"detail\":\"CSRF validation failed\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 126.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 132854579,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

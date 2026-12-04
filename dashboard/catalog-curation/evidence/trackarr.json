@@ -1,0 +1,136 @@
+{
+  "slug": "trackarr",
+  "checkedAt": "2026-12-03T08:11:09.011Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "leandrobattochio/trackarr is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "leandrobattochio/trackarr",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/leandrobattochio/trackarr:v0.5.5 linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/leandrobattochio/trackarr:v0.5.5",
+        "digest": "sha256:f6091301d095622e32cb1b85d6556a06ae11180f35fdffe276ce6abf8a90bde9",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 17.5s",
+      "evidence": {
+        "container": "hivra-verify-trackarr-c6c3s6",
+        "hostPort": 3943,
+        "image": "ghcr.io/leandrobattochio/trackarr:v0.5.5",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-trackarr-c6c3s6",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3943:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-trackarr-c6c3s6-data:/data",
+          "ghcr.io/leandrobattochio/trackarr:v0.5.5"
+        ],
+        "pullStdout": "286000b: Pull complete\n8613dab60051: Pull complete\n5000ccc6e1e6: Pull complete\n6999a63fda37: Pull complete\n56db8762a3eb: Pull complete\n080c6291810e: Pull complete\ncd96bec3f531: Pull complete\nc8e86dd5c666: Pull complete\nfe27ec2a8eb9: Pull complete\nea72680b4e74: Pull complete\ne6831aa49b5c: Pull complete\nDigest: sha256:f6091301d095622e32cb1b85d6556a06ae11180f35fdffe276ce6abf8a90bde9\nStatus: Downloaded newer image for ghcr.io/leandrobattochio/trackarr:v0.5.5\nghcr.io/leandrobattochio/trackarr:v0.5.5\n",
+        "runStdout": "d69c5a8c21de76f80f20b359cd55af2d79c90bcb6ad1c5e11b4748943d1ebc8b",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 17.5,
+          "attempts": 7
+        },
+        "memUsage": "217.8MiB / 7.747GiB",
+        "memBytes": 228379853
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-trackarr-c6c3s6",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 61799,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\" />\n    <title>TrackArr</title>\n    <meta name=\"description\" content=\"TrackArr dashboard\" />\n    <meta name=\"author\" content=\"TrackArr\" />\n\n    <meta property=\"og:title\" content=\"TrackArr\" />",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-CbgsikxK.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\" />\n    <title>TrackArr</title>\n    <meta name=\"description\" content=\"TrackArr dashboard\" /"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 217.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 228379853,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

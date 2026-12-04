@@ -1,0 +1,136 @@
+{
+  "slug": "gitqlient",
+  "checkedAt": "2026-12-02T21:52:29.550Z",
+  "gitSha": "0b7d560551348dcae3a87fd914a9a127ffa2c5f2",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "francescmaestre/GitQlient is LGPL-2.1",
+      "evidence": {
+        "archived": false,
+        "full_name": "francescmaestre/GitQlient",
+        "spdx_id": "LGPL-2.1"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "lscr.io/linuxserver/gitqlient:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "lscr.io/linuxserver/gitqlient:latest",
+        "digest": "sha256:9fd3a3cb241304e06dcb9c384658e8afa052e29f4daa58323fc27e3557dadf28",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.3s",
+      "evidence": {
+        "container": "hivra-verify-gitqlient-cibrlj",
+        "hostPort": 3617,
+        "image": "lscr.io/linuxserver/gitqlient:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-gitqlient-cibrlj",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3617:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-gitqlient-cibrlj-config:/config",
+          "lscr.io/linuxserver/gitqlient:latest"
+        ],
+        "pullStdout": "2699deb44e7: Download complete\n92699deb44e7: Pull complete\n97f37faa31c1: Pull complete\nde47b5bdcba1: Pull complete\n88f3bdaebcdc: Pull complete\na6eaad15577c: Pull complete\naace61942fbc: Pull complete\nc7a886f0bba9: Pull complete\n7cf3259af1b9: Pull complete\n66e4efb49829: Pull complete\nd13c395cb172: Pull complete\nDigest: sha256:9fd3a3cb241304e06dcb9c384658e8afa052e29f4daa58323fc27e3557dadf28\nStatus: Downloaded newer image for lscr.io/linuxserver/gitqlient:latest\nlscr.io/linuxserver/gitqlient:latest\n",
+        "runStdout": "8bfed3962d59fcac6bdbb1735850f6013066f8b7fe013aad6870d61bccabc921",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.3,
+          "attempts": 2
+        },
+        "memUsage": "71.74MiB / 7.747GiB",
+        "memBytes": 75224842
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-gitqlient-cibrlj",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 53291,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><script>!function(){var e=new URL(document.URL);(e.username||e.password)&&(e.username=\"\",e.password=\"\",location.replace(e.href))}()</script><title>Selkies</title><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no\"><meta name=\"mobile-web-app-capable\" content=\"yes\"><meta name=\"apple-mobile-web-",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-B4cmJCK2.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 71.7MiB vs floor 2GB*0.8=1.6GiB",
+      "evidence": {
+        "memBytes": 75224842,
+        "floorRamGb": 2
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

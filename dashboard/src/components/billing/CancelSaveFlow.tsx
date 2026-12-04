@@ -17,7 +17,7 @@
 // in either are swallowed — observability must never block cancelling.
 
 import { useState } from "react";
-import posthog from "posthog-js";
+import { captureClient } from "@/lib/telemetry/posthog-client";
 
 import { BillingDialog, billingDialogStyles as styles } from "@/components/billing/BillingDialog";
 import type { ChurnSurveyReason } from "@/lib/billing/churn-survey";
@@ -111,7 +111,7 @@ function offerForReason(reason: ChurnSurveyReason, plan: string | null | undefin
 
 function capture(event: string, properties: Record<string, unknown>) {
   try {
-    posthog.capture(event, properties);
+    captureClient(event, properties);
   } catch {
     // Observability must never break the cancel path.
   }

@@ -84,7 +84,7 @@ function v6Bytes(address: string): number[] | null {
  */
 export function procNetAddresses(address: string): string[] | null {
   const v4 = v4Bytes(address);
-  const word = (bytes: number[]) => [...bytes].reverse().map(hex2).join("");
+  const word = (bytes: number[]) => bytes.toReversed().map(hex2).join("");
   if (v4) {
     const h = word(v4);
     return [h, `0000000000000000FFFF0000${h}`];

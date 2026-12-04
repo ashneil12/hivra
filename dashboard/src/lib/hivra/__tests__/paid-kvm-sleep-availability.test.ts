@@ -24,7 +24,7 @@ beforeEach(() => {
 afterEach(() => jest.restoreAllMocks());
 
 it("does not promise paid sleep from global flags alone", async () => {
-  await expect(paidKvmSleepAvailable()).resolves.toBe(false);
+  expect(await paidKvmSleepAvailable()).toBe(false);
 });
 
 it("requires an active, non-decommissioned host enabled for production sleep", async () => {

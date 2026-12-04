@@ -203,7 +203,10 @@ function createChatRunStore(options) {
   const pollMs = options.pollMs || 250;
   const heartbeatMs = options.heartbeatMs || 15000;
   const now = options.now || (() => Date.now());
-  const sessionIdCache = new Map(), missCache = new Map(), metaCache = new Map();
+  const sessionIdCache = new Map();
+  const sessionIdMissCache = new Map();
+  const metaCache = new Map();
+  const SESSION_ID_MISS_TTL_MS = 3000;
 
   // Created lazily so merely loading the gateway never touches the disk.
   function ensureRoot() {
@@ -217,7 +220,11 @@ function createChatRunStore(options) {
     const dir = dirFor(runId);
     if (!dir) return null;
     let meta = metaCache.get(runId);
-    if (!meta) { meta = readJson(path.join(dir, "meta.json")); if (!meta) return null; metaCache.set(runId, meta); }
+    if (!meta) {
+      meta = readJson(path.join(dir, "meta.json"));
+      if (!meta) return null;
+      metaCache.set(runId, meta);
+    }
     const status = readJson(path.join(dir, "status.json")) || { state: "starting" };
     return { dir, meta, status };
   }
@@ -259,7 +266,9 @@ function createChatRunStore(options) {
       const endedAt = Date.parse(record.status.finishedAt || record.meta.createdAt);
       if (index >= retainCount || now() - endedAt > retainMs) {
         fs.rmSync(record.dir, { recursive: true, force: true });
-        sessionIdCache.delete(record.meta.runId); missCache.delete(record.meta.runId); metaCache.delete(record.meta.runId);
+        sessionIdCache.delete(record.meta.runId);
+        sessionIdMissCache.delete(record.meta.runId);
+        metaCache.delete(record.meta.runId);
       }
     });
   }
@@ -269,8 +278,10 @@ function createChatRunStore(options) {
   function agentSessionId(record) {
     const cached = sessionIdCache.get(record.meta.runId);
     if (cached) return cached;
-    const missed = missCache.get(record.meta.runId);
-    if (missed !== undefined && now() - missed < 3000) return record.meta.resumeSessionId || null;
+    const missedAt = sessionIdMissCache.get(record.meta.runId);
+    if (missedAt !== undefined && now() - missedAt < SESSION_ID_MISS_TTL_MS) {
+      return record.meta.resumeSessionId || null;
+    }
     let head = "";
     try {
       const fd = fs.openSync(path.join(record.dir, "events.ndjson"), "r");
@@ -281,8 +292,12 @@ function createChatRunStore(options) {
     } catch {}
     const match = head.match(/"(?:session_id|thread_id)"\s*:\s*"([0-9a-f-]{8,})"/i);
     const id = match ? match[1] : record.meta.resumeSessionId || null;
-    if (match) { sessionIdCache.set(record.meta.runId, id); missCache.delete(record.meta.runId); }
-    else missCache.set(record.meta.runId, now());
+    if (match) {
+      sessionIdCache.set(record.meta.runId, id);
+      sessionIdMissCache.delete(record.meta.runId);
+    } else {
+      sessionIdMissCache.set(record.meta.runId, now());
+    }
     return id;
   }
   function summary(record) {
@@ -409,8 +424,9 @@ function createChatRunStore(options) {
     let waiting = false;
     let timer = null;
     let watcher = null;
-    let lastWrite = now(), lastRec = 0;
-    const recMs = Math.max(pollMs, 500);
+    let lastWrite = now();
+    let lastReconcileAt = 0;
+    const reconcileIntervalMs = Math.max(pollMs, 500);
     const cleanup = () => {
       closed = true;
       clearTimeout(timer);
@@ -418,18 +434,20 @@ function createChatRunStore(options) {
       try { fs.closeSync(fd); } catch {}
     };
     const drain = () => {
-      let read, bytes = 0;
+      let read;
+      let drainedBytes = 0;
       while (!closed && (read = fs.readSync(fd, buffer, 0, buffer.length, position)) > 0) {
-        position += read; bytes += read;
+        position += read;
+        drainedBytes += read;
         pending += decoder.write(buffer.subarray(0, read));
         const cut = pending.lastIndexOf("\n");
         if (cut < 0) continue;
         const chunk = pending.slice(0, cut + 1);
         pending = pending.slice(cut + 1);
         lastWrite = now();
-        if (!res.write(chunk)) return { ok: false, bytes };
+        if (!res.write(chunk)) return { ok: false, bytes: drainedBytes }; // resume on 'drain'
       }
-      return { ok: true, bytes };
+      return { ok: true, bytes: drainedBytes };
     };
     const schedule = (ms) => {
       if (closed || ended) return;
@@ -445,15 +463,18 @@ function createChatRunStore(options) {
     }
     function pumpOnce() {
       if (closed || ended || waiting) return;
-      const d = drain();
-      if (!d.ok) { waiting = true; return; }
+      const firstDrain = drain();
+      if (!firstDrain.ok) { waiting = true; return; }
       const t = now();
-      if (d.bytes === 0 || t - lastRec >= recMs) {
-        lastRec = t;
+      if (firstDrain.bytes === 0 || t - lastReconcileAt >= reconcileIntervalMs) {
+        lastReconcileAt = t;
         const current = reconcile(readRecord(runId) || record);
         if (!isActive(current)) {
+          // The runner writes _done before its final status, so one more read
+          // after seeing "finished" collects everything.
           if (!drain().ok) { waiting = true; return; }
-          ended = true; cleanup();
+          ended = true;
+          cleanup();
           res.end(pending ? pending + "\n" : undefined);
           if (options2.onEnd) options2.onEnd(summary(current));
           return;

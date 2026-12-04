@@ -1,0 +1,138 @@
+{
+  "slug": "chronicler",
+  "checkedAt": "2026-12-03T08:09:36.497Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "yantrikos/chronicler is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "yantrikos/chronicler",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/yantrikos/chronicler:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/yantrikos/chronicler:latest",
+        "digest": "sha256:6517f8db67f000bcab9f5f1af19acbb07885ea9abb3d553a182beb0d3609fe36",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.2s",
+      "evidence": {
+        "container": "hivra-verify-chronicler-pscsh4",
+        "hostPort": 3933,
+        "image": "ghcr.io/yantrikos/chronicler:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-chronicler-pscsh4",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3933:3001",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-chronicler-pscsh4-chronicler-data:/data/store",
+          "-v",
+          "hivra-verify-chronicler-pscsh4-plugins:/data/plugins",
+          "ghcr.io/yantrikos/chronicler:latest"
+        ],
+        "pullStdout": "nload complete\n20fef8622bec: Verifying Checksum\n20fef8622bec: Download complete\n0bb1427630bd: Verifying Checksum\n0bb1427630bd: Download complete\n0099ef89b242: Pull complete\n4e9a8cf81b05: Pull complete\na72823654ccc: Pull complete\na9091b5b9bff: Pull complete\n20fef8622bec: Pull complete\n0bb1427630bd: Pull complete\nDigest: sha256:6517f8db67f000bcab9f5f1af19acbb07885ea9abb3d553a182beb0d3609fe36\nStatus: Downloaded newer image for ghcr.io/yantrikos/chronicler:latest\nghcr.io/yantrikos/chronicler:latest\n",
+        "runStdout": "f744c96af5d7ef333c8317b192322d7942750d0319b8b2b810a5dcd38f650a5d",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.2,
+          "attempts": 2
+        },
+        "memUsage": "117.9MiB / 7.747GiB",
+        "memBytes": 123627110
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-chronicler-pscsh4",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 61058,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no\" />\n    <meta name=\"color-scheme\" content=\"dark\" />\n    <meta name=\"theme-color\" content=\"#0a0a0c\" />\n\n    <title>Chronicler — local-first roleplay with living memory</title>\n    <meta name=\"description\" content=\"Self-h",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-BIpOXRA6.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no\" />\n    <meta name=\"color-scheme\" content=\"dark\" />\n    <meta name=\"theme-color\" content=\"#0a0a0c\" />\n\n    <title>Chron"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 117.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 123627110,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

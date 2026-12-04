@@ -63,10 +63,29 @@
   border-left-color: var(--etched-border);
 }
 
+.state[data-recommended="true"] {
+  border-left-color: var(--gold-leaf);
+}
+
+.recommended {
+  display: inline-block;
+  margin-bottom: 10px;
+  font: 600 11px/1.4 var(--font-sans);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-black);
+}
+
 .state p {
   margin: 0 0 18px;
   font: 13px/1.7 var(--font-sans);
   color: var(--text-secondary);
+}
+
+.stateActions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
 .stateButton {

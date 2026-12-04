@@ -1,0 +1,138 @@
+{
+  "slug": "swingmusic",
+  "checkedAt": "2026-12-01T04:42:56.365Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "swingmx/swingmusic is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "swingmx/swingmusic",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/swingmx/swingmusic:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/swingmx/swingmusic:latest",
+        "digest": "sha256:a49155d1809bc6ad09d87d76cc91648c149fc80146b5e10260e70fe1cfa78175",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-swingmusic-mhb5yr",
+        "hostPort": 3424,
+        "image": "ghcr.io/swingmx/swingmusic:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-swingmusic-mhb5yr",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3424:1970",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-swingmusic-mhb5yr-music:/music",
+          "-v",
+          "hivra-verify-swingmusic-mhb5yr-config:/config",
+          "ghcr.io/swingmx/swingmusic:latest"
+        ],
+        "pullStdout": " Download complete\nce629e15b01e: Verifying Checksum\nce629e15b01e: Download complete\n07d5c9cb5a43: Verifying Checksum\n07d5c9cb5a43: Download complete\n3e325ea50695: Pull complete\n8b1aa892710f: Pull complete\n3a479ab98d6a: Pull complete\n7f5ff06ea2f1: Pull complete\nce629e15b01e: Pull complete\n07d5c9cb5a43: Pull complete\nDigest: sha256:a49155d1809bc6ad09d87d76cc91648c149fc80146b5e10260e70fe1cfa78175\nStatus: Downloaded newer image for ghcr.io/swingmx/swingmusic:latest\nghcr.io/swingmx/swingmusic:latest\n",
+        "runStdout": "0357c874492a900f8200caabac7f111eaa713dc69dfa647b690c61209cc597c8",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "165.8MiB / 7.652GiB",
+        "memBytes": 173853901
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-swingmusic-mhb5yr",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 58599,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, maximum-scale=1\" />\n    <title>Swing Music</title>\n    <base href=\"./\" />\n    <script type=\"module\" crossorigin src=\"./assets/index.7b6afc31.js\"></script>\n    <link rel=\"stylesheet\" href=\"./assets/",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index.7b6afc31.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 401,
+          "bodyHead": "{\"msg\":\"Missing JWT in cookies or headers (Missing cookie \\\"access_token_cookie\\\"; Missing Authorization Header)\"}\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 165.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 173853901,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

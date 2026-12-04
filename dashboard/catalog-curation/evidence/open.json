@@ -1,0 +1,145 @@
+{
+  "slug": "open",
+  "checkedAt": "2026-12-01T08:18:42.291Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "limelit-co/open is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "limelit-co/open",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/limelit-co/open:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/limelit-co/open:latest",
+        "digest": "sha256:bcd48b649c9f9efe2d107cace7437fc320ba3c8f335bb861494610091da2ad6c",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-open-ketbi6",
+        "hostPort": 3689,
+        "image": "ghcr.io/limelit-co/open:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-open-ketbi6",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3689:1515",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-open-ketbi6-limelit:/data",
+          "ghcr.io/limelit-co/open:latest"
+        ],
+        "pullStdout": ": Verifying Checksum\n721e2f2ce4b9: Download complete\n18bed5043ae9: Verifying Checksum\n18bed5043ae9: Download complete\n075e76abecfe: Verifying Checksum\n075e76abecfe: Download complete\n075e76abecfe: Pull complete\nde0336223adb: Pull complete\n721e2f2ce4b9: Pull complete\nc72d43795013: Pull complete\n18bed5043ae9: Pull complete\nDigest: sha256:bcd48b649c9f9efe2d107cace7437fc320ba3c8f335bb861494610091da2ad6c\nStatus: Downloaded newer image for ghcr.io/limelit-co/open:latest\nghcr.io/limelit-co/open:latest\n",
+        "runStdout": "f62c343479b62dd33ff97e3e9dfa5b13e0d009a4be2e11ec09c45f940f9fdf8a",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "10.42MiB / 7.652GiB",
+        "memBytes": 10926162
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-open-ketbi6",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 303 / -> 200 /setup; form POST -> 200",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 55098,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 303,
+            "location": "/setup"
+          },
+          {
+            "hop": 2,
+            "path": "/setup",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/setup",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\" data-theme=\"\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Set up · Limelit Open</title>\n<link rel=\"stylesheet\" href=\"/static/app.css?v=v0.1.0-rc.15\">\n<link rel=\"icon\" href=\"/static/icon.svg?v=v0.1.0-rc.15\" type=\"image/svg+xml\">\n<link rel=\"apple-touch-icon\" href=\"/static/icon.svg?v=v0.1.0-rc.15\">\n</head>\n",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/app.css?v=v0.1.0-rc.15",
+          "status": 200
+        },
+        "formPost": {
+          "path": "/setup/brand",
+          "status": 200,
+          "location": null,
+          "bodyHead": "<!doctype html>\n<html lang=\"en\" data-theme=\"\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Set up · Limelit Open</title>\n<link rel=\"stylesheet\" href=\"/static/app.css?v=v0.1.0-rc.15\">\n<link rel=\"icon\" href=\"/static/icon.svg?v=v0.1.0-rc.15\" type=\"image/svg+xml\">\n<link rel=\"apple-touch-icon\" href=\"/static/icon.svg?v=v0.1.0-rc.15\">\n</head>\n"
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404 page not found\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 10.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 10926162,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

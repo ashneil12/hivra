@@ -107,6 +107,7 @@ describe("runParkIdleHivraAgentsSweep", () => {
     expect(summary.dryRun).toBe(true);
     expect(summary.scanned).toBe(2);
     expect(summary.parked).toBe(0);
+    expect(summary.results).toHaveLength(2);
     expect(summary.results.every((r) => r.action === "would_park")).toBe(true);
     expect(mockedRunScript).not.toHaveBeenCalled();
     expect(mockedLogEvent).not.toHaveBeenCalled();
@@ -122,6 +123,7 @@ describe("runParkIdleHivraAgentsSweep", () => {
     expect(summary.dryRun).toBe(true);
     expect(summary.parked).toBe(0);
     expect(summary.failed).toBe(0);
+    expect(summary.results).toHaveLength(2);
     expect(summary.results.every((result) => result.action === "would_park")).toBe(true);
     expect(mockedRunScript).not.toHaveBeenCalled();
     expect(mockedLogEvent).not.toHaveBeenCalled();

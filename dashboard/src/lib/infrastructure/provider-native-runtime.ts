@@ -2,10 +2,25 @@ import "server-only";
 
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import currentRelease from "../../../provisioner-releases/2026.12.01.3.json";
+import currentRelease from "../../../provisioner-releases/2026.12.03.2.json";
+import auditHardeningRelease from "../../../provisioner-releases/2026.12.03.1.json";
+import authHardeningRelease from "../../../provisioner-releases/2026.12.02.4.json";
+import catalogPortRangeRelease from "../../../provisioner-releases/2026.12.02.3.json";
+import callbackHeaderRelease from "../../../provisioner-releases/2026.12.02.2.json";
+import provisionerTurboRelease from "../../../provisioner-releases/2026.12.02.1.json";
 import harnessCveFixRelease from "../../../provisioner-releases/2026.12.01.2.json";
-import perfRuntimeRelease from "../../../provisioner-releases/2026.12.01.1.json";
-import stockQgaRelease from "../../../provisioner-releases/2026.11.29.5.json";
+import launchSpeedRelease from "../../../provisioner-releases/2026.12.01.1.json";
+import perfRuntimeRelease from "../../../provisioner-releases/2026.11.30.1.json";
+import stockQgaRelease from "../../../provisioner-releases/2026.11.29.3.json";
+import hermesReconnectRelease from "../../../provisioner-releases/2026.11.29.2.json";
+import singleRequestIngressRelease from "../../../provisioner-releases/2026.11.29.1.json";
+import canaryMemoryQaCloneRelease from "../../../provisioner-releases/2026.11.28.3.json";
+import canaryMemoryOvercommitRelease from "../../../provisioner-releases/2026.11.28.2.json";
+import hermesGuestPhaseRelease from "../../../provisioner-releases/2026.11.28.1.json";
+import standbyDescriptionRelease from "../../../provisioner-releases/2026.11.27.7.json";
+import preparedRuntimeRelease from "../../../provisioner-releases/2026.11.27.6.json";
+import hermesStandbyRelease from "../../../provisioner-releases/2026.11.27.5.json";
+import guestBootRelease from "../../../provisioner-releases/2026.11.27.4.json";
 import admissionReaderRelease from "../../../provisioner-releases/2026.11.27.3.json";
 import hermesBakeRelease from "../../../provisioner-releases/2026.11.27.2.json";
 import hermesDiagnosticsRelease from "../../../provisioner-releases/2026.11.27.1.json";
@@ -132,7 +147,7 @@ const gatewayTargets = new Map<string, string>([
   ...["server.js", "llm-application.js", "guarded-files.cjs", "agent-zero-editor.cjs", "index.html", "app.js"].map(name => [`hivra-chat/${name}`, name] as const),
   ...["native-broker.cjs", "gateway-policy.cjs", "runtime-process.cjs"].map(name => [`deepseek-harness/${name}`, `deepseek-harness/${name}`] as const),
 ]);
-const DEEPSEEK_IMPORT_STATE_VERSIONS = ["2026.11.17.6", "2026.11.17.7", "2026.11.17.8", "2026.11.17.9", "2026.11.18.1", "2026.11.18.2", "2026.11.18.3", "2026.11.18.4", "2026.11.18.5", "2026.11.19.1", "2026.11.20.1", "2026.11.20.2", "2026.11.20.3", "2026.11.20.4", "2026.11.20.5", "2026.11.21.1", "2026.11.22.1", "2026.11.22.2", "2026.11.22.3", "2026.11.23.1", "2026.11.25.1", "2026.11.25.2", "2026.11.26.1", "2026.11.27.1", "2026.11.27.2", "2026.11.27.3", "2026.11.29.5", "2026.12.01.1", "2026.12.01.2", "2026.12.01.3"] as const;
+const DEEPSEEK_IMPORT_STATE_VERSIONS = ["2026.11.17.6", "2026.11.17.7", "2026.11.17.8", "2026.11.17.9", "2026.11.18.1", "2026.11.18.2", "2026.11.18.3", "2026.11.18.4", "2026.11.18.5", "2026.11.19.1", "2026.11.20.1", "2026.11.20.2", "2026.11.20.3", "2026.11.20.4", "2026.11.20.5", "2026.11.21.1", "2026.11.22.1", "2026.11.22.2", "2026.11.22.3", "2026.11.23.1", "2026.11.25.1", "2026.11.25.2", "2026.11.26.1", "2026.11.27.1", "2026.11.27.2", "2026.11.27.3", "2026.11.27.4", "2026.11.27.5", "2026.11.27.6", "2026.11.27.7", "2026.11.28.1", "2026.11.28.2", "2026.11.28.3", "2026.11.29.1", "2026.11.29.2", "2026.11.29.3", "2026.11.30.1", "2026.12.01.1", "2026.12.01.2", "2026.12.02.1", "2026.12.02.2", "2026.12.02.3", "2026.12.02.4", "2026.12.03.1", "2026.12.03.2"] as const;
 function releaseRows(release: typeof currentRelease) {
   const rows = release.files.filter(file => closure.has(file.path)).map(file => [file.path, file.sha256, file.bytes,
     file.path.endsWith(".sh") ? 0o700 : 0o600] as const).sort((a, b) => a[0].localeCompare(b[0]));
@@ -158,11 +173,26 @@ const hash = (value: string | Buffer) => createHash("sha256").update(value).dige
 
 function checked(input: ProviderNativeRuntimeProbe) {
   const identity = parseProviderNativeWorkerIdentity(input.identity), access = parseProviderNativeAccess(input.access);
-  const release = identity.bundle.provisionerVersion === "2026.12.01.3"
+  const release = identity.bundle.provisionerVersion === "2026.12.03.2"
     ? currentRelease
+    : identity.bundle.provisionerVersion === "2026.12.03.1" ? auditHardeningRelease
+    : identity.bundle.provisionerVersion === "2026.12.02.4" ? authHardeningRelease
+    : identity.bundle.provisionerVersion === "2026.12.02.3" ? catalogPortRangeRelease
+    : identity.bundle.provisionerVersion === "2026.12.02.2" ? callbackHeaderRelease
+    : identity.bundle.provisionerVersion === "2026.12.02.1" ? provisionerTurboRelease
     : identity.bundle.provisionerVersion === "2026.12.01.2" ? harnessCveFixRelease
-    : identity.bundle.provisionerVersion === "2026.12.01.1" ? perfRuntimeRelease
-    : identity.bundle.provisionerVersion === "2026.11.29.5" ? stockQgaRelease
+    : identity.bundle.provisionerVersion === "2026.12.01.1" ? launchSpeedRelease
+    : identity.bundle.provisionerVersion === "2026.11.30.1" ? perfRuntimeRelease
+    : identity.bundle.provisionerVersion === "2026.11.29.3" ? stockQgaRelease
+    : identity.bundle.provisionerVersion === "2026.11.29.2" ? hermesReconnectRelease
+    : identity.bundle.provisionerVersion === "2026.11.29.1" ? singleRequestIngressRelease
+    : identity.bundle.provisionerVersion === "2026.11.28.3" ? canaryMemoryQaCloneRelease
+    : identity.bundle.provisionerVersion === "2026.11.28.2" ? canaryMemoryOvercommitRelease
+    : identity.bundle.provisionerVersion === "2026.11.28.1" ? hermesGuestPhaseRelease
+    : identity.bundle.provisionerVersion === "2026.11.27.7" ? standbyDescriptionRelease
+    : identity.bundle.provisionerVersion === "2026.11.27.6" ? preparedRuntimeRelease
+    : identity.bundle.provisionerVersion === "2026.11.27.5" ? hermesStandbyRelease
+    : identity.bundle.provisionerVersion === "2026.11.27.4" ? guestBootRelease
     : identity.bundle.provisionerVersion === "2026.11.27.3" ? admissionReaderRelease
     : identity.bundle.provisionerVersion === "2026.11.27.2" ? hermesBakeRelease
     : identity.bundle.provisionerVersion === "2026.11.27.1" ? hermesDiagnosticsRelease

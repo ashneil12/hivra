@@ -1,0 +1,140 @@
+{
+  "slug": "ai-beacon",
+  "checkedAt": "2026-12-03T05:24:53.269Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "manusa/ai-beacon is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "manusa/ai-beacon",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/manusa/ai-beacon:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/manusa/ai-beacon:latest",
+        "digest": "sha256:3056590579a43cb2b23765c9d7de573969f4fe011bba45292f90b940a5655218",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64/v8"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 1.5s",
+      "evidence": {
+        "container": "hivra-verify-ai-beacon-mr1q7u",
+        "hostPort": 3834,
+        "image": "ghcr.io/manusa/ai-beacon:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-ai-beacon-mr1q7u",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3834:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-ai-beacon-mr1q7u-ai-beacon:/data",
+          "ghcr.io/manusa/ai-beacon:latest"
+        ],
+        "pullStdout": "latest: Pulling from manusa/ai-beacon\n7c6153e3c74a: Pulling fs layer\nae6d8da8ee78: Pulling fs layer\nae6d8da8ee78: Verifying Checksum\nae6d8da8ee78: Download complete\n7c6153e3c74a: Verifying Checksum\n7c6153e3c74a: Download complete\n7c6153e3c74a: Pull complete\nae6d8da8ee78: Pull complete\nDigest: sha256:3056590579a43cb2b23765c9d7de573969f4fe011bba45292f90b940a5655218\nStatus: Downloaded newer image for ghcr.io/manusa/ai-beacon:latest\nghcr.io/manusa/ai-beacon:latest\n",
+        "runStdout": "5e1f5d003a7b1274d69c1890bc8672b38b96ae88433b3faeba845a77966c9c32",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 1.5,
+          "attempts": 1
+        },
+        "memUsage": "10.84MiB / 7.747GiB",
+        "memBytes": 11366564
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-ai-beacon-mr1q7u",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /login",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 55336,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/login"
+          },
+          {
+            "hop": 2,
+            "path": "/login",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/login",
+        "bodyHead": "<!DOCTYPE html>\n<!--\n Copyright 2026 Marc Nuri\n\n Licensed under the Apache License, Version 2.0 (the \"License\");\n you may not use this file except in compliance with the License.\n You may obtain a copy of the License at\n\n     http://www.apache.org/licenses/LICENSE-2.0\n\n Unless required by applicable law or agreed to in writing, software\n distributed under the License is distributed on an \"AS IS\" B",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-a8OmqKYs.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 303,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 10.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 11366564,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

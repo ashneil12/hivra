@@ -1,0 +1,136 @@
+{
+  "slug": "rss-beauty",
+  "checkedAt": "2026-12-03T08:55:50.847Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "miantiao-me/RSS.Beauty is LGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "miantiao-me/RSS.Beauty",
+        "spdx_id": "LGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/miantiao-me/rss.beauty:main linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/miantiao-me/rss.beauty:main",
+        "digest": "sha256:b48515cac60fe93b737b5efb50dca0066ac5489c7fe5cc6636042b3611a1f293",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-rss-beauty-86pwzu",
+        "hostPort": 4293,
+        "image": "ghcr.io/miantiao-me/rss.beauty:main",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-rss-beauty-86pwzu",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4293:4321",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-rss-beauty-86pwzu-data:/data",
+          "ghcr.io/miantiao-me/rss.beauty:main"
+        ],
+        "pullStdout": " Verifying Checksum\nceab0208bd59: Download complete\n010a1b85a2bd: Verifying Checksum\n010a1b85a2bd: Download complete\n010a1b85a2bd: Pull complete\ndabe53dbfb3a: Pull complete\n78eaa1d380f4: Pull complete\n55f50867cc8f: Pull complete\n8ce8658ad7e4: Pull complete\n7e45d4975c69: Pull complete\nceab0208bd59: Pull complete\nDigest: sha256:b48515cac60fe93b737b5efb50dca0066ac5489c7fe5cc6636042b3611a1f293\nStatus: Downloaded newer image for ghcr.io/miantiao-me/rss.beauty:main\nghcr.io/miantiao-me/rss.beauty:main\n",
+        "runStdout": "a0dbb95ebe0f801bc5ddb87242ef5129035a163e571cd8f02659699cd8c604b9",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "27.16MiB / 7.747GiB",
+        "memBytes": 28479324
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-rss-beauty-86pwzu",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 56100,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en\" class=\"dark scroll-smooth\" data-palette=\"tls\" data-rounded=\"large\" data-shade=\"900\"> <head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><meta name=\"preload\" content=\"/favicon.ico\"><title>RSS.Beauty</title><link rel=\"canonical\" href=\"http://localhost:4321/\"><meta name=\"description\" content=\"Make Your RSS Beautiful\"><meta name=\"robots\" conte",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_astro/HowToUse.astro_astro_type_script_index_0_lang.CFmM3rJF.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 0,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 27.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 28479324,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

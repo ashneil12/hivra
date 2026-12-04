@@ -1,9 +1,9 @@
 "use client";
 
 import { AlertTriangle, Bot, Link2, Monitor, Plus, RotateCcw, Search, X } from "lucide-react";
-import Link from "next/link";
+import Link from "@/components/ui/NavigationLink";
 import { useRouter } from "next/navigation";
-import { useCallback, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useLayoutEffect, useMemo, useState, type ReactNode , useRef , useEffect } from "react";
 
 import { useWorkspaceAgents } from "@/components/workspace/useWorkspaceAgents";
 import {
@@ -13,6 +13,7 @@ import {
   fleetSections,
   relaunchHref,
 } from "@/lib/hivra/fleet-sections";
+import { canPrewakeAgent, prewakeAgent, scheduleHoverPrewake } from "@/lib/hivra/prewake-cache";
 import { attentionFallbackReason, attentionLabel, needsOwnerAttention } from "@/lib/hivra/resource-attention";
 import { deleteAgent, startAgent } from "@/lib/hivra/agent-api";
 import styles from "./HomeWorkspace.module.css";
@@ -116,8 +117,11 @@ export function FleetControlPane({ requested = false, attentionRequested = false
   // settled. Everywhere else the saved surface is offered, never followed.
   useLayoutEffect(() => {
     if (!appOpen || requested || attentionRequested || loading || !resume) return;
+    if (canPrewakeAgent(resume.agent, recents[0]?.tab)) {
+      prewakeAgent(resume.agent.id);
+    }
     router.replace(resume.href);
-  }, [appOpen, requested, attentionRequested, loading, resume, router]);
+  }, [appOpen, requested, attentionRequested, loading, recents, resume, router]);
 
 
   // Opening the app at Home is a doorway to the working surface: do not paint
@@ -317,9 +321,34 @@ function FleetEntry({
   showResolution?: boolean;
   onResolved?: () => void;
 }) {
+  const cancelHoverRef = useRef<(() => void) | null>(null);
+  const canWake = !stale && canPrewakeAgent(agent);
+  useEffect(() => {
+    if (!canWake) {
+      cancelHoverRef.current?.();
+      cancelHoverRef.current = null;
+    }
+    return () => {
+      cancelHoverRef.current?.();
+      cancelHoverRef.current = null;
+    };
+  }, [canWake]);
   const card = (
     <Link
       href={fleetEntryHref(agent)}
+      onMouseEnter={canWake ? () => {
+        cancelHoverRef.current?.();
+        cancelHoverRef.current = scheduleHoverPrewake(agent.id);
+      } : undefined}
+      onMouseLeave={() => {
+        cancelHoverRef.current?.();
+        cancelHoverRef.current = null;
+      }}
+      onPointerDown={canWake ? () => {
+        cancelHoverRef.current?.();
+        cancelHoverRef.current = null;
+        prewakeAgent(agent.id);
+      } : undefined}
       className="group flex min-h-[96px] min-w-0 items-center gap-3 border border-[var(--etched-border)] bg-[var(--bg-surface)] px-4 py-4 outline-none transition-colors hover:border-[var(--hivra-red-line)] hover:bg-[var(--bg-elevated)] focus-visible:ring-2 focus-visible:ring-[var(--hivra-red)] focus-visible:ring-offset-1"
     >
       <span className={styles.resourceIcon} aria-hidden="true">{agent.resourceKind === "computer" ? <Monitor size={21} /> : <Bot size={21} />}</span>

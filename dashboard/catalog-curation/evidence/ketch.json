@@ -1,0 +1,138 @@
+{
+  "slug": "ketch",
+  "checkedAt": "2026-12-02T22:29:09.020Z",
+  "gitSha": "0b7d560551348dcae3a87fd914a9a127ffa2c5f2",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "linroid/Ketch is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "linroid/Ketch",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/linroid/ketch:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/linroid/ketch:latest",
+        "digest": "sha256:1209cf45ff9e25020b405dbb4aaa463d3b22fb519fc0b79e8d292df38597b4d3",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-ketch-8hb7ok",
+        "hostPort": 3967,
+        "image": "ghcr.io/linroid/ketch:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-ketch-8hb7ok",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3967:8642",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-ketch-8hb7ok-config:/config",
+          "-v",
+          "hivra-verify-ketch-8hb7ok-downloads:/downloads",
+          "ghcr.io/linroid/ketch:latest"
+        ],
+        "pullStdout": ": Download complete\n084406d38031: Verifying Checksum\n084406d38031: Download complete\nacd43e9bebc3: Verifying Checksum\nacd43e9bebc3: Download complete\nd932344fa62e: Verifying Checksum\nd932344fa62e: Download complete\nacd43e9bebc3: Pull complete\nd932344fa62e: Pull complete\n6b93a005ee32: Pull complete\n084406d38031: Pull complete\nDigest: sha256:1209cf45ff9e25020b405dbb4aaa463d3b22fb519fc0b79e8d292df38597b4d3\nStatus: Downloaded newer image for ghcr.io/linroid/ketch:latest\nghcr.io/linroid/ketch:latest\n",
+        "runStdout": "43e5ebe4e54b3b966d145b621f0f57162278f0617ba584f64e00a365ba4a9396",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "17.63MiB / 7.747GiB",
+        "memBytes": 18486395
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-ketch-8hb7ok",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 59373,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <meta name=\"ketch-auto-connect\" content=\"true\">\n    <meta charset=\"UTF-8\">\n    <meta content=\"width=device-width, initial-scale=1.0\"\n          name=\"viewport\">\n    <meta name=\"description\" content=\"Download manager\">\n    <meta name=\"color-scheme\" content=\"light dark\">\n    <!-- The browser bar and an installed app's title bar take the canvas color of each",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/ketch-web.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 17.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 18486395,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

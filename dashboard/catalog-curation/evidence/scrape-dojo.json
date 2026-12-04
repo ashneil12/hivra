@@ -1,0 +1,144 @@
+{
+  "slug": "scrape-dojo",
+  "checkedAt": "2026-12-01T08:46:49.470Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Disane87/scrape-dojo is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "Disane87/scrape-dojo",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/disane87/scrape-dojo:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/disane87/scrape-dojo:latest",
+        "digest": "sha256:c093e9b3826b14a77677de0d5a2a8287b02cd1d1f1ae3e2005e9a71e9df4e219",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 74.3s",
+      "evidence": {
+        "container": "hivra-verify-scrape-dojo-k86ipb",
+        "hostPort": 3811,
+        "image": "ghcr.io/disane87/scrape-dojo:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-scrape-dojo-k86ipb",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3811:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-scrape-dojo-k86ipb-data:/home/pptruser/app/data",
+          "-v",
+          "hivra-verify-scrape-dojo-k86ipb-downloads:/home/pptruser/app/downloads",
+          "-v",
+          "hivra-verify-scrape-dojo-k86ipb-logs:/home/pptruser/app/logs",
+          "-v",
+          "hivra-verify-scrape-dojo-k86ipb-browser-data:/home/pptruser/app/browser-data",
+          "-v",
+          "hivra-verify-scrape-dojo-k86ipb-config:/home/pptruser/app/config",
+          "ghcr.io/disane87/scrape-dojo:latest"
+        ],
+        "pullStdout": "9a463672: Pull complete\nc21d05500dc6: Pull complete\n1401f440a037: Pull complete\nf32cdad9417d: Pull complete\n8036793a04b3: Pull complete\nc3faf4e0da52: Pull complete\n34081ad3c873: Pull complete\n91944a03d1f0: Pull complete\nee0d748263aa: Verifying Checksum\nee0d748263aa: Download complete\nee0d748263aa: Pull complete\nDigest: sha256:c093e9b3826b14a77677de0d5a2a8287b02cd1d1f1ae3e2005e9a71e9df4e219\nStatus: Downloaded newer image for ghcr.io/disane87/scrape-dojo:latest\nghcr.io/disane87/scrape-dojo:latest\n",
+        "runStdout": "65b09a87e2bd70bac3cc4908b56ca9dc6e0b3e0db9c35d4d6042a71ea0b186a6",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 74.3,
+          "attempts": 38
+        },
+        "memUsage": "310.9MiB / 7.652GiB",
+        "memBytes": 326002278
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-scrape-dojo-k86ipb",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 57279,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\" data-beasties-container>\n\n<head>\n  <meta charset=\"utf-8\">\n  <title>Scrape Dojo</title>\n  <base href=\"/\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <meta name=\"description\" content=\"Modular web scraping application with NestJS and Puppeteer\">\n  <meta name=\"theme-color\" content=\"#0a0a0a\">\n\n  <!-- Favicons -->\n  <link rel=\"icon\" type=\"ima",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/main-M2BYDQ6U.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx/1.22.1</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 310.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 326002278,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

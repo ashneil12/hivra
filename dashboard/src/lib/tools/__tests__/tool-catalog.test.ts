@@ -30,6 +30,15 @@ const COMPONENT_FILES: Record<ToolComponentKey, string> = {
   "limit-reset-calculator": "LimitResetCalculatorTool.tsx",
   "keep-mac-awake": "KeepMacAwakeTool.tsx",
   "tmux-cheat-sheet": "TmuxCheatSheetTool.tsx",
+  "codex-pricing-calculator": "CodexPlanCalculatorTool.tsx",
+  "claude-code-permissions-check": "PermissionsCheckTool.tsx",
+  "mac-mini-vs-cloud-cost": "MacMiniCostCalculatorTool.tsx",
+  "agents-md-generator": "AgentsMdGeneratorTool.tsx",
+  "headless-agent-daemon-builder": "HeadlessDaemonBuilderTool.tsx",
+  "subagent-cost-simulator": "SubagentCostSimulatorTool.tsx",
+  "prompt-cache-auditor": "PromptCacheAuditorTool.tsx",
+  "agent-webhook-debugger": "WebhookDebuggerTool.tsx",
+  "agent-preflight": "AgentPreflightTool.tsx",
   "agent-picker": "AgentPickerTool.tsx",
   "agent-running-cost": "AgentRunningCostTool.tsx",
   "agent-model-finder": "AgentModelFinderTool.tsx",
@@ -50,6 +59,12 @@ const PLAN_HUB_POST = "/blog/claude-max-vs-pro-for-claude-code";
 // Resume guide linked from the tmux cheat sheet. Written 2026-10-05 from OpenAI
 // and Anthropic docs plus Hivra chat spawn code; no stale price claims.
 const CODEX_RESUME_POST = "/blog/codex-resume-session";
+const CODEX_PRICING_POST = "/blog/codex-pricing-by-chatgpt-plan";
+const SKIP_PERMISSIONS_POST = "/blog/claude-code-dangerously-skip-permissions";
+const COST_OF_AGENT_POST = "/blog/cost-of-running-ai-agent";
+const HOSTING_GUIDE_POST = "/blog/ai-agent-hosting-guide";
+const KEEP_RUNNING_POST = "/blog/keep-claude-code-running-24-7";
+const CLAUDE_VS_CODEX_POST = "/blog/claude-code-vs-codex-24-7";
 const ALLOWED_RELATED = new Set([
   "/pricing",
   "/agents/claude-code",
@@ -60,6 +75,12 @@ const ALLOWED_RELATED = new Set([
   "/compare/vs-self-hosted",
   PLAN_HUB_POST,
   CODEX_RESUME_POST,
+  CODEX_PRICING_POST,
+  SKIP_PERMISSIONS_POST,
+  COST_OF_AGENT_POST,
+  HOSTING_GUIDE_POST,
+  KEEP_RUNNING_POST,
+  CLAUDE_VS_CODEX_POST,
   ...TOOL_ENTRIES.map((entry) => toolPath(entry.slug)),
 ]);
 
@@ -76,7 +97,7 @@ function collectStrings(value: unknown, out: string[] = []): string[] {
 }
 
 describe("tools catalog", () => {
-  it("has six entries with unique slugs", () => {
+  it("has fifteen base entries with unique slugs", () => {
     expect(TOOL_ENTRIES.filter((entry) => !AGENT_SLUGS.has(entry.slug)).map((entry) => entry.slug)).toEqual([
       "claude-code-plan-calculator",
       "agent-survival-check",
@@ -84,6 +105,15 @@ describe("tools catalog", () => {
       "claude-code-limit-reset-calculator",
       "keep-mac-awake",
       "tmux-cheat-sheet",
+      "codex-pricing-calculator",
+      "claude-code-permissions-check",
+      "mac-mini-vs-cloud-cost",
+      "agents-md-generator",
+      "headless-agent-daemon-builder",
+      "subagent-cost-simulator",
+      "prompt-cache-auditor",
+      "agent-webhook-debugger",
+      "agent-preflight",
     ]);
   });
 
@@ -250,8 +280,24 @@ describe("tools catalog", () => {
   describe("method section and worked examples", () => {
     const WITH_METHOD = TOOL_ENTRIES.filter((entry) => entry.method);
 
-    it("is carried by the plan calculator, the keep-awake builder and the tmux cheat sheet", () => {
-      expect(WITH_METHOD.filter((entry) => !AGENT_SLUGS.has(entry.slug)).map((entry) => entry.slug)).toEqual(["claude-code-plan-calculator", "keep-mac-awake", "tmux-cheat-sheet"]);
+    it("is carried by all fifteen base tools", () => {
+      expect(WITH_METHOD.filter((entry) => !AGENT_SLUGS.has(entry.slug)).map((entry) => entry.slug)).toEqual([
+        "claude-code-plan-calculator",
+        "agent-survival-check",
+        "ai-agent-hosting-cost-calculator",
+        "claude-code-limit-reset-calculator",
+        "keep-mac-awake",
+        "tmux-cheat-sheet",
+        "codex-pricing-calculator",
+        "claude-code-permissions-check",
+        "mac-mini-vs-cloud-cost",
+        "agents-md-generator",
+        "headless-agent-daemon-builder",
+        "subagent-cost-simulator",
+        "prompt-cache-auditor",
+        "agent-webhook-debugger",
+        "agent-preflight",
+      ]);
     });
 
     it.each(WITH_METHOD)("$slug: method has a heading, an ISO verified date and linked https sources", (entry) => {

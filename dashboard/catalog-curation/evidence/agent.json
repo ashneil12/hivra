@@ -1,0 +1,138 @@
+{
+  "slug": "agent",
+  "checkedAt": "2026-12-01T07:02:21.108Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "uptimy/agent is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "uptimy/agent",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/uptimy/agent:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/uptimy/agent:latest",
+        "digest": "sha256:7448a85fa21aa830d3a007f3d1b42bf5a916d18d4d60aa4ba316ec941a672574",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-agent-nb6pgc",
+        "hostPort": 3623,
+        "image": "ghcr.io/uptimy/agent:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-agent-nb6pgc",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3623:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-agent-nb6pgc-uptimy-agent-data:/data",
+          "-v",
+          "hivra-verify-agent-nb6pgc-monitors-yaml:/config/monitors.yaml",
+          "ghcr.io/uptimy/agent:latest"
+        ],
+        "pullStdout": "cc: Verifying Checksum\ndcaa5a89b0cc: Download complete\ndcaa5a89b0cc: Pull complete\n4db96f2c7ae9: Verifying Checksum\n4db96f2c7ae9: Download complete\n4db96f2c7ae9: Pull complete\nf576eb9094ef: Download complete\n50a14ad53714: Verifying Checksum\n50a14ad53714: Download complete\n50a14ad53714: Pull complete\nf576eb9094ef: Pull complete\nDigest: sha256:7448a85fa21aa830d3a007f3d1b42bf5a916d18d4d60aa4ba316ec941a672574\nStatus: Downloaded newer image for ghcr.io/uptimy/agent:latest\nghcr.io/uptimy/agent:latest\n",
+        "runStdout": "4f3b6c1f26421443ca9f5e00d4798e4cccb9cd0158ca54c0e81eaa07c054079a",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "4.93MiB / 7.652GiB",
+        "memBytes": 5169480
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-agent-nb6pgc",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 57606,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <meta name=\"theme-color\" content=\"#33a36b\" />\n    <link rel=\"icon\" href=\"/favicon.ico\" sizes=\"32x32\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\" />\n    <link rel=\"apple-touch-icon\" href=\"/apple-touch-icon.png\" />\n    <title>Upt",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-zjuUppjL.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <meta name=\"theme-color\" content=\"#33a36b\" />\n    <link rel=\"icon\" href=\"/favicon.ico\" sizes=\"32x32\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" hr"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 4.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 5169480,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

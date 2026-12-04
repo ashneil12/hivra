@@ -1,0 +1,132 @@
+{
+  "slug": "imageproxy",
+  "checkedAt": "2026-12-03T02:48:00.732Z",
+  "gitSha": "c9c4916c19f0567f7cc3f1bcc4f71c85af940311",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "willnorris/imageproxy is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "willnorris/imageproxy",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/willnorris/imageproxy:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/willnorris/imageproxy:latest",
+        "digest": "sha256:c56d6e231b068080e64a1247ab8570dbc50336838ea7277eecd86e44df9bc305",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.2s",
+      "evidence": {
+        "container": "hivra-verify-imageproxy-80sxmt",
+        "hostPort": 4161,
+        "image": "ghcr.io/willnorris/imageproxy:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-imageproxy-80sxmt",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4161:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-imageproxy-80sxmt-data:/data",
+          "ghcr.io/willnorris/imageproxy:latest"
+        ],
+        "pullStdout": "latest: Pulling from willnorris/imageproxy\n6841195e3acb: Pulling fs layer\n63160b44d379: Pulling fs layer\n6841195e3acb: Download complete\n63160b44d379: Verifying Checksum\n63160b44d379: Download complete\n6841195e3acb: Pull complete\n63160b44d379: Pull complete\nDigest: sha256:c56d6e231b068080e64a1247ab8570dbc50336838ea7277eecd86e44df9bc305\nStatus: Downloaded newer image for ghcr.io/willnorris/imageproxy:latest\nghcr.io/willnorris/imageproxy:latest\n",
+        "runStdout": "7bdbbf64fe2d7123890a7b777cd5ec041bc21c10c93d24c68c73b7d34796b33e",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.2,
+          "attempts": 2
+        },
+        "memUsage": "14.57MiB / 7.747GiB",
+        "memBytes": 15277752
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-imageproxy-80sxmt",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 59386,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "OK",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": false
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 400,
+          "bodyHead": "invalid request URL: malformed URL \"/login\": too few path segments\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 14.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 15277752,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -4,10 +4,12 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import {
+  RECENT_PROVISIONING_CONVERGENCE_MIN_AGE_MS,
   runRecoverStuckHivraProvisioningSweep,
   STALE_DESKTOP_PREPARE_THRESHOLD_MS,
   STUCK_PROVISIONING_THRESHOLD_MS,
 } from "../recover-stuck-provisioning";
+import { advanceProxmoxProvisionPoll } from "@/lib/hivra/proxmox-provision-poll";
 import { reconcileBankrEnvAfterHivraBoot } from "@/lib/agent-wallets/hivra-lane";
 import { logHivraAgentEvent } from "@/lib/hivra/agent-events";
 import { captureHivraAgentComputerReady } from "@/lib/hivra/agent-ready-telemetry";
@@ -110,6 +112,10 @@ jest.mock("@/lib/remote-computers/desktop-prepare-operation", () => ({
   completeDesktopPrepare: jest.fn(),
 }));
 
+jest.mock("@/lib/hivra/proxmox-provision-poll", () => ({
+  advanceProxmoxProvisionPoll: jest.fn(),
+}));
+
 jest.mock("@/lib/supabase", () => ({ supabaseAdmin: require("@/test-utils/supabase").createSupabaseMock().admin }));;
 
 const AGENT_ID = "00000000-0000-4000-8000-000000001028";
@@ -210,6 +216,9 @@ describe("runRecoverStuckHivraProvisioningSweep", () => {
   const mockedReconcileWallet = reconcileBankrEnvAfterHivraBoot as jest.MockedFunction<
     typeof reconcileBankrEnvAfterHivraBoot
   >;
+  const mockedAdvancePoll = advanceProxmoxProvisionPoll as jest.MockedFunction<
+    typeof advanceProxmoxProvisionPoll
+  >;
   const realFetch = global.fetch;
   let updates: RecordedUpdate[];
   let singleResultFactory: ((filters: Array<[string, unknown]>) => Record<string, unknown> | null) | null;
@@ -234,6 +243,9 @@ describe("runRecoverStuckHivraProvisioningSweep", () => {
       let excludesOmarchyRefresh = false;
       let excludesDesktopPrepare = false;
       let requiresOperationId = false;
+      let gteStartedAt: string | null = null;
+      let lteStartedAt: string | null = null;
+      let ltStartedAt: string | null = null;
       const chain: Record<string, unknown> = {};
       const self = () => chain;
       chain.select = jest.fn(self);
@@ -254,11 +266,23 @@ describe("runRecoverStuckHivraProvisioningSweep", () => {
         filters.push([`${col}:${op}`, val]);
         return chain;
       });
-      chain.lt = jest.fn(self);
+      chain.lt = jest.fn((col: string, val: string) => {
+        if (col === "operation_started_at") ltStartedAt = val;
+        return chain;
+      });
+      chain.gte = jest.fn((col: string, val: string) => {
+        if (col === "operation_started_at") gteStartedAt = val;
+        return chain;
+      });
+      chain.lte = jest.fn((col: string, val: string) => {
+        if (col === "operation_started_at") lteStartedAt = val;
+        return chain;
+      });
       chain.neq = jest.fn(self);
       chain.order = jest.fn(self);
       chain.or = jest.fn((filter: string) => {
         if (filter === "computer_profile.is.null,computer_profile.eq.ubuntu-desktop") return chain;
+        if (filter === "computer_substrate.is.null,computer_substrate.eq.proxmox-kvm") return chain;
         if (filter === "operation_payload->>stage.is.null,operation_payload->>stage.neq.prepared_omarchy_refresh") { excludesOmarchyRefresh = true; return chain; }
         expect(filter).toBe("operation_kind.neq.restore,operation_payload->>folderRecoveryId.is.null");
         excludesFolderRecovery = true;
@@ -289,6 +313,17 @@ describe("runRecoverStuckHivraProvisioningSweep", () => {
             error: null,
           });
         }
+        if (gteStartedAt !== null && lteStartedAt !== null) {
+          // The recent closed-tab convergence pass: only rows inside [cutoffIso, now - 30s].
+          const minMs = Date.parse(gteStartedAt);
+          const maxMs = Date.parse(lteStartedAt);
+          const recentRows = rows.filter((row) => {
+            if (row.status !== "provisioning" || row.operation_kind !== "provision" || row.vmid == null) return false;
+            const startedMs = Date.parse(String(row.operation_started_at ?? ""));
+            return Number.isFinite(startedMs) && startedMs >= minMs && startedMs <= maxMs;
+          });
+          return resolve({ data: recentRows.slice(0, candidateLimit), error: null });
+        }
         if (filters.some(([col, val]) => col === "operation_kind" && val === "desktop_prepare")) {
           // The dedicated desktop preparation pass: exact kind, Ubuntu desktops only.
           const prepareRows = rows.filter(row => row.operation_kind === "desktop_prepare"
@@ -302,6 +337,13 @@ describe("runRecoverStuckHivraProvisioningSweep", () => {
           return resolve({ data: orphanRows.slice(0, candidateLimit), error: null });
         }
         const eligible = (requiresOperationId ? rows.filter(row => row.operation_id != null) : rows)
+          .filter((row) => {
+            if (!ltStartedAt) return true;
+            const startedMs = Date.parse(String(row.operation_started_at ?? ""));
+            const cutoffMs = Date.parse(ltStartedAt);
+            // Existing stuck tests pass historical rows; exclude rows explicitly created inside the recent window.
+            return !Number.isFinite(startedMs) || startedMs < cutoffMs;
+          })
           .filter(row => !excludesDesktopPrepare || !["desktop_prepare", "agent_attach", "agent_access_change", "agent_detach"]
             .includes(String(row.operation_kind)));
         const candidates = excludesFolderRecovery ? eligible.filter((row) => row.operation_kind !== "restore"
@@ -773,6 +815,28 @@ describe("runRecoverStuckHivraProvisioningSweep", () => {
 
     expect(summary).toMatchObject({ scanned: 1, skipped: 1 });
     expect(mockedReleaseOperation).not.toHaveBeenCalled();
+  });
+
+  it("does not persist or delete a warm launch without the exact post-retag receipt", async () => {
+    const generation = "11111111-1111-4111-8111-111111111111";
+    installSupabase([buildStuckRow({
+      type: "hermes", managed_provisioner_channel: "canary", vmid: null, ip: null,
+      allocation_operation_id: null, desired_state: "deleted",
+      operation_payload: { stage: "hermes_standby_allocation", hermes_standby_generation: generation },
+    })]);
+    mockedRunScript.mockResolvedValue({ ok: false, stdout: "", stderr: "warm receipt missing" });
+
+    const summary = await runRecoverStuckHivraProvisioningSweep();
+
+    expect(summary).toMatchObject({ scanned: 1, skipped: 1 });
+    const probe = mockedRunScript.mock.calls[0][0];
+    expect(probe).toContain(".warm-claimed");
+    expect(probe).toContain(`generation=${generation}`);
+    expect(probe).toContain(`hivra-bind-${"b".repeat(32)}`);
+    expect(probe).not.toContain(".selected");
+    expect(spawnSync("bash", ["-n"], { input: probe }).status).toBe(0);
+    expect(mockedPersistIdentity).not.toHaveBeenCalled();
+    expect(mockedCompleteDelete).not.toHaveBeenCalled();
   });
 
   it("retries and completes a stale delete only after provider and storage absence are verified", async () => {
@@ -1474,8 +1538,8 @@ describe("runRecoverStuckHivraProvisioningSweep", () => {
 
   it.each([
     { cf_tunnel_id: null },
-    { operation_payload: { stage: "pre_allocation_access" }, cf_tunnel_id: null, cf_hostname: null },
-    { operation_payload: { stage: "pre_allocation_access" }, desired_state: "deleted" },
+    { operation_payload: { stage: "pre_allocation_access" }, cf_tunnel_id: null, cf_hostname: null, operation_started_at: new Date(Date.now() - 20 * 60 * 1000).toISOString() },
+    { operation_payload: { stage: "pre_allocation_access" }, desired_state: "deleted", operation_started_at: new Date(Date.now() - 20 * 60 * 1000).toISOString() },
   ])("retains unresolved pre-allocation access state without provider mutations: %j", async (state) => {
     installSupabase([buildStuckRow({ vmid: null, ...state })]);
     const summary = await runRecoverStuckHivraProvisioningSweep();
@@ -1485,6 +1549,19 @@ describe("runRecoverStuckHivraProvisioningSweep", () => {
     expect(mockedRunScript).not.toHaveBeenCalled();
     expect(deleteBoxTunnel).not.toHaveBeenCalled();
     expect(mockedClaimRecovery).not.toHaveBeenCalled();
+  });
+
+  it("reconciles pre_allocation_access rows abandoned past 60m instead of wedging forever (P1-11)", async () => {
+    installSupabase([buildStuckRow({
+      vmid: null,
+      operation_payload: { stage: "pre_allocation_access" },
+      cf_tunnel_id: null,
+      cf_hostname: null,
+    })]);
+    const summary = await runRecoverStuckHivraProvisioningSweep();
+    expect(summary).toMatchObject({ scanned: 1, markedError: 1, skipped: 0 });
+    expect(mockedClaimRecovery).toHaveBeenCalledTimes(1);
+    expect(mockedReleaseOperation).toHaveBeenCalledWith(expect.objectContaining({ markError: true }));
   });
 
   it("never probes a no-vmid row as an SSRF oracle even when a URL is persisted", async () => {
@@ -1861,6 +1938,37 @@ describe("runRecoverStuckHivraProvisioningSweep", () => {
       expect(STALE_DESKTOP_PREPARE_THRESHOLD_MS).toBe(30 * 60 * 1000);
       expect(mockedFrom.mock.results[1].value.lt).toHaveBeenCalledWith(
         "operation_started_at", new Date(now.getTime() - STALE_DESKTOP_PREPARE_THRESHOLD_MS).toISOString());
+    });
+  });
+
+  describe("fast closed-tab convergence pass", () => {
+    it("converges a 60s-old provisioning row via advanceProxmoxProvisionPoll before the 10m stuck threshold", async () => {
+      const now = new Date("2026-12-01T12:00:00Z");
+      const recentRow = buildStuckRow({
+        operation_started_at: new Date(now.getTime() - 60_000).toISOString(),
+        created_at: new Date(now.getTime() - 60_000).toISOString(),
+      });
+      installSupabase([recentRow]);
+      mockedAdvancePoll.mockResolvedValue({
+        agent: { ...recentRow, status: "running", chat_url: "https://box-fixturecase01.hermesos.cloud" },
+        stop: false,
+      });
+
+      const summary = await runRecoverStuckHivraProvisioningSweep({ now });
+
+      expect(RECENT_PROVISIONING_CONVERGENCE_MIN_AGE_MS).toBe(30_000);
+      expect(mockedAdvancePoll).toHaveBeenCalledTimes(1);
+      expect(mockedAdvancePoll).toHaveBeenCalledWith(
+        recentRow.user_id,
+        recentRow,
+        expect.any(Function),
+      );
+      expect(summary.scanned).toBe(1);
+      expect(summary.recovered).toBe(1);
+      expect(summary.results[0]).toMatchObject({
+        agentId: AGENT_ID,
+        action: "recovered_from_log",
+      });
     });
   });
 });

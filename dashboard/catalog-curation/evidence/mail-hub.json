@@ -1,0 +1,136 @@
+{
+  "slug": "mail-hub",
+  "checkedAt": "2026-12-02T20:28:36.180Z",
+  "gitSha": "c12a681065ddd4b0fd60442f0d7fda1bddab311f",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "ydddp/mail-hub is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "ydddp/mail-hub",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/ydddp/mail-hub:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/ydddp/mail-hub:latest",
+        "digest": "sha256:eceeed82f0ac239c4f97b01ad3672184eb3dfd841f355f471ebb83b730f50c60",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 8.7s",
+      "evidence": {
+        "container": "hivra-verify-mail-hub-4s9omy",
+        "hostPort": 3902,
+        "image": "ghcr.io/ydddp/mail-hub:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-mail-hub-4s9omy",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3902:3100",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-mail-hub-4s9omy-data:/app/data",
+          "ghcr.io/ydddp/mail-hub:latest"
+        ],
+        "pullStdout": "oad complete\nb72829bc75b7: Download complete\nb72829bc75b7: Pull complete\n89a151fddb37: Pull complete\n60ef5f57e09d: Pull complete\n3913f62b93bf: Pull complete\n6c040d8614a4: Pull complete\n674422355c04: Pull complete\nf4dbe5e2f66a: Pull complete\nf14318b1f126: Pull complete\n12709c99f61d: Pull complete\ne526e5beb277: Pull complete\nDigest: sha256:eceeed82f0ac239c4f97b01ad3672184eb3dfd841f355f471ebb83b730f50c60\nStatus: Downloaded newer image for ghcr.io/ydddp/mail-hub:latest\nghcr.io/ydddp/mail-hub:latest\n",
+        "runStdout": "2515d6b0a99e5be71670f47e5dac101f9b8f06824f98bb5df4a09337aca9bd1c",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 8.7,
+          "attempts": 5
+        },
+        "memUsage": "106.6MiB / 7.747GiB",
+        "memBytes": 111778202
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-mail-hub-4s9omy",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 49946,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>\n<meta charset=\"UTF-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n<link rel=\"icon\" href=\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop offset='0%25' stop-color='%2334d399'/><stop offset='100%25' stop-color='%232dd4bf'/></linearGradie",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/js/boot.js?h=5eb269112d",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404 Not Found"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 106.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 111778202,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

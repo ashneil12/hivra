@@ -1,0 +1,136 @@
+{
+  "slug": "registry-ui",
+  "checkedAt": "2026-12-03T08:03:15.749Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "chichi13/registry-ui is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "chichi13/registry-ui",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/chichi13/registry-ui:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/chichi13/registry-ui:latest",
+        "digest": "sha256:ab1394acf9b9bdce0407fec0969c0179c51ce92605a70ff268dfa4137e742c1b",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 3.2s",
+      "evidence": {
+        "container": "hivra-verify-registry-ui-v8ouvo",
+        "hostPort": 3762,
+        "image": "ghcr.io/chichi13/registry-ui:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-registry-ui-v8ouvo",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3762:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-registry-ui-v8ouvo-data:/data",
+          "ghcr.io/chichi13/registry-ui:latest"
+        ],
+        "pullStdout": "g Checksum\na0b900dd2e34: Download complete\n32503a79e432: Verifying Checksum\n32503a79e432: Download complete\n825d5f799c99: Verifying Checksum\n825d5f799c99: Download complete\n32503a79e432: Pull complete\n9edfed6021ca: Pull complete\n169d474d9109: Pull complete\na0b900dd2e34: Pull complete\n825d5f799c99: Pull complete\nDigest: sha256:ab1394acf9b9bdce0407fec0969c0179c51ce92605a70ff268dfa4137e742c1b\nStatus: Downloaded newer image for ghcr.io/chichi13/registry-ui:latest\nghcr.io/chichi13/registry-ui:latest\n",
+        "runStdout": "516640e96ea708f65eb12d50c12a3ec798509020d620f1332e04ccffa5fb1d20",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 3.2,
+          "attempts": 2
+        },
+        "memUsage": "79.54MiB / 7.747GiB",
+        "memBytes": 83403735
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-registry-ui-v8ouvo",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 57695,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html><html  lang=\"en-US\" dir=\"ltr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Repositories - Docker Registry UI</title><style>.toast-enter-active[data-v-ba29110e],.toast-leave-active[data-v-ba29110e]{transition:all .3s ease}.toast-enter-from[data-v-ba29110e],.toast-leave-to[data-v-ba29110e]{opacity:0;transform:translateY(.5rem)}",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_nuxt/DufRy9sR.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!DOCTYPE html><html  lang=\"en-US\" dir=\"ltr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>login - Repositories - Docker Registry UI</title><style>.toast-enter-active[data-v-ba29110e],.toast-leave-active[data-v-ba29110e]{transition:all .3s eas"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 79.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 83403735,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

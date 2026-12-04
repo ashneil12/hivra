@@ -1,0 +1,142 @@
+{
+  "slug": "boardripper",
+  "checkedAt": "2026-12-01T07:07:53.640Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "AlexeyInwerp/BoardRipper is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "AlexeyInwerp/BoardRipper",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/alexeyinwerp/boardripper:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/alexeyinwerp/boardripper:latest",
+        "digest": "sha256:12622cc62fed450ac067b91f4c8aae0c91d4075d3abd6ca4447a2fc618778e98",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-boardripper-mntxij",
+        "hostPort": 3660,
+        "image": "ghcr.io/alexeyinwerp/boardripper:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-boardripper-mntxij",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3660:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-boardripper-mntxij-data:/data",
+          "-v",
+          "hivra-verify-boardripper-mntxij-macbooks:/library/MacBooks",
+          "-v",
+          "hivra-verify-boardripper-mntxij-iphones:/library/iPhones",
+          "-v",
+          "hivra-verify-boardripper-mntxij-incoming:/library/incoming",
+          "ghcr.io/alexeyinwerp/boardripper:latest"
+        ],
+        "pullStdout": "mplete\nf38bfc10d5fc: Pull complete\nbc342cd4b7b8: Pull complete\ndfd6881883ba: Pull complete\n41157473a322: Pull complete\n056fd163feac: Verifying Checksum\n056fd163feac: Download complete\n131605fdecfb: Verifying Checksum\n131605fdecfb: Download complete\n131605fdecfb: Pull complete\n056fd163feac: Pull complete\nDigest: sha256:12622cc62fed450ac067b91f4c8aae0c91d4075d3abd6ca4447a2fc618778e98\nStatus: Downloaded newer image for ghcr.io/alexeyinwerp/boardripper:latest\nghcr.io/alexeyinwerp/boardripper:latest\n",
+        "runStdout": "24fd858f079eef9567efc255372b59e4ed1bc9aa3b1e76be45aad3e33080753c",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "264.8MiB / 7.652GiB",
+        "memBytes": 277662925
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-boardripper-mntxij",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 65057,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"./logo.svg\" />\n    <!-- iOS ignores SVG manifest icons: without this, \"Add to Home Screen\"\n         gets a page screenshot. Installing is also what exempts the site from\n         Safari's 7-day storage eviction, so the install path must look real. -->\n    <link rel=\"apple-touch-ic",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-9B2EWpkC.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"./logo.svg\" />\n    <!-- iOS ignores SVG manifest icons: without this, \"Add to Home Screen\"\n         gets a page screenshot. Installing is also what exempts the site from\n         Sa"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 264.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 277662925,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

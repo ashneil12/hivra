@@ -1,0 +1,136 @@
+{
+  "slug": "openconcho",
+  "checkedAt": "2026-12-03T08:49:26.757Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "offendingcommit/openconcho is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "offendingcommit/openconcho",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/offendingcommit/openconcho-web:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/offendingcommit/openconcho-web:latest",
+        "digest": "sha256:62dc58ba22e533bb795021c80cfcc101c3a260c670accdb8e27bdc46a176fd2c",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-openconcho-ucwxcc",
+        "hostPort": 4257,
+        "image": "ghcr.io/offendingcommit/openconcho-web:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-openconcho-ucwxcc",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4257:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-openconcho-ucwxcc-data:/data",
+          "ghcr.io/offendingcommit/openconcho-web:latest"
+        ],
+        "pullStdout": "Verifying Checksum\n4dbf6c3ecf3c: Download complete\n1e9e5f67d5bc: Verifying Checksum\n1e9e5f67d5bc: Download complete\nfac58ae5f3dd: Verifying Checksum\nfac58ae5f3dd: Download complete\nfac58ae5f3dd: Pull complete\n9a25caf54e7a: Pull complete\n4dbf6c3ecf3c: Pull complete\n1e9e5f67d5bc: Pull complete\nDigest: sha256:62dc58ba22e533bb795021c80cfcc101c3a260c670accdb8e27bdc46a176fd2c\nStatus: Downloaded newer image for ghcr.io/offendingcommit/openconcho-web:latest\nghcr.io/offendingcommit/openconcho-web:latest\n",
+        "runStdout": "909adf24c877ee8fe56b0dc147a242c43a30bb0109fde2b8186ae1ff55c1f0b9",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "12.99MiB / 7.747GiB",
+        "memBytes": 13621002
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-openconcho-ucwxcc",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 52030,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>OpenConcho</title>\n    <meta name=\"description\" content=\"Frontend for self-hosted Honcho instances — browse memories, chat with memory context\" />\n    <!-- Runtime config (rege",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/config.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 13.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 13621002,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

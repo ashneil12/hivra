@@ -1,0 +1,140 @@
+{
+  "slug": "opencode-manager",
+  "checkedAt": "2026-12-02T20:05:12.293Z",
+  "gitSha": "c12a681065ddd4b0fd60442f0d7fda1bddab311f",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "chriswritescode-dev/opencode-manager is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "chriswritescode-dev/opencode-manager",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/chriswritescode-dev/opencode-manager:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/chriswritescode-dev/opencode-manager:latest",
+        "digest": "sha256:aef6f397944af41f2f48be4492bf1dc432a9bc23abf77f0a8e7395cf43383495",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4.1s",
+      "evidence": {
+        "container": "hivra-verify-opencode-manager-3fvamd",
+        "hostPort": 3844,
+        "image": "ghcr.io/chriswritescode-dev/opencode-manager:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-opencode-manager-3fvamd",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3844:5003",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-opencode-manager-3fvamd-opencode-workspace:/workspace",
+          "-v",
+          "hivra-verify-opencode-manager-3fvamd-opencode-data:/app/data",
+          "-v",
+          "hivra-verify-opencode-manager-3fvamd-opencode-bin:/home/node/.opencode/bin",
+          "ghcr.io/chriswritescode-dev/opencode-manager:latest"
+        ],
+        "pullStdout": "\na2d79639642c: Pull complete\n56a000d7f2e2: Pull complete\n9c0193f3a730: Pull complete\n6aab0b999327: Pull complete\n820bcf2149ec: Pull complete\ndd6e44c77ced: Pull complete\n3b57a8336812: Pull complete\n553c95522637: Pull complete\nadbfe54db122: Pull complete\ndf0b41f13866: Pull complete\nDigest: sha256:aef6f397944af41f2f48be4492bf1dc432a9bc23abf77f0a8e7395cf43383495\nStatus: Downloaded newer image for ghcr.io/chriswritescode-dev/opencode-manager:latest\nghcr.io/chriswritescode-dev/opencode-manager:latest\n",
+        "runStdout": "a5a2db224ebe7833bdff877d74eb773df5ffc35568ef24fe29071e7c5b1af382",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4.1,
+          "attempts": 3
+        },
+        "memUsage": "184.2MiB / 7.747GiB",
+        "memBytes": 193147699
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-opencode-manager-3fvamd",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 64806,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\" class=\"dark\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\" />\n    <link rel=\"preload\" as=\"image\" href=\"/icons/icon-192x192.png\" />\n    <link rel=\"manifest\" href=\"/manifest.json\" />\n    <link rel=\"apple-touch-icon\" href=\"/icons/apple-touch-icon.png\" />\n    <link rel=\"apple-touch-startup-image\" href=\"/splash/splas",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/main-ChwWQvrN.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404 Not Found"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 184.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 193147699,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

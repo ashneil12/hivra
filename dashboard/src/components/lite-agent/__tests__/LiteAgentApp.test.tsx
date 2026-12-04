@@ -1,0 +1,1444 @@
+/** @jest-environment jsdom */
+import "@testing-library/jest-dom";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+
+jest.mock("react-markdown", () => ({
+  __esModule: true,
+  default: ({ children }: { children?: React.ReactNode }) => <>{children}</>,
+}));
+
+jest.mock("remark-gfm", () => ({
+  __esModule: true,
+  default: jest.fn(),
+}));
+
+jest.mock("@/components/hivra/chat/CodeBlock", () => ({
+  CodeBlock: ({ value }: { value: string }) => <pre>{value}</pre>,
+}));
+
+jest.mock("@/components/ui/ThinkingOrb", () => ({
+  ThinkingOrb: ({ label }: { label?: string }) => <span data-testid="thinking-orb" aria-label={label} />,
+}));
+
+import { LiteAgentApp } from "../LiteAgentApp";
+
+const AGENT_ID = "11111111-1111-4111-8111-111111111111";
+const SESSION_ID = "22222222-2222-4222-8222-222222222222";
+
+function jsonResponse(payload: unknown, status = 200) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => payload,
+  } as unknown as Response;
+}
+
+describe("LiteAgentApp", () => {
+  const originalFetch = global.fetch;
+
+  beforeEach(() => {
+    window.localStorage.clear();
+    window.HTMLElement.prototype.scrollIntoView = jest.fn();
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/lite-agents/me") {
+        return jsonResponse({
+          agents: [{ id: AGENT_ID, name: "Pip", createdAt: "2026-12-01T00:00:00Z" }],
+          allowance: { day: "2026-12-01", used: 0, limit: 20 },
+          limits: { maxAgents: 5, maxSessions: 256 },
+          modelsConfigured: true,
+          entitlement: {
+            tier: "starter",
+            maxAgents: 1,
+            dailyCronQuota: 3,
+            veniceBoostActive: false,
+            managedVeniceAvailableMicroUsd: 0,
+            starterAllowance: { claimed: false, remainingMicroUsd: 1_000_000 },
+          },
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}` && method === "GET") {
+        return jsonResponse({
+          agent: {
+            id: AGENT_ID,
+            name: "Pip",
+            persona: "Warm and direct.",
+            usesOwnKey: false,
+            ownKeyModel: null,
+            sharedMemoryConnected: true,
+            sharedMemoryBackend: "gbrain",
+            compute: {
+              canUseHomeComputer: true,
+              canUseCloudSandbox: true,
+              targets: [
+                { id: "22222222-2222-4222-8222-222222222222", kind: "gvisor_sandbox", name: "Dev Sandbox", online: true },
+              ],
+            },
+            channels: { telegramConnected: false, whatsappConnected: false, discordConnected: false, webhookConnected: false },
+            notes: [],
+            sessions: [{ id: SESSION_ID, title: "Morning chat", updatedAt: "2026-12-01T00:00:00Z" }],
+          },
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/tasks`) {
+        return jsonResponse({ tasks: [] });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/schedules` && method === "GET") {
+        return jsonResponse({ schedules: [], usedToday: 0, dailyLimit: 3 });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/sessions/${SESSION_ID}`) {
+        return jsonResponse({ messages: [] });
+      }
+      return jsonResponse({ ok: true });
+    }) as typeof fetch;
+  });
+
+  afterEach(() => {
+    global.fetch = originalFetch;
+    jest.restoreAllMocks();
+  });
+
+  it("renders a warm 1-to-1 personal agent UI with check-ins, all 4 channels, GBrain toggle, and plain human copy", async () => {
+    const { container } = render(<LiteAgentApp />);
+
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Pip" })).toBeInTheDocument());
+    // Header must be clean with no "Always ready" or "Shared memory on" subline clutter
+    expect(screen.queryByText(/Always ready/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /GBrain on/i })).not.toBeInTheDocument();
+    expect(screen.getByText(/Starter credits included/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Get to know me and knock out my first quick win/i })).toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/—|–|0\.25\/day|burn cap/i);
+    // "Give it a computer" rail button is hidden when a sandbox/computer is already connected
+    expect(screen.queryByRole("button", { name: /Give it a computer/i })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /^Settings$/i }));
+    expect(screen.getByText("Connected to GBrain")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /GBrain & memory settings/i })).toHaveAttribute(
+      "href",
+      "/dashboard/settings/memory",
+    );
+    expect(screen.getByRole("button", { name: /^Turn off$/i })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /^Connect$/i }));
+    expect(screen.getByText("Dev Sandbox")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Spin up cloud sandbox/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Connect my computer/i })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Launch cloud computer/i })).toBeInTheDocument();
+    expect(screen.getByText("Telegram")).toBeInTheDocument();
+    expect(screen.getByText("WhatsApp")).toBeInTheDocument();
+    expect(screen.getByText("Discord")).toBeInTheDocument();
+    expect(screen.getByText(/iMessage \(Mac only\)/i)).toBeInTheDocument();
+    expect(screen.getByText("Custom webhook")).toBeInTheDocument();
+
+    fireEvent.click(screen.getAllByRole("button", { name: /^Check-ins$/i })[0]);
+    expect(screen.getByRole("button", { name: /Morning brief/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Evening wrap/i })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "WhatsApp" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /App & browser alert/i })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: /Credits/i }));
+    expect(screen.getByRole("link", { name: /Add credits/i })).toHaveAttribute(
+      "href",
+      "/dashboard/billing?tab=credits#managed-venice",
+    );
+  }, 15_000);
+
+  it("lets the user turn on shared memory in one click without leaving the chat", async () => {
+    let optedIn = false;
+    const sharedMemoryPosts: Array<Record<string, unknown>> = [];
+
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/account/shared-memory" && method === "POST") {
+        sharedMemoryPosts.push(JSON.parse(String(init?.body ?? "{}")));
+        optedIn = true;
+        return jsonResponse({ ok: true });
+      }
+      if (url === "/api/lite-agents/me") {
+        return jsonResponse({
+          agents: [{ id: AGENT_ID, name: "Pip", createdAt: "2026-12-01T00:00:00Z" }],
+          allowance: { day: "2026-12-01", used: 0, limit: 20 },
+          limits: { maxAgents: 5, maxSessions: 256 },
+          modelsConfigured: true,
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}` && method === "GET") {
+        return jsonResponse({
+          agent: {
+            id: AGENT_ID,
+            name: "Pip",
+            persona: "Warm and direct.",
+            usesOwnKey: false,
+            ownKeyModel: null,
+            sharedMemoryConnected: optedIn,
+            sharedMemoryBackend: optedIn ? "hivra_pg" : null,
+            channels: { telegramConnected: false, whatsappConnected: false, discordConnected: false, webhookConnected: false },
+            notes: [],
+            sessions: [{ id: SESSION_ID, title: "Morning chat", updatedAt: "2026-12-01T00:00:00Z" }],
+          },
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/tasks`) return jsonResponse({ tasks: [] });
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/schedules`) return jsonResponse({ schedules: [], usedToday: 0, dailyLimit: 3 });
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/sessions/${SESSION_ID}`) return jsonResponse({ messages: [] });
+      return jsonResponse({ ok: true });
+    }) as typeof fetch;
+
+    render(<LiteAgentApp />);
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Pip" })).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole("button", { name: /^Settings$/i }));
+    expect(screen.getByText("Shared memory is off")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Turn on shared memory/i }));
+
+    await waitFor(() => expect(screen.getByText("Connected to shared memory")).toBeInTheDocument());
+    expect(sharedMemoryPosts).toEqual([{ action: "opt_in", autoJoinPersonalDefault: true }]);
+  });
+
+  it("shows starter allowance before managed credits, updates live from billing receipts, and handles daily pace cap & exhaustion cleanly", async () => {
+    const entitlementState = {
+      tier: "starter" as const,
+      maxAgents: 1,
+      dailyCronQuota: 3,
+      veniceBoostActive: false,
+      managedVeniceAvailableMicroUsd: 1_999_000,
+      starterAllowance: { claimed: true, remainingMicroUsd: 959_000, remainingDailyMicroUsd: 209_000 },
+    };
+
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/lite-agents/me") {
+        return jsonResponse({
+          agents: [{ id: AGENT_ID, name: "Pip", createdAt: "2026-12-01T00:00:00Z" }],
+          allowance: { day: "2026-12-01", used: 0, limit: 20 },
+          limits: { maxAgents: 5, maxSessions: 256 },
+          modelsConfigured: true,
+          entitlement: entitlementState,
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}` && method === "GET") {
+        return jsonResponse({
+          agent: {
+            id: AGENT_ID,
+            name: "Pip",
+            persona: "Warm and direct.",
+            usesOwnKey: false,
+            ownKeyModel: null,
+            sharedMemoryConnected: false,
+            sharedMemoryBackend: null,
+            channels: { telegramConnected: false, whatsappConnected: false, discordConnected: false, webhookConnected: false },
+            notes: [],
+            sessions: [{ id: SESSION_ID, title: "Morning chat", updatedAt: "2026-12-01T00:00:00Z" }],
+          },
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/sessions/${SESSION_ID}/messages` && method === "POST") {
+        return jsonResponse({
+          reply: { id: 9, role: "assistant", content: "All set.", bubbles: ["All set."], createdAt: "2026-12-01T00:01:00Z" },
+          allowance: null,
+          billing: {
+            starterAllowance: { claimed: true, remainingMicroUsd: 750_000, remainingDailyMicroUsd: 0 },
+            managedVeniceAvailableMicroUsd: 1_999_000,
+          },
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/tasks`) return jsonResponse({ tasks: [] });
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/schedules`) return jsonResponse({ schedules: [], usedToday: 0, dailyLimit: 3 });
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/sessions/${SESSION_ID}`) return jsonResponse({ messages: [] });
+      return jsonResponse({ ok: true });
+    }) as typeof fetch;
+
+    const { container, unmount } = render(<LiteAgentApp />);
+    await waitFor(() => expect(screen.getByText("Starter credits included ($0.95 left)")).toBeInTheDocument());
+    expect(container.textContent).not.toMatch(/—|–|0\.25\/day|burn cap/i);
+
+    fireEvent.change(screen.getByPlaceholderText(/Message Pip/i), { target: { value: "Hello" } });
+    fireEvent.submit(screen.getByPlaceholderText(/Message Pip/i).closest("form")!);
+
+    await waitFor(() => expect(screen.getByText("Hivra credits ready ($1.99)")).toBeInTheDocument());
+    unmount();
+
+    // Daily pace limit reached with $0 managed credits must not fall back to legacy reply count
+    entitlementState.managedVeniceAvailableMicroUsd = 0;
+    entitlementState.starterAllowance = { claimed: true, remainingMicroUsd: 750_000, remainingDailyMicroUsd: 0 };
+    const paceView = render(<LiteAgentApp />);
+    await waitFor(() => expect(screen.getByText(/Starter pace limit reached for today/i)).toBeInTheDocument());
+    expect(paceView.container.textContent).not.toMatch(/starter replies left today|—|–|0\.25\/day|burn cap/i);
+    paceView.unmount();
+
+    // Both starter and managed credits exhausted
+    entitlementState.starterAllowance = { claimed: true, remainingMicroUsd: 0, remainingDailyMicroUsd: 0 };
+    const emptyView = render(<LiteAgentApp />);
+    await waitFor(() => expect(screen.getByText(/No Hivra credits left/i)).toBeInTheDocument());
+    expect(emptyView.container.textContent).not.toMatch(/starter replies left today/i);
+    emptyView.unmount();
+  });
+
+  it("shows Hivra credits ready and updates live for paid non-holder accounts without starter allowance", async () => {
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/lite-agents/me") {
+        return jsonResponse({
+          agents: [{ id: AGENT_ID, name: "Pip", createdAt: "2026-12-01T00:00:00Z" }],
+          allowance: { day: "2026-12-02", used: 0, limit: 20 },
+          limits: { maxAgents: 5, maxSessions: 256 },
+          modelsConfigured: true,
+          entitlement: {
+            tier: "paid",
+            maxAgents: 5,
+            dailyCronQuota: 20,
+            veniceBoostActive: false,
+            managedVeniceAvailableMicroUsd: 282_190,
+            starterAllowance: { claimed: false, remainingMicroUsd: 0, remainingDailyMicroUsd: 0 },
+          },
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}` && method === "GET") {
+        return jsonResponse({
+          agent: {
+            id: AGENT_ID,
+            name: "Pip",
+            persona: "Warm and direct.",
+            usesOwnKey: false,
+            ownKeyModel: null,
+            sharedMemoryConnected: false,
+            sharedMemoryBackend: null,
+            channels: { telegramConnected: false, whatsappConnected: false, discordConnected: false, webhookConnected: false },
+            notes: [],
+            sessions: [{ id: SESSION_ID, title: "Morning chat", updatedAt: "2026-12-02T00:00:00Z" }],
+          },
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/sessions/${SESSION_ID}/messages` && method === "POST") {
+        return jsonResponse({
+          reply: { id: 10, role: "assistant", content: "Done.", bubbles: ["Done."], createdAt: "2026-12-02T00:01:00Z" },
+          allowance: null,
+          billing: {
+            source: "managed_venice",
+            walletType: "card",
+            costMicroUsd: 11_909,
+            managedVeniceAvailableMicroUsd: 270_281,
+          },
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/tasks`) return jsonResponse({ tasks: [] });
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/schedules`) return jsonResponse({ schedules: [], usedToday: 0, dailyLimit: 20 });
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/sessions/${SESSION_ID}`) return jsonResponse({ messages: [] });
+      return jsonResponse({ ok: true });
+    }) as typeof fetch;
+
+    render(<LiteAgentApp />);
+    await waitFor(() => expect(screen.getByText("Hivra credits ready ($0.28)")).toBeInTheDocument());
+
+    fireEvent.change(screen.getByPlaceholderText(/Message Pip/i), { target: { value: "Ping" } });
+    fireEvent.submit(screen.getByPlaceholderText(/Message Pip/i).closest("form")!);
+
+    await waitFor(() => expect(screen.getByText("Hivra credits ready ($0.27)")).toBeInTheDocument());
+  });
+
+  it("supports Personal One bubble colors, instant-reply toggle, plus menu, and docked approval cards", async () => {
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/lite-agents/me") {
+        return jsonResponse({
+          agents: [{ id: AGENT_ID, name: "Pip", createdAt: "2026-12-01T00:00:00Z" }],
+          allowance: { day: "2026-12-02", used: 0, limit: 20 },
+          limits: { maxAgents: 5, maxSessions: 256 },
+          modelsConfigured: true,
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}` && method === "GET") {
+        return jsonResponse({
+          agent: {
+            id: AGENT_ID,
+            name: "Pip",
+            persona: "Warm and direct.",
+            usesOwnKey: false,
+            ownKeyModel: null,
+            sharedMemoryConnected: true,
+            sharedMemoryBackend: "hivra_pg",
+            channels: { telegramConnected: false, whatsappConnected: false, discordConnected: false, webhookConnected: false },
+            notes: [],
+            sessions: [{ id: SESSION_ID, title: "Morning chat", updatedAt: "2026-12-02T00:00:00Z" }],
+          },
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/tasks`) {
+        return jsonResponse({
+          tasks: [
+            {
+              id: "task-1",
+              sessionId: SESSION_ID,
+              title: "Run uname -a on Mac",
+              status: "awaiting_approval",
+              approvalSummary: "Approve command on Ash Mac",
+              result: null,
+            },
+          ],
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/schedules`) return jsonResponse({ schedules: [], usedToday: 0, dailyLimit: 3 });
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/sessions/${SESSION_ID}`) return jsonResponse({ messages: [] });
+      return jsonResponse({ ok: true });
+    }) as typeof fetch;
+
+    render(<LiteAgentApp />);
+    await waitFor(() => expect(screen.getByText("Run uname -a on Mac")).toBeInTheDocument());
+    expect(screen.getByRole("button", { name: /Approve/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Deny/i })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Attach or quick actions/i }));
+    expect(screen.getByRole("menuitem", { name: /Add photos or images/i })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /Attach files/i })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /Name and bubbles/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("menuitem", { name: /Name and bubbles/i }));
+
+    fireEvent.click(screen.getByRole("radio", { name: "Purple" }));
+    expect(screen.getByRole("radio", { name: "Purple" })).toHaveAttribute("aria-checked", "true");
+    const instantSwitch = screen.getByRole("switch", { name: /Send replies all at once/i });
+    fireEvent.click(instantSwitch);
+    expect(instantSwitch).toHaveAttribute("aria-checked", "true");
+    expect(JSON.parse(window.localStorage.getItem(`hivra.liteAgent.prefs.${AGENT_ID}`) || "{}")).toEqual({
+      accent: "purple",
+      instantReplies: true,
+    });
+
+    // Clicking Approve locks and posts task approval
+    fireEvent.click(screen.getByRole("button", { name: /Approve/i }));
+    await waitFor(() => expect(global.fetch).toHaveBeenCalledWith(
+      `/api/lite-agents/agents/${AGENT_ID}/tasks/task-1/approve`,
+      expect.objectContaining({ method: "POST" }),
+    ));
+  });
+
+  it("preserves compute targets across PATCH saves and preserves secret inputs when a save fails", async () => {
+    let savedName = "Pip";
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/lite-agents/me") {
+        return jsonResponse({
+          agents: [{ id: AGENT_ID, name: savedName, createdAt: "2026-12-01T00:00:00Z" }],
+          allowance: { day: "2026-12-02", used: 0, limit: 20 },
+          limits: { maxAgents: 5, maxSessions: 256 },
+          modelsConfigured: true,
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}` && method === "GET") {
+        return jsonResponse({
+          agent: {
+            id: AGENT_ID,
+            name: savedName,
+            persona: "Warm.",
+            usesOwnKey: false,
+            ownKeyModel: null,
+            sharedMemoryConnected: true,
+            sharedMemoryBackend: "gbrain",
+            compute: {
+              canUseHomeComputer: true,
+              canUseCloudSandbox: true,
+              targets: [{ id: "cmp-1", kind: "home_computer", name: "Ash Mac", online: true }],
+            },
+            channels: { telegramConnected: false, whatsappConnected: false, discordConnected: false, webhookConnected: false },
+            notes: [],
+            sessions: [{ id: SESSION_ID, title: "Morning chat", updatedAt: "2026-12-02T00:00:00Z" }],
+          },
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}` && method === "PATCH") {
+        const body = JSON.parse(String(init?.body ?? "{}"));
+        if (body.telegram) {
+          return jsonResponse({ error: "worker_unreachable" }, 502);
+        }
+        savedName = body.name ?? savedName;
+        // Worker PATCH response does not carry compute enrichment
+        return jsonResponse({
+          agent: {
+            id: AGENT_ID,
+            name: savedName,
+            persona: body.persona ?? "Warm.",
+            usesOwnKey: false,
+            ownKeyModel: null,
+            channels: { telegramConnected: false, whatsappConnected: false, discordConnected: false, webhookConnected: false },
+            notes: [],
+            sessions: [{ id: SESSION_ID, title: "Morning chat", updatedAt: "2026-12-02T00:00:00Z" }],
+          },
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/tasks`) return jsonResponse({ tasks: [] });
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/schedules`) return jsonResponse({ schedules: [], usedToday: 0, dailyLimit: 3 });
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/sessions/${SESSION_ID}`) return jsonResponse({ messages: [] });
+      return jsonResponse({ ok: true });
+    }) as typeof fetch;
+
+    render(<LiteAgentApp />);
+    await waitFor(() => expect(screen.getByText("1 computer ready")).toBeInTheDocument());
+
+    // Rename agent via PATCH -> compute target must survive refresh
+    fireEvent.click(screen.getByRole("button", { name: /^Settings$/i }));
+    fireEvent.change(screen.getByLabelText(/^Name$/i), { target: { value: "Nova" } });
+    fireEvent.click(screen.getByRole("button", { name: /Save changes/i }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Nova" })).toBeInTheDocument());
+    expect(screen.getByText("1 computer ready")).toBeInTheDocument();
+
+    // Failed Telegram save must NOT wipe entered token/secret
+    fireEvent.click(screen.getByRole("tab", { name: /Channels/i }));
+    const tokenInput = screen.getByPlaceholderText(/Paste BotFather token/i) as HTMLInputElement;
+    fireEvent.change(tokenInput, { target: { value: "123456:test-token" } });
+    fireEvent.click(screen.getByRole("button", { name: /Connect Telegram/i }));
+    await waitFor(() => expect(screen.getByText(/Couldn't reach your agent/i)).toBeInTheDocument());
+    expect(tokenInput.value).toBe("123456:test-token");
+  });
+
+  it("shows cloud computers in Connect, surfaces Approve immediately after send, and refreshes chat when approved task finishes", async () => {
+    let taskState: "none" | "awaiting_approval" | "running" | "completed" = "none";
+    let pollCount = 0;
+
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/lite-agents/me") {
+        return jsonResponse({
+          agents: [{ id: AGENT_ID, name: "Pip", createdAt: "2026-12-01T00:00:00Z" }],
+          allowance: { day: "2026-12-02", used: 0, limit: 20 },
+          limits: { maxAgents: 5, maxSessions: 256 },
+          modelsConfigured: true,
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}` && method === "GET") {
+        return jsonResponse({
+          agent: {
+            id: AGENT_ID,
+            name: "Pip",
+            persona: "Warm and direct.",
+            usesOwnKey: false,
+            ownKeyModel: null,
+            sharedMemoryConnected: false,
+            sharedMemoryBackend: null,
+            compute: {
+              canUseHomeComputer: true,
+              canUseCloudSandbox: true,
+              targets: [
+                { id: "44444444-4444-4444-8444-444444444444", kind: "cloud_computer", name: "Linux Box", label: "Linux computer", online: true, status: "running" },
+                { id: "33333333-3333-4333-8333-333333333333", kind: "home_computer", name: "Ash Mac", label: "Home computer", online: true, status: "online" },
+              ],
+            },
+            channels: { telegramConnected: false, whatsappConnected: false, discordConnected: false, webhookConnected: false },
+            notes: [],
+            sessions: [{ id: SESSION_ID, title: "Morning chat", updatedAt: "2026-12-02T00:00:00Z" }],
+          },
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/sessions/${SESSION_ID}/messages` && method === "POST") {
+        taskState = "awaiting_approval";
+        return jsonResponse({
+          reply: { id: 2, role: "assistant", content: "Waiting on Approve.", bubbles: ["Waiting on Approve."], createdAt: "2026-12-02T00:01:00Z" },
+          allowance: null,
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/tasks/task-1/approve` && method === "POST") {
+        taskState = "running";
+        return jsonResponse({ task: { id: "task-1", status: "running" } });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/tasks`) {
+        if (taskState === "running") {
+          pollCount += 1;
+          if (pollCount >= 2) taskState = "completed";
+        }
+        return jsonResponse({
+          tasks:
+            taskState === "none"
+              ? []
+              : [
+                  {
+                    id: "task-1",
+                    sessionId: SESSION_ID,
+                    title: "Run hostname",
+                    status: taskState,
+                    approvalSummary: "Run on your computer: hostname",
+                    result: taskState === "completed" ? "ash-mac.local" : null,
+                  },
+                ],
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/schedules`) {
+        return jsonResponse({ schedules: [], usedToday: 0, dailyLimit: 20 });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/sessions/${SESSION_ID}`) {
+        return jsonResponse({
+          messages:
+            taskState === "completed"
+              ? [
+                  { id: 1, role: "user", content: "Run hostname" },
+                  { id: 2, role: "assistant", content: "Waiting on Approve." },
+                  { id: 3, role: "assistant", content: "Ran Run hostname (exit 0)\n\nash-mac.local", bubbles: ["Ran Run hostname (exit 0)", "ash-mac.local"] },
+                ]
+              : [],
+        });
+      }
+      return jsonResponse({ ok: true });
+    }) as typeof fetch;
+
+    render(<LiteAgentApp />);
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Connect$/i })).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole("button", { name: /^Connect$/i }));
+    expect(screen.getByText("Linux Box")).toBeInTheDocument();
+    expect(screen.getByText(/\(Linux computer\)/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Launch cloud computer/i })).toHaveAttribute(
+      "href",
+      "/dashboard/launch?kind=computer&start=1",
+    );
+
+    fireEvent.change(screen.getByPlaceholderText(/Message Pip/i), { target: { value: "Run hostname" } });
+    fireEvent.submit(screen.getByPlaceholderText(/Message Pip/i).closest("form")!);
+
+    await waitFor(() => expect(screen.getByRole("button", { name: /Approve/i })).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole("button", { name: /Approve/i }));
+    await waitFor(() => expect(screen.getByText("ash-mac.local")).toBeInTheDocument(), { timeout: 5000 });
+  }, 15_000);
+
+  it("prevents duplicate blank chats, deduplicates check-in presets, protects delete with name confirmation, and opens compute modal when no computer is connected", async () => {
+    let sessionPosts = 0;
+    let schedulePosts = 0;
+    let scheduleDeletes = 0;
+    let agentDeletes = 0;
+    const schedulesList: Array<{ id: string; title: string; prompt: string; intervalMinutes: number; channel: string; enabled: boolean; nextRunAt: number; lastRunAt: null }> = [];
+
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/lite-agents/me") {
+        return jsonResponse({
+          agents: [{ id: AGENT_ID, name: "Pip", createdAt: "2026-12-01T00:00:00Z" }],
+          allowance: { day: "2026-12-02", used: 0, limit: 20 },
+          limits: { maxAgents: 1, maxSessions: 256 },
+          modelsConfigured: true,
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}` && method === "GET") {
+        return jsonResponse({
+          agent: {
+            id: AGENT_ID,
+            name: "Pip",
+            persona: "Warm.",
+            usesOwnKey: false,
+            ownKeyModel: null,
+            compute: { canUseHomeComputer: false, canUseCloudSandbox: true, targets: [] },
+            channels: { telegramConnected: false, whatsappConnected: false, discordConnected: false, webhookConnected: false },
+            notes: [],
+            sessions: [{ id: SESSION_ID, title: "New chat", updatedAt: "2026-12-02T00:00:00Z" }],
+          },
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}` && method === "DELETE") {
+        agentDeletes += 1;
+        return jsonResponse({ deleted: true });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/sessions` && method === "POST") {
+        sessionPosts += 1;
+        return jsonResponse({ session: { id: "new-sess" } }, 201);
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/schedules` && method === "GET") {
+        return jsonResponse({ schedules: schedulesList, usedToday: 0, dailyLimit: 3 });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/schedules` && method === "POST") {
+        schedulePosts += 1;
+        const body = JSON.parse(String(init?.body ?? "{}"));
+        const item = { id: `sched-${schedulePosts}`, ...body, enabled: true, nextRunAt: Date.now() + 60_000, lastRunAt: null };
+        schedulesList.push(item);
+        return jsonResponse({ schedule: item }, 201);
+      }
+      if (url.startsWith(`/api/lite-agents/agents/${AGENT_ID}/schedules/`) && method === "DELETE") {
+        scheduleDeletes += 1;
+        schedulesList.splice(0, schedulesList.length);
+        return jsonResponse({ deleted: true });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/tasks`) return jsonResponse({ tasks: [] });
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/sessions/${SESSION_ID}`) return jsonResponse({ messages: [] });
+      return jsonResponse({ ok: true });
+    }) as typeof fetch;
+
+    render(<LiteAgentApp />);
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Pip" })).toBeInTheDocument());
+
+    // 1. Clicking "+ New chat" while already on an empty chat does NOT create a blank duplicate
+    fireEvent.click(screen.getAllByRole("button", { name: /New chat/i })[0]);
+    expect(sessionPosts).toBe(0);
+
+    // 2. Clicking "+ New agent" at 1/1 plan cap opens the Agent Limit modal
+    fireEvent.click(screen.getByRole("button", { name: /New agent/i }));
+    expect(screen.getByText("Agent limit reached (1/1)")).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: /^Close$/i })[0]);
+
+    // 3. "Give it a computer" is visible when 0 computers are connected and opens the Compute modal
+    fireEvent.click(screen.getByRole("button", { name: /Give it a computer/i }));
+    expect(screen.getByText(/Give Pip a computer or sandbox/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Spin up cloud sandbox/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Close computer options/i }));
+
+    // 4. Check-ins preset deduplication + 2-step delete confirmation
+    fireEvent.click(screen.getByRole("button", { name: /^Check-ins$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Morning brief/i }));
+    await waitFor(() => expect(schedulePosts).toBe(1));
+    await waitFor(() => expect(screen.getByRole("button", { name: /Morning brief · Added/i })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: /Morning brief · Added/i }));
+    expect(schedulePosts).toBe(1);
+
+    fireEvent.click(screen.getByRole("button", { name: /Delete Morning brief/i }));
+    expect(scheduleDeletes).toBe(0);
+    fireEvent.click(screen.getByRole("button", { name: /Confirm delete/i }));
+    await waitFor(() => expect(scheduleDeletes).toBe(1));
+
+    // 5. Protected agent deletion requires typing agent name before enabling Delete button
+    fireEvent.click(screen.getByRole("tab", { name: /^Agent$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Delete this agent/i }));
+    const confirmDeleteBtn = screen.getByRole("button", { name: /^Delete Pip$/i });
+    expect(confirmDeleteBtn).toBeDisabled();
+    fireEvent.change(screen.getByPlaceholderText("Pip"), { target: { value: "Pip" } });
+    expect(confirmDeleteBtn).not.toBeDisabled();
+    fireEvent.click(confirmDeleteBtn);
+    await waitFor(() => expect(agentDeletes).toBe(1));
+  }, 15_000);
+
+  it("lets users switch personality vibe in Settings without overwriting custom instructions", async () => {
+    const patchBodies: Array<Record<string, unknown>> = [];
+    let currentVibe = "sharp_friend";
+
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/lite-agents/me") {
+        return jsonResponse({
+          agents: [{ id: AGENT_ID, name: "Pip", createdAt: "2026-12-02T00:00:00Z" }],
+          allowance: { day: "2026-12-02", used: 0, limit: 20 },
+          limits: { maxAgents: 5, maxSessions: 256 },
+          modelsConfigured: true,
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}` && method === "GET") {
+        return jsonResponse({
+          agent: {
+            id: AGENT_ID,
+            name: "Pip",
+            vibe: currentVibe,
+            persona: "Track my launch checklist.",
+            usesOwnKey: false,
+            ownKeyModel: null,
+            channels: { telegramConnected: false, whatsappConnected: false, discordConnected: false, webhookConnected: false },
+            notes: [],
+            sessions: [{ id: SESSION_ID, title: "New chat", updatedAt: "2026-12-02T00:00:00Z" }],
+          },
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}` && method === "PATCH") {
+        const body = JSON.parse(String(init?.body ?? "{}"));
+        patchBodies.push(body);
+        if (typeof body.vibe === "string") currentVibe = body.vibe;
+        return jsonResponse({
+          agent: {
+            id: AGENT_ID,
+            name: "Pip",
+            vibe: currentVibe,
+            persona: "Track my launch checklist.",
+            usesOwnKey: false,
+            ownKeyModel: null,
+            channels: { telegramConnected: false, whatsappConnected: false, discordConnected: false, webhookConnected: false },
+            notes: [],
+            sessions: [{ id: SESSION_ID, title: "New chat", updatedAt: "2026-12-02T00:00:00Z" }],
+          },
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/tasks`) return jsonResponse({ tasks: [] });
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/schedules`) return jsonResponse({ schedules: [], usedToday: 0, dailyLimit: 3 });
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/sessions/${SESSION_ID}`) return jsonResponse({ messages: [] });
+      return jsonResponse({ ok: true });
+    }) as typeof fetch;
+
+    render(<LiteAgentApp />);
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Pip" })).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole("button", { name: /Name and bubbles/i }));
+    const brutalRadio = await screen.findByRole("radio", { name: /Brutally honest/i });
+    expect(brutalRadio).toHaveAttribute("aria-checked", "false");
+    fireEvent.click(brutalRadio);
+
+    await waitFor(() => expect(patchBodies).toContainEqual({ vibe: "brutally_honest" }));
+    expect(screen.getByDisplayValue("Track my launch checklist.")).toBeInTheDocument();
+  }, 15_000);
+
+  it("rolls back vibe on PATCH failure and preserves unsaved extra instructions when vibe succeeds", async () => {
+    let failNextPatch = true;
+    let currentVibe = "sharp_friend";
+
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/lite-agents/me") {
+        return jsonResponse({
+          agents: [{ id: AGENT_ID, name: "Pip", createdAt: "2026-12-02T00:00:00Z" }],
+          allowance: { day: "2026-12-02", used: 0, limit: 20 },
+          limits: { maxAgents: 5, maxSessions: 256 },
+          modelsConfigured: true,
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}` && method === "GET") {
+        return jsonResponse({
+          agent: {
+            id: AGENT_ID,
+            name: "Pip",
+            vibe: currentVibe,
+            persona: "Original notes.",
+            usesOwnKey: false,
+            ownKeyModel: null,
+            channels: { telegramConnected: false, whatsappConnected: false, discordConnected: false, webhookConnected: false },
+            notes: [],
+            sessions: [{ id: SESSION_ID, title: "New chat", updatedAt: "2026-12-02T00:00:00Z" }],
+          },
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}` && method === "PATCH") {
+        if (failNextPatch) {
+          failNextPatch = false;
+          return jsonResponse({ error: "worker_unreachable" }, 502);
+        }
+        const body = JSON.parse(String(init?.body ?? "{}"));
+        if (typeof body.vibe === "string") currentVibe = body.vibe;
+        return jsonResponse({
+          agent: {
+            id: AGENT_ID,
+            name: "Pip",
+            vibe: currentVibe,
+            persona: "Original notes.",
+            usesOwnKey: false,
+            ownKeyModel: null,
+            channels: { telegramConnected: false, whatsappConnected: false, discordConnected: false, webhookConnected: false },
+            notes: [],
+            sessions: [{ id: SESSION_ID, title: "New chat", updatedAt: "2026-12-02T00:00:00Z" }],
+          },
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/tasks`) return jsonResponse({ tasks: [] });
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/schedules`) return jsonResponse({ schedules: [], usedToday: 0, dailyLimit: 3 });
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/sessions/${SESSION_ID}`) return jsonResponse({ messages: [] });
+      return jsonResponse({ ok: true });
+    }) as typeof fetch;
+
+    render(<LiteAgentApp />);
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Pip" })).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole("button", { name: /Name and bubbles/i }));
+    const notesBox = await screen.findByDisplayValue("Original notes.");
+    fireEvent.change(notesBox, { target: { value: "Unsaved draft notes" } });
+
+    // First click fails PATCH -> should roll back selection to Sharp friend
+    const playfulRadio = screen.getByRole("radio", { name: /Dry & playful/i });
+    fireEvent.click(playfulRadio);
+    await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
+    expect(screen.getByRole("radio", { name: /Sharp friend/i })).toHaveAttribute("aria-checked", "true");
+
+    // Second click succeeds -> vibe updates AND unsaved draft notes remain untouched
+    fireEvent.click(playfulRadio);
+    await waitFor(() => expect(playfulRadio).toHaveAttribute("aria-checked", "true"));
+    expect(screen.getByDisplayValue("Unsaved draft notes")).toBeInTheDocument();
+  }, 15_000);
+
+  it("delivers finished background worker messages even when runningTaskKey clears immediately", async () => {
+    jest.useFakeTimers();
+    try {
+      let taskStatus: "running" | "completed" = "running";
+      let sessionMessages = [
+        { id: 1, role: "user", content: "Compare top 5 Postgres hosts" },
+        { id: 2, role: "assistant", content: "Sent a worker out to pull pricing." },
+      ];
+
+      global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        const method = (init?.method ?? "GET").toUpperCase();
+        if (url === "/api/lite-agents/me") {
+          return jsonResponse({
+            agents: [{ id: AGENT_ID, name: "Pip", createdAt: "2026-12-02T00:00:00Z" }],
+            allowance: { day: "2026-12-02", used: 1, limit: 20 },
+            limits: { maxAgents: 5, maxSessions: 256 },
+            modelsConfigured: true,
+          });
+        }
+        if (url === `/api/lite-agents/agents/${AGENT_ID}` && method === "GET") {
+          return jsonResponse({
+            agent: {
+              id: AGENT_ID,
+              name: "Pip",
+              vibe: "sharp_friend",
+              persona: "",
+              usesOwnKey: false,
+              ownKeyModel: null,
+              channels: { telegramConnected: false, whatsappConnected: false, discordConnected: false, webhookConnected: false },
+              notes: [],
+              sessions: [{ id: SESSION_ID, title: "Postgres hosts", updatedAt: "2026-12-02T00:00:00Z" }],
+            },
+          });
+        }
+        if (url === `/api/lite-agents/agents/${AGENT_ID}/tasks`) {
+          const current = taskStatus;
+          if (taskStatus === "running") {
+            // Next poll transitions to completed
+            taskStatus = "completed";
+            sessionMessages = [
+              ...sessionMessages,
+              { id: 3, role: "assistant", content: "Got the Postgres pricing back. Neon and Supabase lead." },
+            ];
+          }
+          return jsonResponse({
+            tasks: [{ id: "task-bg-1", sessionId: SESSION_ID, title: "Compare Postgres hosts", status: current, approvalSummary: null, result: null }],
+          });
+        }
+        if (url === `/api/lite-agents/agents/${AGENT_ID}/schedules`) return jsonResponse({ schedules: [], usedToday: 0, dailyLimit: 3 });
+        if (url === `/api/lite-agents/agents/${AGENT_ID}/sessions/${SESSION_ID}`) {
+          return jsonResponse({ messages: sessionMessages });
+        }
+        return jsonResponse({ ok: true });
+      }) as typeof fetch;
+
+      render(<LiteAgentApp />);
+      jest.advanceTimersByTime(50);
+      await waitFor(() => expect(screen.getByText(/Worker running in the background · keep chatting/i)).toBeInTheDocument());
+
+      // Trigger the 1500ms background poll: task transitions running -> completed (runningTaskKey becomes "")
+      jest.advanceTimersByTime(1600);
+      await waitFor(() =>
+        expect(screen.getByText(/Got the Postgres pricing back/i)).toBeInTheDocument(),
+      );
+    } finally {
+      jest.useRealTimers();
+    }
+  }, 15_000);
+
+  it("supports Custom / Blank vibe, Venice frontier model picker, and Sign in with ChatGPT GPT-6.2 flow", async () => {
+    const patchBodies: Array<Record<string, unknown>> = [];
+    let currentAgent: Record<string, unknown> = {
+      id: AGENT_ID,
+      name: "Pip",
+      vibe: "sharp_friend",
+      persona: "",
+      usesOwnKey: false,
+      ownKeyModel: null,
+      modelProvider: "managed",
+      preferredModel: null,
+      channels: { telegramConnected: false, whatsappConnected: false, discordConnected: false, webhookConnected: false },
+      notes: [],
+      sessions: [{ id: SESSION_ID, title: "Morning chat", updatedAt: "2026-12-03T00:00:00Z" }],
+    };
+
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/lite-agents/me") {
+        return jsonResponse({
+          agents: [{ id: AGENT_ID, name: "Pip", createdAt: "2026-12-03T00:00:00Z" }],
+          allowance: { day: "2026-12-03", used: 0, limit: 20 },
+          limits: { maxAgents: 5, maxSessions: 256 },
+          modelsConfigured: true,
+          entitlement: {
+            tier: "paid",
+            maxAgents: 5,
+            dailyCronQuota: 20,
+            veniceBoostActive: false,
+            managedVeniceAvailableMicroUsd: 5_000_000,
+            starterAllowance: { claimed: false, remainingMicroUsd: 0 },
+          },
+        });
+      }
+      if (url === "/api/lite-agents/models") {
+        return jsonResponse({
+          managedDefaultModel: "deepseek-v4-1-flash",
+          managedModels: [
+            {
+              id: "deepseek-v4-1-flash",
+              label: "DeepSeek V4.1 Flash",
+              group: "starter",
+              starterIncluded: true,
+              inputUsdPerMillion: 0.15,
+              outputUsdPerMillion: 0.6,
+              contextWindow: 131072,
+              privacy: "private",
+            },
+            {
+              id: "claude-sonnet-4-6",
+              label: "Claude Sonnet 4.6",
+              group: "frontier",
+              starterIncluded: false,
+              inputUsdPerMillion: 3.75,
+              outputUsdPerMillion: 18.75,
+              contextWindow: 200000,
+              privacy: "anonymized",
+            },
+          ],
+          codex: {
+            connected: false,
+            defaultModel: "gpt-6.2-sol",
+            models: [
+              { id: "gpt-6.2-sol", label: "GPT-6.2 Sol", badge: "Default" },
+              { id: "gpt-6.2-astra", label: "GPT-6.2 Astra", badge: "Flagship" },
+            ],
+            source: "curated",
+          },
+        });
+      }
+      if (url === "/api/lite-agents/chatgpt-auth/start" && method === "POST") {
+        return jsonResponse({
+          verificationUrl: "https://auth.openai.com/codex/device",
+          userCode: "HVR-6200",
+          stateToken: "signed-state-1",
+          intervalSeconds: 3,
+          expiresInSeconds: 900,
+        });
+      }
+      if (url === "/api/lite-agents/chatgpt-auth/poll" && method === "POST") {
+        return jsonResponse({
+          status: "connected",
+          defaultModel: "gpt-6.2-sol",
+          models: [
+            { id: "gpt-6.2-sol", label: "GPT-6.2 Sol", badge: "Default" },
+            { id: "gpt-6.2-astra", label: "GPT-6.2 Astra", badge: "Flagship" },
+          ],
+          source: "live",
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}` && method === "GET") {
+        return jsonResponse({ agent: currentAgent });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}` && method === "PATCH") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        patchBodies.push(body);
+        currentAgent = {
+          ...currentAgent,
+          ...(body.vibe ? { vibe: body.vibe } : {}),
+          ...(body.modelProvider ? { modelProvider: body.modelProvider } : {}),
+          ...("preferredModel" in body ? { preferredModel: body.preferredModel } : {}),
+        };
+        return jsonResponse({ agent: currentAgent });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/tasks`) return jsonResponse({ tasks: [] });
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/schedules`) return jsonResponse({ schedules: [], usedToday: 0, dailyLimit: 20 });
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/sessions/${SESSION_ID}`) return jsonResponse({ messages: [] });
+      return jsonResponse({ ok: true });
+    }) as typeof fetch;
+
+    render(<LiteAgentApp />);
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Settings$/i })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: /^Settings$/i }));
+
+    // 1. Select Custom / Blank vibe
+    const customVibeRadio = await screen.findByRole("radio", { name: /Custom \/ Blank/i });
+    fireEvent.click(customVibeRadio);
+    await waitFor(() => expect(patchBodies).toContainEqual({ vibe: "custom" }));
+
+    // 2. Open Credits/Model tab and select Claude Sonnet 4.6
+    fireEvent.click(screen.getByRole("tab", { name: /Credits/i }));
+    const cloudSelect = await screen.findByLabelText(/Hivra Cloud model/i);
+    await waitFor(() => expect(cloudSelect).not.toBeDisabled());
+    fireEvent.change(cloudSelect, { target: { value: "claude-sonnet-4-6" } });
+    await waitFor(() =>
+      expect(patchBodies).toContainEqual({
+        ownKey: null,
+        modelProvider: "managed",
+        preferredModel: "claude-sonnet-4-6",
+      }),
+    );
+
+    // 3. Switch to ChatGPT and start Sign in with ChatGPT device flow
+    fireEvent.click(screen.getByRole("tab", { name: /^ChatGPT$/i }));
+    const signInBtn = await screen.findByRole("button", { name: /Sign in with ChatGPT/i });
+    fireEvent.click(signInBtn);
+    await waitFor(() => expect(screen.getByText("HVR-6200")).toBeInTheDocument());
+    expect(screen.getByRole("link", { name: /Open OpenAI sign-in/i })).toHaveAttribute(
+      "href",
+      "https://auth.openai.com/codex/device",
+    );
+  });
+
+  it("handles Session expired -> Reconnect -> Cancel -> Remove expired session cleanly", async () => {
+    let deleteCount = 0;
+    const patchBodies: Array<Record<string, unknown>> = [];
+    let currentAgent: Record<string, unknown> = {
+      id: AGENT_ID,
+      name: "Pip",
+      vibe: "sharp_friend",
+      persona: "",
+      usesOwnKey: false,
+      ownKeyModel: null,
+      modelProvider: "codex",
+      preferredModel: "gpt-6.2-astra",
+      channels: { telegramConnected: false, whatsappConnected: false, discordConnected: false, webhookConnected: false },
+      notes: [],
+      sessions: [{ id: SESSION_ID, title: "Morning chat", updatedAt: "2026-12-03T00:00:00Z" }],
+    };
+
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/lite-agents/me") {
+        return jsonResponse({
+          agents: [{ id: AGENT_ID, name: "Pip", createdAt: "2026-12-03T00:00:00Z" }],
+          allowance: { day: "2026-12-03", used: 0, limit: 20 },
+          limits: { maxAgents: 5, maxSessions: 256 },
+          modelsConfigured: true,
+        });
+      }
+      if (url === "/api/lite-agents/models") {
+        return jsonResponse({
+          managedDefaultModel: "deepseek-v4-1-flash",
+          managedModels: [],
+          codex: {
+            connected: false,
+            needsReconnect: true,
+            defaultModel: "gpt-6.2-sol",
+            models: [
+              { id: "gpt-6.2-sol", label: "GPT-6.2 Sol", badge: "Default" },
+              { id: "gpt-6.2-astra", label: "GPT-6.2 Astra", badge: "Flagship" },
+            ],
+            source: "curated",
+          },
+        });
+      }
+      if (url === "/api/lite-agents/chatgpt-auth/start" && method === "POST") {
+        return jsonResponse({
+          verificationUrl: "https://auth.openai.com/codex/device",
+          userCode: "RECON-6200",
+          stateToken: "signed-state-reconnect",
+          intervalSeconds: 5,
+          expiresInSeconds: 900,
+        });
+      }
+      if (url === "/api/lite-agents/chatgpt-auth" && method === "DELETE") {
+        deleteCount += 1;
+        return jsonResponse({ disconnected: true });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}` && method === "GET") {
+        return jsonResponse({ agent: currentAgent });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}` && method === "PATCH") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        patchBodies.push(body);
+        currentAgent = {
+          ...currentAgent,
+          ...(body.modelProvider ? { modelProvider: body.modelProvider } : {}),
+          ...("preferredModel" in body ? { preferredModel: body.preferredModel } : {}),
+        };
+        return jsonResponse({ agent: currentAgent });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/tasks`) return jsonResponse({ tasks: [] });
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/schedules`) return jsonResponse({ schedules: [], usedToday: 0, dailyLimit: 20 });
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/sessions/${SESSION_ID}`) return jsonResponse({ messages: [] });
+      return jsonResponse({ ok: true });
+    }) as typeof fetch;
+
+    render(<LiteAgentApp />);
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Settings$/i })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: /^Settings$/i }));
+    fireEvent.click(screen.getByRole("tab", { name: /Credits/i }));
+
+    expect(await screen.findAllByText("Session expired")).toHaveLength(1);
+    const reconnectBtn = await screen.findByRole("button", { name: /Reconnect with ChatGPT/i });
+    fireEvent.click(reconnectBtn);
+    await waitFor(() => expect(screen.getByText("RECON-6200")).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole("button", { name: /^Cancel$/i }));
+    const removeBtn = await screen.findByRole("button", { name: /Remove expired session/i });
+    fireEvent.click(removeBtn);
+
+    await waitFor(() => expect(deleteCount).toBe(1));
+    await waitFor(() =>
+      expect(patchBodies).toContainEqual({ modelProvider: "managed", preferredModel: null }),
+    );
+  });
+
+  it("renders Dot-style quick replies, inline PostHog connect card, BYO Composio onboarding, and Proactive mode toggle", async () => {
+    const sentMessages: string[] = [];
+    const patchBodies: Array<Record<string, unknown>> = [];
+    let hasComposioKey = false;
+
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/lite-agents/me") {
+        return jsonResponse({
+          agents: [{ id: AGENT_ID, name: "Pip", createdAt: "2026-12-03T00:00:00Z" }],
+          allowance: { day: "2026-12-03", used: 0, limit: 20 },
+          limits: { maxAgents: 5, maxSessions: 256 },
+          modelsConfigured: true,
+        });
+      }
+      if (url === "/api/account/composio/key" && method === "GET") {
+        return jsonResponse({ data: { enabled: true, hasKey: hasComposioKey, keyPreview: hasComposioKey ? "ck_...99" : null } });
+      }
+      if (url === "/api/account/composio/key" && method === "POST") {
+        hasComposioKey = true;
+        return jsonResponse({ data: { enabled: true, hasKey: true, keyPreview: "ck_...99" } });
+      }
+      if (url === "/api/account/composio/connected-apps") {
+        return jsonResponse({ data: { apps: [] } });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}` && method === "GET") {
+        return jsonResponse({
+          agent: {
+            id: AGENT_ID,
+            name: "Pip",
+            vibe: "sharp_friend",
+            persona: "",
+            usesOwnKey: false,
+            ownKeyModel: null,
+            proactiveMode: "on",
+            channels: { telegramConnected: false, whatsappConnected: false, discordConnected: false, webhookConnected: false },
+            notes: [],
+            sessions: [{ id: SESSION_ID, title: "Grant check", updatedAt: "2026-12-03T00:00:00Z" }],
+          },
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}` && method === "PATCH") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        patchBodies.push(body);
+        return jsonResponse({
+          agent: {
+            id: AGENT_ID,
+            name: "Pip",
+            vibe: "sharp_friend",
+            persona: "",
+            usesOwnKey: false,
+            ownKeyModel: null,
+            proactiveMode: body.proactiveMode ?? "on",
+            channels: { telegramConnected: false, whatsappConnected: false, discordConnected: false, webhookConnected: false },
+            notes: [],
+            sessions: [{ id: SESSION_ID, title: "Grant check", updatedAt: "2026-12-03T00:00:00Z" }],
+          },
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/sessions/${SESSION_ID}/messages` && method === "POST") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { content: string };
+        sentMessages.push(body.content);
+        return jsonResponse({
+          reply: { id: 3, role: "assistant", content: "Got it!", bubbles: ["Got it!"], createdAt: "2026-12-03T13:45:00Z" },
+          allowance: null,
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/sessions/${SESSION_ID}`) {
+        return jsonResponse({
+          messages: [
+            {
+              id: 1,
+              role: "assistant",
+              content: "Have you already attended an Enterprise drop-in?",
+              bubbles: ["Have you already attended an Enterprise drop-in?"],
+              actions: [
+                { type: "quick_replies", options: ["Yes, I've attended one", "No, not yet"] },
+                { type: "connect_app", slug: "posthog", label: "PostHog", status: "needs_composio_key", reason: "Check where new users drop off." },
+              ],
+              createdAt: "2026-12-03T13:44:00Z",
+            },
+          ],
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/tasks`) return jsonResponse({ tasks: [] });
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/schedules`) return jsonResponse({ schedules: [], usedToday: 0, dailyLimit: 20 });
+      return jsonResponse({ ok: true });
+    }) as typeof fetch;
+
+    render(<LiteAgentApp />);
+    const qrBtn = await screen.findByRole("button", { name: "Yes, I've attended one" });
+    expect(screen.getByText("PostHog")).toBeInTheDocument();
+
+    const connectButtons = screen.getAllByRole("button", { name: /^Connect$/i });
+    fireEvent.click(connectButtons[connectButtons.length - 1]);
+    expect(await screen.findByText(/Link your own Composio account once to connect PostHog/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: /Check-ins/i }));
+    const offRadio = await screen.findByRole("radio", { name: /^Off$/i });
+    fireEvent.click(offRadio);
+    await waitFor(() => expect(patchBodies).toContainEqual({ proactiveMode: "off" }));
+
+    fireEvent.click(qrBtn);
+    await waitFor(() => expect(sentMessages).toContain("Yes, I've attended one"));
+  });
+
+  it("supports live voice call, composer dictation, and durable task progress text", async () => {
+    const sentMessages: string[] = [];
+    const spokenTexts: string[] = [];
+    const createdRecognizers: MockSpeechRecognition[] = [];
+
+    class MockSpeechRecognition {
+      lang = "en-US";
+      continuous = false;
+      interimResults = false;
+      maxAlternatives = 1;
+      onstart: (() => void) | null = null;
+      onend: (() => void) | null = null;
+      onerror: ((e: unknown) => void) | null = null;
+      onresult: ((e: unknown) => void) | null = null;
+      stop = jest.fn(() => {
+        this.onend?.();
+      });
+      abort = jest.fn();
+      start = jest.fn(() => {
+        this.onstart?.();
+      });
+      constructor() {
+        createdRecognizers.push(this);
+      }
+    }
+
+    const origSpeechRec = (window as unknown as Record<string, unknown>).SpeechRecognition;
+    const origSpeechSynth = window.speechSynthesis;
+    const origUtterance = (globalThis as unknown as Record<string, unknown>).SpeechSynthesisUtterance;
+
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/lite-agents/me") {
+        return jsonResponse({
+          agents: [{ id: AGENT_ID, name: "Pip", createdAt: "2026-12-01T00:00:00Z" }],
+          allowance: { day: "2026-12-03", used: 0, limit: 20 },
+          limits: { maxAgents: 5, maxSessions: 20 },
+          modelsConfigured: true,
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}` && method === "GET") {
+        return jsonResponse({
+          agent: {
+            id: AGENT_ID,
+            name: "Pip",
+            vibe: "sharp_friend",
+            persona: "",
+            usesOwnKey: false,
+            ownKeyModel: null,
+            proactiveMode: "on",
+            channels: { telegramConnected: false, whatsappConnected: false, discordConnected: false, webhookConnected: false },
+            notes: [],
+            sessions: [{ id: SESSION_ID, title: "Voice test", updatedAt: "2026-12-03T00:00:00Z" }],
+          },
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/sessions/${SESSION_ID}/messages` && method === "POST") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { content: string };
+        sentMessages.push(body.content);
+        return jsonResponse({
+          reply: {
+            id: 9,
+            role: "assistant",
+            content: "On it, checking your inbox now.",
+            bubbles: ["On it, checking your inbox now."],
+            createdAt: "2026-12-03T14:00:00Z",
+          },
+          allowance: null,
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/sessions/${SESSION_ID}`) {
+        return jsonResponse({ messages: [] });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/tasks`) {
+        return jsonResponse({
+          tasks: [
+            {
+              id: "task-durable-1",
+              sessionId: SESSION_ID,
+              title: "Deep research",
+              status: "running",
+              approvalSummary: null,
+              progressText: "Step 6/24 · Continuing…",
+              result: null,
+            },
+          ],
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/schedules`) {
+        return jsonResponse({ schedules: [], usedToday: 0, dailyLimit: 20 });
+      }
+      return jsonResponse({ ok: true });
+    }) as typeof fetch;
+
+    try {
+      delete (window as unknown as Record<string, unknown>).SpeechRecognition;
+      delete (window as unknown as Record<string, unknown>).webkitSpeechRecognition;
+
+      render(<LiteAgentApp />);
+      expect(await screen.findByText(/Step 6\/24 · Continuing… · keep chatting/i)).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: /Start voice call/i }));
+      expect(await screen.findByText(/Browser voice unavailable/i)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: /End voice call/i }));
+      expect(screen.queryByRole("dialog", { name: /Live call with Pip/i })).not.toBeInTheDocument();
+
+      (window as unknown as Record<string, unknown>).SpeechRecognition = MockSpeechRecognition;
+      class MockUtterance {
+        text: string;
+        rate = 1;
+        pitch = 1;
+        voice: unknown = null;
+        onstart: (() => void) | null = null;
+        onend: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        constructor(text: string) {
+          this.text = text;
+        }
+      }
+      (globalThis as unknown as Record<string, unknown>).SpeechSynthesisUtterance = MockUtterance;
+      const cancelMock = jest.fn();
+      Object.defineProperty(window, "speechSynthesis", {
+        configurable: true,
+        value: {
+          cancel: cancelMock,
+          getVoices: () => [],
+          speak: (u: { text: string; onstart: (() => void) | null }) => {
+            spokenTexts.push(u.text);
+            u.onstart?.();
+          },
+        },
+      });
+
+      fireEvent.click(screen.getByRole("button", { name: /Start voice call/i }));
+      expect(await screen.findByText(/Listening… speak naturally/i)).toBeInTheDocument();
+      expect(createdRecognizers.length).toBeGreaterThan(0);
+
+      act(() => {
+        createdRecognizers[createdRecognizers.length - 1]?.onresult?.({
+          resultIndex: 0,
+          results: {
+            length: 1,
+            0: { isFinal: true, length: 1, 0: { transcript: "Check my emails", confidence: 0.98 } },
+          },
+        });
+      });
+
+      await waitFor(() => expect(sentMessages).toContain("Check my emails"));
+      await waitFor(() => expect(spokenTexts).toContain("On it, checking your inbox now."));
+      expect(await screen.findByRole("button", { name: /Interrupt and speak/i })).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: /End voice call/i }));
+      expect(cancelMock).toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole("button", { name: /Dictate message/i }));
+      act(() => {
+        createdRecognizers[createdRecognizers.length - 1]?.onresult?.({
+          resultIndex: 0,
+          results: {
+            length: 1,
+            0: { isFinal: true, length: 1, 0: { transcript: "Draft a launch note", confidence: 0.95 } },
+          },
+        });
+      });
+      expect(screen.getByPlaceholderText(/Message Pip/i)).toHaveValue("Draft a launch note");
+      fireEvent.click(screen.getByRole("button", { name: /Stop voice dictation/i }));
+    } finally {
+      if (origSpeechRec === undefined) delete (window as unknown as Record<string, unknown>).SpeechRecognition;
+      else (window as unknown as Record<string, unknown>).SpeechRecognition = origSpeechRec;
+      Object.defineProperty(window, "speechSynthesis", { configurable: true, value: origSpeechSynth });
+      if (origUtterance === undefined) delete (globalThis as unknown as Record<string, unknown>).SpeechSynthesisUtterance;
+      else (globalThis as unknown as Record<string, unknown>).SpeechSynthesisUtterance = origUtterance;
+    }
+  });
+});
