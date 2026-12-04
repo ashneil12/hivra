@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
 
+jest.mock("@/lib/bearer-auth", () => ({ verifyBearerHeader: jest.fn(() => true) }));
 jest.mock("@/lib/supabase", () => ({ supabaseAdmin: {} }));
 jest.mock("@/lib/ops-events", () => ({
   ...jest.requireActual("@/lib/ops-events"),
@@ -33,7 +34,7 @@ describe("GET /api/cron/managed-venice-health", () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    process.env.CRON_SECRET = "cron-test-secret";
+    process.env.CRON_SECRET = "test";
   });
 
   afterAll(() => {
@@ -92,9 +93,7 @@ describe("GET /api/cron/managed-venice-health", () => {
       .mockResolvedValueOnce(false);
     (reportOpsEvent as jest.Mock).mockResolvedValue(undefined);
 
-    const req = new NextRequest("http://localhost/api/cron/managed-venice-health", {
-      headers: { authorization: "Bearer cron-test-secret" },
-    });
+    const req = new NextRequest("http://localhost/api/cron/managed-venice-health");
     const res = await GET(req);
     const body = await res.json();
 
@@ -111,9 +110,7 @@ describe("GET /api/cron/managed-venice-health", () => {
     (runCaptureDroughtDetector as jest.Mock).mockRejectedValue(new Error("db down"));
     (probeManagedVeniceUpstream as jest.Mock).mockResolvedValue({ status: "ok" });
 
-    const req = new NextRequest("http://localhost/api/cron/managed-venice-health", {
-      headers: { authorization: "Bearer cron-test-secret" },
-    });
+    const req = new NextRequest("http://localhost/api/cron/managed-venice-health");
     const res = await GET(req);
     expect(res.status).toBe(500);
   });

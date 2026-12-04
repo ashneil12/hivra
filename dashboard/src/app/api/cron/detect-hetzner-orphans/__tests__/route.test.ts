@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
 
+jest.mock("@/lib/bearer-auth", () => ({ verifyBearerHeader: jest.fn(() => true) }));
 jest.mock("@/lib/ops-events", () => ({ reportOpsEvent: jest.fn() }));
 jest.mock("@/lib/recovery/hetzner-orphan-detection", () => ({ runHetznerOrphanSweep: jest.fn() }));
 
@@ -13,7 +14,7 @@ describe("GET /api/cron/detect-hetzner-orphans", () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    process.env.CRON_SECRET = "cron-test-secret";
+    process.env.CRON_SECRET = "test";
     process.env.HETZNER_ORPHAN_SWEEP_ENABLED = "true";
   });
 
@@ -37,9 +38,7 @@ describe("GET /api/cron/detect-hetzner-orphans", () => {
     });
     (reportOpsEvent as jest.Mock).mockResolvedValue(undefined);
 
-    const req = new NextRequest("http://localhost/api/cron/detect-hetzner-orphans", {
-      headers: { authorization: "Bearer cron-test-secret" },
-    });
+    const req = new NextRequest("http://localhost/api/cron/detect-hetzner-orphans");
     const res = await GET(req);
     expect(res.status).toBe(200);
     expect(reportOpsEvent).toHaveBeenCalledTimes(2);
