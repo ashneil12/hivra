@@ -420,6 +420,26 @@ struct AgentsExchangeRequest<'a> {
     label: &'a str,
 }
 
+#[derive(Deserialize)]
+struct CliTokenData {
+    token: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct CliTokenEnvelope {
+    data: Option<CliTokenData>,
+    token: Option<String>,
+}
+
+impl CliTokenEnvelope {
+    pub(crate) fn into_token(self) -> Option<String> {
+        self.data
+            .and_then(|d| d.token)
+            .or(self.token)
+            .filter(|s| !s.is_empty())
+    }
+}
+
 pub async fn connect_coding_agents_from_deep_link(
     link: AgentsConnectDeepLink,
     http: reqwest::Client,
@@ -439,14 +459,10 @@ pub async fn connect_coding_agents_from_deep_link(
     if !response.status().is_success() {
         return Err(format!("Connect code rejected ({})", response.status()));
     }
-    let body: serde_json::Value = response.json().await.map_err(|e| e.to_string())?;
-    let payload = body.get("data").unwrap_or(&body);
-    let token = payload
-        .get("token")
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| "Hub did not return a CLI hub token".to_string())?
-        .to_string();
+    let body: CliTokenEnvelope = response.json().await.map_err(|e| e.to_string())?;
+    let token = body
+        .into_token()
+        .ok_or_else(|| "Hub did not return a CLI hub token".to_string())?;
     let home = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .map(std::path::PathBuf::from)
@@ -1067,7 +1083,6 @@ impl HostModeManager {
             return Ok(self.status());
         }
 
-        let capabilities = collect_capabilities_cached(lid_closed);
         let mut guard = self.active.lock().unwrap();
         if guard.is_some() {
             drop(guard);
@@ -1075,40 +1090,49 @@ impl HostModeManager {
         }
 
         let pairing_code = generate_pairing_code();
-        let inhibit_child: Option<Child>;
-        let power_mode;
+        let (capabilities, inhibit_child, power_mode) = thread::scope(|scope| {
+            let caps_handle = scope.spawn(move || collect_capabilities_cached(lid_closed));
 
-        #[cfg(target_os = "windows")]
-        {
-            run_windows_powercfg_batch(windows_lid_closed_commands(lid_closed));
-            inhibit_child = None;
-            power_mode = if lid_closed {
-                "windows-lid-closed-ac".to_string()
-            } else {
-                "windows-keep-awake-ac".to_string()
-            };
-        }
-        #[cfg(target_os = "linux")]
-        {
-            let cmd = linux_inhibit_command(lid_closed);
-            inhibit_child = silent_command(cmd[0])
-                .args(&cmd[1..])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .ok();
-            power_mode = "linux-systemd-inhibit-lid".to_string();
-        }
-        #[cfg(not(any(target_os = "windows", target_os = "linux")))]
-        {
-            inhibit_child = silent_command("caffeinate")
-                .args(["-s", "-i"])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .ok();
-            power_mode = "macos-caffeinate-ac".to_string();
-        }
+            let inhibit_child: Option<Child>;
+            let power_mode: String;
+
+            #[cfg(target_os = "windows")]
+            {
+                run_windows_powercfg_batch(windows_lid_closed_commands(lid_closed));
+                inhibit_child = None;
+                power_mode = if lid_closed {
+                    "windows-lid-closed-ac".to_string()
+                } else {
+                    "windows-keep-awake-ac".to_string()
+                };
+            }
+            #[cfg(target_os = "linux")]
+            {
+                let cmd = linux_inhibit_command(lid_closed);
+                inhibit_child = silent_command(cmd[0])
+                    .args(&cmd[1..])
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .ok();
+                power_mode = "linux-systemd-inhibit-lid".to_string();
+            }
+            #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+            {
+                inhibit_child = silent_command("caffeinate")
+                    .args(["-s", "-i"])
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .ok();
+                power_mode = "macos-caffeinate-ac".to_string();
+            }
+
+            let caps = caps_handle
+                .join()
+                .unwrap_or_else(|_| collect_capabilities_cached(lid_closed));
+            (caps, inhibit_child, power_mode)
+        });
 
         let stop_flag = Arc::new(AtomicBool::new(false));
         let thread_stop = Arc::clone(&stop_flag);
@@ -1127,6 +1151,7 @@ impl HostModeManager {
 
         thread::spawn(move || {
             let mut buf = [0u8; 2048];
+            let mut payload_buf = Vec::with_capacity(512);
             while !thread_stop.load(Ordering::Acquire) {
                 match socket.recv_from(&mut buf) {
                     Ok((len, sender)) => {
@@ -1153,8 +1178,9 @@ impl HostModeManager {
                                     pairing_hint: &pairing_hint,
                                     capabilities: &capabilities,
                                 };
-                                if let Ok(payload) = serde_json::to_vec(&beacon) {
-                                    let _ = socket.send_to(&payload, sender);
+                                payload_buf.clear();
+                                if serde_json::to_writer(&mut payload_buf, &beacon).is_ok() {
+                                    let _ = socket.send_to(&payload_buf, sender);
                                 }
                             }
                         }
@@ -1256,17 +1282,13 @@ impl HostModeManager {
             return Err(format!("Hivra claim failed (HTTP {})", response.status().as_u16()));
         }
 
-        let body: serde_json::Value = response
+        let body: ClaimTokenEnvelope = response
             .json()
             .await
             .map_err(|e| format!("Invalid claim response: {e}"))?;
-        let data = body.get("data").unwrap_or(&body);
-        let heartbeat_token = data
-            .get("heartbeatToken")
-            .and_then(|v| v.as_str())
-            .filter(|s| s.starts_with("hvn_"))
-            .ok_or_else(|| "Hub did not return a host heartbeat token".to_string())?
-            .to_string();
+        let heartbeat_token = body
+            .into_heartbeat_token()
+            .ok_or_else(|| "Hub did not return a host heartbeat token".to_string())?;
 
         *self.paired_hub_url.lock().unwrap() = Some(req.hub_url.clone());
         *self.heartbeat_token.lock().unwrap() = Some(heartbeat_token.clone());
@@ -1294,6 +1316,28 @@ impl HostModeManager {
         }
 
         Ok(self.status())
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ClaimTokenData {
+    heartbeat_token: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ClaimTokenEnvelope {
+    data: Option<ClaimTokenData>,
+    heartbeat_token: Option<String>,
+}
+
+impl ClaimTokenEnvelope {
+    pub(crate) fn into_heartbeat_token(self) -> Option<String> {
+        self.data
+            .and_then(|d| d.heartbeat_token)
+            .or(self.heartbeat_token)
+            .filter(|s| s.starts_with("hvn_"))
     }
 }
 
@@ -1512,7 +1556,7 @@ async fn run_remote_control_poll_loop(
 }
 
 fn read_capped<R: Read>(mut reader: R, max_bytes: usize) -> Vec<u8> {
-    let mut captured = Vec::new();
+    let mut captured = Vec::with_capacity(max_bytes.min(16 * 1024));
     let mut scratch = [0u8; 8192];
     loop {
         match reader.read(&mut scratch) {
@@ -1602,14 +1646,8 @@ pub(crate) fn run_shell_with_timeout(command: &str, timeout: Duration) -> Comman
     } else {
         err_rx.recv().unwrap_or_default()
     };
-    let stdout = String::from_utf8_lossy(&out_bytes)
-        .chars()
-        .take(MAX_COMMAND_OUTPUT_CHARS)
-        .collect::<String>();
-    let stderr = String::from_utf8_lossy(&err_bytes)
-        .chars()
-        .take(MAX_COMMAND_OUTPUT_CHARS)
-        .collect::<String>();
+    let stdout = bytes_to_capped_utf8(out_bytes, MAX_COMMAND_OUTPUT_CHARS);
+    let stderr = bytes_to_capped_utf8(err_bytes, MAX_COMMAND_OUTPUT_CHARS);
     let code = status.and_then(|s| s.code()).unwrap_or(1);
 
     CommandResult {
@@ -1661,6 +1699,16 @@ pub(crate) fn adaptive_wait_step(current: Duration, remaining: Duration) -> Dura
     Duration::from_millis(next_ms).min(remaining)
 }
 
+pub(crate) fn bytes_to_capped_utf8(bytes: Vec<u8>, max_chars: usize) -> String {
+    if bytes.len() <= max_chars {
+        match String::from_utf8(bytes) {
+            Ok(s) => return s,
+            Err(err) => return String::from_utf8_lossy(err.as_bytes()).chars().take(max_chars).collect(),
+        }
+    }
+    String::from_utf8_lossy(&bytes).chars().take(max_chars).collect()
+}
+
 pub(crate) fn encode_jpeg_data_url(data: &[u8]) -> String {
     const PREFIX: &str = "data:image/jpeg;base64,";
     let mut out = String::with_capacity(PREFIX.len() + (data.len() * 4).div_ceil(3) + 4);
@@ -1669,69 +1717,131 @@ pub(crate) fn encode_jpeg_data_url(data: &[u8]) -> String {
     out
 }
 
-fn capture_screen_jpeg_payload() -> CommandResult {
-    let tmp = std::env::temp_dir().join(format!("hivra-screen-{}.jpg", rand::thread_rng().gen::<u64>()));
-    let captured = if cfg!(target_os = "windows") {
-        const PS_SCRIPT: &str = "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.SystemInformation]::VirtualScreen; $raw=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g=[System.Drawing.Graphics]::FromImage($raw); $g.CopyFromScreen($b.Left,$b.Top,0,0,$raw.Size); $g.Dispose(); $out=$raw; if($b.Width -gt 1920){ $nw=1920; $nh=[int][Math]::Round($b.Height * (1920.0 / $b.Width)); $scaled=New-Object System.Drawing.Bitmap $nw,$nh; $sg=[System.Drawing.Graphics]::FromImage($scaled); $sg.InterpolationMode=[System.Drawing.Drawing2D.InterpolationMode]::Bilinear; $sg.DrawImage($raw,0,0,$nw,$nh); $sg.Dispose(); $raw.Dispose(); $out=$scaled; } $enc=[System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object {$_.MimeType -eq 'image/jpeg'}; $ep=New-Object System.Drawing.Imaging.EncoderParameters 1; $ep.Param[0]=New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality, 75L); $out.Save($env:HIVRA_SCREEN_OUT,$enc,$ep); $out.Dispose();";
-        silent_command("powershell")
-            .args(["-NoProfile", "-NonInteractive", "-NoLogo", "-Command", PS_SCRIPT])
-            .env("HIVRA_SCREEN_OUT", &tmp)
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
-    } else if cfg!(target_os = "macos") {
-        silent_command("/usr/sbin/screencapture")
-            .args(["-x", "-t", "jpg", &tmp.to_string_lossy()])
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
-    } else if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-        silent_command("grim")
-            .args(["-t", "jpeg", "-q", "75", &tmp.to_string_lossy()])
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
-            || silent_command("scrot")
-                .args(["-q", "75", &tmp.to_string_lossy()])
-                .status()
-                .map(|s| s.success())
-                .unwrap_or(false)
-    } else {
-        silent_command("scrot")
-            .args(["-q", "75", &tmp.to_string_lossy()])
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
-            || silent_command("grim")
-                .args(["-t", "jpeg", "-q", "75", &tmp.to_string_lossy()])
-                .status()
-                .map(|s| s.success())
-                .unwrap_or(false)
-    };
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn parse_windows_base64_capture_line(stdout: &str) -> Option<(usize, String)> {
+    const PREFIX: &str = "data:image/jpeg;base64,";
+    let line = stdout.trim();
+    let (len_str, b64) = line.split_once(':')?;
+    let bytes: usize = len_str.trim().parse().ok()?;
+    let b64 = b64.trim();
+    if bytes == 0 || b64.is_empty() {
+        return None;
+    }
+    let mut data_url = String::with_capacity(PREFIX.len() + b64.len());
+    data_url.push_str(PREFIX);
+    data_url.push_str(b64);
+    Some((bytes, data_url))
+}
 
-    if !captured {
-        let _ = std::fs::remove_file(&tmp);
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+fn try_capture_grim_stdout() -> Option<Vec<u8>> {
+    let out = silent_command("grim")
+        .args(["-t", "jpeg", "-q", "75", "-"])
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    (out.status.success() && !out.stdout.is_empty()).then_some(out.stdout)
+}
+
+fn screenshot_completed(data: &[u8]) -> CommandResult {
+    CommandResult {
+        status: "completed",
+        exit_code: 0,
+        stdout: String::new(),
+        stderr: String::new(),
+        result_json: Some(ScreenshotResultJson {
+            image_data_url: encode_jpeg_data_url(data),
+            bytes: data.len(),
+        }),
+    }
+}
+
+fn capture_screen_jpeg_payload() -> CommandResult {
+    #[cfg(target_os = "windows")]
+    {
+        const PS_SCRIPT: &str = "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.SystemInformation]::VirtualScreen; $raw=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g=[System.Drawing.Graphics]::FromImage($raw); $g.CopyFromScreen($b.Left,$b.Top,0,0,$raw.Size); $g.Dispose(); $out=$raw; if($b.Width -gt 1920){ $nw=1920; $nh=[int][Math]::Round($b.Height * (1920.0 / $b.Width)); $scaled=New-Object System.Drawing.Bitmap $nw,$nh; $sg=[System.Drawing.Graphics]::FromImage($scaled); $sg.InterpolationMode=[System.Drawing.Drawing2D.InterpolationMode]::Bilinear; $sg.DrawImage($raw,0,0,$nw,$nh); $sg.Dispose(); $raw.Dispose(); $out=$scaled; } $enc=[System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object {$_.MimeType -eq 'image/jpeg'}; $ep=New-Object System.Drawing.Imaging.EncoderParameters 1; $ep.Param[0]=New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality, 75L); $ms=New-Object System.IO.MemoryStream; $out.Save($ms,$enc,$ep); $out.Dispose(); $arr=$ms.ToArray(); $ms.Dispose(); [Console]::Write($arr.Length); [Console]::Write(':'); [Console]::Write([Convert]::ToBase64String($arr));";
+        if let Ok(output) = silent_command("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-NoLogo", "-Command", PS_SCRIPT])
+            .stderr(Stdio::null())
+            .output()
+        {
+            if output.status.success() {
+                if let Ok(text) = String::from_utf8(output.stdout) {
+                    if let Some((bytes, image_data_url)) = parse_windows_base64_capture_line(&text) {
+                        return CommandResult {
+                            status: "completed",
+                            exit_code: 0,
+                            stdout: String::new(),
+                            stderr: String::new(),
+                            result_json: Some(ScreenshotResultJson { image_data_url, bytes }),
+                        };
+                    }
+                }
+            }
+        }
         return CommandResult::failed("Could not capture desktop screen on this host.");
     }
 
-    let bytes = std::fs::read(&tmp);
-    let _ = std::fs::remove_file(&tmp);
-    match bytes {
-        Ok(data) => {
-            let len = data.len();
-            let image_data_url = encode_jpeg_data_url(&data);
-            CommandResult {
-                status: "completed",
-                exit_code: 0,
-                stdout: String::new(),
-                stderr: String::new(),
-                result_json: Some(ScreenshotResultJson {
-                    image_data_url,
-                    bytes: len,
-                }),
+    #[cfg(target_os = "macos")]
+    {
+        let tmp = std::env::temp_dir().join(format!("hivra-screen-{}.jpg", rand::thread_rng().gen::<u64>()));
+        let ok = silent_command("/usr/sbin/screencapture")
+            .args(["-x", "-t", "jpg", &tmp.to_string_lossy()])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if !ok {
+            let _ = std::fs::remove_file(&tmp);
+            return CommandResult::failed("Could not capture desktop screen on this host.");
+        }
+        if std::fs::metadata(&tmp).map(|m| m.len()).unwrap_or(0) > 400_000 {
+            let tmp_str = tmp.to_string_lossy().into_owned();
+            let _ = silent_command("/usr/bin/sips")
+                .args(["-Z", "1920", "--setProperty", "formatOptions", "75", &tmp_str, "--out", &tmp_str])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+        let bytes = std::fs::read(&tmp);
+        let _ = std::fs::remove_file(&tmp);
+        return match bytes {
+            Ok(data) if !data.is_empty() => screenshot_completed(&data),
+            Ok(_) => CommandResult::failed("Could not capture desktop screen on this host."),
+            Err(err) => CommandResult::failed(err.to_string()),
+        };
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        let is_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+        if is_wayland {
+            if let Some(data) = try_capture_grim_stdout() {
+                return screenshot_completed(&data);
             }
         }
-        Err(err) => CommandResult::failed(err.to_string()),
+        let tmp = std::env::temp_dir().join(format!("hivra-screen-{}.jpg", rand::thread_rng().gen::<u64>()));
+        let scrot_ok = silent_command("scrot")
+            .args(["-q", "75", &tmp.to_string_lossy()])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if scrot_ok {
+            let bytes = std::fs::read(&tmp);
+            let _ = std::fs::remove_file(&tmp);
+            if let Ok(data) = bytes {
+                if !data.is_empty() {
+                    return screenshot_completed(&data);
+                }
+            }
+        } else {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        if !is_wayland {
+            if let Some(data) = try_capture_grim_stdout() {
+                return screenshot_completed(&data);
+            }
+        }
+        CommandResult::failed("Could not capture desktop screen on this host.")
     }
 }
 
@@ -2107,5 +2217,43 @@ mod tests {
         assert_eq!(next_poll_delay_with_idle(0, false, Duration::from_secs(10)), Duration::from_secs(2));
         assert_eq!(next_poll_delay_with_idle(0, false, Duration::from_secs(60)), Duration::from_secs(5));
         assert_eq!(next_poll_delay_with_idle(2, false, Duration::from_secs(120)), Duration::from_secs(8));
+    }
+
+    #[test]
+    fn bytes_to_capped_utf8_zero_copy_and_truncates_safely() {
+        let ascii = b"hello world".to_vec();
+        assert_eq!(bytes_to_capped_utf8(ascii, 64), "hello world");
+
+        let long = "🚀".repeat(20).into_bytes();
+        assert_eq!(bytes_to_capped_utf8(long, 5), "🚀🚀🚀🚀🚀");
+
+        let invalid = vec![0xff, b'a', b'b'];
+        assert_eq!(bytes_to_capped_utf8(invalid, 10), "�ab");
+    }
+
+    #[test]
+    fn token_and_claim_envelopes_parse_wrapped_and_flat_responses() {
+        let wrapped_cli: CliTokenEnvelope =
+            serde_json::from_str(r#"{"data":{"token":"hvu_abc"}}"#).unwrap();
+        assert_eq!(wrapped_cli.into_token().as_deref(), Some("hvu_abc"));
+        let flat_cli: CliTokenEnvelope =
+            serde_json::from_str(r#"{"token":"hvu_xyz"}"#).unwrap();
+        assert_eq!(flat_cli.into_token().as_deref(), Some("hvu_xyz"));
+
+        let wrapped_claim: ClaimTokenEnvelope =
+            serde_json::from_str(r#"{"data":{"heartbeatToken":"hvn_123"}}"#).unwrap();
+        assert_eq!(wrapped_claim.into_heartbeat_token().as_deref(), Some("hvn_123"));
+        let bad_claim: ClaimTokenEnvelope =
+            serde_json::from_str(r#"{"heartbeatToken":"invalid"}"#).unwrap();
+        assert_eq!(bad_claim.into_heartbeat_token(), None);
+    }
+
+    #[test]
+    fn parse_windows_base64_capture_line_extracts_exact_bytes_and_data_url() {
+        let parsed = parse_windows_base64_capture_line("1234:AQIDBA==\r\n").expect("valid line");
+        assert_eq!(parsed.0, 1234);
+        assert_eq!(parsed.1, "data:image/jpeg;base64,AQIDBA==");
+        assert_eq!(parse_windows_base64_capture_line("0:AQID"), None);
+        assert_eq!(parse_windows_base64_capture_line("bad"), None);
     }
 }
