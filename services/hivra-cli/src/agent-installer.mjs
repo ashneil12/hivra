@@ -3,6 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { normalizePermissionTier, writeAgentPolicy } from "./session-bridge.mjs";
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PACKAGE_BIN_PATH = path.resolve(__dirname, "..", "bin", "hivra.mjs");
 const REPO_SKILL_PATH = path.resolve(__dirname, "..", "..", "..", "skills", "hivra-hub", "SKILL.md");
@@ -10,18 +12,29 @@ const REPO_SKILL_PATH = path.resolve(__dirname, "..", "..", "..", "skills", "hiv
 export const DEFAULT_HUB_SKILL_MD = [
   "---",
   "name: hivra-hub",
-  "description: Launch cloud sandboxes, manage isolated spare-laptop Hivra Hosts, transfer workspace files, run background jobs, discover local AI services, and run diagnostics via Hivra MCP and CLI.",
+  "description: Use Hivra's unified 34-tool MCP server and CLI for persistent local terminals, the Needs Attention inbox, cloud sandboxes, paired home laptops, and Fleet OS.",
   "---",
   "",
-  "# Hivra Computers, Cloud Sandboxes & Isolated Spare-Laptop Hosts",
+  "# Hivra — Unified Guide for Coding Agents",
   "",
-  "You have the 27-tool **hivra** MCP server connected. Use it for cloud subagent sandboxes, isolated home/GPU laptops, and Fleet OS (Mutagen sync, private previews, pooled model gateway, encrypted secrets, network services & cloud overflow):",
+  "You have ONE connected **hivra** MCP server (34 tools). Call `hivra_guide` anytime to see what is connected right now, your active permission tier, and which terminals need attention.",
   "",
-  "1. Diagnostics & Fleet: call `hivra_doctor`, `hivra_list_computers`, or `hivra_list_hosts` (includes GPU, Ollama/LM Studio/vLLM models, and isolation mode).",
-  "2. Cloud Sandboxes: call `hivra_launch_computer`, `hivra_exec_on_computer`, and `hivra_computer_lifecycle` (inspect/start/stop/resize/delete).",
-  "3. Paired Home Hosts: call `hivra_exec_on_host`, `hivra_read_host_file`, `hivra_write_host_file`, `hivra_start_host_job`, `hivra_host_jobs`, `hivra_list_host_services`, and `hivra_capture_host_screen`.",
-  "4. Fleet OS: call `hivra_manage_project_sync`, `hivra_manage_preview_links`, `hivra_fleet_models`, `hivra_manage_fleet_secrets`, and `hivra_dispatch_fleet_task`.",
-  "5. Security & Governance: call `hivra_host_isolation_plan`, `hivra_update_host_policy`, `hivra_list_cli_keys`, `hivra_discover_lan_hosts`, and `hivra_pair_lan_host`.",
+  "## When to use what",
+  "1. **Persistent local terminals (survive disconnects, split panes, live attention inbox):**",
+  "   - `hivra_session_list`, `hivra_session_run`, `hivra_session_read`, `hivra_session_send`, `hivra_attention_inbox`, `hivra_session_manage`.",
+  "   - Humans can jump into any terminal you start from Ghostty, iTerm2, Warp, Kitty, or VS Code with `hivra attach`.",
+  "2. **On-demand cloud sandboxes (isolated Linux containers for builds, tests, or subagents):**",
+  "   - `hivra_launch_computer`, `hivra_exec_on_computer`, `hivra_computer_lifecycle`, `hivra_list_computers`.",
+  "3. **Paired home & GPU laptops:**",
+  "   - `hivra_list_hosts`, `hivra_exec_on_host`, `hivra_read_host_file`, `hivra_write_host_file`, `hivra_start_host_job`, `hivra_host_jobs`, `hivra_list_host_services`, `hivra_capture_host_screen`.",
+  "4. **Fleet OS (shared repos, private previews, pooled models, encrypted secrets, workload dispatch):**",
+  "   - `hivra_manage_project_sync`, `hivra_manage_preview_links`, `hivra_fleet_models`, `hivra_manage_fleet_secrets`, `hivra_dispatch_fleet_task`.",
+  "5. **Health & Security:**",
+  "   - `hivra_doctor`, `hivra_status`, `hivra_host_isolation_plan`, `hivra_update_host_policy`, `hivra_list_cli_keys`, `hivra_discover_lan_hosts`, `hivra_pair_lan_host`.",
+  "",
+  "## Working with the user",
+  "- Always honor the user's permission tier (`observe` = read-only, `workspace-coop` = terminals & workspace, `fleet-operator` = full fleet). Ask before destructive or out-of-scope actions.",
+  "- Speak to humans in plain English (for example: 'I started the dev server in a persistent terminal — run `hivra attach` anytime to view it'). Never dump internal daemon or escape-sequence jargon.",
   "",
 ].join("\n");
 
@@ -129,6 +142,43 @@ export function getAgentDefinitions({
       ],
       configPath: path.join(homeDir, ".gemini", "antigravity", "mcp_config.json"),
     },
+    {
+      id: "gemini-cli",
+      name: "Gemini CLI",
+      format: "json-mcpServers",
+      detectPaths: [
+        path.join(homeDir, ".gemini", "settings.json"),
+        path.join(homeDir, ".gemini", "GEMINI.md"),
+        path.join(homeDir, ".gemini", "oauth_creds.json"),
+      ],
+      configPath: path.join(homeDir, ".gemini", "settings.json"),
+    },
+    {
+      id: "opencode",
+      name: "OpenCode",
+      format: "json-opencode-mcp",
+      detectPaths: [
+        path.join(homeDir, ".config", "opencode", "opencode.json"),
+        path.join(homeDir, ".config", "opencode"),
+      ],
+      configPath: path.join(homeDir, ".config", "opencode", "opencode.json"),
+    },
+    {
+      id: "pi",
+      name: "Pi",
+      format: "skill-only",
+      detectPaths: [path.join(homeDir, ".pi")],
+      configPath: path.join(homeDir, ".pi", "skills", "hivra-hub", "SKILL.md"),
+      skillPath: path.join(homeDir, ".pi", "skills", "hivra-hub", "SKILL.md"),
+    },
+    {
+      id: "hermes",
+      name: "Hermes",
+      format: "skill-only",
+      detectPaths: [path.join(homeDir, ".hermes")],
+      configPath: path.join(homeDir, ".hermes", "skills", "hivra-hub", "SKILL.md"),
+      skillPath: path.join(homeDir, ".hermes", "skills", "hivra-hub", "SKILL.md"),
+    },
   ];
 }
 
@@ -137,6 +187,16 @@ function isHivraConfiguredInJson(configPath) {
   try {
     const parsed = JSON.parse(fs.readFileSync(configPath, "utf8"));
     return Boolean(parsed && typeof parsed === "object" && parsed.mcpServers && parsed.mcpServers.hivra);
+  } catch {
+    return false;
+  }
+}
+
+function isHivraConfiguredInOpencode(configPath) {
+  if (!fs.existsSync(configPath)) return false;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(configPath, "utf8"));
+    return Boolean(parsed && typeof parsed === "object" && parsed.mcp && parsed.mcp.hivra);
   } catch {
     return false;
   }
@@ -156,10 +216,16 @@ export function detectCodingAgents(options = {}) {
   const defs = getAgentDefinitions(options);
   return defs.map((def) => {
     const detected = def.detectPaths.some((p) => fs.existsSync(p));
-    const configured =
-      def.format === "toml-codex"
-        ? isHivraConfiguredInToml(def.configPath)
-        : isHivraConfiguredInJson(def.configPath);
+    let configured = false;
+    if (def.format === "toml-codex") {
+      configured = isHivraConfiguredInToml(def.configPath);
+    } else if (def.format === "json-opencode-mcp") {
+      configured = isHivraConfiguredInOpencode(def.configPath);
+    } else if (def.format === "skill-only") {
+      configured = fs.existsSync(def.configPath);
+    } else {
+      configured = isHivraConfiguredInJson(def.configPath);
+    }
     return {
       id: def.id,
       name: def.name,
@@ -186,8 +252,9 @@ function upsertJsonMcpConfig(configPath, serverEntry, { dryRun = false } = {}) {
   }
   const existingServers =
     root.mcpServers && typeof root.mcpServers === "object" && !Array.isArray(root.mcpServers)
-      ? root.mcpServers
+      ? { ...root.mcpServers }
       : {};
+  delete existingServers["hivra-stack"];
   const nextRoot = {
     ...root,
     mcpServers: {
@@ -207,10 +274,64 @@ function removeJsonMcpConfig(configPath, { dryRun = false } = {}) {
   const raw = fs.readFileSync(configPath, "utf8").trim();
   if (!raw) return { configPath, removed: false };
   const parsed = JSON.parse(raw);
-  if (!parsed?.mcpServers || !Object.prototype.hasOwnProperty.call(parsed.mcpServers, "hivra")) {
+  const hasHivra = Boolean(parsed?.mcpServers && Object.prototype.hasOwnProperty.call(parsed.mcpServers, "hivra"));
+  const hasLegacy = Boolean(
+    parsed?.mcpServers && Object.prototype.hasOwnProperty.call(parsed.mcpServers, "hivra-stack"),
+  );
+  if (!hasHivra && !hasLegacy) {
     return { configPath, removed: false };
   }
   delete parsed.mcpServers.hivra;
+  delete parsed.mcpServers["hivra-stack"];
+  if (!dryRun) {
+    fs.writeFileSync(configPath, `${JSON.stringify(parsed, null, 2)}\n`, "utf8");
+  }
+  return { configPath, removed: true };
+}
+
+function upsertOpencodeMcpConfig(configPath, serverEntry, { dryRun = false } = {}) {
+  let root = {};
+  if (fs.existsSync(configPath)) {
+    const raw = fs.readFileSync(configPath, "utf8").trim();
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new Error(`Existing config at ${configPath} is not a JSON object.`);
+      }
+      root = parsed;
+    }
+  }
+  const existingMcp =
+    root.mcp && typeof root.mcp === "object" && !Array.isArray(root.mcp) ? { ...root.mcp } : {};
+  delete existingMcp["hivra-stack"];
+  const nextRoot = {
+    ...root,
+    mcp: {
+      ...existingMcp,
+      hivra: {
+        type: "local",
+        command: [serverEntry.command, ...(Array.isArray(serverEntry.args) ? serverEntry.args : [])],
+        enabled: true,
+      },
+    },
+  };
+  if (!dryRun) {
+    fs.mkdirSync(path.dirname(configPath), { recursive: true });
+    fs.writeFileSync(configPath, `${JSON.stringify(nextRoot, null, 2)}\n`, "utf8");
+  }
+  return { configPath, changed: true };
+}
+
+function removeOpencodeMcpConfig(configPath, { dryRun = false } = {}) {
+  if (!fs.existsSync(configPath)) return { configPath, removed: false };
+  const raw = fs.readFileSync(configPath, "utf8").trim();
+  if (!raw) return { configPath, removed: false };
+  const parsed = JSON.parse(raw);
+  if (!parsed?.mcp || !Object.prototype.hasOwnProperty.call(parsed.mcp, "hivra")) {
+    return { configPath, removed: false };
+  }
+  delete parsed.mcp.hivra;
+  delete parsed.mcp["hivra-stack"];
   if (!dryRun) {
     fs.writeFileSync(configPath, `${JSON.stringify(parsed, null, 2)}\n`, "utf8");
   }
@@ -249,7 +370,7 @@ function stripTomlSection(text, sectionHeader) {
 
 function upsertCodexTomlConfig(configPath, serverEntry, { dryRun = false } = {}) {
   const existing = fs.existsSync(configPath) ? fs.readFileSync(configPath, "utf8") : "";
-  const stripped = stripTomlSection(existing, "[mcp_servers.hivra]");
+  const stripped = stripTomlSection(stripTomlSection(existing, "[mcp_servers.hivra]"), "[mcp_servers.hivra-stack]");
   const block = formatCodexTomlBlock(serverEntry);
   const nextText = stripped ? `${stripped}\n\n${block}\n` : `${block}\n`;
   if (!dryRun) {
@@ -272,13 +393,107 @@ function removeCodexTomlConfig(configPath, { dryRun = false } = {}) {
   return { configPath, removed: true };
 }
 
+function mergeHookEvents(filePath, eventCommands, { dryRun = false } = {}) {
+  let root = {};
+  if (fs.existsSync(filePath)) {
+    const raw = fs.readFileSync(filePath, "utf8").trim();
+    if (raw) {
+      let parsed;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        return { filePath, status: "skipped_invalid_json" };
+      }
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return { filePath, status: "skipped_invalid_json" };
+      }
+      root = parsed;
+    }
+  }
+
+  const hooks =
+    root.hooks && typeof root.hooks === "object" && !Array.isArray(root.hooks)
+      ? { ...root.hooks }
+      : {};
+  let added = 0;
+
+  for (const [eventName, command] of Object.entries(eventCommands)) {
+    const list = Array.isArray(hooks[eventName]) ? [...hooks[eventName]] : [];
+    const alreadyPresent = list.some((entry) => {
+      if (entry && typeof entry === "object" && Array.isArray(entry.hooks)) {
+        return entry.hooks.some((h) => h && h.command === command);
+      }
+      return entry && entry.command === command;
+    });
+    if (!alreadyPresent) {
+      list.push({
+        hooks: [{ type: "command", command }],
+      });
+      added += 1;
+    }
+    hooks[eventName] = list;
+  }
+
+  if (!dryRun && added > 0) {
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.writeFileSync(filePath, `${JSON.stringify({ ...root, hooks }, null, 2)}\n`, "utf8");
+  }
+  return { filePath, status: added > 0 ? "updated" : "already_configured", added };
+}
+
+export function installAgentHooks({ homeDir = os.homedir(), dryRun = false } = {}) {
+  const wired = [];
+  const skipped = [];
+
+  const claudeDir = path.join(homeDir, ".claude");
+  if (fs.existsSync(claudeDir)) {
+    const settingsPath = path.join(claudeDir, "settings.json");
+    const res = mergeHookEvents(
+      settingsPath,
+      {
+        UserPromptSubmit: "hivra hook claude working",
+        PreToolUse: "hivra hook claude working",
+        Notification: "hivra hook claude blocked",
+        Stop: "hivra hook claude done",
+      },
+      { dryRun },
+    );
+    if (res.status === "skipped_invalid_json") {
+      skipped.push({ agent: "claude-code", ...res });
+    } else {
+      wired.push({ agent: "claude-code", ...res });
+    }
+  }
+
+  const codexDir = path.join(homeDir, ".codex");
+  if (fs.existsSync(codexDir)) {
+    const hooksPath = path.join(codexDir, "hooks.json");
+    const res = mergeHookEvents(
+      hooksPath,
+      {
+        SessionStart: "hivra hook codex clear",
+        UserPromptSubmit: "hivra hook codex working",
+        Stop: "hivra hook codex done",
+      },
+      { dryRun },
+    );
+    if (res.status === "skipped_invalid_json") {
+      skipped.push({ agent: "codex", ...res });
+    } else {
+      wired.push({ agent: "codex", ...res });
+    }
+  }
+
+  return { wired, skipped };
+}
+
 function loadSkillContent() {
   try {
     if (fs.existsSync(REPO_SKILL_PATH)) {
       return fs.readFileSync(REPO_SKILL_PATH, "utf8");
     }
   } catch {
-    // Fallback to bundled minimal skill instructions.
+    // Fallback to bundled unified skill instructions.
   }
   return DEFAULT_HUB_SKILL_MD;
 }
@@ -292,10 +507,13 @@ export function installHivraForAgents({
   command,
   args,
   stateDir,
+  tier = "workspace-coop",
   dryRun = false,
 } = {}) {
+  const validatedTier = normalizePermissionTier(tier);
   const serverEntry = defaultMcpServerEntry({ command, args, stateDir });
   const detected = detectCodingAgents({ homeDir, platform, env });
+  const skillContent = loadSkillContent();
 
   const requestedIds = Array.isArray(agents) && agents.length > 0
     ? new Set(agents.map((a) => String(a).trim().toLowerCase()))
@@ -316,12 +534,19 @@ export function installHivraForAgents({
     try {
       if (agent.format === "toml-codex") {
         upsertCodexTomlConfig(agent.configPath, serverEntry, { dryRun });
+      } else if (agent.format === "json-opencode-mcp") {
+        upsertOpencodeMcpConfig(agent.configPath, serverEntry, { dryRun });
+      } else if (agent.format === "skill-only") {
+        if (!dryRun) {
+          fs.mkdirSync(path.dirname(agent.configPath), { recursive: true });
+          fs.writeFileSync(agent.configPath, skillContent, "utf8");
+        }
       } else {
         upsertJsonMcpConfig(agent.configPath, serverEntry, { dryRun });
       }
-      if (agent.skillPath && !dryRun) {
+      if (agent.skillPath && agent.format !== "skill-only" && !dryRun) {
         fs.mkdirSync(path.dirname(agent.skillPath), { recursive: true });
-        fs.writeFileSync(agent.skillPath, loadSkillContent(), "utf8");
+        fs.writeFileSync(agent.skillPath, skillContent, "utf8");
       }
       installed.push({
         id: agent.id,
@@ -366,17 +591,35 @@ export function installHivraForAgents({
   }
 
   const universalSkillPath = path.join(homeDir, ".agents", "skills", "hivra-hub", "SKILL.md");
+  let policyPath = null;
+  let hooks = { wired: [], skipped: [] };
+
   if (!dryRun) {
     fs.mkdirSync(path.dirname(universalSkillPath), { recursive: true });
-    fs.writeFileSync(universalSkillPath, loadSkillContent(), "utf8");
+    fs.writeFileSync(universalSkillPath, skillContent, "utf8");
+
+    for (const legacySkill of [
+      path.join(homeDir, ".agents", "skills", "hivra", "SKILL.md"),
+      path.join(homeDir, ".claude", "skills", "hivra", "SKILL.md"),
+    ]) {
+      if (fs.existsSync(legacySkill)) {
+        fs.writeFileSync(legacySkill, skillContent, "utf8");
+      }
+    }
+
+    policyPath = writeAgentPolicy(validatedTier, { homeDir, env }).path;
+    hooks = installAgentHooks({ homeDir, dryRun });
   }
 
   return {
     ok: errors.length === 0,
     dryRun,
+    tier: validatedTier,
+    policyPath,
     serverEntry,
     installed,
     skipped,
+    hooks,
     errors,
     universalSkillPath,
   };
@@ -401,10 +644,19 @@ export function uninstallHivraForAgents({
 
   const removed = [];
   for (const agent of targets) {
-    const res =
-      agent.format === "toml-codex"
-        ? removeCodexTomlConfig(agent.configPath, { dryRun })
-        : removeJsonMcpConfig(agent.configPath, { dryRun });
+    let res = { configPath: agent.configPath, removed: false };
+    if (agent.format === "toml-codex") {
+      res = removeCodexTomlConfig(agent.configPath, { dryRun });
+    } else if (agent.format === "json-opencode-mcp") {
+      res = removeOpencodeMcpConfig(agent.configPath, { dryRun });
+    } else if (agent.format === "skill-only") {
+      if (fs.existsSync(agent.configPath)) {
+        if (!dryRun) fs.rmSync(agent.configPath, { force: true });
+        res = { configPath: agent.configPath, removed: true };
+      }
+    } else {
+      res = removeJsonMcpConfig(agent.configPath, { dryRun });
+    }
     if (res.removed) {
       removed.push({ id: agent.id, name: agent.name, configPath: agent.configPath });
     }

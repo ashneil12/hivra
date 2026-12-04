@@ -42,8 +42,8 @@ export function TerminalReconnectBanner({
       >
         <span>
           {connState === "connecting"
-            ? "Reconnecting — scrollback stays readable"
-            : errMsg ?? "Disconnected — scrollback stays readable"}
+            ? "Reconnecting — your terminal history is still here"
+            : errMsg ?? "Disconnected — your terminal history is still here"}
         </span>
         {connState !== "connecting" && (
           <button

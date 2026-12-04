@@ -76,7 +76,7 @@ export function NeedsAttentionInbox({ instanceId, onSelectItem }: NeedsAttention
         <Bell size={12} aria-hidden="true" />
         <span>
           {blockedCount > 0
-            ? `${blockedCount} blocked`
+            ? `${blockedCount} waiting`
             : errorCount > 0
               ? `${errorCount} failed`
               : `${items.length} done`}
@@ -122,7 +122,7 @@ export function NeedsAttentionInbox({ instanceId, onSelectItem }: NeedsAttention
                 color: "#94a3b8",
               }}
             >
-              <span>Program-reported status (OSC 7501)</span>
+              <span>Needs your attention</span>
               <span>{items.length}</span>
             </div>
 

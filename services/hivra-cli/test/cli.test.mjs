@@ -1149,7 +1149,7 @@ test("runDoctor, CLI hivra doctor, and 22-tool MCP server (hivra_doctor + hivra_
     };
 
     const listRes = await handleMcpMessage({ jsonrpc: "2.0", id: 1, method: "tools/list" }, { cliDir: dir, fetchImpl });
-    assert.equal(listRes.result.tools.length, 27);
+    assert.equal(listRes.result.tools.length, 34);
     assert.ok(listRes.result.tools.some((t) => t.name === "hivra_doctor"));
     assert.ok(listRes.result.tools.some((t) => t.name === "hivra_list_host_services"));
 
@@ -1515,5 +1515,185 @@ test("Hardening regressions: parseFlags passthrough, Mutagen remote targets, Tai
   } finally {
     await daemon.stop();
     rmSync(daemonDir, { recursive: true, force: true });
+  }
+});
+
+test("Unified 34-tool MCP server returns automatic instructions, live hivra_guide, and enforces permission tiers over Unix socket", async () => {
+  const { callSessionApi, readAgentPolicy, writeAgentPolicy } = await import("../src/session-bridge.mjs");
+  const homeDir = mkdtempSync(path.join("/tmp", "hivra-uni-"));
+  const sockPath = path.join(homeDir, "sessiond.sock");
+  const server = http.createServer((req, res) => {
+    if (req.url === "/v1/health") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ok: true, version: "1.0.0-hivra" }));
+      return;
+    }
+    if (req.url === "/v1/api/list") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ok: true, result: { methods: ["session.list", "session.run"] } }));
+      return;
+    }
+    const chunks = [];
+    req.on("data", (c) => chunks.push(c));
+    req.on("end", () => {
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      res.writeHead(200, { "content-type": "application/json" });
+      if (body.method === "session.list") {
+        res.end(JSON.stringify({ ok: true, result: { sessions: [{ session_id: "sess_1", label: "dev" }] } }));
+        return;
+      }
+      if (body.method === "inbox.list") {
+        res.end(JSON.stringify({ ok: true, result: { items: [{ block_id: "blk_1", state: "blocked", msg: "Approve?" }] } }));
+        return;
+      }
+      if (body.method === "session.run") {
+        res.end(JSON.stringify({ ok: true, result: { session_id: "sess_1", block_id: "blk_2" } }));
+        return;
+      }
+      if (body.method === "block.capture") {
+        res.end(JSON.stringify({ ok: true, result: { block_id: "blk_2", content: "hello-unified" } }));
+        return;
+      }
+      if (body.method === "block.write" || body.method === "block.send_key") {
+        res.end(JSON.stringify({ ok: true, result: { block_id: "blk_2", bytes: 5 } }));
+        return;
+      }
+      res.end(JSON.stringify({ ok: true, result: { echoed: body.method } }));
+    });
+  });
+
+  await new Promise((resolve) => server.listen(sockPath, resolve));
+  try {
+    const env = { HIVRA_RUNTIME_DIR: homeDir, XDG_CONFIG_HOME: path.join(homeDir, ".config") };
+    const init = await handleMcpMessage({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }, { cliDir: homeDir, homeDir, env });
+    assert.ok(typeof init.result.instructions === "string");
+    assert.match(init.result.instructions, /hivra_guide/);
+    assert.match(init.result.instructions, /plain English/i);
+
+    // Default missing policy is observe (read-only) -> blocks mutations with plain-English message
+    assert.equal(readAgentPolicy({ homeDir, env }).tier, "observe");
+    await assert.rejects(
+      () => callSessionApi("session.run", { command: ["echo", "hi"] }, { homeDir, env, autoStart: false }),
+      /Permission denied.*observe.*hivra setup --tier workspace-coop/,
+    );
+
+    // Upgrade permission tier -> workspace-coop allows terminal execution
+    const written = writeAgentPolicy("workspace-coop", { homeDir, env });
+    assert.equal(written.tier, "workspace-coop");
+    if (process.platform !== "win32") {
+      assert.equal(statSync(written.path).mode & 0o777, 0o600);
+    }
+
+    const guideRes = await handleMcpMessage(
+      { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "hivra_guide", arguments: {} } },
+      { cliDir: homeDir, homeDir, env },
+    );
+    const guideData = JSON.parse(guideRes.result.content[0].text);
+    assert.equal(guideData.permissions.tier, "workspace-coop");
+    assert.equal(guideData.persistentTerminals.running, true);
+    assert.equal(guideData.persistentTerminals.activeSessions, 1);
+    assert.equal(guideData.persistentTerminals.needsAttentionCount, 1);
+
+    const runRes = await handleMcpMessage(
+      { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "hivra_session_run", arguments: { command: "echo hi" } } },
+      { cliDir: homeDir, homeDir, env },
+    );
+    assert.equal(runRes.result.isError, undefined);
+    assert.equal(JSON.parse(runRes.result.content[0].text).block_id, "blk_2");
+
+    const readRes = await handleMcpMessage(
+      { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "hivra_session_read", arguments: { target: "blk_2" } } },
+      { cliDir: homeDir, homeDir, env },
+    );
+    assert.equal(JSON.parse(readRes.result.content[0].text).content, "hello-unified");
+
+    const sendRes = await handleMcpMessage(
+      { jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "hivra_session_send", arguments: { target: "blk_2", text: "y", enter: true } } },
+      { cliDir: homeDir, homeDir, env },
+    );
+    assert.equal(sendRes.result.isError, undefined);
+
+    const inboxRes = await handleMcpMessage(
+      { jsonrpc: "2.0", id: 6, method: "tools/call", params: { name: "hivra_attention_inbox", arguments: {} } },
+      { cliDir: homeDir, homeDir, env },
+    );
+    assert.equal(JSON.parse(inboxRes.result.content[0].text).count, 1);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    rmSync(homeDir, { recursive: true, force: true });
+  }
+});
+
+test("Automatic 10-agent installer cleans legacy hivra-stack, wires hooks safely, and auto-connects on hivra login", async () => {
+  const homeDir = mkdtempSync(path.join(os.tmpdir(), "hivra-agents10-"));
+  const cliDir = path.join(homeDir, ".hivra-state");
+  try {
+    // Seed Claude (with legacy hivra-stack + existing settings), Codex (corrupt hooks.json), Gemini CLI, OpenCode, Pi, Hermes
+    mkdirSync(path.join(homeDir, ".claude"), { recursive: true });
+    writeFileSync(
+      path.join(homeDir, ".claude.json"),
+      JSON.stringify({ mcpServers: { keep: { command: "echo" }, "hivra-stack": { command: "hivra", args: ["mcp", "serve"] } } }),
+    );
+    writeFileSync(path.join(homeDir, ".claude", "settings.json"), JSON.stringify({ model: "opus" }));
+
+    mkdirSync(path.join(homeDir, ".codex"), { recursive: true });
+    writeFileSync(path.join(homeDir, ".codex", "config.toml"), "");
+    writeFileSync(path.join(homeDir, ".codex", "hooks.json"), "{not-valid-json");
+
+    mkdirSync(path.join(homeDir, ".gemini"), { recursive: true });
+    writeFileSync(path.join(homeDir, ".gemini", "settings.json"), JSON.stringify({ theme: "dark" }));
+
+    mkdirSync(path.join(homeDir, ".config", "opencode"), { recursive: true });
+    mkdirSync(path.join(homeDir, ".pi"), { recursive: true });
+    mkdirSync(path.join(homeDir, ".hermes"), { recursive: true });
+
+    // Running hivra login --token automatically connects all detected agents
+    let loginOut = "";
+    const code = await runCli(
+      ["login", "--url", "https://hivra.cloud", "--token", "hvt_test_123456", "--json"],
+      {
+        cliDir,
+        homeDir,
+        stdout: { write: (s) => { loginOut += s; } },
+        stderr: { write: () => {} },
+      },
+    );
+    assert.equal(code, 0);
+    const loginPayload = JSON.parse(loginOut);
+    assert.equal(loginPayload.ok, true);
+    assert.equal(loginPayload.agents.installed.length, 6);
+    assert.equal(loginPayload.agents.tier, "workspace-coop");
+
+    // Legacy hivra-stack removed; single hivra MCP server installed
+    const claudeCfg = JSON.parse(readFileSync(path.join(homeDir, ".claude.json"), "utf8"));
+    assert.ok(claudeCfg.mcpServers.hivra);
+    assert.equal(claudeCfg.mcpServers["hivra-stack"], undefined);
+    assert.ok(claudeCfg.mcpServers.keep);
+
+    // Claude hooks merged without clobbering model; corrupt Codex hooks.json skipped safely without crashing
+    const claudeSettings = JSON.parse(readFileSync(path.join(homeDir, ".claude", "settings.json"), "utf8"));
+    assert.equal(claudeSettings.model, "opus");
+    assert.ok(Array.isArray(claudeSettings.hooks.Notification));
+    assert.equal(readFileSync(path.join(homeDir, ".codex", "hooks.json"), "utf8"), "{not-valid-json");
+    assert.equal(loginPayload.agents.hooks.skipped.length, 1);
+
+    // Gemini CLI, OpenCode, Pi, Hermes all configured
+    const geminiCfg = JSON.parse(readFileSync(path.join(homeDir, ".gemini", "settings.json"), "utf8"));
+    assert.ok(geminiCfg.mcpServers.hivra);
+    const opencodeCfg = JSON.parse(readFileSync(path.join(homeDir, ".config", "opencode", "opencode.json"), "utf8"));
+    assert.equal(opencodeCfg.mcp.hivra.type, "local");
+    assert.ok(existsSync(path.join(homeDir, ".pi", "skills", "hivra-hub", "SKILL.md")));
+    assert.ok(existsSync(path.join(homeDir, ".hermes", "skills", "hivra-hub", "SKILL.md")));
+
+    // hivra hook exits 0 silently even when hivra-session binary is absent
+    const hookExit = await runCli(["hook", "claude", "working"], {
+      cliDir,
+      homeDir,
+      stdout: { write: () => {} },
+      stderr: { write: () => {} },
+    });
+    assert.equal(hookExit, 0);
+  } finally {
+    rmSync(homeDir, { recursive: true, force: true });
   }
 });

@@ -374,7 +374,7 @@ pub fn install_coding_agents_at(home: &std::path::Path, hub_url: &str, token: &s
         connected.push("Antigravity".to_string());
     }
 
-    let skill_md = "---\nname: hivra-hub\ndescription: Discover, connect, and run commands across your paired home laptops and Hivra Cloud computers via Hivra MCP.\n---\n\n# Hivra Computers & Spare-Laptop Hosts\n\nUse the connected `hivra` MCP server to list computers (`hivra_list_computers`), run shell commands on paired home laptops (`hivra_exec_on_host`), run commands inside Hivra Cloud computers (`hivra_exec_on_computer`), and inspect screens (`hivra_capture_host_screen`).\n";
+    let skill_md = "---\nname: hivra-hub\ndescription: Discover, connect, and run commands across your paired home laptops and Hivra Cloud computers via Hivra MCP.\n---\n\n# Hivra Computers & Spare-Laptop Hosts\n\nUse the connected `hivra` MCP server (call `hivra_guide` anytime to see what is connected) for persistent local terminals (`hivra_session_run`, `hivra_session_read`, `hivra_attention_inbox`), cloud sandboxes (`hivra_list_computers`, `hivra_exec_on_computer`), paired home laptops (`hivra_exec_on_host`, `hivra_capture_host_screen`), and Fleet OS.\n";
     let universal_skill = home.join(".agents").join("skills").join("hivra-hub").join("SKILL.md");
     if let Some(parent) = universal_skill.parent() {
         let _ = std::fs::create_dir_all(parent);
