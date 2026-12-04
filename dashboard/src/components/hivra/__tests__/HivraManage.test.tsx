@@ -738,11 +738,11 @@ describe("HivraManage lifecycle guidance", () => {
     expect(await screen.findByText("Advanced — connect a raw MCP server")).toBeInTheDocument();
   });
 
-  it.each(["proxmox-kvm", undefined] as const)("keeps the catalog install for a %s agent", (substrate) => {
+  it.each(["proxmox-kvm", undefined] as const)("keeps the catalog install for a %s agent", async (substrate) => {
     window.history.replaceState(null, "", "/dashboard/agent/test-agent?tab=manage&tools=1");
     render(<HivraManage agent={{ ...agent, chat_url: "https://box.test", computer_substrate: substrate }} def={getAgent("codex")} plan={null} browserOn={false} onChanged={jest.fn()} onDestroyed={jest.fn()} />);
     expect(screen.getByRole("button", { name: /Browse tools/ })).toBeInTheDocument();
-    expect(screen.getByText("Tool picker")).toBeInTheDocument();
+    expect(await screen.findByText("Tool picker")).toBeInTheDocument();
     expect(screen.queryByText(/Catalog tools aren't available/)).not.toBeInTheDocument();
   });
 

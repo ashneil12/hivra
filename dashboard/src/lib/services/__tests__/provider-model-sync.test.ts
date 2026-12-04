@@ -222,4 +222,27 @@ describe("provider model sync", () => {
     process.env.GEMINI_API_KEY = "gemini-key";
     expect(getProvidersForModelSync()).toContain("gemini");
   });
+
+  it("syncs multiple providers concurrently while preserving deterministic provider order", async () => {
+    const store = new MemoryStore();
+    let active = 0;
+    let peak = 0;
+    jest.mocked(fetchLiveProviderModels).mockImplementation(async (provider: string) => {
+      active += 1;
+      peak = Math.max(peak, active);
+      await new Promise((r) => setTimeout(r, provider === "openai" ? 35 : 10));
+      active -= 1;
+      return [{ value: `${provider}-model`, label: provider, provider }];
+    });
+
+    const results = await syncProviderModelCatalogs({
+      store,
+      providers: ["openai", "anthropic", "google"],
+      now: new Date("2026-12-04T00:00:00.000Z"),
+    });
+
+    expect(peak).toBeGreaterThanOrEqual(2);
+    expect(results.map((r) => r.provider)).toEqual(["openai", "anthropic", "google"]);
+    expect(results.every((r) => r.checked && r.changed)).toBe(true);
+  });
 });
