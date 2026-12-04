@@ -93,11 +93,20 @@ async function loadConnectedAppsBestEffort(userId: string): Promise<string[]> {
   }
 }
 
-async function loadExistingAgentsBestEffort(
-  userId: string,
-  principals: readonly PrincipalRow[]
-): Promise<ExistingAgentSummary[]> {
-  if (!supabaseAdmin) return [];
+interface RawExistingAgentRow {
+  id?: string;
+  name?: string | null;
+  type?: string | null;
+  status?: string | null;
+}
+
+interface ExistingAgentsRaw {
+  rawAgents: RawExistingAgentRow[];
+  identityByAgentId: Map<string, string>;
+}
+
+async function fetchExistingAgentsRawBestEffort(userId: string): Promise<ExistingAgentsRaw> {
+  if (!supabaseAdmin) return { rawAgents: [], identityByAgentId: new Map() };
   try {
     const [agentsRes, mappingsRes] = await Promise.all([
       supabaseAdmin
@@ -112,7 +121,9 @@ async function loadExistingAgentsBestEffort(
         .eq("source_kind", "hivra"),
     ]);
 
-    const rawAgents = Array.isArray(agentsRes?.data) ? agentsRes.data : [];
+    const rawAgents = Array.isArray(agentsRes?.data)
+      ? (agentsRes.data as RawExistingAgentRow[])
+      : [];
     const identityByAgentId = new Map<string, string>();
     if (Array.isArray(mappingsRes?.data)) {
       for (const row of mappingsRes.data as Array<{
@@ -124,68 +135,71 @@ async function loadExistingAgentsBestEffort(
         }
       }
     }
+    return { rawAgents, identityByAgentId };
+  } catch {
+    return { rawAgents: [], identityByAgentId: new Map() };
+  }
+}
 
-    const principalByIdentity = new Map<string, PrincipalRow>();
-    for (const p of principals) {
-      if (p.agent_identity_id) {
-        principalByIdentity.set(p.agent_identity_id, p);
-      }
+function buildExistingAgentSummaries(
+  raw: ExistingAgentsRaw,
+  principals: readonly PrincipalRow[]
+): ExistingAgentSummary[] {
+  const principalByIdentity = new Map<string, PrincipalRow>();
+  for (const p of principals) {
+    if (p.agent_identity_id) {
+      principalByIdentity.set(p.agent_identity_id, p);
     }
+  }
 
-    const result: ExistingAgentSummary[] = [];
-    for (const row of rawAgents as Array<{
-      id?: string;
-      name?: string | null;
-      type?: string | null;
-      status?: string | null;
-    }>) {
-      if (!row?.id) continue;
-      if (!isSharedMemoryCompatibleType(row.type)) continue;
-      const status = (row.status ?? "unknown").toLowerCase();
-      if (status === "deleted" || status === "archived") continue;
-      const identityId = identityByAgentId.get(row.id) ?? null;
-      const principal = identityId ? principalByIdentity.get(identityId) ?? null : null;
-      const principalState = principal?.state ?? null;
-      result.push({
-        id: row.id,
-        name: (row.name ?? "").trim() || row.id,
-        type: (row.type ?? "").trim() || "agent",
-        status: row.status ?? "unknown",
-        connected: principalState === "joined",
-        principalId: principal?.id ?? null,
-        principalState,
-      });
-    }
-    return result;
+  const result: ExistingAgentSummary[] = [];
+  for (const row of raw.rawAgents) {
+    if (!row?.id) continue;
+    if (!isSharedMemoryCompatibleType(row.type)) continue;
+    const status = (row.status ?? "unknown").toLowerCase();
+    if (status === "deleted" || status === "archived") continue;
+    const identityId = raw.identityByAgentId.get(row.id) ?? null;
+    const principal = identityId ? principalByIdentity.get(identityId) ?? null : null;
+    const principalState = principal?.state ?? null;
+    result.push({
+      id: row.id,
+      name: (row.name ?? "").trim() || row.id,
+      type: (row.type ?? "").trim() || "agent",
+      status: row.status ?? "unknown",
+      connected: principalState === "joined",
+      principalId: principal?.id ?? null,
+      principalState,
+    });
+  }
+  return result;
+}
+
+async function fetchExternalClientsRawBestEffort(orgId: string, userId: string) {
+  if (!supabaseAdmin || typeof listExternalBrainClients !== "function") return [];
+  try {
+    const clients = await listExternalBrainClients(supabaseAdmin, { orgId, userId });
+    return Array.isArray(clients) ? clients : [];
   } catch {
     return [];
   }
 }
 
-async function loadExternalClientsBestEffort(
-  orgId: string,
-  userId: string,
+function buildExternalClientSummaries(
+  clients: Awaited<ReturnType<typeof fetchExternalClientsRawBestEffort>>,
   principals: readonly PrincipalRow[]
-): Promise<ExternalClientSummary[]> {
-  if (!supabaseAdmin || typeof listExternalBrainClients !== "function") return [];
-  try {
-    const clients = await listExternalBrainClients(supabaseAdmin, { orgId, userId });
-    if (!Array.isArray(clients)) return [];
-    const stateByPrincipalId = new Map<string, string>();
-    for (const p of principals) {
-      if (p.id && p.state) stateByPrincipalId.set(p.id, p.state);
-    }
-    return clients.map((c) => ({
-      id: c.id,
-      label: c.label,
-      clientKind: c.clientKind,
-      principalId: c.principalId,
-      state: stateByPrincipalId.get(c.principalId) ?? "pending",
-      createdAt: c.createdAt,
-    }));
-  } catch {
-    return [];
+): ExternalClientSummary[] {
+  const stateByPrincipalId = new Map<string, string>();
+  for (const p of principals) {
+    if (p.id && p.state) stateByPrincipalId.set(p.id, p.state);
   }
+  return clients.map((c) => ({
+    id: c.id,
+    label: c.label,
+    clientKind: c.clientKind,
+    principalId: c.principalId,
+    state: stateByPrincipalId.get(c.principalId) ?? "pending",
+    createdAt: c.createdAt,
+  }));
 }
 
 export async function GET() {
@@ -199,7 +213,7 @@ export async function GET() {
       return apiError("Database not configured", 503);
     }
 
-    const [plan, hasWarmStartMemory, connectedApps, orgRes] = await Promise.all([
+    const [plan, hasWarmStartMemory, connectedApps, orgRes, existingAgentsRaw] = await Promise.all([
       resolveUserPlanForGbrain(userId),
       loadHasWarmStartMemory(userId),
       loadConnectedAppsBestEffort(userId),
@@ -209,6 +223,7 @@ export async function GET() {
         .eq("kind", "personal")
         .eq("personal_owner_user_id", userId)
         .maybeSingle(),
+      fetchExistingAgentsRawBestEffort(userId),
     ]);
 
     const gbrainEligibility = evaluateGbrainPlanEligibility({
@@ -224,7 +239,7 @@ export async function GET() {
 
     const org = orgRes.data;
     if (!org?.id) {
-      const existingAgents = await loadExistingAgentsBestEffort(userId, []);
+      const existingAgents = buildExistingAgentSummaries(existingAgentsRaw, []);
       return apiSuccess({
         enabled: true,
         optedIn: false,
@@ -242,7 +257,7 @@ export async function GET() {
     }
 
     const orgId = String(org.id);
-    const [config, settingsRes, principalsRes] = await Promise.all([
+    const [config, settingsRes, principalsRes, rawExternalClients] = await Promise.all([
       getOrgBrainConfig(supabaseAdmin, orgId),
       supabaseAdmin
         .from("hivra_org_settings")
@@ -257,13 +272,12 @@ export async function GET() {
         )
         .eq("org_id", orgId)
         .order("created_at", { ascending: false }),
+      fetchExternalClientsRawBestEffort(orgId, userId),
     ]);
 
     const principals = (principalsRes.data ?? []) as PrincipalRow[];
-    const [existingAgents, externalClients] = await Promise.all([
-      loadExistingAgentsBestEffort(userId, principals),
-      loadExternalClientsBestEffort(orgId, userId, principals),
-    ]);
+    const existingAgents = buildExistingAgentSummaries(existingAgentsRaw, principals);
+    const externalClients = buildExternalClientSummaries(rawExternalClients, principals);
 
     const settingsRow = settingsRes.data as {
       network_enabled?: boolean;

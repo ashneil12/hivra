@@ -81,12 +81,22 @@ export async function DELETE(request: NextRequest) {
 
     // Only rows terminal on both signals are excluded. A mismatched or NULL
     // lifecycle may still own a runtime and must reach verified teardown.
-    const { data: instanceRows, error: listError } = await supabaseAdmin
-      .from("hermes_instances")
-      .select("id, name")
-      .eq("user_id", userId)
-      .or("status.neq.deleted,lifecycle_state.neq.deleted,status.is.null,lifecycle_state.is.null")
-      .returns<InstanceIdRow[]>();
+    const [
+      { data: instanceRows, error: listError },
+      { data: computers, error: computerError },
+    ] = await Promise.all([
+      supabaseAdmin
+        .from("hermes_instances")
+        .select("id, name")
+        .eq("user_id", userId)
+        .or("status.neq.deleted,lifecycle_state.neq.deleted,status.is.null,lifecycle_state.is.null")
+        .returns<InstanceIdRow[]>(),
+      supabaseAdmin
+        .from("hivra_agents")
+        .select("id")
+        .eq("user_id", userId)
+        .neq("status", "deleted"),
+    ]);
     if (listError) {
       return apiError("Failed to load your agents", 500, listError, undefined, {
         source: LOG_SOURCE,
@@ -95,9 +105,6 @@ export async function DELETE(request: NextRequest) {
         userId,
       });
     }
-
-    const { data: computers, error: computerError } = await supabaseAdmin
-      .from("hivra_agents").select("id").eq("user_id", userId).neq("status", "deleted");
     if (computerError) return apiError("Failed to check your computers", 503);
     if (computers?.length) return apiError("Remove your computers through their verified Delete action before closing your account.", 409);
 
@@ -163,41 +170,40 @@ export async function DELETE(request: NextRequest) {
     }
 
     const cleanupNow = new Date().toISOString();
-    // Revoke Managed Venice proxy keys and active remote-desktop sessions so
-    // no credentials remain usable after account deletion.
-    try {
-      await supabaseAdmin
-        .from("managed_venice_proxy_keys")
-        .update({ status: "revoked", updated_at: cleanupNow })
-        .eq("user_id", userId)
-        .neq("status", "revoked");
-    } catch {
-      // Best-effort cleanup
-    }
-    try {
-      await supabaseAdmin
-        .from("hivra_remote_desktop_sessions")
-        .update({ revoked_at: cleanupNow })
-        .eq("user_id", userId)
-        .is("revoked_at", null);
-    } catch {
-      // Best-effort cleanup
-    }
-    for (const cleanupTable of ["user_memory", "apple_iap_account_tokens", "device_tokens"] as const) {
-      const { error: cleanupErr } = await supabaseAdmin
-        .from(cleanupTable)
-        .delete()
-        .eq("user_id", userId);
-      if (cleanupErr && cleanupTable === "device_tokens") {
-        log.warn("account deletion: device token cleanup failed (continuing)", {
-          source: LOG_SOURCE,
-          route: ROUTE,
-          failureType: "account_delete_device_tokens_failed",
-          userId,
-          errorMessage: cleanupErr.message,
-        });
-      }
-    }
+    // Revoke Managed Venice proxy keys, active remote-desktop sessions, and
+    // per-user cleanup tables concurrently so no credentials remain usable.
+    const db = supabaseAdmin;
+    await Promise.all([
+      Promise.resolve(
+        db
+          .from("managed_venice_proxy_keys")
+          .update({ status: "revoked", updated_at: cleanupNow })
+          .eq("user_id", userId)
+          .neq("status", "revoked"),
+      ).catch(() => undefined),
+      Promise.resolve(
+        db
+          .from("hivra_remote_desktop_sessions")
+          .update({ revoked_at: cleanupNow })
+          .eq("user_id", userId)
+          .is("revoked_at", null),
+      ).catch(() => undefined),
+      ...(["user_memory", "apple_iap_account_tokens", "device_tokens"] as const).map(async (cleanupTable) => {
+        const { error: cleanupErr } = await db
+          .from(cleanupTable)
+          .delete()
+          .eq("user_id", userId);
+        if (cleanupErr && cleanupTable === "device_tokens") {
+          log.warn("account deletion: device token cleanup failed (continuing)", {
+            source: LOG_SOURCE,
+            route: ROUTE,
+            failureType: "account_delete_device_tokens_failed",
+            userId,
+            errorMessage: cleanupErr.message,
+          });
+        }
+      }),
+    ]);
 
     // Clerk user last — after this the session is gone and nothing below the
     // response can be retried under the same identity.

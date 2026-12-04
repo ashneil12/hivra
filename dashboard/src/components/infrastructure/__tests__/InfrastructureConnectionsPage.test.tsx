@@ -721,7 +721,7 @@ describe("InfrastructureConnectionsPage first-run entry", () => {
     // The setup command is the default; the SSH wizard is its advanced path.
     const command = await screen.findByRole("dialog", { name: "Connect a server you already have" });
     fireEvent.click(within(command).getByRole("button", { name: /Connect with SSH details instead \(advanced\)/ }));
-    expect(screen.getByRole("dialog", { name: "Connect a host" })).toBeInTheDocument();
+    expect(await screen.findByRole("dialog", { name: "Connect a host" })).toBeInTheDocument();
     expect(requestSubscriptionCheckout).not.toHaveBeenCalled();
     expect(createInfrastructureConnection).not.toHaveBeenCalled();
     expect(connectHetznerCloudProject).not.toHaveBeenCalled();
@@ -1421,7 +1421,7 @@ describe("InfrastructureConnectionsPage first-run entry", () => {
     });
     fireEvent.click(within(chooser).getByRole("button", { name: /Choose Hivra Cloud/i }));
 
-    const dialog = screen.getByRole("dialog", { name: "Choose Hivra Cloud power" });
+    const dialog = await screen.findByRole("dialog", { name: "Choose Hivra Cloud power" });
     expect(requestSubscriptionCheckout).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByRole("radio", { name: /Power/i }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Yearly" }));
@@ -1645,7 +1645,7 @@ describe("InfrastructureConnectionsPage first-run entry", () => {
     fireEvent.click(within(chooser).getByRole("button", { name: /Choose cloud provider/i }));
     fireEvent.click(within(chooser).getByRole("button", { name: /Start with Hetzner/i }));
 
-    const dialog = screen.getByRole("dialog", { name: "Connect Hetzner Cloud" });
+    const dialog = await screen.findByRole("dialog", { name: "Connect Hetzner Cloud" });
     // The guide sits above the one field; nothing to expand first.
     const steps = within(dialog).getByRole("list", { name: "Hetzner token steps" });
     expect(within(steps).getByText("Generate a Read & Write API token")).toBeVisible();
@@ -3041,7 +3041,7 @@ describe("InfrastructureConnectionsPage first-run entry", () => {
     openDialog.focus();
     fireEvent.click(openDialog);
 
-    const dialog = screen.getByRole("dialog", { name: "Connect Hetzner Cloud" });
+    const dialog = await screen.findByRole("dialog", { name: "Connect Hetzner Cloud" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Close Hetzner Cloud setup" }));
 
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());

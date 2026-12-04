@@ -117,4 +117,25 @@ describe("createManagedVeniceOutputMeter", () => {
     });
     expect(itemOnly.outputTokens()).toBe(100);
   });
+
+  it("invokes onParsed once per JSON data line and counts multi-field deltas accurately", () => {
+    const meter = createManagedVeniceOutputMeter();
+    const seen: unknown[] = [];
+    const payload = {
+      choices: [
+        {
+          delta: {
+            content: "abcd",
+            reasoning_content: "efgh",
+            tool_calls: [{ function: { name: "search", arguments: '{"q":"hi"}' } }],
+          },
+        },
+      ],
+      cost: { usd: 0.01 },
+    };
+    meter.observeChatSseFrame(`: keep-alive\ndata: ${JSON.stringify(payload)}\ndata: [DONE]`, (p) => seen.push(p));
+    expect(seen).toEqual([payload]);
+    // 4 + 4 + 6 + 10 = 24 ASCII chars -> 6 tokens
+    expect(meter.outputTokens()).toBe(6);
+  });
 });

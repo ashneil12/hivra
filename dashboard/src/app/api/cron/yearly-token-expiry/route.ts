@@ -128,13 +128,30 @@ async function runYearlyTokenExpiry(
     throw new Error(`warn-row query failed: ${warnErr.message || warnErr.code || "unknown"}`);
   }
 
+  const EMAIL_CONCURRENCY = 6;
+  const runWithConcurrency = async <T,>(items: readonly T[], worker: (item: T) => Promise<void>) => {
+    let nextIdx = 0;
+    const workers = Math.min(EMAIL_CONCURRENCY, items.length);
+    await Promise.all(
+      Array.from({ length: workers }, async () => {
+        while (true) {
+          const idx = nextIdx;
+          nextIdx += 1;
+          if (idx >= items.length) return;
+          await worker(items[idx]);
+        }
+      }),
+    );
+  };
+
+  const db = supabaseAdmin;
   let warnSent = 0;
   let warnFailed = 0;
   const warnStamp = now.toISOString();
-  for (const row of (warnRows as SubRow[] | null) ?? []) {
+  await runWithConcurrency((warnRows as SubRow[] | null) ?? [], async (row) => {
     // Claim the warning first (still active, not yet warned), so a renewal
     // that landed after the read, or an overlapping run, never gets it.
-    const { data: claimedWarning, error: claimErr } = await supabaseAdmin
+    const { data: claimedWarning, error: claimErr } = await db
       .from("yearly_token_subscriptions")
       .update({ expiry_warning_email_sent_at: warnStamp, updated_at: warnStamp })
       .eq("id", row.id)
@@ -144,7 +161,7 @@ async function runYearlyTokenExpiry(
     if (claimErr) {
       throw new Error(`warning claim failed: ${claimErr.message || claimErr.code || "unknown"}`);
     }
-    if (!Array.isArray(claimedWarning) || claimedWarning.length === 0) continue;
+    if (!Array.isArray(claimedWarning) || claimedWarning.length === 0) return;
 
     const result = await sendYearlyTokenSubscriptionNotification({
       userId: row.user_id,
@@ -158,13 +175,13 @@ async function runYearlyTokenExpiry(
       warnFailed += 1;
       // Release the claim so a Resend outage is retried next tick (the window
       // is days wide).
-      await supabaseAdmin
+      await db
         .from("yearly_token_subscriptions")
         .update({ expiry_warning_email_sent_at: null, updated_at: now.toISOString() })
         .eq("id", row.id)
         .eq("expiry_warning_email_sent_at", warnStamp);
     }
-  }
+  });
 
   // ─── Pass 2: active rows past their end move into grace ────────────
   const { data: graced, error: graceErr } = await supabaseAdmin
@@ -225,16 +242,16 @@ async function runYearlyTokenExpiry(
   let expiredEmailSent = 0;
   let expiredEmailFailed = 0;
   let expiredEmailSkipped = 0;
-  for (const row of candidates) {
+  await runWithConcurrency(candidates, async (row) => {
     if (renewedKeys.has(`${row.user_id}:${row.tier}`)) {
       expiredEmailSkipped += 1;
-      continue;
+      return;
     }
     // Claim the row before sending, as pass 1 does. If the stamp were written
     // only after a successful send, a failed stamp would email the user again on
     // every later run inside the retry window.
     const claimStamp = now.toISOString();
-    const { data: claimedEnded, error: claimEndedErr } = await supabaseAdmin
+    const { data: claimedEnded, error: claimEndedErr } = await db
       .from("yearly_token_subscriptions")
       .update({ expired_email_sent_at: claimStamp, updated_at: claimStamp })
       .eq("id", row.id)
@@ -249,11 +266,11 @@ async function runYearlyTokenExpiry(
         failureType: "yearly_token_ended_claim_failed",
         errorMessage: claimEndedErr.message || claimEndedErr.code || "unknown",
       });
-      continue;
+      return;
     }
     if (!Array.isArray(claimedEnded) || claimedEnded.length === 0) {
       expiredEmailSkipped += 1;
-      continue;
+      return;
     }
     let sent = false;
     try {
@@ -272,13 +289,13 @@ async function runYearlyTokenExpiry(
     } else {
       expiredEmailFailed += 1;
       // Release the claim so a later tick retries the email.
-      await supabaseAdmin
+      await db
         .from("yearly_token_subscriptions")
         .update({ expired_email_sent_at: null, updated_at: now.toISOString() })
         .eq("id", row.id)
         .eq("expired_email_sent_at", claimStamp);
     }
-  }
+  });
 
   return apiSuccess({
     ranAt: now.toISOString(),
