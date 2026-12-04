@@ -824,4 +824,26 @@ describe("GET /api/cron/harvest-agent-usage", () => {
     expect(goalUpdate).toHaveBeenCalledTimes(1);
     expect(body.data).toMatchObject({ goalsCaptured: 0 });
   });
+
+  it("batches posthogClient.flush once per run across multiple first-usage stamps", async () => {
+    mockInstances([
+      { id: "inst_a", user_id: "user_a", config: {}, first_usage_at: null },
+      { id: "inst_b", user_id: "user_b", config: {}, first_usage_at: null },
+    ]);
+    (sshExec as jest.Mock).mockResolvedValue({
+      ok: true,
+      stdout: JSON.stringify({
+        daily: [{ day: "2026-05-23", sessions: 2, input_tokens: 10, output_tokens: 20 }],
+        models: [],
+        providers: [],
+        ok: true,
+      }),
+      stderr: "",
+    });
+
+    const res = await GET(makeRequest("Bearer cron-secret"));
+    expect(res.status).toBe(200);
+    expect(posthogClient.capture).toHaveBeenCalledTimes(2);
+    expect(posthogClient.flush).toHaveBeenCalledTimes(1);
+  });
 });

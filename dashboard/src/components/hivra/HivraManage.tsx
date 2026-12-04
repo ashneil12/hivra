@@ -15,18 +15,19 @@ import {
   AlertTriangle, Cpu, MemoryStick, Globe, Server, ShieldCheck, KeyRound, Wrench, LogIn,
 } from "lucide-react";
 import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
-import { CookieImportModal } from "@/components/instances/CookieImportModal";
-import { ToolInstallPicker } from "./ToolInstallPicker";
+import dynamic from "next/dynamic";
+const CookieImportModal = dynamic(() => import("@/components/instances/CookieImportModal").then((m) => m.CookieImportModal), { ssr: false });
+const ToolInstallPicker = dynamic(() => import("./ToolInstallPicker").then((m) => m.ToolInstallPicker), { ssr: false });
 import { AgentModelSettings } from "./AgentModelSettings";
 import { HermesModelSettings } from "./HermesModelSettings";
 import { HermesRestorePoints, restorePointsEnabled } from "./HermesRestorePoints";
 import { AgentAllowedSites } from "./AgentAllowedSites";
 import { AgentAccessLog } from "./AgentAccessLog";
-import { ProviderResizePanel } from "./ProviderResizePanel";
-import { HivraPrivateAccessPanel } from "./HivraPrivateAccessPanel";
+const ProviderResizePanel = dynamic(() => import("./ProviderResizePanel").then((m) => m.ProviderResizePanel), { ssr: false });
+const HivraPrivateAccessPanel = dynamic(() => import("./HivraPrivateAccessPanel").then((m) => m.HivraPrivateAccessPanel), { ssr: false });
 import { GvisorComputerManage } from "./GvisorComputerManage";
 import { ComputerContractPanel } from "./ComputerContractPanel";
-import { ComputerAgentsPanel } from "./ComputerAgentsPanel";
+const ComputerAgentsPanel = dynamic(() => import("./ComputerAgentsPanel").then((m) => m.ComputerAgentsPanel), { ssr: false });
 import { AgentLinksPanel } from "./AgentLinksPanel";
 import { LocalBridgePanel } from "./LocalBridgePanel";
 import { ManageLayout, ManageNotice, ManagePanel, type ManageFeedback } from "./ManageLayout";
@@ -41,7 +42,7 @@ import { HivraGitHubConnect } from "./HivraGitHubConnect";
 import { AgentSoftwareChip } from "./AgentSoftwareChip";
 import { followAgentSoftware } from "./useAgentSoftware";
 import { ManageUsageCard } from "./manage/ManageUsageCard";
-import { HivraImportPanel } from "./manage/HivraImportPanel";
+const HivraImportPanel = dynamic(() => import("./manage/HivraImportPanel").then((m) => m.HivraImportPanel), { ssr: false });
 import { MovedFromNotice } from "@/components/instances/MovedFromNotice";
 import {
   ManageReachabilityNotice, ManageReachabilityProvider, ReportUnreachable,
@@ -61,8 +62,7 @@ import {
 import { BOX_MODEL_OPTIONS } from "@/lib/hivra/agent-models";
 import { resizeFloor, hostingDisclaimer, MAX_CPU, MAX_RAM, type AgentDef } from "@/lib/hivra/agent-catalog";
 import { catalogToolsUnavailableReason } from "@/lib/hivra/catalog-tool-availability";
-import { UpgradePaywallModal } from "@/components/billing/UpgradePaywallModal";
-import { PoolMeter } from "./PoolMeter";
+import { UpgradePaywallModal } from "@/components/billing/UpgradePaywallModal";import { PoolMeter } from "./PoolMeter";
 import { resizeBudget } from "@/lib/hivra/resize-budget";
 import { agentActivityPresentation } from "@/lib/hivra/agent-activity";
 import { providerPowerMessage } from "@/lib/hivra/provider-power-contract";

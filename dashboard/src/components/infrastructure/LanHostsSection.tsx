@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { pollWhenVisible } from "@/lib/poll-when-visible";
-import { FleetOsPanel } from "./FleetOsPanel";
+import dynamic from "next/dynamic";
+const FleetOsPanel = dynamic(() => import("./FleetOsPanel").then((m) => m.FleetOsPanel), { ssr: false });
 
 interface LanHostCapabilities {
   cpuCores?: number;

@@ -138,11 +138,18 @@ function createHoldingsJudge() {
     const evaluatedUserIds = [...refreshedUserIds, ...unbackedUserIds];
     if (evaluatedUserIds.length === 0) return [];
 
-    // A failure loading balances or token access throws: the page is not
-    // recorded as judged and the run fails loudly.
-    const balancesByUser = await fetchLatestPlatformTokenBalancesByUser(refreshedUserIds);
+    // Load independent per-page reads concurrently. A failure loading balances
+    // or token access throws so the page is not recorded as judged and the run
+    // fails loudly; VVV price/snapshots settle cleanly for the boost phase.
+    const [balancesByUser, accessByUser, priceQuote, vvvSnapshotsPromise] = await Promise.all([
+      fetchLatestPlatformTokenBalancesByUser(refreshedUserIds),
+      resolveTokenAccessForUsers(evaluatedUserIds),
+      loadVvvPrice(),
+      refreshedUserIds.length > 0
+        ? fetchLatestVvvSnapshotsByUser(refreshedUserIds).catch((err) => ({ __error: err as unknown }))
+        : Promise.resolve(new Map<string, bigint>()),
+    ]);
     for (const userId of unbackedUserIds) balancesByUser.set(userId, zeroPlatformTokenBalances());
-    const accessByUser = await resolveTokenAccessForUsers(evaluatedUserIds);
 
     const eligibilityJudged = new Set<string>();
     const emailSends: Array<() => Promise<unknown>> = [];
@@ -221,9 +228,9 @@ function createHoldingsJudge() {
     // Venice compute boost: value each account's VVV holding against the $199
     // threshold and persist eligibility.
     const boostFailed = new Set<string>();
-    const priceQuote = await loadVvvPrice();
     if (priceQuote) {
-      const vvvByUser = await fetchLatestVvvSnapshotsByUser(refreshedUserIds);
+      if ("__error" in vvvSnapshotsPromise) throw vvvSnapshotsPromise.__error;
+      const vvvByUser = vvvSnapshotsPromise;
       // No verification wallet: the boost's VVV holding is zero too.
       for (const userId of unbackedUserIds) vvvByUser.set(userId, 0n);
       for (let i = 0; i < evaluatedUserIds.length; i += BATCH_SIZE) {
