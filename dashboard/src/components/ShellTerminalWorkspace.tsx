@@ -295,7 +295,7 @@ export function ShellTerminalWorkspace({
           handleNavigateForward();
           break;
         case "copy_agent_setup":
-          navigator.clipboard?.writeText("hivra agent setup --tier workspace-coop --mcp").catch(() => undefined);
+          navigator.clipboard?.writeText("npx @hivra/cli agents install").catch(() => undefined);
           break;
         case "copy_attach_command":
           navigator.clipboard?.writeText(`hivra attach ${instanceId}`).catch(() => undefined);

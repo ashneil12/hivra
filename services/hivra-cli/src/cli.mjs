@@ -19,6 +19,12 @@ import { collectLocalCapabilities, DEFAULT_DAEMON_PORT, DEFAULT_DISCOVERY_PORT, 
 import { startMcpStdio } from "./mcp-server.mjs";
 import { planPowerPolicy, restorePowerPolicy } from "./power-policy.mjs";
 import {
+  checkSessionDaemonHealth,
+  findCompanionBinary,
+  readAgentPolicy,
+  runSessionCliPassthrough,
+} from "./session-bridge.mjs";
+import {
   applyAgentSubnet,
   DEFAULT_AGENT_NETWORK_NAME,
   inspectAgentSubnet,
@@ -26,11 +32,25 @@ import {
   planAgentSubnet,
 } from "./sandbox-network.mjs";
 
+const SESSION_PASSTHROUGH_COMMANDS = new Set([
+  "attach",
+  "term",
+  "inbox",
+  "cp",
+  "forward",
+  "ui",
+  "do",
+  "api",
+  "hook",
+  "server",
+]);
+
 const BOOLEAN_FLAGS = new Set([
   "json",
   "help",
   "dry-run",
   "no-browser",
+  "no-agents",
   "no-power",
   "no-commands",
   "no-screen",
@@ -114,15 +134,27 @@ function emit(payload, { json = false, lines = null, stdout = process.stdout } =
 
 function helpText() {
   return [
-    "Hivra CLI — control plane hub, spare-laptop Host Mode, LAN discovery, coding-agent installer, and MCP server.",
+    "Hivra CLI — one command for persistent terminals, cloud sandboxes, home laptops, and coding agents.",
     "",
-    "Commands:",
-    "  hivra login --url <url> [--label <name>] [--no-browser] [--email <email> --password-env <VAR> | --token <TOKEN>]",
-    "  hivra agents status [--json]",
-    "  hivra agents install [--hub <url> --code <hvx_...>] [--agent t3-code,claude-code,codex,cursor,windsurf,antigravity|all] [--config <path>] [--dry-run] [--json]",
-    "  hivra agents uninstall [--agent <id>] [--config <path>] [--dry-run] [--json]",
+    "Quick start:",
+    "  hivra login [--url <url>] [--tier observe|workspace-coop|fleet-operator] [--no-agents] [--no-browser]",
+    "  hivra setup [--tier observe|workspace-coop|fleet-operator] [--agent <list|all>] [--dry-run] [--json]",
+    "  hivra guide [--json]                  Plain-English summary of everything connected right now",
+    "  hivra doctor [--json]                 End-to-end health check",
     "  hivra status [--json]",
-    "  hivra doctor [--json]",
+    "",
+    "Persistent terminals (survive disconnects, attach from any terminal):",
+    "  hivra attach [session]                Attach to a persistent terminal (Ctrl+] to detach)",
+    "  hivra term <new|ls|run|capture|send|close> [args...]",
+    "  hivra inbox                           Show terminals and agents waiting for your input",
+    "  hivra cp | forward | ui | do | api | server",
+    "",
+    "Coding agents:",
+    "  hivra agents status [--json]",
+    "  hivra agents install [--hub <url> --code <hvx_...>] [--tier workspace-coop] [--agent <list|all>] [--config <path>] [--dry-run] [--json]",
+    "  hivra agents uninstall [--agent <id>] [--config <path>] [--dry-run] [--json]",
+    "",
+    "Cloud sandboxes, home laptops & Fleet OS:",
     "  hivra discover [--timeout <ms>] [--json]",
     "  hivra host enable [--name <name>] [--lid-closed] [--hub <url> --claim-token <hvc_...>] [--dry-run] [--json]   (alias: hivra join)",
     "  hivra host disable [--restore-power] [--dry-run] [--json]",
@@ -174,19 +206,40 @@ export async function runCli(
   const cmd = positionals[0];
   const sub = positionals[1];
 
+  if (SESSION_PASSTHROUGH_COMMANDS.has(cmd)) {
+    return runSessionCliPassthrough(argv, { homeDir, stderr });
+  }
+
   if (!cmd || cmd === "help" || flags.help) {
     stdout.write(`${helpText()}\n`);
     return 0;
   }
 
+  const autoWireAgentsAfterLogin = () => {
+    if (flags["no-agents"]) return null;
+    try {
+      const tier = typeof flags.tier === "string" && flags.tier.trim() ? flags.tier.trim() : "workspace-coop";
+      return installHivraForAgents({ homeDir, stateDir, tier });
+    } catch {
+      return null;
+    }
+  };
+
+  const formatAutoWireLines = (agentResult) => {
+    if (!agentResult || agentResult.installed.length === 0) return [];
+    const names = agentResult.installed.map((item) => item.name).join(", ");
+    return [`READY  Connected coding agents automatically: ${names} (permission: ${agentResult.tier})`];
+  };
+
   if (cmd === "login") {
     const url = typeof flags.url === "string" ? flags.url : "https://hivra.cloud";
     if (typeof flags.token === "string" && flags.token.trim()) {
       const saved = saveCliConfig({ url, token: flags.token, email: flags.email || null }, stateDir);
-      emit({ ok: true, url: saved.config.url, filePath: saved.filePath }, {
+      const agents = autoWireAgentsAfterLogin();
+      emit({ ok: true, url: saved.config.url, filePath: saved.filePath, ...(agents ? { agents } : {}) }, {
         json,
         stdout,
-        lines: [`READY  Connected CLI to ${saved.config.url}`],
+        lines: [`READY  Connected CLI to ${saved.config.url}`, ...formatAutoWireLines(agents)],
       });
       return 0;
     }
@@ -198,10 +251,11 @@ export async function runCli(
         cliDir: stateDir,
         fetchImpl,
       });
-      emit({ ok: true, ...res }, {
+      const agents = autoWireAgentsAfterLogin();
+      emit({ ok: true, ...res, ...(agents ? { agents } : {}) }, {
         json,
         stdout,
-        lines: [`READY  Connected CLI to ${res.url} (${res.label})`],
+        lines: [`READY  Connected CLI to ${res.url} (${res.label})`, ...formatAutoWireLines(agents)],
       });
       return 0;
     }
@@ -213,10 +267,11 @@ export async function runCli(
         throw new Error(`Set ${passwordEnv} when signing in with --email (or omit --email for browser login).`);
       }
       const res = await loginSelfHost({ url, email, password, cliDir: stateDir, fetchImpl });
-      emit({ ok: true, ...res }, {
+      const agents = autoWireAgentsAfterLogin();
+      emit({ ok: true, ...res, ...(agents ? { agents } : {}) }, {
         json,
         stdout,
-        lines: [`READY  Signed in to ${res.url} as ${res.email}`],
+        lines: [`READY  Signed in to ${res.url} as ${res.email}`, ...formatAutoWireLines(agents)],
       });
       return 0;
     }
@@ -235,12 +290,79 @@ export async function runCli(
         }
       },
     });
-    emit({ ok: true, ...res }, {
+    const agents = autoWireAgentsAfterLogin();
+    emit({ ok: true, ...res, ...(agents ? { agents } : {}) }, {
       json,
       stdout,
-      lines: [`READY  Connected CLI to ${res.url} (${res.label})`],
+      lines: [`READY  Connected CLI to ${res.url} (${res.label})`, ...formatAutoWireLines(agents)],
     });
     return 0;
+  }
+
+  if (cmd === "guide") {
+    const cfg = loadCliConfig(stateDir);
+    const policy = readAgentPolicy({ homeDir });
+    const agents = detectCodingAgents({ homeDir });
+    const daemonInstalled = Boolean(findCompanionBinary("hivra-sessiond", { homeDir }));
+    const daemonHealth = await checkSessionDaemonHealth({ homeDir });
+    const connectedNames = agents.filter((a) => a.configured).map((a) => a.name);
+    const payload = {
+      hub: { signedIn: Boolean(cfg.url && cfg.token), url: cfg.url || null },
+      permissionTier: policy.tier,
+      persistentTerminals: { installed: daemonInstalled, running: daemonHealth.running },
+      connectedAgents: connectedNames,
+    };
+    emit(payload, {
+      json,
+      stdout,
+      lines: [
+        "Hivra — ready to use",
+        `  Account    : ${cfg.url && cfg.token ? `signed in (${cfg.url})` : "not signed in yet (run: hivra login)"}`,
+        `  Agents     : ${connectedNames.length > 0 ? connectedNames.join(", ") : "none connected yet (run: hivra setup)"}`,
+        `  Permission : ${policy.tier} (change anytime with: hivra setup --tier observe|workspace-coop|fleet-operator)`,
+        `  Terminals  : ${daemonInstalled ? (daemonHealth.running ? "running" : "ready (starts automatically)") : "not installed locally"} — run 'hivra attach' or 'hivra inbox'`,
+      ],
+    });
+    return 0;
+  }
+
+  if (cmd === "setup" || (cmd === "agents" && sub === "install")) {
+    let authResult = null;
+    const hubUrl = typeof flags.hub === "string" ? flags.hub.trim() : "";
+    const code = typeof flags.code === "string" ? flags.code.trim() : "";
+    if (hubUrl && code && !flags["dry-run"]) {
+      authResult = await exchangeOneTimeCode({
+        url: hubUrl,
+        code,
+        label: typeof flags.label === "string" ? flags.label : "Coding Agents",
+        cliDir: stateDir,
+        fetchImpl,
+      });
+    }
+
+    const tier = typeof flags.tier === "string" && flags.tier.trim() ? flags.tier.trim() : "workspace-coop";
+    const result = installHivraForAgents({
+      agents: parseAgentList(flags.agent),
+      customConfigPath: typeof flags.config === "string" ? flags.config : null,
+      homeDir,
+      stateDir,
+      tier,
+      dryRun: Boolean(flags["dry-run"]),
+    });
+    const payload = { ...result, ...(authResult ? { auth: authResult } : {}) };
+    emit(payload, {
+      json,
+      stdout,
+      lines: [
+        ...(authResult ? [`READY  Authenticated with ${authResult.url}`] : []),
+        ...(result.installed.length > 0
+          ? result.installed.map((item) => `READY  Connected ${item.name} to Hivra -> ${item.configPath}`)
+          : ["No installed coding agents detected. Pass --agent claude-code,codex,cursor or --config <path>."]),
+        `Permission  ${result.tier}`,
+        `Skill       ${result.universalSkillPath}`,
+      ],
+    });
+    return result.ok ? 0 : 1;
   }
 
   if (cmd === "agents") {
@@ -256,42 +378,6 @@ export async function runCli(
         ),
       });
       return 0;
-    }
-
-    if (action === "install") {
-      let authResult = null;
-      const hubUrl = typeof flags.hub === "string" ? flags.hub.trim() : "";
-      const code = typeof flags.code === "string" ? flags.code.trim() : "";
-      if (hubUrl && code && !flags["dry-run"]) {
-        authResult = await exchangeOneTimeCode({
-          url: hubUrl,
-          code,
-          label: typeof flags.label === "string" ? flags.label : "Coding Agents",
-          cliDir: stateDir,
-          fetchImpl,
-        });
-      }
-
-      const result = installHivraForAgents({
-        agents: parseAgentList(flags.agent),
-        customConfigPath: typeof flags.config === "string" ? flags.config : null,
-        homeDir,
-        stateDir,
-        dryRun: Boolean(flags["dry-run"]),
-      });
-      const payload = { ...result, ...(authResult ? { auth: authResult } : {}) };
-      emit(payload, {
-        json,
-        stdout,
-        lines: [
-          ...(authResult ? [`READY  Authenticated with ${authResult.url}`] : []),
-          ...(result.installed.length > 0
-            ? result.installed.map((item) => `READY  Wired Hivra MCP into ${item.name} -> ${item.configPath}`)
-            : ["No installed coding agents detected. Pass --agent t3-code,claude-code,cursor or --config <path>."]),
-          `Skill  ${result.universalSkillPath}`,
-        ],
-      });
-      return result.ok ? 0 : 1;
     }
 
     if (action === "uninstall") {

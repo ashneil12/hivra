@@ -121,16 +121,16 @@ export const BUILTIN_TERMINAL_ACTIONS: DeclarativeTerminalAction[] = [
   },
   {
     name: "copy_agent_setup",
-    title: "Agent Stack: Copy Hivra Setup Command",
-    description: "Copy `hivra agent setup --tier workspace-coop --mcp` so local agents learn the Hivra stack",
+    title: "Connect your AI coding agents",
+    description: "Copy the 1-line setup command so Claude Code, Codex, Cursor, and other agents automatically know Hivra",
     category: "Agents",
-    keywords: ["claude", "codex", "skill", "hook", "mcp"],
+    keywords: ["claude", "codex", "cursor", "skill", "hook", "mcp", "setup"],
   },
   {
     name: "copy_attach_command",
-    title: "BYOT: Copy `hivra attach` Command",
-    description: "Attach from Ghostty, iTerm2, Warp, Kitty, or VS Code into this computer's session",
+    title: "Open in your own terminal",
+    description: "Keep working in Ghostty, iTerm2, Warp, Kitty, or VS Code",
     category: "Terminal",
-    keywords: ["ghostty", "iterm", "rex", "attach"],
+    keywords: ["ghostty", "iterm", "warp", "kitty", "attach"],
   },
 ];

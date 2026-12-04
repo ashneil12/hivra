@@ -1,7 +1,16 @@
 import readline from "node:readline";
 
+import { detectCodingAgents } from "./agent-installer.mjs";
 import { loadCliConfig, loadOrCreateHostIdentity } from "./config.mjs";
 import { runDoctor } from "./doctor.mjs";
+import {
+  callSessionApi,
+  checkSessionDaemonHealth,
+  describeSessionApi,
+  findCompanionBinary,
+  listSessionApi,
+  readAgentPolicy,
+} from "./session-bridge.mjs";
 import { detectTailnetStatus } from "./tailnet.mjs";
 import { HubClient } from "./hub-client.mjs";
 import { collectLocalCapabilities, discoverLanHosts } from "./lan-discovery.mjs";
@@ -11,8 +20,22 @@ import { pickNonCollidingSubnet, planAgentSubnet } from "./sandbox-network.mjs";
 const PROTOCOL_VERSION = "2024-11-05";
 const SERVER_INFO = {
   name: "hivra-hub",
-  version: "0.1.0",
+  version: "0.2.0",
 };
+
+export const MCP_INSTRUCTIONS = [
+  "You are connected to Hivra — one unified toolset for persistent local terminals, cloud sandboxes, paired home laptops, and Fleet OS.",
+  "",
+  "Quick guide (call hivra_guide anytime to see what is connected right now):",
+  "- Persistent local terminals (survive disconnects, split panes, live attention inbox): hivra_session_list, hivra_session_run, hivra_session_read, hivra_session_send, hivra_attention_inbox, hivra_session_manage.",
+  "- On-demand cloud sandboxes (isolated Linux containers for tests/builds/subagents): hivra_launch_computer, hivra_exec_on_computer, hivra_computer_lifecycle.",
+  "- Paired home / GPU laptops: hivra_list_hosts, hivra_exec_on_host, hivra_start_host_job, hivra_host_jobs, hivra_read_host_file, hivra_write_host_file.",
+  "- Fleet OS (synced repos, private preview links, pooled models, encrypted secrets, workload dispatch): hivra_manage_project_sync, hivra_manage_preview_links, hivra_fleet_models, hivra_manage_fleet_secrets, hivra_dispatch_fleet_task.",
+  "",
+  "Rules for working with the user:",
+  "- Respect the user's permission tier (observe = read-only, workspace-coop = terminals & workspace, fleet-operator = full fleet). Ask before destructive or out-of-scope actions.",
+  "- Speak to humans in plain English (say 'I started it in a persistent terminal you can open with hivra attach', not internal protocol or daemon jargon).",
+].join("\n");
 
 export const MCP_TOOLS = [
   {
@@ -417,6 +440,116 @@ export const MCP_TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: "hivra_guide",
+    description:
+      "Get a live, plain-English overview of everything connected in Hivra right now: Hub sign-in, active permission tier, connected coding agents, persistent local terminals, attention inbox, and which tool to use for each task.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "hivra_session_list",
+    description:
+      "List all persistent local terminals, windows, splits, and live status (working, waiting for input, done, or failed).",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "hivra_session_run",
+    description:
+      "Run a command or long-running dev server inside a persistent local terminal (or split beside an existing one). Survives disconnects and can optionally wait for completion.",
+    inputSchema: {
+      type: "object",
+      required: ["command"],
+      properties: {
+        command: {
+          oneOf: [
+            { type: "string" },
+            { type: "array", items: { type: "string" } },
+          ],
+          description: "Shell command string (run via /bin/sh -lc) or exact argv array.",
+        },
+        target: { type: "string", description: "Optional session or terminal block ID/name to split or run in." },
+        split: {
+          type: "string",
+          enum: ["right", "below", "tab"],
+          description: "Optional split direction relative to target (right, below, or new tab).",
+        },
+        cwd: { type: "string", description: "Optional working directory." },
+        label: { type: "string", description: "Optional friendly tab/pane label (e.g. 'dev-server', 'tests')." },
+        wait: { type: "boolean", description: "Wait for the command to finish and return captured output (default false)." },
+        keepOpen: { type: "boolean", description: "Keep the pane open after the command exits (default true)." },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_session_read",
+    description:
+      "Read recent terminal output (scrollback) from any persistent local terminal without interrupting what is running.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        target: { type: "string", description: "Optional session or block ID/name (defaults to active terminal)." },
+        lines: { type: "number", description: "Optional number of trailing lines to return (default 120)." },
+        ansi: { type: "boolean", description: "Include ANSI escape codes instead of plain text (default false)." },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_session_send",
+    description:
+      "Send text or a keypress (such as Enter, Ctrl+C, Up, Tab) to an interactive persistent local terminal.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        target: { type: "string", description: "Optional session or block ID/name (defaults to active terminal)." },
+        text: { type: "string", description: "Text to type into the terminal." },
+        key: { type: "string", description: "Named key to send (e.g. 'enter', 'ctrl+c', 'esc', 'tab', 'up', 'down')." },
+        enter: { type: "boolean", description: "Press Enter after sending text (default false)." },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_attention_inbox",
+    description:
+      "Check the Needs Attention inbox: every persistent terminal or coding agent currently waiting for human input, finished, or failed.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "hivra_session_manage",
+    description:
+      "Create, label, zoom, close, or acknowledge persistent local terminals, manage local port forwards, or inspect the self-describing session API.",
+    inputSchema: {
+      type: "object",
+      required: ["action"],
+      properties: {
+        action: {
+          type: "string",
+          enum: [
+            "create_session",
+            "rename_session",
+            "rename_block",
+            "zoom",
+            "close",
+            "acknowledge",
+            "forward_list",
+            "forward_add",
+            "forward_remove",
+            "api_list",
+            "api_describe",
+          ],
+        },
+        target: { type: "string", description: "Session, block, or forward ID/name." },
+        label: { type: "string", description: "Friendly name for create_session / rename_session / rename_block." },
+        cwd: { type: "string", description: "Working directory for create_session." },
+        port: { type: "number", description: "Port number for forward_add." },
+        shared: { type: "boolean", description: "Share port forward beyond localhost (default false)." },
+        method: { type: "string", description: "Session API method name for api_describe." },
+      },
+      additionalProperties: false,
+    },
+  },
 ];
 
 function toolResult(payload, isError = false) {
@@ -426,12 +559,29 @@ function toolResult(payload, isError = false) {
   };
 }
 
+const DEFAULT_SESSION_BRIDGE = {
+  callSessionApi,
+  checkSessionDaemonHealth,
+  describeSessionApi,
+  findCompanionBinary,
+  listSessionApi,
+  readAgentPolicy,
+};
+
 export async function callHubTool(
   name,
   args = {},
-  { cliDir, fetchImpl = globalThis.fetch, discoverImpl = discoverLanHosts } = {},
+  {
+    cliDir,
+    homeDir,
+    env = process.env,
+    fetchImpl = globalThis.fetch,
+    discoverImpl = discoverLanHosts,
+    sessionBridge = DEFAULT_SESSION_BRIDGE,
+  } = {},
 ) {
   const client = new HubClient({ cliDir, fetchImpl });
+  const bridgeOpts = { homeDir, env };
 
   try {
     switch (name) {
@@ -794,6 +944,209 @@ export async function callHubTool(
         return toolResult(result);
       }
 
+      case "hivra_guide": {
+        const cfg = loadCliConfig(cliDir);
+        const policy = sessionBridge.readAgentPolicy(bridgeOpts);
+        const agents = detectCodingAgents({ homeDir, env });
+        const daemonInstalled = Boolean(sessionBridge.findCompanionBinary("hivra-sessiond", bridgeOpts));
+        const daemonHealth = await sessionBridge.checkSessionDaemonHealth(bridgeOpts);
+        let sessions = [];
+        let inbox = [];
+        if (daemonHealth.running) {
+          try {
+            const sRes = await sessionBridge.callSessionApi("session.list", {}, { ...bridgeOpts, autoStart: false });
+            sessions = Array.isArray(sRes?.sessions) ? sRes.sessions : [];
+            const iRes = await sessionBridge.callSessionApi("inbox.list", {}, { ...bridgeOpts, autoStart: false });
+            inbox = Array.isArray(iRes?.items) ? iRes.items : [];
+          } catch {
+            // Keep guide responsive even if daemon is restarting.
+          }
+        }
+        return toolResult({
+          summary:
+            "Hivra gives you one unified set of tools for persistent local terminals, cloud sandboxes, paired home laptops, and Fleet OS.",
+          hub: {
+            signedIn: Boolean(cfg.url && cfg.token),
+            url: cfg.url || null,
+          },
+          permissions: {
+            tier: policy.tier,
+            canControlTerminals: policy.tier !== "observe",
+            howToChange: "Ask the user to run: hivra setup --tier <observe|workspace-coop|fleet-operator>",
+          },
+          persistentTerminals: {
+            installed: daemonInstalled,
+            running: daemonHealth.running,
+            activeSessions: sessions.length,
+            needsAttentionCount: inbox.length,
+            humanAttachCommand: "hivra attach",
+          },
+          codingAgents: {
+            detected: agents.filter((a) => a.detected).map((a) => a.name),
+            connected: agents.filter((a) => a.configured).map((a) => a.name),
+          },
+          whenToUseWhat: {
+            persistentLocalTerminal: "hivra_session_run / hivra_session_read / hivra_session_send / hivra_attention_inbox",
+            isolatedCloudSandbox: "hivra_launch_computer / hivra_exec_on_computer / hivra_computer_lifecycle",
+            pairedHomeLaptop: "hivra_list_hosts / hivra_exec_on_host / hivra_start_host_job / hivra_host_jobs",
+            fleetSyncPreviewsModelsSecrets: "hivra_manage_project_sync / hivra_manage_preview_links / hivra_fleet_models / hivra_manage_fleet_secrets",
+          },
+        });
+      }
+
+      case "hivra_session_list": {
+        const res = await sessionBridge.callSessionApi("session.list", {}, bridgeOpts);
+        const sessions = Array.isArray(res?.sessions) ? res.sessions : [];
+        return toolResult({ count: sessions.length, sessions });
+      }
+
+      case "hivra_session_run": {
+        const rawCmd = args?.command;
+        let argv;
+        if (Array.isArray(rawCmd) && rawCmd.length > 0) {
+          argv = rawCmd.map(String);
+        } else if (typeof rawCmd === "string" && rawCmd.trim()) {
+          argv = ["/bin/sh", "-lc", rawCmd];
+        } else {
+          return toolResult({ error: "Provide a command string or argv array." }, true);
+        }
+        const params = {
+          command: argv,
+          keep_open: args?.keepOpen !== false,
+          ...(typeof args?.target === "string" && args.target.trim() ? { session_id: args.target.trim() } : {}),
+          ...(typeof args?.split === "string" && args.split.trim() ? { split: args.split.trim() } : {}),
+          ...(typeof args?.cwd === "string" && args.cwd.trim() ? { cwd: args.cwd.trim() } : {}),
+          ...(typeof args?.label === "string" && args.label.trim() ? { label: args.label.trim() } : {}),
+        };
+        const runRes = await sessionBridge.callSessionApi("session.run", params, bridgeOpts);
+        if (args?.wait && runRes?.block_id) {
+          const waitRes = await sessionBridge.callSessionApi(
+            "block.wait",
+            { session_id: runRes.session_id || "", block_id: runRes.block_id },
+            { ...bridgeOpts, timeoutMs: 60000 },
+          );
+          const capRes = await sessionBridge.callSessionApi(
+            "block.capture",
+            { session_id: runRes.session_id || "", block_id: runRes.block_id, format: "plain", trim: true, lines: 200 },
+            bridgeOpts,
+          );
+          return toolResult({
+            ...runRes,
+            exit_code: waitRes?.exit_code ?? null,
+            output: capRes?.content ?? "",
+          });
+        }
+        return toolResult(runRes);
+      }
+
+      case "hivra_session_read": {
+        const target = typeof args?.target === "string" ? args.target.trim() : "";
+        const res = await sessionBridge.callSessionApi(
+          "block.capture",
+          {
+            ...(target ? { block_id: target } : {}),
+            format: args?.ansi ? "ansi" : "plain",
+            trim: true,
+            lines: typeof args?.lines === "number" && args.lines > 0 ? Math.min(args.lines, 2000) : 120,
+          },
+          bridgeOpts,
+        );
+        return toolResult(res);
+      }
+
+      case "hivra_session_send": {
+        const target = typeof args?.target === "string" ? args.target.trim() : "";
+        const base = target ? { block_id: target } : {};
+        const outputs = [];
+        if (typeof args?.text === "string" && args.text.length > 0) {
+          const data = args?.enter ? `${args.text}\r` : args.text;
+          outputs.push(await sessionBridge.callSessionApi("block.write", { ...base, data }, bridgeOpts));
+        } else if (args?.enter) {
+          outputs.push(await sessionBridge.callSessionApi("block.send_key", { ...base, key: "enter" }, bridgeOpts));
+        }
+        if (typeof args?.key === "string" && args.key.trim()) {
+          outputs.push(
+            await sessionBridge.callSessionApi("block.send_key", { ...base, key: args.key.trim() }, bridgeOpts),
+          );
+        }
+        if (outputs.length === 0) {
+          return toolResult({ error: "Provide text, key, or enter: true." }, true);
+        }
+        return toolResult(outputs.length === 1 ? outputs[0] : { sent: outputs });
+      }
+
+      case "hivra_attention_inbox": {
+        const res = await sessionBridge.callSessionApi("inbox.list", {}, bridgeOpts);
+        const items = Array.isArray(res?.items) ? res.items : [];
+        return toolResult({ count: items.length, items });
+      }
+
+      case "hivra_session_manage": {
+        const action = String(args?.action || "").trim();
+        const target = typeof args?.target === "string" ? args.target.trim() : "";
+        switch (action) {
+          case "create_session":
+            return toolResult(
+              await sessionBridge.callSessionApi(
+                "session.create",
+                {
+                  ...(typeof args?.label === "string" && args.label.trim() ? { label: args.label.trim() } : {}),
+                  ...(typeof args?.cwd === "string" && args.cwd.trim() ? { cwd: args.cwd.trim() } : {}),
+                },
+                bridgeOpts,
+              ),
+            );
+          case "rename_session":
+            return toolResult(
+              await sessionBridge.callSessionApi(
+                "session.set_label",
+                { session_id: target, label: String(args?.label || "") },
+                bridgeOpts,
+              ),
+            );
+          case "rename_block":
+            return toolResult(
+              await sessionBridge.callSessionApi(
+                "block.set_label",
+                { block_id: target, label: String(args?.label || "") },
+                bridgeOpts,
+              ),
+            );
+          case "zoom":
+            return toolResult(await sessionBridge.callSessionApi("block.zoom", { block_id: target }, bridgeOpts));
+          case "close":
+            return toolResult(await sessionBridge.callSessionApi("block.close", { block_id: target }, bridgeOpts));
+          case "acknowledge":
+            return toolResult(
+              await sessionBridge.callSessionApi("block.acknowledge", { block_id: target }, bridgeOpts),
+            );
+          case "forward_list":
+            return toolResult(await sessionBridge.callSessionApi("forward.list", {}, bridgeOpts));
+          case "forward_add":
+            return toolResult(
+              await sessionBridge.callSessionApi(
+                "forward.open",
+                {
+                  ...(target ? { block_id: target } : {}),
+                  port: Number(args?.port || 0),
+                  shared: Boolean(args?.shared),
+                },
+                bridgeOpts,
+              ),
+            );
+          case "forward_remove":
+            return toolResult(
+              await sessionBridge.callSessionApi("forward.close", { target }, bridgeOpts),
+            );
+          case "api_list":
+            return toolResult(await sessionBridge.listSessionApi(bridgeOpts));
+          case "api_describe":
+            return toolResult(await sessionBridge.describeSessionApi(String(args?.method || ""), bridgeOpts));
+          default:
+            return toolResult({ error: `Unsupported session action: ${action}` }, true);
+        }
+      }
+
       default:
         return toolResult({ error: `Unknown tool: ${name}` }, true);
     }
@@ -831,6 +1184,7 @@ export async function handleMcpMessage(msg, deps = {}) {
             : PROTOCOL_VERSION,
         capabilities: { tools: {} },
         serverInfo: SERVER_INFO,
+        instructions: MCP_INSTRUCTIONS,
       },
     };
   }

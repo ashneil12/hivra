@@ -70,11 +70,13 @@ describe("ShellTerminalWorkspace Rex-class UX (OSC 7501, Inbox, Palette, Nav, Fi
 
     await waitFor(() => {
       expect(screen.getByTestId("shell-terminal-tab-tab_2")).toHaveAttribute("data-program-status", "blocked");
-      expect(screen.getByTestId("needs-attention-pill")).toHaveTextContent("1 blocked");
+      expect(screen.getByTestId("needs-attention-pill")).toHaveTextContent("1 waiting");
     });
 
-    // Open Needs Attention popover and click the blocked item to jump directly to tab_2
+    // Open Needs Attention popover and click the waiting item to jump directly to tab_2
     fireEvent.click(screen.getByTestId("needs-attention-pill"));
+    expect(screen.getByText("Needs your attention")).toBeInTheDocument();
+    expect(screen.queryByText(/OSC 7501/i)).not.toBeInTheDocument();
     expect(screen.getByText("Approve database migration?")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("attention-item-tab_2"));
 
@@ -92,9 +94,12 @@ describe("ShellTerminalWorkspace Rex-class UX (OSC 7501, Inbox, Palette, Nav, Fi
   it("opens command palette, renames active tab via ui.input prompt, and gates executable file:// links (T7)", async () => {
     render(<ShellTerminalWorkspace instanceId="inst_pal" isActive />);
 
-    // Open command palette
+    // Open command palette and confirm plain-English labels (no protocol jargon)
     fireEvent.click(screen.getByRole("button", { name: /open terminal command palette/i }));
     expect(screen.getByTestId("terminal-command-palette")).toBeInTheDocument();
+    expect(screen.getByText("Connect your AI coding agents")).toBeInTheDocument();
+    expect(screen.getByText("Open in your own terminal")).toBeInTheDocument();
+    expect(screen.queryByText(/BYOT/i)).not.toBeInTheDocument();
 
     // Pick Rename Active Tab -> triggers ui.input prompt
     fireEvent.click(screen.getByTestId("palette-action-rename_tab"));

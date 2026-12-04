@@ -7,6 +7,11 @@ import { HubClient } from "./hub-client.mjs";
 import { detectGpuInfo, detectInstalledTools, probeLocalLlmRuntimes } from "./local-runtimes.mjs";
 import { detectMutagen } from "./project-sync.mjs";
 import { DEFAULT_AGENT_NETWORK_NAME, inspectAgentSubnet } from "./sandbox-network.mjs";
+import {
+  checkSessionDaemonHealth,
+  findCompanionBinary,
+  readAgentPolicy,
+} from "./session-bridge.mjs";
 import { detectTailnetStatus } from "./tailnet.mjs";
 
 export async function runDoctor({
@@ -165,6 +170,28 @@ export async function runDoctor({
     detail: `Tailnet: ${tailnet.active ? `active (${tailnet.dnsName || tailnet.ipv4 || "connected"})` : "not detected (Hivra HTTPS preview tunnel still works)"}; Mutagen: ${mutagen.installed ? `installed (${mutagen.version})` : "not installed"}.`,
     fix: !mutagen.installed ? `Optional for live two-way project sync: ${mutagen.installHint}` : null,
     meta: { tailnet, mutagen },
+  });
+
+  // 7. Persistent local terminals & agent permission tier
+  const policy = readAgentPolicy({ homeDir, env });
+  const sessiondBin = findCompanionBinary("hivra-sessiond", { homeDir, env });
+  const sessionHealth = await checkSessionDaemonHealth({ homeDir, env });
+  checks.push({
+    id: "session-daemon",
+    name: "Persistent terminals & attention inbox",
+    status: sessiondBin ? "pass" : "warn",
+    detail: sessiondBin
+      ? `Installed (${sessionHealth.running ? "running" : "starts automatically on demand"}); agent permission tier: ${policy.tier}.`
+      : `Local terminal daemon not installed yet (cloud sandboxes and paired hosts still work); agent permission tier: ${policy.tier}.`,
+    fix: !sessiondBin
+      ? "Optional: install hivra-sessiond + hivra-session into ~/.local/bin for local persistent terminals."
+      : null,
+    meta: {
+      installed: Boolean(sessiondBin),
+      running: sessionHealth.running,
+      tier: policy.tier,
+      policyPath: policy.path,
+    },
   });
 
   const failed = checks.filter((c) => c.status === "fail").length;
