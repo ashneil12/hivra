@@ -13,6 +13,8 @@
  */
 
 import { clerkClient } from "@clerk/nextjs/server";
+import { isProTierUser } from "@/lib/billing/pro-tier";
+import { getRuntimeCustomServices, getStoredCustomServices } from "@/lib/custom-services";
 
 import { encryptApiKey, decryptApiKey } from "@/lib/crypto";
 import { buildInstanceLifecyclePatch } from "@/lib/instance-lifecycle";
@@ -505,6 +507,12 @@ export async function recreateMissingProxmoxInstanceById(
       ? instance.config.model.trim()
       : "";
 
+  const storedCustomServices = getStoredCustomServices(instance.config ?? undefined);
+  const customServices =
+    storedCustomServices.length > 0 && (await isProTierUser(instance.user_id)).ok
+      ? getRuntimeCustomServices(instance.config ?? undefined)
+      : undefined;
+
   const result = await provisionProxmoxInstance(
     {
       userId: instance.user_id,
@@ -532,6 +540,7 @@ export async function recreateMissingProxmoxInstanceById(
         config: instance.config ?? undefined,
       }),
       agentSettings: getRuntimeAgentSettings(instance.config ?? undefined),
+      ...(customServices && customServices.length > 0 ? { customServices } : {}),
       globalSettings,
       backend: instance.backend ?? "gateway",
       // Clean-slate BYOK (deploy-card Managed=OFF), same contract the redeploy
