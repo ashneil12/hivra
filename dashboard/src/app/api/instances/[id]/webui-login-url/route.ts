@@ -8,6 +8,8 @@ import { deriveWebUIBaseUrl } from "@/lib/instance-backend";
 import { transitionClassicHolder } from "@/lib/recovery/classic-holder-idle";
 import { isHostedInstanceStartBlockedForLapse } from "@/lib/hivra/lapse-gate";
 import { recordInstanceUserActivity } from "@/lib/instance-activity";
+import { isProTierUser } from "@/lib/billing/pro-tier";
+import { getRuntimeCustomServices, getStoredCustomServices } from "@/lib/custom-services";
 import { getRuntimeAgentSettings } from "@/lib/instance-settings";
 import { sshExec } from "@/lib/hetzner/ssh";
 import { log } from "@/lib/logger";
@@ -250,6 +252,11 @@ async function repairWebuiCaddyPublicShell(params: {
     baseUrl: params.baseUrl,
     instance: params.instance,
   });
+  const storedCustomServices = getStoredCustomServices(config);
+  const customServices =
+    storedCustomServices.length > 0 && (await isProTierUser(params.instance.user_id)).ok
+      ? getRuntimeCustomServices(config)
+      : [];
   const caddyfile = buildWebUICaddyfile(
     caddySiteLabel,
     `agent-${params.instance.id}`,
@@ -257,6 +264,7 @@ async function repairWebuiCaddyPublicShell(params: {
     {
       browserSidecarEnabled: runtimeSettings.browserSidecarEnabled === true,
       instanceId: params.instance.id,
+      ...(customServices.length > 0 ? { customServices } : {}),
     },
   );
   const script = buildWebuiCaddyPublicShellRepairScript({

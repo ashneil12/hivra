@@ -1,0 +1,298 @@
+import "server-only";
+
+import { decryptApiKey } from "@/lib/crypto";
+import {
+  buildCustomServicesManifestJson,
+  getRuntimeCustomServices,
+  type StoredCustomService,
+} from "@/lib/custom-services";
+import { sshExec, type SshResult } from "@/lib/hetzner/ssh";
+import { getRuntimeAgentSettings } from "@/lib/instance-settings";
+import {
+  buildCustomServicesLiveSyncScript,
+  parseStarterScaffoldState,
+  parseSupervisorMountState,
+  type CustomServiceScaffoldFile,
+  type StarterScaffoldState,
+  type SupervisorMountState,
+} from "@/lib/services/custom-services-sync";
+import {
+  applyLiveUpdate,
+  resolveInstanceIpv4,
+  type InstanceRowForOrchestration,
+} from "@/lib/services/instance-orchestrator";
+import { USER_LIVE_UPDATE } from "@/lib/services/live-update-initiator";
+import {
+  getHermesGuestSshTarget,
+  getProxmoxHostRoutingConfigFromInfrastructure,
+  getProxmoxInfrastructure,
+  type ProxmoxHostRoutingConfig,
+} from "@/lib/services/proxmox-infrastructure";
+import { buildWebUICaddyfile } from "@/lib/services/webui-instance-builder";
+import { supabaseAdmin } from "@/lib/supabase";
+import { isWebfreeBackend } from "@/lib/types/instance";
+
+export type CustomServicesInstanceRow = InstanceRowForOrchestration & {
+  status: string;
+  lifecycle_state?: string | null;
+  updated_at?: string | null;
+  name?: string | null;
+  proxmox_vmid?: number | null;
+  proxmox_node?: string | null;
+};
+
+export const CUSTOM_SERVICES_SELECT = [
+  "id",
+  "user_id",
+  "name",
+  "status",
+  "lifecycle_state",
+  "updated_at",
+  "backend",
+  "provider",
+  "subdomain",
+  "gateway_url",
+  "host_id",
+  "hetzner_server_id",
+  "ipv4_address",
+  "api_key_encrypted",
+  "api_server_key_encrypted",
+  "honcho_api_key_encrypted",
+  "cpu_limit",
+  "ram_limit",
+  "proxmox_vmid",
+  "proxmox_node",
+  "config",
+].join(", ");
+
+export async function loadOwnedCustomServicesInstance(
+  id: string,
+  userId: string,
+): Promise<CustomServicesInstanceRow | null> {
+  if (!supabaseAdmin) {
+    throw new Error("Database not configured");
+  }
+  const { data, error } = await supabaseAdmin
+    .from("hermes_instances")
+    .select(CUSTOM_SERVICES_SELECT)
+    .eq("id", id)
+    .eq("user_id", userId)
+    .neq("status", "deleted")
+    .single<CustomServicesInstanceRow>();
+
+  if (error || !data) return null;
+  return data;
+}
+
+export function getInstanceSshOptions(
+  instance: CustomServicesInstanceRow,
+): { proxmoxHostConfig: ProxmoxHostRoutingConfig } | undefined {
+  const infrastructure = getProxmoxInfrastructure(instance.config);
+  if (!infrastructure) return undefined;
+  const proxmoxHostConfig =
+    getHermesGuestSshTarget(instance) ??
+    getProxmoxHostRoutingConfigFromInfrastructure(infrastructure, instance);
+  return proxmoxHostConfig ? { proxmoxHostConfig } : undefined;
+}
+
+export function resolveCaddySiteLabelForInstance(
+  instance: CustomServicesInstanceRow,
+): string {
+  if (getProxmoxInfrastructure(instance.config)) {
+    return "localhost";
+  }
+  const raw = instance.gateway_url?.trim();
+  if (raw) {
+    try {
+      const parsed = new URL(raw);
+      return parsed.protocol === "http:" ? `http://${parsed.host}` : parsed.host;
+    } catch {
+      const stripped = raw.replace(/^https?:\/\//, "").split("/")[0];
+      if (stripped) return stripped;
+    }
+  }
+  return "localhost";
+}
+
+export function resolveGatewayBaseUrl(
+  instance: Pick<CustomServicesInstanceRow, "gateway_url">,
+): string | null {
+  const raw = instance.gateway_url?.trim();
+  if (!raw) return null;
+  return raw.replace(/\/+$/, "");
+}
+
+export async function applyCustomServicesChange(params: {
+  instance: CustomServicesInstanceRow;
+  nextStoredServices: StoredCustomService[];
+  allowSupervisorUpgrade: boolean;
+  scaffold?: CustomServiceScaffoldFile;
+}): Promise<
+  | {
+      ok: true;
+      supervisorUpgraded: boolean;
+      mountState: SupervisorMountState;
+      starterScaffolded: StarterScaffoldState;
+    }
+  | { ok: false; status: number; error: string }
+> {
+  const { instance, nextStoredServices, allowSupervisorUpgrade, scaffold } = params;
+
+  if (!isWebfreeBackend(instance.backend)) {
+    return {
+      ok: false,
+      status: 400,
+      error: "Custom services require a modern Hermes computer.",
+    };
+  }
+  if (instance.status !== "running") {
+    return {
+      ok: false,
+      status: 409,
+      error: `Custom services can only be updated while the computer is running (current status: ${instance.status}).`,
+    };
+  }
+  if (!instance.api_server_key_encrypted) {
+    return {
+      ok: false,
+      status: 500,
+      error: "Instance gateway credentials are missing.",
+    };
+  }
+
+  let apiServerKey: string;
+  try {
+    apiServerKey = decryptApiKey(instance.api_server_key_encrypted);
+  } catch {
+    return {
+      ok: false,
+      status: 500,
+      error: "Failed to decrypt instance gateway credentials.",
+    };
+  }
+
+  const ipv4 = await resolveInstanceIpv4(instance, supabaseAdmin!);
+  if (!ipv4) {
+    return { ok: false, status: 400, error: "Computer has no reachable IPv4 address." };
+  }
+
+  const prevConfig = instance.config ?? {};
+  const nextConfig: Record<string, unknown> = {
+    ...prevConfig,
+    customServices: nextStoredServices,
+  };
+  const runtimeServices = getRuntimeCustomServices(nextConfig);
+  const runtimeAgentSettings = getRuntimeAgentSettings(prevConfig);
+  const containerName = `agent-${instance.id}`;
+  const caddySiteLabel = resolveCaddySiteLabelForInstance(instance);
+
+  const nextCaddyfile = buildWebUICaddyfile(caddySiteLabel, containerName, apiServerKey, {
+    browserSidecarEnabled: runtimeAgentSettings.browserSidecarEnabled === true,
+    instanceId: instance.id,
+    customServices: runtimeServices,
+  });
+  const nextManifestJson = buildCustomServicesManifestJson(runtimeServices);
+  const syncScript = buildCustomServicesLiveSyncScript({
+    instanceId: instance.id,
+    containerName,
+    caddyfile: nextCaddyfile,
+    manifestJson: nextManifestJson,
+    ...(scaffold ? { scaffold } : {}),
+  });
+  const sshOptions = getInstanceSshOptions(instance);
+
+  const syncResult: SshResult = await sshExec(ipv4, syncScript, {
+    timeoutMs: 45_000,
+    ...(sshOptions ?? {}),
+  });
+
+  if (!syncResult.ok || !syncResult.stdout.includes("CUSTOM_SERVICES_SYNC_OK")) {
+    return {
+      ok: false,
+      status: 502,
+      error: "Failed to apply custom service routing on the computer. No changes were saved.",
+    };
+  }
+
+  const mountState = parseSupervisorMountState(syncResult.stdout);
+  const starterScaffolded = parseStarterScaffoldState(syncResult.stdout);
+
+  const rollbackVm = async () => {
+    const prevRuntime = getRuntimeCustomServices(prevConfig);
+    const prevCaddyfile = buildWebUICaddyfile(caddySiteLabel, containerName, apiServerKey, {
+      browserSidecarEnabled: runtimeAgentSettings.browserSidecarEnabled === true,
+      instanceId: instance.id,
+      customServices: prevRuntime,
+    });
+    const prevManifest = buildCustomServicesManifestJson(prevRuntime);
+    await sshExec(
+      ipv4,
+      buildCustomServicesLiveSyncScript({
+        instanceId: instance.id,
+        containerName,
+        caddyfile: prevCaddyfile,
+        manifestJson: prevManifest,
+      }),
+      { timeoutMs: 30_000, ...(sshOptions ?? {}) },
+    ).catch(() => {});
+  };
+
+  const { error: persistError } = await supabaseAdmin!
+    .from("hermes_instances")
+    .update({
+      config: nextConfig,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", instance.id)
+    .eq("user_id", instance.user_id);
+
+  if (persistError) {
+    await rollbackVm();
+    return {
+      ok: false,
+      status: 500,
+      error: "Failed to save custom service configuration.",
+    };
+  }
+
+  const hasEnabledStartCommand = runtimeServices.some(
+    (svc) => svc.enabled && Boolean(svc.startCommand),
+  );
+  let supervisorUpgraded = false;
+
+  if (allowSupervisorUpgrade && mountState === "absent" && hasEnabledStartCommand) {
+    const updatedRow: CustomServicesInstanceRow = {
+      ...instance,
+      config: nextConfig,
+    };
+    const updateResult = await applyLiveUpdate(updatedRow, ipv4, {}, supabaseAdmin!, {
+      initiator: USER_LIVE_UPDATE,
+    });
+    if (!updateResult.applied) {
+      await supabaseAdmin!
+        .from("hermes_instances")
+        .update({
+          config: prevConfig,
+          status: instance.status,
+          ...(instance.lifecycle_state !== undefined
+            ? { lifecycle_state: instance.lifecycle_state }
+            : {}),
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", instance.id)
+        .eq("user_id", instance.user_id);
+
+      await rollbackVm();
+
+      return {
+        ok: false,
+        status: 502,
+        error:
+          "Your computer needs a one-time runtime upgrade to supervise background services, and the upgrade did not complete. Please retry or click Update Now first.",
+      };
+    }
+    supervisorUpgraded = true;
+  }
+
+  return { ok: true, supervisorUpgraded, mountState, starterScaffolded };
+}
