@@ -125,11 +125,16 @@ func (c *cliClient) ensureRunning() error {
 		return fmt.Errorf("failed to autostart %s: %w", daemonBin, err)
 	}
 	go func() { _ = cmd.Wait() }()
-	for i := 0; i < 40; i++ {
+	backoff := []time.Duration{5 * time.Millisecond, 10 * time.Millisecond, 15 * time.Millisecond, 25 * time.Millisecond}
+	for i := 0; i < 45; i++ {
 		if c.isHealthy() {
 			return nil
 		}
-		time.Sleep(25 * time.Millisecond)
+		step := backoff[len(backoff)-1]
+		if i < len(backoff) {
+			step = backoff[i]
+		}
+		time.Sleep(step)
 	}
 	return fmt.Errorf("timed out waiting for hivra-sessiond at %s", c.sockPath)
 }
@@ -389,18 +394,25 @@ func runTerm(cli *cliClient, args []string) int {
 		if len(cmdArgs) > 0 {
 			params["command"] = cmdArgs
 		}
+		if *waitFlag {
+			params["wait"] = true
+		}
 		res, code, err := cli.call("session.run", params)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "Error:", err)
 			return code
 		}
+		resMap := res.(map[string]any)
 		if *asJSON {
 			printJSON(res)
 		} else {
-			fmt.Println(res.(map[string]any)["block_id"])
+			fmt.Println(resMap["block_id"])
 		}
 		if *waitFlag {
-			createdBlk := res.(map[string]any)["block_id"].(string)
+			if ec, ok := resMap["exit_code"].(float64); ok {
+				return int(ec)
+			}
+			createdBlk := resMap["block_id"].(string)
 			wRes, wCode, wErr := cli.call("block.wait", map[string]any{"block_id": createdBlk})
 			if wErr != nil {
 				fmt.Fprintln(os.Stderr, "Error:", wErr)
