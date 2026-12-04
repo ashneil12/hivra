@@ -508,6 +508,9 @@ export const MCP_TOOLS = [
         cwd: { type: "string", description: "Optional working directory." },
         label: { type: "string", description: "Optional friendly tab/pane label (e.g. 'dev-server', 'tests')." },
         wait: { type: "boolean", description: "Wait for the command to finish and return captured output (default false)." },
+        lines: { type: "number", description: "Max trailing lines to capture when wait is true (default 200)." },
+        grep: { type: "string", description: "Optional case-insensitive substring filter applied when wait is true." },
+        contextLines: { type: "number", description: "Optional lines of context (0-10) around each grep match when wait is true (default 0)." },
         keepOpen: { type: "boolean", description: "Keep the pane open after the command exits (default true)." },
       },
       additionalProperties: false,
@@ -547,13 +550,22 @@ export const MCP_TOOLS = [
   {
     name: "hivra_attention_inbox",
     description:
-      "Check the Needs Attention inbox: every persistent terminal or coding agent currently waiting for human input, finished, or failed.",
-    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      "Check the Needs Attention inbox (every persistent terminal or coding agent currently waiting for input, finished, or failed), or clear finished/failed items in one call while keeping waiting ones.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        clearDone: {
+          type: "boolean",
+          description: "When true, clears all finished/failed items in one call while keeping blocked/waiting items (default false).",
+        },
+      },
+      additionalProperties: false,
+    },
   },
   {
     name: "hivra_session_manage",
     description:
-      "Create, label, zoom, close, or acknowledge persistent local terminals, manage local port forwards, or inspect the self-describing session API.",
+      "Create, label, zoom, close, acknowledge, wait on, or clear finished notifications for persistent local terminals, manage local port forwards, or inspect the self-describing session API.",
     inputSchema: {
       type: "object",
       required: ["action"],
@@ -567,6 +579,7 @@ export const MCP_TOOLS = [
             "zoom",
             "close",
             "acknowledge",
+            "clear_done",
             "wait",
             "forward_list",
             "forward_add",
@@ -579,6 +592,8 @@ export const MCP_TOOLS = [
         label: { type: "string", description: "Friendly name for create_session / rename_session / rename_block." },
         cwd: { type: "string", description: "Working directory for create_session." },
         lines: { type: "number", description: "Trailing output lines to capture when action is 'wait' (default 200)." },
+        grep: { type: "string", description: "Optional case-insensitive substring filter when action is 'wait'." },
+        contextLines: { type: "number", description: "Optional lines of context (0-10) around each grep match when action is 'wait' (default 0)." },
         port: { type: "number", description: "Port number for forward_add." },
         shared: { type: "boolean", description: "Share port forward beyond localhost (default false)." },
         method: { type: "string", description: "Session API method name for api_describe." },
@@ -587,6 +602,29 @@ export const MCP_TOOLS = [
     },
   },
 ];
+
+function filterLinesLocally(text, needle, contextLines) {
+  const allLines = String(text || "").split("\n");
+  const lower = needle.toLowerCase();
+  const keep = new Array(allLines.length).fill(false);
+  let matched = 0;
+  for (let i = 0; i < allLines.length; i += 1) {
+    if (allLines[i].toLowerCase().includes(lower)) {
+      matched += 1;
+      const start = Math.max(0, i - contextLines);
+      const end = Math.min(allLines.length - 1, i + contextLines);
+      for (let j = start; j <= end; j += 1) keep[j] = true;
+    }
+  }
+  const filtered = matched === 0 ? "" : allLines.filter((_, idx) => keep[idx]).join("\n");
+  return { filtered, matched_lines: matched, total_lines: allLines.length };
+}
+
+function clampContextLines(raw) {
+  return typeof raw === "number" && Number.isFinite(raw)
+    ? Math.max(0, Math.min(10, Math.floor(raw)))
+    : 0;
+}
 
 function toolResult(payload, isError = false) {
   return {
@@ -1107,10 +1145,19 @@ export async function callHubTool(
           return toolResult({ error: "Provide a command string or argv array." }, true);
         }
         const wantWait = Boolean(args?.wait);
+        const capLines = typeof args?.lines === "number" && args.lines > 0 ? Math.min(args.lines, 2000) : 200;
+        const grepNeedle = typeof args?.grep === "string" ? args.grep.trim() : "";
+        const contextLines = clampContextLines(args?.contextLines);
         const params = {
           command: argv,
           keep_open: args?.keepOpen !== false,
-          ...(wantWait ? { wait: true, capture_lines: 200 } : {}),
+          ...(wantWait
+            ? {
+                wait: true,
+                capture_lines: capLines,
+                ...(grepNeedle ? { grep: grepNeedle, context_lines: contextLines } : {}),
+              }
+            : {}),
           ...(typeof args?.target === "string" && args.target.trim() ? { session_id: args.target.trim() } : {}),
           ...(typeof args?.split === "string" && args.split.trim() ? { split: args.split.trim() } : {}),
           ...(typeof args?.cwd === "string" && args.cwd.trim() ? { cwd: args.cwd.trim() } : {}),
@@ -1129,13 +1176,43 @@ export async function callHubTool(
           );
           const capRes = await sessionBridge.callSessionApi(
             "block.capture",
-            { session_id: runRes.session_id || "", block_id: runRes.block_id, format: "plain", trim: true, lines: 200 },
+            {
+              session_id: runRes.session_id || "",
+              block_id: runRes.block_id,
+              format: "plain",
+              trim: true,
+              lines: capLines,
+              ...(grepNeedle ? { grep: grepNeedle, context_lines: contextLines } : {}),
+            },
             bridgeOpts,
           );
+          let output = capRes?.content ?? "";
+          if (grepNeedle && typeof capRes?.matched_lines !== "number") {
+            const local = filterLinesLocally(output, grepNeedle, contextLines);
+            return toolResult({
+              ...runRes,
+              exit_code: waitRes?.exit_code ?? null,
+              output: local.filtered,
+              matched_lines: local.matched_lines,
+              total_lines: local.total_lines,
+            });
+          }
           return toolResult({
             ...runRes,
             exit_code: waitRes?.exit_code ?? null,
-            output: capRes?.content ?? "",
+            output,
+            ...(typeof capRes?.matched_lines === "number"
+              ? { matched_lines: capRes.matched_lines, total_lines: capRes.total_lines }
+              : {}),
+          });
+        }
+        if (wantWait && grepNeedle && typeof runRes?.matched_lines !== "number" && typeof runRes?.output === "string") {
+          const local = filterLinesLocally(runRes.output, grepNeedle, contextLines);
+          return toolResult({
+            ...runRes,
+            output: local.filtered,
+            matched_lines: local.matched_lines,
+            total_lines: local.total_lines,
           });
         }
         return toolResult(runRes);
@@ -1144,10 +1221,7 @@ export async function callHubTool(
       case "hivra_session_read": {
         const target = typeof args?.target === "string" ? args.target.trim() : "";
         const grepNeedle = typeof args?.grep === "string" ? args.grep.trim() : "";
-        const contextLines =
-          typeof args?.contextLines === "number" && Number.isFinite(args.contextLines)
-            ? Math.max(0, Math.min(10, Math.floor(args.contextLines)))
-            : 0;
+        const contextLines = clampContextLines(args?.contextLines);
         const res = await sessionBridge.callSessionApi(
           "block.capture",
           {
@@ -1160,20 +1234,13 @@ export async function callHubTool(
           bridgeOpts,
         );
         if (grepNeedle && typeof res?.matched_lines !== "number" && typeof res?.content === "string") {
-          const allLines = res.content.split("\n");
-          const lower = grepNeedle.toLowerCase();
-          const keep = new Array(allLines.length).fill(false);
-          let matched = 0;
-          for (let i = 0; i < allLines.length; i += 1) {
-            if (allLines[i].toLowerCase().includes(lower)) {
-              matched += 1;
-              const start = Math.max(0, i - contextLines);
-              const end = Math.min(allLines.length - 1, i + contextLines);
-              for (let j = start; j <= end; j += 1) keep[j] = true;
-            }
-          }
-          const filtered = matched === 0 ? "" : allLines.filter((_, idx) => keep[idx]).join("\n");
-          return toolResult({ ...res, content: filtered, matched_lines: matched, total_lines: allLines.length });
+          const local = filterLinesLocally(res.content, grepNeedle, contextLines);
+          return toolResult({
+            ...res,
+            content: local.filtered,
+            matched_lines: local.matched_lines,
+            total_lines: local.total_lines,
+          });
         }
         return toolResult(res);
       }
@@ -1200,6 +1267,17 @@ export async function callHubTool(
       }
 
       case "hivra_attention_inbox": {
+        if (args?.clearDone === true) {
+          const clearedRes = await sessionBridge.callSessionApi("inbox.clear_done", {}, bridgeOpts);
+          const listRes = await sessionBridge.callSessionApi("inbox.list", {}, bridgeOpts);
+          const items = Array.isArray(listRes?.items) ? listRes.items : [];
+          return toolResult({
+            cleared: clearedRes?.cleared ?? 0,
+            block_ids: Array.isArray(clearedRes?.block_ids) ? clearedRes.block_ids : [],
+            count: items.length,
+            items,
+          });
+        }
         const res = await sessionBridge.callSessionApi("inbox.list", {}, bridgeOpts);
         const items = Array.isArray(res?.items) ? res.items : [];
         return toolResult({ count: items.length, items });
@@ -1244,22 +1322,63 @@ export async function callHubTool(
             return toolResult(
               await sessionBridge.callSessionApi("block.acknowledge", { block_id: target }, bridgeOpts),
             );
+          case "clear_done":
+            return toolResult(
+              await sessionBridge.callSessionApi("inbox.clear_done", {}, bridgeOpts),
+            );
           case "wait": {
             const capLines = typeof args?.lines === "number" && args.lines > 0 ? Math.min(args.lines, 2000) : 200;
+            const grepNeedle = typeof args?.grep === "string" ? args.grep.trim() : "";
+            const contextLines = clampContextLines(args?.contextLines);
             const waitRes = await sessionBridge.callSessionApi(
               "block.wait",
-              { ...(target ? { block_id: target } : {}), capture_lines: capLines },
+              {
+                ...(target ? { block_id: target } : {}),
+                capture_lines: capLines,
+                ...(grepNeedle ? { grep: grepNeedle, context_lines: contextLines } : {}),
+              },
               { ...bridgeOpts, timeoutMs: 60000 },
             );
             if (typeof waitRes?.output === "string") {
+              if (grepNeedle && typeof waitRes?.matched_lines !== "number") {
+                const local = filterLinesLocally(waitRes.output, grepNeedle, contextLines);
+                return toolResult({
+                  ...waitRes,
+                  output: local.filtered,
+                  matched_lines: local.matched_lines,
+                  total_lines: local.total_lines,
+                });
+              }
               return toolResult(waitRes);
             }
             const capRes = await sessionBridge.callSessionApi(
               "block.capture",
-              { ...(target ? { block_id: target } : {}), format: "plain", trim: true, lines: capLines },
+              {
+                ...(target ? { block_id: target } : {}),
+                format: "plain",
+                trim: true,
+                lines: capLines,
+                ...(grepNeedle ? { grep: grepNeedle, context_lines: contextLines } : {}),
+              },
               bridgeOpts,
             );
-            return toolResult({ ...waitRes, output: capRes?.content ?? "" });
+            const outText = capRes?.content ?? "";
+            if (grepNeedle && typeof capRes?.matched_lines !== "number") {
+              const local = filterLinesLocally(outText, grepNeedle, contextLines);
+              return toolResult({
+                ...waitRes,
+                output: local.filtered,
+                matched_lines: local.matched_lines,
+                total_lines: local.total_lines,
+              });
+            }
+            return toolResult({
+              ...waitRes,
+              output: outText,
+              ...(typeof capRes?.matched_lines === "number"
+                ? { matched_lines: capRes.matched_lines, total_lines: capRes.total_lines }
+                : {}),
+            });
           }
           case "forward_list":
             return toolResult(await sessionBridge.callSessionApi("forward.list", {}, bridgeOpts));

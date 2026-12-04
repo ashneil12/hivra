@@ -22,6 +22,7 @@ import { useTerminalAttentionCleanup } from "@/hooks/useTerminalAttentionCleanup
 import {
   TerminalNavigationHistory,
   clearBlockAttention,
+  clearCompletedAttention,
   getAttentionInboxSnapshot,
   publishBlockAttention,
 } from "@/lib/attention-inbox-store";
@@ -287,6 +288,11 @@ export function ShellTerminalWorkspace({
         return;
       }
       if (event.altKey && !event.metaKey && !event.ctrlKey) {
+        if (event.code === "KeyN") {
+          event.preventDefault();
+          handleOpenTab();
+          return;
+        }
         const digitMatch = /^Digit([1-9])$/.exec(event.code);
         if (digitMatch) {
           const idx = Number(digitMatch[1]) - 1;
@@ -306,7 +312,7 @@ export function ShellTerminalWorkspace({
         handleNavigateForward();
       }
     },
-    [activateTabInternal, ensureNavHistory, handleCycleTab, handleJumpNextAttention, handleNavigateBack, handleNavigateForward, isActive]
+    [activateTabInternal, ensureNavHistory, handleCycleTab, handleJumpNextAttention, handleNavigateBack, handleNavigateForward, handleOpenTab, isActive]
   );
 
   const handleProgramStatusChange = useCallback(
@@ -364,6 +370,10 @@ export function ShellTerminalWorkspace({
           break;
         case "jump_next_attention":
           handleJumpNextAttention();
+          break;
+        case "clear_done_attention":
+          clearCompletedAttention(instanceId);
+          flashActionNotice("Cleared finished notifications");
           break;
         case "copy_agent_setup":
           navigator.clipboard?.writeText("npx @hivra/cli agents install").catch(() => undefined);

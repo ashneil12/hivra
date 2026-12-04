@@ -94,7 +94,7 @@ export const BUILTIN_TERMINAL_ACTIONS: DeclarativeTerminalAction[] = [
   {
     name: "new_tab",
     title: "Terminal: New Tab",
-    description: "Open another persistent shell tab in this workspace",
+    description: "Open another persistent shell tab in this workspace (Alt+N)",
     category: "Terminal",
     keywords: ["shell", "window", "open"],
   },
@@ -132,6 +132,13 @@ export const BUILTIN_TERMINAL_ACTIONS: DeclarativeTerminalAction[] = [
     description: "Switch straight to the next terminal or agent that needs your input (Cmd+Shift+A)",
     category: "Navigate",
     keywords: ["inbox", "attention", "waiting", "agent", "next"],
+  },
+  {
+    name: "clear_done_attention",
+    title: "Clear finished notifications",
+    description: "Remove completed and failed items from the Needs Attention inbox while keeping waiting ones",
+    category: "Inbox",
+    keywords: ["inbox", "clear", "done", "dismiss", "attention", "notifications"],
   },
   {
     name: "copy_agent_setup",

@@ -1412,6 +1412,44 @@ func (m *Manager) Inbox() []InboxItem {
 	return items
 }
 
+func (m *Manager) ClearDoneInbox() (int, []string) {
+	m.mu.RLock()
+	var clearedCount int
+	var clearedBlocks []string
+	var events []Event
+	for _, s := range m.sessions {
+		for _, w := range s.Windows {
+			for _, b := range w.Blocks {
+				b.mu.Lock()
+				removed := b.statusStore.AcknowledgeTerminal()
+				b.mu.Unlock()
+				if len(removed) > 0 {
+					clearedCount += len(removed)
+					clearedBlocks = append(clearedBlocks, b.ID)
+					events = append(events, Event{
+						Type:        "terminal.program_status_removed",
+						SessionID:   b.SessionID,
+						WindowID:    b.WindowID,
+						BlockID:     b.ID,
+						CreatorName: b.CreatorName,
+						Payload:     map[string]any{"ids": removed, "reason": "cleared_done"},
+					})
+				}
+			}
+		}
+	}
+	m.mu.RUnlock()
+
+	sort.Strings(clearedBlocks)
+	for _, ev := range events {
+		m.emit(ev)
+	}
+	if clearedBlocks == nil {
+		clearedBlocks = []string{}
+	}
+	return clearedCount, clearedBlocks
+}
+
 func (m *Manager) OpenForward(sessionID, blockID string, port int, shared bool) (PortForward, error) {
 	if port < 1 || port > 65535 {
 		return PortForward{}, fmt.Errorf("invalid port: %d", port)
