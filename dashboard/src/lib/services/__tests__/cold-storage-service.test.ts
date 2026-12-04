@@ -511,11 +511,14 @@ describe("archiveInstance", () => {
 
     const result = await archiveInstance(supabase as never, VALID_INSTANCE_ID, deps);
     expect(result).toMatchObject({ ok: false, reason: "destroy_failed", retryable: true });
-    // The cold_archived UPDATE happened — only the destroy is missing
+    // A3-2: cold_archived UPDATE happened, but coordinates MUST be retained when destroy fails
     const coldUpdate = supabase.__queue.find(
       (tx) => (tx.payload as { lifecycle_state?: string })?.lifecycle_state === "cold_archived"
     );
     expect(coldUpdate).toBeDefined();
+    expect((coldUpdate?.payload as Record<string, unknown>).proxmox_node).toBeUndefined();
+    expect((coldUpdate?.payload as Record<string, unknown>).proxmox_vmid).toBeUndefined();
+    expect((coldUpdate?.payload as Record<string, unknown>).ipv4_address).toBeUndefined();
     // DNS removal is gated on qm destroy succeeding so a failed destroy
     // doesn't strand the row with no routing on retry.
     expect(removeInstanceDnsBestEffortMock).not.toHaveBeenCalled();

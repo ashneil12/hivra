@@ -776,10 +776,7 @@ async function settleStaleLifecycleFromProviderState(
   evidenceReason: string,
 ): Promise<StuckRecoveryResult> {
   const base = { agentId: row.id, vmid: row.vmid };
-  if (
-    !row.operation_id ||
-    !["start", "restart", "resize"].includes(String(row.operation_kind))
-  ) {
+  if (!row.operation_id || !["start", "restart", "resize", "update_runtime"].includes(String(row.operation_kind))) {
     return { ...base, action: "skipped", reason: "stale lifecycle operation identity is incomplete" };
   }
   if (vmStatus !== "running" && vmStatus !== "stopped") {
@@ -1547,7 +1544,9 @@ async function recoverOne(row: StuckAgentRow, now: Date): Promise<StuckRecoveryR
       ? { ...base, action: "marked_error", reason: "stale stop found no provider VM" }
       : { ...base, action: "skipped", reason: "stale stop error completion was superseded" };
   }
-
+  if (row.operation_kind === "update_runtime") {
+    return settleStaleLifecycleFromProviderState(row, vmStatus, vmConfig, "stale update_runtime settled from provider VM state");
+  }
   if (["start", "restart", "resize"].includes(String(row.operation_kind)) && !operationReceiptMatches && !nMinusOneCompatibility) {
     if (vmStatus !== "running" && vmStatus !== "stopped") {
       const marked = await markError(row, "stale_lifecycle_vm_missing", "The VM disappeared while lifecycle work was in progress.");

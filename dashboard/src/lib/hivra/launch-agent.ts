@@ -29,7 +29,6 @@ import {
   type CatalogAppLaunchSpec,
 } from "@/lib/hivra/catalog-manifests";
 import { posthogClient } from "@/lib/posthog";
-import { getManagedVeniceAnthropicBaseUrl, getManagedVeniceProxyBaseUrl } from "@/lib/venice/managed-endpoints";
 import {
   buildProxmoxVmidReferenceLedger,
   declaredProxmoxTargetIds,
@@ -71,7 +70,8 @@ import { resolveLaunchLlmVaultKey } from "@/lib/hivra/launch-llm-vault-key";
 import { getTemplateForLaunch, type TemplateIdentity } from "@/lib/hivra/agent-templates";
 import { bankrSkillsDirForType } from "@/lib/hivra/bankr-skills-seed";
 import { coerceSkillIds } from "@/lib/hivra/template-skills";
-import { createManagedVeniceProxyKey, revokeManagedVeniceProxyKey } from "@/lib/venice/proxy-keys";
+import { revokeManagedVeniceProxyKey } from "@/lib/venice/proxy-keys";
+import { mintAndPersistManagedVeniceForAgent } from "./launch-agent-managed-venice";
 import { encryptApiKey } from "@/lib/crypto";
 import { getInfrastructureDeploymentTarget, InfrastructureConnectionStoreError } from "@/lib/infrastructure/connection-store";
 import { isGvisorDeploymentTarget, isProxmoxDeploymentTarget } from "@/lib/infrastructure/contracts";
@@ -1967,33 +1967,11 @@ printf 'HIVRA_PREPARED_IMAGE_VERIFIED\\n'`, env, { timeoutMs: 15_000 });
     let llmModel: string | null = null;
     // Codex's recoverable path keeps encrypted intent in the precursor until
     // guest readiness. It never mints or bakes an active-looking key here.
-    // Overlap independent pre-row setup calls (managed Venice proxy key minting,
-    // managed pool resolution, and plan slot lookup). If a sibling fails after a
-    // managed proxy key was minted, overlapPreRowLaunchSetup revokes the key
-    // before rethrowing so no key leaks.
-    const {
-      proxyKey: mintedManagedProxyKey,
-      poolId,
-      slotPlan,
-    } = await overlapPreRowLaunchSetup({
-      mintManagedProxyKey:
-        resolvedLlmInput && !launchAdmission && resolvedLlmInput.mode === "managed"
-          ? () => createManagedVeniceProxyKey({
-              userId,
-              name: `${name} (${type}) managed Venice`,
-              defaultWalletType: resolvedLlmInput.walletType,
-            })
-          : null,
-      revokeManagedProxyKey: async (proxyKey) => {
-        await revokeManagedVeniceProxyKey({ userId, keyId: proxyKey.id }).catch((revokeError) => {
-          log.error("managed Venice proxy key revoke failed after a launch failure", revokeError, {
-            source: "hivra/agents",
-            failureType: "managed_venice_key_release_failed",
-            userId,
-            keyId: proxyKey.id,
-          });
-        });
-      },
+    // Overlap pre-row pool and plan-slot resolution; managed Venice proxy keys
+    // are minted AFTER the hivra_agents row is inserted so early failures never orphan keys.
+    const { poolId, slotPlan } = await overlapPreRowLaunchSetup({
+      mintManagedProxyKey: null,
+      revokeManagedProxyKey: async () => undefined,
       resolvePoolId: () => deployment.mode === "hivra-managed" && !qaHolderDeadline
         ? getOrCreatePoolId(userId, "hermesos")
         : Promise.resolve(null),
@@ -2003,27 +1981,7 @@ printf 'HIVRA_PREPARED_IMAGE_VERIFIED\\n'`, env, { timeoutMs: 15_000 });
           ? resolvePlanAgentSlots(userId)
           : Promise.resolve(null),
     });
-    if (resolvedLlmInput && !launchAdmission) {
-      if (resolvedLlmInput.mode === "managed" && mintedManagedProxyKey) {
-        const proxyKey = mintedManagedProxyKey;
-        llmConfig = {
-          provider: "venice",
-          mode: "managed",
-          model: resolvedLlmInput.model ?? null,
-          proxyKeyId: proxyKey.id,
-          keyPrefix: proxyKey.keyPrefix,
-          walletType: resolvedLlmInput.walletType,
-          enabledAt: new Date().toISOString(),
-        };
-        llmKeyEncrypted = encryptApiKey(proxyKey.plaintextKey);
-        llmPlaintextKey = proxyKey.plaintextKey;
-        // Claude Code speaks Anthropic Messages, so it reaches Venice through
-        // the dashboard's translating route instead of the OpenAI proxy.
-        const anthropicWire = def.llm?.wire === "anthropic";
-        llmBaseUrl = anthropicWire ? getManagedVeniceAnthropicBaseUrl() : getManagedVeniceProxyBaseUrl();
-        llmModel = resolvedLlmInput.model
-          ?? (anthropicWire ? MANAGED_CLAUDE_CODE_DEFAULT_MODEL : type === "deepseek-harness" ? DEEPSEEK_HARNESS_DEFAULT_MODEL : type === "hermes" ? HERMES_DEFAULT_MODEL : type === "openclaw" ? OPENCLAW_DEFAULT_MODEL : "deepseek-v4-pro");
-      } else {
+    if (resolvedLlmInput && !launchAdmission && resolvedLlmInput.mode !== "managed") {
         llmConfig = {
           provider: "venice",
           mode: "byok",
@@ -2045,7 +2003,6 @@ printf 'HIVRA_PREPARED_IMAGE_VERIFIED\\n'`, env, { timeoutMs: 15_000 });
         } else {
           llmModel = resolvedLlmInput.model ?? null;
         }
-      }
     }
     const releaseLlmKeyOnFailure = async () => {
       const proxyKeyId = llmConfig?.proxyKeyId;
@@ -2293,6 +2250,32 @@ printf 'HIVRA_PREPARED_IMAGE_VERIFIED\\n'`, env, { timeoutMs: 15_000 });
         : apiError("Could not create agent", 500);
     }
     checkpointLaunchTiming("agentRowCreatedMs");
+    if (resolvedLlmInput && !launchAdmission && resolvedLlmInput.mode === "managed") {
+      const anthropicWire = def.llm?.wire === "anthropic";
+      const defaultModel = anthropicWire ? MANAGED_CLAUDE_CODE_DEFAULT_MODEL : type === "deepseek-harness" ? DEEPSEEK_HARNESS_DEFAULT_MODEL : type === "hermes" ? HERMES_DEFAULT_MODEL : type === "openclaw" ? OPENCLAW_DEFAULT_MODEL : "deepseek-v4-pro";
+      const minted = await mintAndPersistManagedVeniceForAgent({
+        agentId: String(agent.id),
+        userId,
+        name,
+        type,
+        walletType: resolvedLlmInput.walletType,
+        model: resolvedLlmInput.model,
+        anthropicWire,
+        defaultModel,
+      });
+      if (!minted.ok) {
+        await failHivraAgentBeforeAllocation({ userId, agentId: String(agent.id), operationId: provisionOperationId, error: "Managed Venice is not ready right now." }).catch(() => false);
+        if (launchOperations && launchOperationAdmission) {
+          await launchOperations.fail(launchOperationAdmission, 503, "managed_venice_key_failed");
+        }
+        return apiError("Managed Venice is not ready right now. Please try again.", 503);
+      }
+      llmConfig = minted.llmConfig;
+      llmKeyEncrypted = minted.llmKeyEncrypted;
+      llmPlaintextKey = minted.llmPlaintextKey;
+      llmBaseUrl = minted.llmBaseUrl;
+      llmModel = minted.llmModel;
+    }
     if (hermesStandby) {
       const operation = { userId, agentId: String(agent.id), operationId: provisionOperationId };
       const claim = await supabaseAdmin!.rpc("claim_hivra_hermes_standby", {

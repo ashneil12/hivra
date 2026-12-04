@@ -50,16 +50,15 @@ import {
 import { type TelegramSleepContext } from "./telegram-wake/lifecycle";
 import { TELEGRAM_ADAPTER } from "./channel-wake/adapters/telegram";
 import {
-  armChannelsBeforeSleep,
   channelCoverageFor,
   channelSleepCoverage,
   markChannelsAfterSleep,
   readGenericChannelSleepContexts,
-  undoChannelArms,
   type ChannelCoverage,
   type GenericChannelContext,
   type PreSleepArm,
 } from "./channel-wake/lifecycle";
+import { armGenericChannelsWithIntent, reconcilePreSleepArmsAfterOutcome } from "./agent-sleep-channel-arm";
 import {
   readHivraAgentRow,
   resolveSleepTarget,
@@ -605,13 +604,6 @@ export async function sleepHivraAgent(agentId: string, options: SleepOptions): P
     if (telegram && coverage.telegram && !(await TELEGRAM_ADAPTER.verifyClear(telegram).catch(() => false))) {
       return { outcome: "not_idle", reason: "telegram_webhook_set", reasons: ["telegram_webhook_set"] };
     }
-    // Channels that cannot arm late arm now, before the lease and the stop. A failed arm keeps the agent awake.
-    if (coverage.generic.length > 0) {
-      const armed = await armChannelsBeforeSleep(coverage, { vmid: target.vmid, bindingTag: target.bindingTag, env: target.env })
-        .catch(() => ({ ok: false as const, reason: "channel_arm_failed" }));
-      if (!armed.ok) return { outcome: "not_idle", reason: armed.reason, reasons: [armed.reason] };
-      preSleepArms = armed.arms;
-    }
   }
 
   // A napping host-ingress computer may have been resumed by its proxy for a
@@ -632,24 +624,7 @@ export async function sleepHivraAgent(agentId: string, options: SleepOptions): P
     }
   }
 
-  const sleepRow: AgentRow = row;
-  const sleepTarget: SleepTarget = target;
-  const sleepGeneration: number = expectedGeneration;
-  if (preSleepArms.length === 0) return sleepAfterChecks(sleepRow, sleepTarget, sleepGeneration);
-  // Arms made before the stop: undone when the agent is known to be awake;
-  // otherwise recorded as armed, so a sleeping agent can be heard and the
-  // sweep takes down any arm left on an agent that turns out awake.
-  const outcome = await sleepAfterChecks(sleepRow, sleepTarget, sleepGeneration).catch(async (error: unknown) => {
-    await markChannelsAfterSleep(agentId, coverage, preSleepArms, { now }).catch(() => false);
-    throw error;
-  });
-  if (outcome.outcome === "slept") return outcome;
-  if (outcome.state === "napping" || outcome.state === "hibernated" || (outcome.outcome === "failed" && !outcome.state)) {
-    await markChannelsAfterSleep(agentId, coverage, preSleepArms, { now }).catch(() => false);
-  } else {
-    await undoChannelArms(preSleepArms);
-  }
-  return outcome;
+  return sleepAfterChecks(row, target, expectedGeneration);
 
   // Takes its inputs as parameters so their checked (non-null) types hold inside.
   async function sleepAfterChecks(row: AgentRow, target: SleepTarget, expectedGeneration: number): Promise<SleepOutcome> {
@@ -699,6 +674,24 @@ export async function sleepHivraAgent(agentId: string, options: SleepOptions): P
       await record("fail", "awake", "schedule_reservation_failed", { lease_left: !finished });
       return { outcome: "failed", state: "awake", reason: "schedule_reservation_failed", ms: now() - startedAt };
     }
+    if (state === "awake" && coverage.generic.length > 0) {
+      const armed = await armGenericChannelsWithIntent({
+        agentId, coverage, target: { vmid: target.vmid, bindingTag: target.bindingTag, env: target.env }, now,
+      });
+      if (!armed.ok) {
+        const finished = await finish("awake");
+        await record(armed.kind === "not_idle" ? "abort" : "fail", "awake", armed.reason, { lease_left: !finished });
+        return armed.kind === "not_idle"
+          ? { outcome: "not_idle", reason: armed.reason, reasons: [armed.reason] }
+          : { outcome: "failed", state: "awake", reason: armed.reason, ms: now() - startedAt };
+      }
+      preSleepArms = armed.arms;
+    }
+    const finalizeOutcome = async (outcome: SleepOutcome): Promise<SleepOutcome> => {
+      await reconcilePreSleepArmsAfterOutcome({ agentId, coverage, arms: preSleepArms, outcome, now });
+      return outcome;
+    };
+    const executeUnderLease = async (): Promise<SleepOutcome> => {
 
     // The host's own answer when the script could not tell us: wake it, so it
     // ends up awake, and read the state the wake reports.
@@ -845,5 +838,11 @@ export async function sleepHivraAgent(agentId: string, options: SleepOptions): P
     }));
 
     return { outcome: "slept", state: slept, nextJobAt, ms: now() - startedAt };
+    };
+    const outcome = await executeUnderLease().catch(async (error: unknown) => {
+      if (preSleepArms.length > 0) await markChannelsAfterSleep(agentId, coverage, preSleepArms, { now }).catch(() => false);
+      throw error;
+    });
+    return finalizeOutcome(outcome);
   }
 }

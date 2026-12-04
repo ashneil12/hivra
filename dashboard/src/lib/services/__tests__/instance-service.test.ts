@@ -1692,7 +1692,7 @@ describe("InstanceService.createInstance free-tier guard", () => {
         if (hermesInstancesCall === 1) return agentCountQuery;
         if (hermesInstancesCall === 2) return resourceUsageQuery;
         if (hermesInstancesCall === 3) return insertQuery;
-        if (hermesInstancesCall === 4) return updateQuery;
+        if (hermesInstancesCall === 4 || hermesInstancesCall === 5) return updateQuery;
       }
       if (tableName === "proxmox_hosts") return proxmoxHostsRegistry();
       if (tableName === "holder_admissions") return emptyHolderAdmissionsQuery();
@@ -1721,14 +1721,13 @@ describe("InstanceService.createInstance free-tier guard", () => {
     expect(createManagedVeniceProxyKey).toHaveBeenCalledWith(
       expect.objectContaining({
         userId: "user_free",
+        name: expect.stringContaining("inst_venice_managed"),
         defaultWalletType: "hermesos",
-        // The deploy card's walletType is an implicit default, so the mint is
-        // allowed to re-resolve it against post-starter-grant balances.
         autoSelectFundedWallet: true,
       })
     );
-    // The minted proxy key + managed config are persisted on the instance.
-    expect(buildInstanceInsertPayload).toHaveBeenCalledWith(
+    // The minted proxy key + managed config are persisted AFTER row insertion.
+    expect(updateQuery.update).toHaveBeenCalledWith(
       expect.objectContaining({
         config: expect.objectContaining({
           managedVenice: expect.objectContaining({
@@ -1821,7 +1820,7 @@ describe("InstanceService.createInstance free-tier guard", () => {
         if (hermesInstancesCall === 1) return agentCountQuery;
         if (hermesInstancesCall === 2) return resourceUsageQuery;
         if (hermesInstancesCall === 3) return insertQuery;
-        if (hermesInstancesCall === 4) return updateQuery;
+        if (hermesInstancesCall === 4 || hermesInstancesCall === 5) return updateQuery;
       }
       if (tableName === "proxmox_hosts") return proxmoxHostsRegistry();
       if (tableName === "holder_admissions") return emptyHolderAdmissionsQuery();
@@ -1842,7 +1841,7 @@ describe("InstanceService.createInstance free-tier guard", () => {
     );
 
     expect(result).toEqual(expect.objectContaining({ success: true }));
-    expect(buildInstanceInsertPayload).toHaveBeenCalledWith(
+    expect(updateQuery.update).toHaveBeenCalledWith(
       expect.objectContaining({
         config: expect.objectContaining({
           managedVenice: expect.objectContaining({
@@ -1852,6 +1851,70 @@ describe("InstanceService.createInstance free-tier guard", () => {
         }),
       })
     );
+  });
+
+  it("A1-1: does not mint a managed Venice proxy key when DB insert fails", async () => {
+    const subscriptionQuery = {
+      select: jest.fn().mockReturnThis(),
+      eq: jest.fn().mockReturnThis(),
+      maybeSingle: jest.fn().mockResolvedValue({
+        data: {
+          plan: "operator",
+          status: "active",
+          instance_limit: 10,
+          total_cpu_budget: 20,
+          total_ram_budget: 40960,
+        },
+      }),
+    };
+    const agentCountQuery = {
+      select: jest.fn().mockReturnThis(),
+      eq: jest.fn().mockReturnThis(),
+      not: jest.fn().mockReturnValue({ not: jest.fn().mockResolvedValue({ count: 0 }) }),
+    };
+    const resourceUsageQuery = {
+      select: jest.fn().mockReturnThis(),
+      eq: jest.fn().mockReturnThis(),
+      not: jest.fn().mockReturnValue({ not: jest.fn().mockResolvedValue({ data: [] }) }),
+    };
+    const failingInsertQuery = {
+      insert: jest.fn().mockReturnThis(),
+      select: jest.fn().mockReturnThis(),
+      single: jest.fn().mockResolvedValue({
+        data: null,
+        error: { code: "23505", message: "duplicate subdomain" },
+      }),
+    };
+    let hermesInstancesCall = 0;
+    const proxmoxHostsRegistry = createEmptyProxmoxHostsRegistry();
+    (supabaseAdmin!.from as jest.Mock).mockImplementation((tableName: string) => {
+      if (tableName === "hermes_subscriptions") return subscriptionQuery;
+      if (tableName === "hermes_instances") {
+        hermesInstancesCall += 1;
+        if (hermesInstancesCall === 1) return agentCountQuery;
+        if (hermesInstancesCall === 2) return resourceUsageQuery;
+        if (hermesInstancesCall === 3) return failingInsertQuery;
+      }
+      if (tableName === "proxmox_hosts") return proxmoxHostsRegistry();
+      if (tableName === "holder_admissions") return emptyHolderAdmissionsQuery();
+      throw new Error(`Unexpected table lookup: ${tableName}`);
+    });
+
+    const result = await InstanceService.createInstance(
+      "user_free",
+      CreateInstanceSchema.parse({
+        name: "Venice Insert Fail",
+        provider: "venice",
+        apiKey: "",
+        model: "deepseek-v4-pro",
+        cpuLimit: 2,
+        ramLimit: 4096,
+        managedVenice: { enabled: true, walletType: "hermesos" },
+      })
+    );
+
+    expect(result).toEqual(expect.objectContaining({ success: false, status: 500 }));
+    expect(createManagedVeniceProxyKey).not.toHaveBeenCalled();
   });
 
   it("does NOT mint a managed Venice proxy key for a clean-slate (unconfigured / Managed=OFF) deploy", async () => {
