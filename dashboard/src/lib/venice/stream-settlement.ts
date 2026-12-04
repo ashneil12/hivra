@@ -63,6 +63,7 @@ export interface ManagedVeniceStreamSettlement {
 
 export function createManagedVeniceStreamSettlement(params: {
   userId: string;
+  existingWalletAccountId?: string;
   proxyKeyId: string;
   referenceId: string;
   walletType: ManagedVeniceWalletType;
@@ -81,7 +82,12 @@ export function createManagedVeniceStreamSettlement(params: {
   };
 }): ManagedVeniceStreamSettlement {
   const meter = createManagedVeniceOutputMeter();
-  const identity = { userId: params.userId, proxyKeyId: params.proxyKeyId, referenceId: params.referenceId };
+  const identity = {
+    userId: params.userId,
+    ...(params.existingWalletAccountId ? { existingWalletAccountId: params.existingWalletAccountId } : {}),
+    proxyKeyId: params.proxyKeyId,
+    referenceId: params.referenceId,
+  };
   let usage: unknown = null;
   let surchargeEvidence: ManagedChatSurchargeEvidence = NO_SURCHARGE_EVIDENCE;
   let settlement: Promise<unknown> | null = null;

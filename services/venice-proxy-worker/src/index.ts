@@ -613,6 +613,9 @@ function streamToBox(
     } finally {
       clearTimeout(stop);
       void reader.cancel().catch(() => undefined);
+      if (buffer) {
+        observe(decoder.decode(), true);
+      }
     }
     await finish("client_cancelled");
   };
@@ -624,18 +627,34 @@ function streamToBox(
           const { done, value } = await reader.read();
           if (done) {
             observe(decoder.decode(), true);
-            if (!boxGone) controller.close();
+            if (!boxGone) {
+              try {
+                controller.close();
+              } catch {
+                // Client already disconnected.
+              }
+            }
             void finish("completed");
             return;
           }
           if (!value) return;
           observe(decoder.decode(value, { stream: true }), false);
-          if (!boxGone) controller.enqueue(value);
+          if (!boxGone) {
+            try {
+              controller.enqueue(value);
+            } catch {
+              boxGone = true;
+              void drainAfterDisconnect();
+            }
+          }
         } catch (err) {
-          // Once the box has gone the drain owns the read and the settlement.
           if (boxGone) return;
           console.error("managed-venice upstream stream failed", String(err));
-          controller.error(err);
+          try {
+            controller.error(err);
+          } catch {
+            // Client already disconnected.
+          }
           void finish("upstream_failed");
         }
       })();

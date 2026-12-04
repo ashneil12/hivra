@@ -555,12 +555,20 @@ func runTerm(cli *cliClient, args []string) int {
 		if *sess != "" {
 			u += "?session=" + url.QueryEscape(*sess)
 		}
-		resp, err := cli.httpCli.Get(u)
+		resp, err := cli.doRequest(context.Background(), http.MethodGet, u, nil, "")
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "Error:", err)
 			return exitErr
 		}
 		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			b, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
+			fmt.Fprintf(os.Stderr, "Error (%d): %s\n", resp.StatusCode, strings.TrimSpace(string(b)))
+			if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+				return exitDenied
+			}
+			return exitErr
+		}
 		_, _ = io.Copy(os.Stdout, resp.Body)
 		return exitOK
 	}

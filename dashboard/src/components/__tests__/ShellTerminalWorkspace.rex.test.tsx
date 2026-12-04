@@ -182,4 +182,41 @@ describe("ShellTerminalWorkspace Rex-class UX (OSC 7501, Inbox, Palette, Nav, Fi
       expect(screen.getByRole("textbox", { name: /rename active tab/i })).toBeInTheDocument();
     });
   });
+
+  it("keeps CommandPalettePrompt ArrowUp/ArrowDown relative to clampedIndex when list shrinks", () => {
+    const { CommandPalettePrompt } = require("@/components/hivra/CommandPalettePrompt");
+    const onSelectAction = jest.fn();
+    const actions = [
+      { name: "a1", title: "Alpha" },
+      { name: "a2", title: "Beta" },
+      { name: "a3", title: "Gamma" },
+      { name: "a4", title: "Delta" },
+      { name: "a5", title: "Epsilon" },
+    ];
+    const { rerender } = render(
+      <CommandPalettePrompt
+        open
+        actions={actions}
+        activePrompt={null}
+        onClose={jest.fn()}
+        onSelectAction={onSelectAction}
+        onResolvePrompt={jest.fn()}
+      />
+    );
+    fireEvent.mouseEnter(screen.getByTestId("palette-action-a5"));
+    rerender(
+      <CommandPalettePrompt
+        open
+        actions={actions.slice(0, 3)}
+        activePrompt={null}
+        onClose={jest.fn()}
+        onSelectAction={onSelectAction}
+        onResolvePrompt={jest.fn()}
+      />
+    );
+    const input = screen.getByRole("textbox", { name: /filter commands/i });
+    fireEvent.keyDown(input, { key: "ArrowUp" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onSelectAction).toHaveBeenCalledWith(expect.objectContaining({ name: "a2" }));
+  });
 });

@@ -52,6 +52,7 @@ function safeJsonParse(text: string) {
 function createSettlingStream(params: {
   upstream: ReadableStream<Uint8Array>;
   verifiedKey: { id: string; userId: string };
+  existingWalletAccountId?: string;
   walletType: ManagedVeniceWalletType;
   referenceId: string;
   model: string;
@@ -77,6 +78,7 @@ function createSettlingStream(params: {
   // plus the output read (stream-settlement.ts).
   const settlement = createManagedVeniceStreamSettlement({
     userId: params.verifiedKey.userId,
+    ...(params.existingWalletAccountId ? { existingWalletAccountId: params.existingWalletAccountId } : {}),
     proxyKeyId: params.verifiedKey.id,
     referenceId: params.referenceId,
     walletType: params.walletType,
@@ -347,6 +349,7 @@ export async function handleManagedVeniceChat(
     const { stream, settled } = createSettlingStream({
       upstream: upstreamResponse.body,
       verifiedKey,
+      ...existingWallet,
       walletType,
       referenceId,
       model,

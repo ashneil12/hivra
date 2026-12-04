@@ -73,10 +73,10 @@ function CommandPaletteDialog({
     if (!isListMode || listLength === 0) return;
     if (event.key === "ArrowDown") {
       event.preventDefault();
-      setSelectedIndex((prev) => (prev + 1) % listLength);
+      setSelectedIndex((clampedIndex + 1) % listLength);
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
-      setSelectedIndex((prev) => (prev - 1 + listLength) % listLength);
+      setSelectedIndex((clampedIndex - 1 + listLength) % listLength);
     } else if (event.key === "Enter" && clampedIndex >= 0) {
       event.preventDefault();
       event.stopPropagation();
