@@ -437,7 +437,16 @@ function loadRepository(root, exemptionsPath) {
     }
     return cache.get(file);
   };
-  const jestConfig = require(path.join(root, JEST_PACKAGE, "jest.config.js"));
+  const jestConfigPath = path.join(root, JEST_PACKAGE, "jest.config.js");
+  const prevJestSuite = process.env.HIVRA_JEST_SUITE;
+  delete process.env.HIVRA_JEST_SUITE;
+  let jestConfig;
+  try {
+    delete require.cache[require.resolve(jestConfigPath)];
+    jestConfig = require(jestConfigPath);
+  } finally {
+    if (prevJestSuite !== undefined) process.env.HIVRA_JEST_SUITE = prevJestSuite;
+  }
   const exemptionsFile = path.resolve(root, exemptionsPath);
   const exemptions = fs.existsSync(exemptionsFile) ? JSON.parse(fs.readFileSync(exemptionsFile, "utf8")).exemptions ?? [] : [];
   return { trackedFiles, readFile, jestConfig, exemptions };
