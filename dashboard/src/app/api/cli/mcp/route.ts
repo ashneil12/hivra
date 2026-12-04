@@ -11,7 +11,7 @@ import {
   extractCliHubToken,
   resolvePublicHubOrigin,
 } from "@/lib/infrastructure/cli-auth";
-import { handleCliMcpRequest } from "@/lib/infrastructure/cli-mcp";
+import { handleCliMcpPayload } from "@/lib/infrastructure/cli-mcp";
 import {
   readBoundedJson,
 } from "@/app/api/infrastructure/connections/request-security";
@@ -87,7 +87,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const response = await handleCliMcpRequest(parsed.body, {
+    const response = await handleCliMcpPayload(parsed.body, {
       resolved: {
         userId: authed.userId,
         authMethod: "cli_token",
