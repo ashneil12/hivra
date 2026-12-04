@@ -102,7 +102,7 @@ beforeEach(() => {
 describe("Usage in Overview", () => {
   it("shows what Hivra last read, then reads again because nothing was read yet", async () => {
     renderManage(desk);
-    const card = usageCard();
+    const card = await screen.findByTestId("manage-usage");
     expect(await within(card).findByText("Running for 7 days 23 hours")).toBeVisible();
     expect(calls()).toEqual([{ id: "computer-a", cached: true }, { id: "computer-a", cached: false }]);
     expect(within(card).getByText("1.1% of 4 CPU")).toBeVisible();
