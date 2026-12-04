@@ -42,12 +42,12 @@ export function createOrb(canvas, size = 48) {
   };
   refreshInk();
 
-  // Per-frame scratch buffers: x, y, radius, bucket index for each dot.
+  // Per-frame scratch buffers: x, y, radius, and O(N) intrusive bucket linked list.
   const projX = new Float32Array(DOT_COUNT);
   const projY = new Float32Array(DOT_COUNT);
   const projR = new Float32Array(DOT_COUNT);
-  const projB = new Uint8Array(DOT_COUNT);
-  const bucketCounts = new Uint8Array(ALPHA_BUCKETS);
+  const bucketHead = new Int16Array(ALPHA_BUCKETS);
+  const bucketNext = new Int16Array(DOT_COUNT);
 
   let frame = 0;
   let running = false;
@@ -61,7 +61,7 @@ export function createOrb(canvas, size = 48) {
     const centre = canvas.width * 0.5;
     const scale = canvas.width * 0.42;
 
-    bucketCounts.fill(0);
+    bucketHead.fill(-1);
     for (let i = 0; i < DOT_COUNT; i++) {
       const base = i * 3;
       const x = SPHERE_COORDS[base];
@@ -78,22 +78,23 @@ export function createOrb(canvas, size = 48) {
       projX[i] = centre + rx * scale;
       projY[i] = centre + ty * scale;
       projR[i] = (0.8 + depth * 1.3) * ratio;
-      projB[i] = bucket;
-      bucketCounts[bucket]++;
+      bucketNext[i] = bucketHead[bucket];
+      bucketHead[bucket] = i;
     }
 
     context.fillStyle = ink;
     for (let b = 0; b < ALPHA_BUCKETS; b++) {
-      if (bucketCounts[b] === 0) continue;
+      let i = bucketHead[b];
+      if (i === -1) continue;
       context.globalAlpha = BUCKET_ALPHAS[b];
       context.beginPath();
-      for (let i = 0; i < DOT_COUNT; i++) {
-        if (projB[i] !== b) continue;
+      while (i !== -1) {
         const cx = projX[i];
         const cy = projY[i];
         const r = projR[i];
         context.moveTo(cx + r, cy);
         context.arc(cx, cy, r, 0, TWO_PI);
+        i = bucketNext[i];
       }
       context.fill();
     }
@@ -116,7 +117,6 @@ export function createOrb(canvas, size = 48) {
     if (running) return;
     running = true;
     lastDraw = 0;
-    refreshInk();
     if (!document.hidden) {
       frame = requestAnimationFrame(tick);
     }

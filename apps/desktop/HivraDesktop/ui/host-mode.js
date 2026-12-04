@@ -69,11 +69,13 @@ async function scanLan() {
       lanListEl.appendChild(li);
       return;
     }
+    const frag = document.createDocumentFragment();
     for (const h of hosts) {
       const li = document.createElement("li");
       li.textContent = `${h.name} (${h.platform}/${h.arch}) \u00b7 ${h.address}:${h.daemonPort} \u00b7 code ${h.pairingHint}`;
-      lanListEl.appendChild(li);
+      frag.appendChild(li);
     }
+    lanListEl.appendChild(frag);
   } catch {
     lanListEl.textContent = "Could not scan local network.";
   } finally {
