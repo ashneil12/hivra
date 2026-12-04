@@ -49,6 +49,13 @@ import { getOrCreatePoolId } from "@/lib/pools/pool-service";
 import { priorityToCpuUnits } from "@/lib/proxmox/cpu-priority";
 import { recommendedResourceEnvelope, validateResourceEnvelope } from "@/lib/launch/resource-envelope";
 import { checkHostWakeCapacity } from "@/lib/proxmox/wake-admission";
+import {
+  preparedKvmImageGate,
+  preparedKvmImagePath,
+  runBatchedLaunchHostProbes,
+  type PreparedImageProbeSpec,
+  type PreparedKvmImage,
+} from "@/lib/hivra/launch-host-probes";
 import { selectAvoidingCriticalHosts } from "@/lib/hivra/capacity/placement";
 import { GOALS } from "@/lib/hivra/agent-identity";
 import { MAX_CONTEXT_LEN } from "@/lib/hivra/agent-limits";
@@ -271,7 +278,6 @@ function submittedLaunchRequestIntent(
 // Phase 1 (synchronous over SSH): pick a free VMID in range, kick the host
 // orchestrator in the background (it does VM create + provisioner + tunnel,
 // ~10 min), and print a marker so this call returns in seconds.
-type PreparedKvmImage = { kind: "deepseek-harness" | "ubuntu-qga" | "agent-zero" | "bux-dependencies" | "universal-base"; digest: string };
 const STOCK_QGA_AGENT_KINDS = ["claude", "codex", "openclaw", "deepseek-harness", "agent-zero", "catalog-app", "openbot", "nuphos", "aeon", "linux-server"];
 const PREPARED_RUNTIME_BUNDLE_VERSION = "2026.11.27.6";
 
@@ -286,27 +292,6 @@ function supportsPreparedKvmImage(kind: PreparedKvmImage["kind"], version: strin
   }
   return ["2026.11.27.4", "2026.11.27.5", ...HERMES_STANDBY_PROVISIONER_VERSIONS, PREPARED_RUNTIME_BUNDLE_VERSION].some(candidate => candidate === version)
     && (kind === "ubuntu-qga" ? STOCK_QGA_AGENT_KINDS.includes(agentKind) : agentKind === kind);
-}
-
-function preparedKvmImagePath(image: PreparedKvmImage): string {
-  return `/var/lib/vz/template/iso/hivra-${image.kind}-${image.digest}.qcow2`;
-}
-
-function preparedKvmImageGate(image: PreparedKvmImage): string {
-  const diskGiB = image.kind === "agent-zero" ? 24 : 8;
-  return `PREPARED_IMAGE=${shellQuote(preparedKvmImagePath(image))}
-[ -f "$PREPARED_IMAGE" ] && [ ! -L "$PREPARED_IMAGE" ] \\
-  && [ "$(stat -c '%u:%g:%a:%h' -- "$PREPARED_IMAGE")" = '0:0:444:1' ] \\
-  || { echo 'prepared KVM image is missing or not a read-only root-owned file' >&2; exit 1; }
-printf '%s  %s\\n' ${shellQuote(image.digest)} "$PREPARED_IMAGE" | sha256sum --check --status \\
-  || { echo 'prepared KVM image digest mismatch' >&2; exit 1; }
-qemu-img info --output=json "$PREPARED_IMAGE" | python3 -I -B -c '
-import json, sys
-d = json.load(sys.stdin)
-sys.exit(0 if d.get("format") == "qcow2" and d.get("virtual-size") == ${diskGiB} * 1024**3
-         and not any(k in d for k in ("backing-filename", "full-backing-filename"))
-         and not d.get("format-specific", {}).get("data", {}).get("data-file") else 1)
-' || { echo 'prepared KVM image is not standalone ${diskGiB} GiB qcow2' >&2; exit 1; }`;
 }
 
 export function phase1Script(params: {
@@ -1657,18 +1642,7 @@ export async function launchHivraAgentForUser(
       }
       preferSleepPlacement = seatFunding === "paid" && !options?.moveFromInstanceId
         && !explicitClaudeHost && supportsIdleNap(type) && sleepActs;
-      const hostFitsMaximum = async (hostEnv: typeof env) => {
-        if (!hasExplicitEnvelope) return true;
-        const maximumEvidence = await runProxmoxHostScript(`set -euo pipefail
-HOST_CPU="$(nproc)"
-HOST_RAM_MB="$(awk '$1=="MemTotal:" {print int($2/1024)}' /proc/meminfo)"
-[[ "$HOST_CPU" =~ ^[0-9]+$ && "$HOST_RAM_MB" =~ ^[0-9]+$ ]] \\
-  || { echo "could not measure selected host totals" >&2; exit 1; }
-[ "$HOST_CPU" -ge ${Math.ceil(maximumCpu)} ] && [ "$HOST_RAM_MB" -ge ${maximumRam * 1024} ] \\
-  || { echo "resource maximum exceeds selected host totals" >&2; exit 1; }
-printf 'HIVRA_RESOURCE_MAXIMUM_FITS %s %s\\n' "$HOST_CPU" "$HOST_RAM_MB"`, hostEnv);
-        return maximumEvidence.ok && maximumEvidence.stdout.includes("HIVRA_RESOURCE_MAXIMUM_FITS ");
-      };
+
       // With HIVRA_HOST_CAPACITY_ALERTS on, a host whose latest capacity reading
       // is critical is tried only when no other host can take the launch.
       const placeOn = (forceTargetId: string | null) => selectAvoidingCriticalHosts(excludeTargetIds => selectAvailableProxmoxProvisionTarget({
@@ -1706,13 +1680,19 @@ printf 'HIVRA_RESOURCE_MAXIMUM_FITS %s %s\\n' "$HOST_CPU" "$HOST_RAM_MB"`, hostE
               : {}),
           });
           if (!readiness.ok || !preferSleepPlacement) return readiness;
-          const [fitsMaximum, admission] = await Promise.all([
-            hostFitsMaximum(candidate.env),
-            checkHostWakeCapacity(ram * 1024, candidate.env),
-          ]);
-          if (!fitsMaximum) {
-            return { ok: false, status: 409, message: "No managed host can enforce that CPU and memory maximum." };
+          if (hasExplicitEnvelope) {
+            const probe = await runBatchedLaunchHostProbes({
+              resourceMaximum: { maximumCpu, maximumRamMb: maximumRam * 1024 },
+              wakeCapacity: { neededRamMb: ram * 1024 },
+            }, candidate.env);
+            if (!probe.resourceMaximumFits) {
+              return { ok: false, status: 409, message: "No managed host can enforce that CPU and memory maximum." };
+            }
+            return probe.wakeCapacity?.ok === false
+              ? { ok: false, status: 503, message: "Host is at capacity — try again shortly" }
+              : readiness;
           }
+          const admission = await checkHostWakeCapacity(ram * 1024, candidate.env);
           return admission.ok ? readiness : { ok: false, status: 503, message: "Host is at capacity — try again shortly" };
         },
       }), {
@@ -1799,6 +1779,7 @@ printf 'HIVRA_RESOURCE_MAXIMUM_FITS %s %s\\n' "$HOST_CPU" "$HOST_RAM_MB"`, hostE
         hermesImageSha256 = pilot.image_sha256;
         useHermesStandby = pilot.standby_enabled && pilot.owner_id === userId;
       }
+      let preparedImageSpec: PreparedImageProbeSpec | null = null;
       if (managedGitCanary && STOCK_QGA_AGENT_KINDS.includes(agentKind) && !wantBrowser && !options?.moveFromInstanceId && !qaHolderDeadline) {
         const trials = [
           ...(type === "deepseek-harness" ? [["deepseek-harness", "HIVRA_CANARY_DEEPSEEK_IMAGE"]] as const : []),
@@ -1821,39 +1802,34 @@ printf 'HIVRA_RESOURCE_MAXIMUM_FITS %s %s\\n' "$HOST_CPU" "$HOST_RAM_MB"`, hostE
           if (!supportsPreparedKvmImage(kind, canaryProvisionerVersion, agentKind)) {
             return apiError("The selected Canary host does not support the prepared image.", 503);
           }
-          const candidate = { kind, digest: bakeSha };
-          const imageCheck = await runProxmoxHostScript(`set -euo pipefail
-${preparedKvmImageGate(candidate)}
-printf 'HIVRA_PREPARED_IMAGE_VERIFIED\\n'`, env, { timeoutMs: 15_000 });
-          if (!imageCheck.ok || !imageCheck.stdout.split("\n").includes("HIVRA_PREPARED_IMAGE_VERIFIED")) {
-            return apiError("The selected Canary image could not be verified.", 503);
-          }
-          preparedImage = candidate;
+          preparedImageSpec = { mode: "required", image: { kind, digest: bakeSha } };
           break;
         }
-        if (!preparedImage && !wantBrowser) {
+        if (!preparedImageSpec && !wantBrowser) {
           const universalSha = resolveUniversalBaseImageSha256(process.env);
           if (universalSha && supportsPreparedKvmImage("universal-base", canaryProvisionerVersion, agentKind)) {
-            const candidate: PreparedKvmImage = { kind: "universal-base", digest: universalSha };
-            const imageCheck = await runProxmoxHostScript(`set -euo pipefail
-${preparedKvmImageGate(candidate)}
-printf 'HIVRA_PREPARED_IMAGE_VERIFIED\\n'`, env, { timeoutMs: 15_000 });
-            if (imageCheck.ok && imageCheck.stdout.split("\n").includes("HIVRA_PREPARED_IMAGE_VERIFIED")) {
-              preparedImage = candidate;
-            }
+            preparedImageSpec = { mode: "optional", image: { kind: "universal-base", digest: universalSha } };
           }
         }
       }
-      if (!preferSleepPlacement) {
-        if (hasExplicitEnvelope) {
-          const [fitsMaximum, wakeCapacity] = await Promise.all([
-            hostFitsMaximum(env),
-            checkHostWakeCapacity(ram * 1024, env),
-          ]);
-          if (!fitsMaximum) {
-            return apiError("No managed host can enforce that CPU and memory maximum.", 409);
-          }
-          precheckedWakeCapacity = wakeCapacity;
+      const needsResourceMaximum = !preferSleepPlacement && hasExplicitEnvelope;
+      if (preparedImageSpec || needsResourceMaximum) {
+        const probe = await runBatchedLaunchHostProbes({
+          ...(preparedImageSpec ? { preparedImage: preparedImageSpec } : {}),
+          ...(needsResourceMaximum ? { resourceMaximum: { maximumCpu, maximumRamMb: maximumRam * 1024 } } : {}),
+          ...(!preferSleepPlacement ? { wakeCapacity: { neededRamMb: ram * 1024 } } : {}),
+        }, env);
+        if (preparedImageSpec?.mode === "required" && !probe.preparedImage) {
+          return apiError("The selected Canary image could not be verified.", 503);
+        }
+        if (probe.preparedImage) {
+          preparedImage = probe.preparedImage;
+        }
+        if (needsResourceMaximum && !probe.resourceMaximumFits) {
+          return apiError("No managed host can enforce that CPU and memory maximum.", 409);
+        }
+        if (!preferSleepPlacement) {
+          precheckedWakeCapacity = probe.wakeCapacity;
         }
       }
     }
