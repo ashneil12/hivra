@@ -93,7 +93,10 @@ export async function renderFirstBootCloudInit(input: {
       inline(HELPER_PATH, "0700", helper), inline(CONFIG_PATH, "0600", guestConfig),
       inline("/etc/ssh/sshd_config.d/00-hivra-bootstrap.conf", "0644", [
         "PasswordAuthentication no", "KbdInteractiveAuthentication no",
-        "PermitRootLogin no", "PubkeyAuthentication yes", "",
+        "PermitRootLogin no", "PubkeyAuthentication yes",
+        "Ciphers aes256-gcm@openssh.com,chacha20-poly1305@openssh.com,aes128-gcm@openssh.com,aes256-ctr,aes128-ctr",
+        "MACs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com,umac-128-etm@openssh.com",
+        "",
       ].join("\n")),
     ],
     // cloud-init does not stop a list of runcmd entries after a failure. Use

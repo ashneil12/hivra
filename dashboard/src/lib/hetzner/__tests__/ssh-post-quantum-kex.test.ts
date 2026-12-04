@@ -11,7 +11,7 @@ const ssh2Constants = require("ssh2/lib/protocol/constants");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const ssh2Kex = require("ssh2/lib/protocol/kex");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { patchSsh2Dir, verifyRuntimePqKex, PATCH_MARKER } = require("../../../../scripts/patch-ssh2-pq-kex.cjs");
+const { patchSsh2Dir, verifyRuntimePqKex, PATCH_MARKER, PREVIOUS_PATCH_MARKER } = require("../../../../scripts/patch-ssh2-pq-kex.cjs");
 
 function generateHostKey(): string {
   return generateVerifiedEd25519SshKeyPair("hivra-pq-kex-test").privateKeyOpenSsh;
@@ -65,13 +65,15 @@ function runClientExec(
   port: number,
   command: string,
   options?: { triggerRekey?: boolean; algorithms?: Algorithms },
-): Promise<{ stdout: string; handshakes: string[] }> {
+): Promise<{ stdout: string; handshakes: string[]; ciphers: string[] }> {
   return new Promise((resolve, reject) => {
     const conn = new Client();
     const handshakes: string[] = [];
+    const ciphers: string[] = [];
 
-    conn.on("handshake", (negotiated: { kex: string }) => {
+    conn.on("handshake", (negotiated: { kex: string; cs?: { cipher?: string } }) => {
       handshakes.push(negotiated.kex);
+      if (negotiated.cs?.cipher) ciphers.push(negotiated.cs.cipher);
     });
 
     conn.on("ready", () => {
@@ -87,7 +89,7 @@ function runClientExec(
           });
           stream.on("close", () => {
             conn.end();
-            resolve({ stdout, handshakes });
+            resolve({ stdout, handshakes, ciphers });
           });
         });
       };
@@ -154,11 +156,21 @@ function buildNegotiatedKex(isServer: boolean) {
 }
 
 describe("ssh2 post-quantum mlkem768x25519-sha256 key exchange", () => {
-  it("lists mlkem768x25519-sha256 first in ssh2 DEFAULT_KEX", () => {
+  it("lists mlkem768x25519-sha256 first and hardens default ciphers, MACs, and host keys", () => {
     expect(ssh2Constants.mlkem768Supported).toBe(true);
     expect(ssh2Constants.DEFAULT_KEX[0]).toBe("mlkem768x25519-sha256");
     expect(ssh2Constants.DEFAULT_KEX).toContain("curve25519-sha256");
     expect(ssh2Constants.SUPPORTED_KEX[0]).toBe("mlkem768x25519-sha256");
+    expect(["aes256-gcm@openssh.com", "chacha20-poly1305@openssh.com"]).toContain(
+      ssh2Constants.DEFAULT_CIPHER[0],
+    );
+    expect(ssh2Constants.DEFAULT_CIPHER).not.toContain("aes192-ctr");
+    expect(ssh2Constants.DEFAULT_MAC).toEqual([
+      "hmac-sha2-512-etm@openssh.com",
+      "hmac-sha2-256-etm@openssh.com",
+    ]);
+    expect(ssh2Constants.DEFAULT_SERVER_HOST_KEY).not.toContain("ssh-rsa");
+    expect(ssh2Constants.DEFAULT_SERVER_HOST_KEY[0]).toBe("ssh-ed25519");
     expect(() => verifyRuntimePqKex(path.resolve(__dirname, "../../../.."))).not.toThrow();
   });
 
@@ -174,6 +186,10 @@ describe("ssh2 post-quantum mlkem768x25519-sha256 key exchange", () => {
       expect(result.handshakes).toEqual([
         "mlkem768x25519-sha256",
         "mlkem768x25519-sha256",
+      ]);
+      expect(result.ciphers).toEqual([
+        ssh2Constants.DEFAULT_CIPHER[0],
+        ssh2Constants.DEFAULT_CIPHER[0],
       ]);
     } finally {
       await srv.close();
@@ -265,6 +281,27 @@ describe("ssh2 post-quantum mlkem768x25519-sha256 key exchange", () => {
       fs.writeFileSync(path.join(protoDir, "constants.js"), `${PATCH_MARKER}\n`);
       fs.writeFileSync(path.join(protoDir, "kex.js"), "// unpatched\n");
       expect(() => patchSsh2Dir(tmpRoot)).toThrow(/partial patch/);
+
+      // Clean upgrade from v2 marker to v3 must succeed and become idempotent
+      const v2Constants = constantsSrc
+        .replace(PATCH_MARKER, PREVIOUS_PATCH_MARKER)
+        .replace(
+          `const DEFAULT_SERVER_HOST_KEY = [\n  'ecdsa-sha2-nistp256',\n  'ecdsa-sha2-nistp384',\n  'ecdsa-sha2-nistp521',\n  'rsa-sha2-512', // RFC 8332\n  'rsa-sha2-256', // RFC 8332\n];`,
+          `const DEFAULT_SERVER_HOST_KEY = [\n  'ecdsa-sha2-nistp256',\n  'ecdsa-sha2-nistp384',\n  'ecdsa-sha2-nistp521',\n  'rsa-sha2-512', // RFC 8332\n  'rsa-sha2-256', // RFC 8332\n  'ssh-rsa',\n];`,
+        )
+        .replace(
+          /let DEFAULT_CIPHER = \[\n  \/\/ Prefer 256-bit AEAD first[\s\S]*?\n\}/,
+          `let DEFAULT_CIPHER = [\n  // http://tools.ietf.org/html/rfc5647\n  'aes128-gcm@openssh.com',\n  'aes256-gcm@openssh.com',\n\n  // http://tools.ietf.org/html/rfc4344#section-4\n  'aes128-ctr',\n  'aes192-ctr',\n  'aes256-ctr',\n];\nif (cpuInfo && cpuInfo.flags && !cpuInfo.flags.aes) {\n  // We know for sure the CPU does not support AES acceleration\n  if (bindingAvailable)\n    DEFAULT_CIPHER.unshift('chacha20-poly1305@openssh.com');\n  else\n    DEFAULT_CIPHER.push('chacha20-poly1305@openssh.com');\n} else if (bindingAvailable && cpuInfo && cpuInfo.arch === 'x86') {\n  // Places chacha20-poly1305 immediately after GCM ciphers since GCM ciphers\n  // seem to outperform it on x86, but it seems to be faster than CTR ciphers\n  DEFAULT_CIPHER.splice(4, 0, 'chacha20-poly1305@openssh.com');\n} else {\n  DEFAULT_CIPHER.push('chacha20-poly1305@openssh.com');\n}`,
+        )
+        .replace(
+          `const DEFAULT_MAC = [\n  'hmac-sha2-512-etm@openssh.com',\n  'hmac-sha2-256-etm@openssh.com',\n].filter(canUseMAC);`,
+          `const DEFAULT_MAC = [\n  'hmac-sha2-256-etm@openssh.com',\n  'hmac-sha2-512-etm@openssh.com',\n  'hmac-sha1-etm@openssh.com',\n  'hmac-sha2-256',\n  'hmac-sha2-512',\n  'hmac-sha1',\n].filter(canUseMAC);`,
+        );
+      const v2Kex = kexSrc.replace(PATCH_MARKER, PREVIOUS_PATCH_MARKER);
+      fs.writeFileSync(path.join(protoDir, "constants.js"), v2Constants);
+      fs.writeFileSync(path.join(protoDir, "kex.js"), v2Kex);
+      expect(patchSsh2Dir(tmpRoot).status).toBe("upgraded");
+      expect(patchSsh2Dir(tmpRoot).status).toBe("already_patched");
     } finally {
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
