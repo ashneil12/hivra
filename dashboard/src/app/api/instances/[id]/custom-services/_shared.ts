@@ -8,6 +8,7 @@ import {
 } from "@/lib/custom-services";
 import { sshExec, type SshResult } from "@/lib/hetzner/ssh";
 import { getRuntimeAgentSettings } from "@/lib/instance-settings";
+import { trimTrailingSlashes } from "@/lib/string-utils";
 import {
   buildCustomServicesLiveSyncScript,
   parseStarterScaffoldState,
@@ -119,7 +120,7 @@ export function resolveGatewayBaseUrl(
 ): string | null {
   const raw = instance.gateway_url?.trim();
   if (!raw) return null;
-  return raw.replace(/\/+$/, "");
+  return trimTrailingSlashes(raw);
 }
 
 export async function applyCustomServicesChange(params: {

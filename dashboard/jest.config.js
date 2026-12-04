@@ -31,6 +31,9 @@ const INTEGRATION_SERIAL_EXACT_FILES = [
   // Real restic binary restore drill & shell fixture suites
   "src/lib/services/__tests__/restic-restore-drill-real-restic.test.ts",
   "src/lib/hivra/__tests__/delete-hivra-agent-sleep.test.ts",
+  "src/lib/services/proxmox/__tests__/provision-lock.test.ts",
+  "src/lib/hivra/portable-kvm/__tests__/destination-prepare.test.ts",
+  "src/lib/infrastructure/__tests__/first-boot-ssh.test.ts",
   // Non-suffix PostgreSQL/PGlite integration wrappers
   "__tests__/model-key-coordinator-integration.test.ts",
   "__tests__/remote-desktop-session-admission.test.ts",

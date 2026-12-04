@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from "crypto";
 import path from "path";
 
 import { decryptApiKey, encryptApiKey } from "@/lib/crypto";
+import { trimTrailingSlashes } from "@/lib/string-utils";
 
 export const MAX_CUSTOM_SERVICES_PER_INSTANCE = 5;
 export const CUSTOM_SERVICE_TOKEN_PREFIX = "hsvc_";
@@ -386,7 +387,7 @@ export function normalizeCustomServiceWorkingDir(
       error: "Working directory must be an absolute path under /workspace or /home/hermes/.hermes.",
     };
   }
-  const normalized = path.posix.normalize(trimmed).replace(/\/+$/, "") || "/";
+  const normalized = trimTrailingSlashes(path.posix.normalize(trimmed)) || "/";
   const inWorkspace =
     normalized === "/workspace" || normalized.startsWith("/workspace/");
   const inHermesHome =
@@ -655,7 +656,7 @@ export function buildCustomServiceEndpointUrl(
   slug: string,
 ): string | null {
   if (!gatewayUrl) return null;
-  const trimmed = gatewayUrl.trim().replace(/\/+$/, "");
+  const trimmed = trimTrailingSlashes(gatewayUrl.trim());
   if (!trimmed) return null;
   return `${trimmed}/services/${slug}`;
 }
