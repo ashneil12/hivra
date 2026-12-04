@@ -105,8 +105,7 @@ function createSettlingStream(params: {
     const frames = buffer.split(/\r?\n\r?\n/);
     buffer = frames.pop() ?? "";
     for (const frame of frames) {
-      settlement.observeUsage(settlement.meter.observeChatSseFrame(frame));
-      settlement.observeSurchargeFrame(frame);
+      settlement.observeUsage(settlement.meter.observeChatSseFrame(frame, settlement.observeSurchargePayload));
     }
   }
 
@@ -162,8 +161,7 @@ function createSettlingStream(params: {
         buffer += decoder.decode();
         // A usage frame that arrived without its trailing blank line still counts.
         if (buffer) {
-          settlement.observeUsage(settlement.meter.observeChatSseFrame(buffer));
-          settlement.observeSurchargeFrame(buffer);
+          settlement.observeUsage(settlement.meter.observeChatSseFrame(buffer, settlement.observeSurchargePayload));
         }
         buffer = "";
       } catch (error) {

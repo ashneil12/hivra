@@ -32,6 +32,7 @@ import { createManagedVeniceOutputMeter, type ManagedVeniceOutputMeter } from ".
 import {
   NO_SURCHARGE_EVIDENCE,
   mergeSurchargeEvidence,
+  readSurchargeEvidence,
   readSurchargeEvidenceFromSseFrame,
   type ManagedChatSurchargeEvidence,
 } from "./chat-surcharges";
@@ -49,6 +50,8 @@ export interface ManagedVeniceStreamSettlement {
    * settlement was created with `collectSurchargeEvidence`.
    */
   observeSurchargeFrame(frame: string): void;
+  /** Keep Venice's `cost` and web-search citations from an already-parsed SSE JSON payload. */
+  observeSurchargePayload(parsed: unknown): void;
   /** Whether Venice's usage block has arrived. */
   hasUsage(): boolean;
   /**
@@ -124,6 +127,12 @@ export function createManagedVeniceStreamSettlement(params: {
     observeSurchargeFrame(frame) {
       if (!params.collectSurchargeEvidence) return;
       surchargeEvidence = mergeSurchargeEvidence(surchargeEvidence, readSurchargeEvidenceFromSseFrame(frame));
+    },
+    observeSurchargePayload(parsed) {
+      if (!params.collectSurchargeEvidence || !parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
+      const rec = parsed as Record<string, unknown>;
+      if (rec.cost === undefined && rec.venice_parameters === undefined) return;
+      surchargeEvidence = mergeSurchargeEvidence(surchargeEvidence, readSurchargeEvidence(parsed));
     },
     hasUsage() {
       return Boolean(usage);
