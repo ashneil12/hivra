@@ -335,14 +335,14 @@ describe("ShellTerminalWorkspace Rex-class UX (OSC 7501, Inbox, Palette, Nav, Fi
       state: "done",
       app: "vite",
       msg: "Build succeeded",
-      updatedAt: Date.now() - 1000,
+      updatedAt: new Date(Date.now() - 1000).toISOString(),
     });
     publishBlockAttention("inst_w7", "tab_wait", "Claude", {
       state: "blocked",
       kind: "permission",
       app: "claude",
       msg: "Approve deploy",
-      updatedAt: Date.now(),
+      updatedAt: new Date().toISOString(),
     });
 
     render(<ShellTerminalWorkspace instanceId="inst_w7" isActive />);
