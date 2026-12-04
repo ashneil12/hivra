@@ -21,7 +21,7 @@ pub const DEFAULT_DAEMON_PORT: u16 = 41235;
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-fn silent_command(program: &str) -> Command {
+fn silent_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
     #[allow(unused_mut)]
     let mut cmd = Command::new(program);
     #[cfg(target_os = "windows")]
@@ -755,45 +755,51 @@ fn cached_hardware_specs() -> (usize, u64) {
     })
 }
 
-fn executable_in_path(name: &str) -> bool {
-    let Some(paths) = std::env::var_os("PATH") else {
-        return false;
-    };
+fn find_executable_in_path(name: &str) -> Option<std::path::PathBuf> {
+    let paths = std::env::var_os("PATH")?;
     for dir in std::env::split_paths(&paths) {
-        if dir.join(name).is_file() {
-            return true;
+        let candidate = dir.join(name);
+        if candidate.is_file() {
+            return Some(candidate);
         }
         #[cfg(target_os = "windows")]
         {
-            if !name.ends_with(".exe") && dir.join(format!("{name}.exe")).is_file() {
-                return true;
+            if !name.ends_with(".exe") {
+                let exe = dir.join(format!("{name}.exe"));
+                if exe.is_file() {
+                    return Some(exe);
+                }
             }
         }
     }
-    false
+    None
 }
 
 fn probe_docker_available() -> bool {
-    executable_in_path("docker")
-        && silent_command("docker")
-            .arg("--version")
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
+    let Some(docker) = find_executable_in_path("docker") else {
+        return false;
+    };
+    silent_command(docker)
+        .arg("--version")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
 }
 
 #[cfg(target_os = "windows")]
 fn probe_wsl_available() -> bool {
-    executable_in_path("wsl")
-        && silent_command("wsl")
-            .arg("--status")
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
+    let Some(wsl) = find_executable_in_path("wsl") else {
+        return false;
+    };
+    silent_command(wsl)
+        .arg("--status")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
 }
 
 fn probe_tool_capabilities() -> (bool, bool) {
@@ -1004,6 +1010,7 @@ pub struct HostModeManager {
     node_id: String,
     name: Mutex<String>,
     settings: Arc<Mutex<HostSettings>>,
+    lan_discoverable: Arc<AtomicBool>,
     paired_hub_url: Mutex<Option<String>>,
     heartbeat_token: Mutex<Option<String>>,
     active: Mutex<Option<ActiveHostMode>>,
@@ -1015,10 +1022,13 @@ impl HostModeManager {
         let host_name = std::env::var("COMPUTERNAME")
             .or_else(|_| std::env::var("HOSTNAME"))
             .unwrap_or_else(|_| "hivra-desktop-host".to_string());
+        let defaults = HostSettings::default();
+        let lan_discoverable = Arc::new(AtomicBool::new(defaults.lan_discoverable));
         Self {
             node_id: generate_node_id(),
             name: Mutex::new(host_name),
-            settings: Arc::new(Mutex::new(HostSettings::default())),
+            settings: Arc::new(Mutex::new(defaults)),
+            lan_discoverable,
             paired_hub_url: Mutex::new(None),
             heartbeat_token: Mutex::new(None),
             active: Mutex::new(None),
@@ -1031,6 +1041,7 @@ impl HostModeManager {
     }
 
     pub fn update_settings(&self, next: HostSettings) -> HostModeStatus {
+        self.lan_discoverable.store(next.lan_discoverable, Ordering::Release);
         *self.settings.lock().unwrap() = next;
         self.status()
     }
@@ -1136,7 +1147,7 @@ impl HostModeManager {
 
         let stop_flag = Arc::new(AtomicBool::new(false));
         let thread_stop = Arc::clone(&stop_flag);
-        let thread_settings = Arc::clone(&self.settings);
+        let thread_lan_discoverable = Arc::clone(&self.lan_discoverable);
         let node_id = self.node_id.clone();
         let name = self.name.lock().unwrap().clone();
         let pairing_hint = mask_pairing_code(&pairing_code);
@@ -1158,7 +1169,10 @@ impl HostModeManager {
                         if thread_stop.load(Ordering::Acquire) {
                             break;
                         }
-                        if !thread_settings.lock().unwrap().lan_discoverable {
+                        if !thread_lan_discoverable.load(Ordering::Relaxed) {
+                            continue;
+                        }
+                        if len < 2 || buf[0] != b'{' {
                             continue;
                         }
                         if let Ok(probe) = serde_json::from_slice::<DiscoverProbe>(&buf[..len]) {
@@ -1226,6 +1240,7 @@ impl HostModeManager {
         req: HostEnableDeepLink,
         http: reqwest::Client,
     ) -> Result<HostModeStatus, String> {
+        self.lan_discoverable.store(req.settings.lan_discoverable, Ordering::Release);
         *self.settings.lock().unwrap() = req.settings.clone();
         let manager_for_enable = Arc::clone(self);
         let enable_name = req.name.clone();
@@ -1862,14 +1877,82 @@ fn shutdown_windows_screen_worker() {
     }
 }
 
+#[cfg(any(not(any(target_os = "windows", target_os = "macos")), test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LinuxCaptureTool {
+    Grim,
+    Maim,
+    Import,
+    Scrot,
+}
+
+#[cfg(any(not(any(target_os = "windows", target_os = "macos")), test))]
+pub(crate) fn linux_capture_tool_order(is_wayland: bool) -> &'static [LinuxCaptureTool] {
+    if is_wayland {
+        &[
+            LinuxCaptureTool::Grim,
+            LinuxCaptureTool::Maim,
+            LinuxCaptureTool::Import,
+            LinuxCaptureTool::Scrot,
+        ]
+    } else {
+        &[
+            LinuxCaptureTool::Maim,
+            LinuxCaptureTool::Import,
+            LinuxCaptureTool::Scrot,
+            LinuxCaptureTool::Grim,
+        ]
+    }
+}
+
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-fn try_capture_grim_stdout() -> Option<Vec<u8>> {
-    let out = silent_command("grim")
-        .args(["-t", "jpeg", "-q", "75", "-"])
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    (out.status.success() && !out.stdout.is_empty()).then_some(out.stdout)
+static LINUX_CAPTURE_TOOL: OnceLock<Mutex<Option<LinuxCaptureTool>>> = OnceLock::new();
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+fn try_capture_with_linux_tool(tool: LinuxCaptureTool) -> Option<Vec<u8>> {
+    match tool {
+        LinuxCaptureTool::Grim => {
+            let bin = find_executable_in_path("grim")?;
+            let out = silent_command(bin)
+                .args(["-t", "jpeg", "-q", "75", "-"])
+                .stderr(Stdio::null())
+                .output()
+                .ok()?;
+            (out.status.success() && !out.stdout.is_empty()).then_some(out.stdout)
+        }
+        LinuxCaptureTool::Maim => {
+            let bin = find_executable_in_path("maim")?;
+            let out = silent_command(bin)
+                .args(["-f", "jpg", "-m", "7"])
+                .stderr(Stdio::null())
+                .output()
+                .ok()?;
+            (out.status.success() && !out.stdout.is_empty()).then_some(out.stdout)
+        }
+        LinuxCaptureTool::Import => {
+            let bin = find_executable_in_path("import")?;
+            let out = silent_command(bin)
+                .args(["-window", "root", "-quality", "75", "jpeg:-"])
+                .stderr(Stdio::null())
+                .output()
+                .ok()?;
+            (out.status.success() && !out.stdout.is_empty()).then_some(out.stdout)
+        }
+        LinuxCaptureTool::Scrot => {
+            let bin = find_executable_in_path("scrot")?;
+            let tmp = std::env::temp_dir().join(format!("hivra-screen-{}.jpg", rand::thread_rng().gen::<u64>()));
+            let ok = silent_command(bin)
+                .args(["-q", "75", &tmp.to_string_lossy()])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
+            let bytes = if ok { std::fs::read(&tmp).ok() } else { None };
+            let _ = std::fs::remove_file(&tmp);
+            bytes.filter(|data| !data.is_empty())
+        }
+    }
 }
 
 fn screenshot_completed(data: &[u8]) -> CommandResult {
@@ -1951,31 +2034,21 @@ fn capture_screen_jpeg_payload() -> CommandResult {
 
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
-        let is_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
-        if is_wayland {
-            if let Some(data) = try_capture_grim_stdout() {
+        let cache = LINUX_CAPTURE_TOOL.get_or_init(|| Mutex::new(None));
+        let cached = *cache.lock().unwrap();
+        if let Some(tool) = cached {
+            if let Some(data) = try_capture_with_linux_tool(tool) {
                 return screenshot_completed(&data);
             }
+            *cache.lock().unwrap() = None;
         }
-        let tmp = std::env::temp_dir().join(format!("hivra-screen-{}.jpg", rand::thread_rng().gen::<u64>()));
-        let scrot_ok = silent_command("scrot")
-            .args(["-q", "75", &tmp.to_string_lossy()])
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false);
-        if scrot_ok {
-            let bytes = std::fs::read(&tmp);
-            let _ = std::fs::remove_file(&tmp);
-            if let Ok(data) = bytes {
-                if !data.is_empty() {
-                    return screenshot_completed(&data);
-                }
+        let is_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+        for &tool in linux_capture_tool_order(is_wayland) {
+            if Some(tool) == cached {
+                continue;
             }
-        } else {
-            let _ = std::fs::remove_file(&tmp);
-        }
-        if !is_wayland {
-            if let Some(data) = try_capture_grim_stdout() {
+            if let Some(data) = try_capture_with_linux_tool(tool) {
+                *cache.lock().unwrap() = Some(tool);
                 return screenshot_completed(&data);
             }
         }
@@ -2393,6 +2466,28 @@ mod tests {
         assert_eq!(parsed.1, "data:image/jpeg;base64,AQIDBA==");
         assert_eq!(parse_windows_base64_capture_line("0:AQID"), None);
         assert_eq!(parse_windows_base64_capture_line("bad"), None);
+    }
+
+    #[test]
+    fn linux_capture_tool_order_prefers_piped_tools_per_display_server() {
+        assert_eq!(
+            linux_capture_tool_order(true),
+            &[
+                LinuxCaptureTool::Grim,
+                LinuxCaptureTool::Maim,
+                LinuxCaptureTool::Import,
+                LinuxCaptureTool::Scrot,
+            ]
+        );
+        assert_eq!(
+            linux_capture_tool_order(false),
+            &[
+                LinuxCaptureTool::Maim,
+                LinuxCaptureTool::Import,
+                LinuxCaptureTool::Scrot,
+                LinuxCaptureTool::Grim,
+            ]
+        );
     }
 
     #[test]

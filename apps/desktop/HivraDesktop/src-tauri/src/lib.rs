@@ -254,7 +254,7 @@ struct Shell {
     /// Cached monitor DPI scale factor (f64 bits), updated on ScaleFactorChanged.
     scale_factor_bits: AtomicU64,
     /// The person chose the website's own sign-in page instead.
-    embedded: Mutex<bool>,
+    embedded: AtomicBool,
     pending: Mutex<Option<(sign_in::Request, sign_in::Intent)>>,
 }
 
@@ -283,7 +283,10 @@ impl Shell {
     }
 }
 
-fn build_http_client() -> reqwest::Client {
+fn try_build_http_client() -> Result<reqwest::Client, reqwest::Error> {
+    if rustls::crypto::CryptoProvider::get_default().is_none() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    }
     reqwest::Client::builder()
         .user_agent(USER_AGENT)
         .pool_max_idle_per_host(4)
@@ -296,7 +299,10 @@ fn build_http_client() -> reqwest::Client {
         .http2_keep_alive_while_idle(true)
         .connect_timeout(Duration::from_secs(5))
         .build()
-        .unwrap_or_else(|_| reqwest::Client::new())
+}
+
+fn build_http_client() -> reqwest::Client {
+    try_build_http_client().unwrap_or_else(|_| reqwest::Client::new())
 }
 
 fn connection() -> Url {
@@ -620,7 +626,7 @@ fn cancel_sign_in(app: AppHandle) {
 #[tauri::command]
 fn use_embedded_sign_in(app: AppHandle) {
     let shell = app.state::<Shell>();
-    *shell.embedded.lock().unwrap() = true;
+    shell.embedded.store(true, Ordering::Release);
     if let Ok(url) = shell.connection.join("/sign-in") {
         navigate(&app, url);
     }
@@ -987,10 +993,10 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
             }
             let shell = handle.state::<Shell>();
             if should_reset_embedded(url, &shell.connection) {
-                *shell.embedded.lock().unwrap() = false;
+                shell.embedded.store(false, Ordering::Release);
                 return true;
             }
-            let embedded = *shell.embedded.lock().unwrap();
+            let embedded = shell.embedded.load(Ordering::Acquire);
             if sign_in::is_sign_in_page(url, &shell.connection) {
                 match decide_sign_in_interception(shell.effective_probe_state(), embedded) {
                     SignInRouteAction::RedirectWelcome => {
@@ -1055,7 +1061,7 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
 ;
     #[cfg(windows)]
     let builder = builder.additional_browser_args(
-        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection",
+        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,msEdgeEdgeShoppingAssistant,msEdgeMiniMenu,msEdgeVisualSearch --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows",
     );
     #[cfg(not(windows))]
     let builder = builder.background_color(window_background_color(detect_system_dark_mode()));
@@ -1229,7 +1235,7 @@ pub fn run() {
             window_bounds: Mutex::new(WindowBounds::default()),
             window_bounds_dirty: AtomicBool::new(false),
             scale_factor_bits: AtomicU64::new(1.0_f64.to_bits()),
-            embedded: Mutex::new(false),
+            embedded: AtomicBool::new(false),
             pending: Mutex::new(None),
         })
         .manage(Arc::new(host_mode::HostModeManager::new()))
@@ -1307,6 +1313,11 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn http_client_builds_cleanly_with_ring_provider() {
+        assert!(try_build_http_client().is_ok());
+    }
 
     #[test]
     fn user_agent_carries_the_desktop_token_and_version() {

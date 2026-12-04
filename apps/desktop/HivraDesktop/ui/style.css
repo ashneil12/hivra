@@ -72,6 +72,7 @@ body {
   border: 1px solid var(--hg-stroke);
   box-shadow: var(--hg-glass-edge), var(--hg-shadow-lg);
   text-align: center;
+  contain: layout style paint;
 }
 
 html[data-hivra-platform="windows"] .card {
@@ -224,7 +225,10 @@ button.link {
 
 .orb {
   display: block;
+  width: 48px;
+  height: 48px;
   margin: 0 auto 18px;
+  contain: strict;
 }
 
 [hidden] { display: none !important; }
