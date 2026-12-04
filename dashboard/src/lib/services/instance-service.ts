@@ -73,6 +73,7 @@ import {
   SLOT_FREEING_LIFECYCLE_STATES,
   SLOT_FREEING_LIFECYCLE_IN_LIST,
 } from "@/lib/instance-lifecycle";
+import { isLaunchQuotaExceededError } from "@/lib/hivra/resource-gate";
 import { buildStoredInstanceConfig, extractGlobalHermesSettings, getAutoUpdateConfig } from "@/lib/instance-settings";
 import { getPlan } from "@/lib/subscription";
 import { VENICE_BOOST_CPU, VENICE_BOOST_RAM_MB } from "@/lib/services/tier-boost";
@@ -3297,6 +3298,20 @@ export class InstanceService {
           .single();
 
     if (insertError || !instance) {
+      if (isLaunchQuotaExceededError(insertError)) {
+        log.warn("instance insert rejected by database launch quota lock", {
+          source: LOG_SOURCE,
+          failureType: "instance_launch_quota_exceeded",
+          userId,
+          productSurface,
+          instanceLimit: sub.instance_limit,
+        });
+        return {
+          success: false,
+          status: 403,
+          message: `Agent limit reached. Your ${plan.name} plan allows ${sub.instance_limit} agent${sub.instance_limit === 1 ? "" : "s"}. Upgrade your plan or resize existing agents to free up resources.`,
+        };
+      }
       const insertFailure = new Error(
         insertError?.message || "Insert returned no instance row"
       );

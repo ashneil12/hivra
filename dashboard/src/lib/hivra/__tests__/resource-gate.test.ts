@@ -1,5 +1,5 @@
 import { SLOT_FREEING_LIFECYCLE_IN_LIST } from "@/lib/instance-lifecycle";
-import { attachPlanAgentLimitMessage, loadCurrentComputeUsage, planAgentLimitMessage, resolvePlanAgentSlots,
+import { attachPlanAgentLimitMessage, isLaunchQuotaExceededError, loadCurrentComputeUsage, planAgentLimitMessage, resolvePlanAgentSlots,
   validateAgentResources } from "../resource-gate";
 import { supabaseAdmin } from "@/lib/supabase";
 import { resolveEffectiveSubscription } from "@/lib/billing/instance-entitlement";
@@ -347,5 +347,14 @@ describe("a move launch that replaces a Hermes instance", () => {
     const input = { userId: "user_x", type: "hermes", browser: false, mode: "launch" as const, cpu: 2, ram: 4 };
     await expect(validateAgentResources(input)).resolves.toMatchObject({ ok: false, status: 403 });
     await expect(validateAgentResources({ ...input, excludeInstanceIds: ["old_hermes"] })).resolves.toEqual({ ok: true });
+  });
+});
+
+describe("isLaunchQuotaExceededError", () => {
+  it("matches Postgres launch_quota_exceeded trigger errors and ignores unrelated errors", () => {
+    expect(isLaunchQuotaExceededError({ code: "P0001", message: "launch_quota_exceeded: instance_limit (2) reached for user u1" })).toBe(true);
+    expect(isLaunchQuotaExceededError({ code: "23505", message: "duplicate key value violates unique constraint" })).toBe(false);
+    expect(isLaunchQuotaExceededError(null)).toBe(false);
+    expect(isLaunchQuotaExceededError("launch_quota_exceeded")).toBe(false);
   });
 });

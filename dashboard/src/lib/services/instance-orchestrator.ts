@@ -78,7 +78,7 @@ import {
 } from "@/lib/browser-sidecar/deployment-gate";
 import {
   buildInstanceLifecyclePatch,
-  LIVE_UPDATE_FAILED_VM_MAYBE_REACHED_SUBSTATE,
+  LIVE_UPDATE_DISPATCHING_SUBSTATE, LIVE_UPDATE_FAILED_VM_MAYBE_REACHED_SUBSTATE,
   LIVE_UPDATE_FAILED_VM_REACHED_SUBSTATE,
   LIVE_UPDATE_FAILED_VM_UNREACHABLE_SUBSTATE,
 } from "@/lib/instance-lifecycle";
@@ -1146,13 +1146,11 @@ fi
     .from("hermes_instances")
     .update({
       ...buildInstanceLifecyclePatch("redeploying", { now: updateAttemptStamp }),
-      // The previous attempt's reach marker describes ITS failed launch,
-      // not this one — a row mid-retry must not keep advertising it. The
-      // fleet-sync sweep reads 'redeploying' + a reached marker as the
-      // update-report degraded write asking for a retry; leaving a stale
-      // value here would make every in-flight retry look like one.
-      // (The deferred-revert below restores the snapshot's value.)
-      lifecycle_substate: null,
+      // Replace any previous reach marker with 'redeploy_dispatching' so a
+      // crash between this CAS and SSH dispatch is distinguishable from an
+      // in-VM update and recoverable by fleet-sync once stale.
+      // (Cleared after SSH dispatch succeeds; deferred-revert restores snapshot.)
+      lifecycle_substate: LIVE_UPDATE_DISPATCHING_SUBSTATE,
       // Never write null over a good gateway_url — a proxmox row whose safe
       // derivation failed (no subdomain, host env unresolved) must keep its
       // existing value, not get nulled out. This is the exact write that
@@ -1489,7 +1487,7 @@ fi
   // longer belongs to this launch.
   const { error: redeployStateError } = await supabaseAdmin
     .from("hermes_instances")
-    .update({ last_synced_at: new Date().toISOString() })
+    .update({ last_synced_at: new Date().toISOString(), lifecycle_substate: null })
     .eq("id", instance.id)
     .eq("last_lifecycle_transition_at", updateAttemptStamp)
     .or('status.eq.redeploying,status.eq.running');
