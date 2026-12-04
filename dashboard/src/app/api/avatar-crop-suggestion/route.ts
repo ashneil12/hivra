@@ -1,9 +1,10 @@
 import { auth } from '@clerk/nextjs/server';
 import { apiError, apiSuccess } from '@/lib/api-response';
+import { enforceAuthenticatedRouteRateLimit } from '@/lib/authenticated-rate-limit';
 import {
-  enforceAuthenticatedRouteRateLimit,
-  RATE_LIMIT_PRESETS,
-} from '@/lib/authenticated-rate-limit';
+  consumePlatformKeyDailyQuota,
+  platformKeyQuotaDeniedResponse,
+} from '@/lib/platform-key-quota';
 import {
   ALLOWED_AVATAR_EXTENSIONS,
   ALLOWED_AVATAR_MIME_TYPES,
@@ -22,6 +23,8 @@ const MAX_AVATAR_SIZE_BYTES = 1 * 1024 * 1024;
 const DEFAULT_AVATAR_CROP_MODEL =
   process.env.AVATAR_CROP_OPENAI_MODEL?.trim() || 'gpt-4.1-mini';
 const AVATAR_CROP_OPENAI_API_KEY_ENV = 'AVATAR_CROP_OPENAI_API_KEY';
+const AVATAR_CROP_RATE_LIMIT = { limit: 5, windowMs: 5 * 60_000 };
+const PLATFORM_AVATAR_CROP_DAILY_LIMIT = 10;
 
 interface AvatarCropSuggestion {
   centerX: number;
@@ -131,13 +134,10 @@ function buildOpenAiFailureMessage(status: number): string {
 }
 
 async function requestModelCropSuggestion(
+  apiKey: string,
   buffer: Buffer,
   mimeType: string,
 ): Promise<AvatarCropSuggestion | null> {
-  const apiKey = resolveAvatarCropApiKey();
-  if (!apiKey) {
-    return null;
-  }
 
   // mimeType is the magic-byte-sniffed type, not the client-supplied one.
   const dataUrl = `data:${mimeType};base64,${buffer.toString('base64')}`;
@@ -231,7 +231,7 @@ export async function POST(request: Request) {
     const rateLimitError = enforceAuthenticatedRouteRateLimit(request, {
       routeKey: 'avatar_crop_suggestion_post',
       userId,
-      ...RATE_LIMIT_PRESETS.uploadWrite,
+      ...AVATAR_CROP_RATE_LIMIT,
     });
     if (rateLimitError) {
       return rateLimitError;
@@ -249,8 +249,27 @@ export async function POST(request: Request) {
       return validation.response;
     }
 
+    const apiKey = resolveAvatarCropApiKey();
+    if (!apiKey) {
+      return apiSuccess(DEFAULT_AVATAR_CROP_SUGGESTION);
+    }
+
+    const quotaResult = await consumePlatformKeyDailyQuota({
+      scope: 'avatar_crop_suggestion',
+      route: ROUTE_PATH,
+      userId,
+      dailyLimit: PLATFORM_AVATAR_CROP_DAILY_LIMIT,
+    });
+    if (!quotaResult.allowed) {
+      return platformKeyQuotaDeniedResponse(
+        quotaResult,
+        'Daily avatar crop suggestion limit reached. Please try again tomorrow.',
+      );
+    }
+
     try {
       const suggestion = await requestModelCropSuggestion(
+        apiKey,
         validation.buffer,
         validation.mimeType,
       );

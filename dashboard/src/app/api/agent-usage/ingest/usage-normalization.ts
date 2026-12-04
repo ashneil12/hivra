@@ -1,4 +1,6 @@
-const MAX_DAYS = 90;
+export const MAX_INGEST_DAYS = 31;
+const MAX_BREAKDOWN_ENTRIES = 64;
+const MAX_BREAKDOWN_KEY_LENGTH = 128;
 const SAFE_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 export interface UsageBreakdown {
@@ -47,10 +49,13 @@ function normalizeBreakdown(value: unknown): Record<string, UsageBreakdown> | nu
   if (value === undefined || value === null) return {};
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
 
+  const entries = Object.entries(value as Record<string, unknown>);
+  if (entries.length > MAX_BREAKDOWN_ENTRIES) return null;
+
   const out: Record<string, UsageBreakdown> = {};
-  for (const [rawKey, rawEntry] of Object.entries(value as Record<string, unknown>)) {
+  for (const [rawKey, rawEntry] of entries) {
     const key = rawKey.trim();
-    if (!key || !rawEntry || typeof rawEntry !== "object" || Array.isArray(rawEntry)) return null;
+    if (!key || key.length > MAX_BREAKDOWN_KEY_LENGTH || !rawEntry || typeof rawEntry !== "object" || Array.isArray(rawEntry)) return null;
     const entry = rawEntry as Record<string, unknown>;
     const tokens = nonNegativeInt(entry.tokens);
     const requests = nonNegativeInt(entry.requests);
@@ -61,7 +66,7 @@ function normalizeBreakdown(value: unknown): Record<string, UsageBreakdown> | nu
 }
 
 export function normalizeUsageRows(rows: unknown[]): NormalizedUsageRow[] | null {
-  if (!Array.isArray(rows) || rows.length === 0 || rows.length > MAX_DAYS) return null;
+  if (!Array.isArray(rows) || rows.length === 0 || rows.length > MAX_INGEST_DAYS) return null;
 
   const normalized: NormalizedUsageRow[] = [];
   for (const raw of rows) {

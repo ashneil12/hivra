@@ -1,17 +1,24 @@
 import { POST } from '../route';
 import { auth } from '@clerk/nextjs/server';
 import { enforceAuthenticatedRouteRateLimit } from '@/lib/authenticated-rate-limit';
+import { consumePlatformKeyDailyQuota } from '@/lib/platform-key-quota';
 
 jest.mock('@clerk/nextjs/server', () => ({
   auth: jest.fn(),
 }));
 
 jest.mock('@/lib/authenticated-rate-limit', () => ({
-  RATE_LIMIT_PRESETS: {
-    uploadWrite: {},
-  },
+  ...jest.requireActual('@/lib/authenticated-rate-limit'),
   enforceAuthenticatedRouteRateLimit: jest.fn(),
 }));
+
+jest.mock('@/lib/platform-key-quota', () => {
+  const actual = jest.requireActual('@/lib/platform-key-quota');
+  return {
+    ...actual,
+    consumePlatformKeyDailyQuota: jest.fn(),
+  };
+});
 
 describe('POST /api/avatar-crop-suggestion', () => {
   const originalScopedApiKey = process.env.AVATAR_CROP_OPENAI_API_KEY;
@@ -19,6 +26,9 @@ describe('POST /api/avatar-crop-suggestion', () => {
   const mockedAuth = auth as jest.MockedFunction<typeof auth>;
   const mockedRateLimit = enforceAuthenticatedRouteRateLimit as jest.MockedFunction<
     typeof enforceAuthenticatedRouteRateLimit
+  >;
+  const mockedPlatformQuota = consumePlatformKeyDailyQuota as jest.MockedFunction<
+    typeof consumePlatformKeyDailyQuota
   >;
   let fetchMock: jest.SpiedFunction<typeof fetch>;
   let consoleWarnSpy: jest.SpyInstance;
@@ -44,6 +54,7 @@ describe('POST /api/avatar-crop-suggestion', () => {
     delete process.env.OPENAI_API_KEY;
     mockedAuth.mockResolvedValue({ userId: 'user_123' } as Awaited<ReturnType<typeof auth>>);
     mockedRateLimit.mockReturnValue(null);
+    mockedPlatformQuota.mockResolvedValue({ allowed: true, used: 1, limit: 10 });
     fetchMock = jest.spyOn(global, 'fetch');
     consoleWarnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
   });
@@ -212,5 +223,41 @@ describe('POST /api/avatar-crop-suggestion', () => {
     );
     expect(imagePart?.image_url?.startsWith('data:image/png;base64,')).toBe(true);
     expect(imagePart?.image_url?.startsWith('data:image/gif;base64,')).toBe(false);
+  });
+
+  it('enforces the durable per-user daily cap before calling OpenAI with the platform key', async () => {
+    process.env.AVATAR_CROP_OPENAI_API_KEY = 'crop-key';
+    mockedPlatformQuota.mockResolvedValue({
+      allowed: false,
+      retryAfterMs: 1800_000,
+      reason: 'quota_exceeded',
+    });
+
+    const formData = new FormData();
+    formData.set('file', realPngFile());
+
+    const response = await POST(buildRequest(formData));
+
+    expect(response.status).toBe(429);
+    expect(response.headers.get('Retry-After')).toBe('1800');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('fails closed when the platform quota store is unavailable', async () => {
+    process.env.AVATAR_CROP_OPENAI_API_KEY = 'crop-key';
+    mockedPlatformQuota.mockResolvedValue({
+      allowed: false,
+      retryAfterMs: 60_000,
+      reason: 'quota_store_unavailable',
+    });
+
+    const formData = new FormData();
+    formData.set('file', realPngFile());
+
+    const response = await POST(buildRequest(formData));
+
+    expect(response.status).toBe(503);
+    expect(response.headers.get('Retry-After')).toBe('60');
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

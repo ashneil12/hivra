@@ -79,10 +79,12 @@ function makeEd25519Keypair() {
   return { rawPub, privateKey };
 }
 
-function makeQueryBuilder(result: { data: unknown; error: unknown }) {
+function makeQueryBuilder(result: { data: unknown; error: unknown; count?: number | null }) {
   const builder = {
     select: jest.fn().mockReturnThis(),
     eq: jest.fn().mockReturnThis(),
+    is: jest.fn().mockReturnThis(),
+    gt: jest.fn().mockResolvedValue({ count: result.count ?? 0, error: result.error }),
     maybeSingle: jest.fn().mockResolvedValue(result),
   };
   return builder;

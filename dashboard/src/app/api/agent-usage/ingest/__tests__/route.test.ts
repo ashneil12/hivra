@@ -152,14 +152,20 @@ describe("POST /api/agent-usage/ingest", () => {
     expect(res.status).toBe(401);
   });
 
-  it("upserts aggregate usage rows and refreshes affected daily rollups", async () => {
+  it("upserts aggregate usage rows without running synchronous rollup RPCs", async () => {
     const { instanceQuery, upsert } = mockInstance({ api_server_key_encrypted: "enc" });
 
     const res = await POST(makeRequest(VALID_BODY, "Bearer agent-secret"));
     const body = await res.json();
 
     expect(res.status).toBe(200);
-    expect(body.data).toMatchObject({ ingested: 1, instanceId: VALID_BODY.instanceId, source: "agent_usage_beacon" });
+    expect(body.data).toMatchObject({
+      ingested: 1,
+      instanceId: VALID_BODY.instanceId,
+      source: "agent_usage_beacon",
+      rollupOk: true,
+      rollupDeferred: true,
+    });
     expect(instanceQuery.eq).toHaveBeenCalledWith("id", VALID_BODY.instanceId);
     expect(upsert).toHaveBeenCalledWith(
       [
@@ -181,7 +187,7 @@ describe("POST /api/agent-usage/ingest", () => {
       ],
       { onConflict: "instance_id,stat_date" }
     );
-    expect(supabaseAdmin!.rpc).toHaveBeenCalledWith("compute_platform_stats_snapshot", { p_date: "2026-05-27" });
+    expect(supabaseAdmin!.rpc).not.toHaveBeenCalledWith("compute_platform_stats_snapshot", expect.anything());
   });
 
   it("accepts a registered internal operator source without a prod instance row", async () => {
@@ -281,8 +287,8 @@ describe("POST /api/agent-usage/ingest", () => {
     expect(await res.json()).toEqual({ success: false, error: "Failed to load agent" });
   });
 
-  it("caps payloads at 90 daily rows", async () => {
-    const days = Array.from({ length: 91 }, (_, idx) => ({
+  it("caps payloads at 31 daily rows", async () => {
+    const days = Array.from({ length: 32 }, (_, idx) => ({
       stat_date: `2026-05-${String((idx % 28) + 1).padStart(2, "0")}`,
       input_tokens: 1,
       output_tokens: 1,
@@ -290,5 +296,37 @@ describe("POST /api/agent-usage/ingest", () => {
     mockInstance({ api_server_key_encrypted: "enc" });
     const res = await POST(makeRequest({ instanceId: VALID_BODY.instanceId, days }, "Bearer agent-secret"));
     expect(res.status).toBe(400);
+  });
+
+  it("rejects oversized request bodies with 413", async () => {
+    mockInstance({ api_server_key_encrypted: "enc" });
+    const oversized = {
+      instanceId: VALID_BODY.instanceId,
+      days: [
+        {
+          stat_date: "2026-05-27",
+          input_tokens: 1,
+          output_tokens: 1,
+          padding: "x".repeat(300 * 1024),
+        },
+      ],
+    };
+    const res = await POST(makeRequest(oversized, "Bearer agent-secret"));
+    expect(res.status).toBe(413);
+  });
+
+  it("enforces per-instance rate limiting", async () => {
+    const rateLimitedInstanceId = "00000000-0000-4000-8000-000000009999";
+    mockInstance({ api_server_key_encrypted: "enc" });
+    const payload = { ...VALID_BODY, instanceId: rateLimitedInstanceId };
+
+    for (let i = 0; i < 12; i += 1) {
+      const res = await POST(makeRequest(payload, "Bearer agent-secret"));
+      expect(res.status).toBe(200);
+    }
+
+    const blocked = await POST(makeRequest(payload, "Bearer agent-secret"));
+    expect(blocked.status).toBe(429);
+    expect(Number(blocked.headers.get("Retry-After"))).toBeGreaterThanOrEqual(1);
   });
 });
