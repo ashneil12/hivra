@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { ArrowRight, Check } from "lucide-react";
 import Link from "@/components/ui/NavigationLink";
 import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
@@ -38,8 +39,12 @@ export function LaunchedScreen({
   onLeave,
   onStartNew,
 }: LaunchedScreenProps) {
+  const router = useRouter();
   const { ready, checking, recheck, failed } = readiness;
   const [startedAt] = useState(() => Date.now());
+  useEffect(() => {
+    router.prefetch?.(href);
+  }, [router, href]);
   const { active: readyImpactActive, className: readyImpactClass } = useImpactOnValueTransition(
     ready,
     (prev, next) => !prev && next,

@@ -13,6 +13,7 @@ describe("nextAgentStatusPollMs", () => {
   });
 
   it("reads a provisioning agent at the converging pace", () => {
+    expect(CONVERGING_AGENT_POLL_MS).toBeLessThanOrEqual(2_000);
     expect(nextAgentStatusPollMs({ status: "provisioning" }, true)).toBe(CONVERGING_AGENT_POLL_MS);
   });
 

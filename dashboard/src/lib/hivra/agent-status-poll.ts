@@ -2,7 +2,7 @@ import { manageAwaitsOperation, type ManageCapabilities } from "@/lib/hivra/mana
 import { agentSleepView } from "@/lib/hivra/agent-sleep-ui";
 
 /** While an operation is converging, the page's read is what completes it. */
-export const CONVERGING_AGENT_POLL_MS = 5_000;
+export const CONVERGING_AGENT_POLL_MS = 2_000;
 /** While waking from sleep/hibernation, poll faster so the UI opens promptly once the DB row flips to awake. */
 export const WAKING_AGENT_POLL_MS = 1_500;
 /**
