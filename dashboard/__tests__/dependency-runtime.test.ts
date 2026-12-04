@@ -22,4 +22,15 @@ describe("DOMPurify detached-subtree regression", () => {
       purify.removeAllHooks();
     },
   );
+
+  it("strips nested <form> template expressions under SAFE_FOR_TEMPLATES (GHSA-hrxw-jjj6-2g2j)", () => {
+    const purify = createDOMPurify(window);
+    const payload = "<form><div>{</form><form>{constructor.constructor('alert(1)')()}</form>}";
+    const clean = purify.sanitize(payload, { SAFE_FOR_TEMPLATES: true });
+    const container = document.createElement("div");
+    container.innerHTML = clean;
+    expect(clean).not.toContain("{{");
+    expect(container.textContent).not.toContain("{{");
+    expect(container.textContent).not.toContain("constructor");
+  });
 });
