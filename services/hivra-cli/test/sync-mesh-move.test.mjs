@@ -7,6 +7,7 @@ import test from "node:test";
 
 import { detectCodingAgents, installHivraForAgents } from "../src/agent-installer.mjs";
 import { runCli } from "../src/cli.mjs";
+import { MCP_INSTRUCTIONS } from "../src/mcp-server.mjs";
 import {
   askPeer,
   broadcastPeerMessage,
@@ -902,6 +903,39 @@ test("cloud vs local agent identity: grouped turn-1 roster, fail-closed ambiguit
     assert.equal(localStatus.code, 0);
     assert.equal(localStatus.json.peer.peer_id, "local:codex:my-app");
     assert.equal(localStatus.json.peer.location, "local");
+  } finally {
+    await daemon.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("agent self-awareness: MCP_INSTRUCTIONS covers all features and SessionStart orients first agent even when alone", async () => {
+  assert.ok(MCP_INSTRUCTIONS.includes("Shared Memory"));
+  assert.ok(MCP_INSTRUCTIONS.includes("[LOCAL]"));
+  assert.ok(MCP_INSTRUCTIONS.includes("[CLOUD]"));
+  assert.ok(MCP_INSTRUCTIONS.includes("hivra_move_cloud"));
+  assert.ok(MCP_INSTRUCTIONS.includes("hivra features"));
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-pass7-alone-"));
+  const cliDir = path.join(tmpDir, ".hivra");
+  const socketPath = path.join(tmpDir, "mesh.sock");
+  const daemon = await startMeshDaemon({ socketPath, cliDir, homeDir: tmpDir, enableCloudBridge: false });
+  try {
+    const aloneStart = await runAgentHook({
+      runtime: "claude",
+      event: "session-start",
+      stdinPayload: { cwd: tmpDir, session_id: "solo-9999" },
+      cwd: tmpDir,
+      homeDir: tmpDir,
+      cliDir,
+      socketPath,
+    });
+    assert.equal(aloneStart.emitted, true);
+    assert.ok(aloneStart.additionalContext.includes("[HIVRA AGENT]"));
+    assert.ok(aloneStart.additionalContext.includes("You are: [LOCAL]"));
+    assert.ok(aloneStart.additionalContext.includes("hivra peer ls"));
+    assert.ok(aloneStart.additionalContext.includes("hivra move cloud"));
+    assert.ok(aloneStart.additionalContext.includes("hivra features"));
   } finally {
     await daemon.stop();
     fs.rmSync(tmpDir, { recursive: true, force: true });

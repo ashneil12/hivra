@@ -503,11 +503,12 @@ export async function runAgentHook({
     const delegation = moveEnabled ? readDelegationBanner(homeDir) : null;
     if (delegation) contextParts.push(delegation);
     const siblings = meshEnabled && Array.isArray(tickRes?.siblings) ? tickRes.siblings : [];
-    if (siblings.length > 0) {
+    if (meshEnabled && tickRes) {
       const rosterBlock = formatOnlineAgentsContext({
-        selfPeer: tickRes?.peer || presencePayload,
+        selfPeer: tickRes.peer || presencePayload,
         siblings,
         mode: "local",
+        includeWhenAlone: true,
       });
       if (rosterBlock) contextParts.push(rosterBlock);
     }

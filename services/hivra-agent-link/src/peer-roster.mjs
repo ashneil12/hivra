@@ -98,10 +98,23 @@ export function formatGroupedPeerRoster(
   return lines;
 }
 
-export function formatOnlineAgentsContext({ selfPeer, siblings = [], mode = "local" } = {}) {
+export function formatOnlineAgentsContext({ selfPeer, siblings = [], mode = "local", includeWhenAlone = false } = {}) {
   const self = normalizePeerRecord(selfPeer);
   const { localPeers, cloudPeers, all } = partitionPeersByLocation(siblings);
-  if (all.length === 0) return "";
+  if (all.length === 0) {
+    if (!includeWhenAlone || !self) return "";
+    const selfTag = self.location === "cloud" ? "[CLOUD]" : "[LOCAL]";
+    const meta = [];
+    if (self.location === "cloud" && self.computer_id) meta.push(`computer: ${self.computer_id}`);
+    else if (self.host_label) meta.push(`host: ${self.host_label}`);
+    if (self.repo_label) meta.push(`repo: ${self.repo_label}`);
+    if (self.git_branch) meta.push(`branch: ${self.git_branch}`);
+    return [
+      "[HIVRA AGENT]",
+      `You are: ${selfTag} ${self.peer_id}${meta.length > 0 ? ` (${meta.join(", ")})` : ""} | Other online agents: none right now.`,
+      'Tools: `hivra peer ls [--local|--cloud]` (discover newly opened local/cloud agents), `hivra mem brief|recall`, `hivra move cloud [--mode transfer|delegate]`, `hivra features`.',
+    ].join("\n");
+  }
 
   const lines = ["[HIVRA ONLINE AGENTS]"];
   if (self) {
