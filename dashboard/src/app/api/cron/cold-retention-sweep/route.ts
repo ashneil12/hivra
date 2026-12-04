@@ -147,8 +147,23 @@ async function handle(req: NextRequest) {
           nextMarkIndex += 1;
           if (idx >= markTasks.length) return;
           const task = markTasks[idx];
-          if (task.tier === "paid" && task.row.user_id && (await checkPaidEntitlement(task.row.user_id))) {
-            continue;
+          if (task.tier === "paid" && task.row.user_id) {
+            let hasPaid: boolean;
+            try {
+              hasPaid = await checkPaidEntitlement(task.row.user_id);
+            } catch (err) {
+              markResults.failed += 1;
+              log.warn("paid entitlement check failed; skipping deletion mark", {
+                source: LOG_SOURCE,
+                instanceId: task.row.id,
+                failureType: "cold_mark_entitlement_check_failed",
+                message: err instanceof Error ? err.message : String(err),
+              });
+              continue;
+            }
+            if (hasPaid) {
+              continue;
+            }
           }
           const retentionDays = task.tier === "free" ? freeDays : paidDays;
           const scheduled = new Date(new Date(task.row.archived_at!).getTime() + retentionDays * day).toISOString();

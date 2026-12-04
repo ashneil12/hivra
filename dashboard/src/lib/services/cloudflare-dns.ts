@@ -617,9 +617,9 @@ export async function removeInstanceDns(
   if (!config) return { ok: false, error: "cloudflare_not_configured" };
   const fqdn = `${subdomain}.${config.domain}`;
   try {
-    const record = await findDnsRecord(config, fqdn);
-    if (!record) return { ok: true, removed: false };
-    await deleteDnsRecordById(config, record.id);
+    const records = await findAllDnsRecords(config, fqdn);
+    if (records.length === 0) return { ok: true, removed: false };
+    await Promise.all(records.map((record) => deleteDnsRecordById(config, record.id)));
     return { ok: true, removed: true };
   } catch (err) {
     log.error("cloudflare DNS remove failed", err, { source: LOG_SOURCE, fqdn });

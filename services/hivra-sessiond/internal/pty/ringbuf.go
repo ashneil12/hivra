@@ -155,6 +155,12 @@ func (r *RingBuffer) TailLines(n int) []byte {
 	return out
 }
 
+func (r *RingBuffer) Size() int {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.size
+}
+
 func (r *RingBuffer) Clear() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -179,6 +185,7 @@ func StripANSI(raw []byte) string {
 	const (
 		stNormal = iota
 		stEsc
+		stEscCharset
 		stCSI
 		stOSC
 		stOSCEsc
@@ -208,9 +215,13 @@ func StripANSI(raw []byte) string {
 				state = stCSI
 			case ']':
 				state = stOSC
+			case '(', ')', '*', '+', '-', '.', '/', '#':
+				state = stEscCharset
 			default:
 				state = stNormal
 			}
+		case stEscCharset:
+			state = stNormal
 		case stCSI:
 			if b >= 0x40 && b <= 0x7e {
 				state = stNormal
@@ -234,21 +245,60 @@ func StripANSI(raw []byte) string {
 	return string(out)
 }
 
+func sliceLastRawLines(raw []byte, n int) string {
+	if n <= 0 || len(raw) == 0 {
+		return string(raw)
+	}
+	i := len(raw) - 1
+	if raw[i] == '\n' {
+		i--
+	}
+	newlines := 0
+	for ; i >= 0; i-- {
+		if raw[i] == '\n' {
+			newlines++
+			if newlines >= n {
+				return string(raw[i+1:])
+			}
+		}
+	}
+	return string(raw)
+}
+
+func countCapturedLines(s string) int {
+	if s == "" {
+		return 0
+	}
+	return strings.Count(s, "\n") + 1
+}
+
 func (r *RingBuffer) Capture(opts CaptureOptions) string {
+	usedTail := false
 	var raw []byte
 	if opts.Lines > 0 && !opts.Unwrap {
 		raw = r.TailLines(opts.Lines)
+		usedTail = true
 	} else {
 		raw = r.Bytes()
 	}
 	switch opts.Format {
 	case "vt", "ansi":
+		if opts.Lines > 0 {
+			return sliceLastRawLines(raw, opts.Lines)
+		}
 		return string(raw)
 	case "html":
 		plain := r.formatText(raw, opts)
+		if usedTail && opts.Trim && opts.Lines > 0 && countCapturedLines(plain) < opts.Lines && len(raw) < r.Size() {
+			plain = r.formatText(r.Bytes(), opts)
+		}
 		return "<pre class=\"hivra-terminal-capture\">" + html.EscapeString(plain) + "</pre>"
 	default:
-		return r.formatText(raw, opts)
+		plain := r.formatText(raw, opts)
+		if usedTail && opts.Trim && opts.Lines > 0 && countCapturedLines(plain) < opts.Lines && len(raw) < r.Size() {
+			plain = r.formatText(r.Bytes(), opts)
+		}
+		return plain
 	}
 }
 
@@ -260,13 +310,13 @@ func (r *RingBuffer) formatText(raw []byte, opts CaptureOptions) string {
 		text = strings.ReplaceAll(text, "\x00PARA\x00", "\n\n")
 	}
 	lines := strings.Split(text, "\n")
-	if opts.Lines > 0 && len(lines) > opts.Lines {
-		lines = lines[len(lines)-opts.Lines:]
-	}
 	if opts.Trim {
 		for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {
 			lines = lines[:len(lines)-1]
 		}
+	}
+	if opts.Lines > 0 && len(lines) > opts.Lines {
+		lines = lines[len(lines)-opts.Lines:]
 	}
 	return strings.Join(lines, "\n")
 }

@@ -702,6 +702,34 @@ describe("removeInstanceDns", () => {
   });
 });
 
+describe("removeInstanceDns duplicate cleanup", () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  it("deletes every matching A record when duplicates exist for the same fqdn", async () => {
+    const fetchSpy = jest
+      .spyOn(global, "fetch")
+      .mockResolvedValueOnce(
+        jsonResponse(
+          cfSuccess([
+            { id: "rec_dup_1", type: "A", name: "inst-dup.agents.hermesos.cloud", content: "198.51.100.1", ttl: 1 },
+            { id: "rec_dup_2", type: "A", name: "inst-dup.agents.hermesos.cloud", content: "198.51.100.2", ttl: 1 },
+          ]),
+        ),
+      )
+      .mockResolvedValueOnce(jsonResponse(cfSuccess({ id: "rec_dup_1" })))
+      .mockResolvedValueOnce(jsonResponse(cfSuccess({ id: "rec_dup_2" })));
+
+    const res = await removeInstanceDns("inst-dup", TEST_CONFIG);
+    expect(res).toEqual({ ok: true, removed: true });
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+    const deletedUrls = fetchSpy.mock.calls.slice(1).map(([url]) => String(url)).sort();
+    expect(deletedUrls).toEqual([
+      "https://api.cloudflare.com/client/v4/zones/zone123/dns_records/rec_dup_1",
+      "https://api.cloudflare.com/client/v4/zones/zone123/dns_records/rec_dup_2",
+    ]);
+  });
+});
+
 describe("removeInstanceDnsBestEffort", () => {
   const warn = log.warn as jest.Mock;
 

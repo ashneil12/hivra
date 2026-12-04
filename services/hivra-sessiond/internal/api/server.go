@@ -235,20 +235,32 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, CallResponse{OK: false, Code: "bad_request", Error: err.Error()})
 		return
 	}
-	// Enforce permission tier when configured on daemon or passed via agent caller header.
-	tier := s.enforcedTier
-	if hdrTier := strings.TrimSpace(r.Header.Get("X-Hivra-Agent-Tier")); hdrTier != "" {
-		if parsed, err := agent.ParsePermissionTier(hdrTier); err == nil {
-			tier = parsed
-		}
-	}
-	if tier != "" && !agent.TierAllowsCategory(tier, doc.Category) {
+	if s.enforcedTier != "" && !agent.TierAllowsCategory(s.enforcedTier, doc.Category) {
 		writeJSON(w, http.StatusForbidden, CallResponse{
 			OK:    false,
 			Code:  "permission_denied",
-			Error: fmt.Sprintf("permission tier %q does not allow %s (%s)", tier, doc.Name, doc.Category),
+			Error: fmt.Sprintf("permission tier %q does not allow %s (%s)", s.enforcedTier, doc.Name, doc.Category),
 		})
 		return
+	}
+	if hdrTier := strings.TrimSpace(r.Header.Get("X-Hivra-Agent-Tier")); hdrTier != "" {
+		parsed, err := agent.ParsePermissionTier(hdrTier)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, CallResponse{
+				OK:    false,
+				Code:  "bad_request",
+				Error: err.Error(),
+			})
+			return
+		}
+		if !agent.TierAllowsCategory(parsed, doc.Category) {
+			writeJSON(w, http.StatusForbidden, CallResponse{
+				OK:    false,
+				Code:  "permission_denied",
+				Error: fmt.Sprintf("permission tier %q does not allow %s (%s)", parsed, doc.Name, doc.Category),
+			})
+			return
+		}
 	}
 
 	res, status, code, err := s.dispatch(r.Context(), req.Method, req.Params)
@@ -775,9 +787,19 @@ func parseSpawnOpts(p map[string]any) session.SpawnOptions {
 		Env:           env,
 		KeepOpen:      boolParam(p, "keep_open", false),
 		Focus:         boolParam(p, "focus", true),
-		Rows:          uint16(intParam(p, "rows", 24)),
-		Cols:          uint16(intParam(p, "cols", 80)),
+		Rows:          clampDimension(intParam(p, "rows", 24), 24),
+		Cols:          clampDimension(intParam(p, "cols", 80), 80),
 	}
+}
+
+func clampDimension(v, def int) uint16 {
+	if v <= 0 {
+		return uint16(def)
+	}
+	if v > 500 {
+		return 500
+	}
+	return uint16(v)
 }
 
 func strParam(p map[string]any, key string) string {

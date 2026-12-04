@@ -1982,3 +1982,34 @@ test("hivra_session_manage action='wait' blocks once and returns exit_code + out
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("session-bridge: resolveSessionSocketPath honors HIVRA_SERVER and observe tier allows block.wait", async () => {
+  const { resolveSessionSocketPath, callSessionApi } = await import("../src/session-bridge.mjs");
+  const sock = resolveSessionSocketPath({
+    homeDir: "/tmp/home-test",
+    env: {
+      HIVRA_SERVER: " /tmp/custom-sessiond.sock ",
+      HIVRA_RUNTIME_DIR: "/tmp/runtime-dir",
+      XDG_RUNTIME_DIR: "/tmp/xdg-dir",
+    },
+  });
+  assert.equal(sock, "/tmp/custom-sessiond.sock");
+
+  await assert.rejects(
+    () =>
+      callSessionApi(
+        "block.wait",
+        { block_id: "block:1" },
+        {
+          socketPath: "/tmp/nonexistent-hivra-sessiond-test.sock",
+          tier: "observe",
+          autoStart: false,
+          timeoutMs: 250,
+        },
+      ),
+    (err) => {
+      assert.doesNotMatch(String(err?.message || ""), /Permission denied/i);
+      return true;
+    },
+  );
+});

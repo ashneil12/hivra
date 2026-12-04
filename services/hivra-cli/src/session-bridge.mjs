@@ -14,6 +14,7 @@ const READ_ONLY_METHODS = new Set([
   "session.view",
   "block.inspect",
   "block.capture",
+  "block.wait",
   "inbox.list",
   "forward.list",
   "ui.pending",
@@ -74,6 +75,9 @@ export function writeAgentPolicy(tier, { homeDir = os.homedir(), env = process.e
 }
 
 export function resolveSessionSocketPath({ homeDir = os.homedir(), env = process.env } = {}) {
+  if (typeof env?.HIVRA_SERVER === "string" && env.HIVRA_SERVER.trim()) {
+    return env.HIVRA_SERVER.trim();
+  }
   if (typeof env?.HIVRA_RUNTIME_DIR === "string" && env.HIVRA_RUNTIME_DIR.trim()) {
     return path.join(env.HIVRA_RUNTIME_DIR.trim(), "sessiond.sock");
   }

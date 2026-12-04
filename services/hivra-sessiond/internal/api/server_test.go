@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ashneil12/hivra/services/hivra-sessiond/internal/agent"
 	"github.com/ashneil12/hivra/services/hivra-sessiond/internal/session"
 )
 
@@ -148,5 +149,65 @@ func TestUnixSocketAPIAndSelfDocumentation(t *testing.T) {
 	}
 	if !strings.Contains(oneMap["output"].(string), "SINGLE_RPC_OK") {
 		t.Fatalf("expected SINGLE_RPC_OK in single-RPC output, got %q", oneMap["output"])
+	}
+}
+
+func TestPermissionTierCannotEscalateAndRejectsInvalidHeader(t *testing.T) {
+	tmp, err := os.MkdirTemp("/tmp", "hs-tier-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(tmp)
+	sock := filepath.Join(tmp, "s.sock")
+	mgr := session.NewManager(session.ManagerConfig{ComputerID: "computer:tier-test", SocketPath: sock})
+	srv := NewServer(mgr, sock, "", nil)
+	srv.SetEnforcedTier(agent.TierObserve)
+
+	go func() { _ = srv.ServeUnix() }()
+	defer func() { _ = srv.Shutdown(context.Background()) }()
+
+	client := &http.Client{
+		Transport: &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, "unix", sock)
+			},
+		},
+	}
+	for i := 0; i < 30; i++ {
+		if resp, err := client.Get("http://hivra/v1/health"); err == nil && resp.StatusCode == 200 {
+			resp.Body.Close()
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	callWithTier := func(method string, params map[string]any, hdr string) int {
+		body, _ := json.Marshal(CallRequest{Method: method, Params: params})
+		req, _ := http.NewRequest(http.MethodPost, "http://hivra/v1/api/call", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		if hdr != "" {
+			req.Header.Set("X-Hivra-Agent-Tier", hdr)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("request failed: %v", err)
+		}
+		defer resp.Body.Close()
+		return resp.StatusCode
+	}
+
+	if status := callWithTier("session.create", map[string]any{"label": "escalate"}, "fleet-operator"); status != http.StatusForbidden {
+		t.Fatalf("expected 403 when header tries to escalate above enforced observe tier, got %d", status)
+	}
+	if status := callWithTier("session.list", map[string]any{}, "bogus-tier"); status != http.StatusBadRequest {
+		t.Fatalf("expected 400 on invalid X-Hivra-Agent-Tier header, got %d", status)
+	}
+
+	srv.SetEnforcedTier(agent.TierFleetOperator)
+	if status := callWithTier("session.create", map[string]any{"label": "narrowed"}, "observe"); status != http.StatusForbidden {
+		t.Fatalf("expected 403 when caller narrows tier to observe, got %d", status)
+	}
+	if status := callWithTier("session.list", map[string]any{}, "observe"); status != http.StatusOK {
+		t.Fatalf("expected 200 for read method under narrowed observe tier, got %d", status)
 	}
 }

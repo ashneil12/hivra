@@ -94,3 +94,29 @@ func BenchmarkCaptureTailLines(b *testing.B) {
 		_ = rb.Capture(CaptureOptions{Format: "text", Lines: 120, Trim: true})
 	}
 }
+
+func TestCaptureTrailingBlanksAnsiLineCountAndCharsetStrip(t *testing.T) {
+	rb := NewRingBuffer(8192)
+	_, _ = rb.Write([]byte("line-one\nline-two\nline-three\n"))
+	for i := 0; i < 25; i++ {
+		_, _ = rb.Write([]byte("\n"))
+	}
+	got := rb.Capture(CaptureOptions{Format: "text", Lines: 2, Trim: true})
+	if got != "line-two\nline-three" {
+		t.Fatalf("expected last 2 non-empty lines despite 25 trailing blanks, got %q", got)
+	}
+
+	rbAnsi := NewRingBuffer(8192)
+	for i := 0; i < 30; i++ {
+		_, _ = rbAnsi.Write([]byte("\x1b[32mitem\x1b[0m\r\n"))
+	}
+	ansiTwo := rbAnsi.Capture(CaptureOptions{Format: "ansi", Lines: 2})
+	if count := strings.Count(ansiTwo, "\n"); count != 2 {
+		t.Fatalf("expected ansi Lines=2 to return 2 lines, got %d (%q)", count, ansiTwo)
+	}
+
+	stripped := StripANSI([]byte("\x1b(Bhello\x1b)0 world\x1b[0m"))
+	if stripped != "hello world" {
+		t.Fatalf("expected charset sequences stripped cleanly, got %q", stripped)
+	}
+}

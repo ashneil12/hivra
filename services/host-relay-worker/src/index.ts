@@ -220,7 +220,13 @@ export class HostRelay extends DurableObject<Env> {
     this.cachedMinGeneration = next;
     for (const socket of this.ctx.getWebSockets("agent")) {
       const tag = this.ctx.getTags(socket).find((value) => value.startsWith("gen:"));
-      if (Number(tag?.slice(4)) < next) retireAgent(socket, 4001, "revoked");
+      const gen = Number(tag?.slice(4));
+      if (!Number.isFinite(gen) || gen < next) {
+        if (this.exec && this.exec.socketId === socketId(socket)) {
+          this.exec.settle(null);
+        }
+        retireAgent(socket, 4001, "revoked");
+      }
     }
     // Revocation also ends sessions already running through the relay.
     for (const [streamId, entry] of this.streams) {

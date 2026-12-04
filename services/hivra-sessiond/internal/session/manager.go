@@ -762,8 +762,8 @@ func (m *Manager) CreateSession(opts SpawnOptions) (SessionView, *Block, error) 
 
 	m.emit(Event{
 		Type:      "session_created",
-		SessionID: s.ID,
-		Payload:   map[string]any{"session": map[string]any{"session_id": s.ID, "label": s.Label}},
+		SessionID: view.SessionID,
+		Payload:   map[string]any{"session": map[string]any{"session_id": view.SessionID, "label": view.Label}},
 	})
 	m.persistState()
 	return view, blk, nil
@@ -875,13 +875,17 @@ func (m *Manager) RunOrSplitBlock(opts SpawnOptions) (SessionView, *Block, error
 	}
 	s.Revision++
 	m.lastActive = time.Now().UTC()
+	winLabel := targetWin.Label
+	blk.mu.Lock()
+	blkLabel := blk.Label
+	blk.mu.Unlock()
 	view := m.sessionViewLocked(s)
 	m.mu.Unlock()
 
 	if newWindow {
-		m.emit(Event{Type: "window_created", SessionID: s.ID, WindowID: targetWin.ID, Payload: map[string]any{"window_id": targetWin.ID, "label": targetWin.Label}})
+		m.emit(Event{Type: "window_created", SessionID: s.ID, WindowID: targetWin.ID, Payload: map[string]any{"window_id": targetWin.ID, "label": winLabel}})
 	}
-	m.emit(Event{Type: "block_created", SessionID: s.ID, WindowID: targetWin.ID, BlockID: blk.ID, CreatorName: blk.CreatorName, Payload: map[string]any{"block_id": blk.ID, "label": blk.Label}})
+	m.emit(Event{Type: "block_created", SessionID: s.ID, WindowID: targetWin.ID, BlockID: blk.ID, CreatorName: blk.CreatorName, Payload: map[string]any{"block_id": blk.ID, "label": blkLabel}})
 	m.emit(Event{Type: "session_view_changed", SessionID: s.ID, Payload: map[string]any{"revision": view.Revision}})
 	m.persistState()
 	return view, blk, nil
@@ -1254,7 +1258,7 @@ func (m *Manager) RenameSession(query, label string) (SessionView, error) {
 	s.Revision++
 	view := m.sessionViewLocked(s)
 	m.mu.Unlock()
-	m.emit(Event{Type: "session_label_changed", SessionID: s.ID, Payload: map[string]any{"label": s.Label}})
+	m.emit(Event{Type: "session_label_changed", SessionID: s.ID, Payload: map[string]any{"label": view.Label}})
 	m.persistState()
 	return view, nil
 }
@@ -1270,9 +1274,10 @@ func (m *Manager) RenameBlock(sessionQuery, blockQuery, label string) (BlockSumm
 	b.Label = strings.TrimSpace(label)
 	b.mu.Unlock()
 	s.Revision++
+	rev := s.Revision
 	sum := b.Summary()
 	m.mu.Unlock()
-	m.emit(Event{Type: "session_view_changed", SessionID: s.ID, Payload: map[string]any{"revision": s.Revision}})
+	m.emit(Event{Type: "session_view_changed", SessionID: s.ID, Payload: map[string]any{"revision": rev}})
 	m.persistState()
 	return sum, nil
 }
@@ -1288,9 +1293,10 @@ func (m *Manager) ZoomBlock(sessionQuery, blockQuery string) (BlockSummary, erro
 	b.Zoomed = !b.Zoomed
 	b.mu.Unlock()
 	s.Revision++
+	rev := s.Revision
 	sum := b.Summary()
 	m.mu.Unlock()
-	m.emit(Event{Type: "session_view_changed", SessionID: s.ID, Payload: map[string]any{"revision": s.Revision}})
+	m.emit(Event{Type: "session_view_changed", SessionID: s.ID, Payload: map[string]any{"revision": rev}})
 	return sum, nil
 }
 
@@ -1308,9 +1314,10 @@ func (m *Manager) ResizeBlock(sessionQuery, blockQuery string, ratio int) (Block
 	b.Ratio = ratio
 	b.mu.Unlock()
 	s.Revision++
+	rev := s.Revision
 	sum := b.Summary()
 	m.mu.Unlock()
-	m.emit(Event{Type: "session_view_changed", SessionID: s.ID, Payload: map[string]any{"revision": s.Revision}})
+	m.emit(Event{Type: "session_view_changed", SessionID: s.ID, Payload: map[string]any{"revision": rev}})
 	return sum, nil
 }
 
@@ -1336,10 +1343,12 @@ func (m *Manager) CloseBlock(sessionQuery, blockQuery string) error {
 			break
 		}
 	}
+	windowRemoved := false
 	if len(w.Blocks) == 0 {
 		for i, cw := range s.Windows {
 			if cw.ID == w.ID {
 				s.Windows = append(s.Windows[:i], s.Windows[i+1:]...)
+				windowRemoved = true
 				break
 			}
 		}
@@ -1355,7 +1364,7 @@ func (m *Manager) CloseBlock(sessionQuery, blockQuery string) error {
 				break
 			}
 		}
-	} else if s.ActiveWindowID == w.ID {
+	} else if windowRemoved && s.ActiveWindowID == w.ID {
 		s.ActiveWindowID = s.Windows[0].ID
 	}
 	s.Revision++
@@ -1441,22 +1450,27 @@ func (m *Manager) ListForwards() []PortForward {
 
 func (m *Manager) CloseForward(idOrPort string) error {
 	m.mu.Lock()
-	defer m.mu.Unlock()
+	var closed *PortForward
 	if f, ok := m.forwards[idOrPort]; ok {
 		delete(m.forwards, idOrPort)
-		m.emit(Event{Type: "preview.closed", SessionID: f.SessionID, BlockID: f.BlockID, Payload: map[string]any{"forward_id": f.ForwardID}})
-		return nil
-	}
-	if p, err := strconv.Atoi(idOrPort); err == nil {
+		cp := f
+		closed = &cp
+	} else if p, err := strconv.Atoi(idOrPort); err == nil {
 		for k, f := range m.forwards {
 			if f.LocalPort == p {
 				delete(m.forwards, k)
-				m.emit(Event{Type: "preview.closed", SessionID: f.SessionID, BlockID: f.BlockID, Payload: map[string]any{"forward_id": f.ForwardID}})
-				return nil
+				cp := f
+				closed = &cp
+				break
 			}
 		}
 	}
-	return ErrNotFound
+	m.mu.Unlock()
+	if closed == nil {
+		return ErrNotFound
+	}
+	m.emit(Event{Type: "preview.closed", SessionID: closed.SessionID, BlockID: closed.BlockID, Payload: map[string]any{"forward_id": closed.ForwardID}})
+	return nil
 }
 
 func (m *Manager) RequestPrompt(req PromptRequest) (PromptResponse, error) {
@@ -1569,14 +1583,20 @@ func (m *Manager) RunAction(name string, args map[string]string) (string, error)
 	if strings.Contains(act.Command[0], "{{") {
 		return "", fmt.Errorf("action %q command binary cannot be templated", name)
 	}
+	keys := make([]string, 0, len(args))
+	for k := range args {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	pairs := make([]string, 0, len(keys)*2)
+	for _, k := range keys {
+		pairs = append(pairs, "{{"+k+"}}", args[k])
+	}
+	replacer := strings.NewReplacer(pairs...)
 	expanded := make([]string, len(act.Command))
 	expanded[0] = act.Command[0]
 	for i := 1; i < len(act.Command); i++ {
-		tok := act.Command[i]
-		for k, v := range args {
-			tok = strings.ReplaceAll(tok, "{{"+k+"}}", v)
-		}
-		expanded[i] = tok
+		expanded[i] = replacer.Replace(act.Command[i])
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()

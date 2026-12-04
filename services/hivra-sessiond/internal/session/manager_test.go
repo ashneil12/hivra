@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -79,5 +80,97 @@ func TestSessionLifecycleStatusInboxAndRestore(t *testing.T) {
 	}
 	if err := mgr.CloseForward("3000"); err != nil {
 		t.Fatalf("CloseForward failed: %v", err)
+	}
+}
+
+func TestCloseBlockPreservesActiveWindowOnSplit(t *testing.T) {
+	mgr := NewManager(ManagerConfig{ComputerID: "computer:split-test"})
+	view1, _, err := mgr.CreateSession(SpawnOptions{
+		Label:   "work",
+		Command: []string{"/bin/sh", "-c", "sleep 5"},
+		Shell:   "none",
+	})
+	if err != nil {
+		t.Fatalf("CreateSession failed: %v", err)
+	}
+	view2, blk2a, err := mgr.RunOrSplitBlock(SpawnOptions{
+		SessionTarget: view1.SessionID,
+		WindowLabel:   "win2",
+		Command:       []string{"/bin/sh", "-c", "sleep 5"},
+		Shell:         "none",
+		Focus:         true,
+	})
+	if err != nil {
+		t.Fatalf("RunOrSplitBlock new window failed: %v", err)
+	}
+	win2ID := view2.ActiveWindowID
+	_, blk2b, err := mgr.RunOrSplitBlock(SpawnOptions{
+		SessionTarget: view1.SessionID,
+		AnchorBlock:   blk2a.ID,
+		SplitDir:      "right",
+		Command:       []string{"/bin/sh", "-c", "sleep 5"},
+		Shell:         "none",
+		Focus:         true,
+	})
+	if err != nil {
+		t.Fatalf("RunOrSplitBlock split failed: %v", err)
+	}
+
+	if err := mgr.CloseBlock(view1.SessionID, blk2b.ID); err != nil {
+		t.Fatalf("CloseBlock failed: %v", err)
+	}
+	sessions := mgr.ListSessions()
+	if len(sessions) != 1 {
+		t.Fatalf("expected 1 session, got %d", len(sessions))
+	}
+	if sessions[0].ActiveWindowID != win2ID {
+		t.Fatalf("closing split pane in window 2 switched active window to %s, want %s", sessions[0].ActiveWindowID, win2ID)
+	}
+	_ = mgr.CloseBlock(view1.SessionID, blk2a.ID)
+}
+
+func TestConcurrentMutationsAndSinglePassRunAction(t *testing.T) {
+	mgr := NewManager(ManagerConfig{
+		ComputerID: "computer:race-test",
+		Actions: map[string]CustomAction{
+			"echo": {
+				Name:    "echo",
+				Title:   "Echo",
+				Args:    map[string]string{"a": "string", "b": "string"},
+				Command: []string{"/usr/bin/printf", "%s:%s", "{{a}}", "{{b}}"},
+			},
+		},
+	})
+	view, blk, err := mgr.CreateSession(SpawnOptions{
+		Label:   "race",
+		Command: []string{"/bin/sh", "-c", "sleep 5"},
+		Shell:   "none",
+	})
+	if err != nil {
+		t.Fatalf("CreateSession failed: %v", err)
+	}
+	defer func() { _ = mgr.CloseBlock(view.SessionID, blk.ID) }()
+
+	var wg sync.WaitGroup
+	for i := 0; i < 6; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _ = mgr.RenameSession(view.SessionID, "race-renamed")
+			_, _ = mgr.RenameBlock(view.SessionID, blk.ID, "blk-renamed")
+			_, _ = mgr.ZoomBlock(view.SessionID, blk.ID)
+			_, _ = mgr.ResizeBlock(view.SessionID, blk.ID, 60)
+		}()
+	}
+	wg.Wait()
+
+	for i := 0; i < 20; i++ {
+		out, err := mgr.RunAction("echo", map[string]string{"a": "{{b}}", "b": "SECRET"})
+		if err != nil {
+			t.Fatalf("RunAction failed: %v", err)
+		}
+		if out != "{{b}}:SECRET" {
+			t.Fatalf("expected single-pass output {{b}}:SECRET, got %q", out)
+		}
 	}
 }

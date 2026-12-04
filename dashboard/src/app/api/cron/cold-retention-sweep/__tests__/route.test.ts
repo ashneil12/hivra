@@ -129,4 +129,51 @@ describe("cold-retention-sweep cron route", () => {
     expect(hasAnyPaidEntitlement).toHaveBeenCalledWith("user-shared");
     expect(hasAnyPaidEntitlement).toHaveBeenCalledWith("user-active");
   });
+
+  it("isolates paid-entitlement lookup rejections in Pass A so other rows and Pass B still complete", async () => {
+    const paidRows = [
+      { id: "paid-err", user_id: "user-boom", archived_at: "2026-01-01T00:00:00.000Z" },
+      { id: "paid-ok", user_id: "user-lapsed", archived_at: "2026-01-02T00:00:00.000Z" },
+    ];
+    const dueRows = [
+      { id: "due-1", resource_tier: "credit_base", archived_at: "2026-01-01T00:00:00.000Z", scheduled_deletion_at: "2026-03-01T00:00:00.000Z", entitlement_state: null, lifecycle_state: "pending_deletion" },
+    ];
+
+    const buildUpdateChain = (id: string) => {
+      const chain: Record<string, unknown> = {};
+      for (const m of ["update", "eq", "is", "select"]) {
+        chain[m] = jest.fn(() => chain);
+      }
+      chain.maybeSingle = jest.fn(async () => ({ data: { id }, error: null }));
+      return chain;
+    };
+
+    const fromMock = supabaseAdmin!.from as jest.Mock;
+    fromMock
+      .mockReturnValueOnce(buildSelectChain([]))
+      .mockReturnValueOnce(buildSelectChain(paidRows))
+      .mockReturnValueOnce(buildUpdateChain("paid-ok"))
+      .mockReturnValueOnce(buildSelectChain(dueRows));
+
+    jest.mocked(hasAnyPaidEntitlement).mockImplementation(async (userId) => {
+      if (userId === "user-boom") throw new Error("entitlement db timeout");
+      return false;
+    });
+    jest.mocked(purgeArchive).mockResolvedValue({
+      ok: true,
+      trashUri: "trash/due-1",
+      instanceId: "due-1",
+      purgedAt: "2026-03-02T00:00:00.000Z",
+    });
+
+    const req = new NextRequest("https://canary.hermesos.cloud/api/cron/cold-retention-sweep", {
+      headers: { authorization: `Bearer ${SECRET}` },
+    });
+    const res = await GET(req);
+    const body = (await res.json()).data;
+
+    expect(res.status).toBe(200);
+    expect(body.marked).toEqual({ free_marked: 0, paid_marked: 1, failed: 1 });
+    expect(body.purge).toEqual({ candidates: 1, purged: 1, failed: 0 });
+  });
 });
