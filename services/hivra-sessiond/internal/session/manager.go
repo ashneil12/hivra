@@ -254,11 +254,14 @@ func (b *Block) UnsubscribeOutput(id int) {
 }
 
 func (b *Block) writeScrollbackAndBroadcast(chunk []byte) {
-	cp := make([]byte, len(chunk))
-	copy(cp, chunk)
 	b.streamMu.Lock()
 	defer b.streamMu.Unlock()
-	_, _ = b.scrollback.Write(cp)
+	_, _ = b.scrollback.Write(chunk)
+	if len(b.streams) == 0 {
+		return
+	}
+	cp := make([]byte, len(chunk))
+	copy(cp, chunk)
 	for _, ch := range b.streams {
 		select {
 		case ch <- cp:
@@ -1002,7 +1005,7 @@ func shellJoin(args []string) string {
 }
 
 func (m *Manager) pumpBlock(b *Block) {
-	buf := make([]byte, 16384)
+	buf := make([]byte, 32768)
 	for {
 		n, err := b.ptyHandle.Master.Read(buf)
 		if n > 0 {

@@ -259,118 +259,138 @@ export async function runStaleSuspendedSweep(
   const byTier: Record<ResolvedPlanTier, number> = { free: 0, paid_canceled: 0 };
 
   const dayMs = 24 * 60 * 60 * 1000;
+  const SWEEP_CONCURRENCY = 6;
+  const clerkUserCache = new Map<string, Promise<ClerkUser | null>>();
+  const getClerkUserCached = (userId: string): Promise<ClerkUser | null> => {
+    let pending = clerkUserCache.get(userId);
+    if (!pending) {
+      pending = fetchClerkUser(clerkSecretKey, userId);
+      clerkUserCache.set(userId, pending);
+    }
+    return pending;
+  };
 
-  for (const row of candidates) {
-    try {
-      const tier = resolvePlanTier(subsByUser.get(row.user_id));
-      const { warnDays, graceDays } = thresholdsFor(tier, config);
+  let nextIdx = 0;
+  const workerCount = Math.min(SWEEP_CONCURRENCY, candidates.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (true) {
+        const idx = nextIdx;
+        nextIdx += 1;
+        if (idx >= candidates.length) return;
+        const row = candidates[idx];
+        try {
+          const tier = resolvePlanTier(subsByUser.get(row.user_id));
+          const { warnDays, graceDays } = thresholdsFor(tier, config);
 
-      // Per-row threshold check: a paid-canceled row picked up by the looser
-      // SQL filter (e.g. only 5 days suspended) gets deferred until it crosses
-      // its actual warn threshold (30 days).
-      const lastTransitionAt = row.last_lifecycle_transition_at
-        ? new Date(row.last_lifecycle_transition_at).getTime()
-        : null;
-      if (lastTransitionAt === null || Date.now() - lastTransitionAt < warnDays * dayMs) {
-        skippedNotYetEligible += 1;
-        continue;
-      }
+          // Per-row threshold check: a paid-canceled row picked up by the looser
+          // SQL filter (e.g. only 5 days suspended) gets deferred until it crosses
+          // its actual warn threshold (30 days).
+          const lastTransitionAt = row.last_lifecycle_transition_at
+            ? new Date(row.last_lifecycle_transition_at).getTime()
+            : null;
+          if (lastTransitionAt === null || Date.now() - lastTransitionAt < warnDays * dayMs) {
+            skippedNotYetEligible += 1;
+            continue;
+          }
 
-      const clerkUser = await fetchClerkUser(clerkSecretKey, row.user_id);
-      if (!clerkUser) {
-        skippedNoEmail += 1;
-        log.warn("stale-suspended-sweep: clerk user not found", {
-          source: "stale-suspended-sweep",
-          instanceId: row.id,
-          userId: row.user_id,
-          tier,
-        });
-        continue;
-      }
+          const clerkUser = await getClerkUserCached(row.user_id);
+          if (!clerkUser) {
+            skippedNoEmail += 1;
+            log.warn("stale-suspended-sweep: clerk user not found", {
+              source: "stale-suspended-sweep",
+              instanceId: row.id,
+              userId: row.user_id,
+              tier,
+            });
+            continue;
+          }
 
-      const email = chooseEmail(clerkUser)?.trim().toLowerCase();
-      if (!email) {
-        skippedNoEmail += 1;
-        log.warn("stale-suspended-sweep: clerk user has no email", {
-          source: "stale-suspended-sweep",
-          instanceId: row.id,
-          userId: row.user_id,
-          tier,
-        });
-        continue;
-      }
+          const email = chooseEmail(clerkUser)?.trim().toLowerCase();
+          if (!email) {
+            skippedNoEmail += 1;
+            log.warn("stale-suspended-sweep: clerk user has no email", {
+              source: "stale-suspended-sweep",
+              instanceId: row.id,
+              userId: row.user_id,
+              tier,
+            });
+            continue;
+          }
 
-      const now = new Date();
-      const deletionAt = new Date(now.getTime() + graceDays * dayMs);
-      const deletionDate = formatDeletionDate(deletionAt);
+          const now = new Date();
+          const deletionAt = new Date(now.getTime() + graceDays * dayMs);
+          const deletionDate = formatDeletionDate(deletionAt);
 
-      const sendResult = await sendAgentDeletionWarningEmail({
-        email,
-        firstName: clerkUser.first_name ?? null,
-        deletionDate,
-        daysRemaining: graceDays,
-        idempotencyKey: `agent-deletion-warning/${row.id}/${deletionDate}`,
-      });
+          const sendResult = await sendAgentDeletionWarningEmail({
+            email,
+            firstName: clerkUser.first_name ?? null,
+            deletionDate,
+            daysRemaining: graceDays,
+            idempotencyKey: `agent-deletion-warning/${row.id}/${deletionDate}`,
+          });
 
-      if (!sendResult.sent) {
-        emailFailed += 1;
-        // Email-first: don't write the schedule if the email never went out.
-        // Row stays eligible for retry on the next sweep run.
-        continue;
-      }
+          if (!sendResult.sent) {
+            emailFailed += 1;
+            // Email-first: don't write the schedule if the email never went out.
+            // Row stays eligible for retry on the next sweep run.
+            continue;
+          }
 
-      // Email accepted. Now arm the deletion. Even if this update fails the
-      // user got the warning — they'll just see their agent stick around
-      // longer than promised, which is a soft failure (not data loss).
-      const { error: updateError } = await db
-        .from("hermes_instances")
-        .update({
-          status: "scheduled_for_deletion",
-          scheduled_deletion_at: deletionAt.toISOString(),
-          updated_at: now.toISOString(),
-        })
-        .eq("id", row.id)
-        .eq("lifecycle_state", "suspended")
-        .is("scheduled_deletion_at", null);
+          // Email accepted. Now arm the deletion. Even if this update fails the
+          // user got the warning — they'll just see their agent stick around
+          // longer than promised, which is a soft failure (not data loss).
+          const { error: updateError } = await db
+            .from("hermes_instances")
+            .update({
+              status: "scheduled_for_deletion",
+              scheduled_deletion_at: deletionAt.toISOString(),
+              updated_at: now.toISOString(),
+            })
+            .eq("id", row.id)
+            .eq("lifecycle_state", "suspended")
+            .is("scheduled_deletion_at", null);
 
-      if (updateError) {
-        errors += 1;
-        log.error(
-          "stale-suspended-sweep: failed to mark scheduled_for_deletion after email",
-          new Error(updateError.message || "supabase update failed"),
-          {
+          if (updateError) {
+            errors += 1;
+            log.error(
+              "stale-suspended-sweep: failed to mark scheduled_for_deletion after email",
+              new Error(updateError.message || "supabase update failed"),
+              {
+                source: "stale-suspended-sweep",
+                instanceId: row.id,
+                userId: row.user_id,
+                tier,
+                failureType: "schedule_write_failed_after_email",
+              },
+            );
+            continue;
+          }
+
+          warnedAndScheduled += 1;
+          byTier[tier] += 1;
+          log.info("stale-suspended-sweep: scheduled instance for deletion", {
             source: "stale-suspended-sweep",
             instanceId: row.id,
             userId: row.user_id,
+            proxmoxNode: row.proxmox_node,
+            proxmoxVmid: row.proxmox_vmid,
+            deletionAt: deletionAt.toISOString(),
             tier,
-            failureType: "schedule_write_failed_after_email",
-          },
-        );
-        continue;
+            graceDays,
+          });
+        } catch (err) {
+          errors += 1;
+          log.error("stale-suspended-sweep: candidate processing threw", err, {
+            source: "stale-suspended-sweep",
+            instanceId: row.id,
+            userId: row.user_id,
+            failureType: "candidate_processing_threw",
+          });
+        }
       }
-
-      warnedAndScheduled += 1;
-      byTier[tier] += 1;
-      log.info("stale-suspended-sweep: scheduled instance for deletion", {
-        source: "stale-suspended-sweep",
-        instanceId: row.id,
-        userId: row.user_id,
-        proxmoxNode: row.proxmox_node,
-        proxmoxVmid: row.proxmox_vmid,
-        deletionAt: deletionAt.toISOString(),
-        tier,
-        graceDays,
-      });
-    } catch (err) {
-      errors += 1;
-      log.error("stale-suspended-sweep: candidate processing threw", err, {
-        source: "stale-suspended-sweep",
-        instanceId: row.id,
-        userId: row.user_id,
-        failureType: "candidate_processing_threw",
-      });
-    }
-  }
+    }),
+  );
 
   return {
     candidates: candidates.length,
@@ -439,55 +459,76 @@ export async function runFinalReminderSweep(): Promise<FinalReminderSweepSummary
   let emailFailed = 0;
   let errors = 0;
 
-  for (const row of rows) {
-    try {
-      const clerkUser = await fetchClerkUser(clerkSecretKey, row.user_id);
-      if (!clerkUser) {
-        skippedNoEmail += 1;
-        continue;
-      }
-      const email = chooseEmail(clerkUser)?.trim().toLowerCase();
-      if (!email) {
-        skippedNoEmail += 1;
-        continue;
-      }
-
-      const deletionAt = new Date(row.scheduled_deletion_at);
-      const deletionDate = formatDeletionDate(deletionAt);
-      const hoursRemaining = Math.max(
-        1,
-        Math.round((deletionAt.getTime() - now) / (60 * 60 * 1000)),
-      );
-
-      const sendResult = await sendAgentDeletionFinalReminderEmail({
-        email,
-        firstName: clerkUser.first_name ?? null,
-        deletionDate,
-        hoursRemaining,
-        idempotencyKey: `agent-deletion-final/${row.id}/${deletionDate}`,
-      });
-
-      if (!sendResult.sent) {
-        emailFailed += 1;
-        continue;
-      }
-      reminded += 1;
-      log.info("final-reminder: sent", {
-        source: "final-reminder-sweep",
-        instanceId: row.id,
-        userId: row.user_id,
-        deletionAt: row.scheduled_deletion_at,
-      });
-    } catch (err) {
-      errors += 1;
-      log.error("final-reminder: candidate processing threw", err, {
-        source: "final-reminder-sweep",
-        instanceId: row.id,
-        userId: row.user_id,
-        failureType: "candidate_processing_threw",
-      });
+  const REMINDER_CONCURRENCY = 6;
+  const clerkUserCache = new Map<string, Promise<ClerkUser | null>>();
+  const getClerkUserCached = (userId: string): Promise<ClerkUser | null> => {
+    let pending = clerkUserCache.get(userId);
+    if (!pending) {
+      pending = fetchClerkUser(clerkSecretKey, userId);
+      clerkUserCache.set(userId, pending);
     }
-  }
+    return pending;
+  };
+
+  let nextIdx = 0;
+  const workerCount = Math.min(REMINDER_CONCURRENCY, rows.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (true) {
+        const idx = nextIdx;
+        nextIdx += 1;
+        if (idx >= rows.length) return;
+        const row = rows[idx];
+        try {
+          const clerkUser = await getClerkUserCached(row.user_id);
+          if (!clerkUser) {
+            skippedNoEmail += 1;
+            continue;
+          }
+          const email = chooseEmail(clerkUser)?.trim().toLowerCase();
+          if (!email) {
+            skippedNoEmail += 1;
+            continue;
+          }
+
+          const deletionAt = new Date(row.scheduled_deletion_at);
+          const deletionDate = formatDeletionDate(deletionAt);
+          const hoursRemaining = Math.max(
+            1,
+            Math.round((deletionAt.getTime() - now) / (60 * 60 * 1000)),
+          );
+
+          const sendResult = await sendAgentDeletionFinalReminderEmail({
+            email,
+            firstName: clerkUser.first_name ?? null,
+            deletionDate,
+            hoursRemaining,
+            idempotencyKey: `agent-deletion-final/${row.id}/${deletionDate}`,
+          });
+
+          if (!sendResult.sent) {
+            emailFailed += 1;
+            continue;
+          }
+          reminded += 1;
+          log.info("final-reminder: sent", {
+            source: "final-reminder-sweep",
+            instanceId: row.id,
+            userId: row.user_id,
+            deletionAt: row.scheduled_deletion_at,
+          });
+        } catch (err) {
+          errors += 1;
+          log.error("final-reminder: candidate processing threw", err, {
+            source: "final-reminder-sweep",
+            instanceId: row.id,
+            userId: row.user_id,
+            failureType: "candidate_processing_threw",
+          });
+        }
+      }
+    }),
+  );
 
   return {
     candidates: rows.length,
