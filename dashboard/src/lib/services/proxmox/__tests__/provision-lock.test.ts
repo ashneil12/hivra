@@ -215,4 +215,57 @@ echo STOLEN
     expect(holderACode).toBe(0);
     expect(existsSync(lockDir)).toBe(false);
   });
+
+  it("maintains mutual exclusion across 10 rapid concurrent stale-lock rounds", async () => {
+    const dead = spawnSync("bash", ["-c", "echo $$"], { encoding: "utf8" });
+    const deadPid = dead.stdout.trim();
+
+    for (let round = 1; round <= 10; round += 1) {
+      const roundDir = path.join(root, `round-${round}`);
+      mkdirSync(roundDir);
+      const lockDir = path.join(roundDir, "provision.lock.d");
+      const traceFile = path.join(roundDir, "trace.log");
+      mkdirSync(lockDir);
+      writeFileSync(path.join(lockDir, "pid"), `${deadPid}\n`);
+      writeFileSync(path.join(lockDir, "owner"), `dead-owner-${round}\n`);
+
+      const prelude = buildProxmoxProvisionLockPrelude({
+        lockDir,
+        deadlineSeconds: 10,
+        missingPidGraceSeconds: 5,
+        staleTtlSeconds: 60,
+        pollIntervalSeconds: 0.01,
+      });
+
+      const workers = [1, 2, 3, 4, 5, 6].map((id) => new Promise<{ id: number; code: number | null; stderr: string }>((resolve) => {
+        const script = `set -euo pipefail
+${prelude}
+printf 'ENTER %s\n' ${id} >> '${traceFile}'
+sleep 0.02
+current_pid="$(cat "$HERMES_PROXMOX_LOCK_DIR/pid" 2>/dev/null || true)"
+current_owner="$(cat "$HERMES_PROXMOX_LOCK_DIR/owner" 2>/dev/null || true)"
+if [ "$current_pid" != "$$" ] || [ "$current_owner" != "$HERMES_PROXMOX_LOCK_OWNER" ]; then
+  echo "LOCK_STOLEN:round=${round}:worker=${id}:pid=$current_pid:owner=$current_owner" >&2
+  exit 77
+fi
+printf 'LEAVE %s\n' ${id} >> '${traceFile}'
+`;
+        const child = spawn("bash", ["-c", script], { stdio: ["ignore", "pipe", "pipe"] });
+        let stderr = "";
+        child.stderr.on("data", (chunk) => { stderr += String(chunk); });
+        child.on("close", (code) => resolve({ id, code, stderr }));
+      }));
+
+      const results = await Promise.all(workers);
+      expect(results).toEqual([1, 2, 3, 4, 5, 6].map((id) => ({ id, code: 0, stderr: "" })));
+
+      const events = readFileSync(traceFile, "utf8").trim().split("\n");
+      expect(events).toHaveLength(12);
+      for (let i = 0; i < events.length; i += 2) {
+        const enterId = events[i].replace("ENTER ", "");
+        expect(events[i + 1]).toBe(`LEAVE ${enterId}`);
+      }
+      expect(existsSync(lockDir)).toBe(false);
+    }
+  }, 30_000);
 });
