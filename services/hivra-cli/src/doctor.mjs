@@ -24,11 +24,47 @@ export async function runDoctor({
 } = {}) {
   const dir = resolveCliDir(cliDir);
   const config = loadCliConfig(dir);
+  const client = config?.url && config?.token ? new HubClient({ cliDir: dir, fetchImpl }) : null;
+
+  // Kick off all independent async network/socket probes concurrently.
+  const hubAuthPromise = client
+    ? client.listCliSessions().then(
+        (data) => ({ ok: true, data }),
+        (err) => ({ ok: false, err }),
+      )
+    : Promise.resolve(null);
+
+  const fleetPromise = client
+    ? client.listAllComputersAndHosts().then(
+        (data) => ({ ok: true, data }),
+        (err) => ({ ok: false, err }),
+      )
+    : Promise.resolve(null);
+
+  const runtimesPromise = probeLocalLlmRuntimes({ fetchImpl });
+  const sessionHealthPromise = checkSessionDaemonHealth({ homeDir, env });
+
+  // Run synchronous local checks while async probes are in flight.
+  const agents = detectCodingAgents({ homeDir, platform, env });
+  const subnetStatus = inspectAgentSubnet({ networkName: DEFAULT_AGENT_NETWORK_NAME, execImpl });
+  const gpu = detectGpuInfo({ platform, execImpl });
+  const tools = detectInstalledTools({ execImpl });
+  const tailnet = detectTailnetStatus({ execImpl });
+  const mutagen = detectMutagen({ execImpl });
+  const policy = readAgentPolicy({ homeDir, env });
+  const sessiondBin = findCompanionBinary("hivra-sessiond", { homeDir, env });
+
+  const [hubAuthRes, fleetRes, runtimes, sessionHealth] = await Promise.all([
+    hubAuthPromise,
+    fleetPromise,
+    runtimesPromise,
+    sessionHealthPromise,
+  ]);
+
   const checks = [];
 
   // 1. CLI login config & Hub auth + active scopes
-  let client = null;
-  if (!config?.url || !config?.token) {
+  if (!client) {
     checks.push({
       id: "hub-auth",
       name: "Hivra Hub authentication",
@@ -36,41 +72,39 @@ export async function runDoctor({
       detail: "Not signed in. No stored Hub URL or personal key found.",
       fix: "Run: hivra login --url https://hivra.cloud",
     });
+  } else if (hubAuthRes?.ok) {
+    const sessionInfo = hubAuthRes.data;
+    const scopes = Array.isArray(sessionInfo?.scopes) ? sessionInfo.scopes : [];
+    const keyCount = Array.isArray(sessionInfo?.sessions) ? sessionInfo.sessions.length : 0;
+    checks.push({
+      id: "hub-auth",
+      name: "Hivra Hub authentication",
+      status: "pass",
+      detail: `Authenticated against ${config.url} (${sessionInfo?.authMethod || "cli_token"}, ${scopes.length || "all"} scopes, ${keyCount} active key(s)).`,
+      fix: null,
+      meta: {
+        hubUrl: config.url,
+        authMethod: sessionInfo?.authMethod ?? null,
+        tokenId: sessionInfo?.tokenId ?? null,
+        scopes,
+        activeKeyCount: keyCount,
+      },
+    });
   } else {
-    client = new HubClient({ cliDir: dir, fetchImpl });
-    try {
-      const sessionInfo = await client.listCliSessions();
-      const scopes = Array.isArray(sessionInfo?.scopes) ? sessionInfo.scopes : [];
-      const keyCount = Array.isArray(sessionInfo?.sessions) ? sessionInfo.sessions.length : 0;
-      checks.push({
-        id: "hub-auth",
-        name: "Hivra Hub authentication",
-        status: "pass",
-        detail: `Authenticated against ${config.url} (${sessionInfo?.authMethod || "cli_token"}, ${scopes.length || "all"} scopes, ${keyCount} active key(s)).`,
-        fix: null,
-        meta: {
-          hubUrl: config.url,
-          authMethod: sessionInfo?.authMethod ?? null,
-          tokenId: sessionInfo?.tokenId ?? null,
-          scopes,
-          activeKeyCount: keyCount,
-        },
-      });
-    } catch (err) {
-      checks.push({
-        id: "hub-auth",
-        name: "Hivra Hub authentication",
-        status: "fail",
-        detail: `Stored key for ${config.url} failed verification: ${err instanceof Error ? err.message : String(err)}`,
-        fix: `Run: hivra login --url ${config.url}`,
-      });
-    }
+    const err = hubAuthRes?.err;
+    checks.push({
+      id: "hub-auth",
+      name: "Hivra Hub authentication",
+      status: "fail",
+      detail: `Stored key for ${config.url} failed verification: ${err instanceof Error ? err.message : String(err)}`,
+      fix: `Run: hivra login --url ${config.url}`,
+    });
   }
 
   // 2. Fleet reachability (cloud computers + paired home hosts)
   if (client) {
-    try {
-      const fleet = await client.listAllComputersAndHosts();
+    if (fleetRes?.ok) {
+      const fleet = fleetRes.data;
       const computers = Array.isArray(fleet?.computers) ? fleet.computers : [];
       const hosts = Array.isArray(fleet?.lanHosts) ? fleet.lanHosts : [];
       const onlineHosts = hosts.filter((h) => h.status === "online");
@@ -89,7 +123,8 @@ export async function runDoctor({
           onlineHosts: onlineHosts.length,
         },
       });
-    } catch (err) {
+    } else {
+      const err = fleetRes?.err;
       checks.push({
         id: "fleet",
         name: "Cloud sandboxes & paired hosts",
@@ -101,7 +136,6 @@ export async function runDoctor({
   }
 
   // 3. Coding-agent MCP wiring
-  const agents = detectCodingAgents({ homeDir, platform, env });
   const detectedAgents = agents.filter((a) => a.detected);
   const configuredAgents = detectedAgents.filter((a) => a.configured);
   const unwired = detectedAgents.filter((a) => !a.configured);
@@ -122,7 +156,6 @@ export async function runDoctor({
   });
 
   // 4. Docker & dedicated agent subnet status
-  const subnetStatus = inspectAgentSubnet({ networkName: DEFAULT_AGENT_NETWORK_NAME, execImpl });
   checks.push({
     id: "agent-subnet",
     name: "Docker & dedicated agent subnet",
@@ -141,11 +174,6 @@ export async function runDoctor({
   });
 
   // 5. Local AI runtimes, GPU & dev CLIs
-  const [runtimes, gpu, tools] = await Promise.all([
-    probeLocalLlmRuntimes({ fetchImpl }),
-    Promise.resolve(detectGpuInfo({ platform, execImpl })),
-    Promise.resolve(detectInstalledTools({ execImpl })),
-  ]);
   const gpuText = gpu ? `${gpu.name}${gpu.vramGb ? ` (${gpu.vramGb} GB)` : ""}` : "no GPU detected";
   const rtText =
     runtimes.length > 0
@@ -161,8 +189,6 @@ export async function runDoctor({
   });
 
   // 6. Tailnet mesh & Mutagen shared-project sync readiness
-  const tailnet = detectTailnetStatus({ execImpl });
-  const mutagen = detectMutagen({ execImpl });
   checks.push({
     id: "mesh-sync",
     name: "Tailnet mesh & Mutagen project sync",
@@ -173,9 +199,6 @@ export async function runDoctor({
   });
 
   // 7. Persistent local terminals & agent permission tier
-  const policy = readAgentPolicy({ homeDir, env });
-  const sessiondBin = findCompanionBinary("hivra-sessiond", { homeDir, env });
-  const sessionHealth = await checkSessionDaemonHealth({ homeDir, env });
   checks.push({
     id: "session-daemon",
     name: "Persistent terminals & attention inbox",

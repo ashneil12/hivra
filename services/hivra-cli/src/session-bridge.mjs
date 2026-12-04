@@ -155,7 +155,7 @@ export async function checkSessionDaemonHealth({
   socketPath,
   homeDir = os.homedir(),
   env = process.env,
-  timeoutMs = 1200,
+  timeoutMs = 400,
 } = {}) {
   const resolvedSocket = socketPath || resolveSessionSocketPath({ homeDir, env });
   if (!fs.existsSync(resolvedSocket)) {
@@ -190,7 +190,7 @@ export async function ensureSessionDaemon({
   timeoutMs = 2500,
 } = {}) {
   const resolvedSocket = socketPath || resolveSessionSocketPath({ homeDir, env });
-  const initial = await checkSessionDaemonHealth({ socketPath: resolvedSocket, homeDir, env, timeoutMs: 800 });
+  const initial = await checkSessionDaemonHealth({ socketPath: resolvedSocket, homeDir, env, timeoutMs: 400 });
   if (initial.running) {
     return { started: false, socketPath: resolvedSocket, health: initial };
   }
@@ -215,10 +215,14 @@ export async function ensureSessionDaemon({
   );
   child.unref();
 
+  const pollSteps = [15, 25, 40, 60, 80];
+  let stepIdx = 0;
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    await new Promise((r) => setTimeout(r, 80));
-    const health = await checkSessionDaemonHealth({ socketPath: resolvedSocket, homeDir, env, timeoutMs: 500 });
+    const delay = pollSteps[Math.min(stepIdx, pollSteps.length - 1)];
+    stepIdx += 1;
+    await new Promise((r) => setTimeout(r, delay));
+    const health = await checkSessionDaemonHealth({ socketPath: resolvedSocket, homeDir, env, timeoutMs: 350 });
     if (health.running) {
       return { started: true, socketPath: resolvedSocket, health };
     }

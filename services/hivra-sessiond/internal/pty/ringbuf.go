@@ -1,25 +1,19 @@
 package pty
 
 import (
-	"bytes"
 	"html"
-	"regexp"
 	"strings"
 	"sync"
 )
 
 const DefaultMaxScrollbackBytes = 64 * 1024 * 1024 // 64 MiB per terminal block
 
-var (
-	ansiOSCRe = regexp.MustCompile("\x1b\\][^\x07\x1b]*(?:\x07|\x1b\\\\)")
-	ansiCSIRe = regexp.MustCompile("\x1b\\[[0-9;?]*[ -/]*[@-~]")
-	ansiEscRe = regexp.MustCompile("\x1b[@-Z\\\\-_]")
-)
-
 type RingBuffer struct {
 	mu   sync.RWMutex
 	max  int
-	data []byte
+	buf  []byte
+	head int
+	size int
 }
 
 func NewRingBuffer(maxBytes int) *RingBuffer {
@@ -30,65 +24,226 @@ func NewRingBuffer(maxBytes int) *RingBuffer {
 }
 
 func (r *RingBuffer) Write(p []byte) (int, error) {
-	if len(p) == 0 {
+	n := len(p)
+	if n == 0 {
 		return 0, nil
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	if len(p) >= r.max {
-		r.data = append(r.data[:0], p[len(p)-r.max:]...)
-		return len(p), nil
+	if n >= r.max {
+		if len(r.buf) != r.max {
+			r.buf = make([]byte, r.max)
+		}
+		copy(r.buf, p[n-r.max:])
+		r.head = 0
+		r.size = r.max
+		return n, nil
 	}
-	if len(r.data)+len(p) > r.max {
-		drop := len(r.data) + len(p) - r.max
-		copy(r.data, r.data[drop:])
-		r.data = r.data[:len(r.data)-drop]
+
+	needed := r.size + n
+	if needed <= r.max && needed > len(r.buf) {
+		nextCap := len(r.buf)
+		if nextCap < 4096 {
+			nextCap = 4096
+		}
+		for nextCap < needed && nextCap < r.max {
+			nextCap *= 2
+		}
+		if nextCap > r.max {
+			nextCap = r.max
+		}
+		nextBuf := make([]byte, nextCap)
+		r.copyChronologicalLocked(nextBuf)
+		r.buf = nextBuf
+		r.head = 0
+	} else if len(r.buf) < r.max && needed > len(r.buf) {
+		nextBuf := make([]byte, r.max)
+		r.copyChronologicalLocked(nextBuf)
+		r.buf = nextBuf
+		r.head = 0
 	}
-	r.data = append(r.data, p...)
-	return len(p), nil
+
+	capLen := len(r.buf)
+	tail := (r.head + r.size) % capLen
+	first := capLen - tail
+	if first >= n {
+		copy(r.buf[tail:], p)
+	} else {
+		copy(r.buf[tail:], p[:first])
+		copy(r.buf[0:], p[first:])
+	}
+
+	if r.size+n <= capLen {
+		r.size += n
+	} else {
+		overflow := r.size + n - capLen
+		r.head = (r.head + overflow) % capLen
+		r.size = capLen
+	}
+	return n, nil
+}
+
+func (r *RingBuffer) copyChronologicalLocked(dst []byte) {
+	if r.size == 0 {
+		return
+	}
+	capLen := len(r.buf)
+	first := capLen - r.head
+	if first >= r.size {
+		copy(dst, r.buf[r.head:r.head+r.size])
+		return
+	}
+	copy(dst, r.buf[r.head:])
+	copy(dst[first:], r.buf[:r.size-first])
 }
 
 func (r *RingBuffer) Bytes() []byte {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	cp := make([]byte, len(r.data))
-	copy(cp, r.data)
+	if r.size == 0 {
+		return nil
+	}
+	cp := make([]byte, r.size)
+	r.copyChronologicalLocked(cp)
 	return cp
+}
+
+// TailLines returns at most the trailing slice covering n+16 newlines so large
+// scrollback buffers avoid copying all 64 MiB for small captures.
+func (r *RingBuffer) TailLines(n int) []byte {
+	if n <= 0 {
+		return r.Bytes()
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if r.size == 0 {
+		return nil
+	}
+	capLen := len(r.buf)
+	targetNewlines := n + 16
+	found := 0
+	scanned := 0
+	pos := (r.head + r.size - 1) % capLen
+	for scanned < r.size {
+		if r.buf[pos] == '\n' {
+			found++
+			if found >= targetNewlines {
+				break
+			}
+		}
+		scanned++
+		pos--
+		if pos < 0 {
+			pos = capLen - 1
+		}
+	}
+	if scanned >= r.size {
+		cp := make([]byte, r.size)
+		r.copyChronologicalLocked(cp)
+		return cp
+	}
+	start := (r.head + r.size - scanned) % capLen
+	out := make([]byte, scanned)
+	first := capLen - start
+	if first >= scanned {
+		copy(out, r.buf[start:start+scanned])
+	} else {
+		copy(out, r.buf[start:])
+		copy(out[first:], r.buf[:scanned-first])
+	}
+	return out
 }
 
 func (r *RingBuffer) Clear() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.data = r.data[:0]
+	r.head = 0
+	r.size = 0
 }
 
 type CaptureOptions struct {
-	Format string // "text" (default), "vt", "html"
+	Format string // "text" (default), "vt"/"ansi", "html"
 	Trim   bool
 	Unwrap bool
 	Lines  int
 }
 
+// StripANSI removes OSC, CSI, and 2-byte ESC sequences in a single linear pass
+// without regex overhead, normalizes CRLF to LF, and resolves CR overwrites.
 func StripANSI(raw []byte) string {
-	s := ansiOSCRe.ReplaceAllString(string(raw), "")
-	s = ansiCSIRe.ReplaceAllString(s, "")
-	s = ansiEscRe.ReplaceAllString(s, "")
-	s = strings.ReplaceAll(s, "\r\n", "\n")
-	lines := strings.Split(s, "\n")
-	for i, line := range lines {
-		if idx := strings.LastIndexByte(line, '\r'); idx >= 0 {
-			lines[i] = line[idx+1:]
+	if len(raw) == 0 {
+		return ""
+	}
+	out := make([]byte, 0, len(raw))
+	const (
+		stNormal = iota
+		stEsc
+		stCSI
+		stOSC
+		stOSCEsc
+	)
+	state := stNormal
+	lineStart := 0
+	for i := 0; i < len(raw); i++ {
+		b := raw[i]
+		switch state {
+		case stNormal:
+			if b == 0x1b {
+				state = stEsc
+			} else if b == '\r' {
+				if i+1 < len(raw) && raw[i+1] == '\n' {
+					continue
+				}
+				out = out[:lineStart]
+			} else if b == '\n' {
+				out = append(out, '\n')
+				lineStart = len(out)
+			} else {
+				out = append(out, b)
+			}
+		case stEsc:
+			switch b {
+			case '[':
+				state = stCSI
+			case ']':
+				state = stOSC
+			default:
+				state = stNormal
+			}
+		case stCSI:
+			if b >= 0x40 && b <= 0x7e {
+				state = stNormal
+			}
+		case stOSC:
+			if b == 0x07 {
+				state = stNormal
+			} else if b == 0x1b {
+				state = stOSCEsc
+			}
+		case stOSCEsc:
+			if b == '\\' {
+				state = stNormal
+			} else if b == ']' {
+				state = stOSC
+			} else {
+				state = stNormal
+			}
 		}
 	}
-	return strings.Join(lines, "\n")
+	return string(out)
 }
 
 func (r *RingBuffer) Capture(opts CaptureOptions) string {
-	raw := r.Bytes()
+	var raw []byte
+	if opts.Lines > 0 && !opts.Unwrap {
+		raw = r.TailLines(opts.Lines)
+	} else {
+		raw = r.Bytes()
+	}
 	switch opts.Format {
-	case "vt":
-		return string(bytes.Clone(raw))
+	case "vt", "ansi":
+		return string(raw)
 	case "html":
 		plain := r.formatText(raw, opts)
 		return "<pre class=\"hivra-terminal-capture\">" + html.EscapeString(plain) + "</pre>"

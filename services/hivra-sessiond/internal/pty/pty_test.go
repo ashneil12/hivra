@@ -36,3 +36,61 @@ func TestStartRealPTYAndCapture(t *testing.T) {
 		t.Fatalf("expected captured output to contain hello-hivra-pty, got %q", captured)
 	}
 }
+
+func TestRingBufferCircularWrap(t *testing.T) {
+	rb := NewRingBuffer(16)
+	_, _ = rb.Write([]byte("0123456789"))
+	_, _ = rb.Write([]byte("abcdef"))
+	if got := string(rb.Bytes()); got != "0123456789abcdef" {
+		t.Fatalf("exact fill mismatch: got %q", got)
+	}
+	_, _ = rb.Write([]byte("GHIJ"))
+	if got := string(rb.Bytes()); got != "456789abcdefGHIJ" {
+		t.Fatalf("wrap mismatch: got %q", got)
+	}
+	_, _ = rb.Write([]byte("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"))
+	if got := string(rb.Bytes()); got != "KLMNOPQRSTUVWXYZ" {
+		t.Fatalf("oversized write mismatch: got %q", got)
+	}
+}
+
+func TestRingBufferTailLinesAndAnsiFormat(t *testing.T) {
+	rb := NewRingBuffer(4096)
+	for i := 0; i < 80; i++ {
+		_, _ = rb.Write([]byte("\x1b[32mline-ok\x1b[0m\r\n"))
+	}
+	_, _ = rb.Write([]byte("\x1b]7501;state=done\x07progress 10%\rprogress 100%\r\n"))
+
+	plain := rb.Capture(CaptureOptions{Format: "text", Lines: 2, Trim: true})
+	if !strings.Contains(plain, "progress 100%") || strings.Contains(plain, "progress 10%") || strings.Contains(plain, "\x1b") {
+		t.Fatalf("unexpected plain capture: %q", plain)
+	}
+	ansi := rb.Capture(CaptureOptions{Format: "ansi", Lines: 2})
+	if !strings.Contains(ansi, "\x1b[32m") {
+		t.Fatalf("expected ansi format to preserve escape sequences, got %q", ansi)
+	}
+}
+
+func BenchmarkRingBufferWriteFull(b *testing.B) {
+	rb := NewRingBuffer(4 * 1024 * 1024)
+	chunk := []byte(strings.Repeat("build output line with ansi \x1b[32mok\x1b[0m\n", 100))
+	for i := 0; i < 1500; i++ {
+		_, _ = rb.Write(chunk)
+	}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_, _ = rb.Write(chunk)
+	}
+}
+
+func BenchmarkCaptureTailLines(b *testing.B) {
+	rb := NewRingBuffer(4 * 1024 * 1024)
+	chunk := []byte(strings.Repeat("build output line with ansi \x1b[32mok\x1b[0m\n", 100))
+	for i := 0; i < 1200; i++ {
+		_, _ = rb.Write(chunk)
+	}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = rb.Capture(CaptureOptions{Format: "text", Lines: 120, Trim: true})
+	}
+}

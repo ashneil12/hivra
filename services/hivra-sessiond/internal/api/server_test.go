@@ -123,4 +123,30 @@ func TestUnixSocketAPIAndSelfDocumentation(t *testing.T) {
 		t.Fatalf("expected 403 for observe-tier block.write, got err=%v status=%v", err, obsResp.StatusCode)
 	}
 	obsResp.Body.Close()
+
+	// Single-RPC session.run with wait=true returns exit_code and output in one call
+	oneShotBody, _ := json.Marshal(CallRequest{
+		Method: "session.run",
+		Params: map[string]any{
+			"session_id":    resMap["session_id"].(string),
+			"command":       []string{"/bin/sh", "-c", "printf 'SINGLE_RPC_OK\n'"},
+			"shell":         "none",
+			"wait":          true,
+			"capture_lines": 50,
+		},
+	})
+	oneResp, err := client.Post("http://hivra/v1/api/call", "application/json", bytes.NewReader(oneShotBody))
+	if err != nil || oneResp.StatusCode != 200 {
+		t.Fatalf("single-RPC session.run wait failed: err=%v resp=%v", err, oneResp)
+	}
+	var oneCR CallResponse
+	_ = json.NewDecoder(oneResp.Body).Decode(&oneCR)
+	oneResp.Body.Close()
+	oneMap := oneCR.Result.(map[string]any)
+	if int(oneMap["exit_code"].(float64)) != 0 {
+		t.Fatalf("expected exit_code 0, got %v", oneMap["exit_code"])
+	}
+	if !strings.Contains(oneMap["output"].(string), "SINGLE_RPC_OK") {
+		t.Fatalf("expected SINGLE_RPC_OK in single-RPC output, got %q", oneMap["output"])
+	}
 }

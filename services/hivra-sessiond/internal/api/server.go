@@ -350,13 +350,23 @@ func (s *Server) dispatch(ctx context.Context, method string, p map[string]any) 
 		if err != nil {
 			return nil, errStatus(err), errCode(err), err
 		}
-		return map[string]any{
+		result := map[string]any{
 			"session_id": view.SessionID,
 			"window_id":  blk.WindowID,
 			"block_id":   blk.ID,
 			"block_ids":  []string{blk.ID},
 			"revision":   view.Revision,
-		}, http.StatusOK, "", nil
+		}
+		if boolParam(p, "wait", false) {
+			exitCode, werr := blk.WaitContext(ctx)
+			if werr != nil {
+				return nil, http.StatusRequestTimeout, "wait_cancelled", werr
+			}
+			lines := intParam(p, "capture_lines", 200)
+			result["exit_code"] = exitCode
+			result["output"] = blk.Capture(pty.CaptureOptions{Format: "text", Trim: true, Lines: lines})
+		}
+		return result, http.StatusOK, "", nil
 
 	case "block.inspect":
 		_, _, blk, err := s.mgr.ResolveBlock(strParam(p, "session_id"), strParam(p, "block_id"))
@@ -889,8 +899,12 @@ func buildMethodDocs() map[string]MethodDoc {
 				"interactive": map[string]any{"type": "boolean"}, "env": map[string]any{"type": "array"},
 				"keep_open": map[string]any{"type": "boolean"}, "focus": map[string]any{"type": "boolean"},
 				"rows": map[string]any{"type": "integer"}, "cols": map[string]any{"type": "integer"},
+				"wait": map[string]any{"type": "boolean"}, "capture_lines": map[string]any{"type": "integer"},
 			}),
-			OutputSchema: objSchema(map[string]any{"block_id": map[string]any{"type": "string"}, "revision": map[string]any{"type": "integer"}}),
+			OutputSchema: objSchema(map[string]any{
+				"block_id": map[string]any{"type": "string"}, "revision": map[string]any{"type": "integer"},
+				"exit_code": map[string]any{"type": "integer"}, "output": map[string]any{"type": "string"},
+			}),
 			RequestExample: map[string]any{"label": "tests", "split": "below", "command": []string{"npm", "test"}},
 		},
 		{
