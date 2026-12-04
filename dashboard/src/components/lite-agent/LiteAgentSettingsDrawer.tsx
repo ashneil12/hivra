@@ -38,11 +38,8 @@ import {
   type DrawerTab,
   type EnsureSandboxResponse,
   type EntitlementSummary,
-  type ScheduleChannel,
-  type ScheduleItem,
-  type WatchItem,
-  type WatchLimits,
 } from "./types";
+import type { CheckinsControls } from "./useLiteAgentWatches";
 import styles from "./LiteAgentApp.module.css";
 
 function CopyRow({ label, value }: { label: string; value: string }) {
@@ -103,19 +100,13 @@ function SetupGuide({
 export function LiteAgentSettingsDrawer({
   agent,
   entitlement,
-  schedules,
-  scheduleUsage,
-  watches,
-  watchLimits,
-  currentSessionId,
+  checkinsControls,
   tab,
   onTabChange,
   prefs,
   onPrefsChange,
   onChange,
   onRefreshAgent,
-  onSchedulesChanged,
-  onWatchesChanged,
   onOpenComputeModal,
   highlightAppSlug,
   onAppsChanged,
@@ -128,19 +119,13 @@ export function LiteAgentSettingsDrawer({
 }: {
   agent: Agent;
   entitlement?: EntitlementSummary;
-  schedules: ScheduleItem[];
-  scheduleUsage: { usedToday: number; dailyLimit: number };
-  watches: WatchItem[];
-  watchLimits: WatchLimits;
-  currentSessionId?: string | null;
+  checkinsControls: CheckinsControls;
   tab: DrawerTab;
   onTabChange: (next: DrawerTab) => void;
   prefs: LiteAgentVisualPrefs;
   onPrefsChange: (next: LiteAgentVisualPrefs) => void;
   onChange: (agent: Agent) => void;
   onRefreshAgent?: () => Promise<void>;
-  onSchedulesChanged: () => Promise<void>;
-  onWatchesChanged: (reloadThread?: boolean) => Promise<void>;
   onOpenComputeModal: () => void;
   highlightAppSlug?: string | null;
   onAppsChanged?: () => void;
@@ -182,6 +167,7 @@ export function LiteAgentSettingsDrawer({
   });
 
   const [openGuide, setOpenGuide] = useState<"telegram" | "whatsapp" | "discord" | "imessage" | null>(null);
+  const { schedules, scheduleUsage, onSchedulesChanged } = checkinsControls;
   const [highlightedScheduleId, setHighlightedScheduleId] = useState<string | null>(null);
 
   const [busy, setBusy] = useState(false);
@@ -318,45 +304,6 @@ export function LiteAgentSettingsDrawer({
       }
       setInstallCommand(payload.data.command);
     }, "Paste the command below on your computer to connect it.");
-
-  const createSchedule = (
-    title: string,
-    prompt: string,
-    intervalMinutes: number,
-    channel: ScheduleChannel,
-  ) =>
-    run(async () => {
-      const created = await liteApi<{ schedule?: ScheduleItem }>("POST", `/agents/${agent.id}/schedules`, {
-        title,
-        prompt,
-        intervalMinutes,
-        channel,
-        ...(currentSessionId ? { originSessionId: currentSessionId } : {}),
-      });
-      await onSchedulesChanged();
-      if (created.schedule?.id) {
-        setHighlightedScheduleId(created.schedule.id);
-      }
-    }, `Added "${title}".`);
-
-  const createWatch = (input: {
-    title: string;
-    what: string;
-    sourceUrl: string;
-    sourceLabel?: string;
-    compareUrl?: string;
-    compareLabel?: string;
-    pingCriteria: string;
-    intervalMinutes: number;
-    channel: ScheduleChannel;
-  }) =>
-    run(async () => {
-      await liteApi<{ watch?: WatchItem }>("POST", `/agents/${agent.id}/watches`, {
-        ...input,
-        ...(currentSessionId ? { originSessionId: currentSessionId } : {}),
-      });
-      await onWatchesChanged();
-    }, `Watching "${input.title}".`);
 
   const homeComputers = (agent.compute?.targets ?? []).filter((t) => t.kind === "home_computer");
 
@@ -1134,8 +1081,7 @@ export function LiteAgentSettingsDrawer({
             agent={agent}
             schedules={schedules}
             scheduleUsage={scheduleUsage}
-            watches={watches}
-            watchLimits={watchLimits}
+            watchControls={checkinsControls}
             busy={busy}
             push={push}
             highlightedScheduleId={highlightedScheduleId}
@@ -1145,10 +1091,7 @@ export function LiteAgentSettingsDrawer({
             onHighlightSchedule={setHighlightedScheduleId}
             onPatch={patch}
             onRun={run}
-            onCreateSchedule={createSchedule}
-            onCreateWatch={createWatch}
             onSchedulesChanged={onSchedulesChanged}
-            onWatchesChanged={onWatchesChanged}
             onRefreshAgent={onRefreshAgent}
             onFeedback={setMessage}
           />

@@ -79,9 +79,9 @@ import {
   saveRailPreference,
   type LiteAgentVisualPrefs,
 } from "./bubble-theme";
+import { useLiteAgentWatches } from "./useLiteAgentWatches";
 import {
   STARTER_PROMPTS,
-  defaultWatchLimitsForTier,
   liteApi,
   type Agent,
   type Allowance,
@@ -90,12 +90,7 @@ import {
   type EnsureSandboxResponse,
   type Me,
   type Message,
-  type MessageAction,
   type MessageAttachment,
-  type ScheduleChannel,
-  type ScheduleItem,
-  type WatchItem,
-  type WatchLimits,
 } from "./types";
 import styles from "./LiteAgentApp.module.css";
 
@@ -104,13 +99,6 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
   const [agent, setAgent] = useState<Agent | null>(null);
   const [allowance, setAllowance] = useState<Allowance | null>(null);
   const [tasks, setTasks] = useState<BackgroundTask[]>([]);
-  const [schedules, setSchedules] = useState<ScheduleItem[]>([]);
-  const [scheduleUsage, setScheduleUsage] = useState({ usedToday: 0, dailyLimit: 3 });
-  const [watches, setWatches] = useState<WatchItem[]>([]);
-  const [watchLimits, setWatchLimits] = useState<WatchLimits>({ maxActive: 1, minIntervalMinutes: 1440 });
-  const [creatingWatchKey, setCreatingWatchKey] = useState<string | null>(null);
-  const [watchActionError, setWatchActionError] = useState<{ key: string; message: string } | null>(null);
-  const [dismissedWatchKeys, setDismissedWatchKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [creating, setCreating] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [drawerTab, setDrawerTab] = useState<DrawerTab | null>(null);
@@ -158,12 +146,10 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
   const managedAttempt = useRef<{ id: string; sessionId: string; content: string } | null>(null);
   const localNewSessionsRef = useRef<Set<string>>(new Set());
   const selectSeqRef = useRef(0);
-  const schedulesSeqRef = useRef(0);
-  const watchesSeqRef = useRef(0);
-  const acceptingWatchRef = useRef(false);
-  const entitlementTierRef = useRef<Me["entitlement"] | undefined>(undefined);
   const mountedRef = useRef(true);
   const activeContextRef = useRef<{ agentId: string | null; sessionId: string | null }>({ agentId: null, sessionId: null });
+  const watchState = useLiteAgentWatches({ mountedRef, activeContextRef, localNewSessionsRef, setMessages, setChatError });
+  const { loadAll: loadCheckins, resetAll: resetCheckins, syncEntitlementTier } = watchState;
   const composerEpochRef = useRef(0);
   const draftRef = useRef("");
   const pendingAttachmentsRef = useRef<MessageAttachment[]>([]);
@@ -232,33 +218,6 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
     );
   }, []);
 
-  const loadSchedules = useCallback(async (id: string) => {
-    const seq = ++schedulesSeqRef.current;
-    try {
-      const data = await liteApi<{ schedules: ScheduleItem[]; usedToday: number; dailyLimit: number }>("GET", `/agents/${id}/schedules`);
-      if (!mountedRef.current || seq !== schedulesSeqRef.current || activeContextRef.current.agentId !== id) return;
-      setSchedules(data.schedules);
-      setScheduleUsage({ usedToday: data.usedToday, dailyLimit: data.dailyLimit });
-    } catch {
-      if (!mountedRef.current || seq !== schedulesSeqRef.current || activeContextRef.current.agentId !== id) return;
-      setSchedules([]);
-    }
-  }, []);
-
-  const loadWatches = useCallback(async (id: string) => {
-    const seq = ++watchesSeqRef.current;
-    try {
-      const data = await liteApi<{ watches: WatchItem[]; limits?: WatchLimits }>("GET", `/agents/${id}/watches`);
-      if (!mountedRef.current || seq !== watchesSeqRef.current || activeContextRef.current.agentId !== id) return;
-      setWatches(Array.isArray(data.watches) ? data.watches : []);
-      setWatchLimits(data.limits ?? defaultWatchLimitsForTier(entitlementTierRef.current?.tier));
-    } catch {
-      if (!mountedRef.current || seq !== watchesSeqRef.current || activeContextRef.current.agentId !== id) return;
-      setWatches([]);
-      setWatchLimits(defaultWatchLimitsForTier(entitlementTierRef.current?.tier));
-    }
-  }, []);
-
   const selectAgent = useCallback(
     async (id: string) => {
       const seq = ++selectSeqRef.current;
@@ -275,18 +234,11 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
           voiceEndCallRef.current();
           localNewSessionsRef.current.clear();
           composerEpochRef.current += 1;
-          schedulesSeqRef.current += 1;
-          watchesSeqRef.current += 1;
-          acceptingWatchRef.current = false;
           setMessages([]);
           setDraft("");
           setPendingAttachments([]);
           setInference("");
-          setSchedules([]);
-          setWatches([]);
-          setCreatingWatchKey(null);
-          setWatchActionError(null);
-          setDismissedWatchKeys(new Set());
+          resetCheckins();
         }
         const nextSessionId = full.sessions[0]?.id ?? null;
         activeContextRef.current = { agentId: full.id, sessionId: nextSessionId };
@@ -297,8 +249,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
         setCreating(false);
         const [taskResult] = await Promise.all([
           liteApi<{ tasks: BackgroundTask[] }>("GET", `/agents/${id}/tasks`).catch(() => ({ tasks: [] as BackgroundTask[] })),
-          loadSchedules(id),
-          loadWatches(id),
+          loadCheckins(id),
         ]);
         if (seq !== selectSeqRef.current) return;
         setTasks(taskResult.tasks);
@@ -307,7 +258,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
         setChatError((e as Error).message);
       }
     },
-    [loadSchedules, loadWatches],
+    [loadCheckins, resetCheckins],
   );
 
   const load = useCallback(
@@ -315,10 +266,9 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
       setLoadError(null);
       try {
         const data = await liteApi<Me>("GET", "/me");
-        entitlementTierRef.current = data.entitlement;
         setMe(data);
         setAllowance(data.allowance);
-        setWatchLimits(defaultWatchLimitsForTier(data.entitlement?.tier));
+        syncEntitlementTier(data.entitlement);
         const target = (preferredAgentId && data.agents.find((a) => a.id === preferredAgentId)) || data.agents[0];
         if (target) {
           await selectAgent(target.id);
@@ -327,14 +277,13 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
           setSessionId(null);
           setMessages([]);
           setTasks([]);
-          setSchedules([]);
-          setWatches([]);
+          resetCheckins();
         }
       } catch (e) {
         setLoadError((e as Error).message);
       }
     },
-    [selectAgent],
+    [resetCheckins, selectAgent, syncEntitlementTier],
   );
 
   useEffect(() => {
@@ -926,8 +875,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
         await refreshAgent();
         const [nextTasksRes] = await Promise.all([
           liteApi<{ tasks: BackgroundTask[] }>("GET", `/agents/${startAgentId}/tasks`).catch(() => null),
-          loadWatches(startAgentId),
-          loadSchedules(startAgentId),
+          loadCheckins(startAgentId),
         ]);
         if (nextTasksRes && activeContextRef.current.agentId === startAgentId) {
           setTasks(nextTasksRes.tasks);
@@ -1068,8 +1016,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
           setDraft("");
           setPendingAttachments([]);
           setTasks([]);
-          setSchedules([]);
-          setWatches([]);
+          resetCheckins();
           setAgent(created);
           setSessionId(firstSessionId);
           setSessionFetchTick((t) => t + 1);
@@ -1083,8 +1030,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
           void liteApi<{ agent: Agent }>("GET", `/agents/${created.id}`)
             .then(({ agent: enriched }) => syncAgentSummary(enriched))
             .catch(() => {});
-          void loadSchedules(created.id);
-          void loadWatches(created.id);
+          void loadCheckins(created.id);
         }}
       />
     );
@@ -1092,8 +1038,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
 
   const accentSpec = resolveBubbleAccent(prefs.accent);
   const activeTasks = tasks.filter((t) => t.status === "queued" || t.status === "running" || t.status === "awaiting_approval");
-  const activeWatchesCount = watches.filter((w) => w.enabled).length;
-  const enabledSchedulesCount = schedules.filter((s) => s.enabled).length + activeWatchesCount;
+  const enabledSchedulesCount = watchState.enabledCount;
   const connectedChannels = [
     agent.channels?.telegramConnected && "Telegram",
     agent.channels?.whatsappConnected && "WhatsApp",
@@ -1104,54 +1049,6 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
   const onlineTargets = allTargets.filter((t) => t.online);
   const hasAnyComputer = allTargets.length > 0;
   const atAgentLimit = me.agents.length >= me.limits.maxAgents;
-
-  const defaultWatchChannel: ScheduleChannel = agent.channels?.telegramConnected
-    ? "telegram"
-    : agent.channels?.whatsappConnected
-      ? "whatsapp"
-      : agent.channels?.discordConnected
-        ? "discord"
-        : "web";
-
-  const handleAcceptSuggestedWatch = async (
-    action: Extract<MessageAction, { type: "suggest_watch" }>,
-    key: string,
-  ) => {
-    if (!agent || acceptingWatchRef.current) return;
-    acceptingWatchRef.current = true;
-    const targetAgentId = agent.id;
-    const targetSessionId = sessionId;
-    setCreatingWatchKey(key);
-    setWatchActionError(null);
-    setChatError(null);
-    try {
-      const interval = Math.max(watchLimits.minIntervalMinutes, action.intervalMinutes ?? 1440);
-      await liteApi<{ watch: WatchItem }>("POST", `/agents/${targetAgentId}/watches`, {
-        title: action.title,
-        what: action.what,
-        sourceUrl: action.sourceUrl,
-        ...(action.sourceLabel ? { sourceLabel: action.sourceLabel } : {}),
-        ...(action.compareUrl ? { compareUrl: action.compareUrl } : {}),
-        ...(action.compareLabel ? { compareLabel: action.compareLabel } : {}),
-        pingCriteria: action.pingCriteria,
-        intervalMinutes: interval,
-        channel: defaultWatchChannel,
-        ...(targetSessionId ? { originSessionId: targetSessionId } : {}),
-      });
-      if (mountedRef.current && activeContextRef.current.agentId === targetAgentId) {
-        await loadWatches(targetAgentId);
-      }
-    } catch (e) {
-      if (mountedRef.current && activeContextRef.current.agentId === targetAgentId) {
-        setWatchActionError({ key, message: (e as Error).message });
-      }
-    } finally {
-      acceptingWatchRef.current = false;
-      if (mountedRef.current && activeContextRef.current.agentId === targetAgentId) {
-        setCreatingWatchKey(null);
-      }
-    }
-  };
 
   const openDrawer = (tab: DrawerTab, options?: { keepHighlight?: boolean }) => {
     setHeaderMenuOpen(false);
@@ -1514,21 +1411,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
                     onConnectChannel={(ch) => {
                       openDrawer(ch === "push" ? "checkins" : "channels");
                     }}
-                    activeWatches={watches}
-                    watchLimits={watchLimits}
-                    defaultWatchChannel={defaultWatchChannel}
-                    creatingWatchKey={creatingWatchKey}
-                    watchActionError={watchActionError}
-                    dismissedWatchKeys={dismissedWatchKeys}
-                    onAcceptWatch={(action, key) => void handleAcceptSuggestedWatch(action, key)}
-                    onDismissWatch={(key) => {
-                      setDismissedWatchKeys((prev) => {
-                        const next = new Set(prev);
-                        next.add(key);
-                        return next;
-                      });
-                    }}
-                    onManageWatches={() => openDrawer("checkins")}
+                    {...watchState.buildCardProps(agent, sessionId, () => openDrawer("checkins"))}
                     onBubbleRevealed={scrollToEndIfPinned}
                     onOpenImage={setLightboxImage}
                   />
@@ -1843,38 +1726,13 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
           key={`drawer-${agent.id}`}
           agent={agent}
           entitlement={me.entitlement}
-          schedules={schedules}
-          scheduleUsage={scheduleUsage}
-          watches={watches}
-          watchLimits={watchLimits}
-          currentSessionId={sessionId}
+          checkinsControls={watchState.buildControls(agent.id, sessionId)}
           tab={drawerTab}
           onTabChange={setDrawerTab}
           prefs={prefs}
           onPrefsChange={updatePrefs}
           onChange={syncAgentSummary}
           onRefreshAgent={refreshAgent}
-          onSchedulesChanged={() => loadSchedules(agent.id)}
-          onWatchesChanged={async (reloadThread?: boolean) => {
-            const currentAgentId = agent.id;
-            const currentSess = activeContextRef.current.sessionId;
-            await loadWatches(currentAgentId);
-            if (reloadThread && currentSess) {
-              localNewSessionsRef.current.delete(currentSess);
-              const refreshed = await liteApi<{ messages: Message[] }>(
-                "GET",
-                `/agents/${currentAgentId}/sessions/${currentSess}`,
-              ).catch(() => null);
-              if (
-                refreshed &&
-                mountedRef.current &&
-                activeContextRef.current.agentId === currentAgentId &&
-                activeContextRef.current.sessionId === currentSess
-              ) {
-                setMessages((prev) => mergePolledMessages(prev, refreshed.messages));
-              }
-            }
-          }}
           onOpenComputeModal={openComputeModal}
           highlightAppSlug={highlightAppSlug}
           onAppsChanged={() => {
