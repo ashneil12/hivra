@@ -8,7 +8,7 @@ import path from "node:path";
 import { scrubSecretsFromText } from "../../hivra-agent-link/src/capture-hook.mjs";
 import { getAccessToken } from "../../hivra-agent-link/src/gateway-client.mjs";
 import { loadConfig as loadBrainConfig, resolveStateDir as resolveBrainStateDir } from "../../hivra-agent-link/src/key-store.mjs";
-import { stripTrailingSlashes } from "./config.mjs";
+import { isFeatureEnabled, stripTrailingSlashes } from "./config.mjs";
 import { readAgentPolicy } from "./session-bridge.mjs";
 
 export const MAX_HOP_DEPTH = 3;
@@ -392,6 +392,7 @@ export class LocalMeshStore {
 
 export async function startMeshDaemon({
   socketPath = resolveMeshSocketPath(),
+  cliDir,
   brainStateDir,
   homeDir = os.homedir(),
   env = process.env,
@@ -616,6 +617,14 @@ export async function startMeshDaemon({
         });
       }
 
+      if (req.method === "POST" && pathname === "/v1/shutdown") {
+        sendJson(res, 200, { ok: true, stopping: true, pid: process.pid });
+        setImmediate(() => {
+          stopDaemon().catch(() => {});
+        });
+        return;
+      }
+
       if (req.method === "GET" && pathname === "/v1/peers") {
         if (parsedUrl.searchParams.get("refresh") === "1") {
           await syncWithCloudBridge().catch(() => {});
@@ -732,6 +741,12 @@ export async function startMeshDaemon({
         }
 
         if (body.wake) {
+          if (!isFeatureEnabled("peer-wake", cliDir)) {
+            return sendJson(res, 403, {
+              error: "peer_wake_disabled: enable with `hivra features enable peer-wake`",
+              code: "peer_wake_disabled",
+            });
+          }
           const timeoutMs = Math.max(5000, Math.min(Number(body.timeout_ms) || 45_000, 120_000));
           const wakeRes = await runLocalPeerWake(target, envelope, timeoutMs);
           if (wakeRes.woken) {
@@ -812,27 +827,32 @@ export async function startMeshDaemon({
     }
   }
 
+  let stopped = false;
+  async function stopDaemon() {
+    if (stopped) return;
+    stopped = true;
+    if (syncTimer) clearInterval(syncTimer);
+    await new Promise((resolve) => server.close(() => resolve()));
+    if (isWindows && fs.existsSync(tcpDiscoveryPath)) {
+      try {
+        fs.unlinkSync(tcpDiscoveryPath);
+      } catch {
+        // Ignore cleanup error.
+      }
+    } else if (!isWindows && fs.existsSync(socketPath)) {
+      try {
+        fs.unlinkSync(socketPath);
+      } catch {
+        // Ignore cleanup error.
+      }
+    }
+  }
+
   return {
     server,
     store,
     socketPath,
     syncWithCloudBridge,
-    async stop() {
-      if (syncTimer) clearInterval(syncTimer);
-      await new Promise((resolve) => server.close(() => resolve()));
-      if (isWindows && fs.existsSync(tcpDiscoveryPath)) {
-        try {
-          fs.unlinkSync(tcpDiscoveryPath);
-        } catch {
-          // Ignore cleanup error.
-        }
-      } else if (!isWindows && fs.existsSync(socketPath)) {
-        try {
-          fs.unlinkSync(socketPath);
-        } catch {
-          // Ignore cleanup error.
-        }
-      }
-    },
+    stop: stopDaemon,
   };
 }

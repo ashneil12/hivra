@@ -13,6 +13,7 @@ import {
   deriveLocalPeerId,
   detectGitBranchSafe,
   listPeers,
+  meshHttpRequest,
   readPeerInbox,
   reportPresence,
   runAgentHook,
@@ -584,6 +585,195 @@ test("Pass-4: Claude Desktop detection, multi-player same-repo sessions, broadca
     assert.equal(bc.delivered[0].peer_id, p1Id);
   } finally {
     await daemon.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("features enable/disable/reset, hook uninstall, zero-MCP toggle, mesh lifecycle, peer-wake guard, cli shim, doctor & uninstall", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-pass5-"));
+  const cliDir = path.join(tmpDir, ".hivra");
+  const socketPath = path.join(tmpDir, "mesh.sock");
+  const claudeDir = path.join(tmpDir, ".claude");
+  const codexDir = path.join(tmpDir, ".codex");
+  fs.mkdirSync(claudeDir, { recursive: true });
+  fs.mkdirSync(codexDir, { recursive: true });
+
+  // Seed a non-Hivra user hook to verify uninstallAgentHooks preserves it
+  fs.writeFileSync(
+    path.join(claudeDir, "settings.json"),
+    JSON.stringify({
+      theme: "dark",
+      hooks: {
+        SessionStart: [{ hooks: [{ type: "command", command: "echo user-custom-hook" }] }],
+      },
+    }),
+    "utf8",
+  );
+  fs.writeFileSync(path.join(tmpDir, ".claude.json"), JSON.stringify({ mcpServers: { other: { command: "echo" } } }), "utf8");
+  fs.writeFileSync(path.join(codexDir, "config.toml"), 'model = "gpt-5"\n', "utf8");
+
+  const run = async (args) => {
+    let out = "";
+    let err = "";
+    const code = await runCli(args, {
+      cliDir,
+      homeDir: tmpDir,
+      stdout: { write: (s) => { out += s; } },
+      stderr: { write: (s) => { err += s; } },
+    });
+    return { code, out, err, json: out.trim().startsWith("{") ? JSON.parse(out) : null };
+  };
+
+  let daemon = null;
+  try {
+    // 1. Version & -h flags work cleanly
+    const ver = await run(["--version", "--json"]);
+    assert.equal(ver.code, 0);
+    assert.ok(typeof ver.json?.version === "string" && ver.json.version.length > 0);
+
+    const helpRes = await run(["-h"]);
+    assert.equal(helpRes.code, 0);
+    assert.ok(helpRes.out.includes("hivra features"));
+    assert.ok(helpRes.out.includes("hivra cli"));
+    assert.ok(helpRes.out.includes("hivra mesh"));
+
+    // 2. Setup wires MCP + hooks + persists features.json
+    const setupRes = await run(["setup", "--socket", socketPath, "--no-mesh", "--json"]);
+    assert.equal(setupRes.code, 0);
+    const claudeSettingsAfterSetup = JSON.parse(fs.readFileSync(path.join(claudeDir, "settings.json"), "utf8"));
+    assert.ok(
+      claudeSettingsAfterSetup.hooks.SessionStart.some((e) =>
+        e.hooks?.some((h) => h.command.startsWith("hivra hook ")),
+      ),
+    );
+    assert.ok(
+      claudeSettingsAfterSetup.hooks.SessionStart.some((e) =>
+        e.hooks?.some((h) => h.command === "echo user-custom-hook"),
+      ),
+    );
+
+    // 3. Disabling mcp-server removes MCP config but keeps hooks intact (pure zero-MCP mode)
+    const disableMcp = await run(["features", "disable", "mcp-server", "--socket", socketPath, "--json"]);
+    assert.equal(disableMcp.code, 0);
+    assert.equal(disableMcp.json.enabled, false);
+    const claudeJsonAfter = JSON.parse(fs.readFileSync(path.join(tmpDir, ".claude.json"), "utf8"));
+    assert.equal(claudeJsonAfter.mcpServers.hivra, undefined);
+    assert.ok(claudeJsonAfter.mcpServers.other);
+    const settingsStillHasHooks = JSON.parse(fs.readFileSync(path.join(claudeDir, "settings.json"), "utf8"));
+    assert.ok(
+      settingsStillHasHooks.hooks.SessionStart.some((e) =>
+        e.hooks?.some((h) => h.command.startsWith("hivra hook ")),
+      ),
+    );
+
+    // 4. Disabling agent-hooks removes ONLY Hivra hooks while preserving user hooks, and runAgentHook no-ops
+    const disableHooks = await run(["features", "disable", "agent-hooks", "--socket", socketPath, "--json"]);
+    assert.equal(disableHooks.code, 0);
+    const settingsAfterDisableHooks = JSON.parse(fs.readFileSync(path.join(claudeDir, "settings.json"), "utf8"));
+    assert.equal(settingsAfterDisableHooks.theme, "dark");
+    assert.equal(
+      settingsAfterDisableHooks.hooks.SessionStart.some((e) =>
+        e.hooks?.some((h) => h.command.startsWith("hivra hook ")),
+      ),
+      false,
+    );
+    assert.ok(
+      settingsAfterDisableHooks.hooks.SessionStart.some((e) =>
+        e.hooks?.some((h) => h.command === "echo user-custom-hook"),
+      ),
+    );
+    const hookNoop = await runAgentHook({
+      runtime: "claude",
+      event: "session-start",
+      cwd: tmpDir,
+      homeDir: tmpDir,
+      cliDir,
+      socketPath,
+    });
+    assert.equal(hookNoop.emitted, false);
+    assert.equal(hookNoop.disabled, "agent-hooks");
+
+    // Re-enable hooks restores them
+    const enableHooks = await run(["features", "enable", "agent-hooks", "--socket", socketPath, "--json"]);
+    assert.equal(enableHooks.code, 0);
+    const settingsRestored = JSON.parse(fs.readFileSync(path.join(claudeDir, "settings.json"), "utf8"));
+    assert.ok(
+      settingsRestored.hooks.SessionStart.some((e) =>
+        e.hooks?.some((h) => h.command.startsWith("hivra hook ")),
+      ),
+    );
+
+    // 5. Disabling shared-memory blocks hivra mem brief but allows hivra mem status
+    await run(["features", "disable", "shared-memory", "--socket", socketPath, "--json"]);
+    const memBlocked = await run(["mem", "brief", "--json"]);
+    assert.equal(memBlocked.code, 1);
+    assert.equal(memBlocked.json.disabled, "shared-memory");
+    const memStatus = await run(["mem", "status", "--json"]);
+    assert.equal(memStatus.code, 0);
+    assert.equal(memStatus.json.data.featureEnabled, false);
+
+    // 6. Disabling cloud-move blocks hivra move cloud but allows hivra move status
+    await run(["features", "disable", "cloud-move", "--socket", socketPath, "--json"]);
+    const moveBlocked = await run(["move", "cloud", "--json"]);
+    assert.equal(moveBlocked.code, 1);
+    assert.equal(moveBlocked.json.disabled, "cloud-move");
+    const moveStatus = await run(["move", "status", "--json"]);
+    assert.equal(moveStatus.code, 0);
+
+    // 7. Start mesh daemon, test peer-wake disable (403 peer_wake_disabled), then stop via disabling agent-mesh
+    await run(["features", "enable", "agent-mesh", "--socket", socketPath, "--dry-run", "--json"]);
+    daemon = await startMeshDaemon({ socketPath, cliDir, homeDir: tmpDir, enableCloudBridge: false });
+    daemon.store.upsertPresence({ peer_id: "local:codex:app", runtime: "codex", state: "idle" });
+
+    await run(["features", "disable", "peer-wake", "--socket", socketPath, "--json"]);
+    const wakeRes = await meshHttpRequest({
+      socketPath,
+      method: "POST",
+      reqPath: "/v1/ask",
+      body: { from_peer_id: "local:claude:app", to_peer_id: "local:codex:app", body: "ping", wake: true },
+    });
+    assert.equal(wakeRes.status, 403);
+    assert.equal(wakeRes.body.code, "peer_wake_disabled");
+
+    // mesh status reports running; disabling agent-mesh shuts daemon down cleanly and blocks hivra peer ls
+    const meshStat = await run(["mesh", "status", "--socket", socketPath, "--json"]);
+    assert.equal(meshStat.code, 0);
+    assert.equal(meshStat.json.running, true);
+
+    const disableMesh = await run(["features", "disable", "agent-mesh", "--socket", socketPath, "--json"]);
+    assert.equal(disableMesh.code, 0);
+    const meshAfterStop = await run(["mesh", "status", "--socket", socketPath, "--json"]);
+    assert.equal(meshAfterStop.json.running, false);
+    const peerBlocked = await run(["peer", "ls", "--socket", socketPath, "--json"]);
+    assert.equal(peerBlocked.code, 1);
+    assert.equal(peerBlocked.json.disabled, "agent-mesh");
+
+    // 8. Standalone CLI shim install & uninstall
+    const binDir = path.join(tmpDir, "bin");
+    const cliInstall = await run(["cli", "install", "--dir", binDir, "--json"]);
+    assert.equal(cliInstall.code, 0);
+    assert.ok(fs.existsSync(cliInstall.json.shimPath));
+    const cliUninstall = await run(["cli", "uninstall", "--dir", binDir, "--json"]);
+    assert.equal(cliUninstall.code, 0);
+    assert.equal(cliUninstall.json.removed, true);
+    assert.equal(fs.existsSync(cliInstall.json.shimPath), false);
+
+    // 9. Doctor includes new cli-install, shared-memory, and agent-mesh-and-hooks checks
+    const doc = await run(["doctor", "--json"]);
+    const checkIds = (doc.json?.checks || []).map((c) => c.id);
+    assert.ok(checkIds.includes("cli-install"));
+    assert.ok(checkIds.includes("shared-memory"));
+    assert.ok(checkIds.includes("agent-mesh-and-hooks"));
+
+    // 10. hivra uninstall --keep-auth removes hooks & MCP while preserving cli.json
+    fs.mkdirSync(cliDir, { recursive: true });
+    fs.writeFileSync(path.join(cliDir, "cli.json"), JSON.stringify({ url: "https://hivra.cloud", token: "hvu_test" }), "utf8");
+    const uninst = await run(["uninstall", "--keep-auth", "--socket", socketPath, "--json"]);
+    assert.equal(uninst.code, 0);
+    assert.equal(uninst.json.authRemoved, false);
+    assert.ok(fs.existsSync(path.join(cliDir, "cli.json")));
+  } finally {
+    if (daemon) await daemon.stop().catch(() => {});
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

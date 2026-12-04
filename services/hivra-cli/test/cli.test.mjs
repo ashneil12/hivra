@@ -1932,7 +1932,7 @@ test("Rich 1-call hivra_guide, single-RPC hivra_session_run(wait:true), and para
     assert.ok(maxInFlight >= 2, `expected parallel probes, saw maxInFlight=${maxInFlight}`);
     assert.deepEqual(
       report.checks.map((c) => c.id),
-      ["hub-auth", "fleet", "coding-agents", "agent-subnet", "local-ai", "mesh-sync", "session-daemon"],
+      ["hub-auth", "fleet", "coding-agents", "agent-subnet", "local-ai", "mesh-sync", "session-daemon", "cli-install", "shared-memory", "agent-mesh-and-hooks"],
     );
   } finally {
     rmSync(dir, { recursive: true, force: true });

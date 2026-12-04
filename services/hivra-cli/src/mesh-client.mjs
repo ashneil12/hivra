@@ -7,6 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { runCaptureHook } from "../../hivra-agent-link/src/capture-hook.mjs";
+import { loadFeatures } from "./config.mjs";
 import { getMemoryBriefSafe, getSharedMemoryLocalStatus } from "./memory-bridge.mjs";
 import {
   formatUntrustedPeerEnvelope,
@@ -112,6 +113,47 @@ export async function ensureMeshDaemon({
     await new Promise((r) => setTimeout(r, 60));
   }
   return { started: false, socketPath, warning: "Mesh daemon did not become healthy in time" };
+}
+
+export async function stopMeshDaemon({
+  socketPath = resolveMeshSocketPath(),
+  timeoutMs = 1500,
+} = {}) {
+  const tcpDiscoveryPath = `${socketPath}.json`;
+  const existed = fs.existsSync(socketPath) || fs.existsSync(tcpDiscoveryPath);
+  if (!existed) {
+    return { stopped: false, alreadyStopped: true, socketPath };
+  }
+  try {
+    await meshHttpRequest({
+      socketPath,
+      method: "POST",
+      reqPath: "/v1/shutdown",
+      body: {},
+      timeoutMs: Math.min(timeoutMs, 800),
+    });
+  } catch {
+    // Daemon may already be dead with a stale socket/discovery file.
+  }
+
+  const deadline = Date.now() + Math.min(timeoutMs, 600);
+  while (Date.now() < deadline) {
+    if (!fs.existsSync(socketPath) && !fs.existsSync(tcpDiscoveryPath)) {
+      return { stopped: true, alreadyStopped: false, socketPath };
+    }
+    await new Promise((r) => setTimeout(r, 40));
+  }
+
+  for (const stale of [socketPath, tcpDiscoveryPath]) {
+    if (fs.existsSync(stale)) {
+      try {
+        fs.unlinkSync(stale);
+      } catch {
+        // Ignore cleanup error.
+      }
+    }
+  }
+  return { stopped: true, alreadyStopped: false, socketPath };
 }
 
 /**
@@ -352,6 +394,7 @@ export async function runAgentHook({
   stdinPayload = {},
   cwd = process.cwd(),
   homeDir = os.homedir(),
+  cliDir,
   env = process.env,
   socketPath = resolveMeshSocketPath({ homeDir, env }),
   brainStateDir,
@@ -359,6 +402,10 @@ export async function runAgentHook({
 } = {}) {
   if (env?.HIVRA_CAPTURE_HOOK_SKIP === "1") {
     return { emitted: false, additionalContext: null };
+  }
+  const features = loadFeatures(cliDir);
+  if (!features["agent-hooks"]) {
+    return { emitted: false, disabled: "agent-hooks", additionalContext: null };
   }
 
   const normalizedRuntime = runtime === "claude" ? "claude-code" : String(runtime || "custom").toLowerCase();
@@ -385,14 +432,25 @@ export async function runAgentHook({
       ? stdinPayload.prompt.trim().slice(0, 120)
       : `${normalizedRuntime} (${event})`;
 
+  const meshEnabled = Boolean(features["agent-mesh"]);
+  const memoryEnabled = Boolean(features["shared-memory"]);
+  const moveEnabled = Boolean(features["cloud-move"]);
+  const wakeEnabled = Boolean(features["peer-wake"]);
+
   // Auto-start local mesh on session-start if laptop rebooted (skip when disabled)
-  if (event === "session-start" && env?.HIVRA_MESH_NO_AUTOSTART !== "1") {
+  if (meshEnabled && event === "session-start" && env?.HIVRA_MESH_NO_AUTOSTART !== "1") {
     if (!(await isMeshDaemonHealthy({ socketPath, timeoutMs: 80 }))) {
       await ensureMeshDaemon({ socketPath, env, waitMs: 300 }).catch(() => {});
     }
   }
 
-  const wantsInbox = ["session-start", "prompt", "working", "done"].includes(event);
+  const wantsInbox = meshEnabled && ["session-start", "prompt", "working", "done"].includes(event);
+  const capabilities = [
+    ...(memoryEnabled ? ["memory"] : []),
+    ...(meshEnabled ? ["mesh_inbox"] : []),
+    ...(meshEnabled && wakeEnabled ? ["mesh_wake"] : []),
+    ...(moveEnabled ? ["move_cloud"] : []),
+  ];
   const presencePayload = {
     peer_id: peerId,
     runtime: normalizedRuntime,
@@ -403,25 +461,27 @@ export async function runAgentHook({
     session_ref: sessionRef,
     state,
     summary,
-    capabilities: ["memory", "mesh_inbox", "mesh_wake", "move_cloud"],
+    capabilities,
   };
 
   // Single 1-RPC /v1/hook-tick (presence + inbox + sibling peers) in parallel with memory_brief on session-start
   const [tickRes, brief] = await Promise.all([
-    meshHttpRequest({
-      socketPath,
-      method: "POST",
-      reqPath: "/v1/hook-tick",
-      body: {
-        presence: presencePayload,
-        ack: wantsInbox,
-        include_peers: event === "session-start",
-      },
-      timeoutMs: 120,
-    })
-      .then((r) => (r.status === 200 ? r.body : null))
-      .catch(() => null),
-    event === "session-start"
+    meshEnabled
+      ? meshHttpRequest({
+          socketPath,
+          method: "POST",
+          reqPath: "/v1/hook-tick",
+          body: {
+            presence: presencePayload,
+            ack: wantsInbox,
+            include_peers: event === "session-start",
+          },
+          timeoutMs: 120,
+        })
+          .then((r) => (r.status === 200 ? r.body : null))
+          .catch(() => null)
+      : Promise.resolve(null),
+    memoryEnabled && event === "session-start"
       ? getMemoryBriefSafe({ brainStateDir, timeoutMs: 2500, fetchImpl })
       : Promise.resolve(null),
   ]);
@@ -429,9 +489,9 @@ export async function runAgentHook({
   const contextParts = [];
   if (brief) contextParts.push(brief);
   if (event === "session-start") {
-    const delegation = readDelegationBanner(homeDir);
+    const delegation = moveEnabled ? readDelegationBanner(homeDir) : null;
     if (delegation) contextParts.push(delegation);
-    const siblings = Array.isArray(tickRes?.siblings) ? tickRes.siblings : [];
+    const siblings = meshEnabled && Array.isArray(tickRes?.siblings) ? tickRes.siblings : [];
     if (siblings.length > 0) {
       const lines = [
         "[HIVRA ONLINE AGENTS]",
@@ -447,7 +507,7 @@ export async function runAgentHook({
   }
 
   // Passive local -> cloud Shared Memory learning capture on Stop
-  if (event === "done" && stdinPayload && typeof stdinPayload === "object" && Object.keys(stdinPayload).length > 0) {
+  if (memoryEnabled && event === "done" && stdinPayload && typeof stdinPayload === "object" && Object.keys(stdinPayload).length > 0) {
     const memStatus = getSharedMemoryLocalStatus({ brainStateDir });
     if (memStatus.enrolled) {
       await runCaptureHook({

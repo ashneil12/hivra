@@ -1,13 +1,36 @@
 import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { runDoctor } from "./doctor.mjs";
 import { detectTailnetStatus } from "./tailnet.mjs";
 import {
   defaultMcpServerEntry,
   detectCodingAgents,
   installHivraForAgents,
+  uninstallAgentHooks,
   uninstallHivraForAgents,
 } from "./agent-installer.mjs";
-import { loadCliConfig, loadOrCreateHostIdentity, saveCliConfig, stripTrailingSlashes } from "./config.mjs";
+import {
+  detectCliInstallation,
+  installCliShim,
+  uninstallCliShim,
+} from "./cli-installer.mjs";
+import {
+  DEFAULT_FEATURES,
+  FEATURE_IDS,
+  isFeatureEnabled,
+  loadCliConfig,
+  loadFeatures,
+  loadOrCreateHostIdentity,
+  resolveCliDir,
+  saveCliConfig,
+  saveFeatures,
+  stripTrailingSlashes,
+} from "./config.mjs";
+import {
+  applyFeatureToggle,
+  inspectFeaturesStatus,
+} from "./features.mjs";
 import { startHostDaemon } from "./host-daemon.mjs";
 import {
   exchangeOneTimeCode,
@@ -29,6 +52,7 @@ import {
   resolveMeshSocketPath,
   runAgentHook,
   sendPeerMessage,
+  stopMeshDaemon,
 } from "./mesh-client.mjs";
 import { startMeshDaemon } from "./mesh-daemon.mjs";
 import { listLocalMoveRecords, moveToCloud, moveToLocal, rollbackLocalMove } from "./move-engine.mjs";
@@ -60,9 +84,20 @@ const SESSION_PASSTHROUGH_COMMANDS = new Set([
   "server",
 ]);
 
+const CLI_DIRNAME = path.dirname(fileURLToPath(import.meta.url));
+const CLI_VERSION = (() => {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.resolve(CLI_DIRNAME, "..", "package.json"), "utf8"));
+    return typeof pkg?.version === "string" ? pkg.version : "0.1.0";
+  } catch {
+    return "0.1.0";
+  }
+})();
+
 const BOOLEAN_FLAGS = new Set([
   "json",
   "help",
+  "version",
   "dry-run",
   "no-browser",
   "no-agents",
@@ -89,6 +124,10 @@ const BOOLEAN_FLAGS = new Set([
   "pinned",
   "stdin-json",
   "launch",
+  "no-hooks",
+  "no-mesh",
+  "no-memory",
+  "keep-auth",
 ]);
 
 function remoteCommandStartIndex(positionals, flags) {
@@ -122,6 +161,14 @@ export function parseFlags(argv) {
     }
     if (positionals.length > remoteCommandStartIndex(positionals, flags)) {
       positionals.push(token);
+      continue;
+    }
+    if (token === "-h") {
+      flags.help = true;
+      continue;
+    }
+    if (token === "-v") {
+      flags.version = true;
       continue;
     }
     if (token.startsWith("--")) {
@@ -168,13 +215,17 @@ function helpText() {
     "",
     "Quick start:",
     "  hivra login [--url <url>] [--tier observe|workspace-coop|fleet-operator] [--no-agents] [--no-browser]",
-    "  hivra setup [--no-mcp|--with-mcp] [--tier observe|workspace-coop|fleet-operator] [--accept-memory-consent] [--dry-run] [--json]",
+    "  hivra setup [--no-mcp|--with-mcp] [--no-hooks] [--no-mesh] [--no-memory] [--tier ...] [--accept-memory-consent] [--dry-run] [--json]",
+    "  hivra features [list|enable|disable|reset] [feature|all] [--json]         Enable/disable Hivra features",
+    "  hivra cli <status|install|uninstall> [--dir <path>] [--dry-run] [--json]  Install/check standalone CLI on PATH",
+    "  hivra mesh <start|stop|restart|status|serve> [--socket <path>] [--json]   Manage local agent mesh daemon",
     "  hivra mem <brief|recall|remember|read|forget|list|handoff|claim|status>   Zero-MCP Shared Memory",
     "  hivra peer <ls|status|send|ask|broadcast|inbox>                           Unified Local + Cloud Agent Mesh",
     "  hivra move <cloud|local|status|rollback> [--mode transfer|delegate]       Local <-> Cloud Lift-and-Shift",
+    "  hivra uninstall [--keep-auth] [--dry-run] [--json]                        Cleanly disable hooks, MCP & mesh",
     "  hivra guide [--json]                  Plain-English summary of everything connected right now",
     "  hivra doctor [--json]                 End-to-end health check",
-    "  hivra status [--json]",
+    "  hivra status [--json] | hivra version [--json]",
     "",
     "Persistent terminals (survive disconnects, attach from any terminal):",
     "  hivra attach [session]                Attach to a persistent terminal (Ctrl+] to detach)",
@@ -241,8 +292,188 @@ export async function runCli(
   const cmd = positionals[0];
   const sub = positionals[1];
 
+  if (cmd === "version" || flags.version) {
+    emit({ version: CLI_VERSION, node: process.version }, { json, stdout, lines: [`hivra v${CLI_VERSION}`] });
+    return 0;
+  }
+
+  if (!cmd || cmd === "help" || flags.help) {
+    stdout.write(`${helpText()}\n`);
+    return 0;
+  }
+
   if (SESSION_PASSTHROUGH_COMMANDS.has(cmd)) {
     return runSessionCliPassthrough(argv, { homeDir, stderr });
+  }
+
+  if (cmd === "features") {
+    const action = (sub || "list").toLowerCase();
+    const socketPath = typeof flags.socket === "string" ? flags.socket : resolveMeshSocketPath({ homeDir });
+    const brainStateDir = typeof flags["brain-state-dir"] === "string" ? flags["brain-state-dir"] : undefined;
+    const dryRun = Boolean(flags["dry-run"]);
+
+    if (action === "list" || action === "status") {
+      const report = await inspectFeaturesStatus({ cliDir: stateDir, homeDir, socketPath, brainStateDir });
+      emit(report, {
+        json,
+        stdout,
+        lines: [
+          `Hivra features (${report.filePath}, tier: ${report.policyTier}):`,
+          ...report.features.map(
+            (f) => `  [${f.enabled ? "ON " : "OFF"}] ${f.id.padEnd(15)} ${f.liveStatus.padEnd(28)} — ${f.name}`,
+          ),
+        ],
+      });
+      return 0;
+    }
+
+    if (action === "enable" || action === "disable") {
+      const target = positionals[2];
+      if (!target) {
+        throw new Error(`Usage: hivra features ${action} <${FEATURE_IDS.join("|")}|all> [--dry-run] [--json]`);
+      }
+      const nextEnabled = action === "enable";
+      const targets = target.toLowerCase() === "all" ? FEATURE_IDS : [target];
+      const results = [];
+      for (const item of targets) {
+        const res = await applyFeatureToggle(item, nextEnabled, {
+          cliDir: stateDir,
+          homeDir,
+          socketPath,
+          brainStateDir,
+          tier: typeof flags.tier === "string" ? flags.tier : "workspace-coop",
+          acceptMemoryConsent: Boolean(flags["accept-memory-consent"]),
+          dryRun,
+          fetchImpl,
+        });
+        results.push(res);
+      }
+      const payload = results.length === 1 ? results[0] : { ok: true, dryRun, results };
+      emit(payload, {
+        json,
+        stdout,
+        lines: results.map(
+          (r) => `${r.enabled ? "ENABLED " : "DISABLED"} ${r.feature}${dryRun ? " (dry-run)" : ""}`,
+        ),
+      });
+      return 0;
+    }
+
+    if (action === "reset") {
+      const results = [];
+      for (const id of FEATURE_IDS) {
+        const res = await applyFeatureToggle(id, DEFAULT_FEATURES[id], {
+          cliDir: stateDir,
+          homeDir,
+          socketPath,
+          brainStateDir,
+          dryRun,
+          fetchImpl,
+        });
+        results.push(res);
+      }
+      emit({ ok: true, dryRun, features: loadFeatures(stateDir), results }, {
+        json,
+        stdout,
+        lines: [`RESET  Restored default Hivra feature settings${dryRun ? " (dry-run)" : ""}`],
+      });
+      return 0;
+    }
+
+    throw new Error("Usage: hivra features <list|enable|disable|reset> [feature|all]");
+  }
+
+  if (cmd === "cli") {
+    const action = (sub || "status").toLowerCase();
+    const dryRun = Boolean(flags["dry-run"]);
+    const targetDir = typeof flags.dir === "string" && flags.dir.trim() ? flags.dir.trim() : undefined;
+
+    if (action === "status") {
+      const status = detectCliInstallation({ homeDir });
+      emit(status, {
+        json,
+        stdout,
+        lines: [
+          `Hivra CLI : ${status.cliInstalled ? `installed at ${status.cliPath} (on PATH: ${status.onPath ? "yes" : "no"})` : "not found on PATH"}`,
+          `Node.js   : ${status.nodeVersion} (npm: ${status.npmInstalled ? status.npmVersion : "not found"})`,
+          `Sessiond  : ${status.sessiondInstalled ? status.sessiondPath : "not installed (optional)"}`,
+          `Shim dir  : ${status.preferredShimDir} (on PATH: ${status.shimDirOnPath ? "yes" : "no"})`,
+        ],
+      });
+      return 0;
+    }
+
+    if (action === "install") {
+      const res = installCliShim({ targetDir, homeDir, dryRun });
+      emit(res, {
+        json,
+        stdout,
+        lines: [
+          `${dryRun ? "DRY RUN" : "READY "} Installed hivra CLI shim -> ${res.shimPath}`,
+          `Target  : ${res.entryPath}`,
+        ],
+      });
+      return 0;
+    }
+
+    if (action === "uninstall") {
+      const res = uninstallCliShim({ targetDir, homeDir, dryRun });
+      emit(res, {
+        json,
+        stdout,
+        lines: [
+          res.ok
+            ? res.removed
+              ? `REMOVED  ${res.shimPath}${dryRun ? " (dry-run)" : ""}`
+              : `No managed hivra shim found at ${res.shimPath}`
+            : `ERROR  ${res.error}`,
+        ],
+      });
+      return res.ok ? 0 : 1;
+    }
+
+    throw new Error("Usage: hivra cli <status|install|uninstall> [--dir <path>] [--dry-run] [--json]");
+  }
+
+  if (cmd === "uninstall") {
+    const dryRun = Boolean(flags["dry-run"]);
+    const keepAuth = Boolean(flags["keep-auth"]);
+    const socketPath = typeof flags.socket === "string" ? flags.socket : resolveMeshSocketPath({ homeDir });
+
+    const mesh = dryRun ? { dryRun: true, socketPath } : await stopMeshDaemon({ socketPath });
+    const hooks = uninstallAgentHooks({ homeDir, dryRun });
+    const agents = uninstallHivraForAgents({ homeDir, dryRun });
+    if (!dryRun) {
+      saveFeatures(
+        {
+          "shared-memory": false,
+          "agent-mesh": false,
+          "cloud-move": false,
+          "mcp-server": false,
+          "agent-hooks": false,
+          "peer-wake": false,
+          "host-mode": false,
+        },
+        stateDir,
+      );
+    }
+    let authRemoved = false;
+    const cliConfigPath = path.join(resolveCliDir(stateDir), "cli.json");
+    if (!keepAuth && fs.existsSync(cliConfigPath)) {
+      if (!dryRun) fs.rmSync(cliConfigPath, { force: true });
+      authRemoved = true;
+    }
+    const payload = { ok: true, dryRun, keepAuth, authRemoved, mesh, hooks, agents };
+    emit(payload, {
+      json,
+      stdout,
+      lines: [
+        `${dryRun ? "DRY RUN" : "CLEANED"} Hivra local agent integration removed.`,
+        `Hooks removed : ${hooks.removed.length} file(s) | MCP removed : ${agents.removed.length} agent(s)`,
+        `Auth config   : ${keepAuth ? "kept (--keep-auth)" : authRemoved ? "removed" : "not present"}`,
+      ],
+    });
+    return 0;
   }
 
   if (cmd === "hook") {
@@ -286,6 +517,7 @@ export async function runCli(
       stdinPayload,
       cwd: typeof flags.cwd === "string" ? flags.cwd : process.cwd(),
       homeDir,
+      cliDir: stateDir,
       socketPath: typeof flags.socket === "string" ? flags.socket : resolveMeshSocketPath({ homeDir }),
       brainStateDir: typeof flags["brain-state-dir"] === "string" ? flags["brain-state-dir"] : undefined,
       fetchImpl,
@@ -299,11 +531,26 @@ export async function runCli(
   if (cmd === "setup") {
     const tier = typeof flags.tier === "string" && flags.tier.trim() ? flags.tier.trim() : "workspace-coop";
     const includeMcp = flags["no-mcp"] ? false : true;
+    const enableHooks = flags["no-hooks"] ? false : true;
+    const enableMesh = flags["no-mesh"] ? false : true;
+    const enableMemory = flags["no-memory"] ? false : true;
     const dryRun = Boolean(flags["dry-run"]);
     const requestedAgents =
       typeof flags.agents === "string" && flags.agents.trim()
         ? flags.agents.split(",").map((a) => a.trim()).filter(Boolean)
         : null;
+
+    if (!dryRun) {
+      saveFeatures(
+        {
+          "mcp-server": includeMcp,
+          "agent-hooks": enableHooks,
+          "agent-mesh": enableMesh,
+          "shared-memory": enableMemory,
+        },
+        stateDir,
+      );
+    }
 
     const agentInstall = installHivraForAgents({
       agents: requestedAgents,
@@ -311,12 +558,15 @@ export async function runCli(
       stateDir,
       tier,
       includeMcp,
+      installHooks: enableHooks,
       dryRun,
     });
 
-    let memory = { ok: false, skipped: true, reason: "not_logged_in" };
+    let memory = { ok: false, skipped: true, reason: enableMemory ? "not_logged_in" : "disabled" };
     const cfg = loadCliConfig(stateDir);
-    if (!dryRun && cfg?.token && cfg?.url) {
+    if (!enableMemory) {
+      memory = { ok: true, skipped: true, disabled: true, reason: "disabled" };
+    } else if (!dryRun && cfg?.token && cfg?.url) {
       try {
         const client = new HubClient({ cliDir: stateDir, fetchImpl });
         memory = await autoEnrollSharedMemory({
@@ -335,9 +585,11 @@ export async function runCli(
     }
 
     const meshSocket = typeof flags.socket === "string" ? flags.socket : resolveMeshSocketPath({ homeDir });
-    const mesh = dryRun
-      ? { dryRun: true, socketPath: meshSocket, healthy: await isMeshDaemonHealthy({ socketPath: meshSocket }) }
-      : await ensureMeshDaemon({ socketPath: meshSocket });
+    const mesh = !enableMesh
+      ? { disabled: true, socketPath: meshSocket, started: false }
+      : dryRun
+        ? { dryRun: true, socketPath: meshSocket, healthy: await isMeshDaemonHealthy({ socketPath: meshSocket }) }
+        : await ensureMeshDaemon({ socketPath: meshSocket });
 
     const summary = {
       ok: Boolean(agentInstall.ok),
@@ -362,10 +614,22 @@ export async function runCli(
   }
 
   if (cmd === "mem") {
-    const result = await runMemoryCommand(sub || "brief", positionals.slice(2), flags, {
+    const memAction = String(sub || "brief").trim().toLowerCase();
+    const memEnabled = isFeatureEnabled("shared-memory", stateDir);
+    if (!memEnabled && memAction !== "status") {
+      emit(
+        { ok: false, disabled: "shared-memory", error: 'Feature "shared-memory" is disabled. Enable it with: hivra features enable shared-memory' },
+        { json, stdout, lines: ['DISABLED  Feature "shared-memory" is off. Run `hivra features enable shared-memory` to re-enable.'] },
+      );
+      return 1;
+    }
+    const result = await runMemoryCommand(memAction, positionals.slice(2), flags, {
       brainStateDir: typeof flags["brain-state-dir"] === "string" ? flags["brain-state-dir"] : undefined,
       fetchImpl,
     });
+    if (memAction === "status" && result?.data) {
+      result.data.featureEnabled = memEnabled;
+    }
     if (json) {
       emit(result, { json: true, stdout });
     } else if (result.text) {
@@ -376,30 +640,102 @@ export async function runCli(
     return result.ok ? 0 : 1;
   }
 
-  if (cmd === "mesh" && sub === "serve") {
+  if (cmd === "mesh") {
+    const action = (sub || "status").toLowerCase();
     const socketPath = typeof flags.socket === "string" ? flags.socket : resolveMeshSocketPath({ homeDir });
-    const daemon = await startMeshDaemon({
-      socketPath,
-      homeDir,
-      brainStateDir: typeof flags["brain-state-dir"] === "string" ? flags["brain-state-dir"] : undefined,
-      fetchImpl,
-    });
-    emit(
-      { ok: true, socketPath: daemon.socketPath, pid: process.pid },
-      { json, stdout, lines: [`READY  Hivra local agent mesh listening on ${daemon.socketPath}`] },
-    );
-    await new Promise((resolve) => {
-      const stop = async () => {
-        await daemon.stop();
-        resolve();
-      };
-      process.once("SIGINT", stop);
-      process.once("SIGTERM", stop);
-    });
-    return 0;
+
+    if (action === "status") {
+      const healthy = await isMeshDaemonHealthy({ socketPath, timeoutMs: 300 });
+      const enabled = isFeatureEnabled("agent-mesh", stateDir);
+      const peers = healthy ? await listPeers({ socketPath }).catch(() => []) : [];
+      emit(
+        { ok: true, enabled, running: healthy, socketPath, peerCount: peers.length },
+        {
+          json,
+          stdout,
+          lines: [
+            `Mesh feature : ${enabled ? "ON" : "OFF"}`,
+            `Mesh daemon  : ${healthy ? "running" : "stopped"} (${socketPath})`,
+            `Online peers : ${peers.length}`,
+          ],
+        },
+      );
+      return 0;
+    }
+
+    if (action === "start") {
+      if (!isFeatureEnabled("agent-mesh", stateDir)) {
+        saveFeatures({ "agent-mesh": true }, stateDir);
+      }
+      const res = await ensureMeshDaemon({ socketPath });
+      emit(
+        { ok: !res.warning, ...res },
+        {
+          json,
+          stdout,
+          lines: [`READY  Hivra local agent mesh ${res.started ? "started" : "already running"} (${res.socketPath})`],
+        },
+      );
+      return res.warning ? 1 : 0;
+    }
+
+    if (action === "stop") {
+      const res = await stopMeshDaemon({ socketPath });
+      emit(
+        { ok: true, ...res },
+        {
+          json,
+          stdout,
+          lines: [res.alreadyStopped ? `Mesh daemon is already stopped (${socketPath})` : `STOPPED  Hivra local agent mesh (${socketPath})`],
+        },
+      );
+      return 0;
+    }
+
+    if (action === "restart") {
+      await stopMeshDaemon({ socketPath });
+      const res = await ensureMeshDaemon({ socketPath });
+      emit(
+        { ok: !res.warning, restarted: true, ...res },
+        { json, stdout, lines: [`RESTARTED  Hivra local agent mesh (${res.socketPath})`] },
+      );
+      return res.warning ? 1 : 0;
+    }
+
+    if (action === "serve") {
+      const daemon = await startMeshDaemon({
+        socketPath,
+        cliDir: stateDir,
+        homeDir,
+        brainStateDir: typeof flags["brain-state-dir"] === "string" ? flags["brain-state-dir"] : undefined,
+        fetchImpl,
+      });
+      emit(
+        { ok: true, socketPath: daemon.socketPath, pid: process.pid },
+        { json, stdout, lines: [`READY  Hivra local agent mesh listening on ${daemon.socketPath}`] },
+      );
+      await new Promise((resolve) => {
+        const stop = async () => {
+          await daemon.stop();
+          resolve();
+        };
+        process.once("SIGINT", stop);
+        process.once("SIGTERM", stop);
+      });
+      return 0;
+    }
+
+    throw new Error("Usage: hivra mesh <start|stop|restart|status|serve>");
   }
 
   if (cmd === "peer") {
+    if (!isFeatureEnabled("agent-mesh", stateDir)) {
+      emit(
+        { ok: false, disabled: "agent-mesh", error: 'Feature "agent-mesh" is disabled. Enable it with: hivra features enable agent-mesh' },
+        { json, stdout, lines: ['DISABLED  Feature "agent-mesh" is off. Run `hivra features enable agent-mesh` to re-enable.'] },
+      );
+      return 1;
+    }
     const socketPath = typeof flags.socket === "string" ? flags.socket : resolveMeshSocketPath({ homeDir });
     await ensureMeshDaemon({ socketPath });
 
@@ -533,6 +869,13 @@ export async function runCli(
   }
 
   if (cmd === "move") {
+    if ((sub === "cloud" || sub === "local") && !isFeatureEnabled("cloud-move", stateDir)) {
+      emit(
+        { ok: false, disabled: "cloud-move", error: 'Feature "cloud-move" is disabled. Enable it with: hivra features enable cloud-move' },
+        { json, stdout, lines: ['DISABLED  Feature "cloud-move" is off. Run `hivra features enable cloud-move` to re-enable.'] },
+      );
+      return 1;
+    }
     const cfg = loadCliConfig(stateDir);
     const hubClient = cfg?.token && cfg?.url ? new HubClient({ cliDir: stateDir, fetchImpl }) : null;
 
@@ -613,11 +956,6 @@ export async function runCli(
     }
 
     throw new Error("Usage: hivra move <cloud|local|status|rollback>");
-  }
-
-  if (!cmd || cmd === "help" || flags.help) {
-    stdout.write(`${helpText()}\n`);
-    return 0;
   }
 
   const autoWireAgentsAfterLogin = () => {
@@ -773,7 +1111,7 @@ export async function runCli(
     return 0;
   }
 
-  if (cmd === "setup" || (cmd === "agents" && sub === "install")) {
+  if (cmd === "agents" && sub === "install") {
     let authResult = null;
     const hubUrl = typeof flags.hub === "string" ? flags.hub.trim() : "";
     const code = typeof flags.code === "string" ? flags.code.trim() : "";

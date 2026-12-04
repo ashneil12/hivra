@@ -513,6 +513,126 @@ export function installAgentHooks({ homeDir = os.homedir(), dryRun = false } = {
   return { wired, skipped };
 }
 
+function isHivraHookEntry(entry) {
+  if (!entry || typeof entry !== "object") return false;
+  if (typeof entry.command === "string" && entry.command.trim().startsWith("hivra hook ")) {
+    return true;
+  }
+  if (Array.isArray(entry.hooks) && entry.hooks.length > 0) {
+    return entry.hooks.every((h) => h && typeof h.command === "string" && h.command.trim().startsWith("hivra hook "));
+  }
+  return false;
+}
+
+function removeHookEvents(filePath, { dryRun = false } = {}) {
+  if (!fs.existsSync(filePath)) return { filePath, status: "not_found", removed: 0 };
+  const raw = fs.readFileSync(filePath, "utf8").trim();
+  if (!raw) return { filePath, status: "empty", removed: 0 };
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return { filePath, status: "skipped_invalid_json", removed: 0 };
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { filePath, status: "skipped_invalid_json", removed: 0 };
+  }
+  if (!parsed.hooks || typeof parsed.hooks !== "object" || Array.isArray(parsed.hooks)) {
+    return { filePath, status: "none_present", removed: 0 };
+  }
+
+  let removed = 0;
+  const nextHooks = {};
+  for (const [eventName, list] of Object.entries(parsed.hooks)) {
+    if (!Array.isArray(list)) {
+      nextHooks[eventName] = list;
+      continue;
+    }
+    const kept = [];
+    for (const entry of list) {
+      if (isHivraHookEntry(entry)) {
+        removed += 1;
+        continue;
+      }
+      if (entry && typeof entry === "object" && Array.isArray(entry.hooks)) {
+        const filteredSub = entry.hooks.filter(
+          (h) => !(h && typeof h.command === "string" && h.command.trim().startsWith("hivra hook ")),
+        );
+        if (filteredSub.length !== entry.hooks.length) {
+          removed += entry.hooks.length - filteredSub.length;
+        }
+        if (filteredSub.length > 0) {
+          kept.push({ ...entry, hooks: filteredSub });
+        }
+      } else {
+        kept.push(entry);
+      }
+    }
+    if (kept.length > 0) {
+      nextHooks[eventName] = kept;
+    }
+  }
+
+  if (!dryRun && removed > 0) {
+    const nextRoot = { ...parsed };
+    if (Object.keys(nextHooks).length > 0) {
+      nextRoot.hooks = nextHooks;
+    } else {
+      delete nextRoot.hooks;
+    }
+    fs.writeFileSync(filePath, `${JSON.stringify(nextRoot, null, 2)}\n`, "utf8");
+  }
+  return { filePath, status: removed > 0 ? "removed" : "none_present", removed };
+}
+
+export function uninstallAgentHooks({ homeDir = os.homedir(), dryRun = false } = {}) {
+  const removed = [];
+  const candidates = [
+    { agent: "claude-code", filePath: path.join(homeDir, ".claude", "settings.json") },
+    { agent: "codex", filePath: path.join(homeDir, ".codex", "hooks.json") },
+  ];
+  for (const item of candidates) {
+    const res = removeHookEvents(item.filePath, { dryRun });
+    if (res.removed > 0) {
+      removed.push({ agent: item.agent, ...res });
+    }
+  }
+  return { removed };
+}
+
+export function inspectAgentHooks({ homeDir = os.homedir() } = {}) {
+  const targets = [
+    { agent: "claude-code", dir: path.join(homeDir, ".claude"), filePath: path.join(homeDir, ".claude", "settings.json") },
+    { agent: "codex", dir: path.join(homeDir, ".codex"), filePath: path.join(homeDir, ".codex", "hooks.json") },
+  ];
+  const wired = [];
+  const detected = [];
+  for (const t of targets) {
+    if (fs.existsSync(t.dir)) detected.push(t.agent);
+    if (!fs.existsSync(t.filePath)) continue;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(t.filePath, "utf8"));
+      const hooksObj = parsed?.hooks;
+      if (hooksObj && typeof hooksObj === "object") {
+        const hasHivra = Object.values(hooksObj).some(
+          (list) =>
+            Array.isArray(list) &&
+            list.some(
+              (entry) =>
+                isHivraHookEntry(entry) ||
+                (Array.isArray(entry?.hooks) &&
+                  entry.hooks.some((h) => typeof h?.command === "string" && h.command.trim().startsWith("hivra hook "))),
+            ),
+        );
+        if (hasHivra) wired.push({ agent: t.agent, filePath: t.filePath });
+      }
+    } catch {
+      // Ignore malformed hook config.
+    }
+  }
+  return { detected, wired };
+}
+
 function loadSkillContent() {
   try {
     if (fs.existsSync(REPO_SKILL_PATH)) {
@@ -535,6 +655,7 @@ export function installHivraForAgents({
   stateDir,
   tier = "workspace-coop",
   includeMcp = true,
+  installHooks = true,
   dryRun = false,
 } = {}) {
   const validatedTier = normalizePermissionTier(tier);
@@ -640,7 +761,7 @@ export function installHivraForAgents({
     }
 
     policyPath = writeAgentPolicy(validatedTier, { homeDir, env }).path;
-    hooks = installAgentHooks({ homeDir, dryRun });
+    hooks = installHooks ? installAgentHooks({ homeDir, dryRun }) : { wired: [], skipped: [] };
   }
 
   return {

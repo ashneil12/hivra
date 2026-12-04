@@ -94,3 +94,124 @@ export function updateHostIdentity(patch, cliDir) {
   writeJsonSecure(hostIdentityPath(cliDir), next);
   return next;
 }
+
+export const FEATURE_CATALOG = [
+  {
+    id: "shared-memory",
+    name: "Shared Memory (Zero-MCP)",
+    description: "Auto memory brief on session start, passive learning capture on stop, and `hivra mem` CLI.",
+    defaultEnabled: true,
+  },
+  {
+    id: "agent-mesh",
+    name: "Unified Agent Mesh",
+    description: "Local + cloud peer discovery, inbox delivery, peer messaging, and broadcast (`hivra peer`).",
+    defaultEnabled: true,
+  },
+  {
+    id: "cloud-move",
+    name: "Local <-> Cloud Move",
+    description: "Full session transfer and stay-in-app cloud delegation (`hivra move`).",
+    defaultEnabled: true,
+  },
+  {
+    id: "mcp-server",
+    name: "MCP Server Integration",
+    description: "Optional MCP server entries in coding-agent configs (disable for pure Zero-MCP mode).",
+    defaultEnabled: true,
+  },
+  {
+    id: "agent-hooks",
+    name: "Automatic Agent Hooks",
+    description: "Passive Claude Code & Codex lifecycle hooks for turn-1 awareness and inbox delivery.",
+    defaultEnabled: true,
+  },
+  {
+    id: "peer-wake",
+    name: "Headless Peer Wake",
+    description: "Allow sibling peers to wake idle local agents on `hivra peer ask --wake`.",
+    defaultEnabled: true,
+  },
+  {
+    id: "host-mode",
+    name: "Host Mode",
+    description: "Use this computer as a paired Hivra Host for remote terminal, agents, and LAN discovery.",
+    defaultEnabled: false,
+  },
+];
+
+export const FEATURE_IDS = FEATURE_CATALOG.map((f) => f.id);
+
+export const DEFAULT_FEATURES = Object.fromEntries(
+  FEATURE_CATALOG.map((f) => [f.id, f.defaultEnabled]),
+);
+
+const FEATURE_ALIASES = {
+  memory: "shared-memory",
+  "shared_memory": "shared-memory",
+  mesh: "agent-mesh",
+  "agent_mesh": "agent-mesh",
+  move: "cloud-move",
+  "cloud_move": "cloud-move",
+  mcp: "mcp-server",
+  "mcp_server": "mcp-server",
+  hooks: "agent-hooks",
+  "agent_hooks": "agent-hooks",
+  wake: "peer-wake",
+  "peer_wake": "peer-wake",
+  host: "host-mode",
+  "host_mode": "host-mode",
+};
+
+export function normalizeFeatureName(raw) {
+  const cleaned = String(raw || "").trim().toLowerCase();
+  const mapped = FEATURE_ALIASES[cleaned] || cleaned;
+  if (!FEATURE_IDS.includes(mapped)) {
+    throw new Error(`Unknown feature "${raw}". Valid features: ${FEATURE_IDS.join(", ")}`);
+  }
+  return mapped;
+}
+
+export function featuresFilePath(cliDir) {
+  return path.join(resolveCliDir(cliDir), "features.json");
+}
+
+export function loadFeatures(cliDir) {
+  const stored = readJsonSafe(featuresFilePath(cliDir));
+  const storedMap = stored && typeof stored === "object" && stored.features && typeof stored.features === "object"
+    ? stored.features
+    : {};
+  const merged = { ...DEFAULT_FEATURES };
+  for (const id of FEATURE_IDS) {
+    if (typeof storedMap[id] === "boolean") {
+      merged[id] = storedMap[id];
+    }
+  }
+  return merged;
+}
+
+export function saveFeatures(patch, cliDir) {
+  const current = loadFeatures(cliDir);
+  const next = { ...current };
+  if (patch && typeof patch === "object") {
+    for (const [k, v] of Object.entries(patch)) {
+      if (typeof v === "boolean") {
+        const id = normalizeFeatureName(k);
+        next[id] = v;
+      }
+    }
+  }
+  const filePath = featuresFilePath(cliDir);
+  const payload = {
+    version: 1,
+    features: next,
+    updatedAt: new Date().toISOString(),
+  };
+  writeJsonSecure(filePath, payload);
+  return { filePath, features: next, updatedAt: payload.updatedAt };
+}
+
+export function isFeatureEnabled(featureId, cliDir) {
+  const id = normalizeFeatureName(featureId);
+  return Boolean(loadFeatures(cliDir)[id]);
+}
