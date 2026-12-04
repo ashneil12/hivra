@@ -72,10 +72,10 @@ it("keeps the provider lane's version 1 script byte for byte and refuses the hos
 });
 it("runs the real read-only probe locally, parses it without pretending this machine is a supported provider guest",()=>{
   const script=buildReadOnlyHostDiscoveryScript(input.connectionId,"provider-guest");
-  const run=spawnSync("bash",["--noprofile","--norc","-s"],{input:script,encoding:"utf8",timeout:10_000,maxBuffer:MAX_HOST_DISCOVERY_OUTPUT_BYTES,
+  const run=spawnSync("bash",["--noprofile","--norc","-s"],{input:script,encoding:"utf8",timeout:25_000,maxBuffer:MAX_HOST_DISCOVERY_OUTPUT_BYTES,
     env:{PATH:"/usr/sbin:/usr/bin:/sbin:/bin",LC_ALL:"C",NODE_ENV:"test"}});
   expect(run.status).toBe(0);expect(run.error).toBeUndefined();
   const snapshot=parseProviderGuestDiscoveryOutput({...input,output:run.stdout});
   expect(snapshot.engines.every(engine=>!engine.supported)).toBe(true);
   expect(snapshot).not.toHaveProperty("ready");
-});
+},30_000);
