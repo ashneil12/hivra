@@ -1529,7 +1529,8 @@ ${WEBUI_PERSISTENT_INSTALL_ENV_LINES.map((line) => `      - ${line}`).join("\n")
                               if not isinstance(port, int) or isinstance(port, bool) or port < 1024 or port > 65535:
                                   continue
                               cwd = str(resolve_custom_service_cwd(item.get("workingDir")))
-                              desired[slug] = (cmd, cwd, port)
+                              restart_nonce = str(item.get("restartNonce") or "")
+                              desired[slug] = (cmd, cwd, port, restart_nonce)
                       custom_service_manifest_state["err"] = None
                   except Exception as exc:
                       msg = str(exc)
@@ -1576,7 +1577,7 @@ ${WEBUI_PERSISTENT_INSTALL_ENV_LINES.map((line) => `      - ${line}`).join("\n")
                       continue
                   if now < custom_service_cooldown_until.get(slug, 0.0):
                       continue
-                  cmd, cwd, port = spec
+                  cmd, cwd, port, _restart_nonce = spec
                   try:
                       Path(cwd).mkdir(parents=True, exist_ok=True)
                       Path("/workspace/services/" + slug + "/data").mkdir(parents=True, exist_ok=True)

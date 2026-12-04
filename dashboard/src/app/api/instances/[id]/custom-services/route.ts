@@ -7,7 +7,9 @@ import { isProTierUser } from "@/lib/billing/pro-tier";
 import { redactSensitiveCommandOutput } from "@/lib/command-output-redaction";
 import {
   buildCustomServiceEndpointUrl,
+  buildStarterServiceFile,
   createStoredCustomService,
+  CUSTOM_SERVICE_STARTERS,
   getPublicCustomServices,
   getStoredCustomServices,
   MAX_CUSTOM_SERVICES_PER_INSTANCE,
@@ -38,6 +40,7 @@ const CreateCustomServiceSchema = z.object({
   startCommand: z.string().max(1000).optional().nullable(),
   workingDir: z.string().max(256).optional().nullable(),
   enabled: z.boolean().optional(),
+  scaffoldStarter: z.enum(CUSTOM_SERVICE_STARTERS).optional(),
 });
 
 export async function GET(
@@ -148,11 +151,23 @@ export async function POST(
 
     const { stored, token } = createStoredCustomService(validation.value);
     const nextStoredServices = [...existing, stored];
+    const starterFile = parsed.data.scaffoldStarter
+      ? buildStarterServiceFile(parsed.data.scaffoldStarter)
+      : undefined;
 
     const applied = await applyCustomServicesChange({
       instance,
       nextStoredServices,
       allowSupervisorUpgrade: true,
+      ...(starterFile
+        ? {
+            scaffold: {
+              workingDir: stored.workingDir ?? "/workspace",
+              filename: starterFile.filename,
+              content: starterFile.content,
+            },
+          }
+        : {}),
     });
     if (!applied.ok) {
       return apiError(applied.error, applied.status);
@@ -170,6 +185,7 @@ export async function POST(
         authToken: token,
         endpointUrl,
         supervisorUpgraded: applied.supervisorUpgraded,
+        starterScaffolded: applied.starterScaffolded,
       },
       201,
     );
