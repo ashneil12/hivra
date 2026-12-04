@@ -19,6 +19,7 @@ import { collectLocalCapabilities, DEFAULT_DAEMON_PORT, DEFAULT_DISCOVERY_PORT, 
 import { startMcpStdio } from "./mcp-server.mjs";
 import { planPowerPolicy, restorePowerPolicy } from "./power-policy.mjs";
 import {
+  callSessionApi,
   checkSessionDaemonHealth,
   findCompanionBinary,
   readAgentPolicy,
@@ -311,13 +312,54 @@ export async function runCli(
     const agents = detectCodingAgents({ homeDir });
     const daemonInstalled = Boolean(findCompanionBinary("hivra-sessiond", { homeDir }));
     const daemonHealth = await checkSessionDaemonHealth({ homeDir });
+    let sessions = [];
+    let inbox = [];
+    if (daemonHealth.running) {
+      try {
+        const [sRes, iRes] = await Promise.all([
+          callSessionApi("session.list", {}, { homeDir, autoStart: false }),
+          callSessionApi("inbox.list", {}, { homeDir, autoStart: false }),
+        ]);
+        sessions = Array.isArray(sRes?.sessions) ? sRes.sessions : [];
+        inbox = Array.isArray(iRes?.items) ? iRes.items : [];
+      } catch {
+        // Keep guide fast even if daemon is stopping.
+      }
+    }
     const connectedNames = agents.filter((a) => a.configured).map((a) => a.name);
+    const sessionSummaries = sessions.slice(0, 10).map((s) => ({
+      id: s.session_id || s.id || null,
+      label: s.label || null,
+    }));
     const payload = {
       hub: { signedIn: Boolean(cfg.url && cfg.token), url: cfg.url || null },
       permissionTier: policy.tier,
-      persistentTerminals: { installed: daemonInstalled, running: daemonHealth.running },
+      persistentTerminals: {
+        installed: daemonInstalled,
+        running: daemonHealth.running,
+        activeSessions: sessions.length,
+        sessions: sessionSummaries,
+        needsAttentionCount: inbox.length,
+        inbox: inbox.slice(0, 10),
+      },
       connectedAgents: connectedNames,
     };
+    const terminalSummary = !daemonInstalled
+      ? "not installed locally"
+      : daemonHealth.running
+        ? `running (${sessions.length} active, ${inbox.length} waiting)`
+        : "ready (starts automatically)";
+    const extraLines = [];
+    if (sessionSummaries.length > 0) {
+      extraLines.push(
+        `  Sessions   : ${sessionSummaries.map((s) => s.label || s.id).join(", ")}`,
+      );
+    }
+    if (inbox.length > 0) {
+      extraLines.push(
+        `  Waiting    : ${inbox.slice(0, 3).map((i) => i.msg || i.state || i.block_id).join(" · ")}`,
+      );
+    }
     emit(payload, {
       json,
       stdout,
@@ -326,7 +368,8 @@ export async function runCli(
         `  Account    : ${cfg.url && cfg.token ? `signed in (${cfg.url})` : "not signed in yet (run: hivra login)"}`,
         `  Agents     : ${connectedNames.length > 0 ? connectedNames.join(", ") : "none connected yet (run: hivra setup)"}`,
         `  Permission : ${policy.tier} (change anytime with: hivra setup --tier observe|workspace-coop|fleet-operator)`,
-        `  Terminals  : ${daemonInstalled ? (daemonHealth.running ? "running" : "ready (starts automatically)") : "not installed locally"} — run 'hivra attach' or 'hivra inbox'`,
+        `  Terminals  : ${terminalSummary} — run 'hivra attach' or 'hivra inbox'`,
+        ...extraLines,
       ],
     });
     return 0;

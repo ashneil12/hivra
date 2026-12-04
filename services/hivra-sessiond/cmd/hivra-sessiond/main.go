@@ -126,6 +126,7 @@ func main() {
 
 	select {
 	case <-ctx.Done():
+		mgr.FlushState()
 		shutCtx, shutCancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer shutCancel()
 		_ = srv.Shutdown(shutCtx)

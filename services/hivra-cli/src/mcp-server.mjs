@@ -1221,12 +1221,15 @@ export async function callHubTool(
               await sessionBridge.callSessionApi("block.acknowledge", { block_id: target }, bridgeOpts),
             );
           case "wait": {
+            const capLines = typeof args?.lines === "number" && args.lines > 0 ? Math.min(args.lines, 2000) : 200;
             const waitRes = await sessionBridge.callSessionApi(
               "block.wait",
-              { ...(target ? { block_id: target } : {}) },
+              { ...(target ? { block_id: target } : {}), capture_lines: capLines },
               { ...bridgeOpts, timeoutMs: 60000 },
             );
-            const capLines = typeof args?.lines === "number" && args.lines > 0 ? Math.min(args.lines, 2000) : 200;
+            if (typeof waitRes?.output === "string") {
+              return toolResult(waitRes);
+            }
             const capRes = await sessionBridge.callSessionApi(
               "block.capture",
               { ...(target ? { block_id: target } : {}), format: "plain", trim: true, lines: capLines },

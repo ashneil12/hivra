@@ -434,7 +434,11 @@ func (s *Server) dispatch(ctx context.Context, method string, p map[string]any) 
 		if err != nil {
 			return nil, http.StatusRequestTimeout, "wait_cancelled", err
 		}
-		return map[string]any{"block_id": blk.ID, "exit_code": code}, http.StatusOK, "", nil
+		res := map[string]any{"block_id": blk.ID, "exit_code": code}
+		if lines := intParam(p, "capture_lines", 0); lines > 0 {
+			res["output"] = blk.Capture(pty.CaptureOptions{Format: "text", Trim: true, Lines: lines})
+		}
+		return res, http.StatusOK, "", nil
 
 	case "block.resize":
 		_, _, blk, err := s.mgr.ResolveBlock(strParam(p, "session_id"), strParam(p, "block_id"))
@@ -954,9 +958,12 @@ func buildMethodDocs() map[string]MethodDoc {
 			OutputSchema: objSchema(map[string]any{"content": map[string]any{"type": "string"}}),
 		},
 		{
-			Name: "block.wait", Category: "read", Description: "Block until a terminal block's command exits and return its exit code.",
-			InputSchema: objSchema(map[string]any{"session_id": map[string]any{"type": "string"}, "block_id": map[string]any{"type": "string"}}),
-			OutputSchema: objSchema(map[string]any{"exit_code": map[string]any{"type": "integer"}}),
+			Name: "block.wait", Category: "read", Description: "Block until a terminal block's command exits and return its exit code (and optional captured output).",
+			InputSchema: objSchema(map[string]any{
+				"session_id": map[string]any{"type": "string"}, "block_id": map[string]any{"type": "string"},
+				"capture_lines": map[string]any{"type": "integer"},
+			}),
+			OutputSchema: objSchema(map[string]any{"exit_code": map[string]any{"type": "integer"}, "output": map[string]any{"type": "string"}}),
 		},
 		{
 			Name: "block.resize", Category: "block.write", Description: "Resize a block's PTY dimensions or split ratio.",

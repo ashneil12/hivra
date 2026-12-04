@@ -120,6 +120,13 @@ export const BUILTIN_TERMINAL_ACTIONS: DeclarativeTerminalAction[] = [
     keywords: ["history", "next"],
   },
   {
+    name: "next_tab",
+    title: "Switch to next terminal tab",
+    description: "Cycle to the next open terminal tab (Cmd+Shift+])",
+    category: "Navigate",
+    keywords: ["tab", "cycle", "next", "switch"],
+  },
+  {
     name: "jump_next_attention",
     title: "Jump to next waiting terminal",
     description: "Switch straight to the next terminal or agent that needs your input (Cmd+Shift+A)",

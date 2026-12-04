@@ -249,6 +249,20 @@ export function ShellTerminalWorkspace({
     }
   }, [activateTabInternal, instanceId]);
 
+  const handleCycleTab = useCallback(
+    (delta: 1 | -1) => {
+      const tabs = workspaceRef.current.tabs;
+      if (tabs.length <= 1) return;
+      const curIdx = tabs.findIndex((t) => t.id === workspaceRef.current.activeTabId);
+      const nextIdx = curIdx >= 0 ? (curIdx + delta + tabs.length) % tabs.length : 0;
+      const target = tabs[nextIdx];
+      if (target) {
+        activateTabInternal(target.id, true);
+      }
+    },
+    [activateTabInternal]
+  );
+
   const handleWorkspaceKeyDown = useCallback(
     (event: ReactKeyboardEvent) => {
       if (!isActive) return;
@@ -262,6 +276,16 @@ export function ShellTerminalWorkspace({
         handleJumpNextAttention();
         return;
       }
+      if ((event.metaKey || event.ctrlKey) && event.shiftKey && (event.key === "]" || event.key === "}")) {
+        event.preventDefault();
+        handleCycleTab(1);
+        return;
+      }
+      if ((event.metaKey || event.ctrlKey) && event.shiftKey && (event.key === "[" || event.key === "{")) {
+        event.preventDefault();
+        handleCycleTab(-1);
+        return;
+      }
       if (event.metaKey && !event.shiftKey && event.key === "[" && ensureNavHistory().canGoBack()) {
         event.preventDefault();
         handleNavigateBack();
@@ -270,7 +294,7 @@ export function ShellTerminalWorkspace({
         handleNavigateForward();
       }
     },
-    [ensureNavHistory, handleJumpNextAttention, handleNavigateBack, handleNavigateForward, isActive]
+    [ensureNavHistory, handleCycleTab, handleJumpNextAttention, handleNavigateBack, handleNavigateForward, isActive]
   );
 
   const handleProgramStatusChange = useCallback(
@@ -323,6 +347,9 @@ export function ShellTerminalWorkspace({
         case "nav_forward":
           handleNavigateForward();
           break;
+        case "next_tab":
+          handleCycleTab(1);
+          break;
         case "jump_next_attention":
           handleJumpNextAttention();
           break;
@@ -336,7 +363,7 @@ export function ShellTerminalWorkspace({
           break;
       }
     },
-    [activeTab, flashActionNotice, handleJumpNextAttention, handleNavigateBack, handleNavigateForward, handleOpenTab, instanceId]
+    [activeTab, flashActionNotice, handleCycleTab, handleJumpNextAttention, handleNavigateBack, handleNavigateForward, handleOpenTab, instanceId]
   );
 
   const handleResolvePrompt = useCallback(
