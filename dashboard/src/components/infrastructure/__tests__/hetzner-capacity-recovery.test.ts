@@ -15,8 +15,8 @@ import {
 
 describe("hetzner-capacity-recovery", () => {
   const connId = "conn-hetzner-1";
-  const quoteId = "123e4567-e89b-12d3-a456-426614174000";
-  const idempotencyKey = "123e4567-e89b-12d3-a456-426614174000";
+  const quoteId = "00000000-0000-4000-8000-000000000001";
+  const requestId = "00000000-0000-4000-8000-000000000002";
 
   beforeEach(() => {
     window.localStorage.clear();
@@ -26,7 +26,7 @@ describe("hetzner-capacity-recovery", () => {
     expect(hasSavedCapacityRequest(connId)).toBe(false);
     const written = writeRecoveryRecord(connId, {
       quoteId,
-      idempotencyKey,
+      idempotencyKey: requestId,
       spendingConfirmation: HETZNER_CLOUD_SPENDING_CONFIRMATION,
       preparationConfirmation: FIRST_BOOT_PREPARATION_CONFIRMATION,
     });
@@ -34,13 +34,13 @@ describe("hetzner-capacity-recovery", () => {
       version: 2,
       connectionId: connId,
       quoteId,
-      idempotencyKey,
+      idempotencyKey: requestId,
       prepare: true,
     });
     expect(hasSavedCapacityRequest(connId)).toBe(true);
     expect(readRecoveryRecord(connId)).toEqual(written);
 
-    clearRecoveryRecord(connId, { quoteId, idempotencyKey });
+    clearRecoveryRecord(connId, { quoteId, idempotencyKey: requestId });
     expect(hasSavedCapacityRequest(connId)).toBe(false);
   });
 
