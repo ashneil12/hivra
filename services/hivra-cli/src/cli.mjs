@@ -28,6 +28,11 @@ import {
   stripTrailingSlashes,
 } from "./config.mjs";
 import {
+  formatGroupedPeerRoster,
+  partitionPeersByLocation,
+  resolvePeerMatch,
+} from "../../hivra-agent-link/src/peer-roster.mjs";
+import {
   applyFeatureToggle,
   inspectFeaturesStatus,
 } from "./features.mjs";
@@ -739,21 +744,24 @@ export async function runCli(
     const socketPath = typeof flags.socket === "string" ? flags.socket : resolveMeshSocketPath({ homeDir });
     await ensureMeshDaemon({ socketPath });
 
+    const location = flags.local ? "local" : flags.cloud ? "cloud" : undefined;
+
     if (!sub || sub === "ls" || sub === "list") {
-      const location = flags.local ? "local" : flags.cloud ? "cloud" : undefined;
       const peers = await listPeers({ socketPath, location });
+      const grouped = partitionPeersByLocation(peers);
       emit(
-        { count: peers.length, peers },
+        {
+          count: peers.length,
+          localCount: grouped.localCount,
+          cloudCount: grouped.cloudCount,
+          localPeers: grouped.localPeers,
+          cloudPeers: grouped.cloudPeers,
+          peers,
+        },
         {
           json,
           stdout,
-          lines:
-            peers.length === 0
-              ? ["No active peers online right now. Open Claude Code, Codex, or a cloud agent to see them here."]
-              : peers.map(
-                  (p) =>
-                    `[${p.location}] ${p.peer_id} (${p.runtime}) — ${p.state}${p.git_branch ? ` [${p.git_branch}]` : ""}${p.summary ? `: ${p.summary}` : ""}`,
-                ),
+          lines: formatGroupedPeerRoster(peers),
         },
       );
       return 0;
@@ -761,18 +769,21 @@ export async function runCli(
 
     if (sub === "status") {
       const target = positionals[2];
-      if (!target) throw new Error("Usage: hivra peer status <peer>");
-      const peers = await listPeers({ socketPath });
-      const needle = target.toLowerCase();
-      const matched =
-        peers.find((p) => p.peer_id.toLowerCase() === needle) ||
-        peers.find((p) => p.runtime.toLowerCase() === needle) ||
-        peers.find((p) => p.peer_id.toLowerCase().includes(needle));
-      if (!matched) {
+      if (!target) throw new Error("Usage: hivra peer status <peer> [--local|--cloud]");
+      const peers = await listPeers({ socketPath, location });
+      const resolved = resolvePeerMatch(peers, target, { location, command: "hivra peer status" });
+      if (resolved.status === "ambiguous") {
+        emit(
+          { ok: false, code: "ambiguous_peer", error: resolved.error, candidates: resolved.candidates },
+          { json, stdout, lines: resolved.error.split("\n") },
+        );
+        return 1;
+      }
+      if (resolved.status !== "matched" || !resolved.peer) {
         emit({ ok: false, error: `Peer "${target}" not found.` }, { json, stdout });
         return 1;
       }
-      emit({ ok: true, peer: matched }, { json, stdout });
+      emit({ ok: true, peer: resolved.peer }, { json, stdout });
       return 0;
     }
 
@@ -780,51 +791,75 @@ export async function runCli(
       const toPeerId = positionals[2];
       const body = positionals.slice(3).join(" ").trim();
       if (!toPeerId || !body) {
-        throw new Error('Usage: hivra peer send <peer> "<message>" [--thread <id>]');
+        throw new Error('Usage: hivra peer send <peer> "<message>" [--local|--cloud] [--thread <id>]');
       }
-      const res = await sendPeerMessage(
-        {
-          toPeerId,
-          body,
-          fromPeerId: typeof flags.from === "string" ? flags.from : deriveLocalPeerId(),
-          threadId: typeof flags.thread === "string" ? flags.thread : undefined,
-          kind: typeof flags.kind === "string" ? flags.kind : "note",
-        },
-        { socketPath },
-      );
-      emit(res, {
-        json,
-        stdout,
-        lines: [`SENT  -> ${res.envelope?.to_peer_id} (route: ${res.routed}, thread: ${res.envelope?.thread_id})`],
-      });
-      return 0;
+      try {
+        const res = await sendPeerMessage(
+          {
+            toPeerId,
+            body,
+            location,
+            fromPeerId: typeof flags.from === "string" ? flags.from : deriveLocalPeerId(),
+            threadId: typeof flags.thread === "string" ? flags.thread : undefined,
+            kind: typeof flags.kind === "string" ? flags.kind : "note",
+          },
+          { socketPath },
+        );
+        emit(res, {
+          json,
+          stdout,
+          lines: [`SENT  -> [${res.routed === "cloud" ? "CLOUD" : "LOCAL"}] ${res.envelope?.to_peer_id} (thread: ${res.envelope?.thread_id})`],
+        });
+        return 0;
+      } catch (err) {
+        if (err?.code === "ambiguous_peer") {
+          emit(
+            { ok: false, code: "ambiguous_peer", error: err.message, candidates: err.candidates || [] },
+            { json, stdout, lines: err.message.split("\n") },
+          );
+          return 1;
+        }
+        throw err;
+      }
     }
 
     if (sub === "ask") {
       const toPeerId = positionals[2];
       const question = positionals.slice(3).join(" ").trim();
       if (!toPeerId || !question) {
-        throw new Error('Usage: hivra peer ask <peer> "<question>" [--wake] [--timeout 45000]');
+        throw new Error('Usage: hivra peer ask <peer> "<question>" [--local|--cloud] [--wake] [--timeout 45000]');
       }
-      const res = await askPeer(
-        {
-          toPeerId,
-          question,
-          fromPeerId: typeof flags.from === "string" ? flags.from : deriveLocalPeerId(),
-          threadId: typeof flags.thread === "string" ? flags.thread : undefined,
-          wake: Boolean(flags.wake),
-          timeoutMs: flags.timeout !== undefined ? Number(flags.timeout) : 45_000,
-        },
-        { socketPath },
-      );
-      emit(res, {
-        json,
-        stdout,
-        lines: res.answer
-          ? [`ANSWER from ${res.answer.from_peer_id}:\n${res.answer.body}`]
-          : [`QUEUED question -> ${res.envelope?.to_peer_id} (route: ${res.routed})`],
-      });
-      return 0;
+      try {
+        const res = await askPeer(
+          {
+            toPeerId,
+            question,
+            location,
+            fromPeerId: typeof flags.from === "string" ? flags.from : deriveLocalPeerId(),
+            threadId: typeof flags.thread === "string" ? flags.thread : undefined,
+            wake: Boolean(flags.wake),
+            timeoutMs: flags.timeout !== undefined ? Number(flags.timeout) : 45_000,
+          },
+          { socketPath },
+        );
+        emit(res, {
+          json,
+          stdout,
+          lines: res.answer
+            ? [`ANSWER from ${res.answer.from_peer_id}:\n${res.answer.body}`]
+            : [`QUEUED question -> [${res.routed === "cloud" ? "CLOUD" : "LOCAL"}] ${res.envelope?.to_peer_id}`],
+        });
+        return 0;
+      } catch (err) {
+        if (err?.code === "ambiguous_peer") {
+          emit(
+            { ok: false, code: "ambiguous_peer", error: err.message, candidates: err.candidates || [] },
+            { json, stdout, lines: err.message.split("\n") },
+          );
+          return 1;
+        }
+        throw err;
+      }
     }
 
     if (sub === "inbox") {

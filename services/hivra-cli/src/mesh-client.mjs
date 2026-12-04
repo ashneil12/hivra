@@ -7,6 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { runCaptureHook } from "../../hivra-agent-link/src/capture-hook.mjs";
+import { formatOnlineAgentsContext } from "../../hivra-agent-link/src/peer-roster.mjs";
 import { loadFeatures } from "./config.mjs";
 import { getMemoryBriefSafe, getSharedMemoryLocalStatus } from "./memory-bridge.mjs";
 import {
@@ -247,6 +248,7 @@ export async function sendPeerMessage(
     toPeerId,
     body,
     fromPeerId = deriveLocalPeerId(),
+    location,
     threadId,
     kind = "note",
     hopDepth,
@@ -269,6 +271,7 @@ export async function sendPeerMessage(
       thread_id: threadId || crypto.randomUUID(),
       from_peer_id: fromPeerId,
       to_peer_id: toPeerId,
+      ...(location === "local" || location === "cloud" ? { location } : {}),
       kind,
       delivery_mode: "inbox",
       hop_depth: currentDepth,
@@ -279,7 +282,10 @@ export async function sendPeerMessage(
     timeoutMs,
   });
   if (res.status < 200 || res.status >= 300) {
-    throw new Error(res.body?.error || `Failed to send peer message (HTTP ${res.status})`);
+    const err = new Error(res.body?.error || `Failed to send peer message (HTTP ${res.status})`);
+    if (res.body?.code) err.code = res.body.code;
+    if (Array.isArray(res.body?.candidates)) err.candidates = res.body.candidates;
+    throw err;
   }
   return res.body;
 }
@@ -289,6 +295,7 @@ export async function askPeer(
     toPeerId,
     question,
     fromPeerId = deriveLocalPeerId(),
+    location,
     threadId,
     wake = false,
     timeoutMs = 45_000,
@@ -308,6 +315,7 @@ export async function askPeer(
       thread_id: threadId || crypto.randomUUID(),
       from_peer_id: fromPeerId,
       to_peer_id: toPeerId,
+      ...(location === "local" || location === "cloud" ? { location } : {}),
       kind: "question",
       wake: Boolean(wake),
       timeout_ms: timeoutMs,
@@ -318,7 +326,10 @@ export async function askPeer(
     timeoutMs: timeoutMs + 5000,
   });
   if (res.status < 200 || res.status >= 300) {
-    throw new Error(res.body?.error || `Failed to ask peer (HTTP ${res.status})`);
+    const err = new Error(res.body?.error || `Failed to ask peer (HTTP ${res.status})`);
+    if (res.body?.code) err.code = res.body.code;
+    if (Array.isArray(res.body?.candidates)) err.candidates = res.body.candidates;
+    throw err;
   }
   return res.body;
 }
@@ -493,16 +504,12 @@ export async function runAgentHook({
     if (delegation) contextParts.push(delegation);
     const siblings = meshEnabled && Array.isArray(tickRes?.siblings) ? tickRes.siblings : [];
     if (siblings.length > 0) {
-      const lines = [
-        "[HIVRA ONLINE AGENTS]",
-        ...siblings.map((p) => {
-          const branch = p.git_branch ? ` [${p.git_branch}]` : "";
-          const desc = p.summary ? `: ${p.summary}` : "";
-          return `- [${p.location}] ${p.peer_id} (${p.runtime}, ${p.state})${branch}${desc}`;
-        }),
-        'Use \`hivra peer send <peer> "<msg>"\` or \`hivra peer ask <peer> "<question>" --wake\` to coordinate.',
-      ];
-      contextParts.push(lines.join("\n"));
+      const rosterBlock = formatOnlineAgentsContext({
+        selfPeer: tickRes?.peer || presencePayload,
+        siblings,
+        mode: "local",
+      });
+      if (rosterBlock) contextParts.push(rosterBlock);
     }
   }
 

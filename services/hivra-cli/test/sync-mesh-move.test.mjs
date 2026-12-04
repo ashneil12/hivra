@@ -777,3 +777,133 @@ test("features enable/disable/reset, hook uninstall, zero-MCP toggle, mesh lifec
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("cloud vs local agent identity: grouped turn-1 roster, fail-closed ambiguity, --local/--cloud disambiguation, and sender tags", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-pass6-"));
+  const cliDir = path.join(tmpDir, ".hivra");
+  const socketPath = path.join(tmpDir, "mesh.sock");
+  const daemon = await startMeshDaemon({ socketPath, cliDir, homeDir: tmpDir, enableCloudBridge: false });
+
+  const run = async (args) => {
+    let out = "";
+    let err = "";
+    const code = await runCli(args, {
+      cliDir,
+      homeDir: tmpDir,
+      stdout: { write: (s) => { out += s; } },
+      stderr: { write: (s) => { err += s; } },
+    });
+    return { code, out, err, json: out.trim().startsWith("{") ? JSON.parse(out) : null };
+  };
+
+  try {
+    // Seed BOTH a local Codex and a cloud Codex simultaneously
+    daemon.store.upsertPresence(
+      {
+        peer_id: "local:codex:my-app",
+        runtime: "codex",
+        host_label: "Ash-MacBook",
+        repo_label: "my-app",
+        git_branch: "main",
+        state: "working",
+        summary: "Fixing local UI tests",
+      },
+      { location: "local" },
+    );
+    daemon.store.upsertPresence(
+      {
+        peer_id: "cloud:codex:sandbox-1",
+        principal_id: "00000000-0000-4000-8000-000000000031",
+        runtime: "codex",
+        host_label: "sandbox-1",
+        computer_id: "sandbox-1",
+        repo_label: "my-app",
+        git_branch: "feat/cloud-evals",
+        state: "working",
+        summary: "Running cloud benchmarks",
+      },
+      { location: "cloud" },
+    );
+
+    // 1. SessionStart hook announces self as [LOCAL] and groups LOCAL AGENTS vs CLOUD AGENTS clearly
+    const hookRes = await runAgentHook({
+      runtime: "claude",
+      event: "session-start",
+      stdinPayload: { cwd: tmpDir, session_id: "sess-1234" },
+      cwd: tmpDir,
+      homeDir: tmpDir,
+      cliDir,
+      socketPath,
+    });
+    assert.equal(hookRes.emitted, true);
+    assert.ok(hookRes.additionalContext.includes("You are: [LOCAL]"));
+    assert.ok(hookRes.additionalContext.includes("LOCAL AGENTS (on your machine — 1 online):"));
+    assert.ok(hookRes.additionalContext.includes("CLOUD AGENTS (on Hivra Cloud computers — 1 online):"));
+    assert.ok(hookRes.additionalContext.includes("[LOCAL] local:codex:my-app"));
+    assert.ok(hookRes.additionalContext.includes("host: Ash-MacBook"));
+    assert.ok(hookRes.additionalContext.includes("[CLOUD] cloud:codex:sandbox-1"));
+    assert.ok(hookRes.additionalContext.includes("computer: sandbox-1"));
+
+    // 2. hivra peer ls returns localCount/cloudCount in JSON and grouped headers in text
+    const lsJson = await run(["peer", "ls", "--socket", socketPath, "--json"]);
+    assert.equal(lsJson.code, 0);
+    assert.equal(lsJson.json.localCount, 2); // local claude-code + local codex
+    assert.equal(lsJson.json.cloudCount, 1);
+    assert.equal(lsJson.json.cloudPeers[0].peer_id, "cloud:codex:sandbox-1");
+
+    const lsText = await run(["peer", "ls", "--socket", socketPath]);
+    assert.equal(lsText.code, 0);
+    assert.ok(lsText.out.includes("LOCAL AGENTS (on your machine"));
+    assert.ok(lsText.out.includes("CLOUD AGENTS (on Hivra Cloud computers"));
+
+    // 3. Ambiguous short name "codex" MUST fail closed with 409 ambiguous_peer & both candidates
+    const ambig = await run(["peer", "send", "codex", "Check auth", "--socket", socketPath, "--json"]);
+    assert.equal(ambig.code, 1);
+    assert.equal(ambig.json.code, "ambiguous_peer");
+    assert.equal(ambig.json.candidates.length, 2);
+    assert.ok(ambig.json.error.includes("1 local, 1 cloud"));
+    assert.ok(ambig.json.error.includes("[LOCAL] local:codex:my-app"));
+    assert.ok(ambig.json.error.includes("[CLOUD] cloud:codex:sandbox-1"));
+
+    // 4. Disambiguating with --local routes cleanly to local:codex:my-app
+    const toLocal = await run([
+      "peer",
+      "send",
+      "codex",
+      "Run local tests",
+      "--local",
+      "--from",
+      "cloud:codex:sandbox-1",
+      "--socket",
+      socketPath,
+      "--json",
+    ]);
+    assert.equal(toLocal.code, 0);
+    assert.equal(toLocal.json.routed, "local");
+    assert.equal(toLocal.json.envelope.to_peer_id, "local:codex:my-app");
+
+    // 5. Delivered inbox envelope tags the sender as [CLOUD] with computer metadata
+    const inbox = await readPeerInbox("local:codex:my-app", { ack: true, socketPath });
+    assert.equal(inbox.formatted.length, 1);
+    assert.ok(inbox.formatted[0].includes("from: [CLOUD] cloud:codex:sandbox-1"));
+    assert.ok(inbox.formatted[0].includes("computer: sandbox-1"));
+
+    // 6. peer status also fails closed on ambiguity and resolves cleanly with --cloud / --local
+    const ambigStatus = await run(["peer", "status", "codex", "--socket", socketPath, "--json"]);
+    assert.equal(ambigStatus.code, 1);
+    assert.equal(ambigStatus.json.code, "ambiguous_peer");
+
+    const cloudStatus = await run(["peer", "status", "codex", "--cloud", "--socket", socketPath, "--json"]);
+    assert.equal(cloudStatus.code, 0);
+    assert.equal(cloudStatus.json.peer.peer_id, "cloud:codex:sandbox-1");
+    assert.equal(cloudStatus.json.peer.location, "cloud");
+
+    const localStatus = await run(["peer", "status", "codex", "--local", "--socket", socketPath, "--json"]);
+    assert.equal(localStatus.code, 0);
+    assert.equal(localStatus.json.peer.peer_id, "local:codex:my-app");
+    assert.equal(localStatus.json.peer.location, "local");
+  } finally {
+    await daemon.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

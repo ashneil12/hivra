@@ -1,4 +1,5 @@
 import readline from "node:readline";
+import { partitionPeersByLocation } from "../../hivra-agent-link/src/peer-roster.mjs";
 import { getSharedMemoryLocalStatus, runMemoryCommand } from "./memory-bridge.mjs";
 import { askPeer, ensureMeshDaemon, isMeshDaemonHealthy, listPeers, resolveMeshSocketPath, sendPeerMessage } from "./mesh-client.mjs";
 import { listLocalMoveRecords, moveToCloud, moveToLocal } from "./move-engine.mjs";
@@ -636,13 +637,14 @@ export const MCP_TOOLS = [
   },
   {
     name: "hivra_peer_send",
-    description: "Send a message to another online local or cloud agent (delivered automatically via hooks or cloud mesh).",
+    description: "Send a message to another online local or cloud agent. Always use exact peer_id or pass location ('local' or 'cloud') when multiple agents are online.",
     inputSchema: {
       type: "object",
       required: ["to_peer_id", "body"],
       properties: {
         to_peer_id: { type: "string" },
         body: { type: "string" },
+        location: { type: "string", enum: ["local", "cloud"] },
         thread_id: { type: "string" },
       },
       additionalProperties: false,
@@ -650,13 +652,14 @@ export const MCP_TOOLS = [
   },
   {
     name: "hivra_peer_ask",
-    description: "Ask another local or cloud agent a question, optionally waking it headlessly (--wake) to return an immediate answer.",
+    description: "Ask another local or cloud agent a question, optionally waking it headlessly (--wake). Pass exact peer_id or location ('local' or 'cloud') to disambiguate.",
     inputSchema: {
       type: "object",
       required: ["to_peer_id", "question"],
       properties: {
         to_peer_id: { type: "string" },
         question: { type: "string" },
+        location: { type: "string", enum: ["local", "cloud"] },
         wake: { type: "boolean" },
         thread_id: { type: "string" },
       },
@@ -1453,34 +1456,58 @@ export async function callHubTool(
           socketPath,
           location: typeof args?.location === "string" ? args.location : undefined,
         });
-        return toolResult({ count: peers.length, peers });
+        const grouped = partitionPeersByLocation(peers);
+        return toolResult({
+          count: peers.length,
+          localCount: grouped.localCount,
+          cloudCount: grouped.cloudCount,
+          localPeers: grouped.localPeers,
+          cloudPeers: grouped.cloudPeers,
+          peers,
+        });
       }
       case "hivra_peer_send": {
         const socketPath = resolveMeshSocketPath();
         await ensureMeshDaemon({ socketPath });
-        const res = await sendPeerMessage(
-          {
-            toPeerId: String(args?.to_peer_id || ""),
-            body: String(args?.body || ""),
-            threadId: typeof args?.thread_id === "string" ? args.thread_id : undefined,
-          },
-          { socketPath },
-        );
-        return toolResult(res);
+        try {
+          const res = await sendPeerMessage(
+            {
+              toPeerId: String(args?.to_peer_id || ""),
+              body: String(args?.body || ""),
+              location: typeof args?.location === "string" ? args.location : undefined,
+              threadId: typeof args?.thread_id === "string" ? args.thread_id : undefined,
+            },
+            { socketPath },
+          );
+          return toolResult(res);
+        } catch (err) {
+          if (err?.code === "ambiguous_peer") {
+            return toolResult({ ok: false, code: "ambiguous_peer", error: err.message, candidates: err.candidates || [] }, true);
+          }
+          throw err;
+        }
       }
       case "hivra_peer_ask": {
         const socketPath = resolveMeshSocketPath();
         await ensureMeshDaemon({ socketPath });
-        const res = await askPeer(
-          {
-            toPeerId: String(args?.to_peer_id || ""),
-            question: String(args?.question || ""),
-            wake: Boolean(args?.wake),
-            threadId: typeof args?.thread_id === "string" ? args.thread_id : undefined,
-          },
-          { socketPath },
-        );
-        return toolResult(res);
+        try {
+          const res = await askPeer(
+            {
+              toPeerId: String(args?.to_peer_id || ""),
+              question: String(args?.question || ""),
+              location: typeof args?.location === "string" ? args.location : undefined,
+              wake: Boolean(args?.wake),
+              threadId: typeof args?.thread_id === "string" ? args.thread_id : undefined,
+            },
+            { socketPath },
+          );
+          return toolResult(res);
+        } catch (err) {
+          if (err?.code === "ambiguous_peer") {
+            return toolResult({ ok: false, code: "ambiguous_peer", error: err.message, candidates: err.candidates || [] }, true);
+          }
+          throw err;
+        }
       }
       case "hivra_move_status": {
         const moves = listLocalMoveRecords();
