@@ -149,4 +149,10 @@ describe("HivraDesktopViewport", () => {
       delete (window as { matchMedia?: unknown }).matchMedia;
     }
   });
+
+  it("avoids registering a duplicate window resize listener when ResizeObserver is available", () => {
+    const addSpy = jest.spyOn(window, "addEventListener");
+    render(<HivraDesktopViewport fit><iframe title="Desktop" /></HivraDesktopViewport>);
+    expect(addSpy.mock.calls.filter(([event]) => event === "resize")).toHaveLength(0);
+  });
 });

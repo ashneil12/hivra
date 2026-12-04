@@ -468,6 +468,25 @@ struct HostBeacon {
     capabilities: HostCapabilities,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HostBeaconRef<'a> {
+    protocol: &'static str,
+    #[serde(rename = "type")]
+    kind: &'static str,
+    nonce: &'a str,
+    node_id: &'a str,
+    name: &'a str,
+    hostname: &'a str,
+    platform: &'a str,
+    arch: &'a str,
+    daemon_port: u16,
+    ssh_port: u16,
+    lan_addresses: &'a [String],
+    pairing_hint: &'a str,
+    capabilities: &'a HostCapabilities,
+}
+
 pub fn generate_pairing_code() -> String {
     const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     let mut rng = rand::thread_rng();
@@ -597,26 +616,43 @@ pub fn discover_lan_hosts_on(timeout_ms: u64, port: u16, targets: &[&str]) -> Ve
         Err(_) => return Vec::new(),
     };
     let _ = socket.set_broadcast(true);
-    let _ = socket.set_read_timeout(Some(Duration::from_millis(120)));
 
     let mut rng = rand::thread_rng();
     let nonce: String = (0..8).map(|_| format!("{:02x}", rng.gen::<u8>())).collect();
     let probe = format_discover_probe(&nonce);
+    let probe_bytes = probe.as_bytes();
 
     for target in targets {
-        let dest = format!("{target}:{port}");
-        let _ = socket.send_to(probe.as_bytes(), &dest);
+        if let Ok(ip) = target.parse::<std::net::IpAddr>() {
+            let _ = socket.send_to(probe_bytes, SocketAddr::new(ip, port));
+        } else {
+            let _ = socket.send_to(probe_bytes, (*target, port));
+        }
     }
 
-    let deadline = Instant::now() + Duration::from_millis(timeout_ms.clamp(150, 5_000));
+    let started = Instant::now();
+    let deadline = started + Duration::from_millis(timeout_ms.clamp(150, 5_000));
+    let mut last_new_host: Option<Instant> = None;
     let mut found: HashMap<String, DiscoveredLanHost> = HashMap::new();
     let mut buf = [0u8; 4096];
 
-    while Instant::now() < deadline {
+    loop {
+        let now = Instant::now();
+        let effective_deadline = match last_new_host {
+            Some(last) => deadline.min((last + Duration::from_millis(250)).max(started + Duration::from_millis(300))),
+            None => deadline,
+        };
+        if now >= effective_deadline {
+            break;
+        }
+        let remaining = effective_deadline - now;
+        let _ = socket.set_read_timeout(Some(remaining.min(Duration::from_millis(80))));
         match socket.recv_from(&mut buf) {
             Ok((len, sender)) => {
                 if let Some(host) = parse_lan_beacon(&buf[..len], &nonce, sender) {
-                    found.insert(host.node_id.clone(), host);
+                    if found.insert(host.node_id.clone(), host).is_none() {
+                        last_new_host = Some(Instant::now());
+                    }
                 }
             }
             Err(_) => continue,
@@ -922,20 +958,20 @@ impl HostModeManager {
                         }
                         if let Ok(probe) = serde_json::from_slice::<DiscoverProbe>(&buf[..len]) {
                             if probe.protocol == HIVRA_LAN_PROTOCOL && probe.kind == "discover" {
-                                let beacon = HostBeacon {
-                                    protocol: HIVRA_LAN_PROTOCOL.to_string(),
-                                    kind: "host-beacon".to_string(),
-                                    nonce: probe.nonce,
-                                    node_id: node_id.clone(),
-                                    name: name.clone(),
-                                    hostname: name.clone(),
-                                    platform: platform.clone(),
-                                    arch: arch.clone(),
+                                let beacon = HostBeaconRef {
+                                    protocol: HIVRA_LAN_PROTOCOL,
+                                    kind: "host-beacon",
+                                    nonce: &probe.nonce,
+                                    node_id: &node_id,
+                                    name: &name,
+                                    hostname: &name,
+                                    platform: &platform,
+                                    arch: &arch,
                                     daemon_port: DEFAULT_DAEMON_PORT,
                                     ssh_port: 22,
-                                    lan_addresses: vec![],
-                                    pairing_hint: pairing_hint.clone(),
-                                    capabilities: capabilities.clone(),
+                                    lan_addresses: &[],
+                                    pairing_hint: &pairing_hint,
+                                    capabilities: &capabilities,
                                 };
                                 if let Ok(payload) = serde_json::to_vec(&beacon) {
                                     let _ = socket.send_to(&payload, sender);
@@ -1475,10 +1511,12 @@ mod tests {
             }
         });
 
-        let discovered = discover_lan_hosts_on(600, port, &["127.0.0.1"]);
+        let scan_started = Instant::now();
+        let discovered = discover_lan_hosts_on(1500, port, &["127.0.0.1"]);
         let _ = handle.join();
 
         assert_eq!(discovered.len(), 1);
+        assert!(scan_started.elapsed() < Duration::from_millis(900));
         assert_eq!(discovered[0].node_id, "node-rust-test");
         assert_eq!(discovered[0].name, "Old-Windows-Laptop");
         assert_eq!(discovered[0].pairing_hint, "AB**-**34");

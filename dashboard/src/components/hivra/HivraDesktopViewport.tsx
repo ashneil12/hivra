@@ -12,11 +12,11 @@ const MIN_LOGICAL_HEIGHT = 640;
 const COMPACT_VIEWPORT_QUERY = "(max-width: 767px), (pointer: coarse)";
 const COMPACT_MAX_PIXEL_RATIO = 4;
 
-function compactViewport(): boolean {
+function createCompactMediaQuery(): MediaQueryList | null {
   try {
-    return typeof window.matchMedia === "function" && window.matchMedia(COMPACT_VIEWPORT_QUERY).matches;
+    return typeof window.matchMedia === "function" ? window.matchMedia(COMPACT_VIEWPORT_QUERY) : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -32,6 +32,7 @@ export function HivraDesktopViewport({ fit, targetWidth, targetHeight, children 
   useEffect(() => {
     const viewport = viewportRef.current;
     if (!viewport) return;
+    const compactMedia = createCompactMediaQuery();
     const measure = () => {
       if (!fit) {
         setCanvas(null);
@@ -48,7 +49,7 @@ export function HivraDesktopViewport({ fit, targetWidth, targetHeight, children 
         // Resolution presets are a quality pixel budget, not a fixed 16:9
         // letterbox. Give the guest the panel's aspect so it fills both axes.
         // Preserve bounded sizing during transient very thin window resizes.
-        const budget = compactViewport()
+        const budget = compactMedia?.matches
           ? Math.min(targetWidth * targetHeight, width * height * COMPACT_MAX_PIXEL_RATIO)
           : targetWidth * targetHeight;
         const pixels = Math.max(width * height, budget);
@@ -62,12 +63,18 @@ export function HivraDesktopViewport({ fit, targetWidth, targetHeight, children 
         ? current : { width: logicalWidth, height: logicalHeight, scale });
     };
     const observer = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
-    observer?.observe(viewport);
-    window.addEventListener("resize", measure);
+    if (observer) {
+      observer.observe(viewport);
+    } else {
+      window.addEventListener("resize", measure);
+    }
     measure();
     return () => {
-      observer?.disconnect();
-      window.removeEventListener("resize", measure);
+      if (observer) {
+        observer.disconnect();
+      } else {
+        window.removeEventListener("resize", measure);
+      }
     };
   }, [fit, targetHeight, targetWidth]);
 

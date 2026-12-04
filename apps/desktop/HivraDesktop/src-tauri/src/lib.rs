@@ -16,8 +16,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
-use tauri::{AppHandle, Emitter, Manager, RunEvent, State, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_opener::OpenerExt;
@@ -80,6 +81,70 @@ fn decide_sign_in_interception(probe: ProbeState, embedded: bool) -> SignInRoute
     }
 }
 
+const DEFAULT_WINDOW_WIDTH: f64 = 1280.0;
+const DEFAULT_WINDOW_HEIGHT: f64 = 820.0;
+const MIN_WINDOW_WIDTH: f64 = 900.0;
+const MIN_WINDOW_HEIGHT: f64 = 600.0;
+const MAX_WINDOW_DIMENSION: f64 = 16384.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+struct WindowBounds {
+    width: f64,
+    height: f64,
+    #[serde(default)]
+    maximized: bool,
+}
+
+impl Default for WindowBounds {
+    fn default() -> Self {
+        Self {
+            width: DEFAULT_WINDOW_WIDTH,
+            height: DEFAULT_WINDOW_HEIGHT,
+            maximized: false,
+        }
+    }
+}
+
+fn sanitize_window_bounds(bounds: WindowBounds) -> WindowBounds {
+    let width = if bounds.width.is_finite() {
+        bounds.width.clamp(MIN_WINDOW_WIDTH, MAX_WINDOW_DIMENSION)
+    } else {
+        DEFAULT_WINDOW_WIDTH
+    };
+    let height = if bounds.height.is_finite() {
+        bounds.height.clamp(MIN_WINDOW_HEIGHT, MAX_WINDOW_DIMENSION)
+    } else {
+        DEFAULT_WINDOW_HEIGHT
+    };
+    WindowBounds {
+        width,
+        height,
+        maximized: bounds.maximized,
+    }
+}
+
+fn window_state_path(app: &AppHandle) -> Option<std::path::PathBuf> {
+    app.path().app_config_dir().ok().map(|dir| dir.join("window-state.json"))
+}
+
+fn load_window_bounds(app: &AppHandle) -> WindowBounds {
+    let Some(path) = window_state_path(app) else { return WindowBounds::default() };
+    let Ok(raw) = std::fs::read_to_string(path) else { return WindowBounds::default() };
+    serde_json::from_str::<WindowBounds>(&raw)
+        .map(sanitize_window_bounds)
+        .unwrap_or_default()
+}
+
+fn save_window_bounds(app: &AppHandle, bounds: WindowBounds) {
+    let Some(path) = window_state_path(app) else { return };
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(json) = serde_json::to_string(&sanitize_window_bounds(bounds)) {
+        let _ = std::fs::write(path, json);
+    }
+}
+
 struct Shell {
     connection: Url,
     /// Shared pooled HTTP client (reuses TLS root certs and warm connections).
@@ -89,6 +154,8 @@ struct Shell {
     probe_rx: watch::Receiver<ProbeState>,
     /// True once a same-origin remote page finishes loading in the main window.
     has_loaded_remote: AtomicBool,
+    /// Last known logical window size/maximized state, persisted only on close/exit.
+    window_bounds: Mutex<WindowBounds>,
     /// The person chose the website's own sign-in page instead.
     embedded: Mutex<bool>,
     pending: Mutex<Option<(sign_in::Request, sign_in::Intent)>>,
@@ -530,13 +597,16 @@ fn should_reset_embedded(url: &Url, connection: &Url) -> bool {
 }
 
 fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
+    let bounds = load_window_bounds(app);
+    *app.state::<Shell>().window_bounds.lock().unwrap() = bounds;
     let handle = app.clone();
     let page_load_handle = app.clone();
     let new_window_handle = app.clone();
     let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
         .title("Hivra")
-        .inner_size(1280.0, 820.0)
-        .min_inner_size(900.0, 600.0)
+        .inner_size(bounds.width, bounds.height)
+        .min_inner_size(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)
+        .maximized(bounds.maximized)
         .user_agent(USER_AGENT)
         // Mica needs transparency on Windows. Linux WebKitGTK only composites a
         // transparent window reliably under a compositor, so it stays opaque there.
@@ -628,6 +698,34 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
             }
         })
         .build()?;
+    let event_handle = app.clone();
+    let event_window = window.clone();
+    window.on_window_event(move |event| match event {
+        WindowEvent::Resized(_) => {
+            let maximized = event_window.is_maximized().unwrap_or(false);
+            let shell = event_handle.state::<Shell>();
+            let mut stored = shell.window_bounds.lock().unwrap();
+            stored.maximized = maximized;
+            if !maximized {
+                if let (Ok(size), Ok(scale)) = (event_window.inner_size(), event_window.scale_factor()) {
+                    if scale > 0.0 {
+                        let logical = sanitize_window_bounds(WindowBounds {
+                            width: (size.width as f64) / scale,
+                            height: (size.height as f64) / scale,
+                            maximized: false,
+                        });
+                        stored.width = logical.width;
+                        stored.height = logical.height;
+                    }
+                }
+            }
+        }
+        WindowEvent::CloseRequested { .. } => {
+            let snapshot = *event_handle.state::<Shell>().window_bounds.lock().unwrap();
+            save_window_bounds(&event_handle, snapshot);
+        }
+        _ => {}
+    });
     #[cfg(windows)]
     {
         // Windows 11's Mica backdrop behind the app's own pages; older
@@ -739,6 +837,7 @@ pub fn run() {
             probe_tx,
             probe_rx,
             has_loaded_remote: AtomicBool::new(false),
+            window_bounds: Mutex::new(WindowBounds::default()),
             embedded: Mutex::new(false),
             pending: Mutex::new(None),
         })
@@ -801,6 +900,8 @@ pub fn run() {
         .expect("error while building Hivra")
         .run(|app, event| {
             if matches!(event, RunEvent::Exit) {
+                let snapshot = *app.state::<Shell>().window_bounds.lock().unwrap();
+                save_window_bounds(app, snapshot);
                 app.state::<Arc<host_mode::HostModeManager>>().shutdown();
             }
         });
@@ -962,6 +1063,22 @@ mod tests {
 
         let missing_semi = format!("[Desktop Entry]\nExec={exec} %u\nMimeType=x-scheme-handler/hivra\n");
         assert!(!is_desktop_entry_ready(&missing_semi, exec));
+    }
+
+    #[test]
+    fn window_bounds_sanitization_clamps_invalid_and_extreme_sizes() {
+        assert_eq!(
+            sanitize_window_bounds(WindowBounds { width: f64::NAN, height: f64::INFINITY, maximized: true }),
+            WindowBounds { width: DEFAULT_WINDOW_WIDTH, height: DEFAULT_WINDOW_HEIGHT, maximized: true }
+        );
+        assert_eq!(
+            sanitize_window_bounds(WindowBounds { width: 100.0, height: 200.0, maximized: false }),
+            WindowBounds { width: MIN_WINDOW_WIDTH, height: MIN_WINDOW_HEIGHT, maximized: false }
+        );
+        assert_eq!(
+            sanitize_window_bounds(WindowBounds { width: 99999.0, height: 1440.0, maximized: false }),
+            WindowBounds { width: MAX_WINDOW_DIMENSION, height: 1440.0, maximized: false }
+        );
     }
 
     #[test]
