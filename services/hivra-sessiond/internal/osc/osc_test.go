@@ -2,6 +2,7 @@ package osc
 
 import (
 	"encoding/base64"
+	"strings"
 	"testing"
 	"time"
 )
@@ -143,5 +144,33 @@ func TestOSC7577VerifyAndTrustRules(t *testing.T) {
 	})
 	if sandboxed.Summary.Trusted || sandboxed.Summary.UntrustedReason != "sandboxed" {
 		t.Fatalf("expected sandboxed rejection, got %+v", sandboxed.Summary)
+	}
+}
+
+func TestScannerFastPathBellAndSplitOSC(t *testing.T) {
+	sc := NewScanner()
+	if evs := sc.Feed([]byte(strings.Repeat("plain stdout line\n", 200))); len(evs) != 0 {
+		t.Fatalf("expected 0 events on plain stdout, got %d", len(evs))
+	}
+	stream := []byte("before\x07mid\x1b]7501;state=working:app=claude\x07after\x1b]133;A\x1b\\end")
+	var got []StreamEvent
+	for i := 0; i < len(stream); i += 4 {
+		end := i + 4
+		if end > len(stream) {
+			end = len(stream)
+		}
+		got = append(got, sc.Feed(stream[i:end])...)
+	}
+	if len(got) != 3 || got[0].Kind != EventBell || got[1].Kind != EventOSC7501 || got[2].Kind != EventOSC133Prompt {
+		t.Fatalf("unexpected events from split stream: %+v", got)
+	}
+}
+
+func BenchmarkScannerFeedPlain(b *testing.B) {
+	sc := NewScanner()
+	chunk := []byte(strings.Repeat("compiling module src/components/terminal.tsx ... ok\n", 640))
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = sc.Feed(chunk)
 	}
 }
