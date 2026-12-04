@@ -1,7 +1,21 @@
 import "server-only";
 
 import { log } from "@/lib/logger";
-import { runProxmoxHostScript } from "@/lib/services/proxmox-instance-service";
+import crypto from "node:crypto";
+import {
+  runProxmoxHostScript,
+  runProxmoxHostScriptWithStdin,
+} from "@/lib/services/proxmox-instance-service";
+import {
+  buildPostRestoreEntropyAndClockScript,
+  buildStandbyPageCacheWarmScript,
+  parsePostRestoreHygieneReceipt,
+  parseStandbyPageCacheWarmReceipt,
+  type PostRestoreEntropyAndClockInput,
+  type PostRestoreHygieneReceipt,
+  type StandbyPageCacheWarmInput,
+  type StandbyPageCacheWarmReceipt,
+} from "./standby-page-cache";
 import {
   buildStandbyDetachRollbackScript,
   buildStandbyHotAttachWakeScript,
@@ -132,4 +146,51 @@ export async function executeStandbyHotAttachWake(
     errorMessage: error.slice(0, 300),
   });
   return { ok: false, reason: receipt ? "wake_rejected" : "receipt_missing", error, rolledBack };
+}
+
+export type StandbyPageCacheWarmOutcome =
+  | { ok: true; receipt: StandbyPageCacheWarmReceipt }
+  | { ok: false; reason: string; error: string };
+
+export async function warmStandbyVmPageCache(
+  input: StandbyPageCacheWarmInput,
+  hostEnv: Record<string, string | undefined>,
+  deps: { runHostScript?: typeof runProxmoxHostScript } = {},
+): Promise<StandbyPageCacheWarmOutcome> {
+  const runHost = deps.runHostScript ?? runProxmoxHostScript;
+  const script = buildStandbyPageCacheWarmScript(input);
+  const res = await runHost(script, hostEnv, { timeoutMs: 30_000 });
+  const receipt = parseStandbyPageCacheWarmReceipt(res.stdout ?? "");
+  if (res.ok && receipt?.ok) {
+    return { ok: true, receipt };
+  }
+  const error = receipt?.reason || res.error || res.stderr || "standby page-cache warm failed";
+  return { ok: false, reason: receipt ? "warm_rejected" : "receipt_missing", error };
+}
+
+export type PostRestoreHygieneOutcome =
+  | { ok: true; receipt: PostRestoreHygieneReceipt }
+  | { ok: false; reason: string; error: string };
+
+export async function reseedRestoredVmEntropyAndClock(
+  input: PostRestoreEntropyAndClockInput,
+  hostEnv: Record<string, string | undefined>,
+  deps: {
+    runHostScriptWithStdin?: typeof runProxmoxHostScriptWithStdin;
+    generateSeedHex?: () => string;
+  } = {},
+): Promise<PostRestoreHygieneOutcome> {
+  const runHostWithStdin = deps.runHostScriptWithStdin ?? runProxmoxHostScriptWithStdin;
+  const seedHex = (deps.generateSeedHex ?? (() => crypto.randomBytes(64).toString("hex")))();
+  if (!/^[0-9a-fA-F]{128}$/.test(seedHex)) {
+    return { ok: false, reason: "invalid_seed", error: "Generated entropy seed must be 128 hex characters" };
+  }
+  const script = buildPostRestoreEntropyAndClockScript(input);
+  const res = await runHostWithStdin(script, `${seedHex}\n`, hostEnv, { timeoutMs: 30_000 });
+  const receipt = parsePostRestoreHygieneReceipt(res.stdout ?? "");
+  if (res.ok && receipt?.ok) {
+    return { ok: true, receipt };
+  }
+  const error = receipt?.reason || res.error || res.stderr || "post-restore entropy/clock hygiene failed";
+  return { ok: false, reason: receipt ? "hygiene_rejected" : "receipt_missing", error };
 }
