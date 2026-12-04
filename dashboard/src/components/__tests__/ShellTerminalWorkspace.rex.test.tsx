@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 
 import { clearAllAttentionForTests } from "@/lib/attention-inbox-store";
 import type { TabProgramStatusSummary } from "@/lib/program-status";
+import { CommandPalettePrompt } from "@/components/hivra/CommandPalettePrompt";
 import { getTerminalWorkspaceStorageKey } from "@/lib/terminal-workspace-state";
 
 type MockTerminalPanelProps = {
