@@ -1,11 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import Image from "next/image";
 import { Check, Cpu, FileText, Send, X } from "lucide-react";
 
+import { useManagedTimeout } from "@/hooks/primitives";
 import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
+import { splitIntoBubbles } from "@/lib/lite-agents/bubbles";
 import { formatBytes } from "./attachments";
+import { LiteBubbleMarkdown } from "./LiteBubbleMarkdown";
+import { isStructuredBubble } from "./bubble-theme";
 import { formatFriendlyModelLabel } from "./LiteAgentModelCard";
 import {
   formatUsdFromMicro,
@@ -467,6 +471,160 @@ export function PendingAttachmentsStrip({
           </button>
         </div>
       ))}
+    </div>
+  );
+}
+
+export function BubbleGroup({
+  message,
+  agentName,
+  followsSameRole,
+  followedBySameRole,
+  showSender,
+  instantReplies,
+  isLatestAssistant,
+  sending,
+  composioHasKey,
+  connectedAppSlugs,
+  launchingAppSlug,
+  connectedChannels,
+  onQuickReply,
+  onConnectApp,
+  onConnectChannel,
+  onBubbleRevealed,
+  onOpenImage,
+}: {
+  message: Message;
+  agentName: string;
+  followsSameRole: boolean;
+  followedBySameRole: boolean;
+  showSender: boolean;
+  instantReplies: boolean;
+  isLatestAssistant?: boolean;
+  sending?: boolean;
+  composioHasKey?: boolean;
+  connectedAppSlugs?: ReadonlySet<string>;
+  launchingAppSlug?: string | null;
+  connectedChannels?: { telegram: boolean; whatsapp: boolean; discord: boolean };
+  onQuickReply?: (text: string) => void;
+  onConnectApp?: (slug: string, label: string) => void;
+  onConnectChannel?: (channel: "telegram" | "whatsapp" | "discord" | "push") => void;
+  onBubbleRevealed?: () => void;
+  onOpenImage?: (img: { name: string; dataUrl: string }) => void;
+}) {
+  const allBubbles = useMemo(
+    () =>
+      message.role === "assistant"
+        ? message.bubbles && message.bubbles.length > 0
+          ? message.bubbles
+          : splitIntoBubbles(message.content)
+        : [message.content],
+    [message.role, message.bubbles, message.content],
+  );
+
+  const shouldStagger = Boolean(
+    !instantReplies &&
+      message.animate &&
+      message.role === "assistant" &&
+      allBubbles.length > 1 &&
+      !allBubbles.some((b) => isStructuredBubble(b)),
+  );
+
+  const [visibleCount, setVisibleCount] = useState(shouldStagger ? 1 : allBubbles.length);
+
+  const nextBubbleDelay =
+    shouldStagger && visibleCount < allBubbles.length
+      ? Math.min(520, Math.max(240, (allBubbles[visibleCount] ?? "").length * 5))
+      : null;
+
+  useManagedTimeout(
+    () => {
+      setVisibleCount((c) => Math.min(allBubbles.length, c + 1));
+      onBubbleRevealed?.();
+    },
+    nextBubbleDelay,
+    `${message.id}:${visibleCount}`,
+  );
+
+  const effectiveCount = shouldStagger ? Math.min(visibleCount, allBubbles.length) : allBubbles.length;
+  const shown = allBubbles.slice(0, effectiveCount);
+  const stillTyping = effectiveCount < allBubbles.length;
+  const attachments = message.role === "user" ? message.attachments ?? [] : [];
+
+  return (
+    <div className={styles.turn} data-role={message.role} data-tight={followsSameRole ? "true" : "false"}>
+      {showSender && <small className={styles.sender}>{agentName}</small>}
+      {shown.map((bubble, idx) => {
+        const isLastShown = idx === shown.length - 1;
+        const showTail = isLastShown && !stillTyping && !followedBySameRole;
+        const wide = message.role === "assistant" && isStructuredBubble(bubble);
+        const showAttachments = idx === 0 && attachments.length > 0;
+        return (
+          <article
+            key={`${message.id}-${idx}`}
+            className={styles.bubble}
+            data-role={message.role}
+            data-tail={showTail ? "true" : "false"}
+            data-wide={wide ? "true" : "false"}
+            data-enter={message.animate ? "true" : "false"}
+          >
+            <div className={styles.bubbleContent}>
+              {showAttachments && (
+                <div className={styles.bubbleAttachments}>
+                  {attachments.map((att, attIdx) =>
+                    att.kind === "image" ? (
+                      <button
+                        key={`${att.name}-${attIdx}`}
+                        type="button"
+                        className={styles.bubbleImgBtn}
+                        onClick={() => onOpenImage?.({ name: att.name, dataUrl: att.dataUrl })}
+                        aria-label={`View ${att.name}`}
+                      >
+                        <Image
+                          src={att.dataUrl}
+                          alt={att.name}
+                          width={180}
+                          height={180}
+                          unoptimized
+                          className={styles.bubbleImgThumb}
+                        />
+                      </button>
+                    ) : (
+                      <span key={`${att.name}-${attIdx}`} className={styles.bubbleFileChip}>
+                        <FileText size={13} aria-hidden="true" />
+                        <span className={styles.bubbleFileName}>{att.name}</span>
+                        {att.sizeBytes ? (
+                          <span className={styles.bubbleFileSize}>{formatBytes(att.sizeBytes)}</span>
+                        ) : null}
+                      </span>
+                    ),
+                  )}
+                </div>
+              )}
+              {message.role === "assistant" ? (
+                <LiteBubbleMarkdown text={bubble} />
+              ) : bubble.trim() ? (
+                <span className={styles.bubbleUserText}>{bubble}</span>
+              ) : null}
+            </div>
+          </article>
+        );
+      })}
+      {stillTyping && <TypingBubble agentName={agentName} />}
+      {!stillTyping && message.role === "assistant" && message.actions && message.actions.length > 0 && (
+        <MessageActionsBlock
+          actions={message.actions}
+          isLatestAssistant={isLatestAssistant}
+          sending={sending}
+          composioHasKey={composioHasKey}
+          connectedAppSlugs={connectedAppSlugs}
+          launchingAppSlug={launchingAppSlug}
+          connectedChannels={connectedChannels}
+          onQuickReply={onQuickReply}
+          onConnectApp={onConnectApp}
+          onConnectChannel={onConnectChannel}
+        />
+      )}
     </div>
   );
 }
