@@ -1237,14 +1237,18 @@ pub(crate) fn run_shell_with_timeout(command: &str, timeout: Duration) -> serde_
         }
     };
 
-    let stdout_handle = child
-        .stdout
-        .take()
-        .map(|out| thread::spawn(move || read_capped(out, MAX_COMMAND_OUTPUT_BYTES)));
-    let stderr_handle = child
-        .stderr
-        .take()
-        .map(|err| thread::spawn(move || read_capped(err, MAX_COMMAND_OUTPUT_BYTES)));
+    let (out_tx, out_rx) = std::sync::mpsc::channel();
+    if let Some(out) = child.stdout.take() {
+        thread::spawn(move || {
+            let _ = out_tx.send(read_capped(out, MAX_COMMAND_OUTPUT_BYTES));
+        });
+    }
+    let (err_tx, err_rx) = std::sync::mpsc::channel();
+    if let Some(err) = child.stderr.take() {
+        thread::spawn(move || {
+            let _ = err_tx.send(read_capped(err, MAX_COMMAND_OUTPUT_BYTES));
+        });
+    }
 
     let deadline = Instant::now() + timeout;
     let mut timed_out = false;
@@ -1254,6 +1258,14 @@ pub(crate) fn run_shell_with_timeout(command: &str, timeout: Duration) -> serde_
             Ok(None) => {
                 if Instant::now() >= deadline {
                     timed_out = true;
+                    #[cfg(target_os = "windows")]
+                    {
+                        let _ = Command::new("taskkill")
+                            .args(["/F", "/T", "/PID", &child.id().to_string()])
+                            .stdout(Stdio::null())
+                            .stderr(Stdio::null())
+                            .status();
+                    }
                     let _ = child.kill();
                     break child.wait().ok();
                 }
@@ -1263,8 +1275,16 @@ pub(crate) fn run_shell_with_timeout(command: &str, timeout: Duration) -> serde_
         }
     };
 
-    let out_bytes = stdout_handle.and_then(|h| h.join().ok()).unwrap_or_default();
-    let err_bytes = stderr_handle.and_then(|h| h.join().ok()).unwrap_or_default();
+    let out_bytes = if timed_out {
+        out_rx.recv_timeout(Duration::from_millis(200)).unwrap_or_default()
+    } else {
+        out_rx.recv().unwrap_or_default()
+    };
+    let err_bytes = if timed_out {
+        err_rx.recv_timeout(Duration::from_millis(200)).unwrap_or_default()
+    } else {
+        err_rx.recv().unwrap_or_default()
+    };
     let stdout = String::from_utf8_lossy(&out_bytes)
         .chars()
         .take(MAX_COMMAND_OUTPUT_CHARS)
