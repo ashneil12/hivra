@@ -159,9 +159,13 @@ describe('getSecureUserInstance', () => {
     });
 
     // dashboard-sidecar (the API_SERVER_KEY-bearing auth bridge) is probed
-    // first, so a single SSH read recovers the key — no Caddyfile fallback.
+    // first inside the single fused SSH script, taking priority over Caddyfile.
     (sshExec as jest.Mock)
-      .mockResolvedValueOnce({ ok: true, stdout: `${token}\n`, stderr: '' });
+      .mockResolvedValueOnce({
+        ok: true,
+        stdout: `HIVRA_KEY_CANDIDATE\tcontainer_env\tagent-00000000-0000-4000-8000-7c3a1bcf5eca-dashboard-sidecar\t${token}\n`,
+        stderr: '',
+      });
     (encryptApiKey as jest.Mock).mockReturnValue('encrypted-token');
 
     const result = await getSecureUserInstance({ id: '00000000-0000-4000-8000-7c3a1bcf5eca', userId: 'user_1' });
@@ -172,7 +176,7 @@ describe('getSecureUserInstance', () => {
     expect(sshExec).toHaveBeenNthCalledWith(
       1,
       '10.250.20.56',
-      expect.stringContaining('docker inspect agent-00000000-0000-4000-8000-7c3a1bcf5eca-dashboard-sidecar'),
+      expect.stringContaining('agent-00000000-0000-4000-8000-7c3a1bcf5eca-dashboard-sidecar'),
       expectProxmoxSshOptions,
     );
     expect(sshExec).not.toHaveBeenCalledWith(
@@ -214,16 +218,14 @@ describe('getSecureUserInstance', () => {
       };
     });
 
-    // All five container probes + the discovered-sidecar sweep come back empty,
-    // so recovery falls through to the target instance Caddyfile (7th call).
+    // Container probes + discovered-sidecar sweep emit nothing; recovery falls
+    // through to the target instance Caddyfile in the same single SSH round-trip.
     (sshExec as jest.Mock)
-      .mockResolvedValueOnce({ ok: true, stdout: '', stderr: '' })
-      .mockResolvedValueOnce({ ok: true, stdout: '', stderr: '' })
-      .mockResolvedValueOnce({ ok: true, stdout: '', stderr: '' })
-      .mockResolvedValueOnce({ ok: true, stdout: '', stderr: '' })
-      .mockResolvedValueOnce({ ok: true, stdout: '', stderr: '' })
-      .mockResolvedValueOnce({ ok: true, stdout: '', stderr: '' })
-      .mockResolvedValueOnce({ ok: true, stdout: `${token}\n`, stderr: '' });
+      .mockResolvedValueOnce({
+        ok: true,
+        stdout: `HIVRA_KEY_CANDIDATE\tcaddyfile\tcaddyfile\t${token}\n`,
+        stderr: '',
+      });
     (encryptApiKey as jest.Mock).mockReturnValue('encrypted-token');
 
     const result = await getSecureUserInstance({ id: 'inst_456', userId: 'user_1' });
@@ -231,6 +233,7 @@ describe('getSecureUserInstance', () => {
     expect(result.error).toBeNull();
     expect(result.apiServerKey).toBe(token);
     expect(result.instanceIpv4).toBe('10.250.20.57');
+    expect(sshExec).toHaveBeenCalledTimes(1);
     expect(sshExec).toHaveBeenLastCalledWith(
       '10.250.20.57',
       expect.stringContaining('/opt/hermes/instances/inst_456/Caddyfile'),
@@ -257,18 +260,16 @@ describe('getSecureUserInstance', () => {
       return { update };
     });
 
-    // dashboard-sidecar (call 1) still carries the stale/rejected token, so
-    // recovery logs and keeps searching: 4 more container probes + the
-    // discovered-sidecar sweep come back empty, and the Caddyfile (call 7)
-    // finally yields the fresh bearer.
-    (sshExec as jest.Mock)
-      .mockResolvedValueOnce({ ok: true, stdout: `${staleToken}\n`, stderr: '' })
-      .mockResolvedValueOnce({ ok: true, stdout: '', stderr: '' })
-      .mockResolvedValueOnce({ ok: true, stdout: '', stderr: '' })
-      .mockResolvedValueOnce({ ok: true, stdout: '', stderr: '' })
-      .mockResolvedValueOnce({ ok: true, stdout: '', stderr: '' })
-      .mockResolvedValueOnce({ ok: true, stdout: '', stderr: '' })
-      .mockResolvedValueOnce({ ok: true, stdout: `${freshToken}\n`, stderr: '' });
+    // dashboard-sidecar still carries the stale/rejected token, so recovery logs
+    // and falls through to the Caddyfile candidate within the single SSH response.
+    (sshExec as jest.Mock).mockResolvedValueOnce({
+      ok: true,
+      stdout: [
+        `HIVRA_KEY_CANDIDATE\tcontainer_env\tagent-inst_789-dashboard-sidecar\t${staleToken}`,
+        `HIVRA_KEY_CANDIDATE\tcaddyfile\tcaddyfile\t${freshToken}`,
+      ].join('\n'),
+      stderr: '',
+    });
     (encryptApiKey as jest.Mock).mockReturnValue('encrypted-fresh-token');
 
     const result = await recoverAndPersistApiServerKeyFromManagedHost({
@@ -282,14 +283,15 @@ describe('getSecureUserInstance', () => {
       apiServerKey: freshToken,
       instanceIpv4: '10.250.20.58',
     });
+    expect(sshExec).toHaveBeenCalledTimes(1);
     expect(sshExec).toHaveBeenNthCalledWith(
       1,
       '10.250.20.58',
-      expect.stringContaining('docker inspect agent-inst_789-dashboard-sidecar'),
+      expect.stringContaining('agent-inst_789-dashboard-sidecar'),
       expectProxmoxSshOptions,
     );
     expect(sshExec).toHaveBeenNthCalledWith(
-      7,
+      1,
       '10.250.20.58',
       expect.stringContaining('/opt/hermes/instances/inst_789/Caddyfile'),
       expectProxmoxSshOptions,
@@ -319,20 +321,14 @@ describe('getSecureUserInstance', () => {
       return { update };
     });
 
-    // Five container probes by compose name miss (the dashboard's instance id is
-    // not in the container names — the WebUI DB row id differs from the agent
-    // compose project id), so the label-filtered discovered-sidecar sweep
-    // (call 6) is what surfaces the live key. This is SAFE only because the
-    // recovery is routed to the correct single-tenant box via the row's own
-    // config.infrastructure handle; without that handle recovery would have
-    // failed closed rather than risk reading a stranger's sidecar.
-    (sshExec as jest.Mock)
-      .mockResolvedValueOnce({ ok: true, stdout: '', stderr: '' })
-      .mockResolvedValueOnce({ ok: true, stdout: '', stderr: '' })
-      .mockResolvedValueOnce({ ok: true, stdout: '', stderr: '' })
-      .mockResolvedValueOnce({ ok: true, stdout: '', stderr: '' })
-      .mockResolvedValueOnce({ ok: true, stdout: '', stderr: '' })
-      .mockResolvedValueOnce({ ok: true, stdout: `agent-00000000-0000-4000-8000-000000001013-dashboard-sidecar\t${freshToken}\n`, stderr: '' });
+    // Named container probes miss, and the label-filtered discovered-sidecar
+    // sweep inside the single fused SSH script surfaces the live key before any
+    // Caddyfile fallback. Routed via config.infrastructure.
+    (sshExec as jest.Mock).mockResolvedValueOnce({
+      ok: true,
+      stdout: `HIVRA_KEY_CANDIDATE\tdiscovered_dashboard_sidecar\tagent-00000000-0000-4000-8000-000000001013-dashboard-sidecar\t${freshToken}\n`,
+      stderr: '',
+    });
     (encryptApiKey as jest.Mock).mockReturnValue('encrypted-discovered-token');
 
     const result = await recoverAndPersistApiServerKeyFromManagedHost({
@@ -346,16 +342,12 @@ describe('getSecureUserInstance', () => {
       apiServerKey: freshToken,
       instanceIpv4: '10.250.20.56',
     });
+    expect(sshExec).toHaveBeenCalledTimes(1);
     expect(sshExec).toHaveBeenNthCalledWith(
-      6,
+      1,
       '10.250.20.56',
       expect.stringContaining("com.docker.compose.service=dashboard-sidecar"),
       expectProxmoxSshOptions,
-    );
-    expect(sshExec).not.toHaveBeenCalledWith(
-      '10.250.20.56',
-      expect.stringContaining('/opt/hermes/instances/00000000-0000-4000-8000-000000001027/Caddyfile'),
-      expect.anything(),
     );
     expect(encryptApiKey).toHaveBeenCalledWith(freshToken);
     expect(update).toHaveBeenCalledWith({ api_server_key_encrypted: 'encrypted-discovered-token' });
@@ -400,7 +392,11 @@ describe('getSecureUserInstance', () => {
       if (table !== 'hermes_instances') throw new Error(`Unexpected table ${table}`);
       return { update };
     });
-    (sshExec as jest.Mock).mockResolvedValueOnce({ ok: true, stdout: `${token}\n`, stderr: '' });
+    (sshExec as jest.Mock).mockResolvedValueOnce({
+      ok: true,
+      stdout: `HIVRA_KEY_CANDIDATE\tcontainer_env\tagent-inst_hetzner-dashboard-sidecar\t${token}\n`,
+      stderr: '',
+    });
     (encryptApiKey as jest.Mock).mockReturnValue('encrypted-public-token');
 
     const result = await recoverAndPersistApiServerKeyFromManagedHost({
@@ -410,10 +406,11 @@ describe('getSecureUserInstance', () => {
     });
 
     expect(result).toEqual({ apiServerKey: token, instanceIpv4: '192.0.2.122' });
+    expect(sshExec).toHaveBeenCalledTimes(1);
     expect(sshExec).toHaveBeenNthCalledWith(
       1,
       '192.0.2.122',
-      expect.stringContaining('docker inspect agent-inst_hetzner-dashboard-sidecar'),
+      expect.stringContaining('agent-inst_hetzner-dashboard-sidecar'),
       { timeoutMs: 20_000 },
     );
     expect(update).toHaveBeenCalledWith({ api_server_key_encrypted: 'encrypted-public-token' });
@@ -675,9 +672,12 @@ describe('recoverAndPersistApiServerKeyFromManagedHost (present-but-wrong drift)
       return { update };
     });
 
-    // First container env probe already surfaces a DIFFERENT (live) key, so a
-    // single SSH read is enough — no SSH-storm across every recovery source.
-    (sshExec as jest.Mock).mockResolvedValueOnce({ ok: true, stdout: `${liveVmKey}\n`, stderr: '' });
+    // Single fused SSH recovery surfaces the DIFFERENT (live) key.
+    (sshExec as jest.Mock).mockResolvedValueOnce({
+      ok: true,
+      stdout: `HIVRA_KEY_CANDIDATE\tcontainer_env\tagent-inst_drift-dashboard-sidecar\t${liveVmKey}\n`,
+      stderr: '',
+    });
     (encryptApiKey as jest.Mock).mockReturnValue('encrypted-live-key');
 
     const result = await recoverAndPersistApiServerKeyFromManagedHost(
@@ -706,17 +706,17 @@ describe('recoverAndPersistApiServerKeyFromManagedHost (present-but-wrong drift)
       return { update };
     });
 
-    // Every recovery source (5 container envs, the discovered dashboard sidecar,
-    // and the Caddyfile) reports the SAME key the dashboard already stores, so a
-    // signature 403 was NOT caused by drift — never persist, never re-mint.
-    (sshExec as jest.Mock)
-      .mockResolvedValueOnce({ ok: true, stdout: `${storedKey}\n`, stderr: '' })
-      .mockResolvedValueOnce({ ok: true, stdout: `${storedKey}\n`, stderr: '' })
-      .mockResolvedValueOnce({ ok: true, stdout: `${storedKey}\n`, stderr: '' })
-      .mockResolvedValueOnce({ ok: true, stdout: `${storedKey}\n`, stderr: '' })
-      .mockResolvedValueOnce({ ok: true, stdout: `${storedKey}\n`, stderr: '' })
-      .mockResolvedValueOnce({ ok: true, stdout: `agent-inst_nodrift-dashboard-sidecar\t${storedKey}\n`, stderr: '' })
-      .mockResolvedValueOnce({ ok: true, stdout: `${storedKey}\n`, stderr: '' });
+    // Every recovery source reports the SAME key the dashboard already stores,
+    // so a signature 403 was NOT caused by drift — never persist, never re-mint.
+    (sshExec as jest.Mock).mockResolvedValueOnce({
+      ok: true,
+      stdout: [
+        `HIVRA_KEY_CANDIDATE\tcontainer_env\tagent-inst_nodrift-dashboard-sidecar\t${storedKey}`,
+        `HIVRA_KEY_CANDIDATE\tdiscovered_dashboard_sidecar\tagent-inst_nodrift-dashboard-sidecar\t${storedKey}`,
+        `HIVRA_KEY_CANDIDATE\tcaddyfile\tcaddyfile\t${storedKey}`,
+      ].join('\n'),
+      stderr: '',
+    });
 
     const result = await recoverAndPersistApiServerKeyFromManagedHost(
       {
@@ -744,7 +744,11 @@ describe('recoverAndPersistApiServerKeyFromManagedHost (present-but-wrong drift)
       return { update };
     });
 
-    (sshExec as jest.Mock).mockResolvedValueOnce({ ok: true, stdout: `${liveVmKey}\n`, stderr: '' });
+    (sshExec as jest.Mock).mockResolvedValueOnce({
+      ok: true,
+      stdout: `HIVRA_KEY_CANDIDATE\tcontainer_env\tagent-00000000-0000-4000-8000-442fd2671b47-dashboard-sidecar\t${liveVmKey}\n`,
+      stderr: '',
+    });
     (encryptApiKey as jest.Mock).mockReturnValue('encrypted-live-key');
 
     // host_id/hetzner_server_id are NULL (the common Proxmox-fleet data gap), but
@@ -775,10 +779,11 @@ describe('recoverAndPersistApiServerKeyFromManagedHost (present-but-wrong drift)
     );
 
     expect(result).toEqual({ apiServerKey: liveVmKey, instanceIpv4: '10.250.20.50' });
+    expect(sshExec).toHaveBeenCalledTimes(1);
     expect(sshExec).toHaveBeenNthCalledWith(
       1,
       '10.250.20.50',
-      expect.stringContaining('docker inspect agent-00000000-0000-4000-8000-442fd2671b47-dashboard-sidecar'),
+      expect.stringContaining('agent-00000000-0000-4000-8000-442fd2671b47-dashboard-sidecar'),
       {
         timeoutMs: 20_000,
         proxmoxHostConfig: {
@@ -806,7 +811,11 @@ describe('recoverAndPersistApiServerKeyFromManagedHost (present-but-wrong drift)
       return { update };
     });
 
-    (sshExec as jest.Mock).mockResolvedValueOnce({ ok: true, stdout: `${liveVmKey}\n`, stderr: '' });
+    (sshExec as jest.Mock).mockResolvedValueOnce({
+      ok: true,
+      stdout: `HIVRA_KEY_CANDIDATE\tcontainer_env\tagent-inst_hetzner-dashboard-sidecar\t${liveVmKey}\n`,
+      stderr: '',
+    });
     (encryptApiKey as jest.Mock).mockReturnValue('encrypted-live-key');
 
     const result = await recoverAndPersistApiServerKeyFromManagedHost(
@@ -819,12 +828,13 @@ describe('recoverAndPersistApiServerKeyFromManagedHost (present-but-wrong drift)
     );
 
     expect(result).toEqual({ apiServerKey: liveVmKey, instanceIpv4: '203.0.113.10' });
+    expect(sshExec).toHaveBeenCalledTimes(1);
     // Exact options object — { timeoutMs } only — proves no proxmoxHostConfig
     // leaked onto the non-Proxmox path.
     expect(sshExec).toHaveBeenNthCalledWith(
       1,
       '203.0.113.10',
-      expect.stringContaining('docker inspect agent-inst_hetzner-dashboard-sidecar'),
+      expect.stringContaining('agent-inst_hetzner-dashboard-sidecar'),
       { timeoutMs: 20_000 },
     );
   });
