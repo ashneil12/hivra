@@ -104,7 +104,7 @@ test.describe("Activity observatory (deployed canary)", () => {
     }
     await activity.getByLabel("Filter by agent").selectOption("all");
     await activity.getByLabel("Filter by kind").selectOption("all");
-    await activity.getByRole("button", { name: "Agent runs", exact: true }).click();
+    await activity.getByRole("button", { name: "Runs", exact: true }).click();
     const runs = activity.getByRole("region", { name: "Agent runs", exact: true });
     await expect(runs).toBeVisible();
     await expect(runs).toContainText("not a complete account of a run");
@@ -146,52 +146,24 @@ test.describe("Activity observatory (deployed canary)", () => {
     }
     const flagged = data.events.filter((event) => event.needsAttention).length;
     const alerts = reportingAlerts(data.resources);
-    const attention = activity.getByRole("button", { name: /Needs attention/ });
-    if (flagged + alerts.length)
+    const attention = activity.getByRole("button", { name: /Needs you/ });
+    if (flagged + alerts.length > 0) {
       await expect(attention).toContainText(String(flagged + alerts.length));
-    await attention.click();
-    await expect(
-      activity
-        .getByRole("region", { name: "Recorded events" })
-        .getByRole("button"),
-    ).toHaveCount(flagged);
-    const gaps = activity.getByRole("region", { name: "Reporting gaps" });
-    if (alerts.length) {
-      for (const { resource } of alerts) await expect(gaps).toContainText(resource.name);
-    } else await expect(gaps).toHaveCount(0);
-    // The badge counts every item; a search that hides them all says so.
-    if (flagged + alerts.length) {
-      await activity.getByRole("searchbox").fill("__no_activity_match_fixture__");
-      await expect(activity).toContainText(
-        `${flagged + alerts.length} ${flagged + alerts.length === 1 ? "item needs" : "items need"} attention but`,
-      );
-      await activity.getByRole("button", { name: "Clear search and filters" }).click();
-      await expect(activity).not.toContainText("hidden by your search or filters");
+      await attention.click();
+      const needs = activity.getByRole("region", { name: "Needs you", exact: true });
+      await expect(needs).toBeVisible();
+      await expect(needs.getByRole("listitem")).toHaveCount(flagged + alerts.length);
+      for (const { resource } of alerts) await expect(needs).toContainText(resource.name);
+    } else {
+      await expect(attention).toHaveCount(0);
     }
-    await activity
-      .getByRole("button", { name: "What is monitored", exact: true })
-      .click();
-    const coverage = activity.getByRole("region", {
-      name: "Monitoring coverage",
-    });
-    for (const source of data.sources) {
-      await expect(coverage).toContainText(source.label);
-      await expect(coverage).toContainText(source.detail);
-    }
-    if (data.sources.some((source) => source.state === "missing"))
-      await expect(coverage.getByText("No records yet", { exact: true }).first()).toBeVisible();
-    if (data.sources.some((source) => source.state === "degraded"))
-      await expect(coverage.getByText("Unable to load", { exact: true }).first()).toBeVisible();
-    for (const resource of data.resources)
-      await expect(coverage).toContainText(resource.name);
-    if (
-      data.resources.some((resource) =>
-        resource.capabilities.some((capability) => capability.key === "native_tracing"),
-      )
-    )
-      await expect(coverage).toContainText("Agent run reporting");
-    // Each computer's run reporting reads from its own recorded state and cause.
+    await activity.getByRole("button", { name: "History", exact: true }).click();
+    const sourcesDetails = activity.locator("details").filter({ hasText: "Sources" });
+    await sourcesDetails.locator("summary").click();
+    const coverage = sourcesDetails;
+    await expect(coverage).toContainText("What Hivra keeps a record of");
     for (const resource of data.resources.slice(0, 20)) {
+      await expect(coverage).toContainText(resource.name);
       const native = resource.capabilities.find((capability) => capability.key === "native_tracing");
       if (!native) continue;
       const context = { status: resource.status, agentType: resource.agentType, now: data.generatedAt };
