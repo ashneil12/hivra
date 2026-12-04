@@ -139,7 +139,13 @@ describe("/download", () => {
       <DownloadPage
         downloads={{
           macos: { status: "published", href: "https://releases.example.test/Hivra-macOS.dmg", label: "For Apple silicon and Intel Macs, macOS 14 or newer." },
-          windows: { status: "published", href: "https://releases.example.test/Hivra-setup.exe", label: "For Windows 10 and 11 (64-bit)." },
+          windows: {
+            status: "published",
+            href: "https://releases.example.test/Hivra-setup.exe",
+            label: "For Windows 10 and 11 (64-bit).",
+            signed: false,
+            checksumsHref: "https://releases.example.test/SHA256SUMS.txt",
+          },
           linux: {
             status: "published",
             href: "https://releases.example.test/Hivra.AppImage",
@@ -157,9 +163,16 @@ describe("/download", () => {
     expect(winLink).toHaveAttribute("target", "_blank");
     expect(winLink).toHaveAttribute("rel", "noopener noreferrer");
     expect(winLink).toHaveAccessibleDescription("For Windows 10 and 11 (64-bit).");
-    expect(windows).toHaveTextContent(
-      "If Windows SmartScreen appears on first launch, choose More info, then Run anyway.",
-    );
+    expect(windows).toHaveTextContent("Not yet verified by Microsoft.");
+    expect(windows).toHaveTextContent(/choose Keep, then Keep anyway/i);
+    expect(windows).toHaveTextContent(/Windows SmartScreen says.*Windows protected your PC/i);
+    expect(windows).toHaveTextContent(/Choose More info, then Run anyway/i);
+    expect(windows).toHaveTextContent(/If Smart App Control is on/i);
+    expect(within(windows).getByRole("link", { name: "use Hivra in your browser" })).toHaveAttribute("href", "/dashboard");
+    const checksumsLink = within(windows).getByRole("link", { name: "SHA-256 checksums" });
+    expect(checksumsLink).toHaveAttribute("href", "https://releases.example.test/SHA256SUMS.txt");
+    expect(checksumsLink).toHaveAttribute("target", "_blank");
+    expect(checksumsLink).toHaveAttribute("rel", "noopener noreferrer");
 
     const linux = screen.getByRole("region", { name: "Linux" });
     const appImageLink = within(linux).getByRole("link", { name: "Download AppImage" });
@@ -177,6 +190,33 @@ describe("/download", () => {
     expect(text).not.toMatch(DASH);
     expect(text).not.toMatch(/\b(?:instances?|runtimes?|the box)\b/i);
     expect(findBannedClaims(text).filter((hit) => hit.match !== "Windows")).toEqual([]);
+  });
+
+  it("omits the Windows unsigned notice once the installer is signed while keeping checksums", () => {
+    render(
+      <DownloadPage
+        downloads={{
+          macos: { status: "pending", href: null },
+          windows: {
+            status: "published",
+            href: "https://releases.example.test/Hivra-setup.exe",
+            label: "For Windows 10 and 11 (64-bit).",
+            signed: true,
+            checksumsHref: "https://releases.example.test/SHA256SUMS.txt",
+          },
+          linux: { status: "pending", href: null },
+        }}
+      />,
+    );
+
+    const windows = screen.getByRole("region", { name: "Windows" });
+    expect(windows).not.toHaveTextContent(/Not yet verified by Microsoft/i);
+    expect(windows).not.toHaveTextContent(/SmartScreen/i);
+    expect(windows).not.toHaveTextContent(/Smart App Control/i);
+    expect(within(windows).getByRole("link", { name: "SHA-256 checksums" })).toHaveAttribute(
+      "href",
+      "https://releases.example.test/SHA256SUMS.txt",
+    );
   });
 
   it("puts the visitor's published OS first with a recommendation badge, and never recommends a pending OS", () => {

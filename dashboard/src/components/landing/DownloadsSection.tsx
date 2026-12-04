@@ -1,4 +1,5 @@
 import { AppWindow, ArrowRight, Command, Download, Laptop } from "lucide-react";
+import { WindowsUnsignedNotice } from "@/components/desktop/WindowsUnsignedNotice";
 import { orderDesktopPlatforms, resolveRecommendedDesktopPlatform } from "@/lib/desktop/detect-platform";
 import { getDesktopDownloads, PUBLIC_PROJECT_LINKS, type DesktopDownloads, type DesktopPlatform } from "@/lib/public-project-links";
 import styles from "./downloads.module.css";
@@ -50,6 +51,13 @@ export default function DownloadsSection({
                 ))}
               </div>
             : <button type="button" disabled aria-describedby={`download-${id}-status`} className={styles.downloadButton}>Download for {name}<span>Coming soon</span></button>}
+          {id === "windows" && release.status === "published"
+            ? release.signed === true
+              ? release.checksumsHref
+                ? <p className={styles.checksums}><a href={release.checksumsHref} target="_blank" rel="noopener noreferrer">SHA-256 checksums</a></p>
+                : null
+              : <WindowsUnsignedNotice variant="landing" browserHref={PUBLIC_PROJECT_LINKS.browser} checksumsHref={release.checksumsHref} />
+            : null}
         </article>;
       })}
     </div>
