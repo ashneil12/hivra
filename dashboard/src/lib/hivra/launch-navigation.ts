@@ -2,7 +2,7 @@ import {
   isCatalogAppId,
   UNIVERSAL_CATALOG_IDS,
   type UniversalCatalogAppId,
-} from "@/lib/hivra/catalog-manifests";
+} from "@/lib/hivra/catalog-manifests/ids";
 import {
   PROFILE_DETAILS,
   type LaunchAgentProfileId,

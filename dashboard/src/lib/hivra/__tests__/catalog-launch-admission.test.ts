@@ -24,6 +24,21 @@ jest.mock("../catalog-manifests/certification-allowlist.json", () => {
     },
   };
 });
+jest.mock("../catalog-manifests/client-meta.json", () => {
+  const fs = jest.requireActual<typeof import("node:fs")>("node:fs");
+  const path = jest.requireActual<typeof import("node:path")>("node:path");
+  const data = JSON.parse(
+    fs.readFileSync(path.resolve(__dirname, "../catalog-manifests/client-meta.json"), "utf8"),
+  ) as { cpuOptions: number[][]; ramOptions: number[][]; tuples: unknown[][] };
+  return {
+    ...data,
+    tuples: data.tuples.map((t) => {
+      const next = [...t];
+      next[19] = t[0] === "it-tools" ? 1 : 0;
+      return next;
+    }),
+  };
+});
 
 const OWNER = "user_CertifierFixture";
 const CANARY = {

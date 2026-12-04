@@ -55,6 +55,8 @@ export interface InventorySourceState {
   readonly pending: boolean;
   /** The latest settled read failed; `body`, if any, is the last known one. */
   readonly failed: boolean;
+  /** Human-readable error message from the latest failed read, or null. */
+  readonly error: string | null;
   /** When the latest read settled (ms), or 0 before the first. */
   readonly settledAt: number;
   /**
@@ -111,6 +113,7 @@ const INITIAL_SOURCE: InventorySourceState = Object.freeze({
   hasBody: false,
   pending: false,
   failed: false,
+  error: null,
   settledAt: 0,
   read: 0,
 });
@@ -135,8 +138,12 @@ function defaultFetcher(source: InventorySource): SourceFetcher {
     const response = await fetch(INVENTORY_PATHS[source], { cache: "no-store", signal });
     // Where Hivra is off the attach route does not exist: nothing is attached, and nothing failed.
     if (source === "attached" && response.status === 404) return { success: true, data: { enabled: false, agents: [] } };
-    if (!response.ok) throw new Error("Resource list unavailable");
-    return response.json();
+    const body = await response.json().catch(() => null);
+    if (!response.ok) {
+      const apiErr = asRecord(body)?.error;
+      throw new Error(typeof apiErr === "string" && apiErr.trim() ? apiErr : `Resource list unavailable (${response.status})`);
+    }
+    return body;
   };
 }
 
@@ -209,8 +216,21 @@ export function createResourceInventory(options: {
       update(source, { ...next, pending: false, settledAt: now(), read });
     };
     const done = request.then(
-      (body) => settle(isInventoryEnvelope(source, body) ? { body, hasBody: true, failed: false } : { failed: true }),
-      () => settle({ failed: true }),
+      (body) => {
+        if (isInventoryEnvelope(source, body)) {
+          settle({ body, hasBody: true, failed: false, error: null });
+          return;
+        }
+        const apiErr = asRecord(body)?.error;
+        settle({
+          failed: true,
+          error: typeof apiErr === "string" && apiErr.trim() ? apiErr : "Resource list unavailable",
+        });
+      },
+      (err) => settle({
+        failed: true,
+        error: err instanceof Error && err.message ? err.message : "Resource list unavailable",
+      }),
     );
     inflight[source] = { controller, done, read };
     if (!state.pending) update(source, { pending: true });

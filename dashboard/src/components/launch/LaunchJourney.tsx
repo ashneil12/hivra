@@ -57,13 +57,15 @@ import {
 import { requestManagedVeniceSummary } from "@/lib/billing/managed-venice-client";
 import { buildInfrastructureSetupHref, isPortableAgentLaunchId, parsePortableLaunchResourceId } from "@/lib/hivra/launch-navigation";
 import { FIRST_RUN_AGENTS, type FirstRunAgent } from "@/lib/hivra/first-run-agents";
-import { getCatalogAppManifest, isCatalogAppLaunchable } from "@/lib/hivra/catalog-manifests";
+import { isCatalogAppId } from "@/lib/hivra/catalog-manifests/ids";
+import { isClientCatalogAppLaunchable } from "@/lib/hivra/catalog-manifests/client-index";
 import {
   describeGitHubRuntimeImages,
   isGithubDeployEnabled,
   parseGitHubRepoUrl,
 } from "@/lib/hivra/github-deploy";
 import { isLocalAuthMode } from "@/lib/self-host/config";
+import { resourceInventory } from "@/lib/workspace/resource-inventory";
 import {
   HERMES_NAME_MAX_LENGTH,
   isLaunchProfileId,
@@ -1028,8 +1030,8 @@ export function LaunchJourney(
     // Read directly: this effect only ever runs on the client.
     const linkedProfile = linkedTemplate?.profileId
       ?? (requestedProfileId === "omarchy" && !preparedCanaryAvailable ? null : requestedProfileId);
-    const linkedManifest = getCatalogAppManifest(linkedProfile);
-    const requestedProfile = linkedManifest && !isCatalogAppLaunchable(linkedManifest, catalogCertifier && !selfHosted)
+    const isLinkedCatalogApp = isCatalogAppId(linkedProfile);
+    const requestedProfile = isLinkedCatalogApp && !isClientCatalogAppLaunchable(linkedProfile, catalogCertifier && !selfHosted)
       ? null : linkedProfile === "hermes" || linkedProfile === "hermes-computer" ? hermesProfile : linkedProfile;
     const freshFromIntent = (): LaunchDraft => {
       const next = createLaunchDraft();
@@ -1129,14 +1131,10 @@ export function LaunchJourney(
 
   useEffect(() => {
     let active = true;
-    // Hermes agents live in their own list; their names count too, so a new
-    // "Hermes 1" is never a second one.
-    const hermesNames = fetch("/api/instances?summary=true", { cache: "no-store", credentials: "same-origin" })
-      .then(response => response.json())
-      .then((body: { data?: unknown }) => Array.isArray(body?.data)
-        ? body.data.map(row => (row as { name?: unknown })?.name).filter((name): name is string => typeof name === "string")
-        : [])
-      .catch(() => [] as string[]);
+    const hermesNames = resourceInventory.load("hermes").then(() => {
+      const data = (resourceInventory.getSnapshot().hermes.body as { data?: unknown } | undefined)?.data;
+      return Array.isArray(data) ? data.map(r => (r as { name?: unknown })?.name).filter((n): n is string => typeof n === "string") : [];
+    });
     void Promise.all([listAgentsResult(), hermesNames]).then(([{ agents }, hermes]) => {
       if (active) setExistingNames([...agents.map(agent => agent.name).filter((name): name is string => typeof name === "string"), ...hermes]);
     });

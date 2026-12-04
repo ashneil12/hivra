@@ -6,10 +6,8 @@
 // their manifest metadata (or explicit `manifest.sharedMemory` override) so
 // dropping new catalog entries never requires manual allowlist maintenance.
 
-import {
-  getCatalogAppManifest,
-  type CatalogAppManifest,
-} from "@/lib/hivra/catalog-manifests";
+import { getClientCatalogSharedMemoryInput } from "@/lib/hivra/catalog-manifests/client-index";
+import type { CatalogAppManifest } from "@/lib/hivra/catalog-manifests/schema";
 
 export type BrainLinkRuntime = "claude-code" | "codex" | "hermes" | "aeon";
 
@@ -181,9 +179,9 @@ export function classifySharedMemoryCompatibility(
     };
   }
 
-  const manifest = getCatalogAppManifest(normalized);
-  if (manifest) {
-    return inferCatalogSharedMemoryCompatibility(manifest);
+  const catalogInput = getClientCatalogSharedMemoryInput(normalized);
+  if (catalogInput) {
+    return inferCatalogSharedMemoryCompatibility(catalogInput);
   }
 
   return { compatible: false, mode: "none", runtime: null, reason: "unknown_type" };
