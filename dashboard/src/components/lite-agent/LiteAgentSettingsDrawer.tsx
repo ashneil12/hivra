@@ -38,9 +38,8 @@ import {
   type DrawerTab,
   type EnsureSandboxResponse,
   type EntitlementSummary,
-  type ScheduleChannel,
-  type ScheduleItem,
 } from "./types";
+import type { CheckinsControls } from "./useLiteAgentWatches";
 import styles from "./LiteAgentApp.module.css";
 
 function CopyRow({ label, value }: { label: string; value: string }) {
@@ -101,15 +100,13 @@ function SetupGuide({
 export function LiteAgentSettingsDrawer({
   agent,
   entitlement,
-  schedules,
-  scheduleUsage,
+  checkinsControls,
   tab,
   onTabChange,
   prefs,
   onPrefsChange,
   onChange,
   onRefreshAgent,
-  onSchedulesChanged,
   onOpenComputeModal,
   highlightAppSlug,
   onAppsChanged,
@@ -122,15 +119,13 @@ export function LiteAgentSettingsDrawer({
 }: {
   agent: Agent;
   entitlement?: EntitlementSummary;
-  schedules: ScheduleItem[];
-  scheduleUsage: { usedToday: number; dailyLimit: number };
+  checkinsControls: CheckinsControls;
   tab: DrawerTab;
   onTabChange: (next: DrawerTab) => void;
   prefs: LiteAgentVisualPrefs;
   onPrefsChange: (next: LiteAgentVisualPrefs) => void;
   onChange: (agent: Agent) => void;
   onRefreshAgent?: () => Promise<void>;
-  onSchedulesChanged: () => Promise<void>;
   onOpenComputeModal: () => void;
   highlightAppSlug?: string | null;
   onAppsChanged?: () => void;
@@ -172,9 +167,11 @@ export function LiteAgentSettingsDrawer({
   });
 
   const [openGuide, setOpenGuide] = useState<"telegram" | "whatsapp" | "discord" | "imessage" | null>(null);
+  const { schedules, scheduleUsage, onSchedulesChanged } = checkinsControls;
   const [highlightedScheduleId, setHighlightedScheduleId] = useState<string | null>(null);
 
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
   const [message, setMessage] = useState<{ text: string; isError: boolean } | null>(null);
 
   const photoInputRef = useRef<HTMLInputElement>(null);
@@ -209,6 +206,8 @@ export function LiteAgentSettingsDrawer({
   }, [highlightedScheduleId, schedules]);
 
   const run = async (work: () => Promise<string | void>, fallbackDone: string): Promise<boolean> => {
+    if (busyRef.current) return false;
+    busyRef.current = true;
     setBusy(true);
     setMessage(null);
     try {
@@ -219,6 +218,7 @@ export function LiteAgentSettingsDrawer({
       setMessage({ text: (e as Error).message, isError: true });
       return false;
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   };
@@ -304,25 +304,6 @@ export function LiteAgentSettingsDrawer({
       }
       setInstallCommand(payload.data.command);
     }, "Paste the command below on your computer to connect it.");
-
-  const createSchedule = (
-    title: string,
-    prompt: string,
-    intervalMinutes: number,
-    channel: ScheduleChannel,
-  ) =>
-    run(async () => {
-      const created = await liteApi<{ schedule?: ScheduleItem }>("POST", `/agents/${agent.id}/schedules`, {
-        title,
-        prompt,
-        intervalMinutes,
-        channel,
-      });
-      await onSchedulesChanged();
-      if (created.schedule?.id) {
-        setHighlightedScheduleId(created.schedule.id);
-      }
-    }, `Added "${title}".`);
 
   const homeComputers = (agent.compute?.targets ?? []).filter((t) => t.kind === "home_computer");
 
@@ -1100,6 +1081,7 @@ export function LiteAgentSettingsDrawer({
             agent={agent}
             schedules={schedules}
             scheduleUsage={scheduleUsage}
+            watchControls={checkinsControls}
             busy={busy}
             push={push}
             highlightedScheduleId={highlightedScheduleId}
@@ -1109,7 +1091,6 @@ export function LiteAgentSettingsDrawer({
             onHighlightSchedule={setHighlightedScheduleId}
             onPatch={patch}
             onRun={run}
-            onCreateSchedule={createSchedule}
             onSchedulesChanged={onSchedulesChanged}
             onRefreshAgent={onRefreshAgent}
             onFeedback={setMessage}

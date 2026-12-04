@@ -79,6 +79,7 @@ import {
   saveRailPreference,
   type LiteAgentVisualPrefs,
 } from "./bubble-theme";
+import { useLiteAgentWatches } from "./useLiteAgentWatches";
 import {
   STARTER_PROMPTS,
   liteApi,
@@ -90,7 +91,6 @@ import {
   type Me,
   type Message,
   type MessageAttachment,
-  type ScheduleItem,
 } from "./types";
 import styles from "./LiteAgentApp.module.css";
 
@@ -99,8 +99,6 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
   const [agent, setAgent] = useState<Agent | null>(null);
   const [allowance, setAllowance] = useState<Allowance | null>(null);
   const [tasks, setTasks] = useState<BackgroundTask[]>([]);
-  const [schedules, setSchedules] = useState<ScheduleItem[]>([]);
-  const [scheduleUsage, setScheduleUsage] = useState({ usedToday: 0, dailyLimit: 3 });
   const [creating, setCreating] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [drawerTab, setDrawerTab] = useState<DrawerTab | null>(null);
@@ -150,6 +148,8 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
   const selectSeqRef = useRef(0);
   const mountedRef = useRef(true);
   const activeContextRef = useRef<{ agentId: string | null; sessionId: string | null }>({ agentId: null, sessionId: null });
+  const watchState = useLiteAgentWatches({ mountedRef, activeContextRef, localNewSessionsRef, setMessages, setChatError });
+  const { loadAll: loadCheckins, resetAll: resetCheckins, syncEntitlementTier } = watchState;
   const composerEpochRef = useRef(0);
   const draftRef = useRef("");
   const pendingAttachmentsRef = useRef<MessageAttachment[]>([]);
@@ -218,16 +218,6 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
     );
   }, []);
 
-  const loadSchedules = useCallback(async (id: string) => {
-    try {
-      const data = await liteApi<{ schedules: ScheduleItem[]; usedToday: number; dailyLimit: number }>("GET", `/agents/${id}/schedules`);
-      setSchedules(data.schedules);
-      setScheduleUsage({ usedToday: data.usedToday, dailyLimit: data.dailyLimit });
-    } catch {
-      setSchedules([]);
-    }
-  }, []);
-
   const selectAgent = useCallback(
     async (id: string) => {
       const seq = ++selectSeqRef.current;
@@ -248,6 +238,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
           setDraft("");
           setPendingAttachments([]);
           setInference("");
+          resetCheckins();
         }
         const nextSessionId = full.sessions[0]?.id ?? null;
         activeContextRef.current = { agentId: full.id, sessionId: nextSessionId };
@@ -258,7 +249,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
         setCreating(false);
         const [taskResult] = await Promise.all([
           liteApi<{ tasks: BackgroundTask[] }>("GET", `/agents/${id}/tasks`).catch(() => ({ tasks: [] as BackgroundTask[] })),
-          loadSchedules(id),
+          loadCheckins(id),
         ]);
         if (seq !== selectSeqRef.current) return;
         setTasks(taskResult.tasks);
@@ -267,7 +258,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
         setChatError((e as Error).message);
       }
     },
-    [loadSchedules],
+    [loadCheckins, resetCheckins],
   );
 
   const load = useCallback(
@@ -277,6 +268,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
         const data = await liteApi<Me>("GET", "/me");
         setMe(data);
         setAllowance(data.allowance);
+        syncEntitlementTier(data.entitlement);
         const target = (preferredAgentId && data.agents.find((a) => a.id === preferredAgentId)) || data.agents[0];
         if (target) {
           await selectAgent(target.id);
@@ -285,13 +277,13 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
           setSessionId(null);
           setMessages([]);
           setTasks([]);
-          setSchedules([]);
+          resetCheckins();
         }
       } catch (e) {
         setLoadError((e as Error).message);
       }
     },
-    [selectAgent],
+    [resetCheckins, selectAgent, syncEntitlementTier],
   );
 
   useEffect(() => {
@@ -870,6 +862,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
       const stillOnSession =
         activeContextRef.current.agentId === startAgentId && activeContextRef.current.sessionId === target;
       if (stillOnSession) {
+        localNewSessionsRef.current.delete(target);
         setMessages((list) => {
           const updated = list.map((m) => (m.id === pendingId ? { ...m, id: `sent-${Date.now()}` } : m));
           if (updated.some((m) => String(m.id) === String(result.reply.id))) {
@@ -880,7 +873,10 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
       }
       if (activeContextRef.current.agentId === startAgentId) {
         await refreshAgent();
-        const nextTasksRes = await liteApi<{ tasks: BackgroundTask[] }>("GET", `/agents/${startAgentId}/tasks`).catch(() => null);
+        const [nextTasksRes] = await Promise.all([
+          liteApi<{ tasks: BackgroundTask[] }>("GET", `/agents/${startAgentId}/tasks`).catch(() => null),
+          loadCheckins(startAgentId),
+        ]);
         if (nextTasksRes && activeContextRef.current.agentId === startAgentId) {
           setTasks(nextTasksRes.tasks);
         }
@@ -1020,7 +1016,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
           setDraft("");
           setPendingAttachments([]);
           setTasks([]);
-          setSchedules([]);
+          resetCheckins();
           setAgent(created);
           setSessionId(firstSessionId);
           setSessionFetchTick((t) => t + 1);
@@ -1034,7 +1030,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
           void liteApi<{ agent: Agent }>("GET", `/agents/${created.id}`)
             .then(({ agent: enriched }) => syncAgentSummary(enriched))
             .catch(() => {});
-          void loadSchedules(created.id);
+          void loadCheckins(created.id);
         }}
       />
     );
@@ -1042,7 +1038,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
 
   const accentSpec = resolveBubbleAccent(prefs.accent);
   const activeTasks = tasks.filter((t) => t.status === "queued" || t.status === "running" || t.status === "awaiting_approval");
-  const enabledSchedulesCount = schedules.filter((s) => s.enabled).length;
+  const enabledSchedulesCount = watchState.enabledCount;
   const connectedChannels = [
     agent.channels?.telegramConnected && "Telegram",
     agent.channels?.whatsappConnected && "WhatsApp",
@@ -1415,6 +1411,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
                     onConnectChannel={(ch) => {
                       openDrawer(ch === "push" ? "checkins" : "channels");
                     }}
+                    {...watchState.buildCardProps(agent, sessionId, () => openDrawer("checkins"))}
                     onBubbleRevealed={scrollToEndIfPinned}
                     onOpenImage={setLightboxImage}
                   />
@@ -1729,15 +1726,13 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
           key={`drawer-${agent.id}`}
           agent={agent}
           entitlement={me.entitlement}
-          schedules={schedules}
-          scheduleUsage={scheduleUsage}
+          checkinsControls={watchState.buildControls(agent.id, sessionId)}
           tab={drawerTab}
           onTabChange={setDrawerTab}
           prefs={prefs}
           onPrefsChange={updatePrefs}
           onChange={syncAgentSummary}
           onRefreshAgent={refreshAgent}
-          onSchedulesChanged={() => loadSchedules(agent.id)}
           onOpenComputeModal={openComputeModal}
           highlightAppSlug={highlightAppSlug}
           onAppsChanged={() => {

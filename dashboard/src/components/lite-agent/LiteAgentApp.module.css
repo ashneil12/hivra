@@ -1931,6 +1931,7 @@
 
 .scheduleCard {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   padding: 10px 12px;
   border-radius: 14px;
@@ -1942,12 +1943,16 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
   gap: 8px;
 }
 
 .scheduleCardActions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
   gap: 6px;
 }
 
@@ -3385,9 +3390,11 @@
   font-size: 13.5px;
   font-weight: 600;
   color: var(--lite-ink);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .inlineActionSub {
@@ -4042,6 +4049,21 @@
     min-width: 34px;
     min-height: 34px;
   }
+
+  .taskNeutralBtn,
+  .modelSourceTab,
+  .inlineActionBtn,
+  .inlineActionBtnDone,
+  .inlineActionGhostBtn,
+  .watchHistorySummary,
+  .watchCreateSummary {
+    min-height: 38px;
+  }
+
+  .watchSourceLink {
+    min-height: 32px;
+    padding: 4px 2px;
+  }
 }
 
 @media (max-width: 480px) {
@@ -4074,4 +4096,309 @@
     animation: none;
     transition: none;
   }
+}
+
+.inlineActionMetaLine {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--lite-sub);
+  overflow-wrap: anywhere;
+}
+
+.inlineWatchError {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: #b91c1c;
+  overflow-wrap: anywhere;
+}
+
+:global(:root.dark) .inlineWatchError,
+:global(.dark) .inlineWatchError {
+  color: #fca5a5;
+}
+
+.inlineWatchBtnRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.inlineWatchBtnRow .inlineActionBtn,
+.inlineWatchBtnRow .inlineActionBtnDone {
+  width: auto;
+  flex: 1 1 130px;
+}
+
+.inlineActionGhostBtn {
+  appearance: none;
+  min-height: 32px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--lite-hair-strong);
+  background: transparent;
+  color: var(--lite-sub);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.inlineActionGhostBtn:hover:not(:disabled) {
+  color: var(--lite-ink);
+  border-color: var(--lite-ink);
+}
+
+.inlineActionGhostBtn:focus-visible {
+  outline: 2px solid var(--lite-bubble-bg);
+  outline-offset: 2px;
+}
+
+.watchCardTitleRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.watchWhatText {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--lite-ink);
+  overflow-wrap: anywhere;
+}
+
+.watchLinksRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+
+.watchLinkItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.watchLinkDot {
+  color: var(--lite-sub);
+}
+
+.watchSourceLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  color: #1d4ed8;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  font-weight: 550;
+}
+
+:global(:root.dark) .watchSourceLink,
+:global(.dark) .watchSourceLink {
+  color: #60a5fa;
+}
+
+.watchSourceLink:hover {
+  opacity: 0.86;
+}
+
+.watchSourceLink:focus-visible {
+  outline: 2px solid var(--lite-bubble-bg);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.watchAuditBox {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--lite-hair);
+  background: color-mix(in srgb, var(--lite-in-bg) 50%, var(--lite-stage-bg));
+}
+
+.watchAuditTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.watchAuditMeta {
+  font-size: 11.5px;
+  color: var(--lite-sub);
+}
+
+.watchAuditReason {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.42;
+  color: var(--lite-ink);
+  overflow-wrap: anywhere;
+}
+
+.watchPingReasonLine {
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  line-height: 1.42;
+  color: var(--lite-sub);
+}
+
+.watchPingCallout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  margin-top: 3px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--lite-bubble-bg) 30%, var(--lite-hair));
+  background: color-mix(in srgb, var(--lite-bubble-bg) 8%, var(--lite-stage-bg));
+}
+
+.watchPingHead {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--lite-sub);
+}
+
+.watchPingBody {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.42;
+  color: var(--lite-ink);
+  overflow-wrap: anywhere;
+}
+
+.watchHistoryDetails {
+  border-top: 1px solid var(--lite-hair);
+  padding-top: 6px;
+}
+
+.watchHistorySummary {
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--lite-sub);
+  cursor: pointer;
+}
+
+.watchHistorySummary::-webkit-details-marker {
+  display: none;
+}
+
+.watchHistorySummary::before {
+  content: "▸";
+  display: inline-block;
+  font-size: 11px;
+  transition: transform 160ms ease;
+}
+
+.watchHistoryDetails[open] > .watchHistorySummary::before {
+  transform: rotate(90deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .watchHistorySummary::before {
+    transition: none;
+  }
+}
+
+.watchHistorySummary:hover {
+  color: var(--lite-ink);
+}
+
+.watchHistorySummary:focus-visible {
+  outline: 2px solid var(--lite-bubble-bg);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.watchHistoryList {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.watchHistoryItem {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--lite-in-bg) 44%, transparent);
+  font-size: 11.5px;
+}
+
+.watchHistoryRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--lite-sub);
+}
+
+.watchHistoryReason {
+  color: var(--lite-ink);
+  line-height: 1.38;
+  overflow-wrap: anywhere;
+}
+
+.watchCreateDetails {
+  border: 1px solid var(--lite-hair);
+  border-radius: 12px;
+  padding: 8px 11px;
+  background: color-mix(in srgb, var(--lite-in-bg) 38%, var(--lite-stage-bg));
+}
+
+.watchCreateSummary {
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--lite-ink);
+  cursor: pointer;
+}
+
+.watchCreateSummary::-webkit-details-marker {
+  display: none;
+}
+
+.watchCreateSummary:focus-visible {
+  outline: 2px solid var(--lite-bubble-bg);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.watchCreateBody {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.fieldLabel {
+  font-size: 11.5px;
+  font-weight: 550;
+  color: var(--lite-sub);
+  margin-bottom: -4px;
 }
