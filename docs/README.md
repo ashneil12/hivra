@@ -84,3 +84,5 @@ notes, experimental mockups, and private rollout records belong outside this
 repository. Technical specifications describe target contracts where explicitly
 marked; they are not proof of deployed capability. Historical filenames in old
 migration comments do not create a dependency on private planning documents.
+
+- [Custom Services on Pro Hermes Computers](./CUSTOM-SERVICES.md) — host scoped, persistent HTTPS services on your existing Pro computer.

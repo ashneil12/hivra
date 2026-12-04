@@ -1,7 +1,14 @@
 /** @jest-environment node */
 
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   buildCustomServiceEndpointUrl,
+  buildHermesSetupPrompt,
+  buildStarterServiceFile,
+  CUSTOM_SERVICE_PRESETS,
   buildCustomServicesCaddyBlock,
   buildCustomServicesManifestJson,
   buildCustomServicesOptionsCaddyBlock,
@@ -195,5 +202,48 @@ describe("custom-services domain", () => {
     expect(block).not.toContain(disabledToken);
     expect(block).toContain("@customServicesUnauthed path /services /services/*");
     expect(block).toMatch(/@customServicesUnauthed path \/services \/services\/\*[\s\S]*respond 401/);
+  });
+
+  it("generates syntactically valid Python+SQLite and Node starter servers and a tailored Hermes prompt", () => {
+    expect(CUSTOM_SERVICE_PRESETS.map((p) => p.id)).toEqual([
+      "python-sqlite",
+      "fastapi-uv",
+      "node-http",
+      "custom",
+    ]);
+
+    const pyStarter = buildStarterServiceFile("python-sqlite");
+    const nodeStarter = buildStarterServiceFile("node-http");
+    expect(pyStarter.filename).toBe("server.py");
+    expect(nodeStarter.filename).toBe("server.js");
+
+    const tmp = mkdtempSync(join(tmpdir(), "hivra-starter-check-"));
+    try {
+      const pyPath = join(tmp, pyStarter.filename);
+      const jsPath = join(tmp, nodeStarter.filename);
+      writeFileSync(pyPath, pyStarter.content, "utf8");
+      writeFileSync(jsPath, nodeStarter.content, "utf8");
+
+      const pyCheck = spawnSync("python3", ["-m", "py_compile", pyPath], { encoding: "utf8" });
+      expect(pyCheck.status).toBe(0);
+
+      const jsCheck = spawnSync("node", ["--check", jsPath], { encoding: "utf8" });
+      expect(jsCheck.status).toBe(0);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+
+    const prompt = buildHermesSetupPrompt({
+      name: "Task Sync",
+      slug: "task-sync",
+      port: 8100,
+      workingDir: "/workspace/services/task-sync",
+      startCommand: "python3 server.py",
+      endpointUrl: "https://mybox.hermesos.cloud/services/task-sync",
+    });
+    expect(prompt).toContain("/workspace/services/task-sync");
+    expect(prompt).toContain("0.0.0.0:8100");
+    expect(prompt).toContain("HIVRA_SERVICE_DATA_DIR");
+    expect(prompt).toContain("https://mybox.hermesos.cloud/services/task-sync");
   });
 });

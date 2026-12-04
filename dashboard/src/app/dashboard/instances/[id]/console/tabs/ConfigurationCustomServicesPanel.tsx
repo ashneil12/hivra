@@ -3,18 +3,29 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Check,
+  ChevronDown,
+  ChevronUp,
   Copy,
   KeyRound,
   Loader2,
+  Pencil,
   Plus,
   RefreshCw,
+  RotateCw,
   Server,
   Shield,
+  Sparkles,
   Terminal,
   Trash2,
 } from 'lucide-react';
 
-import type { PublicCustomService } from '@/lib/custom-services';
+import {
+  buildHermesSetupPrompt,
+  CUSTOM_SERVICE_PRESETS,
+  type CustomServicePreset,
+  type CustomServiceStarter,
+  type PublicCustomService,
+} from '@/lib/custom-services';
 import styles from '../console.module.css';
 
 type CustomServiceView = PublicCustomService & {
@@ -34,6 +45,8 @@ type RevealedToken = {
   endpointUrl: string | null;
   reason: 'created' | 'rotated';
 };
+
+type SnippetLang = 'curl' | 'swift' | 'js' | 'python';
 
 const RAW_TEXT_INPUT_PROPS = {
   autoCapitalize: 'none',
@@ -59,6 +72,115 @@ function nextDefaultPort(services: readonly CustomServiceView[]): string {
   return String(candidate);
 }
 
+function buildClientSnippet(
+  lang: SnippetLang,
+  endpointUrl: string,
+  token: string,
+): string {
+  const healthUrl = `${endpointUrl}/health`;
+  if (lang === 'swift') {
+    return `var request = URLRequest(url: URL(string: "${healthUrl}")!)
+request.setValue("Bearer ${token}", forHTTPHeaderField: "Authorization")
+let (data, _) = try await URLSession.shared.data(for: request)
+print(String(data: data, encoding: .utf8) ?? "")`;
+  }
+  if (lang === 'js') {
+    return `const res = await fetch("${healthUrl}", {
+  headers: { Authorization: "Bearer ${token}" },
+});
+console.log(await res.json());`;
+  }
+  if (lang === 'python') {
+    return `import requests
+res = requests.get("${healthUrl}", headers={"Authorization": "Bearer ${token}"})
+print(res.json())`;
+  }
+  return `curl -H "Authorization: Bearer ${token}" ${healthUrl}`;
+}
+
+function ClientSnippetBox({
+  endpointUrl,
+  token,
+  copyKeyPrefix,
+  copiedKey,
+  onCopy,
+}: {
+  endpointUrl: string;
+  token: string;
+  copyKeyPrefix: string;
+  copiedKey: string | null;
+  onCopy: (key: string, text: string) => void;
+}) {
+  const [lang, setLang] = useState<SnippetLang>('curl');
+  const snippet = buildClientSnippet(lang, endpointUrl, token);
+  const copyKey = `${copyKeyPrefix}-${lang}`;
+  const tabs: Array<{ id: SnippetLang; label: string }> = [
+    { id: 'curl', label: 'cURL' },
+    { id: 'swift', label: 'Swift (macOS)' },
+    { id: 'js', label: 'JavaScript' },
+    { id: 'python', label: 'Python' },
+  ];
+
+  return (
+    <div style={{ display: 'grid', gap: 6 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+          {tabs.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setLang(tab.id)}
+              className="mono"
+              style={{
+                fontSize: 10.5,
+                fontWeight: lang === tab.id ? 700 : 500,
+                padding: '3px 8px',
+                border: '1px solid var(--etched-border)',
+                background: lang === tab.id ? 'var(--text-primary, #111)' : 'var(--bg-surface)',
+                color: lang === tab.id ? 'var(--bg-surface, #fff)' : 'inherit',
+                cursor: 'pointer',
+              }}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          onClick={() => onCopy(copyKey, snippet)}
+          className="mono"
+          style={{
+            fontSize: 10.5,
+            fontWeight: 700,
+            padding: '3px 8px',
+            border: '1px solid var(--etched-border)',
+            background: 'var(--bg-surface)',
+            cursor: 'pointer',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 4,
+          }}
+        >
+          {copiedKey === copyKey ? <Check size={11} /> : <Copy size={11} />}
+          {copiedKey === copyKey ? 'Copied' : 'Copy snippet'}
+        </button>
+      </div>
+      <pre
+        style={{
+          margin: 0,
+          padding: '0.6rem 0.75rem',
+          fontSize: 11.5,
+          background: 'var(--bg-surface)',
+          border: '1px solid var(--etched-border)',
+          overflowX: 'auto',
+        }}
+      >
+        {snippet}
+      </pre>
+    </div>
+  );
+}
+
 export function ConfigurationCustomServicesPanel({
   instanceId,
 }: {
@@ -75,18 +197,30 @@ export function ConfigurationCustomServicesPanel({
   const [probing, setProbing] = useState(false);
 
   const [showAddForm, setShowAddForm] = useState(false);
+  const [selectedPreset, setSelectedPreset] = useState<CustomServicePreset['id']>('python-sqlite');
   const [name, setName] = useState('');
   const [slug, setSlug] = useState('');
   const [slugTouched, setSlugTouched] = useState(false);
   const [port, setPort] = useState('8100');
-  const [startCommand, setStartCommand] = useState('');
-  const [workingDir, setWorkingDir] = useState('/workspace');
+  const [startCommand, setStartCommand] = useState('python3 server.py');
+  const [workingDir, setWorkingDir] = useState('/workspace/services/my-service');
+  const [workingDirTouched, setWorkingDirTouched] = useState(false);
+  const [scaffoldStarter, setScaffoldStarter] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editSlug, setEditSlug] = useState('');
+  const [editPort, setEditPort] = useState('');
+  const [editStartCommand, setEditStartCommand] = useState('');
+  const [editWorkingDir, setEditWorkingDir] = useState('/workspace');
+
   const [busyId, setBusyId] = useState<string | null>(null);
   const [confirmAction, setConfirmAction] = useState<{
     id: string;
     kind: 'rotate' | 'delete';
   } | null>(null);
+  const [expandedConnectId, setExpandedConnectId] = useState<string | null>(null);
 
   const [feedback, setFeedback] = useState<{ tone: 'success' | 'error'; message: string } | null>(null);
   const [revealedToken, setRevealedToken] = useState<RevealedToken | null>(null);
@@ -100,6 +234,20 @@ export function ConfigurationCustomServicesPanel({
   }, []);
 
   const mutating = submitting || busyId !== null;
+
+  const applyPreset = useCallback(
+    (presetId: CustomServicePreset['id'], slugOverride?: string, portOverride?: string) => {
+      const preset = CUSTOM_SERVICE_PRESETS.find((p) => p.id === presetId) ?? CUSTOM_SERVICE_PRESETS[0];
+      const effectiveSlug = slugOverride ?? slug;
+      const effectivePort = Number(portOverride ?? port) || 8100;
+      setSelectedPreset(preset.id);
+      setStartCommand(preset.commandFor(effectivePort));
+      setWorkingDir(preset.workingDirFor(effectiveSlug));
+      setWorkingDirTouched(false);
+      setScaffoldStarter(Boolean(preset.starter));
+    },
+    [port, slug],
+  );
 
   const loadServices = useCallback(
     async (options?: { probe?: boolean; signal?: AbortSignal }) => {
@@ -131,7 +279,11 @@ export function ConfigurationCustomServicesPanel({
         setGatewayBaseUrl(typeof data.gatewayBaseUrl === 'string' ? data.gatewayBaseUrl : null);
         if (typeof data.maxServices === 'number') setMaxServices(data.maxServices);
         setServices(nextServices);
-        setPort((prev) => (prev === '8100' && nextServices.some((s) => s.port === 8100) ? nextDefaultPort(nextServices) : prev));
+        setPort((prev) =>
+          prev === '8100' && nextServices.some((s) => s.port === 8100)
+            ? nextDefaultPort(nextServices)
+            : prev,
+        );
         setLoaded(true);
         if (data.liveStatus && typeof data.liveStatus === 'object') {
           setLiveStatus(data.liveStatus as Record<string, LiveProbeStatus>);
@@ -177,13 +329,22 @@ export function ConfigurationCustomServicesPanel({
     }
   }
 
-  function resetAddForm(nextList: readonly CustomServiceView[] = services) {
+  function resetAddForm(
+    nextList: readonly CustomServiceView[] = services,
+    presetId: CustomServicePreset['id'] = 'python-sqlite',
+  ) {
+    const nextPort = nextDefaultPort(nextList);
     setName('');
     setSlug('');
     setSlugTouched(false);
-    setPort(nextDefaultPort(nextList));
-    setStartCommand('');
-    setWorkingDir('/workspace');
+    setPort(nextPort);
+    applyPreset(presetId, '', nextPort);
+  }
+
+  function openQuickStart(presetId: CustomServicePreset['id']) {
+    resetAddForm(services, presetId);
+    setShowAddForm(true);
+    setFeedback(null);
   }
 
   async function handleCreate(e: React.FormEvent) {
@@ -191,6 +352,10 @@ export function ConfigurationCustomServicesPanel({
     if (mutating) return;
     setSubmitting(true);
     setFeedback(null);
+    const presetObj = CUSTOM_SERVICE_PRESETS.find((p) => p.id === selectedPreset);
+    const chosenStarter: CustomServiceStarter | undefined =
+      scaffoldStarter && presetObj?.starter ? presetObj.starter : undefined;
+
     try {
       const res = await fetch(`/api/instances/${encodeURIComponent(instanceId)}/custom-services`, {
         method: 'POST',
@@ -201,6 +366,7 @@ export function ConfigurationCustomServicesPanel({
           port: Number(port),
           startCommand: startCommand.trim() || undefined,
           workingDir: workingDir.trim() || '/workspace',
+          ...(chosenStarter ? { scaffoldStarter: chosenStarter } : {}),
         }),
       });
       const payload = await res.json().catch(() => null);
@@ -221,11 +387,17 @@ export function ConfigurationCustomServicesPanel({
         endpointUrl: payload.data.endpointUrl as string | null,
         reason: 'created',
       });
+      const starterNote =
+        payload.data.starterScaffolded === 'created'
+          ? ' Starter server created in your workspace.'
+          : payload.data.starterScaffolded === 'skipped_existing'
+            ? ' Existing server file kept untouched.'
+            : '';
       setFeedback({
         tone: 'success',
         message: payload.data.supervisorUpgraded
-          ? `${created.name} saved. Your computer is running a one-time ~1 min runtime upgrade to supervise background services across restarts and updates.`
-          : `${created.name} is live at /services/${created.slug}.`,
+          ? `${created.name} saved.${starterNote} Your computer is running a one-time ~1 min runtime upgrade to supervise background services across restarts and updates.`
+          : `${created.name} is live at /services/${created.slug}.${starterNote}`,
       });
       resetAddForm(nextList);
       setShowAddForm(false);
@@ -233,6 +405,90 @@ export function ConfigurationCustomServicesPanel({
       setFeedback({ tone: 'error', message: 'Network error while adding custom service.' });
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  function startEdit(svc: CustomServiceView) {
+    setEditingId(svc.id);
+    setEditName(svc.name);
+    setEditSlug(svc.slug);
+    setEditPort(String(svc.port));
+    setEditStartCommand(svc.startCommand ?? '');
+    setEditWorkingDir(svc.workingDir ?? '/workspace');
+    setConfirmAction(null);
+    setFeedback(null);
+  }
+
+  async function handleSaveEdit(e: React.FormEvent, svc: CustomServiceView) {
+    e.preventDefault();
+    if (mutating) return;
+    setBusyId(svc.id);
+    setFeedback(null);
+    try {
+      const res = await fetch(
+        `/api/instances/${encodeURIComponent(instanceId)}/custom-services/${encodeURIComponent(svc.id)}`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: editName.trim(),
+            slug: editSlug.trim().toLowerCase(),
+            port: Number(editPort),
+            startCommand: editStartCommand.trim() || null,
+            workingDir: editWorkingDir.trim() || '/workspace',
+          }),
+        },
+      );
+      const payload = await res.json().catch(() => null);
+      if (!res.ok || !payload?.success) {
+        setFeedback({ tone: 'error', message: payload?.error || 'Failed to save changes.' });
+        return;
+      }
+      const updated = payload.data.service as CustomServiceView;
+      setServices((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+      setEditingId(null);
+      setFeedback({
+        tone: 'success',
+        message: payload.data.supervisorUpgraded
+          ? `Updated ${updated.name}. Your computer is running a one-time ~1 min runtime upgrade to supervise background services.`
+          : `Updated ${updated.name}. Your existing service token stays valid.`,
+      });
+    } catch {
+      setFeedback({ tone: 'error', message: 'Network error while saving changes.' });
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleRestart(svc: CustomServiceView) {
+    if (mutating) return;
+    setBusyId(svc.id);
+    setConfirmAction(null);
+    setFeedback(null);
+    try {
+      const res = await fetch(
+        `/api/instances/${encodeURIComponent(instanceId)}/custom-services/${encodeURIComponent(svc.id)}`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ restart: true }),
+        },
+      );
+      const payload = await res.json().catch(() => null);
+      if (!res.ok || !payload?.success) {
+        setFeedback({ tone: 'error', message: payload?.error || 'Failed to restart service.' });
+        return;
+      }
+      const updated = payload.data.service as CustomServiceView;
+      setServices((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+      setFeedback({
+        tone: 'success',
+        message: `Restart requested for ${updated.name}. It will relaunch within ~10 seconds.`,
+      });
+    } catch {
+      setFeedback({ tone: 'error', message: 'Network error while restarting service.' });
+    } finally {
+      setBusyId(null);
     }
   }
 
@@ -333,6 +589,7 @@ export function ConfigurationCustomServicesPanel({
         delete copy[svc.slug];
         return copy;
       });
+      if (editingId === svc.id) setEditingId(null);
       if (revealedToken?.slug === svc.slug) setRevealedToken(null);
       setFeedback({
         tone: 'success',
@@ -344,6 +601,8 @@ export function ConfigurationCustomServicesPanel({
       setBusyId(null);
     }
   }
+
+  const activePresetObj = CUSTOM_SERVICE_PRESETS.find((p) => p.id === selectedPreset);
 
   return (
     <div
@@ -573,18 +832,13 @@ export function ConfigurationCustomServicesPanel({
               </button>
             </div>
             {revealedToken.endpointUrl && (
-              <pre
-                style={{
-                  margin: 0,
-                  padding: '0.6rem 0.75rem',
-                  fontSize: 11.5,
-                  background: 'var(--bg-surface)',
-                  border: '1px solid var(--etched-border)',
-                  overflowX: 'auto',
-                }}
-              >
-                {`curl -H "Authorization: Bearer ${revealedToken.token}" ${revealedToken.endpointUrl}`}
-              </pre>
+              <ClientSnippetBox
+                endpointUrl={revealedToken.endpointUrl}
+                token={revealedToken.token}
+                copyKeyPrefix="reveal-snippet"
+                copiedKey={copiedKey}
+                onCopy={copyText}
+              />
             )}
           </div>
         )}
@@ -600,7 +854,43 @@ export function ConfigurationCustomServicesPanel({
               background: 'var(--bg-surface)',
             }}
           >
-            <div style={{ display: 'grid', gap: '0.9rem', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))' }}>
+            <div style={{ display: 'grid', gap: 6 }}>
+              <span className="mono" style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase' }}>
+                Start from a preset
+              </span>
+              <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'repeat(auto-fit, minmax(145px, 1fr))' }}>
+                {CUSTOM_SERVICE_PRESETS.map((preset) => {
+                  const active = selectedPreset === preset.id;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => applyPreset(preset.id)}
+                      style={{
+                        textAlign: 'left',
+                        padding: '0.55rem 0.7rem',
+                        border: active
+                          ? '1.5px solid var(--text-primary, #111)'
+                          : '1px solid var(--etched-border)',
+                        background: active ? 'rgba(32, 123, 91, 0.08)' : 'transparent',
+                        cursor: 'pointer',
+                        display: 'grid',
+                        gap: 3,
+                      }}
+                    >
+                      <span className="mono" style={{ fontSize: 11, fontWeight: 700 }}>
+                        {preset.label}
+                      </span>
+                      <span style={{ fontSize: 11, opacity: 0.72, lineHeight: 1.35 }}>
+                        {preset.description}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div style={{ display: 'grid', gap: '0.9rem', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))' }}>
               <label style={{ display: 'grid', gap: 5 }}>
                 <span className="mono" style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase' }}>
                   Service name
@@ -613,7 +903,13 @@ export function ConfigurationCustomServicesPanel({
                   onChange={(e) => {
                     const nextName = e.target.value;
                     setName(nextName);
-                    if (!slugTouched) setSlug(slugifyName(nextName));
+                    if (!slugTouched) {
+                      const nextSlug = slugifyName(nextName);
+                      setSlug(nextSlug);
+                      if (!workingDirTouched && activePresetObj) {
+                        setWorkingDir(activePresetObj.workingDirFor(nextSlug));
+                      }
+                    }
                   }}
                   className={styles.field}
                 />
@@ -630,8 +926,12 @@ export function ConfigurationCustomServicesPanel({
                   placeholder="task-sync"
                   {...RAW_TEXT_INPUT_PROPS}
                   onChange={(e) => {
+                    const nextSlug = e.target.value;
                     setSlugTouched(true);
-                    setSlug(e.target.value);
+                    setSlug(nextSlug);
+                    if (!workingDirTouched && activePresetObj) {
+                      setWorkingDir(activePresetObj.workingDirFor(nextSlug.trim().toLowerCase()));
+                    }
                   }}
                   className={styles.field}
                 />
@@ -647,7 +947,13 @@ export function ConfigurationCustomServicesPanel({
                   min={1024}
                   max={65535}
                   value={port}
-                  onChange={(e) => setPort(e.target.value)}
+                  onChange={(e) => {
+                    const nextPort = e.target.value;
+                    setPort(nextPort);
+                    if (selectedPreset === 'fastapi-uv') {
+                      setStartCommand(`uv run uvicorn app:app --host 0.0.0.0 --port ${Number(nextPort) || 8100}`);
+                    }
+                  }}
                   className={styles.field}
                 />
               </label>
@@ -679,12 +985,31 @@ export function ConfigurationCustomServicesPanel({
               <input
                 type="text"
                 value={workingDir}
-                placeholder="/workspace/task-sync"
+                placeholder="/workspace/services/task-sync"
                 {...RAW_TEXT_INPUT_PROPS}
-                onChange={(e) => setWorkingDir(e.target.value)}
+                onChange={(e) => {
+                  setWorkingDirTouched(true);
+                  setWorkingDir(e.target.value);
+                }}
                 className={`${styles.field} ${styles.fieldWide}`}
               />
             </label>
+
+            {activePresetObj?.starter && (
+              <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 12.5, cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={scaffoldStarter}
+                  onChange={(e) => setScaffoldStarter(e.target.checked)}
+                  style={{ marginTop: 2 }}
+                />
+                <span>
+                  Create a working starter{' '}
+                  <code>{activePresetObj.starter === 'python-sqlite' ? 'server.py' : 'server.js'}</code>{' '}
+                  in this folder if it does not exist yet (never overwrites existing files).
+                </span>
+              </label>
+            )}
 
             <div>
               <button
@@ -710,8 +1035,57 @@ export function ConfigurationCustomServicesPanel({
         )}
 
         {!loading && loaded && eligible && services.length === 0 && !showAddForm && (
-          <div style={{ fontSize: 12.5, opacity: 0.72 }}>
-            No custom services configured yet.
+          <div
+            style={{
+              padding: '0.95rem 1rem',
+              border: '1px solid var(--etched-border)',
+              background: 'var(--bg-surface)',
+              display: 'grid',
+              gap: 10,
+            }}
+          >
+            <div style={{ fontSize: 13, fontWeight: 600 }}>Get started in 60 seconds</div>
+            <ol style={{ margin: 0, paddingLeft: '1.2rem', fontSize: 12.5, lineHeight: 1.6, opacity: 0.85 }}>
+              <li>Pick a starter preset (Python + SQLite or Node.js) or enter your own command.</li>
+              <li>Copy the generated HTTPS URL and service-only bearer token.</li>
+              <li>Connect your Mac/web app or paste the prompt into Hermes Chat to extend it.</li>
+            </ol>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                onClick={() => openQuickStart('python-sqlite')}
+                className={`mono ${styles.saveButton} ${styles.touchTarget}`}
+                style={{
+                  fontSize: 11,
+                  fontWeight: 700,
+                  textTransform: 'uppercase',
+                  padding: '0.45rem 0.85rem',
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                }}
+              >
+                <Sparkles size={13} />
+                Quick-start Python + SQLite API
+              </button>
+              <button
+                type="button"
+                onClick={() => openQuickStart('custom')}
+                className={`mono ${styles.touchTarget}`}
+                style={{
+                  fontSize: 11,
+                  fontWeight: 700,
+                  textTransform: 'uppercase',
+                  padding: '0.45rem 0.85rem',
+                  border: '1px solid var(--etched-border)',
+                  background: 'transparent',
+                  cursor: 'pointer',
+                }}
+              >
+                Bring my own command
+              </button>
+            </div>
           </div>
         )}
 
@@ -721,6 +1095,17 @@ export function ConfigurationCustomServicesPanel({
               const probe = liveStatus[svc.slug];
               const isConfirmingRotate = confirmAction?.id === svc.id && confirmAction.kind === 'rotate';
               const isConfirmingDelete = confirmAction?.id === svc.id && confirmAction.kind === 'delete';
+              const isEditing = editingId === svc.id;
+              const isConnectOpen = expandedConnectId === svc.id;
+              const hermesPrompt = buildHermesSetupPrompt({
+                name: svc.name,
+                slug: svc.slug,
+                port: svc.port,
+                workingDir: svc.workingDir,
+                startCommand: svc.startCommand,
+                endpointUrl: svc.endpointUrl,
+              });
+
               return (
                 <div
                   key={svc.id}
@@ -780,6 +1165,46 @@ export function ConfigurationCustomServicesPanel({
                     </div>
 
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        disabled={mutating}
+                        onClick={() => (isEditing ? setEditingId(null) : startEdit(svc))}
+                        className={`mono ${styles.touchTarget}`}
+                        style={{
+                          fontSize: 11,
+                          padding: '0.35rem 0.65rem',
+                          border: '1px solid var(--etched-border)',
+                          background: 'transparent',
+                          cursor: mutating ? 'wait' : 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 4,
+                        }}
+                      >
+                        <Pencil size={12} />
+                        {isEditing ? 'Cancel edit' : 'Edit'}
+                      </button>
+                      {svc.enabled && svc.startCommand && (
+                        <button
+                          type="button"
+                          disabled={mutating}
+                          onClick={() => handleRestart(svc)}
+                          className={`mono ${styles.touchTarget}`}
+                          style={{
+                            fontSize: 11,
+                            padding: '0.35rem 0.65rem',
+                            border: '1px solid var(--etched-border)',
+                            background: 'transparent',
+                            cursor: mutating ? 'wait' : 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 4,
+                          }}
+                        >
+                          <RotateCw size={12} />
+                          Restart
+                        </button>
+                      )}
                       <button
                         type="button"
                         disabled={mutating}
@@ -899,15 +1324,163 @@ export function ConfigurationCustomServicesPanel({
                       </button>
                     )}
                     <span style={{ opacity: 0.7 }}>
-                      Port <code>{svc.port}</code> · Token <code>{svc.tokenPrefix}…</code>
+                      Port <code>{svc.port}</code> · Token <code>{svc.tokenPrefix}…</code> · Data{' '}
+                      <code>/workspace/services/{svc.slug}/data</code>
                     </span>
                   </div>
 
                   {svc.startCommand && (
-                    <div style={{ fontSize: 12, opacity: 0.8, display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <div style={{ fontSize: 12, opacity: 0.8, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                       <Terminal size={13} />
                       <code>{svc.startCommand}</code>
                       <span style={{ opacity: 0.7 }}>in {svc.workingDir || '/workspace'}</span>
+                    </div>
+                  )}
+
+                  {isEditing && (
+                    <form
+                      onSubmit={(e) => handleSaveEdit(e, svc)}
+                      data-testid={`custom-service-edit-form-${svc.slug}`}
+                      style={{
+                        display: 'grid',
+                        gap: '0.75rem',
+                        padding: '0.85rem',
+                        border: '1px solid var(--etched-border)',
+                        background: 'rgba(0, 0, 0, 0.02)',
+                      }}
+                    >
+                      <div style={{ display: 'grid', gap: '0.75rem', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))' }}>
+                        <label style={{ display: 'grid', gap: 4 }}>
+                          <span className="mono" style={{ fontSize: 10.5, fontWeight: 700, textTransform: 'uppercase' }}>
+                            Name
+                          </span>
+                          <input
+                            type="text"
+                            required
+                            value={editName}
+                            onChange={(e) => setEditName(e.target.value)}
+                            className={styles.field}
+                          />
+                        </label>
+                        <label style={{ display: 'grid', gap: 4 }}>
+                          <span className="mono" style={{ fontSize: 10.5, fontWeight: 700, textTransform: 'uppercase' }}>
+                            Slug
+                          </span>
+                          <input
+                            type="text"
+                            required
+                            value={editSlug}
+                            {...RAW_TEXT_INPUT_PROPS}
+                            onChange={(e) => setEditSlug(e.target.value)}
+                            className={styles.field}
+                          />
+                        </label>
+                        <label style={{ display: 'grid', gap: 4 }}>
+                          <span className="mono" style={{ fontSize: 10.5, fontWeight: 700, textTransform: 'uppercase' }}>
+                            Port
+                          </span>
+                          <input
+                            type="number"
+                            required
+                            min={1024}
+                            max={65535}
+                            value={editPort}
+                            onChange={(e) => setEditPort(e.target.value)}
+                            className={styles.field}
+                          />
+                        </label>
+                      </div>
+                      <label style={{ display: 'grid', gap: 4 }}>
+                        <span className="mono" style={{ fontSize: 10.5, fontWeight: 700, textTransform: 'uppercase' }}>
+                          Start command
+                        </span>
+                        <input
+                          type="text"
+                          value={editStartCommand}
+                          {...RAW_TEXT_INPUT_PROPS}
+                          onChange={(e) => setEditStartCommand(e.target.value)}
+                          className={`${styles.field} ${styles.fieldWide}`}
+                        />
+                      </label>
+                      <label style={{ display: 'grid', gap: 4 }}>
+                        <span className="mono" style={{ fontSize: 10.5, fontWeight: 700, textTransform: 'uppercase' }}>
+                          Working directory
+                        </span>
+                        <input
+                          type="text"
+                          value={editWorkingDir}
+                          {...RAW_TEXT_INPUT_PROPS}
+                          onChange={(e) => setEditWorkingDir(e.target.value)}
+                          className={`${styles.field} ${styles.fieldWide}`}
+                        />
+                      </label>
+                      <div style={{ display: 'flex', gap: 8 }}>
+                        <button
+                          type="submit"
+                          disabled={mutating}
+                          className={`mono ${styles.saveButton} ${styles.touchTarget}`}
+                          style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', padding: '0.45rem 0.9rem', cursor: 'pointer' }}
+                        >
+                          Save changes
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                    <button
+                      type="button"
+                      onClick={() => copyText(`prompt-${svc.id}`, hermesPrompt)}
+                      className="mono"
+                      style={{
+                        fontSize: 10.5,
+                        padding: '3px 8px',
+                        border: '1px solid var(--etched-border)',
+                        background: 'transparent',
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 5,
+                      }}
+                    >
+                      {copiedKey === `prompt-${svc.id}` ? <Check size={11} /> : <Sparkles size={11} />}
+                      {copiedKey === `prompt-${svc.id}` ? 'Prompt copied' : 'Copy prompt for Hermes'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setExpandedConnectId(isConnectOpen ? null : svc.id)}
+                      className="mono"
+                      style={{
+                        fontSize: 10.5,
+                        padding: '3px 8px',
+                        border: '1px solid var(--etched-border)',
+                        background: 'transparent',
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                      }}
+                    >
+                      {isConnectOpen ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
+                      Connect snippets
+                    </button>
+                  </div>
+
+                  {isConnectOpen && (
+                    <ClientSnippetBox
+                      endpointUrl={svc.endpointUrl ?? `https://<your-gateway>/services/${svc.slug}`}
+                      token="<YOUR_SERVICE_TOKEN>"
+                      copyKeyPrefix={`card-snippet-${svc.id}`}
+                      copiedKey={copiedKey}
+                      onCopy={copyText}
+                    />
+                  )}
+
+                  {probe?.loopbackOnly && (
+                    <div style={{ fontSize: 12, color: 'var(--danger, #b91c1c)' }}>
+                      Your process is listening only on <code>127.0.0.1:{svc.port}</code>. Update it
+                      to bind <code>0.0.0.0:{svc.port}</code> (or read <code>$HOST</code>) so Hivra&apos;s
+                      gateway can reach it.
                     </div>
                   )}
 
