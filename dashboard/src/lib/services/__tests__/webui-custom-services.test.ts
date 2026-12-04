@@ -185,6 +185,14 @@ for _ in range(40):
     time.sleep(0.1)
 assert Path(${JSON.stringify(envDumpPath)}).exists(), "child did not write env dump"
 
+# Bump restartNonce and verify supervisor restarts the process with a new PID
+first_pid = ns["custom_service_children"]["task-sync"].pid
+manifest["services"][0]["restartNonce"] = "r2"
+Path(${JSON.stringify(manifestPath)}).write_text(json.dumps(manifest), encoding="utf-8")
+ns["manage_custom_services"]()
+assert "task-sync" in ns["custom_service_children"], "expected task-sync to relaunch after restartNonce"
+assert ns["custom_service_children"]["task-sync"].pid != first_pid, "expected new PID after restartNonce"
+
 # Disable service and verify supervisor stops it
 manifest["services"][0]["enabled"] = False
 Path(${JSON.stringify(manifestPath)}).write_text(json.dumps(manifest), encoding="utf-8")
