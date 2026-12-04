@@ -196,7 +196,7 @@ function setLiveThresholdAmounts(pro: bigint, power: bigint) {
 }
 
 const GRANDFATHER_ACCESS = computeUserTokenAccess({
-  phase: "pre_launch",
+  phase: "dormant",
   cohort: null,
   now: new Date(BASE_MS),
 });

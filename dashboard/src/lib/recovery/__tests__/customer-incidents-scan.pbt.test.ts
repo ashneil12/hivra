@@ -416,7 +416,7 @@ describe("customer-incidents-scan property-based tests", () => {
           const schedules = new Map<string, CronScheduleInfo>();
           for (let c = 0; c < cronCount; c += 1) {
             const name = `cron-${c}`;
-            schedules.set(name, { name, path: `/api/cron/${name}`, schedule: "*/5 * * * *", periodMinutes: 5 });
+            schedules.set(name, { path: `/api/cron/${name}`, periodMinutes: 5 });
             heartbeats.push({
               cronName: name,
               lastRunAt: isoAgo((c * 25 + 2) * MIN),
@@ -456,7 +456,7 @@ describe("customer-incidents-scan property-based tests", () => {
             watchdogUnknownAgentIds: new Set(),
             heartbeats,
             cronSchedules: schedules,
-            openIncidents,
+            openIncidentKeys: new Set(openIncidents.flatMap((r) => (r.incidentKey ? [r.incidentKey] : []))),
             adminUserIds: new Set(["admin-user"]),
           };
 
@@ -473,7 +473,7 @@ describe("customer-incidents-scan property-based tests", () => {
             watchdogUnknownAgentIds: new Set(),
             heartbeats: shuffleWithKeys(heartbeats, permKeys),
             cronSchedules: schedules,
-            openIncidents: shuffleWithKeys(openIncidents, permKeys),
+            openIncidentKeys: new Set(shuffleWithKeys(openIncidents, permKeys).flatMap((r) => (r.incidentKey ? [r.incidentKey] : []))),
             adminUserIds: new Set(["  ADMIN-USER  "]),
           };
 
@@ -698,7 +698,7 @@ describe("customer-incidents-scan property-based tests", () => {
 
           // Real reportOpsEvent-like writer: upserts/unarchives by unique fingerprint
           const report = async (input: OpsEventInput) => {
-            const fp = input.fingerprint ?? `${input.source}:${input.instanceId ?? ""}`;
+            const fp = input.fingerprintDetail ?? `${input.source}:${input.instanceId ?? ""}`;
             const existing = memory.tables.ops_events.find((r) => r.fingerprint === fp);
             if (existing) {
               existing.archived_at = null;
