@@ -359,19 +359,18 @@ def owned_processes(marker, uid, started_after):
                 fd = os.pidfd_open(int(name), 0)
                 if select.select([fd], [], [], 0)[0]:
                     continue
+                # Check stat starttime before opening environ so pre-preflight
+                # non-dumpable processes (e.g. systemd --user, (sd-pam)) are skipped.
+                started = start_ticks(name)
+                if select.select([fd], [], [], 0)[0]:
+                    continue
+                if started < started_after:
+                    continue
                 try:
                     with open(process_dir + "/environ", "rb") as source:
                         environment = source.read(262145)
                 except PermissionError:
-                    # A same-user process the kernel will not let us inspect
-                    # (non-dumpable, e.g. a setuid sandbox helper or the user's
-                    # systemd manager). It cannot descend from this terminal if
-                    # it started before the terminal preflight; ignore only
-                    # those, and fail closed on anything newer.
-                    started = start_ticks(name)
                     if select.select([fd], [], [], 0)[0]:
-                        continue
-                    if started < started_after:
                         continue
                     raise
                 if len(environment) > 262144:
