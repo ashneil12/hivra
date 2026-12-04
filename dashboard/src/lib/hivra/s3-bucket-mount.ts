@@ -8,9 +8,9 @@ export const HIVRA_RCLONE_INSTALL_DIR = "/usr/local/lib/hivra/rclone";
 export const RCLONE_PIN = Object.freeze({
   version: "1.68.2",
   amd64Url: "https://github.com/rclone/rclone/releases/download/v1.68.2/rclone-v1.68.2-linux-amd64.zip",
-  amd64Sha256: "20b5d69492f4183c8d4930227494a4484d3054f301b924984487236f901a3217",
+  amd64Sha256: "0e6fa18051e67fc600d803a2dcb10ddedb092247fc6eee61be97f64ec080a13c",
   arm64Url: "https://github.com/rclone/rclone/releases/download/v1.68.2/rclone-v1.68.2-linux-arm64.zip",
-  arm64Sha256: "b68f40488e2524f384086f99b7c65a5328d76e9a0f124468416254a4d4c25e1b",
+  arm64Sha256: "c6e9d4cf9c88b279f6ad80cd5675daebc068e404890fa7e191412c1bc7a4ac5f",
 });
 
 const BUCKET_RE = /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/;
