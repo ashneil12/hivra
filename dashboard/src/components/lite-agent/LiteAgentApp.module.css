@@ -1242,7 +1242,9 @@
 
 .decisionStack {
   display: grid;
-  gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  padding: 2px;
   max-height: min(260px, 34dvh);
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -1253,25 +1255,150 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 12px 14px;
-  border-radius: 20px;
+  gap: 10px;
+  padding: 10px 13px;
+  border-radius: 18px;
   background: var(--lite-in-bg);
   color: var(--lite-ink);
+}
+
+.taskPill {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 12px;
+  border-radius: 16px;
+  background: var(--lite-in-bg);
+  color: var(--lite-ink);
+}
+
+.taskPillIcon {
+  width: 28px;
+  height: 28px;
+  flex: 0 0 28px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--lite-stage-bg);
+  color: var(--lite-bubble-bg);
+}
+
+.taskGroup {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+
+.taskGroupList {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  padding-left: 10px;
+  border-left: 2px solid var(--lite-hair);
+}
+
+.taskPreviewBtn {
+  padding: 0;
+  border: 1px solid var(--lite-hair);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--lite-stage-bg);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 28px;
+  transition: transform 120ms ease, border-color 120ms ease;
+}
+
+.taskPreviewBtn:hover {
+  transform: scale(1.04);
+  border-color: var(--lite-bubble-bg);
+}
+
+.taskPreviewBtn:focus-visible {
+  outline: 2px solid var(--lite-bubble-bg);
+  outline-offset: 2px;
+}
+
+.taskPreviewImg {
+  display: block;
+  width: 44px;
+  height: 28px;
+  object-fit: cover;
+}
+
+.cuaGrantPill {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--hg-ok, #16a34a) 11%, var(--lite-in-bg));
+  border: 1px solid color-mix(in srgb, var(--hg-ok, #16a34a) 28%, transparent);
+  color: var(--lite-ink);
+  font-size: 12.5px;
+}
+
+.cuaGrantInfo {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.cuaGrantDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: 0 0 7px;
+  background: var(--hg-ok, #16a34a);
+}
+
+.cuaGrantText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.cuaGrantTimer {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  color: var(--lite-sub);
+}
+
+.cuaGrantStopBtn {
+  composes: secondaryPill;
+  min-height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
+  gap: 5px;
+  background: var(--lite-stage-bg);
+}
+
+.cuaGrantStopBtn:hover:not(:disabled) {
+  background: var(--lite-in-hover);
 }
 
 .taskCardMain {
   display: flex;
   align-items: center;
-  gap: 11px;
+  gap: 10px;
   min-width: 0;
-  flex: 1 1 220px;
+  flex: 1 1 200px;
 }
 
 .taskCardIcon {
-  width: 34px;
-  height: 34px;
-  flex: 0 0 34px;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
   border-radius: 50%;
   display: grid;
   place-items: center;
@@ -1281,12 +1408,13 @@
 
 .taskCardCopy {
   display: grid;
-  gap: 2px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1px;
   min-width: 0;
 }
 
 .taskCardCopy strong {
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--lite-ink);
   overflow-wrap: anywhere;
@@ -1295,7 +1423,8 @@
 .taskCardCopy small {
   font-size: 12px;
   color: var(--lite-sub);
-  line-height: 1.4;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
 }
 
 .taskCardActions {
@@ -1307,16 +1436,16 @@
 
 .taskApproveBtn {
   composes: primaryPill;
-  min-height: 32px;
-  padding: 0 13px;
-  font-size: 12.5px;
+  min-height: 30px;
+  padding: 0 12px;
+  font-size: 12px;
 }
 
 .taskNeutralBtn {
   composes: secondaryPill;
-  min-height: 32px;
-  padding: 0 12px;
-  font-size: 12.5px;
+  min-height: 30px;
+  padding: 0 11px;
+  font-size: 12px;
   background: var(--lite-stage-bg);
 }
 
@@ -4050,7 +4179,10 @@
     min-height: 34px;
   }
 
+  .taskApproveBtn,
   .taskNeutralBtn,
+  .cuaGrantStopBtn,
+  .taskPreviewBtn,
   .modelSourceTab,
   .inlineActionBtn,
   .inlineActionBtnDone,

@@ -2,10 +2,9 @@
 
 import { useMemo, useState } from "react";
 import Image from "next/image";
-import { Check, Cpu, Eye, FileText, Send, X } from "lucide-react";
+import { Check, Eye, FileText, Send, X } from "lucide-react";
 
 import { useManagedTimeout } from "@/hooks/primitives";
-import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
 import { splitIntoBubbles } from "@/lib/lite-agents/bubbles";
 import { formatBytes } from "./attachments";
 import { LiteBubbleMarkdown } from "./LiteBubbleMarkdown";
@@ -14,7 +13,6 @@ import { formatFriendlyModelLabel } from "./LiteAgentModelCard";
 import {
   formatUsdFromMicro,
   type Allowance,
-  type BackgroundTask,
   type EntitlementSummary,
   type Message,
   type MessageAction,
@@ -24,6 +22,8 @@ import {
   type WatchLimits,
 } from "./types";
 import styles from "./LiteAgentApp.module.css";
+
+export { ActiveTasksBanner, type TaskActionKind } from "./LiteAgentActiveTasksBanner";
 
 export function numericMessageId(id: number | string): number | null {
   if (typeof id === "number" && Number.isFinite(id)) return id;
@@ -472,78 +472,6 @@ export function AllowanceLine({
   if (!allowance) return null;
   const left = Math.max(allowance.limit - allowance.used, 0);
   return <span>{left} starter replies left today</span>;
-}
-
-export function ActiveTasksBanner({
-  tasks,
-  busyTaskId,
-  onActOnTask,
-}: {
-  tasks: BackgroundTask[];
-  busyTaskId: string | null;
-  onActOnTask: (taskId: string, action: "approve" | "deny" | "cancel") => void;
-}) {
-  if (tasks.length === 0) return null;
-  return (
-    <div className={styles.decisionStack}>
-      {tasks.map((t) => (
-        <div key={t.id} className={styles.taskCard}>
-          <div className={styles.taskCardMain}>
-            <span className={styles.taskCardIcon} aria-hidden="true">
-              {t.status === "awaiting_approval" ? (
-                <Cpu size={16} />
-              ) : (
-                <ThinkingOrb state="working" size={18} />
-              )}
-            </span>
-            <div className={styles.taskCardCopy}>
-              <strong>{t.title}</strong>
-              <small>
-                {t.status === "awaiting_approval"
-                  ? t.approvalSummary || "Waiting for your approval"
-                  : t.status === "running"
-                    ? t.progressText
-                      ? `${t.progressText} · keep chatting`
-                      : "Worker running in the background · keep chatting"
-                    : "Worker starting · keep chatting"}
-              </small>
-            </div>
-          </div>
-          <div className={styles.taskCardActions}>
-            {t.status === "awaiting_approval" ? (
-              <>
-                <button
-                  type="button"
-                  className={styles.taskApproveBtn}
-                  disabled={busyTaskId === t.id}
-                  onClick={() => onActOnTask(t.id, "approve")}
-                >
-                  <Check size={13} /> Approve
-                </button>
-                <button
-                  type="button"
-                  className={styles.taskNeutralBtn}
-                  disabled={busyTaskId === t.id}
-                  onClick={() => onActOnTask(t.id, "deny")}
-                >
-                  Deny
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                className={styles.taskNeutralBtn}
-                disabled={busyTaskId === t.id}
-                onClick={() => onActOnTask(t.id, "cancel")}
-              >
-                Cancel
-              </button>
-            )}
-          </div>
-        </div>
-      ))}
-    </div>
-  );
 }
 
 export function PendingAttachmentsStrip({

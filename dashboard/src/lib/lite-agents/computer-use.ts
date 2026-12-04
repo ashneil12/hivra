@@ -19,36 +19,46 @@ import { loadComputer } from "@/lib/local-bridge/store";
 import { shellQuoteArg, UUID_PATTERN } from "./compute-bridge";
 import {
   buildGuestPythonArgv,
-  CUA_ACTION_PY,
-  CUA_CAPTURE_PY,
+  CUA_PROGRAM_PY,
   DATA_IMAGE_PATTERN,
   GVISOR_MAX_RAW_IMAGE_BYTES,
   MAX_COORD,
   MAX_DATA_URL_CHARS,
   MAX_RAW_IMAGE_BYTES,
+  parseCaptureRegion,
   parseCuaGuestJson,
-  parseDesktopAction,
+  parseDesktopSteps,
   parseMaxWidth,
   parseTargetKind,
+  parseWaitAfterMs,
+  type CaptureRegion,
   type ComputerUseTargetKind,
   type DesktopAction,
 } from "./computer-use-program";
 
-export type { ComputerUseTargetKind, DesktopAction };
+export type { CaptureRegion, ComputerUseTargetKind, DesktopAction };
+
+export interface CapturedScreenPayload {
+  imageDataUrl: string;
+  screenWidth: number;
+  screenHeight: number;
+  imageWidth: number;
+  imageHeight: number;
+  display: string;
+  activeWindow?: string;
+  bytes: number;
+  frameHash?: string;
+  cropOriginX?: number;
+  cropOriginY?: number;
+  cropWidth?: number;
+  cropHeight?: number;
+}
 
 export type ScreenCaptureResult =
-  | {
+  | ({
       ok: true;
       kind: ComputerUseTargetKind;
-      imageDataUrl: string;
-      screenWidth: number;
-      screenHeight: number;
-      imageWidth: number;
-      imageHeight: number;
-      display: string;
-      activeWindow?: string;
-      bytes: number;
-    }
+    } & CapturedScreenPayload)
   | { ok: false; status: number; error: string; hint?: string };
 
 export type DesktopActionResult =
@@ -56,25 +66,63 @@ export type DesktopActionResult =
       ok: true;
       kind: ComputerUseTargetKind;
       action: DesktopAction["type"];
+      completedSteps: number;
       display: string;
       mappedX?: number;
       mappedY?: number;
-      screenshot?: {
-        imageDataUrl: string;
-        screenWidth: number;
-        screenHeight: number;
-        imageWidth: number;
-        imageHeight: number;
-        display: string;
-        activeWindow?: string;
-        bytes: number;
-      };
+      screenshot?: CapturedScreenPayload;
       captureWarning?: string;
     }
   | { ok: false; status: number; error: string; hint?: string };
 
 const HOME_CUA_MAX_OUTPUT_BYTES = 240_000;
-const CUA_TIMEOUT_SECONDS = 25;
+const CUA_TIMEOUT_SECONDS = 30;
+
+function parseCapturedScreenPayload(raw: Record<string, unknown>): CapturedScreenPayload | null {
+  const imageDataUrl = typeof raw.imageDataUrl === "string" ? raw.imageDataUrl : "";
+  if (!imageDataUrl || imageDataUrl.length > MAX_DATA_URL_CHARS || !DATA_IMAGE_PATTERN.test(imageDataUrl)) {
+    return null;
+  }
+  const screenWidth =
+    typeof raw.screenWidth === "number" && Number.isFinite(raw.screenWidth) ? Math.max(0, Math.round(raw.screenWidth)) : 0;
+  const screenHeight =
+    typeof raw.screenHeight === "number" && Number.isFinite(raw.screenHeight) ? Math.max(0, Math.round(raw.screenHeight)) : 0;
+  const imageWidth =
+    typeof raw.imageWidth === "number" && Number.isFinite(raw.imageWidth) ? Math.max(0, Math.round(raw.imageWidth)) : screenWidth;
+  const imageHeight =
+    typeof raw.imageHeight === "number" && Number.isFinite(raw.imageHeight) ? Math.max(0, Math.round(raw.imageHeight)) : screenHeight;
+  const display = typeof raw.display === "string" && raw.display ? raw.display : "desktop";
+  const activeWindow =
+    typeof raw.activeWindow === "string" && raw.activeWindow.trim() ? raw.activeWindow.trim().slice(0, 120) : undefined;
+  const bytes =
+    typeof raw.bytes === "number" && Number.isFinite(raw.bytes)
+      ? Math.max(0, Math.round(raw.bytes))
+      : Math.round((imageDataUrl.length * 3) / 4);
+  const frameHash =
+    typeof raw.frameHash === "string" && /^[a-f0-9]{8,64}$/i.test(raw.frameHash) ? raw.frameHash.toLowerCase() : undefined;
+  const cropOriginX =
+    typeof raw.cropOriginX === "number" && Number.isFinite(raw.cropOriginX) ? Math.max(0, Math.round(raw.cropOriginX)) : undefined;
+  const cropOriginY =
+    typeof raw.cropOriginY === "number" && Number.isFinite(raw.cropOriginY) ? Math.max(0, Math.round(raw.cropOriginY)) : undefined;
+  const cropWidth =
+    typeof raw.cropWidth === "number" && Number.isFinite(raw.cropWidth) && raw.cropWidth > 0 ? Math.round(raw.cropWidth) : undefined;
+  const cropHeight =
+    typeof raw.cropHeight === "number" && Number.isFinite(raw.cropHeight) && raw.cropHeight > 0 ? Math.round(raw.cropHeight) : undefined;
+  return {
+    imageDataUrl,
+    screenWidth,
+    screenHeight,
+    imageWidth,
+    imageHeight,
+    display,
+    ...(activeWindow ? { activeWindow } : {}),
+    bytes,
+    ...(frameHash ? { frameHash } : {}),
+    ...(cropOriginX !== undefined && cropOriginY !== undefined && cropWidth && cropHeight
+      ? { cropOriginX, cropOriginY, cropWidth, cropHeight }
+      : {}),
+  };
+}
 
 async function runGuestPython(input: {
   ownerId: string;
@@ -190,11 +238,16 @@ export async function captureLiteComputerScreen(input: {
   targetKind: unknown;
   targetId: string;
   maxWidth?: unknown;
+  region?: unknown;
   ownerApproved?: unknown;
 }): Promise<ScreenCaptureResult> {
   const targetKind = parseTargetKind(input.targetKind);
   if (!targetKind) return { ok: false, status: 400, error: "invalid_target_kind" };
   const maxWidth = parseMaxWidth(input.maxWidth);
+  const region = input.region === undefined ? null : parseCaptureRegion(input.region);
+  if (input.region !== undefined && !region) {
+    return { ok: false, status: 400, error: "invalid_capture_region" };
+  }
 
   const maxBytes = targetKind === "gvisor_sandbox" ? GVISOR_MAX_RAW_IMAGE_BYTES : MAX_RAW_IMAGE_BYTES;
 
@@ -203,8 +256,8 @@ export async function captureLiteComputerScreen(input: {
     agentId: input.agentId,
     targetKind,
     targetId: input.targetId,
-    script: CUA_CAPTURE_PY,
-    payload: { maxWidth, maxBytes },
+    script: CUA_PROGRAM_PY,
+    payload: { mode: "capture", maxWidth, maxBytes, ...(region ? { region } : {}) },
     ownerApproved: input.ownerApproved,
   });
   if (!ran.ok) return ran;
@@ -218,29 +271,13 @@ export async function captureLiteComputerScreen(input: {
     return { ok: false, status, error: errCode, ...(hint ? { hint } : {}) };
   }
 
-  const imageDataUrl = typeof parsed.imageDataUrl === "string" ? parsed.imageDataUrl : "";
-  if (!imageDataUrl || imageDataUrl.length > MAX_DATA_URL_CHARS || !DATA_IMAGE_PATTERN.test(imageDataUrl)) {
-    return { ok: false, status: 502, error: "invalid_capture_image" };
-  }
-  const screenWidth = typeof parsed.screenWidth === "number" && Number.isFinite(parsed.screenWidth) ? Math.max(0, Math.round(parsed.screenWidth)) : 0;
-  const screenHeight = typeof parsed.screenHeight === "number" && Number.isFinite(parsed.screenHeight) ? Math.max(0, Math.round(parsed.screenHeight)) : 0;
-  const imageWidth = typeof parsed.imageWidth === "number" && Number.isFinite(parsed.imageWidth) ? Math.max(0, Math.round(parsed.imageWidth)) : screenWidth;
-  const imageHeight = typeof parsed.imageHeight === "number" && Number.isFinite(parsed.imageHeight) ? Math.max(0, Math.round(parsed.imageHeight)) : screenHeight;
-  const display = typeof parsed.display === "string" && parsed.display ? parsed.display : "desktop";
-  const activeWindow = typeof parsed.activeWindow === "string" && parsed.activeWindow.trim() ? parsed.activeWindow.trim().slice(0, 120) : undefined;
-  const bytes = typeof parsed.bytes === "number" && Number.isFinite(parsed.bytes) ? Math.max(0, Math.round(parsed.bytes)) : Math.round((imageDataUrl.length * 3) / 4);
+  const frame = parseCapturedScreenPayload(parsed);
+  if (!frame) return { ok: false, status: 502, error: "invalid_capture_image" };
 
   return {
     ok: true,
     kind: targetKind,
-    imageDataUrl,
-    screenWidth,
-    screenHeight,
-    imageWidth,
-    imageHeight,
-    display,
-    ...(activeWindow ? { activeWindow } : {}),
-    bytes,
+    ...frame,
   };
 }
 
@@ -249,17 +286,21 @@ export async function performLiteDesktopAction(input: {
   agentId: string;
   targetKind: unknown;
   targetId: string;
-  action: unknown;
+  action?: unknown;
+  steps?: unknown;
   imageWidth?: unknown;
   imageHeight?: unknown;
   captureAfter?: unknown;
+  waitAfterMs?: unknown;
   maxWidth?: unknown;
   ownerApproved?: unknown;
 }): Promise<DesktopActionResult> {
   const targetKind = parseTargetKind(input.targetKind);
   if (!targetKind) return { ok: false, status: 400, error: "invalid_target_kind" };
-  const parsedAction = parseDesktopAction(input.action);
-  if (!parsedAction.ok) return { ok: false, status: 400, error: parsedAction.error };
+  const parsedSteps = parseDesktopSteps(input.action, input.steps);
+  if (!parsedSteps.ok) return { ok: false, status: 400, error: parsedSteps.error };
+  const steps = parsedSteps.steps;
+  const lastStep = steps[steps.length - 1];
 
   const imageWidth =
     typeof input.imageWidth === "number" && Number.isFinite(input.imageWidth) && input.imageWidth > 0 && input.imageWidth <= MAX_COORD
@@ -270,16 +311,27 @@ export async function performLiteDesktopAction(input: {
       ? Math.round(input.imageHeight)
       : undefined;
 
+  const defaultCaptureAfter = targetKind !== "home_computer";
+  const shouldCapture = input.captureAfter === undefined ? defaultCaptureAfter : input.captureAfter === true;
+  const waitAfterMs = parseWaitAfterMs(input.waitAfterMs);
+  const maxWidth = parseMaxWidth(input.maxWidth);
+  const maxBytes = targetKind === "gvisor_sandbox" ? GVISOR_MAX_RAW_IMAGE_BYTES : MAX_RAW_IMAGE_BYTES;
+
   const ran = await runGuestPython({
     ownerId: input.ownerId,
     agentId: input.agentId,
     targetKind,
     targetId: input.targetId,
-    script: CUA_ACTION_PY,
+    script: CUA_PROGRAM_PY,
     payload: {
-      action: parsedAction.action,
+      mode: "act",
+      steps,
       ...(imageWidth ? { imageWidth } : {}),
       ...(imageHeight ? { imageHeight } : {}),
+      captureAfter: shouldCapture,
+      ...(waitAfterMs !== undefined ? { waitAfterMs } : {}),
+      maxWidth,
+      maxBytes,
     },
     ownerApproved: input.ownerApproved,
   });
@@ -302,56 +354,32 @@ export async function performLiteDesktopAction(input: {
   const display = typeof parsed.display === "string" && parsed.display ? parsed.display : "desktop";
   const mappedX = typeof parsed.mappedX === "number" && Number.isFinite(parsed.mappedX) ? Math.round(parsed.mappedX) : undefined;
   const mappedY = typeof parsed.mappedY === "number" && Number.isFinite(parsed.mappedY) ? Math.round(parsed.mappedY) : undefined;
+  const completedSteps =
+    typeof parsed.completedSteps === "number" && Number.isFinite(parsed.completedSteps) && parsed.completedSteps > 0
+      ? Math.round(parsed.completedSteps)
+      : steps.length;
 
-  const defaultCaptureAfter = targetKind !== "home_computer";
-  const shouldCapture = input.captureAfter === undefined ? defaultCaptureAfter : input.captureAfter === true;
-  if (!shouldCapture) {
-    return {
-      ok: true,
-      kind: targetKind,
-      action: parsedAction.action.type,
-      display,
-      ...(mappedX !== undefined ? { mappedX } : {}),
-      ...(mappedY !== undefined ? { mappedY } : {}),
-    };
-  }
-
-  const captured = await captureLiteComputerScreen({
-    ownerId: input.ownerId,
-    agentId: input.agentId,
-    targetKind,
-    targetId: input.targetId,
-    maxWidth: input.maxWidth,
-    ownerApproved: input.ownerApproved,
-  });
-  if (!captured.ok) {
-    return {
-      ok: true,
-      kind: targetKind,
-      action: parsedAction.action.type,
-      display,
-      ...(mappedX !== undefined ? { mappedX } : {}),
-      ...(mappedY !== undefined ? { mappedY } : {}),
-      captureWarning: captured.hint || captured.error,
-    };
-  }
+  const rawShot =
+    parsed.screenshot && typeof parsed.screenshot === "object" && !Array.isArray(parsed.screenshot)
+      ? (parsed.screenshot as Record<string, unknown>)
+      : null;
+  const screenshot = rawShot ? parseCapturedScreenPayload(rawShot) : null;
+  const captureWarning =
+    typeof parsed.captureWarning === "string" && parsed.captureWarning.trim()
+      ? parsed.captureWarning.trim().slice(0, 220)
+      : shouldCapture && !screenshot
+        ? "invalid_capture_image"
+        : undefined;
 
   return {
     ok: true,
     kind: targetKind,
-    action: parsedAction.action.type,
+    action: lastStep.type,
+    completedSteps,
     display,
     ...(mappedX !== undefined ? { mappedX } : {}),
     ...(mappedY !== undefined ? { mappedY } : {}),
-    screenshot: {
-      imageDataUrl: captured.imageDataUrl,
-      screenWidth: captured.screenWidth,
-      screenHeight: captured.screenHeight,
-      imageWidth: captured.imageWidth,
-      imageHeight: captured.imageHeight,
-      display: captured.display,
-      ...(captured.activeWindow ? { activeWindow: captured.activeWindow } : {}),
-      bytes: captured.bytes,
-    },
+    ...(screenshot ? { screenshot } : {}),
+    ...(captureWarning ? { captureWarning } : {}),
   };
 }

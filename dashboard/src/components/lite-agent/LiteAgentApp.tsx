@@ -1,7 +1,6 @@
 "use client";
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { pollWhenVisible } from "@/lib/poll-when-visible";
 import {
   ArrowUp,
   Bell,
@@ -50,7 +49,6 @@ import {
   AllowanceLine,
   BubbleGroup,
   FirstWinCard,
-  mergePolledMessages,
   PendingAttachmentsStrip,
   TypingBubble,
 } from "./LiteAgentMessageActions";
@@ -79,13 +77,13 @@ import {
   saveRailPreference,
   type LiteAgentVisualPrefs,
 } from "./bubble-theme";
+import { useLiteAgentTasks } from "./useLiteAgentTasks";
 import { useLiteAgentWatches } from "./useLiteAgentWatches";
 import {
   STARTER_PROMPTS,
   liteApi,
   type Agent,
   type Allowance,
-  type BackgroundTask,
   type DrawerTab,
   type EnsureSandboxResponse,
   type Me,
@@ -98,7 +96,6 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
   const [me, setMe] = useState<Me | null>(null);
   const [agent, setAgent] = useState<Agent | null>(null);
   const [allowance, setAllowance] = useState<Allowance | null>(null);
-  const [tasks, setTasks] = useState<BackgroundTask[]>([]);
   const [creating, setCreating] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [drawerTab, setDrawerTab] = useState<DrawerTab | null>(null);
@@ -124,7 +121,6 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
   });
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
-  const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
   const [prefs, setPrefs] = useState<LiteAgentVisualPrefs>({ accent: "blue", instantReplies: false });
 
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
@@ -173,6 +169,24 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
   const voiceOpenRef = useRef(false);
 
   const agentId = agent?.id ?? null;
+  const {
+    tasks,
+    cuaGrants,
+    busyTaskId,
+    busyGrantTargetId,
+    resetTasks,
+    applyTaskSnapshot,
+    fetchTasksForAgent,
+    actOnTask,
+    revokeCuaGrant,
+  } = useLiteAgentTasks({
+    agentId,
+    mountedRef,
+    activeContextRef,
+    localNewSessionsRef,
+    onSyncMessages: setMessages,
+    onError: setChatError,
+  });
 
   useEffect(() => {
     mountedRef.current = true;
@@ -238,6 +252,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
           setDraft("");
           setPendingAttachments([]);
           setInference("");
+          resetTasks();
           resetCheckins();
         }
         const nextSessionId = full.sessions[0]?.id ?? null;
@@ -248,17 +263,19 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
         setPrefs(loadAgentVisualPrefs(full.id));
         setCreating(false);
         const [taskResult] = await Promise.all([
-          liteApi<{ tasks: BackgroundTask[] }>("GET", `/agents/${id}/tasks`).catch(() => ({ tasks: [] as BackgroundTask[] })),
+          fetchTasksForAgent(id),
           loadCheckins(id),
         ]);
         if (seq !== selectSeqRef.current) return;
-        setTasks(taskResult.tasks);
+        if (taskResult) {
+          applyTaskSnapshot(taskResult.tasks, taskResult.cuaGrants, { checkTransitions: false, targetAgentId: id });
+        }
       } catch (e) {
         if (seq !== selectSeqRef.current) return;
         setChatError((e as Error).message);
       }
     },
-    [loadCheckins, resetCheckins],
+    [applyTaskSnapshot, fetchTasksForAgent, loadCheckins, resetCheckins, resetTasks],
   );
 
   const load = useCallback(
@@ -276,14 +293,14 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
           setAgent(null);
           setSessionId(null);
           setMessages([]);
-          setTasks([]);
+          resetTasks();
           resetCheckins();
         }
       } catch (e) {
         setLoadError((e as Error).message);
       }
     },
-    [resetCheckins, selectAgent, syncEntitlementTier],
+    [resetCheckins, resetTasks, selectAgent, syncEntitlementTier],
   );
 
   useEffect(() => {
@@ -404,51 +421,6 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
     [],
   );
 
-  const actOnTask = useCallback(
-    async (taskId: string, action: "approve" | "deny" | "cancel") => {
-      if (!agentId || busyTaskId) return;
-      setBusyTaskId(taskId);
-      setChatError(null);
-      try {
-        if (action === "cancel") {
-          await liteApi("POST", `/agents/${agentId}/tasks/${taskId}/cancel`, {});
-        } else {
-          await liteApi("POST", `/agents/${agentId}/tasks/${taskId}/approve`, { approved: action === "approve" });
-        }
-        const { tasks: list } = await liteApi<{ tasks: BackgroundTask[] }>("GET", `/agents/${agentId}/tasks`);
-        if (activeContextRef.current.agentId === agentId) {
-          setTasks(list);
-          const updated = list.find((t) => t.id === taskId);
-          const currentSession = activeContextRef.current.sessionId;
-          if (
-            updated &&
-            updated.sessionId === currentSession &&
-            (updated.status === "completed" || updated.status === "failed") &&
-            currentSession
-          ) {
-            localNewSessionsRef.current.delete(currentSession);
-            void liteApi<{ messages: Message[] }>("GET", `/agents/${agentId}/sessions/${currentSession}`)
-              .then(({ messages: msgs }) => {
-                if (
-                  mountedRef.current &&
-                  activeContextRef.current.agentId === agentId &&
-                  activeContextRef.current.sessionId === currentSession
-                ) {
-                  setMessages((prev) => mergePolledMessages(prev, msgs));
-                }
-              })
-              .catch(() => {});
-          }
-        }
-      } catch (e) {
-        setChatError((e as Error).message);
-      } finally {
-        setBusyTaskId(null);
-      }
-    },
-    [agentId, busyTaskId],
-  );
-
   const handleSpinSandbox = useCallback(async (): Promise<EnsureSandboxResponse | null> => {
     if (!agent || spinningSandbox) return null;
     setSpinningSandbox(true);
@@ -567,52 +539,6 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
       setRailCollapsed(true);
     }
   }, []);
-
-  const runningTaskKey = tasks
-    .filter((t) => t.status === "queued" || t.status === "running")
-    .map((t) => t.id)
-    .sort()
-    .join(",");
-
-  useEffect(() => {
-    if (!agentId || !runningTaskKey) return;
-    let pollStopped = false;
-    const runningIds = new Set(runningTaskKey.split(","));
-    const timer = window.setInterval(pollWhenVisible(() =>
-      liteApi<{ tasks: BackgroundTask[] }>("GET", `/agents/${agentId}/tasks`)
-        .then(({ tasks: next }) => {
-          if (pollStopped || !mountedRef.current || activeContextRef.current.agentId !== agentId) return;
-          setTasks(next);
-          const currentSession = activeContextRef.current.sessionId;
-          const finishedOnSession = Boolean(
-            currentSession &&
-              next.some(
-                (t) =>
-                  runningIds.has(t.id) &&
-                  t.sessionId === currentSession &&
-                  (t.status === "completed" || t.status === "failed"),
-              ),
-          );
-          if (finishedOnSession && currentSession) {
-            localNewSessionsRef.current.delete(currentSession);
-            void liteApi<{ messages: Message[] }>("GET", `/agents/${agentId}/sessions/${currentSession}`)
-              .then(({ messages: list }) => {
-                if (
-                  !mountedRef.current ||
-                  activeContextRef.current.agentId !== agentId ||
-                  activeContextRef.current.sessionId !== currentSession
-                ) {
-                  return;
-                }
-                setMessages((prev) => mergePolledMessages(prev, list));
-              })
-              .catch(() => {});
-          }
-        })
-        .catch(() => {}),
-    ), 1500);
-    return () => { pollStopped = true; window.clearInterval(timer); };
-  }, [agentId, runningTaskKey]);
 
   const addFilesToComposer = useCallback(async (files: FileList | File[]) => {
     if (explicitInference) return;
@@ -874,11 +800,14 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
       if (activeContextRef.current.agentId === startAgentId) {
         await refreshAgent();
         const [nextTasksRes] = await Promise.all([
-          liteApi<{ tasks: BackgroundTask[] }>("GET", `/agents/${startAgentId}/tasks`).catch(() => null),
+          fetchTasksForAgent(startAgentId),
           loadCheckins(startAgentId),
         ]);
         if (nextTasksRes && activeContextRef.current.agentId === startAgentId) {
-          setTasks(nextTasksRes.tasks);
+          applyTaskSnapshot(nextTasksRes.tasks, nextTasksRes.cuaGrants, {
+            checkTransitions: true,
+            targetAgentId: startAgentId,
+          });
         }
       }
       return result.reply;
@@ -1015,7 +944,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
           setMessages([]);
           setDraft("");
           setPendingAttachments([]);
-          setTasks([]);
+          resetTasks();
           resetCheckins();
           setAgent(created);
           setSessionId(firstSessionId);
@@ -1463,9 +1392,16 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
           )}
 
           <ActiveTasksBanner
+            key={agent.id}
             tasks={activeTasks}
+            cuaGrants={cuaGrants}
+            currentSessionId={sessionId}
+            targetNames={Object.fromEntries(allTargets.map((t) => [t.id.toLowerCase(), t.name]))}
             busyTaskId={busyTaskId}
+            busyGrantTargetId={busyGrantTargetId}
             onActOnTask={(taskId, action) => void actOnTask(taskId, action)}
+            onRevokeGrant={(targetId) => void revokeCuaGrant(targetId)}
+            onPreviewImage={(dataUrl, title) => setLightboxImage({ name: `${title} · live screen`, dataUrl })}
           />
 
           <input
