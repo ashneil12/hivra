@@ -4,6 +4,7 @@ import {
   useCallback, useEffect, useId, useRef, useState,
   type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode,
 } from "react";
+import { useLatestRef } from "@/hooks/primitives";
 import { ArrowLeftRight, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Download, PanelLeft, PanelLeftClose, X } from "lucide-react";
 import { StatusText } from "@/components/ui/StatusText";
 import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
@@ -239,8 +240,7 @@ export function AgentPill({
 
   // A setting's pop-up gets focus on its back button; the menu gets it back on the row.
   const prevSub = useRef<string | null>(null);
-  const settingsRef = useRef(quickSettings);
-  useEffect(() => { settingsRef.current = quickSettings; });
+  const settingsRef = useLatestRef(quickSettings);
   useEffect(() => {
     const previous = prevSub.current;
     prevSub.current = sub;
@@ -250,7 +250,7 @@ export function AgentPill({
     if (!drop) return;
     if (sub) drop.querySelector<HTMLElement>("[data-pill-back]")?.focus();
     else if (previous) Array.from(drop.querySelectorAll<HTMLElement>("[data-setting]")).find((row) => row.dataset.setting === previous)?.focus();
-  }, [sub]);
+  }, [sub, settingsRef]);
 
   // Escape (a pop-up goes back to the menu first) and a press outside close it.
   // Nothing closes it by itself: an embedded agent page taking focus, or the

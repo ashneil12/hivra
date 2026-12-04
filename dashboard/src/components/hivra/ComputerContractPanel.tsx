@@ -9,7 +9,8 @@
 // change of what the agent is told is the owner's own button, and a
 // DigitalOcean send says it costs a little usage.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { useLatestRef } from "@/hooks/primitives";
 import Link from "next/link";
 import { AlertTriangle, Bot, Link2, Loader2, RefreshCw, RotateCcw, Send } from "lucide-react";
 
@@ -89,8 +90,7 @@ export function ComputerContractPanel({
   // Hivra's last try to reach the computer failed: Manage's one banner says
   // so, and this card says only that it is unavailable.
   useReportUnreachable("contract", running && status !== null && "lastError" in status && status.lastError === "unreachable");
-  const onStatusRef = useRef(onStatus);
-  useEffect(() => { onStatusRef.current = onStatus; }, [onStatus]);
+  const onStatusRef = useLatestRef(onStatus);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -100,7 +100,7 @@ export function ComputerContractPanel({
         if (!controller.signal.aborted) setLoadError(error instanceof Error ? error.message : "Couldn't load this.");
       });
     return () => controller.abort();
-  }, [agent.id, agent.name, agent.status, agent.cpu, agent.ram, reload, polls]);
+  }, [agent.id, agent.name, agent.status, agent.cpu, agent.ram, reload, polls, onStatusRef]);
 
   // Hivra sends the note in the background after the agent page loads. While
   // that first delivery is on its way, look again a few times so "Delivered"
@@ -124,7 +124,7 @@ export function ComputerContractPanel({
     } finally {
       setActing(null);
     }
-  }, [agent.id]);
+  }, [agent.id, onStatusRef]);
 
   const button = (action: ComputerContractAction, label: string, icon: React.ReactNode, primary = false) => (
     <button type="button" className={primary ? styles.primary : styles.button} disabled={acting !== null} onClick={() => void act(action)}>
