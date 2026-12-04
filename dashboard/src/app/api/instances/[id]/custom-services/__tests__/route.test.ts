@@ -237,6 +237,18 @@ describe("/api/instances/[id]/custom-services", () => {
     expect(patchBody.data.authToken).toMatch(/^hsvc_[a-f0-9]{64}$/);
     expect(patchBody.data.authToken).not.toBe(token);
 
+    const restartRes = await PATCH(
+      new NextRequest(`https://hivra.cloud/api/instances/inst-123/custom-services/${stored.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ restart: true }),
+      }),
+      { params: Promise.resolve({ id: "inst-123", serviceId: stored.id }) },
+    );
+    const restartBody = await restartRes.json();
+    expect(restartRes.status).toBe(200);
+    expect(restartBody.data.restarted).toBe(true);
+    expect(restartBody.data.service.restartNonce).toBeTruthy();
+
     const delRes = await DELETE(
       new NextRequest(`https://hivra.cloud/api/instances/inst-123/custom-services/${stored.id}`, {
         method: "DELETE",
@@ -244,5 +256,33 @@ describe("/api/instances/[id]/custom-services", () => {
       { params: Promise.resolve({ id: "inst-123", serviceId: stored.id }) },
     );
     expect(delRes.status).toBe(200);
+  });
+
+  it("scaffolds starter file non-destructively when scaffoldStarter is provided on POST", async () => {
+    mockSingle.mockResolvedValue({ data: makeInstance(), error: null });
+    (sshExec as jest.Mock).mockResolvedValue({
+      ok: true,
+      stdout: "STARTER_SCAFFOLDED=created\nSUPERVISOR_MOUNT=present\nCUSTOM_SERVICES_SYNC_OK\n",
+      stderr: "",
+    });
+    const req = new NextRequest("https://hivra.cloud/api/instances/inst-123/custom-services", {
+      method: "POST",
+      body: JSON.stringify({
+        name: "Task Sync",
+        slug: "task-sync",
+        port: 8100,
+        startCommand: "python3 server.py",
+        workingDir: "/workspace/services/task-sync",
+        scaffoldStarter: "python-sqlite",
+      }),
+    });
+    const res = await POST(req, { params: Promise.resolve({ id: "inst-123" }) });
+    const body = await res.json();
+    expect(res.status).toBe(201);
+    expect(body.data.starterScaffolded).toBe("created");
+    const syncCmd = (sshExec as jest.Mock).mock.calls[0][1] as string;
+    expect(syncCmd).toContain("docker exec -u 1024:1024");
+    expect(syncCmd).toContain("server.py");
+    expect(syncCmd).toContain("[ ! -e ");
   });
 });

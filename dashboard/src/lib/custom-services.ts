@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from "crypto";
 import path from "path";
 
 import { decryptApiKey, encryptApiKey } from "@/lib/crypto";
+import { trimTrailingSlashes } from "@/lib/string-utils";
 
 export const MAX_CUSTOM_SERVICES_PER_INSTANCE = 5;
 export const CUSTOM_SERVICE_TOKEN_PREFIX = "hsvc_";
@@ -48,6 +49,262 @@ export function isReservedCustomServicePort(port: number): boolean {
   return false;
 }
 
+export const CUSTOM_SERVICE_STARTERS = ["python-sqlite", "node-http"] as const;
+export type CustomServiceStarter = (typeof CUSTOM_SERVICE_STARTERS)[number];
+
+export interface CustomServicePreset {
+  id: "python-sqlite" | "fastapi-uv" | "node-http" | "custom";
+  label: string;
+  description: string;
+  starter?: CustomServiceStarter;
+  commandFor: (port: number) => string;
+  workingDirFor: (slug: string) => string;
+}
+
+export const CUSTOM_SERVICE_PRESETS: readonly CustomServicePreset[] = [
+  {
+    id: "python-sqlite",
+    label: "Python + SQLite Starter",
+    description: "Zero-dependency Python 3 + SQLite API with /health and /items ready out of the box.",
+    starter: "python-sqlite",
+    commandFor: () => "python3 server.py",
+    workingDirFor: (slug) => `/workspace/services/${slug || "my-service"}`,
+  },
+  {
+    id: "fastapi-uv",
+    label: "FastAPI + uv",
+    description: "Run a FastAPI / Uvicorn app managed by uv.",
+    commandFor: (port) => `uv run uvicorn app:app --host 0.0.0.0 --port ${port}`,
+    workingDirFor: (slug) => `/workspace/services/${slug || "my-service"}`,
+  },
+  {
+    id: "node-http",
+    label: "Node.js Starter",
+    description: "Zero-dependency Node.js HTTP API with /health and persistent JSON storage.",
+    starter: "node-http",
+    commandFor: () => "node server.js",
+    workingDirFor: (slug) => `/workspace/services/${slug || "my-service"}`,
+  },
+  {
+    id: "custom",
+    label: "Custom command",
+    description: "Bring your own runtime, command, and folder under /workspace.",
+    commandFor: () => "",
+    workingDirFor: () => CUSTOM_SERVICE_DEFAULT_WORKING_DIR,
+  },
+];
+
+export function buildStarterServiceFile(starter: CustomServiceStarter): {
+  filename: string;
+  content: string;
+} {
+  if (starter === "python-sqlite") {
+    return {
+      filename: "server.py",
+      content: `#!/usr/bin/env python3
+"""Zero-dependency persistent HTTP + SQLite starter for Hivra Custom Services."""
+import json
+import os
+import sqlite3
+import time
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlparse
+
+HOST = os.environ.get("HOST", "0.0.0.0")
+PORT = int(os.environ.get("PORT", "8100"))
+SERVICE_SLUG = os.environ.get("HIVRA_SERVICE_SLUG", "service")
+DATA_DIR = Path(os.environ.get("HIVRA_SERVICE_DATA_DIR", "/workspace/services/" + SERVICE_SLUG + "/data"))
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+DB_PATH = DATA_DIR / "data.db"
+
+
+def get_db():
+    conn = sqlite3.connect(str(DB_PATH), timeout=10)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    return conn
+
+
+with get_db() as _conn:
+    _conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS items (
+            id TEXT PRIMARY KEY,
+            payload TEXT NOT NULL,
+            updated_at INTEGER NOT NULL
+        )
+        """
+    )
+
+
+class Handler(BaseHTTPRequestHandler):
+    def _send_json(self, status, body):
+        raw = json.dumps(body).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_GET(self):
+        parsed = urlparse(self.path)
+        if parsed.path in ("", "/", "/health"):
+            self._send_json(200, {"ok": True, "service": SERVICE_SLUG, "db": str(DB_PATH)})
+            return
+        if parsed.path == "/items":
+            with get_db() as conn:
+                rows = conn.execute(
+                    "SELECT id, payload, updated_at FROM items ORDER BY updated_at DESC"
+                ).fetchall()
+            items = [
+                {"id": r["id"], "payload": json.loads(r["payload"]), "updatedAt": r["updated_at"]}
+                for r in rows
+            ]
+            self._send_json(200, {"items": items})
+            return
+        self._send_json(404, {"error": "not_found"})
+
+    def do_POST(self):
+        parsed = urlparse(self.path)
+        if parsed.path != "/items":
+            self._send_json(404, {"error": "not_found"})
+            return
+        length = int(self.headers.get("Content-Length") or "0")
+        raw = self.rfile.read(min(length, 1024 * 1024))
+        try:
+            body = json.loads(raw.decode("utf-8") or "{}")
+        except json.JSONDecodeError:
+            self._send_json(400, {"error": "invalid_json"})
+            return
+        item_id = str(body.get("id") or uuid.uuid4())
+        now = int(time.time())
+        with get_db() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO items (id, payload, updated_at) VALUES (?, ?, ?)",
+                (item_id, json.dumps(body), now),
+            )
+        self._send_json(201, {"id": item_id, "payload": body, "updatedAt": now})
+
+    def do_DELETE(self):
+        parsed = urlparse(self.path)
+        if not parsed.path.startswith("/items/"):
+            self._send_json(404, {"error": "not_found"})
+            return
+        item_id = parsed.path[len("/items/"):].strip("/")
+        if not item_id:
+            self._send_json(400, {"error": "missing_id"})
+            return
+        with get_db() as conn:
+            cur = conn.execute("DELETE FROM items WHERE id = ?", (item_id,))
+        self._send_json(200, {"deleted": cur.rowcount > 0, "id": item_id})
+
+
+if __name__ == "__main__":
+    print(f"[{SERVICE_SLUG}] listening on {HOST}:{PORT} (db={DB_PATH})", flush=True)
+    ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()
+`,
+    };
+  }
+
+  return {
+    filename: "server.js",
+    content: `#!/usr/bin/env node
+// Zero-dependency persistent Node.js HTTP starter for Hivra Custom Services.
+const fs = require("node:fs");
+const http = require("node:http");
+const path = require("node:path");
+const crypto = require("node:crypto");
+
+const HOST = process.env.HOST || "0.0.0.0";
+const PORT = Number(process.env.PORT || 8100);
+const SERVICE_SLUG = process.env.HIVRA_SERVICE_SLUG || "service";
+const DATA_DIR = process.env.HIVRA_SERVICE_DATA_DIR || ("/workspace/services/" + SERVICE_SLUG + "/data");
+fs.mkdirSync(DATA_DIR, { recursive: true });
+const STORE_PATH = path.join(DATA_DIR, "items.json");
+
+function readItems() {
+  try {
+    return JSON.parse(fs.readFileSync(STORE_PATH, "utf8"));
+  } catch {
+    return [];
+  }
+}
+
+function writeItems(items) {
+  const tmp = STORE_PATH + ".tmp";
+  fs.writeFileSync(tmp, JSON.stringify(items, null, 2), "utf8");
+  fs.renameSync(tmp, STORE_PATH);
+}
+
+function sendJson(res, status, data) {
+  const body = Buffer.from(JSON.stringify(data));
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Content-Length": body.length,
+  });
+  res.end(body);
+}
+
+const server = http.createServer((req, res) => {
+  const url = new URL(req.url || "/", "http://localhost");
+  if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/health")) {
+    return sendJson(res, 200, { ok: true, service: SERVICE_SLUG, store: STORE_PATH });
+  }
+  if (req.method === "GET" && url.pathname === "/items") {
+    return sendJson(res, 200, { items: readItems() });
+  }
+  if (req.method === "POST" && url.pathname === "/items") {
+    const chunks = [];
+    let total = 0;
+    req.on("data", (c) => {
+      total += c.length;
+      if (total <= 1024 * 1024) chunks.push(c);
+    });
+    req.on("end", () => {
+      try {
+        const payload = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+        const item = { id: payload.id || crypto.randomUUID(), payload, updatedAt: Math.floor(Date.now() / 1000) };
+        const items = readItems().filter((entry) => entry.id !== item.id);
+        items.unshift(item);
+        writeItems(items);
+        return sendJson(res, 201, item);
+      } catch {
+        return sendJson(res, 400, { error: "invalid_json" });
+      }
+    });
+    return;
+  }
+  return sendJson(res, 404, { error: "not_found" });
+});
+
+server.listen(PORT, HOST, () => {
+  console.log("[" + SERVICE_SLUG + "] listening on " + HOST + ":" + PORT + " (store=" + STORE_PATH + ")");
+});
+`,
+  };
+}
+
+export function buildHermesSetupPrompt(params: {
+  name: string;
+  slug: string;
+  port: number;
+  workingDir?: string;
+  startCommand?: string;
+  endpointUrl?: string | null;
+}): string {
+  const dir = params.workingDir || `/workspace/services/${params.slug}`;
+  const dataDir = `/workspace/services/${params.slug}/data`;
+  const cmdLine = params.startCommand
+    ? `It is supervised automatically with start command: \`${params.startCommand}\`.`
+    : `Use a simple start command I can run from ${dir}.`;
+  const urlLine = params.endpointUrl
+    ? `It is exposed over HTTPS at ${params.endpointUrl} behind Hivra's scoped bearer auth (the /services/${params.slug} prefix is stripped before requests reach the server).`
+    : `It is exposed at /services/${params.slug} behind Hivra's scoped bearer auth (the /services/${params.slug} prefix is stripped before requests reach the server).`;
+  return `Help me build/update my "${params.name}" service in ${dir}. Bind to 0.0.0.0:${params.port} (reading $HOST and $PORT), store persistent data/SQLite in ${dataDir} ($HIVRA_SERVICE_DATA_DIR), and keep a GET /health endpoint. ${urlLine} ${cmdLine}`;
+}
+
 export interface StoredCustomService {
   id: string;
   slug: string;
@@ -56,6 +313,7 @@ export interface StoredCustomService {
   startCommand?: string;
   workingDir?: string;
   enabled: boolean;
+  restartNonce?: string;
   authTokenEncrypted: string;
   tokenPrefix: string;
   createdAt: string;
@@ -70,6 +328,7 @@ export interface RuntimeCustomService {
   startCommand?: string;
   workingDir?: string;
   enabled: boolean;
+  restartNonce?: string;
   authToken: string;
 }
 
@@ -81,6 +340,7 @@ export interface PublicCustomService {
   startCommand?: string;
   workingDir?: string;
   enabled: boolean;
+  restartNonce?: string;
   tokenPrefix: string;
   createdAt: string;
   updatedAt: string;
@@ -127,7 +387,7 @@ export function normalizeCustomServiceWorkingDir(
       error: "Working directory must be an absolute path under /workspace or /home/hermes/.hermes.",
     };
   }
-  const normalized = path.posix.normalize(trimmed).replace(/\/+$/, "") || "/";
+  const normalized = trimTrailingSlashes(path.posix.normalize(trimmed)) || "/";
   const inWorkspace =
     normalized === "/workspace" || normalized.startsWith("/workspace/");
   const inHermesHome =
@@ -327,6 +587,9 @@ export function getStoredCustomServices(
       ...(startCommand ? { startCommand } : {}),
       workingDir: workingDirCheck.ok ? workingDirCheck.value : CUSTOM_SERVICE_DEFAULT_WORKING_DIR,
       enabled: item.enabled !== false,
+      ...(typeof item.restartNonce === "string" && item.restartNonce.trim()
+        ? { restartNonce: item.restartNonce.trim().slice(0, 64) }
+        : {}),
       authTokenEncrypted,
       tokenPrefix,
       createdAt: typeof item.createdAt === "string" ? item.createdAt : "",
@@ -345,6 +608,7 @@ export function toPublicCustomService(service: StoredCustomService): PublicCusto
     ...(service.startCommand ? { startCommand: service.startCommand } : {}),
     workingDir: service.workingDir ?? CUSTOM_SERVICE_DEFAULT_WORKING_DIR,
     enabled: service.enabled,
+    ...(service.restartNonce ? { restartNonce: service.restartNonce } : {}),
     tokenPrefix: service.tokenPrefix,
     createdAt: service.createdAt,
     updatedAt: service.updatedAt,
@@ -380,6 +644,7 @@ export function getRuntimeCustomServices(
       ...(svc.startCommand ? { startCommand: svc.startCommand } : {}),
       workingDir: svc.workingDir ?? CUSTOM_SERVICE_DEFAULT_WORKING_DIR,
       enabled: svc.enabled,
+      ...(svc.restartNonce ? { restartNonce: svc.restartNonce } : {}),
       authToken,
     });
   }
@@ -391,14 +656,17 @@ export function buildCustomServiceEndpointUrl(
   slug: string,
 ): string | null {
   if (!gatewayUrl) return null;
-  const trimmed = gatewayUrl.trim().replace(/\/+$/, "");
+  const trimmed = trimTrailingSlashes(gatewayUrl.trim());
   if (!trimmed) return null;
   return `${trimmed}/services/${slug}`;
 }
 
 export function buildCustomServicesManifestJson(
   services: ReadonlyArray<
-    Pick<RuntimeCustomService, "slug" | "port" | "enabled" | "startCommand" | "workingDir">
+    Pick<
+      RuntimeCustomService,
+      "slug" | "port" | "enabled" | "startCommand" | "workingDir" | "restartNonce"
+    >
   >,
 ): string {
   const entries = services
@@ -417,6 +685,7 @@ export function buildCustomServicesManifestJson(
       enabled: svc.enabled,
       ...(svc.startCommand ? { startCommand: svc.startCommand } : {}),
       workingDir: svc.workingDir ?? CUSTOM_SERVICE_DEFAULT_WORKING_DIR,
+      ...(svc.restartNonce ? { restartNonce: svc.restartNonce } : {}),
     }));
 
   return JSON.stringify({ version: 1, services: entries }, null, 2) + "\n";

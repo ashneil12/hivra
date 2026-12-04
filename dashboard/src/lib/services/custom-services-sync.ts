@@ -3,6 +3,7 @@ import "server-only";
 import {
   CUSTOM_SERVICE_MANIFEST_CONTAINER_DIR,
   CUSTOM_SERVICE_SLUG_REGEX,
+  normalizeCustomServiceWorkingDir,
   type PublicCustomService,
 } from "@/lib/custom-services";
 import { buildHostCaddyReloadScript } from "@/lib/services/hetzner-instance-builders";
@@ -11,14 +12,22 @@ function shellQuote(value: string): string {
   return `'${value.replace(/'/g, `'"'"'`)}'`;
 }
 
+export interface CustomServiceScaffoldFile {
+  workingDir: string;
+  filename: string;
+  content: string;
+}
+
 export interface CustomServicesLiveSyncInput {
   instanceId: string;
   containerName: string;
   caddyfile: string;
   manifestJson: string;
+  scaffold?: CustomServiceScaffoldFile;
 }
 
 export type SupervisorMountState = "present" | "absent" | "unknown";
+export type StarterScaffoldState = "created" | "skipped_existing" | "none";
 
 export function buildCustomServicesLiveSyncScript(
   input: CustomServicesLiveSyncInput,
@@ -26,6 +35,34 @@ export function buildCustomServicesLiveSyncScript(
   const manifestB64 = Buffer.from(input.manifestJson, "utf8").toString("base64");
   const caddyB64 = Buffer.from(input.caddyfile, "utf8").toString("base64");
   const gatewayContainer = `${input.containerName}-gateway`;
+
+  const scaffoldLines: string[] = [];
+  if (input.scaffold) {
+    const dirCheck = normalizeCustomServiceWorkingDir(input.scaffold.workingDir);
+    if (!dirCheck.ok) {
+      throw new Error(dirCheck.error);
+    }
+    if (!/^[A-Za-z0-9._-]+$/.test(input.scaffold.filename)) {
+      throw new Error("Invalid starter filename");
+    }
+    const contentB64 = Buffer.from(input.scaffold.content, "utf8").toString("base64");
+    const targetDir = dirCheck.value;
+    const targetFile = `${targetDir}/${input.scaffold.filename}`;
+    const innerScript = [
+      "set -e",
+      `mkdir -p ${shellQuote(targetDir)}`,
+      `if [ ! -e ${shellQuote(targetFile)} ]; then`,
+      `  printf '%s' ${shellQuote(contentB64)} | base64 -d > ${shellQuote(targetFile)}`,
+      `  chmod 755 ${shellQuote(targetFile)}`,
+      '  echo "STARTER_SCAFFOLDED=created"',
+      "else",
+      '  echo "STARTER_SCAFFOLDED=skipped_existing"',
+      "fi",
+    ].join("; ");
+    scaffoldLines.push(
+      `docker exec -u 1024:1024 ${shellQuote(gatewayContainer)} sh -c ${shellQuote(innerScript)} || true`,
+    );
+  }
 
   return [
     "set -euo pipefail",
@@ -70,6 +107,7 @@ export function buildCustomServicesLiveSyncScript(
     "  exit 1",
     "fi",
     'rm -f "$CADDY_BACKUP" "$MANIFEST_BACKUP"',
+    ...scaffoldLines,
     `MOUNTS="$(docker inspect --format '{{range .Mounts}}{{.Destination}} {{end}}' ${shellQuote(gatewayContainer)} 2>/dev/null || true)"`,
     `if printf ' %s ' "$MOUNTS" | grep -q ' ${CUSTOM_SERVICE_MANIFEST_CONTAINER_DIR} '; then`,
     '  echo "SUPERVISOR_MOUNT=present"',
@@ -84,6 +122,12 @@ export function parseSupervisorMountState(stdout: string): SupervisorMountState 
   if (/^SUPERVISOR_MOUNT=present$/m.test(stdout)) return "present";
   if (/^SUPERVISOR_MOUNT=absent$/m.test(stdout)) return "absent";
   return "unknown";
+}
+
+export function parseStarterScaffoldState(stdout: string): StarterScaffoldState {
+  if (/^STARTER_SCAFFOLDED=created$/m.test(stdout)) return "created";
+  if (/^STARTER_SCAFFOLDED=skipped_existing$/m.test(stdout)) return "skipped_existing";
+  return "none";
 }
 
 export interface CustomServiceProbeResult {

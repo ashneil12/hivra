@@ -8,9 +8,13 @@ import {
 } from "@/lib/custom-services";
 import { sshExec, type SshResult } from "@/lib/hetzner/ssh";
 import { getRuntimeAgentSettings } from "@/lib/instance-settings";
+import { trimTrailingSlashes } from "@/lib/string-utils";
 import {
   buildCustomServicesLiveSyncScript,
+  parseStarterScaffoldState,
   parseSupervisorMountState,
+  type CustomServiceScaffoldFile,
+  type StarterScaffoldState,
   type SupervisorMountState,
 } from "@/lib/services/custom-services-sync";
 import {
@@ -116,18 +120,24 @@ export function resolveGatewayBaseUrl(
 ): string | null {
   const raw = instance.gateway_url?.trim();
   if (!raw) return null;
-  return raw.replace(/\/+$/, "");
+  return trimTrailingSlashes(raw);
 }
 
 export async function applyCustomServicesChange(params: {
   instance: CustomServicesInstanceRow;
   nextStoredServices: StoredCustomService[];
   allowSupervisorUpgrade: boolean;
+  scaffold?: CustomServiceScaffoldFile;
 }): Promise<
-  | { ok: true; supervisorUpgraded: boolean; mountState: SupervisorMountState }
+  | {
+      ok: true;
+      supervisorUpgraded: boolean;
+      mountState: SupervisorMountState;
+      starterScaffolded: StarterScaffoldState;
+    }
   | { ok: false; status: number; error: string }
 > {
-  const { instance, nextStoredServices, allowSupervisorUpgrade } = params;
+  const { instance, nextStoredServices, allowSupervisorUpgrade, scaffold } = params;
 
   if (!isWebfreeBackend(instance.backend)) {
     return {
@@ -188,6 +198,7 @@ export async function applyCustomServicesChange(params: {
     containerName,
     caddyfile: nextCaddyfile,
     manifestJson: nextManifestJson,
+    ...(scaffold ? { scaffold } : {}),
   });
   const sshOptions = getInstanceSshOptions(instance);
 
@@ -205,6 +216,7 @@ export async function applyCustomServicesChange(params: {
   }
 
   const mountState = parseSupervisorMountState(syncResult.stdout);
+  const starterScaffolded = parseStarterScaffoldState(syncResult.stdout);
 
   const rollbackVm = async () => {
     const prevRuntime = getRuntimeCustomServices(prevConfig);
@@ -283,5 +295,5 @@ export async function applyCustomServicesChange(params: {
     supervisorUpgraded = true;
   }
 
-  return { ok: true, supervisorUpgraded, mountState };
+  return { ok: true, supervisorUpgraded, mountState, starterScaffolded };
 }
