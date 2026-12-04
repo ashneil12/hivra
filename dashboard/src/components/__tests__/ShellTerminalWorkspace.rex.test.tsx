@@ -293,4 +293,36 @@ describe("ShellTerminalWorkspace Rex-class UX (OSC 7501, Inbox, Palette, Nav, Fi
       expect(screen.getByTestId("shell-terminal-tab-tab_1")).toHaveAttribute("data-active", "true");
     });
   });
+
+  it("supports double-click tab rename and Alt+2 instant tab jump", async () => {
+    window.localStorage.setItem(
+      getTerminalWorkspaceStorageKey("inst_dbl"),
+      JSON.stringify({
+        panelHeight: 280,
+        terminalCounter: 2,
+        activeTabId: "tab_1",
+        tabs: [
+          { id: "tab_1", title: "Alpha", status: "active" },
+          { id: "tab_2", title: "Beta", status: "idle" },
+        ],
+      })
+    );
+
+    render(<ShellTerminalWorkspace instanceId="inst_dbl" isActive />);
+    const ws = screen.getByTestId("shell-terminal-workspace");
+
+    fireEvent.keyDown(ws, { code: "Digit2", altKey: true });
+    await waitFor(() => {
+      expect(screen.getByTestId("shell-terminal-tab-tab_2")).toHaveAttribute("data-active", "true");
+    });
+
+    fireEvent.doubleClick(screen.getByRole("button", { name: /^beta$/i }));
+    const renameInput = screen.getByRole("textbox", { name: /rename active tab/i });
+    fireEvent.change(renameInput, { target: { value: "api-server" } });
+    fireEvent.submit(renameInput.closest("form")!);
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /^api-server$/i })).toBeInTheDocument();
+    });
+  });
 });

@@ -2032,3 +2032,57 @@ test("session-bridge: resolveSessionSocketPath honors HIVRA_SERVER and observe t
     },
   );
 });
+
+test("hivra_session_read grep filtering (with contextLines) and startMcpStdio JSON-RPC batch arrays work", async () => {
+  const { PassThrough } = await import("node:stream");
+  const { startMcpStdio } = await import("../src/mcp-server.mjs");
+
+  const fallbackBridge = {
+    readAgentPolicy: () => ({ tier: "workspace-coop", exists: true, path: "/tmp/p.json" }),
+    findCompanionBinary: () => null,
+    checkSessionDaemonHealth: async () => ({ running: true }),
+    callSessionApi: async () => ({
+      block_id: "blk_log",
+      content: ["line 1 ok", "line 2 context", "line 3 FATAL error here", "line 4 after", "line 5 ok"].join("\n"),
+    }),
+    listSessionApi: async () => ({ methods: [] }),
+    describeSessionApi: async () => ({}),
+  };
+
+  const dir = mkdtempSync(path.join(os.tmpdir(), "hivra-grep-"));
+  try {
+    const res = await handleMcpMessage(
+      {
+        jsonrpc: "2.0",
+        id: 21,
+        method: "tools/call",
+        params: { name: "hivra_session_read", arguments: { target: "blk_log", grep: "fatal", contextLines: 1 } },
+      },
+      { cliDir: dir, homeDir: dir, sessionBridge: fallbackBridge },
+    );
+    const parsed = JSON.parse(res.result.content[0].text);
+    assert.equal(parsed.matched_lines, 1);
+    assert.equal(parsed.total_lines, 5);
+    assert.equal(parsed.content, ["line 2 context", "line 3 FATAL error here", "line 4 after"].join("\n"));
+
+    // Verify JSON-RPC 2.0 batch array executes concurrently in startMcpStdio
+    const input = new PassThrough();
+    const output = new PassThrough();
+    let outBuf = "";
+    output.on("data", (c) => { outBuf += c.toString("utf8"); });
+    const rl = startMcpStdio({ cliDir: dir, input, output });
+    input.write(JSON.stringify([
+      { jsonrpc: "2.0", id: 1, method: "ping" },
+      { jsonrpc: "2.0", id: 2, method: "initialize", params: {} },
+    ]) + "\n");
+    await new Promise((r) => setTimeout(r, 80));
+    rl.close();
+    const batchResp = JSON.parse(outBuf.trim());
+    assert.ok(Array.isArray(batchResp));
+    assert.equal(batchResp.length, 2);
+    assert.equal(batchResp[0].id, 1);
+    assert.equal(batchResp[1].id, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

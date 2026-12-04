@@ -111,6 +111,19 @@ func TestUnixSocketAPIAndSelfDocumentation(t *testing.T) {
 		t.Fatalf("expected HIVRA_API_OK in captured screen, got %q", content)
 	}
 
+	grepBody, _ := json.Marshal(CallRequest{Method: "block.capture", Params: map[string]any{"block_id": blkID, "trim": true, "grep": "hivra_api", "context_lines": 1}})
+	gResp, err := client.Post("http://hivra/v1/api/call", "application/json", bytes.NewReader(grepBody))
+	if err != nil || gResp.StatusCode != 200 {
+		t.Fatalf("block.capture grep failed: err=%v resp=%v", err, gResp)
+	}
+	var grepCR CallResponse
+	_ = json.NewDecoder(gResp.Body).Decode(&grepCR)
+	gResp.Body.Close()
+	gMap := grepCR.Result.(map[string]any)
+	if int(gMap["matched_lines"].(float64)) < 1 || !strings.Contains(gMap["content"].(string), "HIVRA_API_OK") {
+		t.Fatalf("expected grep capture match, got %+v", gMap)
+	}
+
 	// Security regression: file.read outside allowed workspace roots (e.g. /etc/passwd) MUST return 403
 	travBody, _ := json.Marshal(CallRequest{Method: "file.read", Params: map[string]any{"path": "/etc/passwd"}})
 	travResp, err := client.Post("http://hivra/v1/api/call", "application/json", bytes.NewReader(travBody))
