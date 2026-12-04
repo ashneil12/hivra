@@ -64,3 +64,18 @@ test("00-supabase-compat.sql defines required Supabase compatibility roles and s
     assert.ok(sql.includes(required), `Missing expected compat SQL statement: ${required}`);
   }
 });
+
+test("docker-compose.yml runs one-shot migrate before postgrest and hivra", () => {
+  const compose = readFileSync(path.join(SELF_HOST_DIR, "docker-compose.yml"), "utf8");
+  const composeBuild = readFileSync(path.join(SELF_HOST_DIR, "docker-compose.build.yml"), "utf8");
+  assert.match(compose, /^  migrate:/m);
+  assert.ok(compose.includes('entrypoint: ["/app/self-host/scripts/run-migrations.sh"]'));
+  assert.ok(compose.includes("condition: service_completed_successfully"));
+  assert.ok(compose.includes('HIVRA_SKIP_MIGRATIONS: "1"'));
+  assert.match(composeBuild, /^  migrate:/m);
+  assert.match(composeBuild, /^  hivra:/m);
+});
+
+test("install.sh passes bash syntax check", () => {
+  execFileSync("bash", ["-n", INSTALL_SCRIPT], { stdio: "pipe" });
+});

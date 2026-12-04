@@ -81,6 +81,13 @@ describe("universal catalog manifests", () => {
     const match = /catalog now holds (\d+) entries/.exec(status);
     expect(match).not.toBeNull();
     expect(Number(match![1])).toBe(UNIVERSAL_CATALOG_MANIFESTS.length);
+
+    const allowlist = JSON.parse(
+      readFileSync(resolve(__dirname, "../catalog-manifests/certification-allowlist.json"), "utf8"),
+    ) as { apps: Record<string, unknown> };
+    const certMatch = /certified launch set contains (\d+) entries/.exec(status);
+    expect(certMatch).not.toBeNull();
+    expect(Number(certMatch![1])).toBe(Object.keys(allowlist.apps).length);
   });
 
   it("covers all four Wave 1 categories with OSI-approved open-source licenses only", () => {

@@ -74,9 +74,9 @@ function formatEnvFile(entries) {
 
 export function ensureSelfHostEnvFile({
   envFile,
-  port = 3000,
-  domain = "",
-  image = "ghcr.io/ashneil12/hivra:latest",
+  port,
+  domain,
+  image,
 } = {}) {
   if (!envFile) {
     throw new Error("An --env-file path is required.");
@@ -121,11 +121,14 @@ export function ensureSelfHostEnvFile({
   const cronSecret = keepOrGenerate("CRON_SECRET", () => generateHexSecret(32));
   const launchFingerprintKey = keepOrGenerate("LAUNCH_FINGERPRINT_KEY", () => generateHexSecret(32));
 
-  const normalizedDomain = String(domain || existing.HIVRA_DOMAIN || "").trim();
-  const normalizedPort = Number(port || existing.HIVRA_PORT || 3000);
+  const normalizedDomain = String((domain !== undefined ? domain : existing.HIVRA_DOMAIN) || "").trim();
+  const normalizedPort = Number((port !== undefined ? port : existing.HIVRA_PORT) || 3000);
   if (!Number.isInteger(normalizedPort) || normalizedPort < 1 || normalizedPort > 65535) {
     throw new Error(`Invalid port: ${port}`);
   }
+  const effectiveImage = String(
+    (image !== undefined ? image : existing.HIVRA_IMAGE) || "ghcr.io/ashneil12/hivra:latest",
+  ).trim();
 
   const appUrl = normalizedDomain
     ? `https://${normalizedDomain}`
@@ -133,7 +136,7 @@ export function ensureSelfHostEnvFile({
 
   const merged = {
     ...existing,
-    HIVRA_IMAGE: existing.HIVRA_IMAGE || image,
+    HIVRA_IMAGE: effectiveImage,
     HIVRA_PORT: String(normalizedPort),
     HIVRA_BIND_HOST: existing.HIVRA_BIND_HOST || "127.0.0.1",
     HIVRA_DOMAIN: normalizedDomain,
