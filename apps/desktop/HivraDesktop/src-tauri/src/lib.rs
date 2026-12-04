@@ -697,6 +697,24 @@ struct ExchangeRequest<'a> {
     verifier: &'a str,
 }
 
+#[derive(Deserialize)]
+struct SessionTicketData {
+    ticket: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct SessionTicketEnvelope {
+    data: Option<SessionTicketData>,
+}
+
+impl SessionTicketEnvelope {
+    fn into_ticket(self) -> Option<String> {
+        self.data
+            .and_then(|d| d.ticket)
+            .filter(|t| !t.is_empty())
+    }
+}
+
 async fn exchange(http: &reqwest::Client, connection: &Url, code: &str, verifier: &str) -> Result<Url, String> {
     let url = sign_in::exchange_url(connection).ok_or("This connection can't finish browser sign-in.")?;
     let payload = ExchangeRequest { code, verifier };
@@ -710,8 +728,11 @@ async fn exchange(http: &reqwest::Client, connection: &Url, code: &str, verifier
     if response.status().as_u16() != 200 {
         return Err("That sign-in has expired. Please try again.".into());
     }
-    let body: serde_json::Value = response.json().await.map_err(|_| "That sign-in has expired. Please try again.".to_string())?;
-    let ticket = sign_in::ticket_from_response(&body).ok_or("That sign-in has expired. Please try again.")?;
+    let body: SessionTicketEnvelope = response
+        .json()
+        .await
+        .map_err(|_| "That sign-in has expired. Please try again.".to_string())?;
+    let ticket = body.into_ticket().ok_or("That sign-in has expired. Please try again.")?;
     sign_in::finish_url(connection, &ticket).ok_or_else(|| "That sign-in has expired. Please try again.".into())
 }
 
@@ -745,6 +766,111 @@ fn new_window_action(url: &Url, connection: &Url) -> NewWindowAction {
 
 fn should_reset_embedded(url: &Url, connection: &Url) -> bool {
     same_origin(url, connection) && !sign_in::is_sign_in_page(url, connection)
+}
+
+#[cfg(any(not(windows), test))]
+fn window_background_color(dark: bool) -> tauri::window::Color {
+    if dark {
+        tauri::window::Color(23, 23, 23, 255)
+    } else {
+        tauri::window::Color(247, 247, 247, 255)
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn parse_linux_dark_preference(gtk_theme_env: Option<&str>, settings_ini: Option<&str>) -> bool {
+    if let Some(theme) = gtk_theme_env {
+        if theme.to_ascii_lowercase().contains("dark") {
+            return true;
+        }
+    }
+    if let Some(ini) = settings_ini {
+        for line in ini.lines() {
+            if let Some((key, value)) = line.split_once('=') {
+                if key.trim().eq_ignore_ascii_case("gtk-application-prefer-dark-theme") {
+                    let v = value.trim();
+                    return v == "1" || v.eq_ignore_ascii_case("true");
+                }
+            }
+        }
+    }
+    false
+}
+
+#[cfg(not(windows))]
+fn detect_system_dark_mode() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        use std::ffi::{c_char, c_void, CStr};
+        type CFTypeRef = *const c_void;
+        type CFStringRef = *const c_void;
+        type CFTypeID = usize;
+        const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
+
+        #[link(name = "CoreFoundation", kind = "framework")]
+        extern "C" {
+            static kCFPreferencesAnyApplication: CFStringRef;
+            fn CFStringCreateWithCString(
+                alloc: CFTypeRef,
+                c_str: *const c_char,
+                encoding: u32,
+            ) -> CFStringRef;
+            fn CFPreferencesCopyAppValue(
+                key: CFStringRef,
+                application_id: CFStringRef,
+            ) -> CFTypeRef;
+            fn CFGetTypeID(cf: CFTypeRef) -> CFTypeID;
+            fn CFStringGetTypeID() -> CFTypeID;
+            fn CFStringGetCString(
+                the_string: CFStringRef,
+                buffer: *mut c_char,
+                buffer_size: isize,
+                encoding: u32,
+            ) -> bool;
+            fn CFRelease(cf: CFTypeRef);
+        }
+
+        unsafe {
+            let key = CFStringCreateWithCString(
+                std::ptr::null(),
+                b"AppleInterfaceStyle\0".as_ptr().cast(),
+                K_CF_STRING_ENCODING_UTF8,
+            );
+            if key.is_null() {
+                return false;
+            }
+            let val = CFPreferencesCopyAppValue(key, kCFPreferencesAnyApplication);
+            CFRelease(key);
+            if val.is_null() {
+                return false;
+            }
+            let mut is_dark = false;
+            if CFGetTypeID(val) == CFStringGetTypeID() {
+                let mut buf = [0 as c_char; 32];
+                if CFStringGetCString(val, buf.as_mut_ptr(), buf.len() as isize, K_CF_STRING_ENCODING_UTF8) {
+                    if let Ok(style) = CStr::from_ptr(buf.as_ptr()).to_str() {
+                        is_dark = style.eq_ignore_ascii_case("dark");
+                    }
+                }
+            }
+            CFRelease(val);
+            is_dark
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let gtk_theme = std::env::var("GTK_THEME").ok();
+        let settings_path = std::env::var_os("XDG_CONFIG_HOME")
+            .map(std::path::PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config")))
+            .map(|dir| dir.join("gtk-3.0").join("settings.ini"));
+        let settings_ini = settings_path.and_then(|p| std::fs::read_to_string(p).ok());
+        parse_linux_dark_preference(gtk_theme.as_deref(), settings_ini.as_deref())
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        false
+    }
 }
 
 const LINUX_PERF_CSS: &str = "html[data-hivra-platform=\"linux\"]{--hg-glass-blur:0px}html[data-hivra-platform=\"linux\"] body::before{filter:none}html[data-hivra-platform=\"linux\"] .hg-glass,html[data-hivra-platform=\"linux\"] .etched-card{-webkit-backdrop-filter:none;backdrop-filter:none;background:var(--hg-surface)}html[data-hivra-platform=\"linux\"] .hg-glass-strong,html[data-hivra-platform=\"linux\"] .chat-input-composer,html[data-hivra-platform=\"linux\"] .chat-input-drop-overlay{-webkit-backdrop-filter:none;backdrop-filter:none;background:var(--hg-surface-2)}";
@@ -878,7 +1004,7 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection",
     );
     #[cfg(not(windows))]
-    let builder = builder.background_color(tauri::window::Color(247, 247, 247, 255));
+    let builder = builder.background_color(window_background_color(detect_system_dark_mode()));
     let window = builder.build()?;
     let event_handle = app.clone();
     let event_window = window.clone();
@@ -1151,6 +1277,42 @@ mod tests {
         assert!(!bounds_changed(base, WindowBounds { width: 1280.4, height: 820.2, maximized: false }));
         assert!(bounds_changed(base, WindowBounds { width: 1400.0, height: 820.0, maximized: false }));
         assert!(bounds_changed(base, WindowBounds { width: 1280.0, height: 820.0, maximized: true }));
+    }
+
+    #[test]
+    fn window_background_color_matches_dark_and_light_theme() {
+        assert_eq!(window_background_color(true), tauri::window::Color(23, 23, 23, 255));
+        assert_eq!(window_background_color(false), tauri::window::Color(247, 247, 247, 255));
+    }
+
+    #[test]
+    fn linux_dark_preference_detects_env_and_gtk_ini() {
+        assert!(parse_linux_dark_preference(Some("Adwaita:dark"), None));
+        assert!(parse_linux_dark_preference(Some("Yaru-DARK"), None));
+        assert!(!parse_linux_dark_preference(Some("Adwaita"), None));
+        assert!(parse_linux_dark_preference(
+            None,
+            Some("[Settings]\ngtk-application-prefer-dark-theme=1\n")
+        ));
+        assert!(parse_linux_dark_preference(
+            None,
+            Some("[Settings]\ngtk-application-prefer-dark-theme = true\n")
+        ));
+        assert!(!parse_linux_dark_preference(
+            None,
+            Some("[Settings]\ngtk-application-prefer-dark-theme=0\n")
+        ));
+    }
+
+    #[test]
+    fn session_ticket_envelope_parses_nested_ticket() {
+        let env: SessionTicketEnvelope =
+            serde_json::from_str(r#"{"success":true,"data":{"ticket":"tkt_123"}}"#).unwrap();
+        assert_eq!(env.into_ticket().as_deref(), Some("tkt_123"));
+
+        let empty: SessionTicketEnvelope =
+            serde_json::from_str(r#"{"success":true,"data":{"ticket":""}}"#).unwrap();
+        assert_eq!(empty.into_ticket(), None);
     }
 
     #[test]
