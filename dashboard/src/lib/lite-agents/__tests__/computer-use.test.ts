@@ -25,10 +25,11 @@ describe("lite-agents visual computer-use program", () => {
       ok: true,
       action: { type: "type", text: "helloworld" },
     });
-    expect(parseDesktopAction({ type: "key", keys: "Control+Shift+Enter" })).toEqual({
+    expect(parseDesktopAction({ type: "key", keys: "Control+Tab" })).toEqual({
       ok: true,
-      action: { type: "key", keys: "ctrl+shift+Return" },
+      action: { type: "key", keys: "ctrl+Tab" },
     });
+    expect(normalizeSafeKeyCombo("Control+Shift+Enter")).toBe("ctrl+shift+Return");
     expect(parseDesktopAction({ type: "scroll", x: 500, y: 400, direction: "down", amount: 5 })).toEqual({
       ok: true,
       action: { type: "scroll", x: 500, y: 400, direction: "down", amount: 5 },
