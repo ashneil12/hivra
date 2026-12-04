@@ -24,6 +24,11 @@ const AUTH_FILE = CANARY_QA_STORAGE_STATE;
 export default async function globalSetup(config: FullConfig) {
   mkdirSync(dirname(AUTH_FILE), { recursive: true });
 
+  if (process.env.LAUNCH_SWEEP === '1') {
+    writeFileSync(AUTH_FILE, JSON.stringify({ cookies: [], origins: [] }));
+    return;
+  }
+
   if (hasCanaryQaEmail()) {
     const baseUrl = String(config.projects[0]?.use.baseURL ?? process.env.E2E_BASE_URL ?? 'https://canary.hermesos.cloud');
     const browser = await chromium.launch(launchOptions());
