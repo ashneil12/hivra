@@ -1441,4 +1441,109 @@ describe("LiteAgentApp", () => {
       else (globalThis as unknown as Record<string, unknown>).SpeechSynthesisUtterance = origUtterance;
     }
   });
+
+  it("includes Apps shortcut in the plus menu and 1-click Start beside stopped cloud computers in Channels", async () => {
+    const startRequests: Array<{ url: string; body: unknown }> = [];
+    const stoppedTarget = {
+      id: "vm-1",
+      kind: "cloud_computer",
+      name: "MY_UBUNTU_DESKTOP",
+      label: "Ubuntu desktop",
+      status: "stopped",
+      online: false,
+    };
+    const provisioningTarget = {
+      id: "vm-2",
+      kind: "cloud_computer",
+      name: "BUILDING_BOX",
+      label: "Ubuntu desktop",
+      status: "provisioning",
+      online: false,
+    };
+
+    const agentWithStoppedVm = {
+      id: "agent-vm-1",
+      name: "Pip",
+      avatarUrl: null,
+      vibe: "sharp_friend",
+      persona: "",
+      createdAt: "2026-12-02T00:00:00Z",
+      usesOwnKey: false,
+      ownKeyModel: null,
+      proactiveMode: "on",
+      sharedMemoryConnected: true,
+      sessions: [{ id: "sess-vm-1", title: "New chat", updatedAt: "2026-12-02T00:00:00Z" }],
+      channels: { telegramConnected: false, whatsappConnected: false, discordConnected: false, webhookConnected: false },
+      compute: {
+        canUseCloudSandbox: true,
+        canUseHomeComputer: true,
+        targets: [stoppedTarget, provisioningTarget],
+      },
+      memories: [],
+    };
+
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = (init?.method || "GET").toUpperCase();
+      if (url.endsWith("/api/lite-agents/me")) {
+        return jsonResponse({
+          agents: [{ id: agentWithStoppedVm.id, name: agentWithStoppedVm.name, createdAt: agentWithStoppedVm.createdAt, avatarUrl: null }],
+          allowance: {
+            used: 0,
+            limit: 20,
+            remaining: 20,
+            resetsAt: "2026-12-03T00:00:00Z",
+            starterAllowance: { claimed: true, remainingMicroUsd: 50000, remainingDailyMicroUsd: 50000 },
+            managedVeniceAvailableMicroUsd: 0,
+          },
+          starterAllowance: { claimed: true, remainingMicroUsd: 50000, remainingDailyMicroUsd: 50000 },
+          managedVeniceAvailableMicroUsd: 0,
+          limits: { maxAgents: 5, maxSessions: 256, dailyMessages: 20 },
+          entitlement: {
+            tier: "builder",
+            maxAgents: 5,
+            starterAllowance: { claimed: true, remainingMicroUsd: 50000, remainingDailyMicroUsd: 50000 },
+            managedVeniceAvailableMicroUsd: 0,
+          },
+        });
+      }
+      if (url.includes("/sessions/")) {
+        return jsonResponse({ messages: [] });
+      }
+      if (url.includes("/api/lite-agents/agents/agent-vm-1/tasks")) {
+        return jsonResponse({ tasks: [] });
+      }
+      if (url.includes("/api/lite-agents/agents/agent-vm-1/schedules")) {
+        return jsonResponse({ schedules: [], usedToday: 0, dailyLimit: 20 });
+      }
+      if (url.endsWith("/api/lite-agents/agents/agent-vm-1")) {
+        return jsonResponse({ agent: agentWithStoppedVm });
+      }
+      if (url.includes("/api/composio/")) {
+        return jsonResponse({ configured: false, hasKey: false, keyPreview: null, connectedApps: [], items: [] });
+      }
+      if (url.includes("/api/pwa/push/config")) {
+        return jsonResponse({ success: true, data: { enabled: false, subscribedCount: 0, endpoints: [] } });
+      }
+      if (url.includes("/api/hivra/agents/vm-1/action") && method === "POST") {
+        startRequests.push({ url, body: init?.body ? JSON.parse(String(init.body)) : null });
+        return jsonResponse({ ok: true, status: "starting" });
+      }
+      return jsonResponse({});
+    }) as unknown as typeof fetch;
+
+    render(<LiteAgentApp />);
+    expect(await screen.findByPlaceholderText(/Message Pip/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Attach or quick actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /Apps \(Composio\)/i }));
+    expect(await screen.findByRole("tab", { name: "Apps", selected: true })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Channels" }));
+    const startButtons = await screen.findAllByRole("button", { name: /^Start$/i });
+    expect(startButtons).toHaveLength(1);
+    fireEvent.click(startButtons[0]);
+    await waitFor(() => expect(startRequests.length).toBe(1));
+    expect(startRequests[0].body).toEqual({ action: "start" });
+  });
 });

@@ -182,7 +182,7 @@ export function ComputeSetupModal({
   spinningSandbox: boolean;
   sandboxStatus: { tone: "ok" | "error" | "info"; text: string } | null;
   onSpinSandbox: () => Promise<EnsureSandboxResponse | null>;
-  onStartCloudComputer?: (computerId: string, computerName: string) => Promise<void>;
+  onStartCloudComputer?: (computerId: string, computerName: string) => Promise<unknown>;
   onClose: () => void;
 }) {
   const [startingComputerId, setStartingComputerId] = useState<string | null>(null);
