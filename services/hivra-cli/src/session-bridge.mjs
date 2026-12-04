@@ -99,24 +99,38 @@ function isExecutableFile(filePath) {
   }
 }
 
+const companionBinaryCache = new Map();
+const COMPANION_CACHE_TTL_MS = 10_000;
+
 export function findCompanionBinary(name, { homeDir = os.homedir(), env = process.env } = {}) {
-  const pathDirs = typeof env?.PATH === "string"
-    ? env.PATH.split(path.delimiter).filter(Boolean)
-    : [];
+  const pathKey = typeof env?.PATH === "string" ? env.PATH : "";
+  const cacheKey = `${name}\0${homeDir}\0${pathKey}`;
+  const cached = companionBinaryCache.get(cacheKey);
+  const now = Date.now();
+  if (cached && now - cached.checkedAt < COMPANION_CACHE_TTL_MS) {
+    if (!cached.bin || fs.existsSync(cached.bin)) {
+      return cached.bin;
+    }
+  }
+
+  const pathDirs = pathKey ? pathKey.split(path.delimiter).filter(Boolean) : [];
   const candidates = [
     path.join(homeDir, ".local", "bin", name),
     path.join(homeDir, ".hivra", "bin", name),
     ...pathDirs.map((dir) => path.join(dir, name)),
   ];
   const seen = new Set();
+  let found = null;
   for (const candidate of candidates) {
     if (seen.has(candidate)) continue;
     seen.add(candidate);
     if (isExecutableFile(candidate)) {
-      return candidate;
+      found = candidate;
+      break;
     }
   }
-  return null;
+  companionBinaryCache.set(cacheKey, { bin: found, checkedAt: now });
+  return found;
 }
 
 function unixHttpRequest({ socketPath, method = "GET", reqPath, body = null, token = "", timeoutMs = 5000 }) {

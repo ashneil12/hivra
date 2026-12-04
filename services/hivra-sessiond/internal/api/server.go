@@ -58,6 +58,7 @@ type Server struct {
 	httpSrv      *http.Server
 	sockPath     string
 	docs         map[string]MethodDoc
+	sortedDocs   []MethodDoc
 	onStop       func()
 	authToken    string
 	allowedRoots []string
@@ -67,11 +68,18 @@ type Server struct {
 
 func NewServer(mgr *session.Manager, sockPath string, authToken string, onStop func()) *Server {
 	roots := defaultAllowedRoots()
+	docs := buildMethodDocs()
+	sortedDocs := make([]MethodDoc, 0, len(docs))
+	for _, d := range docs {
+		sortedDocs = append(sortedDocs, d)
+	}
+	sort.Slice(sortedDocs, func(i, j int) bool { return sortedDocs[i].Name < sortedDocs[j].Name })
 	s := &Server{
 		mgr:          mgr,
 		mux:          http.NewServeMux(),
 		sockPath:     sockPath,
-		docs:         buildMethodDocs(),
+		docs:         docs,
+		sortedDocs:   sortedDocs,
 		onStop:       onStop,
 		authToken:    authToken,
 		allowedRoots: roots,
@@ -195,12 +203,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
-	list := make([]MethodDoc, 0, len(s.docs))
-	for _, d := range s.docs {
-		list = append(list, d)
-	}
-	sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
-	writeJSON(w, http.StatusOK, CallResponse{OK: true, Result: map[string]any{"methods": list}})
+	writeJSON(w, http.StatusOK, CallResponse{OK: true, Result: map[string]any{"methods": s.sortedDocs}})
 }
 
 func (s *Server) handleDescribe(w http.ResponseWriter, r *http.Request) {
@@ -423,6 +426,21 @@ func (s *Server) dispatch(ctx context.Context, method string, p map[string]any) 
 			Unwrap: boolParam(p, "unwrap", false),
 			Lines:  intParam(p, "lines", 0),
 		})
+		if needle := strings.TrimSpace(strParam(p, "grep")); needle != "" {
+			ctxLines := intParam(p, "context_lines", 0)
+			if ctxLines < 0 {
+				ctxLines = 0
+			} else if ctxLines > 10 {
+				ctxLines = 10
+			}
+			filtered, matched, total := filterCapturedLines(out, needle, ctxLines)
+			return map[string]any{
+				"block_id":      blk.ID,
+				"content":       filtered,
+				"matched_lines": matched,
+				"total_lines":   total,
+			}, http.StatusOK, "", nil
+		}
 		return map[string]any{"block_id": blk.ID, "content": out}, http.StatusOK, "", nil
 
 	case "block.wait":
@@ -954,8 +972,11 @@ func buildMethodDocs() map[string]MethodDoc {
 				"session_id": map[string]any{"type": "string"}, "block_id": map[string]any{"type": "string"},
 				"format": map[string]any{"type": "string"}, "trim": map[string]any{"type": "boolean"},
 				"unwrap": map[string]any{"type": "boolean"}, "lines": map[string]any{"type": "integer"},
+				"grep": map[string]any{"type": "string"}, "context_lines": map[string]any{"type": "integer"},
 			}),
-			OutputSchema: objSchema(map[string]any{"content": map[string]any{"type": "string"}}),
+			OutputSchema: objSchema(map[string]any{
+				"content": map[string]any{"type": "string"}, "matched_lines": map[string]any{"type": "integer"}, "total_lines": map[string]any{"type": "integer"},
+			}),
 		},
 		{
 			Name: "block.wait", Category: "read", Description: "Block until a terminal block's command exits and return its exit code (and optional captured output).",
@@ -1057,4 +1078,40 @@ func buildMethodDocs() map[string]MethodDoc {
 		out[d.Name] = d
 	}
 	return out
+}
+
+func filterCapturedLines(content, needle string, contextLines int) (string, int, int) {
+	if content == "" {
+		return "", 0, 0
+	}
+	lines := strings.Split(content, "\n")
+	lowerNeedle := strings.ToLower(needle)
+	keep := make([]bool, len(lines))
+	matched := 0
+	for i, line := range lines {
+		if strings.Contains(strings.ToLower(line), lowerNeedle) {
+			matched++
+			start := i - contextLines
+			if start < 0 {
+				start = 0
+			}
+			end := i + contextLines
+			if end >= len(lines) {
+				end = len(lines) - 1
+			}
+			for j := start; j <= end; j++ {
+				keep[j] = true
+			}
+		}
+	}
+	if matched == 0 {
+		return "", 0, len(lines)
+	}
+	var out []string
+	for i, line := range lines {
+		if keep[i] {
+			out = append(out, line)
+		}
+	}
+	return strings.Join(out, "\n"), matched, len(lines)
 }

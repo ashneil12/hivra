@@ -286,6 +286,18 @@ export function ShellTerminalWorkspace({
         handleCycleTab(-1);
         return;
       }
+      if (event.altKey && !event.metaKey && !event.ctrlKey) {
+        const digitMatch = /^Digit([1-9])$/.exec(event.code);
+        if (digitMatch) {
+          const idx = Number(digitMatch[1]) - 1;
+          const target = workspaceRef.current.tabs[idx];
+          if (target) {
+            event.preventDefault();
+            activateTabInternal(target.id, true);
+            return;
+          }
+        }
+      }
       if (event.metaKey && !event.shiftKey && event.key === "[" && ensureNavHistory().canGoBack()) {
         event.preventDefault();
         handleNavigateBack();
@@ -294,7 +306,7 @@ export function ShellTerminalWorkspace({
         handleNavigateForward();
       }
     },
-    [ensureNavHistory, handleCycleTab, handleJumpNextAttention, handleNavigateBack, handleNavigateForward, isActive]
+    [activateTabInternal, ensureNavHistory, handleCycleTab, handleJumpNextAttention, handleNavigateBack, handleNavigateForward, isActive]
   );
 
   const handleProgramStatusChange = useCallback(
@@ -473,6 +485,16 @@ export function ShellTerminalWorkspace({
                 <button
                   type="button"
                   onClick={() => handleActivateTab(tab.id)}
+                  onDoubleClick={() =>
+                    setActivePrompt({
+                      promptId: `rename_${tab.id}`,
+                      kind: "input",
+                      title: "Rename active tab",
+                      placeholder: "e.g. tests, logs, codex",
+                      value: tab.title,
+                      confirmLabel: "Rename tab",
+                    })
+                  }
                   aria-pressed={isTabActive}
                   className="shell-terminal-tab-button"
                   style={{

@@ -516,13 +516,15 @@ export const MCP_TOOLS = [
   {
     name: "hivra_session_read",
     description:
-      "Read recent terminal output (scrollback) from any persistent local terminal without interrupting what is running.",
+      "Read recent terminal output (scrollback) from any persistent local terminal without interrupting what is running. Supports fast case-insensitive grep filtering to save tokens on large logs.",
     inputSchema: {
       type: "object",
       properties: {
         target: { type: "string", description: "Optional session or block ID/name (defaults to active terminal)." },
         lines: { type: "number", description: "Optional number of trailing lines to return (default 120)." },
         ansi: { type: "boolean", description: "Include ANSI escape codes instead of plain text (default false)." },
+        grep: { type: "string", description: "Optional case-insensitive substring filter; returns only matching lines (+ optional contextLines)." },
+        contextLines: { type: "number", description: "Optional lines of context (0-10) around each grep match (default 0)." },
       },
       additionalProperties: false,
     },
@@ -1141,6 +1143,11 @@ export async function callHubTool(
 
       case "hivra_session_read": {
         const target = typeof args?.target === "string" ? args.target.trim() : "";
+        const grepNeedle = typeof args?.grep === "string" ? args.grep.trim() : "";
+        const contextLines =
+          typeof args?.contextLines === "number" && Number.isFinite(args.contextLines)
+            ? Math.max(0, Math.min(10, Math.floor(args.contextLines)))
+            : 0;
         const res = await sessionBridge.callSessionApi(
           "block.capture",
           {
@@ -1148,9 +1155,26 @@ export async function callHubTool(
             format: args?.ansi ? "ansi" : "plain",
             trim: true,
             lines: typeof args?.lines === "number" && args.lines > 0 ? Math.min(args.lines, 2000) : 120,
+            ...(grepNeedle ? { grep: grepNeedle, context_lines: contextLines } : {}),
           },
           bridgeOpts,
         );
+        if (grepNeedle && typeof res?.matched_lines !== "number" && typeof res?.content === "string") {
+          const allLines = res.content.split("\n");
+          const lower = grepNeedle.toLowerCase();
+          const keep = new Array(allLines.length).fill(false);
+          let matched = 0;
+          for (let i = 0; i < allLines.length; i += 1) {
+            if (allLines[i].toLowerCase().includes(lower)) {
+              matched += 1;
+              const start = Math.max(0, i - contextLines);
+              const end = Math.min(allLines.length - 1, i + contextLines);
+              for (let j = start; j <= end; j += 1) keep[j] = true;
+            }
+          }
+          const filtered = matched === 0 ? "" : allLines.filter((_, idx) => keep[idx]).join("\n");
+          return toolResult({ ...res, content: filtered, matched_lines: matched, total_lines: allLines.length });
+        }
         return toolResult(res);
       }
 
@@ -1347,6 +1371,15 @@ export function startMcpStdio({
       parsed = JSON.parse(trimmed);
     } catch {
       output.write(`${JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } })}\n`);
+      return;
+    }
+    if (Array.isArray(parsed)) {
+      const batch = (
+        await Promise.all(parsed.map((item) => handleMcpMessage(item, { cliDir, fetchImpl, discoverImpl })))
+      ).filter((item) => item !== null);
+      if (batch.length > 0) {
+        output.write(`${JSON.stringify(batch)}\n`);
+      }
       return;
     }
     const response = await handleMcpMessage(parsed, { cliDir, fetchImpl, discoverImpl });
