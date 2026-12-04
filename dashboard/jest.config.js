@@ -28,8 +28,9 @@ const INTEGRATION_SERIAL_EXACT_FILES = [
   "src/lib/services/__tests__/webui-instance-builder.test.ts",
   "src/lib/services/__tests__/webui-session-retention.test.ts",
   "src/lib/services/__tests__/webui-terminal-config.test.ts",
-  // Real restic binary restore drill
+  // Real restic binary restore drill & shell fixture suites
   "src/lib/services/__tests__/restic-restore-drill-real-restic.test.ts",
+  "src/lib/hivra/__tests__/delete-hivra-agent-sleep.test.ts",
   // Non-suffix PostgreSQL/PGlite integration wrappers
   "__tests__/model-key-coordinator-integration.test.ts",
   "__tests__/remote-desktop-session-admission.test.ts",
