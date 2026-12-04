@@ -32,8 +32,16 @@ import {
   RefreshCw,
 } from "lucide-react";
 
-import { TaskModal } from "@/components/scheduled-tasks/TaskModal";
-import { UpgradePaywallModal } from "@/components/billing/UpgradePaywallModal";
+import dynamic from "next/dynamic";
+
+const TaskModal = dynamic(
+  () => import("@/components/scheduled-tasks/TaskModal").then((m) => m.TaskModal),
+  { ssr: false },
+);
+const UpgradePaywallModal = dynamic(
+  () => import("@/components/billing/UpgradePaywallModal").then((m) => m.UpgradePaywallModal),
+  { ssr: false },
+);
 import { clientLog } from "@/lib/client/logger";
 import { isPlatformDailyBriefJob } from "@/lib/daily-brief-shared";
 
