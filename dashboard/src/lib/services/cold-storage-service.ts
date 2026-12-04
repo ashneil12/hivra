@@ -714,55 +714,40 @@ ${encryptionEnv}${coldStorageHostTimeout(scriptTimeoutMs)} /usr/local/sbin/archi
     });
   }
 
-  // 6. Atomic DB transition: archiving → cold_archived, clear routing fields.
+  // 6. Destroy the VM + tear down DNS/Caddy BEFORE nulling host coordinates.
+  // Retaining proxmox_node/proxmox_vmid/ipv4_address until teardown finishes
+  // ensures a crash or failed destroy never orphans host resources with NULL coords.
   const archivedAtIso = parsedManifest.archivedAt;
   const transitionAt = d.now().toISOString();
-  const transition = await supabase
-    .from("hermes_instances")
-    .update({
-      lifecycle_state: "cold_archived",
-      lifecycle_substate: null,
-      paused_reason: "cold_archived",
-      status: "stopped",
-      archive_uri: archiveUri,
-      archived_at: archivedAtIso,
-      archive_size_bytes: archiveSizeBytes,
-      archive_sha256: archiveSha,
-      archive_count: (row.archive_count ?? 0) + 1,
-      proxmox_node: null,
-      proxmox_vmid: null,
-      ipv4_address: null,
-      last_lifecycle_transition_at: transitionAt,
-    })
-    .eq("id", instanceId)
-    .eq("lifecycle_state", "archiving")
-    .select("id")
-    .maybeSingle();
-
-  if (transition.error || !transition.data) {
-    // Don't destroy the VM if we couldn't record the transition — we'd lose
-    // the routing fields needed to find it later. Caller retries.
-    return revertToPaused({
-      ok: false,
-      reason: "db_update_failed",
-      message: `cold_archived UPDATE failed: ${transition.error?.message ?? "row not in archiving state"}`,
-      instanceId,
-      retryable: true,
-    });
-  }
-
-  // 7. Final: qm destroy. If this fails the row already says cold_archived
-  // (archive is safe); we surface the failure so ops can clean up by hand.
+  const coldArchiveBasePatch = {
+    lifecycle_state: "cold_archived",
+    lifecycle_substate: null,
+    paused_reason: "cold_archived",
+    status: "stopped",
+    archive_uri: archiveUri,
+    archived_at: archivedAtIso,
+    archive_size_bytes: archiveSizeBytes,
+    archive_sha256: archiveSha,
+    archive_count: (row.archive_count ?? 0) + 1,
+    last_lifecycle_transition_at: transitionAt,
+  };
   const destroyResult = await d.runHostScript(
     `qm stop ${row.proxmox_vmid} >/dev/null 2>&1; sleep 2; qm destroy ${row.proxmox_vmid} --skiplock --purge`,
     hostEnv,
     { timeoutMs: 60_000 }
   );
   if (!destroyResult.ok) {
+    await supabase
+      .from("hermes_instances")
+      .update(coldArchiveBasePatch)
+      .eq("id", instanceId)
+      .eq("lifecycle_state", "archiving")
+      .select("id")
+      .maybeSingle();
     return {
       ok: false,
       reason: "destroy_failed",
-      message: `qm destroy ${row.proxmox_vmid} on ${row.proxmox_node} failed (row already cold_archived; data safe): ${
+      message: `qm destroy ${row.proxmox_vmid} on ${row.proxmox_node} failed (row cold_archived with coordinates retained; data safe): ${
         destroyResult.error ?? destroyResult.stderr
       }`,
       instanceId,
@@ -770,48 +755,19 @@ ${encryptionEnv}${coldStorageHostTimeout(scriptTimeoutMs)} /usr/local/sbin/archi
     };
   }
 
-  // 8. Drop the Cloudflare A record. The VM is gone; the record now points
-  // at an IP that hosts nothing for this tenant, and on thaw `mintInstanceDns`
-  // would refuse to adopt a same-FQDN record with a different IP (forcing the
-  // sslip fallback). Best-effort: a failure here just leaves a stale record
-  // that the next archive/purge sweep can clean up; data is already safe.
-  await removeInstanceDnsBestEffort(row.subdomain, {
-    source: "cold-storage-service",
-    instanceId,
-  });
-
-  // 9. Remove the per-instance host Caddy site file on the (now ex-)host and
-  // reload host Caddy. The VM is destroyed and the routing columns are nulled,
-  // but `<caddySitesDir>/<gatewayHost>.caddy` still reverse_proxies the
-  // freed private IP. If that VMID/IP is later recycled to a different tenant
-  // on the same host, the archived tenant's `<sub>.hermesos.cloud` hostname
-  // routes to the NEW tenant's VM (cross-tenant leak). deleteProxmoxInstance
-  // already does this; archive historically didn't. Best-effort, exactly like
-  // the DNS removal above: a failure here must not flip a successful archive
-  // to failure (the VM is gone and the archive is safe), and a later run of
-  // scripts/cleanup-orphan-caddy-sites.ts mops up anything left behind.
+  // 7. Drop Cloudflare DNS and remove host Caddy site before clearing DB coords.
+  await removeInstanceDnsBestEffort(row.subdomain, { source: "cold-storage-service", instanceId });
   try {
-    const infra = (row.config?.infrastructure ?? null) as
-      | Record<string, unknown>
-      | null;
-    const dnsDomain = (d.env.CLOUDFLARE_DNS_DOMAIN?.trim() || "hermesos.cloud").replace(
-      /^\.+|\.+$/g,
-      ""
-    );
+    const infra = (row.config?.infrastructure ?? null) as Record<string, unknown> | null;
+    const dnsDomain = (d.env.CLOUDFLARE_DNS_DOMAIN?.trim() || "hermesos.cloud").replace(/^\.+|\.+$/g, "");
     const gatewayHost =
       typeof infra?.gatewayHost === "string" && infra.gatewayHost.trim()
         ? infra.gatewayHost.trim()
-        : row.subdomain
-          ? `${row.subdomain}.${dnsDomain}`
-          : null;
+        : row.subdomain ? `${row.subdomain}.${dnsDomain}` : null;
     if (gatewayHost) {
-      const caddySitesDir =
-        d.env.PROXMOX_CADDY_SITES_DIR?.trim() || "/etc/caddy/hermes.d";
+      const caddySitesDir = d.env.PROXMOX_CADDY_SITES_DIR?.trim() || "/etc/caddy/hermes.d";
       const cleanup = await d.runHostScript(
-        buildProxmoxCaddySiteCleanupScript({
-          gatewayHosts: [gatewayHost],
-          caddySitesDir,
-        }),
+        buildProxmoxCaddySiteCleanupScript({ gatewayHosts: [gatewayHost], caddySitesDir }),
         hostEnv,
         { timeoutMs: 60_000 }
       );
@@ -834,6 +790,25 @@ ${encryptionEnv}${coldStorageHostTimeout(scriptTimeoutMs)} /usr/local/sbin/archi
       failureType: "cold_archive_caddy_cleanup_threw",
       error: err instanceof Error ? err.message : String(err),
     });
+  }
+
+  // 8. Atomic DB transition: archiving → cold_archived, now safe to clear routing fields.
+  const transition = await supabase
+    .from("hermes_instances")
+    .update({ ...coldArchiveBasePatch, proxmox_node: null, proxmox_vmid: null, ipv4_address: null })
+    .eq("id", instanceId)
+    .eq("lifecycle_state", "archiving")
+    .select("id")
+    .maybeSingle();
+
+  if (transition.error || !transition.data) {
+    return {
+      ok: false,
+      reason: "db_update_failed",
+      message: `cold_archived UPDATE failed: ${transition.error?.message ?? "row not in archiving state"}`,
+      instanceId,
+      retryable: true,
+    };
   }
 
   // proxmox_vmid + proxmox_node were null-checked in the outer caller
@@ -1478,6 +1453,20 @@ async function restoreInstanceAfterLock(
   // active once /health answers. status='provisioning' so the dashboard shows a
   // "warming up" state rather than a hard error.
   if (isHealthPending) {
+    if (options.beforeActiveTransition) {
+      try {
+        await options.beforeActiveTransition({ newVmid, newPveHost: newHost!, newIpv4: newIp! });
+      } catch (err) {
+        log.warn("pre-park restore routing hook failed; parking restore_health_pending for sweep retry", {
+          source: "cold-storage-service",
+          failureType: "restore_health_pending_routing_failed",
+          instanceId,
+          newHost,
+          newVmid,
+          errorMessage: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
     const park = await supabase
       .from("hermes_instances")
       .update({

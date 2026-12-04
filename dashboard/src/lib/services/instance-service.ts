@@ -99,8 +99,11 @@ import {
   markBankrSuiteSeeded,
   type InstanceBankrAgentConfig,
 } from "@/lib/billing/bankr-instance-wallets";
-import { createManagedVeniceProxyKey } from "@/lib/venice/proxy-keys";
 import { getManagedVeniceProxyBaseUrl } from "@/lib/venice/managed-endpoints";
+import {
+  mintAndPersistManagedVeniceForInstance,
+  type ManagedVeniceInstanceConfig,
+} from "@/lib/services/instance-managed-venice";
 import {
   isManagedVeniceProxyBaseUrl,
   isRealVeniceByokKey,
@@ -3123,64 +3126,11 @@ export class InstanceService {
         }
       );
     }
-    let managedVeniceConfig:
-      | {
-          walletType: "hermesos" | "card";
-          proxyBaseUrl: string;
-          proxyKeyId: string | null;
-          keyPrefix: string;
-          enabledAt: string;
-        }
-      | null = null;
-
+    let managedVeniceConfig: ManagedVeniceInstanceConfig | null = null;
     if (managedVeniceDeploy) {
-      try {
-        const proxyBaseUrl = getManagedVeniceProxyBaseUrl();
-        const proxyKey = await createManagedVeniceProxyKey({
-          userId,
-          name: `${name} managed Venice`,
-          defaultWalletType: managedVeniceDeploy.walletType,
-          // The deploy card submits 'hermesos' unless the card wallet was ALREADY
-          // funded at page load. Let the mint re-resolve the binding against
-          // real balances so a funded card wallet is never left unbound.
-          autoSelectFundedWallet: true,
-        });
-        finalApiKey = proxyKey.plaintextKey;
-        effectiveAgentSettings = {
-          ...agentSettings,
-          customLlmBaseUrl: proxyBaseUrl,
-        };
-        managedVeniceConfig = {
-          // The EFFECTIVE wallet this key bills — not necessarily the requested
-          // one. Recording the request would drift config from billing reality.
-          walletType: proxyKey.defaultWalletType,
-          proxyBaseUrl,
-          proxyKeyId: proxyKey.id,
-          keyPrefix: proxyKey.keyPrefix,
-          enabledAt: new Date().toISOString(),
-        };
-      } catch (err) {
-        log.error("managed Venice proxy key creation failed during instance deploy", err, {
-          source: LOG_SOURCE,
-          failureType: "managed_venice_deploy_proxy_key_failed",
-          userId,
-          provider,
-          walletType: managedVeniceDeploy.walletType,
-        });
-        return {
-          success: false,
-          status: 503,
-          message:
-            "Managed Venice is not ready for deployment. Please try again or choose Bring Your Own Venice API key.",
-        };
-      }
+      effectiveAgentSettings = { ...agentSettings, customLlmBaseUrl: getManagedVeniceProxyBaseUrl() };
     }
-
-    // Clean-slate BYOK ("Managed? = OFF") deploys intentionally arrive with NO
-    // key — the agent boots unconfigured and its native onboarding overlay
-    // collects the provider/key after the box is up. So a missing key is valid
-    // here; only reject it for normal (configured) provider deploys.
-    if (!finalApiKey && !supportsHermesAuthProvider(provider) && !cleanSlateUnconfigured) {
+    if (!finalApiKey && !managedVeniceDeploy && !supportsHermesAuthProvider(provider) && !cleanSlateUnconfigured) {
       return {
         success: false,
         status: 400,
@@ -3273,14 +3223,8 @@ export class InstanceService {
         resolvedModel,
       });
     }
-    const providerDeploymentSecret = resolveProviderDeploymentSecret(
-      provider,
-      finalApiKey
-    );
-    const deployApiKey = resolveDeploymentApiKey(
-      finalApiKey,
-      providerDeploymentSecret
-    );
+    let providerDeploymentSecret = resolveProviderDeploymentSecret(provider, finalApiKey);
+    let deployApiKey = resolveDeploymentApiKey(finalApiKey, providerDeploymentSecret);
 
     if (isCodexProvider && finalApiKey && !providerDeploymentSecret.authBundle) {
       return {
@@ -3315,26 +3259,9 @@ export class InstanceService {
       honcho: honchoConfig,
       agentSettings: effectiveAgentSettings,
     });
-    const effectiveStoredConfig = {
-      ...(managedVeniceConfig
-        ? {
-            ...storedConfig,
-            managedVenice: {
-              enabled: true,
-              ...managedVeniceConfig,
-            },
-          }
-        : cleanSlateUnconfigured
-          ? {
-              // Clean-slate BYOK (deploy-card Managed=OFF): persist the intent so
-              // a redeploy stays clean-slate (instance-orchestrator reads this).
-              // instance.provider stays at its benign default ("openrouter") so
-              // PROVIDER_ID_MAP lookups never throw — it is simply unused here.
-              ...storedConfig,
-              unconfigured: true,
-            }
-          : storedConfig),
-    };
+    const effectiveStoredConfig = cleanSlateUnconfigured
+      ? { ...storedConfig, unconfigured: true }
+      : storedConfig;
 
     const instanceInsertPayload = buildInstanceInsertPayload({
       userId,
@@ -3395,6 +3322,24 @@ export class InstanceService {
         message: "Failed to create instance record",
         error: insertError,
       };
+    }
+    if (managedVeniceDeploy) {
+      const minted = await mintAndPersistManagedVeniceForInstance({
+        instanceId: instance.id,
+        userId,
+        name,
+        provider,
+        walletType: managedVeniceDeploy.walletType,
+        storedConfig,
+        logSource: LOG_SOURCE,
+      });
+      if (!minted.ok) {
+        return { success: false, status: minted.status, message: minted.message };
+      }
+      finalApiKey = minted.plaintextKey;
+      managedVeniceConfig = minted.managedVeniceConfig;
+      providerDeploymentSecret = resolveProviderDeploymentSecret(provider, finalApiKey);
+      deployApiKey = resolveDeploymentApiKey(finalApiKey, providerDeploymentSecret);
     }
 
     // box_created (server-side funnel event): PostHog otherwise only sees the

@@ -307,4 +307,29 @@ describe("orchestrateColdRestore — env handoff to restoreInstance", () => {
     expect(result.ok).toBe(false);
     expect(mockApplyRestoreRouting).not.toHaveBeenCalled();
   });
+
+  it("A4-1: fails beforeActiveTransition when hostCaddy or cloudflareDns routing fails", async () => {
+    mockSelectTarget.mockResolvedValue({ ok: true, targetId: "fixturenode7", env: PROVISION_ENV });
+    mockGetVmidAvailability.mockResolvedValue({
+      ok: true,
+      freeVmids: [310],
+      vmidStart: 300,
+      vmidEnd: 399,
+    });
+    mockApplyRestoreRouting.mockResolvedValue({
+      hostCaddy: { ok: false, error: "caddy reload failed" },
+      oldHostCaddyCleanup: { ok: true },
+      cloudflareDns: { ok: true, outcome: "updated" },
+    });
+    mockRestoreInstance.mockImplementation(async (_sb: unknown, _id: string, opts: { beforeActiveTransition?: (c: { newVmid: number; newPveHost: string; newIpv4: string }) => Promise<void> }) => {
+      await opts.beforeActiveTransition?.({ newVmid: 310, newPveHost: "fixturenode7", newIpv4: "10.250.20.78" });
+      return { ok: true, newVmid: 310, newPveHost: "fixturenode7", newIpv4: "10.250.20.78" };
+    });
+
+    await expect(
+      orchestrateColdRestore(fakeSupabase, {
+        instance: { ...instanceInput.instance, gateway_host: "abc.agents.hermesos.cloud" },
+      }),
+    ).rejects.toThrow(/post-restore routing failed/i);
+  });
 });

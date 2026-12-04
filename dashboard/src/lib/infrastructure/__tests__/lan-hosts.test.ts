@@ -5,7 +5,11 @@ import {
   pollLanHostCommand,
   queueLanHostCommand,
   FAIL_CLOSED_LAN_HOST_SETTINGS,
+  LanHostCapabilitiesSchema,
+  LanHostHeartbeatSchema,
+  LanHostRegisterSchema,
   LanHostSettingsPatchSchema,
+  LanHostSettingsSchema,
   parseStoredLanHostSettings,
   redactHostCommandPayload,
   updateLanHostSettings,
@@ -359,6 +363,48 @@ describe("lan-hosts library", () => {
       expect(salvaged.allowRemoteCommands).toBe(false);
       expect(salvaged.agentIsolationMode).toBe("docker-subnet");
       expect(salvaged.agentEgressPolicy).toBe("offline");
+    });
+
+    it("B-2: strips unknown future fields on wire/storage schemas and accepts optional daemonVersion/supportedCommands", () => {
+      const caps = LanHostCapabilitiesSchema.parse({
+        cpuCores: 8,
+        daemonVersion: "1.4.0",
+        supportedCommands: ["shell", "file_read", "future_v2_cmd"],
+        futureCapabilityFlag: true,
+        gpu: { vendor: "nvidia", name: "RTX 4090", futureGpuField: 42 },
+      });
+      expect(caps.daemonVersion).toBe("1.4.0");
+      expect(caps.supportedCommands).toEqual(["shell", "file_read", "future_v2_cmd"]);
+      expect((caps as Record<string, unknown>).futureCapabilityFlag).toBeUndefined();
+      expect((caps.gpu as Record<string, unknown>).futureGpuField).toBeUndefined();
+
+      const reg = LanHostRegisterSchema.parse({
+        nodeId: "node-skew-1",
+        name: "Mac Studio",
+        hostname: "mac-studio.local",
+        platform: "darwin",
+        daemonVersion: "1.4.0",
+        supportedCommands: ["shell"],
+        unknownFutureField: "ignored",
+      });
+      expect(reg.daemonVersion).toBe("1.4.0");
+      expect((reg as Record<string, unknown>).unknownFutureField).toBeUndefined();
+
+      // N-1 daemon omitting daemonVersion/supportedCommands stays valid.
+      const hb = LanHostHeartbeatSchema.parse({
+        nodeId: "node-skew-1",
+        extraFutureMetric: 123,
+      });
+      expect(hb.daemonVersion).toBeUndefined();
+      expect((hb as Record<string, unknown>).extraFutureMetric).toBeUndefined();
+
+      const settings = LanHostSettingsSchema.parse({
+        allowAgents: false,
+        futureSetting: "enabled",
+      });
+      expect(settings.allowAgents).toBe(false);
+      expect((settings as Record<string, unknown>).futureSetting).toBeUndefined();
+      expect(parseStoredLanHostSettings({ allowAgents: false, futureSetting: "enabled" }).allowRemoteCommands).toBe(true);
     });
 
     it("registerLanHostNode refuses cli_token overwrite of existing node and refuses revoked re-registration", async () => {
