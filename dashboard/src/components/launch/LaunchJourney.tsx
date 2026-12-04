@@ -1,18 +1,11 @@
 "use client";
 
 import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "@/components/ui/NavigationLink";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@clerk/nextjs";
-import {
-  AlertTriangle,
-  ArrowLeft,
-  ArrowRight,
-  Check,
-  Cloud,
-  Droplet,
-  Server,
-} from "lucide-react";
+import { AlertTriangle, ArrowLeft, ArrowRight, Check, Cloud, Droplet, Server } from "lucide-react";
 import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
 import { useHitstopPress } from "@/components/ui/tactile";
 import { LaunchedScreen, SentAgo } from "./LaunchedScreen";
@@ -30,7 +23,7 @@ import { useHermesWorkspaceReadiness } from "@/components/dashboard/welcome/useH
 import { useAgentRunningReadiness } from "@/components/dashboard/welcome/useAgentRunningReadiness";
 import { useTokenGeoAccess } from "@/hooks/useTokenGeoAccess";
 import { useOncePerKey } from "@/hooks/primitives";
-import { ManagedVeniceDepositModal } from "@/components/billing/ManagedVeniceDepositModal";
+const ManagedVeniceDepositModal = dynamic(() => import("@/components/billing/ManagedVeniceDepositModal").then((m) => m.ManagedVeniceDepositModal), { ssr: false });
 import type { DeploymentTargetDto, DigitalOceanDeploymentTargetDto } from "@/lib/infrastructure/contracts";
 import { formatDigitalOceanBalance, listManagedSessions } from "@/lib/hivra/managed-session-client";
 import { useDigitalOceanBalance } from "@/components/infrastructure/useDigitalOceanBalance";
@@ -44,11 +37,11 @@ import {
   digitalOceanTargetRuns,
 } from "@/lib/launch/digitalocean-launch";
 import { DigitalOceanLaunchPlan, digitalOceanBalanceProblem } from "./DigitalOceanLaunchPlan";
-import { LaunchCapacitySheet } from "./LaunchCapacitySheet";
+const LaunchCapacitySheet = dynamic(() => import("./LaunchCapacitySheet").then((m) => m.LaunchCapacitySheet), { ssr: false });
 import { AttachEntryLink } from "./AttachEntryLink";
 import { fetchCatalogOrder } from "./catalog-claims-client";
 import { LaunchCatalogPage, LaunchCatalogToolbar } from "./LaunchCatalog";
-import { GitHubDeployPanel } from "./GitHubDeployPanel";
+const GitHubDeployPanel = dynamic(() => import("./GitHubDeployPanel").then((m) => m.GitHubDeployPanel), { ssr: false });
 import { CLAUDE_SANDBOX_TILE, COMPUTER_TILES, offeredAgentTiles, type ChooseTile } from "./launch-tiles";
 import catalogStyles from "./LaunchCatalog.module.css";
 import { agentLaunchWatchRow } from "@/lib/agent-computers/agent-surfaces";

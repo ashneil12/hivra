@@ -9,26 +9,24 @@
 // Sections stay mounted while hidden, so drafts survive switching.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
-import {
-  Power, RefreshCw, Trash2, Check, Copy, ExternalLink, Loader2,
-  AlertTriangle, Cpu, MemoryStick, Globe, Server, ShieldCheck, KeyRound, Wrench, LogIn,
-} from "lucide-react";
+import { Power, RefreshCw, Trash2, Check, Copy, ExternalLink, Loader2, AlertTriangle, Cpu, MemoryStick, Globe, Server, ShieldCheck, KeyRound, Wrench, LogIn } from "lucide-react";
 import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
-import { CookieImportModal } from "@/components/instances/CookieImportModal";
-import { ToolInstallPicker } from "./ToolInstallPicker";
 import { AgentModelSettings } from "./AgentModelSettings";
 import { HermesModelSettings } from "./HermesModelSettings";
 import { HermesRestorePoints, restorePointsEnabled } from "./HermesRestorePoints";
 import { AgentAllowedSites } from "./AgentAllowedSites";
 import { AgentAccessLog } from "./AgentAccessLog";
-import { ProviderResizePanel } from "./ProviderResizePanel";
-import { HivraPrivateAccessPanel } from "./HivraPrivateAccessPanel";
-import { GvisorComputerManage } from "./GvisorComputerManage";
-import { ComputerContractPanel } from "./ComputerContractPanel";
-import { ComputerAgentsPanel } from "./ComputerAgentsPanel";
-import { AgentLinksPanel } from "./AgentLinksPanel";
-import { LocalBridgePanel } from "./LocalBridgePanel";
+const CookieImportModal = dynamic(() => import("@/components/instances/CookieImportModal").then((m) => m.CookieImportModal), { ssr: false });
+const ToolInstallPicker = dynamic(() => import("./ToolInstallPicker").then((m) => m.ToolInstallPicker), { ssr: false });
+const ProviderResizePanel = dynamic(() => import("./ProviderResizePanel").then((m) => m.ProviderResizePanel), { ssr: false });
+const HivraPrivateAccessPanel = dynamic(() => import("./HivraPrivateAccessPanel").then((m) => m.HivraPrivateAccessPanel), { ssr: false });
+const GvisorComputerManage = dynamic(() => import("./GvisorComputerManage").then((m) => m.GvisorComputerManage), { ssr: false });
+const ComputerContractPanel = dynamic(() => import("./ComputerContractPanel").then((m) => m.ComputerContractPanel), { ssr: false });
+const ComputerAgentsPanel = dynamic(() => import("./ComputerAgentsPanel").then((m) => m.ComputerAgentsPanel), { ssr: false });
+const AgentLinksPanel = dynamic(() => import("./AgentLinksPanel").then((m) => m.AgentLinksPanel), { ssr: false });
+const LocalBridgePanel = dynamic(() => import("./LocalBridgePanel").then((m) => m.LocalBridgePanel), { ssr: false });
 import { ManageLayout, ManageNotice, ManagePanel, type ManageFeedback } from "./ManageLayout";
 import { useManageSection } from "./useManageSection";
 import { ManageHeader } from "./manage/ManageHeader";
@@ -61,7 +59,7 @@ import {
 import { BOX_MODEL_OPTIONS } from "@/lib/hivra/agent-models";
 import { resizeFloor, hostingDisclaimer, MAX_CPU, MAX_RAM, type AgentDef } from "@/lib/hivra/agent-catalog";
 import { catalogToolsUnavailableReason } from "@/lib/hivra/catalog-tool-availability";
-import { UpgradePaywallModal } from "@/components/billing/UpgradePaywallModal";
+const UpgradePaywallModal = dynamic(() => import("@/components/billing/UpgradePaywallModal").then((m) => m.UpgradePaywallModal), { ssr: false });
 import { PoolMeter } from "./PoolMeter";
 import { resizeBudget } from "@/lib/hivra/resize-budget";
 import { agentActivityPresentation } from "@/lib/hivra/agent-activity";
