@@ -18,6 +18,13 @@ interface CommandPalettePromptProps {
   onResolvePrompt: (response: PalettePromptResponse) => void;
 }
 
+function matchesTokens(haystack: string, query: string): boolean {
+  const trimmed = query.trim().toLowerCase();
+  if (!trimmed) return true;
+  const tokens = trimmed.split(/\s+/);
+  return tokens.every((token) => haystack.includes(token));
+}
+
 function CommandPaletteDialog({
   actions,
   activePrompt,
@@ -30,7 +37,7 @@ function CommandPaletteDialog({
   const [selectedIndex, setSelectedIndex] = useState(0);
 
   const filteredActions = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = query.trim();
     if (!q) return actions;
     return actions.filter((action) => {
       const hay = [
@@ -38,20 +45,21 @@ function CommandPaletteDialog({
         action.name,
         action.description ?? "",
         action.category ?? "",
+        action.shortcut ?? "",
         ...(action.keywords ?? []),
       ]
         .join(" ")
         .toLowerCase();
-      return hay.includes(q);
+      return matchesTokens(hay, q);
     });
   }, [actions, query]);
 
   const filteredItems = useMemo(() => {
     if (!activePrompt?.items) return [];
-    const q = query.trim().toLowerCase();
+    const q = query.trim();
     if (!q) return activePrompt.items;
     return activePrompt.items.filter((item) =>
-      `${item.title} ${item.subtitle ?? ""} ${item.detail ?? ""}`.toLowerCase().includes(q)
+      matchesTokens(`${item.title} ${item.subtitle ?? ""} ${item.detail ?? ""}`.toLowerCase(), q)
     );
   }, [activePrompt, query]);
 
@@ -308,7 +316,26 @@ function CommandPaletteDialog({
                         cursor: "pointer",
                       }}
                     >
-                      <div style={{ fontSize: 12, fontWeight: 600 }}>{action.title}</div>
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, width: "100%" }}>
+                        <span style={{ fontSize: 12, fontWeight: 600 }}>{action.title}</span>
+                        {action.shortcut && (
+                          <kbd
+                            data-testid={`palette-shortcut-${action.name}`}
+                            style={{
+                              fontSize: 10,
+                              fontFamily: '"JetBrains Mono", monospace',
+                              padding: "1px 5px",
+                              borderRadius: 4,
+                              border: "1px solid rgba(148, 163, 184, 0.25)",
+                              background: "rgba(15, 23, 42, 0.85)",
+                              color: "#94a3b8",
+                              flexShrink: 0,
+                            }}
+                          >
+                            {action.shortcut}
+                          </kbd>
+                        )}
+                      </div>
                       {action.description && <div style={{ fontSize: 11, color: "#94a3b8" }}>{action.description}</div>}
                     </button>
                   );

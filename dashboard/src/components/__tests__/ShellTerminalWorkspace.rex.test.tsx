@@ -367,4 +367,32 @@ describe("ShellTerminalWorkspace Rex-class UX (OSC 7501, Inbox, Palette, Nav, Fi
     expect(remaining).toHaveLength(1);
     expect(remaining[0].summary.state).toBe("blocked");
   });
+
+  it("renders shortcut kbd badges and supports multi-word token search in the command palette", async () => {
+    publishBlockAttention("inst_w8", "tab_done", "Tests", {
+      recordId: "tests-done",
+      state: "done",
+      app: "jest",
+      msg: "All tests passed",
+      updatedAt: new Date().toISOString(),
+    });
+
+    render(<ShellTerminalWorkspace instanceId="inst_w8" isActive />);
+    const ws = screen.getByTestId("shell-terminal-workspace");
+
+    fireEvent.keyDown(ws, { key: "p", metaKey: true, shiftKey: true });
+    expect(screen.getByTestId("palette-shortcut-new_tab")).toHaveTextContent("Alt+N");
+    expect(screen.getByTestId("palette-shortcut-jump_next_attention")).toHaveTextContent("⌘⇧A");
+
+    const filterInput = screen.getByRole("textbox", { name: /filter commands/i });
+    fireEvent.change(filterInput, { target: { value: "clear done" } });
+    expect(screen.getByTestId("palette-action-clear_done_attention")).toBeInTheDocument();
+    expect(screen.queryByTestId("palette-action-new_tab")).not.toBeInTheDocument();
+
+    fireEvent.keyDown(filterInput, { key: "Enter" });
+    await waitFor(() => {
+      expect(screen.getByText(/cleared finished notifications/i)).toBeInTheDocument();
+    });
+    expect(getAttentionInboxSnapshot().filter((i) => i.instanceId === "inst_w8")).toHaveLength(0);
+  });
 });

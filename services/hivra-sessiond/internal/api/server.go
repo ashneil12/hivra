@@ -341,17 +341,11 @@ func (s *Server) dispatch(ctx context.Context, method string, p map[string]any) 
 		}, http.StatusOK, "", nil
 
 	case "session.view":
-		q := strParam(p, "session_id")
-		sess, err := s.mgr.ResolveSession(q)
+		v, err := s.mgr.GetSessionView(strParam(p, "session_id"))
 		if err != nil {
 			return nil, errStatus(err), errCode(err), err
 		}
-		for _, v := range s.mgr.ListSessions() {
-			if v.SessionID == sess.ID {
-				return v, http.StatusOK, "", nil
-			}
-		}
-		return nil, http.StatusNotFound, "not_found", session.ErrNotFound
+		return v, http.StatusOK, "", nil
 
 	case "session.set_label":
 		view, err := s.mgr.RenameSession(strParam(p, "session_id"), strParam(p, "label"))

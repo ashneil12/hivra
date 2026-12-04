@@ -555,6 +555,16 @@ func (m *Manager) ResolveSession(query string) (*Session, error) {
 	return m.resolveSessionLocked(query)
 }
 
+func (m *Manager) GetSessionView(query string) (SessionView, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	s, err := m.resolveSessionLocked(query)
+	if err != nil {
+		return SessionView{}, err
+	}
+	return m.sessionViewLocked(s), nil
+}
+
 func (m *Manager) resolveSessionLocked(query string) (*Session, error) {
 	q := strings.TrimSpace(query)
 	if q == "" {
