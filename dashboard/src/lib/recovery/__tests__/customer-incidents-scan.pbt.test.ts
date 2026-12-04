@@ -388,8 +388,8 @@ describe("customer-incidents-scan property-based tests", () => {
             const evs: WatchdogEventSnapshot[] = rawEvents.map(([minsAgo, eventType], j) => ({
               eventId: `e-${i}-${j}`,
               eventType,
-              eventAt: isoAgo(minsAgo * MIN),
-              firstSeenAt: isoAgo(minsAgo * MIN),
+              eventAt: isoAgo(minsAgo * MIN + j),
+              firstSeenAt: isoAgo(minsAgo * MIN + j),
               unit: "hivra-agent-zero.service",
               kind: "agent-zero",
               reason: null,
