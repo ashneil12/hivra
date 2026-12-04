@@ -8,7 +8,7 @@ use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::process::{Child, Command, Stdio};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    Arc, Mutex, OnceLock,
+    Arc, Condvar, Mutex, OnceLock,
 };
 use std::thread;
 use std::time::{Duration, Instant};
@@ -1207,6 +1207,7 @@ impl HostModeManager {
         if let Some(control) = self.poll_control.lock().unwrap().take() {
             control.stop();
         }
+        shutdown_windows_screen_worker();
         let had_active = {
             let mut guard = self.active.lock().unwrap();
             guard.take().is_some()
@@ -1467,10 +1468,10 @@ async fn run_remote_control_poll_loop(
     let auth_header = format!("Bearer {token}");
     let mut consecutive_errors: u32 = 0;
     let mut last_command_at = Instant::now();
+    let mut cached_poll: Option<(HostCapabilities, String)> = None;
 
     while !control.is_stopped() {
-        let mut settings = shared_settings.lock().unwrap().clone();
-        let lid_closed = settings.lid_closed_awake;
+        let lid_closed = shared_settings.lock().unwrap().lid_closed_awake;
         let caps = match try_collect_capabilities_fast(lid_closed) {
             Some(c) => c,
             None => match tokio::task::spawn_blocking(move || collect_capabilities_cached(lid_closed)).await {
@@ -1487,15 +1488,24 @@ async fn run_remote_control_poll_loop(
         if control.is_stopped() {
             break;
         }
-        let poll_body = PollRequest {
-            node_id: &node_id,
-            daemon_port: DEFAULT_DAEMON_PORT,
-            capabilities: caps,
+        let body_json = match &cached_poll {
+            Some((cached_caps, cached_json)) if *cached_caps == caps => cached_json.clone(),
+            _ => {
+                let poll_body = PollRequest {
+                    node_id: &node_id,
+                    daemon_port: DEFAULT_DAEMON_PORT,
+                    capabilities: caps.clone(),
+                };
+                let serialized = serde_json::to_string(&poll_body).unwrap_or_else(|_| "{}".to_string());
+                cached_poll = Some((caps, serialized.clone()));
+                serialized
+            }
         };
         let res = http
             .post(&poll_url)
             .header("authorization", &auth_header)
-            .json(&poll_body)
+            .header("content-type", "application/json")
+            .body(body_json)
             .timeout(Duration::from_secs(15))
             .send()
             .await;
@@ -1508,19 +1518,19 @@ async fn run_remote_control_poll_loop(
                 if let Ok(envelope) = resp.json::<PollEnvelope>().await {
                     poll_ok = true;
                     let (remote_settings, maybe_cmd) = envelope.into_parts();
-                    if let Some(parsed) = remote_settings {
-                        let local = shared_settings.lock().unwrap().clone();
-                        settings = clamp_remote_settings(&local, parsed);
-                    }
                     if let Some(cmd_obj) = maybe_cmd {
                         let timeout_secs = cmd_obj.timeout_seconds.unwrap_or(60).clamp(5, 300);
                         if !cmd_obj.id.is_empty() {
+                            let local = shared_settings.lock().unwrap().clone();
+                            let s_clone = match remote_settings {
+                                Some(parsed) => clamp_remote_settings(&local, parsed),
+                                None => local,
+                            };
                             executed_command = true;
                             last_command_at = Instant::now();
                             let cmd_id = cmd_obj.id;
                             let kind = cmd_obj.kind;
                             let command = cmd_obj.command;
-                            let s_clone = settings.clone();
                             let result_payload = tokio::task::spawn_blocking(move || {
                                 execute_remote_command(&kind, &command, &s_clone, Duration::from_secs(timeout_secs))
                             })
@@ -1594,16 +1604,31 @@ pub(crate) fn run_shell_with_timeout(command: &str, timeout: Duration) -> Comman
         Err(err) => return CommandResult::failed(err.to_string()),
     };
 
+    let eof_signal = Arc::new((Mutex::new(0u8), Condvar::new()));
+    let mut expected_pipes: u8 = 0;
+
     let (out_tx, out_rx) = std::sync::mpsc::channel();
     if let Some(out) = child.stdout.take() {
+        expected_pipes += 1;
+        let eof = Arc::clone(&eof_signal);
         thread::spawn(move || {
-            let _ = out_tx.send(read_capped(out, MAX_COMMAND_OUTPUT_BYTES));
+            let data = read_capped(out, MAX_COMMAND_OUTPUT_BYTES);
+            let _ = out_tx.send(data);
+            let (lock, cvar) = &*eof;
+            *lock.lock().unwrap() += 1;
+            cvar.notify_one();
         });
     }
     let (err_tx, err_rx) = std::sync::mpsc::channel();
     if let Some(err) = child.stderr.take() {
+        expected_pipes += 1;
+        let eof = Arc::clone(&eof_signal);
         thread::spawn(move || {
-            let _ = err_tx.send(read_capped(err, MAX_COMMAND_OUTPUT_BYTES));
+            let data = read_capped(err, MAX_COMMAND_OUTPUT_BYTES);
+            let _ = err_tx.send(data);
+            let (lock, cvar) = &*eof;
+            *lock.lock().unwrap() += 1;
+            cvar.notify_one();
         });
     }
 
@@ -1629,7 +1654,14 @@ pub(crate) fn run_shell_with_timeout(command: &str, timeout: Duration) -> Comman
                     break child.wait().ok();
                 }
                 let sleep_for = wait_step.min(deadline - now);
-                thread::sleep(sleep_for);
+                let (lock, cvar) = &*eof_signal;
+                let guard = lock.lock().unwrap();
+                if *guard < expected_pipes {
+                    let _ = cvar.wait_timeout_while(guard, sleep_for, |done| *done < expected_pipes);
+                } else {
+                    drop(guard);
+                    thread::sleep(sleep_for);
+                }
                 wait_step = adaptive_wait_step(wait_step, deadline.saturating_duration_since(Instant::now()));
             }
             Err(_) => break None,
@@ -1733,6 +1765,103 @@ pub(crate) fn parse_windows_base64_capture_line(stdout: &str) -> Option<(usize, 
     Some((bytes, data_url))
 }
 
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn parse_windows_worker_response(line: &str) -> Result<(usize, String), String> {
+    let trimmed = line.trim();
+    if let Some(err_msg) = trimmed.strip_prefix("ERR:") {
+        let detail = err_msg.trim();
+        return Err(if detail.is_empty() {
+            "Could not capture desktop screen on this host.".to_string()
+        } else {
+            detail.to_string()
+        });
+    }
+    parse_windows_base64_capture_line(trimmed)
+        .ok_or_else(|| "Could not capture desktop screen on this host.".to_string())
+}
+
+#[cfg(target_os = "windows")]
+struct WindowsScreenWorker {
+    child: Child,
+    stdin: std::process::ChildStdin,
+    rx: std::sync::mpsc::Receiver<String>,
+    last_used: Instant,
+}
+
+#[cfg(target_os = "windows")]
+impl WindowsScreenWorker {
+    fn spawn() -> Option<Self> {
+        use std::io::{BufRead, BufReader};
+
+        const PS_WORKER_SCRIPT: &str = r#"Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $enc=[System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object {$_.MimeType -eq 'image/jpeg'}; $ep=New-Object System.Drawing.Imaging.EncoderParameters 1; $ep.Param[0]=New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality, 75L); $ms=New-Object System.IO.MemoryStream; while (($line = [Console]::In.ReadLine()) -ne $null) { if ($line -eq 'QUIT') { break } try { $b=[System.Windows.Forms.SystemInformation]::VirtualScreen; $raw=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g=[System.Drawing.Graphics]::FromImage($raw); $g.CopyFromScreen($b.Left,$b.Top,0,0,$raw.Size); $g.Dispose(); $out=$raw; if($b.Width -gt 1920){ $nw=1920; $nh=[int][Math]::Round($b.Height * (1920.0 / $b.Width)); $scaled=New-Object System.Drawing.Bitmap $nw,$nh; $sg=[System.Drawing.Graphics]::FromImage($scaled); $sg.InterpolationMode=[System.Drawing.Drawing2D.InterpolationMode]::Bilinear; $sg.DrawImage($raw,0,0,$nw,$nh); $sg.Dispose(); $raw.Dispose(); $out=$scaled; } $ms.SetLength(0); $out.Save($ms,$enc,$ep); $out.Dispose(); $arr=$ms.ToArray(); [Console]::Out.WriteLine("$($arr.Length):$([Convert]::ToBase64String($arr))"); [Console]::Out.Flush() } catch { [Console]::Out.WriteLine("ERR:$($_.Exception.Message)"); [Console]::Out.Flush() } } $ms.Dispose();"#;
+
+        let mut child = silent_command("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-NoLogo", "-Command", PS_WORKER_SCRIPT])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()?;
+        let stdin = child.stdin.take()?;
+        let stdout = child.stdout.take()?;
+        let (tx, rx) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            let mut reader = BufReader::new(stdout);
+            let mut line = String::new();
+            loop {
+                line.clear();
+                match reader.read_line(&mut line) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {
+                        if tx.send(line.clone()).is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+        Some(Self {
+            child,
+            stdin,
+            rx,
+            last_used: Instant::now(),
+        })
+    }
+
+    fn capture(&mut self) -> Result<Result<(usize, String), String>, ()> {
+        use std::io::Write;
+        if self.stdin.write_all(b"SNAP
+").is_err() || self.stdin.flush().is_err() {
+            return Err(());
+        }
+        let line = self.rx.recv_timeout(Duration::from_secs(10)).map_err(|_| ())?;
+        self.last_used = Instant::now();
+        Ok(parse_windows_worker_response(&line))
+    }
+}
+
+#[cfg(target_os = "windows")]
+impl Drop for WindowsScreenWorker {
+    fn drop(&mut self) {
+        use std::io::Write;
+        let _ = self.stdin.write_all(b"QUIT
+");
+        let _ = self.stdin.flush();
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+#[cfg(target_os = "windows")]
+static WINDOWS_SCREEN_WORKER: OnceLock<Mutex<Option<WindowsScreenWorker>>> = OnceLock::new();
+
+fn shutdown_windows_screen_worker() {
+    #[cfg(target_os = "windows")]
+    if let Some(lock) = WINDOWS_SCREEN_WORKER.get() {
+        *lock.lock().unwrap() = None;
+    }
+}
+
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
 fn try_capture_grim_stdout() -> Option<Vec<u8>> {
     let out = silent_command("grim")
@@ -1759,23 +1888,32 @@ fn screenshot_completed(data: &[u8]) -> CommandResult {
 fn capture_screen_jpeg_payload() -> CommandResult {
     #[cfg(target_os = "windows")]
     {
-        const PS_SCRIPT: &str = "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.SystemInformation]::VirtualScreen; $raw=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g=[System.Drawing.Graphics]::FromImage($raw); $g.CopyFromScreen($b.Left,$b.Top,0,0,$raw.Size); $g.Dispose(); $out=$raw; if($b.Width -gt 1920){ $nw=1920; $nh=[int][Math]::Round($b.Height * (1920.0 / $b.Width)); $scaled=New-Object System.Drawing.Bitmap $nw,$nh; $sg=[System.Drawing.Graphics]::FromImage($scaled); $sg.InterpolationMode=[System.Drawing.Drawing2D.InterpolationMode]::Bilinear; $sg.DrawImage($raw,0,0,$nw,$nh); $sg.Dispose(); $raw.Dispose(); $out=$scaled; } $enc=[System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object {$_.MimeType -eq 'image/jpeg'}; $ep=New-Object System.Drawing.Imaging.EncoderParameters 1; $ep.Param[0]=New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality, 75L); $ms=New-Object System.IO.MemoryStream; $out.Save($ms,$enc,$ep); $out.Dispose(); $arr=$ms.ToArray(); $ms.Dispose(); [Console]::Write($arr.Length); [Console]::Write(':'); [Console]::Write([Convert]::ToBase64String($arr));";
-        if let Ok(output) = silent_command("powershell")
-            .args(["-NoProfile", "-NonInteractive", "-NoLogo", "-Command", PS_SCRIPT])
-            .stderr(Stdio::null())
-            .output()
-        {
-            if output.status.success() {
-                if let Ok(text) = String::from_utf8(output.stdout) {
-                    if let Some((bytes, image_data_url)) = parse_windows_base64_capture_line(&text) {
-                        return CommandResult {
-                            status: "completed",
-                            exit_code: 0,
-                            stdout: String::new(),
-                            stderr: String::new(),
-                            result_json: Some(ScreenshotResultJson { image_data_url, bytes }),
-                        };
-                    }
+        const WORKER_IDLE_TTL: Duration = Duration::from_secs(120);
+        let lock = WINDOWS_SCREEN_WORKER.get_or_init(|| Mutex::new(None));
+        let mut slot = lock.lock().unwrap();
+        if slot.as_ref().is_some_and(|w| w.last_used.elapsed() >= WORKER_IDLE_TTL) {
+            *slot = None;
+        }
+        for _attempt in 0..2 {
+            if slot.is_none() {
+                *slot = WindowsScreenWorker::spawn();
+            }
+            let Some(worker) = slot.as_mut() else {
+                break;
+            };
+            match worker.capture() {
+                Ok(Ok((bytes, image_data_url))) => {
+                    return CommandResult {
+                        status: "completed",
+                        exit_code: 0,
+                        stdout: String::new(),
+                        stderr: String::new(),
+                        result_json: Some(ScreenshotResultJson { image_data_url, bytes }),
+                    };
+                }
+                Ok(Err(msg)) => return CommandResult::failed(msg),
+                Err(()) => {
+                    *slot = None;
                 }
             }
         }
@@ -2255,5 +2393,18 @@ mod tests {
         assert_eq!(parsed.1, "data:image/jpeg;base64,AQIDBA==");
         assert_eq!(parse_windows_base64_capture_line("0:AQID"), None);
         assert_eq!(parse_windows_base64_capture_line("bad"), None);
+    }
+
+    #[test]
+    fn parse_windows_worker_response_handles_success_and_error_lines() {
+        let ok = parse_windows_worker_response("42:AQID\r\n").expect("valid worker response");
+        assert_eq!(ok.0, 42);
+        assert_eq!(ok.1, "data:image/jpeg;base64,AQID");
+
+        let err = parse_windows_worker_response("ERR:Access denied\r\n").unwrap_err();
+        assert_eq!(err, "Access denied");
+
+        assert!(parse_windows_worker_response("ERR:\n").is_err());
+        assert!(parse_windows_worker_response("malformed").is_err());
     }
 }

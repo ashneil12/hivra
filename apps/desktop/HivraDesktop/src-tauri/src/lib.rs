@@ -12,7 +12,7 @@
 mod host_mode;
 mod sign_in;
 
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -251,6 +251,8 @@ struct Shell {
     /// Last known logical window size/maximized state, persisted only on close/exit when changed.
     window_bounds: Mutex<WindowBounds>,
     window_bounds_dirty: AtomicBool,
+    /// Cached monitor DPI scale factor (f64 bits), updated on ScaleFactorChanged.
+    scale_factor_bits: AtomicU64,
     /// The person chose the website's own sign-in page instead.
     embedded: Mutex<bool>,
     pending: Mutex<Option<(sign_in::Request, sign_in::Intent)>>,
@@ -288,6 +290,10 @@ fn build_http_client() -> reqwest::Client {
         .pool_idle_timeout(Duration::from_secs(60))
         .tcp_nodelay(true)
         .tcp_keepalive(Duration::from_secs(30))
+        .http2_adaptive_window(true)
+        .http2_keep_alive_interval(Duration::from_secs(20))
+        .http2_keep_alive_timeout(Duration::from_secs(10))
+        .http2_keep_alive_while_idle(true)
         .connect_timeout(Duration::from_secs(5))
         .build()
         .unwrap_or_else(|_| reqwest::Client::new())
@@ -372,6 +378,34 @@ fn is_desktop_entry_ready(contents: &str, exec: &str) -> bool {
     has_exec && has_mime
 }
 
+#[cfg(any(target_os = "linux", test))]
+fn mimeapps_has_default_handler(contents: &str, mime_type: &str, expected_handler: &str) -> bool {
+    let mut in_default_section = false;
+    for raw_line in contents.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            in_default_section = line == "[Default Applications]";
+            continue;
+        }
+        if !in_default_section {
+            continue;
+        }
+        if let Some((key, value)) = line.split_once('=') {
+            if key.trim() == mime_type {
+                let first = value
+                    .split(';')
+                    .map(str::trim)
+                    .find(|entry| !entry.is_empty());
+                return first == Some(expected_handler);
+            }
+        }
+    }
+    false
+}
+
 #[cfg(target_os = "linux")]
 fn is_linux_handler_registered(app: &AppHandle) -> bool {
     let Ok(binary) = tauri::utils::platform::current_exe() else { return false };
@@ -390,6 +424,15 @@ fn is_linux_handler_registered(app: &AppHandle) -> bool {
     let Ok(contents) = std::fs::read_to_string(&target) else { return false };
     if !is_desktop_entry_ready(&contents, &exec) {
         return false;
+    }
+    let mimeapps_path = std::env::var_os("XDG_CONFIG_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config")))
+        .map(|dir| dir.join("mimeapps.list"));
+    if let Some(raw) = mimeapps_path.and_then(|p| std::fs::read_to_string(p).ok()) {
+        if mimeapps_has_default_handler(&raw, "x-scheme-handler/hivra", &file_name) {
+            return true;
+        }
     }
     std::process::Command::new("xdg-mime")
         .args(["query", "default", "x-scheme-handler/hivra"])
@@ -489,8 +532,12 @@ async fn run_probe(app: AppHandle) -> ProbeState {
     let state = match outcome {
         Ok(response) => {
             let supported = response.status().as_u16() == 400;
+            let next_code = if supported { CACHED_PROBE_TRUE } else { CACHED_PROBE_FALSE };
+            let prev_code = shell.cached_supported.load(Ordering::Acquire);
             shell.set_cached_supported(supported);
-            save_cached_probe(&app, &shell.connection, supported);
+            if prev_code != next_code {
+                save_cached_probe(&app, &shell.connection, supported);
+            }
             ProbeState::Ready(supported)
         }
         Err(_) => ProbeState::Unreachable,
@@ -860,12 +907,19 @@ fn detect_system_dark_mode() -> bool {
     #[cfg(target_os = "linux")]
     {
         let gtk_theme = std::env::var("GTK_THEME").ok();
-        let settings_path = std::env::var_os("XDG_CONFIG_HOME")
+        let config_dir = std::env::var_os("XDG_CONFIG_HOME")
             .map(std::path::PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config")))
-            .map(|dir| dir.join("gtk-3.0").join("settings.ini"));
-        let settings_ini = settings_path.and_then(|p| std::fs::read_to_string(p).ok());
-        parse_linux_dark_preference(gtk_theme.as_deref(), settings_ini.as_deref())
+            .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config")));
+        let gtk3_ini = config_dir
+            .as_ref()
+            .and_then(|dir| std::fs::read_to_string(dir.join("gtk-3.0").join("settings.ini")).ok());
+        if parse_linux_dark_preference(gtk_theme.as_deref(), gtk3_ini.as_deref()) {
+            return true;
+        }
+        let gtk4_ini = config_dir
+            .as_ref()
+            .and_then(|dir| std::fs::read_to_string(dir.join("gtk-4.0").join("settings.ini")).ok());
+        parse_linux_dark_preference(None, gtk4_ini.as_deref())
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
@@ -873,7 +927,7 @@ fn detect_system_dark_mode() -> bool {
     }
 }
 
-const LINUX_PERF_CSS: &str = "html[data-hivra-platform=\"linux\"]{--hg-glass-blur:0px}html[data-hivra-platform=\"linux\"] body::before{filter:none}html[data-hivra-platform=\"linux\"] .hg-glass,html[data-hivra-platform=\"linux\"] .etched-card{-webkit-backdrop-filter:none;backdrop-filter:none;background:var(--hg-surface)}html[data-hivra-platform=\"linux\"] .hg-glass-strong,html[data-hivra-platform=\"linux\"] .chat-input-composer,html[data-hivra-platform=\"linux\"] .chat-input-drop-overlay{-webkit-backdrop-filter:none;backdrop-filter:none;background:var(--hg-surface-2)}";
+const LINUX_PERF_CSS: &str = "html[data-hivra-platform=\"linux\"]{--hg-glass-blur:0px;--hg-glass:var(--hg-surface);--hg-glass-strong:var(--hg-surface-2)}html[data-hivra-platform=\"linux\"] *{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}html[data-hivra-platform=\"linux\"] body::before{filter:none}html[data-hivra-platform=\"linux\"] .hg-glass,html[data-hivra-platform=\"linux\"] .etched-card{background:var(--hg-surface)}html[data-hivra-platform=\"linux\"] .hg-glass-strong,html[data-hivra-platform=\"linux\"] .chat-input-composer,html[data-hivra-platform=\"linux\"] .chat-input-drop-overlay{background:var(--hg-surface-2)}";
 
 fn desktop_init_script(platform_name: &str, connection_origin: &str) -> String {
     let origin_json = serde_json::to_string(connection_origin).unwrap_or_else(|_| "\"\"".to_string());
@@ -1006,9 +1060,24 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     #[cfg(not(windows))]
     let builder = builder.background_color(window_background_color(detect_system_dark_mode()));
     let window = builder.build()?;
+    if let Ok(initial_scale) = window.scale_factor() {
+        if initial_scale.is_finite() && initial_scale > 0.0 {
+            app.state::<Shell>()
+                .scale_factor_bits
+                .store(initial_scale.to_bits(), Ordering::Relaxed);
+        }
+    }
     let event_handle = app.clone();
     let event_window = window.clone();
     window.on_window_event(move |event| match event {
+        WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+            if scale_factor.is_finite() && *scale_factor > 0.0 {
+                event_handle
+                    .state::<Shell>()
+                    .scale_factor_bits
+                    .store(scale_factor.to_bits(), Ordering::Relaxed);
+            }
+        }
         WindowEvent::Resized(size) => {
             let maximized = event_window.is_maximized().unwrap_or(false);
             let shell = event_handle.state::<Shell>();
@@ -1016,16 +1085,15 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
             let mut next = *stored;
             next.maximized = maximized;
             if !maximized && size.width > 0 && size.height > 0 {
-                if let Ok(scale) = event_window.scale_factor() {
-                    if scale > 0.0 {
-                        let logical = sanitize_window_bounds(WindowBounds {
-                            width: (size.width as f64) / scale,
-                            height: (size.height as f64) / scale,
-                            maximized: false,
-                        });
-                        next.width = logical.width;
-                        next.height = logical.height;
-                    }
+                let scale = f64::from_bits(shell.scale_factor_bits.load(Ordering::Relaxed));
+                if scale.is_finite() && scale > 0.0 {
+                    let logical = sanitize_window_bounds(WindowBounds {
+                        width: (size.width as f64) / scale,
+                        height: (size.height as f64) / scale,
+                        maximized: false,
+                    });
+                    next.width = logical.width;
+                    next.height = logical.height;
                 }
             }
             if bounds_changed(*stored, next) {
@@ -1160,6 +1228,7 @@ pub fn run() {
             has_loaded_remote: AtomicBool::new(false),
             window_bounds: Mutex::new(WindowBounds::default()),
             window_bounds_dirty: AtomicBool::new(false),
+            scale_factor_bits: AtomicU64::new(1.0_f64.to_bits()),
             embedded: Mutex::new(false),
             pending: Mutex::new(None),
         })
@@ -1256,6 +1325,7 @@ mod tests {
         let linux = desktop_init_script("linux", origin);
         assert!(linux.contains("hivra-linux-perf"));
         assert!(linux.contains("--hg-glass-blur:0px"));
+        assert!(linux.contains("backdrop-filter:none!important"));
         assert!(linux.contains(origin));
         assert!(linux.contains("__hivraNavBound"));
         assert!(linux.contains("data-hivra-terminal"));
@@ -1283,6 +1353,25 @@ mod tests {
     fn window_background_color_matches_dark_and_light_theme() {
         assert_eq!(window_background_color(true), tauri::window::Color(23, 23, 23, 255));
         assert_eq!(window_background_color(false), tauri::window::Color(247, 247, 247, 255));
+    }
+
+    #[test]
+    fn mimeapps_parser_detects_default_handler_and_ignores_other_sections() {
+        let sample = r#"
+# User defaults
+[Added Associations]
+x-scheme-handler/hivra=other.desktop;
+
+[Default Applications]
+x-scheme-handler/http=firefox.desktop
+x-scheme-handler/hivra=hivra-desktop-handler.desktop;backup.desktop;
+"#;
+        assert!(mimeapps_has_default_handler(sample, "x-scheme-handler/hivra", "hivra-desktop-handler.desktop"));
+        assert!(!mimeapps_has_default_handler(sample, "x-scheme-handler/hivra", "backup.desktop"));
+        assert!(!mimeapps_has_default_handler(sample, "x-scheme-handler/hivra", "other.desktop"));
+        assert!(!mimeapps_has_default_handler("[Added Associations]
+x-scheme-handler/hivra=hivra-desktop-handler.desktop;
+", "x-scheme-handler/hivra", "hivra-desktop-handler.desktop"));
     }
 
     #[test]
