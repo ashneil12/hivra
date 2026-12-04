@@ -4,6 +4,7 @@ import { captureClient } from "@/lib/telemetry/posthog-client";
 import { ThinkingOrb } from '@/components/ui/ThinkingOrb';
 import { X, Terminal, ExternalLink, Copy, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { readCodexAuthenticatedFlag } from '@/lib/codex-oauth';
+import { pollWhenVisible } from '@/lib/poll-when-visible';
 import { readHttpsAuthorizationUrl } from '@/lib/safe-http-url';
 import { copyTextToClipboard } from '@/lib/client/clipboard';
 import { normalizeSshWarmupMessage } from '@/lib/ssh-warmup';
@@ -289,29 +290,7 @@ export function CodexOAuthModal({ instanceId, profileName, autoStart = false, on
       setCodexStep('waiting');
       const pollStartedAt = Date.now();
       transientPollFailuresRef.current = 0;
-      codexPollRef.current = setInterval(async () => {
-        // 12-min hard timeout: Codex device codes are valid for ~15 min;
-        // give up before the server-side expiry so the user sees an
-        // actionable error instead of an indefinite "Waiting…" hang.
-        if (Date.now() - pollStartedAt > CODEX_OAUTH_POLL_TIMEOUT_MS) {
-          if (codexPollRef.current) {
-            clearInterval(codexPollRef.current);
-            codexPollRef.current = null;
-          }
-          setCodexError('Authorization code expired. Codex codes are valid for ~15 minutes — try starting again.');
-          setCodexErrorStatus(null);
-          setCodexStep('error');
-          captureOauthEvent('provider_oauth_failed', {
-            ...codexOauthBaseProperties(instanceId),
-            failure_reason: 'code_expired',
-            failure_stage: 'poll',
-            failure_category: 'cancelled',
-            retryable: true,
-            http_status: null,
-            error_message: 'code_expired',
-          });
-          return;
-        }
+      const pollStatus = pollWhenVisible(async () => {
         if (pollInFlightRef.current) return;
         pollInFlightRef.current = true;
         let pollHttpStatus: number | null = null;
@@ -395,6 +374,31 @@ export function CodexOAuthModal({ instanceId, profileName, autoStart = false, on
         } finally {
           pollInFlightRef.current = false;
         }
+      });
+      codexPollRef.current = setInterval(() => {
+        // 12-min hard timeout: Codex device codes are valid for ~15 min;
+        // give up before the server-side expiry so the user sees an
+        // actionable error instead of an indefinite "Waiting…" hang.
+        if (Date.now() - pollStartedAt > CODEX_OAUTH_POLL_TIMEOUT_MS) {
+          if (codexPollRef.current) {
+            clearInterval(codexPollRef.current);
+            codexPollRef.current = null;
+          }
+          setCodexError('Authorization code expired. Codex codes are valid for ~15 minutes — try starting again.');
+          setCodexErrorStatus(null);
+          setCodexStep('error');
+          captureOauthEvent('provider_oauth_failed', {
+            ...codexOauthBaseProperties(instanceId),
+            failure_reason: 'code_expired',
+            failure_stage: 'poll',
+            failure_category: 'cancelled',
+            retryable: true,
+            http_status: null,
+            error_message: 'code_expired',
+          });
+          return;
+        }
+        void pollStatus();
       }, 4000);
     } catch (err: unknown) {
       if (isAbortError(err)) {

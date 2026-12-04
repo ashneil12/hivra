@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { pollWhenVisible } from "@/lib/poll-when-visible";
 import { FleetOsPanel } from "./FleetOsPanel";
 
 interface LanHostCapabilities {
@@ -271,10 +272,7 @@ export function LanHostsSection() {
   useEffect(() => {
     if (!activeHostId) return;
     void loadCommands(activeHostId);
-    const interval = setInterval(() => {
-      void loadCommands(activeHostId);
-      void loadHosts();
-    }, 2500);
+    const interval = setInterval(pollWhenVisible(() => Promise.all([loadCommands(activeHostId), loadHosts()])), 2500);
     return () => clearInterval(interval);
   }, [activeHostId, loadCommands, loadHosts]);
 
@@ -333,10 +331,10 @@ export function LanHostsSection() {
   useEffect(() => {
     if (!activeHostId || !liveScreenAuto || activeTab !== "screen") return;
     if (activeHost?.status !== "online") return;
-    const interval = setInterval(() => {
+    const interval = setInterval(pollWhenVisible(() => {
       if (hasPendingScreenshot) return;
-      void queueCommand(activeHostId, { kind: "screenshot", timeoutSeconds: 20 });
-    }, 3000);
+      return queueCommand(activeHostId, { kind: "screenshot", timeoutSeconds: 20 });
+    }), 3000);
     return () => clearInterval(interval);
   }, [activeHostId, activeHost?.status, liveScreenAuto, activeTab, hasPendingScreenshot, queueCommand]);
 

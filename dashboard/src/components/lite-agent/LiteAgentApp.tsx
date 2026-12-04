@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { pollWhenVisible } from "@/lib/poll-when-visible";
 import {
   ArrowUp,
   Bell,
@@ -584,8 +585,8 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
     if (!agentId || !runningTaskKey) return;
     let pollStopped = false;
     const runningIds = new Set(runningTaskKey.split(","));
-    const timer = window.setInterval(() => {
-      void liteApi<{ tasks: BackgroundTask[] }>("GET", `/agents/${agentId}/tasks`)
+    const timer = window.setInterval(pollWhenVisible(() =>
+      liteApi<{ tasks: BackgroundTask[] }>("GET", `/agents/${agentId}/tasks`)
         .then(({ tasks: next }) => {
           if (pollStopped || !mountedRef.current || activeContextRef.current.agentId !== agentId) return;
           setTasks(next);
@@ -615,12 +616,9 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
               .catch(() => {});
           }
         })
-        .catch(() => {});
-    }, 1500);
-    return () => {
-      pollStopped = true;
-      window.clearInterval(timer);
-    };
+        .catch(() => {}),
+    ), 1500);
+    return () => { pollStopped = true; window.clearInterval(timer); };
   }, [agentId, runningTaskKey]);
 
   const addFilesToComposer = useCallback(async (files: FileList | File[]) => {

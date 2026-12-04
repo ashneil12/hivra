@@ -125,7 +125,7 @@ export function HivraAgentsPanel({
     // eslint-disable-next-line react-hooks/set-state-in-effect -- Owns the initial async inventory request and visibility-aware refresh interval.
     void refresh();
     const interval = window.setInterval(
-      pollWhenVisible(() => void refresh()),
+      pollWhenVisible(() => refresh()),
       15_000,
     );
     return () => window.clearInterval(interval);

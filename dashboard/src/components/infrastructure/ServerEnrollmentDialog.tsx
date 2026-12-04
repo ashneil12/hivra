@@ -4,6 +4,7 @@ import { AlertTriangle, ArrowRight, CheckCircle2, ExternalLink, KeyRound, Loader
 import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 
+import { pollWhenVisible } from "@/lib/poll-when-visible";
 import { InfrastructureApiError } from "@/lib/infrastructure/client";
 import type { InfrastructureConnectionDto } from "@/lib/infrastructure/contracts";
 import type {
@@ -169,15 +170,18 @@ export function ServerEnrollmentDialog({
   useEffect(() => {
     if (!enrollmentId || (phase !== "issued" && phase !== "reported")) return;
     const controller = new AbortController();
-    const timer = window.setInterval(() => {
-      void getServerEnrollment(enrollmentId, controller.signal).then((next) => {
-        setState((current) => (current.kind === "ready" && current.enrollment.id === next.id
-          ? { ...current, enrollment: next } : current));
-        // Only a phase change is news to the page; a repeated reading is not.
-        if (next.phase !== phase) onChangedRef.current();
-        if (next.phase === "confirmed") onConnectionsChangedRef.current?.();
-      }).catch(() => undefined);
-    }, POLL_MS);
+    const timer = window.setInterval(
+      pollWhenVisible(() =>
+        getServerEnrollment(enrollmentId, controller.signal).then((next) => {
+          setState((current) => (current.kind === "ready" && current.enrollment.id === next.id
+            ? { ...current, enrollment: next } : current));
+          // Only a phase change is news to the page; a repeated reading is not.
+          if (next.phase !== phase) onChangedRef.current();
+          if (next.phase === "confirmed") onConnectionsChangedRef.current?.();
+        }).catch(() => undefined),
+      ),
+      POLL_MS,
+    );
     return () => {
       controller.abort();
       window.clearInterval(timer);

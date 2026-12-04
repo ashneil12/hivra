@@ -191,4 +191,29 @@ describe("ManagedVeniceTokenQuotePanel", () => {
     const copyAddress = screen.getByRole("button", { name: /copy address/i });
     expect(copyAddress.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
+
+  it("skips repeating background quote polls while the tab is hidden and resumes when visible", async () => {
+    const fetchMock = jest.fn(() => checkResponse("no_match", "active"));
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+    try {
+      render(<ManagedVeniceTokenQuotePanel quote={quote()} />);
+      // Let initial delayed check (15s) settle; the repeating interval at 15s is skipped while hidden.
+      await advance(15_000);
+      const callsAfterInitial = fetchMock.mock.calls.length;
+      expect(callsAfterInitial).toBe(1);
+
+      // Repeating interval ticks while hidden must not fire extra network polls.
+      await advance(45_000);
+      expect(fetchMock).toHaveBeenCalledTimes(callsAfterInitial);
+
+      // Once visible again, the next interval tick resumes polling.
+      Object.defineProperty(document, "hidden", { configurable: true, get: () => false });
+      await advance(20_000);
+      expect(fetchMock.mock.calls.length).toBeGreaterThan(callsAfterInitial);
+    } finally {
+      Object.defineProperty(document, "hidden", { configurable: true, get: () => false });
+    }
+  });
 });

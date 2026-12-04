@@ -1,5 +1,5 @@
 /** @jest-environment jsdom */
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { LanHostsSection } from "../LanHostsSection";
 
 describe("LanHostsSection", () => {
@@ -312,5 +312,72 @@ describe("LanHostsSection", () => {
     });
     expect(screen.getByText(":11434 (127.0.0.1)")).toBeTruthy();
     expect(screen.getByText(/Ollama · pid 4102/)).toBeTruthy();
+  });
+
+  it("skips 2.5s host and command polling while the tab is hidden and resumes when visible", async () => {
+    jest.useFakeTimers();
+    const sampleHost = {
+      id: "00000000-0000-4000-8000-000000000099",
+      nodeId: "node-vis",
+      name: "Visibility Test Host",
+      hostname: "vis-host",
+      platform: "linux",
+      arch: "x64",
+      lanAddresses: ["192.168.1.99"],
+      daemonPort: 41235,
+      status: "online",
+      lastSeenAt: "2026-12-04T00:00:00.000Z",
+      capabilities: { cpuCores: 4, memoryGb: 8 },
+      settings: {
+        lidClosedAwake: true,
+        allowRemoteCommands: true,
+        allowScreenStream: true,
+        allowAgents: true,
+        lanDiscoverable: true,
+      },
+    };
+    const fetchMock = global.fetch as jest.Mock;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/commands")) {
+        return { ok: true, json: async () => ({ success: true, data: { commands: [] } }) };
+      }
+      return { ok: true, json: async () => ({ success: true, data: { hosts: [sampleHost], localDiscoverySupported: false } }) };
+    });
+
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+    try {
+      render(<LanHostsSection />);
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      fireEvent.click(screen.getByRole("button", { name: /open computer/i }));
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      const callsWhileHiddenStart = fetchMock.mock.calls.length;
+
+      // Advance multiple 2.5s intervals while hidden — zero extra fetches.
+      await act(async () => {
+        jest.advanceTimersByTime(10_000);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(callsWhileHiddenStart);
+
+      // Return to visible — next 2.5s tick fetches commands + hosts.
+      Object.defineProperty(document, "hidden", { configurable: true, get: () => false });
+      await act(async () => {
+        jest.advanceTimersByTime(2_500);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(fetchMock.mock.calls.length).toBeGreaterThan(callsWhileHiddenStart);
+    } finally {
+      Object.defineProperty(document, "hidden", { configurable: true, get: () => false });
+      jest.useRealTimers();
+    }
   });
 });
