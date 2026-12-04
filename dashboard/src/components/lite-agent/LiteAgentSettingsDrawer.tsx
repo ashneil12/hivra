@@ -40,6 +40,8 @@ import {
   type EntitlementSummary,
   type ScheduleChannel,
   type ScheduleItem,
+  type WatchItem,
+  type WatchLimits,
 } from "./types";
 import styles from "./LiteAgentApp.module.css";
 
@@ -103,6 +105,9 @@ export function LiteAgentSettingsDrawer({
   entitlement,
   schedules,
   scheduleUsage,
+  watches,
+  watchLimits,
+  currentSessionId,
   tab,
   onTabChange,
   prefs,
@@ -110,6 +115,7 @@ export function LiteAgentSettingsDrawer({
   onChange,
   onRefreshAgent,
   onSchedulesChanged,
+  onWatchesChanged,
   onOpenComputeModal,
   highlightAppSlug,
   onAppsChanged,
@@ -124,6 +130,9 @@ export function LiteAgentSettingsDrawer({
   entitlement?: EntitlementSummary;
   schedules: ScheduleItem[];
   scheduleUsage: { usedToday: number; dailyLimit: number };
+  watches: WatchItem[];
+  watchLimits: WatchLimits;
+  currentSessionId?: string | null;
   tab: DrawerTab;
   onTabChange: (next: DrawerTab) => void;
   prefs: LiteAgentVisualPrefs;
@@ -131,6 +140,7 @@ export function LiteAgentSettingsDrawer({
   onChange: (agent: Agent) => void;
   onRefreshAgent?: () => Promise<void>;
   onSchedulesChanged: () => Promise<void>;
+  onWatchesChanged: (reloadThread?: boolean) => Promise<void>;
   onOpenComputeModal: () => void;
   highlightAppSlug?: string | null;
   onAppsChanged?: () => void;
@@ -175,6 +185,7 @@ export function LiteAgentSettingsDrawer({
   const [highlightedScheduleId, setHighlightedScheduleId] = useState<string | null>(null);
 
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
   const [message, setMessage] = useState<{ text: string; isError: boolean } | null>(null);
 
   const photoInputRef = useRef<HTMLInputElement>(null);
@@ -209,6 +220,8 @@ export function LiteAgentSettingsDrawer({
   }, [highlightedScheduleId, schedules]);
 
   const run = async (work: () => Promise<string | void>, fallbackDone: string): Promise<boolean> => {
+    if (busyRef.current) return false;
+    busyRef.current = true;
     setBusy(true);
     setMessage(null);
     try {
@@ -219,6 +232,7 @@ export function LiteAgentSettingsDrawer({
       setMessage({ text: (e as Error).message, isError: true });
       return false;
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   };
@@ -317,12 +331,32 @@ export function LiteAgentSettingsDrawer({
         prompt,
         intervalMinutes,
         channel,
+        ...(currentSessionId ? { originSessionId: currentSessionId } : {}),
       });
       await onSchedulesChanged();
       if (created.schedule?.id) {
         setHighlightedScheduleId(created.schedule.id);
       }
     }, `Added "${title}".`);
+
+  const createWatch = (input: {
+    title: string;
+    what: string;
+    sourceUrl: string;
+    sourceLabel?: string;
+    compareUrl?: string;
+    compareLabel?: string;
+    pingCriteria: string;
+    intervalMinutes: number;
+    channel: ScheduleChannel;
+  }) =>
+    run(async () => {
+      await liteApi<{ watch?: WatchItem }>("POST", `/agents/${agent.id}/watches`, {
+        ...input,
+        ...(currentSessionId ? { originSessionId: currentSessionId } : {}),
+      });
+      await onWatchesChanged();
+    }, `Watching "${input.title}".`);
 
   const homeComputers = (agent.compute?.targets ?? []).filter((t) => t.kind === "home_computer");
 
@@ -1100,6 +1134,8 @@ export function LiteAgentSettingsDrawer({
             agent={agent}
             schedules={schedules}
             scheduleUsage={scheduleUsage}
+            watches={watches}
+            watchLimits={watchLimits}
             busy={busy}
             push={push}
             highlightedScheduleId={highlightedScheduleId}
@@ -1110,7 +1146,9 @@ export function LiteAgentSettingsDrawer({
             onPatch={patch}
             onRun={run}
             onCreateSchedule={createSchedule}
+            onCreateWatch={createWatch}
             onSchedulesChanged={onSchedulesChanged}
+            onWatchesChanged={onWatchesChanged}
             onRefreshAgent={onRefreshAgent}
             onFeedback={setMessage}
           />

@@ -80,6 +80,12 @@ const ALLOWED: Array<[method: string, pattern: RegExp]> = [
   ["PATCH", new RegExp(`^/v1/agents/${ID}/schedules/${ID}$`)],
   ["DELETE", new RegExp(`^/v1/agents/${ID}/schedules/${ID}$`)],
   ["POST", new RegExp(`^/v1/agents/${ID}/schedules/${ID}/run$`)],
+  ["GET", new RegExp(`^/v1/agents/${ID}/watches$`)],
+  ["POST", new RegExp(`^/v1/agents/${ID}/watches$`)],
+  ["PATCH", new RegExp(`^/v1/agents/${ID}/watches/${ID}$`)],
+  ["DELETE", new RegExp(`^/v1/agents/${ID}/watches/${ID}$`)],
+  ["POST", new RegExp(`^/v1/agents/${ID}/watches/${ID}/check$`)],
+  ["POST", new RegExp(`^/v1/agents/${ID}/proactive/check$`)],
 ];
 
 export function isAllowedLiteRoute(method: string, path: string): boolean {

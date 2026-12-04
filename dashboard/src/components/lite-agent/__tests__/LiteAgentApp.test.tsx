@@ -1546,4 +1546,306 @@ describe("LiteAgentApp", () => {
     await waitFor(() => expect(startRequests.length).toBe(1));
     expect(startRequests[0].body).toEqual({ action: "start" });
   });
+
+  it("renders inline suggest_watch card, creates watch in current session, and displays Last checked / Why I pinged / Pause view", async () => {
+    const now = Date.now();
+    const watchList: Array<Record<string, unknown>> = [];
+    const createdBodies: Array<Record<string, unknown>> = [];
+    const patchedBodies: Array<Record<string, unknown>> = [];
+    let checkCount = 0;
+
+    const agentWithStatus = {
+      id: AGENT_ID,
+      name: "Pip",
+      avatarUrl: null,
+      vibe: "sharp_friend",
+      persona: "",
+      createdAt: "2026-12-02T00:00:00Z",
+      usesOwnKey: false,
+      ownKeyModel: null,
+      proactiveMode: "on",
+      proactiveStatus: {
+        lastCheckedAt: now - 15 * 60_000,
+        lastOutcome: "silent",
+        lastOutcomeReason: "Nothing urgent to interrupt you about today.",
+        lastPingedAt: null,
+        lastPingReason: null,
+      },
+      sharedMemoryConnected: false,
+      sessions: [{ id: SESSION_ID, title: "Hermes watch thread", updatedAt: "2026-12-04T10:00:00Z" }],
+      channels: { telegramConnected: false, whatsappConnected: false, discordConnected: false, webhookConnected: false },
+      notes: [],
+    };
+
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = (init?.method || "GET").toUpperCase();
+      if (url === "/api/lite-agents/me") {
+        return jsonResponse({
+          agents: [{ id: AGENT_ID, name: "Pip", createdAt: "2026-12-02T00:00:00Z", avatarUrl: null }],
+          allowance: { day: "2026-12-04", used: 1, limit: 20 },
+          limits: { maxAgents: 1, maxSessions: 256 },
+          modelsConfigured: true,
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}`) {
+        return jsonResponse({ agent: agentWithStatus });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/tasks`) {
+        return jsonResponse({ tasks: [] });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/schedules`) {
+        return jsonResponse({ schedules: [], usedToday: 0, dailyLimit: 3 });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/watches` && method === "GET") {
+        return jsonResponse({
+          watches: watchList,
+          limits: { maxActive: 1, minIntervalMinutes: 1440 },
+          activeCount: watchList.filter((w) => w.enabled).length,
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/watches` && method === "POST") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        createdBodies.push(body);
+        const created = {
+          id: "00000000-0000-4000-8000-000000000099",
+          title: body.title,
+          what: body.what,
+          sourceKind: "github_releases",
+          sourceUrl: "https://github.com/NousResearch/hermes-agent/releases",
+          sourceLabel: "Release notes",
+          compareUrl: "https://github.com/ashneil12/hivra/blob/canary/pin.txt",
+          compareLabel: "Hivra pin",
+          pingCriteria: body.pingCriteria,
+          originSessionId: body.originSessionId ?? null,
+          channel: body.channel ?? "web",
+          intervalMinutes: 1440,
+          enabled: true,
+          nextRunAt: now + 86_400_000,
+          lastCheckedAt: now - 5 * 60_000,
+          lastOutcome: "pinged",
+          lastOutcomeReason: "Hermes v0.9.1 is newer than Hivra pin v0.9.0",
+          lastPingedAt: now - 5 * 60_000,
+          lastPingReason: "Hermes v0.9.1 is newer than Hivra pin v0.9.0",
+          lastPingLinks: [
+            { label: "Release notes", url: "https://github.com/NousResearch/hermes-agent/releases/tag/v0.9.1" },
+            { label: "Hivra pin", url: "https://github.com/ashneil12/hivra/blob/canary/pin.txt" },
+          ],
+          recentChecks: [
+            {
+              checkedAt: now - 5 * 60_000,
+              outcome: "pinged",
+              changed: true,
+              reason: "Hermes v0.9.1 is newer than Hivra pin v0.9.0",
+            },
+          ],
+          createdAt: "2026-12-04T10:00:00Z",
+          updatedAt: "2026-12-04T10:00:00Z",
+        };
+        watchList.splice(0, watchList.length, created);
+        return jsonResponse({ watch: created }, 201);
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/watches/00000000-0000-4000-8000-000000000099/check` && method === "POST") {
+        checkCount += 1;
+        return jsonResponse({ outcome: "unchanged", changed: false, pinged: false, reason: "No change since last check." });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/watches/00000000-0000-4000-8000-000000000099` && method === "PATCH") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        patchedBodies.push(body);
+        if (watchList[0]) watchList[0] = { ...watchList[0], enabled: body.enabled };
+        return jsonResponse({ watch: watchList[0] });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/sessions/${SESSION_ID}`) {
+        return jsonResponse({
+          messages: [
+            {
+              id: 1,
+              role: "assistant",
+              content: "Want me to watch Hermes releases and tell you when Hivra needs an update?",
+              bubbles: ["Want me to watch Hermes releases and tell you when Hivra needs an update?"],
+              actions: [
+                {
+                  type: "suggest_watch",
+                  title: "Hermes releases vs Hivra pin",
+                  what: "Watch Hermes releases against Hivra pin",
+                  sourceUrl: "https://github.com/NousResearch/hermes-agent/releases",
+                  sourceLabel: "Release notes",
+                  compareUrl: "https://github.com/ashneil12/hivra/blob/canary/pin.txt",
+                  compareLabel: "Hivra pin",
+                  pingCriteria: "Only ping if Hermes shipped a newer release than Hivra pins",
+                  intervalMinutes: 1440,
+                  reason: "Checks daily and only speaks when Hivra needs an update.",
+                },
+              ],
+            },
+          ],
+        });
+      }
+      if (url.includes("/api/composio/")) {
+        return jsonResponse({ configured: false, hasKey: false, keyPreview: null, connectedApps: [], items: [] });
+      }
+      if (url.includes("/api/pwa/push/config")) {
+        return jsonResponse({ success: true, data: { enabled: false, subscribedCount: 0, endpoints: [] } });
+      }
+      return jsonResponse({});
+    }) as unknown as typeof fetch;
+
+    render(<LiteAgentApp />);
+    expect(await screen.findByText("Hermes releases vs Hivra pin")).toBeInTheDocument();
+    expect(screen.getByText(/Checks daily · only pings on change/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /^Start watching$/i }));
+    await waitFor(() => expect(createdBodies).toHaveLength(1));
+    expect(createdBodies[0].originSessionId).toBe(SESSION_ID);
+
+    const manageBtn = await screen.findByRole("button", { name: /Watching · Manage/i });
+    fireEvent.click(manageBtn);
+
+    expect(await screen.findByText(/Nothing urgent to interrupt you about today\./i)).toBeInTheDocument();
+    expect(screen.getByText("1 / 1 daily")).toBeInTheDocument();
+    expect(screen.getByText(/Why I pinged/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/Hermes v0\.9\.1 is newer than Hivra pin v0\.9\.0/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText(/Check history \(1\)/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Check now: Hermes releases vs Hivra pin/i }));
+    await waitFor(() => expect(checkCount).toBe(1));
+    expect(await screen.findByText(/No change since last check\./i)).toBeInTheDocument();
+
+    const pauseBtn = screen.getByRole("button", { name: /Pause Hermes releases vs Hivra pin/i });
+    await waitFor(() => expect(pauseBtn).not.toBeDisabled());
+    fireEvent.click(pauseBtn);
+    await waitFor(() => expect(patchedBodies).toContainEqual({ enabled: false }));
+  });
+
+  it("shows Paused · Manage for paused suggested watches, blocks unsafe javascript: links, and surfaces watch check errors as alerts", async () => {
+    const pausedWatch = {
+      id: "watch-2",
+      title: "Paused watch",
+      what: "Watch releases",
+      sourceKind: "github_releases",
+      sourceUrl: "https://github.com/NousResearch/hermes-agent/releases",
+      sourceLabel: "Release notes",
+      compareUrl: null,
+      compareLabel: null,
+      pingCriteria: "Ping on change",
+      intervalMinutes: 1440,
+      channel: "web",
+      originSessionId: SESSION_ID,
+      enabled: false,
+      lastCheckedAt: Date.now() - 10 * 60_000,
+      lastOutcome: "pinged",
+      lastOutcomeReason: "Found update",
+      lastPingedAt: Date.now() - 10 * 60_000,
+      lastPingReason: "New release shipped",
+      lastPingLinks: [
+        { label: "Safe link", url: "https://github.com/NousResearch/hermes-agent/releases" },
+        { label: "Bad XSS link", url: "javascript:alert(1)" },
+      ],
+      nextRunAt: Date.now() + 86_400_000,
+      createdAt: Date.now() - 86_400_000,
+      recentChecks: [],
+    };
+
+    const agentFixture = {
+      id: AGENT_ID,
+      name: "Pip",
+      persona: "Helpful personal assistant.",
+      vibe: "default",
+      modelProvider: "managed",
+      preferredModel: "deepseek-v4-1-flash",
+      hasOwnKey: false,
+      webSearch: true,
+      proactiveMode: "on",
+      proactiveStatus: null,
+      sharedMemoryConnected: false,
+      sessions: [{ id: SESSION_ID, title: "Paused watch thread", updatedAt: "2026-12-04T10:00:00Z" }],
+      channels: { telegramConnected: false, whatsappConnected: false, discordConnected: false, webhookConnected: false },
+      notes: [],
+    };
+
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url.endsWith("/api/lite-agents/me")) {
+        return jsonResponse({
+          agents: [{ id: AGENT_ID, name: "Pip", createdAt: "2026-12-02T00:00:00Z", avatarUrl: null }],
+          allowance: { day: "2026-12-04", used: 1, limit: 20 },
+          limits: { maxAgents: 1, maxSessions: 256 },
+          modelsConfigured: true,
+        });
+      }
+      if (url.endsWith("/api/lite-agents/models")) {
+        return jsonResponse({
+          managedDefaultModel: "deepseek-v4-1-flash",
+          managedModels: [{ id: "deepseek-v4-1-flash", label: "DeepSeek V4.1 Flash", recommended: true }],
+          codex: { connected: false, needsReconnect: false, defaultModel: "gpt-5.4", models: [] },
+        });
+      }
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}`)) {
+        return jsonResponse({ agent: agentFixture });
+      }
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}/tasks`)) {
+        return jsonResponse({ tasks: [] });
+      }
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}/schedules`)) {
+        return jsonResponse({ schedules: [], usedToday: 0, dailyLimit: 3 });
+      }
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}/watches`)) {
+        return jsonResponse({ watches: [pausedWatch], limits: { maxActive: 1, minIntervalMinutes: 1440 } });
+      }
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}/watches/watch-2/check`) && method === "POST") {
+        return jsonResponse({
+          outcome: "error",
+          changed: false,
+          pinged: false,
+          reason: "Watch probe failed (HTTP 502).",
+          watch: pausedWatch,
+        });
+      }
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}/sessions/${SESSION_ID}`)) {
+        return jsonResponse({
+          messages: [
+            {
+              id: 1,
+              role: "assistant",
+              content: "Want me to watch Hermes releases?",
+              bubbles: ["Want me to watch Hermes releases?"],
+              actions: [
+                {
+                  type: "suggest_watch",
+                  title: "Paused watch",
+                  what: "Watch releases",
+                  sourceUrl: "https://github.com/NousResearch/hermes-agent/releases",
+                  sourceLabel: "Release notes",
+                  pingCriteria: "Ping on change",
+                  intervalMinutes: 1440,
+                },
+              ],
+            },
+          ],
+        });
+      }
+      if (url.includes("/api/composio/")) {
+        return jsonResponse({ configured: false, hasKey: false, keyPreview: null, connectedApps: [], items: [] });
+      }
+      if (url.includes("/api/pwa/push/config")) {
+        return jsonResponse({ success: true, data: { enabled: false, subscribedCount: 0, endpoints: [] } });
+      }
+      return jsonResponse({});
+    }) as unknown as typeof fetch;
+
+    render(<LiteAgentApp />);
+    const pausedManageBtn = await screen.findByRole("button", { name: /Paused · Manage/i });
+    fireEvent.click(pausedManageBtn);
+
+    expect(await screen.findByRole("link", { name: "Safe link" })).toHaveAttribute(
+      "href",
+      "https://github.com/NousResearch/hermes-agent/releases",
+    );
+    expect(screen.queryByRole("link", { name: "Bad XSS link" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Check now: Paused watch/i }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Watch probe failed (HTTP 502).");
+  });
 });
