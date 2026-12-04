@@ -34,6 +34,7 @@ import {
 } from "@/lib/services/hetzner-instance-builders";
 import type { AutoUpdateConfig } from "@/lib/instance-settings";
 import { resolveProviderBaseUrl } from "@/lib/services/provider-config";
+import type { RuntimeCustomService } from "@/lib/custom-services";
 import {
   buildWebUIBootstrapScript,
   buildWebUIProvisioningArtifacts,
@@ -149,6 +150,7 @@ export async function provisionHetznerInstance(params: {
   unconfigured?: boolean;
   /** Agent image override (e.g. operatoros-agent:stable for Operator OS). */
   webuiAgentImage?: string;
+  customServices?: RuntimeCustomService[];
 }): Promise<ProvisionResult> {
   if (params.hostId && !params.hostIp) {
     const msg =
@@ -280,6 +282,9 @@ export async function provisionHetznerInstance(params: {
       // Agent image override (e.g. operatoros-agent:stable for Operator OS).
       // Passed as 'agentImage' which resolveWebUIAgentImage checks FIRST.
       agentImage: params.webuiAgentImage,
+      ...(params.customServices && params.customServices.length > 0
+        ? { customServices: params.customServices }
+        : {}),
     };
     log.info("seeding WebUI default model from dashboard deployment selection", {
       source: LOG_SOURCE,

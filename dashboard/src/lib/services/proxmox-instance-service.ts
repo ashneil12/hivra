@@ -20,6 +20,7 @@ import {
 } from "@/lib/services/proxmox-gateway-caddy-site";
 import { buildIdleGatedUpdateProvisioningScript } from "@/lib/services/idle-gated-update-builder";
 import { resolveRamBurst } from "@/lib/services/ram-burst";
+import type { RuntimeCustomService } from "@/lib/custom-services";
 import {
   buildWebUIBootstrapScript,
   buildWebUIProvisioningArtifacts,
@@ -1975,6 +1976,7 @@ export async function provisionProxmoxInstance(params: {
   unconfigured?: boolean;
   /** Agent image override (e.g. operatoros-agent:stable for Operator OS). */
   webuiAgentImage?: string;
+  customServices?: RuntimeCustomService[];
 }, deps: ProvisionDeps = {}): Promise<ProxmoxProvisionResult> {
   const hostEnv = resolveProxmoxHostEnv(deps.hostConfig, deps.env ?? process.env);
   const target = resolveProxmoxTargetConfigurationUnlessHostResolved(hostEnv);
@@ -2240,6 +2242,9 @@ export async function provisionProxmoxInstance(params: {
       // selected Operator OS). Passed as 'agentImage' which resolveWebUIAgentImage
       // checks FIRST — overriding all env-var fallbacks.
       agentImage: params.webuiAgentImage,
+      ...(params.customServices && params.customServices.length > 0
+        ? { customServices: params.customServices }
+        : {}),
     };
     log.info("seeding WebUI default model from dashboard deployment selection", {
       source: LOG_SOURCE,

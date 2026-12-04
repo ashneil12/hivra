@@ -2,6 +2,7 @@ import { SettingsValidationError } from "@/lib/api-errors";
 import { decryptApiKey, encryptApiKey } from "@/lib/crypto";
 import type { AgentSettings, HonchoSettings } from "@/lib/services/hetzner-instance-service";
 import { normalizeModelValue } from "@/lib/models";
+import { getPublicCustomServices } from "@/lib/custom-services";
 import { getPublicTailscaleConfig, type TailscaleConfig } from "@/lib/private-access/tailscale";
 import { checkOutboundUrlSafety } from "@/lib/url-safety";
 
@@ -759,6 +760,11 @@ export function getPublicInstanceConfig(config: Record<string, unknown> | undefi
   const agentSettings = resolveStoredAgentSettings(stored);
   const memorySystem = resolveStoredMemorySystem(stored);
   const publicTailscaleConfig = getPublicTailscaleConfig(stored.privateAccess?.tailscale);
+  const rawCustomServices = (stored as Record<string, unknown>).customServices;
+  const hasCustomServicesField = rawCustomServices !== undefined;
+  const publicCustomServices = Array.isArray(rawCustomServices)
+    ? getPublicCustomServices(stored as Record<string, unknown>)
+    : undefined;
 
   // Build a public-safe (no plaintext secrets) memory system config with has* flags
   let publicMemorySystem: MemorySystemConfig | undefined;
@@ -828,6 +834,7 @@ export function getPublicInstanceConfig(config: Record<string, unknown> | undefi
       daytonaApiKeyEncrypted: undefined,
     },
     ...(publicMemorySystem ? { memorySystem: publicMemorySystem } : {}),
+    ...(hasCustomServicesField ? { customServices: publicCustomServices } : {}),
     ...(publicTailscaleConfig
       ? {
           privateAccess: {

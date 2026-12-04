@@ -48,7 +48,22 @@ export function buildProxmoxGatewayCaddySite(params: {
 
   const cors = params.dashboardOrigin
     ? `
-  @options method OPTIONS
+  @customServicesPath path /services /services/*
+  handle @customServicesPath {
+    reverse_proxy ${params.privateIp}:80 {
+      header_up -Sec-WebSocket-Extensions
+      flush_interval -1
+      transport http {
+        response_header_timeout 0s
+        read_timeout 0s
+      }
+    }
+  }
+
+  @options {
+    method OPTIONS
+    not path /services /services/*
+  }
   handle @options {
     header Access-Control-Allow-Origin "${params.dashboardOrigin}"
     header Access-Control-Allow-Methods "GET, POST, OPTIONS"

@@ -28,6 +28,7 @@ import type { NousVaultBundle } from "@/lib/nous-oauth";
 import { sshExec } from "@/lib/hetzner/ssh";
 import { redactSensitiveCommandOutput } from "@/lib/command-output-redaction";
 import { decryptApiKey } from "@/lib/crypto";
+import { getRuntimeCustomServices, getStoredCustomServices } from "@/lib/custom-services";
 import {
   isCodexAuthProvider,
   isNousAuthProvider,
@@ -531,6 +532,7 @@ export async function applyLiveUpdate(
     const wantBrowserSidecar = runtimeAgentSettings.browserSidecarEnabled !== false;
     const browserSidecarDeploymentGateEnabled = isBrowserSidecarDeploymentGateEnabled();
     let browserSidecarEnabled = false;
+    let proTierCheck: Awaited<ReturnType<typeof isProTierUser>> | null = null;
     // RAM floor: never schedule the ~1.3 GB sidecar onto a box whose budget is
     // KNOWN too small (defense-in-depth against a stale/mis-set ram_limit). A
     // missing ram_limit is treated as unknown → allowed; the sidecar entrypoint
@@ -540,7 +542,8 @@ export async function applyLiveUpdate(
       instance.ram_limit
     );
     if (wantBrowserSidecar && browserSidecarDeploymentGateEnabled) {
-      const tierCheck = await isProTierUser(instance.user_id);
+      proTierCheck = await isProTierUser(instance.user_id);
+      const tierCheck = proTierCheck;
       browserSidecarEnabled = tierCheck.ok && browserSidecarRamSufficient;
       if (!tierCheck.ok && browserSidecarExplicitOptIn) {
         log.info("browser-sidecar disabled at deploy time: tier no longer qualifies", {
@@ -568,6 +571,15 @@ export async function applyLiveUpdate(
         userId: instance.user_id,
         envVar: BROWSER_SIDECAR_DEPLOY_ENABLED_ENV,
       });
+    }
+
+    const storedCustomServices = getStoredCustomServices(instance.config);
+    let customServices = undefined;
+    if (storedCustomServices.length > 0) {
+      const tierCheck = proTierCheck ?? (await isProTierUser(instance.user_id));
+      if (tierCheck.ok) {
+        customServices = getRuntimeCustomServices(instance.config);
+      }
     }
 
     const webUIParams = {
@@ -618,6 +630,7 @@ export async function applyLiveUpdate(
       bankr: bankrAgentConfig,
       ...(bankrRuntimeReconcile ? { bankrRuntimeReconcile } : {}),
       browserSidecarEnabled,
+      ...(customServices && customServices.length > 0 ? { customServices } : {}),
       // Docker-socket access is root-equivalent. A persisted Proxmox guest or
       // a direct, non-host-attached Hetzner server proves this runtime is in a
       // customer-dedicated VM. Shared-host/legacy rows fail closed even when

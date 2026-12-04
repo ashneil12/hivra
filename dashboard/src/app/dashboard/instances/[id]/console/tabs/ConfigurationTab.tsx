@@ -8,6 +8,7 @@ import { clientLog } from '@/lib/client/logger';
 import { openWebuiWorkspaceInNewTab } from '@/lib/webui-open-new-tab';
 
 import { ConfigurationDangerZone, isDeleteConfirmationMatch, type DeleteReason } from "./ConfigurationDangerZone";
+import { ConfigurationCustomServicesPanel } from './ConfigurationCustomServicesPanel';
 import { ConfigurationTailscalePanel } from './ConfigurationTailscalePanel';
 import { ConnectDesktopButton } from '@/components/instances/ConnectDesktopButton';
 import styles from '../console.module.css';
@@ -534,6 +535,8 @@ export default function ConfigurationTab({ instanceId }: { instanceId: string })
         initialConfig={initialTailscaleConfig}
         isSharedHost={isSharedHost}
       />
+
+      <ConfigurationCustomServicesPanel instanceId={instanceId} />
 
       <div className="interrogation-box" style={{ padding: CARD_PADDING }} data-testid="advanced-cloud-access-card">
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: '1rem' }}>

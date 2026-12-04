@@ -25,6 +25,7 @@ const TAILSCALE_AUTH_KEY_PATTERN = /\btskey-auth-[A-Za-z0-9_-]+\b/gi;
 // Managed-Venice proxy keys (hven_live_* / hven_test_*) bill the user's wallet — redact
 // the value wherever it appears, since they ride the provisioner env into command output.
 const MANAGED_VENICE_KEY_PATTERN = /\bhven_(?:live|test)_[A-Za-z0-9_-]+\b/gi;
+const CUSTOM_SERVICE_TOKEN_PATTERN = /\bhsvc_[A-Za-z0-9_-]{16,}\b/g;
 // Bankr keys (bk_usr_*, bk_ptr_*, bk_agent_*) move money for a user's wallet. The
 // key is redacted on its own as well as inside an assignment, because it can
 // appear in command output with no name in front of it.
@@ -46,6 +47,7 @@ export function redactSensitiveCommandOutput(raw: string, maxLength = 300): stri
     .replace(BEARER_SECRET_PATTERN, '$1[REDACTED]')
     .replace(TAILSCALE_AUTH_KEY_PATTERN, '[REDACTED]')
     .replace(MANAGED_VENICE_KEY_PATTERN, '[REDACTED]')
+    .replace(CUSTOM_SERVICE_TOKEN_PATTERN, '[REDACTED]')
     .replace(BANKR_KEY_PATTERN, '[REDACTED]')
     .replace(ACTIVITY_COLLECTOR_TOKEN_PATTERN, '[REDACTED]')
     .replace(GENERIC_SECRET_LIKE_PATTERN, '[REDACTED]');
