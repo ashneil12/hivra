@@ -392,8 +392,10 @@ type ManagerConfig struct {
 }
 
 type Manager struct {
-	mu         sync.RWMutex
-	persistMu  sync.Mutex
+	mu           sync.RWMutex
+	persistMu    sync.Mutex
+	persistTimer *time.Timer
+	persistDirty bool
 	cfg        ManagerConfig
 	sessions   []*Session
 	clients    map[string]ClientInfo
@@ -1636,6 +1638,37 @@ func (m *Manager) persistState() {
 	if m.cfg.StatePath == "" {
 		return
 	}
+	m.persistMu.Lock()
+	m.persistDirty = true
+	if m.persistTimer == nil {
+		m.persistTimer = time.AfterFunc(100*time.Millisecond, func() {
+			m.FlushState()
+		})
+	}
+	m.persistMu.Unlock()
+}
+
+// FlushState immediately persists any pending state changes to disk.
+func (m *Manager) FlushState() {
+	if m.cfg.StatePath == "" {
+		return
+	}
+	m.persistMu.Lock()
+	if m.persistTimer != nil {
+		m.persistTimer.Stop()
+		m.persistTimer = nil
+	}
+	if !m.persistDirty {
+		m.persistMu.Unlock()
+		return
+	}
+	m.persistDirty = false
+	m.persistMu.Unlock()
+
+	m.writeStateNow()
+}
+
+func (m *Manager) writeStateNow() {
 	m.mu.RLock()
 	st := persistedState{
 		Version: 1,
@@ -1669,7 +1702,7 @@ func (m *Manager) persistState() {
 	defer m.persistMu.Unlock()
 	dir := filepath.Dir(m.cfg.StatePath)
 	_ = os.MkdirAll(dir, 0o700)
-	data, err := json.MarshalIndent(st, "", "  ")
+	data, err := json.Marshal(st)
 	if err != nil {
 		return
 	}

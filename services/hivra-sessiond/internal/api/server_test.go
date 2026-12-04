@@ -86,12 +86,17 @@ func TestUnixSocketAPIAndSelfDocumentation(t *testing.T) {
 	resMap := cr.Result.(map[string]any)
 	blkID := resMap["block_id"].(string)
 
-	waitBody, _ := json.Marshal(CallRequest{Method: "block.wait", Params: map[string]any{"block_id": blkID}})
+	waitBody, _ := json.Marshal(CallRequest{Method: "block.wait", Params: map[string]any{"block_id": blkID, "capture_lines": 50}})
 	wResp, err := client.Post("http://hivra/v1/api/call", "application/json", bytes.NewReader(waitBody))
 	if err != nil || wResp.StatusCode != 200 {
 		t.Fatalf("block.wait failed: %v", err)
 	}
+	var waitCR CallResponse
+	_ = json.NewDecoder(wResp.Body).Decode(&waitCR)
 	wResp.Body.Close()
+	if !strings.Contains(waitCR.Result.(map[string]any)["output"].(string), "HIVRA_API_OK") {
+		t.Fatalf("expected HIVRA_API_OK in 1-RPC block.wait output, got %v", waitCR.Result)
+	}
 
 	capBody, _ := json.Marshal(CallRequest{Method: "block.capture", Params: map[string]any{"block_id": blkID, "trim": true}})
 	cResp, err := client.Post("http://hivra/v1/api/call", "application/json", bytes.NewReader(capBody))

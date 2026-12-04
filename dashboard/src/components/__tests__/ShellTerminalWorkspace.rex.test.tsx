@@ -265,4 +265,32 @@ describe("ShellTerminalWorkspace Rex-class UX (OSC 7501, Inbox, Palette, Nav, Fi
     fireEvent.keyDown(input, { key: "Enter" });
     expect(onSelectAction).toHaveBeenCalledWith(expect.objectContaining({ name: "a2" }));
   });
+
+  it("cycles between terminal tabs using Cmd+Shift+] and Cmd+Shift+[", async () => {
+    window.localStorage.setItem(
+      getTerminalWorkspaceStorageKey("inst_cycle"),
+      JSON.stringify({
+        panelHeight: 280,
+        terminalCounter: 2,
+        activeTabId: "tab_1",
+        tabs: [
+          { id: "tab_1", title: "One", status: "active" },
+          { id: "tab_2", title: "Two", status: "idle" },
+        ],
+      })
+    );
+
+    render(<ShellTerminalWorkspace instanceId="inst_cycle" isActive />);
+    const ws = screen.getByTestId("shell-terminal-workspace");
+
+    fireEvent.keyDown(ws, { key: "}", metaKey: true, shiftKey: true });
+    await waitFor(() => {
+      expect(screen.getByTestId("shell-terminal-tab-tab_2")).toHaveAttribute("data-active", "true");
+    });
+
+    fireEvent.keyDown(ws, { key: "{", metaKey: true, shiftKey: true });
+    await waitFor(() => {
+      expect(screen.getByTestId("shell-terminal-tab-tab_1")).toHaveAttribute("data-active", "true");
+    });
+  });
 });

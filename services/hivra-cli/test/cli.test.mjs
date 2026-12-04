@@ -1977,7 +1977,26 @@ test("hivra_session_manage action='wait' blocks once and returns exit_code + out
     assert.equal(payload.exit_code, 0);
     assert.equal(payload.output, "build-finished-ok");
     assert.deepEqual(calls.map((c) => c.method), ["block.wait", "block.capture"]);
-    assert.equal(calls[1].params.lines, 80);
+    assert.equal(calls[0].params.capture_lines, 80);
+
+    // Single-RPC fast path when daemon returns output directly from block.wait
+    const fastCalls = [];
+    const fastBridge = {
+      ...mockBridge,
+      callSessionApi: async (method, params) => {
+        fastCalls.push({ method, params });
+        return { block_id: "blk_8", exit_code: 0, output: "one-rpc-wait-ok" };
+      },
+    };
+    const fastRes = await handleMcpMessage(
+      { jsonrpc: "2.0", id: 10, method: "tools/call", params: { name: "hivra_session_manage", arguments: { action: "wait", target: "blk_8", lines: 40 } } },
+      { cliDir: dir, homeDir: dir, sessionBridge: fastBridge },
+    );
+    const fastPayload = JSON.parse(fastRes.result.content[0].text);
+    assert.equal(fastPayload.exit_code, 0);
+    assert.equal(fastPayload.output, "one-rpc-wait-ok");
+    assert.deepEqual(fastCalls.map((c) => c.method), ["block.wait"]);
+    assert.equal(fastCalls[0].params.capture_lines, 40);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

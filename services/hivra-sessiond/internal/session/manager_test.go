@@ -3,6 +3,7 @@ package session
 import (
 	"encoding/base64"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -172,5 +173,30 @@ func TestConcurrentMutationsAndSinglePassRunAction(t *testing.T) {
 		if out != "{{b}}:SECRET" {
 			t.Fatalf("expected single-pass output {{b}}:SECRET, got %q", out)
 		}
+	}
+}
+
+func TestManagerDebouncedPersistAndFlush(t *testing.T) {
+	dir := t.TempDir()
+	stateFile := filepath.Join(dir, "state.json")
+	mgr := NewManager(ManagerConfig{StatePath: stateFile})
+
+	view, _, err := mgr.CreateSession(SpawnOptions{
+		Label:   "burst-a",
+		Command: []string{"/bin/sh", "-c", "sleep 0.1"},
+		Shell:   "none",
+	})
+	if err != nil {
+		t.Fatalf("CreateSession failed: %v", err)
+	}
+	_, _ = mgr.RenameSession(view.SessionID, "burst-renamed")
+	mgr.FlushState()
+
+	raw, err := os.ReadFile(stateFile)
+	if err != nil {
+		t.Fatalf("expected flushed state file at %s: %v", stateFile, err)
+	}
+	if !strings.Contains(string(raw), "burst-renamed") {
+		t.Fatalf("expected flushed state to contain burst-renamed, got %s", string(raw))
 	}
 }
