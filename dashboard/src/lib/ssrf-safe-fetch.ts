@@ -115,15 +115,19 @@ type RequestInitWithDispatcher = RequestInit & { dispatcher?: Agent };
 export async function ssrfSafeFetch(
   url: string,
   options: RequestInit = {},
+  policy?: { allowPrivateNetwork?: boolean },
 ): Promise<Response> {
-  return fetch(url, {
+  const reqOptions: RequestInitWithDispatcher = {
     // A redirect would hand the request to a host that nobody validated with
     // checkOutboundUrlSafety, so redirects are not followed unless a caller asks
     // for it (every caller today passes "manual" itself).
     redirect: "manual",
     ...(options as RequestInitWithDispatcher),
-    dispatcher: (options as RequestInitWithDispatcher).dispatcher ?? ssrfSafeAgent,
-  } as RequestInitWithDispatcher);
+  };
+  if (!policy?.allowPrivateNetwork) {
+    reqOptions.dispatcher = reqOptions.dispatcher ?? ssrfSafeAgent;
+  }
+  return fetch(url, reqOptions);
 }
 
 export async function directSslipSafeFetch(url: string, options: RequestInit = {}): Promise<Response> {

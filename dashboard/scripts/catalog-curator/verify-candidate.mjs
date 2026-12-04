@@ -49,8 +49,7 @@ export function extractFirstPartyAssetPath(html, currentPath = "/") {
   ];
   for (const m of tagMatches) {
     const raw = (m[1] ?? "").trim();
-    if (!raw || raw.startsWith("data:") || raw.startsWith("javascript:") || raw.startsWith("//")) continue;
-    if (/^https?:\/\//i.test(raw)) continue;
+    if (!raw || raw.startsWith("//") || /^[a-z][a-z0-9+.-]*:/i.test(raw)) continue;
     try {
       const resolved = new URL(raw, `http://${GATEWAY_PUBLIC_HOST}${currentPath}`);
       if (resolved.hostname === GATEWAY_PUBLIC_HOST) {
@@ -61,6 +60,38 @@ export function extractFirstPartyAssetPath(html, currentPath = "/") {
     }
   }
   return null;
+}
+
+function stripHtmlTagBlocks(html, tagNames) {
+  let current = html;
+  for (const tag of tagNames) {
+    const openNeedle = `<${tag}`;
+    const closeNeedle = `</${tag}`;
+    const lower = current.toLowerCase();
+    let out = "";
+    let pos = 0;
+    while (pos < current.length) {
+      const start = lower.indexOf(openNeedle, pos);
+      if (start === -1) {
+        out += current.slice(pos);
+        break;
+      }
+      const afterOpen = lower[start + openNeedle.length];
+      if (afterOpen && !/[\s/>]/.test(afterOpen)) {
+        out += current.slice(pos, start + openNeedle.length);
+        pos = start + openNeedle.length;
+        continue;
+      }
+      out += current.slice(pos, start) + " ";
+      const closeStart = lower.indexOf(closeNeedle, start + openNeedle.length);
+      if (closeStart === -1) break;
+      const closeEnd = lower.indexOf(">", closeStart + closeNeedle.length);
+      if (closeEnd === -1) break;
+      pos = closeEnd + 1;
+    }
+    current = out;
+  }
+  return current;
 }
 
 export function evaluateUiQuality(body, contentType = "") {
@@ -74,9 +105,7 @@ export function evaluateUiQuality(body, contentType = "") {
   }
   // Strip script/style blocks before checking visible error signatures so JS
   // bundles containing error strings do not cause false positives.
-  const visible = isHtml
-    ? text.replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<style[\s\S]*?<\/style>/gi, " ")
-    : text;
+  const visible = isHtml ? stripHtmlTagBlocks(text, ["script", "style"]) : text;
   for (const { label, re } of FATAL_BODY_PATTERNS) {
     if (re.test(visible)) {
       return { ok: false, reason: `disguised error page (${label})` };

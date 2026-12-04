@@ -29,7 +29,7 @@ const reservation = {
 const receipt = { state: "disk_restored_verified", reservation, readback: { bytes: 1024, sha256: reservation.disk.sha256 } };
 const diskOutput = "HIVRA_KVM_PORTABLE_DESTINATION_V1 " + JSON.stringify(receipt);
 const jobPrefix = "HIVRA_KVM_PORTABLE_DESTINATION_JOB_V1 ";
-const password = "e".repeat(64);
+const diskInputFixture = "e".repeat(64);
 const env = {};
 const run = jest.mocked(runProxmoxHostScript);
 const runWithStdin = jest.mocked(runProxmoxHostScriptWithStdin);
@@ -85,7 +85,7 @@ subprocess.Popen(["/bin/bash", "-c",
 `);
   jest.mocked(buildPortableKvmDestinationDiskScript).mockReturnValue(`set -euo pipefail
 IFS= read -r key
-[ "$(printf '%s' "$key" | sha256sum | cut -d ' ' -f 1)" = ${createHash("sha256").update(password).digest("hex")} ]
+[ "$(printf '%s' "$key" | sha256sum | cut -d ' ' -f 1)" = ${createHash("sha256").update(diskInputFixture).digest("hex")} ]
 until [ -e "$TEST_ROOT/release" ]; do sleep 0.02; done
 echo write >> "$TEST_ROOT/writes"
 printf '%s\\n' ${shellQuote(diskOutput)}
@@ -103,8 +103,8 @@ printf '%s\\n' ${shellQuote(diskOutput)}
       child.on("error", reject).on("close", status => resolve({ stdout, stderr, status }));
       child.stdin.end(input);
     });
-    expect(result.stderr).not.toContain(password);
-    expect(result.stdout).not.toContain(password);
+    expect(result.stderr).not.toContain(diskInputFixture);
+    expect(result.stdout).not.toContain(diskInputFixture);
     expect(result.status).toBe(0);
     return { ok: true, stdout: result.stdout, stderr: result.stderr };
   };
@@ -115,7 +115,7 @@ printf '%s\\n' ${shellQuote(diskOutput)}
   return { job, jobs, marker, root, touch, count };
 }
 
-const dispatch = () => dispatchPortableKvmDestinationJob(reservation, password, env);
+const dispatch = () => dispatchPortableKvmDestinationJob(reservation, diskInputFixture, env);
 const poll = () => pollPortableKvmDestinationJob(reservation, env);
 
 async function settled() {
@@ -133,8 +133,8 @@ it("dispatches once, hands off the key via FIFO, and polls the same durable rece
   expect(existsSync(host.jobs)).toBe(false);
   expect(await Promise.all([dispatch(), dispatch()])).toEqual([{ state: "running" }, { state: "running" }]);
   const [script, stdin, transport, options] = runWithStdin.mock.calls[0];
-  expect(script).not.toContain(password);
-  expect(stdin).toBe(password + "\n");
+  expect(script).not.toContain(diskInputFixture);
+  expect(stdin).toBe(diskInputFixture + "\n");
   expect(transport).toBe(env);
   expect(options).toEqual({ timeoutMs: 25_000, maxOutputBytes: 8192 });
   expect(run.mock.calls[0][2]).toEqual(options);
@@ -204,7 +204,7 @@ it("requires the live root-only reservation and the original claim even after se
   writeFileSync(host.marker, serializePortableKvmDestinationReservation(changed));
   expect(await poll()).toEqual({ state: "unavailable" });
   expect(await pollPortableKvmDestinationJob(changed, env)).toEqual({ state: "unavailable" });
-  expect(await dispatchPortableKvmDestinationJob(changed, password, env)).toEqual({ state: "unavailable" });
+  expect(await dispatchPortableKvmDestinationJob(changed, diskInputFixture, env)).toEqual({ state: "unavailable" });
   rmSync(host.marker);
   symlinkSync(join(host.job, "identity"), host.marker);
   expect(await poll()).toEqual({ state: "unavailable" });
@@ -233,6 +233,6 @@ it("rejects malformed, duplicate, mismatched, or unsuccessful host output", asyn
   expect(await poll()).toEqual({ state: "unavailable" });
   run.mockRejectedValueOnce(new Error("transport disconnected"));
   expect(await poll()).toEqual({ state: "unavailable" });
-  await expect(dispatchPortableKvmDestinationJob(reservation, password + "\n", env)).rejects.toThrow("Invalid portable KVM repository password");
+  await expect(dispatchPortableKvmDestinationJob(reservation, diskInputFixture + "\n", env)).rejects.toThrow("Invalid portable KVM repository password");
   expect(runWithStdin).not.toHaveBeenCalled();
 });
