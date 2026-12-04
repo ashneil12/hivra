@@ -78,7 +78,7 @@ describe('ConfigurationCustomServicesPanel', () => {
       startCommand: 'python3 server.py',
       workingDir: '/workspace/services/task-sync',
       enabled: true,
-      tokenPrefix: 'hsvc_1234567',
+      tokenPrefix: 'hsvc_aaaaaaa',
       endpointUrl: 'https://mybox.hermesos.cloud/services/task-sync',
       createdAt: '2026-12-04T00:00:00Z',
       updatedAt: '2026-12-04T00:00:00Z',
