@@ -57,7 +57,10 @@ describe("private deterministic first-boot recipe", () => {
     expect(JSON.stringify(config.runcmd)).not.toContain(input.token);
     expect(text).not.toContain("PRIVATE KEY");
     expect(text).not.toContain(input.currentBinding.userId);
-    expect(fileContent(config,"/etc/ssh/sshd_config.d/00-hivra-bootstrap.conf")).toContain("PermitRootLogin no\n");
+    const bootstrapSshd = fileContent(config,"/etc/ssh/sshd_config.d/00-hivra-bootstrap.conf");
+    expect(bootstrapSshd).toContain("PermitRootLogin no\n");
+    expect(bootstrapSshd).toContain("Ciphers aes256-gcm@openssh.com,chacha20-poly1305@openssh.com,aes128-gcm@openssh.com,aes256-ctr,aes128-ctr\n");
+    expect(bootstrapSshd).toContain("MACs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com,umac-128-etm@openssh.com\n");
   });
   it("stays far under the user_data limit for the longest valid input, so its own check is only a backstop", async () => {
     // Only the origin varies in length (at most 253 characters). The token,

@@ -217,6 +217,9 @@ describe("proxmox-host-perimeter-guard.sh", () => {
       "PermitRootLogin prohibit-password",
       "MaxAuthTries 3",
       "X11Forwarding no",
+      "KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com",
+      "Ciphers aes256-gcm@openssh.com,chacha20-poly1305@openssh.com,aes128-gcm@openssh.com,aes256-ctr,aes128-ctr",
+      "MACs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com,umac-128-etm@openssh.com",
     ]) {
       expect(dropin).toContain(directive);
     }
@@ -252,7 +255,12 @@ if [ "$*" = "-T" ]; then
       "kbdinteractiveauthentication no" \\
       "permitrootlogin without-password" \\
       "maxauthtries 3" \\
-      "x11forwarding no"
+      "x11forwarding no" \\
+      "kexalgorithms mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com" \\
+      "ciphers aes256-gcm@openssh.com,chacha20-poly1305@openssh.com,aes128-gcm@openssh.com,aes256-ctr,aes128-ctr" \\
+      "macs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com,umac-128-etm@openssh.com"
+elif [ "$*" = "-Q kex" ]; then
+  printf '%s\n' "mlkem768x25519-sha256" "sntrup761x25519-sha512" "sntrup761x25519-sha512@openssh.com" "curve25519-sha256"
 fi
 `,
     );
@@ -267,6 +275,73 @@ fi
       PERIMETER_GUARD_SSHD_DROPIN: sshdDropin,
     });
     expect(output).toContain("done");
+  });
+
+  it("--check fails if sshd -T permits classical KEX downgrade or SHA-1 MACs", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "perimeter-guard-pq-check-"));
+    const binDir = path.join(dir, "bin");
+    mkdirSync(binDir);
+
+    const nftConf = path.join(dir, "nftables.conf");
+    writeFileSync(nftConf, INLINE_CHAIN_NFT);
+    runGuard(["--rewrite-nft-only", nftConf]);
+
+    const sshdDropin = path.join(dir, "00-hermes-hardening.conf");
+    runGuard(["--write-sshd-dropin-only", sshdDropin]);
+
+    const stub = (name: string, body: string) => {
+      const target = path.join(binDir, name);
+      writeFileSync(target, body);
+      chmodSync(target, 0o755);
+    };
+    stub("id", "#!/usr/bin/env bash\necho 0\n");
+    stub("nft", '#!/usr/bin/env bash\ncat "$PERIMETER_GUARD_NFT_CONF"\n');
+    stub(
+      "sshd",
+      `#!/usr/bin/env bash
+if [ "$*" = "-T" ]; then
+  printf '%s\n' \
+      "passwordauthentication no" \
+      "kbdinteractiveauthentication no" \
+      "permitrootlogin without-password" \
+      "maxauthtries 3" \
+      "x11forwarding no" \
+      "kexalgorithms mlkem768x25519-sha256,curve25519-sha256" \
+      "ciphers aes256-gcm@openssh.com,chacha20-poly1305@openssh.com,aes128-gcm@openssh.com,aes256-ctr,aes128-ctr" \
+      "macs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com,umac-128-etm@openssh.com"
+elif [ "$*" = "-Q kex" ]; then
+  printf '%s\n' "mlkem768x25519-sha256" "sntrup761x25519-sha512" "sntrup761x25519-sha512@openssh.com"
+fi
+`,
+    );
+
+    expect(() =>
+      runGuard(["--check"], {
+        PATH: `${binDir}:${process.env.PATH ?? ""}`,
+        PERIMETER_GUARD_NFT_CONF: nftConf,
+        PERIMETER_GUARD_SSHD_DROPIN: sshdDropin,
+      }),
+    ).toThrow();
+  });
+
+  it("selects sntrup761x25519-sha512@openssh.com on OpenSSH 9.x hosts without mlkem768", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "perimeter-guard-openssh9-"));
+    const binDir = path.join(dir, "bin");
+    mkdirSync(binDir);
+    const sshdStub = path.join(binDir, "sshd");
+    writeFileSync(
+      sshdStub,
+      '#!/usr/bin/env bash\nif [ "$*" = "-Q kex" ]; then printf "%s\n" "sntrup761x25519-sha512@openssh.com" "curve25519-sha256"; fi\n',
+    );
+    chmodSync(sshdStub, 0o755);
+
+    const target = path.join(dir, "00-hermes-hardening.conf");
+    runGuard(["--write-sshd-dropin-only", target], {
+      PATH: `${binDir}:${process.env.PATH ?? ""}`,
+    });
+    const dropin = readFileSync(target, "utf8");
+    expect(dropin).toContain("KexAlgorithms sntrup761x25519-sha512@openssh.com\n");
+    expect(dropin).not.toContain("mlkem768x25519-sha256");
   });
 
   describe("--rewrite-nft-only on an inline-chain host config", () => {

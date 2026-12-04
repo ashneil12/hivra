@@ -54,6 +54,36 @@ CADDY_CONFIG_DIR="${PERIMETER_GUARD_CADDY_DIR:-/etc/caddy}"
 ANTISPOOF_UNIT="${PERIMETER_GUARD_ANTISPOOF_UNIT:-hivra-vm-antispoof.service}"
 INGRESS_PIN_UNIT="${PERIMETER_GUARD_INGRESS_PIN_UNIT:-hivra-ingress-pins.service}"
 
+SSHD_PQ_KEX_DEFAULT="mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com"
+SSHD_CIPHERS="aes256-gcm@openssh.com,chacha20-poly1305@openssh.com,aes128-gcm@openssh.com,aes256-ctr,aes128-ctr"
+SSHD_MACS="hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com,umac-128-etm@openssh.com"
+
+select_pq_kex_algorithms() {
+  local available=""
+  if command -v sshd >/dev/null 2>&1; then
+    available="$(sshd -Q kex 2>/dev/null || true)"
+  fi
+  if [ -z "$available" ]; then
+    printf '%s
+' "$SSHD_PQ_KEX_DEFAULT"
+    return 0
+  fi
+  local selected="" alg
+  for alg in mlkem768x25519-sha256 sntrup761x25519-sha512 sntrup761x25519-sha512@openssh.com; do
+    if printf '%s
+' "$available" | grep -Fxq "$alg"; then
+      selected="${selected:+$selected,}$alg"
+    fi
+  done
+  if [ -z "$selected" ]; then
+    printf '%s
+' "$SSHD_PQ_KEX_DEFAULT"
+  else
+    printf '%s
+' "$selected"
+  fi
+}
+
 SSHD_DIRECTIVES=(
   "PasswordAuthentication no"
   "KbdInteractiveAuthentication no"
@@ -61,6 +91,8 @@ SSHD_DIRECTIVES=(
   "PermitRootLogin prohibit-password"
   "MaxAuthTries 3"
   "X11Forwarding no"
+  "Ciphers $SSHD_CIPHERS"
+  "MACs $SSHD_MACS"
 )
 
 CF_IPV4_CIDRS=(
@@ -156,8 +188,10 @@ done
 
 write_sshd_dropin_to() {
   local target="$1"
+  local pq_kex
+  pq_kex="$(select_pq_kex_algorithms)"
   install -d -m 0755 "$(dirname "$target")"
-  cat > "$target" <<'EOF'
+  cat > "$target" <<EOF
 # Managed by proxmox-host-perimeter-guard.sh
 PasswordAuthentication no
 KbdInteractiveAuthentication no
@@ -165,6 +199,9 @@ ChallengeResponseAuthentication no
 PermitRootLogin prohibit-password
 MaxAuthTries 3
 X11Forwarding no
+KexAlgorithms $pq_kex
+Ciphers $SSHD_CIPHERS
+MACs $SSHD_MACS
 EOF
 }
 
@@ -427,20 +464,27 @@ done
 
 sshd_dropin_is_correct() {
   [ -f "$SSHD_DROPIN" ] || return 1
-  local expected
-  for expected in "${SSHD_DIRECTIVES[@]}"; do
+  local expected pq_kex
+  pq_kex="$(select_pq_kex_algorithms)"
+  for expected in "${SSHD_DIRECTIVES[@]}" "KexAlgorithms $pq_kex"; do
     grep -Fxq "$expected" "$SSHD_DROPIN" || return 1
   done
 }
 
 effective_sshd_hardened() {
-  local out
+  local out kex_line
   out="$(sshd -T 2>/dev/null)" || return 1
   printf '%s\n' "$out" | grep -Fxq "passwordauthentication no" || return 1
   printf '%s\n' "$out" | grep -Fxq "kbdinteractiveauthentication no" || return 1
   printf '%s\n' "$out" | grep -Exq "permitrootlogin (prohibit-password|without-password)" || return 1
   printf '%s\n' "$out" | grep -Fxq "maxauthtries 3" || return 1
   printf '%s\n' "$out" | grep -Fxq "x11forwarding no" || return 1
+  kex_line="$(printf '%s\n' "$out" | grep -E '^kexalgorithms ' | head -n 1)"
+  [ -n "$kex_line" ] || return 1
+  printf '%s\n' "$kex_line" | grep -Eq '(mlkem768x25519-sha256|sntrup761x25519-sha512)' || return 1
+  printf '%s\n' "$kex_line" | grep -Eq '(curve25519-sha256|ecdh-sha2-|diffie-hellman-)' && return 1
+  printf '%s\n' "$out" | grep -Fxq "ciphers $SSHD_CIPHERS" || return 1
+  printf '%s\n' "$out" | grep -Fxq "macs $SSHD_MACS" || return 1
 }
 
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
