@@ -1,0 +1,138 @@
+{
+  "slug": "kwant",
+  "checkedAt": "2026-12-01T08:36:08.835Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "alexsergivan/kwant is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "alexsergivan/kwant",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/alexsergivan/kwnt:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/alexsergivan/kwnt:latest",
+        "digest": "sha256:a0d448e24c21b67a7d0983b1b259bc58c21fa2b8a930cc07597ffcb3dd34cda5",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-kwant-lmfmwz",
+        "hostPort": 3766,
+        "image": "ghcr.io/alexsergivan/kwnt:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-kwant-lmfmwz",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3766:8799",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-kwant-lmfmwz-kwnt-data:/data",
+          "-v",
+          "hivra-verify-kwant-lmfmwz-kwnt-home:/home/kwnt",
+          "ghcr.io/alexsergivan/kwnt:latest"
+        ],
+        "pullStdout": "ff5286899f: Download complete\ne15ece48e04a: Pull complete\nfcdb9c537e38: Pull complete\n47ff5286899f: Pull complete\nd0038de260cf: Pull complete\n81d99d2dd2d9: Pull complete\na6fb050000f7: Pull complete\n4f4fb700ef54: Pull complete\n5c03b1281cec: Verifying Checksum\n5c03b1281cec: Download complete\n5c03b1281cec: Pull complete\nDigest: sha256:a0d448e24c21b67a7d0983b1b259bc58c21fa2b8a930cc07597ffcb3dd34cda5\nStatus: Downloaded newer image for ghcr.io/alexsergivan/kwnt:latest\nghcr.io/alexsergivan/kwnt:latest\n",
+        "runStdout": "b875a5e9ed56ec2ebbfd062f8a8e114bd86c65e4185ac3627ad4b3918c28e01b",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "30.25MiB / 7.652GiB",
+        "memBytes": 31719424
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-kwant-lmfmwz",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 60460,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/icon.svg\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content\" />\n    <meta name=\"description\" content=\"Your team of AI bots\" />\n    <meta name=\"theme-color\" content=\"#120e26\" />\n    <link rel=\"manife",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-BWprppgY.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/icon.svg\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content\" />\n    <meta name=\"description\" conte"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 30.3MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 31719424,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

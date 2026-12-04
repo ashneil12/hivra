@@ -2,6 +2,7 @@ import { agentWebApi, type AgentWebApiClient } from "@/lib/agent-web-api";
 import { redactSensitiveCommandOutput } from "@/lib/command-output-redaction";
 import { decryptApiKey, encryptApiKey } from "@/lib/crypto";
 import { buildHermesWebConfigPayload } from "@/lib/hermes-web";
+import { validateCustomLlmBaseUrl } from "@/lib/instance-settings";
 import { putHermesConfigWithBindMountFallback } from "@/lib/hermes-config-write";
 import { resolveHermesHomeDirFromConfig } from "@/lib/hermes-home";
 import { sshExec, type ProxmoxSshHostConfig } from "@/lib/hetzner/ssh";
@@ -27,6 +28,7 @@ import {
   isManagedVeniceProxyBaseUrl,
   isManagedVeniceProxyKey,
 } from "@/lib/venice/byok-classification";
+import { requireDb } from "@/lib/billing/db-utils";
 
 const LOG_SOURCE = "managed-venice-webui-enable";
 
@@ -115,13 +117,6 @@ function table(db: SupabaseLike, name: string): DbTable {
   return db.from(name) as DbTable;
 }
 
-function requireDb(db: SupabaseLike | null | undefined): SupabaseLike {
-  if (!db) {
-    throw new Error("Database not configured");
-  }
-  return db;
-}
-
 function readRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -187,7 +182,11 @@ export function buildManagedVeniceStoredInstanceConfig(
     model: params.model,
     agentSettings: {
       ...currentAgentSettings,
-      customLlmBaseUrl: params.proxyBaseUrl,
+      // Platform-generated proxy URL (the dashboard's own public origin), so
+      // this validation never rejects in practice — it exists so a future
+      // caller can't turn this direct writer into a bypass of the shared
+      // customLlmBaseUrl validation every other write path goes through.
+      customLlmBaseUrl: validateCustomLlmBaseUrl(params.proxyBaseUrl),
     },
     managedVenice: {
       enabled: true,
@@ -312,9 +311,11 @@ async function applyManagedVeniceToRunningWebUI(params: {
     model: params.model,
     dashboardEnableUrl: params.dashboardEnableUrl,
   });
+  // The instance compose .env is read by Docker Compose as an env_file, not sourced.
   const envPatch = ProfileService.buildEnvPatchCommand(
     `/opt/hermes/instances/${params.instanceId}/.env`,
-    envUpdates
+    envUpdates,
+    "compose"
   ).trim();
 
   const result = await params.ssh(
@@ -345,7 +346,7 @@ export async function enableManagedVeniceForWebUIInstance(
   },
   deps: ManagedVeniceEnableDeps = {}
 ) {
-  const db = requireDb(deps.db ?? supabaseAdmin);
+  const db = requireDb<SupabaseLike>(deps.db ?? supabaseAdmin);
   const now = deps.now ?? (() => new Date());
   const walletType = params.walletType === "card" ? "card" : "hermesos";
   const instance = await loadInstanceForEnable(db, params);
@@ -608,9 +609,11 @@ async function applyVeniceByokToRunningWebUI(params: {
     apiKey: params.apiKey,
     model: params.model,
   });
+  // The instance compose .env is read by Docker Compose as an env_file, not sourced.
   const envPatch = ProfileService.buildEnvPatchCommand(
     `/opt/hermes/instances/${params.instanceId}/.env`,
-    envUpdates
+    envUpdates,
+    "compose"
   ).trim();
 
   const result = await params.ssh(
@@ -670,7 +673,7 @@ export async function disableManagedVeniceForWebUIInstance(
     );
   }
 
-  const db = requireDb(deps.db ?? supabaseAdmin);
+  const db = requireDb<SupabaseLike>(deps.db ?? supabaseAdmin);
   const now = deps.now ?? (() => new Date());
   const instance = await loadInstanceForEnable(db, params);
   const config = readRecord(instance.config);

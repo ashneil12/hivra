@@ -1,0 +1,136 @@
+{
+  "slug": "luna",
+  "checkedAt": "2026-12-03T00:14:12.469Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "miqdadbadjuber/luna is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "miqdadbadjuber/luna",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/miqdadbadjuber/luna:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/miqdadbadjuber/luna:latest",
+        "digest": "sha256:1319f694b05f22d7f340db411ab0f7b196b9500447fc09f3db2b81126f9952f4",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 27.3s",
+      "evidence": {
+        "container": "hivra-verify-luna-kz9gjn",
+        "hostPort": 4082,
+        "image": "ghcr.io/miqdadbadjuber/luna:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-luna-kz9gjn",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:4082:8000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-luna-kz9gjn-data:/data",
+          "ghcr.io/miqdadbadjuber/luna:latest"
+        ],
+        "pullStdout": "mplete\n40748add9f4f: Pull complete\n30cf67d7101c: Pull complete\ne3e428093f5e: Pull complete\n286d8c291daa: Pull complete\n6ae43dcdff6e: Pull complete\n679c919c2422: Pull complete\n6e5e4ce236c7: Pull complete\n19d4dcde6956: Pull complete\n4f4fb700ef54: Pull complete\n1740d129487f: Pull complete\n9b37801eb126: Pull complete\nDigest: sha256:1319f694b05f22d7f340db411ab0f7b196b9500447fc09f3db2b81126f9952f4\nStatus: Downloaded newer image for ghcr.io/miqdadbadjuber/luna:latest\nghcr.io/miqdadbadjuber/luna:latest\n",
+        "runStdout": "d34140e92a66adde0a9f7256540fc4f43fec1341dc6202536d9c0ddc5b6fca6e",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 27.3,
+          "attempts": 13
+        },
+        "memUsage": "118.5MiB / 7.747GiB",
+        "memBytes": 124256256
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-luna-kz9gjn",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 55032,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\" class=\"dark\">\n\n<head>\n  <meta charset=\"UTF-8\" />\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n  <title>Luna: AI Video Clipper & Downloader</title>\n  <meta name=\"description\"\n    content=\"Luna: AI Video Clipper & Multi-Platform Downloader. Turn long videos into 9:16 short clips ranked by an AI model.\" />\n  <meta name=\"theme-color\" conten",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/ui/tailwind-config.js?v=1796039312",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "{\"detail\":\"Not Found\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 118.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 124256256,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

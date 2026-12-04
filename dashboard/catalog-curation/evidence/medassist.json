@@ -1,0 +1,138 @@
+{
+  "slug": "medassist",
+  "checkedAt": "2026-12-03T08:29:51.260Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "njic/medassist is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "njic/medassist",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/njic/medassist:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/njic/medassist:latest",
+        "digest": "sha256:78ff3e563723f6f48fc5572542cec884b78aefb99e1b4d37b546a27d93c92bb4",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "linux/arm/v7",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-medassist-qqll46",
+        "hostPort": 4132,
+        "image": "ghcr.io/njic/medassist:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-medassist-qqll46",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4132:3111",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-medassist-qqll46-directory:/app/database",
+          "ghcr.io/njic/medassist:latest"
+        ],
+        "pullStdout": "4b38c7f95d5: Verifying Checksum\n94b38c7f95d5: Download complete\n8b587c409eac: Verifying Checksum\n8b587c409eac: Download complete\n94b38c7f95d5: Pull complete\n95d3e6d56d56: Pull complete\ncb18c4500f01: Pull complete\n46d2028d8c12: Pull complete\n77618d3c258f: Pull complete\n8b587c409eac: Pull complete\n682a7790bf4f: Pull complete\nDigest: sha256:78ff3e563723f6f48fc5572542cec884b78aefb99e1b4d37b546a27d93c92bb4\nStatus: Downloaded newer image for ghcr.io/njic/medassist:latest\nghcr.io/njic/medassist:latest\n",
+        "runStdout": "8193123e0163c02d980dbf9ff0ed1e936ef8eb11bf2fb000f40a80e2f8c6c43c",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "20.99MiB / 7.747GiB",
+        "memBytes": 22009610
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-medassist-qqll46",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 56008,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <link rel=\"icon\" href=\"/icons/favicon.svg\" type=\"image/x-icon\">\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>MedAssist - Dashboard</title>\n    <link rel=\"stylesheet\" href=\"style.css\">\n</head>\n<body>\n\n    <div id=\"mySidenav\" class=\"sidenav\">\n        <a href=\"javascript:void(0)\" class=\"clo",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/script.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot POST /login</pre>\n</body>\n</html>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 21.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 22009610,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

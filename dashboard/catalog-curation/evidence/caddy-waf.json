@@ -1,0 +1,132 @@
+{
+  "slug": "caddy-waf",
+  "checkedAt": "2026-12-03T01:32:22.259Z",
+  "gitSha": "c9c4916c19f0567f7cc3f1bcc4f71c85af940311",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "fabriziosalmi/caddy-waf is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "fabriziosalmi/caddy-waf",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/fabriziosalmi/caddy-waf:0.4.19 linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/fabriziosalmi/caddy-waf:0.4.19",
+        "digest": "sha256:c54328df056d11c490e00b4ffba8ddd7c3dc4bf5bc3cdc7c92a99692b2b9ab09",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 6.4s",
+      "evidence": {
+        "container": "hivra-verify-caddy-waf-28d3xs",
+        "hostPort": 3906,
+        "image": "ghcr.io/fabriziosalmi/caddy-waf:0.4.19",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-caddy-waf-28d3xs",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3906:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-caddy-waf-28d3xs-data:/data",
+          "ghcr.io/fabriziosalmi/caddy-waf:0.4.19"
+        ],
+        "pullStdout": "complete\n389bbe704e96: Verifying Checksum\n389bbe704e96: Download complete\nbffb2c64971f: Verifying Checksum\nbffb2c64971f: Download complete\n151e60407d73: Pull complete\n4422d00a9c8b: Pull complete\n2fe22e484857: Pull complete\n7113f1689a91: Pull complete\n389bbe704e96: Pull complete\nbffb2c64971f: Pull complete\nDigest: sha256:c54328df056d11c490e00b4ffba8ddd7c3dc4bf5bc3cdc7c92a99692b2b9ab09\nStatus: Downloaded newer image for ghcr.io/fabriziosalmi/caddy-waf:0.4.19\nghcr.io/fabriziosalmi/caddy-waf:0.4.19\n",
+        "runStdout": "3287df2a859c3d1a20ee32326c7fb1cfa104ac20cdefbc2d558bc7ca1ea31af3",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 6.4,
+          "attempts": 4
+        },
+        "memUsage": "114.4MiB / 7.747GiB",
+        "memBytes": 119957094
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-caddy-waf-28d3xs",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 63698,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "Hello world!",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": false
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "Hello world!"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 114.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 119957094,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

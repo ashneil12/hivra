@@ -1,0 +1,138 @@
+{
+  "slug": "homebutler",
+  "checkedAt": "2026-12-01T03:09:07.454Z",
+  "gitSha": "2eb6a0dfe6d7efaa9f94f56a195bb70dc7485b02",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Higangssh/homebutler is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "Higangssh/homebutler",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/higangssh/homebutler:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/higangssh/homebutler:latest",
+        "digest": "sha256:71859e82f58079fa8e2883294a718f87cfcb58caa6131066ee42ea0066a41580",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0s",
+      "evidence": {
+        "container": "hivra-verify-homebutler-wai96v",
+        "hostPort": 3316,
+        "image": "ghcr.io/higangssh/homebutler:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-homebutler-wai96v",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3316:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-homebutler-wai96v-homebutler:/config",
+          "-v",
+          "hivra-verify-homebutler-wai96v-ssh:/root/.ssh",
+          "ghcr.io/higangssh/homebutler:latest"
+        ],
+        "pullStdout": "\n1d864c5e8ae6: Waiting\n6ca7b5f66e4f: Waiting\n26089ff12bb1: Waiting\n26089ff12bb1: Verifying Checksum\n26089ff12bb1: Download complete\n26089ff12bb1: Pull complete\n1d864c5e8ae6: Download complete\n1d864c5e8ae6: Pull complete\n6ca7b5f66e4f: Verifying Checksum\n6ca7b5f66e4f: Download complete\n6ca7b5f66e4f: Pull complete\nDigest: sha256:71859e82f58079fa8e2883294a718f87cfcb58caa6131066ee42ea0066a41580\nStatus: Downloaded newer image for ghcr.io/higangssh/homebutler:latest\nghcr.io/higangssh/homebutler:latest\n",
+        "runStdout": "a8619c02f0815a2d2219ea82fc436e8cc272b573114cc86319a7f40e3275ec45",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0,
+          "attempts": 1
+        },
+        "memUsage": "5.32MiB / 7.652GiB",
+        "memBytes": 5578424
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-homebutler-wai96v",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 51598,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"UTF-8\" />\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n  <title>homebutler</title>\n  <link rel=\"icon\" href=\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏠</text></svg>\" />\n  <script type=\"module\" crossorigin src=\"/assets/index-x_FhwjA_.js\"></scri",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-x_FhwjA_.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"UTF-8\" />\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n  <title>homebutler</title>\n  <link rel=\"icon\" href=\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 5.3MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 5578424,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,4 +1,5 @@
 import { NextRequest } from "next/server";
+import { withoutEncryptedColumns } from "@/lib/instance-record";
 import { auth } from "@clerk/nextjs/server";
 import { z } from "zod";
 import { supabaseAdmin } from "@/lib/supabase";
@@ -12,6 +13,8 @@ import {
   buildAgentDeployScript,
   buildAutoUpdateTimerProvisioningScript,
 } from "@/lib/services/hetzner-instance-service";
+import { countOtherLiveRowsOnHetznerServer } from "@/lib/services/hetzner-server-tenants";
+import { accountSweepFor } from "@/lib/services/account-sweep-scope";
 import {
   deleteProxmoxInstance,
   discoverProxmoxInfrastructureForInstance,
@@ -39,6 +42,7 @@ import {
   normalizeWakeRamMb,
   releaseHostWakeSlot,
 } from "@/lib/proxmox/wake-admission";
+import { transitionClassicHolder } from "@/lib/recovery/classic-holder-idle";
 import { captureWakeEvent, type WakeTelemetrySource } from "@/lib/telemetry/wake-events";
 import { deriveDnsDomainFromGatewayUrl, removeInstanceDnsBestEffort } from "@/lib/services/cloudflare-dns";
 import { buildResolveAgentContainerScript } from "@/lib/services/agent-container";
@@ -50,6 +54,7 @@ import {
 } from "@/lib/services/instance-orchestrator";
 import { USER_LIVE_UPDATE } from "@/lib/services/live-update-initiator";
 import {
+  HetznerCloudApiError,
   powerOnServer,
   shutdownServer,
   getServer,
@@ -81,12 +86,17 @@ import {
   type MemorySystemConfig,
 } from "@/lib/instance-settings";
 import { buildHostTimeSyncRepairScript } from "@/lib/services/hetzner-instance-builders";
+import { provisionedHetznerServerId } from "@/lib/hetzner/creation-receipt";
 import { orchestrateColdRestore } from "@/lib/services/cold-storage-restore-orchestrator";
+import { deleteArchivedInstance, isArchivedInstanceDelete } from "@/lib/services/delete-archived-instance";
+import { blocksInstanceLiveMutation } from "@/lib/services/instance-live-mutation";
 import { loadGlobalHermesSettingsForUser } from "@/lib/clerk-hermes-settings";
 import { recordInstanceUserActivity } from "@/lib/instance-activity";
 import { buildInstanceLifecyclePatch } from "@/lib/instance-lifecycle";
 import { getPlan } from "@/lib/subscription";
 import { resolveEffectiveSubscription } from "@/lib/billing/instance-entitlement";
+import { HOSTED_COMPUTE_REQUIRES_PLAN_MESSAGE } from "@/lib/billing/hosted-compute";
+import { isHostedInstanceStartBlockedForLapse } from "@/lib/hivra/lapse-gate";
 import { normalizeModelValue } from "@/lib/models";
 import { getProfileDeploymentState } from "@/lib/profile-deployment";
 import { fetchFirstReachableGatewayResponse } from "@/lib/agent-gateway";
@@ -105,7 +115,7 @@ import { validateProviderKeyShape } from "@/lib/provider-key-shape";
 import { buildVeniceByokStoredInstanceConfig } from "@/lib/venice/managed-webui-enable";
 import { isRealVeniceByokKey } from "@/lib/venice/byok-classification";
 import { normalizeWelcomeLaunchCapture } from "@/lib/welcome-personalization";
-import { isWebfreeBackend } from "@/lib/types/instance";
+import { buildReadinessProbeOptions, isWebfreeBackend } from "@/lib/types/instance";
 import { scheduleSoulSeedReconcileAfterResponse } from "@/lib/recovery/soul-seed-reconcile";
 import { removeBackupAddonBilling } from "@/lib/billing/backup-addon-billing";
 import { backupsIncludedWithInstance } from "@/lib/billing/backup-coverage";
@@ -133,21 +143,28 @@ export const maxDuration = 800;
 
 // ── Zod schemas ───────────────────────────────────────────────────────────────
 
+const singleLineString = (max?: number) => {
+  const base = max !== undefined ? z.string().max(max) : z.string();
+  return base.refine((v) => !/[\r\n\0]/.test(v), {
+    message: "Must not contain newlines or null bytes",
+  });
+};
+
 const UpdateInstanceSettingsSchema = z.object({
-  provider: z.string().optional(),
-  model: z.string().optional(),
-  apiKey: z.string().optional(),
-  vaultKeyId: z.string().optional(),
-  honchoVaultKeyId: z.string().optional(),
+  provider: singleLineString(128).optional(),
+  model: singleLineString(255).optional(),
+  apiKey: singleLineString(2048).optional(),
+  vaultKeyId: singleLineString(255).optional(),
+  honchoVaultKeyId: singleLineString(255).optional(),
   apply: z.boolean().optional().default(false),
   honcho: z
     .object({
       enabled: z.boolean().optional(),
-      apiKey: z.string().optional(),
+      apiKey: singleLineString(2048).optional(),
       clearApiKey: z.boolean().optional(),
-      baseUrl: z.string().optional(),
-      peerName: z.string().optional(),
-      aiPeer: z.string().optional(),
+      baseUrl: singleLineString(1024).optional(),
+      peerName: singleLineString(255).optional(),
+      aiPeer: singleLineString(255).optional(),
       memoryMode: z.enum(["hybrid", "honcho"]).optional(),
       recallMode: z.enum(["hybrid", "context", "tools"]).optional(),
     })
@@ -167,46 +184,46 @@ const UpdateInstanceSettingsSchema = z.object({
       browserSidecarEnabled: z.boolean().optional(),
       enableSearxng: z.boolean().optional(),
 
-      browserbaseApiKey: z.string().optional(),
+      browserbaseApiKey: singleLineString(1024).optional(),
       clearBrowserbaseApiKey: z.boolean().optional(),
-      browserbaseProjectId: z.string().optional(),
-      browserUseApiKey: z.string().optional(),
+      browserbaseProjectId: singleLineString(255).optional(),
+      browserUseApiKey: singleLineString(1024).optional(),
       clearBrowserUseApiKey: z.boolean().optional(),
-      tavilyApiKey: z.string().optional(),
+      tavilyApiKey: singleLineString(1024).optional(),
       clearTavilyApiKey: z.boolean().optional(),
-      exaApiKey: z.string().optional(),
+      exaApiKey: singleLineString(1024).optional(),
       clearExaApiKey: z.boolean().optional(),
-      firecrawlApiKey: z.string().optional(),
+      firecrawlApiKey: singleLineString(1024).optional(),
       clearFirecrawlApiKey: z.boolean().optional(),
       webUseGateway: z.boolean().optional(),
       imageGenUseGateway: z.boolean().optional(),
       ttsUseGateway: z.boolean().optional(),
       browserUseGateway: z.boolean().optional(),
       fallbackModels: z.string().optional(),
-      subagentProvider: z.string().max(255).optional(),
-      subagentVaultKeyId: z.string().optional(),
-      subagentModel: z.string().max(255).optional(),
-      subagentApiKey: z.string().max(1024).optional(),
+      subagentProvider: singleLineString(255).optional(),
+      subagentVaultKeyId: singleLineString(255).optional(),
+      subagentModel: singleLineString(255).optional(),
+      subagentApiKey: singleLineString(1024).optional(),
       clearSubagentApiKey: z.boolean().optional(),
       // Auxiliary compression model (cheap model for context summarization) and
       // the context engine choice. Both empty/omitted = inherit the main model /
       // the agent default. See auxiliary.compression.{provider,model} + context.engine.
-      compressionProvider: z.string().max(255).optional(),
-      compressionModel: z.string().max(255).optional(),
+      compressionProvider: singleLineString(255).optional(),
+      compressionModel: singleLineString(255).optional(),
       contextEngine: z.enum(["compressor", "sliding"]).optional(),
       mountPersistentSource: z.boolean().optional(),
       enableRootAccess: z.boolean().optional(),
       terminalBackend: z.enum(["local", "docker", "modal", "daytona"]).optional(),
       systemPrompt: z.string().max(12000).optional(),
       // Proxy fields
-      browserProxyHost: z.string().max(255).optional(),
-      browserProxyPort: z.string().max(10).optional(),
-      browserProxyUsername: z.string().max(255).optional(),
-      browserProxyPassword: z.string().max(1024).optional(),
+      browserProxyHost: singleLineString(255).optional(),
+      browserProxyPort: singleLineString(10).optional(),
+      browserProxyUsername: singleLineString(255).optional(),
+      browserProxyPassword: singleLineString(1024).optional(),
       clearBrowserProxyPassword: z.boolean().optional(),
-      daytonaApiKey: z.string().max(1024).optional(),
+      daytonaApiKey: singleLineString(1024).optional(),
       clearDaytonaApiKey: z.boolean().optional(),
-      customLlmBaseUrl: z.string().max(1024).optional(),
+      customLlmBaseUrl: singleLineString(1024).optional(),
       })
       .optional(),
     autoUpdate: z
@@ -228,9 +245,9 @@ const UpdateInstanceSettingsSchema = z.object({
     cpuLimit: z.number().min(0.5).max(8).optional(),
     ramLimit: z.number().min(1024).max(16384).optional(),
     configMode: z.enum(["simple", "advanced"]).optional(),
-    heartbeatModel: z.string().max(255).optional(),
+    heartbeatModel: singleLineString(255).optional(),
     backupsEnabled: z.boolean().optional(),
-    memorySystem: z.record(z.unknown()).optional(),
+    memorySystem: z.record(z.string(), z.unknown()).optional(),
     // Launch personalization captured by the welcome flow (Wave 1.2). Persisted
     // to the hermes_instances goal/first_task/context columns so the lifecycle-
     // email sweep can reference the user's stated job. The schema maxes are
@@ -336,6 +353,7 @@ export interface HermesInstanceRow {
   entitlement_suspended_at?: string | null;
   entitlement_last_resumed_at?: string | null;
   paused_reason?: string | null;
+  seat_funding?: string | null;
   resource_tier?: string | null;
   disk_size_gb?: number | null;
   archive_uri?: string | null;
@@ -365,10 +383,12 @@ export function isAdvancedCloudAccessEligible(
     | "hetzner_server_id"
     | "infrastructure_provider"
     | "proxmox_vmid"
-  >
+  > &
+    Partial<Pick<HermesInstanceRow, "gateway_url" | "status">>
 ): boolean {
   if (isProxmoxBackedInstanceRow(instance)) return true;
-  return !instance.host_id && typeof instance.hetzner_server_id === "number";
+  // A creation receipt (server id with no provisioned gateway) is not a runtime yet.
+  return !instance.host_id && provisionedHetznerServerId(instance) !== null;
 }
 
 interface HermesHostRow {
@@ -395,6 +415,10 @@ const INSTANCE_FINGERPRINT_PRIME_TIMEOUT_MS = 15_000;
 const INSTANCE_SSH_READY_TIMEOUT_MS = 15_000;
 const RUNTIME_STARTUP_MESSAGE = "Instance runtime is still starting. Try again in a moment.";
 const INSTANCE_UPDATE_FAILURE_MESSAGE = "Update failed. Check the instance logs and try again.";
+// Negative cache for Proxmox fleet discovery in GET (per instance, best effort).
+const PROXMOX_DISCOVERY_MISS_TTL_MS = 60_000;
+const PROXMOX_DISCOVERY_MISS_CACHE_MAX = 500;
+const proxmoxDiscoveryMisses = new Map<string, number>();
 const INSTANCE_ACTION_FAILURE_MESSAGE = "Failed to perform instance action.";
 const LEGACY_CREDIT_SUSPENSION_REASON = "insufficient_credits";
 const LEGACY_CREDIT_SUSPENSION_CLEARED_REASON = "credit_compute_gate_disabled";
@@ -481,49 +505,6 @@ function missingInstanceHostErrorOptions(action: string, hostIp?: string | null)
   } as const;
 }
 
-function buildReadinessProbeOptions(params: {
-  backend?: "gateway" | "webui" | null;
-  apiServerKey?: string | null;
-}) {
-  // Modern webfree box (backend='gateway'): probe the CHAT lane, not the
-  // dashboard shell. The box Caddyfile routes '/health' to the
-  // official-dashboard web server only, which comes up seconds (idle canary)
-  // to minutes (loaded prod host) BEFORE the gateway api_server that actually
-  // answers chat — measured on a fresh canary box 2026-07-10 (audit run
-  // fixturecase04): '/health' 200'd and the row flipped 'running' 8s before the
-  // box accepted its first WS upgrade; prod run fixturecase05 showed the same gap
-  // stretched past 190s, so a new user's workspace painted while their first
-  // message died. '/api/sessions' with the instance bearer traverses
-  // caddy → dashboard-sidecar → official-dashboard → gateway and flips 200
-  // in the same probe window as the WS upgrade, so 'running' (and the
-  // workspace it unlocks) means "you can chat". Keyless rows keep the legacy
-  // '/health' probe rather than never promoting (fail-open; the apiServerKey
-  // self-heal backfills the key). Legacy backend='webui' boxes don't serve
-  // the sessions route and keep '/health' too.
-  if (params.backend === "gateway" && params.apiServerKey) {
-    return {
-      pathname: "/api/sessions",
-      headers: {
-        Authorization: `Bearer ${params.apiServerKey}`,
-      } as Record<string, string>,
-    };
-  }
-
-  if (isWebfreeBackend(params.backend)) {
-    return {
-      pathname: "/health",
-      headers: {} as Record<string, string>,
-    };
-  }
-
-  return {
-    pathname: "/v1/models",
-    headers: params.apiServerKey
-      ? { Authorization: `Bearer ${params.apiServerKey}` }
-      : ({} as Record<string, string>),
-  };
-}
-
 async function runMirroredStatusWriteWithRetry(
   execute: () => PromiseLike<{ error: { message?: string } | null }>
 ) {
@@ -604,6 +585,31 @@ async function updateInstanceAndHostStatus(params: {
     });
     throw error;
   }
+}
+
+/**
+ * Persists a lifecycle/status patch and reports whether it landed. supabase-js
+ * returns { error } instead of throwing, so an unchecked write looks like
+ * success. Callers only report a transition after this returns true.
+ */
+async function persistInstanceLifecyclePatch(
+  instanceId: string,
+  patch: Record<string, unknown>,
+  context: { method: string; failureType: string },
+): Promise<boolean> {
+  const { error } = await supabaseAdmin!
+    .from("hermes_instances")
+    .update(patch)
+    .eq("id", instanceId);
+  if (!error) return true;
+  log.error("failed to persist instance lifecycle patch", error, {
+    source: "instances",
+    route: "/api/instances/[id]",
+    method: context.method,
+    instanceId,
+    failureType: context.failureType,
+  });
+  return false;
 }
 
 async function getInstanceOrError(id: string, userId: string) {
@@ -888,7 +894,7 @@ async function syncAutoUpdateSchedule(params: {
 }): Promise<{ applied: boolean; error: string | null }> {
   const { instance } = params;
 
-  if (!instance.host_id && !instance.hetzner_server_id) {
+  if (!instance.host_id && !provisionedHetznerServerId(instance)) {
     return {
       applied: false,
       error: "Settings were saved, but this instance has no host yet so the auto-update schedule was not installed.",
@@ -968,6 +974,9 @@ export async function GET(
     const { instance, err } = instanceResult;
     if (err) return err;
 
+    const alertsPromise = Promise.all([getLatestFailedInstanceUpdateAlerts([id]), getLatestInstanceFailureAlerts([id])]);
+    void alertsPromise.catch(() => {});
+
     const searchParams = _req.nextUrl?.searchParams ?? new URL(_req.url).searchParams;
     const noSync = searchParams.get("no_sync") === "true";
 
@@ -1007,13 +1016,27 @@ export async function GET(
       ["provisioning", "running", "redeploying", "error"].includes(status)
     ) {
       const recoveryHostConfig = getProxmoxHostRoutingConfigFromInfrastructure(null, { host_id: instance!.host_id ?? null });
-      const recoveredInfrastructure = await discoverProxmoxInfrastructureForInstance({
-        instanceId: id,
-        instanceName: instance!.name,
-        subdomain: instance!.subdomain ?? null,
-      }, {
-        hostConfig: recoveryHostConfig,
-      });
+      // Fleet discovery fans out to every Proxmox host. The dashboard polls this
+      // GET, so a row that stays without infrastructure would re-run that fan-out
+      // on every poll; remember a recent miss for this instance instead.
+      const discoveryMissedAt = proxmoxDiscoveryMisses.get(id);
+      const discoveryMissIsFresh =
+        discoveryMissedAt !== undefined && Date.now() - discoveryMissedAt < PROXMOX_DISCOVERY_MISS_TTL_MS;
+      const recoveredInfrastructure = discoveryMissIsFresh
+        ? null
+        : await discoverProxmoxInfrastructureForInstance({
+            instanceId: id,
+            instanceName: instance!.name,
+            subdomain: instance!.subdomain ?? null,
+          }, {
+            hostConfig: recoveryHostConfig,
+          });
+      if (recoveredInfrastructure) {
+        proxmoxDiscoveryMisses.delete(id);
+      } else if (!discoveryMissIsFresh) {
+        if (proxmoxDiscoveryMisses.size >= PROXMOX_DISCOVERY_MISS_CACHE_MAX) proxmoxDiscoveryMisses.clear();
+        proxmoxDiscoveryMisses.set(id, Date.now());
+      }
 
       if (recoveredInfrastructure) {
         proxmoxInfrastructure = recoveredInfrastructure;
@@ -1037,18 +1060,15 @@ export async function GET(
           }) ?? `https://${recoveredInfrastructure.gatewayHost}`;
         publicIpv4 = recoveredInfrastructure.privateIpv4;
 
-        await supabaseAdmin!
-          .from("hermes_instances")
-          .update({
-            gateway_url: gatewayUrl,
-            ipv4_address: publicIpv4,
-            infrastructure_provider: "proxmox",
-            proxmox_node: recoveredInfrastructure.node ?? null,
-            proxmox_vmid: recoveredInfrastructure.vmid,
-            config: responseConfig,
-            updated_at: new Date().toISOString(),
-          })
-          .eq("id", id);
+        await persistInstanceLifecyclePatch(id, {
+          gateway_url: gatewayUrl,
+          ipv4_address: publicIpv4,
+          infrastructure_provider: "proxmox",
+          proxmox_node: recoveredInfrastructure.node ?? null,
+          proxmox_vmid: recoveredInfrastructure.vmid,
+          config: responseConfig,
+          updated_at: new Date().toISOString(),
+        }, { method: "GET", failureType: "instance_recovered_infrastructure_write_failed" });
       }
     }
 
@@ -1073,12 +1093,15 @@ export async function GET(
         PROXMOX_ORPHAN_PROVISIONING_STALE_MS
     ) {
       const now = new Date().toISOString();
-      status = "error";
-      lastLifecycleTransitionAt = now;
-      await supabaseAdmin!
-        .from("hermes_instances")
-        .update(buildInstanceLifecyclePatch(status, { now }))
-        .eq("id", id);
+      const orphanFlipped = await persistInstanceLifecyclePatch(
+        id,
+        buildInstanceLifecyclePatch("error", { now }),
+        { method: "GET", failureType: "instance_orphan_provisioning_flip_failed" },
+      );
+      if (orphanFlipped) {
+        status = "error";
+        lastLifecycleTransitionAt = now;
+      }
     }
 
     if (
@@ -1105,14 +1128,14 @@ export async function GET(
 
         await response.text().catch(() => {});
 
-        if (response.ok) {
+        const now = new Date().toISOString();
+        if (response.ok && await persistInstanceLifecyclePatch(
+          id,
+          buildInstanceLifecyclePatch("running", { now }),
+          { method: "GET", failureType: "instance_error_recovery_promote_failed" },
+        )) {
           status = "running";
-          const now = new Date().toISOString();
           lastLifecycleTransitionAt = now;
-          await supabaseAdmin!
-            .from("hermes_instances")
-            .update(buildInstanceLifecyclePatch(status, { now }))
-            .eq("id", id);
           // Post-ready SOUL.md seed. This error→running self-heal is exactly
           // how a >25-min slow provision resurfaces (stale-sweeper flipped it
           // to error; the box finally answered) — the in-band seed lost the
@@ -1155,18 +1178,18 @@ export async function GET(
             apiServerKey: redeployKey,
           });
           const healthUrl = `${gatewayUrl.replace(/\/$/, "")}${redeployProbe.pathname}`;
-          const ctrl = new AbortController();
-          const t = setTimeout(() => ctrl.abort(), 5_000);
-          const hr = await fetch(healthUrl, { headers: redeployProbe.headers, signal: ctrl.signal }).catch(() => null);
-          clearTimeout(t);
-          if (hr && hr.ok) {
+          const hr = await fetch(healthUrl, {
+            headers: redeployProbe.headers,
+            signal: AbortSignal.timeout(5_000),
+          }).catch(() => null);
+          const now = new Date().toISOString();
+          if (hr && hr.ok && await persistInstanceLifecyclePatch(
+            id,
+            buildInstanceLifecyclePatch("running", { now }),
+            { method: "GET", failureType: "instance_redeploy_promote_failed" },
+          )) {
             status = "running";
-            const now = new Date().toISOString();
             lastLifecycleTransitionAt = now;
-            await supabaseAdmin!
-              .from("hermes_instances")
-              .update(buildInstanceLifecyclePatch(status, { now }))
-              .eq("id", id);
             // Post-ready SOUL.md seed: a config redeploy re-runs bootstrap in
             // update mode, whose in-band seed has the same timing exposure as
             // provisioning. Re-seed now that the new container answered.
@@ -1365,36 +1388,43 @@ export async function GET(
         // factory-default write (the in-band provision seed races it and loses
         // on slow provisions; see soul-seed-reconcile.ts).
         const promotedToRunning = nextStatus === "running" && status !== "running";
+        let statusPersisted = true;
         if (nextStatus !== status || Object.keys(metadataPatch).length > 0) {
           const now = new Date().toISOString();
           const statusPatch =
             nextStatus !== status
               ? buildInstanceLifecyclePatch(nextStatus, { now })
               : { updated_at: now };
-          if (nextStatus !== status) {
-            lastLifecycleTransitionAt = now;
+          // When Proxmox reports the VM missing, terminal metadata must
+          // win over the stopped/status lifecycle patch so stale rows do
+          // not keep occupying a free-tier/proxmox_vmid slot.
+          statusPersisted = await persistInstanceLifecyclePatch(
+            id,
+            { ...statusPatch, ...metadataPatch },
+            { method: "GET", failureType: "instance_proxmox_status_sync_write_failed" },
+          );
+          // Only report the new state once the row actually holds it.
+          if (statusPersisted) {
+            if (nextStatus !== status) {
+              lastLifecycleTransitionAt = now;
+            }
+            status = nextStatus;
           }
-          status = nextStatus;
-          await supabaseAdmin!
-            .from("hermes_instances")
-            .update({
-              ...statusPatch,
-              // When Proxmox reports the VM missing, terminal metadata must
-              // win over the stopped/status lifecycle patch so stale rows do
-              // not keep occupying a free-tier/proxmox_vmid slot.
-              ...metadataPatch,
-            })
-            .eq("id", id);
+
         }
-        if (promotedToRunning && isWebfreeBackend(instance!.backend)) {
+        if (promotedToRunning && statusPersisted && isWebfreeBackend(instance!.backend)) {
           scheduleSoulSeedReconcileAfterResponse({
             instanceId: id,
             trigger: "poll_provision_promote",
           });
         }
-      } else if (instance!.hetzner_server_id) {
-        // Standard Hetzner-level sync for provisioning / running states
-        const hs = await getHetznerInstanceStatus(instance!.hetzner_server_id);
+      } else if (provisionedHetznerServerId(instance!) !== null && !instance!.host_id) {
+        // Standard Hetzner-level sync for provisioning / running states. A
+        // creation receipt (provisioning row with no gateway yet) is skipped:
+        // the server is not this instance's live server until the metadata lands (F090).
+        const hs = await getHetznerInstanceStatus(instance!.hetzner_server_id as number);
+        // A failed Hetzner lookup is not a server state: keep the stored status
+        // (no 'error' write) and skip the readiness probe for this poll.
         if (hs.ipv4) {
           publicIpv4 = hs.ipv4;
           await supabaseAdmin!
@@ -1479,25 +1509,30 @@ export async function GET(
           }
         }
 
-        if (nextStatus !== status) {
+        if (nextStatus !== status && !hs.lookupFailed) {
           const promotedToRunning = nextStatus === "running";
-          status = nextStatus;
           const now = new Date().toISOString();
-          lastLifecycleTransitionAt = now;
-          await supabaseAdmin!
-            .from("hermes_instances")
-            .update({
-              ...buildInstanceLifecyclePatch(status, { now }),
+          const hetznerStatusPersisted = await persistInstanceLifecyclePatch(
+            id,
+            {
+              ...buildInstanceLifecyclePatch(nextStatus, { now }),
               gateway_url: gatewayUrl,
-            })
-            .eq("id", id);
-          // Post-ready SOUL.md seed on the Hetzner promotion path — same race,
-          // same fix as the Proxmox branch above.
-          if (promotedToRunning && isWebfreeBackend(instance!.backend)) {
-            scheduleSoulSeedReconcileAfterResponse({
-              instanceId: id,
-              trigger: "poll_provision_promote",
-            });
+            },
+            { method: "GET", failureType: "instance_hetzner_status_sync_write_failed" },
+          );
+          // Only report the new state once the row actually holds it; a failed
+          // write keeps the stored status and the next poll retries the sync.
+          if (hetznerStatusPersisted) {
+            status = nextStatus;
+            lastLifecycleTransitionAt = now;
+            // Post-ready SOUL.md seed on the Hetzner promotion path — same race,
+            // same fix as the Proxmox branch above.
+            if (promotedToRunning && isWebfreeBackend(instance!.backend)) {
+              scheduleSoulSeedReconcileAfterResponse({
+                instanceId: id,
+                trigger: "poll_provision_promote",
+              });
+            }
           }
         }
       }
@@ -1512,10 +1547,7 @@ export async function GET(
     // user-facing hot path. Reading the already-fetched column removes it.
     const backupsEnabled =
       backupsIncludedWithInstance(instance!) || Boolean(instance!.backups_enabled);
-    const [updateAlerts, rawFailureAlerts] = await Promise.all([
-      getLatestFailedInstanceUpdateAlerts([id]),
-      getLatestInstanceFailureAlerts([id]),
-    ]);
+    const [updateAlerts, rawFailureAlerts] = await alertsPromise;
     const failureAlerts = suppressFailureAlertsResolvedByLifecycle(rawFailureAlerts, [
       { id, status, last_lifecycle_transition_at: lastLifecycleTransitionAt },
     ]);
@@ -1523,14 +1555,12 @@ export async function GET(
     const failureAlert = failureAlerts[id] ?? null;
 
     return apiSuccess({
-      ...instance,
+      ...withoutEncryptedColumns(instance!),
       status,
       gateway_url: gatewayUrl,
       public_ipv4: publicIpv4,
       config: getPublicInstanceConfig(responseConfig),
       advanced_cloud_access_eligible: isAdvancedCloudAccessEligible(instance!),
-      api_server_key_encrypted: undefined,
-      honcho_api_key_encrypted: undefined,
       has_honcho_api_key: Boolean(instance!.honcho_api_key_encrypted),
       plan_limits: planLimits,
       backups_enabled: backupsEnabled,
@@ -1779,10 +1809,13 @@ export async function PATCH(
         .single<HermesHostRow>();
       if (!host) return apiError("Host not found", 404);
 
+      // Soft-deleted siblings keep their host_id and caps, so they must not
+      // count against the host (the budget check below filters them the same way).
       const { data: siblings } = await supabaseAdmin!
         .from("hermes_instances")
         .select("id, cpu_limit, ram_limit")
-        .eq("host_id", instance!.host_id);
+        .eq("host_id", instance!.host_id)
+        .not("status", "in", '("deleted")');
 
       const targetCpu = cpuLimit ?? instance!.cpu_limit ?? 1;
       const targetRam = ramLimit ?? instance!.ram_limit ?? 2048;
@@ -2000,7 +2033,7 @@ export async function PATCH(
 
     // Only disabling can reach here: enabling was refused above.
     if (backupsEnabled === false) {
-      let serverIdToBackup = updated.hetzner_server_id;
+      let serverIdToBackup = provisionedHetznerServerId(updated);
       if (updated.host_id) {
          const { data: host } = await supabaseAdmin!.from("hermes_hosts").select("hetzner_server_id").eq("id", updated.host_id).eq("user_id", userId).single();
          if (host?.hetzner_server_id) serverIdToBackup = host.hetzner_server_id;
@@ -2016,11 +2049,26 @@ export async function PATCH(
         try {
           let instanceIds = [id];
           if (serverIdToBackup) {
-            const { data: peers } = await supabaseAdmin!
+            const { data: peers, error: peersError } = await supabaseAdmin!
               .from("hermes_instances")
               .select("id")
               .eq("hetzner_server_id", serverIdToBackup)
               .eq("user_id", userId);
+            // Without the peer list the add-on would only be removed from this
+            // row while the Hetzner backups stop for every peer. Stop here and
+            // keep backups on, so a retry starts from the same state.
+            if (peersError) {
+              log.error("failed to list the instances sharing this server before turning backups off", peersError, {
+                source: "instances",
+                route: "/api/instances/[id]",
+                method: "PATCH",
+                instanceId: id,
+                failureType: "backup_peer_lookup_failed",
+              });
+              return apiError("Could not turn backups off right now. Backups are still on and billed. Please try again shortly.", 502, {
+                failureType: "backup_peer_lookup_failed",
+              });
+            }
             instanceIds = Array.from(
               new Set([id, ...((peers ?? []) as Array<{ id: string }>).map((peer) => peer.id)]),
             );
@@ -2176,10 +2224,8 @@ export async function PATCH(
 
     return apiSuccess({
       instance: {
-        ...updated,
+        ...withoutEncryptedColumns(updated),
         config: getPublicInstanceConfig(updated.config),
-        api_server_key_encrypted: undefined,
-        honcho_api_key_encrypted: undefined,
         has_honcho_api_key: Boolean(updated.honcho_api_key_encrypted),
       },
       applied,
@@ -2191,6 +2237,21 @@ export async function PATCH(
     });
   } catch (err) {
     return handleApiError(err);
+  }
+}
+
+async function removeDeletedInstanceDns(instance: HermesInstanceRow) {
+  const domain = deriveDnsDomainFromGatewayUrl(instance.gateway_url, instance.subdomain);
+  const context = {
+    source: "instances",
+    route: "/api/instances/[id]",
+    instanceId: instance.id,
+    userId: instance.user_id,
+  };
+  if (domain) {
+    await removeInstanceDnsBestEffort(instance.subdomain, context, { dnsDomain: domain });
+  } else {
+    await removeInstanceDnsBestEffort(instance.subdomain, context);
   }
 }
 
@@ -2229,6 +2290,69 @@ export async function DELETE(
       );
     }
 
+    if (instance.lifecycle_state === "archiving" || instance.lifecycle_state === "restoring") {
+      return apiError(
+        "Wait for archiving or restoration to finish, then retry deletion.",
+        409,
+        { failureType: "instance_delete_cold_operation_in_progress", retryable: true },
+      );
+    }
+
+    if (isArchivedInstanceDelete(instance)) {
+      const result = await deleteArchivedInstance(supabaseAdmin!, instance);
+      if (result.kind !== "deleted") {
+        const failureType = `instance_delete_archived_${result.kind}`;
+        const responses = {
+          archive_invalid: { status: 409, message: "The archive identity could not be verified. Contact support to finish deletion." },
+          instance_changed: { status: 409, message: "The instance is busy or has changed. Refresh and retry deletion." },
+          runtime_present: { status: 409, message: "The instance still has a VM. Contact support to finish deletion." },
+          runtime_unverified: { status: 502, message: "The VM could not be verified as removed. Retry deletion to finish." },
+          storage_failed: { status: 502, message: "The archive and backups could not be verified as removed. Retry deletion to finish." },
+          claim_failed: { status: 500, message: "The deletion could not be started. Retry deletion to finish." },
+          record_failed: { status: 500, message: "The archive and backups were removed, but the record could not be updated. Retry deletion to finish." },
+        };
+        const { status, message } = responses[result.kind];
+        if ("error" in result) {
+          log.error("Archived instance deletion stopped", result.error, {
+            source: "instances",
+            route: "/api/instances/[id]",
+            method: "DELETE",
+            instanceId: id,
+            userId,
+            failureType,
+          });
+        }
+        return apiError(message, status, {
+          failureType,
+          retryable: result.kind !== "archive_invalid" && result.kind !== "runtime_present",
+        });
+      }
+
+      if (result.finalized) {
+        await removeDeletedInstanceDns(instance);
+        await reportOpsEvent({
+          source: "instances.delete",
+          severity: "warn",
+          title: "User instance delete",
+          message: `User ${userId} deleted archived instance ${id} and its stored backups`,
+          route: "/api/instances/[id]",
+          userId,
+          instanceId: id,
+          metadata: {
+            actor_user_id: userId,
+            instance_id: id,
+            previous_status: instance.status,
+            previous_lifecycle_state: instance.lifecycle_state,
+            infrastructure_provider: "proxmox",
+            cold_storage_removed: true,
+            delete_reason: deleteReason,
+            delete_reason_note: deleteReasonNote,
+          },
+        });
+      }
+      return apiSuccess({ deleted: true });
+    }
+
     // Resolve from config first, then DB columns. This catches legacy rows
     // whose `config.infrastructure` was never populated but whose `proxmox_vmid`
     // / `gateway_url` columns are. Without the column fallback the previous
@@ -2265,7 +2389,7 @@ export async function DELETE(
         },
       );
       const now = new Date().toISOString();
-      await supabaseAdmin!
+      const { error: terminalDeleteError } = await supabaseAdmin!
         .from("hermes_instances")
         .update({
           status: "deleted",
@@ -2274,6 +2398,21 @@ export async function DELETE(
           updated_at: now,
         })
         .eq("id", id);
+      if (terminalDeleteError) {
+        log.error("idempotent terminal delete write failed", terminalDeleteError, {
+          source: "instances",
+          route: "/api/instances/[id]",
+          method: "DELETE",
+          instanceId: id,
+          userId,
+          failureType: "instance_delete_terminal_row_update_failed",
+        });
+        return apiError(
+          "The record could not be updated. Retry deletion to finish.",
+          500,
+          { failureType: "instance_delete_terminal_row_update_failed", retryable: true },
+        );
+      }
       return apiSuccess({ deleted: true });
     }
 
@@ -2289,6 +2428,7 @@ export async function DELETE(
           userId,
           failureType: "instance_delete_proxmox_target_unresolved",
           failureOwner: "control-plane",
+          failureMessage: "This runtime could not be verified as removed. Its record was preserved while routing recovery runs.",
           failurePhase: "delete",
           recoveryAction: "recover_runtime_routing",
           releaseReason: proxmoxReleased?.reason ?? null,
@@ -2394,6 +2534,7 @@ export async function DELETE(
                 userId,
                 failureType: "instance_delete_proxmox_failed",
                 failureOwner: "hypervisor",
+                failureMessage: "Proxmox delete failed. Please retry — the instance has not been removed.",
                 failurePhase: "delete",
                 recoveryAction: "contact_support",
                 proxmoxVmid: proxmoxInfrastructure.vmid,
@@ -2430,6 +2571,7 @@ export async function DELETE(
               userId,
               failureType: "instance_delete_proxmox_failed",
               failureOwner: "hypervisor",
+              failureMessage: "Proxmox delete failed. Please retry — the instance has not been removed.",
               failurePhase: "delete",
               recoveryAction: "contact_support",
               proxmoxVmid: proxmoxInfrastructure.vmid,
@@ -2456,82 +2598,155 @@ export async function DELETE(
             );
       }
     } else if (instance!.hetzner_server_id) {
-      // Try Hetzner delete and only mark the row deleted if it succeeds
-      // (or if the server is already gone — 404). Previously, any
-      // transient Hetzner error left the DB row marked deleted while
-      // the VM kept billing forever — silent recurring cost.
-      try {
-        await deleteHetznerServer(instance!.hetzner_server_id);
-      } catch (e) {
-        const msg = e instanceof Error ? e.message : String(e);
-        const alreadyGone = msg.includes("→ 404");
-        if (!alreadyGone) {
-          log.error("hetzner delete failed; refusing to mark instance deleted (avoid orphan billable VM)", e, {
+      // A Hetzner server can host several agents (multi-agent host). The
+      // runtime of every agent on it lives on that server, so this row is only
+      // removed when no other live row still runs on it. The count runs before
+      // any provider call or row/DNS write, and an unknown count refuses.
+      // The account sweep (DELETE /api/mobile/account) deletes its own agents
+      // together, so its rows are not counted as tenants here. Any other live
+      // row still refuses.
+      const sweep = accountSweepFor(req);
+      const ownSweep = sweep && sweep.userId === userId ? sweep : null;
+      const serverTenants = await countOtherLiveRowsOnHetznerServer(supabaseAdmin!, {
+        instanceId: id,
+        hetznerServerId: instance!.hetzner_server_id,
+        hostId: instance!.host_id ?? null,
+        excludeInstanceIds: ownSweep ? ownSweep.instanceIds : [],
+      });
+      if (!serverTenants.ok) {
+        log.error("hetzner server tenant count failed; refusing to delete the server", new Error(serverTenants.message), {
+          source: "instances",
+          route: "/api/instances/[id]",
+          method: "DELETE",
+          instanceId: id,
+          userId,
+          failureType: "instance_delete_tenant_check_failed",
+          hetznerServerId: instance!.hetzner_server_id,
+        });
+        return apiError(
+          "Could not confirm this server has no other agents on it. The instance has not been removed. Please retry.",
+          500,
+          { failureType: "instance_delete_tenant_check_failed", retryable: true },
+          undefined,
+          {
             source: "instances",
             route: "/api/instances/[id]",
             method: "DELETE",
             instanceId: id,
             userId,
-            failureType: "instance_delete_hetzner_failed",
-            failureOwner: "provider",
-            failurePhase: "delete",
-            recoveryAction: "contact_support",
-            hetznerServerId: instance!.hetzner_server_id,
-          });
-          return apiError(
-            "Hetzner delete failed. Please retry — the instance has not been removed.",
-            502,
-            { failureType: "instance_delete_hetzner_failed" },
-            undefined,
-            {
-              source: "instances",
-              route: "/api/instances/[id]",
-              method: "DELETE",
-              instanceId: id,
-              userId,
-              metadata: {
-                failureOwner: "provider",
-                failurePhase: "delete",
-                failureType: "instance_delete_hetzner_failed",
-                recoveryAction: "contact_support",
-                hetznerServerId: instance!.hetzner_server_id,
-              },
-            }
-          );
-        }
-        // Server already gone (404) — the delete still succeeds, so this is a
-        // benign teardown outcome; log at info to keep warn-level monitoring
-        // clean (canary issue #146). The non-404 failure path above stays error.
-        log.info("hetzner server already gone (404) — proceeding with DB delete", {
+            metadata: {
+              failureOwner: "control-plane",
+              failurePhase: "delete",
+              failureType: "instance_delete_tenant_check_failed",
+              recoveryAction: "retry_delete",
+              hetznerServerId: instance!.hetzner_server_id,
+            },
+          }
+        );
+      }
+      if (serverTenants.otherLiveRows > 0) {
+        // Refuse rather than soft-delete: a row marked deleted while its
+        // runtime still runs on the shared server is an invisible live agent,
+        // and there is no per-agent teardown that could stop only this one.
+        log.warn("hetzner server still used by other live instances; refusing to delete this instance", {
           source: "instances",
           route: "/api/instances/[id]",
           method: "DELETE",
           instanceId: id,
           userId,
           hetznerServerId: instance!.hetzner_server_id,
+          remainingInstances: serverTenants.otherLiveRows,
+          failureType: "instance_delete_shared_server_in_use",
         });
+        return apiError(
+          "This agent shares its server with other live agents, so it was not removed. Nothing was changed.",
+          409,
+          { failureType: "instance_delete_shared_server_in_use", retryable: false },
+          undefined,
+          {
+            source: "instances",
+            route: "/api/instances/[id]",
+            method: "DELETE",
+            instanceId: id,
+            userId,
+            metadata: {
+              failureOwner: "control-plane",
+              failurePhase: "delete",
+              failureType: "instance_delete_shared_server_in_use",
+              recoveryAction: "contact_support",
+              hetznerServerId: instance!.hetzner_server_id,
+            },
+          }
+        );
+      } else {
+        // Try Hetzner delete and only mark the row deleted if it succeeds
+        // (or if the server is already gone — 404). Previously, any
+        // transient Hetzner error left the DB row marked deleted while
+        // the VM kept billing forever — silent recurring cost.
+        try {
+          // Within one account sweep the server is destroyed once. Later agents
+          // on it were already removed with it, so they skip the provider call.
+          if (!ownSweep?.removedHetznerServerIds.has(instance!.hetzner_server_id)) {
+            await deleteHetznerServer(instance!.hetzner_server_id);
+            ownSweep?.removedHetznerServerIds.add(instance!.hetzner_server_id);
+          }
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : String(e);
+          // The client throws HetznerCloudApiError with a numeric status; the
+          // message-fragment check covers older error shapes.
+          const alreadyGone =
+            (e instanceof HetznerCloudApiError && e.status === 404) || msg.includes("→ 404");
+          if (!alreadyGone) {
+            log.error("hetzner delete failed; refusing to mark instance deleted (avoid orphan billable VM)", e, {
+              source: "instances",
+              route: "/api/instances/[id]",
+              method: "DELETE",
+              instanceId: id,
+              userId,
+              failureType: "instance_delete_hetzner_failed",
+              failureOwner: "provider",
+              failureMessage: "Hetzner delete failed. Please retry — the instance has not been removed.",
+              failurePhase: "delete",
+              recoveryAction: "contact_support",
+              hetznerServerId: instance!.hetzner_server_id,
+            });
+            return apiError(
+              "Hetzner delete failed. Please retry — the instance has not been removed.",
+              502,
+              { failureType: "instance_delete_hetzner_failed" },
+              undefined,
+              {
+                source: "instances",
+                route: "/api/instances/[id]",
+                method: "DELETE",
+                instanceId: id,
+                userId,
+                metadata: {
+                  failureOwner: "provider",
+                  failurePhase: "delete",
+                  failureType: "instance_delete_hetzner_failed",
+                  recoveryAction: "contact_support",
+                  hetznerServerId: instance!.hetzner_server_id,
+                },
+              }
+            );
+          }
+          // Server already gone (404) — the delete still succeeds, so this is a
+          // benign teardown outcome; log at info to keep warn-level monitoring
+          // clean (canary issue #146). The non-404 failure path above stays error.
+          log.info("hetzner server already gone (404) — proceeding with DB delete", {
+            source: "instances",
+            route: "/api/instances/[id]",
+            method: "DELETE",
+            instanceId: id,
+            userId,
+            hetznerServerId: instance!.hetzner_server_id,
+          });
+        }
       }
     }
 
-    const persistedDnsDomain = deriveDnsDomainFromGatewayUrl(
-      instance!.gateway_url,
-      instance!.subdomain,
-    );
-    const dnsCleanupContext = {
-      source: "instances",
-      route: "/api/instances/[id]",
-      instanceId: id,
-      userId,
-    };
-    if (persistedDnsDomain) {
-      await removeInstanceDnsBestEffort(
-        instance!.subdomain,
-        dnsCleanupContext,
-        { dnsDomain: persistedDnsDomain },
-      );
-    } else {
-      await removeInstanceDnsBestEffort(instance!.subdomain, dnsCleanupContext);
-    }
+    await removeDeletedInstanceDns(instance);
 
     // Mark the instance as deleted, AND release any proxmox_vmid claim
     // so the next provision can reuse the slot. The unique index
@@ -2542,7 +2757,7 @@ export async function DELETE(
     // deleted row would keep claiming the VMID slot on that host, and the
     // next provision that picks the same VMID off `qm list` would 23505-fail
     // at post-provision update.
-    await supabaseAdmin!
+    const { error: softDeleteError } = await supabaseAdmin!
       .from("hermes_instances")
       .update({
         status: "deleted",
@@ -2552,6 +2767,27 @@ export async function DELETE(
         updated_at: new Date().toISOString(),
       })
       .eq("id", id);
+    if (softDeleteError) {
+      // The provider teardown already ran, so the row must not claim success.
+      // Teardown is idempotent: a retry finishes the soft-delete safely.
+      log.error("instance soft-delete write failed after provider teardown", softDeleteError, {
+        source: "instances",
+        route: "/api/instances/[id]",
+        method: "DELETE",
+        instanceId: id,
+        userId,
+        failureType: "instance_delete_row_update_failed",
+        failureOwner: "control-plane",
+        failureMessage: "The runtime was removed, but its record could not be updated. Retry deletion to finish.",
+        failurePhase: "delete",
+        recoveryAction: "retry_delete",
+      });
+      return apiError(
+        "The runtime was removed, but its record could not be updated. Retry deletion to finish.",
+        500,
+        { failureType: "instance_delete_row_update_failed", retryable: true },
+      );
+    }
 
     // If it was linked to a host, mark the host as deleted too since we
     // just deleted the Hetzner Server. ONLY do so when no other live
@@ -2559,14 +2795,25 @@ export async function DELETE(
     // / multiple instances per Hetzner server), one user deleting their
     // instance must not flip the host away from everyone else.
     if (instance!.host_id && instance!.hetzner_server_id) {
-      const { count: liveInstancesOnHost } = await supabaseAdmin!
+      const { count: liveInstancesOnHost, error: liveCountError } = await supabaseAdmin!
         .from("hermes_instances")
         .select("id", { count: "exact", head: true })
         .eq("host_id", instance!.host_id)
         .neq("id", id)
         .neq("status", "deleted");
 
-      if ((liveInstancesOnHost ?? 0) === 0) {
+      if (liveCountError) {
+        // An unknown count is not zero: leave the shared host's status alone.
+        log.error("live-instance count failed; leaving shared host status unchanged", liveCountError, {
+          source: "instances",
+          route: "/api/instances/[id]",
+          method: "DELETE",
+          instanceId: id,
+          userId,
+          hostId: instance!.host_id,
+          failureType: "instance_delete_host_count_failed",
+        });
+      } else if ((liveInstancesOnHost ?? 0) === 0) {
         await supabaseAdmin!
           .from("hermes_hosts")
           .update({ status: "deleted" })
@@ -2580,6 +2827,28 @@ export async function DELETE(
           userId,
           hostId: instance!.host_id,
           remainingInstances: liveInstancesOnHost,
+        });
+      }
+    }
+
+    const mvProxyKeyId = (
+      (instance!.config as { managedVenice?: { proxyKeyId?: unknown } } | null)?.managedVenice?.proxyKeyId
+    );
+    if (typeof mvProxyKeyId === "string" && mvProxyKeyId.trim()) {
+      try {
+        await supabaseAdmin!
+          .from("managed_venice_proxy_keys")
+          .update({ status: "revoked", revoked_at: new Date().toISOString(), updated_at: new Date().toISOString() })
+          .eq("id", mvProxyKeyId.trim())
+          .eq("user_id", userId);
+      } catch (revokeErr) {
+        log.warn("failed to revoke managed Venice proxy key on instance delete", {
+          source: "instances",
+          route: "/api/instances/[id]",
+          instanceId: id,
+          userId,
+          proxyKeyId: mvProxyKeyId,
+          errorMessage: revokeErr instanceof Error ? revokeErr.message : String(revokeErr),
         });
       }
     }
@@ -2667,6 +2936,18 @@ export async function POST(
         ? { error: redactSensitiveCommandOutput(res.error.trim()) }
         : {}),
     });
+
+    // A hosted computer needs a paid plan: refuse Start while the owner has
+    // none (dark until HIVRA_LAPSE_ENFORCE_LIVE is "true"). Read live, so it
+    // clears the moment they pay. Ahead of the cold restore, which also starts.
+    if (await isHostedInstanceStartBlockedForLapse(userId, action)) {
+      return apiError(
+        `${HOSTED_COMPUTE_REQUIRES_PLAN_MESSAGE} This computer's files are kept; press Start once you have a plan.`,
+        402,
+        undefined,
+        { code: "instance_entitlement_suspended" },
+      );
+    }
 
     // Cold-storage restore path (Phase 3 of docs/cold-storage-orchestration.md).
     // When the row is `cold_archived` or `pending_deletion` (data lives on
@@ -2828,6 +3109,20 @@ export async function POST(
       });
     }
 
+    if ((ENTITLEMENT_GATED_INSTANCE_ACTIONS.has(action) || action === "stop")
+      && blocksInstanceLiveMutation(instance!)) {
+      const failureType = isColdLifecycleRow
+        ? "instance_action_requires_cold_restore"
+        : "instance_action_lifecycle_busy";
+      return apiError(
+        isColdLifecycleRow
+          ? "This instance is in cold storage. Use Start to restore it before running other runtime actions."
+          : "This instance is busy with a lifecycle operation. Refresh before trying another runtime action.",
+        409,
+        { failureType },
+      );
+    }
+
     // Legacy "dormant_reclaimed" path — pre-cold-storage archive system.
     // Kept for any rows from the old dormant-reclaim flow that pre-date
     // Phase 1's lifecycle_state migration.
@@ -2880,7 +3175,7 @@ export async function POST(
           entitlementSuspendedAt: instance!.entitlement_suspended_at ?? null,
         });
         return apiError(
-          "Compute is suspended until billing or token eligibility is restored.",
+          "This agent is suspended because a payment didn't go through or your plan ended. Pay the open invoice, update your card or choose a plan in Billing, then start it again.",
           402,
           {
             failureType: "instance_entitlement_suspended",
@@ -2903,6 +3198,34 @@ export async function POST(
           }
         );
       }
+    }
+
+    if ((instance!.paused_reason === "holder_idle" && instance!.lifecycle_state === "paused")
+      || (action === "start" && instance!.seat_funding === "holder" && instance!.status === "running"
+        && instance!.lifecycle_state === "active")) {
+      if (action !== "start") return apiError("Wake this computer before changing its power or runtime.", 409);
+      const result = await transitionClassicHolder({ id, userId });
+      if (result === "awake") return apiSuccess({ action });
+      if (result === "reservation_released" || result === "reservation_ineligible") {
+        const released = result === "reservation_released";
+        return apiError(
+          released
+            ? "This computer's token-holder reservation was released, so its saved session cannot be restored."
+            : "This computer no longer fits its token-holder reservation, so its saved session cannot be restored.",
+          409,
+          undefined,
+          { retryable: false, reason: result },
+        );
+      }
+      // Another request may have completed between the read and the claim.
+      if (result === "unclaimed" || result === "superseded") {
+        const current = await getInstanceOrError(id, userId);
+        if (current.instance?.status === "running" && current.instance.lifecycle_state === "active") return apiSuccess({ action });
+      }
+      const response = apiError("The computer is waiting to restore its session. Retry shortly.", 429,
+        undefined, { retryable: true, retryAfterSeconds: 5 });
+      response.headers.set("Retry-After", "5");
+      return response;
     }
 
     // Detect Proxmox-backed instances early so power/lifecycle actions can
@@ -2973,7 +3296,9 @@ export async function POST(
     // Resolve the Hetzner server ID and a live server record.
     // In the multi-agent model, stop/start/reboot affect the HOST server, not
     // individual agents. For container-level ops (update, redeploy) we SSH in.
-    let serverId: number | null = instance!.hetzner_server_id ?? null;
+    // A creation receipt is not this instance's server yet, so power and
+    // container actions treat it as "no server attached" (F090).
+    let serverId: number | null = provisionedHetznerServerId(instance!);
     let hostRow: HermesHostRow | null = null;
 
     if (!proxmoxInfra && instance!.host_id) {
@@ -3326,10 +3651,7 @@ export async function POST(
         if (!ipv4) return apiError("No IPv4 address", 400);
         hostIpForOps = ipv4;
         
-        await supabaseAdmin!
-          .from("hermes_instances")
-          .update(buildInstanceLifecyclePatch("provisioning"))
-          .eq("id", id);
+        await persistInstanceLifecyclePatch(id, buildInstanceLifecyclePatch("provisioning"), { method: "POST", failureType: "instance_action_status_write_failed" });
         
         log.info("restarting docker container", {
           source: "instances",
@@ -3370,10 +3692,7 @@ export async function POST(
              );
            }
 
-           await supabaseAdmin!
-             .from("hermes_instances")
-             .update(buildInstanceLifecyclePatch("error"))
-             .eq("id", id);
+           await persistInstanceLifecyclePatch(id, buildInstanceLifecyclePatch("error"), { method: "POST", failureType: "instance_action_status_write_failed" });
            return apiError(
              formatSshActionFailure("Restart failed"),
              500,
@@ -3383,10 +3702,8 @@ export async function POST(
            );
         }
         
-        await supabaseAdmin!
-          .from("hermes_instances")
-          .update(buildInstanceLifecyclePatch("running"))
-          .eq("id", id);
+        // The action already ran; a failed status write is logged and the next GET resyncs the row.
+        await persistInstanceLifecyclePatch(id, buildInstanceLifecyclePatch("running"), { method: "POST", failureType: "instance_action_status_write_failed" });
         break;
       }
 
@@ -3401,10 +3718,7 @@ export async function POST(
             ? await discoverContainerName(ipv4, id, proxmoxHostConfig)
             : await discoverContainerName(ipv4, id);
 
-        await supabaseAdmin!
-          .from("hermes_instances")
-          .update(buildInstanceLifecyclePatch("provisioning"))
-          .eq("id", id);
+        await persistInstanceLifecyclePatch(id, buildInstanceLifecyclePatch("provisioning"), { method: "POST", failureType: "instance_action_status_write_failed" });
 
         log.info("restarting Hermes gateway inside container", {
           source: "instances",
@@ -3433,10 +3747,7 @@ export async function POST(
         if (!res.ok) {
           const detail = res.stderr?.trim() || res.error?.trim() || res.stdout?.trim() || "";
           if (isMissingInstanceHostError(detail)) {
-            await supabaseAdmin!
-              .from("hermes_instances")
-              .update(buildInstanceLifecyclePatch("error"))
-              .eq("id", id);
+            await persistInstanceLifecyclePatch(id, buildInstanceLifecyclePatch("error"), { method: "POST", failureType: "instance_action_status_write_failed" });
             return apiError(
               "This instance's VM is unreachable or no longer exists on the host. Runtime repair and gateway restart cannot fix a missing VM; please contact support so Hermes can clean up the stale record and recreate the agent.",
               409,
@@ -3456,10 +3767,7 @@ export async function POST(
             );
           }
 
-          await supabaseAdmin!
-            .from("hermes_instances")
-            .update(buildInstanceLifecyclePatch("error"))
-            .eq("id", id);
+          await persistInstanceLifecyclePatch(id, buildInstanceLifecyclePatch("error"), { method: "POST", failureType: "instance_action_status_write_failed" });
           const configRecord = readPlainRecord(instance?.config);
           const isUpdateFailed = configRecord?.lastUpdateReportStatus === "failed";
           const failureMessage = isUpdateFailed
@@ -3474,10 +3782,8 @@ export async function POST(
           );
         }
 
-        await supabaseAdmin!
-          .from("hermes_instances")
-          .update(buildInstanceLifecyclePatch("running"))
-          .eq("id", id);
+        // The action already ran; a failed status write is logged and the next GET resyncs the row.
+        await persistInstanceLifecyclePatch(id, buildInstanceLifecyclePatch("running"), { method: "POST", failureType: "instance_action_status_write_failed" });
         break;
       }
 
@@ -3502,10 +3808,7 @@ export async function POST(
           });
           if (!result.applied) {
             if (isMissingInstanceHostError(result.error)) {
-              await supabaseAdmin!
-                .from("hermes_instances")
-                .update(buildInstanceLifecyclePatch("error"))
-                .eq("id", id);
+              await persistInstanceLifecyclePatch(id, buildInstanceLifecyclePatch("error"), { method: "POST", failureType: "instance_action_status_write_failed" });
               return apiError(
                 "This instance's VM is unreachable or no longer exists on the host. Runtime repair cannot fix a missing VM; please contact support so Hermes can clean up the stale record and recreate the agent.",
                 409,
@@ -3563,20 +3866,14 @@ export async function POST(
           action,
           hostIp: ipv4,
         });
-        await supabaseAdmin!
-          .from("hermes_instances")
-          .update(buildInstanceLifecyclePatch("redeploying"))
-          .eq("id", id);
+        await persistInstanceLifecyclePatch(id, buildInstanceLifecyclePatch("redeploying"), { method: "POST", failureType: "instance_action_status_write_failed" });
 
         const result = await sshExec(ipv4, agentScript);
 
         if (!result.ok) {
           const detail = result.stderr?.trim() || result.error?.trim() || "";
           if (isMissingInstanceHostError(detail)) {
-            await supabaseAdmin!
-              .from("hermes_instances")
-              .update(buildInstanceLifecyclePatch("error"))
-              .eq("id", id);
+            await persistInstanceLifecyclePatch(id, buildInstanceLifecyclePatch("error"), { method: "POST", failureType: "instance_action_status_write_failed" });
             return apiError(
               "This instance's VM is unreachable or no longer exists on the host. Redeploy cannot fix a missing VM; please contact support so Hermes can clean up the stale record and recreate the agent.",
               409,
@@ -3587,10 +3884,7 @@ export async function POST(
           }
           const retryableActionMessage = normalizeRetryableInstanceActionError(detail);
           if (retryableActionMessage) {
-            await supabaseAdmin!
-              .from("hermes_instances")
-              .update(buildInstanceLifecyclePatch("provisioning"))
-              .eq("id", id);
+            await persistInstanceLifecyclePatch(id, buildInstanceLifecyclePatch("provisioning"), { method: "POST", failureType: "instance_action_status_write_failed" });
             return apiError(
               retryableActionMessage,
               409,
@@ -3600,10 +3894,7 @@ export async function POST(
             );
           }
 
-          await supabaseAdmin!
-            .from("hermes_instances")
-            .update(buildInstanceLifecyclePatch("error"))
-            .eq("id", id);
+          await persistInstanceLifecyclePatch(id, buildInstanceLifecyclePatch("error"), { method: "POST", failureType: "instance_action_status_write_failed" });
           return apiError(
             formatSshActionFailure(`${actionLabel} failed`),
             500,
@@ -3619,14 +3910,12 @@ export async function POST(
         // "Apply your new tier" banner. (Proxmox rows already have
         // tier_change_pending=false from tier-change-service; this
         // covers the Hetzner path that needs an explicit redeploy.)
-        await supabaseAdmin!
-          .from("hermes_instances")
-          .update({
-            ...buildInstanceLifecyclePatch("provisioning"),
-            gateway_url: gatewayUrl,
-            tier_change_pending: false,
-          })
-          .eq("id", id);
+        // The redeploy already ran; a failed write is logged rather than inviting a second redeploy.
+        await persistInstanceLifecyclePatch(id, {
+          ...buildInstanceLifecyclePatch("provisioning"),
+          gateway_url: gatewayUrl,
+          tier_change_pending: false,
+        }, { method: "POST", failureType: "instance_action_status_write_failed" });
         break;
       }
 

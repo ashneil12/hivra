@@ -9,7 +9,9 @@ import {
   profileHasBrowser,
   type LaunchCapacityChoice,
   type LaunchDraft,
+  type LaunchDraftLiteHandoff,
   type LaunchDraftTemplate,
+  type LaunchGitHubDeployDraft,
   type LaunchDeploymentSnapshot,
   type LaunchDigitalOceanChoice,
   type LaunchErrorAction,
@@ -20,13 +22,16 @@ import {
   type LaunchStage,
   type LaunchState,
 } from "./contracts";
+import { MAX_CONTEXT_LEN } from "@/lib/hivra/agent-limits";
+import { GitHubDeployRuntimeSchema, parseGitHubRepoUrl } from "@/lib/hivra/github-deploy";
+import { safeLiteAgentRef } from "./lite-handoff";
 import { launchProfileForTemplate, safeTemplateRef } from "./launch-template";
 
 /** Drafts live in this browser's localStorage under this prefix plus the
  * signed-in owner's id, so a draft survives a closed tab, a second tab and
  * the Stripe round trip, and one account never resumes another's draft on a
  * shared browser. Older drafts were kept per tab in sessionStorage under the
- * bare prefix; they are moved over on first read. */
+ * bare prefix; they carry no owner and are discarded on read. */
 export const LAUNCH_DRAFT_STORAGE_KEY = "hivra.launch-draft.v1";
 
 export function launchDraftStorageKey(ownerId: string): string {
@@ -77,6 +82,8 @@ export function createLaunchDraft(): LaunchDraft {
     modelAccess: { ...DEFAULT_MODEL_ACCESS },
     sendMemoryKey: false,
     template: null,
+    liteHandoff: null,
+    githubDeploy: null,
     submittedDeployment: null,
     submittedAt: null,
     launchState: "idle",
@@ -219,6 +226,59 @@ function safeSubmittedDeployment(value: unknown): LaunchDeploymentSnapshot | nul
   return null;
 }
 
+function safeGitHubDeploy(value: unknown, profileId: LaunchProfileId | null): LaunchGitHubDeployDraft | null {
+  if (profileId !== "github-app" || !value || typeof value !== "object" || Array.isArray(value)) return null;
+  const input = value as Record<string, unknown>;
+  const parsedUrl = typeof input.sourceUrl === "string" ? parseGitHubRepoUrl(input.sourceUrl) : null;
+  if (!parsedUrl) return null;
+  const parsedRuntime = GitHubDeployRuntimeSchema.safeParse(input.runtime);
+  if (!parsedRuntime.success) return null;
+  const licenseCategory = input.licenseCategory === "osi-approved" ? "osi-approved" : "source-available-or-custom";
+  const detectionSource =
+    input.detectionSource === "compose" ||
+    input.detectionSource === "readme-docker-run" ||
+    input.detectionSource === "dockerfile-image"
+      ? input.detectionSource
+      : "manual";
+  return {
+    sourceUrl: parsedUrl.normalizedUrl,
+    repoFullName: parsedUrl.fullName,
+    licenseSpdx: typeof input.licenseSpdx === "string" && input.licenseSpdx.trim() ? input.licenseSpdx.trim().slice(0, 64) : null,
+    licenseName: typeof input.licenseName === "string" && input.licenseName.trim() ? input.licenseName.trim().slice(0, 120) : null,
+    licenseUrl: typeof input.licenseUrl === "string" && input.licenseUrl.startsWith("https://github.com/")
+      ? input.licenseUrl.slice(0, 512)
+      : `${parsedUrl.normalizedUrl}/blob/main/LICENSE`,
+    licenseCategory,
+    licenseAccepted: input.licenseAccepted === true,
+    detectionSource,
+    detectedFile: typeof input.detectedFile === "string" ? input.detectedFile.slice(0, 120) : null,
+    warnings: Array.isArray(input.warnings)
+      ? input.warnings.filter((w): w is string => typeof w === "string").slice(0, 12).map((w) => w.slice(0, 240))
+      : [],
+    runtime: parsedRuntime.data,
+  };
+}
+
+function safeLiteHandoff(value: unknown): LaunchDraftLiteHandoff | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const raw = value as Record<string, unknown>;
+  const liteAgentId = safeLiteAgentRef(raw.liteAgentId);
+  const name = typeof raw.name === "string" ? raw.name.trim().slice(0, LAUNCH_NAME_MAX_LENGTH) : "";
+  if (!liteAgentId || !name) return null;
+  const context = typeof raw.context === "string" ? raw.context.trim().slice(0, MAX_CONTEXT_LEN) : "";
+  const noteCount =
+    typeof raw.noteCount === "number" && Number.isInteger(raw.noteCount) && raw.noteCount >= 0
+      ? Math.min(20, raw.noteCount)
+      : 0;
+  return {
+    liteAgentId,
+    name,
+    context,
+    noteCount,
+    sharedMemoryConnected: raw.sharedMemoryConnected === true,
+  };
+}
+
 function safeDraft(value: unknown): LaunchDraft | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const input = value as Record<string, unknown>;
@@ -328,6 +388,8 @@ function safeDraft(value: unknown): LaunchDraft | null {
     // Consent to send a saved memory key is Hermes' only, and only ever true.
     sendMemoryKey: profileId === "hermes" && input.sendMemoryKey === true,
     template: safeTemplate(input.template, profileId),
+    liteHandoff: safeLiteHandoff(input.liteHandoff),
+    githubDeploy: safeGitHubDeploy(input.githubDeploy, profileId),
     submittedDeployment: safeSubmittedDeployment(input.submittedDeployment),
     submittedAt: safeTimestamp(input.submittedAt),
     launchState,
@@ -380,17 +442,14 @@ export function readLaunchDraft(ownerId: string | null): LaunchDraft | null {
   } catch {
     return null;
   }
-  // A draft this tab saved before drafts moved to localStorage.
-  const legacy = legacyTabDrafts();
-  let migrated: LaunchDraft | null = null;
+  // A draft this tab saved before drafts moved to localStorage has no owner,
+  // so it cannot be proven to belong to this account. Discard it, never adopt it.
   try {
-    migrated = parseStoredDraft(legacy?.getItem(LAUNCH_DRAFT_STORAGE_KEY) ?? null);
-    legacy?.removeItem(LAUNCH_DRAFT_STORAGE_KEY);
+    legacyTabDrafts()?.removeItem(LAUNCH_DRAFT_STORAGE_KEY);
   } catch {
-    return null;
+    // Nothing else to clear.
   }
-  if (migrated) writeLaunchDraft(migrated, ownerId);
-  return migrated;
+  return null;
 }
 
 export function writeLaunchDraft(draft: LaunchDraft, ownerId: string | null): void {

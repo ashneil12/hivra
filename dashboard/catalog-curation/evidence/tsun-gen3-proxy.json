@@ -1,0 +1,138 @@
+{
+  "slug": "tsun-gen3-proxy",
+  "checkedAt": "2026-12-01T05:20:27.706Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "s-allius/tsun-gen3-proxy is BSD-3-Clause",
+      "evidence": {
+        "archived": false,
+        "full_name": "s-allius/tsun-gen3-proxy",
+        "spdx_id": "BSD-3-Clause"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/home-assistant/home-assistant:stable linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/home-assistant/home-assistant:stable",
+        "digest": "sha256:24e541ddae5818bf8eb27898b9ba00d0c344a655aa5097e9e9bd4b19356be847",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4s",
+      "evidence": {
+        "container": "hivra-verify-tsun-gen3-proxy-hcv265",
+        "hostPort": 3445,
+        "image": "ghcr.io/home-assistant/home-assistant:stable",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-tsun-gen3-proxy-hcv265",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3445:8123",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-tsun-gen3-proxy-hcv265-config:/config",
+          "ghcr.io/home-assistant/home-assistant:stable"
+        ],
+        "pullStdout": ": Verifying Checksum\nb7d2aebd1e61: Download complete\n4236d5307aef: Verifying Checksum\n4236d5307aef: Download complete\n11a932c854d8: Verifying Checksum\n11a932c854d8: Download complete\n11a932c854d8: Pull complete\n4236d5307aef: Pull complete\n688f78dfb06c: Pull complete\nb7d2aebd1e61: Pull complete\nDigest: sha256:24e541ddae5818bf8eb27898b9ba00d0c344a655aa5097e9e9bd4b19356be847\nStatus: Downloaded newer image for ghcr.io/home-assistant/home-assistant:stable\nghcr.io/home-assistant/home-assistant:stable\n",
+        "runStdout": "1e3b6dd117a404e7db3c81bc4fce8eb7405cd52a4eecd09f976ec4c6bc486545",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4,
+          "attempts": 3
+        },
+        "memUsage": "429.6MiB / 7.652GiB",
+        "memBytes": 450468250
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-tsun-gen3-proxy-hcv265",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /onboarding.html",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 59132,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/onboarding.html"
+          },
+          {
+            "hop": 2,
+            "path": "/onboarding.html",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/onboarding.html",
+        "bodyHead": "<!DOCTYPE html><html><head><title>Home Assistant</title><meta charset=\"utf-8\"><link rel=\"manifest\" href=\"/manifest.json\" crossorigin=\"use-credentials\"><link rel=\"icon\" href=\"/static/icons/favicon.ico\"><link rel=\"modulepreload\" href=\"/frontend_latest/onboarding.dda79c166e3bdf95.js\" crossorigin=\"use-credentials\"><meta name=\"viewport\" content=\"width=device-width,user-scalable=no,viewport-fit=cover,in",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404: Not Found"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 429.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 450468250,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

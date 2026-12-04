@@ -22,24 +22,43 @@ const input = {
 };
 const recovery = () => ({scope: input.scope, agentId: input.agentId, operationId: input.operationId,
   action: "cancel" as const, identity: buildProviderNativeWorkerPlan(input, clock).identity});
+const PRIOR_CLOSURE_SHA256 = "ec0ab1faeadd46c4a21f03bde01b24e88f5d2a7e89f632b9c0e193cb51713b91";
 const historicalRecovery = () => {
   const value = structuredClone(recovery());
   value.identity.bundle.provisionerVersion = "2026.08.31.3" as "2026.09.02.8";
   value.identity.bundle.bundleSha256 = "8f74ff4ce921d21c84784fdff6885f2ff60b1e83b9c1f3609a95422982bc16ec";
+  value.identity.nativeCleanup.closureSha256 = PRIOR_CLOSURE_SHA256;
   return value;
 };
 const previousRecovery = () => {
   const value = structuredClone(recovery());
   value.identity.bundle.provisionerVersion = "2026.09.01.8" as "2026.09.02.8";
   value.identity.bundle.bundleSha256 = "d641a55cb724a59abf5f5453b44bd00a4078be923956b5b82f11a0fd2fbcb4e0";
+  value.identity.nativeCleanup.closureSha256 = PRIOR_CLOSURE_SHA256;
   return value;
 };
 const encodedRequest = (script: string) => JSON.parse(Buffer.from(script.match(/base64.b64decode\("([A-Za-z0-9+/=]+)"/)![1], "base64").toString());
 
 describe("staged private native provider controller", () => {
+  it.each([
+    ["2026.11.29.3", "63cfa6ad17a8986571c256585bd78f0ea3419247178e4f14938b94bf0b227bc6", "883ba7bcb3ed603687a4b08a11edfc40a72ad2adeedd94f203649d8d0e26e3b8"],
+    ["2026.11.29.2", "03e5dafec33febccf7578fab0026918f8ddd6e72d901cb31711a141df3da2f5b", "8a0028f08dd9213d885988cbe6b0ac1c5d0395b1e5d8f92c496b4a6ae7684c90"],
+    ["2026.11.29.1", "e04615247144a53c11d22c2eca484ed69fbe5b8c636d59f527c8c8660d205879", "47c67e884c2d48c7c8fb5ce0b240df2b1730c8f60b4c6060f897474b165cb085"],
+    ["2026.11.28.1", "0b8a869f7690b010cf92033f8947ee625f311883677f9e8a63690e4733511b50", "3e6f9d451d2f62e22ccfb71caf98621acc371860f7e2398e7b0d4bc14c72e832"],
+    ["2026.11.28.2", "dd1edf73e6bb8d5344ac8ef8e385e8cdbdb0efccdd32760ae99a9cdf502e0b27", "e2e2e50840f78364472900c1ac606c719e7d3936d04c8551fd46c3098645cb9c"],
+  ])("keeps %s recovery on its sealed worker", (provisionerVersion, bundleSha256, workerSha256) => {
+    const request = recovery();
+    const bundle = { ...request.identity.bundle, provisionerVersion, bundleSha256 };
+    const prior = parseProviderNativeWorkerIdentity({ ...request.identity, bundle, nativeCleanup: { ...request.identity.nativeCleanup, closureSha256: PRIOR_CLOSURE_SHA256 } });
+    expect(buildProviderNativeWorkerPlan({ ...request, identity: prior }, clock).script)
+      .toContain(workerSha256);
+    expect(() => parseProviderNativeWorkerIdentity({ ...prior, bundle: { ...bundle,
+      bundleSha256: request.identity.bundle.bundleSha256 } })).toThrow();
+  });
+
   it("keeps .06.3 recovery on its sealed worker after prepared-image release", () => {
     const request = recovery(), prior = parseProviderNativeWorkerIdentity({ ...request.identity, bundle: { ...request.identity.bundle,
-      provisionerVersion: "2026.09.06.3", bundleSha256: "5ea99797e6a1f7b105d1af07c191585c386df5590bd65a3389f045a41466dbef" } });
+      provisionerVersion: "2026.09.06.3", bundleSha256: "5ea99797e6a1f7b105d1af07c191585c386df5590bd65a3389f045a41466dbef" }, nativeCleanup: { ...request.identity.nativeCleanup, closureSha256: PRIOR_CLOSURE_SHA256 } });
     const plan = buildProviderNativeWorkerPlan({ ...request, identity: prior }, clock);
     expect(plan.identity).toEqual(prior);
     expect(plan.script).toContain("19b21b088b11eef767673001117afb4987d2de28600a4c1fb7dffe3c44840a52");
@@ -49,7 +68,7 @@ describe("staged private native provider controller", () => {
 
   it("keeps .06.2 recovery on its sealed worker after prepared-image release", () => {
     const request = recovery(), prior = parseProviderNativeWorkerIdentity({ ...request.identity, bundle: { ...request.identity.bundle,
-      provisionerVersion: "2026.09.06.2", bundleSha256: "9ace71d709cb9aabd27f188c3a6f6ca98fe906d619f156a1b47928fa22c54aee" } });
+      provisionerVersion: "2026.09.06.2", bundleSha256: "9ace71d709cb9aabd27f188c3a6f6ca98fe906d619f156a1b47928fa22c54aee" }, nativeCleanup: { ...request.identity.nativeCleanup, closureSha256: PRIOR_CLOSURE_SHA256 } });
     const plan = buildProviderNativeWorkerPlan({ ...request, identity: prior }, clock);
     expect(plan.identity).toEqual(prior);
     expect(plan.script).toContain("2e60747237245c7e71912851a11992b7768ef7c99986d2bb52f35360cf1c6711");
@@ -58,7 +77,7 @@ describe("staged private native provider controller", () => {
 
   it("keeps .06.1 recovery on its sealed worker after prepared-image release", () => {
     const request = recovery(), prior = parseProviderNativeWorkerIdentity({ ...request.identity, bundle: { ...request.identity.bundle,
-      provisionerVersion: "2026.09.06.1", bundleSha256: "61ab17bececd79e77464acc2653bb549d811628544a36942302b597473d2900c" } });
+      provisionerVersion: "2026.09.06.1", bundleSha256: "61ab17bececd79e77464acc2653bb549d811628544a36942302b597473d2900c" }, nativeCleanup: { ...request.identity.nativeCleanup, closureSha256: PRIOR_CLOSURE_SHA256 } });
     const plan = buildProviderNativeWorkerPlan({ ...request, identity: prior }, clock);
     expect(plan.identity).toEqual(prior);
     expect(plan.script).toContain("0479130b44b65eb4d41e6c35a076ae119da81057589fa1ea1587fc110b06db8e");

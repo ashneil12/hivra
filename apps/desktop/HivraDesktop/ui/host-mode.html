@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hivra Host Mode</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="card">
+    <div class="mark"><img src="hivra-icon.png" width="24" height="24" alt="">Hivra Host Mode</div>
+    <h1>Turn this computer into a Hivra Host.</h1>
+    <p class="lede">Keep it plugged in, close the lid, and control it from your other Hivra app — terminal, agents, and secondary desktop streaming.</p>
+
+    <div class="actions" style="margin-top: 16px;">
+      <button class="primary" id="enable-host">Turn this computer into a Hivra Host</button>
+      <button id="disable-host" hidden>Stop Host Mode &amp; restore power</button>
+    </div>
+
+    <div id="host-status" class="note" style="margin-top: 16px;">Checking Host Mode status…</div>
+    <div id="pairing-box" hidden style="margin-top: 12px; padding: 12px; border: 1px solid rgba(127,127,127,0.3);">
+      <div><strong>Pairing code:</strong> <code id="pairing-code"></code></div>
+      <div class="note" style="margin-top: 6px;">Or sign into Hivra and press <strong>Turn this computer into a Hivra Host</strong> for 1-click cloud connection.</div>
+    </div>
+
+    <details style="margin-top: 16px;">
+      <summary style="cursor: pointer; font-weight: 600; font-size: 13px;">Customize Host Permissions</summary>
+      <div style="display: grid; gap: 8px; margin-top: 10px; font-size: 12px;">
+        <label><input type="checkbox" id="opt-lid" checked> Keep awake with lid closed on AC power</label>
+        <label><input type="checkbox" id="opt-cmd" checked> Allow full remote terminal &amp; commands</label>
+        <label><input type="checkbox" id="opt-screen" checked> Allow secondary desktop screen view</label>
+        <label><input type="checkbox" id="opt-agents" checked> Let Hivra &amp; coding agents run tasks here</label>
+        <label><input type="checkbox" id="opt-lan" checked> Auto-discover on local Wi-Fi</label>
+      </div>
+    </details>
+
+    <div style="margin-top: 20px;">
+      <button id="scan-lan">Scan Wi-Fi for nearby Hivra computers</button>
+      <ul id="lan-list" class="highlights" style="margin-top: 10px;"></ul>
+    </div>
+
+    <p class="note" style="margin-top: 16px;"><a href="welcome.html">Back to Welcome</a></p>
+  </main>
+  <script type="module" src="host-mode.js"></script>
+</body>
+</html>

@@ -29,16 +29,18 @@ describe("dependency security", () => {
   // advisories (fixed in 7.30.0) and the DOMPurify IN_PLACE hook advisory
   // GHSA-p98j-92pf-mc4p (fixed in 3.4.16).
   it.each([
-    ["next", "16.3.8"],
-    ["pdfjs-dist", "6.2.108"],
-    ["dompurify", "3.4.16"],
-    ["undici", "7.30.0"],
+    ["next", "16.4.6"],
+    ["dompurify", "3.4.17"],
+    ["undici", "7.30.2"],
     ["sharp", "0.35.4"],
+    ["cross-spawn", "7.1.0"],
+    ["handlebars", "4.7.10"],
+    ["ws", "8.23.0"],
     ["postcss", "8.5.23"],
     ["nanoid", "3.3.18"],
-    ["@xmldom/xmldom", "0.8.15"],
     ["fflate", "0.4.9"],
     ["@humanfs/node", "0.16.8"],
+    ["zod", "4.6.6"],
   ])("keeps every %s copy at the reviewed security floor %s", (name, minimum) => {
     const copies = copiesOf(name);
     expect(copies.length).toBeGreaterThan(0);
@@ -51,7 +53,7 @@ describe("dependency security", () => {
 
   it.each([
     ["js-yaml", { "3": "3.15.2", "4": "4.3.2" }],
-    ["brace-expansion", { "1": "1.1.18", "5": "5.0.9" }],
+    ["brace-expansion", { "1": "1.1.21", "5": "5.0.12" }],
   ] as const)("keeps every %s major line on its reviewed patch", (name, floors) => {
     const copies = copiesOf(name);
     expect(copies.length).toBeGreaterThan(0);
@@ -99,7 +101,9 @@ describe("dependency security", () => {
     "host-relay-worker",
     "posthog-proxy-worker",
     "venice-proxy-worker",
-  ])("keeps the %s undici override and lockfile copy at the reviewed floor 7.30.0", (worker) => {
+    "lite-agent-worker",
+    "memory-worker",
+  ])("keeps the %s undici override and lockfile copy at the reviewed floor 7.30.2", (worker) => {
     const dir = join(__dirname, "..", "..", "services", worker);
     const manifest = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as {
       overrides?: Record<string, string>;
@@ -107,13 +111,13 @@ describe("dependency security", () => {
     const workerLock = JSON.parse(readFileSync(join(dir, "package-lock.json"), "utf8")) as {
       packages: Record<string, { version?: string }>;
     };
-    expect(manifest.overrides?.undici).toBe("7.30.0");
+    expect(manifest.overrides?.undici).toBe("7.30.2");
     const copies = Object.entries(workerLock.packages)
       .filter(([path]) => path === "node_modules/undici" || path.endsWith("/node_modules/undici"))
       .map(([path, info]) => ({ path, version: info.version ?? "0.0.0" }));
     expect(copies.length).toBeGreaterThan(0);
     for (const copy of copies) {
-      expect({ path: copy.path, secure: compareSemver(copy.version, "7.30.0") >= 0 })
+      expect({ path: copy.path, secure: compareSemver(copy.version, "7.30.2") >= 0 })
         .toEqual({ path: copy.path, secure: true });
     }
   });

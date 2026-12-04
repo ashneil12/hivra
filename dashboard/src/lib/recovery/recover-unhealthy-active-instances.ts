@@ -56,6 +56,7 @@ import { buildGatewayProbeUrls } from "@/lib/gateway-probe";
 import { buildInstanceLifecyclePatch } from "@/lib/instance-lifecycle";
 import { log } from "@/lib/logger";
 import { reportOpsEvent } from "@/lib/ops-events";
+import { runByHostWithConcurrency } from "@/lib/recovery/host-concurrency";
 import { recoverProxmoxInstanceAcrossFleet } from "@/lib/recovery/recover-orphan-provisioning";
 import {
   getProxmoxHostRoutingConfigFromInfrastructure,
@@ -411,7 +412,9 @@ async function releaseIfProxmoxVmMissing(
       config: stripProxmoxInfrastructure(row.config, "vm_missing_across_fleet"),
       updated_at: nowIso,
     })
-    .eq("id", row.id);
+    .eq("id", row.id)
+    .eq("lifecycle_state", "active")
+    .is("deleted_at", null);
 
   if (error) {
     log.error(
@@ -576,7 +579,7 @@ export async function runRecoverUnhealthyActiveInstancesSweep(): Promise<Recover
 
   // Sort by firstUnhealthyAt ascending so the longest-broken instances
   // are repaired first when MAX_REPAIRS_PER_RUN bites.
-  const sorted = [...candidates].sort((a, b) => {
+  const sorted = candidates.toSorted((a, b) => {
     const at = Date.parse(a.firstUnhealthyAt);
     const bt = Date.parse(b.firstUnhealthyAt);
     return (Number.isFinite(at) ? at : Infinity) -
@@ -584,96 +587,134 @@ export async function runRecoverUnhealthyActiveInstancesSweep(): Promise<Recover
   });
 
   let repaired = 0;
+  let repairsReserved = 0;
   let deadlineSkipped = 0;
+  let hitDeadline = false;
+  let started = 0;
   const healthyInstanceIds: string[] = [];
-  for (const candidate of sorted) {
-    if (repaired >= MAX_REPAIRS_PER_RUN) break;
-    if (Date.now() - now > SWEEP_DEADLINE_MS) {
-      deadlineSkipped = sorted.length - alreadyHealthy - exhausted -
-        cooldownSkipped - repaired - redeployDeferred - errors;
-      break;
-    }
+  const tryReserveRepair = (): boolean => {
+    if (repairsReserved >= MAX_REPAIRS_PER_RUN) return false;
+    repairsReserved += 1;
+    return true;
+  };
+  const releaseRepairSlot = (): void => {
+    repairsReserved = Math.max(0, repairsReserved - 1);
+  };
 
-    // Re-probe in case the row recovered on its own between cron ticks.
-    // The synthetic.instance-health event can be stale by several
-    // minutes — probe-instance-health runs every 5 min, but ops_events
-    // rows are not deleted on success, so an instance that's already
-    // healthy again still shows up in our SELECT.
-    const healthy = await probeHealth(candidate.row);
-    if (healthy) {
-      alreadyHealthy += 1;
-      healthyInstanceIds.push(candidate.row.id);
-      continue;
-    }
-
-    // Before burning a repair attempt: if the VM is GONE (Phase-2 trap
-    // destroyed it, or a host purge), an SSH redeploy can never succeed.
-    // Release the row so the recover-missing-vm-instances cron rebuilds it
-    // instead of looping failed redeploys until the cap pages an operator.
-    try {
-      if (await releaseIfProxmoxVmMissing(db, candidate.row)) {
-        vmReleased += 1;
-        continue;
+  await runByHostWithConcurrency(
+    sorted,
+    (candidate) => candidate.row.proxmox_node ?? candidate.row.host_id ?? "__default__",
+    async (candidate) => {
+      if (repairsReserved >= MAX_REPAIRS_PER_RUN) return;
+      if (Date.now() - now > SWEEP_DEADLINE_MS) {
+        hitDeadline = true;
+        return;
       }
-    } catch (err) {
-      errors += 1;
-      log.error("recover-unhealthy-active vm-missing release threw", err, {
-        source: SOURCE,
-        failureType: "recover_unhealthy_vm_release_threw",
-        instanceId: candidate.row.id,
-        userId: candidate.row.user_id,
-      });
-    }
+      started += 1;
 
-    const attempts = candidate.row.auto_restart_attempts ?? 0;
-    if (attempts >= MAX_AUTO_RESTART_ATTEMPTS) {
-      exhausted += 1;
+      // Re-probe in case the row recovered on its own between cron ticks.
+      let healthy = false;
       try {
-        await emitExhaustedEvent(candidate);
+        healthy = await probeHealth(candidate.row);
       } catch (err) {
         errors += 1;
-        log.error(
-          "recover-unhealthy-active exhausted event failed",
-          err,
-          {
-            source: SOURCE,
-            failureType: "recover_unhealthy_exhausted_emit_failed",
-            instanceId: candidate.row.id,
-            userId: candidate.row.user_id,
-          },
-        );
+        log.error("recover-unhealthy-active probe threw", err, {
+          source: SOURCE,
+          failureType: "recover_unhealthy_probe_threw",
+          instanceId: candidate.row.id,
+          userId: candidate.row.user_id,
+        });
+        return;
       }
-      continue;
-    }
+      if (healthy) {
+        alreadyHealthy += 1;
+        healthyInstanceIds.push(candidate.row.id);
+        return;
+      }
 
-    if (isInCooldown(candidate.row, now)) {
-      cooldownSkipped += 1;
-      continue;
-    }
+      // Before burning a repair attempt: if the VM is GONE, release the row so
+      // recover-missing-vm-instances rebuilds it instead of looping redeploys.
+      try {
+        if (await releaseIfProxmoxVmMissing(db, candidate.row)) {
+          vmReleased += 1;
+          return;
+        }
+      } catch (err) {
+        errors += 1;
+        log.error("recover-unhealthy-active vm-missing release threw", err, {
+          source: SOURCE,
+          failureType: "recover_unhealthy_vm_release_threw",
+          instanceId: candidate.row.id,
+          userId: candidate.row.user_id,
+        });
+      }
 
-    try {
-      const outcome = await attemptRepair(db, candidate, now);
-      if (outcome === "deferred") {
-        // Not a repair: it must not use up the per-run cap, or a few busy
-        // boxes would hold every slot while other broken boxes wait.
-        redeployDeferred += 1;
-        continue;
+      const attempts = candidate.row.auto_restart_attempts ?? 0;
+      if (attempts >= MAX_AUTO_RESTART_ATTEMPTS) {
+        exhausted += 1;
+        try {
+          await emitExhaustedEvent(candidate);
+        } catch (err) {
+          errors += 1;
+          log.error(
+            "recover-unhealthy-active exhausted event failed",
+            err,
+            {
+              source: SOURCE,
+              failureType: "recover_unhealthy_exhausted_emit_failed",
+              instanceId: candidate.row.id,
+              userId: candidate.row.user_id,
+            },
+          );
+        }
+        return;
       }
-      if (outcome === "attempted") {
-        redeployAttempted += 1;
-      } else {
-        redeployFailed += 1;
+
+      if (isInCooldown(candidate.row, now)) {
+        cooldownSkipped += 1;
+        return;
       }
-      repaired += 1;
-    } catch (err) {
-      errors += 1;
-      log.error("recover-unhealthy-active repair threw", err, {
-        source: SOURCE,
-        failureType: "recover_unhealthy_repair_threw",
-        instanceId: candidate.row.id,
-        userId: candidate.row.user_id,
-      });
-    }
+
+      if (!tryReserveRepair()) return;
+      try {
+        const outcome = await attemptRepair(db, candidate, now);
+        if (outcome === "deferred") {
+          releaseRepairSlot();
+          redeployDeferred += 1;
+          return;
+        }
+        if (outcome === "attempted") {
+          redeployAttempted += 1;
+        } else {
+          redeployFailed += 1;
+        }
+        repaired += 1;
+      } catch (err) {
+        releaseRepairSlot();
+        errors += 1;
+        log.error("recover-unhealthy-active repair threw", err, {
+          source: SOURCE,
+          failureType: "recover_unhealthy_repair_threw",
+          instanceId: candidate.row.id,
+          userId: candidate.row.user_id,
+        });
+      }
+    },
+    {
+      perHostConcurrency: 2,
+      maxGlobalConcurrency: 8,
+      shouldStop: () =>
+        repairsReserved >= MAX_REPAIRS_PER_RUN ||
+        Date.now() - now > SWEEP_DEADLINE_MS,
+    },
+  );
+
+  if (
+    (hitDeadline || Date.now() - now > SWEEP_DEADLINE_MS) &&
+    repairsReserved < MAX_REPAIRS_PER_RUN &&
+    started < sorted.length
+  ) {
+    deadlineSkipped = sorted.length - started;
   }
 
   // Archive the open health events for instances that probed healthy.

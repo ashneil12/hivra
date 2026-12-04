@@ -93,6 +93,14 @@ function isOptionalBoolean(value: unknown): value is boolean {
   return typeof value === "boolean";
 }
 
+function trimTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) {
+    end -= 1;
+  }
+  return end === value.length ? value : value.slice(0, end);
+}
+
 function normalizeUrl(value: string, fallback: string): string {
   const trimmed = value.trim();
   if (!trimmed) return fallback;
@@ -107,7 +115,7 @@ function normalizeUrl(value: string, fallback: string): string {
   if (!safety.ok) {
     return fallback;
   }
-  return trimmed.replace(/\/+$/, "");
+  return trimTrailingSlashes(trimmed);
 }
 
 function normalizeOptionalString(value: string | undefined): string | undefined {

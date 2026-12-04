@@ -9,9 +9,15 @@ import { supabaseAdmin } from "@/lib/supabase";
 import { log } from "@/lib/logger";
 import { resolveEffectiveSubscription } from "@/lib/billing/instance-entitlement";
 import { getPlan } from "@/lib/subscription";
-import { HOSTED_COMPUTE_REQUIRES_PLAN_MESSAGE, isFreeAccountEntitlement } from "@/lib/billing/hosted-compute";
+import {
+  HOSTED_COMPUTE_REQUIRES_PLAN_MESSAGE,
+  isFreeAccountEntitlement,
+  paysForHostedCompute,
+} from "@/lib/billing/hosted-compute";
 import { BASE_FLOOR, BROWSER_ADD, isPoolExempt } from "@/lib/hivra/agent-catalog";
 import { SLOT_FREEING_LIFECYCLE_IN_LIST } from "@/lib/instance-lifecycle";
+import { loadLadderEntitlement } from "@/lib/billing/plan-ladder-entitlement";
+import { CARD_TRIAL_UPGRADE_HINT, isInCardTrial } from "@/lib/billing/card-trial";
 
 export function isActiveComputeStatus(status: unknown): boolean {
   return status === "provisioning" || status === "running" || status === "stopped";
@@ -40,7 +46,7 @@ export interface ComputeUsage {
 // no hivra_agents row and use none of the pool's CPU or memory.
 export async function loadCurrentComputeUsage(
   userId: string,
-  opts?: { excludeHivraAgentId?: string },
+  opts?: { excludeHivraAgentId?: string; excludeInstanceIds?: string[] },
 ): Promise<ComputeUsage> {
   if (!supabaseAdmin) return { usedCpu: 0, usedRamGb: 0, activeCount: 0 };
 
@@ -56,6 +62,8 @@ export async function loadCurrentComputeUsage(
         .from("hermes_instances")
         .select("id, cpu_limit, ram_limit, status")
         .eq("user_id", userId)
+        .eq("product_surface", "hermesos")
+        .is("deleted_at", null)
         .not("status", "in", '("deleted")')
         // Exclude gone/cold-archived base instances: their VM is destroyed but
         // the row is routinely left at status='stopped', so a status-only filter
@@ -86,9 +94,14 @@ export async function loadCurrentComputeUsage(
   const hivra = (Array.isArray(hivraAgents) ? hivraAgents : []).filter(
     (row) => isActiveComputeStatus((row as { status?: unknown }).status) && (row as { id?: unknown }).id !== excludeId,
   );
-  const legacy = (Array.isArray(legacyInstances) ? legacyInstances : []).filter((row) =>
+  // A move launch replaces a Hermes instance: its compute and its agent slot
+  // are not counted, so the launch may exceed the plan by exactly that instance.
+  const excludedInstances = new Set(opts?.excludeInstanceIds ?? []);
+  const activeLegacy = (Array.isArray(legacyInstances) ? legacyInstances : []).filter((row) =>
     isActiveComputeStatus((row as { status?: unknown }).status),
   );
+  const legacy = activeLegacy.filter((row) => !excludedInstances.has(String((row as { id?: unknown }).id)));
+  const excludedSlots = activeLegacy.length - legacy.length;
   // Pool-exempt agents (e.g. Aeon) consume a slot but not the CPU/RAM pool, so
   // their reserved compute is excluded from the budget other agents draw from.
   const usedHivraCpu = hivra.reduce((sum, row) => sum + (isPoolExempt(String(row.type)) ? 0 : (Number(row.cpu) || 0)), 0);
@@ -99,7 +112,7 @@ export async function loadCurrentComputeUsage(
   return {
     usedCpu: usedHivraCpu + usedLegacyCpu,
     usedRamGb: usedHivraRamGb + usedLegacyRamGb,
-    activeCount: slotCount as number,
+    activeCount: Math.max(0, (slotCount as number) - excludedSlots),
   };
 }
 
@@ -124,9 +137,10 @@ export async function resolvePlanAgentSlots(
   const sub = await resolveEffectiveSubscription(userId);
   if (!sub) return null;
   const plan = getPlan(sub.plan);
+  const ladder = await loadLadderEntitlement(userId);
   return {
     agentLimit: Number(sub.instance_limit) || plan.maxAgents,
-    planName: plan.name,
+    planName: ladder?.name ?? plan.name,
     // A Free account has slots but never a Hivra-hosted computer; writers that
     // create hosted compute refuse on this (the launch gate does it earlier).
     freeAccount: isFreeAccountEntitlement(sub),
@@ -153,6 +167,11 @@ export interface ValidateResourcesInput {
   mode: "launch" | "resize" | "attach";
   /** Hivra agent id to exclude from pool usage (required for "resize"). */
   excludeAgentId?: string;
+  /**
+   * Hermes instance ids a "launch" replaces: their CPU/memory and agent slot are
+   * left out, so the launch may exceed the plan by exactly those instances.
+   */
+  excludeInstanceIds?: string[];
   /** Slot-only agents (Aeon): skip the pool + per-agent-cap checks. */
   poolExempt?: boolean;
   /** Per-agent launch/resize floor (CPU cores / GB). Defaults to BASE_FLOOR + browser surcharge. */
@@ -166,7 +185,16 @@ export type ValidateResourcesResult = { ok: true } | { ok: false; status: number
 // The authoritative gate. Order mirrors the historical launch gate so launch
 // behavior is byte-for-byte identical when mode === "launch": plan access →
 // browser-on-free → slot count → floor → pool budget → per-agent cap.
+/** The resource gate, with a way out for a card trial that hits the trial's limits. */
 export async function validateAgentResources(params: ValidateResourcesInput): Promise<ValidateResourcesResult> {
+  const result = await validateAgentResourcesForPlan(params);
+  if (!result.ok && "message" in result && typeof result.message === "string" && (await isInCardTrial(params.userId))) {
+    return { ...result, message: `${result.message} ${CARD_TRIAL_UPGRADE_HINT}` };
+  }
+  return result;
+}
+
+async function validateAgentResourcesForPlan(params: ValidateResourcesInput): Promise<ValidateResourcesResult> {
   const agentLabel = params.agentLabel || "this agent";
   const sub = await resolveEffectiveSubscription(params.userId);
   if (!sub) {
@@ -174,17 +202,24 @@ export async function validateAgentResources(params: ValidateResourcesInput): Pr
   }
 
   const plan = getPlan(sub.plan);
+  // A plan bought on the plan ladder takes its name and one agent's computer
+  // size from the ladder's settings; every other plan from the plan table.
+  const ladder = await loadLadderEntitlement(params.userId);
+  const planName = ladder?.name ?? plan.name;
   const isFreePlan = sub.plan === "free" || sub.source === "free";
 
-  // A Free account never launches a Hivra-hosted computer. This gate only
-  // runs for hivra-managed launches (self-managed, bring-your-own computers
-  // skip subscription checks), so refusing here keeps the free account free to
-  // use and connect your own box without giving it hosted compute. Resize and
-  // attach keep working for boxes an account already has.
-  if (params.mode === "launch" && isFreeAccountEntitlement(sub)) {
-    log.warn("hivra resource gate: a Free account cannot launch Hivra-hosted compute", {
+  // A Free account never launches a Hivra-hosted computer, and neither does a
+  // trial: hosted compute is paid only. This gate only runs for hivra-managed
+  // launches (self-managed, bring-your-own computers skip subscription
+  // checks), so refusing here keeps the free account free to use and connect
+  // your own box without giving it hosted compute. Resize and attach keep
+  // working for boxes an account already has.
+  if (params.mode === "launch" && !paysForHostedCompute(sub)) {
+    log.warn("hivra resource gate: an account without a paid plan cannot launch Hivra-hosted compute", {
       source: "hivra/resource-gate",
-      failureType: "hivra_agent_free_account_hosted_compute_denied",
+      failureType: isFreeAccountEntitlement(sub)
+        ? "hivra_agent_free_account_hosted_compute_denied"
+        : "hivra_agent_trial_hosted_compute_denied",
       userId: params.userId,
       agentType: params.type,
     });
@@ -192,15 +227,17 @@ export async function validateAgentResources(params: ValidateResourcesInput): Pr
   }
   const usage = await loadCurrentComputeUsage(
     params.userId,
-    params.mode === "resize" ? { excludeHivraAgentId: params.excludeAgentId } : undefined,
+    params.mode === "resize"
+      ? { excludeHivraAgentId: params.excludeAgentId }
+      : params.excludeInstanceIds?.length ? { excludeInstanceIds: params.excludeInstanceIds } : undefined,
   );
   const totalCpu = Number(sub.total_cpu_budget) || plan.totalCpu;
   const totalRamGb = (Number(sub.total_ram_budget) || plan.totalRam) / 1024;
   const remainingCpu = Math.max(0, totalCpu - usage.usedCpu);
   const remainingRamGb = Math.max(0, totalRamGb - usage.usedRamGb);
   const maxAgents = Number(sub.instance_limit) || plan.maxAgents;
-  const maxCpuPerAgent = plan.maxCpuPerAgent;
-  const maxRamPerAgentGb = plan.maxRamPerAgent / 1024;
+  const maxCpuPerAgent = ladder?.maxCpuPerAgent ?? plan.maxCpuPerAgent;
+  const maxRamPerAgentGb = (ladder?.maxRamPerAgentMb ?? plan.maxRamPerAgent) / 1024;
   const maximumCpu = params.maximumCpu ?? params.cpu;
   const maximumRam = params.maximumRam ?? params.ram;
   const floorCpu = params.floor?.cpu ?? (BASE_FLOOR.cpu + (params.browser ? BROWSER_ADD.cpu : 0));
@@ -230,7 +267,7 @@ export async function validateAgentResources(params: ValidateResourcesInput): Pr
   if (params.mode === "attach") {
     if (usage.activeCount >= maxAgents) {
       log.warn("hivra resource gate: agent slot limit reached", denialDetail);
-      return { ok: false, status: 403, message: attachPlanAgentLimitMessage(plan.name, maxAgents, usage.activeCount) };
+      return { ok: false, status: 403, message: attachPlanAgentLimitMessage(planName, maxAgents, usage.activeCount) };
     }
     return { ok: true };
   }
@@ -242,7 +279,7 @@ export async function validateAgentResources(params: ValidateResourcesInput): Pr
 
   if (params.mode === "launch" && usage.activeCount >= maxAgents) {
     log.warn("hivra resource gate: agent slot limit reached", denialDetail);
-    return { ok: false, status: 403, message: planAgentLimitMessage(plan.name, maxAgents) };
+    return { ok: false, status: 403, message: planAgentLimitMessage(planName, maxAgents) };
   }
 
   if (params.cpu < floorCpu || params.ram < floorRam) {
@@ -265,7 +302,7 @@ export async function validateAgentResources(params: ValidateResourcesInput): Pr
       return {
         ok: false,
         status: 403,
-        message: `Your ${plan.name} pool only has ${formatGb(remainingCpu)} CPU / ${formatGb(remainingRamGb)} GB free.`,
+        message: `Your ${planName} pool only has ${formatGb(remainingCpu)} CPU / ${formatGb(remainingRamGb)} GB free.`,
       };
     }
 
@@ -275,7 +312,7 @@ export async function validateAgentResources(params: ValidateResourcesInput): Pr
 
     if (maximumCpu > maxCpuPerAgent || maximumRam > maxRamPerAgentGb) {
       log.warn("hivra resource gate: request exceeds per-agent cap", denialDetail);
-      return { ok: false, status: 403, message: `Your ${plan.name} plan allows up to ${formatGb(maxCpuPerAgent)} CPU / ${formatGb(maxRamPerAgentGb)} GB per agent.` };
+      return { ok: false, status: 403, message: `Your ${planName} plan allows up to ${formatGb(maxCpuPerAgent)} CPU / ${formatGb(maxRamPerAgentGb)} GB per agent.` };
     }
   }
 

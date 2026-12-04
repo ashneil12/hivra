@@ -1,0 +1,134 @@
+{
+  "slug": "transmute",
+  "checkedAt": "2026-12-01T03:04:31.442Z",
+  "gitSha": "2eb6a0dfe6d7efaa9f94f56a195bb70dc7485b02",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "transmute-app/transmute is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "transmute-app/transmute",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/transmute-app/transmute:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/transmute-app/transmute:latest",
+        "digest": "sha256:87b669d835d9e68bdbc4082ab061cb361cd3ecee69c14ccfa9a3814d326b6707",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 8s",
+      "evidence": {
+        "container": "hivra-verify-transmute-4oc83x",
+        "hostPort": 3238,
+        "image": "ghcr.io/transmute-app/transmute:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-transmute-4oc83x",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3238:3313",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-transmute-4oc83x-transmute-data:/app/data",
+          "ghcr.io/transmute-app/transmute:latest"
+        ],
+        "pullStdout": "f218b1c9143: Pull complete\n6dc156d21fec: Pull complete\nf6ef138380f8: Pull complete\nb3c685781252: Pull complete\nd38a47a686bc: Pull complete\n86958e549569: Pull complete\n4f4fb700ef54: Pull complete\nd355a08a5c33: Pull complete\ne47d9e20db09: Pull complete\nca808e6a4552: Pull complete\n3cb63bb441f7: Pull complete\nDigest: sha256:87b669d835d9e68bdbc4082ab061cb361cd3ecee69c14ccfa9a3814d326b6707\nStatus: Downloaded newer image for ghcr.io/transmute-app/transmute:latest\nghcr.io/transmute-app/transmute:latest\n",
+        "runStdout": "c928d2349f90a42e6af630c2196c8f50eac980a3fca551d384054b1559b934d0",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 8,
+          "attempts": 5
+        },
+        "memUsage": "750.3MiB / 7.652GiB",
+        "memBytes": 786746573
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-transmute-4oc83x",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 57880,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <!-- Sub-path support: both rewritten at runtime by the backend (no-op at root). -->\n    <base href=\"/\" />\n    <script>window.__BASE_PATH__ = \"\";</script>\n    <link rel=\"icon\" id=\"favicon\" type=\"image/png\" sizes=\"32x32\" href=\"icons/favicon-32x32.png\" />\n    <link rel=\"icon\" type=\"image/png\" sizes=\"16x16\" href=\"icons/favicon",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-e9BdEES3.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"detail\":\"Method Not Allowed\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 750.3MiB vs floor 2GB*0.8=1.6GiB",
+      "evidence": {
+        "memBytes": 786746573,
+        "floorRamGb": 2
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

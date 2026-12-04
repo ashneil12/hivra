@@ -1,6 +1,11 @@
 /**
  * @jest-environment node
  */
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import {
   buildConfigSnapshotStagingScript,
   buildMetadataFile,
@@ -109,7 +114,7 @@ describe("scanForSecrets (fail-closed)", () => {
 
   it("flags a private key block", () => {
     const files = [
-      file("hermes/skills/x/key.txt", "-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----"),
+      file("hermes/skills/x/key.txt", ["-----BEGIN", "OPENSSH PRIVATE KEY-----\nabc\n-----END", "OPENSSH PRIVATE KEY-----"].join(" ")),
     ];
     expect(scanForSecrets(files).some((h) => h.kind === "private_key_block")).toBe(true);
   });
@@ -122,6 +127,64 @@ describe("scanForSecrets (fail-closed)", () => {
   it("flags a github PAT", () => {
     const files = [file("hermes/orgs/notes.md", "token ghp_" + "A1b2".repeat(10))];
     expect(scanForSecrets(files).some((h) => h.kind === "github_pat")).toBe(true);
+  });
+
+  // The snapshot scanner reads the same bare token shapes as the redactor, so a key
+  // that the redactor would mask in a log line also blocks the push in a free-text file.
+  // Tokens are synthetic and built at runtime.
+  const synthetic = (n: number) => "Ab3Cd5Ef7Gh9Jk2Mn4Pq6Rs8Tu0Vw".repeat(3).slice(0, n);
+  it.each([
+    ["managed Venice key in a skill", "hermes/skills/x/SKILL.md", `use hven_live_${synthetic(24)}`],
+    ["Bankr key in SOUL.md", "hermes/SOUL.md", `wallet bk_usr_${synthetic(20)}`],
+    ["Telegram bot token in a note", "hermes/orgs/notes.md", `bot 123456789:${synthetic(35)}`],
+    ["Google API key in a script", "hermes/scripts/check.sh", `KEY=AIza${synthetic(35)}`],
+    ["AWS access key in a note", "hermes/orgs/aws.md", "id AKIA" + "ABCDEFGH23456789"],
+    ["GitHub fine-grained PAT in a note", "hermes/orgs/gh.md", `github_pat_${synthetic(22)}_${synthetic(59)}`],
+    ["Slack token in a note", "hermes/orgs/slack.md", `xoxb-1234567890-${synthetic(12)}`],
+    ["PEM block in a skill helper", "hermes/skills/y/key.md", "-----BEGIN PRIVATE KEY-----\nMIIE\n-----END PRIVATE KEY-----"],
+  ])("flags a %s", (_label, path, content) => {
+    const hits = scanForSecrets([file(path, content)]);
+    expect(hits.length).toBeGreaterThan(0);
+    expect(hits[0].path).toBe(path);
+  });
+
+  // The legacy shapes are matched wherever they sit, as before this change, so a key
+  // glued to a word or URL-encoded in a free-text file still blocks the push.
+  it.each([
+    ["Anthropic key glued to a word", "hermes/SOUL.md", `notes keysk-ant-${synthetic(40)}`],
+    ["Anthropic key URL-encoded", "hermes/orgs/x.md", `x%20sk-ant-${synthetic(40)}`],
+    ["GitHub token URL-encoded", "hermes/orgs/gh.md", `x%20ghp_${synthetic(36)}`],
+    ["managed Venice key URL-encoded", "hermes/SOUL.md", `x%20hven_live_${synthetic(24)}`],
+    ["Hivra workspace session token in SOUL.md", "hermes/SOUL.md", `session hws1_${synthetic(43)}`],
+    ["Hivra exchange code in a callback URL", "hermes/orgs/cb.md", `GET /cb?code=hwe1_${synthetic(43)}&state=x`],
+  ])("flags a %s", (_label, path, content) => {
+    expect(scanForSecrets([file(path, content)]).length).toBeGreaterThan(0);
+  });
+
+  // Documentation text that looks like a token must not stop a snapshot every day.
+  it("does not flag a Bankr placeholder in a curated skill", () => {
+    const files = [
+      file("hermes/skills/bankr/SKILL.md", 'curl -H "X-API-Key: ' + 'bk_YOUR_API_KEY" https://api.bankr.bot/agent/prompt'),
+      file("hermes/skills/bankr/README.md", "Set the key with bankr login --api-key bk_YOUR_KEY_HERE"),
+    ];
+    expect(scanForSecrets(files)).toEqual([]);
+  });
+
+  it("does not flag a JWT sample or a hyphenated xAI-style phrase in a skill document", () => {
+    const jwtSample = `eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.${synthetic(43)}`;
+    const files = [
+      file("hermes/skills/jwt/SKILL.md", `Decode this sample: ${jwtSample}`),
+      file("hermes/skills/grok/SKILL.md", "xai-grok-helper-for-everything-in-the-workspace"),
+    ];
+    expect(scanForSecrets(files)).toEqual([]);
+  });
+
+  it("does not flag ordinary text that only contains a token prefix", () => {
+    const files = [
+      file("hermes/SOUL.md", "task-manager and risk-assessment notes, step 3 of 4 at 12:30:45"),
+      file("hermes/skills/z/SKILL.md", "sha256 digest " + "0123456789abcdef".repeat(4) + " of the build"),
+    ];
+    expect(scanForSecrets(files)).toEqual([]);
   });
 });
 
@@ -141,6 +204,19 @@ describe("redactStagedFiles", () => {
 });
 
 describe("buildConfigSnapshotStagingScript", () => {
+  it("reaches the guest only over the VMID-bound, host-key-pinned path", () => {
+    const script = buildConfigSnapshotStagingScript({
+      instanceId: "00000000-0000-4000-8000-000000000c01",
+      vmid: 1161,
+      guestIp: "10.250.20.61",
+    } as Parameters<typeof buildConfigSnapshotStagingScript>[0]);
+    expect(script).not.toContain("StrictHostKeyChecking=no");
+    expect(script).not.toContain("UserKnownHostsFile=/dev/null");
+    expect(script).toContain('"${GUEST_SSH[@]}"');
+    expect(script).toContain("QEMU Guest Agent");
+    execFileSync("bash", ["-n"], { input: script });
+  });
+
   it("shell-quotes inputs and embeds the allowlist + markers", () => {
     const script = buildConfigSnapshotStagingScript({
       instanceId: "00000000-0000-4000-8000-000000001056",
@@ -152,22 +228,66 @@ describe("buildConfigSnapshotStagingScript", () => {
     expect(script).toContain("'10.250.20.50'");
     expect(script).toContain("/etc/hivra/keys/vm-orchestrator");
     expect(script).toContain("agent-${INSTANCE_ID}_webui-state");
-    expect(script).toContain("--exclude=.env");
-    expect(script).toContain("--exclude=secrets");
+    expect(script).toContain("StrictHostKeyChecking=yes");
+    expect(script).toContain("sudo -n python3 -");
     expect(script).toContain(SNAPSHOT_FILES_BEGIN);
     expect(script).toContain(SNAPSHOT_FILES_END);
   });
 
   it("defends against injection in the instance id at build time", () => {
+    expect(() =>
+      buildConfigSnapshotStagingScript({
+        instanceId: "x'; rm -rf /; '",
+        vmid: 1,
+        guestIp: null,
+      }),
+    ).toThrow(/expectedInstanceId|Invalid/i);
+  });
+
+  it("guards per-profile names with a strict allowlist inside the guest Python collector (SEC-05)", () => {
     const script = buildConfigSnapshotStagingScript({
-      instanceId: "x'; rm -rf /; '",
-      vmid: 1,
-      guestIp: null,
+      instanceId: "00000000-0000-4000-8000-000000001056",
+      vmid: 200,
+      guestIp: "10.250.20.50",
     });
-    // The single quote is escaped via the '"'"' idiom; the raw `; rm -rf /` is never
-    // an unquoted token. The runtime regex guard then rejects the non-uuid id.
-    expect(script).toContain(`'"'"'`);
-    expect(script).toContain('[[ "$INSTANCE_ID" =~ ^[0-9a-f-]{36}$ ]]');
+    const b64Match = script.match(/COLLECTOR_B64='([A-Za-z0-9+/=]+)'/);
+    expect(b64Match).not.toBeNull();
+    const py = Buffer.from(b64Match![1], "base64").toString("utf8");
+    expect(py).toContain("^[A-Za-z0-9._-]+$");
+    expect(script).not.toContain("tar -C");
+  });
+
+  it("skips hostile profile names end-to-end: they never reach a guest command or host path (SEC-05)", () => {
+    const script = buildConfigSnapshotStagingScript({
+      instanceId: "00000000-0000-4000-8000-000000001056",
+      vmid: 200,
+      guestIp: "10.250.20.50",
+    });
+    const b64Match = script.match(/COLLECTOR_B64='([A-Za-z0-9+/=]+)'/);
+    expect(b64Match).not.toBeNull();
+    const py = Buffer.from(b64Match![1], "base64").toString("utf8");
+    const tmp = mkdtempSync(join(tmpdir(), "sec05-profiles-"));
+    try {
+      const profilesDir = join(tmp, "profiles");
+      mkdirSync(profilesDir);
+      const names = ["good-name", "legit_123", "evil;touch", "$(id)", "`id`", "'quoted'", 'x"quote', "*"];
+      for (const name of names) {
+        const dir = join(profilesDir, name);
+        mkdirSync(dir);
+        require("node:fs").writeFileSync(join(dir, "config.yaml"), "model: x\n");
+      }
+      const out = execFileSync("python3", ["-", tmp, SNAPSHOT_FILES_BEGIN, SNAPSHOT_FILES_END], {
+        input: py,
+        encoding: "utf8",
+      });
+      const files = parseStagedFiles(out);
+      expect(files.map((f) => f.path).sort()).toEqual([
+        "hermes/profiles/good-name/config.yaml",
+        "hermes/profiles/legit_123/config.yaml",
+      ]);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });
 
@@ -295,5 +415,72 @@ describe("pushSnapshotToGitHub", () => {
     });
     expect(res.changed).toBe(false);
     expect(committed).toBe(false);
+  });
+
+  it("uploads changed blobs a few at a time and keeps the tree in file order", async () => {
+    const files = Array.from({ length: 8 }, (_, i) => file(`hermes/f${i}.md`, `body ${i}`));
+    let inFlight = 0;
+    let maxInFlight = 0;
+    global.fetch = jest.fn(async (url: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      const u = String(url);
+      const json = (obj: unknown) =>
+        ({ ok: true, status: 200, text: async () => JSON.stringify(obj) } as Response);
+      if (method === "GET" && u.endsWith("/git/ref/heads/main")) return json({ object: { sha: "basecommit" } });
+      if (method === "GET" && u.includes("/git/commits/basecommit")) return json({ tree: { sha: "basetree" } });
+      if (method === "GET" && u.includes("/git/trees/basetree")) return json({ tree: [] });
+      if (method === "POST" && u.endsWith("/git/blobs")) {
+        const body = JSON.parse(init!.body as string) as { content: string };
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        inFlight -= 1;
+        return json({ sha: `blob-${Buffer.from(body.content, "base64").toString("utf8")}` });
+      }
+      if (method === "POST" && u.endsWith("/git/trees")) return json({ sha: "newtree" });
+      if (method === "POST" && u.endsWith("/git/commits")) return json({ sha: "newcommit" });
+      if (method === "PATCH" && u.endsWith("/git/refs/heads/main")) return json({ ref: "ok" });
+      throw new Error(`unexpected ${method} ${u}`);
+    }) as unknown as typeof fetch;
+
+    const res = await pushSnapshotToGitHub({
+      repo: "o/r",
+      branch: "main",
+      token: "t",
+      files,
+      commitMessage: "snap",
+    });
+
+    expect(res.blobsUploaded).toBe(8);
+    expect(maxInFlight).toBeGreaterThan(1);
+    expect(maxInFlight).toBeLessThanOrEqual(4);
+    const treeCall = (global.fetch as unknown as jest.Mock).mock.calls.find(
+      ([u, init]) => String(u).endsWith("/git/trees") && init?.method === "POST"
+    );
+    const entries = (JSON.parse(treeCall[1].body as string) as {
+      tree: Array<{ path: string; sha: string | null }>;
+    }).tree;
+    expect(entries.map((e) => e.path)).toEqual(files.map((f) => `snapshot/${f.path}`));
+    expect(entries.map((e) => e.sha)).toEqual(files.map((_, i) => `blob-body ${i}`));
+  });
+});
+
+describe("buildConfigSnapshotStagingScript security", () => {
+  it("uses VMID-bound SSH and avoids host-side tar extraction or unquoted profile loops", () => {
+    const script = buildConfigSnapshotStagingScript({
+      instanceId: "11111111-2222-3333-4444-555555555555",
+      vmid: 210,
+      guestIp: "10.250.20.42",
+    });
+    expect(script).toContain("StrictHostKeyChecking=yes");
+    expect(script).toContain("qm guest exec");
+    expect(script).not.toContain("StrictHostKeyChecking=no");
+    expect(script).not.toContain("tar -C");
+    expect(script).not.toContain("for p in $(g");
+  });
+
+  it("rejects shell metacharacters in profile names during parseStagedFiles", () => {
+    const out = `${SNAPSHOT_FILES_BEGIN}\nFILE\thermes/profiles/$(id)/config.yaml\t${Buffer.from("x").toString("base64")}\n${SNAPSHOT_FILES_END} count=1`;
+    expect(() => parseStagedFiles(out)).toThrow(/unsafe staged path/);
   });
 });

@@ -1,0 +1,141 @@
+{
+  "slug": "cloud-bandwidth",
+  "checkedAt": "2026-12-01T05:08:47.948Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "nerdalert/cloud-bandwidth is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "nerdalert/cloud-bandwidth",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "quay.io/networkstatic/graphite-grafana:latest linux/amd64 only",
+      "evidence": {
+        "ref": "quay.io/networkstatic/graphite-grafana:latest",
+        "digest": "sha256:030caef86a32e7d0e59502f35ffa2d2b7199215ef10acc4698492d026e3a3bc9",
+        "platforms": [
+          "linux/amd64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-cloud-bandwidth-6yrgxp",
+        "hostPort": 3435,
+        "image": "quay.io/networkstatic/graphite-grafana:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-cloud-bandwidth-6yrgxp",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3435:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-cloud-bandwidth-6yrgxp-data:/data",
+          "quay.io/networkstatic/graphite-grafana:latest"
+        ],
+        "pullStdout": "f993b08b473c: Verifying Checksum\nf993b08b473c: Download complete\n0c458d88bc80: Download complete\n6e6f3bc0cec5: Pull complete\n84324322afff: Pull complete\n4efe74fd23a1: Pull complete\ne7dfcb7c5123: Pull complete\nf993b08b473c: Pull complete\ne6be0895a1f8: Pull complete\n0c458d88bc80: Pull complete\nDigest: sha256:030caef86a32e7d0e59502f35ffa2d2b7199215ef10acc4698492d026e3a3bc9\nStatus: Downloaded newer image for quay.io/networkstatic/graphite-grafana:latest\nquay.io/networkstatic/graphite-grafana:latest\n",
+        "runStdout": "02cd401f5ebc94279da021fba69d49865dd4c8f3458dfe76fc145796e3f1005a",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "129.2MiB / 7.652GiB",
+        "memBytes": 135476019
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-cloud-bandwidth-6yrgxp",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /login",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 59483,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/login"
+          },
+          {
+            "hop": 2,
+            "path": "/login",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/login",
+        "bodyHead": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"/><meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge,chrome=1\"/><meta name=\"viewport\" content=\"width=device-width\"/><meta name=\"theme-color\" content=\"#000\"/><title>Grafana</title><base href=\"/\"/><link rel=\"preload\" href=\"public/fonts/roboto/RxZJdnzeo3R5zSexge8UUVtXRa8TVwTICgirnJhmVJw.woff2\" as=\"font\" crossorigin/><link rel=\"icon\" type=\"ima",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/public/build/runtime.326a5ae471165dde1160.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 400,
+          "bodyHead": "{\"message\":\"bad login data\",\"traceID\":\"00000000000000000000000000000000\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 129.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 135476019,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

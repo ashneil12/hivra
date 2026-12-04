@@ -1,0 +1,136 @@
+{
+  "slug": "twitch-miner",
+  "checkedAt": "2026-12-01T06:34:17.795Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "SunkwiBOT/twitch-miner is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "SunkwiBOT/twitch-miner",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/sunkwibot/twitch-miner:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/sunkwibot/twitch-miner:latest",
+        "digest": "sha256:909c98cb0010363daef07f38d688235d959969d52723b2123fd53235a3ca469f",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-twitch-miner-g79dzh",
+        "hostPort": 3564,
+        "image": "ghcr.io/sunkwibot/twitch-miner:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-twitch-miner-g79dzh",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3564:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-twitch-miner-g79dzh-miner-data:/data",
+          "ghcr.io/sunkwibot/twitch-miner:latest"
+        ],
+        "pullStdout": "dbb79fac82c: Pulling fs layer\n6dbb79fac82c: Verifying Checksum\n6dbb79fac82c: Download complete\nb0811553a691: Verifying Checksum\nb0811553a691: Download complete\n26b9f257c505: Verifying Checksum\n26b9f257c505: Download complete\n26b9f257c505: Pull complete\nb0811553a691: Pull complete\n6dbb79fac82c: Pull complete\nDigest: sha256:909c98cb0010363daef07f38d688235d959969d52723b2123fd53235a3ca469f\nStatus: Downloaded newer image for ghcr.io/sunkwibot/twitch-miner:latest\nghcr.io/sunkwibot/twitch-miner:latest\n",
+        "runStdout": "5a8538441d61418b5f7cbcd4c7ed2fde700f290465e1e0591305a088cd6722da",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "20.55MiB / 7.652GiB",
+        "memBytes": 21548237
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-twitch-miner-g79dzh",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 53322,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\" data-theme=\"DARK\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"robots\" content=\"noindex, nofollow\" />\n    <meta name=\"referrer\" content=\"no-referrer\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, viewport-fit=cover\" />\n    <meta name=\"color-scheme\" content=\"dark light\" />\n    <meta name=\"theme-color\" content=\"#0e0e10\" />\n    ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-B1rElgHq.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!doctype html>\n<html lang=\"en\" data-theme=\"DARK\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"robots\" content=\"noindex, nofollow\" />\n    <meta name=\"referrer\" content=\"no-referrer\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, viewport-fit=cover\" />\n    <met"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 20.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 21548237,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

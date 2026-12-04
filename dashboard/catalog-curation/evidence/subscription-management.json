@@ -1,0 +1,136 @@
+{
+  "slug": "subscription-management",
+  "checkedAt": "2026-12-03T01:32:34.877Z",
+  "gitSha": "c9c4916c19f0567f7cc3f1bcc4f71c85af940311",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "huhusmang/Subscription-Management is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "huhusmang/Subscription-Management",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/huhusmang/subscription-management:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/huhusmang/subscription-management:latest",
+        "digest": "sha256:c943dd917a4f3e860d1b133e086bb31e85cc2f525c0db56158b51c37fe5a229f",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 8.5s",
+      "evidence": {
+        "container": "hivra-verify-subscription-management-e5tmps",
+        "hostPort": 3909,
+        "image": "ghcr.io/huhusmang/subscription-management:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-subscription-management-e5tmps",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3909:3001",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-subscription-management-e5tmps-subscription-data:/app/data",
+          "ghcr.io/huhusmang/subscription-management:latest"
+        ],
+        "pullStdout": "ecksum\nae67534e7d0a: Pull complete\n6dbf56a7feaf: Pull complete\nf3dae84293a5: Pull complete\n01801cbdb151: Pull complete\n66ee5b0216fa: Pull complete\na89113165eb7: Pull complete\nf492f09ba564: Pull complete\n7ec032362c57: Pull complete\n5752bfaa523f: Pull complete\n9a1cb62bcf24: Pull complete\nDigest: sha256:c943dd917a4f3e860d1b133e086bb31e85cc2f525c0db56158b51c37fe5a229f\nStatus: Downloaded newer image for ghcr.io/huhusmang/subscription-management:latest\nghcr.io/huhusmang/subscription-management:latest\n",
+        "runStdout": "589a68e45ed54ad88042dd7e6a1a690439b3517a208a3308e99c5364e4f92d24",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 8.5,
+          "attempts": 5
+        },
+        "memUsage": "32.09MiB / 7.747GiB",
+        "memBytes": 33648804
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-subscription-management-e5tmps",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 63865,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/vite.svg\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <meta name=\"description\" content=\"A personal subscription management tool to track and manage all your recurring payments in one place\" />\n    <meta http-equiv=\"Content-Security-Policy\" ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-oZfCk4cN.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/vite.svg\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <meta name=\"description\" content=\"A personal subscription management tool to track and"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 32.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 33648804,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

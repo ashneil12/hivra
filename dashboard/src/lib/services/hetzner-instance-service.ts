@@ -62,6 +62,11 @@ export interface HetznerInstanceStatus {
   status: "provisioning" | "running" | "stopped" | "error" | "redeploying";
   ipv4?: string;
   backupsEnabled?: boolean;
+  /**
+   * True when the Hetzner lookup itself failed. `status` is then a placeholder,
+   * not the server's state, so callers must not write it to the database.
+   */
+  lookupFailed?: boolean;
 }
 
 export type InstanceBackend = "gateway" | "webui";
@@ -151,6 +156,12 @@ export async function provisionHetznerInstance(params: {
   /** Agent image override (e.g. operatoros-agent:stable for Operator OS). */
   webuiAgentImage?: string;
   customServices?: RuntimeCustomService[];
+  /**
+   * Creation receipt (F090). Awaited right after createServer returns and before
+   * the create action is waited on. A throw here rolls the new server back through
+   * the catch below, so a server the instance row cannot find is never left running.
+   */
+  onServerCreated?: (receipt: { serverId: number; ipv4: string }) => Promise<void>;
 }): Promise<ProvisionResult> {
   if (params.hostId && !params.hostIp) {
     const msg =
@@ -428,6 +439,10 @@ export async function provisionHetznerInstance(params: {
       ipv4,
     });
 
+    if (params.onServerCreated) {
+      await params.onServerCreated({ serverId, ipv4 });
+    }
+
     await waitForAction(res.action.id);
     let sshHostFingerprint: string | null = null;
     if (ipv4) {
@@ -544,7 +559,7 @@ export async function getHetznerInstanceStatus(
       backupsEnabled: !!server.backup_window,
     };
   } catch {
-    return { status: "error" };
+    return { status: "error", lookupFailed: true };
   }
 }
 

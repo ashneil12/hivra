@@ -1,0 +1,12 @@
+services:
+  migrate:
+    build:
+      context: ..
+      dockerfile: self-host/Dockerfile
+    image: hivra-self-host:local
+
+  hivra:
+    build:
+      context: ..
+      dockerfile: self-host/Dockerfile
+    image: hivra-self-host:local

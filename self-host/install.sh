@@ -1,0 +1,374 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+HIVRA_RAW_BASE="${HIVRA_RAW_BASE:-https://raw.githubusercontent.com/ashneil12/hivra/main/self-host}"
+HIVRA_DIR="${HIVRA_DIR:-$HOME/.hivra}"
+HIVRA_PORT_EXPLICIT=0
+HIVRA_DOMAIN_EXPLICIT=0
+HIVRA_IMAGE_EXPLICIT=0
+if [ -n "${HIVRA_PORT:-}" ]; then HIVRA_PORT_EXPLICIT=1; fi
+if [ -n "${HIVRA_DOMAIN:-}" ]; then HIVRA_DOMAIN_EXPLICIT=1; fi
+if [ -n "${HIVRA_IMAGE:-}" ]; then HIVRA_IMAGE_EXPLICIT=1; fi
+HIVRA_PORT="${HIVRA_PORT:-3000}"
+HIVRA_DOMAIN="${HIVRA_DOMAIN:-}"
+HIVRA_IMAGE="${HIVRA_IMAGE:-ghcr.io/ashneil12/hivra:latest}"
+HIVRA_FROM_SOURCE=0
+HIVRA_DRY_RUN=0
+HIVRA_YES=0
+HIVRA_JSON=0
+
+SCRIPT_DIR=""
+if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
+  SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+fi
+
+usage() {
+  cat <<'EOF'
+Usage: install.sh [options]
+
+Options:
+  --dir <path>      Installation directory (default: ~/.hivra)
+  --port <port>     Local HTTP port when no --domain is set (default: 3000)
+  --domain <fqdn>   Public domain for automatic Let's Encrypt HTTPS via Caddy
+  --image <ref>     Container image override (default: ghcr.io/ashneil12/hivra:latest)
+  --from-source     Build locally from the current git checkout instead of pulling GHCR
+  --dry-run         Validate arguments and prerequisites without changing anything
+  --yes             Non-interactive mode
+  --json            Emit machine-readable JSON status output
+  -h, --help        Show this help text
+EOF
+}
+
+say() {
+  if [ "$HIVRA_JSON" -eq 0 ]; then
+    printf '%s\n' "$*"
+  fi
+}
+
+die() {
+  if [ "$HIVRA_JSON" -eq 1 ]; then
+    printf '{"ok":false,"error":"%s"}\n' "$(printf '%s' "$*" | sed 's/"/\\"/g')"
+  else
+    printf 'Error: %s\n' "$*" >&2
+  fi
+  exit 1
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --dir)
+      [ $# -ge 2 ] || die "Missing value for --dir"
+      HIVRA_DIR="$2"
+      shift 2
+      ;;
+    --port)
+      [ $# -ge 2 ] || die "Missing value for --port"
+      HIVRA_PORT="$2"
+      HIVRA_PORT_EXPLICIT=1
+      shift 2
+      ;;
+    --domain)
+      [ $# -ge 2 ] || die "Missing value for --domain"
+      HIVRA_DOMAIN="$2"
+      HIVRA_DOMAIN_EXPLICIT=1
+      shift 2
+      ;;
+    --image)
+      [ $# -ge 2 ] || die "Missing value for --image"
+      HIVRA_IMAGE="$2"
+      HIVRA_IMAGE_EXPLICIT=1
+      shift 2
+      ;;
+    --from-source)
+      HIVRA_FROM_SOURCE=1
+      shift
+      ;;
+    --dry-run)
+      HIVRA_DRY_RUN=1
+      shift
+      ;;
+    --yes)
+      HIVRA_YES=1
+      shift
+      ;;
+    --json)
+      HIVRA_JSON=1
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      die "Unknown option: $1"
+      ;;
+  esac
+done
+
+if ! [[ "$HIVRA_PORT" =~ ^[0-9]+$ ]] || [ "$HIVRA_PORT" -lt 1 ] || [ "$HIVRA_PORT" -gt 65535 ]; then
+  die "Invalid --port: $HIVRA_PORT (must be an integer between 1 and 65535)"
+fi
+
+if [ -n "$HIVRA_DOMAIN" ] && ! [[ "$HIVRA_DOMAIN" =~ ^[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?$ ]]; then
+  die "Invalid --domain: $HIVRA_DOMAIN"
+fi
+
+if [ "$HIVRA_FROM_SOURCE" -eq 1 ]; then
+  if [ -z "$SCRIPT_DIR" ] || [ ! -f "$SCRIPT_DIR/docker-compose.build.yml" ]; then
+    die "--from-source requires running install.sh directly from a Hivra git checkout."
+  fi
+fi
+
+APP_URL="http://127.0.0.1:${HIVRA_PORT}"
+if [ -n "$HIVRA_DOMAIN" ]; then
+  APP_URL="https://${HIVRA_DOMAIN}"
+fi
+
+DOCKER_AVAILABLE=0
+COMPOSE_AVAILABLE=0
+if command -v docker >/dev/null 2>&1; then
+  DOCKER_AVAILABLE=1
+  if docker compose version >/dev/null 2>&1; then
+    COMPOSE_AVAILABLE=1
+  fi
+fi
+
+SECRET_RUNTIME=""
+if command -v node >/dev/null 2>&1 && [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/scripts/generate-secrets.mjs" ]; then
+  SECRET_RUNTIME="node"
+elif command -v python3 >/dev/null 2>&1; then
+  SECRET_RUNTIME="python3"
+fi
+
+if [ "$HIVRA_DRY_RUN" -eq 1 ]; then
+  if [ "$HIVRA_JSON" -eq 1 ]; then
+    printf '{"ok":true,"dryRun":true,"installDir":"%s","appUrl":"%s","port":%s,"domain":%s,"fromSource":%s,"docker":%s,"dockerCompose":%s,"secretRuntime":"%s"}\n' \
+      "$HIVRA_DIR" \
+      "$APP_URL" \
+      "$HIVRA_PORT" \
+      "$([ -n "$HIVRA_DOMAIN" ] && printf '"%s"' "$HIVRA_DOMAIN" || printf 'null')" \
+      "$([ "$HIVRA_FROM_SOURCE" -eq 1 ] && printf 'true' || printf 'false')" \
+      "$([ "$DOCKER_AVAILABLE" -eq 1 ] && printf 'true' || printf 'false')" \
+      "$([ "$COMPOSE_AVAILABLE" -eq 1 ] && printf 'true' || printf 'false')" \
+      "$SECRET_RUNTIME"
+  else
+    say "DRY RUN  Hivra self-host installer"
+    say "  Install dir : $HIVRA_DIR"
+    say "  Target URL  : $APP_URL"
+    say "  From source : $HIVRA_FROM_SOURCE"
+    say "  Docker      : $DOCKER_AVAILABLE (compose: $COMPOSE_AVAILABLE)"
+    say "  Secret gen  : ${SECRET_RUNTIME:-none}"
+  fi
+  exit 0
+fi
+
+[ "$DOCKER_AVAILABLE" -eq 1 ] || die "Docker is required. Install Docker Desktop, OrbStack, or Docker Engine first."
+[ "$COMPOSE_AVAILABLE" -eq 1 ] || die "Docker Compose v2 ('docker compose') is required."
+[ -n "$SECRET_RUNTIME" ] || die "Either python3 or node is required to generate installation secrets."
+
+if ! docker info >/dev/null 2>&1; then
+  die "Docker daemon is not running. Start Docker and re-run this installer."
+fi
+
+WORK_DIR="$HIVRA_DIR"
+if [ "$HIVRA_FROM_SOURCE" -eq 1 ]; then
+  WORK_DIR="$SCRIPT_DIR"
+else
+  mkdir -p "$WORK_DIR"
+  chmod 700 "$WORK_DIR"
+  if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/docker-compose.yml" ] && [ -f "$SCRIPT_DIR/Caddyfile" ]; then
+    cp "$SCRIPT_DIR/docker-compose.yml" "$WORK_DIR/docker-compose.yml"
+    cp "$SCRIPT_DIR/Caddyfile" "$WORK_DIR/Caddyfile"
+    cp "$SCRIPT_DIR/docker-compose.https.yml" "$WORK_DIR/docker-compose.https.yml"
+  else
+    command -v curl >/dev/null 2>&1 || die "curl is required to download self-host compose files."
+    say "Downloading Hivra self-host compose configuration into $WORK_DIR..."
+    curl -fsSL "$HIVRA_RAW_BASE/docker-compose.yml" -o "$WORK_DIR/docker-compose.yml"
+    curl -fsSL "$HIVRA_RAW_BASE/Caddyfile" -o "$WORK_DIR/Caddyfile"
+    curl -fsSL "$HIVRA_RAW_BASE/docker-compose.https.yml" -o "$WORK_DIR/docker-compose.https.yml"
+  fi
+fi
+
+ENV_FILE="$WORK_DIR/.env"
+
+generate_env_python() {
+  local py_port=""
+  local py_domain=""
+  local py_image=""
+  if [ "$HIVRA_PORT_EXPLICIT" -eq 1 ]; then py_port="$HIVRA_PORT"; fi
+  if [ "$HIVRA_DOMAIN_EXPLICIT" -eq 1 ]; then py_domain="$HIVRA_DOMAIN"; fi
+  if [ "$HIVRA_IMAGE_EXPLICIT" -eq 1 ]; then py_image="$HIVRA_IMAGE"; fi
+  python3 - "$ENV_FILE" "$py_port" "$py_domain" "$py_image" <<'PYEOF'
+import base64
+import hashlib
+import hmac
+import json
+import os
+import secrets
+import sys
+import time
+
+env_path, port_raw, domain, image = sys.argv[1], sys.argv[2].strip(), sys.argv[3].strip(), sys.argv[4].strip()
+port = int(port_raw) if port_raw else None
+public_default = "super-secret-jwt-token-with-at-least-32-characters-long"
+
+existing = {}
+if os.path.exists(env_path):
+    with open(env_path, "r", encoding="utf-8") as fh:
+        for raw in fh:
+            line = raw.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            k = k.strip()
+            v = v.strip()
+            if (v.startswith('"') and v.endswith('"')) or (v.startswith("'") and v.endswith("'")):
+                v = v[1:-1]
+            existing[k] = v
+
+generated = set()
+def keep_or_gen(key, nbytes=32):
+    val = existing.get(key, "").strip()
+    if val and val != public_default:
+        return val
+    generated.add(key)
+    return secrets.token_hex(nbytes)
+
+def b64url(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+def make_service_jwt(secret: str) -> str:
+    header = b64url(json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":")).encode("utf-8"))
+    payload = b64url(json.dumps({"role": "service_role", "iss": "hivra-self-host", "iat": int(time.time())}, separators=(",", ":")).encode("utf-8"))
+    signing_input = f"{header}.{payload}"
+    sig = b64url(hmac.new(secret.encode("utf-8"), signing_input.encode("utf-8"), hashlib.sha256).digest())
+    return f"{signing_input}.{sig}"
+
+pg_pass = keep_or_gen("POSTGRES_PASSWORD", 24)
+pgrst_secret = keep_or_gen("POSTGREST_JWT_SECRET", 32)
+if existing.get("SUPABASE_SERVICE_ROLE_KEY", "").strip() and "POSTGREST_JWT_SECRET" not in generated:
+    service_key = existing["SUPABASE_SERVICE_ROLE_KEY"].strip()
+else:
+    service_key = make_service_jwt(pgrst_secret)
+
+local_jwt = keep_or_gen("HIVRA_LOCAL_JWT_SECRET", 32)
+if local_jwt == pgrst_secret:
+    local_jwt = secrets.token_hex(32)
+
+effective_domain = (domain or existing.get("HIVRA_DOMAIN", "")).strip()
+effective_port = port if port is not None else int(existing.get("HIVRA_PORT", "3000") or "3000")
+effective_image = image or existing.get("HIVRA_IMAGE") or "ghcr.io/ashneil12/hivra:latest"
+app_url = f"https://{effective_domain}" if effective_domain else f"http://127.0.0.1:{effective_port}"
+merged = dict(existing)
+merged.update({
+    "HIVRA_IMAGE": effective_image,
+    "HIVRA_PORT": str(effective_port),
+    "HIVRA_BIND_HOST": existing.get("HIVRA_BIND_HOST") or "127.0.0.1",
+    "HIVRA_DOMAIN": effective_domain,
+    "HIVRA_CADDY_ADDRESS": effective_domain or ":80",
+    "NEXT_PUBLIC_APP_URL": app_url,
+    "NEXT_PUBLIC_SITE_URL": app_url,
+    "POSTGRES_USER": existing.get("POSTGRES_USER") or "postgres",
+    "POSTGRES_DB": existing.get("POSTGRES_DB") or "hivra",
+    "POSTGRES_PASSWORD": pg_pass,
+    "POSTGREST_JWT_SECRET": pgrst_secret,
+    "SUPABASE_SERVICE_ROLE_KEY": service_key,
+    "HIVRA_LOCAL_JWT_SECRET": local_jwt,
+    "ENCRYPTION_KEY": keep_or_gen("ENCRYPTION_KEY", 32),
+    "CHAT_ENCRYPTION_KEY": keep_or_gen("CHAT_ENCRYPTION_KEY", 32),
+    "API_SERVER_KEY": keep_or_gen("API_SERVER_KEY", 32),
+    "CRON_SECRET": keep_or_gen("CRON_SECRET", 32),
+    "LAUNCH_FINGERPRINT_KEY": keep_or_gen("LAUNCH_FINGERPRINT_KEY", 32),
+})
+
+os.makedirs(os.path.dirname(os.path.abspath(env_path)), mode=0o700, exist_ok=True)
+tmp_path = f"{env_path}.tmp.{os.getpid()}"
+with open(tmp_path, "w", encoding="utf-8") as fh:
+    fh.write("# Hivra self-host environment (generated automatically; mode 0600).\n")
+    fh.write("# Re-running install.sh preserves existing secret values.\n\n")
+    for k, v in merged.items():
+        fh.write(f"{k}={v}\n")
+os.chmod(tmp_path, 0o600)
+os.replace(tmp_path, env_path)
+os.chmod(env_path, 0o600)
+PYEOF
+}
+
+say "Ensuring installation secrets in $ENV_FILE (0600)..."
+if [ "$SECRET_RUNTIME" = "node" ]; then
+  NODE_ARGS=(--out "$ENV_FILE")
+  if [ "$HIVRA_PORT_EXPLICIT" -eq 1 ]; then
+    NODE_ARGS+=(--port "$HIVRA_PORT")
+  fi
+  if [ "$HIVRA_IMAGE_EXPLICIT" -eq 1 ]; then
+    NODE_ARGS+=(--image "$HIVRA_IMAGE")
+  fi
+  if [ "$HIVRA_DOMAIN_EXPLICIT" -eq 1 ] && [ -n "$HIVRA_DOMAIN" ]; then
+    NODE_ARGS+=(--domain "$HIVRA_DOMAIN")
+  fi
+  node "$SCRIPT_DIR/scripts/generate-secrets.mjs" "${NODE_ARGS[@]}" >/dev/null
+else
+  generate_env_python
+fi
+
+EFFECTIVE_DOMAIN="$HIVRA_DOMAIN"
+if [ -z "$EFFECTIVE_DOMAIN" ] && [ -f "$ENV_FILE" ]; then
+  EFFECTIVE_DOMAIN="$(grep -E '^HIVRA_DOMAIN=' "$ENV_FILE" | tail -n 1 | cut -d= -f2- | tr -d '\r')"
+fi
+EFFECTIVE_PORT="$HIVRA_PORT"
+if [ -f "$ENV_FILE" ]; then
+  ENV_PORT="$(grep -E '^HIVRA_PORT=' "$ENV_FILE" | tail -n 1 | cut -d= -f2- | tr -d '\r')"
+  if [ -n "$ENV_PORT" ]; then
+    EFFECTIVE_PORT="$ENV_PORT"
+  fi
+fi
+if [ -n "$EFFECTIVE_DOMAIN" ]; then
+  APP_URL="https://${EFFECTIVE_DOMAIN}"
+else
+  APP_URL="http://127.0.0.1:${EFFECTIVE_PORT}"
+fi
+
+COMPOSE_FILES=(-f "$WORK_DIR/docker-compose.yml")
+if [ "$HIVRA_FROM_SOURCE" -eq 1 ]; then
+  COMPOSE_FILES+=(-f "$WORK_DIR/docker-compose.build.yml")
+fi
+if [ -n "$EFFECTIVE_DOMAIN" ]; then
+  COMPOSE_FILES+=(-f "$WORK_DIR/docker-compose.https.yml")
+fi
+
+say "Starting Hivra self-host stack..."
+if [ "$HIVRA_FROM_SOURCE" -eq 1 ]; then
+  docker compose "${COMPOSE_FILES[@]}" --env-file "$ENV_FILE" up -d --build
+else
+  docker compose "${COMPOSE_FILES[@]}" --env-file "$ENV_FILE" pull
+  docker compose "${COMPOSE_FILES[@]}" --env-file "$ENV_FILE" up -d
+fi
+
+HEALTH_URL="http://127.0.0.1:${EFFECTIVE_PORT}/api/self-host/health"
+if [ -n "$EFFECTIVE_DOMAIN" ]; then
+  HEALTH_URL="https://${EFFECTIVE_DOMAIN}/api/self-host/health"
+fi
+
+say "Waiting for Hivra health check (${HEALTH_URL})..."
+HEALTHY=0
+for _ in $(seq 1 60); do
+  if curl -fsS "$HEALTH_URL" >/dev/null 2>&1; then
+    HEALTHY=1
+    break
+  fi
+  sleep 2
+done
+
+if [ "$HEALTHY" -ne 1 ]; then
+  die "Hivra containers started, but ${HEALTH_URL} did not report healthy within 120 seconds. Check: docker compose -f ${WORK_DIR}/docker-compose.yml logs hivra"
+fi
+
+if [ "$HIVRA_JSON" -eq 1 ]; then
+  printf '{"ok":true,"installDir":"%s","appUrl":"%s","healthUrl":"%s","status":"healthy"}\n' \
+    "$WORK_DIR" "$APP_URL" "$HEALTH_URL"
+else
+  say ""
+  say "READY  Hivra is running at ${APP_URL}"
+  say "Next:  Open ${APP_URL} in your browser to create your operator account."
+  say "Logs:  docker compose -f ${WORK_DIR}/docker-compose.yml logs -f hivra"
+fi

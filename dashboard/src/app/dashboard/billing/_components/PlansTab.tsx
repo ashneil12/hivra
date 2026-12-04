@@ -23,13 +23,15 @@ import {
   type TokenPlanMode,
 } from "@/lib/billing/plan-display";
 import { plannedHostedMachines } from "@/lib/subscription/hosted-ladder";
+import { ENTRY_PLAN_PRICE, ENTRY_PLAN_SIZE } from "@/lib/blog/plan-facts";
 import type { BillingController } from "../useBillingController";
 import { ChoiceGroup } from "./ChoiceGroup";
 import styles from "../Billing.module.css";
 import { TOKEN_PAYMENT_FINALITY } from "@/components/billing/TransferDetails";
+import { LadderPlans, usePlanLadder } from "./LadderPlans";
 
 export const PLANS_INTRO =
-  "Every plan runs your agents and computers on Hivra's servers. Bring your own model key and we add nothing to what you spend.";
+  `Paid Hivra Cloud plans start at ${ENTRY_PLAN_PRICE} a month for ${ENTRY_PLAN_SIZE}. A free account works with a computer or server you connect yourself. Bring your own model key and we add nothing to what you spend.`;
 
 /**
  * When an in-place change is billed. The route swaps the subscription to the
@@ -153,7 +155,13 @@ export function MachineCard({
 }) {
   const plan = PLANS[planKey];
   const badge = planCardBadge(planKey, currentPlanKey);
-  const price = planPriceDisplay(planKey, { path, cadence, tokenMode, holdAmounts: c.holdAmounts });
+  const price = planPriceDisplay(planKey, {
+    path,
+    cadence,
+    tokenMode,
+    holdAmounts: c.holdAmounts,
+    tokenUnit: c.tokenPayments.displayUnit,
+  });
   const diff = currentPlanKey && currentPlanKey !== planKey ? getPlanDiff(currentPlanKey, planKey) : null;
   const isPopular = "popular" in plan && plan.popular === true;
   const isCurrent = planKey === currentPlanKey;
@@ -213,9 +221,16 @@ export function MachineCard({
           </dd>
         </div>
         <div>
+          <dt>Storage</dt>
+          <dd>
+            {plan.totalStorageGb} GB SSD
+            {diff && <Delta value={diff.storageGb} unit=" GB" />}
+          </dd>
+        </div>
+        <div>
           <dt>Agents &amp; computers</dt>
           <dd>
-            {plan.maxAgents >= 999 ? "Unlimited" : plan.maxAgents}
+            {plan.maxAgents >= 999 ? "Unlimited" : `Up to ${plan.maxAgents}`}
             {diff && <Delta value={diff.agents} />}
           </dd>
         </div>
@@ -262,6 +277,17 @@ export function PlannedSizesStrip() {
 }
 
 export function PlansTab({ c, heading }: { c: BillingController; heading: string }) {
+  // Plan ladder (HIVRA_PLAN_LADDER): new sign-ups and ladder subscribers see
+  // the ladder's plans. A paid plan from before the ladder sees this page
+  // exactly as before.
+  const { answer: ladderAnswer, reload: reloadLadder } = usePlanLadder();
+  if (ladderAnswer?.enabled && (ladderAnswer.offered || ladderAnswer.current)) {
+    return <LadderPlans c={c} answer={ladderAnswer} reload={reloadLadder} />;
+  }
+  return <LegacyPlansTab c={c} heading={heading} />;
+}
+
+function LegacyPlansTab({ c, heading }: { c: BillingController; heading: string }) {
   const plan = c.data?.subscribed ? c.data.plan : null;
   const source = (plan?.source ?? null) as PlanSource | null;
   const currentPlanKey = (plan?.key ?? null) as PlanKey | null;
@@ -270,10 +296,14 @@ export function PlansTab({ c, heading }: { c: BillingController; heading: string
   // $HermesOS plan payment is offered only to people who don't already pay
   // for a plan by card or through Apple, and only where the token geo-policy
   // allows token features (this hides the chip and the token path with it).
+  // After $HIVRA launches, accounts that pay in $HIVRA see the token path
+  // only once $HIVRA is usable (c.tokenPayments).
   const canPayWithToken =
     c.flags.cryptoBillingEnabled &&
     c.tokenGeo.status === "allowed" &&
+    c.tokenPayments.available &&
     !hasPaidCardOrAppleSubscription({ planKey: currentPlanKey, source });
+  const tokenUnit = c.tokenPayments.displayUnit;
   const path: PlanPaymentPath = canPayWithToken && c.paidPath === "crypto" ? "token" : "card";
   const tokenMode: TokenPlanMode = c.cryptoMode === "permanent" ? "hold" : "yearly";
   const ladder = plansForLadder({ currentPlanKey, path });
@@ -287,6 +317,9 @@ export function PlansTab({ c, heading }: { c: BillingController; heading: string
       cadence,
       selfServeDowngradeEnabled: c.flags.selfServeDowngradeEnabled,
       changePlanRequiresCheckout: c.changePlanRequiresCheckout,
+      tokenUnit,
+      holderAdmission:
+        c.holderAdmission.status === "ready" ? c.holderAdmission.state : c.holderAdmission.status,
     });
 
   // Cadence only matters when a card goes through checkout: in-place plan
@@ -325,7 +358,7 @@ export function PlansTab({ c, heading }: { c: BillingController; heading: string
                 onChange={(next) => c.setPaidPath(next)}
                 options={[
                   { value: "card", label: "Card", icon: <CreditCard size={14} aria-hidden="true" /> },
-                  { value: "crypto", label: "$HermesOS", icon: <Coins size={14} aria-hidden="true" /> },
+                  { value: "crypto", label: tokenUnit, icon: <Coins size={14} aria-hidden="true" /> },
                 ]}
               />
             </div>
@@ -351,10 +384,10 @@ export function PlansTab({ c, heading }: { c: BillingController; heading: string
 
           {path === "token" && (
             <div className={styles.control}>
-              <span className={styles.controlLabel}>$HermesOS option</span>
+              <span className={styles.controlLabel}>{tokenUnit} option</span>
               <div className={styles.controlRow}>
                 <ChoiceGroup
-                  label="$HermesOS option"
+                  label={`${tokenUnit} option`}
                   value={c.cryptoMode}
                   onChange={(next) => c.setCryptoMode(next)}
                   options={[
@@ -369,6 +402,10 @@ export function PlansTab({ c, heading }: { c: BillingController; heading: string
             </div>
           )}
         </div>
+      )}
+
+      {path === "token" && tokenMode === "hold" && c.holderAdmission.state === "none" && (
+        <p className={styles.changeNote}>Qualify to join the holder access waitlist. Hosted compute starts after admission.</p>
       )}
 
       {isApple && (

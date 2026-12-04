@@ -1,4 +1,5 @@
 /** @jest-environment jsdom */
+import { flushPostHogQueue } from "@/lib/telemetry/posthog-client";
 import { readJsonWithDiagnostics } from "../json-response-diagnostics";
 
 import posthog from "posthog-js";
@@ -40,6 +41,7 @@ function makeResponse({
 
 describe("readJsonWithDiagnostics", () => {
   beforeEach(() => {
+    flushPostHogQueue(posthog as never);
     jest.clearAllMocks();
   });
 

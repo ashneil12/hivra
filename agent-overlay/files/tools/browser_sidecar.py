@@ -15,6 +15,13 @@ Configuration:
                                 Persistent context identity to bind sessions
                                 to. Defaults to "vex" - match the seeded
                                 identity created by `hermes-browser seed`.
+    HERMES_BROWSER_SIDECAR_AUTH_TOKEN
+                                Bearer token sent on every sidecar request.
+                                Seeded into hermes.env at provisioning with
+                                the same value as the sidecar's own
+                                SIDECAR_AUTH_TOKEN. Optional: absent means
+                                unauthenticated requests (dev/migration only —
+                                current sidecars fail closed without it).
 
 Failure handling:
     - SESSION_EXPIRED → returns {"error": "SESSION_EXPIRED", "blocked": true}
@@ -37,6 +44,7 @@ import json
 import logging
 import os
 import threading
+import time
 from typing import Any, Dict, Optional
 
 import requests
@@ -52,9 +60,13 @@ logger = logging.getLogger(__name__)
 _DEFAULT_TIMEOUT = 60  # most primitives are sub-second; 60s covers slow flows
 _DEFAULT_IDENTITY = "vex"
 _DEFAULT_URL = "http://browser-sidecar:8789"
+_HEALTH_CACHE_TTL_S = 15.0
 
 _session_lock = threading.Lock()
 _active_session_id: Optional[str] = None
+_http_session = requests.Session()
+_health_cache_lock = threading.Lock()
+_health_cache: tuple[str, float, bool] | None = None
 
 
 def _base_url() -> str:
@@ -65,16 +77,35 @@ def _identity() -> str:
     return os.getenv("HERMES_BROWSER_SIDECAR_IDENTITY", _DEFAULT_IDENTITY).strip() or _DEFAULT_IDENTITY
 
 
+def _auth_headers() -> Dict[str, str]:
+    """Bearer header for sidecar calls, when provisioning seeded the token."""
+    token = os.getenv("HERMES_BROWSER_SIDECAR_AUTH_TOKEN", "").strip()
+    return {"Authorization": f"Bearer {token}"} if token else {}
+
+
 def _is_sidecar_available() -> bool:
     """check_fn for toolset gating. True when /health returns 200 and tier_ok."""
+    global _health_cache
+    base_url = _base_url()
+    now = time.monotonic()
+    with _health_cache_lock:
+        if _health_cache is not None:
+            cached_url, cached_at, cached_ok = _health_cache
+            if cached_url == base_url and (now - cached_at) < _HEALTH_CACHE_TTL_S:
+                return cached_ok
+
+    ok = False
     try:
-        resp = requests.get(f"{_base_url()}/health", timeout=3)
-        if resp.status_code != 200:
-            return False
-        data = resp.json()
-        return bool(data.get("ok") and data.get("tier_ok") is not False)
+        resp = _http_session.get(f"{base_url}/health", headers=_auth_headers(), timeout=3)
+        if resp.status_code == 200:
+            data = resp.json()
+            ok = bool(data.get("ok") and data.get("tier_ok") is not False)
     except Exception:
-        return False
+        ok = False
+
+    with _health_cache_lock:
+        _health_cache = (base_url, now, ok)
+    return ok
 
 
 # ---------------------------------------------------------------------------
@@ -89,7 +120,7 @@ def _post(path: str, body: Dict[str, Any], timeout: int = _DEFAULT_TIMEOUT) -> A
     """
     url = f"{_base_url()}{path}"
     try:
-        resp = requests.post(url, json=body, timeout=timeout)
+        resp = _http_session.post(url, json=body, headers=_auth_headers(), timeout=timeout)
     except requests.RequestException as exc:
         # Transport failure - sidecar is unreachable. Treat as BLOCKED, same
         # as SESSION_EXPIRED. This catches the mid-session tier-downgrade case

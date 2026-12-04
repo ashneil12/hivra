@@ -1,0 +1,146 @@
+{
+  "slug": "seerrbridge",
+  "checkedAt": "2026-12-03T00:34:22.751Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Woahai321/SeerrBridge is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "Woahai321/SeerrBridge",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/woahai321/seerrbridge:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/woahai321/seerrbridge:latest",
+        "digest": "sha256:1dc0f9e57eb51a726ca806e3b726632020243946a62e78cf8c045a9c4ebbe725",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 17.3s",
+      "evidence": {
+        "container": "hivra-verify-seerrbridge-vxmzc4",
+        "hostPort": 4121,
+        "image": "ghcr.io/woahai321/seerrbridge:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-seerrbridge-vxmzc4",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4121:3777",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-seerrbridge-vxmzc4-mysql-data:/var/lib/mysql",
+          "-v",
+          "hivra-verify-seerrbridge-vxmzc4-logs:/app/logs",
+          "-v",
+          "hivra-verify-seerrbridge-vxmzc4-data:/app/data",
+          "ghcr.io/woahai321/seerrbridge:latest"
+        ],
+        "pullStdout": "te\n1603ed8c858a: Pull complete\n272c17dc14e7: Pull complete\n4f4fb700ef54: Pull complete\n9e6c58c95583: Pull complete\n2b9df18cc403: Pull complete\nc8c4b96a0d04: Pull complete\nafbdb2f6f69f: Pull complete\n6a74196d57a9: Pull complete\n979a57f4e850: Pull complete\nb251af4c234e: Pull complete\n64a176a6f2d9: Pull complete\nDigest: sha256:1dc0f9e57eb51a726ca806e3b726632020243946a62e78cf8c045a9c4ebbe725\nStatus: Downloaded newer image for ghcr.io/woahai321/seerrbridge:latest\nghcr.io/woahai321/seerrbridge:latest\n",
+        "runStdout": "10f5d4863748158732c5787f6699d8f5b56e5e8518b97f28ac0532bac2d9f8dd",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 17.3,
+          "attempts": 9
+        },
+        "memUsage": "322.6MiB / 7.747GiB",
+        "memBytes": 338270618
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-seerrbridge-vxmzc4",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /dashboard",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 53260,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/dashboard"
+          },
+          {
+            "hop": 2,
+            "path": "/dashboard",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/dashboard",
+        "bodyHead": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Dashboard - Darth Vadarr</title><style>h1.flex.nav-link[data-v-f24f7673],h1.nav-link.items-center[data-v-f24f7673],h2.flex.nav-link[data-v-f24f7673],h2.nav-link.items-center[data-v-f24f7673],h3.flex.nav-link[data-v-f24f7673],h3.nav-link.items-center[data-v-f24f7673],h4.flex.n",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_nuxt/Ckqnt9E8.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>404 - Page not found: &#x2F;login | Nuxt</title><style>*,:after,:before{border-color:var(--un-default-border-color,#e5e7eb);border-style:solid;border-width:0;box-sizing:border-"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 322.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 338270618,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

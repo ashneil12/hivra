@@ -51,11 +51,9 @@ export async function readAttachedGatewayProtocol(chatUrl: string | null | undef
     origin = parsed.origin;
   } catch { return "unavailable"; }
   if (!checkOutboundUrlSafety(origin).ok) return "unavailable";
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), DEADLINE_MS);
   try {
     const response = await fetcher(`${origin}/api/meta`, { method: "GET", redirect: "manual", cache: "no-store",
-      credentials: "omit", headers: { Accept: "application/json" }, signal: controller.signal });
+      credentials: "omit", headers: { Accept: "application/json" }, signal: AbortSignal.timeout(DEADLINE_MS) });
     if (response.status !== 200 || response.redirected) {
       await response.body?.cancel().catch(() => undefined);
       return "unavailable";
@@ -66,7 +64,5 @@ export async function readAttachedGatewayProtocol(chatUrl: string | null | undef
     return record.resourceKind === "computer" && record.attachedAgents === ATTACHED_AGENTS_PROTOCOL ? "current" : "update_required";
   } catch {
     return "unavailable";
-  } finally {
-    clearTimeout(timeout);
   }
 }

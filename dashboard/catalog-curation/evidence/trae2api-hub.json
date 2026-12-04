@@ -1,0 +1,134 @@
+{
+  "slug": "trae2api-hub",
+  "checkedAt": "2026-12-01T05:23:16.579Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "shuishuipingan/trae2api-hub is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "shuishuipingan/trae2api-hub",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/shuishuipingan/trae2api-hub:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/shuishuipingan/trae2api-hub:latest",
+        "digest": "sha256:048a4ad62e3936ba94d8551d55781f14ea49ffd3146ce9f93b19c0be150d969d",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-trae2api-hub-5fz5wi",
+        "hostPort": 3461,
+        "image": "ghcr.io/shuishuipingan/trae2api-hub:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-trae2api-hub-5fz5wi",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3461:8791",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-trae2api-hub-5fz5wi-accounts:/app/accounts",
+          "-v",
+          "hivra-verify-trae2api-hub-5fz5wi-usage:/app/usage",
+          "ghcr.io/shuishuipingan/trae2api-hub:latest"
+        ],
+        "pullStdout": " complete\nc5e19b133b4a: Verifying Checksum\nc5e19b133b4a: Download complete\nc5e19b133b4a: Pull complete\n3b52fca883a2: Pull complete\n154a5cd0b752: Pull complete\n6750db7c86d7: Pull complete\naae511d35d8a: Pull complete\n4f4fb700ef54: Pull complete\nde4fc5ec27d2: Pull complete\nb57bba2c582a: Pull complete\nDigest: sha256:048a4ad62e3936ba94d8551d55781f14ea49ffd3146ce9f93b19c0be150d969d\nStatus: Downloaded newer image for ghcr.io/shuishuipingan/trae2api-hub:latest\nghcr.io/shuishuipingan/trae2api-hub:latest\n",
+        "runStdout": "45809283881b734ff3e13c2e1fb262dfe9920fce8d49c5fafbba86909f88c4ac",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "56.71MiB / 7.652GiB",
+        "memBytes": 59464745
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-trae2api-hub-5fz5wi",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 63024,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"zh-CN\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>Trae 网关看板</title>\n<style>\n:root{\n  --bg:#f8fafc; --panel:#ffffff; --panel2:#f1f5f9; --panel3:#e2e8f0;\n  --line:#e2e8f0; --line-hover:#cbd5e1;\n  --fg:#0f172a; --dim:#64748b; --dim-light:#94a3b8;\n  --accent:#2563eb; --accent-hover:#1d4ed8; --accent-soft:rgba(37",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "{\"error\": {\"message\": \"not found\", \"type\": \"invalid_request_error\", \"code\": 404}}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 56.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 59464745,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

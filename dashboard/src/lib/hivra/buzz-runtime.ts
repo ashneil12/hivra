@@ -1,3 +1,4 @@
+import { allocationLockAcquired } from "@/lib/hivra/allocation-lock-audit";
 import "server-only";
 
 import { z } from "zod";
@@ -42,7 +43,7 @@ export const BuzzRuntimeInstallInputSchema = z.object({
   bindingId: Uuid,
   agentId: Uuid,
   agentType: z.string().min(1).max(80).regex(/^[a-z0-9-]+$/),
-  agentIp: z.string().ip({ version: "v4" }),
+  agentIp: z.ipv4(),
   publicKey: Hex64,
   privateKey: Hex64,
   relayUrl: PublicRelay,
@@ -59,7 +60,7 @@ export type BuzzRuntimeInstallInput = z.infer<typeof BuzzRuntimeInstallInputSche
 export const BuzzRuntimeIdentitySchema = z.object({
   bindingId: Uuid,
   agentId: Uuid,
-  agentIp: z.string().ip({ version: "v4" }),
+  agentIp: z.ipv4(),
   publicKey: Hex64,
 }).strict();
 export type BuzzRuntimeIdentity = z.infer<typeof BuzzRuntimeIdentitySchema>;
@@ -231,7 +232,7 @@ for cmd in curl sha256sum tar systemctl flock base64 grep readlink install; do c
 [ -d /home/bux ] || { echo 'agent home unavailable' >&2; exit 44; }
 FAILURE_STAGE=runtime_lock
 exec 9>/run/lock/hivra-buzz-runtime.lock
-flock -x 9
+flock -x -w 30 9 || { echo 'buzz runtime lock busy' >&2; exit 40; }
 FAILURE_STAGE=architecture
 case "$(uname -m)" in
   x86_64) ARCH=x86_64; TARGET=${release.targets.x86_64.target}; ARCHIVE_SHA=${release.targets.x86_64.archiveSha256}; BINARY_SHA=${release.targets.x86_64.binarySha256} ;;
@@ -293,12 +294,12 @@ chown root:root '${unitPath}.new'
 chmod 0644 '${unitPath}.new'
 mv -f '${unitPath}.new' '${unitPath}'
 FAILURE_STAGE=start_service
-systemctl daemon-reload
-systemctl enable --now '${name}' >/dev/null
+systemctl daemon-reload 9>&-
+systemctl enable --now '${name}' 9>&- >/dev/null
 sleep 2
 FAILURE_STAGE=service_health
-systemctl is-active --quiet '${name}' || { systemctl status '${name}' --no-pager -n 20 >&2 || true; exit 50; }
-PID=$(systemctl show '${name}' -p MainPID --value)
+systemctl is-active --quiet '${name}' 9>&- || { systemctl status '${name}' --no-pager -n 20 9>&- >&2 || true; exit 50; }
+PID=$(systemctl show '${name}' -p MainPID --value 9>&-)
 case "$PID" in ''|0|*[!0-9]*) echo 'runtime main pid unavailable' >&2; exit 51;; esac
 FAILURE_STAGE=receipt
 OBSERVED=$(date -u +%Y-%m-%dT%H:%M:%SZ)
@@ -333,12 +334,12 @@ set -euo pipefail
 umask 077
 [ "$(id -u)" = 0 ] || exit 41
 exec 9>/run/lock/hivra-buzz-runtime.lock
-flock -x 9
-systemctl disable --now '${name}' >/dev/null 2>&1 || true
+flock -x -w 30 9 || { echo 'buzz runtime lock busy' >&2; exit 40; }
+systemctl disable --now '${name}' 9>&- >/dev/null 2>&1 || true
 rm -f '${unitPath}' '${envPath}' '${envPath}.new' '${unitPath}.new'
-systemctl daemon-reload
-systemctl reset-failed '${name}' >/dev/null 2>&1 || true
-if systemctl is-active --quiet '${name}'; then echo 'runtime still active' >&2; exit 55; fi
+systemctl daemon-reload 9>&-
+systemctl reset-failed '${name}' 9>&- >/dev/null 2>&1 || true
+if systemctl is-active --quiet '${name}' 9>&-; then echo 'runtime still active' >&2; exit 55; fi
 [ ! -e '${envPath}' ] && [ ! -e '${unitPath}' ] || exit 56
 OBSERVED=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 printf 'HIVRA_BUZZ_RUNTIME_V1 {"protocol":"hivra-buzz-runtime-v1","action":"removed","bindingId":"${input.bindingId}","agentId":"${input.agentId}","publicKey":"${input.publicKey}","serviceName":"${name}","sourceGitSha":"${BUZZ_SPRIG_RELEASE.sourceGitSha}","observedAt":"%s","state":"absent","operationId":"${input.operationId}","requestDigest":"${input.requestDigest}","leaseId":"${input.leaseId}"}\n' "$OBSERVED"
@@ -353,7 +354,7 @@ export function buildBuzzRuntimeHostScript(input: {
   vmSshKeyPath: string;
   infrastructureBindingTag: string;
 }, guestScript: string): string {
-  const ip = z.string().ip({ version: "v4" }).parse(input.agentIp);
+  const ip = z.ipv4().parse(input.agentIp);
   const vmid = z.number().int().min(100).parse(input.vmid);
   const keyPath = z.string().min(1).max(512).parse(input.vmSshKeyPath);
   const bindingTag = z.string().regex(/^hivra-bind-[a-f0-9]{32}$/).parse(input.infrastructureBindingTag);
@@ -368,6 +369,7 @@ EXPECTED_BINDING_TAG=${shellQuote(bindingTag)}
 install -d -m 0755 /run/lock
 exec 8>/run/lock/hivra-allocation.lock
 flock -w 60 8 || { echo 'timed out waiting for Hivra lifecycle lock' >&2; exit 62; }
+${allocationLockAcquired("buzz-runtime")}
 [ "$(qm status "$VMID" 2>/dev/null | awk '{print $2}')" = running ] \
   || { echo 'bound VM is not running' >&2; exit 63; }
 VM_CONFIG="$(qm config "$VMID")"
@@ -378,7 +380,7 @@ printf '%s\n' "$VM_CONFIG" | sed -n 's/^ipconfig0:[[:space:]]*//p' | tr ',' '\n'
   | sed -n 's/^ip=\\([^/]*\\)\\/.*/\\1/p' | grep -Fxq "$GUEST_IP" \
   || { echo 'bound VM IP mismatch' >&2; exit 65; }
 ${buildVmidBoundGuestSshPrelude()}
-printf '%s' '${payload}' | "\${GUEST_SSH[@]}" "base64 -d | sudo -n bash"
+printf '%s' '${payload}' | "\${GUEST_SSH[@]}" "base64 -d | sudo -n bash" 8>&-
 `;
 }
 

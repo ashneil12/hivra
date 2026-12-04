@@ -1,0 +1,134 @@
+{
+  "slug": "imp",
+  "checkedAt": "2026-12-01T05:31:09.134Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "kekzl/imp is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "kekzl/imp",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/kekzl/imp:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/kekzl/imp:latest",
+        "digest": "sha256:fbd7c8716f0082aa78b3ff18c2cb939e6f79e0d2acd08900d2ea5d0118ca23b0",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-imp-qj8mvg",
+        "hostPort": 3471,
+        "image": "ghcr.io/kekzl/imp:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-imp-qj8mvg",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3471:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-imp-qj8mvg-models:/models",
+          "-v",
+          "hivra-verify-imp-qj8mvg-imp-cache:/home/imp/.cache/imp",
+          "ghcr.io/kekzl/imp:latest"
+        ],
+        "pullStdout": "3b: Verifying Checksum\n9311389aaf3b: Download complete\n9311389aaf3b: Pull complete\n8cee75d5a719: Pull complete\n0ae1541c7785: Pull complete\nf101eb7cfe67: Pull complete\n017e6cd07def: Pull complete\nde324b5612e8: Pull complete\n8e415bfa7579: Pull complete\nd5cb85c8faf3: Pull complete\n6d911fe4030b: Pull complete\n6928e5eabc2c: Pull complete\nDigest: sha256:fbd7c8716f0082aa78b3ff18c2cb939e6f79e0d2acd08900d2ea5d0118ca23b0\nStatus: Downloaded newer image for ghcr.io/kekzl/imp:latest\nghcr.io/kekzl/imp:latest\n",
+        "runStdout": "d030e6355e48eddcc57b6cb45aebd497706a19cd90bc6b7433139153b7617daa",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "159.6MiB / 7.652GiB",
+        "memBytes": 167352730
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-imp-qj8mvg",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 57094,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta name=\"color-scheme\" content=\"dark light\">\n<title>imp</title>\n<style>\n  /* Palette: NVIDIA green #76b900 -> #3f6b00 on a near-black ground, silver letters; red only for warnings.\n     The mascot keeps its own two: magenta skin (thinking) and fireball amber (token",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "{\"error\":{\"message\":\"Unknown endpoint: POST /login\",\"type\":\"invalid_request_error\"}}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 159.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 167352730,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

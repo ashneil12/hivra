@@ -1,0 +1,136 @@
+{
+  "slug": "journal-scope",
+  "checkedAt": "2026-12-01T07:32:30.575Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "outlook84/journal-scope is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "outlook84/journal-scope",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/outlook84/journal-scope:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/outlook84/journal-scope:latest",
+        "digest": "sha256:950a83eaeb881d0d94c862ad411152a9c4dbe82c7259155f80a813fcf1d25ec8",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-journal-scope-1t3npx",
+        "hostPort": 3763,
+        "image": "ghcr.io/outlook84/journal-scope:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-journal-scope-1t3npx",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3763:3030",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-journal-scope-1t3npx-journal-scope-data:/data",
+          "ghcr.io/outlook84/journal-scope:latest"
+        ],
+        "pullStdout": "17f5e19b36a9: Verifying Checksum\n17f5e19b36a9: Download complete\ne001ca9bbec8: Verifying Checksum\ne001ca9bbec8: Download complete\ne001ca9bbec8: Pull complete\n24f2d98d895d: Pull complete\n17f5e19b36a9: Pull complete\n4de2c4dc9313: Verifying Checksum\n4de2c4dc9313: Download complete\n4de2c4dc9313: Pull complete\nDigest: sha256:950a83eaeb881d0d94c862ad411152a9c4dbe82c7259155f80a813fcf1d25ec8\nStatus: Downloaded newer image for ghcr.io/outlook84/journal-scope:latest\nghcr.io/outlook84/journal-scope:latest\n",
+        "runStdout": "782e56aee06a516ac3260d787e9024b42383b44482d5c0ff1a7b65f8be9c87f5",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "6.941MiB / 7.652GiB",
+        "memBytes": 7278166
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-journal-scope-1t3npx",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 50035,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\" class=\"dark\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <link rel=\"icon\" href=\"/favicon.svg\" type=\"image/svg+xml\" />\n    <link rel=\"manifest\" href=\"/manifest.webmanifest\" crossorigin=\"use-credentials\" />\n    <link rel=\"apple-touch-icon\" href=\"/icons/apple-touch-icon.png\" />\n    <meta name=\"",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-BODnDM5M.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "method not allowed\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 6.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 7278166,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,0 +1,141 @@
+{
+  "slug": "ppf-contact-solver",
+  "checkedAt": "2026-12-03T02:50:11.159Z",
+  "gitSha": "c9c4916c19f0567f7cc3f1bcc4f71c85af940311",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "st-tech/ppf-contact-solver is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "st-tech/ppf-contact-solver",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/st-tech/ppf-contact-solver-compiled-sigasia-2024:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/st-tech/ppf-contact-solver-compiled-sigasia-2024:latest",
+        "digest": "sha256:ee37678d0b10061223fa2707f9a3a5f9d787ca0496c1941f8825e7fda09be62e",
+        "platforms": [
+          "linux/amd64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 20.6s",
+      "evidence": {
+        "container": "hivra-verify-ppf-contact-solver-rd0w78",
+        "hostPort": 4158,
+        "image": "ghcr.io/st-tech/ppf-contact-solver-compiled-sigasia-2024:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-ppf-contact-solver-rd0w78",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:4158:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-ppf-contact-solver-rd0w78-data:/data",
+          "ghcr.io/st-tech/ppf-contact-solver-compiled-sigasia-2024:latest"
+        ],
+        "pullStdout": "lete\n37c92aef46a5: Pull complete\nb96dd1b99ffa: Pull complete\n6c63d58804a3: Pull complete\n9205459dcd2d: Pull complete\na51af8c85fa6: Pull complete\n44a8f1762023: Pull complete\n846529901673: Pull complete\n8f3c0c679abb: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:ee37678d0b10061223fa2707f9a3a5f9d787ca0496c1941f8825e7fda09be62e\nStatus: Downloaded newer image for ghcr.io/st-tech/ppf-contact-solver-compiled-sigasia-2024:latest\nghcr.io/st-tech/ppf-contact-solver-compiled-sigasia-2024:latest\n",
+        "runStdout": "61b5d3fc1f997e698d200adefc8925bad40a4d150bb88954ec1ca05543617dac",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 20.6,
+          "attempts": 11
+        },
+        "memUsage": "173.6MiB / 7.747GiB",
+        "memBytes": 182032794
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-ppf-contact-solver-rd0w78",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /lab",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 61177,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/lab?"
+          },
+          {
+            "hop": 2,
+            "path": "/lab",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/lab",
+        "bodyHead": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>JupyterLab</title><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">   <script id=\"jupyter-config-data\" type=\"application/json\">{\"allow_hidden_files\": false, \"appName\": \"JupyterLab\", \"appNamespace\": \"lab\", \"appSettingsDir\": \"/root/.local/share/ppf-cts/venv/share/jupyter/lab/settings\", \"appUrl\": \"/lab\", \"appVersion\":",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/lab/main.17a6fc784de3680390c8.js?v=17a6fc784de3680390c8",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 403,
+          "bodyHead": "<!DOCTYPE HTML>\n<html>\n\n<head>\n\n    <meta charset=\"utf-8\">\n\n    <title>Jupyter Server</title>\n    <link id=\"favicon\" rel=\"shortcut icon\" type=\"image/x-icon\" href=\"/static/favicon.ico?v=50afa725b5de8b00030139d09b38620224d4e7dba47c07ef0e86d4643f30c9bfe6bb7e1a4a1c561aa32834480909a4b6fe7cd1e17f7159330b6"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 173.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 182032794,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,0 +1,136 @@
+{
+  "slug": "sonarqube",
+  "checkedAt": "2026-12-02T19:26:52.528Z",
+  "gitSha": "c12a681065ddd4b0fd60442f0d7fda1bddab311f",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "SonarSource/sonarqube is LGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "SonarSource/sonarqube",
+        "spdx_id": "LGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "public.ecr.aws/docker/library/sonarqube:community linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "public.ecr.aws/docker/library/sonarqube:community",
+        "digest": "sha256:4eb61cc5067dd4a764d137f15b0dcb8df2d774858e63c36cab20a0e90892fcd9",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64/v8",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health /api/system/status -> 200 in 11.3s",
+      "evidence": {
+        "container": "hivra-verify-sonarqube-xcu662",
+        "hostPort": 3696,
+        "image": "public.ecr.aws/docker/library/sonarqube:community",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-sonarqube-xcu662",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3696:9000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-sonarqube-xcu662-data:/opt/sonarqube/data",
+          "public.ecr.aws/docker/library/sonarqube:community"
+        ],
+        "pullStdout": " Verifying Checksum\n86017efa7532: Download complete\n272ef94922f9: Pull complete\n86017efa7532: Pull complete\n4f4fb700ef54: Pull complete\n493529a0f5ba: Pull complete\n4db7a8897213: Verifying Checksum\n4db7a8897213: Download complete\n4db7a8897213: Pull complete\n558497e33c36: Pull complete\nDigest: sha256:4eb61cc5067dd4a764d137f15b0dcb8df2d774858e63c36cab20a0e90892fcd9\nStatus: Downloaded newer image for public.ecr.aws/docker/library/sonarqube:community\npublic.ecr.aws/docker/library/sonarqube:community\n",
+        "runStdout": "f7008594f5a3bd2d7d607af4a6f7e26d25531a9e3d21dc4f5f038cd6c6aba3d0",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 11.3,
+          "attempts": 5
+        },
+        "memUsage": "1.318GiB / 7.747GiB",
+        "memBytes": 1415191724
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-sonarqube-xcu662",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 50132,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta http-equiv=\"content-type\" content=\"text/html; charset=UTF-8\" charset=\"UTF-8\" />\n    <meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\" />\n    <link rel=\"apple-touch-icon\" href=\"/apple-touch-icon.png\" />\n    <link rel=\"icon\" type=\"image/x-icon\" href=\"/favicon.ico\" />\n    <meta name=\"application-name\" content=\"SonarQube\" />\n    <meta name=\"msappl",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/js/main-tCE2kD1s.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta http-equiv=\"content-type\" content=\"text/html; charset=UTF-8\" charset=\"UTF-8\" />\n    <meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\" />\n    <link rel=\"apple-touch-icon\" href=\"/apple-touch-icon.png\" />\n    <link rel=\"icon\" type=\"image/x-icon\" hr"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 1349.6MiB vs floor 4GB*0.8=3.2GiB",
+      "evidence": {
+        "memBytes": 1415191724,
+        "floorRamGb": 4
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

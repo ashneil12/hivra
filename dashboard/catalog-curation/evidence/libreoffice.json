@@ -1,0 +1,136 @@
+{
+  "slug": "libreoffice",
+  "checkedAt": "2026-12-02T20:45:11.071Z",
+  "gitSha": "bbedae136b167eca936ecd43c8fbadf6ddfbe198",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "linuxserver/docker-libreoffice is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "linuxserver/docker-libreoffice",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "lscr.io/linuxserver/libreoffice:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "lscr.io/linuxserver/libreoffice:latest",
+        "digest": "sha256:7fcd4bf308d9a535266be9d0a3472132a41d9ec034504df54bc0de5f04c9c3b8",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-libreoffice-ix2vn3",
+        "hostPort": 3563,
+        "image": "lscr.io/linuxserver/libreoffice:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-libreoffice-ix2vn3",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3563:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-libreoffice-ix2vn3-config:/config",
+          "lscr.io/linuxserver/libreoffice:latest"
+        ],
+        "pullStdout": "79: Verifying Checksum\n6fcb0fb9de79: Download complete\n92699deb44e7: Pull complete\n97f37faa31c1: Pull complete\nde47b5bdcba1: Pull complete\n88f3bdaebcdc: Pull complete\na6eaad15577c: Pull complete\naace61942fbc: Pull complete\nc7a886f0bba9: Pull complete\n6fcb0fb9de79: Pull complete\n3143e837250e: Pull complete\nDigest: sha256:7fcd4bf308d9a535266be9d0a3472132a41d9ec034504df54bc0de5f04c9c3b8\nStatus: Downloaded newer image for lscr.io/linuxserver/libreoffice:latest\nlscr.io/linuxserver/libreoffice:latest\n",
+        "runStdout": "a8dc9f615e832e7a081771c27e41ae5ac1a893330c1b5331658388a91817ed85",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "160.1MiB / 7.747GiB",
+        "memBytes": 167877018
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-libreoffice-ix2vn3",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 54677,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><script>!function(){var e=new URL(document.URL);(e.username||e.password)&&(e.username=\"\",e.password=\"\",location.replace(e.href))}()</script><title>Selkies</title><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no\"><meta name=\"mobile-web-app-capable\" content=\"yes\"><meta name=\"apple-mobile-web-",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-B4cmJCK2.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 160.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 167877018,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

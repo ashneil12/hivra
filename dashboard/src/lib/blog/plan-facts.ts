@@ -45,3 +45,100 @@ export const MONEY_BACK_GUARANTEE = "7-day money-back guarantee on card payments
 
 /** One true sentence about what a paid plan gets you, for articles that end on it. */
 export const PLAN_SUMMARY = `Paid plans start at ${ENTRY_PLAN_PRICE} a month for ${ENTRY_PLAN_SIZE}, stay on without being paused for inactivity, and come with a ${MONEY_BACK_GUARANTEE}.`;
+
+/*
+ * Display helpers for the public site copy (added 2026-10-20, append only).
+ *
+ * The two hosted sizes were written three ways across the site: "2 vCPU and 4 GB
+ * of RAM", "2 vCPU . 4 GB RAM" and "2 vCPU / 4 GB". Every page builds its price and
+ * size text from here instead, so the words, the plan names and the "$19.99 comes
+ * with its size" rule (lib/tools/copy-rules.ts) hold on every page.
+ */
+
+/** The two hosted sizes the public pages name: the entry size and the one with more room. */
+export type PlanSizeKey = "entry" | "larger";
+
+/**
+ * What the public site calls the two sizes. Never "Starter", "Pro" or "Power":
+ * those names collide between checkout, the homepage ladder and the unshipped
+ * ladder (see the header of this file). Offer names in structured data stay as
+ * they are.
+ */
+export const PLAN_DISPLAY = {
+  entry: "Hivra Cloud",
+  larger: "More room",
+} as const satisfies Record<PlanSizeKey, string>;
+
+const PLAN_SIZE_SOURCE = {
+  entry: { price: ENTRY_PLAN_PRICE, size: ENTRY_PLAN_SIZE, plan: PLANS.operator },
+  larger: { price: LARGER_PLAN_PRICE, size: LARGER_PLAN_SIZE, plan: PLANS.fleet },
+} as const;
+
+/** One size broken into the pieces a layout sets in separate elements. */
+export interface PlanSizeParts {
+  /** "$9.99" */
+  price: string;
+  /** "$9.99/month": a compact label only, never prose. */
+  pricePerMonth: string;
+  /** "2 vCPU" */
+  cpu: string;
+  /** "4 GB" */
+  ram: string;
+  /** "4 GB RAM" */
+  memory: string;
+  /** "2 vCPU and 4 GB of RAM" */
+  size: string;
+  /** "2 vCPU / 4 GB" */
+  slashSize: string;
+}
+
+/**
+ * The price and the size as separate strings, for a dot-separated look that sets
+ * each in its own element. No part holds the price and the size together.
+ *
+ * The rule in lib/tools/copy-rules.ts still reads the page text as a whole: a
+ * "$19.99" must be followed, in the same sentence, by "4 vCPU and 8 GB". A
+ * layout that shows the larger size only as "4 vCPU / 8 GB" or "4 vCPU . 8 GB RAM"
+ * fails that scan, so it also needs `size` in the text after the price.
+ */
+export function planSizeParts(plan: PlanSizeKey): PlanSizeParts {
+  const { price, size, plan: source } = PLAN_SIZE_SOURCE[plan];
+  const cpu = `${source.totalCpu} vCPU`;
+  const ram = `${source.totalRam / 1024} GB`;
+  return {
+    price,
+    pricePerMonth: `${price}/month`,
+    cpu,
+    ram,
+    memory: `${ram} RAM`,
+    size,
+    slashSize: `${cpu} / ${ram}`,
+  };
+}
+
+/**
+ * A price with its size, in one string that always keeps the size next to the price.
+ * - "prose": "$9.99 a month for 2 vCPU and 4 GB of RAM"
+ * - "compact": "$9.99/month, 2 vCPU and 4 GB RAM" (cards, table cells and labels;
+ *   the only form that uses "/month")
+ */
+export function formatPlanSize(plan: PlanSizeKey, style: "prose" | "compact" = "prose"): string {
+  const { price, size } = PLAN_SIZE_SOURCE[plan];
+  if (style === "prose") return `${price} a month for ${size}`;
+  const parts = planSizeParts(plan);
+  return `${parts.pricePerMonth}, ${parts.cpu} and ${parts.memory}`;
+}
+
+export const HOSTED_COMPUTE_NEEDS_PLAN_SHORT = "Hivra-run computers require a paid plan unless you're admitted through gated, capacity-limited token-holder access for supported computers.";
+
+export const HOSTED_COMPUTE_PAID_PLANS_DEFAULT = "Paid plans are the standard way to launch Hivra-run computers. Separate, gated and capacity-limited admission can apply to supported computers.";
+
+export const HOSTED_COMPUTE_NEEDS_PLAN_SENTENCE = `${HOSTED_COMPUTE_NEEDS_PLAN_SHORT} Paid plans start at ${ENTRY_PLAN_PRICE} a month for ${ENTRY_PLAN_SIZE}.`;
+
+/** What a free account does include. */
+export const FREE_ACCOUNT_SENTENCE = "A free account works with a computer or server you connect yourself.";
+
+/** The canonical pair, for the places that have room for both sentences. */
+export const HOSTED_COMPUTE_NEEDS_PLAN = `${HOSTED_COMPUTE_NEEDS_PLAN_SENTENCE} ${FREE_ACCOUNT_SENTENCE}`;
+
+export const CONNECTED_SERVER_ELIGIBILITY = "To connect your own server to the Hivra dashboard, your account must be eligible.";

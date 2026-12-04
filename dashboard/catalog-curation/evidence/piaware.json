@@ -1,0 +1,138 @@
+{
+  "slug": "piaware",
+  "checkedAt": "2026-12-03T08:23:43.358Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "sdr-enthusiasts/docker-piaware is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "sdr-enthusiasts/docker-piaware",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/sdr-enthusiasts/docker-piaware:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/sdr-enthusiasts/docker-piaware:latest",
+        "digest": "sha256:8c4ed8341213f5b55a6b447788292af1ef4a908c863dba43fa7dcaf35c148096",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown",
+          "linux/arm/v7",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-piaware-biooq8",
+        "hostPort": 4090,
+        "image": "ghcr.io/sdr-enthusiasts/docker-piaware:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-piaware-biooq8",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4090:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-piaware-biooq8-data:/data",
+          "ghcr.io/sdr-enthusiasts/docker-piaware:latest"
+        ],
+        "pullStdout": "cf35c026d440: Download complete\nc017fdb9228a: Verifying Checksum\nc017fdb9228a: Download complete\nb45b356cddd0: Pull complete\n4d91149e4dd6: Pull complete\nc017fdb9228a: Pull complete\n99d1d76ba3d0: Pull complete\nb4a0507e201c: Pull complete\ncf35c026d440: Pull complete\n03e6773c08e9: Pull complete\nDigest: sha256:8c4ed8341213f5b55a6b447788292af1ef4a908c863dba43fa7dcaf35c148096\nStatus: Downloaded newer image for ghcr.io/sdr-enthusiasts/docker-piaware:latest\nghcr.io/sdr-enthusiasts/docker-piaware:latest\n",
+        "runStdout": "9dde77e95979ea9bf7294abdc52bedce505269ad36487062c87f2ca231ace7ba",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "21.66MiB / 7.747GiB",
+        "memBytes": 22712156
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-piaware-biooq8",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 53033,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"utf-8\">\n    <title>PiAware Info</title>\n    <link rel=\"icon\" href=\"./favicon.ico\">\n    <link href=\"./lib/bootstrap.min.css\" rel=\"stylesheet\">\n    <style>\n      /* Restores the old Bootstrap 3 page-header look */\n      .page-header {\n        padding-bottom: 9px;\n        margin: 40px 0 20px;\n        border-bottom: 1px solid #eee;\n      }\n ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/lib/jquery.min.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n <head>\n  <meta charset=\"UTF-8\" />\n  <title>404 Not Found</title>\n </head>\n <body>\n  <h1>404 Not Found</h1>\n </body>\n</html>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 21.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 22712156,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

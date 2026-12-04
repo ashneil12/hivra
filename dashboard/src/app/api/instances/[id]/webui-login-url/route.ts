@@ -1,9 +1,12 @@
 import { NextResponse } from "next/server";
+import { describeProbeError } from "./probe-errors";
 import { auth } from "@clerk/nextjs/server";
 
 import { fetchFirstReachableGatewayResponse } from "@/lib/agent-gateway";
 import { redactSensitiveCommandOutput } from "@/lib/command-output-redaction";
 import { deriveWebUIBaseUrl } from "@/lib/instance-backend";
+import { transitionClassicHolder } from "@/lib/recovery/classic-holder-idle";
+import { isHostedInstanceStartBlockedForLapse } from "@/lib/hivra/lapse-gate";
 import { recordInstanceUserActivity } from "@/lib/instance-activity";
 import { isProTierUser } from "@/lib/billing/pro-tier";
 import { getRuntimeCustomServices, getStoredCustomServices } from "@/lib/custom-services";
@@ -24,7 +27,7 @@ import {
   createCookieBackedWebuiIframeUrl,
   createDashboardLoginIframeUrl,
 } from "@/lib/webui-handoff";
-import { DEFAULT_LOCALE, normalizeLocale } from "@/lib/i18n";
+import { DEFAULT_LOCALE, normalizeLocale } from "@/lib/i18n-core";
 import {
   normalizeWebUIAppearanceSkin,
   normalizeWebUIAppearanceTheme,
@@ -54,7 +57,11 @@ const WEBUI_ADMIN_DOCUMENT_PROBE_PATH = "/dash/sessions";
 // route, which uses the same 401/403-means-ready contract).
 const GATEWAY_SIDECAR_READINESS_PROBE_PATH = "/_sidecar/dashboard-session-check";
 
+export const maxDuration = 400;
+
 type InstanceReadinessRow = {
+  paused_reason?: string | null;
+  seat_funding?: string | null;
   status: string | null;
 };
 
@@ -75,14 +82,14 @@ type WebuiGatewayProbeResult =
 async function getOwnedInstanceReadiness(
   id: string,
   userId: string,
-): Promise<{ ok: true; status: string | null } | { ok: false; error: string }> {
+): Promise<{ ok: true; holder: boolean; sleeping: boolean; status: string | null } | { ok: false; error: string }> {
   if (!supabaseAdmin) {
     throw new Error("Database not configured");
   }
 
   const { data, error } = await supabaseAdmin
     .from("hermes_instances")
-    .select("status")
+    .select("status, paused_reason, seat_funding")
     .eq("id", id)
     .eq("user_id", userId)
     .neq("status", "deleted")
@@ -92,7 +99,7 @@ async function getOwnedInstanceReadiness(
     return { ok: false, error: "Instance not found or unauthorized" };
   }
 
-  return { ok: true, status: data.status ?? null };
+  return { ok: true, status: data.status ?? null, holder: data.seat_funding === "holder", sleeping: data.paused_reason === "holder_idle" };
 }
 
 function resolveErrorStatus(error: string | null): number {
@@ -108,46 +115,6 @@ function getGatewayHost(baseUrl: string): string {
   } catch {
     return baseUrl.replace(/^https?:\/\//, "").split("/")[0] || "unknown";
   }
-}
-
-function extractProbeErrorCode(err: unknown): string | undefined {
-  if (!err || typeof err !== "object") return undefined;
-
-  const direct = (err as { code?: unknown }).code;
-  if (typeof direct === "string") return direct;
-
-  const cause = (err as { cause?: unknown }).cause;
-  const causeCode = extractProbeErrorCode(cause);
-  if (causeCode) return causeCode;
-
-  const errors = (err as { errors?: unknown }).errors;
-  if (Array.isArray(errors)) {
-    for (const inner of errors) {
-      const innerCode = extractProbeErrorCode(inner);
-      if (innerCode) return innerCode;
-    }
-  }
-
-  return undefined;
-}
-
-function describeProbeError(err: unknown): {
-  probeReason: string;
-  probeErrorName: string;
-  probeErrorCode?: string;
-} {
-  if (err instanceof Error) {
-    return {
-      probeReason: err.message || err.name,
-      probeErrorName: err.name,
-      probeErrorCode: extractProbeErrorCode(err),
-    };
-  }
-
-  return {
-    probeReason: String(err),
-    probeErrorName: typeof err,
-  };
 }
 
 async function probeWebuiGateway(params: {
@@ -421,6 +388,30 @@ export async function GET(
     return NextResponse.json({ error: readiness.error }, { status: 404 });
   }
 
+  if (readiness.holder && (readiness.status === "running" || (readiness.sleeping && readiness.status === "stopped"))) {
+    if (readiness.sleeping && await isHostedInstanceStartBlockedForLapse(userId, "start")) {
+      return NextResponse.json({ error: "This computer needs an active entitlement to wake." }, { status: 402 });
+    }
+    const outcome = await transitionClassicHolder({ id, userId });
+    if (outcome === "reservation_released" || outcome === "reservation_ineligible") {
+      const released = outcome === "reservation_released";
+      return NextResponse.json({
+        kind: "error",
+        reason: outcome,
+        retryable: false,
+        error: released
+          ? "This computer's token-holder reservation was released, so its saved session cannot be restored."
+          : "This computer no longer fits its token-holder reservation, so its saved session cannot be restored.",
+      }, { status: 409, headers: { "Cache-Control": "no-store" } });
+    }
+    if (outcome !== "awake") {
+      return NextResponse.json({ kind: "pending", reason: "instance_not_ready", instanceStatus: "stopped",
+        retryAfterMs: PENDING_HANDOFF_RETRY_AFTER_MS, message: "Restoring your workspace session." },
+      { status: 202, headers: { "Cache-Control": "no-store" } });
+    }
+    readiness.status = "running";
+  }
+
   if (PENDING_HANDOFF_STATUSES.has(readiness.status ?? "")) {
     log.info("webui handoff pending while instance is not ready", {
       source: "webui-handoff",
@@ -609,11 +600,13 @@ export async function GET(
     );
   }
 
-  let spaShellProbe = await probeWebuiGateway({
-    baseUrl,
-    instanceIpv4,
-    pathname: isWebuiBackend ? WEBUI_SPA_SHELL_PROBE_PATH : GATEWAY_SIDECAR_READINESS_PROBE_PATH,
-  });
+  let spaShellProbe = isWebuiBackend
+    ? await probeWebuiGateway({
+        baseUrl,
+        instanceIpv4,
+        pathname: WEBUI_SPA_SHELL_PROBE_PATH,
+      })
+    : gatewayProbe;
   const spaShellNeededRecovery = isWebuiBackend && shouldAttemptCaddyfileRecovery(spaShellProbe);
 
   if (spaShellNeededRecovery) {

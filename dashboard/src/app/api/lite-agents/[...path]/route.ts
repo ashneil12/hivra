@@ -1,0 +1,212 @@
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+// A model reply can take a while; the Worker itself gives up after 60 s per model.
+export const maxDuration = 120;
+
+import { auth } from "@clerk/nextjs/server";
+import { NextResponse } from "next/server";
+
+import { resolveUserSharedMemoryBackend } from "@/lib/agent-network/lite-brain-bridge";
+import { enforceAuthenticatedRouteRateLimit, RATE_LIMIT_PRESETS } from "@/lib/authenticated-rate-limit";
+import { isCanonicalGitCanaryDeployment } from "@/lib/hivra/canonical-git-canary";
+import { readCanaryLiteManagedQaConfig, readCanaryLiteQaConfig } from "@/lib/lite-agents/canary-qa";
+import { callLiteWorker, liteWorkerConfig } from "@/lib/lite-agents/client";
+import { ensureLiteCloudSandbox } from "@/lib/lite-agents/compute-bridge";
+import { listLiteComputeTargets } from "@/lib/lite-agents/compute-targets";
+import { resolveLiteAgentEntitlement } from "@/lib/lite-agents/entitlement";
+import { isFreeCloudAgentEnabled } from "@/lib/lite-agents/flag";
+import { log } from "@/lib/logger";
+import { supabaseAdmin } from "@/lib/supabase";
+
+/**
+ * The browser's only way to the Lite agent Worker. It signs each allow-listed
+ * call as the signed-in user, so the Worker never sees a browser and one
+ * account can never name another. Access is gated before forwarding.
+ */
+const MAX_BODY_BYTES = 32 * 1024;
+const MAX_AVATAR_PATCH_BYTES = 160 * 1024;
+const MAX_MESSAGE_BODY_BYTES = 2 * 1024 * 1024;
+
+type Context = { params: Promise<{ path?: string[] }> };
+
+async function handle(request: Request, context: Context, method: "GET" | "POST" | "PATCH" | "DELETE") {
+  const canary = isCanonicalGitCanaryDeployment();
+  const workerEnvConfig = liteWorkerConfig();
+  const holderOpenOnCanary =
+    canary &&
+    isFreeCloudAgentEnabled() &&
+    process.env.HIVRA_LITE_REQUIRE_ENTITLEMENT === "1" &&
+    workerEnvConfig !== null;
+  const qaMode = canary && !holderOpenOnCanary;
+  const enabled = !qaMode && isFreeCloudAgentEnabled();
+  const hidden = () => NextResponse.json({ error: "not_found" }, { status: 404 });
+  if (!enabled && !qaMode) return hidden();
+
+  const { userId } = await auth();
+  if (!userId) return enabled ? NextResponse.json({ error: "unauthorized" }, { status: 401 }) : hidden();
+
+  const { path = [] } = await context.params;
+  const workerPath = `/v1/${path.map((part) => encodeURIComponent(part)).join("/")}`;
+  const managed = method === "POST" && workerPath.endsWith("/managed-messages");
+  const ownKey = method === "POST" && workerPath.endsWith("/own-key-messages");
+  const legacyMessage = method === "POST" && workerPath.endsWith("/messages");
+  if ((managed || ownKey) && !qaMode) return hidden();
+  const qa = qaMode ? await (managed ? readCanaryLiteManagedQaConfig(userId) : readCanaryLiteQaConfig(userId)) : null;
+  if (ownKey && !qa?.explicitInference) return hidden();
+  if (legacyMessage && qa?.explicitInference) return NextResponse.json({ error: "inference_selection_required" }, { status: 400 });
+  const config = qaMode ? qa : workerEnvConfig;
+  if (!config) return enabled ? NextResponse.json({ error: "not_configured" }, { status: 503 }) : hidden();
+
+  const requireEntitlement = !qaMode && process.env.HIVRA_LITE_REQUIRE_ENTITLEMENT === "1";
+  const entitlement = requireEntitlement ? await resolveLiteAgentEntitlement(userId) : null;
+  if (entitlement && !entitlement.allowed) {
+    return NextResponse.json({ error: "holder_or_plan_required" }, { status: 403 });
+  }
+
+  const isMessage = managed || ownKey || legacyMessage;
+  const isEnsureSandbox = method === "POST" && workerPath === "/v1/ensure-sandbox";
+
+  const limited = enforceAuthenticatedRouteRateLimit(request, {
+    routeKey: isEnsureSandbox
+      ? "lite_agent_ensure_sandbox"
+      : isMessage
+        ? "lite_agent_message"
+        : method === "GET"
+          ? "lite_agent_read"
+          : "lite_agent_write",
+    userId,
+    ...(isEnsureSandbox
+      ? { limit: 3, windowMs: 60_000 }
+      : isMessage
+        ? { limit: 20, windowMs: 60_000 }
+        : method === "GET"
+          ? RATE_LIMIT_PRESETS.messageWrite
+          : RATE_LIMIT_PRESETS.settingsWrite),
+  });
+  if (limited) return limited;
+
+  const isAgentMutation =
+    (method === "PATCH" && /^\/v1\/agents\/[^/]+$/.test(workerPath)) ||
+    (method === "POST" && workerPath === "/v1/agents");
+  const bodyLimit = isMessage
+    ? MAX_MESSAGE_BODY_BYTES
+    : isAgentMutation
+      ? MAX_AVATAR_PATCH_BYTES
+      : MAX_BODY_BYTES;
+
+  let body: unknown;
+  if (method === "POST" || method === "PATCH") {
+    const text = await request.text();
+    if (Buffer.byteLength(text, "utf8") > bodyLimit) return NextResponse.json({ error: "body_too_large" }, { status: 413 });
+    try {
+      body = text ? JSON.parse(text) : {};
+    } catch {
+      return NextResponse.json({ error: "invalid_json" }, { status: 400 });
+    }
+  }
+
+  if (method === "POST" && workerPath === "/v1/ensure-sandbox") {
+    const agentName =
+      body && typeof body === "object" && !Array.isArray(body) && typeof (body as Record<string, unknown>).agentName === "string"
+        ? ((body as Record<string, unknown>).agentName as string)
+        : undefined;
+    const ensured = await ensureLiteCloudSandbox(userId, agentName);
+    return NextResponse.json(ensured, {
+      status: ensured.ok ? 200 : ensured.status,
+      headers: { "cache-control": "no-store" },
+    });
+  }
+
+  if (entitlement && method === "POST" && workerPath === "/v1/agents" && body && typeof body === "object" && !Array.isArray(body)) {
+    body = { ...(body as Record<string, unknown>), maxAgents: entitlement.maxAgents };
+  }
+  if (
+    entitlement &&
+    method === "POST" &&
+    (workerPath.endsWith("/schedules") || workerPath.endsWith("/run")) &&
+    body &&
+    typeof body === "object" &&
+    !Array.isArray(body)
+  ) {
+    body = { ...(body as Record<string, unknown>), dailyCronLimit: entitlement.dailyCronQuota };
+  }
+
+  try {
+    const result = await callLiteWorker(config, userId, method, workerPath, body);
+    if (result.status >= 500) {
+      log.warn("lite agent worker error", {
+        source: "lite_agent_proxy",
+        route: `/api/lite-agents${workerPath.slice(3).replace(/[0-9a-f-]{36}/g, ":id")}`,
+        method,
+        userId,
+        status: result.status,
+        failureType: typeof (result.body as { error?: unknown })?.error === "string" ? (result.body as { error: string }).error : "worker_error",
+      });
+    }
+    let responseBody: unknown =
+      entitlement &&
+      method === "GET" &&
+      workerPath === "/v1/me" &&
+      result.status === 200 &&
+      result.body &&
+      typeof result.body === "object" &&
+      !Array.isArray(result.body)
+        ? {
+            ...(result.body as Record<string, unknown>),
+            limits: {
+              ...(((result.body as { limits?: Record<string, unknown> }).limits) ?? {}),
+              maxAgents: entitlement.maxAgents,
+            },
+            entitlement,
+          }
+        : result.body;
+
+    if (
+      method === "GET" &&
+      /^\/v1\/agents\/[^/]+$/.test(workerPath) &&
+      result.status === 200 &&
+      supabaseAdmin &&
+      responseBody &&
+      typeof responseBody === "object" &&
+      !Array.isArray(responseBody) &&
+      "agent" in responseBody &&
+      (responseBody as { agent?: unknown }).agent &&
+      typeof (responseBody as { agent?: unknown }).agent === "object"
+    ) {
+      try {
+        const [brainBackend, compute] = await Promise.all([
+          resolveUserSharedMemoryBackend(supabaseAdmin, userId).catch(() => null),
+          listLiteComputeTargets(userId).catch(() => null),
+        ]);
+        const agentObj = (responseBody as { agent: Record<string, unknown> }).agent;
+        responseBody = {
+          ...(responseBody as Record<string, unknown>),
+          agent: {
+            ...agentObj,
+            ...(brainBackend
+              ? { sharedMemoryConnected: true, sharedMemoryBackend: brainBackend }
+              : {}),
+            ...(compute ? { compute } : {}),
+          },
+        };
+      } catch {
+        // Keep worker response if org brain/compute lookup fails.
+      }
+    }
+
+    return NextResponse.json(responseBody, { status: result.status, headers: { "cache-control": "no-store" } });
+  } catch (error) {
+    log.error("lite agent worker unreachable", error, {
+      source: "lite_agent_proxy",
+      method,
+      userId,
+      failureType: "worker_unreachable",
+    });
+    return NextResponse.json({ error: "worker_unreachable" }, { status: 502 });
+  }
+}
+
+export const GET = (request: Request, context: Context) => handle(request, context, "GET");
+export const POST = (request: Request, context: Context) => handle(request, context, "POST");
+export const PATCH = (request: Request, context: Context) => handle(request, context, "PATCH");
+export const DELETE = (request: Request, context: Context) => handle(request, context, "DELETE");

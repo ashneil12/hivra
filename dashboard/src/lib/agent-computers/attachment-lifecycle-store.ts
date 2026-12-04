@@ -91,7 +91,7 @@ const OperationState = z.object({
   phase: z.enum(["claimed", "dispatched", "completed", "failed", "cancelled"]), grants: Grants, previousGrants: Grants,
   guestAuthority: z.record(z.string(), z.unknown()), reviewSha256: z.string(), installationId: Id, agentName: z.string(),
   desiredState: z.string().nullable(), computerStatus: z.string().nullable(), createdAt: z.string(),
-  computerOperationId: Id.nullable().optional(), ...Interruption,
+  dispatchedAt: Stamp.optional(), computerOperationId: Id.nullable().optional(), ...Interruption,
 });
 export type AttachmentOperationState = z.infer<typeof OperationState>;
 
@@ -156,6 +156,8 @@ export function createAttachmentLifecycleStore(db: Database | null = supabaseAdm
     resume: (ownerId: string, kind: AttachmentWorkItem["kind"], stepId: string) =>
       boolean("resume_hivra_agent_attachment_step", { p_owner: ownerId, p_kind: kind, p_step_id: stepId }),
     listWork: async (limit: number) => (await parsed("list_open_hivra_agent_attachment_work", { p_limit: limit }, z.array(WorkItem))) ?? [],
+    releaseWorkLease: (kind: AttachmentWorkItem["kind"], id: string) =>
+      boolean("release_hivra_agent_attachment_work_lease", { p_kind: kind, p_id: id }),
     readState: (ownerId: string, attachmentId: string) =>
       parsed("read_hivra_agent_attachment_state", { p_owner: ownerId, p_attachment_id: attachmentId }, State, true),
     readOperation: (ownerId: string, operationId: string) =>

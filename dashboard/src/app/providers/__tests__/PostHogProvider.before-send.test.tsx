@@ -49,6 +49,7 @@ async function importAndGetBeforeSend(): Promise<BeforeSend> {
     },
   });
   await import("../PostHogProvider");
+    for (let _i = 0; _i < 6; _i++) await Promise.resolve();
   expect(mockInit).toHaveBeenCalled();
   const config = mockInit.mock.calls[0][1] as { before_send?: BeforeSend };
   expect(typeof config.before_send).toBe("function");

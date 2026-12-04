@@ -38,6 +38,7 @@ import type { LiveUpdateInitiator } from "@/lib/services/live-update-initiator";
 import { supabaseAdmin } from "@/lib/supabase";
 import { log } from "@/lib/logger";
 import { isWebfreeBackend } from "@/lib/types/instance";
+import { blocksInstanceLiveMutation } from "./instance-live-mutation";
 
 const LOG_SOURCE = "pending-resize";
 
@@ -47,6 +48,10 @@ export const PENDING_RESIZE_SELECT = [
   "user_id",
   "name",
   "status",
+  "lifecycle_state",
+  "seat_funding",
+  "archive_uri",
+  "archive_sha256",
   "backend",
   "provider",
   "subdomain",
@@ -62,11 +67,18 @@ export const PENDING_RESIZE_SELECT = [
   "ram_limit",
   "infrastructure_provider",
   "proxmox_vmid",
+  "resize_operation_id",
+  "resize_target_cpu",
+  "resize_target_ram_mb",
 ].join(", ");
 
 export type PendingResizeRow = InstanceRowForOrchestration & {
+  seat_funding?: string | null;
   name?: string | null;
   backend?: string | null;
+  resize_operation_id?: string | null;
+  resize_target_cpu?: number | null;
+  resize_target_ram_mb?: number | null;
 };
 
 interface PendingResizeResult {
@@ -124,6 +136,14 @@ async function redeployOne(
 ): Promise<PendingResizeResult> {
   if (!supabaseAdmin) return { id: row.id, redeployed: false, error: "db_unavailable" };
 
+  if (blocksInstanceLiveMutation(row) || (row.seat_funding === "holder" && (row.status !== "running" || row.lifecycle_state !== "active"))) {
+    return { id: row.id, redeployed: false, skipped: true, error: "lifecycle_operation_pending" };
+  }
+
+  if (row.resize_operation_id) {
+    return { id: row.id, redeployed: false, skipped: true, error: "resize_operation_pending" };
+  }
+
   // Only webfree-backed instances have the applyLiveUpdate recreate path.
   if (!isWebfreeBackend(row.backend)) {
     return { id: row.id, redeployed: false, skipped: true, error: "non_webfree_backend" };
@@ -168,10 +188,14 @@ async function redeployOne(
 
   // Container now carries the new caps — clear the flag. Best-effort: if the
   // clear fails the next sweep simply redeploys again (idempotent).
-  const { error: clearErr } = await supabaseAdmin
+  let clear = supabaseAdmin
     .from("hermes_instances")
     .update({ tier_change_pending: false })
     .eq("id", row.id);
+  // A new tier change while the guest was being updated owns its pending flag.
+  clear = row.cpu_limit == null ? clear.is("cpu_limit", null) : clear.eq("cpu_limit", row.cpu_limit);
+  clear = row.ram_limit == null ? clear.is("ram_limit", null) : clear.eq("ram_limit", row.ram_limit);
+  const { error: clearErr } = await clear;
   if (clearErr) {
     log.warn("pending resize flag clear failed", {
       source: LOG_SOURCE,

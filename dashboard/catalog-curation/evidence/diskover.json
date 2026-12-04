@@ -1,0 +1,147 @@
+{
+  "slug": "diskover",
+  "checkedAt": "2026-12-03T00:27:42.291Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "linuxserver/docker-diskover is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "linuxserver/docker-diskover",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "lscr.io/linuxserver/diskover:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "lscr.io/linuxserver/diskover:latest",
+        "digest": "sha256:0e6d00b954911990e266cb45232680a834e86b9984ce54bdc0fd96cc05d2faa7",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 9.5s",
+      "evidence": {
+        "container": "hivra-verify-diskover-kwvmye",
+        "hostPort": 4115,
+        "image": "lscr.io/linuxserver/diskover:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-diskover-kwvmye",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4115:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-diskover-kwvmye-config:/config",
+          "-v",
+          "hivra-verify-diskover-kwvmye-data:/data",
+          "lscr.io/linuxserver/diskover:latest"
+        ],
+        "pullStdout": "lete\n3a577e8919dd: Pull complete\nf6a4c3e338ed: Pull complete\n63d5122e41c7: Pull complete\na4969be238be: Pull complete\nfb4690ef6eac: Pull complete\n28432009d5d8: Pull complete\n89910489a59d: Pull complete\nb6ec8feef71c: Pull complete\n7c895367220e: Pull complete\nff7f642ecb7d: Pull complete\n6cb6f3f30121: Pull complete\nDigest: sha256:0e6d00b954911990e266cb45232680a834e86b9984ce54bdc0fd96cc05d2faa7\nStatus: Downloaded newer image for lscr.io/linuxserver/diskover:latest\nlscr.io/linuxserver/diskover:latest\n",
+        "runStdout": "d1bd01f79a036066cf41542d2e124b8b2418ea6ebed8460648e6848c9672a6f8",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 9.5,
+          "attempts": 3
+        },
+        "memUsage": "27.34MiB / 7.747GiB",
+        "memBytes": 28668068
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-diskover-kwvmye",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /login.php; form POST -> 200",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 64799,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "login.php"
+          },
+          {
+            "hop": 2,
+            "path": "/login.php",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/login.php",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n\n<head>\n    <!-- Global site tag (gtag.js) - Google Analytics -->\n    <script async src=\"https://www.googletagmanager.com/gtag/js?id=G-DYSE689C04\"></script>\n    <script>\n        window.dataLayer = window.dataLayer || [];\n        function gtag(){dataLayer.push(arguments);}\n        gtag('js', new Date());\n\n        gtag('config', 'G-DYSE689C04');\n    </script>\n    <me",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/css/fontawesome-free/css/all.min.css",
+          "status": 200
+        },
+        "formPost": {
+          "path": "/login.php",
+          "status": 200,
+          "location": null,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n\n<head>\n    <!-- Global site tag (gtag.js) - Google Analytics -->\n    <script async src=\"https://www.googletagmanager.com/gtag/js?id=G-DYSE689C04\"></script>\n    <script>\n        window.dataLayer = window.dataLayer || [];\n        function gtag(){dataLayer.push(arguments);}\n        gtag('js', new Date());\n\n        gtag('config', 'G-DYSE689C04');\n    </script>\n    <me"
+        },
+        "loginProbe": {
+          "status": 302,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 27.3MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 28668068,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

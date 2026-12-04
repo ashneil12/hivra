@@ -1,0 +1,136 @@
+{
+  "slug": "phlox",
+  "checkedAt": "2026-12-02T23:29:38.450Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "bloodworks-io/phlox is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "bloodworks-io/phlox",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/bloodworks-io/phlox:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/bloodworks-io/phlox:latest",
+        "digest": "sha256:17ed2d68ae45c0c93500d85cdc5d53773e94f81d259bb5bb710da9113d481042",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4.1s",
+      "evidence": {
+        "container": "hivra-verify-phlox-6luvdd",
+        "hostPort": 3939,
+        "image": "ghcr.io/bloodworks-io/phlox:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-phlox-6luvdd",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3939:5000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-phlox-6luvdd-data:/data",
+          "ghcr.io/bloodworks-io/phlox:latest"
+        ],
+        "pullStdout": "5: Pull complete\nd2c274499722: Pull complete\n1b3c213f6296: Verifying Checksum\n1b3c213f6296: Download complete\n81338e3089ab: Verifying Checksum\n81338e3089ab: Download complete\na94127d9972f: Pull complete\n7d04967ad2e6: Pull complete\nb93b8bcaacdf: Pull complete\n1b3c213f6296: Pull complete\n81338e3089ab: Pull complete\nDigest: sha256:17ed2d68ae45c0c93500d85cdc5d53773e94f81d259bb5bb710da9113d481042\nStatus: Downloaded newer image for ghcr.io/bloodworks-io/phlox:latest\nghcr.io/bloodworks-io/phlox:latest\n",
+        "runStdout": "6f250cc1123218ad8ee08a78378aaf2302053a3dac3dbe4f4b6408b0b921e05f",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4.1,
+          "attempts": 3
+        },
+        "memUsage": "120MiB / 7.747GiB",
+        "memBytes": 125829120
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-phlox-6luvdd",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 58860,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n    <head>\n        <meta charset=\"UTF-8\" />\n        <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n        <meta name=\"theme-color\" content=\"#F3F0E9\" id=\"phlox-theme-color\" />\n        <meta\n            name=\"description\"\n            content=\"Phlox: AI-powered medical transcription and patient management.\"\n        />\n        <link rel=\"icon",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/theme-boot.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 401,
+          "bodyHead": "{\"detail\":\"Missing or invalid Authorization header\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 120.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 125829120,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

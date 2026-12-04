@@ -1,0 +1,140 @@
+{
+  "slug": "lite",
+  "checkedAt": "2026-12-03T08:58:11.532Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "nuomiiiii/Lite is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "nuomiiiii/Lite",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/nuomiiiii/lite:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/nuomiiiii/lite:latest",
+        "digest": "sha256:2e953ae95054aa9e840f179fc684d45a1c7541e0f316c4b03d2b8f5050b8bbde",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-lite-uda2pm",
+        "hostPort": 4301,
+        "image": "ghcr.io/nuomiiiii/lite:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-lite-uda2pm",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4301:27777",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-lite-uda2pm-data:/app/data",
+          "ghcr.io/nuomiiiii/lite:latest"
+        ],
+        "pullStdout": "95e: Download complete\n26089ff12bb1: Verifying Checksum\n26089ff12bb1: Download complete\na90e26e4b509: Verifying Checksum\na90e26e4b509: Download complete\n26089ff12bb1: Pull complete\na34de9b525ad: Pull complete\n558ca7bf095e: Pull complete\n46cfaa8b5bd4: Download complete\n46cfaa8b5bd4: Pull complete\na90e26e4b509: Pull complete\nDigest: sha256:2e953ae95054aa9e840f179fc684d45a1c7541e0f316c4b03d2b8f5050b8bbde\nStatus: Downloaded newer image for ghcr.io/nuomiiiii/lite:latest\nghcr.io/nuomiiiii/lite:latest\n",
+        "runStdout": "b92b8f6ad9e9ef81b8e5116b5f1ee8790d99ea5fcdfcaaa08efbb2455871f4c4",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "15.48MiB / 7.747GiB",
+        "memBytes": 16231956
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-lite-uda2pm",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 307 / -> 200 /install",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 57749,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 307,
+            "location": "/install"
+          },
+          {
+            "hop": 2,
+            "path": "/install",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/install",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    \n    <meta name=\"description\" content=\"轻量.Lite丨更适合MJJ的养老探针\" />\n    <meta\n      name=\"keywords\"\n      content=\"server monitor, 轻量.Lite, Lite, server uptime monitoring, real-time server status, server performance dashboard, monitoring tool\"\n    />\n    <meta name=\"author\" content=\"Nomi\" />\n    <meta name=\"viewport\" content=\"wi",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/system-assets/assets/entry-index-67anysLm.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404 page not found"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 15.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 16231956,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

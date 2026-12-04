@@ -1,0 +1,142 @@
+{
+  "slug": "swarmllm",
+  "checkedAt": "2026-12-01T08:38:08.493Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "enapt/SwarmLLM is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "enapt/SwarmLLM",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/enapt/swarmllm:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/enapt/swarmllm:latest",
+        "digest": "sha256:f3133a79f1832d916a00cde5d0c45c99a31216a42eedfa150791eeac48a39d63",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-swarmllm-5f1ze5",
+        "hostPort": 3782,
+        "image": "ghcr.io/enapt/swarmllm:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-swarmllm-5f1ze5",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3782:8800",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-swarmllm-5f1ze5-data:/data",
+          "ghcr.io/enapt/swarmllm:latest"
+        ],
+        "pullStdout": "6705b717ea09: Download complete\n4f4fb700ef54: Verifying Checksum\n4f4fb700ef54: Download complete\nb8738316084f: Download complete\nb8738316084f: Pull complete\n6fda74eba649: Pull complete\na17c8beea73d: Pull complete\ne78c1b114ba5: Pull complete\n539c6184ccc7: Pull complete\n6705b717ea09: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:f3133a79f1832d916a00cde5d0c45c99a31216a42eedfa150791eeac48a39d63\nStatus: Downloaded newer image for ghcr.io/enapt/swarmllm:latest\nghcr.io/enapt/swarmllm:latest\n",
+        "runStdout": "a38f2ac50bd99281c466d6822156ba5b46008f817da25948f69fa931f49fdbce",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "195MiB / 7.652GiB",
+        "memBytes": 204472320
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-swarmllm-5f1ze5",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 303 / -> 200 /chat",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 63175,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 303,
+            "location": "/chat"
+          },
+          {
+            "hop": 2,
+            "path": "/chat",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/chat",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <!-- Keep in sync with server-side CSP in src/api/middleware.rs:77. The server header takes precedence in browsers when both are present, but this meta covers the file-open / static-server / cached-page paths where the daemon's header isn't applied. -->\n  <!-- M",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/js/i18n.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "{\"error\":{\"message\":\"No endpoint at /login\",\"type\":\"not_found_error\",\"param\":null,\"code\":\"not_found_error\"}}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 195.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 204472320,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

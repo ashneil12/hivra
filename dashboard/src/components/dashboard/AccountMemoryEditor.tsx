@@ -5,7 +5,7 @@
 // The API stores the canonical (trimmed + clamped) value and echoes it back,
 // so we reflect that on save rather than the raw textarea contents.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 const MAX_LEN = 4000;
 
@@ -13,8 +13,10 @@ type Status = "idle" | "loading" | "saving" | "saved" | "error";
 
 export function AccountMemoryEditor() {
   const [content, setContent] = useState("");
+  const [savedContent, setSavedContent] = useState("");
   const [status, setStatus] = useState<Status>("loading");
   const [error, setError] = useState<string | null>(null);
+  const latestContentRef = useRef("");
 
   useEffect(() => {
     let cancelled = false;
@@ -28,7 +30,10 @@ export function AccountMemoryEditor() {
           setStatus("error");
           return;
         }
-        setContent(typeof data.data?.content === "string" ? data.data.content : "");
+        const loaded = typeof data.data?.content === "string" ? data.data.content : "";
+        latestContentRef.current = loaded;
+        setContent(loaded);
+        setSavedContent(loaded);
         setStatus("idle");
       } catch {
         if (cancelled) return;
@@ -42,13 +47,14 @@ export function AccountMemoryEditor() {
   }, []);
 
   const save = useCallback(async () => {
+    const submitted = latestContentRef.current;
     setStatus("saving");
     setError(null);
     try {
       const res = await fetch("/api/account/memory", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ content }),
+        body: JSON.stringify({ content: submitted }),
       });
       const data = await res.json().catch(() => null);
       if (!res.ok || !data?.success) {
@@ -56,15 +62,25 @@ export function AccountMemoryEditor() {
         setStatus("error");
         return;
       }
-      if (typeof data.data?.content === "string") setContent(data.data.content);
-      setStatus("saved");
+      const canonical = typeof data.data?.content === "string" ? data.data.content : submitted;
+      setSavedContent(canonical);
+      if (latestContentRef.current === submitted) {
+        latestContentRef.current = canonical;
+        setContent(canonical);
+        setStatus("saved");
+      } else {
+        setStatus("idle");
+      }
     } catch {
       setError("Save failed. Try again.");
       setStatus("error");
     }
-  }, [content]);
+  }, []);
 
-  const disabled = status === "loading" || status === "saving";
+  const loading = status === "loading";
+  const saving = status === "saving";
+  const dirty = !loading && content !== savedContent;
+  const saveDisabled = loading || saving || (!dirty && status !== "error");
   const remaining = MAX_LEN - content.length;
 
   return (
@@ -80,13 +96,20 @@ export function AccountMemoryEditor() {
         id="account-memory"
         value={content}
         maxLength={MAX_LEN}
-        disabled={disabled}
+        disabled={loading}
         onChange={(e) => {
+          latestContentRef.current = e.target.value;
           setContent(e.target.value);
           if (status === "saved" || status === "error") setStatus("idle");
         }}
+        onKeyDown={(e) => {
+          if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+            e.preventDefault();
+            if (!saveDisabled) void save();
+          }
+        }}
         placeholder={
-          status === "loading"
+          loading
             ? "Loading…"
             : "e.g. I run a B2B SaaS for dentists. I prefer concise, direct answers. Always show your work before taking destructive actions."
         }
@@ -103,7 +126,7 @@ export function AccountMemoryEditor() {
           background: "var(--bg-surface)",
           color: "var(--ink-black)",
           borderRadius: 0,
-          opacity: disabled ? 0.6 : 1,
+          opacity: loading ? 0.6 : 1,
         }}
       />
 
@@ -116,38 +139,47 @@ export function AccountMemoryEditor() {
           flexWrap: "wrap",
         }}
       >
-        <div style={{ fontSize: 12, minHeight: 18 }}>
-          {status === "saved" && (
-            <span style={{ color: "var(--green, #16a34a)" }}>Saved — new agents will start with this.</span>
+        <div style={{ fontSize: 12, minHeight: 18, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+          {status === "saved" && !dirty && (
+            <span role="status" style={{ color: "var(--hg-ok)" }}>Saved — new agents will start with this.</span>
           )}
           {status === "error" && error && (
-            <span style={{ color: "var(--red, #ef4444)" }}>{error}</span>
+            <span role="alert" style={{ color: "var(--red, var(--hg-bad))" }}>{error}</span>
           )}
-          {(status === "idle" || status === "saving") && (
+          {dirty && status !== "error" && (
+            <span role="status" style={{ color: "var(--ink-black)", fontWeight: 500 }}>Unsaved changes</span>
+          )}
+          {(status === "idle" || status === "saving" || dirty) && (
             <span style={{ opacity: 0.5 }}>{remaining} characters left</span>
           )}
         </div>
 
-        <button
-          type="button"
-          onClick={save}
-          disabled={disabled}
-          style={{
-            padding: "12px 24px",
-            background: "var(--ink-black)",
-            color: "var(--bg-surface)",
-            border: "1px solid var(--ink-black)",
-            cursor: disabled ? "not-allowed" : "pointer",
-            opacity: disabled ? 0.6 : 1,
-            fontFamily: "var(--font-mono), monospace",
-            fontSize: 10,
-            textTransform: "uppercase",
-            letterSpacing: "0.1em",
-            fontWeight: 600,
-          }}
-        >
-          {status === "saving" ? "Saving…" : "Save"}
-        </button>
+        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+          <span className="mono" style={{ fontSize: 10, opacity: 0.5, letterSpacing: "0.04em" }}>
+            ⌘S / Ctrl+S
+          </span>
+          <button
+            type="button"
+            onClick={() => void save()}
+            disabled={saveDisabled}
+            aria-busy={saving || undefined}
+            style={{
+              padding: "12px 24px",
+              background: "var(--ink-black)",
+              color: "var(--bg-surface)",
+              border: "1px solid var(--ink-black)",
+              cursor: saveDisabled ? "not-allowed" : "pointer",
+              opacity: saveDisabled ? 0.6 : 1,
+              fontFamily: "var(--font-mono), monospace",
+              fontSize: 10,
+              textTransform: "uppercase",
+              letterSpacing: "0.1em",
+              fontWeight: 600,
+            }}
+          >
+            {saving ? "Saving…" : "Save"}
+          </button>
+        </div>
       </div>
 
       <p style={{ fontSize: 12, opacity: 0.55, lineHeight: 1.6, margin: 0 }}>

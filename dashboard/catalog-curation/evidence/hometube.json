@@ -1,0 +1,138 @@
+{
+  "slug": "hometube",
+  "checkedAt": "2026-12-01T03:01:51.878Z",
+  "gitSha": "2eb6a0dfe6d7efaa9f94f56a195bb70dc7485b02",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "EgalitarianMonkey/hometube is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "EgalitarianMonkey/hometube",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/egalitarianmonkey/hometube:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/egalitarianmonkey/hometube:latest",
+        "digest": "sha256:9d203bb06a7b576a303ec6ec32e2bd39906af422aff0b5bb5ed1e3861e2a1db2",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-hometube-y6mj4e",
+        "hostPort": 3229,
+        "image": "ghcr.io/egalitarianmonkey/hometube:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-hometube-y6mj4e",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3229:8501",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-hometube-y6mj4e-videos-folder-docker-host:/data/videos",
+          "-v",
+          "hivra-verify-hometube-y6mj4e-tmp-download-folder-docker-hos:/data/tmp",
+          "-v",
+          "hivra-verify-hometube-y6mj4e-youtube-cookies-file-path-dock:/config",
+          "ghcr.io/egalitarianmonkey/hometube:latest"
+        ],
+        "pullStdout": "aec19bf1dca: Download complete\n53260a3cde52: Verifying Checksum\n53260a3cde52: Download complete\n9da0168f5b45: Verifying Checksum\n9da0168f5b45: Download complete\n9da0168f5b45: Pull complete\n6896964bdfe3: Pull complete\nf06cb4e57d7a: Pull complete\nbaec19bf1dca: Pull complete\n53260a3cde52: Pull complete\nDigest: sha256:9d203bb06a7b576a303ec6ec32e2bd39906af422aff0b5bb5ed1e3861e2a1db2\nStatus: Downloaded newer image for ghcr.io/egalitarianmonkey/hometube:latest\nghcr.io/egalitarianmonkey/hometube:latest\n",
+        "runStdout": "1da632ad22c4dc7bd0d1dddd52f3626f8929f5d79e56b36c238d0e187c9fae8e",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "65.21MiB / 7.652GiB",
+        "memBytes": 68377641
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-hometube-y6mj4e",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 51580,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!--\n Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)\n\n Licensed under the Apache License, Version 2.0 (the \"License\");\n you may not use this file except in compliance with the License.\n You may obtain a copy of the License at\n\n     http://www.apache.org/licenses/LICENSE-2.0\n\n Unless required by applicable law or agreed to in writing, software\n distributed under the License is ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/js/index.DormvYxC.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "Method Not Allowed"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 65.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 68377641,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

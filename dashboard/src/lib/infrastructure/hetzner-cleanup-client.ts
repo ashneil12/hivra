@@ -35,11 +35,9 @@ export function cleanupErrorMessage(code: unknown) {
   }
 }
 async function request<T>(url:string,schema:z.ZodType<T>,body?:unknown):Promise<T> {
-  const controller = new AbortController();
-  const deadline = setTimeout(()=>controller.abort(),65_000);
   try {
     const response = await fetch(url,{ method:body ? "POST":"GET", credentials:"same-origin",cache:"no-store",redirect:"error",
-      signal:controller.signal, ...(body ? {headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}: {}) });
+      signal:AbortSignal.timeout(65_000), ...(body ? {headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}: {}) });
     const payload: unknown = await response.json();
     if (!response.ok || !payload || typeof payload !== "object" || !("success" in payload) || payload.success !== true) {
       const code = payload && typeof payload === "object" && "code" in payload ? payload.code : null;
@@ -49,7 +47,7 @@ async function request<T>(url:string,schema:z.ZodType<T>,body?:unknown):Promise<
   } catch(error) {
     if (error instanceof CleanupClientError) throw error;
     throw new CleanupClientError(cleanupErrorMessage(null));
-  } finally { clearTimeout(deadline); }
+  }
 }
 const endpoint = (id:string) => `/api/infrastructure/connections/${z.string().uuid().parse(id)}/hetzner-cloud/capacity/cleanup`;
 export const listCleanupOrders = (id:string) => request(endpoint(id),z.object({orders:z.array(HetznerCleanupViewSchema).max(20)}).strict());

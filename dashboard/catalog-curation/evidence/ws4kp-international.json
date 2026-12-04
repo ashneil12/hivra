@@ -1,0 +1,136 @@
+{
+  "slug": "ws4kp-international",
+  "checkedAt": "2026-12-02T23:13:59.734Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "mwood77/ws4kp-international is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "mwood77/ws4kp-international",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/mwood77/ws4kp-international:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/mwood77/ws4kp-international:latest",
+        "digest": "sha256:81558d4e2c23fe42b71a9cda64bf81e04f06dbe3cfdc85f214826cc800ea1168",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.3s",
+      "evidence": {
+        "container": "hivra-verify-ws4kp-international-8pius5",
+        "hostPort": 3778,
+        "image": "ghcr.io/mwood77/ws4kp-international:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-ws4kp-international-8pius5",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3778:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-ws4kp-international-8pius5-data:/data",
+          "ghcr.io/mwood77/ws4kp-international:latest"
+        ],
+        "pullStdout": " complete\na8e040ea57a6: Verifying Checksum\na8e040ea57a6: Download complete\nddcee9e51d95: Pull complete\n5cef607e5e75: Pull complete\n3e52994cb01f: Pull complete\na4e64e16de54: Pull complete\n79fba4eb5ac5: Pull complete\nc93bd81eb93b: Pull complete\na8e040ea57a6: Pull complete\n28bea008d5dc: Pull complete\nDigest: sha256:81558d4e2c23fe42b71a9cda64bf81e04f06dbe3cfdc85f214826cc800ea1168\nStatus: Downloaded newer image for ghcr.io/mwood77/ws4kp-international:latest\nghcr.io/mwood77/ws4kp-international:latest\n",
+        "runStdout": "9ad0f009be8e15f4034085129dbaa39a6aa64209b2338c51ba3b2a2ac5759f5e",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.3,
+          "attempts": 2
+        },
+        "memUsage": "25.05MiB / 7.747GiB",
+        "memBytes": 26266829
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-ws4kp-international-8pius5",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 63594,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n\n<html lang=\"en\" xmlns=\"http://www.w3.org/1999/xhtml\">\n\n<head>\n  <meta charset=\"utf-8\" />\n  <title>WeatherStar 4000+ International</title>\n  <meta name=\"description\" content=\"Web based WeatherStar 4000 simulator that reports current and forecast weather conditions plus a few extras!\" />\n  <meta name=\"keywords\" content=\"WeatherStar 4000+\" />\n  <meta name=\"author\" content=\"Michael Wo",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/scripts/vendor/auto/jquery.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot POST /login</pre>\n</body>\n</html>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 25.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 26266829,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

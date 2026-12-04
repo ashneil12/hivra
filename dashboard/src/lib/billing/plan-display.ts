@@ -17,6 +17,7 @@ import {
   type PlanKey,
 } from "@/lib/subscription/plans";
 import {
+  HERMESOS_DISPLAY_UNIT,
   YEARLY_TOKEN_TIER_PLAN,
   YEARLY_TOKEN_USD,
   yearlyTokenTierForPlan,
@@ -37,6 +38,8 @@ export type PlanSource =
 export type PlanPaymentPath = "card" | "token";
 /** The $HermesOS option: pay one year, or hold enough to qualify. */
 export type TokenPlanMode = "yearly" | "hold";
+/** Billing's server-resolved holder-admission state, plus its request states. */
+export type HolderAdmissionViewState = "loading" | "error" | "none" | "waitlisted" | "admitted";
 
 export function isPlanKey(value: unknown): value is PlanKey {
   return typeof value === "string" && Object.prototype.hasOwnProperty.call(PLANS, value);
@@ -128,8 +131,11 @@ export function planPriceDisplay(
     tokenMode?: TokenPlanMode;
     /** Server hold amounts for this account; without them the card stays generic. */
     holdAmounts?: HoldAmounts | null;
+    /** The token the account pays and holds in, e.g. "$HIVRA". Defaults to $HermesOS. */
+    tokenUnit?: string;
   }
 ): PlanPriceDisplay {
+  const tokenUnit = options.tokenUnit ?? HERMESOS_DISPLAY_UNIT;
   if (key === "free") {
     return { amount: "$0", unit: "", subline: "Free · no charge" };
   }
@@ -139,23 +145,24 @@ export function planPriceDisplay(
     if (!tier) return cardMonthly(key);
     if (options.tokenMode === "hold") {
       const held = options.holdAmounts?.[tier];
-      if (held) {
+      if (held?.amountDisplay) {
         return {
           amount: held.usdApprox !== null ? `≈$${held.usdApprox.toLocaleString("en-US")}` : "Hold",
-          unit: "held in $HermesOS",
-          subline: `Hold ${held.amountDisplay} $HermesOS in a verified wallet · move it any time`,
+          // The amounts are in the token the server priced them in.
+          unit: `held in ${held.tokenUnit}`,
+          subline: `Hold ${held.amountDisplay} ${held.tokenUnit} in a verified wallet · move it any time`,
         };
       }
       return {
         amount: "Hold",
-        unit: "$HermesOS",
-        subline: "Keep enough $HermesOS in a verified wallet · withdraw any time",
+        unit: held?.tokenUnit ?? tokenUnit,
+        subline: `Keep enough ${held?.tokenUnit ?? tokenUnit} in a verified wallet · withdraw any time`,
       };
     }
     return {
       amount: `$${YEARLY_TOKEN_USD[tier]}`,
       unit: "a year",
-      subline: "Paid once in $HermesOS · 365 days · final, doesn't renew automatically",
+      subline: `Paid once in ${tokenUnit} · 365 days · final, doesn't renew automatically`,
     };
   }
 
@@ -206,17 +213,20 @@ export function activePlanPriceLine(params: {
   source: PlanSource | null | undefined;
   currentPeriodEnd: string | null | undefined;
   formatDate?: (iso: string) => string | null;
+  /** The account's platform token, e.g. "$HIVRA". Defaults to $HermesOS. */
+  tokenUnit?: string;
 }): string {
   const formatDate = params.formatDate ?? defaultFormatDate;
+  const tokenUnit = params.tokenUnit ?? HERMESOS_DISPLAY_UNIT;
   const date = params.currentPeriodEnd ? formatDate(params.currentPeriodEnd) : null;
 
   switch (params.source) {
     case "token_yearly":
       return date
-        ? `Paid with $HermesOS · active until ${date} · doesn't renew automatically`
-        : "Paid with $HermesOS · doesn't renew automatically";
+        ? `Paid with ${tokenUnit} · active until ${date} · doesn't renew automatically`
+        : `Paid with ${tokenUnit} · doesn't renew automatically`;
     case "token_holding":
-      return "Unlocked by holding $HermesOS · active while you hold";
+      return `Unlocked by holding ${tokenUnit} · active while you hold`;
     case "apple_iap":
       return date
         ? `Billed through the App Store · current billing period ends ${date}`
@@ -348,8 +358,13 @@ export function planCardCta(params: {
   cadence: BillingCadence;
   selfServeDowngradeEnabled: boolean;
   changePlanRequiresCheckout: boolean;
+  /** The token the account pays in, e.g. "$HIVRA". Defaults to $HermesOS. */
+  tokenUnit?: string;
+  /** Current-user holder admission from GET /api/billing/holder-admission. */
+  holderAdmission?: HolderAdmissionViewState;
 }): PlanCardCta {
   const { planKey } = params;
+  const tokenUnit = params.tokenUnit ?? HERMESOS_DISPLAY_UNIT;
   const plan = PLANS[planKey];
   const current = isPlanKey(params.currentPlanKey) ? params.currentPlanKey : null;
 
@@ -364,7 +379,7 @@ export function planCardCta(params: {
     ) {
       return {
         kind: "pay_yearly_token",
-        label: `Add a year · $${YEARLY_TOKEN_USD[tier]} in $HermesOS`,
+        label: `Add a year · $${YEARLY_TOKEN_USD[tier]} in ${tokenUnit}`,
         tier,
       };
     }
@@ -373,21 +388,31 @@ export function planCardCta(params: {
 
   if (params.path === "token") {
     const tier = yearlyTokenTierForPlan(planKey);
-    if (!tier) return { kind: "note", note: "Not available with $HermesOS" };
+    if (!tier) return { kind: "note", note: `Not available with ${tokenUnit}` };
     if (!tokenYearTierOffered(current, tier)) {
       return { kind: "note", note: "Your current plan already covers this" };
     }
     if (params.tokenMode === "hold") {
-      return {
-        kind: "hold_token",
-        label: "Verify a wallet to hold",
-        href: `/dashboard/wallet?from=billing&plan=${tier}`,
-        tier,
-      };
+      switch (params.holderAdmission ?? "admitted") {
+        case "loading":
+          return { kind: "note", note: "Checking holder access…" };
+        case "error":
+          return { kind: "note", note: "Holder access is unavailable right now" };
+        case "waitlisted":
+          return { kind: "note", note: "You're on the holder access waitlist" };
+        case "none":
+        case "admitted":
+          return {
+            kind: "hold_token",
+            label: "Verify a wallet to hold",
+            href: `/dashboard/wallet?from=billing&plan=${tier}`,
+            tier,
+          };
+      }
     }
     return {
       kind: "pay_yearly_token",
-      label: `Pay a year · $${YEARLY_TOKEN_USD[tier]} in $HermesOS`,
+      label: `Pay a year · $${YEARLY_TOKEN_USD[tier]} in ${tokenUnit}`,
       tier,
     };
   }

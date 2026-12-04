@@ -1,0 +1,136 @@
+{
+  "slug": "hongguo-web",
+  "checkedAt": "2026-12-01T05:22:21.644Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "kid941005/hongguo-web is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "kid941005/hongguo-web",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/kid941005/hongguo-web:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/kid941005/hongguo-web:latest",
+        "digest": "sha256:8fdd7fcef4b17a14a977e079d0d292817ef93b78fc27a8855dcfda2b82093cdf",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-hongguo-web-d0ogco",
+        "hostPort": 3450,
+        "image": "ghcr.io/kid941005/hongguo-web:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-hongguo-web-d0ogco",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3450:8787",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-hongguo-web-d0ogco-hongguo-data:/app/data",
+          "ghcr.io/kid941005/hongguo-web:latest"
+        ],
+        "pullStdout": "e5239e: Verifying Checksum\nfbaf78e5239e: Download complete\na46f2650482f: Pull complete\nd940702ecd84: Pull complete\n3603e626a51a: Pull complete\n6a80554ec6e4: Pull complete\n2fbce3688684: Pull complete\n3bd4b03cfb1c: Pull complete\n495fcf2bb375: Pull complete\nae74b9c7ae47: Pull complete\nfbaf78e5239e: Pull complete\nDigest: sha256:8fdd7fcef4b17a14a977e079d0d292817ef93b78fc27a8855dcfda2b82093cdf\nStatus: Downloaded newer image for ghcr.io/kid941005/hongguo-web:latest\nghcr.io/kid941005/hongguo-web:latest\n",
+        "runStdout": "3c8a8659642073e9774b55c145987491ad6912ee1e42be40acb4b9bbbd6e8ab4",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "44.99MiB / 7.652GiB",
+        "memBytes": 47175434
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-hongguo-web-d0ogco",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 61957,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"zh-CN\">\n<head>\n<meta charset=\"utf-8\" />\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\" />\n<title>红果短剧 · 网页版</title>\n<script>\n/* 外观主题：必须在样式表之前同步执行，首帧即为正确主题（避免深色用户看到白屏闪烁）。\n   localStorage 键沿用项目既有 hg_ 前缀约定（hg_token / hg_user_token / hg_hevc）：hg_theme = auto | light | dark */\n(function () {\n  var mode = 'auto';\n  try { mode = localSt",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/vendor/hls.light.min.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"error\":\"Method not allowed\",\"code\":\"BAD_METHOD\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 45.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 47175434,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

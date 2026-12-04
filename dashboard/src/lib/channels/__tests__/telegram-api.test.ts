@@ -19,6 +19,8 @@ describe("telegram-api shapes", () => {
     expect(isValidBotTokenShape("not-a-token")).toBe(false);
     expect(isValidBotTokenShape("123:short")).toBe(false);
     expect(isValidBotTokenShape("  123456789:AAH1234567890abcdefABCDEF-_ghijklmno  ")).toBe(true);
+    expect(isValidBotTokenShape(`${"1".repeat(21)}:${"A".repeat(35)}`)).toBe(false);
+    expect(isValidBotTokenShape(`123456789:${"A".repeat(129)}`)).toBe(false);
   });
 
   it("validates owner id shape", () => {
@@ -46,6 +48,14 @@ describe("telegramGetMe", () => {
   it("rejects a malformed token without calling Telegram", async () => {
     const fetchImpl = jest.fn();
     const info = await telegramGetMe("nope", fetchImpl as unknown as typeof fetch);
+    expect(info.ok).toBe(false);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("rejects an oversized token without calling Telegram", async () => {
+    const fetchImpl = jest.fn();
+    const oversized = `123456789:${"A".repeat(129)}`;
+    const info = await telegramGetMe(oversized, fetchImpl as unknown as typeof fetch);
     expect(info.ok).toBe(false);
     expect(fetchImpl).not.toHaveBeenCalled();
   });

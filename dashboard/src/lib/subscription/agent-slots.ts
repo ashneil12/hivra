@@ -15,9 +15,9 @@
 // Keyed by INTERNAL plan keys (the marketing names Pro/Power map to operator/fleet).
 export const AGENT_SLOTS = {
   free: 1,
-  operator: 3, // "Pro"
-  fleet: 5, // "Power"
-  command: 8, // internal-only, not surfaced publicly for launch
+  operator: 8, // "Pro" (pooled across 2 vCPU / 4 GB / 40 GB SSD)
+  fleet: 16, // "Power" (pooled across 4 vCPU / 8 GB / 100 GB SSD)
+  command: 40, // "Command" (pooled across 16 vCPU / 32 GB / 320 GB SSD)
 } as const;
 
 // Scheduling priority (Phase 5): cgroup CPU weight tier. 0 = lowest .. 2 = highest.
@@ -28,19 +28,9 @@ export const SCHEDULING_PRIORITY = {
   command: 2,
 } as const;
 
-type SlotPlanKey = keyof typeof AGENT_SLOTS;
-
-// Marketing aliases used by the Hivra catalog UI.
-const PLAN_ALIASES: Record<string, SlotPlanKey> = { pro: "operator", power: "fleet" };
-
-function resolveKey(key: string): SlotPlanKey {
-  return (PLAN_ALIASES[key] ?? key) as SlotPlanKey;
-}
-
-// hermes_instances.resource_tier uses credit_base/token_base for the free tiers.
+// hermes_instances.resource_tier uses credit_base for the Free tier.
 const RESOURCE_TIER_PRIORITY: Record<string, number> = {
   credit_base: SCHEDULING_PRIORITY.free,
-  token_base: SCHEDULING_PRIORITY.free,
   operator: SCHEDULING_PRIORITY.operator,
   fleet: SCHEDULING_PRIORITY.fleet,
   command: SCHEDULING_PRIORITY.command,

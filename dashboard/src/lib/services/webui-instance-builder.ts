@@ -17,6 +17,8 @@
 //   - Memory overlays / honcho / hindsight (TBD — add back when needed)
 
 import "server-only";
+import { trimTrailingSlashes } from "@/lib/string-utils";
+import { hasHostname } from "@/lib/string-utils";
 
 import type { InstanceBankrAgentConfig } from "@/lib/billing/bankr-instance-wallets";
 import {
@@ -27,8 +29,16 @@ import {
   buildHostCaddyReloadScript,
   buildHostTimeSyncRepairScript,
   buildSslipPlaceholderResolutionScript,
+  normalizeHindsightMode,
+  type HonchoSettings,
 } from "@/lib/services/hetzner-instance-builders";
+import type { MemorySystemConfig } from "@/lib/instance-settings";
 import { SIDECAR_SERVER_CODE, WEBUI_HANDOFF_APPENDAGE } from "@/lib/services/sidecar-script";
+import {
+  BROWSER_SIDECAR_SECCOMP_FILE,
+  browserSidecarSeccompProfileJson,
+  browserSidecarSecurityOpts,
+} from "@/lib/browser-sidecar/container-security";
 import { buildPlatformRegistryCredentialScrubScript } from "@/lib/services/registry-credential-scrub";
 import {
   buildWebUISignalDaemonScript,
@@ -58,12 +68,14 @@ import {
   WEBUI_HERMES_AGENT_DIR,
   WEBUI_HERMES_WRITE_SAFE_ROOTS,
   WEBUI_BANKR_RUNTIME_ENV_KEYS,
+  BUSYBOX_ENV_FILE_SURGICAL_SH,
   WEBUI_CLEARABLE_RUNTIME_ENV_KEYS,
   WEBUI_MANAGED_RUNTIME_ENV_KEYS,
   WEBUI_PERSISTENT_INSTALL_ENV_KEYS,
   WEBUI_PERSISTENT_INSTALL_ENV_LINES,
 } from "@/lib/services/webui-runtime-env";
 import { PROVIDER_ID_MAP, resolveProviderBaseUrl } from "@/lib/services/provider-config";
+import { serializeEnvAssignmentLine } from "@/lib/services/env-file-lines";
 import { ONBOARDING_RITUAL } from "@/lib/onboarding-ritual";
 import {
   isOperatorosAgentImage,
@@ -183,15 +195,30 @@ const WEBUI_APPROVAL_GATEWAY_TIMEOUT_SECONDS = 3600;
 // free-tier VMs do not incur the ~1GB RAM footprint.
 const BROWSER_SIDECAR_INTERNAL_PORT = 8789;
 const BROWSER_SIDECAR_NOVNC_PORT = 6080;
-// Prod and canary publish separate browser-sidecar packages. Override via
-// HERMES_BROWSER_SIDECAR_IMAGE when a deployment needs an emergency pin.
-const BROWSER_SIDECAR_PROD_IMAGE = "ghcr.io/ashneil12/hermes-browser-sidecar:stable";
-const BROWSER_SIDECAR_CANARY_IMAGE =
-  "ghcr.io/ashneil12/hermes-browser-sidecar-canary:stable";
+// The sidecar image is pinned by digest, never a floating tag: a box changes
+// sidecar only when this line changes (reviewed, and on prod only via Promote),
+// and an update rollback that restores the old compose restores the old image.
+// CI (.github/workflows/browser-sidecar.yml) publishes every canary/main build
+// as an immutable sha- tag of this one package and prints the digest to pin.
+// This build: commit 9a35d3a0, Debian Chromium 156.0.8078.79 with its sandbox
+// on (CVE-2026-118306 floor 156.0.8078.73), non-root; it needs the compose
+// security settings in buildBrowserSidecarServiceBlock. Override via
+// HERMES_BROWSER_SIDECAR_IMAGE only for an emergency pin.
+const BROWSER_SIDECAR_IMAGE =
+  "ghcr.io/ashneil12/hermes-browser-sidecar@sha256:39ef9d7b0439d15b146ea9101106068ea173f656c5ffa85f1b3a060754e55c61";
+const BROWSER_SIDECAR_PROD_IMAGE = BROWSER_SIDECAR_IMAGE;
+const BROWSER_SIDECAR_CANARY_IMAGE = BROWSER_SIDECAR_IMAGE;
 
 function env(key: string, fallback: string): string {
   const v = process.env[key];
   return v && v.trim() ? v : fallback;
+}
+
+// YAML double-quoted scalar. Byte-identical to `"${val}"` for ordinary values,
+// but quote/newline-safe when val contains `"` or a line break, so a hostile
+// value cannot break out of the scalar and inject extra config.yaml keys.
+function yamlDoubleQuotedScalar(val: unknown): string {
+  return JSON.stringify(String(val).replace(/[\r\n\0]/g, ""));
 }
 
 function resolveBrowserSidecarDefaultImage(): string {
@@ -223,7 +250,7 @@ function agentBrowserCdpEnabled(): boolean {
 }
 
 function managedVeniceDashboardUrl(wallet: "hermesos" | "card" = "hermesos"): string {
-  const appBase = env("NEXT_PUBLIC_APP_URL", "https://hivra.cloud").replace(/\/+$/, "");
+  const appBase = trimTrailingSlashes(env("NEXT_PUBLIC_APP_URL", "https://hivra.cloud"));
   return `${appBase}/dashboard/billing?managedVenice=deposit&wallet=${encodeURIComponent(wallet)}`;
 }
 
@@ -259,7 +286,7 @@ function resolveWebUIVeniceBaseUrl(p: WebUIDeployParams): string | null {
     // verbatim is what re-baked dead hermesos.cloud into managed boxes.
     return resolveProviderBaseUrl("venice", baseUrl || undefined, p.llmApiKey);
   }
-  if (baseUrl.includes("api.venice.ai") || baseUrl.includes("/api/managed-venice/v1")) {
+  if (hasHostname(baseUrl, "api.venice.ai") || baseUrl.includes("/api/managed-venice/v1")) {
     return pinManagedVeniceBaseUrl(baseUrl, p.llmApiKey);
   }
   return null;
@@ -412,6 +439,12 @@ export interface WebUIDeployParams {
   personaSoulPrompt?: string | null;
   /** Pro+ scoped custom services exposed at /services/<slug> and supervised in gateway. */
   customServices?: RuntimeCustomService[];
+  /** External memory provider settings (Honcho/Mem0/Hindsight/OpenViking/RetainDB/ByteRover/Supermemory). */
+  memorySystem?: MemorySystemConfig;
+  /** Legacy/direct Honcho settings (used as fallback when memorySystem.provider === "honcho" omits honchoApiKey). */
+  honchoSettings?: HonchoSettings;
+  /** Account-level shared memory seeded read-only into USER.md on fresh provisions when USER.md is absent/empty. */
+  sharedAccountMemory?: string | null;
 }
 
 export interface WebUIProvisioningArtifacts {
@@ -461,14 +494,26 @@ function resolveWebUIAgentImage(
 export function resolveInstanceAgentImageRepo(
   config: Record<string, unknown> | null | undefined
 ): string | null {
+  const image = resolveInstanceAgentUpdateImage(config);
+  return image ? imageRepoOf(image) : null;
+}
+
+/**
+ * The full image reference (with its tag or digest) an UPDATE of this stored
+ * instance config pulls when the release registry does not govern the box:
+ * the same reference the update script's `docker pull` uses. Null when the
+ * row has no resolvable image.
+ */
+export function resolveInstanceAgentUpdateImage(
+  config: Record<string, unknown> | null | undefined
+): string | null {
   let stored: string | undefined;
   try {
     stored = resolveAgentImageForStoredConfig(config);
   } catch {
     return null;
   }
-  const image = resolveWebUIAgentImage({ agentImage: stored } as WebUIDeployParams, "update");
-  return imageRepoOf(image);
+  return resolveWebUIAgentImage({ agentImage: stored } as WebUIDeployParams, "update");
 }
 
 function shellSingleQuote(value: string): string {
@@ -521,7 +566,7 @@ export function buildHermesTaggedImageCleanupFunctions(): string {
 }
 
 prune_old_unused_hermes_agent_images() {
-  for repo in 'ghcr.io/ashneil12/vanilla-hermes-agent' 'ghcr.io/ashneil12/vanilla-hermes-agent-canary' 'ghcr.io/ashneil12/hermes-webui' 'ghcr.io/ashneil12/operatoros-box' 'ghcr.io/ashneil12/browser-sidecar'; do
+  for repo in 'ghcr.io/ashneil12/vanilla-hermes-agent' 'ghcr.io/ashneil12/vanilla-hermes-agent-canary' 'ghcr.io/ashneil12/hermes-webui' 'ghcr.io/ashneil12/operatoros-box' 'ghcr.io/ashneil12/browser-sidecar' 'ghcr.io/ashneil12/hermes-browser-sidecar' 'ghcr.io/ashneil12/hermes-browser-sidecar-canary'; do
     prune_old_unused_hermes_repo_images "$repo"
   done
 }
@@ -810,7 +855,7 @@ function buildBrowserSidecarServiceBlock(p: WebUIDeployParams): string {
   browser-sidecar:
     image: ${image}
     container_name: ${p.containerName}-browser-sidecar
-    restart: unless-stopped
+    restart: on-failure
     labels:
       - "autoheal=true"
     environment:
@@ -840,10 +885,8 @@ function buildBrowserSidecarServiceBlock(p: WebUIDeployParams): string {
       - PLAYWRIGHT_HEADLESS=false
       - DISPLAY=:99
       - NOVNC_INTERNAL_PORT=${BROWSER_SIDECAR_NOVNC_PORT}
-      # VNC password gating the same-origin /vnc/ viewer (no signed URL). The
-      # dashboard derives the same value from the instance api_server_key and
-      # the /vnc/ RFB viewer sends it, so the open /vnc/ route isn't an
-      # unauthenticated window into the agent's browser.
+      # VNC password gating the same-origin /vnc/ viewer (fragment-delivered
+      # by /api/instances/[id]/browser-stream, never in query strings).
       - VNC_PASSWORD=${deriveBrowserVncPassword(p.webuiPassword)}${agentBrowserCdpEnabled() ? `
       # Persistent CDP Chromium the AGENT drives (BROWSER_CDP_URL points here), so
       # the agent's everyday browsing is what the live noVNC view shows. The
@@ -854,6 +897,10 @@ function buildBrowserSidecarServiceBlock(p: WebUIDeployParams): string {
       - AGENT_CDP_PROXY_PORT=${AGENT_CDP_PROXY_PORT}` : ""}
     volumes:
       - browser-state:/var/lib/hermes-browser
+    # Chromium's own sandbox stays ON (the image never passes --no-sandbox):
+    # the profile file is written next to this compose by the deploy script.
+    security_opt:
+${browserSidecarSecurityOpts(`/opt/hermes/instances/${p.instanceId}`).map((opt) => `      - ${opt}`).join("\n")}
     expose:
       - "${BROWSER_SIDECAR_INTERNAL_PORT}"
       - "${BROWSER_SIDECAR_NOVNC_PORT}"${agentBrowserCdpEnabled() ? `
@@ -938,7 +985,7 @@ export function buildWebUICompose(p: WebUIDeployParams & { image: string; agentI
   // Dashboard origin + instance id the agent's aeon skill uses to gate
   // scheduled Aeon work against this instance's run-eligibility (a paused /
   // stopped / suspended VM must not keep its Aeon fork doing autonomous work).
-  const aeonGateUrl = env("NEXT_PUBLIC_APP_URL", "https://hivra.cloud").replace(/\/+$/, "");
+  const aeonGateUrl = trimTrailingSlashes(env("NEXT_PUBLIC_APP_URL", "https://hivra.cloud"));
 
   return `services:
   gateway:
@@ -1065,7 +1112,14 @@ ${WEBUI_PERSISTENT_INSTALL_ENV_LINES.map((line) => `      - ${line}`).join("\n")
                   key = key.strip()
                   if not key_pattern.match(key):
                       continue
-                  env[key] = decode_quoted_env_value(value.strip())
+                  value = decode_quoted_env_value(value.strip())
+                  # Legacy files may predate the writer-side single-line contract.
+                  # Quoted escapes can decode to every delimiter Python splitlines()
+                  # recognizes, not just CR/LF; strip those bytes here too before the
+                  # value enters os.environ. Ordinary values are unaffected.
+                  for delimiter in (0, 10, 11, 12, 13, 28, 29, 30, 133, 8232, 8233):
+                      value = value.replace(chr(delimiter), "")
+                  env[key] = value
 
           base_home = Path(os.environ["HERMES_HOME"])
           runtime_profile_name = os.environ.get("HERMES_PROFILE_NAME", "default").strip() or "default"
@@ -2597,7 +2651,7 @@ export function buildWebUIComposeEnv(p: WebUIDeployParams): string {
   // leaving rows stuck at status="redeploying" until someone visits
   // the dashboard. Mirrors what hetzner-instance-builders.ts writes.
   const dashboardUrl =
-    env("NEXT_PUBLIC_APP_URL", "https://hivra.cloud").replace(/\/+$/, "");
+    trimTrailingSlashes(env("NEXT_PUBLIC_APP_URL", "https://hivra.cloud"));
   const lines: string[] = [
     "# Generated by Hermes Deploy — do not edit by hand",
     // Clean-slate BYOK (deploy-card Managed=OFF): omit HERMES_INFERENCE_PROVIDER
@@ -2712,7 +2766,9 @@ export function buildWebUIComposeEnv(p: WebUIDeployParams): string {
   if (p.tavilyApiKey) lines.push(`TAVILY_API_KEY=${p.tavilyApiKey}`);
   if (p.firecrawlApiKey) lines.push(`FIRECRAWL_API_KEY=${p.firecrawlApiKey}`);
   if (p.daytonaApiKey) lines.push(`DAYTONA_API_KEY=${p.daytonaApiKey}`);
-  return lines.join("\n") + "\n";
+  // SEC-04: sanitize every emitted line — interpolated values (provider, model,
+  // bot name, keys, base URL) must not be able to inject extra env lines.
+  return lines.map(serializeEnvAssignmentLine).join("\n") + "\n";
 }
 
 // ── hermes-agent .env (lives inside the volume, scoped to the agent run) ─
@@ -2782,6 +2838,8 @@ export function buildHermesEnvFile(p: WebUIDeployParams): string {
       : []),
   ];
 
+  const memoryEnvLines = buildWebUIMemoryEnvLines(p);
+
   if (p.unconfigured) {
     // Clean-slate BYOK deploy (deploy-card Managed=OFF). Ship NO inference
     // provider, NO provider key, and NO venice-native env so the agent boots
@@ -2804,7 +2862,8 @@ export function buildHermesEnvFile(p: WebUIDeployParams): string {
       ...(p.tavilyApiKey ? [`TAVILY_API_KEY=${p.tavilyApiKey}`] : []),
       ...(p.firecrawlApiKey ? [`FIRECRAWL_API_KEY=${p.firecrawlApiKey}`] : []),
       ...(p.daytonaApiKey ? [`DAYTONA_API_KEY=${p.daytonaApiKey}`] : []),
-    ].join("\n") + "\n";
+      ...memoryEnvLines,
+    ].map(serializeEnvAssignmentLine).join("\n") + "\n";
   }
 
   if (p.inferenceProvider === "openai-codex" || p.inferenceProvider === "xai-oauth") {
@@ -2824,7 +2883,8 @@ export function buildHermesEnvFile(p: WebUIDeployParams): string {
       ...(p.tavilyApiKey ? [`TAVILY_API_KEY=${p.tavilyApiKey}`] : []),
       ...(p.firecrawlApiKey ? [`FIRECRAWL_API_KEY=${p.firecrawlApiKey}`] : []),
       ...(p.daytonaApiKey ? [`DAYTONA_API_KEY=${p.daytonaApiKey}`] : []),
-    ].join("\n") + "\n";
+      ...memoryEnvLines,
+    ].map(serializeEnvAssignmentLine).join("\n") + "\n";
   }
 
   // Determine the right env-var name for the API key based on provider.
@@ -2850,8 +2910,65 @@ export function buildHermesEnvFile(p: WebUIDeployParams): string {
     ...(p.tavilyApiKey ? [`TAVILY_API_KEY=${p.tavilyApiKey}`] : []),
     ...(p.firecrawlApiKey ? [`FIRECRAWL_API_KEY=${p.firecrawlApiKey}`] : []),
     ...(p.daytonaApiKey ? [`DAYTONA_API_KEY=${p.daytonaApiKey}`] : []),
+    ...memoryEnvLines,
   ];
-  return lines.join("\n") + "\n";
+  // SEC-04: sanitize every emitted line — interpolated values (provider, key,
+  // base URL, bankr fields, gateway token) must not be able to inject extra
+  // env lines into /state/.env.
+  return lines.map(serializeEnvAssignmentLine).join("\n") + "\n";
+}
+
+function buildWebUIMemoryEnvLines(p: WebUIDeployParams): string[] {
+  const lines: string[] = [];
+  const ms = p.memorySystem;
+  const pushSafe = (key: string, val: string | undefined) => {
+    if (typeof val === "string" && val.trim()) {
+      lines.push(`${key}=${val.trim()}`);
+    }
+  };
+  if (ms) {
+    switch (ms.provider) {
+      case "honcho":
+        pushSafe("HONCHO_API_KEY", ms.honchoApiKey || p.honchoSettings?.apiKey);
+        pushSafe("HONCHO_BASE_URL", ms.honchoBaseUrl || p.honchoSettings?.baseUrl);
+        break;
+      case "mem0":
+        pushSafe("MEM0_API_KEY", ms.mem0ApiKey);
+        pushSafe("MEM0_USER_ID", ms.mem0UserId);
+        pushSafe("MEM0_AGENT_ID", ms.mem0AgentId);
+        break;
+      case "hindsight":
+        pushSafe("HINDSIGHT_API_KEY", ms.hindsightApiKey);
+        if (ms.hindsightMode) pushSafe("HINDSIGHT_MODE", normalizeHindsightMode(ms.hindsightMode));
+        pushSafe("HINDSIGHT_BANK_ID", ms.hindsightBankId);
+        pushSafe("HINDSIGHT_BUDGET", ms.hindsightBudget);
+        pushSafe("HINDSIGHT_LLM_API_KEY", ms.hindsightLlmApiKey);
+        break;
+      case "openviking":
+        pushSafe("OPENVIKING_ENDPOINT", ms.openVikingEndpoint);
+        pushSafe("OPENVIKING_API_KEY", ms.openVikingApiKey);
+        break;
+      case "retaindb":
+        pushSafe("RETAINDB_API_KEY", ms.retaindbApiKey);
+        pushSafe("RETAINDB_BASE_URL", ms.retaindbBaseUrl);
+        pushSafe("RETAINDB_PROJECT", ms.retaindbProject);
+        break;
+      case "byterover":
+        pushSafe("BRV_API_KEY", ms.brvApiKey);
+        break;
+      case "supermemory":
+        pushSafe("SUPERMEMORY_API_KEY", ms.supermemoryApiKey);
+        pushSafe("SUPERMEMORY_CONTAINER_TAG", ms.supermemoryContainerTag);
+        break;
+      case "holographic":
+        break;
+    }
+  } else if (p.honchoSettings?.apiKey) {
+    pushSafe("HONCHO_API_KEY", p.honchoSettings.apiKey);
+    pushSafe("HONCHO_BASE_URL", p.honchoSettings.baseUrl);
+  }
+  pushSafe("HERMES_HEARTBEAT_MODEL", p.honchoSettings?.heartbeatModel);
+  return lines;
 }
 
 function buildBankrEnvLines(bankr?: InstanceBankrAgentConfig | null): string[] {
@@ -2925,7 +3042,11 @@ export function buildWebUIConfigYaml(
   // into this image via the operatoros-flavor helpers, and the image is the
   // payload source, so flavor and payload can never disagree.
   const isOperatorOsDeploy = isOperatorosAgentImage(resolveWebUIAgentImage(p, mode));
-  const baseUrlLine = p.baseUrl ? `\n  base_url: "${p.baseUrl}"` : "";
+  // SEC-04: every dashboard-provided scalar below goes through
+  // yamlDoubleQuotedScalar (JSON.stringify output == `"..."` for ordinary
+  // strings) so a `"`/newline in baseUrl, model, provider, or the aux
+  // compression fields can't break out of the YAML scalar and inject keys.
+  const baseUrlLine = p.baseUrl ? `\n  base_url: ${yamlDoubleQuotedScalar(p.baseUrl)}` : "";
   // The agent's OpenAI client for a `custom` provider (managed-Venice runs as
   // `custom` + base_url) does NOT fall back to the OPENAI_API_KEY env when
   // model.api_key is absent — it puts an EMPTY credential on the wire and the
@@ -2962,8 +3083,8 @@ export function buildWebUIConfigYaml(
   const modelBlock = p.unconfigured
     ? ""
     : `model:
-  default: "${p.defaultModel}"
-  provider: "${p.inferenceProvider}"${baseUrlLine}${apiKeyLine}
+  default: ${yamlDoubleQuotedScalar(p.defaultModel)}
+  provider: ${yamlDoubleQuotedScalar(p.inferenceProvider)}${baseUrlLine}${apiKeyLine}
 `;
   // Auxiliary compression model — the CHEAP model the agent uses to summarize /
   // compact context (this is what keeps the sliding context engine affordable).
@@ -2982,8 +3103,8 @@ export function buildWebUIConfigYaml(
     const compressionProvider = PROVIDER_ID_MAP[compressionProviderRaw] ?? compressionProviderRaw;
     auxiliaryBlock = `auxiliary:
   compression:
-    provider: "${compressionProvider}"
-    model: "${compressionModel}"
+    provider: ${yamlDoubleQuotedScalar(compressionProvider)}
+    model: ${yamlDoubleQuotedScalar(compressionModel)}
 `;
   }
   // Context engine — "compressor" (default) or "sliding". Orthogonal to provider
@@ -3010,7 +3131,7 @@ export function buildWebUIConfigYaml(
   const contextBlock =
     p.contextEngine === "compressor" || p.contextEngine === "sliding"
       ? `context:
-  engine: "${p.contextEngine}"
+  engine: ${yamlDoubleQuotedScalar(p.contextEngine)}
 ${p.contextEngine === "sliding" ? slidingTuning : ""}`
       : isOperatorOsDeploy
         ? `context:
@@ -3161,16 +3282,21 @@ ${slidingTuning}`
   // agent's install directory. Existing boxes get it from the update-mode repair
   // (buildWebUITerminalCwdRepairCommand). See webui-terminal-cwd.ts.
   const terminalBackend = resolveWebUITerminalBackend(p);
-  const terminalBlock = `terminal:\n  backend: "${terminalBackend}"\n${buildWebUITerminalCwdConfigYaml(terminalBackend)}`;
+  const terminalBlock = `terminal:\n  backend: ${yamlDoubleQuotedScalar(terminalBackend)}\n${buildWebUITerminalCwdConfigYaml(terminalBackend)}`;
   // Keep a web-chat turn running after its tab closes instead of letting the
   // agent's 20 s WS-orphan reap interrupt it, and cap how many parked sessions
   // stay in memory for this computer's RAM tier. Orthogonal to provider config,
   // so emitted on clean-slate boxes too. Existing boxes get both from the
   // update-mode repair (buildWebUISessionRetentionRepairCommand). See
   // webui-session-retention.ts.
+  const memoryProvider = typeof p.memorySystem?.provider === "string" ? p.memorySystem.provider.trim() : "";
+  const memoryBlock =
+    memoryProvider && !["builtin", "default", "none"].includes(memoryProvider.toLowerCase())
+      ? `memory:\n  provider: ${JSON.stringify(memoryProvider.replace(/[\r\n\u0000]/g, ""))}\n`
+      : "";
   const dashboardBlock = buildWebUISessionRetentionConfigYaml(p.ramLimit);
   return `# Generated by Hermes Deploy — model + provider injected from dashboard settings.
-${modelBlock}${auxiliaryBlock}${contextBlock}${webBlock}${missionBlock}${delegationBlock}${budgetBlock}${outboxBlock}${compressionBlock}${toolOutputBlock}${contextFileBlock}${approvalsBlock}${pluginsBlock}${dashboardBlock}${terminalBlock}toolsets:
+${modelBlock}${auxiliaryBlock}${contextBlock}${webBlock}${missionBlock}${delegationBlock}${budgetBlock}${outboxBlock}${compressionBlock}${toolOutputBlock}${contextFileBlock}${approvalsBlock}${pluginsBlock}${memoryBlock}${dashboardBlock}${terminalBlock}toolsets:
   - hermes-cli${nativeMediaToolsetLine}${browserSidecarToolsetLine}
 agent:
   max_turns: 999${agentOperatorosFlags}
@@ -3611,7 +3737,17 @@ seed_onboarding_soul() {
   return 0
 }
 `;
-  const seedOnboardingSoulCall = "seed_onboarding_soul";
+  const sharedAccountMemoryTrimmed =
+    typeof p.sharedAccountMemory === "string" ? p.sharedAccountMemory.trim() : "";
+  const sharedAccountMemoryB64 = sharedAccountMemoryTrimmed
+    ? Buffer.from(`# USER.md\n\n## Shared account memory\n\n${sharedAccountMemoryTrimmed}\n`, "utf8").toString("base64")
+    : "";
+  const seedSharedMemorySnippet = sharedAccountMemoryB64
+    ? `\nSHARED_ACCOUNT_MEMORY_B64='${sharedAccountMemoryB64}'\nseed_shared_account_memory() {\n  for c in ${p.containerName}-gateway ${p.containerName}; do\n    docker inspect "$c" >/dev/null 2>&1 || continue\n    printf '%s' "$SHARED_ACCOUNT_MEMORY_B64" | base64 -d | docker exec -i --user 1024 "$c" sh -lc 'export HERMES_HOME="/home/hermes/.hermes"; mkdir -p "$HERMES_HOME/memories"; if [ ! -s "$HERMES_HOME/memories/USER.md" ]; then cat > "$HERMES_HOME/memories/USER.md" && echo "[webui-bootstrap] seeded shared account memory into USER.md"; else cat >/dev/null; fi' 2>/dev/null && break\n  done\n  return 0\n}\n`
+    : "";
+  const seedOnboardingSoulCall = sharedAccountMemoryB64
+    ? "seed_onboarding_soul\n    seed_shared_account_memory"
+    : "seed_onboarding_soul";
   // Reseeds the persistent agent source volume from the agent image. One copy,
   // used by the forward path and by the update rollback.
   // A box that follows upstream Hermes keeps its Hivra overlay (add-only files) next to its compose
@@ -4105,32 +4241,16 @@ else
   cp /seed/hermes.env "$webui_env_tmp"
 fi
 managed_env_keys='${managedEnvKeys}'
+${BUSYBOX_ENV_FILE_SURGICAL_SH}
 sanitize_runtime_env_file() {
-  env_file="$1"
-  env_label="$2"
-  [ -f "$env_file" ] || return 0
-  sanitized_env_tmp="\${env_file}.sanitized.$$"
-  if ! awk -v label="$env_label" '
-    /^[[:space:]]*($|#)/ { print; next }
-    /^[A-Za-z_][A-Za-z0-9_]*=/ { print; next }
-    {
-      printf "[webui-update] invalid env key at line %d dropped from %s\\n", NR, label > "/dev/stderr"
-    }
-  ' "$env_file" > "$sanitized_env_tmp"; then
-    rm -f "$sanitized_env_tmp"
-    return 1
-  fi
-  mv -f "$sanitized_env_tmp" "$env_file"
+  [ -f "$1" ] || return 0
+  env_file_surgical_sanitize "$1" "$2"
 }
 echo "[webui-update] Repair dashboard-managed toolchain env keys in persisted WebUI state"
 for managed_env_key in $managed_env_keys; do
   managed_env_line="$(grep -m1 "^\${managed_env_key}=" /tmp/hermes-generated.env || true)"
   [ -n "$managed_env_line" ] || continue
-  if grep -q "^\${managed_env_key}=" "$webui_env_tmp"; then
-    sed -i "s|^\${managed_env_key}=.*|\${managed_env_line}|" "$webui_env_tmp"
-  else
-    printf "\\n%s\\n" "$managed_env_line" >> "$webui_env_tmp"
-  fi
+  env_file_surgical_upsert "$webui_env_tmp" "$managed_env_key" "$managed_env_line"
 done
 
 # The CLEAR half of the same contract. The upsert loop above skips keys absent
@@ -4148,7 +4268,7 @@ for clearable_env_key in $clearable_env_keys; do
   fi
   if grep -q "^\${clearable_env_key}=" "$webui_env_tmp"; then
     echo "[webui-update]   drop \${clearable_env_key} (cleared in dashboard)"
-    sed -i "/^\${clearable_env_key}=/d" "$webui_env_tmp"
+    env_file_surgical_delete "$webui_env_tmp" "$clearable_env_key" ""
   fi
 done
 
@@ -4160,7 +4280,7 @@ retired_env_keys='${retiredEnvKeys}'
 echo "[webui-update] Remove retired WebUI password-auth env keys from persisted state"
 for retired_env_key in $retired_env_keys; do
   if grep -q "^\${retired_env_key}=" "$webui_env_tmp"; then
-    sed -i "/^\${retired_env_key}=/d" "$webui_env_tmp"
+    env_file_surgical_delete "$webui_env_tmp" "$retired_env_key" ""
   fi
 done
 
@@ -4172,7 +4292,7 @@ canary_probe_env_keys='${canaryProbeEnvKeys}'
 echo "[webui-update] Remove leaked canary messaging probe credentials from persisted state"
 for canary_probe_env_key in $canary_probe_env_keys; do
   if grep -q "^\${canary_probe_env_key}=.*CANARY_SHAPE_PROBE" "$webui_env_tmp"; then
-    sed -i "/^\${canary_probe_env_key}=.*CANARY_SHAPE_PROBE/d" "$webui_env_tmp"
+    env_file_surgical_delete "$webui_env_tmp" "$canary_probe_env_key" "CANARY_SHAPE_PROBE"
   fi
 done
 
@@ -4189,7 +4309,7 @@ stale_model_pin_env_keys='${staleModelPinEnvKeys}'
 echo "[webui-update] Remove stale model-pin env keys from persisted state (config.yaml owns the model)"
 for stale_model_pin_env_key in $stale_model_pin_env_keys; do
   if grep -q "^\${stale_model_pin_env_key}=" "$webui_env_tmp"; then
-    sed -i "/^\${stale_model_pin_env_key}=/d" "$webui_env_tmp"
+    env_file_surgical_delete "$webui_env_tmp" "$stale_model_pin_env_key" ""
   fi
 done
 sanitize_runtime_env_file "$webui_env_tmp" "persisted WebUI state"
@@ -4215,15 +4335,14 @@ cp /state/.env /seed/hermes.env
 #     registers nothing, so the sidecar's password-login bridge can't mint the
 #     gated cookie and the whole /desktop cookie lane dies (chat, which rides the
 #     SPA token, keeps working -- which is why this hid for so long).
-#   - HERMES_WEBUI_DEFAULT_MODEL / _BOT_NAME / _FRAME_POLICY and the generated
-#     header.
+#   - HERMES_WEBUI_DEFAULT_MODEL / _BOT_NAME / _FRAME_POLICY.
 # This previously re-seeded only HERMES_DASHBOARD_URL + API_SERVER_KEY (needed by
 # the \`ru\` status callback in buildInstanceUpdateReporterShell, which reads them
 # from this file to report the update outcome; without them it silently no-ops
 # fleet-wide). Both are in the generated compose env with identical values, so
 # overlaying the whole file subsumes that special case rather than replacing it.
 #
-# Precedence: delete-then-append makes the GENERATED compose env authoritative
+# Precedence: surgical upserts make the GENERATED compose env authoritative
 # for every key it emits, while runtime-only keys preserved from /state/.env
 # (the WEBUI_PERSISTENT_INSTALL_ENV_LINES toolchain block, BANKR_*, ...) stay put
 # -- the gateway supervisor re-pins PINNED_INFRA_ENV_KEYS from this container env,
@@ -4234,16 +4353,15 @@ cp /state/.env /seed/hermes.env
 if [ -f /tmp/hermes-compose-generated.env ]; then
   echo "[webui-update] Re-seed dashboard-managed compose env keys into .env"
   sanitize_runtime_env_file /tmp/hermes-compose-generated.env "generated compose env"
-  while IFS= read -r compose_env_line; do
+  while IFS= read -r compose_env_line || [ -n "$compose_env_line" ]; do
     case "$compose_env_line" in
       ''|\\#*) continue ;;
       *=*) ;;
       *) continue ;;
     esac
     compose_env_key="\${compose_env_line%%=*}"
-    sed -i "/^\${compose_env_key}=/d" /seed/.env
+    env_file_surgical_upsert /seed/.env "$compose_env_key" "$compose_env_line"
   done < /tmp/hermes-compose-generated.env
-  cat /tmp/hermes-compose-generated.env >> /seed/.env
 fi
 chmod 600 /state/.env /seed/.env /seed/hermes.env
 rm -f /tmp/hermes-generated.env /tmp/hermes-compose-generated.env /state/models_dev_cache.json /state/webui/models_cache.json
@@ -4340,6 +4458,7 @@ ${updateSafetyPrelude}
 ${heredoc("docker-compose.yml", composeYaml)}
 ${heredoc("Caddyfile", artifacts.caddyfile)}
 ${heredoc("sidecar_server.js", artifacts.sidecarServerFile)}
+${p.browserSidecarEnabled ? heredoc(BROWSER_SIDECAR_SECCOMP_FILE, browserSidecarSeccompProfileJson()) : `rm -f ${BROWSER_SIDECAR_SECCOMP_FILE}\n`}
 ${heredoc("signal-daemon.sh", artifacts.signalDaemonFile)}
 mkdir -p "$INSTANCE_DIR/custom-services"
 chmod 755 "$INSTANCE_DIR/custom-services"
@@ -4430,7 +4549,7 @@ fi
 
 ${buildHostCaddyReloadScript({ optionalCompose: true })}
 ${updateConvergenceGate}
-${seedOnboardingSoulFn}webui_free_stack_healthy() {
+${seedOnboardingSoulFn}${seedSharedMemorySnippet}webui_free_stack_healthy() {
   for container in ${p.containerName}-gateway ${p.containerName}-official-dashboard ${p.containerName}-dashboard-sidecar; do
     state="$(docker inspect --format='running={{.State.Running}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$container" 2>/dev/null)" || return 1
     printf '%s\n' "$state" | grep -q 'running=true' || return 1

@@ -1,0 +1,136 @@
+{
+  "slug": "puppet-catalog-diff-viewer",
+  "checkedAt": "2026-12-03T06:00:57.725Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "voxpupuli/puppet-catalog-diff-viewer is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "voxpupuli/puppet-catalog-diff-viewer",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/voxpupuli/puppet-catalog-diff-viewer:development linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/voxpupuli/puppet-catalog-diff-viewer:development",
+        "digest": "sha256:b08d8ae8664061ed86c6dd9152a86f5bfa6c507850d76d74a5974a69530c99b6",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0.1s",
+      "evidence": {
+        "container": "hivra-verify-puppet-catalog-diff-viewer-j3jkjg",
+        "hostPort": 3948,
+        "image": "ghcr.io/voxpupuli/puppet-catalog-diff-viewer:development",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-puppet-catalog-diff-viewer-j3jkjg",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3948:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-puppet-catalog-diff-viewer-j3jkjg-data:/data",
+          "ghcr.io/voxpupuli/puppet-catalog-diff-viewer:development"
+        ],
+        "pullStdout": " Download complete\na25cd16f2d86: Pull complete\n97a97a349235: Pull complete\n0ef4315fa7b7: Pull complete\n43899da09563: Pull complete\n572aad3b769d: Pull complete\n8ae94b355a63: Pull complete\n78e1a52d6c50: Pull complete\n4a26269abb9b: Pull complete\n7b2be15b41e2: Pull complete\nDigest: sha256:b08d8ae8664061ed86c6dd9152a86f5bfa6c507850d76d74a5974a69530c99b6\nStatus: Downloaded newer image for ghcr.io/voxpupuli/puppet-catalog-diff-viewer:development\nghcr.io/voxpupuli/puppet-catalog-diff-viewer:development\n",
+        "runStdout": "a1fdad0781d81defaa92f76803fe1969de8c7d45fac2d3b2e7e530762c17d40d",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0.1,
+          "attempts": 1
+        },
+        "memUsage": "14.82MiB / 7.747GiB",
+        "memBytes": 15539896
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-puppet-catalog-diff-viewer-j3jkjg",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 51634,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<html lang=\"en\">\n  <head>\n    <meta charset=\"utf-8\">\n    <meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\n    <title>Puppet Catalog Diff Viewer</title>\n\n    <link rel=\"stylesheet\" href=\"https://stackpath.bootstrapcdn.com/bootstrap/3.4.1/css/bootstrap.min.css\" integrity=\"sha384-HSMxcRTRxnN+Bdg0JdbxYKrThecOKuH5zCYotlSAcp1",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/lib/d3.v3.min.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx/1.31.2</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 14.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 15539896,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

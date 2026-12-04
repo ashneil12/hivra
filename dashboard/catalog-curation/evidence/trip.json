@@ -1,0 +1,136 @@
+{
+  "slug": "trip",
+  "checkedAt": "2026-12-01T04:43:52.333Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "itskovacs/trip is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "itskovacs/trip",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/itskovacs/trip:1 linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/itskovacs/trip:1",
+        "digest": "sha256:a554617e98f6431a1e1855ad4a7d7e61ccdf22e97c62285057d635ad52063afa",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-trip-xiqcm5",
+        "hostPort": 3428,
+        "image": "ghcr.io/itskovacs/trip:1",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-trip-xiqcm5",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3428:8000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-trip-xiqcm5-storage:/app/storage",
+          "ghcr.io/itskovacs/trip:1"
+        ],
+        "pullStdout": "complete\nfba17dcf5d8d: Verifying Checksum\nfba17dcf5d8d: Download complete\nbd52add1124e: Pull complete\n50a64a4cd155: Pull complete\naadd712613b6: Pull complete\nef3226d807c7: Pull complete\n95b4c6109fed: Pull complete\n04686e95e95f: Verifying Checksum\n04686e95e95f: Download complete\n04686e95e95f: Pull complete\nfba17dcf5d8d: Pull complete\nDigest: sha256:a554617e98f6431a1e1855ad4a7d7e61ccdf22e97c62285057d635ad52063afa\nStatus: Downloaded newer image for ghcr.io/itskovacs/trip:1\nghcr.io/itskovacs/trip:1\n",
+        "runStdout": "0e6a6e7ccf66c36965e8042d55355214a79d51cee3f537c336701307b9b0d720",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "112MiB / 7.652GiB",
+        "memBytes": 117440512
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-trip-xiqcm5",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 59782,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\" data-beasties-container>\n\n<head>\n  <meta charset=\"utf-8\">\n  <title>TRIP</title>\n  <base href=\"/\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no\">\n  <link rel=\"icon\" type=\"image/png\" href=\"favicon.png\">\n  <link rel=\"manifest\" href=\"manifest.webmanifest\">\n  <meta name=\"theme-color\" content=\"#1E293B\">\n<style>@la",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/polyfills-6ISPNSXF.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"detail\":\"Method Not Allowed\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 112.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 117440512,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

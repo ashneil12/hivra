@@ -34,9 +34,8 @@ import {
   type UserTokenAccess,
 } from "./token-access";
 import {
-  isFoundersRateUser,
-  resolveActiveThresholdForTier,
-  USD_TARGET_CENTS,
+  activeHolderUsdTargetCents,
+  activeThresholdTierCode,
   type ThresholdTierCode,
   type TierKey,
   type ThresholdEpoch,
@@ -47,6 +46,7 @@ import {
   type HermesPriceQuote,
 } from "./price-feed";
 import { assertNoActiveCryptoPaymentSession } from "./crypto-payment-sessions";
+import { assertHivraReadyFor } from "./hivra-readiness";
 
 const DEPOSIT_QUOTE_LIFETIME_MS = 20 * 60 * 1000; // 20 minutes
 const DEPOSIT_QUOTE_SELECT =
@@ -195,19 +195,19 @@ export async function createDepositQuote(
     return existingActive[0];
   }
 
+  // A NEW $HIVRA hold quote (a new holder tier) needs $HIVRA usable.
+  await assertHivraReadyFor(access, tokenKey, { now });
+
   await assertNoActiveCryptoPaymentSession({
     userId: params.userId,
     now,
   });
 
-  // Resolve the active threshold tier (launch vs standard) — that's
-  // what determines the USD target locked in this quote. Allowlisted
-  // founders lock the launch USD target past the global promo window.
-  const active = resolveActiveThresholdForTier(params.tier, now, {
-    forceLaunchEpoch: isFoundersRateUser(params.userId),
-  });
-  const thresholdTierCode = active.code;
-  const usdTargetCents = USD_TARGET_CENTS[thresholdTierCode];
+  // New quotes always use the current standard holder price. Historical
+  // launch/founders rows are never reissued; already locked rows keep their
+  // original code and amount when decoded above.
+  const thresholdTierCode = activeThresholdTierCode(params.tier);
+  const usdTargetCents = activeHolderUsdTargetCents(params.tier);
 
   const priceQuote =
     params.priceQuote ?? (await fetchPlatformTokenPriceUsd(token));

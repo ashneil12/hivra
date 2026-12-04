@@ -1,0 +1,138 @@
+{
+  "slug": "ir2mqtt",
+  "checkedAt": "2026-12-03T07:20:03.347Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "steelcuts/ir2mqtt is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "steelcuts/ir2mqtt",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/steelcuts/ir2mqtt:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/steelcuts/ir2mqtt:latest",
+        "digest": "sha256:6ca9c92fdedf275ffc6e7dbf526225b763ad3b71fc45bc94848d2f4102ff8599",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "linux/arm/v7",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 6.8s",
+      "evidence": {
+        "container": "hivra-verify-ir2mqtt-vqknk8",
+        "hostPort": 4205,
+        "image": "ghcr.io/steelcuts/ir2mqtt:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-ir2mqtt-vqknk8",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4205:8099",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-ir2mqtt-vqknk8-data:/data",
+          "ghcr.io/steelcuts/ir2mqtt:latest"
+        ],
+        "pullStdout": "l complete\n9fc7e7ec6601: Pull complete\n2134fe3fab67: Pull complete\na53fc0121dcd: Pull complete\n3c032b18eeac: Pull complete\nb09cbfcc36b8: Pull complete\n883eefa44c08: Pull complete\n8af610834f62: Pull complete\n3c02a8eef3bb: Pull complete\n6218888ad9fd: Pull complete\n70637c77256a: Pull complete\ncfd676952ff8: Pull complete\nDigest: sha256:6ca9c92fdedf275ffc6e7dbf526225b763ad3b71fc45bc94848d2f4102ff8599\nStatus: Downloaded newer image for ghcr.io/steelcuts/ir2mqtt:latest\nghcr.io/steelcuts/ir2mqtt:latest\n",
+        "runStdout": "413bea4a4eb46ce4372a0f4cc9c08665af97a35871b45fd0507331c639eb676a",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 6.8,
+          "attempts": 4
+        },
+        "memUsage": "64.1MiB / 7.747GiB",
+        "memBytes": 67213722
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-ir2mqtt-vqknk8",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 53470,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<html lang=\"en\" class=\"dark\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>IR2MQTT</title>\n    <link rel=\"apple-touch-icon\" sizes=\"180x180\" href=\"./apple-touch-icon.png\">\n    <link rel=\"icon\" type=\"image/png\" sizes=\"32x32\" href=\"./favicon-32x32.png\">\n    <link rel=\"icon\" type=\"image/png\" sizes=\"16x16\" href=\"./favicon-16x16.",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-m5qJ5hB4.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"detail\":\"Method Not Allowed\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 64.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 67213722,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

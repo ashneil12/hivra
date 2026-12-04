@@ -1,0 +1,134 @@
+{
+  "slug": "langflow",
+  "checkedAt": "2026-12-02T18:52:51.883Z",
+  "gitSha": "c12a681065ddd4b0fd60442f0d7fda1bddab311f",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "langflow-ai/langflow is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "langflow-ai/langflow",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "langflowai/langflow:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "langflowai/langflow:latest",
+        "digest": "sha256:9d27b8a0020b9220185abf1d521213616d0aef8fae6cc79dafbcd0fa93fead9e",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 20.2s",
+      "evidence": {
+        "container": "hivra-verify-langflow-wd47eb",
+        "hostPort": 3476,
+        "image": "langflowai/langflow:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-langflow-wd47eb",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3476:7860",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-langflow-wd47eb-data:/data",
+          "langflowai/langflow:latest"
+        ],
+        "pullStdout": "ete\n8d5ecc24a480: Pull complete\n5e26e22c3e15: Pull complete\nf0508aef492e: Pull complete\n1d3bf67c7561: Pull complete\n5078b67e05dd: Pull complete\n9e108fced82c: Pull complete\n4f4fb700ef54: Pull complete\nd783a8024963: Verifying Checksum\nd783a8024963: Download complete\nd783a8024963: Pull complete\n051160824aa6: Pull complete\nDigest: sha256:9d27b8a0020b9220185abf1d521213616d0aef8fae6cc79dafbcd0fa93fead9e\nStatus: Downloaded newer image for langflowai/langflow:latest\ndocker.io/langflowai/langflow:latest\n",
+        "runStdout": "000efc774130627d346623644aa1064e1fff7dc583af1367b8f290724a2ae931",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 20.2,
+          "attempts": 7
+        },
+        "memUsage": "1.279GiB / 7.747GiB",
+        "memBytes": 1373315793
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-langflow-wd47eb",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 58334,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <base href=\"/\" />\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <link rel=\"icon\" href=\"./favicon.ico\" />\n    <link rel=\"manifest\" href=\"./manifest.json\" />\n    <link rel=\"preconnect\" href=\"https://fonts.googleapis.com\" />\n    <link rel=\"preconnect\" href=\"https://fonts.gstatic.com\" crossori",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-CA9PA8GD.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <base href=\"/\" />\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <link rel=\"icon\" href=\"./favicon.ico\" />\n    <link rel=\"manifest\" href=\"./manifest.json\" />\n    <link rel=\"preconnect\" href=\"h"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 1309.7MiB vs floor 2GB*0.8=1.6GiB",
+      "evidence": {
+        "memBytes": 1373315793,
+        "floorRamGb": 2
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

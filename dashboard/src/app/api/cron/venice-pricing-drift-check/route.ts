@@ -131,14 +131,14 @@ async function fetchLiveVenicePricing(): Promise<Map<string, LiveModelPricing> |
     return null;
   }
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  // The timeout covers the body read as well as the headers: a body that stalls
+  // or never finishes must not hang the cron.
   let response: Response;
   try {
     response = await fetch(VENICE_LIVE_MODELS_URL, {
       headers: { Authorization: `Bearer ${resolvedKey.key}` },
       cache: "no-store",
-      signal: controller.signal,
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
   } catch (error) {
     log.warn("venice-pricing-drift-check live fetch failed", {
@@ -149,8 +149,6 @@ async function fetchLiveVenicePricing(): Promise<Map<string, LiveModelPricing> |
       errorMessage: error instanceof Error ? error.message : String(error),
     });
     return null;
-  } finally {
-    clearTimeout(timer);
   }
 
   if (!response.ok) {
@@ -163,7 +161,19 @@ async function fetchLiveVenicePricing(): Promise<Map<string, LiveModelPricing> |
     return null;
   }
 
-  const json = (await response.json()) as { data?: unknown };
+  let json: { data?: unknown };
+  try {
+    json = (await response.json()) as { data?: unknown };
+  } catch (error) {
+    log.warn("venice-pricing-drift-check live body read failed", {
+      source: SOURCE,
+      route: ROUTE,
+      failureType: "venice_live_body_failed",
+      errorName: error instanceof Error ? error.name : typeof error,
+      errorMessage: error instanceof Error ? error.message : String(error),
+    });
+    return null;
+  }
   const items = Array.isArray(json.data) ? json.data : [];
   const map = new Map<string, LiveModelPricing>();
   for (const item of items) {

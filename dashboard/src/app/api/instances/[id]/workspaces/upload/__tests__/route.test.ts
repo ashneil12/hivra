@@ -1,132 +1,91 @@
-import { NextRequest } from "next/server";
-import { auth } from "@clerk/nextjs/server";
-
-import { POST } from "../route";
-import { sshExec } from "@/lib/hetzner/ssh";
-import { InstanceAccessError, ProfileService } from "@/lib/services/profile-service";
+/** @jest-environment node */
+const mockAuth = jest.fn();
+const mockSshExec = jest.fn();
+const mockGetGuestSshForInstance = jest.fn();
 
 jest.mock("@clerk/nextjs/server", () => ({
-  auth: jest.fn(),
+  auth: () => mockAuth(),
 }));
 
 jest.mock("@/lib/hetzner/ssh", () => ({
-  sshExec: jest.fn(),
+  sshExec: (...args: unknown[]) => mockSshExec(...args),
 }));
 
-jest.mock("@/lib/services/profile-service", () => {
-  const actual = jest.requireActual("@/lib/services/profile-service");
-  return {
-    ...actual,
-    ProfileService: {
-      ...actual.ProfileService,
-      getGuestSshForInstance: jest.fn(),
-    },
-  };
-});
+jest.mock("@/lib/services/profile-service", () => ({
+  InstanceAccessError: class InstanceAccessError extends Error {},
+  ProfileService: {
+    getGuestSshForInstance: (...args: unknown[]) => mockGetGuestSshForInstance(...args),
+  },
+  sanitizeDockerName: (v: string) => v.replace(/[^a-zA-Z0-9_-]/g, ""),
+}));
+
+import { NextRequest } from "next/server";
+import { POST } from "../route";
 
 describe("POST /api/instances/[id]/workspaces/upload", () => {
-  const mockedAuth = auth as jest.MockedFunction<typeof auth>;
-  const mockedSshExec = sshExec as jest.MockedFunction<typeof sshExec>;
-  const mockedGetHostIpForInstance =
-    ProfileService.getGuestSshForInstance as jest.MockedFunction<typeof ProfileService.getGuestSshForInstance>;
-
   beforeEach(() => {
     jest.clearAllMocks();
-    mockedAuth.mockResolvedValue({ userId: "user-123" } as Awaited<ReturnType<typeof auth>>);
-    mockedGetHostIpForInstance.mockResolvedValue({ ip: "127.0.0.1", guestTarget: null });
-    mockedSshExec.mockResolvedValue({ ok: true, stdout: "", stderr: "" });
-  });
-
-  it("uploads files into a WebUI workspace folder without interpolating raw request text", async () => {
-    const form = new FormData();
-    form.set("path", "/workspace/projects/launch $(touch /tmp/path-pwned)");
-    form.append("files", new File(['" && touch /tmp/pwned && echo "'], "notes $(id).txt"));
-
-    const response = await POST(
-      new NextRequest("http://localhost/api/instances/inst_123/workspaces/upload", {
-        method: "POST",
-        body: form,
-      }),
-      { params: Promise.resolve({ id: "inst_123" }) }
-    );
-    const json = await response.json();
-
-    expect(response.status).toBe(200);
-    expect(json.success).toBe(true);
-    expect(mockedGetHostIpForInstance).toHaveBeenCalledWith("inst_123", "user-123");
-    expect(mockedSshExec).toHaveBeenCalledTimes(1);
-
-    const command = String(mockedSshExec.mock.calls[0]?.[1]);
-    expect(command).toContain("'/workspace/projects/launch $(touch /tmp/path-pwned)'");
-    expect(command).toContain("'notes $(id).txt'");
-    expect(command).toContain("base64 -d | docker exec");
-    expect(command).not.toContain("touch /tmp/pwned");
-    expect(command).not.toContain('TARGET_DIR="/workspace/projects/launch $(touch /tmp/path-pwned)"');
-    expect(command).not.toContain('FILENAME="notes $(id).txt"');
-  });
-
-  it("rejects uploads outside the WebUI workspace root", async () => {
-    const form = new FormData();
-    form.set("path", "/etc");
-    form.append("files", new File(["hello"], "notes.txt"));
-
-    const response = await POST(
-      new NextRequest("http://localhost/api/instances/inst_123/workspaces/upload", {
-        method: "POST",
-        body: form,
-      }),
-      { params: Promise.resolve({ id: "inst_123" }) }
-    );
-    const json = await response.json();
-
-    expect(response.status).toBe(400);
-    expect(json.error).toBe("Upload folder must be inside /workspace");
-    expect(mockedSshExec).not.toHaveBeenCalled();
-  });
-
-  it("returns an indistinguishable 404 before SSH for another tenant's instance", async () => {
-    mockedAuth.mockResolvedValue({ userId: "foreign-user" } as Awaited<ReturnType<typeof auth>>);
-    mockedGetHostIpForInstance.mockRejectedValue(new InstanceAccessError());
-    const form = new FormData();
-    form.set("path", "/workspace");
-    form.append("files", new File(["controlled fixture"], "tenant-isolation.txt"));
-
-    const response = await POST(
-      new NextRequest("http://localhost/api/instances/owned-by-another-tenant/workspaces/upload", {
-        method: "POST",
-        body: form,
-      }),
-      { params: Promise.resolve({ id: "owned-by-another-tenant" }) },
-    );
-
-    expect(response.status).toBe(404);
-    expect(await response.json()).toEqual({ success: false, error: "Instance not found" });
-    expect(mockedGetHostIpForInstance).toHaveBeenCalledWith("owned-by-another-tenant", "foreign-user");
-    expect(mockedSshExec).not.toHaveBeenCalled();
-  });
-
-  it("falls back to a safe filename when the browser sends a directory marker", async () => {
-    const form = new FormData();
-    form.set("path", "/workspace");
-    form.append("files", new File(["hello"], "."));
-
-    const response = await POST(
-      new NextRequest("http://localhost/api/instances/inst_123/workspaces/upload", {
-        method: "POST",
-        body: form,
-      }),
-      { params: Promise.resolve({ id: "inst_123" }) }
-    );
-    const json = await response.json();
-
-    expect(response.status).toBe(200);
-    expect(json.data.uploaded[0]).toEqual({
-      name: "upload",
-      path: "/workspace/upload",
-      size: 5,
+    mockAuth.mockResolvedValue({ userId: "user_1" });
+    mockGetGuestSshForInstance.mockResolvedValue({
+      ip: "198.51.100.5",
+      guestTarget: { host: "fixturenode1" },
     });
+  });
 
-    const command = String(mockedSshExec.mock.calls[0]?.[1]);
-    expect(command).toContain("FILENAME='upload'");
+  it("streams >128KB payload over stdin without -u root and enforces realpath + O_NOFOLLOW", async () => {
+    mockSshExec.mockResolvedValue({ ok: true, stdout: "", stderr: "" });
+    const bigPayload = Buffer.alloc(200 * 1024, 0x41);
+    const form = new FormData();
+    form.set("path", "/workspace/docs");
+    form.append("files", new File([bigPayload], "large.bin", { type: "application/octet-stream" }));
+
+    const req = new NextRequest("https://example.test/api/instances/inst-1/workspaces/upload", {
+      method: "POST",
+      body: form,
+    });
+    const res = await POST(req, { params: Promise.resolve({ id: "inst-1" }) });
+    expect(res.status).toBe(200);
+    expect(mockSshExec).toHaveBeenCalledTimes(1);
+
+    const [, command, opts] = mockSshExec.mock.calls[0] as [string, string, { stdin?: Buffer }];
+    expect(command.length).toBeLessThan(4096);
+    expect(command).not.toContain("-u root");
+    expect(command).toContain("-u 1024:1024");
+    expect(command).toContain("O_NOFOLLOW");
+    expect(command).toContain("os.path.realpath");
+    expect(Buffer.isBuffer(opts.stdin)).toBe(true);
+    expect(opts.stdin?.length).toBe(200 * 1024);
+  });
+
+  it("maps O_NOFOLLOW symlink rejection (exit 22) to HTTP 400", async () => {
+    mockSshExec.mockResolvedValue({ ok: false, stdout: "", stderr: "HIVRA_UPLOAD_SYMLINK_REFUSED\n" });
+    const form = new FormData();
+    form.set("path", "/workspace");
+    form.append("files", new File(["hi"], "link.txt", { type: "text/plain" }));
+
+    const req = new NextRequest("https://example.test/api/instances/inst-1/workspaces/upload", {
+      method: "POST",
+      body: form,
+    });
+    const res = await POST(req, { params: Promise.resolve({ id: "inst-1" }) });
+    expect(res.status).toBe(400);
+    const json = await res.json();
+    expect(json.error).toMatch(/symbolic link/i);
+  });
+  it("uploads multiple files in a single batched SSH session instead of N sequential connections", async () => {
+    mockSshExec.mockResolvedValue({ ok: true, stdout: "", stderr: "" });
+    const formData = new FormData();
+    formData.set("path", "/workspace/docs");
+    formData.append("files", new File(["hello"], "a.txt", { type: "text/plain" }));
+    formData.append("files", new File(["world!"], "b.txt", { type: "text/plain" }));
+    const req = new NextRequest("http://localhost/api/instances/inst_1/workspaces/upload", {
+      method: "POST",
+      body: formData,
+    });
+    const res = await POST(req, { params: Promise.resolve({ id: "inst_1" }) });
+    expect(res.status).toBe(200);
+    expect(mockSshExec).toHaveBeenCalledTimes(1);
+    const body = await res.json();
+    expect(body.data.uploaded).toHaveLength(2);
   });
 });

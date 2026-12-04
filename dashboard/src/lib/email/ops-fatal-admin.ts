@@ -1,7 +1,20 @@
 import "server-only";
 
-import { log } from "@/lib/logger";
 import { SITE_URL } from "@/lib/seo-urls";
+
+function warnFatalAdminTransport(message: string, context: Record<string, unknown>): void {
+  // Emit structured JSON directly instead of importing `@/lib/logger`, which
+  // imports `reportOpsEvent` -> `sendOpsFatalAdminAlert` (breaking the cycle).
+  // eslint-disable-next-line no-console
+  console.warn(
+    JSON.stringify({
+      ts: new Date().toISOString(),
+      level: "warn",
+      msg: message,
+      ...context,
+    }),
+  );
+}
 
 // Generic admin-paging transport for FATAL ops events. Mirrors the wiring
 // of email/resource-watchdog-admin.ts (same RESEND_API_KEY / RESEND_FROM_EMAIL
@@ -25,6 +38,13 @@ export interface OpsFatalAdminAlertInput {
   route?: string | null;
   instanceId?: string | null;
   userId?: string | null;
+  /**
+   * Already-sanitized ops-event metadata (reportOpsEvent runs it through
+   * sanitizeOpsMetadata first). Rendered as a compact Details block so a page
+   * carries its diagnosis bundle — customer/box context, timeline, probe
+   * results — instead of making the receiver open the ops feed first.
+   */
+  metadata?: Record<string, unknown>;
 }
 
 export interface OpsFatalAdminAlertResult {
@@ -34,7 +54,25 @@ export interface OpsFatalAdminAlertResult {
 
 const SUBJECT_PREFIX = "[hermes-fatal]";
 
+// Diagnosis bundles are meant to be read on a phone lock screen, so keep the
+// rendered metadata compact: single-line JSON, hard-capped.
+const EMAIL_METADATA_LIMIT = 2400;
+const TELEGRAM_METADATA_LIMIT = 900;
+
+function formatAlertMetadata(metadata: Record<string, unknown> | undefined, limit: number): string | null {
+  if (!metadata) return null;
+  let json: string;
+  try {
+    json = JSON.stringify(metadata);
+  } catch {
+    return null;
+  }
+  if (!json || json === "{}") return null;
+  return json.length > limit ? `${json.slice(0, limit)}…` : json;
+}
+
 function buildEmailText(input: OpsFatalAdminAlertInput): string {
+  const metadataBlock = formatAlertMetadata(input.metadata, EMAIL_METADATA_LIMIT);
   return [
     `${SUBJECT_PREFIX} ${input.source}: ${input.title}`,
     "",
@@ -44,6 +82,7 @@ function buildEmailText(input: OpsFatalAdminAlertInput): string {
     input.route ? `Route: ${input.route}` : null,
     input.instanceId ? `Instance: ${input.instanceId}` : null,
     input.userId ? `User: ${input.userId}` : null,
+    metadataBlock ? `Details: ${metadataBlock}` : null,
     `Fingerprint: ${input.fingerprint}`,
     "",
     `Ops feed: ${SITE_URL}/dashboard/ops`,
@@ -83,7 +122,7 @@ async function sendEmail(input: OpsFatalAdminAlertInput): Promise<boolean> {
       { idempotencyKey: `ops-fatal/${input.fingerprint}` },
     );
     if (error) {
-      log.warn("ops-fatal admin email send failed", {
+      warnFatalAdminTransport("ops-fatal admin email send failed", {
         source: "ops-fatal-admin",
         failureType: "resend_send_failed",
         opsSource: input.source,
@@ -94,7 +133,7 @@ async function sendEmail(input: OpsFatalAdminAlertInput): Promise<boolean> {
     }
     return true;
   } catch (err) {
-    log.warn("ops-fatal admin email threw", {
+    warnFatalAdminTransport("ops-fatal admin email threw", {
       source: "ops-fatal-admin",
       failureType: "resend_send_threw",
       opsSource: input.source,
@@ -111,36 +150,32 @@ async function sendTelegram(input: OpsFatalAdminAlertInput): Promise<boolean> {
     return false;
   }
 
+  const metadataBlock = formatAlertMetadata(input.metadata, TELEGRAM_METADATA_LIMIT);
   const text =
     `🚨 ${SUBJECT_PREFIX} ${input.source}\n${input.title}\n\n${input.message}` +
     (input.instanceId ? `\n\nInstance: ${input.instanceId}` : "") +
+    (metadataBlock ? `\n\nDetails: ${metadataBlock}` : "") +
     `\n${SITE_URL}/dashboard/ops`;
 
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
-    try {
-      const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ chat_id: chatId, text: text.slice(0, 4000), disable_web_page_preview: true }),
-        signal: controller.signal,
+    const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ chat_id: chatId, text: text.slice(0, 4000), disable_web_page_preview: true }),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) {
+      warnFatalAdminTransport("ops-fatal admin telegram send failed", {
+        source: "ops-fatal-admin",
+        failureType: "telegram_send_failed",
+        opsSource: input.source,
+        status: res.status,
       });
-      if (!res.ok) {
-        log.warn("ops-fatal admin telegram send failed", {
-          source: "ops-fatal-admin",
-          failureType: "telegram_send_failed",
-          opsSource: input.source,
-          status: res.status,
-        });
-        return false;
-      }
-      return true;
-    } finally {
-      clearTimeout(timer);
+      return false;
     }
+    return true;
   } catch (err) {
-    log.warn("ops-fatal admin telegram threw", {
+    warnFatalAdminTransport("ops-fatal admin telegram threw", {
       source: "ops-fatal-admin",
       failureType: "telegram_send_threw",
       opsSource: input.source,

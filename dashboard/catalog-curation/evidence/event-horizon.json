@@ -1,0 +1,139 @@
+{
+  "slug": "event-horizon",
+  "checkedAt": "2026-12-03T06:41:54.909Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "jbswaff/event-horizon is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "jbswaff/event-horizon",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/jbswaff/event-horizon:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/jbswaff/event-horizon:latest",
+        "digest": "sha256:09881018451fcbccefd135318ea8481e3363428bc2ffe367bdbfb7949b8587ff",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "linux/arm/v7",
+          "linux/arm/v6",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-event-horizon-7s7pqx",
+        "hostPort": 4064,
+        "image": "ghcr.io/jbswaff/event-horizon:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-event-horizon-7s7pqx",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4064:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-event-horizon-7s7pqx-data:/data",
+          "ghcr.io/jbswaff/event-horizon:latest"
+        ],
+        "pullStdout": "67: Download complete\n2357585783ca: Verifying Checksum\n2357585783ca: Download complete\nd637807aba98: Pull complete\n62f081338475: Pull complete\n1b3d94f08ecc: Pull complete\n140d16322bf1: Pull complete\na7a9d439e927: Pull complete\n6052756e3654: Pull complete\nb17b17ff5967: Pull complete\n2357585783ca: Pull complete\nDigest: sha256:09881018451fcbccefd135318ea8481e3363428bc2ffe367bdbfb7949b8587ff\nStatus: Downloaded newer image for ghcr.io/jbswaff/event-horizon:latest\nghcr.io/jbswaff/event-horizon:latest\n",
+        "runStdout": "0e2ea761419d7baaeab0fe52c89579a3a7faa3291672d92963e4a1d43f7f95fa",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "19.69MiB / 7.747GiB",
+        "memBytes": 20646461
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-event-horizon-7s7pqx",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /; form POST -> 303",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 52594,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "\n<!doctype html>\n<html>\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <title>Ad Blocking Control</title>\n  <link rel=\"icon\" href=\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🛡️</text></svg>\">\n  <style>\n    body {\n      font-family: Arial, sans-serif;\n      background: #f4f",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "path": "/disable",
+          "status": 303,
+          "location": "/results?t=lOJ7e3BqtCbJ5Y0NjrWtXQ",
+          "bodyHead": ""
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 19.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 20646461,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

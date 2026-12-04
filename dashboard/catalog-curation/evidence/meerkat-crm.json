@@ -1,0 +1,138 @@
+{
+  "slug": "meerkat-crm",
+  "checkedAt": "2026-12-01T08:19:21.081Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "meerkatcrm/meerkat-crm is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "meerkatcrm/meerkat-crm",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/meerkatcrm/meerkat-crm:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/meerkatcrm/meerkat-crm:latest",
+        "digest": "sha256:6d65a1215377ae850570cc7b971e7dc497286c4b9eefc773905e9d85d6c7c531",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-meerkat-crm-obh068",
+        "hostPort": 3701,
+        "image": "ghcr.io/meerkatcrm/meerkat-crm:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-meerkat-crm-obh068",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3701:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-meerkat-crm-obh068-data:/app/data",
+          "-v",
+          "hivra-verify-meerkat-crm-obh068-photos:/app/static/photos",
+          "ghcr.io/meerkatcrm/meerkat-crm:latest"
+        ],
+        "pullStdout": ": Download complete\n02072fd332c1: Pull complete\ne1acb779b8f2: Verifying Checksum\ne1acb779b8f2: Download complete\ne461dc6e3be1: Pull complete\n9610ceb5fb76: Pull complete\nd730cedbc0f8: Pull complete\nef0b385a03cb: Pull complete\n4e151c86232c: Pull complete\n0aeb8b5743b4: Pull complete\ne1acb779b8f2: Pull complete\nDigest: sha256:6d65a1215377ae850570cc7b971e7dc497286c4b9eefc773905e9d85d6c7c531\nStatus: Downloaded newer image for ghcr.io/meerkatcrm/meerkat-crm:latest\nghcr.io/meerkatcrm/meerkat-crm:latest\n",
+        "runStdout": "3492822f40f922f18de706b43e18ae15c37f2305862ce007edc69bcf8eb89d1b",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "52.69MiB / 7.652GiB",
+        "memBytes": 55249469
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-meerkat-crm-obh068",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 56116,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <link rel=\"icon\" href=\"/favicon.ico\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    <meta name=\"theme-color\" content=\"#000000\" />\n    <meta name=\"description\" content=\"Meerkat CRM - Personal Relationship Manager\" />\n    <link rel=\"apple-touch-icon\" href=\"/meerkat-crm-logo_192.png\" />\n    <",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/index-DO4lnFnm.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 52.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 55249469,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

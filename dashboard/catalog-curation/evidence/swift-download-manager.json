@@ -1,0 +1,132 @@
+{
+  "slug": "swift-download-manager",
+  "checkedAt": "2026-12-03T08:06:43.114Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Namitjain07/Swift-Download-Manager is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "Namitjain07/Swift-Download-Manager",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/namitjain07/swift-download-manager:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/namitjain07/swift-download-manager:latest",
+        "digest": "sha256:db8dbcd491b8e4edeb40732ed1bec7e3afca2480cac03b625d76a4de29710e93",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-swift-download-manager-3dsl1w",
+        "hostPort": 3885,
+        "image": "ghcr.io/namitjain07/swift-download-manager:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-swift-download-manager-3dsl1w",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3885:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-swift-download-manager-3dsl1w-sdm-data:/data",
+          "ghcr.io/namitjain07/swift-download-manager:latest"
+        ],
+        "pullStdout": "s layer\nd0af44117f9e: Pulling fs layer\n7ef55ae39315: Verifying Checksum\n7ef55ae39315: Download complete\nd0af44117f9e: Verifying Checksum\nd0af44117f9e: Download complete\ndd051e1b8c92: Download complete\ndd051e1b8c92: Pull complete\n7ef55ae39315: Pull complete\nd0af44117f9e: Pull complete\nDigest: sha256:db8dbcd491b8e4edeb40732ed1bec7e3afca2480cac03b625d76a4de29710e93\nStatus: Downloaded newer image for ghcr.io/namitjain07/swift-download-manager:latest\nghcr.io/namitjain07/swift-download-manager:latest\n",
+        "runStdout": "d8c1b550972243f95a499283c60484fc4b5492fa8ecff4f620090da6e79e9e42",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "6.613MiB / 7.747GiB",
+        "memBytes": 6934233
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-swift-download-manager-3dsl1w",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 59479,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta name=\"color-scheme\" content=\"light dark\">\n<title>Swift Download Manager</title>\n<style>\n/* One flat design, light and dark: white cards on a light grey page, near-black text, one coral accent.\n   No gradients, no images and nothing is loaded from other sites. */",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 403,
+          "bodyHead": "{\"error\":\"missing X-SDM-Request header\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 6.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 6934233,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -37,10 +37,12 @@ import { NextRequest } from "next/server";
 import { apiError, apiSuccess } from "@/lib/api-response";
 import { verifyBearerHeader } from "@/lib/bearer-auth";
 import { recordCronHeartbeat } from "@/lib/cron-heartbeat";
+import { resolveBackupEncryption } from "@/lib/cold-storage/backup-encryption";
 import { archiveInstance, type ColdArchiveResult } from "@/lib/services/cold-storage-service";
 import { log } from "@/lib/logger";
 import { reportOpsEvent } from "@/lib/ops-events";
 import { supabaseAdmin } from "@/lib/supabase";
+import { hasAnyPaidEntitlement } from "@/lib/billing/paid-entitlement-guard";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 800;
@@ -142,6 +144,25 @@ async function handle(req: NextRequest) {
   const thresholdHours = Math.max(1, envInt("COLD_STORAGE_ARCHIVE_THRESHOLD_HOURS", 48));
   const batchSize = Math.max(1, Math.min(200, envInt("COLD_STORAGE_ARCHIVE_BATCH_SIZE", 50)));
   const tiers = envList("COLD_STORAGE_ARCHIVE_TIERS", ["credit_base"]);
+
+  // HERMES_BACKUP_ENCRYPTION=on with an unusable recipient: refuse the whole run
+  // (no archive, no destroy). Never upload plaintext while the switch is on.
+  const encryption = resolveBackupEncryption(process.env);
+  if (enabled && encryption.enabled && !encryption.ok) {
+    log.error("cold archive refused: backup encryption misconfigured", new Error(encryption.error), {
+      source: LOG_SOURCE,
+      route: "/api/cron/archive-stopped-vms",
+      failureType: "backup_encryption_misconfigured",
+    });
+    await reportOpsEvent({
+      source: "cron.archive_stopped_vms_encryption_misconfigured",
+      severity: "error",
+      title: "Cold archive refused: backup encryption misconfigured",
+      message: encryption.error,
+      route: "/api/cron/archive-stopped-vms",
+    });
+    return apiError(encryption.error, 500);
+  }
   const stuckRecoveryMinutes = Math.max(
     5,
     envInt("COLD_STORAGE_STUCK_RECOVERY_MINUTES", 20)
@@ -186,6 +207,7 @@ async function handle(req: NextRequest) {
     .from("hermes_instances")
     .select("id, user_id, proxmox_node, proxmox_vmid, resource_tier, last_lifecycle_transition_at")
     .eq("lifecycle_state", "paused")
+    .is("lifecycle_substate", null)
     .eq("status", "stopped")
     .is("deleted_at", null)
     .is("archive_uri", null)
@@ -228,6 +250,12 @@ async function handle(req: NextRequest) {
       return apiError(`subscription guard query failed: ${paidErr.message}`, 500);
     }
     payingOwners = new Set((paidRows ?? []).map((r) => r.user_id as string));
+    for (const ownerId of ownerIds) {
+      if (payingOwners.has(ownerId)) continue;
+      if (await hasAnyPaidEntitlement(ownerId)) {
+        payingOwners.add(ownerId);
+      }
+    }
   }
   const matched = rawMatched.filter((c) => !c.user_id || !payingOwners.has(c.user_id));
   if (rawMatched.length !== matched.length) {
@@ -309,6 +337,7 @@ async function handle(req: NextRequest) {
     try {
       result = await archiveInstance(supabaseAdmin!, candidate.id, undefined, {
         maxScriptTimeoutMs: scriptTimeoutMs,
+        pausedBefore: cutoff,
       });
     } catch (err) {
       results.failed += 1;

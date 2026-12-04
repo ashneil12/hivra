@@ -1,0 +1,136 @@
+{
+  "slug": "budge",
+  "checkedAt": "2026-12-02T20:54:58.998Z",
+  "gitSha": "bbedae136b167eca936ecd43c8fbadf6ddfbe198",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "linuxserver/budge is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "linuxserver/budge",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "lscr.io/linuxserver/budge:0.0.9 linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "lscr.io/linuxserver/budge:0.0.9",
+        "digest": "sha256:efc0a9f474c380a1a141979bcd46c97c9e0435a94f60688d3b37bd85f4b732d3",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 95.7s",
+      "evidence": {
+        "container": "hivra-verify-budge-wwb3it",
+        "hostPort": 3691,
+        "image": "lscr.io/linuxserver/budge:0.0.9",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-budge-wwb3it",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3691:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-budge-wwb3it-config:/config",
+          "lscr.io/linuxserver/budge:0.0.9"
+        ],
+        "pullStdout": "01b: Verifying Checksum\n7c7be99c301b: Download complete\n6e1b55a9dbd5: Download complete\n0d4890ba9416: Pull complete\n6e889d505181: Pull complete\n7c7be99c301b: Pull complete\neac21bbc4ad4: Pull complete\nb48fe75559be: Verifying Checksum\nb48fe75559be: Download complete\nb48fe75559be: Pull complete\n6e1b55a9dbd5: Pull complete\nDigest: sha256:efc0a9f474c380a1a141979bcd46c97c9e0435a94f60688d3b37bd85f4b732d3\nStatus: Downloaded newer image for lscr.io/linuxserver/budge:0.0.9\nlscr.io/linuxserver/budge:0.0.9\n",
+        "runStdout": "e131602c794f24f67b9a64b792933b1610b60101ee5beecd2b31a6119e350ac2",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 95.7,
+          "attempts": 48
+        },
+        "memUsage": "422.1MiB / 7.747GiB",
+        "memBytes": 442603930
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-budge-wwb3it",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 62425,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"/><link rel=\"icon\" href=\"/favicon.ico\"/><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"/><meta name=\"theme-color\" content=\"#000000\"/><meta name=\"description\" content=\"Web site created using create-react-app\"/><link rel=\"apple-touch-icon\" href=\"/logo192.png\"/><link rel=\"manifest\" href=\"/manifest.json\"/><link rel=\"styleshee",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/js/main.7aa5175d.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 422.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 442603930,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

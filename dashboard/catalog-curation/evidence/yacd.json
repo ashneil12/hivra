@@ -1,0 +1,138 @@
+{
+  "slug": "yacd",
+  "checkedAt": "2026-12-03T08:34:06.702Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "haishanh/yacd is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "haishanh/yacd",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/haishanh/yacd:master linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/haishanh/yacd:master",
+        "digest": "sha256:d0be1ad73940877ccc5778dd5633545ef8191a22689f4b3c11f134df21966f39",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm/v7",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0s",
+      "evidence": {
+        "container": "hivra-verify-yacd-3f1aws",
+        "hostPort": 4164,
+        "image": "ghcr.io/haishanh/yacd:master",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-yacd-3f1aws",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4164:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-yacd-3f1aws-data:/data",
+          "ghcr.io/haishanh/yacd:master"
+        ],
+        "pullStdout": "1978a0dc7: Verifying Checksum\nef41978a0dc7: Download complete\n579b34f0a95b: Pull complete\nef41978a0dc7: Pull complete\n017a71017aa3: Pull complete\n4f4fb700ef54: Pull complete\nca57042c4298: Verifying Checksum\n75d77577f7bd: Download complete\nca57042c4298: Download complete\nca57042c4298: Pull complete\n75d77577f7bd: Pull complete\nDigest: sha256:d0be1ad73940877ccc5778dd5633545ef8191a22689f4b3c11f134df21966f39\nStatus: Downloaded newer image for ghcr.io/haishanh/yacd:master\nghcr.io/haishanh/yacd:master\n",
+        "runStdout": "e880a381387b80ce1b0de5de1aadedf1063c7e09a7354278ff4035f28e265120",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0,
+          "attempts": 1
+        },
+        "memUsage": "12.81MiB / 7.747GiB",
+        "memBytes": 13432259
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-yacd-3f1aws",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 58554,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"shortcut icon\" href=\"yacd.ico\" />\n    <link rel=\"icon\" type=\"image/png\" sizes=\"64x64\" href=\"yacd-64.png\" />\n    <link rel=\"icon\" type=\"image/png\" sizes=\"128x128\" href=\"yacd-128.png\" />\n    <link rel=\"apple-touch-icon-precomposed\" href=\"apple-touch-icon-precomposed.png\" />\n    <meta name=\"apple-mobile-web-app-titl",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-6871850f.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 12.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 13432259,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -140,10 +140,14 @@ function describeToolInput(source: Record<string, unknown> | null, depth = 0): s
   for (const key of ["command", "cmd"]) {
     const value = source[key];
     if (typeof value === "string" && value.trim()) return prettyCommand(value);
-    if (Array.isArray(value) && value.every((part) => typeof part === "string")) return prettyCommand(value.join(" "));
+    if (Array.isArray(value) && value.length > 0 && value.every((part) => typeof part === "string")) {
+      const joined = prettyCommand(value.join(" "));
+      if (joined) return joined;
+    }
   }
-  if (Array.isArray(source.argv) && source.argv.every((part) => typeof part === "string")) {
-    return prettyCommand((source.argv as string[]).join(" "));
+  if (Array.isArray(source.argv) && source.argv.length > 0 && source.argv.every((part) => typeof part === "string")) {
+    const joined = prettyCommand((source.argv as string[]).join(" "));
+    if (joined) return joined;
   }
   for (const key of ["file_path", "path", "filePath", "pattern", "query", "url"]) {
     const value = source[key];
@@ -326,9 +330,16 @@ export function applyManagedSessionEvent(transcript: ManagedTranscript, event: M
       next = withRun(next, runId, (run) => ({ ...run, state: run.approvals.some((a) => a.state === "pending") ? "awaiting_approval" : "running" }));
       break;
     case "run.token_delta":
-      next = withRun(next, runId, (run) => d.isReasoning
-        ? { ...run, reasoning: (run.reasoning + String(d.text)).slice(-MAX_RUN_TEXT) }
-        : { ...run, text: (run.text + String(d.text)).slice(0, MAX_RUN_TEXT) });
+      // Only trim once the cap is passed: a delta is then a plain append,
+      // not a copy of the whole text on every token.
+      next = withRun(next, runId, (run) => {
+        if (d.isReasoning) {
+          const reasoning = run.reasoning + String(d.text);
+          return { ...run, reasoning: reasoning.length > MAX_RUN_TEXT ? reasoning.slice(-MAX_RUN_TEXT) : reasoning };
+        }
+        const text = run.text + String(d.text);
+        return { ...run, text: text.length > MAX_RUN_TEXT ? text.slice(0, MAX_RUN_TEXT) : text };
+      });
       break;
     case "run.tool_call_started": {
       const id = (d.toolCallId as string | null) ?? `${event.id}`;

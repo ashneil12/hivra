@@ -23,7 +23,7 @@ function setPointer(coarse: boolean) {
   });
 }
 
-function renderMenu(onClose = jest.fn(), onSelect = jest.fn()) {
+function renderMenu(onClose = jest.fn(), onSelect = jest.fn(), onPrefetch = jest.fn()) {
   const anchorRef = createRef<HTMLButtonElement>();
   const anchor = document.createElement("button");
   document.body.append(anchor);
@@ -31,9 +31,9 @@ function renderMenu(onClose = jest.fn(), onSelect = jest.fn()) {
   jest.spyOn(anchor, "getBoundingClientRect").mockReturnValue({ top: 40, bottom: 84, left: 8, right: 320, width: 312, height: 44 } as DOMRect);
   render(
     <AgentSwitcherMenu open agents={agents} selectedUid="x-two" loading={false} hermesError={null} hivraError={null}
-      anchorRef={anchorRef} onSelect={onSelect} onClose={onClose} onRetryHermes={jest.fn()} onRetryHivra={jest.fn()} />,
+      anchorRef={anchorRef} onSelect={onSelect} onPrefetch={onPrefetch} onClose={onClose} onRetryHermes={jest.fn()} onRetryHivra={jest.fn()} />,
   );
-  return { anchor, onClose, onSelect };
+  return { anchor, onClose, onSelect, onPrefetch };
 }
 
 describe("AgentSwitcherMenu on touch", () => {
@@ -72,8 +72,8 @@ describe("AgentSwitcherMenu on touch", () => {
     expect(dialog.style.getPropertyValue("--agent-menu-max-height")).toBe("420px");
     viewport.height = 380;
     act(() => listeners.resize());
-    // 380 visible - 84 anchor bottom - 4 offset - 8 margin.
-    expect(dialog.style.getPropertyValue("--agent-menu-max-height")).toBe("284px");
+    // 380 visible - 84 anchor bottom - 6 offset - 8 margin.
+    expect(dialog.style.getPropertyValue("--agent-menu-max-height")).toBe("282px");
   });
 
   it("closes when an iframe takes focus away from the page, without asking for focus back", async () => {
@@ -119,5 +119,20 @@ describe("AgentSwitcherMenu on touch", () => {
     expect(search).toHaveAttribute("autocorrect", "off");
     expect(search).toHaveAttribute("spellcheck", "false");
     expect(search).toHaveAttribute("enterkeyhint", "search");
+  });
+
+  it("calls onPrefetch on row hover and focus and closes when footer links are clicked", async () => {
+    setPointer(false);
+    const { onClose, onPrefetch } = renderMenu();
+    const first = await screen.findByRole("option", { name: /One/ });
+    fireEvent.mouseEnter(first);
+    expect(onPrefetch).toHaveBeenCalledWith(agents[0]);
+    const third = screen.getByRole("option", { name: /Three/ });
+    fireEvent.focus(third);
+    expect(onPrefetch).toHaveBeenCalledWith(agents[2]);
+
+    fireEvent.click(screen.getByRole("link", { name: "All agents and computers" }));
+    fireEvent.click(screen.getByRole("link", { name: "Launch an agent or computer" }));
+    expect(onClose).toHaveBeenCalledTimes(2);
   });
 });

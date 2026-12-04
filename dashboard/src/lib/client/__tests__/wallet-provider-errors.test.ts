@@ -1,4 +1,5 @@
 /** @jest-environment jsdom */
+import { flushPostHogQueue } from "@/lib/telemetry/posthog-client";
 import {
   describeMissingWalletEnvironment,
   describeWalletProviderError,
@@ -27,6 +28,7 @@ jest.mock("@/lib/client/logger", () => ({
 
 describe("wallet provider error handling", () => {
   beforeEach(() => {
+    flushPostHogQueue(posthog as never);
     jest.clearAllMocks();
   });
 

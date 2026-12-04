@@ -19,7 +19,6 @@ describe("Static copy safety", () => {
   it("does not publish stale waitlist or no-free-tier claims on registration surfaces", () => {
     const files = [
       path.join(__dirname, "..", "page.tsx"),
-      path.join(__dirname, "..", "compare", "[slug]", "page.tsx"),
       path.join(__dirname, "..", "..", "components", "landing", "home", "content.ts"),
       path.join(__dirname, "..", "..", "components", "landing", "home", "Hero.tsx"),
       path.join(__dirname, "..", "..", "components", "landing", "home", "Closing.tsx"),
@@ -85,7 +84,7 @@ describe("Static copy safety", () => {
     const layout = fs.readFileSync(path.join(__dirname, "..", "layout.tsx"), "utf8");
     const defaultTitle = layout.match(/default:\s*"([^"]+)"/)?.[1];
     expect(defaultTitle).toBe("Hivra | A computer for you and your agents");
-    const metadataBlock = layout.slice(layout.indexOf("export const metadata"), layout.indexOf("async function getRootLocale"));
+    const metadataBlock = layout.slice(layout.indexOf("export const metadata"), layout.indexOf("export default"));
     // Visible default titles, descriptions and image alt text (search keywords are not shown to people).
     const visibleCopy = [...metadataBlock.matchAll(/(?:title|default|description|alt):\s*"([^"]+)"/g)].map(match => match[1]);
     expect(visibleCopy.length).toBeGreaterThanOrEqual(6);

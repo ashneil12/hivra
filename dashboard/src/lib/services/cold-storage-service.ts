@@ -21,6 +21,16 @@
  */
 
 import {
+  backupEncryptionEnvPrefix,
+  buildAgeIdentityPrelude,
+  isAgeEncryptedPath,
+  resolveAgeIdentity,
+  resolveBackupEncryption,
+} from "@/lib/cold-storage/backup-encryption";
+import {
+  isColdArchiveUriForInstance,
+  isValidColdArchiveUri,
+  isValidColdTimestampCompact,
   manifestPathFromArchiveUri,
   parseColdStorageManifest,
 } from "@/lib/cold-storage/manifest";
@@ -38,6 +48,7 @@ import {
   type ProxmoxHostRoutingConfig,
 } from "./proxmox-instance-service";
 import { buildColdStorageScriptInstall } from "./cold-storage-host-scripts";
+import { buildRetentionArchiveTrashCommand, COLD_RETENTION_TRASH_RECEIPT } from "./cold-storage-delete-command";
 
 /**
  * EnvLike mirrors the loose shape proxmox-instance-service uses internally.
@@ -46,6 +57,16 @@ import { buildColdStorageScriptInstall } from "./cold-storage-host-scripts";
 type EnvLike = Record<string, string | undefined>;
 
 const LOG_PREFIX = "[cold-storage-service]";
+const RETENTION_ARCHIVE_PURGE = "retention_archive_purge";
+export const COLD_RESTORE_WRITER_EXITED = "HERMES_COLD_RESTORE_WRITER_EXITED";
+
+function coldStorageHostTimeout(transportTimeoutMs: number): string {
+  const transportSeconds = transportTimeoutMs / 1_000;
+  const killGraceSeconds = Math.min(5, transportSeconds / 4);
+  const commandSeconds = transportSeconds - 2 * killGraceSeconds;
+  // GNU timeout also stops descendants in the command's process group.
+  return `timeout --kill-after=${killGraceSeconds}s ${commandSeconds}s`;
+}
 
 // ──────────────────────────────────────────────────────────────────────────────
 // Public types
@@ -93,6 +114,8 @@ export type ColdArchiveResult =
       instanceId: string;
       /** When the source VM still exists but archive failed before destroy. */
       retryable: boolean;
+      /** True when the paused revert did not land: the row is still stuck in `archiving`. */
+      revertFailed?: boolean;
     };
 
 export type ColdRestoreResult =
@@ -125,6 +148,8 @@ export type ColdRestoreResult =
       message: string;
       instanceId: string;
       retryable: boolean;
+      /** True when the revert to the cold state did not land: the row is still stuck in `restoring`. */
+      revertFailed?: boolean;
       /** Populated for reason='health_pending': the live restored VM. */
       newVmid?: number;
       newPveHost?: string;
@@ -175,8 +200,11 @@ type HermesInstanceRow = {
   ipv4_address: string | null;
   resource_tier: string | null;
   lifecycle_state: string | null;
+  lifecycle_substate?: string | null;
+  last_lifecycle_transition_at?: string | null;
   status: string | null;
   subdomain: string | null;
+  gateway_url?: string | null;
   archive_uri: string | null;
   archived_at: string | null;
   archive_size_bytes: number | null;
@@ -193,8 +221,11 @@ const INSTANCE_COLUMNS = [
   "ipv4_address",
   "resource_tier",
   "lifecycle_state",
+  "lifecycle_substate",
+  "last_lifecycle_transition_at",
   "status",
   "subdomain",
+  "gateway_url",
   "archive_uri",
   "archived_at",
   "archive_size_bytes",
@@ -310,6 +341,8 @@ const DEFAULT_ARCHIVE_SCRIPT_TIMEOUT_MS = 15 * 60 * 1000;
 const DEFAULT_RESTORE_SCRIPT_TIMEOUT_MS = 660 * 1000;
 
 export type ArchiveInstanceOptions = {
+  /** Require the computer to still have been paused before this cutoff at claim time. */
+  pausedBefore?: string;
   /**
    * Upper bound on the archive host-script's wall-clock, in ms. The
    * archive-stopped-vms cron passes the time it has left before Vercel's
@@ -340,6 +373,19 @@ export async function archiveInstance(
 ): Promise<ColdArchiveResult> {
   const d = resolveDeps(deps);
 
+  // SEC-02: instanceId is interpolated into remote shell commands
+  // (archive-vm-cold.sh argv and the `ssh cold` manifest path). Reject a
+  // non-UUID id before it can reach either.
+  if (!INSTANCE_UUID_RE.test(instanceId)) {
+    return {
+      ok: false,
+      reason: "instance_not_archivable",
+      message: `Instance id ${JSON.stringify(instanceId)} is not a valid UUID; refusing to run remote commands.`,
+      instanceId,
+      retryable: false,
+    };
+  }
+
   // 1. preflight: instance exists, is paused, has a known vmid+host
   const row = await fetchInstance(supabase, instanceId);
   if (!row) {
@@ -351,20 +397,42 @@ export async function archiveInstance(
       retryable: false,
     };
   }
-  if (row.lifecycle_state !== "paused") {
+  if (row.lifecycle_state !== "paused" || row.paused_reason === "holder_idle") {
     return {
       ok: false,
       reason: "instance_not_archivable",
-      message: `Instance ${instanceId} is not paused (lifecycle_state=${row.lifecycle_state}).`,
+      message: `Instance ${instanceId} is ineligible for archive (lifecycle=${row.lifecycle_state}, pause=${row.paused_reason}).`,
       instanceId,
       retryable: false,
     };
   }
-  if (!row.proxmox_node || !row.proxmox_vmid) {
+  // SEC-02: proxmox_vmid is interpolated unquoted into archive-vm-cold.sh
+  // argv and the `qm destroy` line — it must be a real integer, not just
+  // truthy, or a malformed DB value becomes shell.
+  if (
+    !row.proxmox_node ||
+    typeof row.proxmox_vmid !== "number" ||
+    !Number.isSafeInteger(row.proxmox_vmid) ||
+    row.proxmox_vmid <= 0
+  ) {
     return {
       ok: false,
       reason: "instance_not_archivable",
-      message: `Instance ${instanceId} lacks proxmox routing fields.`,
+      message: `Instance ${instanceId} lacks valid proxmox routing fields.`,
+      instanceId,
+      retryable: false,
+    };
+  }
+
+  // Encryption switch on but unusable: refuse BEFORE the lock, the host script
+  // and the destroy. Never fall through to a plaintext upload. (The cron
+  // refuses earlier still; this guards every other caller.)
+  const encryptionCheck = resolveBackupEncryption(d.env);
+  if (encryptionCheck.enabled && !encryptionCheck.ok) {
+    return {
+      ok: false,
+      reason: "host_script_failed",
+      message: `Cold archive refused: ${encryptionCheck.error}`,
       instanceId,
       retryable: false,
     };
@@ -372,7 +440,7 @@ export async function archiveInstance(
 
   // 2. CAS: paused → archiving
   const lockedAt = d.now().toISOString();
-  const lockResult = await supabase
+  const lockQuery = supabase
     .from("hermes_instances")
     .update({
       lifecycle_state: "archiving",
@@ -381,7 +449,11 @@ export async function archiveInstance(
     })
     .eq("id", instanceId)
     .eq("lifecycle_state", "paused")
-    .is("deleted_at", null)
+    .is("lifecycle_substate", null)
+    .is("deleted_at", null);
+  const lockResult = await (options?.pausedBefore
+    ? lockQuery.lt("last_lifecycle_transition_at", options.pausedBefore)
+    : lockQuery)
     .select("id")
     .maybeSingle();
 
@@ -406,11 +478,10 @@ export async function archiveInstance(
     reason: ColdArchiveResult & { ok: false },
     extra?: { pausedReasonOverride?: string }
   ): Promise<ColdArchiveResult> => {
-    // Chain .select().maybeSingle() so callers (and tests) can observe the
-    // revert. If revert fails the row stays in `archiving` and ops must
-    // intervene — we surface that via the returned reason being marked
-    // non-retryable in extreme cases.
-    await supabase
+    // If the revert does not land (DB error, or the row is no longer in
+    // `archiving`) the row stays locked and ops must intervene: log it and
+    // flag the returned reason so the caller can report it.
+    const { data: revertedRow, error: revertError } = await supabase
       .from("hermes_instances")
       .update({
         lifecycle_state: "paused",
@@ -422,6 +493,16 @@ export async function archiveInstance(
       .eq("lifecycle_state", "archiving")
       .select("id")
       .maybeSingle();
+    if (revertError || !revertedRow) {
+      log.error("archive revert to paused did not land; row may be stuck in archiving", new Error("cold_archive_revert_failed"), {
+        source: "cold-storage-service",
+        failureType: "cold_archive_revert_failed",
+        instanceId,
+        originalReason: reason.reason,
+        redactedMessage: revertError?.message ?? "no row in archiving state",
+      });
+      return { ...reason, revertFailed: true };
+    }
     return reason;
   };
 
@@ -469,9 +550,11 @@ async function archiveInstanceAfterLock(
     1_000,
     options?.maxScriptTimeoutMs ?? DEFAULT_ARCHIVE_SCRIPT_TIMEOUT_MS
   );
+  // Only the public recipient is ever put on the command line.
+  const encryptionEnv = backupEncryptionEnvPrefix(resolveBackupEncryption(d.env));
   const scriptResult = await d.runHostScript(
     `${buildColdStorageScriptInstall("archive-vm-cold.sh")}
-/usr/local/sbin/archive-vm-cold.sh ${row.proxmox_vmid} ${shellQuote(instanceId)}`,
+${encryptionEnv}${coldStorageHostTimeout(scriptTimeoutMs)} /usr/local/sbin/archive-vm-cold.sh ${row.proxmox_vmid} ${shellQuote(instanceId)}`,
     hostEnv,
     { timeoutMs: scriptTimeoutMs }
   );
@@ -502,6 +585,30 @@ async function archiveInstanceAfterLock(
       retryable: true,
     });
   }
+  // SEC-02: host stdout is not trusted input. `tsCompact` lands in both the
+  // archive_uri written to the DB and the `ssh cold` manifest path below; a
+  // poisoned token (e.g. `ts=20260501T000000Z$(id)`) would inject into every
+  // later remote command that reads archive_uri back. sha256 is pinned to
+  // the canonical 64-hex form for the same reason. Fail closed before any
+  // of it is used.
+  if (!isValidColdTimestampCompact(tsCompact)) {
+    return revertToPaused({
+      ok: false,
+      reason: "manifest_verify_failed",
+      message: `archive-vm-cold.sh reported an unsafe ts token: ${JSON.stringify(tsCompact)}`,
+      instanceId,
+      retryable: false,
+    });
+  }
+  if (!/^[a-f0-9]{64}$/.test(archiveSha)) {
+    return revertToPaused({
+      ok: false,
+      reason: "manifest_verify_failed",
+      message: `archive-vm-cold.sh reported a malformed sha256 token.`,
+      instanceId,
+      retryable: false,
+    });
+  }
   if (iidFromScript !== instanceId) {
     return revertToPaused({
       ok: false,
@@ -523,10 +630,20 @@ async function archiveInstanceAfterLock(
   }
 
   // 5. Independently re-fetch the manifest from Storage Box (I3).
-  const archiveUri = `free/${instanceId}/data-${tsCompact}.tar.zst`;
+  const encryptedByScript = tokens.get("enc") === "age";
+  if (tokens.has("enc") && !encryptedByScript) {
+    return revertToPaused({
+      ok: false,
+      reason: "manifest_verify_failed",
+      message: `archive-vm-cold.sh reported an unknown enc token: ${JSON.stringify(tokens.get("enc"))}`,
+      instanceId,
+      retryable: false,
+    });
+  }
+  const archiveUri = `free/${instanceId}/data-${tsCompact}.tar.zst${encryptedByScript ? ".age" : ""}`;
   const manifestPath = `meta/${instanceId}/${tsCompact}.json`;
   const manifestFetch = await d.runHostScript(
-    `ssh cold "cat ${manifestPath}"`,
+    `ssh cold "cat ${shellQuote(manifestPath)}"`,
     hostEnv,
     { timeoutMs: 30_000 }
   );
@@ -557,6 +674,27 @@ async function archiveInstanceAfterLock(
     });
   }
 
+  // The manifest must agree with the script about encryption, and a switch that
+  // is on must have produced an encrypted archive: never record (and then
+  // destroy the VM behind) a plaintext archive while encryption is required.
+  if ((parsedManifest.encryption === "age") !== encryptedByScript) {
+    return revertToPaused({
+      ok: false,
+      reason: "manifest_verify_failed",
+      message: `Encryption mismatch: script enc=${encryptedByScript ? "age" : "none"} manifest encryption=${parsedManifest.encryption ?? "none"}`,
+      instanceId,
+      retryable: false,
+    });
+  }
+  if (resolveBackupEncryption(d.env).enabled && !encryptedByScript) {
+    return revertToPaused({
+      ok: false,
+      reason: "manifest_verify_failed",
+      message: `HERMES_BACKUP_ENCRYPTION is on but the archive was produced unencrypted; refusing to record it.`,
+      instanceId,
+      retryable: false,
+    });
+  }
   if (parsedManifest.archiveSha256 !== archiveSha) {
     return revertToPaused({
       ok: false,
@@ -741,6 +879,12 @@ export type RestoreInstanceOptions = {
    * pick the right tier value from tier-specs.ts themselves.
    */
   cpuLimit?: number;
+  /** Persisted VM memory for the paid size, rather than the template default. */
+  ramLimitMb?: number;
+  /** Public FQDN (e.g. <id>.agents.hermesos.cloud) for config.infrastructure.gatewayHost. */
+  gatewayHost?: string | null;
+  /** Optional hook executed after the VM restores and BEFORE transitioning DB to active. */
+  beforeActiveTransition?: (coords: { newVmid: number; newPveHost: string; newIpv4: string }) => Promise<void>;
   /**
    * Ceiling for the restore-vm-cold.sh host script, in ms. Mirrors
    * ArchiveInstanceOptions.maxScriptTimeoutMs and exists for the same reason:
@@ -791,9 +935,10 @@ export async function restoreInstance(
     !!row.archive_sha256 &&
     row.proxmox_vmid == null;
   if (
-    row.lifecycle_state !== "cold_archived" &&
-    row.lifecycle_state !== "pending_deletion" &&
-    !isFailedButRestorable
+    row.lifecycle_substate != null ||
+    (row.lifecycle_state !== "cold_archived" &&
+      row.lifecycle_state !== "pending_deletion" &&
+      !isFailedButRestorable)
   ) {
     return {
       ok: false,
@@ -812,6 +957,19 @@ export async function restoreInstance(
       retryable: false,
     };
   }
+  // SEC-02: archive_uri is DB-stored host output and instanceId lands in
+  // restore-vm-cold.sh argv — both must pass path-safety validation before
+  // the remote command is built. Fails before the CAS lock: nothing held,
+  // nothing to revert.
+  if (!INSTANCE_UUID_RE.test(instanceId) || !isColdArchiveUriForInstance(row.archive_uri, instanceId)) {
+    return {
+      ok: false,
+      reason: "missing_archive_metadata",
+      message: `Instance ${instanceId} archive identity failed path-safety validation (archive_uri=${JSON.stringify(row.archive_uri)}); refusing to build the restore command.`,
+      instanceId,
+      retryable: false,
+    };
+  }
 
   // CAS: cold_archived | pending_deletion → restoring
   const lockedAt = d.now().toISOString();
@@ -825,6 +983,9 @@ export async function restoreInstance(
     })
     .eq("id", instanceId)
     .eq("lifecycle_state", previousState)
+    .eq("archive_uri", row.archive_uri)
+    .eq("archive_sha256", row.archive_sha256)
+    .is("lifecycle_substate", null)
     .is("deleted_at", null)
     .select("id")
     .maybeSingle();
@@ -847,7 +1008,7 @@ export async function restoreInstance(
   const revertToCold = async (
     reason: ColdRestoreResult & { ok: false }
   ): Promise<ColdRestoreResult> => {
-    await supabase
+    const { data: revertedRow, error: revertError } = await supabase
       .from("hermes_instances")
       .update({
         lifecycle_state: previousState,
@@ -858,12 +1019,20 @@ export async function restoreInstance(
       .eq("lifecycle_state", "restoring")
       .select("id")
       .maybeSingle();
+    if (revertError || !revertedRow) {
+      log.error("restore revert did not land; row may be stuck in restoring", new Error("cold_restore_revert_failed"), {
+        source: "cold-storage-service",
+        failureType: "cold_restore_revert_failed",
+        instanceId,
+        originalReason: reason.reason,
+        redactedMessage: revertError?.message ?? "no row in restoring state",
+      });
+      return { ...reason, revertFailed: true };
+    }
     return reason;
   };
 
-  // Belt-and-braces: anything thrown synchronously between CAS and the
-  // final active transition (e.g. resolveProxmoxHostEnv throwing on
-  // misconfigured destination env) must still release the lock.
+  let hostDispatchAttempted = false;
   try {
     return await restoreInstanceAfterLock(
       supabase,
@@ -871,18 +1040,18 @@ export async function restoreInstance(
       d,
       instanceId,
       options,
-      revertToCold
+      revertToCold,
+      () => { hostDispatchAttempted = true; }
     );
   } catch (err) {
-    return revertToCold({
+    const failure = {
       ok: false,
       reason: "host_script_failed",
-      message: `restoreInstance threw after lock acquired (row was reverted to ${previousState}): ${
-        err instanceof Error ? err.message : String(err)
-      }`,
+      message: `Restore failed after acquiring the claim: ${err instanceof Error ? err.message : String(err)}`,
       instanceId,
       retryable: true,
-    });
+    } satisfies ColdRestoreResult;
+    return hostDispatchAttempted ? holdUnverifiedRestore(failure, options) : revertToCold(failure);
   }
 }
 
@@ -922,18 +1091,29 @@ export function buildRestoreCloneTeardownScript(
   }
   if (!INSTANCE_UUID_RE.test(instanceId)) return null;
   const expect = `hermes-${instanceId}`;
-  return `set -uo pipefail
+  return `set -euo pipefail
 vmid=${vmid}
 expect='${expect}'
-name=$(qm config "$vmid" 2>/dev/null | awk -F': ' '/^name:/{print $2; exit}')
-if [ -z "\${name:-}" ]; then echo "TEARDOWN_SKIP_ABSENT $vmid"; exit 0; fi
+inventory=$(qm list)
+[ "$(awk 'NR==1{print $1}' <<< "$inventory")" = VMID ]
+if ! awk -v id="$vmid" 'NR>1 && $1==id { found=1 } END { exit !found }' <<< "$inventory"; then
+  echo "TEARDOWN_SKIP_ABSENT $vmid"
+  exit 0
+fi
+name=$(qm config "$vmid" | awk -F': ' '/^name:/ && !found { print $2; found=1 }')
+if [ -z "$name" ]; then echo "TEARDOWN_FAIL $vmid"; exit 1; fi
 if [ "$name" != "$expect" ]; then echo "TEARDOWN_SKIP_NAME $vmid $name"; exit 0; fi
 qm stop "$vmid" --timeout 25 >/dev/null 2>&1 || true
 if qm destroy "$vmid" --purge 1 --destroy-unreferenced-disks 1 >/dev/null 2>&1; then
-  echo "TEARDOWN_OK $vmid"
-else
-  echo "TEARDOWN_FAIL $vmid"
+  inventory=$(qm list)
+  [ "$(awk 'NR==1{print $1}' <<< "$inventory")" = VMID ]
+  if ! awk -v id="$vmid" 'NR>1 && $1==id { found=1 } END { exit !found }' <<< "$inventory"; then
+    echo "TEARDOWN_OK $vmid"
+    exit 0
+  fi
 fi
+echo "TEARDOWN_FAIL $vmid"
+exit 1
 `;
 }
 
@@ -963,8 +1143,7 @@ export function restoreScriptRefusedPreexistingVmid(result: {
  * cold_archived — so the next Start leaks ANOTHER clone (fixturecase20 accumulated
  * 4; fixturecase11 was still leaking the morning of 2026-07-07).
  *
- * Never throws; a failed teardown is logged and left for the flag-gated
- * orphan sweep to flag.
+ * Only positive teardown evidence permits releasing the restore claim.
  */
 async function teardownFailedRestoreCloneBestEffort(
   d: Required<Pick<ColdStorageDeps, "runHostScript" | "now" | "env">>,
@@ -973,7 +1152,7 @@ async function teardownFailedRestoreCloneBestEffort(
   options: RestoreInstanceOptions,
   scriptResult: { stdout?: string; stderr?: string },
   failureReason: string
-): Promise<void> {
+): Promise<boolean> {
   try {
     if (restoreScriptRefusedPreexistingVmid(scriptResult)) {
       log.warn("restore teardown skipped: destination VMID pre-existed this attempt", {
@@ -983,7 +1162,7 @@ async function teardownFailedRestoreCloneBestEffort(
         vmid: options.destinationVmid,
         failureType: "restore_clone_teardown_skipped_preexisting",
       });
-      return;
+      return true;
     }
     const script = buildRestoreCloneTeardownScript(options.destinationVmid, instanceId);
     if (!script) {
@@ -994,7 +1173,7 @@ async function teardownFailedRestoreCloneBestEffort(
         vmid: options.destinationVmid,
         failureType: "restore_clone_teardown_refused",
       });
-      return;
+      return false;
     }
     const result = await d.runHostScript(script, destHostEnv, { timeoutMs: 90_000 });
     const outcomeLine =
@@ -1012,6 +1191,10 @@ async function teardownFailedRestoreCloneBestEffort(
       outcome: outcomeLine,
       failureType: "restore_clone_teardown_ran",
     });
+    return result.ok && (
+      outcomeLine === `TEARDOWN_OK ${options.destinationVmid}`
+      || outcomeLine === `TEARDOWN_SKIP_ABSENT ${options.destinationVmid}`
+    );
   } catch (err) {
     log.warn("restore failure-path clone teardown threw (leftover clone left for the orphan sweep)", {
       source: "cold-storage-service",
@@ -1021,7 +1204,28 @@ async function teardownFailedRestoreCloneBestEffort(
       failureType: "restore_clone_teardown_threw",
       error: err instanceof Error ? err.message : String(err),
     });
+    return false;
   }
+}
+
+function holdUnverifiedRestore(
+  failure: ColdRestoreResult & { ok: false },
+  options: RestoreInstanceOptions,
+): ColdRestoreResult {
+  log.warn("Restore process exit or clone removal is unverified. The restore claim remains held.", {
+    source: "cold-storage-service",
+    failureType: "cold_restore_host_unverified",
+    instanceId: failure.instanceId,
+    reason: failure.reason,
+    destinationHost: options.destinationHostSlug,
+    destinationVmid: options.destinationVmid,
+  });
+  return {
+    ...failure,
+    message: `${failure.message} Support must verify the restore host before this computer can be restored or deleted.`,
+    retryable: false,
+    revertFailed: true,
+  };
 }
 
 async function restoreInstanceAfterLock(
@@ -1030,13 +1234,40 @@ async function restoreInstanceAfterLock(
   d: Required<Pick<ColdStorageDeps, "runHostScript" | "now" | "env">>,
   instanceId: string,
   options: RestoreInstanceOptions,
-  revertToCold: (reason: ColdRestoreResult & { ok: false }) => Promise<ColdRestoreResult>
+  revertToCold: (reason: ColdRestoreResult & { ok: false }) => Promise<ColdRestoreResult>,
+  markHostDispatched: () => void,
 ): Promise<ColdRestoreResult> {
-  if (!row.archive_uri || !row.archive_sha256) {
+  if (
+    !row.archive_uri ||
+    !row.archive_sha256 ||
+    !INSTANCE_UUID_RE.test(instanceId) ||
+    !isValidColdArchiveUri(row.archive_uri)
+  ) {
     return revertToCold({
       ok: false,
       reason: "missing_archive_metadata",
-      message: `Instance ${instanceId} archive metadata vanished after lock acquisition.`,
+      message: `Instance ${instanceId} archive metadata missing or failed path-safety validation after lock acquisition.`,
+      instanceId,
+      retryable: false,
+    });
+  }
+  // SEC-02: every positional arg below lands in a remote shell command line.
+  // Caller-supplied destination numerics are type-checked, not trusted —
+  // pin them to real numbers before they are stringified into argv.
+  if (
+    !Number.isSafeInteger(options.destinationVmid) ||
+    options.destinationVmid <= 0 ||
+    !Number.isSafeInteger(options.templateVmid) ||
+    options.templateVmid <= 0 ||
+    !Number.isSafeInteger(options.targetDiskGb ?? 30) ||
+    !Number.isFinite(options.cpuLimit ?? 0.5) ||
+    !Number.isSafeInteger(options.ramLimitMb ?? 4096) ||
+    (options.ramLimitMb ?? 4096) <= 0
+  ) {
+    return revertToCold({
+      ok: false,
+      reason: "host_script_failed",
+      message: `restore options failed numeric validation (destinationVmid=${options.destinationVmid} templateVmid=${options.templateVmid} targetDiskGb=${options.targetDiskGb} cpuLimit=${options.cpuLimit}).`,
       instanceId,
       retryable: false,
     });
@@ -1046,27 +1277,82 @@ async function restoreInstanceAfterLock(
     d.env
   );
 
+  // An age-encrypted archive needs the secret identity. Fail BEFORE touching the
+  // host when it is missing: nothing is cloned, nothing is deleted, the row
+  // reverts to cold_archived with a clear reason.
+  let identityPrelude = "";
+  if (isAgeEncryptedPath(row.archive_uri)) {
+    const identity = resolveAgeIdentity(d.env);
+    if (!identity.present) {
+      return revertToCold({
+        ok: false,
+        reason: "host_script_failed",
+        message: `Cannot restore ${row.archive_uri}: ${identity.error}`,
+        instanceId,
+        retryable: false,
+      });
+    }
+    // Inside the script sent over SSH stdin (quoted heredoc -> 0600 mktemp file
+    // -> EXIT trap), never in argv or env on a command line.
+    identityPrelude = `${buildAgeIdentityPrelude(identity.identity)}\n`;
+  }
+
+  const scriptTimeoutMs = Math.max(1_000, options.maxScriptTimeoutMs ?? DEFAULT_RESTORE_SCRIPT_TIMEOUT_MS);
   const cmd = [
     // Reinstall from this deploy's embedded copy first — the host may still be
     // carrying a hand-copied version from an earlier release.
-    `${buildColdStorageScriptInstall("restore-vm-cold.sh")}\n/usr/local/sbin/restore-vm-cold.sh`,
-    instanceId,
-    row.archive_uri,
-    row.archive_sha256,
+    `${identityPrelude}${buildColdStorageScriptInstall("restore-vm-cold.sh")}\n${coldStorageHostTimeout(scriptTimeoutMs)} /usr/local/sbin/restore-vm-cold.sh`,
+    shellQuote(instanceId),
+    shellQuote(row.archive_uri),
+    shellQuote(row.archive_sha256),
     String(options.destinationVmid),
-    options.destinationIp,
-    options.destinationGateway,
+    shellQuote(options.destinationIp),
+    shellQuote(options.destinationGateway),
     String(options.templateVmid),
     String(options.targetDiskGb ?? 30),
     String(options.cpuLimit ?? 0.5),
+    String(options.ramLimitMb ?? 4096),
   ].join(" ");
 
-  const scriptResult = await d.runHostScript(cmd, destHostEnv, {
-    timeoutMs: Math.max(
-      1_000,
-      options.maxScriptTimeoutMs ?? DEFAULT_RESTORE_SCRIPT_TIMEOUT_MS
-    ),
-  });
+  const reportedCommand = [
+    "(", cmd, ")", "restore_status=$?",
+    `echo ${COLD_RESTORE_WRITER_EXITED} "$restore_status"`, 'exit "$restore_status"',
+  ].join("\n");
+  markHostDispatched();
+  const scriptResult = await d.runHostScript(reportedCommand, destHostEnv, { timeoutMs: scriptTimeoutMs });
+  const receiptPrefix = `${COLD_RESTORE_WRITER_EXITED} `;
+  const exitReceipt = scriptResult.stdout.split(/\r?\n/)
+    .find((line) => line.startsWith(receiptPrefix))
+    ?.slice(receiptPrefix.length);
+  const normalExit = exitReceipt !== undefined && /^\d+$/.test(exitReceipt) && Number(exitReceipt) < 124;
+  // A timed-out or signalled client process can leave a detached Proxmox task.
+  // Do not race that task with teardown even if the shell printed an exit code.
+  if (!scriptResult.ok && !normalExit) {
+    // "connect"/"ready" are the documented pre-dispatch stages: the handshake
+    // or the channel open failed, so the writer provably never ran — the
+    // missing receipt is explained, no clone exists, and no teardown is owed.
+    // The claim reverts to cold_archived so the row retries cleanly. Only a
+    // command-stage (or stage-less) failure leaves dispatch ambiguous enough
+    // to hold the claim for manual verification.
+    if (scriptResult.stage === "connect" || scriptResult.stage === "ready") {
+      return revertToCold({
+        ok: false,
+        reason: "host_script_failed",
+        message: `Restore writer never dispatched on ${options.destinationHostSlug} (SSH stage "${scriptResult.stage}"): ${
+          scriptResult.error ?? scriptResult.stderr ?? "unknown error"
+        }`,
+        instanceId,
+        retryable: true,
+      });
+    }
+    return holdUnverifiedRestore({
+      ok: false,
+      reason: "host_script_failed",
+      message: "Restore ended without confirmation that the host work finished.",
+      instanceId,
+      retryable: false,
+    }, options);
+  }
 
   // Parse the RESULT line FIRST — restore-vm-cold.sh emits it on BOTH the
   // success path (exit 0, status=ok) AND the health-pending path (exit 5,
@@ -1085,23 +1371,20 @@ async function restoreInstanceAfterLock(
   const hasValidCoords = Boolean(newVmidStr && newIp && newHost);
   const isHealthPending = status === "health_pending" && hasValidCoords;
 
-  // Every failure branch below reverts the row to cold — so the clone this
-  // attempt may have created MUST be torn down first, or it leaks as a
-  // running onboot=1 VM that nothing else can see (the row's proxmox_vmid is
-  // NULL; orphan detection keys off rows that point at vmids). The teardown
-  // is guarded (exact `hermes-<instanceId>` name re-check at run time, tenant
-  // VMID range only, skipped entirely when the script's preflight refused a
-  // pre-existing VMID) and best-effort. health_pending is NOT a failure and
-  // never tears down — its live VM is parked for the recovery sweep.
+  // A failed restore may leave a clone. Keep the lifecycle claim unless its
+  // removal was confirmed. A health_pending VM continues through recovery.
+  async function failRestore(failure: ColdRestoreResult & { ok: false }): Promise<ColdRestoreResult> {
+    const removed = await teardownFailedRestoreCloneBestEffort(
+      d, destHostEnv, instanceId, options, scriptResult, failure.reason,
+    );
+    return removed ? revertToCold(failure) : holdUnverifiedRestore(failure, options);
+  }
 
   // Generic host-script failure (no parseable RESULT, or a non-health_pending
   // non-zero exit). health_pending is handled distinctly below — it is NOT a
   // failure, so it must not hit this revert.
   if (!scriptResult.ok && !isHealthPending) {
-    await teardownFailedRestoreCloneBestEffort(
-      d, destHostEnv, instanceId, options, scriptResult, "host_script_failed"
-    );
-    return revertToCold({
+    return failRestore({
       ok: false,
       reason: "host_script_failed",
       message: `restore-vm-cold.sh failed on ${options.destinationHostSlug}: ${
@@ -1113,10 +1396,7 @@ async function restoreInstanceAfterLock(
   }
 
   if (!isHealthPending && (status !== "ok" || !hasValidCoords)) {
-    await teardownFailedRestoreCloneBestEffort(
-      d, destHostEnv, instanceId, options, scriptResult, "result_parse_failed"
-    );
-    return revertToCold({
+    return failRestore({
       ok: false,
       reason: "result_parse_failed",
       message: `restore-vm-cold.sh did not report status=ok; stdout tail: ${scriptResult.stdout.slice(-400)}`,
@@ -1125,10 +1405,7 @@ async function restoreInstanceAfterLock(
     });
   }
   if (reportedInstanceId && reportedInstanceId !== instanceId) {
-    await teardownFailedRestoreCloneBestEffort(
-      d, destHostEnv, instanceId, options, scriptResult, "instance_id_mismatch"
-    );
-    return revertToCold({
+    return failRestore({
       ok: false,
       reason: "result_parse_failed",
       message: `Restore reported instance=${reportedInstanceId} but expected ${instanceId}`,
@@ -1139,10 +1416,7 @@ async function restoreInstanceAfterLock(
 
   const newVmid = Number.parseInt(newVmidStr!, 10);
   if (!Number.isInteger(newVmid) || newVmid <= 0) {
-    await teardownFailedRestoreCloneBestEffort(
-      d, destHostEnv, instanceId, options, scriptResult, "invalid_vmid"
-    );
-    return revertToCold({
+    return failRestore({
       ok: false,
       reason: "result_parse_failed",
       message: `Restore reported non-positive vmid=${newVmidStr}`,
@@ -1161,18 +1435,25 @@ async function restoreInstanceAfterLock(
   // ORIGINAL VMID on the ORIGINAL host. After archive that VMID was
   // destroyed and may have been recycled to a different tenant, so the
   // cross-tenant footgun PR #94 (b254d680) was meant to close stays open.
-  // Reconstruct gatewayHost + host-env routing from the restore target. The
-  // infra block was stripped at reclaim (stripProxmoxInfrastructure), so the
-  // spread above is empty — without these fields the restored row has no
-  // gatewayHost, getProxmoxInfrastructure() returns null, and applyLiveUpdate()
-  // reports "No host attached", leaving the instance un-updatable after a
-  // pause→restore cycle. destinationGateway arrives as a URL.
+  // destinationGateway is the private network router, not the public agent
+  // hostname. Reclaim can strip infrastructure, so read the durable public URL
+  // first and retain the prior public hostname as a fallback.
   const restoredGatewayHost = (() => {
-    try {
-      return new URL(options.destinationGateway).host || undefined;
-    } catch {
-      return options.destinationGateway || undefined;
+    const explicit = options.gatewayHost?.trim();
+    if (explicit) return explicit;
+    if (row.gateway_url) {
+      try {
+        const host = new URL(row.gateway_url).host;
+        if (host) return host;
+      } catch {
+        // fall through
+      }
     }
+    try {
+      if (row.gateway_url) return new URL(row.gateway_url).hostname || undefined;
+    } catch { /* Fall back to the previously recorded public route. */ }
+    const prior = row.config?.infrastructure as Record<string, unknown> | undefined;
+    return typeof prior?.gatewayHost === "string" ? prior.gatewayHost : undefined;
   })();
   const newInfra = {
     ...(row.config?.infrastructure as Record<string, unknown> | undefined ?? {}),
@@ -1240,6 +1521,14 @@ async function restoreInstanceAfterLock(
       newPveHost: newHost,
       newIpv4: newIp,
     };
+  }
+
+  if (options.beforeActiveTransition) {
+    await options.beforeActiveTransition({
+      newVmid,
+      newPveHost: newHost!,
+      newIpv4: newIp!,
+    });
   }
 
   const transition = await supabase
@@ -1339,6 +1628,19 @@ export async function verifyArchiveIntegrity(
       expectedSha256: row.archive_sha256 ?? "",
     };
   }
+  // SEC-02: archive_uri is DB-stored host output and is interpolated into
+  // the `ssh cold` / rsync commands below. A tampered value must be refused
+  // before any remote command is constructed — never quoted-and-hoped.
+  if (!INSTANCE_UUID_RE.test(instanceId) || !isValidColdArchiveUri(row.archive_uri)) {
+    return {
+      ok: false,
+      reason: "missing_archive_metadata",
+      message: `Instance ${instanceId} archive_uri failed path-safety validation: ${JSON.stringify(row.archive_uri)}`,
+      instanceId,
+      archiveUri: row.archive_uri ?? "",
+      expectedSha256: row.archive_sha256 ?? "",
+    };
+  }
 
   const hostSlug =
     options.hostSlug ??
@@ -1367,7 +1669,7 @@ export async function verifyArchiveIntegrity(
     };
   }
   const manifestResult = await d.runHostScript(
-    `ssh cold "cat ${manifestPath}/$(ssh cold 'ls ${manifestPath} 2>/dev/null' | tail -1)" 2>/dev/null || ssh cold "cat ${manifestPath}"`,
+    `ssh cold "cat ${shellQuote(manifestPath)}/$(ssh cold 'ls ${manifestPath} 2>/dev/null' | tail -1)" 2>/dev/null || ssh cold "cat ${shellQuote(manifestPath)}"`,
     env,
     { timeoutMs: 30_000 }
   );
@@ -1423,8 +1725,14 @@ export async function verifyArchiveIntegrity(
     // Slice verify: peek the first 1 MB through zstd's stream decoder. If
     // the archive header is intact and zstd can decode anything, it's a real
     // archive — not a truncated upload. Full SHA verify is the `full` mode.
+    // An encrypted archive cannot be zstd-decoded without the secret key, so its
+    // slice probe checks the age header (a truncated or replaced file fails it);
+    // the full sha256 of the stored file is the real integrity check.
+    const sliceCommand = isAgeEncryptedPath(row.archive_uri)
+      ? `[ "$(ssh cold "head -c 21 ${shellQuote(row.archive_uri)}")" = "age-encryption.org/v1" ] && echo OK`
+      : `ssh cold "head -c 1048576 ${shellQuote(row.archive_uri)}" | zstd -dc --long=27 2>/dev/null | head -c 1024 >/dev/null && echo OK`;
     const sliceResult = await d.runHostScript(
-      `ssh cold "head -c 1048576 ${row.archive_uri}" | zstd -dc --long=27 2>/dev/null | head -c 1024 >/dev/null && echo OK`,
+      sliceCommand,
       env,
       { timeoutMs: 60_000 }
     );
@@ -1451,7 +1759,7 @@ export async function verifyArchiveIntegrity(
 
   // Full verify: download to PVE host, sha256sum, compare.
   const fullResult = await d.runHostScript(
-    `set -e; T=$(mktemp); rsync -a -e ssh cold:${row.archive_uri} "$T"; FULL_SHA=$(sha256sum "$T" | awk '{print $1}'); SIZE=$(stat -c %s "$T"); rm -f "$T"; echo "VERIFY sha=$FULL_SHA size=$SIZE"`,
+    `set -e; T=$(mktemp); rsync -a -e ssh cold:${shellQuote(row.archive_uri)} "$T"; FULL_SHA=$(sha256sum "$T" | awk '{print $1}'); SIZE=$(stat -c %s "$T"); rm -f "$T"; echo "VERIFY sha=$FULL_SHA size=$SIZE"`,
     env,
     { timeoutMs: 10 * 60 * 1000 }
   );
@@ -1547,6 +1855,28 @@ export async function purgeArchive(
       instanceId,
     };
   }
+  // SEC-02: archive_uri is DB-stored host output. Its parent path is
+  // interpolated into the `ssh cold` rm/mv command below — a tampered value
+  // (e.g. `data-x$(id).tar.zst`) would execute on the Storage Box. Refuse
+  // before any remote command is constructed.
+  if (!INSTANCE_UUID_RE.test(instanceId) || !isColdArchiveUriForInstance(row.archive_uri, instanceId)) {
+    return {
+      ok: false,
+      reason: "missing_archive_metadata",
+      message: `Instance ${instanceId} archive_uri failed path-safety validation: ${JSON.stringify(row.archive_uri)}`,
+      instanceId,
+    };
+  }
+
+  const resuming = row.lifecycle_substate === RETENTION_ARCHIVE_PURGE;
+  if (row.lifecycle_state !== "pending_deletion" || (!resuming && row.lifecycle_substate != null)) {
+    return {
+      ok: false,
+      reason: "db_update_failed",
+      message: "Instance is no longer available for scheduled archive purging.",
+      instanceId,
+    };
+  }
 
   const hostSlug =
     options.hostSlug ??
@@ -1559,20 +1889,47 @@ export async function purgeArchive(
 
   const env = resolveProxmoxHostEnv(hostRoutingForSlug(hostSlug), d.env);
 
-  const ts = d.now().toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
+  const claimAt = resuming ? row.last_lifecycle_transition_at : d.now().toISOString();
+  if (!claimAt || !Number.isFinite(Date.parse(claimAt))) {
+    return { ok: false, reason: "db_update_failed", message: "Invalid archive purge claim timestamp.", instanceId };
+  }
+  if (!resuming) {
+    // Share a compare-and-set boundary with owner deletion and restore. A cron
+    // candidate selected before either operation cannot move its files to trash.
+    const claim = await supabase
+      .from("hermes_instances")
+      .update({ lifecycle_substate: RETENTION_ARCHIVE_PURGE, last_lifecycle_transition_at: claimAt })
+      .eq("id", instanceId)
+      .eq("lifecycle_state", "pending_deletion")
+      .is("lifecycle_substate", null)
+      .is("deleted_at", null)
+      .eq("archive_uri", row.archive_uri)
+      .select("id")
+      .maybeSingle();
+    if (claim.error || !claim.data) {
+      return {
+        ok: false,
+        reason: "db_update_failed",
+        message: `Scheduled archive purge could not claim the instance: ${claim.error?.message ?? "state changed"}`,
+        instanceId,
+      };
+    }
+  }
+
+  const ts = new Date(claimAt).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
   const trashUri = `trash/${instanceId}-${ts}`;
 
   const dataPathParent = row.archive_uri.replace(/\/[^/]+$/, "");
   const remoteCmd = options.skipTrash
-    ? `ssh cold "rm -rf ${dataPathParent} meta/${instanceId}"`
-    : `ssh cold "mkdir -p ${trashUri} && mv ${dataPathParent} ${trashUri}/data && (mv meta/${instanceId} ${trashUri}/meta || true)"`;
+    ? `ssh -n -o BatchMode=yes -o StrictHostKeyChecking=yes cold "rm -rf ${shellQuote(dataPathParent)} ${shellQuote(`meta/${instanceId}`)}"`
+    : buildRetentionArchiveTrashCommand(instanceId, row.archive_uri, ts);
 
   const result = await d.runHostScript(remoteCmd, env, { timeoutMs: 60_000 });
-  if (!result.ok) {
+  if (!result.ok || (!options.skipTrash && !result.stdout.split(/\r?\n/).includes(COLD_RETENTION_TRASH_RECEIPT))) {
     return {
       ok: false,
       reason: "host_script_failed",
-      message: `purge command failed: ${result.error ?? result.stderr}`,
+      message: `purge command failed: ${result.error || result.stderr || "storage host did not confirm trash move"}`,
       instanceId,
     };
   }
@@ -1581,6 +1938,7 @@ export async function purgeArchive(
   const transition = await supabase
     .from("hermes_instances")
     .update({
+      status: "deleted",
       lifecycle_state: "deleted",
       lifecycle_substate: null,
       deleted_at: purgedAt,
@@ -1588,6 +1946,11 @@ export async function purgeArchive(
       last_lifecycle_transition_at: purgedAt,
     })
     .eq("id", instanceId)
+    .eq("lifecycle_state", "pending_deletion")
+    .eq("lifecycle_substate", RETENTION_ARCHIVE_PURGE)
+    .eq("last_lifecycle_transition_at", claimAt)
+    .eq("archive_uri", row.archive_uri)
+    .is("deleted_at", null)
     .select("id")
     .maybeSingle();
 
@@ -1610,6 +1973,8 @@ export async function purgeArchive(
 
 // Re-exports for callers that only want the public surface from one place.
 export {
+  isValidColdArchiveUri,
+  isValidColdTimestampCompact,
   manifestPathFromArchiveUri,
   parseColdStorageManifest,
 } from "@/lib/cold-storage/manifest";

@@ -1,0 +1,145 @@
+{
+  "slug": "aurora",
+  "checkedAt": "2026-12-03T08:55:13.752Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "askides/aurora is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "askides/aurora",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/askides/aurora:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/askides/aurora:latest",
+        "digest": "sha256:8da766eebb748c1b26001fab81d646f90250bed9406d04aa68a2fe519dc4ad76",
+        "platforms": [
+          "linux/arm64",
+          "unknown/unknown",
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4.1s",
+      "evidence": {
+        "container": "hivra-verify-aurora-pv6s53",
+        "hostPort": 4290,
+        "image": "ghcr.io/askides/aurora:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-aurora-pv6s53",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4290:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-aurora-pv6s53-data:/data",
+          "ghcr.io/askides/aurora:latest"
+        ],
+        "pullStdout": "ownload complete\nb05773cc67e1: Pull complete\n2b8c8ae4a685: Pull complete\n5e275a5205a0: Pull complete\n648f446a4986: Pull complete\nccded6ed2c59: Pull complete\n4f4fb700ef54: Pull complete\n6811abca566f: Pull complete\nc336996b114c: Pull complete\n5b4e2c8d81d5: Pull complete\ndaf2e69b7a87: Pull complete\nf785665118a4: Pull complete\nDigest: sha256:8da766eebb748c1b26001fab81d646f90250bed9406d04aa68a2fe519dc4ad76\nStatus: Downloaded newer image for ghcr.io/askides/aurora:latest\nghcr.io/askides/aurora:latest\n",
+        "runStdout": "4c9c3020d1b1afe6b0619cb07c81c2b0d4821c600d34e9ff37b0a1d9bee43a58",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4.1,
+          "attempts": 3
+        },
+        "memUsage": "120.9MiB / 7.747GiB",
+        "memBytes": 126772838
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-aurora-pv6s53",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /signin?redirectTo=%2F; form POST -> 400",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 55923,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/signin?redirectTo=%2F"
+          },
+          {
+            "hop": 2,
+            "path": "/signin?redirectTo=%2F",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/signin?redirectTo=%2F",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><meta name=\"color-scheme\" content=\"light dark\"/><link rel=\"icon\" href=\"/logo.svg\" type=\"image/svg+xml\"/><title>Sign in — Aurora</title><link rel=\"modulepreload\" href=\"/assets/entry.client-B0uJ99oy.js\"/><link rel=\"modulepreload\" href=\"/assets/jsx-runtime-Byr8o_eF.js\"/><li",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/root-oLVn5sx_.css",
+          "status": 200
+        },
+        "formPost": {
+          "path": "/signin?redirectTo=%2F",
+          "status": 400,
+          "location": null,
+          "bodyHead": "Bad Request"
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<!DOCTYPE html><html lang=\"en\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><meta name=\"color-scheme\" content=\"light dark\"/><link rel=\"icon\" href=\"/logo.svg\" type=\"image/svg+xml\"/><title>Aurora</title><meta name=\"description\" content=\"Aurora — 100"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 120.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 126772838,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

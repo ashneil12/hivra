@@ -46,7 +46,7 @@ function hivraRow(id: string, name = "Codex") {
 }
 
 /** Reads of the two lists; the agents added to computers are read alongside each Hivra read. */
-const ATTACHED_PATH = "/api/hivra/attached-agents";
+const ATTACHED_PATH = "/api/hivra/attached-agents?summary=1";
 function listReads(fetchMock: { mock: { calls: unknown[][] } }): string[] {
   return fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url !== ATTACHED_PATH);
 }
@@ -148,6 +148,7 @@ describe("useWorkspaceAgents", () => {
           computer("windows", "windows"),
           computer("omarchy", "omarchy"),
           computer("ubuntu", "ubuntu-desktop"),
+          computer("server", "ubuntu-server"),
           { ...computer("sandbox", "linux-terminal"), type: "linux-terminal" },
           computer("odd", "beos"),
         ]),
@@ -159,6 +160,8 @@ describe("useWorkspaceAgents", () => {
       windows: ["Windows", "windows"],
       omarchy: ["Omarchy", "omarchy"],
       ubuntu: ["Ubuntu Desktop", "ubuntu-desktop"],
+      // Kept as it is: dropping it would read as the original desktop image.
+      server: ["Linux computer", "ubuntu-server"],
       sandbox: ["Linux Sandbox", "linux-terminal"],
       // An unknown profile is dropped, not passed on as a label.
       odd: ["Ubuntu Desktop", null],

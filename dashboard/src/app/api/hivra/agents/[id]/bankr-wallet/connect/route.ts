@@ -31,7 +31,6 @@ import {
   type HivraAgentExecutionContext,
 } from "@/lib/hivra/agent-execution-context";
 import { bankrSkillsDirForType } from "@/lib/hivra/bankr-skills-seed";
-import { isHivraApiAllowed } from "@/lib/hivra/hivra-flag";
 import { log } from "@/lib/logger";
 
 export const runtime = "nodejs";
@@ -51,6 +50,9 @@ async function loadAgentForWallet(id: string, userId: string): Promise<AgentGate
   if (!agent) return { ok: false, response: apiError("Agent not found", 404) };
   if (!bankrSkillsDirForType(agent.type)) {
     return { ok: false, response: apiError("Wallet not supported for this agent type", 400) };
+  }
+  if (agent.computer_substrate && agent.computer_substrate !== "proxmox-kvm") {
+    return { ok: false, response: apiError("Wallet is not supported on this computer type", 400) };
   }
   // Resolve the SSH context before touching the wallet row, so an unreachable
   // box refuses the change instead of leaving the row and the box out of step.
@@ -131,7 +133,6 @@ async function syncEnv(
 
 export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
   try {
-    if (!isHivraApiAllowed(req.headers.get("host"))) return apiError("Not found", 404);
     const identity = await resolveWalletRouteIdentity(ctx);
     if (!identity.ok) return identity.response;
     const { id, userId } = identity;
@@ -183,7 +184,6 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
 
 export async function DELETE(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
   try {
-    if (!isHivraApiAllowed(req.headers.get("host"))) return apiError("Not found", 404);
     const identity = await resolveWalletRouteIdentity(ctx);
     if (!identity.ok) return identity.response;
     const { id, userId } = identity;

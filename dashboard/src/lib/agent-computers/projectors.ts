@@ -9,6 +9,8 @@ import {
   type AgentComputerOperation,
   type AgentComputerSurface,
 } from "./contracts";
+import { UNIVERSAL_CATALOG_IDS } from "@/lib/hivra/catalog-manifests/ids";
+import { computerHasDesktop } from "@/lib/hivra/resource-landing";
 
 export interface HermesLegacyComputerRecord {
   id: string;
@@ -41,8 +43,11 @@ const HIVRA_CLI_TYPES = new Set([
   "codex",
   "openclaw",
   "agent-zero",
+  "openbot",
+  "nuphos",
+  ...UNIVERSAL_CATALOG_IDS,
 ]);
-const HIVRA_DASHBOARD_TYPES = new Set(["aeon"]);
+const HIVRA_DASHBOARD_TYPES = new Set(["aeon", "deepseek-harness"]);
 const HIVRA_COMPUTER_TYPES = new Set(["linux-desktop"]);
 
 function normalizedLabel(value: string | null | undefined): string | undefined {
@@ -178,7 +183,7 @@ function hivraCapabilities(
     // of the shared capability contract until a Windows adapter proves them.
     if (isComputer) {
       if (!isWindowsComputer) surfaces.push("files", "terminal");
-      surfaces.push("desktop");
+      if (computerHasDesktop(computerProfile)) surfaces.push("desktop");
     }
   }
 

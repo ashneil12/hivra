@@ -1,0 +1,136 @@
+{
+  "slug": "whattoeat",
+  "checkedAt": "2026-12-03T08:36:17.514Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "ryanuo/whatToEat is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "ryanuo/whatToEat",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/ryanuo/whattoeat:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/ryanuo/whattoeat:latest",
+        "digest": "sha256:6ff70dc9aee3e4221c56457de79c598780aeaec75286661fe87c1159008a1183",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.3s",
+      "evidence": {
+        "container": "hivra-verify-whattoeat-io6zjm",
+        "hostPort": 4182,
+        "image": "ghcr.io/ryanuo/whattoeat:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-whattoeat-io6zjm",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4182:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-whattoeat-io6zjm-data:/data",
+          "ghcr.io/ryanuo/whattoeat:latest"
+        ],
+        "pullStdout": " Download complete\n1a7191d0becc: Verifying Checksum\n1a7191d0becc: Download complete\nea50ebd11298: Download complete\nbda5d7ef971f: Verifying Checksum\nbda5d7ef971f: Download complete\nbda5d7ef971f: Pull complete\n13e45b12880f: Pull complete\ncd322d0ddd02: Pull complete\n1a7191d0becc: Pull complete\nea50ebd11298: Pull complete\nDigest: sha256:6ff70dc9aee3e4221c56457de79c598780aeaec75286661fe87c1159008a1183\nStatus: Downloaded newer image for ghcr.io/ryanuo/whattoeat:latest\nghcr.io/ryanuo/whattoeat:latest\n",
+        "runStdout": "d6ed75833ffda221bfd037419cebb1a043f274881a6fb565df390b07bbb84fc8",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.3,
+          "attempts": 2
+        },
+        "memUsage": "25.64MiB / 7.747GiB",
+        "memBytes": 26885489
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-whattoeat-io6zjm",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 59952,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html><html  lang=\"zh-CN\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><script type=\"importmap\">{\"imports\":{\"#entry\":\"/_nuxt/38bBtd--.js\"}}</script><title>今天吃什么？随机菜谱推荐 · 今天吃神马？</title><link rel=\"stylesheet\" href=\"/_nuxt/entry.D2KBMjOj.css\" crossorigin><link rel=\"stylesheet\" href=\"/_nuxt/index.CVGU1L0P.css\" crossorigin><link rel=\"moduleprel",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_nuxt/38bBtd--.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!DOCTYPE html><html  lang=\"zh-CN\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><script type=\"importmap\">{\"imports\":{\"#entry\":\"/_nuxt/38bBtd--.js\"}}</script><title>今天吃什么？随机菜谱推荐 · 今天吃神马？</title><link rel=\"stylesheet\" href=\"/_nuxt/entry.D2KBMjOj.css\" c"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 25.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 26885489,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

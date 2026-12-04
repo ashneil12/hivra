@@ -6,6 +6,10 @@
 
 **Product direction updated:** 2026-09-04
 
+**What is available today:** [`STATUS.md`](STATUS.md) is the single source of
+truth. This document is the target architecture and a dated current-state map;
+where it and that file disagree about availability, that file wins.
+
 **Approved target experience:** Agent and Computer are sibling entry choices in
 one resumable Launch journey. Web/Canary is the authorized implementation and
 acceptance surface for this reset. Code implementation, Canary deployment, and
@@ -31,7 +35,8 @@ DeepSeek has a pinned private runtime/gateway and provider installer with real
 native UI, BYOK model inference, PTY, restart, revocation and cleanup evidence;
 its guest identity is now attested before secret delivery instead of trusting
 an unauthenticated bootstrap SSH connection. ACP and public launch authority
-remain closed. Omarchy has a pinned, non-launchable profile
+remain closed. Omarchy has a pinned profile, offered as a
+prepared computer since the owner's 2026-09-30 decision (see STATUS.md),
 whose exact KVM install, owner desktop, reboot, Sunshine guest preparation and
 claim-bound teardown passed on fixturenodea. The deployment catalog links to all three with those exact states;
 neither a preview card nor installed code is release acceptance. Desktop
@@ -90,8 +95,9 @@ UI, a BYOK DeepSeek V4 Flash reply through DeepSeek Harness's own settings and
 credential APIs, six-command non-root public WebSocket PTY, restart with a new
 boot identity, old-cookie rejection, post-restart model inference, revocation
 and unconditional teardown with no QGA snippet left behind. ACP remains
-unverified, so the public catalog entry stays closed. See the
-combined live acceptance.
+unverified; see [Current product status](STATUS.md#agents) for native UI alpha
+availability. This historical result does not establish live reply acceptance
+on a later release.
 
 ## Reading rule
 
@@ -486,10 +492,96 @@ to a section (the launch's Open it to delete) opens it, while a launch's own
 landing (`?welcome=1`, a Linux Sandbox's `?tab=manage`) keeps the setup
 progress and opens Manage once the computer is ready. While another operation
 holds a computer, the page reads it again every 5 s so the controls it blocks
-come back when it ends. Not built: the Agents section's attach panel (its
-extension point is empty until attach lands), the agent-software version and
-automatic updates in Updates, disk grow, Hetzner power-off, and power or resize
-for Windows on My server.
+come back when it ends. Not built: disk grow, Hetzner power-off, and power or resize for Windows on My
+server. The Agents section holds the attach work's ComputerAgentsPanel.
+
+**Claude Code and Codex updates (built 2026-09-25; pins and automatic updates
+removed 2026-11-17 in release 2026.11.17.1).** Hivra pins no agent version. A
+launch installs each CLI's newest npm release, and after that Hivra never
+changes it by itself: the owner updates with Update in Manage (or the CLI's own
+npm command). Vendor background self-updaters stay off so a CLI never swaps
+itself under a running reply. What an owner sees:
+
+- *Current.* Hivra reads the computer on the server only
+  (`lib/hivra/agent-cli-meta.ts`): the public `/api/meta` first, and only when
+  that proves a current connection service of the agent's kind, the same
+  endpoint with the computer's bearer, which never reaches the browser for
+  this. One interpretation (`lib/hivra/agent-cli-status.ts`) serves the owner
+  API (`GET /api/hivra/agents/[id]/agent-software`), the agents list (stored
+  readings only, one query, no computer reads), the header chip beside the
+  agent's name and Manage › Updates. Any installed version is shown as it is;
+  there is no tested version to be behind. "Update available" appears only when
+  the connection service predates version reporting, or an update the owner
+  started was deferred. Aeon, OpenClaw and Agent Zero are covered the same way
+  (see the next paragraph). DeepSeek, computers, attached Codex, DigitalOcean
+  sessions and Linux Sandboxes are not covered.
+- *Update* is the lifecycle route's `update_runtime`
+  (`lib/hivra/agent-runtime-update.ts`) with the same host readiness, binding
+  tag, operation lease and receipt; refusals carry a code (`host_not_ready`,
+  `busy`, `not_running`, `unverified`) for Manage's copy. It reports
+  `target=latest`, and `hivra-agent-cli-update.sh` resolves the newest npm
+  release at that moment, ends at once when it is installed already, and
+  otherwise swaps once no reply is being written, putting the previous version
+  back if the new one doesn't install. Readings and requests live in
+  `hivra_agent_cli_updates` (migration 20260925140000, service role only); its
+  automatic-update columns are no longer written.
+
+**Aeon, OpenClaw and Agent Zero updates (built 2026-10-20 in release
+2026.10.20.2; pins removed in 2026.11.17.1).** The same pattern for the
+hosted apps. A launch installs upstream's newest: the Aeon repository's `HEAD`
+commit, OpenClaw's npm `latest`, and the digest behind
+`agent0ai/agent-zero:latest`. The installer records what it installed on the
+computer; the owner's Update reports the installed version (`HIVRA_AGENT_APP`,
+`target=latest`) and starts `hivra-agent-app-update.sh`, which resolves
+upstream's newest at that moment, prepares it beside the
+running one, waits until nobody has used the app through Hivra for 5 minutes
+and the app has no work in flight, swaps, restarts only the app's own service,
+and puts the previous version back when the new one does not answer
+(`provisioner/README.md`, Agent app versions). Hivra updates only the Aeon
+dashboard it hosts; the owner's skills and workflows live in their GitHub fork,
+which Hivra never changes. The computer reports the version and the update's
+progress as `agentApp` on authenticated `/api/meta`; the owner API, header chip,
+agents list and Manage › Updates read it through the same interpretation as the
+CLIs, so an owner sees the installed and tested version and Update now. An app
+whose version Hivra never recorded (Aeon computers provisioned before the
+release; Agent Zero records itself on its first connection-service update) is
+offered the tested version in Manage, without a header badge. Readings and requests share `hivra_agent_cli_updates`
+(migration 20261020121500 widens its names and version forms). Not built:
+automatic updates for the apps (the sweep stays CLI-only), and moving any app
+pin. The pins are unchanged in this release; a pin moves only after that version
+passes a live check on a disposable computer (Agent Zero after v2.2 also needs the
+gateway's native editor adapter, which targets v2.2's exact files). Existing
+computers get the updater with their next connection-service update once their
+host holds release 2026.10.20.2.
+
+**Claude app clipboard switch, Code tab backup and agent browser sandbox (built
+2026-11-03 in release 2026.11.03.1; not yet on any existing computer).** On an
+Ubuntu Desktop computer that offers the Claude app, the Desktop strip gains a
+clipboard switch, off by default. Selkies' own clipboard stays off; with the
+switch on, Paste in puts the owner's clipboard text on the desktop's clipboard
+and Copy out brings the desktop's back, one request per press, through
+`hivra-claude-app` (`provisioner/README.md`). The app now starts in `~/Hivra`,
+and Claude Code's data from its Code tab is backed up beside the app's own so
+sessions survive a desktop restart. The agent's own Chrome
+(`local-browser-keeper.py`) runs with Chromium's sandbox on. Not built: a
+seamless clipboard (it needs the desktop container recreated with Selkies'
+clipboard on, which the provider ownership proof does not allow today), and
+Chromium's sandbox for the Claude app inside the contained desktop. Existing
+computers get the helper and gateway changes with their next connection-service
+update once their host holds release 2026.11.03.1; the keeper change reaches
+computers provisioned from it.
+
+Updates says how every kind of computer is kept up to date (2026-10-19). Where
+Hivra's connection service runs, it offers Update connection service. Where it
+doesn't, it says how the owner updates the computer themselves
+(`selfUpdate` in the capability map). Omarchy updates from its own menu
+(Update, then Omarchy; the desktop accepts any Omarchy 4 release, see
+`omarchyDesktopVersionRefusal`), and Hivra's desktop files on it reinstall
+themselves the next time Desktop opens. Windows updates through Windows
+Update; Hivra connects to it from outside, so nothing of Hivra's runs inside
+Windows. A DigitalOcean session's software is DigitalOcean's. A Linux Sandbox's image
+can't be updated yet, and neither can the connection service on DeepSeek or
+My cloud computers; Manage says so rather than offering a control.
 
 **Live usage, Force off and a truthful Stop (2026-09-25, code on this branch,
 not yet accepted live; the cache migration is not applied anywhere).**

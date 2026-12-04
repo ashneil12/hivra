@@ -1,3 +1,4 @@
+import { trimTrailingSlashes } from "@/lib/string-utils";
 import { requireDb } from "@/lib/billing/db-utils";
 import { supabaseAdmin } from "@/lib/supabase";
 import { BASE_CHAIN_ID, normalizeEvmAddress } from "@/lib/billing/token-holdings";
@@ -219,9 +220,9 @@ export function getBankrPartnerConfig(
     readEnvValue(env.BANKR_PARTNER_KEY) ||
     readEnvValue(env.BANKR_PARTNER_API_KEY) ||
     null;
-  const apiBaseUrl = (
+  const apiBaseUrl = trimTrailingSlashes(
     readEnvValue(env.BANKR_API_BASE_URL) || DEFAULT_BANKR_API_BASE_URL
-  ).replace(/\/+$/, "");
+  );
 
   return {
     configured: Boolean(partnerKey),

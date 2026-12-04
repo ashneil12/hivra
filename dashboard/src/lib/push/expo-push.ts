@@ -33,6 +33,18 @@ import {
 } from "expo-server-sdk";
 
 import { log } from "@/lib/logger";
+import {
+  parseStoredApnsToken,
+  sendApnsPushNotifications,
+  type ApnsConfig,
+  type ApnsTarget,
+  type ApnsTransport,
+} from "@/lib/push/apns-push";
+import {
+  sendWebPushToUser,
+  type WebPushConfig,
+  type WebPushTransport,
+} from "@/lib/push/web-push";
 import { supabaseAdmin } from "@/lib/supabase";
 
 const LOG_SOURCE = "expo-push";
@@ -133,14 +145,20 @@ async function pruneTokens(tokens: string[], userId: string): Promise<void> {
  */
 export async function sendMobilePushToUser(
   input: MobilePushInput,
-  opts?: { transport?: ExpoPushTransport }
+  opts?: {
+    transport?: ExpoPushTransport;
+    apnsTransport?: ApnsTransport;
+    apnsConfig?: ApnsConfig | null;
+    webPushTransport?: WebPushTransport;
+    webPushConfig?: WebPushConfig | null;
+  }
 ): Promise<MobilePushSummary> {
   try {
     if (!supabaseAdmin) return emptySummary(true);
 
     const { data: rows, error } = await supabaseAdmin
       .from("device_tokens")
-      .select("expo_push_token")
+      .select("expo_push_token, push_provider, apns_environment")
       .eq("user_id", input.userId)
       .eq("enabled", true);
 
@@ -154,93 +172,173 @@ export async function sendMobilePushToUser(
       return emptySummary(true);
     }
 
-    const tokens = (rows ?? [])
-      .map((row) => (row as { expo_push_token?: unknown }).expo_push_token)
-      .filter((token): token is string => typeof token === "string" && token.length > 0);
+    const expoTokens: string[] = [];
+    const apnsTargets: ApnsTarget[] = [];
 
-    if (tokens.length === 0) return emptySummary(true);
+    for (const rawRow of rows ?? []) {
+      const row = rawRow as {
+        expo_push_token?: unknown;
+        push_provider?: unknown;
+        apns_environment?: unknown;
+      };
+      const rawToken =
+        typeof row.expo_push_token === "string" ? row.expo_push_token : "";
+      if (!rawToken) continue;
 
-    const transport = opts?.transport ?? getTransport();
+      const isApns =
+        row.push_provider === "apns" || rawToken.startsWith("apns:");
+      if (isApns) {
+        const parsed = parseStoredApnsToken(
+          rawToken,
+          typeof row.apns_environment === "string" ? row.apns_environment : null
+        );
+        if (parsed) apnsTargets.push(parsed);
+      } else {
+        expoTokens.push(rawToken);
+      }
+    }
+
+    const webPushPromise = sendWebPushToUser(
+      {
+        userId: input.userId,
+        title: input.title,
+        body: input.body,
+        url: input.url,
+        data: input.data,
+      },
+      {
+        config: opts?.webPushConfig,
+        transport: opts?.webPushTransport,
+      },
+    );
+
+    const totalMobileTargets = expoTokens.length + apnsTargets.length;
+    if (totalMobileTargets === 0) {
+      const webRes = await webPushPromise;
+      return {
+        attempted: webRes.attempted,
+        sent: webRes.sent,
+        failed: webRes.failed,
+        pruned: webRes.pruned,
+        skippedNoTokens: webRes.skippedNoTokens,
+      };
+    }
+
     const summary: MobilePushSummary = {
-      attempted: tokens.length,
+      attempted: totalMobileTargets,
       sent: 0,
       failed: 0,
       pruned: 0,
       skippedNoTokens: false,
     };
 
-    // One message per token (never the `to: string[]` form) so tickets map
-    // back to tokens by index and DeviceNotRegistered can prune precisely.
-    const messages: ExpoPushMessage[] = tokens.map((token) => ({
-      to: token,
-      sound: "default" as const,
-      title: input.title,
-      ...(input.body ? { body: input.body } : {}),
-      data: {
-        ...(input.url ? { url: input.url } : {}),
-        ...(input.data ?? {}),
-      },
-    }));
-
     const deadTokens = new Set<string>();
-    // Receipt id → token, so receipt-level DeviceNotRegistered can prune too.
-    const tokenByReceiptId = new Map<string, string>();
 
-    const chunks = transport.chunkPushNotifications(messages);
-    let cursor = 0;
-    for (const chunk of chunks) {
-      const chunkTokens = tokens.slice(cursor, cursor + chunk.length);
-      cursor += chunk.length;
-      try {
-        const tickets = await transport.sendPushNotificationsAsync(chunk);
-        tickets.forEach((ticket, index) => {
-          const token = chunkTokens[index];
-          if (ticket.status === "ok") {
-            summary.sent += 1;
-            if (ticket.id && token) tokenByReceiptId.set(ticket.id, token);
-            return;
-          }
-          summary.failed += 1;
-          if (isDeviceNotRegistered(ticket.details) && token) deadTokens.add(token);
-        });
-      } catch (err) {
-        summary.failed += chunk.length;
-        log.warn("expo push chunk send failed", {
-          source: LOG_SOURCE,
-          failureType: "expo_push_chunk_failed",
-          userId: input.userId,
-          chunkSize: chunk.length,
-          errorMessage: err instanceof Error ? err.message : String(err),
-        });
-      }
-    }
+    if (expoTokens.length > 0) {
+      const transport = opts?.transport ?? getTransport();
 
-    // Best-effort immediate receipt pass (see module docstring).
-    const receiptIds = [...tokenByReceiptId.keys()];
-    if (receiptIds.length > 0) {
-      for (const idChunk of transport.chunkPushNotificationReceiptIds(receiptIds)) {
+      // One message per token (never the `to: string[]` form) so tickets map
+      // back to tokens by index and DeviceNotRegistered can prune precisely.
+      const messages: ExpoPushMessage[] = expoTokens.map((token) => ({
+        to: token,
+        sound: "default" as const,
+        title: input.title,
+        ...(input.body ? { body: input.body } : {}),
+        data: {
+          ...(input.url ? { url: input.url } : {}),
+          ...(input.data ?? {}),
+        },
+      }));
+
+      // Receipt id → token, so receipt-level DeviceNotRegistered can prune too.
+      const tokenByReceiptId = new Map<string, string>();
+
+      const chunks = transport.chunkPushNotifications(messages);
+      let cursor = 0;
+      for (const chunk of chunks) {
+        const chunkTokens = expoTokens.slice(cursor, cursor + chunk.length);
+        cursor += chunk.length;
         try {
-          const receipts = await transport.getPushNotificationReceiptsAsync(idChunk);
-          for (const [receiptId, receipt] of Object.entries(receipts)) {
-            if (receipt.status !== "error") continue;
-            const token = tokenByReceiptId.get(receiptId);
-            if (isDeviceNotRegistered(receipt.details) && token) deadTokens.add(token);
-          }
+          const tickets = await transport.sendPushNotificationsAsync(chunk);
+          tickets.forEach((ticket, index) => {
+            const token = chunkTokens[index];
+            if (ticket.status === "ok") {
+              summary.sent += 1;
+              if (ticket.id && token) tokenByReceiptId.set(ticket.id, token);
+              return;
+            }
+            summary.failed += 1;
+            if (isDeviceNotRegistered(ticket.details) && token) deadTokens.add(token);
+          });
         } catch (err) {
-          // Receipts are advisory here — never fold into failed counts.
-          log.warn("expo push receipt fetch failed (advisory only)", {
+          summary.failed += chunk.length;
+          log.warn("expo push chunk send failed", {
             source: LOG_SOURCE,
-            failureType: "expo_push_receipts_failed",
+            failureType: "expo_push_chunk_failed",
             userId: input.userId,
+            chunkSize: chunk.length,
             errorMessage: err instanceof Error ? err.message : String(err),
           });
         }
+      }
+
+      // Best-effort immediate receipt pass (see module docstring).
+      const receiptIds = [...tokenByReceiptId.keys()];
+      if (receiptIds.length > 0) {
+        for (const idChunk of transport.chunkPushNotificationReceiptIds(receiptIds)) {
+          try {
+            const receipts = await transport.getPushNotificationReceiptsAsync(idChunk);
+            for (const [receiptId, receipt] of Object.entries(receipts)) {
+              if (receipt.status !== "error") continue;
+              const token = tokenByReceiptId.get(receiptId);
+              if (isDeviceNotRegistered(receipt.details) && token) deadTokens.add(token);
+            }
+          } catch (err) {
+            // Receipts are advisory here — never fold into failed counts.
+            log.warn("expo push receipt fetch failed (advisory only)", {
+              source: LOG_SOURCE,
+              failureType: "expo_push_receipts_failed",
+              userId: input.userId,
+              errorMessage: err instanceof Error ? err.message : String(err),
+            });
+          }
+        }
+      }
+    }
+
+    if (apnsTargets.length > 0) {
+      const apnsResult = await sendApnsPushNotifications(
+        apnsTargets,
+        {
+          title: input.title,
+          body: input.body,
+          url: input.url,
+          data: input.data,
+        },
+        {
+          userId: input.userId,
+          transport: opts?.apnsTransport,
+          config: opts?.apnsConfig,
+        }
+      );
+      summary.sent += apnsResult.sent;
+      summary.failed += apnsResult.failed;
+      for (const dead of apnsResult.deadStoredTokens) {
+        deadTokens.add(dead);
       }
     }
 
     if (deadTokens.size > 0) {
       summary.pruned = deadTokens.size;
       await pruneTokens([...deadTokens], input.userId);
+    }
+
+    const webRes = await webPushPromise;
+    if (!webRes.skippedNoTokens) {
+      summary.attempted += webRes.attempted;
+      summary.sent += webRes.sent;
+      summary.failed += webRes.failed;
+      summary.pruned += webRes.pruned;
     }
 
     return summary;

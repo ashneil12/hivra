@@ -21,15 +21,20 @@ jest.mock("@/lib/logger", () => require("@/test-utils").createLoggerMock());
 jest.mock("@/app/api/instances/[id]/route", () => ({
   DELETE: jest.fn(),
 }));
+jest.mock("@/app/api/hivra/agents/[id]/route", () => ({
+  DELETE: jest.fn(),
+}));
 
 import { DELETE } from "../route";
 import { auth, clerkClient } from "@clerk/nextjs/server";
 import { DELETE as deleteInstanceRoute } from "@/app/api/instances/[id]/route";
+import { DELETE as deleteHivraAgentRoute } from "@/app/api/hivra/agents/[id]/route";
 import { supabaseAdmin } from "@/lib/supabase";
 
 const mockedAuth = auth as unknown as jest.Mock;
 const mockedClerkClient = clerkClient as unknown as jest.Mock;
 const mockedDeleteInstance = deleteInstanceRoute as unknown as jest.Mock;
+const mockedDeleteHivraAgent = deleteHivraAgentRoute as unknown as jest.Mock;
 const mockedFrom = supabaseAdmin!.from as jest.Mock;
 
 const deleteUserMock = jest.fn();
@@ -42,28 +47,48 @@ function accountRequest(body: unknown) {
   });
 }
 
-function buildDb(instances: Array<{ id: string; name: string | null }>) {
+function buildDb(instances: Array<{ id: string; name: string | null }>, computers: { id: string }[] = []) {
   const tokensDeleteEq = jest.fn().mockResolvedValue({ error: null });
+  const memoryDeleteEq = jest.fn().mockResolvedValue({ error: null });
+  const veniceRevokeNeq = jest.fn().mockResolvedValue({ error: null });
+  const listOr = jest.fn().mockReturnValue({ returns: jest.fn().mockResolvedValue({ data: instances, error: null }) });
   mockedFrom.mockImplementation((table: string) => {
     if (table === "hermes_instances") {
       return {
         select: jest.fn().mockReturnValue({
           eq: jest.fn().mockReturnValue({
-            neq: jest.fn().mockReturnValue({
-              neq: jest.fn().mockReturnValue({
-                returns: jest.fn().mockResolvedValue({ data: instances, error: null }),
-              }),
-            }),
+            or: listOr,
           }),
+        }),
+      };
+    }
+    if (table === "hivra_agents") return { select: jest.fn().mockReturnValue({ eq: jest.fn().mockReturnValue({ neq: jest.fn().mockResolvedValue({ data: computers, error: null }) }) }) };
+    if (table === "managed_venice_proxy_keys") {
+      return {
+        update: jest.fn().mockReturnValue({
+          eq: jest.fn().mockReturnValue({ neq: veniceRevokeNeq }),
+        }),
+      };
+    }
+    if (table === "hivra_remote_desktop_sessions") {
+      return {
+        update: jest.fn().mockReturnValue({
+          eq: jest.fn().mockReturnValue({ is: jest.fn().mockResolvedValue({ error: null }) }),
         }),
       };
     }
     if (table === "device_tokens") {
       return { delete: jest.fn().mockReturnValue({ eq: tokensDeleteEq }) };
     }
+    if (table === "user_memory") {
+      return { delete: jest.fn().mockReturnValue({ eq: memoryDeleteEq }) };
+    }
+    if (table === "apple_iap_account_tokens") {
+      return { delete: jest.fn().mockReturnValue({ eq: jest.fn().mockResolvedValue({ error: null }) }) };
+    }
     throw new Error(`unexpected table ${table}`);
   });
-  return { tokensDeleteEq };
+  return { tokensDeleteEq, memoryDeleteEq, veniceRevokeNeq, listOr };
 }
 
 beforeEach(() => {
@@ -72,6 +97,7 @@ beforeEach(() => {
   mockedClerkClient.mockResolvedValue({ users: { deleteUser: deleteUserMock } });
   deleteUserMock.mockResolvedValue(undefined);
   mockedDeleteInstance.mockResolvedValue(new Response(JSON.stringify({ success: true }), { status: 200 }));
+  mockedDeleteHivraAgent.mockResolvedValue(new Response(JSON.stringify({ success: true }), { status: 200 }));
 });
 
 describe("DELETE /api/mobile/account", () => {
@@ -152,6 +178,7 @@ describe("DELETE /api/mobile/account", () => {
 
     expect(response.status).toBe(502);
     expect(json.failureType).toBe("account_delete_instances_failed");
+    expect(json.error).toContain("Some agents were deleted.");
     expect(json.deletedInstances).toEqual(["inst-ok"]);
     expect(json.failedInstanceIds).toEqual(["inst-stuck"]);
     // The account survives so the user can retry — nothing orphaned.
@@ -167,4 +194,29 @@ describe("DELETE /api/mobile/account", () => {
     expect(response.status).toBe(502);
     expect(deleteUserMock).not.toHaveBeenCalled();
   });
+
+  it("revokes managed Venice keys and clears account memory before Clerk deletion", async () => {
+    const { memoryDeleteEq, veniceRevokeNeq } = buildDb([]);
+    const okRes = await DELETE(accountRequest({ confirm: "DELETE_MY_ACCOUNT" }));
+    expect(okRes.status).toBe(200);
+    expect(memoryDeleteEq).toHaveBeenCalledWith("user_id", "user_123");
+    expect(veniceRevokeNeq).toHaveBeenCalled();
+    expect(deleteUserMock).toHaveBeenCalledWith("user_123");
+  });
+});
+
+it("refuses account closure before live Hivra computers are removed", async () => {
+  buildDb([], [{ id: "computer-1" }]);
+  const response = await DELETE(accountRequest({ confirm: "DELETE_MY_ACCOUNT" }));
+  expect(response.status).toBe(409);
+  expect(deleteUserMock).not.toHaveBeenCalled();
+});
+
+it("includes inconsistent and null lifecycle rows in verified teardown", async () => {
+  const rows = [{ id: "drift-1", name: "Drift", status: "deleted", lifecycle_state: "active" }, { id: "drift-2", name: "Unknown", status: "running", lifecycle_state: null }];
+  const { listOr } = buildDb(rows);
+  const response = await DELETE(accountRequest({ confirm: "DELETE_MY_ACCOUNT" }));
+  expect(response.status).toBe(200);
+  expect(listOr).toHaveBeenCalledWith("status.neq.deleted,lifecycle_state.neq.deleted,status.is.null,lifecycle_state.is.null");
+  expect(mockedDeleteInstance).toHaveBeenCalledTimes(2);
 });

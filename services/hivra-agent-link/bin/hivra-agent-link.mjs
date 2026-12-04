@@ -1,0 +1,101 @@
+#!/usr/bin/env node
+import { installRuntimeHooks, runCaptureHook, scrubSecretsFromText } from "../src/capture-hook.mjs";
+import { runSummarizeWorkerFile } from "../src/local-cli-summarizer.mjs";
+import { runCli } from "../src/cli.mjs";
+import { startMcpStdio } from "../src/mcp-stdio.mjs";
+import { runSessionStartHook } from "../src/session-hook.mjs";
+
+const argv = process.argv.slice(2);
+const sub = argv[0];
+
+async function main() {
+  if (sub === "mcp") {
+    await startMcpStdio();
+    return 0;
+  }
+
+  if (sub === "hook") {
+    const event = argv[1];
+    if (event === "session-start") {
+      await runSessionStartHook();
+      return 0;
+    }
+    if (
+      event === "turn-stop" ||
+      event === "pre-compact" ||
+      event === "session-end" ||
+      event === "codex-notify"
+    ) {
+      await runCaptureHook({ event, payloadArg: argv[2] });
+      return 0;
+    }
+  }
+
+  if (sub === "install-hooks") {
+    let runtime = "auto";
+    let op = "install";
+    let linkBinPath = "hivra-agent-link";
+    for (let i = 1; i < argv.length; i += 1) {
+      if (argv[i] === "--runtime" && argv[i + 1]) {
+        runtime = argv[i + 1];
+        i += 1;
+      } else if (argv[i] === "--bin" && argv[i + 1]) {
+        linkBinPath = argv[i + 1];
+        i += 1;
+      } else if (argv[i] === "--remove") {
+        op = "remove";
+      }
+    }
+    const res = installRuntimeHooks({ runtime, linkBinPath, op });
+    process.stdout.write(JSON.stringify(res, null, 2) + "\n");
+    return 0;
+  }
+
+  if (sub === "summarize-worker" && argv[1]) {
+    await runSummarizeWorkerFile(argv[1], { scrubFn: scrubSecretsFromText });
+    return 0;
+  }
+
+  if (sub === "init" || sub === "status") {
+    return runCli(argv);
+  }
+
+  if (sub === "cli") {
+    return runCli(argv.slice(1));
+  }
+
+  process.stderr.write(
+    [
+      "Usage: hivra-agent-link <subcommand>",
+      "",
+      "Subcommands:",
+      "  mcp                   Run JSON-RPC 2.0 stdio MCP bridge",
+      "  hook session-start    Run SessionStart memory_brief hook (auto-loads OptMem timeline)",
+      "  hook turn-stop        Capture finished turn into OptMem episodic zoom tree",
+      "  hook pre-compact      Flush session tail before context compaction",
+      "  hook session-end      Flush session tail on session exit",
+      "  hook codex-notify     Capture Codex notify JSON payload into OptMem tree",
+      "  install-hooks         Wire Claude Code / Codex lifecycle hooks automatically",
+      "  init ...              Generate keypair and join Shared Memory",
+      "  status                Show local link status",
+      "  cli <cmd> ...         Run hivra-mem CLI command",
+    ].join("\n") + "\n",
+  );
+  return sub === "--help" || sub === "-h" ? 0 : 1;
+}
+
+main()
+  .then((code) => {
+    if (typeof code === "number" && code !== 0) {
+      process.exitCode = code;
+    }
+  })
+  .catch((err) => {
+    if (sub === "hook") {
+      // Never block Claude Code startup on hook failure.
+      process.exitCode = 0;
+      return;
+    }
+    process.stderr.write((err instanceof Error ? err.message : String(err)) + "\n");
+    process.exitCode = 1;
+  });

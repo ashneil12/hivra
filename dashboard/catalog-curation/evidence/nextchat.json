@@ -1,0 +1,136 @@
+{
+  "slug": "nextchat",
+  "checkedAt": "2026-12-01T03:53:56.808Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "ChatGPTNextWeb/NextChat is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "ChatGPTNextWeb/NextChat",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "yidadaa/chatgpt-next-web:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "yidadaa/chatgpt-next-web:latest",
+        "digest": "sha256:eaaa469ddeeb5fa58fb35f8767e9e096a2f1c8468c54b6703323624bf3071c5a",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-nextchat-jlo8xj",
+        "hostPort": 3245,
+        "image": "yidadaa/chatgpt-next-web:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-nextchat-jlo8xj",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3245:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-nextchat-jlo8xj-data:/data",
+          "yidadaa/chatgpt-next-web:latest"
+        ],
+        "pullStdout": "Checksum\nd46286f2245b: Download complete\n7faf6ad1f847: Verifying Checksum\n7faf6ad1f847: Download complete\n97e792fcc32f: Pull complete\nf34af1af96a8: Pull complete\ne09dd445a409: Verifying Checksum\ne09dd445a409: Download complete\nd46286f2245b: Pull complete\n7faf6ad1f847: Pull complete\ne09dd445a409: Pull complete\nDigest: sha256:eaaa469ddeeb5fa58fb35f8767e9e096a2f1c8468c54b6703323624bf3071c5a\nStatus: Downloaded newer image for yidadaa/chatgpt-next-web:latest\ndocker.io/yidadaa/chatgpt-next-web:latest\n",
+        "runStdout": "a8cb1ce503328b2dae8158007b2c2cdd2fd5e8fd75360e11f9bb9958f4a777f9",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "47.16MiB / 7.652GiB",
+        "memBytes": 49450844
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-nextchat-jlo8xj",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 59221,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, maximum-scale=1\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no\"/><link rel=\"stylesheet\" href=\"/_next/static/css/e00b6020178b71d7.css\" crossorigin=\"\" data-precedence=\"next\"/><link rel=\"stylesheet\" href=\"/_next/st",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_next/static/chunks/fd9d1056-c19853f8a5992bd8.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html><html lang=\"en\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, maximum-scale=1\"/><link rel=\"stylesheet\" href=\"/_next/static/css"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 47.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 49450844,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

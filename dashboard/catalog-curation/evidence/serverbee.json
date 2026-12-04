@@ -1,0 +1,136 @@
+{
+  "slug": "serverbee",
+  "checkedAt": "2026-12-01T08:36:21.556Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "ZingerLittleBee/ServerBee is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "ZingerLittleBee/ServerBee",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/zingerlittlebee/serverbee-server:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/zingerlittlebee/serverbee-server:latest",
+        "digest": "sha256:1460e679f936076a6a1e3cce326aae854e19417dcbdaa9aadea01b14d6bc2e8b",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-serverbee-3nntdk",
+        "hostPort": 3773,
+        "image": "ghcr.io/zingerlittlebee/serverbee-server:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-serverbee-3nntdk",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3773:9527",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-serverbee-3nntdk-serverbee-data:/data",
+          "ghcr.io/zingerlittlebee/serverbee-server:latest"
+        ],
+        "pullStdout": "rbee-server\n2dd7199cff98: Already exists\ndc7699cd662e: Pulling fs layer\n5ee7287e39b1: Pulling fs layer\ndc7699cd662e: Verifying Checksum\ndc7699cd662e: Download complete\ndc7699cd662e: Pull complete\n5ee7287e39b1: Verifying Checksum\n5ee7287e39b1: Download complete\n5ee7287e39b1: Pull complete\nDigest: sha256:1460e679f936076a6a1e3cce326aae854e19417dcbdaa9aadea01b14d6bc2e8b\nStatus: Downloaded newer image for ghcr.io/zingerlittlebee/serverbee-server:latest\nghcr.io/zingerlittlebee/serverbee-server:latest\n",
+        "runStdout": "dd0abc24972f88e2642d00df5f78aa5f80a65b74c8bcab76f53ab72d07918cb6",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "13.47MiB / 7.652GiB",
+        "memBytes": 14124319
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-serverbee-3nntdk",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 60835,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\">\n    <link rel=\"icon\" href=\"/favicon.ico\">\n    <link rel=\"apple-touch-icon\" sizes=\"180x180\" href=\"/apple-touch-icon.png\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>ServerBee</title>\n    <script type=\"module\" crossorigin src=\"/assets/index-FLlB6ZRZ.js\"></script>\n    <link rel=\"moduleprelo",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-FLlB6ZRZ.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\">\n    <link rel=\"icon\" href=\"/favicon.ico\">\n    <link rel=\"apple-touch-icon\" sizes=\"180x180\" href=\"/apple-touch-icon.png\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>ServerBee</title>\n    <s"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 13.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 14124319,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

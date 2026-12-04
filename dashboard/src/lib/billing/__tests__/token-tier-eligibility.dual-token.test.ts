@@ -26,8 +26,12 @@ const HIVRA_PRO_NOW = 1_200n * ONE;
 const HIVRA_POWER_NOW = 2_400n * ONE;
 
 const liveMock = jest.fn();
+// $HIVRA readiness (hivra-readiness.ts) reads the gated price through this
+// module too. It passes unless a test says otherwise.
+const gatedPriceMock = jest.fn();
 jest.mock("@/lib/billing/live-thresholds", () => ({
   getLiveActiveThresholds: (...args: unknown[]) => liveMock(...args),
+  getGatedPlatformTokenPrice: (...args: unknown[]) => gatedPriceMock(...args),
 }));
 const quotesMock = jest.fn(async () => [] as unknown[]);
 const consumeMock = jest.fn(async () => undefined);
@@ -37,15 +41,36 @@ jest.mock("@/lib/billing/deposit-quotes", () => ({
 }));
 
 import { computeUserTokenAccess, TokenNotAllowedError } from "@/lib/billing/token-access";
+import { _resetHivraReadinessForTests } from "@/lib/billing/hivra-readiness";
 import { clearTierBreachHold, evaluateAndRecordTokenTierEligibility, holdTierBreachesUntil } from "@/lib/billing/token-tier-eligibility";
 
 type Row = Record<string, unknown> & { id: string; user_id: string; tier: string };
 
+const GF_COHORT = { user_id: "old", converted_at: null, conversion_grace_ends_at: null, metadata: {} };
+
 class FakeDb {
+  beforeFilteredUpdate?: () => void;
   rows: Row[] = [];
+  /** Cohort rows the access re-read serves, keyed by user_id. Mirrors the
+   *  `grandfathered` snapshot below so the re-read returns the same truth. */
+  cohortRows: Record<string, { converted_at: string | null; conversion_grace_ends_at: string | null; metadata: Record<string, unknown> | null }> = {
+    old: { converted_at: GF_COHORT.converted_at, conversion_grace_ends_at: GF_COHORT.conversion_grace_ends_at, metadata: GF_COHORT.metadata },
+  };
   /** Runs after each row read: lets a test change the row under the evaluator. */
   afterLoad: ((row: Row) => void) | null = null;
-  from() {
+  from(name?: string) {
+    if (name === "token_grandfather_cohort") {
+      return {
+        select: () => ({
+          eq: (_c: string, userId: string) => ({
+            maybeSingle: async () => {
+              const cohort = this.cohortRows[userId];
+              return { data: cohort ? { user_id: userId, ...cohort } : null, error: null };
+            },
+          }),
+        }),
+      };
+    }
     return {
       select: () => ({
         eq: (_c1: string, userId: string) => ({
@@ -87,6 +112,7 @@ class FakeDb {
             },
             eq: (column: string, value: unknown) => ({
               select: async () => {
+                this.beforeFilteredUpdate?.();
                 const target = row();
                 if (!target || target[column] !== value) return { data: [], error: null };
                 Object.assign(target, payload);
@@ -117,11 +143,7 @@ function thresholdsFor(token: { key: string }) {
 }
 
 const newUser = computeUserTokenAccess({ phase: "active", cohort: null, now: NOW });
-const grandfathered = computeUserTokenAccess({
-  phase: "active",
-  cohort: { user_id: "old", converted_at: null, conversion_grace_ends_at: null, metadata: {} },
-  now: NOW,
-});
+const grandfathered = computeUserTokenAccess({ phase: "active", cohort: GF_COHORT, now: NOW });
 function converted(at: Date, now: Date) {
   return computeUserTokenAccess({
     phase: "active",
@@ -170,6 +192,9 @@ beforeEach(() => {
   liveMock.mockImplementation(async ({ token }: { token: { key: string } }) => thresholdsFor(token));
   quotesMock.mockReset();
   quotesMock.mockResolvedValue([]);
+  gatedPriceMock.mockReset();
+  gatedPriceMock.mockResolvedValue({ price: { priceUsd: "0.05" }, fetchedAt: NOW });
+  _resetHivraReadinessForTests();
 });
 
 describe("new users after $HIVRA activation", () => {
@@ -200,6 +225,62 @@ describe("new users after $HIVRA activation", () => {
     });
     expect(result.pro).toMatchObject({ transition: "qualified", tokenKey: "hivra", qualifyingQuantity: HIVRA_PRO_NOW });
     expect(db.rows[0]).toMatchObject({ tier: "pro", token_key: "hivra", qualifying_quantity: HIVRA_PRO_NOW.toString() });
+  });
+
+  it("gain no new $HIVRA tier while $HIVRA fails the price gate, as in a price outage", async () => {
+    gatedPriceMock.mockRejectedValue(new Error("pool below the ETH-side floor"));
+    const db = new FakeDb();
+    const result = await evaluateAndRecordTokenTierEligibility({
+      userId: "new",
+      balances: { hivra: 100n * HIVRA_POWER_NOW },
+      access: newUser,
+      db: db as unknown as DbCast,
+      now: NOW,
+    });
+    expect(result.pro?.transition).toBe("unchanged");
+    expect(result.power?.transition).toBe("unchanged");
+    expect(db.rows).toHaveLength(0);
+    expect(result.warnings).toEqual(expect.arrayContaining([expect.stringMatching(/\$HIVRA is not usable yet/)]));
+    // No live $HIVRA threshold is even read.
+    expect(liveMock).not.toHaveBeenCalled();
+  });
+
+  it("still qualify from a $HIVRA hold quote issued while $HIVRA was usable", async () => {
+    gatedPriceMock.mockRejectedValue(new Error("pool below the ETH-side floor"));
+    quotesMock.mockResolvedValue([
+      {
+        id: "dq_hivra",
+        tier: "pro",
+        tokenKey: "hivra",
+        tokensRequiredRaw: HIVRA_PRO_AT_CONVERSION,
+        thresholdTierCode: "PRO_STANDARD",
+        priceUsdAtQuote: "0.05",
+        usdTargetCents: 10000,
+      },
+    ]);
+    const db = new FakeDb();
+    const result = await evaluateAndRecordTokenTierEligibility({
+      userId: "new",
+      balances: { hivra: HIVRA_PRO_AT_CONVERSION },
+      access: newUser,
+      db: db as unknown as DbCast,
+      now: NOW,
+    });
+    expect(result.pro).toMatchObject({ transition: "qualified", tokenKey: "hivra" });
+  });
+
+  it("leave a grandfathered member's evaluation alone while $HIVRA is not usable", async () => {
+    gatedPriceMock.mockRejectedValue(new Error("feed down"));
+    const db = new FakeDb();
+    const result = await evaluateAndRecordTokenTierEligibility({
+      userId: "old",
+      balances: { hermesos: HERMESOS_PRO },
+      access: grandfathered,
+      db: db as unknown as DbCast,
+      now: NOW,
+    });
+    expect(result.pro).toMatchObject({ transition: "qualified", tokenKey: "hermesos" });
+    expect(gatedPriceMock).not.toHaveBeenCalled();
   });
 
   it("cannot lock a $HermesOS hold-for-tier quote (refused server-side)", async () => {
@@ -555,5 +636,76 @@ describe("a lock-wallet move in flight", () => {
     expect(db.rows[0].metadata).toEqual({ note: "kept", breach_holds: { c2: expect.objectContaining({ moving_raw: "2" }) } });
     await clearTierBreachHold({ userId: "old", holdId: "c2", db: db as unknown as DbCast });
     expect(db.rows[0].metadata).toEqual({ note: "kept" });
+  });
+});
+
+describe("earned 1:1 holder switches", () => {
+  it.each([
+    [24, 0n, HERMESOS_PRO, true],
+    [73, HERMESOS_PRO, 0n, true],
+    [73, 0n, HERMESOS_PRO, false],
+  ] as const)("evaluates the held generation at hour %i without a live threshold", async (hours, hivra, hermesos, meets) => {
+    const db = new FakeDb();
+    const original = hermesosProRow();
+    db.rows.push({...original, token_key: "hivra", metadata: {
+      holder_carryover: {qualifiedAt: original.qualified_at, amount: original.qualifying_quantity},
+    }});
+    const now = new Date(NOW.getTime() + hours * HOUR_MS);
+    gatedPriceMock.mockRejectedValue(new Error("pool below the liquidity floor"));
+    const result = await evaluateAndRecordTokenTierEligibility({
+      userId: "old", balances: {hivra, hermesos}, now,
+      access: {...converted(NOW, now), earnedHolderSwitch: true}, db: db as unknown as DbCast,
+    });
+    expect(db.rows[0].qualifying_quantity).toBe(HERMESOS_PRO.toString());
+    expect(Boolean(db.rows[0].last_breach_at)).toBe(!meets);
+    expect(result.power?.transition).toBe("unchanged");
+  });
+
+  it("does not let a stale evaluator change a tier that just switched tokens", async () => {
+    const db = new FakeDb();
+    db.rows.push(hermesosProRow());
+    db.beforeFilteredUpdate = () => { db.rows[0].token_key = "hivra"; };
+    await expect(evaluateAndRecordTokenTierEligibility({
+      userId: "old", balances: { hermesos: 0n }, now: NOW, access: grandfathered, db: db as unknown as DbCast,
+    })).rejects.toThrow("Holder tier changed during evaluation");
+    expect(db.rows[0].last_breach_at).toBeNull();
+  });
+
+  it("keeps a suspended legacy row suspended when a fresh threshold is unavailable", async () => {
+    const db = new FakeDb();
+    db.rows.push(hermesosProRow({currently_eligible: false, last_suspend_at: NOW.toISOString()}));
+    gatedPriceMock.mockRejectedValue(new Error("pool below the liquidity floor"));
+    const result = await evaluateAndRecordTokenTierEligibility({
+      userId: "old", balances: {hermesos: HERMESOS_POWER, hivra: HERMESOS_POWER}, now: NOW,
+      access: {...converted(NOW, NOW), earnedHolderSwitch: true}, db: db as unknown as DbCast,
+    });
+    expect(result.pro).toMatchObject({currentlyEligible: false, transition: "unchanged"});
+    expect(db.rows[0].token_key).toBe("hermesos");
+  });
+
+  it("counts a conversion that committed between the access snapshot and the row read", async () => {
+    const db = new FakeDb();
+    const original = hermesosProRow();
+    db.rows.push({...original, token_key: "hivra", metadata: {
+      holder_carryover: {qualifiedAt: original.qualified_at, amount: original.qualifying_quantity},
+    }});
+    const during = new Date(NOW.getTime() + 24 * HOUR_MS);
+    // The caller's snapshot predates the conversion; the cohort row does not.
+    db.cohortRows.old = {
+      converted_at: NOW.toISOString(),
+      conversion_grace_ends_at: new Date(NOW.getTime() + 72 * HOUR_MS).toISOString(),
+      metadata: { conversion: { source: "earned_holder_1_to_1", hivraThresholds: {
+        pro: { amount: HIVRA_PRO_AT_CONVERSION.toString(), code: "PRO_STANDARD" },
+        power: { amount: (2n * HIVRA_PRO_AT_CONVERSION).toString(), code: "POWER_STANDARD" },
+      }}},
+    };
+    const result = await evaluateAndRecordTokenTierEligibility({
+      userId: "old", balances: { hermesos: HERMESOS_PRO, hivra: 0n }, now: during,
+      access: grandfathered, db: db as unknown as DbCast,
+    });
+    // Without the cohort re-read the pre-switch snapshot hides the carry:
+    // the legacy balance would not count and the row would breach in grace.
+    expect(result.pro).toMatchObject({ transition: "unchanged", currentlyEligible: true });
+    expect(db.rows[0].last_breach_at).toBeNull();
   });
 });

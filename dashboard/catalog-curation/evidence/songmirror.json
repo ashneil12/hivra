@@ -1,0 +1,138 @@
+{
+  "slug": "songmirror",
+  "checkedAt": "2026-12-01T03:17:01.617Z",
+  "gitSha": "2eb6a0dfe6d7efaa9f94f56a195bb70dc7485b02",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "ahnafnafee/songmirror is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "ahnafnafee/songmirror",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/ahnafnafee/songmirror:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/ahnafnafee/songmirror:latest",
+        "digest": "sha256:c4a76e67cdd53ea93c7c1a16699a0261ea1fb211b1e67ce04fcf60cdce7809f7",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-songmirror-0vcslu",
+        "hostPort": 3355,
+        "image": "ghcr.io/ahnafnafee/songmirror:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-songmirror-0vcslu",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3355:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-songmirror-0vcslu-data:/data",
+          "-v",
+          "hivra-verify-songmirror-0vcslu-downloads:/music",
+          "ghcr.io/ahnafnafee/songmirror:latest"
+        ],
+        "pullStdout": "54: Download complete\n8f2eb11ceb11: Pull complete\ndc37b28a35e8: Verifying Checksum\ndc37b28a35e8: Download complete\ndc37b28a35e8: Pull complete\n197b7a4b3a92: Pull complete\n9ff2c408b06d: Pull complete\n73efa00b62a0: Pull complete\n8d86958f7285: Pull complete\n342fc8dfef89: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:c4a76e67cdd53ea93c7c1a16699a0261ea1fb211b1e67ce04fcf60cdce7809f7\nStatus: Downloaded newer image for ghcr.io/ahnafnafee/songmirror:latest\nghcr.io/ahnafnafee/songmirror:latest\n",
+        "runStdout": "5277d1b07760780d3ebb4fe5c9b8014f10d1382d119c8189e37cd88b5434a131",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "72.23MiB / 7.652GiB",
+        "memBytes": 75738644
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-songmirror-0vcslu",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 49415,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/png\" sizes=\"32x32\" href=\"/songmirror-favicon-32.png\" />\n    <link rel=\"icon\" type=\"image/png\" sizes=\"64x64\" href=\"/songmirror-favicon-64.png\" />\n    <link rel=\"apple-touch-icon\" sizes=\"180x180\" href=\"/songmirror-favicon-180.png\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-s",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/theme.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"detail\":\"Method Not Allowed\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 72.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 75738644,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

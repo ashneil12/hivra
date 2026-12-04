@@ -12,6 +12,7 @@
     "deploy": "wrangler deploy",
     "tail": "wrangler tail",
     "build": "wrangler deploy --dry-run --outdir dist",
+    "pretest": "npm run build",
     "test": "node --test --test-timeout=60000 test/*.test.mjs",
     "typecheck": "tsc --noEmit"
   },
@@ -22,6 +23,8 @@
     "wrangler": "4.135.0"
   },
   "overrides": {
-    "undici": "7.30.0"
+    "undici": "7.30.2",
+    "sharp": "0.35.5",
+    "ws": "8.23.0"
   }
 }

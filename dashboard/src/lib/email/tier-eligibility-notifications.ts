@@ -22,6 +22,7 @@ import type {
   EligibilityTransition,
   TierKey,
 } from "@/lib/billing/token-tier-eligibility";
+import { pickVerifiedSdkEmail } from "@/lib/email/clerk-verified-email";
 
 interface SendParams {
   userId: string;
@@ -150,7 +151,7 @@ export function buildEmailContent(params: SendParams): EmailContent | null {
           ? `A 7-day cooldown applies before you can re-qualify. Cooldown ends: ${cooldownStr}.`
           : `A 7-day cooldown applies before you can re-qualify.`,
         ``,
-        `When the cooldown ends, depositing back to the current threshold of ${thresholdStr} ${sym} will re-qualify you at the current rate. (Note: this means launch-rate holders who re-qualify after the launch promo window pay the standard threshold from then on.)`,
+        `When the cooldown ends, depositing back to the current threshold of ${thresholdStr} ${sym} will re-qualify you at the current holder rate.`,
         ``,
         `View your wallet: https://hermesos.cloud/dashboard/wallet`,
       ].join("\n"),
@@ -195,11 +196,7 @@ async function resolveUserEmail(userId: string): Promise<string | null> {
   try {
     const clerk = await clerkClient();
     const user = await clerk.users.getUser(userId);
-    const primary =
-      user.primaryEmailAddress?.emailAddress ||
-      user.emailAddresses?.[0]?.emailAddress ||
-      null;
-    return primary;
+    return pickVerifiedSdkEmail(user);
   } catch {
     return null;
   }

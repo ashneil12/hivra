@@ -1,0 +1,136 @@
+{
+  "slug": "tessera",
+  "checkedAt": "2026-12-01T05:28:48.232Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Limatura/tessera is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "Limatura/tessera",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/limatura/tessera:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/limatura/tessera:latest",
+        "digest": "sha256:045c1d5a89fc2ba8f9d126b17894d2d38ecb214652903267d4c5e28ddc98be04",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-tessera-e9lazz",
+        "hostPort": 3466,
+        "image": "ghcr.io/limatura/tessera:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-tessera-e9lazz",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3466:12923",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-tessera-e9lazz-tessera-data:/data",
+          "ghcr.io/limatura/tessera:latest"
+        ],
+        "pullStdout": "ying Checksum\ndcaa5a89b0cc: Pull complete\n4db96f2c7ae9: Verifying Checksum\n4db96f2c7ae9: Download complete\n4db96f2c7ae9: Pull complete\na79a4cc1a3c2: Verifying Checksum\na79a4cc1a3c2: Download complete\na8d9becfb895: Verifying Checksum\na8d9becfb895: Download complete\na8d9becfb895: Pull complete\na79a4cc1a3c2: Pull complete\nDigest: sha256:045c1d5a89fc2ba8f9d126b17894d2d38ecb214652903267d4c5e28ddc98be04\nStatus: Downloaded newer image for ghcr.io/limatura/tessera:latest\nghcr.io/limatura/tessera:latest\n",
+        "runStdout": "0e299a3b888e97ab7a289f857e19fb0b8ea2e95ce9ad2d5fe99c99ced751b0d6",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "19.23MiB / 7.652GiB",
+        "memBytes": 20164116
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-tessera-e9lazz",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 53887,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"zh-Hant\" data-mode=\"system\" data-theme=\"default\" data-accent=\"orange\" data-default-locale=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\" />\n    <link rel=\"apple-touch-icon\" href=\"/apple-touch-icon.png\" />\n    <!-- Served by the backend:",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-D8LPOgtt.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!doctype html>\n<html lang=\"zh-Hant\" data-mode=\"system\" data-theme=\"default\" data-accent=\"orange\" data-default-locale=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 19.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 20164116,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

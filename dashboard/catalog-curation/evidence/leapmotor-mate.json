@@ -1,0 +1,145 @@
+{
+  "slug": "leapmotor-mate",
+  "checkedAt": "2026-12-02T23:22:56.244Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "ProtossBlaster/leapmotor-mate is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "ProtossBlaster/leapmotor-mate",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/protossblaster/leapmotor-mate:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/protossblaster/leapmotor-mate:latest",
+        "digest": "sha256:8551ee757a34b452660ce801f923d840d9abd949e1fe18503c7be200294380d6",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4.1s",
+      "evidence": {
+        "container": "hivra-verify-leapmotor-mate-1mqll9",
+        "hostPort": 3873,
+        "image": "ghcr.io/protossblaster/leapmotor-mate:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-leapmotor-mate-1mqll9",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3873:4000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-leapmotor-mate-1mqll9-data:/data",
+          "ghcr.io/protossblaster/leapmotor-mate:latest"
+        ],
+        "pullStdout": " Pull complete\n226fb6b313b1: Pull complete\n716e1d167d9b: Pull complete\nf4d23f0d989a: Pull complete\n3a33a36586e5: Pull complete\n193172a47908: Pull complete\n454c2536b70e: Pull complete\n38ee3293c33b: Pull complete\na457b0b69fc0: Pull complete\n9d8ffb0dc92e: Pull complete\nf1c773ab4f41: Pull complete\nDigest: sha256:8551ee757a34b452660ce801f923d840d9abd949e1fe18503c7be200294380d6\nStatus: Downloaded newer image for ghcr.io/protossblaster/leapmotor-mate:latest\nghcr.io/protossblaster/leapmotor-mate:latest\n",
+        "runStdout": "04359473baf5b3b885480f194bd780a8550640ea40e1ea371d6606bfb0b541a9",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4.1,
+          "attempts": 3
+        },
+        "memUsage": "129.5MiB / 7.747GiB",
+        "memBytes": 135790592
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-leapmotor-mate-1mqll9",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 307 / -> 200 /setup; form POST -> 403",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 53127,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 307,
+            "location": "/setup"
+          },
+          {
+            "hop": 2,
+            "path": "/setup",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/setup",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\" class=\"h-full\">\n<head>\n  <meta charset=\"UTF-8\"/>\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\"/>\n  <!-- Resolve relative URLs against the HA ingress path (empty when standalone) -->\n  <base href=\"/\">\n  <title>LeapMotor Mate — Setup</title>\n  <script src=\"static/vendor/tailwind.js\"></script>\n  <script>tailwind.config = { theme: { extend: { c",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/vendor/tailwind.js",
+          "status": 200
+        },
+        "formPost": {
+          "path": "/setup",
+          "status": 403,
+          "location": null,
+          "bodyHead": "cross-site request refused"
+        },
+        "loginProbe": {
+          "status": 303,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 129.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 135790592,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

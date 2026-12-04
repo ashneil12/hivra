@@ -1,0 +1,134 @@
+{
+  "slug": "floci-dash",
+  "checkedAt": "2026-12-01T05:41:48.437Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "ofsazib/floci-dash is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "ofsazib/floci-dash",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/ofsazib/floci-dash:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/ofsazib/floci-dash:latest",
+        "digest": "sha256:1d884fd206846d5da651b61a02796fc564fffce250c48c6f23cc2f57f213dd45",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-floci-dash-ba3bgu",
+        "hostPort": 3489,
+        "image": "ghcr.io/ofsazib/floci-dash:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-floci-dash-ba3bgu",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3489:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-floci-dash-ba3bgu-data:/data",
+          "ghcr.io/ofsazib/floci-dash:latest"
+        ],
+        "pullStdout": " complete\naf820141b0bd: Pull complete\nd340e35833a4: Verifying Checksum\nd340e35833a4: Download complete\na58a93479729: Verifying Checksum\na58a93479729: Download complete\na79d37b3cb83: Verifying Checksum\na79d37b3cb83: Download complete\na79d37b3cb83: Pull complete\nd340e35833a4: Pull complete\na58a93479729: Pull complete\nDigest: sha256:1d884fd206846d5da651b61a02796fc564fffce250c48c6f23cc2f57f213dd45\nStatus: Downloaded newer image for ghcr.io/ofsazib/floci-dash:latest\nghcr.io/ofsazib/floci-dash:latest\n",
+        "runStdout": "2de4b2c3cd37dac38c3cd033cde1870ec8270a5ac9491da3a8b479cb3a5ec8aa",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "302MiB / 7.652GiB",
+        "memBytes": 316669952
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-floci-dash-ba3bgu",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 55796,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>Floci Dash</title>\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\" />\n    <script type=\"module\" crossorigin src=\"/assets/index-D5DAeGh4.js\"></script>\n    <link rel=\"stylesheet\" crossorigin href=\"/assets/index-CPhMGQbw.css\">\n  <",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-D5DAeGh4.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404 Not Found"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 302.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 316669952,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

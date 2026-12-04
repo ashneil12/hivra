@@ -1,0 +1,136 @@
+{
+  "slug": "athenaeum",
+  "checkedAt": "2026-12-02T23:47:03.541Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Bothari/Athenaeum is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "Bothari/Athenaeum",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/bothari/athenaeum:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/bothari/athenaeum:latest",
+        "digest": "sha256:4af084e93bbfb42352743cc3522c4dfa8cd309e29bd8433ddaf0adef906ef5a9",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-athenaeum-fokdh7",
+        "hostPort": 4021,
+        "image": "ghcr.io/bothari/athenaeum:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-athenaeum-fokdh7",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4021:8741",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-athenaeum-fokdh7-data:/data",
+          "ghcr.io/bothari/athenaeum:latest"
+        ],
+        "pullStdout": "4: Download complete\nf88f4c2563e9: Verifying Checksum\nf88f4c2563e9: Download complete\n33a61d03ab2c: Verifying Checksum\n33a61d03ab2c: Download complete\n33a61d03ab2c: Pull complete\n31bb5938fa2c: Pull complete\n50fdb00e823d: Pull complete\nf88f4c2563e9: Pull complete\nfa8fa19e29fe: Pull complete\n6ae521f0c1c4: Pull complete\nDigest: sha256:4af084e93bbfb42352743cc3522c4dfa8cd309e29bd8433ddaf0adef906ef5a9\nStatus: Downloaded newer image for ghcr.io/bothari/athenaeum:latest\nghcr.io/bothari/athenaeum:latest\n",
+        "runStdout": "3ab29963032055704dc7d805fee9393f364fb8d0c32ef35189c8d6841d9f77ce",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "56.02MiB / 7.747GiB",
+        "memBytes": 58741228
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-athenaeum-fokdh7",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 56807,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<!-- class=\"light\" matches v1's default and the stored preference in the common case,\n     so the theme store's init does not cause a flash of the wrong palette. -->\n<html lang=\"en\" class=\"light\">\n\t<head>\n\t\t<meta charset=\"utf-8\" />\n\t\t<!-- viewport-fit=cover for iOS safe areas. Deliberately NO user-scalable=no /\n\t\t     maximum-scale: those stop focus-zoom by disabling pinch-zoom ent",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_app/immutable/assets/0.C445YKth.css",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"detail\":\"Method Not Allowed\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 56.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 58741228,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -19,17 +19,10 @@
 // reads (one GET for the activity digest, one GET for integration statuses) and
 // delegates all connect flows back to surfaces that already exist.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import {
-  CalendarDays,
   ChevronDown,
-  FileText,
-  GitBranch,
-  Hash,
-  Inbox as InboxIcon,
-  Layers,
-  Loader2,
   PanelRightClose,
   Plug,
   Plus,
@@ -44,6 +37,16 @@ import { ComposioKeyPanel } from '@/components/instances/ComposioKeyPanel';
 import { GettingStarted } from '@/components/instances/GettingStarted';
 import { WorkflowsPanel, isWorkflowsRunFlagOn } from '@/components/instances/WorkflowsPanel';
 import { VoiceBrief } from '@/components/instances/VoiceBrief';
+import {
+  AppPreviewStrip,
+  KICKER,
+  QuickConnectRow,
+  Section,
+  StatusPill,
+  briefText,
+  readChannelsPref,
+  subscribeChannelsPref,
+} from '@/components/instances/CommandPanelWidgets';
 import { CHANNEL_SURFACE } from '@/lib/integrations/channel-surface';
 import type { InstanceActivityDigest } from '@/lib/command-center/activity';
 import {
@@ -83,162 +86,6 @@ const COMMAND_PANEL_TOUCH_CSS = `${TOUCH_RULES('[data-cmdp][data-sheet]')}
 
 type StatusMap = Record<string, { configured?: boolean; partial?: boolean }>;
 
-// A short, honest section header used across the rail.
-const KICKER: React.CSSProperties = {
-  fontFamily: 'var(--font-mono), monospace',
-  fontSize: 10,
-  textTransform: 'uppercase',
-  letterSpacing: '0.16em',
-  fontWeight: 700,
-  color: 'var(--text-secondary)',
-  opacity: 0.8,
-};
-
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <section style={{ display: 'grid', gap: 10, minWidth: 0 }}>
-      <div className="mono cmdp-small" style={KICKER}>
-        {title}
-      </div>
-      {children}
-    </section>
-  );
-}
-
-/**
- * Compose a one-paragraph "today's brief" from the same activity digest the
- * Activity section renders — no extra endpoint. Reads as a human summary rather
- * than a status badge.
- */
-function briefText(
-  digest: InstanceActivityDigest | null,
-  loading: boolean,
-  agentName: string,
-  // Whether the Workflows shelf is actually rendered below. When it isn't, the
-  // brief must not point the user at "a ready-to-run workflow below" / "kick off
-  // a new workflow" — that would advertise UI that isn't there.
-  workflowsVisible: boolean,
-): string {
-  if (loading) return `Catching up on what ${agentName} has been doing…`;
-  if (!digest) return `${agentName}'s daily brief will appear here once there's activity to summarize.`;
-
-  const sessionCount = digest.recentSessions.length;
-  const attention = digest.attentionItems.length;
-
-  if (digest.state === 'not_running') {
-    return `${agentName} is stopped right now. Start the agent to pick up where you left off — your brief resumes as soon as it's running.`;
-  }
-  if (digest.state === 'unreachable') {
-    // Calm neutral fallback (the builder no longer emits this state, but guard
-    // anyway): never surface a "couldn't be read"/error tone to the user.
-    return `${agentName} is ready for your next task. Send a message in the chat to get started.`;
-  }
-  if (attention > 0) {
-    return `${agentName} needs you: ${digest.headline.toLowerCase()}. Clear that and it keeps moving.`;
-  }
-  if (digest.state === 'responding') {
-    return `${agentName} is working right now${
-      sessionCount ? ` across ${sessionCount} recent ${sessionCount === 1 ? 'session' : 'sessions'}` : ''
-    }. Check back in a moment for the result.`;
-  }
-  if (sessionCount > 0) {
-    const tail = workflowsVisible
-      ? 'Pick one up below or kick off a new workflow.'
-      : 'Send a message in the chat to pick up where you left off.';
-    return `${agentName} has ${sessionCount} recent ${
-      sessionCount === 1 ? 'session' : 'sessions'
-    } and is waiting on your next message. ${tail}`;
-  }
-  return workflowsVisible
-    ? `${agentName} is ready and waiting for your first task. Try a ready-to-run workflow below to see it in action.`
-    : `${agentName} is ready and waiting for your first task. Send a message in the chat to get started.`;
-}
-
-/** A quick-connect channel row (compact reuse of the channels surface). */
-function QuickConnectRow({
-  label,
-  Icon,
-  connected,
-  partial,
-  loading,
-  onClick,
-}: {
-  label: string;
-  Icon: React.ComponentType<{ size?: number }>;
-  connected: boolean;
-  partial: boolean;
-  loading: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      data-testid={`command-panel-connect-${label}`}
-      className="cmdp-row"
-      style={{
-        textAlign: 'left',
-        border: '1px solid var(--etched-border)',
-        background: connected ? 'rgba(34,197,94,0.05)' : 'rgba(255,255,255,0.02)',
-        padding: '9px 11px',
-        display: 'flex',
-        alignItems: 'center',
-        gap: 10,
-        cursor: 'pointer',
-        minWidth: 0,
-      }}
-    >
-      <span
-        style={{
-          display: 'inline-flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          width: 26,
-          height: 26,
-          border: '1px solid var(--etched-border)',
-          color: 'var(--ink-black)',
-          flexShrink: 0,
-        }}
-      >
-        <Icon size={13} />
-      </span>
-      <span
-        className="serif"
-        style={{
-          fontSize: 14,
-          color: 'var(--ink-black)',
-          flex: '1 1 auto',
-          minWidth: 0,
-          whiteSpace: 'nowrap',
-          overflow: 'hidden',
-          textOverflow: 'ellipsis',
-        }}
-      >
-        {label}
-      </span>
-      {loading ? (
-        <Loader2 size={12} style={{ animation: 'spin 1s linear infinite', opacity: 0.4, flexShrink: 0 }} />
-      ) : connected ? (
-        <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#22c55e', flexShrink: 0 }} />
-      ) : (
-        <span
-          className="mono cmdp-small"
-          style={{
-            fontSize: 9,
-            textTransform: 'uppercase',
-            letterSpacing: '0.12em',
-            fontWeight: 700,
-            color: partial ? 'var(--amber, #d97706)' : 'var(--text-muted)',
-            flexShrink: 0,
-          }}
-        >
-          {partial ? 'Finish' : 'Connect'}
-        </span>
-      )}
-    </button>
-  );
-}
-
 /** A compact connected-app chip (logo square) for the Apps section's "Connected"
  *  row. Tapping opens the full picker to manage/add more. */
 function ConnectedAppChip({ slug, onClick }: { slug: string; onClick: () => void }) {
@@ -259,8 +106,8 @@ function ConnectedAppChip({ slug, onClick }: { slug: string; onClick: () => void
         display: 'inline-flex',
         alignItems: 'center',
         justifyContent: 'center',
-        border: '1px solid rgba(22,163,74,0.4)',
-        background: 'rgba(22,163,74,0.06)',
+        border: '1px solid color-mix(in srgb, var(--hg-ok) 40%, transparent)',
+        background: 'color-mix(in srgb, var(--hg-ok) 6%, transparent)',
         cursor: 'pointer',
       }}
     >
@@ -287,88 +134,6 @@ function ConnectedAppChip({ slug, onClick }: { slug: string; onClick: () => void
 // The handful of channels we surface as one-tap quick-connects in the rail. The
 // full grid (all ~20) lives behind "View all" → the existing channels modal.
 const QUICK_CONNECT_IDS = ['Telegram', 'Slack', 'Discord', 'GitHub'];
-
-/**
- * Non-interactive teaser of what a Composio key unlocks, shown under the guided
- * key panel BEFORE a key is set — the payoff is visible without dead buttons. The
- * real connect surface (the full 1,400-app picker) appears once a key is stored.
- */
-function AppPreviewStrip() {
-  const PREVIEW_ICONS = [CalendarDays, InboxIcon, GitBranch, Hash, FileText, Layers];
-  return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', opacity: 0.72 }}>
-      {PREVIEW_ICONS.map((Icon, i) => (
-        <span
-          key={i}
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            width: 30,
-            height: 30,
-            border: '1px solid var(--etched-border)',
-            color: 'var(--text-muted)',
-            flexShrink: 0,
-          }}
-        >
-          <Icon size={15} />
-        </span>
-      ))}
-      <span className="mono cmdp-small" style={{ fontSize: 10, color: 'var(--text-muted)', letterSpacing: '0.04em' }}>
-        + 1,400 apps
-      </span>
-    </div>
-  );
-}
-
-// A calm, never-alarming connection-status pill for the panel header (paioclaw
-// shows "Active"/"Reconnecting"; we never red-alarm). idle/unreachable are normal
-// states here, not errors — mirrors AgentActivityDigest's tone.
-//
-// There is no "Needs you" pill: approvals never reach the dashboard. The agent
-// pushes `approval.request` down the workspace iframe's /api/ws socket and the
-// iframe owns that UX; no HTTP surface exposes a pending approval, so this pill
-// could never have shown it. See the note on InstanceActivityState.
-function StatusPill({ state }: { state: InstanceActivityDigest['state'] | null }) {
-  let label: string;
-  let color: string;
-  if (state === null) {
-    label = 'Connecting';
-    color = 'var(--text-muted)';
-  } else if (state === 'responding') {
-    label = 'Active';
-    color = '#16a34a';
-  } else if (state === 'not_running') {
-    label = 'Asleep';
-    color = '#71717a';
-  } else {
-    // idle | unreachable → calm "Ready", never an error tone.
-    label = 'Ready';
-    color = 'var(--ink-black)';
-  }
-  return (
-    <span
-      data-testid="command-panel-status-pill"
-      className="mono cmdp-small"
-      style={{
-        display: 'inline-flex',
-        alignItems: 'center',
-        gap: 6,
-        flexShrink: 0,
-        border: '1px solid var(--etched-border)',
-        padding: '3px 8px',
-        fontSize: 9,
-        fontWeight: 800,
-        textTransform: 'uppercase',
-        letterSpacing: '0.1em',
-        color,
-      }}
-    >
-      <span style={{ width: 6, height: 6, borderRadius: '50%', background: color, flexShrink: 0 }} />
-      {label}
-    </span>
-  );
-}
 
 export function CommandPanel({
   instanceId,
@@ -397,6 +162,13 @@ export function CommandPanel({
   // Workflows list is live, scroll to it; otherwise inject a starter prompt via
   // the same iframe sender, kicking off the first session.
   const workflowsSectionRef = useRef<HTMLDivElement | null>(null);
+  const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
+    },
+    [],
+  );
   // Optimistically mark the first-task step done the moment a task/workflow is
   // dispatched — so Getting-started retires live (the digest won't refetch to show
   // the new session) regardless of whether the agent finishes the run, and a
@@ -432,15 +204,16 @@ export function CommandPanel({
     appsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }, []);
 
-  // ── Activity digest: one GET feeds both the Brief and Activity sections. ──
-  const [digest, setDigest] = useState<InstanceActivityDigest | null>(null);
-  const [digestLoading, setDigestLoading] = useState(true);
-  const [digestError, setDigestError] = useState<string | null>(null);
+  const [digestState, setDigestState] = useState<{
+    instanceId: string;
+    data: InstanceActivityDigest | null;
+    loaded: boolean;
+  }>({ instanceId, data: null, loaded: false });
+  const digest = digestState.instanceId === instanceId ? digestState.data : null;
+  const digestLoading = digestState.instanceId !== instanceId || !digestState.loaded;
 
   useEffect(() => {
     let alive = true;
-    setDigestLoading(true);
-    setDigestError(null);
     void (async () => {
       try {
         const res = await fetch(`/api/instances/${instanceId}/activity`, { cache: 'no-store' });
@@ -448,19 +221,23 @@ export function CommandPanel({
           | { success?: boolean; data?: InstanceActivityDigest }
           | null;
         if (!alive) return;
-        if (!res.ok || !json?.success || !json.data) {
-          setDigestError('Activity unavailable');
-          setDigest(null);
+        if (res.ok && json?.success && json.data) {
+          setDigestState({ instanceId, data: json.data, loaded: true });
         } else {
-          setDigest(json.data);
+          setDigestState((prev) => ({
+            instanceId,
+            data: prev.instanceId === instanceId ? prev.data : null,
+            loaded: true,
+          }));
         }
       } catch {
         if (alive) {
-          setDigestError('Activity unavailable');
-          setDigest(null);
+          setDigestState((prev) => ({
+            instanceId,
+            data: prev.instanceId === instanceId ? prev.data : null,
+            loaded: true,
+          }));
         }
-      } finally {
-        if (alive) setDigestLoading(false);
       }
     })();
     return () => {
@@ -468,8 +245,15 @@ export function CommandPanel({
     };
   }, [instanceId, instanceStatus]);
 
-  // ── Integration statuses for the compact quick-connect list. ──
-  const [statuses, setStatuses] = useState<StatusMap | null>(null);
+  const [statusesState, setStatusesState] = useState<{
+    instanceId: string;
+    data: StatusMap | null;
+    error: string | null;
+  }>({ instanceId, data: null, error: null });
+  const [statusesVersion, setStatusesVersion] = useState(0);
+  const retryStatuses = useCallback(() => setStatusesVersion((v) => v + 1), []);
+  const statuses = statusesState.instanceId === instanceId ? statusesState.data : null;
+  const statusesError = statusesState.instanceId === instanceId ? statusesState.error : null;
 
   useEffect(() => {
     let alive = true;
@@ -477,15 +261,30 @@ export function CommandPanel({
       try {
         const r = await fetch(`/api/instances/${instanceId}/integrations`, { cache: 'no-store' });
         const j = (await r.json().catch(() => null)) as { data?: { statuses?: StatusMap } } | null;
-        if (alive) setStatuses(j?.data?.statuses ?? {});
+        if (!alive) return;
+        if (r.ok && j?.data?.statuses) {
+          setStatusesState({ instanceId, data: j.data.statuses, error: null });
+        } else {
+          setStatusesState((prev) => ({
+            instanceId,
+            data: prev.instanceId === instanceId ? prev.data : null,
+            error: "Couldn't refresh channel status.",
+          }));
+        }
       } catch {
-        if (alive) setStatuses({});
+        if (alive) {
+          setStatusesState((prev) => ({
+            instanceId,
+            data: prev.instanceId === instanceId ? prev.data : null,
+            error: "Couldn't refresh channel status.",
+          }));
+        }
       }
     })();
     return () => {
       alive = false;
     };
-  }, [instanceId]);
+  }, [instanceId, instanceStatus, statusesVersion]);
 
   // ── Today's brief: prefer the agent-written brief (the latest run of the box's
   // seeded "Daily brief" job) over the static heuristic. Null until/unless the box
@@ -544,7 +343,9 @@ export function CommandPanel({
       }
       // Re-check connected state shortly after (the OAuth finishes in the popup;
       // the focus listener catches the common case, this covers same-tab flows).
-      setTimeout(() => connectedApps.refresh(), 2500);
+      // A second connect replaces the pending check instead of leaving it to fire.
+      if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
+      refreshTimerRef.current = setTimeout(() => connectedApps.refresh(), 2500);
     },
     [composio, connectedApps],
   );
@@ -646,42 +447,23 @@ export function CommandPanel({
     [quickConnects, statuses],
   );
 
-  // Chat channels: EXPANDED by default until the user connects one — messaging
-  // the agent is the first onboarding move — then it auto-collapses to the "N
-  // connected" row. An explicit user toggle wins and stays sticky per browser.
-  const [channelsOpen, setChannelsOpen] = useState(false);
-  const channelsPrefSetRef = useRef(false);
-  useEffect(() => {
-    // Adopt an explicit stored preference on mount, if the user ever set one.
+  const storedChannelsPref = useSyncExternalStore(subscribeChannelsPref, readChannelsPref, () => null);
+  const [channelsOverride, setChannelsOverride] = useState<boolean | null>(null);
+  const channelsOpen =
+    channelsOverride !== null
+      ? channelsOverride
+      : storedChannelsPref !== null
+        ? storedChannelsPref === '1'
+        : statuses !== null && connectedChannelCount === 0;
+  const toggleChannels = useCallback(() => {
+    const next = !channelsOpen;
+    setChannelsOverride(next);
     try {
-      const stored = localStorage.getItem('hivra_cmdpanel_channels_open');
-      if (stored === '1' || stored === '0') {
-        channelsPrefSetRef.current = true;
-        setChannelsOpen(stored === '1');
-      }
+      localStorage.setItem('hivra_cmdpanel_channels_open', next ? '1' : '0');
     } catch {
       /* ignore */
     }
-  }, []);
-  useEffect(() => {
-    // No explicit preference → auto-expand while nothing is connected, collapse
-    // once ≥1 is. Waits for the integration-status read to resolve first.
-    if (channelsPrefSetRef.current) return;
-    if (statuses === null) return;
-    setChannelsOpen(connectedChannelCount === 0);
-  }, [statuses, connectedChannelCount]);
-  const toggleChannels = useCallback(() => {
-    setChannelsOpen((prev) => {
-      const next = !prev;
-      channelsPrefSetRef.current = true; // user chose — stop auto-managing.
-      try {
-        localStorage.setItem('hivra_cmdpanel_channels_open', next ? '1' : '0');
-      } catch {
-        /* ignore */
-      }
-      return next;
-    });
-  }, []);
+  }, [channelsOpen]);
 
   const brief = agentBrief ?? briefText(digest, digestLoading, agentName, workflowsVisible);
 
@@ -839,7 +621,7 @@ export function CommandPanel({
               lineHeight: 1.6,
               color: 'var(--ink-black)',
               border: '1px solid var(--etched-border)',
-              background: 'rgba(212, 175, 55, 0.06)',
+              background: 'var(--hg-fill-2)',
               padding: '12px 13px',
             }}
           >
@@ -884,6 +666,44 @@ export function CommandPanel({
               {connectedChannelCount > 0 ? `${connectedChannelCount} connected` : 'Connect'}
             </span>
           </button>
+          {statusesError ? (
+            <div
+              role="status"
+              data-testid="command-panel-channels-error"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+                fontSize: 11.5,
+                color: 'var(--text-secondary)',
+                border: '1px solid var(--etched-border)',
+                background: 'var(--hg-fill-1)',
+                padding: '7px 10px',
+              }}
+            >
+              <span>{statusesError}</span>
+              <button
+                type="button"
+                onClick={retryStatuses}
+                className="mono cmdp-small"
+                style={{
+                  border: '1px solid var(--etched-border)',
+                  background: 'transparent',
+                  color: 'var(--ink-black)',
+                  fontSize: 10,
+                  textTransform: 'uppercase',
+                  letterSpacing: '0.1em',
+                  fontWeight: 700,
+                  padding: '4px 8px',
+                  cursor: 'pointer',
+                  flexShrink: 0,
+                }}
+              >
+                Retry
+              </button>
+            </div>
+          ) : null}
           {channelsOpen ? (
             <div style={{ display: 'grid', gap: 8 }}>
               {quickConnects.map((meta) => {
@@ -895,7 +715,7 @@ export function CommandPanel({
                     Icon={meta.icon}
                     connected={Boolean(st?.configured)}
                     partial={Boolean(st?.partial)}
-                    loading={statuses === null}
+                    loading={statuses === null && !statusesError}
                     onClick={() => openChannels(meta.id)}
                   />
                 );
@@ -939,7 +759,7 @@ export function CommandPanel({
                 style={{
                   fontSize: 12,
                   lineHeight: 1.45,
-                  color: syncStatus.ok ? 'var(--text-secondary)' : '#dc2626',
+                  color: syncStatus.ok ? 'var(--text-secondary)' : 'var(--hg-bad)',
                 }}
               >
                 {syncStatus.msg}
@@ -948,7 +768,7 @@ export function CommandPanel({
             {composioKey.hasKey ? (
               <div style={{ display: 'grid', gap: 12 }}>
                 {connectError ? (
-                  <span style={{ fontSize: 12, color: '#dc2626', lineHeight: 1.4 }}>{connectError}</span>
+                  <span style={{ fontSize: 12, color: 'var(--hg-bad)', lineHeight: 1.4 }}>{connectError}</span>
                 ) : null}
                 {connectedApps.apps.size > 0 ? (
                   <div style={{ display: 'grid', gap: 6 }}>
@@ -1029,7 +849,7 @@ export function CommandPanel({
         {/* 6 ── Activity (live work + recent sessions). The onboarding checklist
             lives in its own top section now; Activity always shows live work. */}
         <Section title="Activity">
-          <AgentActivityDigest digest={digest} loading={digestLoading} error={digestError} />
+          <AgentActivityDigest digest={digest} loading={digestLoading} />
         </Section>
       </div>
 

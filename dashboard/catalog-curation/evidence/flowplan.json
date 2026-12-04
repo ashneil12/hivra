@@ -1,0 +1,139 @@
+{
+  "slug": "flowplan",
+  "checkedAt": "2026-12-01T03:11:40.437Z",
+  "gitSha": "2eb6a0dfe6d7efaa9f94f56a195bb70dc7485b02",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "yannicschuller/flowplan is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "yannicschuller/flowplan",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/yannicschuller/flowplan:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/yannicschuller/flowplan:latest",
+        "digest": "sha256:ca57116c8b05d210541bcc5616226425a6f9ef5fc113f2a0255148fd0bd4c860",
+        "platforms": [
+          "linux/arm64",
+          "unknown/unknown",
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.3s",
+      "evidence": {
+        "container": "hivra-verify-flowplan-t5cjcr",
+        "hostPort": 3334,
+        "image": "ghcr.io/yannicschuller/flowplan:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-flowplan-t5cjcr",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3334:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-flowplan-t5cjcr-flowplan-data:/app/data",
+          "ghcr.io/yannicschuller/flowplan:latest"
+        ],
+        "pullStdout": "1d881f9a910: Pull complete\nee106d26d928: Pull complete\nf801ab37af08: Pull complete\n27748a039e6a: Pull complete\n7586b6079b06: Pull complete\n30425c1dae5c: Pull complete\na0488a83b11e: Pull complete\n90a10b5aab15: Pull complete\n231bf8484589: Pull complete\nf8d07f6a322e: Pull complete\n14173858a03d: Pull complete\nDigest: sha256:ca57116c8b05d210541bcc5616226425a6f9ef5fc113f2a0255148fd0bd4c860\nStatus: Downloaded newer image for ghcr.io/yannicschuller/flowplan:latest\nghcr.io/yannicschuller/flowplan:latest\n",
+        "runStdout": "56d8ead4fe6568198a33540780502f38b7e73dd69eb7e1800aaf93ab04b9cd34",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.3,
+          "attempts": 2
+        },
+        "memUsage": "312.4MiB / 7.652GiB",
+        "memBytes": 327575142
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-flowplan-t5cjcr",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /; form POST -> 400",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 56819,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html><html data-dpl-id=\"v0-12-3-a2fc20d9181f\" lang=\"en\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/0p0hn3qy2ulul.css?dpl=v0-12-3-a2fc20d9181f\" nonce=\"YTBkMmNlMGUtNjhlZS00NDg1LTk0NDYtY2FiNDU1YjdlNjRi\" data-precedence=\"next\"/><link rel=\"stylesheet\" href=\"/_next/stati",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_next/static/chunks/23y9mlgne2a33.js?dpl=v0-12-3-a2fc20d9181f",
+          "status": 200
+        },
+        "formPost": {
+          "path": "/api/auth/no-script",
+          "status": 400,
+          "location": null,
+          "bodyHead": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>The page did not load completely</title><style>\n:root{color-scheme:light dark;--bg:#f7f6f3;--card:#fff;--text:#1f1e1c;--muted:#6b6862;--line:#e4e1db;--accent:#2f6fec}\n@media (prefers-color-scheme:dark){:root{--bg:#191918;--card:#232321;--text:#ecebe8;--muted:#a3a09a;"
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!DOCTYPE html><html data-dpl-id=\"v0-12-3-a2fc20d9181f\" lang=\"en\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/0p0hn3qy2ulul.css?dpl=v0-12-3-a2fc20d9181f\" nonce=\"ZDlhOTU0MDYtMzU"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 312.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 327575142,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

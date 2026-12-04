@@ -1,0 +1,131 @@
+{
+  "slug": "anser-liquid",
+  "checkedAt": "2026-12-03T08:14:18.306Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "riccardobl/anser-liquid is BSD-3-Clause",
+      "evidence": {
+        "archived": false,
+        "full_name": "riccardobl/anser-liquid",
+        "spdx_id": "BSD-3-Clause"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/riccardobl/anser-liquid:v1.0 linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/riccardobl/anser-liquid:v1.0",
+        "digest": "sha256:1460675fc9bf64fc90e5b469a2929eb779abab754607e883b4901562707c6ab9",
+        "platforms": [
+          "linux/amd64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.2s",
+      "evidence": {
+        "container": "hivra-verify-anser-liquid-plycgz",
+        "hostPort": 3986,
+        "image": "ghcr.io/riccardobl/anser-liquid:v1.0",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-anser-liquid-plycgz",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3986:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-anser-liquid-plycgz-data:/data",
+          "ghcr.io/riccardobl/anser-liquid:v1.0"
+        ],
+        "pullStdout": "oad complete\nae4d145595b6: Verifying Checksum\nae4d145595b6: Download complete\n4aa5c722b714: Verifying Checksum\n4aa5c722b714: Download complete\nb7343593237d: Pull complete\nae4d145595b6: Pull complete\nd193dbe08fec: Pull complete\n107b7656bf2a: Pull complete\n4aa5c722b714: Pull complete\n81864ef52413: Pull complete\nDigest: sha256:1460675fc9bf64fc90e5b469a2929eb779abab754607e883b4901562707c6ab9\nStatus: Downloaded newer image for ghcr.io/riccardobl/anser-liquid:v1.0\nghcr.io/riccardobl/anser-liquid:v1.0\n",
+        "runStdout": "345b16936a800219f2ab67e58787f15d7415cefbad79c9c7927a28813a54e46c",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.2,
+          "attempts": 2
+        },
+        "memUsage": "33.02MiB / 7.747GiB",
+        "memBytes": 34623980
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-anser-liquid-plycgz",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 63491,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html>\n    <head>\n        <title>Anser Liquid | Home</title>\n        <link rel=\"icon\" href=\"favicon.ico\" />\n        <link rel=\"preconnect\" href=\"https://fonts.googleapis.com\" />\n        <link rel=\"preconnect\" href=\"https://fonts.gstatic.com\" crossorigin />\n        <link\n            href=\"https://fonts.googleapis.com/css2?family=DotGothic16&family=Roboto+Slab:wght@300&display=swap\"\n",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 33.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 34623980,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

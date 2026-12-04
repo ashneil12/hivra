@@ -2,12 +2,12 @@
  * Tests for the eight critical paths the deposit flow must handle. From
  * BUILD_PLAN.md (locked spec, 2026-04-29):
  *
- *   1. First-time deposit during launch promo records the LAUNCH-rate
- *      qualifying quantity AND the PRO_LAUNCH code.
- *   2. Existing launch holder is grandfathered when the threshold rises to
- *      the standard rate — they stay eligible at their original quantity.
- *   3. New entrant after the launch promo window pays the STANDARD-rate
- *      qualifying quantity (PRO_STANDARD code).
+ *   1. First-time qualification records the current standard-rate quantity
+ *      and PRO_STANDARD/POWER_STANDARD, even at dates inside the retired
+ *      launch window.
+ *   2. Existing launch holder is grandfathered at their original quantity —
+ *      they stay eligible at their locked amount.
+ *   3. New entrants use the current standard-rate quantity.
  *   4. Breach within 48h grace + recovery flips eligibility back ON
  *      without changing qualifying_quantity (no penalty for a brief dip).
  *   5. Breach beyond 48h grace transitions to SUSPENDED, sets cooldown_ends_at
@@ -31,6 +31,7 @@ interface FakeRow {
   id: string;
   user_id: string;
   tier: "pro" | "power";
+  token_key?: string;
   qualifying_quantity: string;
   threshold_at_qualification: string;
   qualifying_threshold_tier:
@@ -64,7 +65,7 @@ class FakeDb {
               const row = this.rows.find(
                 (r) => r.user_id === val1 && r.tier === (val2 as "pro" | "power")
               );
-              return { data: row ?? null, error: null };
+              return { data: row ? { ...row, metadata: { ...(row.metadata ?? {}) } } : null, error: null };
             },
           }),
         }),
@@ -84,14 +85,29 @@ class FakeDb {
         } as FakeRow);
         return { error: null };
       },
-      update: (payload: Record<string, unknown>) => ({
-        eq: async (_col: string, val: string) => {
-          const row = this.rows.find((r) => r.id === val);
-          if (!row) return { error: { message: "row not found" } };
-          Object.assign(row, payload, { updated_at: new Date().toISOString() });
-          return { error: null };
-        },
-      }),
+      update: (payload: Record<string, unknown>) => {
+        const filters: Array<[string, unknown]> = [];
+        const chain = {
+          eq: (col: string, val: unknown) => {
+            filters.push([col, val]);
+            return chain;
+          },
+          select: async () => {
+            const matched = this.rows.filter((r) =>
+              filters.every(([col, val]) => {
+                if (col === "token_key") return (("token_key" in r && r.token_key) || "hermesos") === val;
+                return (r as unknown as Record<string, unknown>)[col] === val;
+              }),
+            );
+            if (matched.length === 0) return { data: [], error: null };
+            for (const row of matched) {
+              Object.assign(row, payload, { updated_at: new Date().toISOString() });
+            }
+            return { data: matched.map((r) => ({ id: r.id })), error: null };
+          },
+        };
+        return chain;
+      },
     };
   }
 }
@@ -150,14 +166,6 @@ function thresholdsModule() {
       };
     }
 
-    function getTierThresholds(now: Date = new Date()) {
-      const active = resolveActiveThresholds(now);
-      return {
-        source: "configured" as const,
-        thresholds: { pro: active.pro.amount, power: active.power.amount },
-      };
-    }
-
     return {
       ...actual,
       PRO_THRESHOLD_LAUNCH_TOKEN_UNITS,
@@ -170,7 +178,6 @@ function thresholdsModule() {
       REQUALIFICATION_CAP_PER_YEAR: 2,
       REQUALIFICATION_WINDOW_DAYS: 365,
       resolveActiveThresholds,
-      getTierThresholds,
     };
   });
 
@@ -180,22 +187,20 @@ function thresholdsModule() {
   // amounts above. Mock the live module to pass through resolveActiveThresholds.
   jest.doMock("../live-thresholds", () => ({
     getLiveActiveThresholds: async ({ now }: { now?: Date } = {}) => {
-      const inLaunch = (now ?? new Date()) < LAUNCH_PROMO_END;
-      const epoch = inLaunch ? "launch" : "standard";
+      const epoch = "standard";
       return {
         epoch,
-        promoEndsAt: LAUNCH_PROMO_END,
         pro: {
           tier: "pro",
           epoch,
-          code: inLaunch ? "PRO_LAUNCH" : "PRO_STANDARD",
-          amount: inLaunch ? PRO_LAUNCH : PRO_STANDARD,
+          code: "PRO_STANDARD",
+          amount: PRO_STANDARD,
         },
         power: {
           tier: "power",
           epoch,
-          code: inLaunch ? "POWER_LAUNCH" : "POWER_STANDARD",
-          amount: inLaunch ? POWER_LAUNCH : POWER_STANDARD,
+          code: "POWER_STANDARD",
+          amount: POWER_STANDARD,
         },
         source: "live",
         priceUsd: "0.00002609",
@@ -220,18 +225,17 @@ function loadModuleWithLiveThresholdAmounts(params: {
   jest.resetModules();
   jest.doMock("../live-thresholds", () => ({
     getLiveActiveThresholds: async ({ now }: { now?: Date } = {}) => ({
-      epoch: "launch",
-      promoEndsAt: LAUNCH_PROMO_END,
+      epoch: "standard",
       pro: {
         tier: "pro",
-        epoch: "launch",
-        code: "PRO_LAUNCH",
+        epoch: "standard",
+        code: "PRO_STANDARD",
         amount: params.pro,
       },
       power: {
         tier: "power",
-        epoch: "launch",
-        code: "POWER_LAUNCH",
+        epoch: "standard",
+        code: "POWER_STANDARD",
         amount: params.power,
       },
       source: "live",
@@ -284,13 +288,13 @@ type DbCast = Parameters<
 >[0]["db"];
 
 describe("evaluateAndRecordTokenTierEligibility", () => {
-  it("Case 1 — first-time deposit during launch promo records PRO_LAUNCH code at launch threshold", async () => {
+  it("Case 1 — first-time qualification uses the current standard threshold even inside the retired launch window", async () => {
     const mod = loadModule();
     const db = new FakeDb();
 
     const result = await mod.evaluateAndRecordTokenTierEligibility({
       userId: "user_a",
-      currentBalance: 250_000n, // above Pro launch (200k), below Power launch (500k)
+      currentBalance: 320_000n, // above the current Pro standard threshold (300k)
       db: db as unknown as DbCast,
       now: NOW_DURING_LAUNCH,
     });
@@ -298,17 +302,17 @@ describe("evaluateAndRecordTokenTierEligibility", () => {
     expect(result.configured).toBe(true);
     expect(result.pro?.transition).toBe("qualified");
     expect(result.pro?.currentlyEligible).toBe(true);
-    expect(result.pro?.qualifyingQuantity).toBe(PRO_LAUNCH);
-    expect(result.pro?.qualifyingThresholdTier).toBe("PRO_LAUNCH");
-    expect(result.pro?.thresholdCode).toBe("PRO_LAUNCH");
+    expect(result.pro?.qualifyingQuantity).toBe(PRO_STANDARD);
+    expect(result.pro?.qualifyingThresholdTier).toBe("PRO_STANDARD");
+    expect(result.pro?.thresholdCode).toBe("PRO_STANDARD");
     expect(result.power?.transition).toBe("unchanged");
     expect(result.power?.currentlyEligible).toBe(false);
     expect(result.power?.qualifyingQuantity).toBeNull();
 
     const proRow = db.rows.find((r) => r.tier === "pro");
     expect(proRow).toBeDefined();
-    expect(proRow?.qualifying_quantity).toBe(PRO_LAUNCH.toString());
-    expect(proRow?.qualifying_threshold_tier).toBe("PRO_LAUNCH");
+    expect(proRow?.qualifying_quantity).toBe(PRO_STANDARD.toString());
+    expect(proRow?.qualifying_threshold_tier).toBe("PRO_STANDARD");
     expect(proRow?.currently_eligible).toBe(true);
   });
 
@@ -333,7 +337,7 @@ describe("evaluateAndRecordTokenTierEligibility", () => {
     expect(result.power?.transition).toBe("qualified");
     expect(result.power?.currentlyEligible).toBe(true);
     expect(result.power?.qualifyingQuantity).toBe(powerThreshold);
-    expect(result.power?.qualifyingThresholdTier).toBe("POWER_LAUNCH");
+    expect(result.power?.qualifyingThresholdTier).toBe("POWER_STANDARD");
 
     const powerRow = db.rows.find((r) => r.tier === "power");
     expect(powerRow).toBeDefined();
@@ -504,7 +508,7 @@ describe("evaluateAndRecordTokenTierEligibility", () => {
 
     const result = await mod.evaluateAndRecordTokenTierEligibility({
       userId: "user_f",
-      currentBalance: 250_000n, // above active PRO_LAUNCH threshold (200k)
+      currentBalance: 320_000n, // above the active PRO_STANDARD threshold (300k)
       db: db as unknown as DbCast,
       now: NOW_DURING_LAUNCH,
     });
@@ -521,7 +525,7 @@ describe("evaluateAndRecordTokenTierEligibility", () => {
     expect(proRow.qualifying_quantity).toBe(PRO_LAUNCH.toString());
     expect(proRow.qualifying_threshold_tier).toBe("PRO_LAUNCH");
     // last_balance_seen was refreshed.
-    expect(proRow.last_balance_seen).toBe("250000");
+    expect(proRow.last_balance_seen).toBe("320000");
   });
 
   it("Case 7 — re-qualifying after the launch window LOSES the launch grandfather (now PRO_STANDARD)", async () => {
@@ -603,7 +607,7 @@ describe("evaluateAndRecordTokenTierEligibility", () => {
 
     const result = await mod.evaluateAndRecordTokenTierEligibility({
       userId: "user_h",
-      currentBalance: 250_000n, // above PRO_LAUNCH threshold
+      currentBalance: 320_000n, // above the active PRO_STANDARD threshold
       db: db as unknown as DbCast,
       now: NOW_DURING_LAUNCH,
     });
@@ -618,7 +622,7 @@ describe("evaluateAndRecordTokenTierEligibility", () => {
     expect(proRow.qualifying_threshold_tier).toBe("PRO_LAUNCH");
     expect(proRow.requalification_count).toBe(2); // unchanged
     expect(proRow.requalification_window_start).toBe(windowStart);
-    expect(proRow.last_balance_seen).toBe("250000"); // refreshed
+    expect(proRow.last_balance_seen).toBe("320000"); // refreshed
   });
 
   function loadModuleWithPriceOutage() {
@@ -803,5 +807,64 @@ describe("evaluateAndRecordTokenTierEligibility", () => {
     });
 
     expect(consumeSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe("updateRow updated_at CAS prevents concurrent grace-recovery vs suspend corruption", () => {
+  it("refuses stale grace recovery when row updated_at changed concurrently", async () => {
+    const db = new FakeDb();
+    db.rows.push({
+      id: "row-race",
+      user_id: "user-race",
+      tier: "pro",
+      token_key: "hermesos",
+      qualifying_quantity: "200000",
+      threshold_at_qualification: "200000",
+      qualifying_threshold_tier: "PRO_LAUNCH",
+      qualified_at: "2026-04-29T12:00:00.000Z",
+      currently_eligible: false,
+      last_balance_seen: "100000",
+      last_evaluated_at: "2026-05-01T00:00:00.000Z",
+      last_breach_at: "2026-05-01T00:00:00.000Z",
+      last_suspend_at: null,
+      cooldown_ends_at: null,
+      requalification_count: 0,
+      requalification_window_start: null,
+      metadata: {},
+      created_at: "2026-04-29T12:00:00.000Z",
+      updated_at: "2026-05-01T00:00:00.000Z",
+    });
+
+    // Simulate a concurrent suspension landing right after loadRow reads the in-grace row.
+    const originalFrom = db.from.bind(db);
+    let mutated = false;
+    db.from = () => {
+      const api = originalFrom();
+      const origUpdate = api.update;
+      api.update = (payload: Record<string, unknown>) => {
+        if (!mutated) {
+          mutated = true;
+          db.rows[0].last_suspend_at = "2026-05-03T00:00:00.000Z";
+          db.rows[0].cooldown_ends_at = "2026-05-10T00:00:00.000Z";
+          db.rows[0].updated_at = "2026-05-03T00:00:00.000Z";
+        }
+        return origUpdate(payload);
+      };
+      return api;
+    };
+
+    const { evaluateAndRecordTokenTierEligibility } = await import("../token-tier-eligibility");
+    await expect(
+      evaluateAndRecordTokenTierEligibility({
+        userId: "user-race",
+        balances: { hermesos: 250_000n },
+        now: new Date("2026-05-02T00:00:00.000Z"),
+        db: db as unknown as never,
+      }),
+    ).rejects.toThrow(/changed during evaluation/i);
+
+    // Row stays suspended and ineligible — never corrupted to currently_eligible=true + last_suspend_at!=null.
+    expect(db.rows[0].currently_eligible).toBe(false);
+    expect(db.rows[0].last_suspend_at).toBe("2026-05-03T00:00:00.000Z");
   });
 });

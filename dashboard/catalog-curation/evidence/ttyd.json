@@ -1,0 +1,136 @@
+{
+  "slug": "ttyd",
+  "checkedAt": "2026-12-01T04:05:28.829Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "tsl0922/ttyd is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "tsl0922/ttyd",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "tsl0922/ttyd:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "tsl0922/ttyd:latest",
+        "digest": "sha256:974d056ecba8d000395a5971123640adf58b3bb300f643ff2abba190a0c19637",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm/v7",
+          "linux/arm64",
+          "linux/s390x",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0s",
+      "evidence": {
+        "container": "hivra-verify-ttyd-9jxoi4",
+        "hostPort": 3314,
+        "image": "tsl0922/ttyd:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-ttyd-9jxoi4",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3314:7681",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-ttyd-9jxoi4-data:/data",
+          "tsl0922/ttyd:latest"
+        ],
+        "pullStdout": "96caa910: Download complete\n497f8575b9ea: Verifying Checksum\n497f8575b9ea: Download complete\n4f4fb700ef54: Verifying Checksum\n4f4fb700ef54: Download complete\nd23996caa910: Pull complete\n497f8575b9ea: Pull complete\n1790ca1d83cb: Verifying Checksum\n1790ca1d83cb: Download complete\n1790ca1d83cb: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:974d056ecba8d000395a5971123640adf58b3bb300f643ff2abba190a0c19637\nStatus: Downloaded newer image for tsl0922/ttyd:latest\ndocker.io/tsl0922/ttyd:latest\n",
+        "runStdout": "c280e9f832861707a22c4ceea1f5467fc5806505a75bcde7c491921ebe89ea34",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0,
+          "attempts": 1
+        },
+        "memUsage": "17.7MiB / 7.652GiB",
+        "memBytes": 18559795
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-ttyd-9jxoi4",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 58131,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"UTF-8\"><meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge,chrome=1\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"mobile-web-app-capable\" content=\"yes\"><title>ttyd - Terminal</title><link rel=\"icon\" type=\"image/png\" href=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAcCAYAAAAAwr0iAAAAGXRFWHRTb2Z0d2FyZQBBZG",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<html><head><meta charset=utf-8 http-equiv=\"Content-Language\" content=\"en\"/><link rel=\"stylesheet\" type=\"text/css\" href=\"/error.css\"/></head><body><h1>404</h1></body></html>"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 17.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 18559795,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,7 +1,6 @@
 import { ProfileService } from '../lib/services/profile-service';
 import { sshExec } from '../lib/hetzner/ssh';
 
-// Setup basic mocks
 jest.mock('../lib/supabase', () => ({
   supabaseAdmin: {
     from: jest.fn().mockReturnThis(),
@@ -12,7 +11,8 @@ jest.mock('../lib/supabase', () => ({
     eq: jest.fn().mockReturnThis(),
     not: jest.fn().mockReturnThis(),
     order: jest.fn().mockReturnThis(),
-    single: jest.fn().mockResolvedValue({ data: { id: 'mock-id', gateway_port: 8650 }, error: null })
+    single: jest.fn().mockResolvedValue({ data: { id: 'mock-id', gateway_port: 8650 }, error: null }),
+    maybeSingle: jest.fn().mockResolvedValue({ data: { id: 'mock-id', gateway_port: 8650 }, error: null })
   }
 }));
 
@@ -27,9 +27,7 @@ describe('ProfileService Configuration Injection', () => {
     originalEnv = process.env;
     process.env = { ...originalEnv, SUPABASE_SERVICE_ROLE_KEY: 'test', NEXT_PUBLIC_SUPABASE_URL: 'https://test' };
 
-    // Mock internal helpers
     jest.spyOn(ProfileService, 'getGuestSshForInstance').mockResolvedValue({ ip: '203.0.113.4', guestTarget: null });
-    // @ts-expect-error Mocking private static
     jest.spyOn(ProfileService, 'allocatePort').mockResolvedValue(8650);
     jest.spyOn(ProfileService, 'startProfileGateway').mockResolvedValue(undefined);
   });
@@ -54,7 +52,6 @@ describe('ProfileService Configuration Injection', () => {
     
     expect(injectCall).toBeDefined();
     
-    // We decode the entire script that gets piped to sh
     const rawInjectScriptMatch = injectCall[1].match(/echo "(.*?)" \| base64 -d \| docker/);
     if (rawInjectScriptMatch) {
       const decodedScript = Buffer.from(rawInjectScriptMatch[1], 'base64').toString('utf-8');
@@ -80,7 +77,6 @@ describe('ProfileService Configuration Injection', () => {
       const decodedScript = Buffer.from(rawInjectScriptMatch[1], 'base64').toString('utf-8');
       expect(decodedScript).toContain('"$profile_dir/.env"');
       
-      // we need to base64 decode the injected .env string directly to verify its contents
       const envEchoMatch = decodedScript.match(/echo "(.*?)" \| base64 -d > "\$profile_dir\/\.env"/);
       expect(envEchoMatch).toBeDefined();
       if (envEchoMatch) {

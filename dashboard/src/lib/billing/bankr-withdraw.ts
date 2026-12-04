@@ -36,10 +36,13 @@ import {
   HERMESOS_TOKEN_DECIMALS,
   HERMESOS_TOKEN_SYMBOL,
   fetchHermesTokenBalance,
+  fetchTokenBalance,
   formatRawTokenBalance,
   getHermesLockWallet,
   normalizeEvmAddress,
+  platformTokenBalanceConfig,
 } from "./token-holdings";
+import { getActiveHivraToken } from "./token-registry";
 import { getBankrPartnerConfig } from "./bankr-wallets";
 import { getBankrDepositWalletCredentialForUser } from "./bankr-deposit-wallets";
 import { getUserWithdrawAddress } from "./withdraw-address";
@@ -54,6 +57,11 @@ import {
 } from "./treasury-gas";
 import { supabaseAdmin } from "@/lib/supabase";
 import { log } from "@/lib/logger";
+import {
+  BankrTransferHttpError,
+  submitBankrTransfer,
+  waitForTransferReceipt,
+} from "./bankr-withdraw-helpers";
 
 // ────────────────────────────────────────────────────────────────────
 // Types
@@ -68,7 +76,8 @@ export interface WithdrawResult {
     | "not_configured"
     | "transfer_failed"
     | "already_in_flight"
-    | "no_verified_wallet";
+    | "no_verified_wallet"
+    | "asset_unavailable";
   txHash?: string | null;
   /**
    * Set when the destination is still inside its cooldown: when it can first
@@ -185,68 +194,27 @@ export async function mintScopedTransferApiKey(params: MintApiKeyParams): Promis
   return payload.apiKey || payload.secret || null;
 }
 
-interface SubmitTransferParams {
-  apiKey: string;
-  tokenAddress: string;
-  recipientAddress: string;
-  amountDisplay: string;
-  isNativeToken?: boolean;
-  env?: Record<string, string | undefined>;
-  fetchImpl?: JsonRpcFetch;
-}
-
-/**
- * Bankr answered /wallet/transfer with a non-2xx status. Carries the status so
- * a caller can tell a refused request from one whose outcome is unknown.
- */
-export class BankrTransferHttpError extends Error {
-  readonly status: number;
-
-  constructor(status: number, detail: string) {
-    super(`Bankr transfer failed status=${status} body=${detail.slice(0, 200)}`);
-    this.name = "BankrTransferHttpError";
-    this.status = status;
-  }
-}
-
-export async function submitBankrTransfer(params: SubmitTransferParams): Promise<string | null> {
-  const config = getBankrPartnerConfig(params.env);
-  const fetchImpl = params.fetchImpl || (fetch as unknown as JsonRpcFetch);
-  const response = await fetchImpl(`${config.apiBaseUrl}/wallet/transfer`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-API-Key": params.apiKey,
-    },
-    // Bankr's transfer endpoint is Base-only today; sending an extra
-    // `chain` field can make provider-side validation ambiguous.
-    body: JSON.stringify({
-      tokenAddress: params.tokenAddress,
-      recipientAddress: normalizeEvmAddress(params.recipientAddress),
-      amount: params.amountDisplay,
-      isNativeToken: params.isNativeToken ?? false,
-    }),
-  });
-
-  if (!response.ok) {
-    const detail = await response.text().catch(() => "");
-    throw new BankrTransferHttpError(response.status, detail);
-  }
-
-  const payload = (await response.json().catch(() => ({}))) as {
-    txHash?: string;
-    transactionHash?: string;
-    hash?: string;
-  };
-  return payload.txHash || payload.transactionHash || payload.hash || null;
-}
+export { BankrTransferHttpError, submitBankrTransfer, waitForTransferReceipt };
 
 // ────────────────────────────────────────────────────────────────────
 // Public API
 // ────────────────────────────────────────────────────────────────────
 
+/**
+ * Which token a lock-wallet withdraw sends. "HERMESOS" is the original (and
+ * default) lane. "HIVRA" exists only once $HIVRA is live in the registry: a lock
+ * wallet can end up holding $HIVRA (the holder claim is made on Sablier from a
+ * wallet the holder connects, not pushed to wallets), and this is how its owner
+ * takes it out.
+ */
+export type LockWalletWithdrawAsset = "HERMESOS" | "HIVRA";
+
 interface WithdrawParams {
   userId: string;
+  /** Token to send. Defaults to HERMESOS; HIVRA is refused until it is live. */
+  asset?: LockWalletWithdrawAsset;
+  /** Clock for the $HIVRA live check (tests). */
+  now?: Date;
   /**
    * Optional client-side echo of the destination address. When supplied,
    * the value MUST match the user's stored withdraw address — otherwise
@@ -326,6 +294,17 @@ export async function withdrawAllHermesTokensForUser(
     };
   }
 
+  // $HIVRA is only withdrawable once the registry says it is live (not while
+  // dormant or only scheduled); its contract comes from the registry, never a
+  // copy. Checked before anything is read, claimed, minted or sent.
+  const hivraToken = params.asset === "HIVRA" ? getActiveHivraToken(params.now) : null;
+  if (params.asset === "HIVRA" && !hivraToken) {
+    return {
+      status: "asset_unavailable",
+      errorMessage: "$HIVRA withdrawals open once $HIVRA is live.",
+    };
+  }
+
   const wallet = await getHermesLockWallet(params.userId);
   if (!wallet) {
     return { status: "no_wallet" };
@@ -390,12 +369,20 @@ export async function withdrawAllHermesTokensForUser(
 
   // Read live on-chain balance — never trust DB-cached values for a
   // financial operation.
-  const balance = await fetchHermesTokenBalance({
-    walletAddress: wallet.address,
-    rpcUrl: params.rpcUrl,
-    fetchImpl: params.fetchImpl,
-    env: params.env,
-  });
+  const balance = hivraToken
+    ? await fetchTokenBalance({
+        token: platformTokenBalanceConfig(hivraToken),
+        walletAddress: wallet.address,
+        rpcUrl: params.rpcUrl,
+        fetchImpl: params.fetchImpl,
+        env: params.env,
+      })
+    : await fetchHermesTokenBalance({
+        walletAddress: wallet.address,
+        rpcUrl: params.rpcUrl,
+        fetchImpl: params.fetchImpl,
+        env: params.env,
+      });
   if (BigInt(balance.balanceRaw) === 0n) {
     return { status: "no_balance" };
   }
@@ -425,61 +412,126 @@ export async function withdrawAllHermesTokensForUser(
   // ────────────────────────────────────────────────────────────────────
   let claimId: string | null = null;
   if (supabaseAdmin) {
-    const { data: claim, error: claimErr } = await supabaseAdmin
+    const claimInsertRow = {
+      user_id: params.userId,
+      status: "in_flight" as const,
+      amount_raw: balance.balanceRaw,
+      recipient,
+      // $HERMESOS rows keep their original shape; a $HIVRA row names its
+      // token so the ledger never reads it as $HermesOS.
+      ...(hivraToken
+        ? {
+            chain: "base",
+            token_symbol: hivraToken.symbol,
+            token_address: hivraToken.address,
+            token_decimals: hivraToken.decimals,
+          }
+        : {}),
+    };
+    let { data: claim, error: claimErr } = await supabaseAdmin
       .from("bankr_withdrawals")
-      .insert({
-        user_id: params.userId,
-        status: "in_flight",
-        amount_raw: balance.balanceRaw,
-        recipient,
-      })
+      .insert(claimInsertRow)
       .select("id")
       .single();
     if (claimErr) {
       // 23505 = unique_violation on the in-flight partial index.
       if (claimErr.code === "23505") {
-        return {
-          status: "already_in_flight",
-          errorMessage:
-            "A withdraw is already in flight for this account. Wait for it to settle before retrying.",
-        };
+        // Check if an older pre-broadcast in_flight lock (>15m, no tx_hash, no error) was wedged by a crashed invocation.
+        let clearedStale = false;
+        try {
+          const staleCutoff = new Date(Date.now() - 15 * 60 * 1000).toISOString();
+          const staleQuery = supabaseAdmin
+            .from("bankr_withdrawals")
+            .update({
+              status: "failed",
+              error_message: "Stale pre-broadcast in_flight claim cleared after TTL",
+              updated_at: new Date().toISOString(),
+            })
+            .eq("user_id", params.userId)
+            .eq("status", "in_flight") as unknown as {
+              is?: (col: string, val: null) => {
+                is?: (col: string, val: null) => {
+                  lt?: (col: string, val: string) => {
+                    select?: (cols: string) => Promise<{ data?: unknown[] | null; error?: unknown }>;
+                  };
+                };
+              };
+            };
+          const s2 = staleQuery.is?.("tx_hash", null);
+          const s3 = s2?.is?.("error_message", null);
+          const s4 = s3?.lt?.("created_at", staleCutoff);
+          if (typeof s4?.select === "function") {
+            const { data: cleared } = await s4.select("id");
+            clearedStale = Array.isArray(cleared) && cleared.length > 0;
+          }
+        } catch {
+          clearedStale = false;
+        }
+        if (clearedStale) {
+          const retry = await supabaseAdmin
+            .from("bankr_withdrawals")
+            .insert(claimInsertRow)
+            .select("id")
+            .single();
+          claim = retry.data;
+          claimErr = retry.error;
+        }
+        if (claimErr && claimErr.code === "23505") {
+          return {
+            status: "already_in_flight",
+            errorMessage:
+              "A withdraw is already in flight for this account. Wait for it to settle before retrying.",
+          };
+        }
       }
+      if (claimErr) {
       // Any other DB failure is a hard refusal — don't proceed to mint
       // a Bankr key without a claim row, otherwise the cross-process
       // lock guarantee evaporates.
-      return {
-        status: "transfer_failed",
-        errorMessage: `Failed to record withdrawal claim: ${claimErr.message}`,
-      };
+        return {
+          status: "transfer_failed",
+          errorMessage: `Failed to record withdrawal claim: ${claimErr.message}`,
+        };
+      }
     }
     claimId = (claim as { id: string }).id;
   }
 
+  let claimFinalized = false;
   const finalizeClaim = async (
     finalStatus: "submitted" | "failed" | "cancelled",
     fields: { tx_hash?: string | null; error_message?: string | null } = {}
   ) => {
-    if (!supabaseAdmin || !claimId) return;
-    const { error } = await supabaseAdmin
-      .from("bankr_withdrawals")
-      .update({
-        status: finalStatus,
-        tx_hash: fields.tx_hash ?? null,
-        error_message: fields.error_message ?? null,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", claimId);
+    if (!supabaseAdmin || !claimId || claimFinalized) return;
+    claimFinalized = true;
+    try {
+      const { error } = await supabaseAdmin
+        .from("bankr_withdrawals")
+        .update({
+          status: finalStatus,
+          tx_hash: fields.tx_hash ?? null,
+          error_message: fields.error_message ?? null,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", claimId);
 
-    if (error) {
-      // This update is the only thing that frees the durable per-user
-      // in_flight lock; supabase-js resolves (not throws) on error, so a
-      // failed release was silently swallowed, permanently wedging the user's
-      // withdraw lock. Surface it (do not throw — on 'submitted' the transfer
-      // already succeeded). A TTL/on-chain reconciler is the recommended
-      // follow-up to auto-clear stale in_flight rows.
+      if (error) {
+        log.error(
+          "hermesos withdrawal claim release failed; in_flight lock may be stuck",
+          error,
+          {
+            source: "bankr-withdraw",
+            failureType: "withdrawal_claim_release_failed",
+            claimId,
+            finalStatus,
+            txHash: fields.tx_hash ?? null,
+          }
+        );
+      }
+    } catch (releaseErr) {
       log.error(
         "hermesos withdrawal claim release failed; in_flight lock may be stuck",
-        error,
+        releaseErr,
         {
           source: "bankr-withdraw",
           failureType: "withdrawal_claim_release_failed",
@@ -491,73 +543,118 @@ export async function withdrawAllHermesTokensForUser(
     }
   };
 
-  // Mint a single-use API key scoped to the user's stored withdraw
-  // address only.
-  const apiKey = await mintScopedTransferApiKey({
-    bankrWalletId,
-    recipientAddress: recipient,
-    env: params.env,
-    fetchImpl: params.fetchImpl,
-  });
-  if (!apiKey) {
-    await finalizeClaim("cancelled", {
-      error_message: "Bankr partner not configured (api key mint failed)",
-    });
-    return { status: "not_configured", errorMessage: "Bankr partner not configured." };
-  }
-
-  // Just-in-time gas sponsorship. Bankr lock wallets get 0 native ETH
-  // at provisioning, so /wallet/transfer fails with
-  // "insufficient_funds_for_gas" until we top up. If treasury env is
-  // unset we get status="not_configured" and let the Bankr error
-  // surface untouched (preview/dev clue that prod env vars are needed).
-  let gasTopup: EnsureWalletGasResult;
+  let apiKey: string;
+  let gasTopup: EnsureWalletGasResult | undefined;
   try {
-    gasTopup = await ensureWalletHasGas({
-      walletAddress: wallet.address,
-      rpcUrl: params.rpcUrl,
-      env: params.env,
-      clients: params.treasuryGasClients,
-    });
-  } catch (gasErr) {
-    const gasErrorMessage =
-      gasErr instanceof Error
-        ? `Gas sponsorship failed: ${gasErr.message}`
-        : String(gasErr);
-    await finalizeClaim("failed", { error_message: gasErrorMessage });
-    return {
-      status: "transfer_failed",
-      errorMessage: gasErrorMessage,
-      recipientAddress: recipient,
-      amountRaw: balance.balanceRaw,
-      amountDisplay: balance.balanceDisplay,
-    };
-  }
-
-  if (params.beforeTransfer) {
+    let mintedKey: string | null;
     try {
-      if (!claimId) throw new Error("Withdrawal claim was not recorded");
-      await params.beforeTransfer(BigInt(balance.balanceRaw), claimId);
-    } catch (prepareErr) {
-      const prepareErrorMessage =
-        prepareErr instanceof Error ? prepareErr.message : String(prepareErr);
-      await finalizeClaim("cancelled", { error_message: prepareErrorMessage });
+      mintedKey = await mintScopedTransferApiKey({
+        bankrWalletId,
+        recipientAddress: recipient,
+        env: params.env,
+        fetchImpl: params.fetchImpl,
+      });
+    } catch (mintErr) {
+      const mintErrorMessage =
+        mintErr instanceof Error ? mintErr.message : String(mintErr);
+      log.error("bankr withdrawal pre-transfer failed; releasing in_flight claim", mintErr, {
+        source: "bankr-withdraw",
+        failureType: "withdrawal_pre_transfer_failed",
+        stage: "mint_api_key",
+        claimId,
+        userId: params.userId,
+      });
+      await finalizeClaim("failed", { error_message: mintErrorMessage });
       return {
         status: "transfer_failed",
-        errorMessage: prepareErrorMessage,
+        errorMessage: mintErrorMessage,
         recipientAddress: recipient,
         amountRaw: balance.balanceRaw,
         amountDisplay: balance.balanceDisplay,
-        gasTopup,
       };
     }
+
+    if (!mintedKey) {
+      await finalizeClaim("cancelled", {
+        error_message: "Bankr partner not configured (api key mint failed)",
+      });
+      return { status: "not_configured", errorMessage: "Bankr partner not configured." };
+    }
+    apiKey = mintedKey;
+
+    try {
+      gasTopup = await ensureWalletHasGas({
+        walletAddress: wallet.address,
+        rpcUrl: params.rpcUrl,
+        env: params.env,
+        clients: params.treasuryGasClients,
+      });
+    } catch (gasErr) {
+      const gasErrorMessage =
+        gasErr instanceof Error
+          ? `Gas sponsorship failed: ${gasErr.message}`
+          : String(gasErr);
+      log.error("bankr withdrawal pre-transfer failed; releasing in_flight claim", gasErr, {
+        source: "bankr-withdraw",
+        failureType: "withdrawal_pre_transfer_failed",
+        stage: "gas_topup",
+        claimId,
+        userId: params.userId,
+      });
+      await finalizeClaim("failed", { error_message: gasErrorMessage });
+      return {
+        status: "transfer_failed",
+        errorMessage: gasErrorMessage,
+        recipientAddress: recipient,
+        amountRaw: balance.balanceRaw,
+        amountDisplay: balance.balanceDisplay,
+      };
+    }
+
+    if (params.beforeTransfer) {
+      try {
+        if (!claimId) throw new Error("Withdrawal claim was not recorded");
+        await params.beforeTransfer(BigInt(balance.balanceRaw), claimId);
+      } catch (prepareErr) {
+        const prepareErrorMessage =
+          prepareErr instanceof Error ? prepareErr.message : String(prepareErr);
+        await finalizeClaim("cancelled", { error_message: prepareErrorMessage });
+        return {
+          status: "transfer_failed",
+          errorMessage: prepareErrorMessage,
+          recipientAddress: recipient,
+          amountRaw: balance.balanceRaw,
+          amountDisplay: balance.balanceDisplay,
+          gasTopup,
+        };
+      }
+    }
+  } catch (preTransferErr) {
+    const errorMessage =
+      preTransferErr instanceof Error ? preTransferErr.message : String(preTransferErr);
+    log.error("bankr withdrawal pre-transfer failed; releasing in_flight claim", preTransferErr, {
+      source: "bankr-withdraw",
+      failureType: "withdrawal_pre_transfer_failed",
+      stage: "pre_transfer",
+      claimId,
+      userId: params.userId,
+    });
+    await finalizeClaim("failed", { error_message: errorMessage });
+    return {
+      status: "transfer_failed",
+      errorMessage,
+      recipientAddress: recipient,
+      amountRaw: balance.balanceRaw,
+      amountDisplay: balance.balanceDisplay,
+      ...(gasTopup ? { gasTopup } : {}),
+    };
   }
 
   let txHash: string | null;
   try {
     txHash = await submitBankrTransfer({
       apiKey,
-      tokenAddress: HERMESOS_TOKEN_ADDRESS,
+      tokenAddress: hivraToken ? hivraToken.address : HERMESOS_TOKEN_ADDRESS,
       recipientAddress: recipient,
       amountDisplay: balance.balanceDisplay,
       env: params.env,
@@ -566,10 +663,38 @@ export async function withdrawAllHermesTokensForUser(
   } catch (transferErr) {
     const transferErrorMessage =
       transferErr instanceof Error ? transferErr.message : String(transferErr);
-    await finalizeClaim("failed", { error_message: transferErrorMessage });
+    // A 4xx answer is Bankr refusing the request, so nothing was broadcast and
+    // the claim can be released. Any other throw (network error, timeout, 5xx)
+    // may mean the transfer already reached Bankr: the in-flight claim stays
+    // held, so a retry cannot send funds a second time. Reconciliation of that
+    // claim is the only thing that may clear it.
+    const refusedBeforeSend =
+      transferErr instanceof BankrTransferHttpError &&
+      transferErr.status >= 400 &&
+      transferErr.status < 500 &&
+      transferErr.status !== 408;
+    if (refusedBeforeSend) {
+      await finalizeClaim("failed", { error_message: transferErrorMessage });
+      return {
+        status: "transfer_failed",
+        errorMessage: transferErrorMessage,
+        recipientAddress: recipient,
+        amountRaw: balance.balanceRaw,
+        amountDisplay: balance.balanceDisplay,
+        gasTopup,
+      };
+    }
+    log.error("bankr withdrawal transfer outcome uncertain; keeping in_flight claim held", transferErr, {
+      source: "bankr-withdraw",
+      failureType: "withdrawal_transfer_outcome_uncertain",
+      claimId,
+      userId: params.userId,
+      recipientAddress: recipient,
+      amountRaw: balance.balanceRaw,
+    });
     return {
       status: "transfer_failed",
-      errorMessage: transferErrorMessage,
+      errorMessage: `Withdrawal pending verification: ${transferErrorMessage}. Withdrawals stay locked until the outcome is confirmed; try again later.`,
       recipientAddress: recipient,
       amountRaw: balance.balanceRaw,
       amountDisplay: balance.balanceDisplay,
@@ -599,37 +724,3 @@ export {
   formatRawTokenBalance,
 };
 
-/**
- * Wait (bounded) for a submitted transfer to be mined successfully. Returns
- * "mined", "failed" (reverted) or "pending" (not mined within the budget).
- */
-export async function waitForTransferReceipt(params: {
-  txHash: string;
-  rpcUrl?: string;
-  fetchImpl?: JsonRpcFetch;
-  sleepImpl?: (ms: number) => Promise<void>;
-  attempts?: number;
-  intervalMs?: number;
-}): Promise<"mined" | "failed" | "pending"> {
-  const fetchImpl = params.fetchImpl ?? (fetch as unknown as JsonRpcFetch);
-  const rpcUrl = params.rpcUrl || process.env.HERMES_BASE_RPC_URL?.trim() || process.env.BASE_RPC_URL?.trim() || "https://mainnet.base.org";
-  const sleepImpl = params.sleepImpl ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
-  const attempts = params.attempts ?? 10;
-  for (let attempt = 0; attempt < attempts; attempt++) {
-    if (attempt > 0) await sleepImpl(params.intervalMs ?? 2_000);
-    try {
-      const response = await fetchImpl(rpcUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_getTransactionReceipt", params: [params.txHash] }),
-      });
-      if (!response.ok) continue;
-      const payload = (await response.json()) as { result?: { status?: string } | null };
-      const status = payload.result?.status;
-      if (typeof status === "string") return /^0x0*1$/i.test(status) ? "mined" : "failed";
-    } catch {
-      // Transient RPC failure: try again within the budget.
-    }
-  }
-  return "pending";
-}

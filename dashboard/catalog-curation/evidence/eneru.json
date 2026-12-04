@@ -1,0 +1,136 @@
+{
+  "slug": "eneru",
+  "checkedAt": "2026-12-01T03:19:38.067Z",
+  "gitSha": "2eb6a0dfe6d7efaa9f94f56a195bb70dc7485b02",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "m4r1k/Eneru is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "m4r1k/Eneru",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/m4r1k/eneru:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/m4r1k/eneru:latest",
+        "digest": "sha256:67af7cde1c4a4ef45845dfa4082faf87dc140300f3005d05cd81573100f39f92",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 26.2s",
+      "evidence": {
+        "container": "hivra-verify-eneru-fcn1y0",
+        "hostPort": 3389,
+        "image": "ghcr.io/m4r1k/eneru:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-eneru-fcn1y0",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3389:9191",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-eneru-fcn1y0-eneru:/srv/eneru",
+          "ghcr.io/m4r1k/eneru:latest"
+        ],
+        "pullStdout": "ca52: Verifying Checksum\n9637c90cca52: Download complete\nd034cdce8319: Download complete\nba101ad03867: Verifying Checksum\nba101ad03867: Download complete\n321115e1b377: Verifying Checksum\n321115e1b377: Download complete\nba101ad03867: Pull complete\n9637c90cca52: Pull complete\nd034cdce8319: Pull complete\n321115e1b377: Pull complete\nDigest: sha256:67af7cde1c4a4ef45845dfa4082faf87dc140300f3005d05cd81573100f39f92\nStatus: Downloaded newer image for ghcr.io/m4r1k/eneru:latest\nghcr.io/m4r1k/eneru:latest\n",
+        "runStdout": "30fc232e6760896ac976623899488e7c95f4a148c2ddda0466aa8d8f4fb5fbc8",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 26.2,
+          "attempts": 14
+        },
+        "memUsage": "39.34MiB / 7.652GiB",
+        "memBytes": 41250980
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-eneru-fcn1y0",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 54256,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <title>Eneru</title>\n  <!-- Packaged ⚡ favicon served same-origin. A data: URL was blocked by the\n       strict CSP (img-src falls back to default-src 'self', which forbids data:). -->\n  <link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\">\n  <link rel=\"sty",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/app.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "{\"availableEndpoints\": [{\"description\": \"Liveness probe\", \"path\": \"/health\"}, {\"description\": \"Readiness probe with fresh UPS data\", \"path\": \"/ready\"}, {\"description\": \"Prometheus metrics when enabled\", \"path\": \"/metrics\"}, {\"description\": \"API endpoint index\", \"path\": \"/api/v1\"}, {\"description\": \"C"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 39.3MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 41250980,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

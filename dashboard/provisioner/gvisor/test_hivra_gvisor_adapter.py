@@ -3,13 +3,17 @@ import copy
 import importlib.util
 import io
 import json
+import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 
@@ -18,6 +22,9 @@ DOCKER_29_HELPER_INSPECT = Path(__file__).with_name("fixtures") / "helper-inspec
 SPEC = importlib.util.spec_from_file_location("hivra_gvisor_adapter", MODULE_PATH)
 adapter = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(adapter)
+PROBE_SPEC = importlib.util.spec_from_file_location("hivra_gvisor_storage_probe", MODULE_PATH.with_name("hivra-gvisor-storage-probe.py"))
+probe = importlib.util.module_from_spec(PROBE_SPEC)
+PROBE_SPEC.loader.exec_module(probe)
 
 
 def request(operation="status"):
@@ -107,6 +114,238 @@ class GuestExecSupervisorTests(unittest.TestCase):
             "timeout": 70,
             "capture_limit": adapter.EXEC_ENVELOPE_LIMIT,
         })
+
+
+class StorageAdmissionTests(unittest.TestCase):
+    def setUp(self):
+        self.budget = {"recovery": 7, "outstanding": 3, "workspace": 20, "setup": 5, "restart": 2}
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.sample = {"version": 1, "backing": "fixed", "pools": [], "filesystems": [
+            {"path": self.tmp.name, "bytes": self.budget.copy(), "inodes": self.budget.copy()},
+        ]}
+
+    def test_create_and_restart_use_distinct_exact_boundaries(self):
+        for operation, minimum in (("create", 35), ("start", 12)):
+            for dimension in ("bytes", "inodes"):
+                for delta in (-1, 0, 1):
+                    with self.subTest(operation=operation, dimension=dimension, delta=delta):
+                        reading = SimpleNamespace(f_bavail=minimum + delta if dimension == "bytes" else 100,
+                                                  f_frsize=1, f_favail=minimum + delta if dimension == "inodes" else 100)
+                        with mock.patch.object(adapter.os, "statvfs", return_value=reading):
+                            self.assertEqual(adapter.check_storage(self.sample, operation), delta >= 0)
+
+    def test_thin_data_and_metadata_are_independent_constraints(self):
+        self.sample["backing"] = "thin"
+        self.sample["pools"] = [{"identity": "pool", "writable": True,
+                                 "data": {"available": 35, "budget": self.budget},
+                                 "metadata": {"available": 34, "budget": self.budget}}]
+        with mock.patch.object(adapter.os, "statvfs", return_value=SimpleNamespace(f_bavail=100, f_frsize=1, f_favail=100)):
+            self.assertFalse(adapter.check_storage(self.sample, "create"))
+            self.sample["pools"][0]["metadata"]["available"] = 35
+            self.assertTrue(adapter.check_storage(self.sample, "create"))
+            self.sample["pools"][0]["data"]["available"] = 34
+            self.assertFalse(adapter.check_storage(self.sample, "create"))
+            self.assertTrue(adapter.check_storage(self.sample, "start"))
+
+    def test_unknown_thin_duplicate_filesystem_or_missing_quota_is_unverified(self):
+        with mock.patch.object(adapter.os, "statvfs", return_value=SimpleNamespace(f_bavail=100, f_frsize=1, f_favail=100)):
+            for case in ("unknown", "missing_pool", "duplicate", "no_quota"):
+                sample = copy.deepcopy(self.sample)
+                if case == "unknown":
+                    sample["backing"] = "unknown"
+                elif case == "missing_pool":
+                    sample["backing"] = "thin"
+                elif case == "duplicate":
+                    sample["filesystems"].append(sample["filesystems"][0])
+                else:
+                    sample["filesystems"][0]["bytes"]["workspace"] = 0
+                with self.subTest(case=case), self.assertRaises(ValueError):
+                    adapter.check_storage(sample, "create")
+
+    def test_missing_probe_emits_an_exact_denial(self):
+        req = request("start")
+        capture = io.StringIO()
+        with mock.patch.object(adapter, "STORAGE_ADMISSION_PROBE", Path(self.tmp.name) / "missing"), redirect_stdout(capture):
+            self.assertFalse(adapter.disk_admission(req))
+        prefix, payload = capture.getvalue().split(" ", 1)
+        self.assertEqual(prefix, "HIVRA_GVISOR_ADMISSION_V1")
+        self.assertEqual(json.loads(payload), {"version": 1, "code": "disk_unverified",
+                         "operation": "start", "computerId": req["computerId"], "sandboxId": req["sandboxId"]})
+
+    def test_refusal_happens_after_lock_and_before_any_recovery_or_write(self):
+        for operation in ("create", "start"):
+            req = request(operation) | {"requireDiskAdmission": True, "hostMemoryReserveMb": 1024}
+            if operation == "create":
+                req.update(cpu=2, memoryMb=2048)
+            inspected = None if operation == "create" else {"State": {"Running": False}}
+            order = []
+            with self.subTest(operation=operation), ExitStack() as stack:
+                stack.enter_context(mock.patch.object(adapter.os, "geteuid", return_value=0))
+                stack.enter_context(mock.patch.object(adapter.os, "uname", return_value=SimpleNamespace(sysname="Linux", machine="x86_64")))
+                stack.enter_context(mock.patch.object(adapter.sys, "stdin", io.StringIO(json.dumps(req))))
+                stack.enter_context(mock.patch.object(adapter.Path, "mkdir"))
+                stack.enter_context(mock.patch("builtins.open", mock.mock_open()))
+                stack.enter_context(mock.patch.object(adapter.fcntl, "flock", side_effect=lambda *_: order.append("lock")))
+                stack.enter_context(mock.patch.object(adapter, "inspect_container", side_effect=[inspected, None]))
+                stack.enter_context(mock.patch.object(adapter, "inspect_helper", return_value=None))
+                stack.enter_context(mock.patch.object(adapter, "inspect_resource", return_value=False))
+                stack.enter_context(mock.patch.object(adapter, "require_helper_absent"))
+                stack.enter_context(mock.patch.object(adapter, "prepare_image", return_value=("--pull=never",)))
+                stack.enter_context(mock.patch.object(adapter, "disk_admission", side_effect=lambda *_: order.append("probe") or False))
+                recover = stack.enter_context(mock.patch.object(adapter, "recover_update"))
+                docker = stack.enter_context(mock.patch.object(adapter, "docker"))
+                create = stack.enter_context(mock.patch.object(adapter, "create"))
+                adapter.main()
+                self.assertEqual(order, ["lock", "probe"])
+                recover.assert_not_called()
+                docker.assert_not_called()
+                create.assert_not_called()
+
+    def test_waiting_create_resamples_after_first_create_changes_headroom(self):
+        req = request("create") | {"requireDiskAdmission": True, "hostMemoryReserveMb": 1024, "cpu": 2, "memoryMb": 2048}
+        available = 35
+        samples = []
+        admission_entered = threading.Event()
+        second_lock_attempted = threading.Event()
+        release_first = threading.Event()
+        real_open, real_flock = open, adapter.fcntl.flock
+        def flock(fd, mode):
+            if admission_entered.is_set():
+                second_lock_attempted.set()
+            return real_flock(fd, mode)
+        def probe(_request):
+            samples.append(available)
+            return adapter.check_storage(self.sample, "create")
+        def create(_request, **_kwargs):
+            nonlocal available
+            admission_entered.set()
+            if not release_first.wait(4):
+                raise RuntimeError("test did not release first Create")
+            available -= 1
+        with ExitStack() as stack:
+            stack.enter_context(mock.patch.object(adapter.os, "geteuid", return_value=0))
+            stack.enter_context(mock.patch.object(adapter.os, "uname", return_value=SimpleNamespace(sysname="Linux", machine="x86_64")))
+            stack.enter_context(mock.patch.object(adapter.json, "load", return_value=req))
+            stack.enter_context(mock.patch.object(adapter.Path, "mkdir"))
+            stack.enter_context(mock.patch("builtins.open", side_effect=lambda *_args, **_kwargs: real_open(Path(self.tmp.name) / "lock", "a+")))
+            stack.enter_context(mock.patch.object(adapter.fcntl, "flock", side_effect=flock))
+            stack.enter_context(mock.patch.object(adapter, "inspect_container", return_value=None))
+            stack.enter_context(mock.patch.object(adapter, "inspect_helper", return_value=None))
+            stack.enter_context(mock.patch.object(adapter, "inspect_resource", return_value=False))
+            stack.enter_context(mock.patch.object(adapter, "prepare_image", return_value=("--pull=never",)))
+            stack.enter_context(mock.patch.object(adapter, "recover_update"))
+            stack.enter_context(mock.patch.object(adapter, "disk_admission", side_effect=probe))
+            stack.enter_context(mock.patch.object(adapter.os, "statvfs", side_effect=lambda _path:
+                SimpleNamespace(f_bavail=available, f_frsize=1, f_favail=100)))
+            create_call = stack.enter_context(mock.patch.object(adapter, "create", side_effect=create))
+            workers = stack.enter_context(ThreadPoolExecutor(max_workers=2))
+            first = workers.submit(adapter.main)
+            try:
+                self.assertTrue(admission_entered.wait(3))
+                second = workers.submit(adapter.main)
+                self.assertTrue(second_lock_attempted.wait(3))
+                self.assertEqual(samples, [35])
+            finally:
+                release_first.set()
+            first.result(timeout=3)
+            second.result(timeout=3)
+            self.assertEqual(samples, [35, 34])
+            self.assertEqual(create_call.call_count, 1)
+
+    def test_stock_probe_requires_exact_fixed_mount_and_containerd_root(self):
+        mount = Path(self.tmp.name).resolve()
+        docker_root = mount / "docker"
+        (docker_root / "volumes").mkdir(parents=True)
+        containerd_root = mount / "containerd"
+        containerd_root.mkdir()
+        policy = {"version": 1, "backing": "reserved-fixed", "mountSource": "/dev/vdb", "mountUuid": "fixture",
+                  "xfsWorkspace": {"docker_root": str(docker_root), "xfs_mount": str(mount),
+                                   "docker_socket": "/var/run/docker.sock", "hard_bytes": 20480, "hard_inodes": 20},
+                  "persistent": {"bytes": self.budget, "inodes": self.budget},
+                  "volatile": {"bytes": self.budget, "inodes": self.budget}}
+        real_is_dir = Path.is_dir
+        def mount_at(path):
+            if path.is_relative_to(Path("/run")):
+                return {"target": "/run", "fstype": "tmpfs"}
+            return {"target": str(mount), "source": "/dev/vdb", "fstype": "xfs", "uuid": "fixture", "options": "rw,prjquota"}
+        info = json.dumps({"DockerRootDir": str(docker_root), "Driver": "overlay2", "LoggingDriver": "local"})
+        with mock.patch.object(probe, "mount_at", side_effect=mount_at), mock.patch.object(probe, "read", return_value=info), \
+                mock.patch.object(Path, "is_dir", lambda p: p.is_relative_to(Path("/run")) or real_is_dir(p)):
+            with mock.patch.object(probe, "containerd_root", return_value=containerd_root):
+                sample = probe.evidence(policy)
+                self.assertEqual(sample["backing"], "fixed")
+                self.assertEqual(sample["filesystems"][0]["bytes"]["workspace"], 20480)
+                with self.assertRaises(ValueError):
+                    probe.evidence(policy | {"mountUuid": "changed"})
+            with mock.patch.object(probe, "containerd_root", return_value=Path("/other")):
+                with self.assertRaises(ValueError):
+                    probe.evidence(policy)
+
+
+class SandboxResolverTests(unittest.TestCase):
+    def test_selects_direct_resolvers_and_resolved_upstreams_but_never_loopback(self):
+        with tempfile.TemporaryDirectory() as directory:
+            resolver = Path(directory, "resolv.conf")
+            stub = Path(directory, "stub-resolv.conf")
+            upstream = Path(directory, "upstream-resolv.conf")
+            with mock.patch.multiple(adapter, RESOLV_CONF=resolver, RESOLVED_STUB=stub,
+                                     RESOLVED_UPSTREAM=upstream, RESOLVER_SOURCES=(resolver, upstream)), \
+                    mock.patch.object(adapter.os, "fstat", return_value=SimpleNamespace(
+                        st_mode=stat.S_IFREG | 0o644, st_uid=0)):
+                resolver.write_text("nameserver 127.0.0.11\nnameserver 192.0.2.53\n")
+                self.assertIsNone(adapter.host_resolver_source())
+                resolver.write_text("nameserver 192.0.2.53\nnameserver 2001:db8::53\n")
+                self.assertEqual(adapter.host_resolver_source(), resolver)
+                resolver.unlink()
+                resolver.symlink_to(stub)
+                stub.write_text("nameserver 127.0.0.53\n")
+                upstream.write_text("nameserver 198.51.100.53\n")
+                self.assertEqual(adapter.host_resolver_source(), upstream)
+                upstream.write_text("nameserver ::1\n")
+                self.assertIsNone(adapter.host_resolver_source())
+                other = Path(directory, "unexpected")
+                other.write_text("nameserver 198.51.100.53\n")
+                resolver.unlink()
+                resolver.symlink_to(other)
+                self.assertIsNone(adapter.host_resolver_source())
+
+    def test_only_plain_sandbox_create_uses_the_readonly_resolver_bind(self):
+        resolver = adapter.RESOLVED_UPSTREAM
+        with mock.patch.object(adapter, "host_resolver_source", return_value=resolver), \
+                mock.patch.object(adapter, "docker") as docker:
+            req = request("create")
+            adapter.create_container(req, 1, 1024)
+            bind = f"type=bind,src={resolver},dst=/etc/resolv.conf,readonly,bind-recursive=disabled"
+            self.assertIn(bind, docker.call_args.args)
+            self.assertIn(adapter.names(req)[2], docker.call_args.args)
+            adapter.create_container(req | {"workload": {"kind": "claude-terminal", "image": "test"}}, 1, 1024)
+            self.assertNotIn(bind, docker.call_args.args)
+
+    def test_mount_evidence_accepts_legacy_and_exact_readonly_bind_only(self):
+        _, volume, _ = adapter.names(request())
+        workspace = {"Type": "volume", "Name": volume, "Destination": "/workspace", "RW": True}
+        workspace_config = {"Type": "volume", "Source": volume, "Target": "/workspace",
+                            "VolumeOptions": {"NoCopy": True}}
+        source = str(adapter.RESOLVED_UPSTREAM)
+        resolver = {"Type": "bind", "Source": source, "Destination": "/etc/resolv.conf",
+                    "RW": False, "Propagation": "rprivate"}
+        resolver_config = {"Type": "bind", "Source": source, "Target": "/etc/resolv.conf",
+                           "ReadOnly": True, "BindOptions": {"NonRecursive": True}}
+
+        def valid(mounts, configs, allowed=True):
+            return adapter.has_sandbox_mounts({"Mounts": configs}, mounts, volume, allow_resolver=allowed)
+
+        self.assertTrue(valid([workspace], [workspace_config]))
+        self.assertTrue(valid([resolver, workspace], [workspace_config, resolver_config]))
+        self.assertFalse(valid([resolver, workspace], [workspace_config, resolver_config], allowed=False))
+        for changed in ({"RW": True}, {"Propagation": "rshared"}, {"Source": "/etc/shadow"},
+                        {"Destination": "/tmp/resolv.conf"}):
+            self.assertFalse(valid([workspace, resolver | changed], [workspace_config, resolver_config]))
+        for changed in ({"ReadOnly": False}, {"BindOptions": {"NonRecursive": False}},
+                        {"Source": "/etc/shadow"}):
+            self.assertFalse(valid([workspace, resolver], [workspace_config, resolver_config | changed]))
+        self.assertFalse(valid([workspace, resolver, resolver], [workspace_config, resolver_config, resolver_config]))
 
 
 class WorkspaceHelperLifecycleTests(unittest.TestCase):
@@ -232,6 +471,478 @@ class WorkspaceHelperLifecycleTests(unittest.TestCase):
 
         docker.assert_not_called()
         inspect_resource.assert_not_called()
+
+
+class OfflineImageTests(unittest.TestCase):
+    def setUp(self):
+        contexts = ExitStack()
+        self.addCleanup(contexts.close)
+        directory = contexts.enter_context(tempfile.TemporaryDirectory())
+        self.setting = Path(directory, "offline-image")
+        contexts.enter_context(mock.patch.object(adapter, "OFFLINE_IMAGE_CONFIG", self.setting))
+        self.info = SimpleNamespace(st_mode=stat.S_IFREG | 0o600, st_uid=0)
+        contexts.enter_context(mock.patch.object(adapter.os, "fstat", return_value=self.info))
+
+    def seed(self, **overrides):
+        self.setting.write_text(adapter.IMAGE + "\n")
+        _, digest = adapter.IMAGE.split("@")
+        return subprocess.CompletedProcess([], 0, json.dumps([{
+            "Os": "linux", "Architecture": "amd64",
+            "RepoDigests": [f"docker.io/library/python@{digest}"],
+            **overrides,
+        }]), "")
+
+    def test_no_setting_keeps_existing_pull(self):
+        with mock.patch.object(adapter, "docker") as docker:
+            self.assertEqual(adapter.prepare_image(), ())
+        docker.assert_called_once_with("pull", "--platform", "linux/amd64", adapter.IMAGE, timeout=300)
+
+    def test_create_checks_exact_image_and_disables_pulls_for_both_containers(self):
+        req = request("create") | {"cpu": 1, "memoryMb": 512, "hostMemoryReserveMb": 512}
+        verified = self.seed()
+        with mock.patch.object(adapter, "inspect_container", return_value=None), \
+                mock.patch.object(adapter, "inspect_helper", return_value=None), \
+                mock.patch.object(adapter, "require_helper_absent"), \
+                mock.patch.object(adapter, "admit"), \
+                mock.patch.object(adapter, "inspect_resource", return_value=False), \
+                mock.patch.object(adapter, "status", return_value={"state": "running"}), \
+                mock.patch.object(adapter, "docker", return_value=verified) as docker:
+            self.assertEqual(adapter.create(req), {"state": "running"})
+
+        calls = [call.args for call in docker.call_args_list]
+        self.assertEqual(calls[0], ("image", "inspect", adapter.IMAGE))
+        self.assertNotIn("pull", [call[0] for call in calls])
+        runs = [call for call in calls if call[0] in ("run", "create") and "--runtime=runsc" in call]
+        self.assertEqual([call[0] for call in runs], ["run", "create"])
+        for call in runs:
+            self.assertEqual(call[1:4], ("--pull=never", "--platform", "linux/amd64"))
+            self.assertIn(adapter.IMAGE, call)
+
+    def test_wrong_digest_or_platform_never_pulls(self):
+        for fields in (
+            {"RepoDigests": ["python@sha256:" + "0" * 64], "RepoTags": ["python:3.13-slim"]},
+            {"RepoDigests": None},
+            {"Architecture": "arm64"},
+            {"Os": "windows"},
+        ):
+            with self.subTest(fields=fields):
+                inspected = self.seed(**fields)
+                with mock.patch.object(adapter, "docker", return_value=inspected) as docker, \
+                        redirect_stderr(io.StringIO()) as stderr, self.assertRaises(SystemExit):
+                    adapter.prepare_image()
+                docker.assert_called_once_with("image", "inspect", adapter.IMAGE, check=False)
+                self.assertIn("does not match the pinned digest", stderr.getvalue())
+
+    def test_missing_image_fails_before_any_workspace_mutation(self):
+        req = request("create") | {"cpu": 1, "memoryMb": 512, "hostMemoryReserveMb": 512}
+        self.seed()
+        missing = subprocess.CompletedProcess([], 1, "", "No such image")
+        with mock.patch.object(adapter, "inspect_container", return_value=None), \
+                mock.patch.object(adapter, "inspect_helper", return_value=None), \
+                mock.patch.object(adapter, "admit"), \
+                mock.patch.object(adapter, "inspect_resource") as resource, \
+                mock.patch.object(adapter, "docker", return_value=missing) as docker, \
+                redirect_stderr(io.StringIO()) as stderr, self.assertRaises(SystemExit):
+            adapter.create(req)
+        docker.assert_called_once_with("image", "inspect", adapter.IMAGE, check=False)
+        resource.assert_not_called()
+        self.assertIn("not available locally", stderr.getvalue())
+
+    def test_invalid_opt_in_is_not_treated_as_online(self):
+        self.setting.write_text(adapter.IMAGE.split("@")[0])
+        with mock.patch.object(adapter, "docker") as docker, \
+                redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            adapter.prepare_image()
+        docker.assert_not_called()
+
+    def test_update_uses_the_offline_policy_for_its_replacement(self):
+        req = request("update") | {"hostMemoryReserveMb": 512}
+        verified = self.seed()
+        with mock.patch.object(adapter, "require_helper_absent"), \
+                mock.patch.object(adapter, "inspect_container", return_value={
+                    "State": {"Running": False}, "HostConfig": {"NanoCpus": 10**9, "Memory": 1024**3},
+                }), mock.patch.object(adapter, "inspect_resource"), \
+                mock.patch.object(adapter, "status", return_value={"state": "stopped"}), \
+                mock.patch.object(adapter, "docker", return_value=verified) as docker:
+            self.assertEqual(adapter.update(req), {"state": "stopped"})
+        calls = [call.args for call in docker.call_args_list]
+        self.assertEqual(calls[0], ("image", "inspect", adapter.IMAGE))
+        self.assertNotIn("pull", [call[0] for call in calls])
+        create = next(call for call in calls if call[0] == "create")
+        self.assertEqual(create[1:4], ("--pull=never", "--platform", "linux/amd64"))
+        self.assertIn(adapter.IMAGE, create)
+
+
+class FakeDocker:
+    """A small stateful Docker: just enough of create/inspect/rename/start/
+    stop/rm, volumes and networks for the adapter's real update code."""
+
+    def __init__(self, req, *, running=True, labels_version=None, fail_start_for=None):
+        self.req = req
+        name, volume, network = adapter.names(req)
+        labels = adapter.expected_labels(req)
+        if labels_version:
+            labels = {**labels, "cloud.hivra.adapter": labels_version}
+        self.volumes = {volume: dict(labels)}
+        self.networks = {network: dict(labels)}
+        self.containers = {}
+        self.calls = []
+        self.fail_start_for = fail_start_for
+        self.serial = 0
+        self.containers[name] = self.container(name, labels, 1.0, 1024, running)
+
+    def container(self, name, labels, cpu, memory, running):
+        self.serial += 1
+        _, volume, network = adapter.names(self.req)
+        item = {
+            "Id": f"id-{self.serial}", "Name": "/" + name,
+            "State": {"Running": running},
+            "Config": {"Labels": dict(labels), "User": "65534:65534", "Image": adapter.IMAGE},
+            "HostConfig": {
+                "Runtime": "runsc", "Privileged": False, "ReadonlyRootfs": True, "NetworkMode": network,
+                "Binds": None, "Devices": None, "DeviceCgroupRules": None, "CapAdd": None, "CapDrop": ["ALL"],
+                "PortBindings": {}, "PidMode": "", "UsernsMode": "", "IpcMode": "private", "UTSMode": "",
+                "CgroupnsMode": "private", "NanoCpus": int(cpu * 1_000_000_000), "Memory": memory * 1024 * 1024,
+                "MemorySwap": memory * 1024 * 1024, "PidsLimit": 256, "SecurityOpt": ["no-new-privileges"],
+                "Tmpfs": {"/tmp": "rw,noexec,nosuid,nodev,size=128m"},
+                "Mounts": [{"Type": "volume", "Source": volume, "Target": "/workspace", "VolumeOptions": {"NoCopy": True}}],
+            },
+            "Mounts": [{"Type": "volume", "Name": volume, "Destination": "/workspace", "RW": True}],
+            "NetworkSettings": {"Ports": {}},
+        }
+        if image := labels.get("cloud.hivra.workload-image"):
+            item["Image"] = image
+            item["Config"].update(claude_terminal_config() | {"Image": image})
+        return item
+
+    def __call__(self, *args, check=True, timeout=120, capture_limit=None):
+        self.calls.append(args)
+        ok = lambda out="": subprocess.CompletedProcess(args, 0, out, "")
+        bad = subprocess.CompletedProcess(args, 1, "", "error")
+        def result(value):
+            if value.returncode != 0 and check:
+                raise subprocess.CalledProcessError(value.returncode, args)
+            return value
+        if args[0] == "inspect":
+            item = self.containers.get(args[1])
+            return result(ok(json.dumps([item])) if item else bad)
+        if args[0] == "ps":
+            wanted = args[args.index("--filter") + 1].split("^/")[1].rstrip("$")
+            return ok(wanted + "\n" if wanted in self.containers else "")
+        if args[0] in ("volume", "network"):
+            store = self.volumes if args[0] == "volume" else self.networks
+            if args[1] == "inspect":
+                labels = store.get(args[2])
+                return result(ok(json.dumps([{"Labels": labels}])) if labels is not None else bad)
+            if args[1] == "ls":
+                wanted = args[args.index("--filter") + 1].split("^")[1].rstrip("$")
+                return ok(wanted + "\n" if wanted in store else "")
+            if args[1] == "rm":
+                store.pop(args[2])
+                return ok()
+        if args[0] == "pull":
+            return ok()
+        if args[0] == "stop":
+            self.containers[args[-1]]["State"]["Running"] = False
+            return ok()
+        if args[0] == "start":
+            if args[1] == self.fail_start_for and self.containers[args[1]]["Id"] != "id-1":
+                return result(bad)
+            self.containers[args[1]]["State"]["Running"] = True
+            return ok()
+        if args[0] == "rename":
+            if args[2] in self.containers:
+                return result(bad)
+            self.containers[args[2]] = self.containers.pop(args[1])
+            self.containers[args[2]]["Name"] = "/" + args[2]
+            return ok()
+        if args[0] == "create":
+            name = args[args.index("--name") + 1]
+            if name in self.containers:
+                return result(bad)
+            labels = dict(value.split("=", 1) for flag, value in zip(args, args[1:]) if flag == "--label")
+            cpu = float(args[args.index("--cpus") + 1])
+            memory = int(args[args.index("--memory") + 1].rstrip("m"))
+            self.containers[name] = self.container(name, labels, cpu, memory, False)
+            return ok()
+        if args[0] == "rm":
+            self.containers.pop(args[-1], None)
+            return ok()
+        raise AssertionError(f"unexpected docker {args}")
+
+
+def claude_terminal_config():
+    return {
+        "Entrypoint": ["/usr/local/bin/start-claude-terminal"],
+        "Healthcheck": {"Test": ["CMD", "python3", "-I", "/usr/local/lib/hivra-claude-readiness.py"]},
+    }
+
+
+class ClaudeTerminalWorkloadTests(unittest.TestCase):
+    image = "sha256:" + "b" * 64
+
+    def req(self, operation="status"):
+        return request(operation) | {"workload": {"kind": "claude-terminal", "image": self.image}}
+
+    def run_main(self, req, docker):
+        with ExitStack() as stack:
+            stack.enter_context(mock.patch.object(adapter.os, "geteuid", return_value=0))
+            stack.enter_context(mock.patch.object(adapter.os, "uname", return_value=SimpleNamespace(sysname="Linux", machine="x86_64")))
+            stack.enter_context(mock.patch.object(adapter.sys, "stdin", io.StringIO(json.dumps(req))))
+            stack.enter_context(mock.patch.object(adapter.Path, "mkdir"))
+            stack.enter_context(mock.patch("builtins.open", mock.mock_open()))
+            stack.enter_context(mock.patch.object(adapter.fcntl, "flock"))
+            stack.enter_context(mock.patch.object(adapter, "docker", docker))
+            stack.enter_context(mock.patch.object(adapter, "admit"))
+            stdout = stack.enter_context(redirect_stdout(io.StringIO()))
+            stack.enter_context(redirect_stderr(io.StringIO()))
+            adapter.main()
+        return json.loads(stdout.getvalue().split(" ", 1)[1])
+
+    def test_workload_is_strict_and_update_fails_before_docker(self):
+        self.assertEqual(adapter.valid_input(self.req()), self.req())
+        for value in (None, {}, {"kind": "other", "image": self.image},
+                      {"kind": "claude-terminal", "image": "latest"},
+                      self.req()["workload"] | {"argv": ["sh"]}):
+            with self.subTest(value=value), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                adapter.valid_input(request() | {"workload": value})
+        docker = mock.Mock()
+        with self.assertRaises(SystemExit):
+            self.run_main(self.req("update") | {"hostMemoryReserveMb": 512}, docker)
+        docker.assert_not_called()
+
+    def test_admission_requires_exact_root_owned_regular_file_without_symlinks(self):
+        with tempfile.TemporaryDirectory() as directory:
+            setting = Path(directory, "allowlist")
+            with mock.patch.object(adapter, "CLAUDE_TERMINAL_IMAGE_CONFIG", setting), \
+                    mock.patch.object(adapter, "docker") as docker, redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit):
+                    adapter.verify_claude_terminal_image(self.image)
+                target = Path(directory, "target")
+                target.write_text(self.image)
+                target.chmod(0o600)
+                setting.symlink_to(target)
+                with self.assertRaises(SystemExit):
+                    adapter.verify_claude_terminal_image(self.image)
+                setting.unlink()
+                setting.write_text(self.image + "\n")
+                for info in (SimpleNamespace(st_mode=stat.S_IFREG | 0o600, st_uid=65534),
+                             SimpleNamespace(st_mode=stat.S_IFREG | 0o644, st_uid=0)):
+                    with mock.patch.object(adapter.os, "fstat", return_value=info), self.assertRaises(SystemExit):
+                        adapter.verify_claude_terminal_image(self.image)
+                info = SimpleNamespace(st_mode=stat.S_IFREG | 0o600, st_uid=0)
+                with mock.patch.object(adapter.os, "fstat", return_value=info), self.assertRaises(SystemExit):
+                    adapter.verify_claude_terminal_image("sha256:" + "c" * 64)
+                docker.assert_not_called()
+
+    def test_image_inspect_pins_local_id_platform_and_image_contract(self):
+        config = claude_terminal_config()
+        image = {"Id": self.image, "Os": "linux", "Architecture": "amd64", "Config": config}
+        with tempfile.TemporaryDirectory() as directory:
+            setting = Path(directory, "allowlist")
+            setting.write_text(self.image + "\n")
+            with mock.patch.object(adapter, "CLAUDE_TERMINAL_IMAGE_CONFIG", setting), \
+                    mock.patch.object(adapter.os, "fstat", return_value=SimpleNamespace(st_mode=stat.S_IFREG | 0o600, st_uid=0)), \
+                    mock.patch.object(adapter, "docker") as docker, redirect_stderr(io.StringIO()):
+                docker.return_value = subprocess.CompletedProcess([], 0, json.dumps([image]), "")
+                adapter.verify_claude_terminal_image(self.image)
+                for changes in ({"Id": "sha256:" + "c" * 64}, {"Os": "windows"}, {"Architecture": "arm64"},
+                                {"Config": config | {"Entrypoint": ["/bin/sh"]}},
+                                {"Config": config | {"Cmd": ["other"]}},
+                                {"Config": config | {"Healthcheck": {"Test": ["NONE"]}}},
+                                {"Config": config | {"Volumes": {"/extra": {}}}},
+                                {"Config": config | {"ExposedPorts": {"8000/tcp": {}}}}):
+                    docker.return_value = subprocess.CompletedProcess([], 0, json.dumps([image | changes]), "")
+                    with self.subTest(changes=changes), self.assertRaises(SystemExit):
+                        adapter.verify_claude_terminal_image(self.image)
+                docker.return_value = subprocess.CompletedProcess([], 1, "", "missing")
+                with self.assertRaises(SystemExit):
+                    adapter.verify_claude_terminal_image(self.image)
+                self.assertTrue(all(call == mock.call("image", "inspect", self.image, check=False)
+                                    for call in docker.call_args_list))
+
+    def test_create_preserves_helper_image_and_uses_native_workload_entrypoint(self):
+        req = self.req("create") | {"cpu": 1, "memoryMb": 1024, "hostMemoryReserveMb": 512}
+        local = ("--pull=never", "--platform", "linux/amd64")
+        with mock.patch.object(adapter, "verify_claude_terminal_image") as verify, \
+                mock.patch.object(adapter, "prepare_image", return_value=local) as prepare, \
+                mock.patch.object(adapter, "inspect_container", return_value=None) as inspect, \
+                mock.patch.object(adapter, "inspect_helper", return_value=None), \
+                mock.patch.object(adapter, "inspect_resource", return_value=False), \
+                mock.patch.object(adapter, "require_helper_absent"), \
+                mock.patch.object(adapter, "status", side_effect=lambda _, *, emit: (
+                    print('HIVRA_GVISOR_V1 {"state":"running"}') if emit else None)) as status:
+            docker = mock.Mock()
+            self.assertEqual(self.run_main(req, docker), {"state": "running"})
+        verify.assert_called_once_with(self.image)
+        prepare.assert_called_once_with(local_only=True)
+        inspect.assert_called_with(adapter.names(req)[0], req)
+        status.assert_called_once_with(req, emit=True)
+        helper, container = (call.args for call in docker.call_args_list if call.args[0] in ("run", "create"))
+        self.assertEqual(helper[1:4], local)
+        self.assertEqual(helper[-4:], (adapter.IMAGE, "/bin/chown", "65534:65534", "/workspace"))
+        self.assertEqual(container[1:4], local)
+        self.assertEqual(container[-1], self.image)
+        self.assertEqual(container.count("--mount"), 1)
+        for flag in ("--entrypoint", "--publish", "--privileged"):
+            self.assertNotIn(flag, container)
+
+    def test_binding_checks_config_and_actual_image_and_never_mutates_foreign_workload(self):
+        fake = FakeDocker(self.req())
+        name = adapter.names(self.req())[0]
+        for operation in ("stop", "delete"):
+            for req in (request(operation), self.req(operation) | {
+                            "workload": {"kind": "claude-terminal", "image": "sha256:" + "c" * 64}}):
+                with self.subTest(req=req), self.assertRaises(SystemExit):
+                    self.run_main(req, fake)
+        for target, field in ((fake.containers[name], "Image"), (fake.containers[name]["Config"], "Image"),
+                              (fake.containers[name]["Config"], "Entrypoint")):
+            original = target[field]
+            target[field] = "wrong"
+            with self.assertRaises(SystemExit):
+                self.run_main(self.req(), fake)
+            target[field] = original
+        self.assertFalse(any(call[0] in ("stop", "rm") or call[1:2] == ("rm",) for call in fake.calls))
+
+    def test_running_and_ready_are_distinct(self):
+        req = self.req()
+        fake = FakeDocker(req)
+        receipt = self.run_main(req, fake)
+        self.assertEqual(receipt["workload"], req["workload"])
+        self.assertEqual(receipt["image"], self.image)
+        self.assertEqual(receipt["state"], "running")
+        self.assertIs(receipt["workloadReady"], False)
+        fake.containers[adapter.names(req)[0]]["State"]["Health"] = {"Status": "healthy"}
+        self.assertIs(self.run_main(req, fake)["workloadReady"], True)
+
+    def test_start_rechecks_staging_but_stop_and_delete_do_not(self):
+        req = self.req("start") | {"hostMemoryReserveMb": 512}
+        fake = FakeDocker(req, running=False)
+        with mock.patch.object(adapter, "verify_claude_terminal_image", side_effect=SystemExit(1)) as verify:
+            with self.assertRaises(SystemExit):
+                self.run_main(req, fake)
+            self.assertFalse(fake.calls)
+            verify.assert_called_once_with(self.image)
+        with mock.patch.object(adapter, "verify_claude_terminal_image") as verify:
+            self.assertEqual(self.run_main(req, fake)["state"], "running")
+            verify.assert_called_once_with(self.image)
+        with mock.patch.object(adapter, "verify_claude_terminal_image", side_effect=SystemExit(1)) as verify:
+            self.assertEqual(self.run_main(self.req("stop"), fake)["state"], "stopped")
+            self.assertEqual(self.run_main(self.req("delete"), fake)["state"], "absent")
+            verify.assert_not_called()
+
+
+class SandboxUpdateTests(unittest.TestCase):
+    def setUp(self):
+        self.req = request("update") | {"hostMemoryReserveMb": 512}
+        self.name, self.volume, self.network = adapter.names(self.req)
+
+    def run_update(self, fake):
+        with mock.patch.object(adapter, "docker", fake), \
+                mock.patch.object(adapter, "host_capacity", return_value=(8, 8192, 7168, 0, 0)), \
+                redirect_stdout(io.StringIO()) as out:
+            adapter.update(self.req)
+        return json.loads(out.getvalue().split("HIVRA_GVISOR_V1 ", 1)[1])
+
+    def test_recreates_the_container_on_the_pinned_image_and_keeps_the_workspace(self):
+        # The regression: a Linux Sandbox could never be updated; Start only
+        # restarted the container it was created with.
+        fake = FakeDocker(self.req, labels_version="2026.09.15.1")
+        before = fake.containers[self.name]["Id"]
+        receipt = self.run_update(fake)
+        after = fake.containers[self.name]
+        self.assertNotEqual(after["Id"], before)
+        self.assertEqual(after["Config"]["Image"], adapter.IMAGE)
+        self.assertEqual(after["Config"]["Labels"]["cloud.hivra.adapter"], adapter.VERSION)
+        self.assertEqual(after["Mounts"][0]["Name"], self.volume)  # Same workspace volume.
+        self.assertEqual(set(fake.volumes), {self.volume})  # Never recreated or copied.
+        self.assertTrue(after["State"]["Running"])
+        self.assertEqual(receipt["state"], "running")
+        self.assertNotIn(adapter.previous_name(self.req), fake.containers)
+        ops = [call[0] for call in fake.calls if call[0] in ("pull", "stop", "rename", "create", "start", "rm")]
+        self.assertEqual(ops, ["pull", "stop", "rename", "create", "start", "rm"])
+        self.assertFalse(any(call[:2] == ("volume", "rm") or call[:2] == ("volume", "create") for call in fake.calls))
+
+    def test_keeps_a_stopped_sandbox_stopped(self):
+        fake = FakeDocker(self.req, running=False)
+        receipt = self.run_update(fake)
+        self.assertEqual(receipt["state"], "stopped")
+        self.assertFalse(any(call[0] in ("start", "stop") for call in fake.calls))
+
+    def test_keeps_the_limits(self):
+        fake = FakeDocker(self.req)
+        fake.containers[self.name]["HostConfig"]["NanoCpus"] = 1_500_000_000
+        receipt = self.run_update(fake)
+        self.assertEqual((receipt["cpu"], receipt["memoryMb"]), (1.5, 1024))
+
+    def test_puts_the_previous_container_back_when_the_new_one_fails(self):
+        fake = FakeDocker(self.req, fail_start_for=self.name)
+        before = fake.containers[self.name]["Id"]
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.run_update(fake)
+        self.assertEqual(fake.containers[self.name]["Id"], before)
+        self.assertTrue(fake.containers[self.name]["State"]["Running"])
+        self.assertNotIn(adapter.previous_name(self.req), fake.containers)
+
+    def test_settles_an_interrupted_update_before_any_other_operation(self):
+        # Interrupted after the first rename: only the previous container exists.
+        fake = FakeDocker(self.req)
+        fake.containers[adapter.previous_name(self.req)] = fake.containers.pop(self.name)
+        with mock.patch.object(adapter, "docker", fake):
+            adapter.recover_update(self.req)
+        self.assertIn(self.name, fake.containers)
+        self.assertNotIn(adapter.previous_name(self.req), fake.containers)
+        # Interrupted after the new container exists: keep it, drop the previous one.
+        fake = FakeDocker(self.req)
+        fake.containers[adapter.previous_name(self.req)] = fake.container(adapter.previous_name(self.req),
+            adapter.expected_labels(self.req), 1.0, 1024, False)
+        current = fake.containers[self.name]["Id"]
+        with mock.patch.object(adapter, "docker", fake):
+            adapter.recover_update(self.req)
+        self.assertEqual(fake.containers[self.name]["Id"], current)
+        self.assertNotIn(adapter.previous_name(self.req), fake.containers)
+
+    def test_refuses_another_sandboxs_or_an_unknown_releases_resources(self):
+        fake = FakeDocker(self.req, labels_version="2026.01.01.1")
+        with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+            self.run_update(fake)
+        self.assertFalse(any(call[0] in ("stop", "rename", "create", "rm") for call in fake.calls))
+
+    def test_update_is_a_valid_operation_that_needs_the_host_reserve(self):
+        self.assertEqual(adapter.valid_input(dict(self.req))["operation"], "update")
+        with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+            adapter.valid_input(request("update"))
+
+    def test_read_only_ops_use_shared_lock_and_upgrade_before_recover_update(self):
+        def run_with_previous(has_previous):
+            events = []
+            req = request("status")
+            with ExitStack() as stack:
+                stack.enter_context(mock.patch.object(adapter.os, "geteuid", return_value=0))
+                stack.enter_context(mock.patch.object(adapter.os, "uname", return_value=SimpleNamespace(sysname="Linux", machine="x86_64")))
+                stack.enter_context(mock.patch.object(adapter.sys, "stdin", io.StringIO(json.dumps(req))))
+                stack.enter_context(mock.patch.object(adapter.Path, "mkdir"))
+                stack.enter_context(mock.patch("builtins.open", mock.mock_open()))
+                stack.enter_context(mock.patch.object(adapter.fcntl, "flock", side_effect=lambda _f, mode: events.append(("flock", mode))))
+                stack.enter_context(mock.patch.object(adapter, "inspect_container", return_value={"Id": "prev"} if has_previous else None))
+                stack.enter_context(mock.patch.object(adapter, "recover_update", side_effect=lambda _r: events.append(("recover", None))))
+                stack.enter_context(mock.patch.object(adapter, "status", side_effect=lambda _r: events.append(("status", None))))
+                adapter.main()
+            return events
+
+        self.assertEqual(
+            run_with_previous(False),
+            [("flock", adapter.fcntl.LOCK_SH), ("status", None)],
+        )
+        self.assertEqual(
+            run_with_previous(True),
+            [
+                ("flock", adapter.fcntl.LOCK_SH),
+                ("flock", adapter.fcntl.LOCK_EX),
+                ("recover", None),
+                ("status", None),
+            ],
+        )
 
 
 if __name__ == "__main__":

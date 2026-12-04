@@ -1,0 +1,17 @@
+{
+  "name": "@hivra/cli",
+  "version": "0.1.0",
+  "description": "Zero-dependency CLI, Host Mode daemon, LAN auto-discovery, and MCP stdio server for Hivra agent computers.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "bin": {
+    "hivra": "./bin/hivra.mjs"
+  },
+  "scripts": {
+    "test": "node --test test/cli.test.mjs"
+  }
+}

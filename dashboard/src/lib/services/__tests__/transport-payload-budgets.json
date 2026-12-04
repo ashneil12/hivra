@@ -47,9 +47,9 @@
   "payloads": {
     "attached-agent/access": {
       "script": {
-        "bytes": 12972,
+        "bytes": 13274,
         "limit": "host-script-with-stdin.script",
-        "percent": 13.2
+        "percent": 13.5
       },
       "stepArgument": {
         "bytes": 10398,
@@ -62,16 +62,16 @@
         "percent": 3.1
       },
       "stdin": {
-        "bytes": 160218,
+        "bytes": 161618,
         "limit": "guest-exec-stdin",
-        "percent": 15.3
+        "percent": 15.4
       }
     },
     "attached-agent/activate": {
       "script": {
-        "bytes": 12972,
+        "bytes": 13274,
         "limit": "host-script-with-stdin.script",
-        "percent": 13.2
+        "percent": 13.5
       },
       "stepArgument": {
         "bytes": 10398,
@@ -84,16 +84,16 @@
         "percent": 3.1
       },
       "stdin": {
-        "bytes": 156327,
+        "bytes": 157727,
         "limit": "guest-exec-stdin",
-        "percent": 14.9
+        "percent": 15
       }
     },
     "attached-agent/observe": {
       "script": {
-        "bytes": 12971,
+        "bytes": 13273,
         "limit": "host-script-with-stdin.script",
-        "percent": 13.2
+        "percent": 13.5
       },
       "stepArgument": {
         "bytes": 10397,
@@ -106,16 +106,16 @@
         "percent": 3.1
       },
       "stdin": {
-        "bytes": 150983,
+        "bytes": 152383,
         "limit": "guest-exec-stdin",
-        "percent": 14.4
+        "percent": 14.5
       }
     },
     "attached-agent/remove": {
       "script": {
-        "bytes": 12972,
+        "bytes": 13274,
         "limit": "host-script-with-stdin.script",
-        "percent": 13.2
+        "percent": 13.5
       },
       "stepArgument": {
         "bytes": 10398,
@@ -128,16 +128,16 @@
         "percent": 3.1
       },
       "stdin": {
-        "bytes": 150704,
+        "bytes": 152104,
         "limit": "guest-exec-stdin",
-        "percent": 14.4
+        "percent": 14.5
       }
     },
     "attached-agent/state": {
       "script": {
-        "bytes": 12971,
+        "bytes": 13273,
         "limit": "host-script-with-stdin.script",
-        "percent": 13.2
+        "percent": 13.5
       },
       "stepArgument": {
         "bytes": 10397,
@@ -150,14 +150,14 @@
         "percent": 3.1
       },
       "stdin": {
-        "bytes": 150786,
+        "bytes": 152186,
         "limit": "guest-exec-stdin",
-        "percent": 14.4
+        "percent": 14.5
       }
     },
     "attachment-observation": {
       "script": {
-        "bytes": 5999,
+        "bytes": 6301,
         "limit": "sudo-transport-script",
         "percent": 0.6
       },
@@ -174,9 +174,9 @@
     },
     "attachment-staging/fetch": {
       "script": {
-        "bytes": 21895,
+        "bytes": 22197,
         "limit": "host-script-with-stdin.script",
-        "percent": 22.3
+        "percent": 22.6
       },
       "stepArgument": {
         "bytes": 18124,
@@ -196,9 +196,9 @@
     },
     "attachment-staging/observe": {
       "script": {
-        "bytes": 21894,
+        "bytes": 22196,
         "limit": "host-script-with-stdin.script",
-        "percent": 22.3
+        "percent": 22.6
       },
       "stepArgument": {
         "bytes": 18123,
@@ -218,9 +218,9 @@
     },
     "attachment-staging/stage": {
       "script": {
-        "bytes": 21895,
+        "bytes": 22197,
         "limit": "host-script-with-stdin.script",
-        "percent": 22.3
+        "percent": 22.6
       },
       "stepArgument": {
         "bytes": 18124,
@@ -240,45 +240,45 @@
     },
     "bankr-skills": {
       "proxmoxHostScript": {
-        "bytes": 762909,
+        "bytes": 765554,
         "limit": "sudo-transport-script",
-        "percent": 76.3
+        "percent": 76.6
       },
       "providerSeedScript": {
-        "bytes": 283347,
+        "bytes": 282839,
         "limit": "provider-guest-seed",
         "percent": 27
       }
     },
     "first-boot": {
       "userData": {
-        "bytes": 16681,
+        "bytes": 16945,
         "limit": "cloud-init-user-data",
-        "percent": 50.9
+        "percent": 51.7
       }
     },
     "omarchy-capability": {
       "script": {
-        "bytes": 23746,
+        "bytes": 24842,
         "limit": "sudo-transport-script",
-        "percent": 2.4
+        "percent": 2.5
       },
       "guestArgument": {
-        "bytes": 19508,
+        "bytes": 20444,
         "limit": "linux-argument",
-        "percent": 14.9
+        "percent": 15.6
       }
     },
     "omarchy-preparation": {
       "script": {
-        "bytes": 248111,
+        "bytes": 249795,
         "limit": "sudo-transport-script",
-        "percent": 24.8
+        "percent": 25
       },
       "stdin": {
-        "bytes": 234216,
+        "bytes": 235900,
         "limit": "guest-exec-stdin",
-        "percent": 22.3
+        "percent": 22.5
       },
       "guestProgram": {
         "bytes": 9311,
@@ -300,9 +300,9 @@
     },
     "remote-desktop-install": {
       "script": {
-        "bytes": 15362,
+        "bytes": 15566,
         "limit": "sudo-transport-script",
-        "percent": 1.5
+        "percent": 1.6
       },
       "broker.cjs argument": {
         "bytes": 54988,
@@ -334,14 +334,14 @@
     },
     "tailscale-connect": {
       "script": {
-        "bytes": 6925,
+        "bytes": 12090,
         "limit": "host-script-with-stdin.script",
-        "percent": 7
+        "percent": 12.3
       },
       "guestLoginCommand": {
-        "bytes": 4068,
+        "bytes": 8980,
         "limit": "linux-argument",
-        "percent": 3.1
+        "percent": 6.9
       }
     },
     "windows-rdp-capability": {

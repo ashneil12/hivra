@@ -1,21 +1,21 @@
 'use client'
 
-import { useUser } from '@clerk/nextjs'
-import posthog from 'posthog-js'
-import type { BeforeSendFn, CaptureResult } from 'posthog-js'
-import { PostHogProvider as PHProvider } from 'posthog-js/react'
+import type { BeforeSendFn, CaptureResult, PostHog } from 'posthog-js'
 import { Suspense, useEffect } from 'react'
 import { usePathname, useSearchParams } from 'next/navigation'
 
 import {
   captureClient,
-  identifyUserClient,
-  resetIfIdentifiedClient,
   flushPostHogQueue,
   disablePostHogClient,
+  getLoadedPostHog,
+  loadPostHogClient,
 } from '@/lib/telemetry/posthog-client'
-import { sendGaEvent } from '@/lib/telemetry/ga-client'
 import { readStoredConsent } from '@/lib/consent/cookie-consent'
+import { isPrivateAnalyticsPath } from '@/lib/telemetry/analytics-private-routes'
+import {
+  SIGNUP_ATTRIBUTION_STORAGE_KEY,
+} from '@/lib/signup/heard-about'
 
 // ---------------------------------------------------------------------------
 // Project token — environment ONLY. A missing key means analytics OFF.
@@ -106,8 +106,8 @@ function clearCheckoutRedirectContext() {
 // utm_* param OR arrives from an external referrer, stash the UTM set +
 // referrer + landing page once. The billing client forwards the stash to
 // /api/billing/subscribe, which persists it write-once on the subscription
-// row. Never overwritten — first touch wins.
-const SIGNUP_ATTRIBUTION_STORAGE_KEY = 'hermes:signup_attribution';
+// row (and /sign-up hands it to Clerk with the new user). Never overwritten —
+// first touch wins.
 const UTM_PARAM_KEYS = [
   'utm_source',
   'utm_medium',
@@ -159,35 +159,22 @@ function captureSignupAttribution(
   }
 }
 
-// Routes that handle credentials, payments, wallet operations, or token-bearing
-// flows: session replay must never capture them. posthog-js's `urlBlocklist` is
-// a remote (server-controlled) recording-config field — NOT a client `init`
-// option (#128/#142) — so we enforce the same policy client-side instead: stop
-// replay when navigating into one of these routes and resume when leaving.
-const SENSITIVE_RECORDING_ROUTES: RegExp[] = [
-  /\/sign-in/,
-  /\/sign-up/,
-  /\/dashboard\/welcome/,
-  // Launch takes model API keys, credit top-ups and card checks.
-  /\/dashboard\/launch/,
-  /\/dashboard\/billing/,
-  /\/dashboard\/wallet/,
-  /\/dashboard\/settings/,
-  /\/dashboard\/chat/,
-  /\/dashboard\/agent\/[^/]+/,
-  /\/dashboard\/instances\/[^/]+\/console/,
-  /\/token(\b|\/)/,
-  /\/get-started\/activate/,
-];
+// Session replay never runs once a person is signed in, nor on the public
+// pages that handle sign-in, payment or tokens. The list lives in
+// lib/telemetry/analytics-private-routes, shared with Google Analytics. Replay
+// is therefore limited to public pages, and only for visitors whose analytics
+// consent is stored. The policy wording proposed for this rule is entry P11 in
+// docs/legal-copy-changes.md.
+//
+// posthog-js's `urlBlocklist` is a remote (server-controlled) recording-config
+// field — NOT a client `init` option (#128/#142) — so we enforce the policy
+// client-side instead: stop replay when navigating into one of these routes
+// and resume when leaving.
+const isSensitiveRecordingPath = isPrivateAnalyticsPath;
 
 function isLocalhostHost(): boolean {
   if (typeof window === 'undefined') return false;
   return /^(localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0)$/i.test(window.location.hostname);
-}
-
-function isSensitiveRecordingPath(pathname: string | null | undefined): boolean {
-  if (!pathname) return false;
-  return SENSITIVE_RECORDING_ROUTES.some((pattern) => pattern.test(pathname));
 }
 
 // Collapse UUID-shaped path segments before reporting a pageview so PostHog's
@@ -216,11 +203,13 @@ let replaySuppressedByRoute = false;
 // throw keeps the privacy guarantee while keeping the route policy from
 // surfacing recurring exceptions.
 function toggleSessionRecordingSafely(action: 'stop' | 'start') {
+  const ph = getLoadedPostHog();
+  if (!ph) return;
   try {
     if (action === 'stop') {
-      posthog.stopSessionRecording();
+      ph.stopSessionRecording();
     } else {
-      posthog.startSessionRecording();
+      ph.startSessionRecording();
     }
   } catch {
     // Recorder script loaded without registering (see comment above). The
@@ -259,10 +248,11 @@ function scheduleReplaySuppressionReassert() {
       clearReplayReassertTimers();
       return;
     }
-    if (typeof posthog.sessionRecordingStarted !== 'function') return;
+    const ph = getLoadedPostHog();
+    if (!ph || typeof ph.sessionRecordingStarted !== 'function') return;
     let started = false;
     try {
-      started = posthog.sessionRecordingStarted();
+      started = ph.sessionRecordingStarted();
     } catch {
       return;
     }
@@ -275,7 +265,8 @@ function scheduleReplaySuppressionReassert() {
 function applyRouteRecordingPolicy(pathname: string | null | undefined) {
   if (!analyticsEnabled) return;
   if (isLocalhostHost()) return;
-  if (typeof posthog.stopSessionRecording !== 'function') return;
+  const ph = getLoadedPostHog();
+  if (!ph || typeof ph.stopSessionRecording !== 'function') return;
 
   if (isSensitiveRecordingPath(pathname)) {
     toggleSessionRecordingSafely('stop');
@@ -481,7 +472,8 @@ let pendingConsentAction: 'grant' | 'revoke' | undefined;
 
 function enableSessionRecordingRespectingRoutePolicy() {
   if (isLocalhostHost()) return;
-  if (typeof posthog.startSessionRecording !== 'function') return;
+  const ph = getLoadedPostHog();
+  if (!ph || typeof ph.startSessionRecording !== 'function') return;
   // Turn recording back on, then immediately re-apply the route policy so a
   // grant on a sensitive route does NOT start recording there. The policy
   // owns the stop/start decision for sensitive routes from here on.
@@ -505,9 +497,11 @@ export function grantAnalyticsConsent() {
     pendingConsentAction = 'grant';
     return;
   }
+  const ph = getLoadedPostHog();
+  if (!ph) return;
   try {
-    if (typeof posthog.opt_in_capturing === 'function') {
-      posthog.opt_in_capturing({ captureEventName: false });
+    if (typeof ph.opt_in_capturing === 'function') {
+      ph.opt_in_capturing({ captureEventName: false });
     }
   } catch {
     // Best-effort: a failed opt-in must never surface to the user.
@@ -528,12 +522,14 @@ export function revokeAnalyticsConsent() {
     pendingConsentAction = 'revoke';
     return;
   }
+  const ph = getLoadedPostHog();
+  if (!ph) return;
   try {
-    if (typeof posthog.stopSessionRecording === 'function') {
-      posthog.stopSessionRecording();
+    if (typeof ph.stopSessionRecording === 'function') {
+      ph.stopSessionRecording();
     }
-    if (typeof posthog.opt_out_capturing === 'function') {
-      posthog.opt_out_capturing();
+    if (typeof ph.opt_out_capturing === 'function') {
+      ph.opt_out_capturing();
     }
   } catch {
     // Best-effort.
@@ -588,7 +584,7 @@ if (typeof window !== 'undefined' && analyticsEnabled) {
   const isSensitiveLandingAtInit = () =>
     !isLocalhost && isSensitiveRecordingPath(window.location.pathname);
 
-  const posthogConfig: Parameters<typeof posthog.init>[1] & {
+  const posthogConfig: Parameters<PostHog['init']>[1] & {
     disable_external_dependency_loading?: boolean;
   } = {
     // Default: same-origin `/p` rewrite (proxied through Vercel — see
@@ -615,15 +611,24 @@ if (typeof window !== 'undefined' && analyticsEnabled) {
     // at init time so the recorder is never allowed to start on a sensitive
     // landing (#352).
     disable_session_recording: isLocalhost,
-    capture_dead_clicks: isLocalhost ? false : undefined,
+    // Cost: every named event and pageview here is captured by hand, so the
+    // automatic streams only add billable volume nobody reads. Autocapture
+    // (clicks, inputs, rage clicks), dead clicks, heatmaps and web vitals stay
+    // off on every host. Replay sampling, minimum duration and URL triggers are
+    // project settings in PostHog, not client options.
+    autocapture: false,
+    capture_dead_clicks: false,
+    capture_heatmaps: false,
+    capture_performance: false,
     disable_external_dependency_loading: isLocalhost,
     enable_recording_console_log: false,
     session_recording: {
       maskAllInputs: true,
       maskTextSelector: '[data-ph-mask], [data-sensitive]',
       blockSelector: 'input[type="password"], [data-ph-block]',
-      // Route-level suppression (credential/payment/token pages) is enforced
-      // client-side via applyRouteRecordingPolicy — see SENSITIVE_RECORDING_ROUTES.
+      // Route-level suppression (every signed-in page, plus public credential,
+      // payment and token pages) is enforced client-side via
+      // applyRouteRecordingPolicy — see isSensitiveRecordingPath.
       // (urlBlocklist is a server-only remote-config field, not a client init
       // option — #128/#142.)
     },
@@ -640,7 +645,10 @@ if (typeof window !== 'undefined' && analyticsEnabled) {
     before_send: dropBrowserExtensionNoise,
   };
 
-  const initPosthog = () => {
+  const initPosthog = async () => {
+    try {
+    const ph = await loadPostHogClient()
+    if (!ph) return
     // Decide suppression from the live pathname at the moment init actually
     // runs (not module load). When sensitive, disable recording in the init
     // config itself so posthog never even kicks off the lazy recorder-script
@@ -654,17 +662,17 @@ if (typeof window !== 'undefined' && analyticsEnabled) {
       replaySuppressedByRoute = true
     }
 
-    posthog.init(POSTHOG_KEY, posthogConfig)
+    ph.init(POSTHOG_KEY, posthogConfig)
 
     posthogInitialized = true
 
     if (isLocalhost) {
-      posthog.set_config({
+      ph.set_config({
         capture_dead_clicks: false,
         disable_session_recording: true,
       })
-      if (typeof posthog.stopSessionRecording === 'function') {
-        posthog.stopSessionRecording()
+      if (typeof ph.stopSessionRecording === 'function') {
+        ph.stopSessionRecording()
       }
     } else if (suppressRecordingAtInit) {
       // Sensitive landing: in addition to the disable flag above, issue a
@@ -695,7 +703,10 @@ if (typeof window !== 'undefined' && analyticsEnabled) {
     // may have already fired and queued their calls. Now that posthog is
     // initialized, drain the queue so those early events reach PostHog instead
     // of throwing pre-init (#129).
-    flushPostHogQueue()
+    flushPostHogQueue(ph)
+    } catch {
+      // Best-effort analytics init must never surface as an unhandled rejection.
+    }
   }
 
   // Defer PostHog init until after the page is interactive so it doesn't
@@ -711,12 +722,12 @@ if (typeof window !== 'undefined' && analyticsEnabled) {
 
 export function PostHogProvider({ children }: { children: React.ReactNode }) {
   return (
-    <PHProvider client={posthog}>
+    <>
       <Suspense fallback={null}>
         <PostHogPageView />
       </Suspense>
       {children}
-    </PHProvider>
+    </>
   )
 }
 
@@ -726,14 +737,15 @@ function PostHogPageView() {
 
   // Enforce session-replay suppression on sensitive routes (the client-side
   // equivalent of posthog's remote-only urlBlocklist): stop replay when
-  // entering a credential/payment/token route, resume when leaving.
+  // entering a signed-in page or a credential/payment/token route, resume when
+  // leaving.
   useEffect(() => {
     applyRouteRecordingPolicy(pathname);
   }, [pathname]);
 
   // Handle Pageview and Conversion Catching
   useEffect(() => {
-    if (pathname && posthog) {
+    if (pathname) {
       captureSignupAttribution(pathname, searchParams)
       const normalizedPathname = normalizePagePath(pathname)
       let url = window.origin + normalizedPathname
@@ -784,126 +796,4 @@ function PostHogPageView() {
   }, [pathname, searchParams])
 
   return null
-}
-
-// ---------------------------------------------------------------------------
-// signup_completed — the dedicated signup conversion event.
-//
-// Fired exactly once per NEW user, at the first render where Clerk reports the
-// freshly-created session. Discriminator: the account was created within the
-// last hour AND this is still the first session (Clerk stamps lastSignInAt at
-// — or within moments of — sign-up; depending on version it can also still be
-// null right after signup, while a later, separate sign-in moves it far past
-// createdAt). The recency window keeps pre-existing users who signed up once
-// and never returned (lastSignInAt forever ≈ createdAt) from emitting a
-// months-late signup event on their next visit.
-//
-// Exactly-once: a per-user localStorage guard persists across the many page
-// loads of the first session (activate → checkout → welcome), and an in-memory
-// set backstops private-browsing modes where localStorage throws (and React
-// StrictMode's double effect run). Both guards are claimed BEFORE capture —
-// same claim-then-emit pattern as captureBoxCreatedOnce in instance-service.
-// ---------------------------------------------------------------------------
-const SIGNUP_COMPLETED_GUARD_KEY_PREFIX = 'hermes:signup_completed:';
-const SIGNUP_RECENCY_WINDOW_MS = 60 * 60 * 1000; // 1 hour
-const SIGNUP_FIRST_SESSION_DELTA_MS = 5 * 60 * 1000; // 5 minutes
-const signupCompletedEmittedUserIds = new Set<string>();
-
-type ClerkSignupUser = {
-  id: string;
-  createdAt: Date | null;
-  lastSignInAt: Date | null;
-};
-
-function isFreshClerkSignup(user: ClerkSignupUser): boolean {
-  const createdAt = user.createdAt?.getTime();
-  if (!createdAt) return false;
-  if (Date.now() - createdAt > SIGNUP_RECENCY_WINDOW_MS) return false;
-  const lastSignInAt = user.lastSignInAt?.getTime();
-  return (
-    lastSignInAt == null ||
-    Math.abs(lastSignInAt - createdAt) <= SIGNUP_FIRST_SESSION_DELTA_MS
-  );
-}
-
-// Fold the first-touch attribution stash (UTM set + external referrer +
-// landing page — see captureSignupAttribution) into the signup event so the
-// conversion carries its acquisition source without a person-property join.
-function readSignupAttributionForEvent(): Record<string, string> {
-  const props: Record<string, string> = {};
-  try {
-    const raw = window.localStorage.getItem(SIGNUP_ATTRIBUTION_STORAGE_KEY);
-    if (!raw) return props;
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    for (const key of [...UTM_PARAM_KEYS, 'referrer', 'landing_page']) {
-      const value = parsed[key];
-      if (typeof value === 'string') props[key] = value;
-    }
-  } catch {
-    // localStorage unavailable or stash unparseable — attribution is best-effort.
-  }
-  return props;
-}
-
-function maybeCaptureSignupCompleted(user: ClerkSignupUser): void {
-  if (!isFreshClerkSignup(user)) return;
-  if (signupCompletedEmittedUserIds.has(user.id)) return;
-  const guardKey = SIGNUP_COMPLETED_GUARD_KEY_PREFIX + user.id;
-  try {
-    if (window.localStorage.getItem(guardKey)) return;
-  } catch {
-    // localStorage unavailable — the in-memory set still prevents duplicate
-    // emits within this page load; cross-load duplicates are acceptable for a
-    // best-effort conversion event.
-  }
-  // Claim both guards BEFORE capturing so a re-render or StrictMode double
-  // effect run can never emit twice.
-  signupCompletedEmittedUserIds.add(user.id);
-  try {
-    window.localStorage.setItem(guardKey, String(Date.now()));
-  } catch {
-    // Best-effort.
-  }
-  captureClient('signup_completed', {
-    ...readSignupAttributionForEvent(),
-    signup_created_at: user.createdAt ? user.createdAt.toISOString() : null,
-  });
-  // GA4's recommended sign-up event, so Google Analytics can attribute
-  // sign-ups to the organic landing page. Mark `sign_up` as a key event in the
-  // GA4 property. No personal data in the params.
-  sendGaEvent('sign_up', { method: 'clerk' });
-}
-
-export function PostHogIdentify() {
-  const { isLoaded, isSignedIn, user } = useUser();
-
-  // Identity stitching at the Clerk auth boundary.
-  //
-  // Signed in → identify(clerkUserId): posthog-js sends $identify with the
-  // current anonymous distinct_id as $anon_distinct_id, merging the pre-auth
-  // anonymous person (landing + /get-started pageviews) into the identified
-  // one. identifyUserClient no-ops when posthog already carries this user's
-  // id, so remounts across layouts don't spam.
-  //
-  // Signed OUT → resetIfIdentifiedClient(): clears identity only when posthog
-  // is actually identified. It must NOT reset anonymous visitors — the old
-  // unconditional reset here regenerated the anon distinct_id for every
-  // pre-auth visitor entering sign-up/sign-in/get-started/checkout, so the
-  // later identify() merged a nearly-empty anon person and orphaned the real
-  // pre-auth history (2026-07 audit: 75% of activate-page persons had no
-  // pre-auth pageviews; the strict funnel collapsed 1716→368→4→2).
-  useEffect(() => {
-    if (!isLoaded || !posthog) return;
-    if (isSignedIn && user) {
-      identifyUserClient(user.id, {
-        email: user.primaryEmailAddress?.emailAddress,
-        name: user.fullName
-      });
-      maybeCaptureSignupCompleted(user);
-    } else if (!isSignedIn) {
-      resetIfIdentifiedClient();
-    }
-  }, [isLoaded, isSignedIn, user]);
-
-  return null;
 }

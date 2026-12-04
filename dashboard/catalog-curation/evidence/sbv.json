@@ -1,0 +1,135 @@
+{
+  "slug": "sbv",
+  "checkedAt": "2026-12-03T08:36:19.557Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "lowcarbdev/sbv is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "lowcarbdev/sbv",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/lowcarbdev/sbv:stable linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/lowcarbdev/sbv:stable",
+        "digest": "sha256:0e3bab675fd41b66eba4bcb13acd4ae2a50ad469e7a7e72fa69cfe9273e23cee",
+        "platforms": [
+          "linux/amd64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-sbv-z8n01h",
+        "hostPort": 4183,
+        "image": "ghcr.io/lowcarbdev/sbv:stable",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-sbv-z8n01h",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:4183:8081",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-sbv-z8n01h-data:/data",
+          "ghcr.io/lowcarbdev/sbv:stable"
+        ],
+        "pullStdout": "b55fca3340c: Verifying Checksum\nab55fca3340c: Download complete\n776b365a1396: Verifying Checksum\n776b365a1396: Download complete\nab55fca3340c: Pull complete\ne4bc0c68d3f9: Pull complete\n604e2fd28c58: Pull complete\n082bf319290a: Pull complete\nbafb736011e7: Pull complete\n180edad35942: Pull complete\n776b365a1396: Pull complete\nDigest: sha256:0e3bab675fd41b66eba4bcb13acd4ae2a50ad469e7a7e72fa69cfe9273e23cee\nStatus: Downloaded newer image for ghcr.io/lowcarbdev/sbv:stable\nghcr.io/lowcarbdev/sbv:stable\n",
+        "runStdout": "299a6977268a9fc75a5ab52ff4c9127ee58198e38e7f772386c55dac86791077",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "15.81MiB / 7.747GiB",
+        "memBytes": 16577987
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-sbv-z8n01h",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 59972,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/vite.svg\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>SMS Backup Viewer</title>\n    <link rel=\"icon\" type=\"image/png\" href=\"/favicon-96x96.png\" sizes=\"96x96\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\" />\n    <li",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-Dc5esmu1.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"message\":\"Method Not Allowed\"}\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 15.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 16577987,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

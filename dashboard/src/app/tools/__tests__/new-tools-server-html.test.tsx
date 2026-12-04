@@ -38,10 +38,48 @@ async function serverHtml(slug: string): Promise<string> {
 }
 
 /** The page's text with the tags removed, as a crawler reads it. */
-const textOf = (markup: string) => markup.replace(/<script[\s\S]*?<\/script>/g, "").replace(/<[^>]+>/g, "");
+function stripScripts(markup: string): string {
+  let out = "";
+  const lower = markup.toLowerCase();
+  let cursor = 0;
+  while (cursor < markup.length) {
+    const start = lower.indexOf("<script", cursor);
+    if (start === -1) {
+      out += markup.slice(cursor);
+      break;
+    }
+    out += markup.slice(cursor, start);
+    const closeIdx = lower.indexOf("</script", start);
+    if (closeIdx === -1) break;
+    const endTag = lower.indexOf(">", closeIdx);
+    cursor = endTag === -1 ? markup.length : endTag + 1;
+  }
+  return out;
+}
+
+function stripTags(markup: string): string {
+  let out = "";
+  let inTag = false;
+  for (let i = 0; i < markup.length; i += 1) {
+    const ch = markup[i];
+    if (ch === "<") {
+      inTag = true;
+    } else if (ch === ">") {
+      inTag = false;
+    } else if (!inTag) {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+const textOf = (markup: string) => stripTags(stripScripts(markup));
 
 /** React escapes quotes and apostrophes in text; compare against the escaped form. */
 const escaped = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#x27;");
+
+/** An H1 can end in a question mark, which a RegExp would read as a quantifier. */
+const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 describe("server HTML of /tools/claude-code-plan-calculator", () => {
   let html: string;
@@ -51,7 +89,7 @@ describe("server HTML of /tools/claude-code-plan-calculator", () => {
 
   it("carries the H1, the default verdict and the estimate without any script running", () => {
     const entry = getToolEntry("claude-code-plan-calculator")!;
-    expect(html).toMatch(new RegExp(`<h1[^>]*>${escaped(entry.h1)}</h1>`));
+    expect(html).toMatch(new RegExp(`<h1[^>]*>${literal(escaped(entry.h1))}</h1>`));
     // No Pro reading is preselected: the page a crawler reads rates nothing and says why.
     expect(textOf(html)).toContain(
       escaped("Anthropic does not publish Pro's cap, so tell the calculator where Pro stops you to rate each plan. At API list price this schedule is an estimated $376/month."),
@@ -103,7 +141,7 @@ describe("server HTML of /tools/claude-code-plan-calculator", () => {
     expect(html).toContain('"@type":"FAQPage"');
     expect(textOf(html)).toContain("Hivra is independent and is not affiliated with Anthropic.");
     expect(html).not.toMatch(/undefined|\[object Object\]|NaN/);
-    expect(html.replace(/<script[\s\S]*?<\/script>/g, "")).not.toMatch(/\bWindows\b/);
+    expect(html).not.toMatch(/\bWindows\b/);
   });
 });
 
@@ -115,12 +153,12 @@ describe("server HTML of /tools/keep-mac-awake", () => {
 
   it("carries the H1, the default command and its verdict without any script running", () => {
     const entry = getToolEntry("keep-mac-awake")!;
-    expect(html).toMatch(new RegExp(`<h1[^>]*>${escaped(entry.h1)}</h1>`));
+    expect(html).toMatch(new RegExp(`<h1[^>]*>${literal(escaped(entry.h1))}</h1>`));
     expect(html).toContain(">caffeinate -is claude</pre>");
     expect(html).toContain("Keeps this Mac awake while the lid stays open");
     expect(html).toContain("What this will not cover");
     expect(html).toContain("pmset -g assertions");
-    expect(html).toContain("is enough for a run you can keep an eye on");
+    expect(html).toContain("a plugged-in laptop with this command may be enough");
   });
 
   it("prints the checked month as plain contiguous text, so a grep for it matches the raw HTML", () => {
@@ -156,7 +194,7 @@ describe("server HTML of /tools/tmux-cheat-sheet", () => {
   });
 
   it("carries the H1 and the whole cheat sheet in the page source", () => {
-    expect(html).toMatch(/<h1[^>]*>tmux cheat sheet<\/h1>/);
+    expect(html).toMatch(/<h1[^>]*>tmux commands worth keeping nearby<\/h1>/);
     for (const section of TMUX_SECTIONS) {
       expect(html).toContain(`id="${section.id}-heading"`);
       for (const row of section.rows) {
@@ -189,6 +227,42 @@ describe("server HTML of /tools/tmux-cheat-sheet", () => {
   });
 
   it("never prints the capitalised operating-system name the copy rules ban", () => {
-    expect(html.replace(/<script[\s\S]*?<\/script>/g, "")).not.toMatch(/\bWindows\b/);
+    expect(stripScripts(html)).not.toMatch(/\bWindows\b/);
+  });
+});
+
+describe.each([
+  "codex-pricing-calculator",
+  "claude-code-permissions-check",
+  "mac-mini-vs-cloud-cost",
+  "agents-md-generator",
+  "headless-agent-daemon-builder",
+  "subagent-cost-simulator",
+  "prompt-cache-auditor",
+  "agent-webhook-debugger",
+  "agent-preflight",
+  "agent-survival-check",
+  "ai-agent-hosting-cost-calculator",
+  "claude-code-limit-reset-calculator",
+])("server HTML of /tools/%s", (slug) => {
+  let html: string;
+  beforeAll(async () => {
+    html = await serverHtml(slug);
+  });
+
+  it("carries the H1, method heading, source links, worked examples, cite block and JSON-LD without JS", () => {
+    const entry = getToolEntry(slug)!;
+    expect(html).toMatch(new RegExp(`<h1[^>]*>${literal(escaped(entry.h1))}</h1>`));
+    expect(html).toContain(`<h2 id="method-heading">${escaped(entry.method!.heading)}</h2>`);
+    for (const source of entry.method!.paragraphs.flatMap((paragraph) => paragraph.sources ?? [])) {
+      expect(html).toContain(`href="${source.url}"`);
+    }
+    expect(html).toContain("<h2>Worked examples</h2>");
+    expect(html).toContain("Cite this page");
+    expect(html).toContain('data-testid="cite-block"');
+    expect(html).toContain('"@type":"WebApplication"');
+    expect(html).toContain('"@type":"FAQPage"');
+    expect(html).not.toMatch(/undefined|\[object Object\]|NaN/);
+    expect(html).not.toMatch(/\bWindows\b/);
   });
 });

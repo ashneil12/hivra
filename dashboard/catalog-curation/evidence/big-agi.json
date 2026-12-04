@@ -1,0 +1,134 @@
+{
+  "slug": "big-agi",
+  "checkedAt": "2026-12-02T19:22:36.752Z",
+  "gitSha": "c12a681065ddd4b0fd60442f0d7fda1bddab311f",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "enricoros/big-AGI is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "enricoros/big-AGI",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/enricoros/big-agi:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/enricoros/big-agi:latest",
+        "digest": "sha256:9932746ce1c5545a4ec494b7c9c28ca8f1d6067c4d1b3715547ab98fb9e54285",
+        "platforms": [
+          "linux/arm64",
+          "linux/amd64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.8s",
+      "evidence": {
+        "container": "hivra-verify-big-agi-nul2e9",
+        "hostPort": 3622,
+        "image": "ghcr.io/enricoros/big-agi:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-big-agi-nul2e9",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3622:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-big-agi-nul2e9-data:/app/data",
+          "ghcr.io/enricoros/big-agi:latest"
+        ],
+        "pullStdout": "mplete\nac744f8d16aa: Pull complete\n810958c5fa9e: Pull complete\n27e68ff1f816: Pull complete\n8d9b6a2a3ee8: Download complete\n8d9b6a2a3ee8: Pull complete\ncc29fa1cda8d: Pull complete\n067fea428e5f: Pull complete\ndf6837d4e404: Pull complete\ndffe3729d2d7: Pull complete\n63ddb6f2ac6c: Pull complete\nfdc86e29c94f: Pull complete\nDigest: sha256:9932746ce1c5545a4ec494b7c9c28ca8f1d6067c4d1b3715547ab98fb9e54285\nStatus: Downloaded newer image for ghcr.io/enricoros/big-agi:latest\nghcr.io/enricoros/big-agi:latest\n",
+        "runStdout": "6cb514f1159ca36dcbb86fb8f2cb41b090f8c5fc6e25c0fa517f44d325d3c4c7",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.8,
+          "attempts": 2
+        },
+        "memUsage": "341.7MiB / 7.747GiB",
+        "memBytes": 358298419
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-big-agi-nul2e9",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 57709,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en\"><head><meta charSet=\"utf-8\" data-next-head=\"\"/><title data-next-head=\"\">Big-AGI</title><meta name=\"viewport\" content=\"minimum-scale=1, initial-scale=1, width=device-width, shrink-to-fit=no\" data-next-head=\"\"/><meta name=\"description\" content=\"Launch the open-source AI workspace for experts. BYO API keys. Compare and tune models, use personas, voice and vision - your ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_next/static/chunks/polyfills-42372ed130431b0a.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html><html lang=\"en\"><head><meta charSet=\"utf-8\" data-next-head=\"\"/><title data-next-head=\"\">Big-AGI</title><meta name=\"viewport\" content=\"minimum-scale=1, initial-scale=1, width=device-width, shrink-to-fit=no\" data-next-head=\"\"/><meta name=\"description\" content=\"Launch the open-source AI "
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 341.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 358298419,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,0 +1,136 @@
+{
+  "slug": "chromium",
+  "checkedAt": "2026-12-02T20:55:34.156Z",
+  "gitSha": "bbedae136b167eca936ecd43c8fbadf6ddfbe198",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "linuxserver/docker-chromium is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "linuxserver/docker-chromium",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/linuxserver/chromium:b8f70cfa-ls65 linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/linuxserver/chromium:b8f70cfa-ls65",
+        "digest": "sha256:03e51eb010a4c3ff93ae0440c5b5d22ff5ae0a3c2898e292cf4d0bcd1ef9088e",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 6.2s",
+      "evidence": {
+        "container": "hivra-verify-chromium-k34nj2",
+        "hostPort": 3758,
+        "image": "ghcr.io/linuxserver/chromium:b8f70cfa-ls65",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-chromium-k34nj2",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3758:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-chromium-k34nj2-config:/config",
+          "ghcr.io/linuxserver/chromium:b8f70cfa-ls65"
+        ],
+        "pullStdout": "fying Checksum\n6006cb9530b8: Download complete\n6006cb9530b8: Pull complete\nbc668802cceb: Pull complete\n2d8bf339dee5: Pull complete\n684d9624b77d: Pull complete\n38c641b0a8ea: Pull complete\n288333691ea8: Pull complete\nea3f27f6409e: Pull complete\n1ff6dc1d457f: Pull complete\nbcf438453105: Pull complete\nDigest: sha256:03e51eb010a4c3ff93ae0440c5b5d22ff5ae0a3c2898e292cf4d0bcd1ef9088e\nStatus: Downloaded newer image for ghcr.io/linuxserver/chromium:b8f70cfa-ls65\nghcr.io/linuxserver/chromium:b8f70cfa-ls65\n",
+        "runStdout": "8394737b2dedd4f1c5bdc8c43336f76b7c66fe99f73671d676460e4543015ff7",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 6.2,
+          "attempts": 4
+        },
+        "memUsage": "181.4MiB / 7.747GiB",
+        "memBytes": 190211686
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-chromium-k34nj2",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 63121,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><script>!function(){var e=new URL(document.URL);(e.username||e.password)&&(e.username=\"\",e.password=\"\",location.replace(e.href))}()</script><title>Selkies</title><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no\"><meta name=\"mobile-web-app-capable\" content=\"yes\"><meta name=\"apple-mobile-web-",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-B4cmJCK2.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 181.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 190211686,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

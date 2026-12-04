@@ -1,18 +1,23 @@
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { resolve, sep } from "node:path";
 import { parse as parseYaml } from "yaml";
 import type { Page } from "playwright";
 import type { Config } from "../config.js";
 import type { Logger } from "../logger.js";
 import type { SessionManager } from "./session-manager.js";
 import { fetchVerificationCode } from "../imap/client.js";
-import { assertNavigationAllowed } from "../navigation-guard.js";
+import { gotoWithNavigationGuard } from "../navigation-guard.js";
 
 interface FlowStep {
   id?: string;
   type: string;
   args?: Record<string, unknown>;
   on_match?: "return_ok" | "continue";
+  // optional: a failure of this step is logged and the flow carries on. A
+  // wait_for with args.into then records false under that key.
+  optional?: boolean;
+  // when: a state key; the step runs only if that key is set and truthy.
+  when?: string;
 }
 
 interface FlowDefinition {
@@ -60,8 +65,12 @@ export class FlowRunner {
     if (!/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(flow_id)) {
       throw new Error("flow_id must match /^[a-z0-9][a-z0-9_-]{0,63}$/i");
     }
-    const path = join(this.config.FLOWS_DIR, `${flow_id}.yaml`);
-    const text = await readFile(path, "utf8");
+    const base = resolve(this.config.FLOWS_DIR);
+    const filePath = resolve(base, `${flow_id}.yaml`);
+    if (!filePath.startsWith(base + sep)) {
+      throw new Error("flow_id escapes FLOWS_DIR");
+    }
+    const text = await readFile(filePath, "utf8");
     const def = parseYaml(text) as FlowDefinition;
     if (def.id !== flow_id) throw new Error(`flow file id mismatch: file=${def.id} requested=${flow_id}`);
     if (!Array.isArray(def.steps)) throw new Error("flow has no steps[]");
@@ -79,6 +88,10 @@ export class FlowRunner {
     const stepLog = this.logger.child({ flow: opts.flow_id, session_id: opts.session_id });
 
     for (const rawStep of def.steps) {
+      if (rawStep.when && !state[rawStep.when]) {
+        stepLog.debug({ step_id: rawStep.id, when: rawStep.when }, "step skipped");
+        continue;
+      }
       const step: FlowStep = {
         ...rawStep,
         args: interpolate(rawStep.args ?? {}, process.env, flowArgs, state) as Record<string, unknown>,
@@ -91,6 +104,12 @@ export class FlowRunner {
           return { ok: true, output: state };
         }
       } catch (err) {
+        if (step.optional) {
+          // A wait that times out means "not there", so the flow records that and goes on.
+          if (step.type === "wait_for" && step.args?.into) state[String(step.args.into)] = false;
+          stepLog.info({ step_id: step.id ?? step.type, reason: (err as Error).message }, "optional step failed; continuing");
+          continue;
+        }
         return {
           ok: false,
           error: (err as Error).message,
@@ -108,8 +127,7 @@ export class FlowRunner {
         // Same SSRF policy as the /goto route — a flow's goto url can be
         // interpolated from caller-supplied ${args:...}, so it must not be
         // pointable at loopback / metadata / sibling docker services.
-        assertNavigationAllowed(String(a.url));
-        await page.goto(String(a.url));
+        await gotoWithNavigationGuard(page, String(a.url));
         return;
       }
       case "click_text": {
@@ -130,6 +148,7 @@ export class FlowRunner {
           state: (a.state as "visible" | "attached" | "hidden" | "detached") ?? "visible",
           timeout: typeof a.timeout_ms === "number" ? a.timeout_ms : undefined,
         });
+        if (a.into) state[String(a.into)] = true;
         return;
       }
       case "assert_visible": {

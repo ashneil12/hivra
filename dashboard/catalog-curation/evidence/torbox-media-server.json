@@ -1,0 +1,221 @@
+{
+  "slug": "torbox-media-server",
+  "checkedAt": "2026-12-01T05:48:10.679Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "nordicnode/TorBox-Media-Server is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "nordicnode/TorBox-Media-Server",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "5 service images have linux/amd64",
+      "evidence": {
+        "services": [
+          {
+            "name": "byparr",
+            "ref": "ghcr.io/thephaseless/byparr:2.1.0",
+            "digest": "sha256:01a46a2865d9a6db5eb8ead04ec0dd33b8fbe233e8565ae70b50d4cc0af4cfb0",
+            "platforms": [
+              "linux/amd64",
+              "unknown/unknown",
+              "linux/arm64",
+              "unknown/unknown"
+            ]
+          },
+          {
+            "name": "prowlarr",
+            "ref": "lscr.io/linuxserver/prowlarr:2.4.0",
+            "digest": "sha256:4fd7a166c8f46dd3370a871c250ee577d6c2ae97a0dbe0e3614b5ef736205620",
+            "platforms": [
+              "linux/amd64",
+              "unknown/unknown",
+              "linux/arm64",
+              "unknown/unknown"
+            ]
+          },
+          {
+            "name": "radarr",
+            "ref": "lscr.io/linuxserver/radarr:5.27.5",
+            "digest": "sha256:af03fa6a993ee7efb65f6121ebd8c89de4a47aa1181cec03832e292a1446111f",
+            "platforms": [
+              "linux/amd64",
+              "unknown/unknown",
+              "linux/arm64",
+              "unknown/unknown"
+            ]
+          },
+          {
+            "name": "sonarr",
+            "ref": "lscr.io/linuxserver/sonarr:4.0.15",
+            "digest": "sha256:fbe67c25693dc5f3de220c5691f374576ae265df782c16918cc071b630490bd7",
+            "platforms": [
+              "linux/amd64",
+              "unknown/unknown",
+              "linux/arm64",
+              "unknown/unknown"
+            ]
+          },
+          {
+            "name": "seerr",
+            "ref": "ghcr.io/seerr-team/seerr:v3.4.0",
+            "digest": "sha256:d206d9e4056bb90178297df58047791196e7721e6dc19384579b0530702fe086",
+            "platforms": [
+              "linux/amd64",
+              "linux/arm64"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "stack up; health / -> 200 in 2.1s across 5 container(s)",
+      "evidence": {
+        "project": "hivra-verify-torbox-media-server-xiovj5",
+        "composeFile": "/var/folders/b4/8qh0t36j0_g9srqzx1g5t3z40000gn/T/hivra-verify-stack-torbox-media-server-aOL1is/rendered/compose.yaml",
+        "renderedDir": "/var/folders/b4/8qh0t36j0_g9srqzx1g5t3z40000gn/T/hivra-verify-stack-torbox-media-server-aOL1is/rendered",
+        "renderStdout": "{\"outDir\":\"/var/folders/b4/8qh0t36j0_g9srqzx1g5t3z40000gn/T/hivra-verify-stack-torbox-media-server-aOL1is/rendered\"}",
+        "defaultPlatform": "host",
+        "pullStdout": "",
+        "upStdout": "",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "containerCount": 5,
+        "perContainerMem": [
+          {
+            "id": "ebd6dc2a2350",
+            "memUsage": "344.6MiB / 7.652GiB",
+            "memBytes": 361339290
+          },
+          {
+            "id": "9dcc85afa12b",
+            "memUsage": "173.4MiB / 7.652GiB",
+            "memBytes": 181823078
+          },
+          {
+            "id": "45a677da74f6",
+            "memUsage": "104.8MiB / 7.652GiB",
+            "memBytes": 109890765
+          },
+          {
+            "id": "66d652dd2350",
+            "memUsage": "172.2MiB / 7.652GiB",
+            "memBytes": 180564787
+          },
+          {
+            "id": "9d4c86d8b4dd",
+            "memUsage": "353.7MiB / 7.652GiB",
+            "memBytes": 370881331
+          }
+        ],
+        "memBytes": 1204499251
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "5 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-torbox-media-server-xiovj5-seerr-1",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          },
+          {
+            "name": "hivra-verify-torbox-media-server-xiovj5-prowlarr-1",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          },
+          {
+            "name": "hivra-verify-torbox-media-server-xiovj5-sonarr-1",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          },
+          {
+            "name": "hivra-verify-torbox-media-server-xiovj5-radarr-1",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          },
+          {
+            "name": "hivra-verify-torbox-media-server-xiovj5-byparr-1",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 63473,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"/><meta name=\"theme-color\" content=\"#e66001\"/><meta name=\"msapplication-navbutton-color\" content=\"#464b51\"/><meta name=\"mobile-web-app-capable\" content=\"yes\"/><meta name=\"apple-mobile-web-app-capable\" content=\"yes\"/><meta name=\"apple-mobile-web-app-status-bar-style\" content",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/index-f406f68d8df178e3031d.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 302,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 1148.7MiB vs floor 2GB*0.8=1.6GiB",
+      "evidence": {
+        "memBytes": 1204499251,
+        "floorRamGb": 2
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

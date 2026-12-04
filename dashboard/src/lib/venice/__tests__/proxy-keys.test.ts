@@ -1,15 +1,18 @@
+import { getExistingFundedManagedVeniceCardWallet } from "@/lib/billing/managed-venice-wallets";
 import {
   AgentModelKeyInUseError,
   createManagedVeniceProxyKey,
   hashManagedVeniceProxyKey,
   listManagedVeniceProxyKeys,
+  materializeLiteCanaryManagedQaKey,
+  ManagedVeniceProxyKeyNotFoundError,
   revokeManagedVeniceProxyKey,
   verifyManagedVeniceProxyKey,
 } from "@/lib/venice/proxy-keys";
 
 it("turns an agent-key custody guard rejection into safe clear/replace guidance", async () => {
-  const query = { eq: jest.fn().mockReturnThis(), select: jest.fn().mockReturnThis(),
-    single: jest.fn().mockResolvedValue({ data: null, error: { code: "55000", message: "PRIVATE fixture-key-evidence" } }) };
+  const query = { eq: jest.fn().mockReturnThis(), neq: jest.fn().mockReturnThis(), select: jest.fn().mockReturnThis(),
+    maybeSingle: jest.fn().mockResolvedValue({ data: null, error: { code: "55000", message: "PRIVATE fixture-key-evidence" } }) };
   const db = { from: jest.fn(() => ({ update: jest.fn(() => query) })) };
   await expect(revokeManagedVeniceProxyKey({ userId: "owner", keyId: "fixture-key" }, db)).rejects.toThrow(AgentModelKeyInUseError);
   await expect(revokeManagedVeniceProxyKey({ userId: "owner", keyId: "fixture-key" }, db)).rejects.not.toThrow("PRIVATE");
@@ -17,7 +20,7 @@ it("turns an agent-key custody guard rejection into safe clear/replace guidance"
   expect(query.eq).toHaveBeenCalledWith("user_id", "owner");
 });
 
-jest.mock("@/lib/logger", () => require("@/test-utils").createLoggerMock());
+jest.mock("@/lib/logger", () => jest.requireActual("@/test-utils").createLoggerMock());
 
 type Row = Record<string, unknown>;
 
@@ -81,16 +84,24 @@ function createQuery(rows: Row[]) {
 
 function createUpdate(rows: Row[], patch: Row) {
   const filters: Array<[string, unknown]> = [];
+  const neqFilters: Array<[string, unknown]> = [];
   const query: {
     eq: (column: string, value: unknown) => typeof query;
-    select: () => { single: () => Promise<{ data: Row | null; error: null }> };
+    neq: (column: string, value: unknown) => typeof query;
+    select: () => {
+      single: () => Promise<{ data: Row | null; error: null }>;
+      maybeSingle: () => Promise<{ data: Row | null; error: null }>;
+    };
     then: Promise<{ error: null }>["then"];
   } = {} as typeof query;
 
   function applyPatch() {
     let last: Row | null = null;
     for (const row of rows) {
-      if (filters.every(([column, value]) => row[column] === value)) {
+      if (
+        filters.every(([column, value]) => row[column] === value) &&
+        neqFilters.every(([column, value]) => row[column] !== value)
+      ) {
         Object.assign(row, patch);
         last = row;
       }
@@ -102,8 +113,13 @@ function createUpdate(rows: Row[], patch: Row) {
     filters.push([column, value]);
     return query;
   };
+  query.neq = (column, value) => {
+    neqFilters.push([column, value]);
+    return query;
+  };
   query.select = () => ({
     single: async () => ({ data: applyPatch(), error: null }),
+    maybeSingle: async () => ({ data: applyPatch(), error: null }),
   });
   query.then = (resolve, reject) =>
     Promise.resolve({ error: null }).then(resolve, reject);
@@ -259,6 +275,39 @@ describe("managed Venice proxy keys", () => {
     );
   });
 
+  it("skips redundant last_used_at update within the 5-minute throttle window", async () => {
+    const { db, tables } = createMemoryDb();
+    const created = await createManagedVeniceProxyKey(
+      { userId: "user_throttle", name: "Hot key", randomBytes: fixedRandomBytes, env },
+      db,
+    );
+    const t0 = new Date("2026-05-12T12:00:00.000Z");
+    const first = await verifyManagedVeniceProxyKey(
+      { plaintextKey: created.plaintextKey, env, now: t0 },
+      db,
+    );
+    expect(first?.id).toBe(created.id);
+    expect(tables.managed_venice_proxy_keys[0].last_used_at).toBe(t0.toISOString());
+
+    // 60 seconds later: returns verified key without issuing a hot-row UPDATE
+    const t1 = new Date("2026-05-12T12:01:00.000Z");
+    const second = await verifyManagedVeniceProxyKey(
+      { plaintextKey: created.plaintextKey, env, now: t1 },
+      db,
+    );
+    expect(second?.id).toBe(created.id);
+    expect(tables.managed_venice_proxy_keys[0].last_used_at).toBe(t0.toISOString());
+
+    // 6 minutes later: refreshes last_used_at
+    const t2 = new Date("2026-05-12T12:06:00.000Z");
+    const third = await verifyManagedVeniceProxyKey(
+      { plaintextKey: created.plaintextKey, env, now: t2 },
+      db,
+    );
+    expect(third?.id).toBe(created.id);
+    expect(tables.managed_venice_proxy_keys[0].last_used_at).toBe(t2.toISOString());
+  });
+
   it("verifies a valid key and updates last_used_at", async () => {
     const { db, tables } = createMemoryDb();
     const created = await createManagedVeniceProxyKey(
@@ -313,6 +362,19 @@ describe("managed Venice proxy keys", () => {
     });
   });
 
+  it("reports the owner's private-models-only setting on the verified key, off unless stored as true", async () => {
+    const { db, tables } = createMemoryDb();
+    const created = await createManagedVeniceProxyKey({ userId: "user_1", randomBytes: fixedRandomBytes, env }, db);
+    expect(await verifyManagedVeniceProxyKey({ plaintextKey: created.plaintextKey, env }, db)).toMatchObject({ privateModelsOnly: false });
+
+    const row = tables.managed_venice_proxy_keys[0];
+    row.metadata = { ...(row.metadata as Record<string, unknown>), privateOnly: { enabled: true } };
+    expect(await verifyManagedVeniceProxyKey({ plaintextKey: created.plaintextKey, env }, db)).toMatchObject({
+      privateModelsOnly: true,
+      defaultWalletType: "hermesos",
+    });
+  });
+
   it("rejects revoked keys", async () => {
     const { db } = createMemoryDb();
     const created = await createManagedVeniceProxyKey(
@@ -325,6 +387,36 @@ describe("managed Venice proxy keys", () => {
     await expect(
       verifyManagedVeniceProxyKey({ plaintextKey: created.plaintextKey, env }, db)
     ).resolves.toBeNull();
+  });
+
+  it("keeps the first revoked_at when a key is revoked again", async () => {
+    const { db, tables } = createMemoryDb();
+    const created = await createManagedVeniceProxyKey(
+      { userId: "user_1", randomBytes: fixedRandomBytes, env },
+      db
+    );
+    await revokeManagedVeniceProxyKey({ userId: "user_1", keyId: created.id }, db);
+    tables.managed_venice_proxy_keys[0].revoked_at = "2026-01-01T00:00:00.000Z";
+
+    const again = await revokeManagedVeniceProxyKey({ userId: "user_1", keyId: created.id }, db);
+
+    expect(again).toMatchObject({ revoked: true, key: { id: created.id, status: "revoked" } });
+    expect(tables.managed_venice_proxy_keys[0].revoked_at).toBe("2026-01-01T00:00:00.000Z");
+  });
+
+  it("reports a missing key, or another user's key, as not found", async () => {
+    const { db } = createMemoryDb();
+    const created = await createManagedVeniceProxyKey(
+      { userId: "user_1", randomBytes: fixedRandomBytes, env },
+      db
+    );
+
+    await expect(
+      revokeManagedVeniceProxyKey({ userId: "user_2", keyId: created.id }, db)
+    ).rejects.toThrow(ManagedVeniceProxyKeyNotFoundError);
+    await expect(
+      revokeManagedVeniceProxyKey({ userId: "user_1", keyId: "missing-key" }, db)
+    ).rejects.toThrow(ManagedVeniceProxyKeyNotFoundError);
   });
 
   it("lists key metadata without plaintext or hashes", async () => {
@@ -555,5 +647,84 @@ describe("managed Venice proxy key wallet binding", () => {
 
     expect(tables.managed_venice_card_ledger_entries).toHaveLength(0);
     expect(created.defaultWalletType).toBe("hermesos");
+  });
+});
+
+describe("trusted Lite Canary permit key", () => {
+  const permit = {
+    mode: "trusted_permit" as const,
+    ownerId: "user_fixture", proxyKeyId: "00000000-0000-4000-8000-000000000006",
+    expiresAt: Date.parse("2026-12-01T10:20:00Z"),
+    gitSha: "a".repeat(40), signerSha256: "b".repeat(64), model: "fixture-model",
+    workerOrigin: "https://lite-agent-canary.fixture.workers.dev",
+  };
+  const accountId = "fixture-wallet";
+
+  beforeEach(() => {
+    jest.useFakeTimers().setSystemTime(new Date("2026-12-01T10:00:00Z"));
+    jest.replaceProperty(process, "env", {
+      NODE_ENV: "test", ENCRYPTION_KEY: "ab".repeat(32), MANAGED_VENICE_PROXY_KEY_PEPPER: "test-fixture-pepper",
+    });
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
+
+  it("inserts only the pinned key under an existing funded wallet and reuses it without grants", async () => {
+    const { db, seed, tables } = createMemoryDb();
+    expect(await getExistingFundedManagedVeniceCardWallet(permit.ownerId, db)).toBeNull();
+    expect(tables.managed_venice_wallet_accounts).toHaveLength(0);
+    seed("managed_venice_wallet_accounts", { id: accountId, user_id: permit.ownerId });
+    expect(await getExistingFundedManagedVeniceCardWallet(permit.ownerId, db)).toBeNull();
+    seed("managed_venice_card_ledger_entries", { user_id: permit.ownerId, amount_micro_usd: 2 });
+    seed("managed_venice_reservations", { user_id: permit.ownerId, status: "active", wallet_type: "card", reserved_micro_usd: 2 });
+    expect(await getExistingFundedManagedVeniceCardWallet(permit.ownerId, db)).toBeNull();
+    tables.managed_venice_reservations.length = 0;
+    expect(await getExistingFundedManagedVeniceCardWallet(permit.ownerId, db)).toBe(accountId);
+    await expect(materializeLiteCanaryManagedQaKey(permit, accountId, db)).resolves.toMatchObject({
+      id: permit.proxyKeyId, userId: permit.ownerId, defaultWalletType: "card", accountId,
+    });
+    const first = tables.managed_venice_proxy_keys[0];
+    await expect(materializeLiteCanaryManagedQaKey(permit, accountId, db)).resolves.toMatchObject({ keyHash: first.key_hash });
+    expect(tables.managed_venice_proxy_keys).toHaveLength(1);
+    expect(tables.managed_venice_card_ledger_entries).toHaveLength(1);
+    expect(tables.managed_venice_wallet_accounts).toHaveLength(1);
+    expect(first.metadata).toEqual({ purpose: "lite-canary-managed-qa", defaultWalletType: "card" });
+    expect(first.key_prefix).toBe("hven_lite_qa_");
+  });
+
+  it("fails closed on rotation, purpose mismatch and revocation without a re-mint", async () => {
+    const { db, tables } = createMemoryDb();
+    await materializeLiteCanaryManagedQaKey(permit, accountId, db);
+    const key = tables.managed_venice_proxy_keys[0];
+    expect(await materializeLiteCanaryManagedQaKey({ ...permit, expiresAt: permit.expiresAt + 1000 }, accountId, db)).toBeNull();
+    process.env.ENCRYPTION_KEY = "cd".repeat(32);
+    expect(await materializeLiteCanaryManagedQaKey(permit, accountId, db)).toBeNull();
+    process.env.ENCRYPTION_KEY = "ab".repeat(32);
+    const before = { ...key };
+    for (const mismatch of [
+      { user_id: "another-owner" },
+      { account_id: "another-wallet" }, { key_hash: "wrong" },
+      { metadata: { purpose: "ordinary", defaultWalletType: "card" } },
+      { metadata: { purpose: "lite-canary-managed-qa", defaultWalletType: "hermesos" } },
+      { status: "revoked", revoked_at: new Date().toISOString() },
+    ]) {
+      Object.assign(key, before, mismatch);
+      expect(await materializeLiteCanaryManagedQaKey(permit, accountId, db)).toBeNull();
+    }
+    expect(tables.managed_venice_proxy_keys).toEqual([key]);
+    expect(key.status).toBe("revoked");
+  });
+
+  it("rejects dedicated prefixes and marked keys in the generic verifier", async () => {
+    const { db, seed } = createMemoryDb();
+    const presented = "hven_live_fixture";
+    seed("managed_venice_proxy_keys", {
+      status: "active", key_hash: hashManagedVeniceProxyKey(presented),
+      metadata: { purpose: "lite-canary-managed-qa", defaultWalletType: "card" },
+    });
+    expect(await verifyManagedVeniceProxyKey({ plaintextKey: presented }, db)).toBeNull();
+    expect(await verifyManagedVeniceProxyKey({ plaintextKey: "hven_lite_qa_fixture" }, db)).toBeNull();
   });
 });

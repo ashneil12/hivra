@@ -18,6 +18,7 @@ import {
 } from "@/lib/infrastructure/portable-provisioner-contract";
 import { verifyActivityCollectorToken } from "@/lib/activity-observability/auth";
 import { ACTIVITY_COLLECTOR_TTL_SECONDS } from "@/lib/activity-observability/collectors";
+import { log } from "@/lib/logger";
 
 const mockAuth = jest.fn();
 let mockLocalAuthMode = false;
@@ -26,6 +27,8 @@ jest.mock("@/lib/self-host/config", () => ({
   isLocalAuthMode: () => mockLocalAuthMode,
 }));
 const mockGetInfrastructureTarget = jest.fn();
+const mockLoadManagedHostSecret = jest.fn();
+const mockManagedTransport = jest.fn();
 const mockLaunchProviderAgent = jest.fn();
 const mockLaunchGvisorComputer = jest.fn();
 const mockLaunchRateLimit = jest.fn();
@@ -52,13 +55,34 @@ jest.mock("@/lib/hivra/launch-operation-store", () => ({
     fail: (...args: unknown[]) => mockOperationFail(...args),
   }),
 }));
+// Wraps the real readiness check so a launch's placement runtime can be asserted.
+const mockCheckManagedReadiness = jest.fn();
+jest.mock("@/lib/hivra/managed-provisioner-readiness", () => {
+  const actual = jest.requireActual("@/lib/hivra/managed-provisioner-readiness");
+  return {
+    ...actual,
+    checkManagedHivraHostReadiness: (...args: unknown[]) => {
+      mockCheckManagedReadiness(...args);
+      return actual.checkManagedHivraHostReadiness(...args);
+    },
+  };
+});
 jest.mock("@/lib/authenticated-rate-limit", () => ({
   ...jest.requireActual("@/lib/authenticated-rate-limit"),
   enforceAuthenticatedRouteRateLimit: (...args: unknown[]) => mockLaunchRateLimit(...args),
 }));
 jest.mock("@/lib/infrastructure/connection-store", () => ({
   ...jest.requireActual("@/lib/infrastructure/connection-store"),
-  getInfrastructureDeploymentTarget: (...args: unknown[]) => mockGetInfrastructureTarget(...args),
+  loadInfrastructureConnectionSecret: (...args: unknown[]) => mockLoadManagedHostSecret(...args),
+  getInfrastructureDeploymentTarget: (userId: string, targetId: string) =>
+    userId === MANAGED_AUTHORITY_USER_ID
+      ? jest.requireActual("@/lib/infrastructure/connection-store").getInfrastructureDeploymentTarget(userId, targetId)
+      : mockGetInfrastructureTarget(userId, targetId),
+}));
+jest.mock("@/lib/infrastructure/connection-runtime", () => ({
+  ...jest.requireActual("@/lib/infrastructure/connection-runtime"),
+  resolveValidatedSshDestination: jest.fn(async () => ({ address: "192.0.2.1" })),
+  buildUserProxmoxEnvironment: jest.fn(() => ({})),
 }));
 jest.mock("@/lib/hivra/provider-agent-launch", () => ({
   ...jest.requireActual("@/lib/hivra/provider-agent-launch"),
@@ -69,6 +93,10 @@ jest.mock("@/lib/hivra/gvisor-computer-service", () => ({
   launchGvisorComputer: (...args: unknown[]) => mockLaunchGvisorComputer(...args),
 }));
 const mockSupabaseFrom = jest.fn();
+let mockCanaryLaunchPilot: {
+  pilot: string; host_id: string; image_sha256: string; owner_id: string | null; standby_enabled: boolean;
+} | null = null;
+let mockCanaryLaunchPilotError: { code: string } | null = null;
 const mockPosthogCapture = jest.fn();
 const mockPosthogFlush = jest.fn(async () => undefined);
 
@@ -99,6 +127,7 @@ let mockAgentInsertThrows: unknown;
 const mockHivraAgentEqCalls: Array<[string, unknown]> = [];
 const mockAgentUpdates: Array<Record<string, unknown>> = [];
 let mockSubscriptionRow: Record<string, unknown> | null;
+let mockTokenQualificationRows: Array<{ tier: "pro" | "power"; currently_eligible: boolean }>;
 // The Free-account refusal (hosted compute is paid) has its own tests below and
 // in resource-gate.test.ts. Everything else in this file exercises pool, slot,
 // placement and idempotency behaviour through the small Free-sized fixture, so
@@ -110,12 +139,131 @@ jest.mock("@/lib/billing/hosted-compute", () => {
     ...actual,
     isFreeAccountEntitlement: (sub: unknown) =>
       mockEnforceFreeAccountRefusal && actual.isFreeAccountEntitlement(sub),
+    paysForHostedCompute: (sub: unknown) =>
+      !mockEnforceFreeAccountRefusal || actual.paysForHostedCompute(sub),
   };
 });
 let mockExistingAgents: Array<Record<string, unknown>>;
 let mockVmIdentityUpdateError: unknown;
 let mockInsertedAgentId = "agent-1";
+let mockManagedAgentReceiptRow: Record<string, unknown> | null;
+let mockManagedConnectionRow: Record<string, unknown> | null;
+let mockManagedTargetRow: Record<string, unknown> | null;
+const mockManagedConnectionFilters: Array<[string, unknown]> = [];
+const mockManagedTargetFilters: Array<[string, unknown]> = [];
 const mockCollectorUpsert = jest.fn();
+
+function exactRowQuery(row: Record<string, unknown> | null, filters: Array<[string, unknown]>) {
+  const query: Record<string, unknown> = {};
+  query.select = jest.fn().mockReturnValue(query);
+  const conditions: Array<[string, unknown]> = [];
+  query.eq = jest.fn((column: string, value: unknown) => {
+    filters.push([column, value]);
+    conditions.push([column, value]);
+    return query;
+  });
+  query.maybeSingle = jest.fn(async () => ({
+    data: conditions.every(([column, value]) => row?.[column] === value) ? row : null,
+    error: null,
+  }));
+  return query;
+}
+
+const MANAGED_AUTHORITY_USER_ID = "hivra-managed-gvisor-authority";
+const MANAGED_QA_OWNER_ID = "user_qa_owner";
+const MANAGED_CONNECTION_ID = "66666666-6666-4666-8666-666666666666";
+const MANAGED_TARGET_ID = "77777777-7777-4777-8777-777777777777";
+
+function configureManagedGvisorAuthorityFixture(authorityUserId = MANAGED_AUTHORITY_USER_ID) {
+  process.env.HIVRA_MANAGED_GVISOR_AUTHORITY_USER_ID = authorityUserId;
+  process.env.HIVRA_MANAGED_GVISOR_CONNECTION_ID = MANAGED_CONNECTION_ID;
+  process.env.HIVRA_MANAGED_GVISOR_TARGET_ID = MANAGED_TARGET_ID;
+  process.env.HIVRA_MANAGED_GVISOR_CONNECTION_REVISION = "7";
+}
+
+function enableManagedGvisorFixture(authorityUserId = MANAGED_AUTHORITY_USER_ID) {
+  process.env.HIVRA_MANAGED_GVISOR_LAUNCH_ENABLED = "true";
+  configureManagedGvisorAuthorityFixture(authorityUserId);
+}
+
+function enableManagedGvisorQaFixture(overrides: Record<string, string | undefined> = {}) {
+  delete process.env.HIVRA_MANAGED_GVISOR_LAUNCH_ENABLED;
+  configureManagedGvisorAuthorityFixture();
+  Object.assign(process.env, {
+    HIVRA_MANAGED_GVISOR_QA_ENROLLMENT_ENABLED: "true",
+    HIVRA_MANAGED_GVISOR_QA_OWNER_ID: MANAGED_QA_OWNER_ID,
+    HIVRA_MANAGED_GVISOR_QA_EXPIRES_AT: "2099-01-01T00:00:00.000Z",
+    VERCEL: "1",
+    VERCEL_ENV: "production",
+    VERCEL_PROJECT_PRODUCTION_URL: "canary.hermesos.cloud",
+    VERCEL_GIT_COMMIT_REF: "canary",
+    VERCEL_GIT_REPO_OWNER: "ashneil12",
+    VERCEL_GIT_REPO_SLUG: "hivra",
+  });
+  for (const [key, value] of Object.entries(overrides)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+}
+
+function managedConnectionFixture() {
+  return {
+    id: MANAGED_CONNECTION_ID,
+    user_id: MANAGED_AUTHORITY_USER_ID,
+    provider: "host",
+    operating_mode: "self-managed",
+    status: "ready",
+    revision: 7,
+  };
+}
+
+function managedTargetFixture() {
+  return {
+    id: MANAGED_TARGET_ID,
+    user_id: MANAGED_AUTHORITY_USER_ID,
+    connection_id: MANAGED_CONNECTION_ID,
+    evidence_connection_revision: 7,
+    external_id: `gvisor-${"e".repeat(24)}`,
+    display_name: "Managed terminal host",
+    capacity: {
+      cpu: { totalCores: 8, utilizationRatio: null },
+      memoryBytes: { total: 16 * 1024 ** 3, available: 12 * 1024 ** 3 },
+      storageBytes: { total: 100 * 1024 ** 3, available: 80 * 1024 ** 3 },
+    },
+    last_error_code: null,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+    status: "ready",
+    capabilities: {
+      kind: "gvisor",
+      launchReady: true,
+      hostIdentityDigest: "f".repeat(64),
+      adapter: { version: "2026.10.20.1", sha256: "a".repeat(64) },
+      runtime: { path: "/usr/local/bin/runsc", sha256: "b".repeat(64) },
+      runtimeCompatibility: { contractVersion: 1, supportedWorkloadKinds: ["linux-terminal"] },
+      resourcePolicy: { reservationEqualsMaximum: true, aggregateAdmission: "serialized-host-headroom-v1" },
+      access: { terminal: "owner-gated-command-v1", publicPorts: false },
+      desktop: false,
+      windows: false,
+    },
+    supported_isolation_drivers: ["gvisor-runsc"],
+    isolation_class: "application-kernel",
+    last_preflight_at: new Date().toISOString(),
+  };
+}
+
+function managedLinuxTerminalLaunchBody() {
+  return {
+    type: "linux-terminal",
+    computerProfile: "linux-terminal",
+    name: "Managed terminal",
+    cpu: 2,
+    ram: 4,
+    maximumCpu: 2,
+    maximumRam: 4,
+    launchRequestId: LAUNCH_REQUEST_ID,
+  };
+}
 
 function selfManagedExecutionContext(overrides: {
   totalCores?: number | null;
@@ -212,6 +360,7 @@ jest.mock("@/lib/supabase", () => ({
 // writer records the same payload the old insert spy saw, so the launch
 // assertions keep reading mockAgentInsert.
 const mockSupabaseRpc = jest.fn();
+const mockHolderQaSettings = jest.fn();
 let mockSlotCountOverride: number | null = null;
 function mockDefaultRpc(name: string, args: Record<string, unknown>) {
   if (name === "hivra_owner_agent_slot_count") {
@@ -219,7 +368,10 @@ function mockDefaultRpc(name: string, args: Record<string, unknown>) {
       && ["provisioning", "running", "stopped"].includes(String(row.status))).length;
     return Promise.resolve({ data: mockSlotCountOverride ?? counted, error: null });
   }
-  if (name === "insert_hivra_managed_agent") {
+  if (name === "holder_admission_state") {
+    return Promise.resolve({ data: { state: "admitted", tier: "pro" }, error: null });
+  }
+  if (name === "insert_hivra_managed_agent" || name === "insert_canary_qa_holder_agent") {
     const row = args.p_row as Record<string, unknown>;
     mockAgentInsert(row);
     if (mockAgentInsertThrows) return Promise.reject(mockAgentInsertThrows);
@@ -229,9 +381,6 @@ function mockDefaultRpc(name: string, args: Record<string, unknown>) {
   return Promise.resolve({ data: null, error: { message: `unexpected rpc ${name}` } });
 }
 
-jest.mock("@/lib/hivra/hivra-flag", () => ({
-  isHivraApiAllowed: () => true,
-}));
 
 jest.mock("@/lib/hivra/agent-operation-store", () => ({
   beginHivraAgentVmAllocation: (...args: unknown[]) => mockBeginHivraAgentVmAllocation(...args),
@@ -275,6 +424,8 @@ jest.mock("@/lib/services/cloudflare-tunnel", () => ({
 
 jest.mock("@/lib/services/proxmox-instance-service", () => ({
   DEFAULT_PROXMOX_VM_DISK_GB: 30,
+  declaredProxmoxTargetIds: () => null,
+  runProxmoxHostScriptWithStdin: (...args: unknown[]) => mockManagedTransport(...args),
   buildProxmoxVmidReferenceLedger: (...args: unknown[]) => mockBuildProxmoxVmidReferenceLedger(...args),
   resolveProxmoxTargetConfiguration: (...args: unknown[]) => mockResolveProxmoxTargetConfiguration(...args),
   runProxmoxHostScript: (...args: unknown[]) => mockRunProxmoxHostScript(...args),
@@ -306,7 +457,7 @@ jest.mock("@/lib/crypto", () => ({
   decryptApiKey: (s: string) => String(s).replace(/^enc:/, ""),
 }));
 
-function makeRequest(body: Record<string, unknown>) {
+function makeRequest(body: Record<string, unknown>, extraHeaders?: Record<string, string>) {
   const launchBody = { ...body };
   if (["codex", "linux-desktop"].includes(String(body.type))
     && !Object.prototype.hasOwnProperty.call(body, "launchRequestId")) {
@@ -314,15 +465,8 @@ function makeRequest(body: Record<string, unknown>) {
   }
   return new NextRequest("https://hivra.cloud/api/hivra/agents", {
     method: "POST",
-    headers: { "Content-Type": "application/json", Host: "hivra.cloud", Origin: "https://hivra.cloud", "Sec-Fetch-Site": "same-origin" },
+    headers: { "Content-Type": "application/json", Host: "hivra.cloud", Origin: "https://hivra.cloud", "Sec-Fetch-Site": "same-origin", ...extraHeaders },
     body: JSON.stringify({ deployment: { mode: "hivra-managed" }, ...launchBody }),
-  });
-}
-
-function makeGetRequest() {
-  return new Request("https://hivra.cloud/api/hivra/agents", {
-    method: "GET",
-    headers: { Host: "hivra.cloud" },
   });
 }
 
@@ -334,7 +478,7 @@ const SELF_MANAGED_DEPLOYMENT = {
 };
 
 type ManagedReadinessResult =
-  | { ok: true }
+  | { ok: true; provisionerVersion?: string }
   | {
       ok: false;
       status?: number;
@@ -354,8 +498,45 @@ describe("POST /api/hivra/agents", () => {
   const originalHivraClaudeCodeProxmoxHost = process.env.HIVRA_CLAUDE_CODE_PROXMOX_HOST;
   const originalNextPublicAppUrl = process.env.NEXT_PUBLIC_APP_URL;
   const originalVercelTargetEnvironment = process.env.VERCEL_TARGET_ENV;
+  const originalHermesDeployChannel = process.env.HERMES_DEPLOY_CHANNEL;
+  const managedGvisorEnvKeys = [
+    "HIVRA_MANAGED_GVISOR_LAUNCH_ENABLED",
+    "HIVRA_MANAGED_GVISOR_AUTHORITY_USER_ID",
+    "HIVRA_MANAGED_GVISOR_CONNECTION_ID",
+    "HIVRA_MANAGED_GVISOR_TARGET_ID",
+    "HIVRA_MANAGED_GVISOR_CONNECTION_REVISION",
+    "HIVRA_MANAGED_GVISOR_QA_ENROLLMENT_ENABLED",
+    "HIVRA_MANAGED_GVISOR_QA_OWNER_ID",
+    "HIVRA_MANAGED_GVISOR_QA_EXPIRES_AT",
+    "HIVRA_CANARY_QA_HOLDER_ENABLED",
+    "HIVRA_CANARY_QA_HOLDER_USER_ID",
+    "HIVRA_CANARY_QA_HOLDER_EXPIRES_AT",
+    "HIVRA_CANARY_DEEPSEEK_IMAGE_HOST",
+    "HIVRA_CANARY_DEEPSEEK_IMAGE_SHA256",
+    "HIVRA_CANARY_DEEPSEEK_IMAGE_USER_ID",
+    "HIVRA_CANARY_UBUNTU_QGA_IMAGE_HOST",
+    "HIVRA_CANARY_UBUNTU_QGA_IMAGE_SHA256",
+    "HIVRA_CANARY_UBUNTU_QGA_IMAGE_USER_ID",
+    "HIVRA_CANARY_AGENT_ZERO_IMAGE_HOST",
+    "HIVRA_CANARY_AGENT_ZERO_IMAGE_SHA256",
+    "HIVRA_CANARY_AGENT_ZERO_IMAGE_USER_ID",
+    "VERCEL",
+    "VERCEL_ENV",
+    "VERCEL_PROJECT_PRODUCTION_URL",
+    "VERCEL_GIT_COMMIT_REF",
+    "VERCEL_GIT_REPO_OWNER",
+    "VERCEL_GIT_REPO_SLUG",
+    "HIVRA_SLEEP_MODE",
+    "NEXT_PUBLIC_HIVRA_AGENT_SLEEP",
+  ] as const;
+  const originalManagedGvisorEnv = new Map(managedGvisorEnvKeys.map(key => [key, process.env[key]]));
 
   afterEach(() => {
+    if (originalHermesDeployChannel === undefined) {
+      delete process.env.HERMES_DEPLOY_CHANNEL;
+    } else {
+      process.env.HERMES_DEPLOY_CHANNEL = originalHermesDeployChannel;
+    }
     if (originalHivraProxmoxHost === undefined) {
       delete process.env.HIVRA_PROXMOX_HOST;
     } else {
@@ -375,6 +556,11 @@ describe("POST /api/hivra/agents", () => {
       delete process.env.VERCEL_TARGET_ENV;
     } else {
       process.env.VERCEL_TARGET_ENV = originalVercelTargetEnvironment;
+    }
+    for (const key of managedGvisorEnvKeys) {
+      const value = originalManagedGvisorEnv.get(key);
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
     }
   });
 
@@ -431,11 +617,20 @@ describe("POST /api/hivra/agents", () => {
     });
     mockAgentUpdates.length = 0;
     mockHivraAgentEqCalls.length = 0;
+    mockManagedConnectionFilters.length = 0;
+    mockManagedTargetFilters.length = 0;
+    mockManagedConnectionRow = null;
+    mockManagedAgentReceiptRow = null;
+    mockManagedTransport.mockReset();
+    mockLoadManagedHostSecret.mockReset();
+    mockManagedTargetRow = null;
     delete process.env.HIVRA_PROXMOX_HOST;
     delete process.env.HIVRA_CLAUDE_CODE_PROXMOX_HOST;
     delete process.env.NEXT_PUBLIC_APP_URL;
     delete process.env.VERCEL_TARGET_ENV;
+    for (const key of managedGvisorEnvKeys) delete process.env[key];
     mockEnforceFreeAccountRefusal = false;
+    mockTokenQualificationRows = [];
     mockSubscriptionRow = {
       plan: "free",
       status: "active",
@@ -450,6 +645,8 @@ describe("POST /api/hivra/agents", () => {
     mockAgentInsertError = null;
     mockAgentInsertThrows = null;
     mockExistingAgents = [];
+    mockCanaryLaunchPilot = null;
+    mockCanaryLaunchPilotError = null;
     mockSlotCountOverride = null;
     mockSupabaseRpc.mockReset().mockImplementation(mockDefaultRpc);
     mockAuth.mockResolvedValue({ userId: "user-free" });
@@ -502,6 +699,24 @@ describe("POST /api/hivra/agents", () => {
       .mockResolvedValueOnce({ ok: true, stdout: "cpu units set\n" });
 
     mockSupabaseFrom.mockImplementation((table: string) => {
+      if (table === "hivra_canary_qa_holder_settings") {
+        return { select: () => ({ eq: () => ({ maybeSingle: () => mockHolderQaSettings() }) }) };
+      }
+      if (table === "hivra_canary_launch_pilots") {
+        const filters: Record<string, string> = {};
+        return {
+          select: jest.fn().mockReturnThis(),
+          eq(key: string, value: string) {
+            filters[key] = value;
+            return this;
+          },
+          maybeSingle: async () => ({
+            data: mockCanaryLaunchPilot?.pilot === filters.pilot && mockCanaryLaunchPilot?.host_id === filters.host_id
+              ? mockCanaryLaunchPilot : null,
+            error: mockCanaryLaunchPilotError,
+          }),
+        };
+      }
       if (table === "hermes_subscriptions") {
         return {
           select: jest.fn().mockReturnThis(),
@@ -541,17 +756,26 @@ describe("POST /api/hivra/agents", () => {
         } = {
           select: jest.fn(),
           eq: jest.fn(),
-          then: (resolve) => resolve({ data: [], error: null }),
+          then: (resolve) => resolve({ data: mockTokenQualificationRows, error: null }),
         };
         chain.select.mockReturnValue(chain);
         chain.eq.mockReturnValue(chain);
         return chain;
       }
 
+      if (table === "infrastructure_connections") {
+        return exactRowQuery(mockManagedConnectionRow, mockManagedConnectionFilters);
+      }
+
+      if (table === "deployment_targets") {
+        return exactRowQuery(mockManagedTargetRow, mockManagedTargetFilters);
+      }
+
       if (table === "hermes_instances") {
         return {
           select: jest.fn().mockReturnThis(),
           eq: jest.fn().mockReturnThis(),
+          is: jest.fn().mockReturnThis(),
           // loadCurrentComputeUsage now chains a second .not() for the
           // lifecycle exclusion, so the first .not() must stay chainable.
           not: jest.fn().mockReturnValue({ not: jest.fn(async () => ({ data: [], error: null })) }),
@@ -606,7 +830,9 @@ describe("POST /api/hivra/agents", () => {
           error: null,
         })),
         maybeSingle: jest.fn(async () => ({
-          data: state.insertPayload ? { id: mockInsertedAgentId, ...state.insertPayload } : null,
+          data: eqFilters.some(([column]) => column === "gvisor_launch_request_id")
+            ? (eqFilters.every(([column, value]) => mockManagedAgentReceiptRow?.[column] === value) ? mockManagedAgentReceiptRow : null)
+            : state.insertPayload ? { id: mockInsertedAgentId, ...state.insertPayload } : null,
           error: null,
         })),
         insert: jest.fn((payload: Record<string, unknown>) => {
@@ -1146,7 +1372,7 @@ describe("POST /api/hivra/agents", () => {
     }) as never);
 
     expect(response.status).toBe(201);
-    expect(mockRunProxmoxHostScript).toHaveBeenCalledTimes(4);
+    expect(mockRunProxmoxHostScript).toHaveBeenCalledTimes(3);
     const readinessScript = mockRunProxmoxHostScript.mock.calls[0][0] as string;
     expect(readinessScript).toContain(
       `case "$OBSERVED_VERSION" in\n  ${PORTABLE_HIVRA_COMPATIBLE_PROXMOX_VERSIONS.map(version => `'${version}'`).join("|")}) ;;\n  *) echo "Hivra provisioner version mismatch" >&2; exit 1 ;;\nesac`,
@@ -1171,7 +1397,8 @@ describe("POST /api/hivra/agents", () => {
     }));
   });
 
-  it("requires and launches the current bundle from the isolated Canary channel", async () => {
+  it.each(["2026.11.25.2", PORTABLE_HIVRA_PROVISIONER_VERSION])(
+    "requires a reviewed seal and launches the selected Canary bundle %s", async (version) => {
     process.env.VERCEL_TARGET_ENV = "canary";
     const candidateEnv: NodeJS.ProcessEnv = {
       NODE_ENV: "test",
@@ -1184,7 +1411,7 @@ describe("POST /api/hivra/agents", () => {
     };
     mockRunProxmoxHostScript
       .mockReset()
-      .mockResolvedValueOnce({ ok: true, stdout: "HIVRA_HOST_READY\n" })
+      .mockResolvedValueOnce({ ok: true, stdout: `HIVRA_HOST_READY ${version}\n` })
       .mockResolvedValueOnce({
         ok: true,
         stdout: 'HIVRA_PROVISION_RESULT {"vmid":200,"ip":"10.250.21.50"}\n',
@@ -1198,7 +1425,7 @@ describe("POST /api/hivra/agents", () => {
           env: candidateEnv,
         });
         return readiness.ok
-          ? { ok: true as const, targetId: "fixturenode7", env: candidateEnv }
+          ? { ok: true as const, targetId: "fixturenode7", env: candidateEnv, provisionerVersion: readiness.provisionerVersion }
           : { ok: false as const, status: readiness.status ?? 503, message: readiness.message };
       },
     );
@@ -1214,8 +1441,10 @@ describe("POST /api/hivra/agents", () => {
     expect(response.status).toBe(201);
     const readinessScript = String(mockRunProxmoxHostScript.mock.calls[0][0]);
     expect(readinessScript).toContain("PROVISIONER_DIR='/root/hivra-provisioner-canary'");
-    expect(readinessScript).toContain(`case "$OBSERVED_VERSION" in\n  '${PORTABLE_HIVRA_PROVISIONER_VERSION}') ;;`);
+    expect(readinessScript).toContain(`'${PORTABLE_HIVRA_PROVISIONER_VERSION}') EXPECTED_MANIFEST_SHA=`);
+    expect(readinessScript).toContain("'2026.11.25.2') EXPECTED_MANIFEST_SHA=");
     const kickoff = String(mockRunProxmoxHostScript.mock.calls[1][0]);
+    expect(kickoff).toContain(`'${version}') EXPECTED_MANIFEST_SHA=`);
     expect(kickoff).toContain("HIVRA_PROV_DIR='/root/hivra-provisioner-canary'");
     expect(kickoff).toContain("bash '/root/hivra-provisioner-canary'/hivra-provision-on-host.sh");
     expect(kickoff).not.toMatch(/HIVRA_PROV_DIR='\/root\/hivra-provisioner'/);
@@ -1223,6 +1452,342 @@ describe("POST /api/hivra/agents", () => {
       computer_substrate: "proxmox-kvm",
       managed_provisioner_channel: "canary",
     }));
+  });
+
+  it("persists the two-tier full sleep default when launching a paid KVM on Git Canary", async () => {
+    Object.assign(process.env, {
+      VERCEL_TARGET_ENV: "canary", VERCEL: "1", VERCEL_ENV: "production",
+      VERCEL_PROJECT_PRODUCTION_URL: "canary.hermesos.cloud", VERCEL_GIT_COMMIT_REF: "canary",
+      VERCEL_GIT_REPO_OWNER: "ashneil12", VERCEL_GIT_REPO_SLUG: "hivra",
+      HIVRA_SLEEP_MODE: "canary", NEXT_PUBLIC_HIVRA_AGENT_SLEEP: "1",
+    });
+    mockSelectAvailableProxmoxProvisionTarget.mockResolvedValueOnce({
+      ok: true as const, targetId: "fixturenode7", provisionerVersion: PORTABLE_HIVRA_PROVISIONER_VERSION,
+      env: { PROXMOX_NODE: "fixturenode7", PROXMOX_VMID_START: "200", PROXMOX_VMID_END: "249",
+        PROXMOX_IP_LAST_OCTET_START: "50", PROXMOX_PRIVATE_SUBNET_PREFIX: "10.250.21",
+        PROXMOX_PRIVATE_GATEWAY: "10.250.21.1" },
+    });
+    const response = await POST(makeRequest({ type: "claude-code", name: "CANARY_FULL_SLEEP", cpu: 0.5, ram: 1 }));
+    expect(response.status).toBe(201);
+    expect(mockAgentInsert).toHaveBeenCalledWith(expect.objectContaining({ seat_funding: "paid", sleep_policy: "full" }));
+  });
+
+  it("honors HIVRA_CANARY_DISK_ONLY_SLEEP=1 to persist t3 sleep policy on Git Canary", async () => {
+    Object.assign(process.env, {
+      VERCEL_TARGET_ENV: "canary", VERCEL: "1", VERCEL_ENV: "production",
+      VERCEL_PROJECT_PRODUCTION_URL: "canary.hermesos.cloud", VERCEL_GIT_COMMIT_REF: "canary",
+      VERCEL_GIT_REPO_OWNER: "ashneil12", VERCEL_GIT_REPO_SLUG: "hivra",
+      HIVRA_SLEEP_MODE: "canary", NEXT_PUBLIC_HIVRA_AGENT_SLEEP: "1",
+      HIVRA_CANARY_DISK_ONLY_SLEEP: "1",
+    });
+    mockSelectAvailableProxmoxProvisionTarget.mockResolvedValueOnce({
+      ok: true as const, targetId: "fixturenode7", provisionerVersion: PORTABLE_HIVRA_PROVISIONER_VERSION,
+      env: { PROXMOX_NODE: "fixturenode7", PROXMOX_VMID_START: "200", PROXMOX_VMID_END: "249",
+        PROXMOX_IP_LAST_OCTET_START: "50", PROXMOX_PRIVATE_SUBNET_PREFIX: "10.250.21",
+        PROXMOX_PRIVATE_GATEWAY: "10.250.21.1" },
+    });
+    try {
+      const response = await POST(makeRequest({ type: "claude-code", name: "CANARY_DISK_IDLE", cpu: 0.5, ram: 1 }));
+      expect(response.status).toBe(201);
+      expect(mockAgentInsert).toHaveBeenCalledWith(expect.objectContaining({ seat_funding: "paid", sleep_policy: "t3" }));
+    } finally {
+      delete process.env.HIVRA_CANARY_DISK_ONLY_SLEEP;
+    }
+  });
+
+  it("rejects a model ID that the official Hermes installer cannot apply", async () => {
+    process.env.VERCEL_TARGET_ENV = "canary";
+    process.env.HERMES_DEPLOY_CHANNEL = "canary";
+    mockSubscriptionRow = {
+      plan: "operator", status: "active", instance_limit: 3,
+      total_cpu_budget: 4, total_ram_budget: 8192, current_period_end: null,
+    };
+
+    const response = await POST(makeRequest({
+      type: "hermes",
+      name: "Hermes model validation",
+      cpu: 2,
+      ram: 4,
+      llm: { provider: "venice", mode: "managed", walletType: "card", model: "custom[variant]" },
+    }) as never);
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual(expect.objectContaining({ error: expect.stringMatching(/Hermes model ID/) }));
+    expect(mockSelectAvailableProxmoxProvisionTarget).not.toHaveBeenCalled();
+    expect(mockAgentInsert).not.toHaveBeenCalled();
+  });
+
+  it("launches the official Hermes Agent as a Hivra computer kind, on the default model", async () => {
+    process.env.VERCEL_TARGET_ENV = "canary";
+    process.env.HERMES_DEPLOY_CHANNEL = "canary";
+    mockSubscriptionRow = {
+      plan: "operator", status: "active", instance_limit: 3,
+      total_cpu_budget: 4, total_ram_budget: 8192, current_period_end: null,
+    };
+    const candidateEnv: NodeJS.ProcessEnv = {
+      NODE_ENV: "test",
+      PROXMOX_NODE: "fixturenode7",
+      PROXMOX_VMID_START: "200",
+      PROXMOX_VMID_END: "249",
+      PROXMOX_IP_LAST_OCTET_START: "50",
+      PROXMOX_PRIVATE_SUBNET_PREFIX: "10.250.21",
+      PROXMOX_PRIVATE_GATEWAY: "10.250.21.1",
+    };
+    mockRunProxmoxHostScript
+      .mockReset()
+      .mockResolvedValueOnce({ ok: true, stdout: `HIVRA_HOST_READY ${PORTABLE_HIVRA_PROVISIONER_VERSION}\n` })
+      .mockResolvedValueOnce({
+        ok: true,
+        stdout: 'HIVRA_PROVISION_RESULT {"vmid":200,"ip":"10.250.21.50"}\n',
+      })
+      .mockResolvedValueOnce({ ok: true, stdout: "cpu limit set\n" })
+      .mockResolvedValueOnce({ ok: true, stdout: "cpu units set\n" });
+    mockSelectAvailableProxmoxProvisionTarget.mockImplementationOnce(
+      async (options: ManagedPlacementOptions) => {
+        const readiness = await options.readinessCheck!({ targetId: "fixturenode7", env: candidateEnv });
+        return readiness.ok
+          ? { ok: true as const, targetId: "fixturenode7", env: candidateEnv, provisionerVersion: readiness.provisionerVersion }
+          : { ok: false as const, status: readiness.status ?? 503, message: readiness.message };
+      },
+    );
+
+    const response = await POST(makeRequest({
+      type: "hermes",
+      name: "CANARY_HERMES",
+      cpu: 2,
+      ram: 4,
+      managedProvisionerChannel: "default",
+    }) as never);
+
+    expect(response.status).toBe(201);
+    // Placement admits only a bundle that can install the kind.
+    const readinessScript = String(mockRunProxmoxHostScript.mock.calls[0][0]);
+    expect(readinessScript).toContain(`'${PORTABLE_HIVRA_PROVISIONER_VERSION}') EXPECTED_MANIFEST_SHA=`);
+    expect(readinessScript).toContain("'2026.11.25.2') EXPECTED_MANIFEST_SHA=");
+    const kickoff = String(mockRunProxmoxHostScript.mock.calls[1][0]);
+    expect(kickoff).toContain('hivra-provision-on-host.sh "$VMID" "$OCTET" "2" "4096" "hermes"');
+    expect(mockAgentInsert).toHaveBeenCalledWith(expect.objectContaining({ type: "hermes" }));
+  });
+
+  it.each([
+    ["configured Canary host", "canary", "fixturenode7", "2026.11.27.2", "a".repeat(64), undefined, 201, true],
+    ["other host", "canary", "fixturenode8", "2026.11.27.2", "a".repeat(64), undefined, 201, false],
+    ["other owner", "canary", "fixturenode7", "2026.11.27.2", "a".repeat(64), "user_other", 201, false],
+    ["configured owner", "canary", "fixturenode7", "2026.11.27.2", "a".repeat(64), "user_fixture1", 201, true],
+    ["production branch", "main", "fixturenode7", "2026.11.27.2", "a".repeat(64), undefined, 201, false],
+    ["incompatible host version", "canary", "fixturenode7", "2026.11.27.1", "a".repeat(64), undefined, 503, false],
+  ] as const)("uses only the server-pinned Hermes image on the configured Git Canary host (%s)", async (
+    _case, branch, imageHost, version, digest, imageUser, status, baked,
+  ) => {
+    enableManagedGvisorQaFixture({
+      VERCEL_TARGET_ENV: "canary",
+      VERCEL_GIT_COMMIT_REF: branch,
+    });
+    mockCanaryLaunchPilot = {
+      pilot: "hermes", host_id: imageHost, image_sha256: digest, owner_id: imageUser ?? null, standby_enabled: false,
+    };
+    mockAuth.mockResolvedValue({ userId: "user_fixture1" });
+    mockSubscriptionRow = {
+      plan: "operator", status: "active", instance_limit: 3,
+      total_cpu_budget: 4, total_ram_budget: 8192, current_period_end: null,
+    };
+    mockSelectAvailableProxmoxProvisionTarget.mockResolvedValueOnce({
+      ok: true, targetId: "fixturenode7", provisionerVersion: version,
+      env: {
+        PROXMOX_NODE: "fixturenode7", PROXMOX_PRIVATE_SUBNET_PREFIX: "10.250.21",
+        PROXMOX_PRIVATE_GATEWAY: "10.250.21.1", PROXMOX_VMID_START: "200",
+      },
+    });
+    const response = await POST(makeRequest({
+      type: "hermes", name: "HERMES_BAKE_FIXTURE", cpu: 2, ram: 4,
+      hermesImageSha256: "b".repeat(64),
+    }) as never);
+    expect(response.status).toBe(status);
+    const kickoff = mockRunProxmoxHostScript.mock.calls
+      .map(([script]) => String(script))
+      .find(script => script.includes("HIVRA_PROVISION_RESULT"));
+    if (status === 503) {
+      expect(kickoff).toBeUndefined();
+      expect(mockAgentInsert).not.toHaveBeenCalled();
+    } else {
+      expect(kickoff).toBeDefined();
+      expect(kickoff?.includes(`HIVRA_HERMES_IMAGE_SHA256='${digest}'`)).toBe(baked);
+      expect(kickoff).not.toContain("b".repeat(64));
+    }
+  });
+
+  it.each(["2026.11.27.7", "2026.11.28.1"])("reads and removes Hermes pilot settings on sealed host %s in the same deployment", async (provisionerVersion) => {
+    enableManagedGvisorQaFixture({ VERCEL_TARGET_ENV: "canary" });
+    mockAuth.mockResolvedValue({ userId: "user_fixture1" });
+    mockSubscriptionRow = {
+      plan: "operator", status: "active", instance_limit: 3,
+      total_cpu_budget: 4, total_ram_budget: 8192, current_period_end: null,
+    };
+    mockSelectAvailableProxmoxProvisionTarget.mockResolvedValue({
+      ok: true, targetId: "fixturenode7", provisionerVersion,
+      env: {
+        PROXMOX_NODE: "fixturenode7", PROXMOX_PRIVATE_SUBNET_PREFIX: "10.250.21",
+        PROXMOX_PRIVATE_GATEWAY: "10.250.21.1", PROXMOX_VMID_START: "200",
+      },
+    });
+    const launch = () => POST(makeRequest({ type: "hermes", name: "RUNTIME_PILOT_FIXTURE", cpu: 2, ram: 4 }) as never);
+    for (const setting of [null, {
+      pilot: "hermes", host_id: "fixturenode7", image_sha256: "a".repeat(64),
+      owner_id: "user_fixture1", standby_enabled: true,
+    }, null]) {
+      mockCanaryLaunchPilot = setting;
+      mockRunProxmoxHostScript.mockReset()
+        .mockResolvedValueOnce({ ok: true, stdout: 'HIVRA_PROVISION_RESULT {"vmid":200,"ip":"10.250.21.50"}\n' })
+        .mockResolvedValue({ ok: true, stdout: "ok\n" });
+      mockAgentInsert.mockClear();
+      mockSupabaseRpc.mockImplementation((name, args) => name === "read_hivra_hermes_standby"
+        ? Promise.resolve({ data: null, error: null }) : mockDefaultRpc(name, args));
+      const response = await launch();
+      expect(response.status).toBe(setting ? 503 : 201);
+      if (setting) {
+        expect(mockSupabaseRpc).toHaveBeenCalledWith("read_hivra_hermes_standby", {
+          p_owner_id: "user_fixture1", p_host_id: "fixturenode7", p_baked_digest: setting.image_sha256,
+        });
+        expect(mockAgentInsert).not.toHaveBeenCalled();
+        expect(mockRunProxmoxHostScript).not.toHaveBeenCalled();
+      } else {
+        expect(mockAgentInsert).toHaveBeenCalledTimes(1);
+        expect(String(mockRunProxmoxHostScript.mock.calls[0][0])).not.toContain("HIVRA_HERMES_IMAGE_SHA256=");
+      }
+    }
+    mockCanaryLaunchPilotError = { code: "PGRST205" };
+    mockAgentInsert.mockClear();
+    expect((await launch()).status).toBe(503);
+    expect(mockAgentInsert).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["canary", "fixture-node-a", PORTABLE_HIVRA_PROVISIONER_VERSION, true, true],
+    ["canary", "fixture-node-a", "2026.11.28.2", true, true],
+    ["canary", "fixture-node-a", "2026.11.28.1", false, false],
+    ["canary", "fixture-node-b", PORTABLE_HIVRA_PROVISIONER_VERSION, true, false],
+    ["main", "fixture-node-a", PORTABLE_HIVRA_PROVISIONER_VERSION, false, false],
+  ] as const)("uses only a fresh DB memory grant for the exact selected host (%s / %s / %s)", async (branch, host, version, readsGrant, authorized) => {
+    enableManagedGvisorQaFixture({ VERCEL_TARGET_ENV: "canary", VERCEL_GIT_COMMIT_REF: branch });
+    mockAuth.mockResolvedValue({ userId: "user_fixture1" });
+    mockSubscriptionRow = {
+      plan: "operator", status: "active", instance_limit: 3,
+      total_cpu_budget: 4, total_ram_budget: 8192, current_period_end: null,
+    };
+    mockSelectAvailableProxmoxProvisionTarget.mockResolvedValue({
+      ok: true, targetId: host, provisionerVersion: version,
+      env: { PROXMOX_NODE: host, PROXMOX_PRIVATE_SUBNET_PREFIX: "10.250.21", PROXMOX_PRIVATE_GATEWAY: "10.250.21.1" },
+    });
+    const guest = `700001:hivra-bind-${"a".repeat(32)}`;
+    const grant = {
+      ratio_milli: 1100, valid_until_epoch: Math.floor(Date.now() / 1000) + 60, measured_guests: [guest],
+      pressure_baseline: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:0:123:0:7",
+      host_id: host, qa_template_vmid: null,
+    };
+    const grants = authorized ? [null, grant, { ...grant, host_id: "fixture-node-b" }, null] : [null];
+    for (const data of grants) {
+      mockRunProxmoxHostScript.mockReset()
+        .mockResolvedValueOnce({ ok: true, stdout: 'HIVRA_PROVISION_RESULT {"vmid":200,"ip":"10.250.21.50"}\n' })
+        .mockResolvedValue({ ok: true, stdout: "ok\n" });
+      mockSupabaseRpc.mockClear().mockImplementation((name, args) => name === "get_hivra_canary_memory_overcommit"
+        ? Promise.resolve({ data, error: null }) : mockDefaultRpc(name, args));
+      expect((await POST(makeRequest({ type: "hermes", name: "MEMORY_PILOT", cpu: 2, ram: 4 }) as never)).status).toBe(201);
+      const script = String(mockRunProxmoxHostScript.mock.calls[0][0]);
+      const calls = mockSupabaseRpc.mock.calls.filter(([name]) => name === "get_hivra_canary_memory_overcommit");
+      expect(calls).toEqual(readsGrant ? [[ "get_hivra_canary_memory_overcommit", { p_host_id: host, p_owner_id: "user_fixture1" } ]] : []);
+      if (data?.host_id === host) {
+        expect(script).toContain(`HIVRA_CAPACITY_CANARY_HOST_ID='${host}'`);
+        expect(script).toContain(`HIVRA_CAPACITY_CANARY_MEASURED_GUESTS='${guest}'`);
+        expect(script.indexOf("flock -w")).toBeLessThan(script.indexOf("HIVRA_CAPACITY_CANARY_OVERCOMMIT_MILLI="));
+      } else {
+        expect(script).not.toContain("HIVRA_CAPACITY_CANARY_OVERCOMMIT_MILLI=");
+      }
+    }
+  });
+
+  it.each([
+    ["claimed", 201],
+    ["no_match", 409],
+    ["claim_in_doubt", 502],
+    ["priority_mismatch", 409],
+  ] as const)("does not cold-allocate around the exact paid Hermes standby claim (%s)", async (claimStatus, status) => {
+    const generation = "11111111-1111-4111-8111-111111111111";
+    const privateIp = "10.250.21.50";
+    const vmid = 9354;
+    enableManagedGvisorQaFixture({
+      VERCEL_TARGET_ENV: "canary",
+    });
+    mockCanaryLaunchPilot = {
+      pilot: "hermes", host_id: "fixturenode7", image_sha256: "a".repeat(64), owner_id: "user_fixture1", standby_enabled: true,
+    };
+    mockAuth.mockResolvedValue({ userId: "user_fixture1" });
+    mockSubscriptionRow = {
+      plan: "operator", status: "active", instance_limit: 3,
+      total_cpu_budget: 4, total_ram_budget: 8192, current_period_end: null,
+    };
+    mockSelectAvailableProxmoxProvisionTarget.mockResolvedValueOnce({
+      ok: true, targetId: "fixturenode7", provisionerVersion: "2026.11.27.7",
+      env: {
+        PROXMOX_NODE: "fixturenode7", PROXMOX_PRIVATE_SUBNET_PREFIX: "10.250.21",
+        PROXMOX_PRIVATE_GATEWAY: "10.250.21.1", PROXMOX_VMID_START: "200",
+      },
+    });
+    mockSupabaseRpc.mockImplementation((name: string, args: Record<string, unknown>) => {
+      if (name === "read_hivra_hermes_standby") return Promise.resolve({
+        data: { generation, vmid, privateIp, cpu: 2, ramMb: 4096, diskGb: 40 }, error: null,
+      });
+      if (name === "claim_hivra_hermes_standby") {
+        return Promise.resolve({ data: { status: claimStatus, vmid, privateIp }, error: null });
+      }
+      if (name === "assign_hivra_hermes_standby") return Promise.resolve({ data: true, error: null });
+      return mockDefaultRpc(name, args);
+    });
+    const standardFrom = mockSupabaseFrom.getMockImplementation()!;
+    mockSupabaseFrom.mockImplementation((table: string) => {
+      if (table === "proxmox_hosts") {
+        return { select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { status: "active", cpu_overcommit_ratio: "8" }, error: null }) }) }) };
+      }
+      if (table === "pools") {
+        return { select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { priority: claimStatus === "priority_mismatch" ? 2 : 1 }, error: null }) }) }) };
+      }
+      return standardFrom(table);
+    });
+    mockRunProxmoxHostScript.mockReset()
+      .mockResolvedValueOnce({ ok: true, stdout: `HIVRA_PROVISION_RESULT ${JSON.stringify({ vmid, ip: privateIp })}\\n` })
+      .mockResolvedValueOnce({ ok: true, stdout: "cpu limit set" })
+      .mockResolvedValueOnce({ ok: true, stdout: "cpu units set" });
+    const response = await POST(makeRequest({ type: "hermes", name: "STANDBY_FIXTURE", cpu: 2, ram: 4 }) as never);
+    expect(response.status).toBe(status);
+    if (claimStatus === "priority_mismatch") {
+      expect(mockAgentInsert).not.toHaveBeenCalled();
+      expect(mockSupabaseRpc).not.toHaveBeenCalledWith("claim_hivra_hermes_standby", expect.anything());
+      expect(mockRunProxmoxHostScript).not.toHaveBeenCalled();
+      return;
+    }
+    expect(mockAgentInsert).toHaveBeenCalledWith(expect.objectContaining({
+      seat_funding: "paid", proxmox_host: "",
+      operation_payload: { stage: "pre_allocation_access", hermes_standby_generation: generation },
+    }));
+    const kickoff = mockRunProxmoxHostScript.mock.calls
+      .map(([script]) => String(script)).find(script => script.includes("HIVRA_PROVISION_RESULT"));
+    if (status === 201) {
+      expect(kickoff).toContain("HIVRA_HERMES_STANDBY_ACTION=claim");
+      expect(kickoff).toContain("HIVRA_HERMES_STANDBY_ENFORCE_CEILINGS=1");
+      expect(kickoff).toContain("HIVRA_HERMES_STANDBY_CPU_DENSITY_MILLI=4000");
+      expect(kickoff).not.toContain("HIVRA_ALLOCATION_SELECTED");
+      expect(kickoff?.indexOf("HIVRA_HERMES_STANDBY_ACTION=claim"))
+        .toBeLessThan(kickoff?.indexOf("install -m 0600 /dev/null \"$SECRET_ENV_FILE\"") ?? -1);
+      expect(mockBeginHivraAgentVmAllocation).toHaveBeenCalledWith(expect.objectContaining({ hermesStandbyGeneration: generation }));
+      expect(mockSupabaseRpc).toHaveBeenCalledWith("assign_hivra_hermes_standby", expect.objectContaining({ p_generation: generation }));
+      const followUp = mockRunProxmoxHostScript.mock.calls.map(([script]) => String(script)).filter(script => script !== kickoff);
+      expect(followUp.join("\n")).not.toMatch(/qm set \d+ --(?:cores|cpuunits|balloon)/);
+      expect(followUp.join("\n")).toContain(`qm config ${vmid} --current 1`);
+      expect(followUp.join("\n")).toContain('ACTUAL_BALLOON');
+    } else {
+      expect(kickoff).toBeUndefined();
+      expect(mockSupabaseRpc).not.toHaveBeenCalledWith("assign_hivra_hermes_standby", expect.anything());
+      expect(mockFailHivraAgentBeforeAllocation).toHaveBeenCalledTimes(status === 409 ? 1 : 0);
+    }
   });
 
   it("preserves the free Claude half-core request while provisioning a one-core VM capped to 0.5 CPU", async () => {
@@ -1272,7 +1837,7 @@ describe("POST /api/hivra/agents", () => {
     const kickoff = mockRunProxmoxHostScript.mock.calls[0][0] as string;
     expect(kickoff).toContain("claimed_octets=");
     expect(kickoff).toContain('grep -qx "$cand"');
-    const allocationLockedAt = kickoff.indexOf("flock -w 60 8");
+    const allocationLockedAt = kickoff.indexOf("flock -w 150 8");
     const localInventoryAt = kickoff.indexOf('local_vmids="$(qm list');
     const clusterInventoryAt = kickoff.indexOf("pvesh get /cluster/resources --type vm");
     const ipInventoryAt = kickoff.indexOf('claimed_octets="$(');
@@ -1398,7 +1963,7 @@ describe("POST /api/hivra/agents", () => {
     expect(mockRunProxmoxHostScript.mock.calls[1][0]).toContain(
       "/var/lib/hivra/provision-operations/operation-",
     );
-    const cpuUnitsMutation = mockRunProxmoxHostScript.mock.calls[2][0];
+    const cpuUnitsMutation = mockRunProxmoxHostScript.mock.calls[1][0];
     expect(cpuUnitsMutation).toContain("/run/lock/hivra-allocation.lock");
     expect(cpuUnitsMutation).toMatch(/hivra-bind-[0-9a-f]{32}/);
     expect(cpuUnitsMutation).toMatch(/hivra-op-[0-9a-f]{32}/);
@@ -1520,7 +2085,7 @@ describe("POST /api/hivra/agents", () => {
     }) as never);
     expect(response.status).toBe(400);
     await expect(response.json()).resolves.toEqual(expect.objectContaining({
-      error: expect.stringMatching(/only for Codex and Ubuntu Desktop/i),
+      error: expect.stringMatching(/only for Codex, Ubuntu Desktop and Linux computer/i),
     }));
     expect(mockAgentInsert).not.toHaveBeenCalled();
   });
@@ -1581,6 +2146,416 @@ describe("POST /api/hivra/agents", () => {
       name: "Terminal workspace", cpu: 2, ramGb: 4 });
     expect(mockResolveSelfManagedProxmoxExecutionContext).not.toHaveBeenCalled();
     expect(mockLaunchProviderAgent).not.toHaveBeenCalled();
+  });
+
+  it("keeps managed Linux terminal closed when the server switch is off", async () => {
+    const response = await POST(makeRequest(managedLinuxTerminalLaunchBody()) as never);
+
+    expect(response.status).toBe(404);
+    await expect(response.json()).resolves.toMatchObject({
+      success: false,
+      code: "managed_gvisor_disabled",
+      launchRequestId: LAUNCH_REQUEST_ID,
+    });
+    expect(mockManagedConnectionFilters).toHaveLength(0);
+    expect(mockManagedTargetFilters).toHaveLength(0);
+    expect(mockLaunchGvisorComputer).not.toHaveBeenCalled();
+    expect(mockAgentInsert).not.toHaveBeenCalled();
+    expect(mockRunProxmoxHostScript).not.toHaveBeenCalled();
+    expect(mockSupabaseRpc).not.toHaveBeenCalledWith("reserve_hivra_managed_gvisor", expect.anything());
+    expect(mockManagedTransport).not.toHaveBeenCalled();
+  });
+
+  it("refuses managed Linux terminal before authority configuration when the owner is not paid", async () => {
+    mockEnforceFreeAccountRefusal = true;
+    enableManagedGvisorFixture();
+
+    const response = await POST(makeRequest(managedLinuxTerminalLaunchBody()) as never);
+
+    expect(response.status).toBe(403);
+    await expect(response.json()).resolves.toMatchObject({
+      success: false,
+      code: "hosted_compute_requires_plan",
+      launchRequestId: LAUNCH_REQUEST_ID,
+    });
+    expect(mockManagedConnectionFilters).toHaveLength(0);
+    expect(mockManagedTargetFilters).toHaveLength(0);
+    expect(mockLaunchGvisorComputer).not.toHaveBeenCalled();
+    expect(mockAgentInsert).not.toHaveBeenCalled();
+  });
+
+  it("fails closed before managed gVisor authority reads when billing is unavailable", async () => {
+    enableManagedGvisorFixture();
+    const readTable = mockSupabaseFrom.getMockImplementation();
+    mockSupabaseFrom.mockImplementation((table: string) => table === "hermes_subscriptions" ? {
+      select: jest.fn().mockReturnThis(),
+      eq: jest.fn().mockReturnThis(),
+      maybeSingle: jest.fn().mockResolvedValue({ data: null, error: { message: "fixture read failure" } }),
+    } : readTable?.(table));
+
+    const response = await POST(makeRequest(managedLinuxTerminalLaunchBody()) as never);
+
+    expect(response.status).toBe(503);
+    await expect(response.json()).resolves.toMatchObject({ code: "managed_gvisor_billing_unavailable" });
+    expect(mockManagedConnectionFilters).toHaveLength(0);
+    expect(mockManagedTargetFilters).toHaveLength(0);
+    expect(mockLaunchGvisorComputer).not.toHaveBeenCalled();
+    expect(mockAgentInsert).not.toHaveBeenCalled();
+  });
+
+  it("keeps the paid-plan refusal ahead of malformed general authority configuration", async () => {
+    mockEnforceFreeAccountRefusal = true;
+    enableManagedGvisorFixture();
+    process.env.HIVRA_MANAGED_GVISOR_TARGET_ID = "not-a-target";
+
+    const response = await POST(makeRequest(managedLinuxTerminalLaunchBody()) as never);
+
+    expect(response.status).toBe(403);
+    await expect(response.json()).resolves.toMatchObject({ code: "hosted_compute_requires_plan" });
+    expect(mockManagedConnectionFilters).toHaveLength(0);
+    expect(mockManagedTargetFilters).toHaveLength(0);
+  });
+
+  it("preserves the paid-then-not-configured order for malformed general authority configuration", async () => {
+    mockEnforceFreeAccountRefusal = true;
+    mockSubscriptionRow = { plan: "operator", status: "active", instance_limit: 4,
+      total_cpu_budget: 4, total_ram_budget: 8192, current_period_end: null };
+    enableManagedGvisorFixture();
+    process.env.HIVRA_MANAGED_GVISOR_TARGET_ID = "not-a-target";
+
+    const response = await POST(makeRequest(managedLinuxTerminalLaunchBody()) as never);
+
+    expect(response.status).toBe(503);
+    await expect(response.json()).resolves.toMatchObject({ code: "managed_gvisor_not_configured" });
+    expect(mockSupabaseFrom).toHaveBeenCalledWith("hermes_subscriptions");
+    expect(mockManagedConnectionFilters).toHaveLength(0);
+    expect(mockManagedTargetFilters).toHaveLength(0);
+  });
+
+  describe("QA-enrolled managed Linux terminal admissions through POST", () => {
+    const computerId = "88888888-8888-4888-8888-888888888888";
+    const operationId = "99999999-9999-4999-8999-999999999999";
+    const sandboxId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const claimId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    const claim = { status: "claimed", customerId: MANAGED_QA_OWNER_ID, computerId, operationId, claimId,
+      operatorId: MANAGED_AUTHORITY_USER_ID, connectionId: MANAGED_CONNECTION_ID, targetId: MANAGED_TARGET_ID,
+      revision: 7, adapterSha: "a".repeat(64), runtimeSha: "b".repeat(64), sandboxId, cpu: 2, ram: 4 };
+    const receipt = {
+      version: 1, computerId, sandboxId, state: "running", adapterVersion: "2026.10.20.1",
+      isolationDriver: "gvisor-runsc", isolationClass: "application-kernel", outerHostBoundary: "operator-owned-host",
+      runtime: "runsc", cpu: 2, memoryMb: 4096,
+      image: "python:3.13-slim@sha256:9d2e5553305c7c7b0097999bb17187c69b921ccd6bc9d40e4bb5ebe652c00285",
+      workspace: `hivra-gvisor-workspace-${sandboxId}`, network: `hivra-gvisor-net-${sandboxId}`,
+      publicPorts: [], reservationEqualsMaximum: true,
+    };
+    function adapterReply(script: string, body: Record<string, unknown>) {
+      const marker = script.match(/HIVRA_GVISOR_LIFECYCLE_ACK [0-9a-f-]+/)?.[0];
+      expect(marker).toBeDefined();
+      return { ok: true, stdout: `HIVRA_GVISOR_V1 ${JSON.stringify(body)}\n${marker}\n`, stderr: "" };
+    }
+    function reserveThen(dispatch: Record<string, unknown> = claim) {
+      mockSupabaseRpc.mockResolvedValueOnce({ data: { status: "reserved", computerId, operationId }, error: null })
+        .mockResolvedValueOnce({ data: dispatch, error: null });
+    }
+    const submit = () => POST(makeRequest(managedLinuxTerminalLaunchBody()) as never);
+    async function expectPrebillingQaDenial(response: Response) {
+      expect(response.status).toBe(404);
+      await expect(response.json()).resolves.toMatchObject({
+        success: false,
+        code: "managed_gvisor_disabled",
+        launchRequestId: LAUNCH_REQUEST_ID,
+      });
+      expect(mockSupabaseFrom).not.toHaveBeenCalledWith("hermes_subscriptions");
+      expect(mockManagedConnectionFilters).toHaveLength(0);
+      expect(mockManagedTargetFilters).toHaveLength(0);
+      expect(mockSupabaseRpc).not.toHaveBeenCalledWith("reserve_hivra_managed_gvisor", expect.anything());
+      expect(mockManagedTransport).not.toHaveBeenCalled();
+    }
+
+    beforeEach(() => {
+      mockEnforceFreeAccountRefusal = true;
+      mockSubscriptionRow = { plan: "operator", status: "active", instance_limit: 4,
+        total_cpu_budget: 4, total_ram_budget: 8192, current_period_end: null };
+      mockAuth.mockResolvedValue({ userId: MANAGED_QA_OWNER_ID });
+      enableManagedGvisorQaFixture();
+      mockManagedConnectionRow = managedConnectionFixture();
+      mockManagedTargetRow = managedTargetFixture();
+      mockLoadManagedHostSecret.mockResolvedValue({
+        id: MANAGED_CONNECTION_ID, revision: 7, provider: "host", status: "ready",
+        pendingBindingRebindFromRevision: null, setupMode: "advanced", configuration: {},
+        endpoint: { sshHost: "operator.invalid", sshPort: 22, sshUser: "root", sshHostFingerprintSha256: "c".repeat(64) },
+        credentials: { sshPrivateKey: "fixture" },
+      });
+    });
+
+    it("admits the exact paid QA owner and reserves the exact operator tuple", async () => {
+      reserveThen();
+      mockManagedTransport.mockImplementationOnce(async script => adapterReply(script, receipt));
+      mockSupabaseRpc.mockImplementationOnce(async () => {
+        mockManagedAgentReceiptRow = { id: computerId, status: "running", name: "Managed terminal", user_id: MANAGED_QA_OWNER_ID,
+          deployment_mode: "hivra-managed", computer_substrate: "gvisor", type: "linux-terminal", computer_profile: "linux-terminal",
+          gvisor_launch_request_id: LAUNCH_REQUEST_ID, infrastructure_binding_token_hash: "private-fixture" };
+        return { data: true, error: null };
+      });
+
+      const response = await submit();
+
+      expect(response.status).toBe(201);
+      await expect(response.json()).resolves.toMatchObject({ success: true, data: {
+        launchRequestId: LAUNCH_REQUEST_ID,
+        computerId,
+        agent: { id: computerId, status: "running", name: "Managed terminal" },
+        launch: { state: "accepted", phase: "accepted" },
+      } });
+      expect(mockSupabaseRpc).toHaveBeenNthCalledWith(1, "reserve_hivra_managed_gvisor", {
+        p_customer: MANAGED_QA_OWNER_ID, p_request: LAUNCH_REQUEST_ID, p_name: "Managed terminal", p_cpu: 2, p_ram: 4,
+        p_agent_limit: 4, p_operator: MANAGED_AUTHORITY_USER_ID, p_connection: MANAGED_CONNECTION_ID,
+        p_target: MANAGED_TARGET_ID, p_revision: 7, p_adapter_sha: "a".repeat(64), p_runtime_sha: "b".repeat(64),
+        p_cpu_budget: 4, p_ram_budget_mb: 8192, p_max_cpu: 2, p_max_ram_mb: 4096,
+      });
+      expect(mockSupabaseRpc).toHaveBeenNthCalledWith(3, "complete_hivra_managed_gvisor_ready", {
+        p_customer: MANAGED_QA_OWNER_ID, p_computer: computerId, p_operation: operationId, p_claim: claimId, p_receipt: receipt,
+      });
+    });
+
+    it("denies another paid owner before billing, database authority or connector work", async () => {
+      mockAuth.mockResolvedValue({ userId: "user_other_paid" });
+      await expectPrebillingQaDenial(await submit());
+    });
+
+    it("still requires the exact QA owner to be verified paid", async () => {
+      mockSubscriptionRow = { plan: "free", status: "active", instance_limit: 1,
+        total_cpu_budget: 0.5, total_ram_budget: 1024, current_period_end: null };
+
+      const response = await submit();
+
+      expect(response.status).toBe(403);
+      await expect(response.json()).resolves.toMatchObject({ code: "hosted_compute_requires_plan" });
+      expect(mockSupabaseFrom).toHaveBeenCalledWith("hermes_subscriptions");
+      expect(mockManagedConnectionFilters).toHaveLength(0);
+      expect(mockManagedTargetFilters).toHaveLength(0);
+      expect(mockSupabaseRpc).not.toHaveBeenCalledWith("reserve_hivra_managed_gvisor", expect.anything());
+    });
+
+    it.each([
+      ["expired enrollment", { HIVRA_MANAGED_GVISOR_QA_EXPIRES_AT: "2020-01-01T00:00:00.000Z" }],
+      ["missing canonical metadata", { VERCEL: undefined }],
+      ["wrong deployment", { VERCEL_GIT_COMMIT_REF: "main" }],
+      ["malformed authority tuple", { HIVRA_MANAGED_GVISOR_TARGET_ID: "not-a-target" }],
+      ["operator matching the owner", { HIVRA_MANAGED_GVISOR_AUTHORITY_USER_ID: MANAGED_QA_OWNER_ID }],
+      ["conflicting general mode", { HIVRA_MANAGED_GVISOR_LAUNCH_ENABLED: "true" }],
+    ])("denies %s before billing, database authority or connector work", async (_label, overrides) => {
+      enableManagedGvisorQaFixture(overrides);
+      await expectPrebillingQaDenial(await submit());
+    });
+
+    it("retains the exact target revision refusal after QA admission", async () => {
+      mockManagedTargetRow = { ...managedTargetFixture(), evidence_connection_revision: 8 };
+
+      const response = await submit();
+
+      expect(response.status).toBe(503);
+      await expect(response.json()).resolves.toMatchObject({ code: "managed_gvisor_target_mismatch" });
+      expect(mockSupabaseRpc).not.toHaveBeenCalledWith("reserve_hivra_managed_gvisor", expect.anything());
+      expect(mockManagedTransport).not.toHaveBeenCalled();
+    });
+
+    it("retains the exact connection revision refusal after QA admission", async () => {
+      mockManagedConnectionRow = { ...managedConnectionFixture(), revision: 8 };
+
+      const response = await submit();
+
+      expect(response.status).toBe(503);
+      await expect(response.json()).resolves.toMatchObject({ code: "managed_gvisor_authority_unavailable" });
+      expect(mockSupabaseRpc).not.toHaveBeenCalledWith("reserve_hivra_managed_gvisor", expect.anything());
+      expect(mockManagedTransport).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("paid managed sandbox launch through POST", () => {
+    const computerId = "88888888-8888-4888-8888-888888888888";
+    const operationId = "99999999-9999-4999-8999-999999999999";
+    const sandboxId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const claimId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    const claim = { status: "claimed", customerId: "user-free", computerId, operationId, claimId,
+      operatorId: MANAGED_AUTHORITY_USER_ID, connectionId: MANAGED_CONNECTION_ID, targetId: MANAGED_TARGET_ID,
+      revision: 7, adapterSha: "a".repeat(64), runtimeSha: "b".repeat(64), sandboxId, cpu: 2, ram: 4 };
+    const receipt = {
+      version: 1, computerId, sandboxId, state: "running", adapterVersion: "2026.10.20.1",
+      isolationDriver: "gvisor-runsc", isolationClass: "application-kernel", outerHostBoundary: "operator-owned-host",
+      runtime: "runsc", cpu: 2, memoryMb: 4096,
+      image: "python:3.13-slim@sha256:9d2e5553305c7c7b0097999bb17187c69b921ccd6bc9d40e4bb5ebe652c00285",
+      workspace: `hivra-gvisor-workspace-${sandboxId}`, network: `hivra-gvisor-net-${sandboxId}`,
+      publicPorts: [], reservationEqualsMaximum: true,
+    };
+    function adapterReply(script: string, body: Record<string, unknown>, stale = false) {
+      const marker = script.match(/HIVRA_GVISOR_LIFECYCLE_ACK [0-9a-f-]+/)?.[0];
+      expect(marker).toBeDefined();
+      return { ok: true, stdout: `HIVRA_GVISOR_V1 ${JSON.stringify(body)}\n${stale ? "HIVRA_GVISOR_LIFECYCLE_ACK stale" : marker}\n`, stderr: "" };
+    }
+    function reserveThen(dispatch: Record<string, unknown> = claim) {
+      mockSupabaseRpc.mockResolvedValueOnce({ data: { status: "reserved", computerId, operationId }, error: null })
+        .mockResolvedValueOnce({ data: dispatch, error: null });
+    }
+    const submit = () => POST(makeRequest(managedLinuxTerminalLaunchBody()) as never);
+
+    beforeEach(() => {
+      mockEnforceFreeAccountRefusal = true;
+      mockSubscriptionRow = { plan: "operator", status: "active", instance_limit: 4,
+        total_cpu_budget: 4, total_ram_budget: 8192, current_period_end: null };
+      enableManagedGvisorFixture();
+      mockManagedConnectionRow = managedConnectionFixture();
+      mockManagedTargetRow = managedTargetFixture();
+      mockLoadManagedHostSecret.mockResolvedValue({
+        id: MANAGED_CONNECTION_ID, revision: 7, provider: "host", status: "ready",
+        pendingBindingRebindFromRevision: null, setupMode: "advanced", configuration: {},
+        endpoint: { sshHost: "operator.invalid", sshPort: 22, sshUser: "root", sshHostFingerprintSha256: "c".repeat(64) },
+        credentials: { sshPrivateKey: "fixture" },
+      });
+    });
+
+    afterEach(() => {
+      expect(mockLaunchGvisorComputer).not.toHaveBeenCalled();
+      expect(mockAgentInsert).not.toHaveBeenCalled();
+      expect(mockRunProxmoxHostScript).not.toHaveBeenCalled();
+    });
+
+    it("returns the sanitized durable agent only after the real reservation, claim and exact ready completion", async () => {
+      reserveThen();
+      mockManagedTransport.mockImplementationOnce(async script => adapterReply(script, receipt));
+      mockSupabaseRpc.mockImplementationOnce(async () => {
+        mockManagedAgentReceiptRow = { id: computerId, status: "running", name: "Managed terminal", user_id: "user-free",
+          deployment_mode: "hivra-managed", computer_substrate: "gvisor", type: "linux-terminal", computer_profile: "linux-terminal",
+          gvisor_launch_request_id: LAUNCH_REQUEST_ID, infrastructure_binding_token_hash: "private-fixture" };
+        return { data: true, error: null };
+      });
+      const response = await submit();
+      expect(response.status).toBe(201);
+      const body = await response.json();
+      expect(body).toMatchObject({ success: true, data: { launchRequestId: LAUNCH_REQUEST_ID, computerId,
+        agent: { id: computerId, status: "running", name: "Managed terminal" },
+        launch: { state: "accepted", phase: "accepted" },
+      } });
+      expect(JSON.stringify(body)).not.toContain("private-fixture");
+      expect(mockManagedConnectionFilters).toEqual([["id", MANAGED_CONNECTION_ID], ["user_id", MANAGED_AUTHORITY_USER_ID]]);
+      expect(mockLoadManagedHostSecret).toHaveBeenCalledWith(MANAGED_AUTHORITY_USER_ID, MANAGED_CONNECTION_ID);
+      expect(mockSupabaseRpc).toHaveBeenNthCalledWith(1, "reserve_hivra_managed_gvisor", {
+        p_customer: "user-free", p_request: LAUNCH_REQUEST_ID, p_name: "Managed terminal", p_cpu: 2, p_ram: 4,
+        p_agent_limit: 4, p_operator: MANAGED_AUTHORITY_USER_ID, p_connection: MANAGED_CONNECTION_ID,
+        p_target: MANAGED_TARGET_ID, p_revision: 7, p_adapter_sha: "a".repeat(64), p_runtime_sha: "b".repeat(64),
+        p_cpu_budget: 4, p_ram_budget_mb: 8192, p_max_cpu: 2, p_max_ram_mb: 4096,
+      });
+      expect(mockSupabaseRpc).toHaveBeenNthCalledWith(3, "complete_hivra_managed_gvisor_ready", {
+        p_customer: "user-free", p_computer: computerId, p_operation: operationId, p_claim: claimId, p_receipt: receipt,
+      });
+    });
+
+    it("replays a ready request without another claim or adapter call", async () => {
+      mockSupabaseRpc.mockResolvedValueOnce({ data: { status: "ready", computerId, operationId: null }, error: null });
+      mockManagedAgentReceiptRow = { id: computerId, status: "running", name: "Managed terminal", user_id: "user-free",
+        deployment_mode: "hivra-managed", computer_substrate: "gvisor", type: "linux-terminal",
+        computer_profile: "linux-terminal", gvisor_launch_request_id: LAUNCH_REQUEST_ID };
+      const response = await submit();
+      expect(response.status).toBe(201);
+      await expect(response.json()).resolves.toMatchObject({ data: { agent: { id: computerId } } });
+      expect(mockSupabaseRpc).toHaveBeenCalledTimes(1);
+      expect(mockLoadManagedHostSecret).not.toHaveBeenCalled();
+      expect(mockManagedTransport).not.toHaveBeenCalled();
+    });
+
+    it("refuses a plan capacity denial before adapter claim", async () => {
+      mockSupabaseRpc.mockResolvedValueOnce({ data: { status: "plan_compute_limit" }, error: null });
+      expect((await submit()).status).toBe(403);
+      expect(mockSupabaseRpc).toHaveBeenCalledTimes(1);
+      expect(mockManagedTransport).not.toHaveBeenCalled();
+    });
+
+    it("holds a mismatched operator claim without reading host credentials", async () => {
+      reserveThen({ ...claim, operatorId: "foreign-operator" });
+      expect((await submit()).status).toBe(202);
+      expect(mockLoadManagedHostSecret).not.toHaveBeenCalled();
+      expect(mockManagedTransport).not.toHaveBeenCalled();
+    });
+
+    it.each(["adapter", "receipt", "stale", "completion"])("holds a launch on %s failure", async failure => {
+      reserveThen();
+      mockManagedTransport.mockImplementationOnce(async script => failure === "adapter"
+        ? { ok: false, stdout: "", stderr: "fixture connection lost" }
+        : adapterReply(script, failure === "receipt" ? { ...receipt, sandboxId: computerId } : receipt, failure === "stale"));
+      if (failure === "completion") mockSupabaseRpc.mockResolvedValueOnce({ data: null, error: { message: "fixture rollback" } });
+      const response = await submit();
+      expect(response.status).toBe(202);
+      await expect(response.json()).resolves.toMatchObject({ success: true, data: { launch: { state: "reconciling" } } });
+      expect(mockManagedTransport).toHaveBeenCalledTimes(1);
+      expect(mockSupabaseRpc).toHaveBeenCalledTimes(failure === "completion" ? 3 : 2);
+    });
+
+    it("releases a failed start only after exact acknowledged adapter absence", async () => {
+      reserveThen();
+      mockSupabaseRpc.mockResolvedValueOnce({ data: true, error: null }).mockResolvedValueOnce({ data: true, error: null });
+      const gone = { version: 1, computerId, sandboxId, state: "absent" };
+      mockManagedTransport.mockImplementationOnce(async script => adapterReply(script, { ...receipt, state: "stopped" }))
+        .mockImplementationOnce(async script => adapterReply(script, { ...receipt, state: "stopped" }))
+        .mockImplementationOnce(async script => adapterReply(script, gone));
+      const response = await submit();
+      expect(response.status).toBe(409);
+      await expect(response.json()).resolves.toMatchObject({ code: "managed_gvisor_cleaned", computerId });
+      expect(mockManagedTransport.mock.calls.map(([, body]) => JSON.parse(body).operation)).toEqual(["create", "start", "delete"]);
+      expect(mockSupabaseRpc).toHaveBeenNthCalledWith(4, "release_hivra_managed_gvisor_absent", {
+        p_customer: "user-free", p_computer: computerId, p_operation: operationId, p_claim: claimId, p_receipt: gone,
+      });
+    });
+  });
+
+  it.each([
+    ["target revision", { evidence_connection_revision: 8 }, "managed_gvisor_target_mismatch"],
+    ["connection ID", { connection_id: SELF_MANAGED_DEPLOYMENT.connectionId }, "managed_gvisor_target_mismatch"],
+    ["stale preflight", { last_preflight_at: "2020-01-01T00:00:00.000Z" }, "managed_gvisor_target_mismatch"],
+    ["wrong owner", { user_id: "user-free" }, "managed_gvisor_authority_unavailable"],
+    ["incomplete DTO", { capacity: null }, "managed_gvisor_authority_unavailable"],
+  ])("fails closed on managed gVisor %s", async (_case, targetPatch, code) => {
+    mockEnforceFreeAccountRefusal = true;
+    mockSubscriptionRow = {
+      plan: "operator", status: "active", instance_limit: 4,
+      total_cpu_budget: 4, total_ram_budget: 8192, current_period_end: null,
+    };
+    enableManagedGvisorFixture();
+    mockManagedConnectionRow = managedConnectionFixture();
+    mockManagedTargetRow = { ...managedTargetFixture(), ...targetPatch };
+
+    const response = await POST(makeRequest(managedLinuxTerminalLaunchBody()) as never);
+
+    expect(response.status).toBe(503);
+    await expect(response.json()).resolves.toMatchObject({
+      success: false,
+      code,
+      launchRequestId: LAUNCH_REQUEST_ID,
+    });
+    expect(mockLaunchGvisorComputer).not.toHaveBeenCalled();
+    expect(mockAgentInsert).not.toHaveBeenCalled();
+    expect(mockRunProxmoxHostScript).not.toHaveBeenCalled();
+  });
+
+  it("refuses managed authority configured under the requesting owner before reading target rows", async () => {
+    mockEnforceFreeAccountRefusal = true;
+    mockSubscriptionRow = {
+      plan: "operator", status: "active", instance_limit: 4,
+      total_cpu_budget: 4, total_ram_budget: 8192, current_period_end: null,
+    };
+    enableManagedGvisorFixture("user-free");
+
+    const response = await POST(makeRequest(managedLinuxTerminalLaunchBody()) as never);
+
+    expect(response.status).toBe(503);
+    await expect(response.json()).resolves.toMatchObject({
+      success: false,
+      code: "managed_gvisor_owner_fence",
+      launchRequestId: LAUNCH_REQUEST_ID,
+    });
+    expect(mockManagedConnectionFilters).toHaveLength(0);
+    expect(mockManagedTargetFilters).toHaveLength(0);
+    expect(mockLaunchGvisorComputer).not.toHaveBeenCalled();
+    expect(mockAgentInsert).not.toHaveBeenCalled();
   });
 
   it("rejects gVisor CPU or memory maxima that differ from the reservation", async () => {
@@ -1692,6 +2667,43 @@ describe("POST /api/hivra/agents", () => {
     }));
     expect(mockAgentInsert).not.toHaveBeenCalled();
     expect(mockRunProxmoxHostScript).not.toHaveBeenCalled();
+  });
+
+  it("tells the owner a server needs an update before it can run Agent Zero", async () => {
+    mockResolveSelfManagedProxmoxExecutionContext.mockResolvedValueOnce(
+      selfManagedExecutionContext({ provisionerVersion: "2026.10.20.1" }),
+    );
+    const response = await POST(makeRequest({
+      type: "agent-zero", name: "AGENT_ZERO_OLD_HOST", cpu: 1, ram: 2, deployment: SELF_MANAGED_DEPLOYMENT,
+    }) as never);
+    expect(response.status).toBe(409);
+    expect((await response.json()).error).toMatch(/needs an update before it can run Agent Zero/);
+    expect(mockAgentInsert).not.toHaveBeenCalled();
+  });
+
+  it("refuses a self-managed launch on a bundle without capacity admission before touching the host", async () => {
+    // A compatible 2026.09.08.3 bundle can still run its computers, but the
+    // launch kickoff calls hivra-host-capacity-admission, which it lacks: the
+    // kickoff would exit 127 after the agent row, tunnel and key existed.
+    mockResolveSelfManagedProxmoxExecutionContext.mockResolvedValueOnce(
+      selfManagedExecutionContext({ provisionerVersion: "2026.09.08.3" }),
+    );
+
+    const response = await POST(makeRequest({
+      type: "claude-code",
+      name: "CLAUDE_OLD_BUNDLE",
+      cpu: 1,
+      ram: 2,
+      deployment: SELF_MANAGED_DEPLOYMENT,
+    }) as never);
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual(expect.objectContaining({
+      error: expect.stringMatching(/Update the connection service/),
+    }));
+    expect(mockAgentInsert).not.toHaveBeenCalled();
+    expect(mockRunProxmoxHostScript).not.toHaveBeenCalled();
+    expect(mockCheckHostWakeCapacity).not.toHaveBeenCalled();
   });
 
   it("rejects an invalid deployment object before resolving or mutating infrastructure", async () => {
@@ -1996,7 +3008,10 @@ describe("POST /api/hivra/agents", () => {
     const response = await POST(makeRequest({ type: "codex", cpu: 0.5, ram: 1 }) as never);
     expect(response.status).toBe(201);
     expect(mockSupabaseRpc).toHaveBeenCalledWith("insert_hivra_managed_agent", expect.objectContaining({
-      p_agent_limit: 1, p_row: expect.objectContaining({ user_id: "user-free", deployment_mode: "hivra-managed", type: "codex" }),
+      p_agent_limit: 1,
+      p_row: expect.objectContaining({
+        user_id: "user-free", deployment_mode: "hivra-managed", type: "codex", seat_funding: "paid",
+      }),
     }));
   });
 
@@ -2210,6 +3225,392 @@ describe("POST /api/hivra/agents", () => {
     expect(mockRunProxmoxHostScript.mock.calls[0][0]).toContain("HIVRA_WANT_BROWSER=''");
   });
 
+  describe("Linux computer without a desktop (ubuntu-server)", () => {
+    const paidPlan = () => {
+      mockSubscriptionRow = {
+        plan: "fleet", status: "active", instance_limit: 4, total_cpu_budget: 4, total_ram_budget: 8192, current_period_end: null,
+      };
+      process.env.NEXT_PUBLIC_APP_URL = "https://canary.hermesos.cloud";
+      mockTunnelConfigured = true;
+      mockCreateBoxTunnel.mockResolvedValue({
+        token: "synthetic-tunnel", url: "https://fixture.example.test", tunnelId: "fixture-tunnel", hostname: "fixture.example.test",
+      });
+    };
+
+    it("provisions the linux-server kind with an empty browser setting, as a linux-desktop row with its own profile", async () => {
+      paidPlan();
+      mockRunProxmoxHostScript.mockReset()
+        .mockResolvedValueOnce({ ok: true, stdout: "HIVRA_RESOURCE_MAXIMUM_FITS 16 65536\n" })
+        .mockResolvedValueOnce({ ok: true, stdout: 'HIVRA_PROVISION_RESULT {"vmid":200,"ip":"10.250.21.50"}\n' })
+        .mockResolvedValueOnce({ ok: true, stdout: "cpu limit set\n" })
+        .mockResolvedValueOnce({ ok: true, stdout: "cpu units set\n" });
+      const response = await POST(makeRequest({
+        type: "linux-desktop", computerProfile: "ubuntu-server", name: "LIGHT COMPUTER", cpu: 1, ram: 2,
+        maximumCpu: 2, maximumRam: 4, browser: false,
+      }) as never);
+
+      expect(response.status).toBe(201);
+      expect(mockAgentInsert).toHaveBeenCalledWith(expect.objectContaining({
+        type: "linux-desktop", computer_profile: "ubuntu-server", cpu: 1, ram: 2,
+      }));
+      expect(mockOperationPrepare).toHaveBeenCalledWith("user-free", LAUNCH_REQUEST_ID, expect.anything(), expect.objectContaining({
+        resourceKind: "computer", runtimeId: "linux-desktop", computerProfile: "ubuntu-server",
+        desktopControlOrigin: "https://canary.hermesos.cloud", browser: false,
+      }));
+      const script = mockRunProxmoxHostScript.mock.calls[1][0] as string;
+      expect(script).toContain('hivra-provision-on-host.sh "$VMID" "$OCTET" "2" "4096" "linux-server"');
+      expect(script).not.toContain('"linux-desktop"');
+      expect(script).toContain("HIVRA_WANT_BROWSER=''");
+      expect(script).toContain("HIVRA_COMPUTER_ID='agent-1'");
+      expect(script).toContain("HIVRA_CONTROL_ORIGIN='https://canary.hermesos.cloud'");
+    });
+
+    it("starts at its recommended size when the request names none", async () => {
+      paidPlan();
+      const response = await POST(makeRequest({
+        type: "linux-desktop", computerProfile: "ubuntu-server", name: "DEFAULT SIZE", browser: false,
+      }) as never);
+      expect(response.status).toBe(201);
+      expect(mockAgentInsert).toHaveBeenLastCalledWith(expect.objectContaining({ cpu: 1, ram: 2 }));
+    });
+
+    it("may be launched at its own floor, below the desktop floor", async () => {
+      paidPlan();
+      const response = await POST(makeRequest({
+        type: "linux-desktop", computerProfile: "ubuntu-server", name: "SMALL", cpu: 0.5, ram: 1, browser: false,
+      }) as never);
+      expect(response.status).toBe(201);
+      expect(mockAgentInsert).toHaveBeenLastCalledWith(expect.objectContaining({ cpu: 0.5, ram: 1 }));
+    });
+
+    it("lifts a size below its floor to the floor", async () => {
+      paidPlan();
+      const response = await POST(makeRequest({
+        type: "linux-desktop", computerProfile: "ubuntu-server", name: "TINY", cpu: 0.1, ram: 0, browser: false,
+      }) as never);
+      expect(response.status).toBe(201);
+      expect(mockAgentInsert).toHaveBeenLastCalledWith(expect.objectContaining({ cpu: 0.5, ram: 1 }));
+    });
+
+    it("never routes the profile to a provider (My cloud) launch", async () => {
+      paidPlan();
+      mockGetInfrastructureTarget.mockResolvedValue(providerVmTarget());
+      const response = await POST(makeRequest({
+        type: "linux-desktop", computerProfile: "ubuntu-server", name: "PROVIDER LIGHT", cpu: 1, ram: 2, browser: false,
+        deployment: SELF_MANAGED_DEPLOYMENT,
+      }) as never);
+      expect(response.status).toBe(409);
+      expect(mockLaunchProviderAgent).not.toHaveBeenCalled();
+      expect(mockRunProxmoxHostScript).not.toHaveBeenCalled();
+      expect(mockAgentInsert).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["ubuntu-desktop", "linux-desktop", "Ubuntu Desktop"],
+      ["ubuntu-server", "linux-server", "Linux computer"],
+    ])("asks managed placement for %s hosts that can run %s", async (profile, runtimeId, label) => {
+      paidPlan();
+      mockRunProxmoxHostScript.mockReset().mockResolvedValue({ ok: false, stdout: "", stderr: "version mismatch" });
+      mockSelectAvailableProxmoxProvisionTarget.mockImplementationOnce(async (options: ManagedPlacementOptions) => {
+        const readiness = await options.readinessCheck!({ targetId: "fixturenode7", env: { NODE_ENV: "test", PROXMOX_NODE: "fixturenode7" } });
+        return readiness.ok ? { ok: true, targetId: "fixturenode7" } : { ok: false, status: readiness.status, message: readiness.message };
+      });
+      const response = await POST(makeRequest({
+        type: "linux-desktop", computerProfile: profile, name: "PLACEMENT", cpu: 2, ram: 4, browser: false,
+      }) as never);
+      expect(response.status).toBe(503);
+      expect(mockCheckManagedReadiness).toHaveBeenCalledWith(expect.objectContaining({ runtimeId, runtimeLabel: label }));
+    });
+
+    it("keeps Ubuntu Desktop on the linux-desktop kind (regression)", async () => {
+      paidPlan();
+      const response = await POST(makeRequest({
+        type: "linux-desktop", computerProfile: "ubuntu-desktop", name: "DESKTOP", cpu: 2, ram: 4, browser: false,
+      }) as never);
+      expect(response.status).toBe(201);
+      const script = mockRunProxmoxHostScript.mock.calls[0][0] as string;
+      expect(script).toContain('"linux-desktop"');
+      expect(script).not.toContain("linux-server");
+      expect(script).toContain("HIVRA_WANT_BROWSER=''");
+    });
+
+    it("still holds Ubuntu Desktop to its own 2 CPU / 4 GB floor", async () => {
+      paidPlan();
+      const response = await POST(makeRequest({
+        type: "linux-desktop", computerProfile: "ubuntu-desktop", name: "DESKTOP", cpu: 1, ram: 2, browser: false,
+      }) as never);
+      expect(response.status).toBe(201);
+      expect(mockAgentInsert).toHaveBeenLastCalledWith(expect.objectContaining({ cpu: 2, ram: 4 }));
+    });
+  });
+
+  describe("DeepSeek Harness", () => {
+    const paidPlan = () => {
+      mockSubscriptionRow = {
+        plan: "operator", status: "active", instance_limit: 4, total_cpu_budget: 4, total_ram_budget: 8192, current_period_end: null,
+      };
+      mockTunnelConfigured = true;
+      mockCreateBoxTunnel.mockResolvedValue({
+        token: "synthetic-tunnel", url: "https://fixture.example.test", tunnelId: "fixture-tunnel", hostname: "fixture.example.test",
+      });
+    };
+
+    it.each([
+      ["scope matches", "canary", "fixturenode7", "user_fixture1", "2026.11.27.4", true, true, 201, "deepseek-harness"],
+      ["different host", "canary", "fixturenode8", "user_fixture1", "2026.11.27.4", true, false, 201, "deepseek-harness"],
+      ["different owner", "canary", "fixturenode7", "user_other", "2026.11.27.4", true, false, 201, "deepseek-harness"],
+      ["not a Git Canary deploy", "main", "fixturenode7", "user_fixture1", "2026.11.27.4", true, false, 201, "deepseek-harness"],
+      ["owner omitted", "canary", "fixturenode7", undefined, "2026.11.27.4", true, false, 503, "deepseek-harness"],
+      ["bundle too old", "canary", "fixturenode7", "user_fixture1", "2026.11.27.3", true, false, 503, "deepseek-harness"],
+      ["image missing", "canary", "fixturenode7", "user_fixture1", "2026.11.27.4", false, false, 503, "deepseek-harness"],
+      ["Ubuntu QGA trial when no DeepSeek image is configured", "canary", "fixturenode7", "user_fixture1", "2026.11.27.4", true, true, 201, "ubuntu-qga"],
+      ["Ubuntu QGA trial for another owner stays stock", "canary", "fixturenode7", "user_other", "2026.11.27.4", true, false, 201, "ubuntu-qga"],
+      ["Agent Zero trial", "canary", "fixturenode7", "user_fixture1", "2026.11.27.6", true, true, 201, "agent-zero"],
+      ["Agent Zero trial on standby description release", "canary", "fixturenode7", "user_fixture1", "2026.11.27.7", true, true, 201, "agent-zero"],
+      ["Agent Zero trial rejects the old consumer", "canary", "fixturenode7", "user_fixture1", "2026.11.27.4", true, false, 503, "agent-zero"],
+      ["Agent Zero trial stays stock for another owner", "canary", "fixturenode7", "user_other", "2026.11.27.6", true, false, 201, "agent-zero"],
+      ["Agent Zero trial stays stock for another host", "canary", "fixturenode8", "user_fixture1", "2026.11.27.7", true, false, 201, "agent-zero"],
+      ["Agent Zero trial stays stock outside Git Canary", "main", "fixturenode7", "user_fixture1", "2026.11.27.7", true, false, 201, "agent-zero"],
+      ["Claude Code dependency trial", "canary", "fixturenode7", "user_fixture1", "2026.11.27.6", true, true, 201, "bux-dependencies", "claude-code"],
+      ["Codex dependency trial", "canary", "fixturenode7", "user_fixture1", "2026.11.27.6", true, true, 201, "bux-dependencies", "codex"],
+      ["Codex dependency trial for another owner stays stock", "canary", "fixturenode7", "user_other", "2026.11.27.6", true, false, 201, "bux-dependencies", "codex"],
+      ["Codex dependency trial for another host stays stock", "canary", "fixturenode8", "user_fixture1", "2026.11.27.6", true, false, 201, "bux-dependencies", "codex"],
+      ["Codex dependency trial outside Git Canary stays stock", "main", "fixturenode7", "user_fixture1", "2026.11.27.6", true, false, 201, "bux-dependencies", "codex"],
+      ["Claude browser-on stays stock", "canary", "fixturenode7", "user_fixture1", "2026.11.27.6", true, false, 201, "bux-dependencies", "claude-code", true],
+    ] as const)("limits each prepared disk to its owner and host (%s)", async (
+      _case, branch, bakeHost, bakeUser, version, verified, baked, status, kind,
+      profile: string = kind === "agent-zero" ? "agent-zero" : "deepseek-harness", browser: boolean = false,
+    ) => {
+      paidPlan();
+      const digest = "a".repeat(64);
+      const databasePilot = kind === "agent-zero" || kind === "bux-dependencies";
+      const prefix = `HIVRA_CANARY_${{
+        "deepseek-harness": "DEEPSEEK", "ubuntu-qga": "UBUNTU_QGA",
+        "agent-zero": "AGENT_ZERO", "bux-dependencies": "BUX_DEPENDENCIES",
+      }[kind]}_IMAGE`;
+      mockCreateManagedVeniceProxyKey.mockResolvedValue({ id: "key-ds", keyPrefix: "hven_live_TEST", plaintextKey: "hven_live_TESTKEY123" });
+      enableManagedGvisorQaFixture({
+        VERCEL_TARGET_ENV: "canary",
+        VERCEL_GIT_COMMIT_REF: branch,
+        ...(databasePilot ? {} : {
+          [`${prefix}_HOST`]: bakeHost,
+          [`${prefix}_SHA256`]: digest,
+          [`${prefix}_USER_ID`]: bakeUser,
+        }),
+        ...(kind === "deepseek-harness" && baked ? {
+          HIVRA_CANARY_UBUNTU_QGA_IMAGE_HOST: bakeHost,
+          HIVRA_CANARY_UBUNTU_QGA_IMAGE_SHA256: "c".repeat(64),
+          HIVRA_CANARY_UBUNTU_QGA_IMAGE_USER_ID: bakeUser,
+        } : {}),
+      });
+      if (databasePilot) {
+        mockCanaryLaunchPilot = {
+          pilot: kind, host_id: bakeHost, image_sha256: digest, owner_id: bakeUser ?? null, standby_enabled: false,
+        };
+      }
+      mockAuth.mockResolvedValue({ userId: "user_fixture1" });
+      mockSelectAvailableProxmoxProvisionTarget.mockResolvedValueOnce({
+        ok: true, targetId: "fixturenode7", provisionerVersion: version,
+        env: {
+          PROXMOX_NODE: "fixturenode7", PROXMOX_PRIVATE_SUBNET_PREFIX: "10.250.21",
+          PROXMOX_PRIVATE_GATEWAY: "10.250.21.1", PROXMOX_VMID_START: "200",
+        },
+      });
+      if (baked || !verified) {
+        mockRunProxmoxHostScript.mockReset()
+          .mockResolvedValueOnce({ ok: verified, stdout: verified ? "HIVRA_PREPARED_IMAGE_VERIFIED\n" : "", stderr: "" })
+          .mockResolvedValueOnce({ ok: true, stdout: 'HIVRA_PROVISION_RESULT {"vmid":200,"ip":"10.250.21.50"}\n' })
+          .mockResolvedValueOnce({ ok: true, stdout: "cpu limit set\n" })
+          .mockResolvedValueOnce({ ok: true, stdout: "cpu units set\n" });
+      }
+      const response = await POST(makeRequest({
+        type: profile, name: "PREPARED_IMAGE_FIXTURE", cpu: 2, ram: 4, managedVenice: true, browser,
+        deepSeekImageSha256: "b".repeat(64),
+      }) as never);
+      expect(response.status).toBe(status);
+      const scripts = mockRunProxmoxHostScript.mock.calls.map(([script]) => String(script));
+      expect(scripts.some(script => script.includes("HIVRA_PREPARED_IMAGE_VERIFIED"))).toBe(baked || !verified);
+      const kickoff = scripts.find(script => script.includes("HIVRA_PROVISION_RESULT"));
+      if (status === 503) {
+        expect(kickoff).toBeUndefined();
+        expect(mockAgentInsert).not.toHaveBeenCalled();
+      } else {
+        expect(kickoff).toBeDefined();
+        expect(kickoff?.includes(`HIVRA_UBUNTU_IMG='/var/lib/vz/template/iso/hivra-${kind}-${digest}.qcow2'`)).toBe(baked);
+        expect(kickoff?.includes("HIVRA_PREPARED_RUNTIME=")).toBe(baked && (kind === "agent-zero" || kind === "bux-dependencies"));
+        expect(kickoff).not.toContain("b".repeat(64));
+      }
+    });
+
+    it("is accepted on Hivra Cloud on credits and provisions the deepseek-harness kind with named access and its model", async () => {
+      paidPlan();
+      mockCreateManagedVeniceProxyKey.mockResolvedValue({ id: "key-ds", keyPrefix: "hven_live_TEST", plaintextKey: "hven_live_TESTKEY123" });
+      const response = await POST(makeRequest({
+        type: "deepseek-harness", name: "DEEPSEEK", cpu: 2, ram: 4, managedVenice: true,
+        llm: { provider: "venice", mode: "managed", walletType: "hermesos" },
+      }) as never);
+
+      expect(response.status).toBe(201);
+      expect(mockAgentInsert).toHaveBeenCalledWith(expect.objectContaining({
+        type: "deepseek-harness", cpu: 2, ram: 4, deployment_mode: "hivra-managed", computer_substrate: "proxmox-kvm",
+        managed_venice: true,
+      }));
+      // The arguments its acceptance harness passes the host provisioner: the
+      // kind, no browser, the named tunnel it requires, and all three model values.
+      const script = mockRunProxmoxHostScript.mock.calls[0][0] as string;
+      expect(script).toContain('hivra-provision-on-host.sh "$VMID" "$OCTET" "2" "4096" "deepseek-harness"');
+      expect(script).toContain("HIVRA_WANT_BROWSER='0'");
+      expect(script).toContain("HIVRA_TUNNEL_URL_B64=");
+      expect(script).toContain("printf 'HIVRA_MODEL_KEY_B64='; write_secret_b64 'hven_live_TESTKEY123'");
+      expect(script).toContain("printf 'HIVRA_MODEL_BASE_URL_B64='; write_secret_b64 'https://hivra.cloud/api/managed-venice/v1'");
+      expect(script).toContain("printf 'HIVRA_HERMES_MODEL_B64='; write_secret_b64 'deepseek-v4-1-flash'");
+      expect(mockCreateManagedVeniceProxyKey).toHaveBeenCalledTimes(1);
+      expect(mockCreateBoxTunnel).toHaveBeenCalledTimes(1);
+    });
+
+    it("mints managed credits for a managedVenice launch that names no llm block", async () => {
+      paidPlan();
+      mockCreateManagedVeniceProxyKey.mockResolvedValue({ id: "key-ds", keyPrefix: "hven_live_TEST", plaintextKey: "hven_live_TESTKEY123" });
+      const response = await POST(makeRequest({ type: "deepseek-harness", name: "AUTO", cpu: 2, ram: 4, managedVenice: true }) as never);
+      expect(response.status).toBe(201);
+      const script = mockRunProxmoxHostScript.mock.calls[0][0] as string;
+      expect(script).toContain("printf 'HIVRA_HERMES_MODEL_B64='; write_secret_b64 'deepseek-v4-1-flash'");
+    });
+
+    it("sends the owner's Venice key, Venice's public base URL and the default model on bring-your-own-key", async () => {
+      paidPlan();
+      const response = await POST(makeRequest({
+        type: "deepseek-harness", name: "BYOK", cpu: 2, ram: 4,
+        llm: { provider: "venice", mode: "byok", apiKey: "synthetic-venice-key" },
+      }) as never);
+      expect(response.status).toBe(201);
+      const script = mockRunProxmoxHostScript.mock.calls[0][0] as string;
+      expect(script).toContain("printf 'HIVRA_MODEL_KEY_B64='; write_secret_b64 'synthetic-venice-key'");
+      expect(script).toContain("printf 'HIVRA_MODEL_BASE_URL_B64='; write_secret_b64 'https://api.venice.ai/api/v1'");
+      expect(script).toContain("printf 'HIVRA_HERMES_MODEL_B64='; write_secret_b64 'deepseek-v4-1-flash'");
+      expect(mockCreateManagedVeniceProxyKey).not.toHaveBeenCalled();
+    });
+
+    it("revokes the minted credits key when the launch fails", async () => {
+      paidPlan();
+      mockCreateManagedVeniceProxyKey.mockResolvedValue({ id: "key-ds", keyPrefix: "hven_live_TEST", plaintextKey: "hven_live_TESTKEY123" });
+      mockCreateBoxTunnel.mockReset().mockRejectedValue(new BoxTunnelProvisionError(true));
+      const response = await POST(makeRequest({ type: "deepseek-harness", name: "FAILS", cpu: 2, ram: 4, managedVenice: true }) as never);
+      expect(response.status).toBe(502);
+      expect(mockRevokeManagedVeniceProxyKey).toHaveBeenCalledWith({ userId: "user-free", keyId: "key-ds" });
+      expect(mockRunProxmoxHostScript).not.toHaveBeenCalled();
+    });
+
+    it("keeps a model the owner chose", async () => {
+      paidPlan();
+      const response = await POST(makeRequest({
+        type: "deepseek-harness", name: "CHOSEN", cpu: 2, ram: 4,
+        llm: { provider: "venice", mode: "byok", apiKey: "synthetic-venice-key", model: "deepseek-v4-pro" },
+      }) as never);
+      expect(response.status).toBe(201);
+      expect(mockRunProxmoxHostScript.mock.calls[0][0]).toContain("printf 'HIVRA_HERMES_MODEL_B64='; write_secret_b64 'deepseek-v4-pro'");
+    });
+
+    it("refuses a launch with no model access before any row, key or tunnel", async () => {
+      paidPlan();
+      const response = await POST(makeRequest({ type: "deepseek-harness", name: "NO MODEL", cpu: 2, ram: 4 }) as never);
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual(expect.objectContaining({ code: "deepseek_model_required" }));
+      expect(mockAgentInsert).not.toHaveBeenCalled();
+      expect(mockCreateManagedVeniceProxyKey).not.toHaveBeenCalled();
+      expect(mockCreateBoxTunnel).not.toHaveBeenCalled();
+      expect(mockRunProxmoxHostScript).not.toHaveBeenCalled();
+    });
+
+    it("asks managed placement for hosts on the release it was accepted on", async () => {
+      paidPlan();
+      mockRunProxmoxHostScript.mockReset().mockResolvedValue({ ok: false, stdout: "", stderr: "version mismatch" });
+      mockSelectAvailableProxmoxProvisionTarget.mockImplementationOnce(async (options: ManagedPlacementOptions) => {
+        const readiness = await options.readinessCheck!({ targetId: "fixturenode7", env: { NODE_ENV: "test", PROXMOX_NODE: "fixturenode7" } });
+        return readiness.ok ? { ok: true, targetId: "fixturenode7" } : { ok: false, status: readiness.status, message: readiness.message };
+      });
+      const response = await POST(makeRequest({ type: "deepseek-harness", name: "PLACEMENT", cpu: 2, ram: 4, managedVenice: true }) as never);
+      expect(response.status).toBe(503);
+      expect(mockCheckManagedReadiness).toHaveBeenCalledWith(expect.objectContaining({
+        runtimeId: "deepseek-harness", runtimeLabel: "DeepSeek Harness",
+      }));
+      // A predecessor host is skipped: only the accepted release and later are listed.
+      const readinessScript = mockRunProxmoxHostScript.mock.calls[0][0] as string;
+      expect(readinessScript).toContain(`'${PORTABLE_HIVRA_PROVISIONER_VERSION}'`);
+      expect(readinessScript).not.toContain("'2026.11.10.3'");
+    });
+
+    it("holds the catalog floor on Hivra Cloud", async () => {
+      paidPlan();
+      const response = await POST(makeRequest({ type: "deepseek-harness", name: "SMALL", cpu: 1, ram: 2, managedVenice: true }) as never);
+      expect(response.status).toBe(403);
+      expect(mockAgentInsert).not.toHaveBeenCalled();
+      expect(mockRunProxmoxHostScript).not.toHaveBeenCalled();
+    });
+
+    it("refuses a Free account before any allocation, like every Hivra-hosted computer", async () => {
+      mockTunnelConfigured = true;
+      mockEnforceFreeAccountRefusal = true;
+      const response = await POST(makeRequest({ type: "deepseek-harness", name: "FREE", cpu: 2, ram: 4, managedVenice: true }) as never);
+      expect(response.status).toBe(403);
+      expect((await response.json()).error).toMatch(/paid plan/i);
+      expect(mockAgentInsert).not.toHaveBeenCalled();
+      expect(mockCreateBoxTunnel).not.toHaveBeenCalled();
+    });
+
+    it("requires named HTTPS access before any target work, row or tunnel", async () => {
+      paidPlan();
+      mockTunnelConfigured = false;
+      const response = await POST(makeRequest({ type: "deepseek-harness", name: "NO ACCESS", cpu: 2, ram: 4, managedVenice: true }) as never);
+      expect(response.status).toBe(503);
+      expect((await response.json()).error).toMatch(/named HTTPS access/);
+      expect(mockSelectAvailableProxmoxProvisionTarget).not.toHaveBeenCalled();
+      expect(mockAgentInsert).not.toHaveBeenCalled();
+      expect(mockRunProxmoxHostScript).not.toHaveBeenCalled();
+    });
+
+    it("is refused on a server the owner connected before any host is read", async () => {
+      paidPlan();
+      const response = await POST(makeRequest({
+        type: "deepseek-harness", name: "OWN SERVER", cpu: 2, ram: 4, deployment: SELF_MANAGED_DEPLOYMENT,
+      }) as never);
+      expect(response.status).toBe(409);
+      expect(await response.json()).toEqual(expect.objectContaining({ code: "deepseek_managed_only" }));
+      expect(mockResolveSelfManagedProxmoxExecutionContext).not.toHaveBeenCalled();
+      expect(mockGetInfrastructureTarget).not.toHaveBeenCalled();
+      expect(mockAgentInsert).not.toHaveBeenCalled();
+      expect(mockRunProxmoxHostScript).not.toHaveBeenCalled();
+    });
+
+    it("never reaches the private provider adapter for a computer in the owner's own cloud", async () => {
+      paidPlan();
+      mockGetInfrastructureTarget.mockResolvedValue(providerVmTarget());
+      const request = makeRequest({ type: "deepseek-harness", name: "MY CLOUD", cpu: 2, ram: 4, deployment: SELF_MANAGED_DEPLOYMENT });
+      request.headers.set("Origin", "https://hivra.cloud");
+      const response = await POST(request as never);
+      expect(response.status).toBe(409);
+      expect(mockLaunchProviderAgent).not.toHaveBeenCalled();
+      expect(mockGetInfrastructureTarget).not.toHaveBeenCalled();
+    });
+
+    it("takes no browser or launch receipt", async () => {
+      paidPlan();
+      const receipt = await POST(makeRequest({
+        type: "deepseek-harness", name: "RECEIPT", cpu: 2, ram: 4, managedVenice: true, launchRequestId: LAUNCH_REQUEST_ID,
+      }) as never);
+      expect(receipt.status).toBe(400);
+      expect(mockAgentInsert).not.toHaveBeenCalled();
+      expect(mockCreateManagedVeniceProxyKey).not.toHaveBeenCalled();
+      // A browser request is ignored: the harness never provisions one.
+      const browser = await POST(makeRequest({
+        type: "deepseek-harness", name: "BROWSER", cpu: 2, ram: 4, browser: true,
+        llm: { provider: "venice", mode: "byok", apiKey: "synthetic-venice-key" },
+      }) as never);
+      expect(browser.status).toBe(201);
+      expect(mockRunProxmoxHostScript.mock.calls[0][0]).toContain("HIVRA_WANT_BROWSER='0'");
+    });
+  });
+
   it("rejects a staged computer profile before allocating capacity", async () => {
     mockSubscriptionRow = {
       plan: "operator",
@@ -2397,7 +3798,9 @@ describe("POST /api/hivra/agents", () => {
     expect(provisionScript).toContain("HIVRA_MODEL_BASE_URL_B64=");
     expect(provisionScript).toContain("write_secret_b64 'https://hivra.cloud/api/managed-venice/v1'");
     expect(provisionScript).toContain("HIVRA_HERMES_MODEL_B64=");
-    expect(provisionScript).toContain("write_secret_b64 'deepseek-v4-pro'");
+    // OpenClaw starts on Flash: Venice's deepseek-v4-pro stalled on its prompt.
+    expect(provisionScript).toContain("write_secret_b64 'deepseek-v4-1-flash'");
+    expect(provisionScript).not.toContain("write_secret_b64 'deepseek-v4-pro'");
     const openClawExec = provisionScript.split("\n").find((line) => line.trimStart().startsWith("exec env ")) ?? "";
     expect(openClawExec).not.toContain("hven_live_TESTKEY123");
     expect(mockAgentInsert).toHaveBeenCalledWith(
@@ -2507,7 +3910,8 @@ describe("POST /api/hivra/agents", () => {
     );
   });
 
-  it("ignores the managed-Venice opt-in for an agent type without box wiring (Claude Code)", async () => {
+  it("launches Claude Code on Hivra credits through the Anthropic route with a Claude model", async () => {
+    mockCreateManagedVeniceProxyKey.mockResolvedValueOnce({ id: "key-cc-1", keyPrefix: "hven_live_CC", plaintextKey: "hven_live_TESTKEY123" });
     mockSubscriptionRow = {
       plan: "operator",
       status: "active",
@@ -2523,12 +3927,65 @@ describe("POST /api/hivra/agents", () => {
       cpu: 0.5,
       ram: 1,
       managedVenice: true,
+      llm: { provider: "venice", mode: "managed", walletType: "card" },
     }) as never);
 
     expect(response.status).toBe(201);
+    expect(mockCreateManagedVeniceProxyKey).toHaveBeenCalledWith(
+      expect.objectContaining({ defaultWalletType: "card" }),
+    );
+    const provisionScript = mockRunProxmoxHostScript.mock.calls[0][0] as string;
+    expect(provisionScript).toContain("write_secret_b64 'hven_live_TESTKEY123'");
+    expect(provisionScript).toContain("write_secret_b64 'https://hivra.cloud/api/managed-venice/anthropic'");
+    expect(provisionScript).toContain("write_secret_b64 'claude-sonnet-4-6'");
+    expect(provisionScript).not.toContain("deepseek-v4-pro");
+    expect(mockAgentInsert).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "claude-code", managed_venice: true }),
+    );
+  });
+
+  it("keeps Claude Code on native sign-in when no credits are chosen", async () => {
+    mockSubscriptionRow = {
+      plan: "operator",
+      status: "active",
+      instance_limit: 2,
+      total_cpu_budget: 2,
+      total_ram_budget: 4096,
+      current_period_end: null,
+    };
+
+    const response = await POST(makeRequest({
+      type: "claude-code",
+      name: "CLAUDE_CODE_AGENT",
+      cpu: 0.5,
+      ram: 1,
+    }) as never);
+
+    expect(response.status).toBe(201);
+    expect(mockCreateManagedVeniceProxyKey).not.toHaveBeenCalled();
     expect(mockAgentInsert).toHaveBeenCalledWith(
       expect.objectContaining({ type: "claude-code", managed_venice: false }),
     );
+  });
+
+  it("refuses a Venice API key or a non-Claude model for Claude Code", async () => {
+    const byok = await POST(makeRequest({
+      type: "claude-code",
+      name: "CLAUDE_CODE_AGENT",
+      cpu: 0.5,
+      ram: 1,
+      llm: { provider: "venice", mode: "byok", apiKey: "synthetic-launch-key" },
+    }) as never);
+    expect(byok.status).toBe(400);
+    const wrongModel = await POST(makeRequest({
+      type: "claude-code",
+      name: "CLAUDE_CODE_AGENT",
+      cpu: 0.5,
+      ram: 1,
+      llm: { provider: "venice", mode: "managed", model: "deepseek-v4-pro", walletType: "card" },
+    }) as never);
+    expect(wrongModel.status).toBe(400);
+    expect(mockCreateManagedVeniceProxyKey).not.toHaveBeenCalled();
   });
 
   it("does not count an existing Aeon box against the CPU/RAM pool", async () => {
@@ -2577,7 +4034,207 @@ describe("POST /api/hivra/agents", () => {
     expect(mockResolveProxmoxTargetConfiguration).not.toHaveBeenCalledWith(expect.anything(), "fixturenode10");
   });
 
-  it("keeps Claude Code on the user's sticky host when no dedicated host override is configured", async () => {
+  it("refuses a new Aeon holder seat before placement while keeping the owner's admission", async () => {
+    mockTokenQualificationRows = [{ tier: "pro", currently_eligible: true }];
+    const response = await POST(makeRequest({ type: "aeon", name: "HOLDER_AEON" }) as never);
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: expect.stringContaining("cannot nap") });
+    expect(mockSelectAvailableProxmoxProvisionTarget).not.toHaveBeenCalled();
+    expect(mockAgentInsert).not.toHaveBeenCalled();
+  });
+
+  describe("the named Canary holder QA slot", () => {
+    const expiry = () => new Date(Date.now() + 60 * 60_000).toISOString();
+    const body = { type: "hermes", name: "Canary holder QA", cpu: 2, ram: 4 };
+    const qaHeader = { "x-hivra-canary-holder-qa": "1" };
+    const paid = { plan: "operator", status: "active", instance_limit: 4, total_cpu_budget: 4, total_ram_budget: 8192 };
+    const originalMode = process.env.HIVRA_SLEEP_MODE;
+    beforeEach(() => {
+      mockHolderQaSettings.mockReset().mockResolvedValue({ data: null, error: null });
+      enableManagedGvisorQaFixture();
+      Object.assign(process.env, {
+        HIVRA_CANARY_QA_HOLDER_ENABLED: "true",
+        HIVRA_CANARY_QA_HOLDER_USER_ID: "user_fixture1",
+        HIVRA_CANARY_QA_HOLDER_EXPIRES_AT: expiry(),
+        HIVRA_SLEEP_MODE: "canary",
+      });
+      mockAuth.mockResolvedValue({ userId: "user_fixture1" });
+      mockEnforceFreeAccountRefusal = true;
+      mockTunnelConfigured = true;
+      mockCreateBoxTunnel.mockResolvedValue({ token: "synthetic", url: "https://fixture.example.test", tunnelId: "fixture-tunnel", hostname: "fixture.example.test" });
+    });
+    afterEach(() => {
+      if (originalMode === undefined) delete process.env.HIVRA_SLEEP_MODE;
+      else process.env.HIVRA_SLEEP_MODE = originalMode;
+    });
+
+    it("explicitly admits the paid standing account without touching its billing, pool or paid telemetry", async () => {
+      mockSubscriptionRow = paid;
+      const response = await POST(makeRequest(body, qaHeader));
+      expect(response.status).toBe(201);
+      expect(mockSelectAvailableProxmoxProvisionTarget).toHaveBeenCalledWith(expect.objectContaining({ seatFunding: "holder" }));
+      expect(mockSupabaseRpc).toHaveBeenCalledWith("insert_canary_qa_holder_agent", expect.objectContaining({
+        p_expires_at: process.env.HIVRA_CANARY_QA_HOLDER_EXPIRES_AT,
+        p_row: expect.objectContaining({ seat_funding: "holder", cpu: 2, ram: 4, pool_id: null }),
+      }));
+      expect(mockSupabaseRpc).not.toHaveBeenCalledWith("insert_hivra_managed_agent", expect.anything());
+      expect(mockGetOrCreatePoolId).not.toHaveBeenCalled();
+      expect(mockCreateManagedVeniceProxyKey).not.toHaveBeenCalled();
+      expect(mockPosthogCapture).not.toHaveBeenCalled();
+      for (const table of ["hermes_subscriptions", "apple_iap_subscriptions", "yearly_token_subscriptions", "token_tier_qualifications"]) {
+        expect(mockSupabaseFrom).not.toHaveBeenCalledWith(table);
+      }
+    });
+
+    it("admits the explicit runtime-enrolled owner on the pinned host without a Vercel QA flag", async () => {
+      delete process.env.HIVRA_CANARY_QA_HOLDER_ENABLED;
+      const deadline = expiry();
+      mockHolderQaSettings.mockResolvedValue({
+        data: { enabled: true, owner_id: "user_fixture1", expires_at: deadline, host_id: "fixturenode7" }, error: null,
+      });
+      expect((await POST(makeRequest(body, qaHeader))).status).toBe(201);
+      expect(mockSelectAvailableProxmoxProvisionTarget).toHaveBeenCalledWith(expect.objectContaining({
+        forceTargetId: "fixturenode7", seatFunding: "holder",
+      }));
+      expect(mockSupabaseRpc).toHaveBeenCalledWith("insert_canary_qa_holder_agent", expect.objectContaining({
+        p_expires_at: deadline,
+      }));
+    });
+
+    it("does not spill a runtime-enrolled QA launch when the pinned host cannot place it", async () => {
+      mockHolderQaSettings.mockResolvedValue({
+        data: { enabled: true, owner_id: "user_fixture1", expires_at: expiry(), host_id: "fixturenode7" }, error: null,
+      });
+      mockSelectAvailableProxmoxProvisionTarget.mockResolvedValue({
+        ok: false, status: 503, message: "Host is at capacity",
+      });
+      expect((await POST(makeRequest(body, qaHeader))).status).toBe(503);
+      expect(mockSelectAvailableProxmoxProvisionTarget).toHaveBeenCalledTimes(1);
+      expect(mockAgentInsert).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { data: { enabled: false }, error: null },
+      { data: null, error: { code: "42501" } },
+    ])("refuses an explicit request if the runtime gate is disabled or unavailable", async (settings) => {
+      mockHolderQaSettings.mockResolvedValue(settings);
+      expect((await POST(makeRequest(body, qaHeader))).status).toBe(403);
+      expect(mockSelectAvailableProxmoxProvisionTarget).not.toHaveBeenCalled();
+      expect(mockAgentInsert).not.toHaveBeenCalled();
+    });
+
+    it.each(["wrong owner", "production", "default off", "preview", "wrong header"])(
+      "fails closed rather than launching a paid seat for %s", async (scenario) => {
+        mockSubscriptionRow = paid;
+        if (scenario === "wrong owner") mockAuth.mockResolvedValue({ userId: "user_fixture2" });
+        if (scenario === "production") process.env.VERCEL_PROJECT_PRODUCTION_URL = "hivra.cloud";
+        if (scenario === "default off") delete process.env.HIVRA_CANARY_QA_HOLDER_ENABLED;
+        if (scenario === "preview") process.env.VERCEL_ENV = "preview";
+        const response = await POST(makeRequest(body, scenario === "wrong header" ? { "x-hivra-canary-holder-qa": "true" } : qaHeader));
+        expect(response.status).toBe(403);
+        expect(mockSelectAvailableProxmoxProvisionTarget).not.toHaveBeenCalled();
+        expect(mockAgentInsert).not.toHaveBeenCalled();
+        expect(mockCreateManagedVeniceProxyKey).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      { name: "My Hermes" }, { managedVenice: true }, { llm: {} }, { browser: true },
+      { cpu: 4 }, { ram: 8 }, { deployment: SELF_MANAGED_DEPLOYMENT },
+      { type: "codex" }, { launchRequestId: LAUNCH_REQUEST_ID }, { templateSlug: "unused" },
+    ])("rejects explicit QA shape overrides rather than using normal paid launch", async (override) => {
+      mockSubscriptionRow = paid;
+      expect((await POST(makeRequest({ ...body, ...override }, qaHeader))).status).toBe(400);
+      expect(mockSelectAvailableProxmoxProvisionTarget).not.toHaveBeenCalled();
+      expect(mockAgentInsert).not.toHaveBeenCalled();
+      expect(mockCreateManagedVeniceProxyKey).not.toHaveBeenCalled();
+    });
+
+    it("uses real paid funding even with the exact QA name and standing account", async () => {
+      mockSubscriptionRow = paid;
+      expect((await POST(makeRequest(body))).status).toBe(201);
+      expect(mockSupabaseRpc).toHaveBeenCalledWith("insert_hivra_managed_agent", expect.objectContaining({
+        p_row: expect.objectContaining({ seat_funding: "paid" }),
+      }));
+      expect(mockSupabaseRpc).not.toHaveBeenCalledWith("insert_canary_qa_holder_agent", expect.anything());
+    });
+
+    it("does not enroll from the name or a client-supplied body field alone", async () => {
+      expect((await POST(makeRequest({ ...body, canaryQaHolder: true }))).status).toBe(403);
+      expect(mockAgentInsert).not.toHaveBeenCalled();
+    });
+
+    it("does not fall through to paid if the database refuses the explicit QA seat", async () => {
+      mockSubscriptionRow = paid;
+      mockAgentInsertError = { code: "P0057" };
+      expect((await POST(makeRequest(body, qaHeader))).status).toBe(409);
+      expect(mockSupabaseRpc).toHaveBeenCalledWith("insert_canary_qa_holder_agent", expect.anything());
+      expect(mockSupabaseRpc).not.toHaveBeenCalledWith("insert_hivra_managed_agent", expect.anything());
+    });
+
+    it("uses real holder funding even with the exact QA name and standing account", async () => {
+      mockTokenQualificationRows = [{ tier: "pro", currently_eligible: true }];
+      expect((await POST(makeRequest(body))).status).toBe(201);
+      expect(mockSupabaseRpc).toHaveBeenCalledWith("insert_hivra_managed_agent", expect.objectContaining({
+        p_row: expect.objectContaining({ seat_funding: "holder" }),
+      }));
+      expect(mockSupabaseRpc).not.toHaveBeenCalledWith("insert_canary_qa_holder_agent", expect.anything());
+    });
+
+    it("requires the ordinary holder wake connection before touching placement", async () => {
+      mockTunnelConfigured = false;
+      expect((await POST(makeRequest(body, qaHeader))).status).toBe(503);
+      expect(mockSelectAvailableProxmoxProvisionTarget).not.toHaveBeenCalled();
+      expect(mockAgentInsert).not.toHaveBeenCalled();
+    });
+  });
+
+  it("lets the holder admission host win over the sticky host on a normal holder launch", async () => {
+    const priorMode = process.env.HIVRA_SLEEP_MODE;
+    process.env.HIVRA_SLEEP_MODE = "canary";
+    mockTunnelConfigured = true;
+    mockCreateBoxTunnel.mockResolvedValue({ token: "synthetic", url: "https://fixture.example.test", tunnelId: "fixture-tunnel", hostname: "fixture.example.test" });
+    mockTokenQualificationRows = [{ tier: "pro", currently_eligible: true }];
+    mockExistingAgents = [
+      {
+        id: "agent-existing",
+        type: "claude-code",
+        status: "running",
+        proxmox_host: "fixturenode5",
+        cpu: 0.5,
+        ram: 1,
+        created_at: "2026-06-08T10:00:00.000Z",
+      },
+    ];
+
+    const response = await POST(makeRequest({
+      type: "claude-code",
+      name: "HOLDER_AGENT",
+      cpu: 0.5,
+      ram: 1,
+    }) as never).finally(() => {
+      if (priorMode === undefined) delete process.env.HIVRA_SLEEP_MODE;
+      else process.env.HIVRA_SLEEP_MODE = priorMode;
+    });
+
+    expect(response.status).toBe(201);
+    expect(mockSelectAvailableProxmoxProvisionTarget).toHaveBeenCalledTimes(1);
+    expect(mockSelectAvailableProxmoxProvisionTarget).toHaveBeenCalledWith(expect.objectContaining({
+      forceTargetId: null,
+      neededCpu: 0.5, neededRamMb: 1024,
+      seatFunding: "holder",
+      skipTemplateAvailabilityCheck: true,
+    }));
+    expect(mockSupabaseFrom).not.toHaveBeenCalledWith("venice_compute_boost_qualifications");
+    expect(mockAgentInsert).toHaveBeenCalledWith(expect.objectContaining({
+      type: "claude-code",
+      seat_funding: "holder", cpu: 0.5, ram: 1,
+      proxmox_host: "fixturenode7",
+    }));
+  });
+
+  it("keeps a paid seat on the sticky host when its owner also qualifies for holder funding", async () => {
+    mockTokenQualificationRows = [{ tier: "pro", currently_eligible: true }];
     mockSubscriptionRow = {
       plan: "operator",
       status: "active",
@@ -2628,11 +4285,13 @@ describe("POST /api/hivra/agents", () => {
     expect(response.status).toBe(201);
     expect(mockSelectAvailableProxmoxProvisionTarget).toHaveBeenCalledWith(expect.objectContaining({
       forceTargetId: "fixturenode5",
+      seatFunding: "paid",
       skipTemplateAvailabilityCheck: true,
     }));
     expect(mockAgentInsert).toHaveBeenCalledWith(expect.objectContaining({
       type: "claude-code",
       proxmox_host: "fixturenode5",
+      seat_funding: "paid",
     }));
     expect(mockGetReservedProxmoxVmidsForNode).toHaveBeenCalledWith({
       proxmoxNode: "fixturenode5",
@@ -2676,6 +4335,50 @@ describe("POST /api/hivra/agents", () => {
       deployment_mode: "hivra-managed",
       proxmox_host: "fixturenode7",
     }));
+  });
+
+  it.each(["on", "canary", "observe", "off"] as const)("requests paid sleep placement only in acting mode %s", async mode => {
+    const originalMode = process.env.HIVRA_SLEEP_MODE;
+    process.env.HIVRA_SLEEP_MODE = mode;
+    mockSubscriptionRow = {
+      plan: "operator",
+      status: "active",
+      instance_limit: 4,
+      total_cpu_budget: 4,
+      total_ram_budget: 8192,
+      current_period_end: null,
+    };
+    mockExistingAgents = [{ id: "agent-existing", type: "claude-code", status: "running",
+      proxmox_host: "fixturenode5", cpu: 0.5, ram: 1, created_at: "2026-06-08T10:00:00.000Z" }];
+    const defaultPlacement = mockSelectAvailableProxmoxProvisionTarget.getMockImplementation()!;
+    const admissionResults: ManagedReadinessResult[] = [];
+    mockRunProxmoxHostScript.mockReset().mockResolvedValue({ ok: true, stdout: "HIVRA_HOST_READY 2026.11.27.2\n" });
+    mockCheckHostWakeCapacity.mockResolvedValue({ ok: false, freeMb: 200 });
+    mockSelectAvailableProxmoxProvisionTarget.mockReset().mockImplementation(async (args: ManagedPlacementOptions) => {
+      if (mode === "on" || mode === "canary") {
+        const env = { NODE_ENV: "test", PROXMOX_NODE: "fixturenode7" } as const;
+        admissionResults.push(await args.readinessCheck!({ targetId: "fixturenode7", env }));
+      }
+      return { ok: false, status: 503, message: "Not admitted" };
+    });
+    try {
+      const result = await POST(makeRequest({ type: "claude-code", name: "PAID_SLEEP_PLACEMENT", cpu: 0.5, ram: 1 }) as never);
+      expect(result.status).toBe(503);
+      const options = mockSelectAvailableProxmoxProvisionTarget.mock.calls[0][0];
+      if (mode === "on" || mode === "canary") {
+        expect(options).toMatchObject({ forceTargetId: null, paidSleepPlacement: { stickyHost: "fixturenode5" } });
+        expect(admissionResults).toEqual([expect.objectContaining({ ok: false, status: 503, message: expect.stringMatching(/at capacity/) })]);
+        expect(mockCheckHostWakeCapacity).toHaveBeenCalledTimes(1);
+      } else {
+        expect(options).toMatchObject({ forceTargetId: "fixturenode5" });
+        expect(options).not.toHaveProperty("paidSleepPlacement");
+        expect(mockCheckHostWakeCapacity).not.toHaveBeenCalled();
+      }
+    } finally {
+      mockSelectAvailableProxmoxProvisionTarget.mockReset().mockImplementation(defaultPlacement);
+      if (originalMode === undefined) delete process.env.HIVRA_SLEEP_MODE;
+      else process.env.HIVRA_SLEEP_MODE = originalMode;
+    }
   });
 
   it("honors an explicit Claude Code Proxmox host override", async () => {
@@ -2759,7 +4462,7 @@ describe("POST /api/hivra/agents", () => {
     expect(kickoffScript).toContain("HIVRA_VMID_REFERENCE_PLANE='canaryplanefixture'");
     expect(kickoffScript).toContain("HIVRA_VMID_REFERENCE_LANE=hivra");
     expect(kickoffScript).toContain("HIVRA_VMID_REFERENCES='200\n201'");
-    const lock = kickoffScript.indexOf("flock -w 60 8");
+    const lock = kickoffScript.indexOf("flock -w 150 8");
     const sync = kickoffScript.indexOf("\nhivra_vmid_reference_sync");
     const record = kickoffScript.indexOf('hivra_vmid_reference_record "$VMID"');
     expect(lock).toBeGreaterThan(-1);
@@ -2772,6 +4475,28 @@ describe("POST /api/hivra/agents", () => {
 
   it("refuses a Hivra-hosted launch for a Free account before any allocation", async () => {
     mockEnforceFreeAccountRefusal = true;
+
+    const response = await POST(makeRequest({
+      type: "claude-code",
+      name: "CLAUDE_CODE_AGENT",
+      cpu: 0.5,
+      ram: 1,
+      browser: false,
+    }) as never);
+
+    expect(response.status).toBe(403);
+    const body = await response.json();
+    expect(body.error).toMatch(/paid plan/i);
+    expect(mockAgentInsert).not.toHaveBeenCalled();
+    expect(mockRunProxmoxHostScript).not.toHaveBeenCalled();
+  });
+
+  it("refuses a Hivra-hosted launch on a trial before any allocation (no trials)", async () => {
+    mockEnforceFreeAccountRefusal = true;
+    mockSubscriptionRow = {
+      plan: "operator", status: "trialing", instance_limit: 4,
+      total_cpu_budget: 4, total_ram_budget: 8192, current_period_end: null,
+    };
 
     const response = await POST(makeRequest({
       type: "claude-code",
@@ -2942,6 +4667,28 @@ describe("POST /api/hivra/agents", () => {
     expect(mockFailHivraAgentBeforeAllocation).not.toHaveBeenCalled();
     expect(mockReleaseHivraAgentOperation).not.toHaveBeenCalled();
     expect(mockRunProxmoxHostScript).not.toHaveBeenCalled();
+  });
+
+  it("logs a failed managed-key revoke on a failure path instead of dropping it silently", async () => {
+    // releaseLlmKeyOnFailure used to swallow the revoke rejection with no log, so a
+    // minted key stayed active with nothing to show for it. The response stays the same.
+    mockSubscriptionRow = { plan: "operator", status: "active", instance_limit: 4, total_cpu_budget: 4, total_ram_budget: 8192 };
+    mockCreateManagedVeniceProxyKey.mockResolvedValueOnce({ id: "key-setup", keyPrefix: "test", plaintextKey: "test-key" });
+    mockAgentInsertError = { code: "fixture_insert_rejected" };
+    mockRevokeManagedVeniceProxyKey.mockRejectedValue(new Error("DB unavailable"));
+    const errorSpy = jest.spyOn(log, "error").mockImplementation(() => {});
+    try {
+      const response = await POST(makeRequest({ type: "openclaw", cpu: 2, ram: 4, managedVenice: true, llm: { provider: "venice", mode: "managed", walletType: "hermesos" } }) as never);
+      expect(response.status).toBe(500);
+      expect(mockRevokeManagedVeniceProxyKey).toHaveBeenCalledWith({ userId: "user-free", keyId: "key-setup" });
+      expect(errorSpy).toHaveBeenCalledWith(
+        "managed Venice proxy key revoke failed after a launch failure",
+        expect.any(Error),
+        expect.objectContaining({ failureType: "managed_venice_key_release_failed", keyId: "key-setup", userId: "user-free" }),
+      );
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 
   it("finalizes cancellation after tunnel compensation instead of releasing the provision lease", async () => {
@@ -3311,8 +5058,10 @@ ${fragment}`, "phase1", secretFile], { encoding: "utf8" });
     });
 
     it("hands no credential to a self-managed bundle that predates the reporter", async () => {
+      // 2026.09.21.1 predates the reporter but ships capacity admission, so it
+      // can still take a launch (2026.09.08.3 is refused below).
       mockResolveSelfManagedProxmoxExecutionContext.mockResolvedValue(
-        selfManagedExecutionContext({ provisionerVersion: "2026.09.08.3" }),
+        selfManagedExecutionContext({ provisionerVersion: "2026.09.21.1" }),
       );
       mockRunProxmoxHostScript.mockReset()
         .mockResolvedValueOnce({ ok: true, stdout: 'HIVRA_PROVISION_RESULT {"vmid":200,"ip":"10.251.20.50"}\n' })
@@ -3334,8 +5083,8 @@ ${fragment}`, "phase1", secretFile], { encoding: "utf8" });
     });
 
     it("issues to a pinned current bundle exactly when that release ships the reporter", async () => {
-      // Self-managed evidence and the managed Canary channel both pin the
-      // current release; the managed default fleet is covered above.
+      // Self-managed evidence and the selected Canary seal identify the host
+      // release; the managed default fleet is covered above.
       const expected = provisionerSupportsActivityTelemetry(PORTABLE_HIVRA_PROVISIONER_VERSION);
       // The pinned host runs the same bundle probe; it prints the staged
       // marker only when the probe passed, and only then is issuance recorded.
@@ -3355,6 +5104,19 @@ ${fragment}`, "phase1", secretFile], { encoding: "utf8" });
       expect(mockCollectorUpsert).toHaveBeenCalledTimes(expected ? 1 : 0);
 
       process.env.VERCEL_TARGET_ENV = "canary";
+      mockSelectAvailableProxmoxProvisionTarget.mockResolvedValueOnce({
+        ok: true,
+        targetId: "fixturenode7",
+        env: {
+          PROXMOX_NODE: "fixturenode7",
+          PROXMOX_VMID_START: "200",
+          PROXMOX_VMID_END: "249",
+          PROXMOX_IP_LAST_OCTET_START: "50",
+          PROXMOX_PRIVATE_SUBNET_PREFIX: "10.250.21",
+          PROXMOX_PRIVATE_GATEWAY: "10.250.21.1",
+        },
+        provisionerVersion: PORTABLE_HIVRA_PROVISIONER_VERSION,
+      });
       mockRunProxmoxHostScript.mockReset()
         .mockImplementationOnce(phase1("10.250.21.50"))
         .mockResolvedValueOnce({ ok: true, stdout: "cpu limit set\n" })
@@ -3494,17 +5256,162 @@ ${fragment}`, "phase1", secretFile], { encoding: "utf8" });
     // beforeEach arms runProxmoxHostScript with exactly one launch's worth of
     // mockResolvedValueOnce results — re-arm for the second launch.
     mockRunProxmoxHostScript
+      .mockReset()
       .mockResolvedValueOnce({
         ok: true,
         stdout: 'HIVRA_PROVISION_RESULT {"vmid":201,"ip":"10.250.21.51"}\n',
       })
-      .mockResolvedValueOnce({ ok: true, stdout: "cpu limit set\n" })
-      .mockResolvedValueOnce({ ok: true, stdout: "cpu units set\n" });
+      .mockResolvedValueOnce({ ok: true, stdout: "cpu limit set\n" });
     const second = await launch();
     expect(second.status).toBe(201);
     expect(
       mockPosthogCapture.mock.calls.filter(([p]) => p?.event === "box_created")
     ).toHaveLength(1);
+  });
+
+  it("overlaps post-row tunnel provisioning, VMID ledger lookup, and telemetry flush on POST", async () => {
+    let active = 0;
+    let peakActive = 0;
+    let releaseAll!: () => void;
+    const allStarted = new Promise<void>((resolve) => {
+      releaseAll = resolve;
+    });
+    const track = async <T,>(value: T): Promise<T> => {
+      active += 1;
+      peakActive = Math.max(peakActive, active);
+      if (active === 3) releaseAll();
+      await allStarted;
+      active -= 1;
+      return value;
+    };
+
+    mockTunnelConfigured = true;
+    mockCreateBoxTunnel.mockImplementation(() => track({
+      tunnelId: "tun-overlap-1",
+      token: "tok-overlap-1",
+      hostname: "box-overlap-1.hermesos.cloud",
+      url: "https://box-overlap-1.hermesos.cloud",
+      dnsRecordId: "dns-overlap-1",
+    }));
+    mockGetReservedProxmoxVmidsForNode.mockImplementation(() => track([]));
+    mockPosthogFlush.mockImplementation(() => track(undefined));
+
+    let isolatedPost!: typeof POST;
+    jest.isolateModules(() => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      isolatedPost = require("../route").POST;
+    });
+
+    const res = await isolatedPost(makeRequest({
+      type: "codex",
+      name: "OVERLAP_ROUTE_AGENT",
+      cpu: 0.5,
+      ram: 1,
+      browser: false,
+    }) as never);
+
+    expect(res.status).toBe(201);
+    // Barrier can only release when tunnel, VMID ledger, and PostHog flush are active simultaneously.
+    expect(peakActive).toBe(3);
+  });
+
+  it("cleans up a newly provisioned tunnel and skips VM allocation if VMID ledger fails concurrently", async () => {
+    const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    mockTunnelConfigured = true;
+    mockCreateBoxTunnel.mockImplementation(async () => {
+      await sleep(10);
+      return {
+        tunnelId: "tun-orphan-guard",
+        token: "tok-orphan-guard",
+        hostname: "box-orphan-guard.hermesos.cloud",
+        url: "https://box-orphan-guard.hermesos.cloud",
+        dnsRecordId: "dns-orphan-guard",
+      };
+    });
+    mockGetReservedProxmoxVmidsForNode.mockImplementation(async () => {
+      await sleep(25);
+      throw new Error("VMID ledger unavailable");
+    });
+
+    const res = await POST(makeRequest({
+      type: "codex",
+      name: "SIBLING_FAIL_AGENT",
+      cpu: 0.5,
+      ram: 1,
+      browser: false,
+    }) as never);
+
+    expect(res.status).toBe(502);
+    expect(mockDeleteBoxTunnel).toHaveBeenCalledWith({
+      tunnelId: "tun-orphan-guard",
+      hostname: "box-orphan-guard.hermesos.cloud",
+    });
+    expect(mockRecordHivraAgentOperationFailure).toHaveBeenCalled();
+    expect(mockRunProxmoxHostScript).not.toHaveBeenCalled();
+  });
+
+  it("enforces duplicate-launch idempotency when a concurrent POST arrives during overlapped preparation", async () => {
+    const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    const requestId = "33333333-3333-4333-8333-333333333333";
+    let reserved = false;
+
+    mockTunnelConfigured = true;
+    mockCreateBoxTunnel.mockImplementation(async () => {
+      await sleep(50);
+      return {
+        tunnelId: "tun-idem-1",
+        token: "tok-idem-1",
+        hostname: "box-idem-1.hermesos.cloud",
+        url: "https://box-idem-1.hermesos.cloud",
+        dnsRecordId: "dns-idem-1",
+      };
+    });
+    mockOperationLookup.mockImplementation(async (_userId, reqId) => {
+      if (reqId === requestId && reserved) {
+        return { existing: { state: "reconciling", phase: "reserved", requestId } };
+      }
+      return { existing: null };
+    });
+    mockOperationReserve.mockImplementation(async (admission) => {
+      if (reserved) {
+        return {
+          created: false,
+          existing: { state: "reconciling", phase: "reserved", requestId: admission.requestId },
+          operation: null,
+        };
+      }
+      reserved = true;
+      return {
+        created: true,
+        existing: null,
+        operation: {
+          id: "op-row-idem",
+          operationId: admission.operationId,
+          requestId: admission.requestId,
+          phase: "reserved",
+        },
+      };
+    });
+
+    const body = {
+      type: "codex",
+      name: "IDEMPOTENT_AGENT",
+      cpu: 0.5,
+      ram: 1,
+      browser: false,
+      launchRequestId: requestId,
+    };
+
+    const firstPromise = POST(makeRequest(body) as never);
+    await sleep(15);
+    const duplicateRes = await POST(makeRequest(body) as never);
+    const firstRes = await firstPromise;
+
+    expect(duplicateRes.status).toBe(202);
+    expect(firstRes.status).toBe(201);
+    expect(mockCreateBoxTunnel).toHaveBeenCalledTimes(1);
+    expect(mockGetReservedProxmoxVmidsForNode).toHaveBeenCalledTimes(1);
+    expect(mockRunProxmoxHostScript).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -3527,33 +5434,127 @@ describe("GET /api/hivra/agents", () => {
     });
   });
 
-  it("hides failed deployments from the active agent list", async () => {
+  it("lists a recent failed launch with its reason, and drops one older than 7 days", async () => {
+    const now = Date.now();
+    const iso = (daysAgo: number) => new Date(now - daysAgo * 86_400_000).toISOString();
     mockExistingAgents = [
-      {
-        id: "agent-failed",
-        type: "claude-code",
-        name: "FAILED_AGENT",
-        status: "error",
-        cpu: 2,
-        ram: 4,
-      },
-      {
-        id: "agent-running",
-        type: "claude-code",
-        name: "RUNNING_AGENT",
-        status: "running",
-        cpu: 2,
-        ram: 4,
-      },
+      { id: "agent-failed", type: "claude-code", name: "FAILED_AGENT", status: "error", error: "VM allocation failed", created_at: iso(2), cpu: 2, ram: 4 },
+      { id: "agent-old-failed", type: "claude-code", name: "OLD_FAILED", status: "error", error: "old", created_at: iso(8), cpu: 2, ram: 4 },
+      { id: "agent-undated-failed", type: "claude-code", name: "UNDATED_FAILED", status: "error", cpu: 2, ram: 4 },
+      { id: "agent-running", type: "claude-code", name: "RUNNING_AGENT", status: "running", cpu: 2, ram: 4 },
     ];
 
-    const response = await GET(makeGetRequest() as never);
+    const response = await GET();
     expect(response.status).toBe(200);
     const body = await response.json();
 
-    expect(body.data.agents).toEqual([
-      expect.objectContaining({ id: "agent-running", status: "running" }),
+    expect(body.data.agents.map((agent: { id: string }) => agent.id)).toEqual([
+      "agent-failed",
+      "agent-running",
     ]);
+    expect(body.data.agents[0]).toEqual(expect.objectContaining({ status: "error", error: "VM allocation failed" }));
+  });
+
+  it("keeps a computer its host reported gone listed whatever its age, so it can be removed", async () => {
+    const old = new Date(Date.now() - 40 * 86_400_000).toISOString();
+    mockExistingAgents = [
+      { id: "gone", type: "linux-desktop", name: "GONE", status: "error", error: "This computer no longer exists on its host.", created_at: old, cpu: 2, ram: 4 },
+      { id: "old-failed", type: "linux-desktop", name: "OLD_FAILED", status: "error", error: "Setup failed", created_at: old, cpu: 2, ram: 4 },
+    ];
+    const body = await (await GET()).json();
+    expect(body.data.agents.map((agent: { id: string }) => agent.id)).toEqual(["gone"]);
+  });
+
+  it("tags Claude Code / Codex agents from one read of their stored software observations, never their computers", async () => {
+    mockExistingAgents = [
+      { id: "agent-behind", user_id: "user-free", type: "codex", name: "BEHIND", status: "running", cpu: 2, ram: 4, computer_substrate: "proxmox-kvm", api_token: "box-token" },
+      { id: "agent-current", user_id: "user-free", type: "codex", name: "CURRENT", status: "running", cpu: 2, ram: 4, computer_substrate: "proxmox-kvm" },
+      { id: "computer-1", user_id: "user-free", type: "linux-desktop", computer_profile: "ubuntu-desktop", name: "DESK", status: "running", cpu: 2, ram: 4 },
+    ];
+    const softwareReads: Array<{ in?: unknown[]; eq: unknown[] }> = [];
+    const base = mockSupabaseFrom.getMockImplementation() as (table: string) => unknown;
+    mockSupabaseFrom.mockImplementation((table: string) => {
+      if (table !== "hivra_agent_cli_updates") return base(table);
+      const read: { in?: unknown[]; eq: unknown[] } = { eq: [] };
+      softwareReads.push(read);
+      const chain = {
+        select: () => chain,
+        eq: (...args: unknown[]) => { read.eq.push(args); return chain; },
+        in: async (...args: unknown[]) => {
+          read.in = args;
+          return { data: [
+            { agent_id: "agent-behind", user_id: "user-free", observation: "reported", installed_version: "0.100.0", observed_at: new Date().toISOString() },
+            { agent_id: "agent-current", user_id: "user-free", observation: "reported", installed_version: "0.149.1", observed_at: new Date().toISOString() },
+          ], error: null };
+        },
+      };
+      return chain;
+    });
+    const fetchSpy = jest.spyOn(global, "fetch");
+
+    const body = await (await GET()).json();
+    const byId = Object.fromEntries(body.data.agents.map((agent: { id: string }) => [agent.id, agent]));
+    expect(byId["agent-behind"].agent_software).toEqual({ badge: null, cli: "codex", app: null, installed: "0.100.0" });
+    expect(byId["agent-current"].agent_software).toEqual({ badge: null, cli: "codex", app: null, installed: "0.149.1" });
+    expect(byId["computer-1"]).not.toHaveProperty("agent_software");
+    expect(softwareReads).toEqual([{ eq: [["user_id", "user-free"]], in: ["agent_id", ["agent-behind", "agent-current"]] }]);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
+  });
+
+  it("includes prompts and software in one enrichment round trip after reading the agent list", async () => {
+    jest.useFakeTimers();
+    const env = jest.replaceProperty(process, "env", { ...process.env, HIVRA_INBOX_ANSWERS: "1" });
+    try {
+      mockExistingAgents = [
+        { id: "agent-codex", type: "codex", name: "Codex", status: "running", cpu: 2, ram: 4, computer_substrate: "proxmox-kvm" },
+      ];
+      const after = <T>(ms: number, data: T) => new Promise(resolve => {
+        setTimeout(() => resolve({ data, error: null }), ms);
+      });
+      const fixtureTimestamp = new Date().toISOString();
+      mockSupabaseFrom.mockImplementation((table: string) => {
+        const query = {
+          select: () => query,
+          eq: () => query,
+          neq: () => query,
+          is: () => query,
+          gt: () => query,
+          in: () => table === "hivra_agent_cli_updates" ? after(120, [
+            { agent_id: "agent-codex", observation: "reported", installed_version: "0.149.1", observed_at: fixtureTimestamp },
+          ]) : query,
+          order: () => table === "hivra_agents" ? after(40, mockExistingAgents) : query,
+          limit: () => after(60, [{ agent_id: "agent-codex", prompt_id: "prompt-1", kind: "clarify", summary: "What next?" }]),
+        };
+        return query;
+      });
+
+      const startedAt = Date.now();
+      const response = GET().then(async result => ({
+        elapsedMs: Date.now() - startedAt,
+        agents: (await result.json()).data.agents,
+      }));
+      await jest.advanceTimersByTimeAsync(220);
+
+      await expect(response).resolves.toEqual({
+        elapsedMs: 160,
+        agents: [expect.objectContaining({
+          id: "agent-codex",
+          agent_software: expect.objectContaining({ installed: "0.149.1" }),
+          inbox_prompt: expect.objectContaining({ promptId: "prompt-1" }),
+        })],
+      });
+    } finally {
+      env.restore();
+      jest.useRealTimers();
+    }
+  });
+
+  it("still lists agents when their software observations can't be read", async () => {
+    mockExistingAgents = [{ id: "agent-running", type: "codex", name: "RUNNING", status: "running", cpu: 2, ram: 4 }];
+    const response = await GET();
+    expect(response.status).toBe(200);
+    expect((await response.json()).data.agents).toEqual([expect.not.objectContaining({ agent_software: expect.anything() })]);
   });
 
   it("does not send internal host topology to the browser", async () => {
@@ -3562,7 +5563,7 @@ describe("GET /api/hivra/agents", () => {
       cpu: 2, ram: 4, vmid: 163, proxmox_host: "fixturenode10", ip: "10.253.0.90",
     }];
 
-    const response = await GET(makeGetRequest() as never);
+    const response = await GET();
     expect(response.status).toBe(200);
     const body = await response.json();
 

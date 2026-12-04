@@ -1,0 +1,132 @@
+{
+  "slug": "merjs",
+  "checkedAt": "2026-12-03T09:05:16.535Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "justrach/merjs is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "justrach/merjs",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/justrach/merjs:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/justrach/merjs:latest",
+        "digest": "sha256:e6faf50fa471162466eb8892efc5203eb28abfcd5e9ce3ef67a606231c78dde0",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0s",
+      "evidence": {
+        "container": "hivra-verify-merjs-mjz8oy",
+        "hostPort": 4332,
+        "image": "ghcr.io/justrach/merjs:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-merjs-mjz8oy",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4332:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-merjs-mjz8oy-data:/data",
+          "ghcr.io/justrach/merjs:latest"
+        ],
+        "pullStdout": "f81e2d4: Download complete\n309025ac3c87: Verifying Checksum\n309025ac3c87: Download complete\n75782e20ea1f: Verifying Checksum\n75782e20ea1f: Download complete\n75782e20ea1f: Pull complete\n91d94be6906c: Pull complete\n869c83f26726: Pull complete\n42f414128515: Pull complete\n3c380f81e2d4: Pull complete\n309025ac3c87: Pull complete\nDigest: sha256:e6faf50fa471162466eb8892efc5203eb28abfcd5e9ce3ef67a606231c78dde0\nStatus: Downloaded newer image for ghcr.io/justrach/merjs:latest\nghcr.io/justrach/merjs:latest\n",
+        "runStdout": "5e6ba16e860cc7ba004b2bf46f519096df3e938eb3e25a6a9275465aff54e11b",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0,
+          "attempts": 1
+        },
+        "memUsage": "2.559MiB / 7.747GiB",
+        "memBytes": 2683306
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-merjs-mjz8oy",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 62405,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"UTF-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n  <title>merjs — A Zig-native web framework — merjs</title>\n  <meta name=\"description\" content=\"A Next.js competitor written in Zig. Zero Node.js, zero node_modules. SSR, file-based routing, type-safe APIs, and WASM for client interactivity.\">\n  <meta property=\"",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"UTF-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n  <title>404 — merjs</title>\n  <link rel=\"preconnect\" href=\"https://fonts.googleapis.com\">\n  <link rel=\"preconnect\" href=\"https://fonts.gstatic.com\" crossorigin>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 2.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 2683306,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

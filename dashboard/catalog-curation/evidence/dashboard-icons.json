@@ -1,0 +1,136 @@
+{
+  "slug": "dashboard-icons",
+  "checkedAt": "2026-12-02T19:55:40.510Z",
+  "gitSha": "c12a681065ddd4b0fd60442f0d7fda1bddab311f",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "homarr-labs/dashboard-icons is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "homarr-labs/dashboard-icons",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/homarr-labs/dashboard-icons:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/homarr-labs/dashboard-icons:latest",
+        "digest": "sha256:56bc2821992c5b7820e258d7d9f43f4593ad64bda0464c09ff381a9fc68ba504",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.6s",
+      "evidence": {
+        "container": "hivra-verify-dashboard-icons-te1wjk",
+        "hostPort": 3826,
+        "image": "ghcr.io/homarr-labs/dashboard-icons:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-dashboard-icons-te1wjk",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3826:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-dashboard-icons-te1wjk-pb-data:/pb/pb_data",
+          "ghcr.io/homarr-labs/dashboard-icons:latest"
+        ],
+        "pullStdout": "133: Pull complete\n4e5d80d30f78: Pull complete\nd7611bee9c67: Pull complete\n9601f389606d: Pull complete\n10eae93d9fb4: Pull complete\nf10387fe118f: Pull complete\n27c5038ca83d: Pull complete\n9b07143685fe: Pull complete\ndf0d1c7ad82c: Pull complete\n765d399aed40: Pull complete\naba10ec7dfaa: Pull complete\nDigest: sha256:56bc2821992c5b7820e258d7d9f43f4593ad64bda0464c09ff381a9fc68ba504\nStatus: Downloaded newer image for ghcr.io/homarr-labs/dashboard-icons:latest\nghcr.io/homarr-labs/dashboard-icons:latest\n",
+        "runStdout": "bea334086653eb12993d75081622d02f918132980b247aea58681235cd8f66ed",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.6,
+          "attempts": 2
+        },
+        "memUsage": "144.4MiB / 7.747GiB",
+        "memBytes": 151414374
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-dashboard-icons-te1wjk",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 63963,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en\" data-web-release=\"a3b1928ca23eb004d33577c7473474aeb0d58bef-46954085407-1\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=5, user-scalable=yes, viewport-fit=cover\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/21w4i_n02j6gg.css\" data-precedence=\"next\"/><link rel=\"stylesheet\" href=\"/_",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_next/static/chunks/1o2__4ec6p6h6.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html><html lang=\"en\" data-web-release=\"a3b1928ca23eb004d33577c7473474aeb0d58bef-46954085407-1\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=5, user-scalable=yes, viewport-fit=cover\"/><link rel=\"stylesheet\" h"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 144.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 151414374,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

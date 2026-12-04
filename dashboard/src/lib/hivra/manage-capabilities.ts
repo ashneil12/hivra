@@ -11,13 +11,16 @@
 // permissions, tools and CLI version) is still detected by the page.
 
 import { getAgent as catalogAgent } from "@/lib/hivra/agent-catalog";
+import { isCatalogAppId } from "@/lib/hivra/catalog-manifests/ids";
+import { IMPORTABLE_TYPES } from "@/lib/hivra/agent-import";
+import { isComputerMissingOnHostRow } from "@/lib/hivra/computer-usage-contract";
 import { getComputerTemplate } from "@/lib/hivra/computer-catalog";
 import {
   COMPUTER_PLACEMENT_LABEL,
   computerPlacementFor,
 } from "@/lib/agent-computers/agent-surfaces";
-import { AGENT_CLI_VERSIONS } from "@/lib/infrastructure/portable-provisioner-contract";
 import {
+  errorKeepsComputer,
   folderRecoveryEligible,
   hasOwnershipBinding,
   isPreparedProfile,
@@ -44,12 +47,14 @@ export type { ManageCapabilities } from "@/lib/hivra/manage-sections";
 export interface ManageCapabilitiesRow extends LifecycleSupportRow {
   id?: unknown;
   name?: unknown;
+  error?: unknown;
   cpu?: unknown;
   ram?: unknown;
   ip?: unknown;
   vmid?: unknown;
   created_at?: unknown;
   provisioned_at?: unknown;
+  gvisor_claude_terminal_image?: unknown;
 }
 
 export interface ManageCapabilitiesContext {
@@ -113,10 +118,22 @@ function powerCaps(row: ManageCapabilitiesRow, variant: ManageVariant, ctx: Mana
     const cap = unavailable("prepared_mismatch", "This prepared computer no longer matches the setup Hivra has on record, so its power controls are off. Contact support.");
     return { start: cap, stop: cap, restart: cap, forceStop: cap, forceRestart: cap };
   }
+  // The host reported this computer gone: no power control can reach it.
+  if (isComputerMissingOnHostRow(row)) {
+    const cap = blocked("missing_on_host", "This computer no longer exists on its host. Remove it from Hivra.");
+    return { start: cap, stop: cap, restart: cap, forceStop: cap, forceRestart: cap };
+  }
   const busy = operationInProgress(row);
   const stopped = row.status === "stopped";
+  const errored = row.status === "error";
   const start = busy ? blocked("operation_in_progress", WAIT)
-    : stopped ? available : blocked("already_on", "This computer is already on.");
+    : stopped ? available
+      : errored && (variant === "ubuntu-proxmox" || variant === "chat-agent" || variant === "dashboard-agent")
+        ? (errorKeepsComputer(row)
+          ? available
+          : blocked("never_set_up", "This computer never finished setting up, so there is nothing to start. Delete it, then launch it again."))
+      : errored ? blocked("needs_check", "This computer reported an error. Check it before you start it.")
+        : blocked("already_on", "This computer is already on.");
   const stop = busy ? blocked("operation_in_progress", WAIT)
     : stopped ? blocked("already_stopped", "This computer is already stopped.") : available;
   const restartCap = busy ? blocked("operation_in_progress", WAIT)
@@ -161,14 +178,16 @@ function usageCap(row: ManageCapabilitiesRow, variant: ManageVariant, ctx: Manag
   return available;
 }
 
+/** Prepared and Windows computers can't change size: say so in plain words, with the real size. */
+const FIXED_SIZE_SENTENCE = (row: ManageCapabilitiesRow) =>
+  `This computer has a fixed size (${amount(row.cpu)} CPU, ${amount(row.ram)} GB). For a different size, launch a new one.`;
+
 function resizeCap(row: ManageCapabilitiesRow, variant: ManageVariant): ManageCapabilities["resize"] {
   switch (variant) {
-    case "prepared": {
-      const name = getComputerTemplate(String(row.computer_profile))?.name ?? "prepared";
-      return { kind: "fixed", cap: unavailable("prepared_fixed", `This ${name} preview has a fixed size of ${sizeOf(row)}. Hivra can't resize prepared computers yet.`) };
-    }
+    case "prepared":
+      return { kind: "fixed", cap: unavailable("prepared_fixed", FIXED_SIZE_SENTENCE(row)) };
     case "windows-my-server":
-      return { kind: "fixed", cap: unavailable("windows_fixed", `This Windows computer uses ${sizeOf(row)}. Hivra can't resize Windows computers yet.`) };
+      return { kind: "fixed", cap: unavailable("windows_fixed", FIXED_SIZE_SENTENCE(row)) };
     case "digitalocean":
       return { kind: "fixed", cap: unavailable("digitalocean_fixed", `DigitalOcean set this session's size (${sizeOf(row)}) when it was created, and it can't be changed.`) };
     case "my-cloud":
@@ -233,12 +252,23 @@ function privateNetworkCap(row: ManageCapabilitiesRow, isComputer: boolean): Man
 }
 
 function connectionServiceCap(row: ManageCapabilitiesRow, variant: ManageVariant): ManageCap | null {
-  if (variant === "linux-sandbox" || variant === "digitalocean") return null;
-  if (variant === "windows-my-server") return unavailable("windows_my_server", "Hivra can't update Windows computers on your own server yet.");
+  // These run no Hivra connection service, so there is none to update; Updates
+  // says how their own software is updated instead (selfUpdateFor).
+  if (variant === "digitalocean" || variant === "windows-my-server" || variant === "prepared") return null;
+  // A Linux Sandbox's Update is its adapter's: the sandbox recreated on the
+  // current image, running or stopped as it was, /workspace kept.
+  if (variant === "linux-sandbox") {
+    if (row.gvisor_claude_terminal_image) return null;
+    if (operationInProgress(row)) return blocked("operation_in_progress", WAIT);
+    if (row.status !== "running" && row.status !== "stopped") return blocked("not_ready", "Wait until this sandbox is running or stopped.");
+    return available;
+  }
   switch (runtimeUpdateRefusal(row)) {
-    case "deepseek": return unavailable("deepseek", "DeepSeek computers can't update their connection service here yet.");
-    case "prepared": return unavailable("prepared", "Hivra can't update prepared Windows and Omarchy computers yet.");
-    case "my-cloud": return unavailable("my_cloud", "Hivra can't update the connection service on My cloud computers yet.");
+    // An Omarchy or Windows profile anywhere else still runs no connection service.
+    case "prepared": return null;
+    case "my-cloud": return unavailable("my_cloud", row.type === "deepseek-harness"
+      ? "Hivra can't update DeepSeek on My cloud computers yet."
+      : "Hivra can't update the desktop's connection service on My cloud computers yet.");
     default: break;
   }
   if (operationInProgress(row)) return blocked("operation_in_progress", WAIT);
@@ -246,11 +276,57 @@ function connectionServiceCap(row: ManageCapabilitiesRow, variant: ManageVariant
   return available;
 }
 
+const OMARCHY_SELF_UPDATE = "Omarchy updates come straight from Omarchy. Open the Omarchy menu on the desktop and choose Update, then Omarchy. You have admin (sudo) on this computer, so it won't ask for a password. Every Omarchy 4 release works here; a new major version needs Hivra to check it first.";
+const OMARCHY_DESKTOP_UPDATE = "Hivra's desktop connection updates itself: when Hivra releases a new one, it is installed the next time you open Desktop.";
+const WINDOWS_SELF_UPDATE = "Windows keeps itself up to date with Windows Update. To check now, open Settings, then Windows Update, on the desktop.";
+// Hivra can't open a Windows computer on the owner's own server yet, so its
+// owner reaches Windows Update through that server's console.
+const WINDOWS_MY_SERVER_SELF_UPDATE = "Windows keeps itself up to date with Windows Update. To check now, open Settings, then Windows Update, from your server's own console.";
+const WINDOWS_DESKTOP_UPDATE = "Hivra connects to Windows from outside it, so there's nothing of Hivra's inside Windows to update. When Windows renews its remote desktop certificate, opening Desktop checks the computer again and reconnects.";
+const DIGITALOCEAN_UPDATE = "DigitalOcean runs this session's agent software, so there's nothing for Hivra or you to update in it.";
+const SANDBOX_UPDATE = "This Linux Sandbox runs a fixed, read-only system image, and only its workspace folder changes. Update recreates it on Hivra's current image and keeps your workspace; anything running in it stops.";
+
+/** How the computer's own software is updated where no connection service runs. */
+function selfUpdateFor(row: ManageCapabilitiesRow, variant: ManageVariant): ManageCapabilities["selfUpdate"] {
+  if (variant === "prepared" && row.computer_profile === "omarchy") {
+    return { lines: [OMARCHY_SELF_UPDATE, OMARCHY_DESKTOP_UPDATE], openDesktop: true };
+  }
+  if (variant === "prepared" && row.computer_profile === "windows") {
+    return { lines: [WINDOWS_SELF_UPDATE, WINDOWS_DESKTOP_UPDATE], openDesktop: true };
+  }
+  if (variant === "windows-my-server") return { lines: [WINDOWS_MY_SERVER_SELF_UPDATE], openDesktop: false };
+  if (variant === "digitalocean") return { lines: [DIGITALOCEAN_UPDATE], openDesktop: false };
+  if (variant === "linux-sandbox" && !row.gvisor_claude_terminal_image) return { lines: [SANDBOX_UPDATE], openDesktop: false };
+  return null;
+}
+
+/**
+ * Whether Hivra moves this agent's own software to its tested version: a
+ * Proxmox computer, or a My cloud agent (whose variant is my-cloud-agent
+ * whatever its kind). A My cloud desktop or DeepSeek computer is not one.
+ */
+function softwareUpdatesHere(row: ManageCapabilitiesRow, variant: ManageVariant, proxmoxVariant: ManageVariant): boolean {
+  if (row.computer_substrate === "provider-vm") return variant === "my-cloud-agent" && row.computer_profile == null;
+  if (variant !== proxmoxVariant) return false;
+  return row.computer_substrate == null || row.computer_substrate === "proxmox-kvm";
+}
+
 function agentCliFor(row: ManageCapabilitiesRow, variant: ManageVariant): ManageCapabilities["agentCli"] {
-  if (variant !== "chat-agent") return null;
-  if (row.computer_substrate != null && row.computer_substrate !== "proxmox-kvm") return null;
-  if (row.type === "claude-code") return { name: "claude-code", vetted: AGENT_CLI_VERSIONS["claude-code"] };
-  if (row.type === "codex") return { name: "codex", vetted: AGENT_CLI_VERSIONS.codex };
+  if (!softwareUpdatesHere(row, variant, "chat-agent")) return null;
+  // Hivra pins no CLI version: the owner updates to the vendor's newest release.
+  if (row.type === "claude-code") return { name: "claude-code", vetted: null };
+  if (row.type === "codex") return { name: "codex", vetted: null };
+  return null;
+}
+
+function agentAppFor(row: ManageCapabilitiesRow, variant: ManageVariant): ManageCapabilities["agentApp"] {
+  if (!softwareUpdatesHere(row, variant, "dashboard-agent") && !softwareUpdatesHere(row, variant, "chat-agent")) return null;
+  // Hivra pins no app version: every update goes to upstream's newest release.
+  if (row.type === "aeon" || row.type === "openclaw" || row.type === "agent-zero"
+    || row.type === "hermes" || row.type === "openbot" || row.type === "nuphos"
+    || isCatalogAppId(row.type)) {
+    return { name: row.type, vetted: null };
+  }
   return null;
 }
 
@@ -258,6 +334,9 @@ function agentCliFor(row: ManageCapabilitiesRow, variant: ManageVariant): Manage
 function hasModelSection(row: ManageCapabilitiesRow, variant: ManageVariant): boolean {
   if (variant !== "chat-agent" && variant !== "dashboard-agent" && variant !== "my-cloud-agent") return false;
   const def = catalogAgent(String(row.type));
+  // DeepSeek Harness gets its model at launch; changing it afterwards from
+  // Manage has no delivery path yet.
+  if (def?.id === "deepseek-harness") return false;
   return Boolean(def && (def.cliKind === "claude" || def.cliKind === "codex" || def.browser || def.llm?.providers.includes("venice")));
 }
 
@@ -320,7 +399,9 @@ export function manageCapabilitiesFor(row: ManageCapabilitiesRow, ctx: ManageCap
   const folderRecovery = folderRecoveryCap(row, variant);
   const privateNetwork = privateNetworkCap(row, isComputer);
   const connectionServiceUpdate = connectionServiceCap(row, variant);
+  const selfUpdate = selfUpdateFor(row, variant);
   const agentCli = agentCliFor(row, variant);
+  const agentApp = agentAppFor(row, variant);
   const attachAgents = isComputer && variant === "ubuntu-proxmox" && ctx.attachAgents === true;
   const kind = isComputer ? "computer" : "agent";
 
@@ -346,7 +427,7 @@ export function manageCapabilitiesFor(row: ManageCapabilitiesRow, ctx: ManageCap
     resources: true,
     recovery: capShown(restorePoints) || capShown(folderRecovery),
     network: capShown(privateNetwork),
-    updates: capShown(connectionServiceUpdate) || agentCli !== null,
+    updates: capShown(connectionServiceUpdate) || agentCli !== null || agentApp !== null || selfUpdate !== null,
     command: variant === "linux-sandbox",
     advanced: true,
   };
@@ -366,12 +447,21 @@ export function manageCapabilitiesFor(row: ManageCapabilitiesRow, ctx: ManageCap
     folderRecovery,
     privateNetwork,
     connectionServiceUpdate,
+    selfUpdate,
     agentCli,
+    agentApp,
     attachAgents,
     // Every agent is told about its computer; a computer on its own is not.
     contract: kind === "agent",
     export: kind === "agent" && variant !== "digitalocean"
       ? row.status === "running" ? available : blocked("not_running", "Start this agent to export its data.")
+      : null,
+    // Moving the owner's existing agent onto the box needs a running box and a
+    // kind whose runtime knows what to restore (claude/codex/openclaw dotdirs,
+    // Agent Zero's /a0/usr). The box itself reports "unsupported" on older
+    // runtimes, which the panel passes through.
+    agentImport: kind === "agent" && variant !== "digitalocean" && IMPORTABLE_TYPES.has(String(row.type))
+      ? row.status === "running" ? available : blocked("not_running", "Start this agent to move data onto it.")
       : null,
     // Deleting is always possible, including while a computer is being set up.
     destroy: { cap: available, extraWarning: row.computer_substrate === "provider-vm" ? "provider-resources" : null },

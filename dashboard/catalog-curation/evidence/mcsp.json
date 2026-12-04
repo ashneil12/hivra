@@ -1,0 +1,150 @@
+{
+  "slug": "mcsp",
+  "checkedAt": "2026-12-03T00:05:52.429Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "SMNETSTUDIO/MCSP is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "SMNETSTUDIO/MCSP",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/smnetstudio/mcsp:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/smnetstudio/mcsp:latest",
+        "digest": "sha256:7daf1053a074aa02884632c451b2bf45b925ef94c3fe4486b6eb77495a62c914",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4.2s",
+      "evidence": {
+        "container": "hivra-verify-mcsp-a83n2p",
+        "hostPort": 4066,
+        "image": "ghcr.io/smnetstudio/mcsp:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-mcsp-a83n2p",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:4066:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-mcsp-a83n2p-mcsp-data:/app/data",
+          "-v",
+          "hivra-verify-mcsp-a83n2p-mcsp-instances:/app/instances",
+          "-v",
+          "hivra-verify-mcsp-a83n2p-mcsp-backups:/app/backups",
+          "-v",
+          "hivra-verify-mcsp-a83n2p-mcsp-bin:/app/bin",
+          "-v",
+          "hivra-verify-mcsp-a83n2p-mcsp-logs:/app/logs",
+          "ghcr.io/smnetstudio/mcsp:latest"
+        ],
+        "pullStdout": "oad complete\na8ac7f6c67ab: Pull complete\ncea7eb9bbe80: Pull complete\n51c53f95c2ca: Pull complete\n3cddab114eda: Pull complete\n0282d618b52c: Pull complete\n46a4e364d660: Pull complete\n5871e30e1816: Pull complete\n9b78f617c306: Pull complete\neb595b8b260a: Pull complete\n0f96d43bc1a0: Pull complete\nec955a1f9006: Pull complete\nDigest: sha256:7daf1053a074aa02884632c451b2bf45b925ef94c3fe4486b6eb77495a62c914\nStatus: Downloaded newer image for ghcr.io/smnetstudio/mcsp:latest\nghcr.io/smnetstudio/mcsp:latest\n",
+        "runStdout": "ec7173bd88e4c820c187239437caf2f3e53929340a0f8da7f4a8a5dbd355c466",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4.2,
+          "attempts": 3
+        },
+        "memUsage": "42.71MiB / 7.747GiB",
+        "memBytes": 44784681
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-mcsp-a83n2p",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /login",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 49642,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/login"
+          },
+          {
+            "hop": 2,
+            "path": "/login",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/login",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>\n  <meta charset=\"UTF-8\" />\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n  <title>登录 — MCSP</title>\n  <script>\n    (function () {\n      try {\n        var a = JSON.parse(localStorage.getItem('mcsp_appearance') || '{}');\n        var t = a.theme || 'dark';\n        if (t === 'auto') t = matchMedia('(prefers-color-scheme: light)').",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/style.css",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot POST /login</pre>\n</body>\n</html>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 42.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 44784681,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

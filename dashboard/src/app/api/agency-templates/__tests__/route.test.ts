@@ -49,4 +49,27 @@ describe("GET /api/agency-templates", () => {
     // and the user would be permanently locked out.
     expect(mockReadFile).toHaveBeenCalledTimes(2);
   });
+
+  it("supports ?summary=true, ?id=<id>, 404, and sets Cache-Control headers", async () => {
+    mockReadFile.mockResolvedValue(JSON.stringify([]));
+
+    const { GET } = await import("../route");
+
+    const summaryRes = await GET(new Request("https://hivra.cloud/api/agency-templates?summary=true"));
+    expect(summaryRes.status).toBe(200);
+    expect(summaryRes.headers.get("Cache-Control")).toContain("max-age=3600");
+    const summaryJson = await summaryRes.json();
+    const summaryAres = summaryJson.data.find((t: { id: string }) => t.id === "ares-mbl");
+    expect(summaryAres).toBeDefined();
+    expect(summaryAres.prompt).toBe("");
+
+    const detailRes = await GET(new Request("https://hivra.cloud/api/agency-templates?id=ares-mbl"));
+    expect(detailRes.status).toBe(200);
+    const detailJson = await detailRes.json();
+    expect(detailJson.data.prompt.length).toBeGreaterThan(20);
+
+    const missingRes = await GET(new Request("https://hivra.cloud/api/agency-templates?id=does-not-exist"));
+    expect(missingRes.status).toBe(404);
+    expect(mockReadFile).toHaveBeenCalledTimes(1);
+  });
 });

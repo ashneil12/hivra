@@ -2,7 +2,7 @@ import {
   getPersonaSoulPrompt,
   resolvePersonaSoulFromSystemPrompt,
 } from "@/lib/persona-souls-accessor";
-import { buildHermesWelcomeSystemPrompt } from "@/lib/welcome-personalization";
+import { buildHermesWelcomeSystemPrompt } from "@/lib/welcome-system-prompt";
 
 // resolvePersonaSoulFromSystemPrompt is the seam that lets provisioning seed a
 // persona's authored soul into the box's SOUL.md from nothing but the

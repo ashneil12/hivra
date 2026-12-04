@@ -13,19 +13,19 @@ import {
 import { buildInstanceLifecyclePatch } from "@/lib/instance-lifecycle";
 import { reportOpsEvent } from "@/lib/ops-events";
 
+import { NOT_HOLDER_SEAT_FILTER } from "@/lib/hivra/seat-funding";
+import { runByHostWithConcurrency } from "@/lib/recovery/host-concurrency";
+
 const LOG_SOURCE = "inactivity-sweep";
 
 const FREE_TIER_VALUES = ["credit_base"] as const;
-// $HERMES token holders were promised a 30-day idle grace. They sat in
-// FREE_TIER_VALUES and were swept at 4 days like any free box, which is how the
-// token_base cohort got paused -> reclaimed -> cold-archived down to zero active
-// instances. They get their own tier group and their own threshold.
-const TOKEN_TIER_VALUES = ["token_base"] as const;
 const PAID_TIER_VALUES = ["operator", "fleet", "command"] as const;
 
 const FREE_TIER_IDLE_DAYS_DEFAULT = 4;
-const TOKEN_TIER_IDLE_DAYS_DEFAULT = 30;
 const SWEEP_BATCH_LIMIT = 50;
+// Page size of the instance_usage_snapshots read (PostgREST's per-request cap).
+const AGENT_USAGE_PAGE_SIZE = 1000;
+const AGENT_USAGE_MAX_PAGES = 20;
 
 // How stale the agent-side probe may be before we declare activity UNKNOWN.
 // harvest-agent-usage runs hourly; 36h tolerates a long-but-recoverable harvest
@@ -52,8 +52,8 @@ type SweepCandidate = {
 };
 
 // One DB scan per distinct idle window. Grouping by cutoff (rather than one wide
-// scan) keeps SWEEP_BATCH_LIMIT meaningful per tier — a 30-day token window and a
-// 4-day free window cannot starve each other's batch.
+// scan) keeps SWEEP_BATCH_LIMIT meaningful per tier — an opted-in paid window and
+// the 4-day free window cannot starve each other's batch.
 type TierGroup = {
   tiers: readonly string[];
   idleDays: number;
@@ -79,7 +79,6 @@ export type InactivitySweepSummary = {
   // idle, and dashboard silence means nothing for a channel user.
   channelGuarded: number;
   freeIdleDays: number;
-  tokenIdleDays: number;
   /** null = paid tiers exempt from the sweep (the default). */
   paidIdleDays: number | null;
   enabled: boolean;
@@ -219,7 +218,7 @@ function isConfirmedDormant(candidate: SweepCandidate, cutoffIso: string): boole
 // Returns instanceId -> newest stat_date with sessions>0, so each candidate can be
 // judged against ITS OWN cutoff. (Querying once against the widest window and
 // treating every hit as "active" would spare a 4-day free box on a session it ran
-// 29 days ago, once token_base widened the window to 30 days.)
+// weeks ago, inside a wider opted-in paid window.)
 //
 // Note this signal keys on the day a session STARTED, so it cannot see a long-lived
 // Telegram thread opened before the window and used inside it. last_agent_activity_at
@@ -242,29 +241,44 @@ async function fetchLatestAgentUsageByInstance(
   // agent that ran any session on the cutoff day still counts as active.
   const cutoffDay = earliestCutoffIso.slice(0, 10);
 
-  const { data, error } = await supabase
-    .from("instance_usage_snapshots")
-    .select("instance_id, stat_date")
-    .in("instance_id", instanceIds)
-    .gt("sessions", 0)
-    .gte("stat_date", cutoffDay);
-
-  if (error) {
-    return { ok: false, error: error.message };
-  }
-
+  // PostgREST answers at most 1000 rows per request. A silently truncated read
+  // would drop some instances' recent sessions and read them as idle, so page
+  // through every match and fail closed if the result is somehow still growing.
   const latestByInstance = new Map<string, string>();
-  for (const row of (data ?? []) as Array<{
-    instance_id: string;
-    stat_date: string;
-  }>) {
-    const current = latestByInstance.get(row.instance_id);
-    // stat_date is a zero-padded ISO calendar day, so lexicographic max == newest.
-    if (!current || row.stat_date > current) {
-      latestByInstance.set(row.instance_id, row.stat_date);
+  for (let page = 0; ; page += 1) {
+    if (page >= AGENT_USAGE_MAX_PAGES) {
+      return { ok: false, error: "instance_usage_snapshots returned more pages than the sweep reads" };
     }
+    const from = page * AGENT_USAGE_PAGE_SIZE;
+    const { data, error } = await supabase
+      .from("instance_usage_snapshots")
+      .select("instance_id, stat_date")
+      .in("instance_id", instanceIds)
+      .gt("sessions", 0)
+      .gte("stat_date", cutoffDay)
+      // (instance_id, stat_date) is the table's primary key, so this order is
+      // total and consecutive pages cannot overlap or skip rows.
+      .order("instance_id", { ascending: true })
+      .order("stat_date", { ascending: true })
+      .range(from, from + AGENT_USAGE_PAGE_SIZE - 1);
+
+    if (error) {
+      return { ok: false, error: error.message };
+    }
+
+    const rows = (data ?? []) as Array<{
+      instance_id: string;
+      stat_date: string;
+    }>;
+    for (const row of rows) {
+      const current = latestByInstance.get(row.instance_id);
+      // stat_date is a zero-padded ISO calendar day, so lexicographic max == newest.
+      if (!current || row.stat_date > current) {
+        latestByInstance.set(row.instance_id, row.stat_date);
+      }
+    }
+    if (rows.length < AGENT_USAGE_PAGE_SIZE) return { ok: true, latestByInstance };
   }
-  return { ok: true, latestByInstance };
 }
 
 // Instances whose owner has wired up a messaging channel (Telegram today, Discord
@@ -338,10 +352,14 @@ async function fetchSweepCandidates(
     )
     .eq("lifecycle_state", "active")
     .in("resource_tier", Array.from(tiers))
+    .or(NOT_HOLDER_SEAT_FILTER)
     .lt("last_activity_at", cutoffIso)
+    .is("deleted_at", null)
     .or(
       `last_agent_activity_at.is.null,last_agent_activity_at.lt.${cutoffIso}`
     )
+    .order("last_agent_probe_at", { ascending: false, nullsFirst: false })
+    .order("last_activity_at", { ascending: true })
     .limit(SWEEP_BATCH_LIMIT);
 
   if (error) {
@@ -370,7 +388,7 @@ async function pauseInstance(
   const { data: current, error: recheckError } = await supabase
     .from("hermes_instances")
     .select(
-      "lifecycle_state, last_activity_at, last_agent_activity_at, last_agent_probe_at"
+      "lifecycle_state, last_activity_at, last_agent_activity_at, last_agent_probe_at, seat_funding"
     )
     .eq("id", candidate.id)
     .maybeSingle();
@@ -382,6 +400,7 @@ async function pauseInstance(
   if (
     !current ||
     current.lifecycle_state !== "active" ||
+    current.seat_funding === "holder" ||
     (current.last_activity_at &&
       new Date(current.last_activity_at).getTime() >= cutoffMs) ||
     // A Telegram/Discord message landing mid-batch is a resume too. The harvester
@@ -559,10 +578,6 @@ export async function runInactivitySweep(
     "HERMES_INACTIVITY_FREE_DAYS",
     FREE_TIER_IDLE_DAYS_DEFAULT
   );
-  const tokenIdleDays = readPositiveIntEnv(
-    "HERMES_INACTIVITY_TOKEN_DAYS",
-    TOKEN_TIER_IDLE_DAYS_DEFAULT
-  );
   const paidIdleDays = readPaidIdleDays();
 
   if (!isSweepEnabled()) {
@@ -581,7 +596,6 @@ export async function runInactivitySweep(
       activityUnknown: 0,
       channelGuarded: 0,
       freeIdleDays,
-      tokenIdleDays,
       paidIdleDays,
       enabled: false,
       timedOut: false,
@@ -596,19 +610,13 @@ export async function runInactivitySweep(
   const cutoffFor = (idleDays: number): string =>
     new Date(nowMs - idleDays * 24 * 60 * 60 * 1000).toISOString();
 
-  // One group per distinct idle window. token_base gets a 30-day grace (the promise
-  // made to $HERMES holders); credit_base keeps 4 days; paid tiers stay exempt
-  // unless HERMES_INACTIVITY_PAID_DAYS opts them in.
+  // One group per distinct idle window. credit_base keeps 4 days; paid tiers stay
+  // exempt unless HERMES_INACTIVITY_PAID_DAYS opts them in.
   const tierGroups: TierGroup[] = [
     {
       tiers: FREE_TIER_VALUES,
       idleDays: freeIdleDays,
       cutoffIso: cutoffFor(freeIdleDays),
-    },
-    {
-      tiers: TOKEN_TIER_VALUES,
-      idleDays: tokenIdleDays,
-      cutoffIso: cutoffFor(tokenIdleDays),
     },
     ...(paidIdleDays === null
       ? []
@@ -626,8 +634,8 @@ export async function runInactivitySweep(
   );
 
   // idleDays rides along purely so the logs say which window a box was judged
-  // against — the only way to confirm in prod that a token_base row was measured
-  // on 30 days and not the 4-day free window.
+  // against — the only way to confirm in prod that a row was measured on its own
+  // tier's window.
   const taggedCandidates = tierGroups.flatMap((group, index) =>
     groupCandidates[index].map((candidate) => ({
       candidate,
@@ -700,7 +708,6 @@ export async function runInactivitySweep(
       activityUnknown: 0,
       channelGuarded: 0,
       freeIdleDays,
-      tokenIdleDays,
       paidIdleDays,
       enabled: true,
       timedOut: false,
@@ -716,187 +723,119 @@ export async function runInactivitySweep(
 
   const latestAgentUsage = agentUsage.latestByInstance;
   const channelConnectedIds = channelConnected.ids;
-  let timedOut = false;
-
-  for (const { candidate, cutoffIso, idleDays } of taggedCandidates) {
+  const toPause: typeof taggedCandidates = [];
+  for (const entry of taggedCandidates) {
+    const { candidate, cutoffIso } = entry;
     if (!isConfirmedDormant(candidate, cutoffIso)) {
       skipped += 1;
       log.info("inactivity sweep skipped recently touched instance", {
-        source: LOG_SOURCE,
-        instanceId: candidate.id,
-        userId: candidate.user_id,
-        resourceTier: candidate.resource_tier,
-        proxmoxNode: candidate.proxmox_node,
-        lastActivityAt: candidate.last_activity_at,
-        lastAgentActivityAt: candidate.last_agent_activity_at,
-        createdAt: candidate.created_at,
-        lastLifecycleTransitionAt: candidate.last_lifecycle_transition_at,
-        cutoffIso,
+        source: LOG_SOURCE, instanceId: candidate.id, userId: candidate.user_id,
+        resourceTier: candidate.resource_tier, proxmoxNode: candidate.proxmox_node,
+        lastActivityAt: candidate.last_activity_at, lastAgentActivityAt: candidate.last_agent_activity_at,
+        createdAt: candidate.created_at, lastLifecycleTransitionAt: candidate.last_lifecycle_transition_at, cutoffIso,
       });
       continue;
     }
-
-    // FAIL-SAFE, ahead of every other gate: if we cannot establish what this agent
-    // has been doing, we do not touch it. A missing probe (harvester has never
-    // reached this box) and a stale probe (harvester has been broken) are both
-    // UNKNOWN, and unknown is not idle. This is the invariant that would have
-    // prevented the cold-archiving of agents whose owners were talking to them
-    // over Telegram the whole time.
     if (!hasFreshAgentProbe(candidate.last_agent_probe_at, nowMs, probeMaxAgeMs)) {
       activityUnknown += 1;
       log.info("inactivity sweep spared instance with UNKNOWN agent activity", {
-        source: LOG_SOURCE,
-        instanceId: candidate.id,
-        userId: candidate.user_id,
-        resourceTier: candidate.resource_tier,
-        proxmoxNode: candidate.proxmox_node,
-        lastActivityAt: candidate.last_activity_at,
-        lastAgentProbeAt: candidate.last_agent_probe_at,
-        probeMaxAgeMs,
-        cutoffIso,
-        reason: candidate.last_agent_probe_at ? "probe_stale" : "never_probed",
+        source: LOG_SOURCE, instanceId: candidate.id, userId: candidate.user_id,
+        resourceTier: candidate.resource_tier, proxmoxNode: candidate.proxmox_node,
+        lastActivityAt: candidate.last_activity_at, lastAgentProbeAt: candidate.last_agent_probe_at,
+        probeMaxAgeMs, cutoffIso, reason: candidate.last_agent_probe_at ? "probe_stale" : "never_probed",
       });
       continue;
     }
-
-    // stat_date is a UTC calendar day; compare against the cutoff's own day so an
-    // agent that ran any session on the cutoff day still counts as active.
     const latestUsageDay = latestAgentUsage.get(candidate.id);
     if (latestUsageDay && latestUsageDay >= cutoffIso.slice(0, 10)) {
       agentActive += 1;
       log.info("inactivity sweep spared agent-side-active instance", {
-        source: LOG_SOURCE,
-        instanceId: candidate.id,
-        userId: candidate.user_id,
-        resourceTier: candidate.resource_tier,
-        proxmoxNode: candidate.proxmox_node,
-        lastActivityAt: candidate.last_activity_at,
-        latestUsageDay,
-        cutoffIso,
+        source: LOG_SOURCE, instanceId: candidate.id, userId: candidate.user_id,
+        resourceTier: candidate.resource_tier, proxmoxNode: candidate.proxmox_node,
+        lastActivityAt: candidate.last_activity_at, latestUsageDay, cutoffIso,
         signal: "instance_usage_snapshots.sessions",
       });
       continue;
     }
-
-    // The owner wired this agent to a messaging channel but the harvester has never
-    // seen it exchange a non-cron message. We have a fresh probe, so the box is
-    // reachable — but a channel user generates no dashboard activity by definition,
-    // and an empty message watermark means we have no idea whether they are using
-    // it. Spare them. The cost is one idle VM; the cost of being wrong is deleting
-    // a working agent.
     if (channelConnectedIds.has(candidate.id) && !candidate.last_agent_activity_at) {
       channelGuarded += 1;
       log.info("inactivity sweep spared channel-connected instance", {
-        source: LOG_SOURCE,
-        instanceId: candidate.id,
-        userId: candidate.user_id,
-        resourceTier: candidate.resource_tier,
-        proxmoxNode: candidate.proxmox_node,
-        lastActivityAt: candidate.last_activity_at,
-        cutoffIso,
-        signal: "channel_connections",
+        source: LOG_SOURCE, instanceId: candidate.id, userId: candidate.user_id,
+        resourceTier: candidate.resource_tier, proxmoxNode: candidate.proxmox_node,
+        lastActivityAt: candidate.last_activity_at, cutoffIso, signal: "channel_connections",
       });
       continue;
     }
-
-    // Wall-clock budget gate — placed right before the SSH-bound pause so the
-    // cheap, no-I/O filtering above (dormancy + agent-active) still runs for the
-    // whole batch. Once the budget is spent we stop starting NEW pauses: the
-    // remaining confirmed-dormant candidates are left lifecycle_state='active'
-    // (untouched) and re-selected next tick. Same VMs, just spread across runs.
-    if (deadline !== null && clock() >= deadline) {
-      timedOut = true;
-      log.warn("inactivity sweep hit time budget; remaining candidates deferred to next tick", {
-        source: LOG_SOURCE,
-        failureType: "inactivity_sweep_budget_exhausted",
-        swept,
-        failed,
-        skipped,
-        vmMissing,
-      });
-      break;
-    }
-
-    try {
-      const outcome = await pauseInstance(candidate, cutoffIso, {
-        nowMs,
-        maxAgeMs: probeMaxAgeMs,
-      });
-      if (outcome === "paused") {
-        swept += 1;
-        log.info("inactivity sweep paused instance", {
-          source: LOG_SOURCE,
-          instanceId: candidate.id,
-          userId: candidate.user_id,
-          resourceTier: candidate.resource_tier,
-          proxmoxNode: candidate.proxmox_node,
-          lastActivityAt: candidate.last_activity_at,
-          lastAgentActivityAt: candidate.last_agent_activity_at,
-          idleDays,
-          cutoffIso,
-        });
-      } else if (outcome === "activity_unknown") {
-        // The pre-shutdown re-read found the probe had gone stale since selection.
-        activityUnknown += 1;
-        log.warn(
-          "inactivity sweep aborted pause — agent activity became UNKNOWN since selection",
-          {
-            source: LOG_SOURCE,
-            instanceId: candidate.id,
-            userId: candidate.user_id,
-            resourceTier: candidate.resource_tier,
-            reason: "probe_stale_at_pause_time",
-          }
-        );
-      } else if (outcome === "raced") {
-        skipped += 1;
-        log.info("inactivity sweep skipped instance — state changed since selection", {
-          source: LOG_SOURCE,
-          instanceId: candidate.id,
-          userId: candidate.user_id,
-          resourceTier: candidate.resource_tier,
-          reason: "resumed_or_active_since_selection",
-        });
-      } else if (outcome === "vm_missing") {
-        vmMissing += 1;
-        log.warn("inactivity sweep found missing VM, marked failed", {
-          source: LOG_SOURCE,
-          failureType: "inactivity_sweep_vm_missing",
-          instanceId: candidate.id,
-          userId: candidate.user_id,
-          resourceTier: candidate.resource_tier,
-          proxmoxNode: candidate.proxmox_node,
-          proxmoxVmid: candidate.proxmox_vmid,
-        });
-      } else {
-        skipped += 1;
-      }
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      failed += 1;
-      log.error("inactivity sweep failed to pause instance", err, {
-        source: LOG_SOURCE,
-        failureType: "inactivity_sweep_pause_failed",
-        instanceId: candidate.id,
-        userId: candidate.user_id,
-        resourceTier: candidate.resource_tier,
-        proxmoxNode: candidate.proxmox_node,
-      });
-      try {
-        await reportOpsEvent({
-          source: LOG_SOURCE,
-          title: "inactivity_sweep_pause_failed",
-          message: "inactivity sweep failed to pause instance",
-          severity: "error",
-          instanceId: candidate.id,
-          userId: candidate.user_id,
-          metadata: { error: message },
-        });
-      } catch {
-        // Ops-event logging is best-effort; never let it derail the sweep.
-      }
-    }
+    toPause.push(entry);
   }
+
+  let timedOut = false;
+  await runByHostWithConcurrency(
+    toPause,
+    ({ candidate }) => candidate.proxmox_node ?? candidate.host_id ?? "__default__",
+    async ({ candidate, cutoffIso, idleDays }) => {
+      if (timedOut) return;
+      if (deadline !== null && clock() >= deadline) {
+        timedOut = true;
+        log.warn("inactivity sweep hit time budget; remaining candidates deferred to next tick", {
+          source: LOG_SOURCE, failureType: "inactivity_sweep_budget_exhausted",
+          swept, failed, skipped, vmMissing,
+        });
+        return;
+      }
+      try {
+        const outcome = await pauseInstance(candidate, cutoffIso, { nowMs, maxAgeMs: probeMaxAgeMs });
+        if (outcome === "paused") {
+          swept += 1;
+          log.info("inactivity sweep paused instance", {
+            source: LOG_SOURCE, instanceId: candidate.id, userId: candidate.user_id,
+            resourceTier: candidate.resource_tier, proxmoxNode: candidate.proxmox_node,
+            lastActivityAt: candidate.last_activity_at, lastAgentActivityAt: candidate.last_agent_activity_at,
+            idleDays, cutoffIso,
+          });
+        } else if (outcome === "activity_unknown") {
+          activityUnknown += 1;
+          log.warn("inactivity sweep aborted pause — agent activity became UNKNOWN since selection", {
+            source: LOG_SOURCE, instanceId: candidate.id, userId: candidate.user_id,
+            resourceTier: candidate.resource_tier, reason: "probe_stale_at_pause_time",
+          });
+        } else if (outcome === "raced") {
+          skipped += 1;
+          log.info("inactivity sweep skipped instance — state changed since selection", {
+            source: LOG_SOURCE, instanceId: candidate.id, userId: candidate.user_id,
+            resourceTier: candidate.resource_tier, reason: "resumed_or_active_since_selection",
+          });
+        } else if (outcome === "vm_missing") {
+          vmMissing += 1;
+          log.warn("inactivity sweep found missing VM, marked failed", {
+            source: LOG_SOURCE, failureType: "inactivity_sweep_vm_missing",
+            instanceId: candidate.id, userId: candidate.user_id, resourceTier: candidate.resource_tier,
+            proxmoxNode: candidate.proxmox_node, proxmoxVmid: candidate.proxmox_vmid,
+          });
+        } else {
+          skipped += 1;
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        failed += 1;
+        log.error("inactivity sweep failed to pause instance", err, {
+          source: LOG_SOURCE, failureType: "inactivity_sweep_pause_failed",
+          instanceId: candidate.id, userId: candidate.user_id,
+          resourceTier: candidate.resource_tier, proxmoxNode: candidate.proxmox_node,
+        });
+        try {
+          await reportOpsEvent({
+            source: LOG_SOURCE, title: "inactivity_sweep_pause_failed",
+            message: "inactivity sweep failed to pause instance", severity: "error",
+            instanceId: candidate.id, userId: candidate.user_id, metadata: { error: message },
+          });
+        } catch {
+          // Ops-event logging is best-effort; never let it derail the sweep.
+        }
+      }
+    },
+    { perHostConcurrency: 2, maxGlobalConcurrency: 8, shouldStop: () => timedOut },
+  );
 
   return {
     scanned: taggedCandidates.length,
@@ -908,7 +847,6 @@ export async function runInactivitySweep(
     activityUnknown,
     channelGuarded,
     freeIdleDays,
-    tokenIdleDays,
     paidIdleDays,
     enabled: true,
     timedOut,

@@ -380,9 +380,10 @@ describe("ops admin exemption (OPS_ADMIN_USER_IDS / OPS_ADMIN_EMAILS)", () => {
 });
 
 describe("hasExistingTokenHolderAccess", () => {
-  function tables(qualifications: unknown[], wallets: unknown[]) {
+  function tables(qualifications: unknown[], wallets: unknown[], cloudQualifications: unknown[] = []) {
     mockFrom.mockImplementation((table: string) => {
       if (table === "token_tier_qualifications") return query({ data: qualifications, error: null });
+      if (table === "cloud_holder_qualifications") return query({ data: cloudQualifications, error: null });
       if (table === "user_wallets") return query({ data: wallets, error: null });
       throw new Error(`unexpected table ${table}`);
     });
@@ -390,6 +391,11 @@ describe("hasExistingTokenHolderAccess", () => {
 
   it("is true for any tier qualification row, whatever its state", async () => {
     tables([{ id: "q1" }], []);
+    await expect(hasExistingTokenHolderAccess("user_a")).resolves.toBe(true);
+  });
+
+  it("is true for an existing Starter/Builder cloud-holder qualification row", async () => {
+    tables([], [], [{ id: "cq1" }]);
     await expect(hasExistingTokenHolderAccess("user_a")).resolves.toBe(true);
   });
 

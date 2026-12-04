@@ -1,0 +1,135 @@
+{
+  "slug": "dash",
+  "checkedAt": "2026-12-01T07:58:19.618Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "bogdanpricop/docker-dash is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "bogdanpricop/docker-dash",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/bogdanpricop/docker-dash:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/bogdanpricop/docker-dash:latest",
+        "digest": "sha256:c70fe2ae9019a04fd097175ef06797d7b7a68444d5ba9ba39e4552a06cad0b36",
+        "platforms": [
+          "linux/amd64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4s",
+      "evidence": {
+        "container": "hivra-verify-dash-0rt7gb",
+        "hostPort": 3570,
+        "image": "ghcr.io/bogdanpricop/docker-dash:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-dash-0rt7gb",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3570:8101",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-dash-0rt7gb-data:/data",
+          "ghcr.io/bogdanpricop/docker-dash:latest"
+        ],
+        "pullStdout": "56dae76cd: Pull complete\nffd5902284dc: Pull complete\n4fc91022b0cb: Pull complete\n2fbb2111d488: Pull complete\ndc5f609bd8f9: Pull complete\n9728cbc0701f: Pull complete\n9fd4f5069d48: Pull complete\n5d556f5896c8: Pull complete\n8ffeff7c83cb: Pull complete\n00f55e5b66dc: Pull complete\n57649428475b: Pull complete\nDigest: sha256:c70fe2ae9019a04fd097175ef06797d7b7a68444d5ba9ba39e4552a06cad0b36\nStatus: Downloaded newer image for ghcr.io/bogdanpricop/docker-dash:latest\nghcr.io/bogdanpricop/docker-dash:latest\n",
+        "runStdout": "d68707b6d7dc981e0332b2770bc8ebb5af18834edaf1b1c7c2e983ff1e197d7c",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4,
+          "attempts": 3
+        },
+        "memUsage": "174.2MiB / 7.652GiB",
+        "memBytes": 182661939
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-dash-0rt7gb",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 63136,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"UTF-8\">\n<meta name=\"dd-build\" content=\"629c823c7fad\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n<meta name=\"description\" content=\"Lightweight Docker management dashboard with vulnerability scanning, Git integration, and agentless multi-host. Self-hosted Portainer alternative. MIT license.\">\n<meta name=\"keywords\" co",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/js/login-reset.js?v=629c823c7fad",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 403,
+          "bodyHead": "{\"error\":\"CSRF token missing or invalid\",\"code\":\"CSRF_FAILURE\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 174.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 182661939,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

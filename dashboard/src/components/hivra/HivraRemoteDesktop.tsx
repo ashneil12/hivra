@@ -7,6 +7,13 @@ import { Loader2, Maximize2, Minimize2, Monitor, RefreshCw, Settings2, ShieldChe
 import styles from "./HivraRemoteDesktop.module.css";
 import { useWorkspaceModalLayer } from "@/components/workspace/WorkspaceModalLayerContext";
 import { clientLog } from "@/lib/client/logger";
+import { useDocumentEvent, useWindowEvent } from "@/hooks/primitives";
+import {
+  armImmediateReturnRecovery,
+  consumeScheduledAttempt,
+  evaluateRecoveryStep,
+  type DesktopConnectionStatus,
+} from "./remote-desktop-recovery-machine";
 
 import { HivraDesktopViewport } from "./HivraDesktopViewport";
 import {
@@ -25,20 +32,7 @@ import {
   type DesktopStreamingMode,
 } from "@/lib/remote-computers/streaming-mode-preference";
 
-type ConnectionState =
-  | "connecting"
-  | "connected"
-  | "disconnected"
-  | "reconnecting"
-  | "unavailable"
-  | "blocked"
-  | "preparing"
-  | "prepare-failed"
-  | "prepare-paused"
-  | "prepare-pending"
-  | "upgrade-required"
-  | "desktop-upgrade-required"
-  | "failed";
+type ConnectionState = DesktopConnectionStatus;
 
 type IssuedSession = {
   id: string;
@@ -227,7 +221,7 @@ function formatDuration(milliseconds: number): string {
 
 function percentileSample(values: readonly BrowserTimingSample[], quantile: number): BrowserTimingSample | null {
   if (values.length === 0) return null;
-  const sorted = [...values].sort((left, right) => left.durationMs - right.durationMs);
+  const sorted = values.toSorted((left, right) => left.durationMs - right.durationMs);
   const index = Math.max(0, Math.ceil(quantile * sorted.length) - 1);
   return sorted[index] ?? null;
 }
@@ -348,6 +342,7 @@ export function HivraRemoteDesktop({
   autoPrepare = false,
   handoffWarmOrigin = null,
   toolbarSlot = null,
+  computerSubstrate = null,
 }: {
   computerId: string;
   name: string;
@@ -357,6 +352,8 @@ export function HivraRemoteDesktop({
   handoffWarmOrigin?: string | null;
   /** Extra controls for the strip, such as the Claude app view switch. */
   toolbarSlot?: ReactNode;
+  /** Computer substrate; hides proxmox-only runtime maintenance controls on provider-vm/non-proxmox substrates. */
+  computerSubstrate?: string | null;
 }) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const fullscreenRef = useRef<HTMLElement | null>(null);
@@ -400,34 +397,24 @@ export function HivraRemoteDesktop({
     streamModeRef.current = preferred;
     setStreamMode(preferred);
   }, [computerId]);
-  useEffect(() => {
-    const changed = () => setIsFullscreen(document.fullscreenElement === fullscreenRef.current);
-    document.addEventListener("fullscreenchange", changed);
-    return () => document.removeEventListener("fullscreenchange", changed);
-  }, []);
-  // Escape only reaches this window while focus is outside the desktop frame;
-  // the strip's Exit full screen button is the dependable way out.
-  useEffect(() => {
-    if (!immersive) return;
-    const exit = (event: KeyboardEvent) => { if (event.key === "Escape") setImmersive(false); };
-    window.addEventListener("keydown", exit);
-    return () => window.removeEventListener("keydown", exit);
-  }, [immersive]);
-  // Taps on the desktop land in its cross-origin frame and never reach this
-  // document, so the settings panel also closes when the window loses focus.
-  useEffect(() => {
-    if (!menuOpen) return;
-    const outside = (event: PointerEvent) => {
+  useDocumentEvent("fullscreenchange", () => {
+    setIsFullscreen(document.fullscreenElement === fullscreenRef.current);
+  });
+  useWindowEvent(
+    "keydown",
+    (event) => {
+      if (event.key === "Escape") setImmersive(false);
+    },
+    immersive
+  );
+  useDocumentEvent(
+    "pointerdown",
+    (event) => {
       if (!menuRef.current?.contains(event.target as Node)) setMenuOpen(false);
-    };
-    const blurred = () => setMenuOpen(false);
-    document.addEventListener("pointerdown", outside);
-    window.addEventListener("blur", blurred);
-    return () => {
-      document.removeEventListener("pointerdown", outside);
-      window.removeEventListener("blur", blurred);
-    };
-  }, [menuOpen]);
+    },
+    menuOpen
+  );
+  useWindowEvent("blur", () => setMenuOpen(false), menuOpen);
   // The panel hangs below the strip, whose height and offset vary (landscape,
   // banner, immersive), so it is bounded by the room actually left above the
   // bottom bar or the visual viewport.
@@ -686,7 +673,8 @@ export function HivraRemoteDesktop({
           setState("desktop-upgrade-required");
           setMessage(scrubDesktopUserMessage(refreshPayload.error || "This desktop needs an update to establish its shared-folder identity. This check did not install or change anything."));
           return;
-        } else if (refreshPayload?.code === "legacy_identity_unbound" || refreshPayload?.code === "unsupported_computer") {
+        } else if (refreshPayload?.code === "legacy_identity_unbound" || refreshPayload?.code === "unsupported_computer"
+          || refreshPayload?.code === "omarchy_major_unvalidated") {
           setState("upgrade-required");
           setMessage(scrubDesktopUserMessage(refreshPayload.error || "This computer needs a current launch before Desktop can open."));
           return;
@@ -785,7 +773,8 @@ export function HivraRemoteDesktop({
               fail(preparePayload?.code);
               if (isLifecycleBlocked(preparePayload?.code)) {
                 setState("blocked");
-              } else if (preparePayload?.code === "legacy_identity_unbound" || preparePayload?.code === "unsupported_computer") {
+              } else if (preparePayload?.code === "legacy_identity_unbound" || preparePayload?.code === "unsupported_computer"
+                || preparePayload?.code === "omarchy_major_unvalidated") {
                 setState("upgrade-required");
               } else if (
                 preparePayload?.code === "provider_desktop_refresh_required"
@@ -942,10 +931,7 @@ export function HivraRemoteDesktop({
         // at once, even after a spent budget, and a failure then follows the
         // bounded backoff below.
         const recovery = recoveryRef.current;
-        recovery.armed = true;
-        recovery.immediate = true;
-        recovery.dueAt = null;
-        recovery.attempts = Math.min(recovery.attempts, STREAM_RECONNECT_DELAYS_MS.length - 1);
+        Object.assign(recovery, armImmediateReturnRecovery(recovery, STREAM_RECONNECT_DELAYS_MS.length));
         setRecoveryTick(tick => tick + 1);
       } else if (stateRef.current === "connected" && !episode.refreshed && Date.now() - episode.startedAt >= CAPABILITY_REFRESH_INTERVAL_MS) {
         episode.refreshed = true;
@@ -972,70 +958,52 @@ export function HivraRemoteDesktop({
     };
   }, [active, computerId, state]);
 
-  // Reconnect is gated on the page being seen and the device being online, so
-  // re-evaluate a pending recovery whenever either changes.
-  useEffect(() => {
-    const nudge = () => { if (recoveryRef.current.armed) setRecoveryTick(tick => tick + 1); };
-    document.addEventListener("visibilitychange", nudge);
-    window.addEventListener("online", nudge);
-    window.addEventListener("offline", nudge);
-    window.addEventListener("pageshow", nudge);
-    return () => {
-      document.removeEventListener("visibilitychange", nudge);
-      window.removeEventListener("online", nudge);
-      window.removeEventListener("offline", nudge);
-      window.removeEventListener("pageshow", nudge);
-    };
+  const nudgeRecovery = useCallback(() => {
+    if (recoveryRef.current.armed) setRecoveryTick((tick) => tick + 1);
   }, []);
+  useDocumentEvent("visibilitychange", nudgeRecovery);
+  useWindowEvent("online", nudgeRecovery);
+  useWindowEvent("offline", nudgeRecovery);
+  useWindowEvent("pageshow", nudgeRecovery);
 
   useEffect(() => {
     const recovery = recoveryRef.current;
-    if (!recovery.armed) return;
-    const offline = navigator.onLine === false;
-    const pageLive = active && !document.hidden && !offline;
-    if (state === "reconnecting") {
-      if (!pageLive) {
-        // Never open a stream for a page nobody can see, or with no network.
-        // The nudges above resume the same attempt when that changes.
-        setState("disconnected");
-        if (offline) setMessage(`${STREAM_DROPPED_MESSAGE} Reconnecting when this device is back online.`);
-        return;
+    const decision = evaluateRecoveryStep({
+      recovery,
+      status: state,
+      active,
+      documentHidden: document.hidden,
+      offline: navigator.onLine === false,
+      controllerConflict,
+      transientProofFailure: transientProofFailureRef.current,
+      now: Date.now(),
+      delaysMs: STREAM_RECONNECT_DELAYS_MS,
+    });
+    if (decision.kind === "noop") return;
+    if (decision.kind === "pause_until_live") {
+      if (decision.fromReconnecting) setState("disconnected");
+      if (decision.offline && (decision.fromReconnecting || state === "disconnected")) {
+        setMessage(`${STREAM_DROPPED_MESSAGE} Reconnecting when this device is back online.`);
       }
-      // The attempt keeps the time it was first due. A nudge or re-render
-      // (an `online` event mid-wait, say) must not restart its backoff, and a
-      // wait that ran out while the page was hidden or offline is over.
-      recovery.dueAt ??= Date.now() + (recovery.immediate ? 0 : STREAM_RECONNECT_DELAYS_MS[recovery.attempts] ?? 0);
+      return;
+    }
+    if (decision.kind === "schedule_reconnect") {
+      Object.assign(recovery, decision.next);
       const timer = window.setTimeout(() => {
         if (!recovery.armed) return;
-        recovery.immediate = false;
-        recovery.dueAt = null;
-        recovery.attempts += 1;
-        // The same read-only foreground proof as a return from a hidden tab:
-        // it never installs or repairs, and never displaces another controller.
+        Object.assign(recovery, consumeScheduledAttempt(recovery));
         void connect({ allowPrepare: false });
-      }, Math.max(0, recovery.dueAt - Date.now()));
+      }, decision.delayMs);
       return () => window.clearTimeout(timer);
     }
-    // An attempt is in flight until it settles into one of the states below.
-    if (state === "connecting" || state === "preparing" || state === "connected") return;
-    // A proof that failed while the desktop's services restart is retried;
-    // a blocked computer, a required update, a rate limit or another tab's
-    // live controller is not.
-    const retryable = state === "disconnected"
-      || (state === "failed" && !controllerConflict)
-      || (state === "unavailable" && transientProofFailureRef.current);
-    if (!retryable || recovery.attempts >= STREAM_RECONNECT_DELAYS_MS.length) {
-      recovery.armed = false;
-      recovery.immediate = false;
-      recovery.dueAt = null;
+    if (decision.kind === "stop") {
+      Object.assign(recovery, decision.next);
       if (state === "disconnected") setMessage(`${STREAM_DROPPED_MESSAGE} Reconnect when you are ready.`);
-      // Drops themselves are routine and stay in the console. A recovery that
-      // ends without a stream is reported once, with why it ended.
-      clientLog.warn(retryable
+      clientLog.warn(decision.retryable
         ? "remote desktop stream did not reconnect automatically"
         : "remote desktop automatic reconnect stopped", {
         source: "hivra-remote-desktop",
-        failureType: retryable ? "hivra_remote_desktop_reconnect_exhausted" : "hivra_remote_desktop_reconnect_stopped",
+        failureType: decision.retryable ? "hivra_remote_desktop_reconnect_exhausted" : "hivra_remote_desktop_reconnect_stopped",
         computerId,
         attempts: recovery.attempts,
         finalState: state,
@@ -1043,10 +1011,6 @@ export function HivraRemoteDesktop({
         httpStatus: lastFailureRef.current.status,
         dropReason: recovery.dropReason,
       });
-      return;
-    }
-    if (!pageLive) {
-      if (offline && state === "disconnected") setMessage(`${STREAM_DROPPED_MESSAGE} Reconnecting when this device is back online.`);
       return;
     }
     setState("reconnecting");
@@ -1304,7 +1268,10 @@ export function HivraRemoteDesktop({
         if (!stopped) setMessage("Desktop is connected, but its runtime proof could not be refreshed.");
       }
     };
-    const interval = window.setInterval(() => { void refreshCapability(); }, CAPABILITY_REFRESH_INTERVAL_MS);
+    const interval = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+      void refreshCapability();
+    }, CAPABILITY_REFRESH_INTERVAL_MS);
     return () => {
       stopped = true;
       window.clearInterval(interval);
@@ -1397,9 +1364,20 @@ export function HivraRemoteDesktop({
         setMessage("Repairing desktop runtime…");
       }
       if (!preparedOk) {
+        if (payload?.code === "provider_desktop_refresh_required" || payload?.code === "provider_desktop_unverified") {
+          // A My cloud desktop is set up at launch and can only be re-checked,
+          // never reinstalled by prepare. Update, Repair and Retry re-check it
+          // and reconnect instead; sending prepare again would get the same
+          // refusal on every Retry.
+          autoPrepareAttemptedRef.current = true;
+          repairableUnavailableRef.current = false;
+          await connect({ allowPrepare: false });
+          return;
+        }
         if (isLifecycleBlocked(payload?.code)) {
           setState("blocked");
-        } else if (payload?.code === "legacy_identity_unbound" || payload?.code === "unsupported_computer") {
+        } else if (payload?.code === "legacy_identity_unbound" || payload?.code === "unsupported_computer"
+          || payload?.code === "omarchy_major_unvalidated") {
           setState("upgrade-required");
         } else {
           setState(payload?.code === "canary_desktop_prepare_paused" ? "prepare-paused"
@@ -1659,16 +1637,18 @@ export function HivraRemoteDesktop({
                   <small>Off shows it at exact size — larger text, scrolls.</small>
                 </span>
               </label>
-              {confirmInstall === "update-runtime" ? renderInstallConfirm("update-runtime", styles.stripMenuConfirm) : (
-                <>
-                  <button ref={updateRuntimeRef} type="button" onClick={() => askToInstall("update-runtime")} className={styles.stripMenuAction}>
-                    <RefreshCw size={12} /> Update runtime…
-                  </button>
-                  <p className={styles.stripMenuNote}>
-                    Optional maintenance. Updating the runtime interrupts this stream.
-                  </p>
-                </>
-              )}
+              {(!computerSubstrate || computerSubstrate === "proxmox-kvm") ? (
+                confirmInstall === "update-runtime" ? renderInstallConfirm("update-runtime", styles.stripMenuConfirm) : (
+                  <>
+                    <button ref={updateRuntimeRef} type="button" onClick={() => askToInstall("update-runtime")} className={styles.stripMenuAction}>
+                      <RefreshCw size={12} /> Update runtime…
+                    </button>
+                    <p className={styles.stripMenuNote}>
+                      Optional maintenance. Updating the runtime interrupts this stream.
+                    </p>
+                  </>
+                )
+              ) : null}
               <div className={styles.stripEvidence} aria-label="Session performance evidence">
                 <p><span>Transport</span><strong>WebSocket + WebCodecs</strong></p>
                 <p><span>Setup</span><strong>{secureSetupMs == null ? "Measuring…" : formatDuration(secureSetupMs)}</strong></p>
@@ -1716,7 +1696,7 @@ export function HivraRemoteDesktop({
           <div style={{ maxWidth: 520 }}>
             <div role="status">
               <Monitor size={24} style={{ margin: "0 auto 14px" }} />
-              <h2 className="serif" style={{ color: "var(--ink-black)", fontWeight: 400, fontSize: 24, marginBottom: 8 }}>
+              <h2 className="serif" style={{ color: "var(--ink-black)", fontWeight: 600, fontSize: 24, marginBottom: 8 }}>
                 {state === "disconnected" || state === "reconnecting" ? "Stream disconnected"
                     : state === "prepare-paused" ? "Desktop couldn’t open right now"
                       : state === "prepare-pending" ? "Desktop is still opening"

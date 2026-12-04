@@ -1,0 +1,132 @@
+{
+  "slug": "gphotos2immich",
+  "checkedAt": "2026-12-03T00:17:48.242Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "warreth/gPhotos2Immich is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "warreth/gPhotos2Immich",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/warreth/gphotos2immich:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/warreth/gphotos2immich:latest",
+        "digest": "sha256:22fd2e79897b4de15579ab89db99a38c582f86c8cbcc00674f756d04ba433612",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.9s",
+      "evidence": {
+        "container": "hivra-verify-gphotos2immich-qcksgx",
+        "hostPort": 4092,
+        "image": "ghcr.io/warreth/gphotos2immich:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-gphotos2immich-qcksgx",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:4092:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-gphotos2immich-qcksgx-data:/data",
+          "ghcr.io/warreth/gphotos2immich:latest"
+        ],
+        "pullStdout": ": Download complete\nc80c1c602e11: Verifying Checksum\nc80c1c602e11: Download complete\n881fc932939e: Pull complete\n033817c6ba03: Pull complete\n215c638bcf64: Pull complete\nd7efb14383ac: Pull complete\nec5f0cf50a5e: Pull complete\nc80c1c602e11: Pull complete\n42230454cf21: Pull complete\n1592951190a6: Pull complete\nDigest: sha256:22fd2e79897b4de15579ab89db99a38c582f86c8cbcc00674f756d04ba433612\nStatus: Downloaded newer image for ghcr.io/warreth/gphotos2immich:latest\nghcr.io/warreth/gphotos2immich:latest\n",
+        "runStdout": "e7e27e32f5af5fc2daacace84d11323377ebbdb08685428afa40ddbc01c526e9",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.9,
+          "attempts": 2
+        },
+        "memUsage": "12.5MiB / 7.747GiB",
+        "memBytes": 13107200
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-gphotos2immich-qcksgx",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 57665,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>gPhotos2Immich</title>\n    <link rel=\"icon\" href=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%230f766e'/%3E%3Cpath d='M7 17V7h10v10H7z' fill='none' stroke='white' ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404 page not found\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 12.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 13107200,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

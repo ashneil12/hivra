@@ -1,10 +1,12 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import { ArrowRight, Bot, Monitor } from "lucide-react";
-import Link from "next/link";
+import Link from "@/components/ui/NavigationLink";
+import { canPrewakeAgent, prewakeAgent, scheduleHoverPrewake } from "@/lib/hivra/prewake-cache";
 
 import { fleetEntryHref } from "@/lib/hivra/fleet-sections";
-import { unifiedStateLabel, type UnifiedAgent } from "@/lib/hivra/unified-agent";
+import { isRunningState, unifiedStateLabel, type UnifiedAgent } from "@/lib/hivra/unified-agent";
 import type { RecentEntry } from "@/lib/workspace/recent-order";
 import { recentSurfaceLabel, usedAgoLabel } from "@/lib/workspace/recent-presentation";
 import { visitHref } from "@/lib/workspace/recents";
@@ -32,7 +34,7 @@ export function continueEntry(
   entries: readonly RecentEntry<UnifiedAgent>[],
   isStale: (agent: UnifiedAgent) => boolean,
 ): RecentEntry<UnifiedAgent> | null {
-  return entries.find(({ item }) => item.state === "running" && !isStale(item)) ?? null;
+  return entries.find(({ item }) => isRunningState(item.state) && !isStale(item)) ?? null;
 }
 
 function needsResponse(agent: UnifiedAgent): boolean {
@@ -76,11 +78,36 @@ export function HomeContinue({ entries, isStale, now }: HomeContinueProps) {
 function ContinueCard({ entry, now }: { entry: RecentEntry<UnifiedAgent>; now: number }) {
   const { item: agent, visit } = entry;
   const used = usedAgoLabel(visit.usedAt, now);
+  const cancelHoverRef = useRef<(() => void) | null>(null);
+  const canWake = canPrewakeAgent(agent, visit.tab);
+  useEffect(() => {
+    if (!canWake) {
+      cancelHoverRef.current?.();
+      cancelHoverRef.current = null;
+    }
+    return () => {
+      cancelHoverRef.current?.();
+      cancelHoverRef.current = null;
+    };
+  }, [canWake]);
   return (
     <Link
       href={visitHref(agent.uid, visit.tab, fleetEntryHref(agent))}
       className={styles.continueCard}
       data-testid="home-continue"
+      onMouseEnter={canWake ? () => {
+        cancelHoverRef.current?.();
+        cancelHoverRef.current = scheduleHoverPrewake(agent.id);
+      } : undefined}
+      onMouseLeave={() => {
+        cancelHoverRef.current?.();
+        cancelHoverRef.current = null;
+      }}
+      onPointerDown={canWake ? () => {
+        cancelHoverRef.current?.();
+        cancelHoverRef.current = null;
+        prewakeAgent(agent.id);
+      } : undefined}
     >
       <span className={styles.continueEyebrow}>Pick up where you left off</span>
       <span className={styles.continueBody}>
@@ -106,8 +133,20 @@ function ContinueCard({ entry, now }: { entry: RecentEntry<UnifiedAgent>; now: n
 
 function RecentItem({ entry, stale, now }: { entry: RecentEntry<UnifiedAgent>; stale: boolean; now: number }) {
   const { item: agent, visit } = entry;
-  const usable = !stale && agent.state === "running";
+  const usable = !stale && isRunningState(agent.state);
   const used = usedAgoLabel(visit.usedAt, now);
+  const cancelHoverRef = useRef<(() => void) | null>(null);
+  const canWake = usable && canPrewakeAgent(agent, visit.tab);
+  useEffect(() => {
+    if (!canWake) {
+      cancelHoverRef.current?.();
+      cancelHoverRef.current = null;
+    }
+    return () => {
+      cancelHoverRef.current?.();
+      cancelHoverRef.current = null;
+    };
+  }, [canWake]);
   // Only a running resource reopens on the surface you left: anything else
   // goes to its page, which explains its state.
   const href = usable ? visitHref(agent.uid, visit.tab, fleetEntryHref(agent)) : fleetEntryHref(agent);
@@ -115,7 +154,23 @@ function RecentItem({ entry, stale, now }: { entry: RecentEntry<UnifiedAgent>; s
     ? "View details"
     : needsResponse(agent) ? "Open to respond" : recentSurfaceLabel(visit.tab, agent);
   return (
-    <Link href={href} className={styles.recentItem}>
+    <Link
+      href={href}
+      className={styles.recentItem}
+      onMouseEnter={canWake ? () => {
+        cancelHoverRef.current?.();
+        cancelHoverRef.current = scheduleHoverPrewake(agent.id);
+      } : undefined}
+      onMouseLeave={() => {
+        cancelHoverRef.current?.();
+        cancelHoverRef.current = null;
+      }}
+      onPointerDown={canWake ? () => {
+        cancelHoverRef.current?.();
+        cancelHoverRef.current = null;
+        prewakeAgent(agent.id);
+      } : undefined}
+    >
       <span className={styles.recentName}>
         <ResourceIcon agent={agent} size={13} />
         <span className="truncate">{agent.emoji ? `${agent.emoji} ` : ""}{agent.name}</span>

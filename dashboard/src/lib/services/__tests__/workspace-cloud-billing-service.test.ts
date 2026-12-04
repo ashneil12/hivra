@@ -14,6 +14,10 @@ jest.mock("@/lib/stripe", () => ({
   getStripe: jest.fn(),
 }));
 
+jest.mock("@/lib/pools/pool-service", () => ({
+  upsertPool: jest.fn().mockResolvedValue(undefined),
+}));
+
 function makeSubscription(overrides: Partial<Stripe.Subscription> = {}): Stripe.Subscription {
   return {
     id: "sub_123",
@@ -98,6 +102,22 @@ describe("workspace-cloud-billing-service", () => {
       expect(opts).toEqual({ onConflict: "user_id" });
     });
 
+    it("never accepts an inherited Object.prototype member as the plan key from metadata", async () => {
+      // Regression: `plan in WORKSPACE_CLOUD_PLANS` is true for "constructor"
+      // and "toString" (inherited), so a bogus metadata plan was written as-is.
+      const upsert = jest.fn().mockResolvedValue({ error: null });
+      (supabaseAdmin!.from as jest.Mock).mockReturnValue({ upsert });
+
+      await handleWorkspaceCloudSubscriptionChange(
+        makeSubscription({
+          items: { data: [{ price: { id: "price_unknown" }, current_period_end: 1893456000 }] } as unknown as Stripe.Subscription["items"],
+          metadata: { surface: "workspace_cloud", user_id: "user_abc", plan: "constructor" } as Stripe.Metadata,
+        })
+      );
+
+      expect(upsert.mock.calls[0][0]).toMatchObject({ plan: "ws_cloud_pro" });
+    });
+
     it("maps non-entitling Stripe statuses to canceled", async () => {
       const upsert = jest.fn().mockResolvedValue({ error: null });
       (supabaseAdmin!.from as jest.Mock).mockReturnValue({ upsert });
@@ -122,10 +142,25 @@ describe("workspace-cloud-billing-service", () => {
   });
 
   describe("handleWorkspaceCloudSubscriptionDeleted", () => {
-    it("marks the lane subscription canceled by stripe_subscription_id", async () => {
-      const eq = jest.fn().mockResolvedValue({ error: null });
+    it("marks the lane subscription canceled, mirrors pool cancellation, and suspends only workspace_cloud instances", async () => {
+      const select = jest.fn().mockResolvedValue({ data: [{ user_id: "user_abc" }], error: null });
+      const eq = jest.fn().mockReturnValue({ select });
       const update = jest.fn().mockReturnValue({ eq });
-      (supabaseAdmin!.from as jest.Mock).mockReturnValue({ update });
+
+      const instanceFilters: Array<[string, string, unknown]> = [];
+      const instanceUpdateChain: Record<string, unknown> = {
+        eq: jest.fn((c: string, v: unknown) => { instanceFilters.push(["eq", c, v]); return instanceUpdateChain; }),
+        is: jest.fn((c: string, v: unknown) => { instanceFilters.push(["is", c, v]); return instanceUpdateChain; }),
+        not: jest.fn((c: string, op: string, v: unknown) => { instanceFilters.push([op, c, v]); return instanceUpdateChain; }),
+        then: (resolve: (v: unknown) => void) => resolve({ error: null }),
+      };
+      const instanceUpdate = jest.fn().mockReturnValue(instanceUpdateChain);
+
+      (supabaseAdmin!.from as jest.Mock).mockImplementation((table: string) => {
+        if (table === "workspace_cloud_subscriptions") return { update };
+        if (table === "hermes_instances") return { update: instanceUpdate };
+        return { update: jest.fn() };
+      });
 
       await handleWorkspaceCloudSubscriptionDeleted(makeSubscription());
 
@@ -133,6 +168,30 @@ describe("workspace-cloud-billing-service", () => {
         expect.objectContaining({ status: "canceled" })
       );
       expect(eq).toHaveBeenCalledWith("stripe_subscription_id", "sub_123");
+      expect(instanceUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({ status: "stopped", lifecycle_state: "suspended", entitlement_reason: "subscription_canceled" })
+      );
+      expect(instanceFilters).toContainEqual(["eq", "product_surface", "workspace_cloud"]);
+      expect(instanceFilters).toContainEqual(["is", "deleted_at", null]);
+    });
+
+    it("does not wipe active pool or suspend instances when a superseded subscription matches 0 rows", async () => {
+      const { upsertPool } = await import("@/lib/pools/pool-service");
+      const select = jest.fn().mockResolvedValue({ data: [], error: null });
+      const eq = jest.fn().mockReturnValue({ select });
+      const update = jest.fn().mockReturnValue({ eq });
+      const instanceUpdate = jest.fn();
+
+      (supabaseAdmin!.from as jest.Mock).mockImplementation((table: string) => {
+        if (table === "workspace_cloud_subscriptions") return { update };
+        if (table === "hermes_instances") return { update: instanceUpdate };
+        return { update: jest.fn() };
+      });
+
+      await handleWorkspaceCloudSubscriptionDeleted(makeSubscription({ id: "sub_old_superseded" }));
+
+      expect(upsertPool).not.toHaveBeenCalled();
+      expect(instanceUpdate).not.toHaveBeenCalled();
     });
   });
 });

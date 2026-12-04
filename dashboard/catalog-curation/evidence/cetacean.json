@@ -1,0 +1,136 @@
+{
+  "slug": "cetacean",
+  "checkedAt": "2026-12-01T07:55:04.268Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Radiergummi/cetacean is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "Radiergummi/cetacean",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/radiergummi/cetacean:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/radiergummi/cetacean:latest",
+        "digest": "sha256:01e527b7a1015361bc7365d5f4c479786afb4759e769c08312eb5d6ec6965e6d",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-cetacean-0qy522",
+        "hostPort": 3547,
+        "image": "ghcr.io/radiergummi/cetacean:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-cetacean-0qy522",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3547:9000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-cetacean-0qy522-cetacean-data:/data",
+          "ghcr.io/radiergummi/cetacean:latest"
+        ],
+        "pullStdout": "latest: Pulling from radiergummi/cetacean\n0fc63a0bc53b: Pulling fs layer\n2430c7ffc9a2: Pulling fs layer\n2430c7ffc9a2: Waiting\n0fc63a0bc53b: Verifying Checksum\n0fc63a0bc53b: Download complete\n0fc63a0bc53b: Pull complete\n2430c7ffc9a2: Verifying Checksum\n2430c7ffc9a2: Download complete\n2430c7ffc9a2: Pull complete\nDigest: sha256:01e527b7a1015361bc7365d5f4c479786afb4759e769c08312eb5d6ec6965e6d\nStatus: Downloaded newer image for ghcr.io/radiergummi/cetacean:latest\nghcr.io/radiergummi/cetacean:latest\n",
+        "runStdout": "2d5b7989615eef4bc02eed9b132f7d5f5b8b40fe176ee546d87b39c430ab12aa",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "22.6MiB / 7.652GiB",
+        "memBytes": 23697818
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-cetacean-0qy522",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 58643,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <base href=\"/\">\n    <link rel=\"canonical\" href=\"/\">\n    <meta charset=\"UTF-8\" />\n    <link\n      rel=\"icon\"\n      href=\"./favicon.ico\"\n      sizes=\"32x32\"\n    />\n    <link\n      rel=\"icon\"\n      type=\"image/png\"\n      href=\"./favicon-32x32.png\"\n    />\n    <link\n      rel=\"apple-touch-icon\"\n      href=\"./apple-touch-icon.png\"\n    />\n    <link\n      rel=",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-D-hYvWMw.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "{\"@context\":[\"/api/context.jsonld\",{\"type\":{\"@id\":\"urn:ietf:rfc:9457#type\",\"@type\":\"@id\"},\"title\":\"urn:ietf:rfc:9457#title\",\"status\":\"urn:ietf:rfc:9457#status\",\"detail\":\"urn:ietf:rfc:9457#detail\",\"instance\":{\"@id\":\"urn:ietf:rfc:9457#instance\",\"@type\":\"@id\"}}],\"type\":\"about:blank\",\"title\":\"Not Found\""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 22.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 23697818,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

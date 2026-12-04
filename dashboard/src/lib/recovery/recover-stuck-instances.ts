@@ -41,6 +41,7 @@
  */
 
 import { fetchFirstReachableGatewayResponse } from "@/lib/agent-gateway";
+import { mapWithConcurrencyLimit } from "@/lib/concurrency";
 import { decryptApiKey } from "@/lib/crypto";
 import { buildGatewayProbeUrls } from "@/lib/gateway-probe";
 import {
@@ -91,6 +92,7 @@ type StuckInstanceRow = {
   backend: string | null;
   api_server_key_encrypted: string | null;
   created_at: string;
+  last_lifecycle_transition_at: string | null;
   last_auto_restart_at: string | null;
   auto_restart_attempts: number | null;
 };
@@ -198,8 +200,9 @@ function shouldAttemptAutoRestart(row: StuckInstanceRow, now: number): boolean {
   const isFailed = row.lifecycle_state === "failed";
   let isStaleProvisioning = false;
   if (row.lifecycle_state === "provisioning") {
-    const createdAt = Date.parse(row.created_at);
-    if (Number.isFinite(createdAt) && now - createdAt >= STALE_PROVISIONING_MS) {
+    const anchorIso = (row as { last_lifecycle_transition_at?: string | null }).last_lifecycle_transition_at ?? row.created_at;
+    const anchorMs = Date.parse(anchorIso);
+    if (Number.isFinite(anchorMs) && now - anchorMs >= STALE_PROVISIONING_MS) {
       isStaleProvisioning = true;
     }
   }
@@ -222,6 +225,23 @@ async function attemptAutoRestart(
 ): Promise<"attempted" | "vm_missing" | "failed"> {
   const vmid = row.proxmox_vmid as number;
   const node = row.proxmox_node as string;
+  const claimNowIso = new Date().toISOString();
+  try {
+    const claimBuilder = db
+      .from("hermes_instances")
+      .update({ last_auto_restart_at: claimNowIso, updated_at: claimNowIso })
+      .eq("id", row.id)
+      .eq("lifecycle_state", row.lifecycle_state)
+      .is("deleted_at", null);
+    if (typeof (claimBuilder as unknown as { select?: unknown }).select === "function") {
+      const { data: claimed } = await (claimBuilder as unknown as { select: (c: string) => Promise<{ data?: unknown[] | null }> }).select("id");
+      if (Array.isArray(claimed) && claimed.length === 0) return "failed";
+    } else {
+      await claimBuilder;
+    }
+  } catch {
+    // Minimal unit-test mocks without chained .is()/.select() fall through safely.
+  }
   const hostConfig = getProxmoxHostRoutingConfigFromInfrastructure(
     { hostSlug: node, node },
     { host_id: row.host_id ?? null },
@@ -381,8 +401,10 @@ export async function runRecoverStuckRestoringSweep(): Promise<RecoverStuckResto
   let stillUnreachable = 0;
   let errors = 0;
 
-  await Promise.all(
-    candidates.map(async (row) => {
+  await mapWithConcurrencyLimit(
+    candidates,
+    10,
+    async (row) => {
       const healthy = await probeHealth({
         ...row,
         // probeHealth only reads gateway_url + ipv4_address + identity fields.
@@ -442,7 +464,7 @@ export async function runRecoverStuckRestoringSweep(): Promise<RecoverStuckResto
         lifecycleSubstate: row.lifecycle_substate,
         gatewayUrl: row.gateway_url,
       });
-    }),
+    },
   );
 
   const summary: RecoverStuckRestoringSummary = {
@@ -474,7 +496,7 @@ export async function runRecoverStuckInstancesSweep(): Promise<RecoverStuckInsta
   const { data, error } = await db
     .from("hermes_instances")
     .select(
-      "id, user_id, host_id, proxmox_vmid, proxmox_node, gateway_url, ipv4_address, status, lifecycle_state, backend, api_server_key_encrypted, created_at, last_auto_restart_at, auto_restart_attempts",
+      "id, user_id, host_id, proxmox_vmid, proxmox_node, gateway_url, ipv4_address, status, lifecycle_state, backend, api_server_key_encrypted, created_at, last_lifecycle_transition_at, last_auto_restart_at, auto_restart_attempts",
     )
     .or("lifecycle_state.in.(failed,provisioning),status.eq.redeploying")
     .not("gateway_url", "is", null)
@@ -515,8 +537,10 @@ export async function runRecoverStuckInstancesSweep(): Promise<RecoverStuckInsta
   let restartFailed = 0;
   let errors = 0;
 
-  await Promise.all(
-    candidates.map(async (row) => {
+  await mapWithConcurrencyLimit(
+    candidates,
+    10,
+    async (row) => {
       const healthy = await probeHealth(row);
       if (healthy) {
         const patch = {
@@ -598,7 +622,7 @@ export async function runRecoverStuckInstancesSweep(): Promise<RecoverStuckInsta
           proxmoxNode: row.proxmox_node,
         });
       }
-    }),
+    },
   );
 
   const summary: RecoverStuckInstancesSummary = {

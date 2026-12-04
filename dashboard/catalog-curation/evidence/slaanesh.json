@@ -1,0 +1,135 @@
+{
+  "slug": "slaanesh",
+  "checkedAt": "2026-12-03T09:47:18.565Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "h-quer/Slaanesh is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "h-quer/Slaanesh",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/h-quer/slaanesh:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/h-quer/slaanesh:latest",
+        "digest": "sha256:3e54d6021282316e6574a503c74a32830160d647518f4536d5abda82aabccb13",
+        "platforms": [
+          "linux/amd64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-slaanesh-llhypy",
+        "hostPort": 4444,
+        "image": "ghcr.io/h-quer/slaanesh:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-slaanesh-llhypy",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:4444:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-slaanesh-llhypy-data:/data",
+          "ghcr.io/h-quer/slaanesh:latest"
+        ],
+        "pullStdout": "plete\nf0400f4b55b0: Pull complete\nd22c69a95cf4: Pull complete\n2cfab517365c: Pull complete\na8de9fa05220: Pull complete\nf808f2066ed8: Pull complete\n4f4fb700ef54: Pull complete\n6f74dbebdaca: Pull complete\n50935480279f: Verifying Checksum\n50935480279f: Download complete\n50935480279f: Pull complete\n483ef01973fc: Pull complete\nDigest: sha256:3e54d6021282316e6574a503c74a32830160d647518f4536d5abda82aabccb13\nStatus: Downloaded newer image for ghcr.io/h-quer/slaanesh:latest\nghcr.io/h-quer/slaanesh:latest\n",
+        "runStdout": "a65820fa33afdb0b83fae7a8e3cfba0da356615ce2d4a638114fd3d6bb986670",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "120.8MiB / 7.747GiB",
+        "memBytes": 126667981
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-slaanesh-llhypy",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 55146,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <meta name=\"description\" content=\"A Warhammer 40k themed game tracker with IGDB integration, SQLite storage, and a focus on decadent completionism.\" />\n    <title>Slaanesh</title>\n    <link rel=\"icon\" type=\"image/png\" sizes=\"64x64\" href=\"/favicon-6",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-Do9N6yml.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot POST /login</pre>\n</body>\n</html>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 120.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 126667981,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

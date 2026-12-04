@@ -8,6 +8,11 @@ import {
 } from "@/lib/services/proxmox-instance-service";
 import { createDnsRecord, type CloudflareDnsConfig } from "@/lib/services/cloudflare-dns";
 import { log } from "@/lib/logger";
+import { shellQuote } from "@/lib/hivra/proxmox-target";
+import {
+  buildEnsureQemuGuestAgentChannelScript,
+  buildHermesVmidBoundGuestSshPrelude,
+} from "@/lib/proxmox/hermes-guest-ssh";
 
 /**
  * Hermes Workspace Cloud — lean provisioner.
@@ -79,7 +84,7 @@ async function allocateVmid(): Promise<{ vmid: number; ip: string }> {
   throw new Error("No free Workspace Cloud VMID in range");
 }
 
-function buildProvisionScript(p: {
+export function buildProvisionScript(p: {
   templateVmid: number;
   vmid: number;
   ip: string;
@@ -89,6 +94,16 @@ function buildProvisionScript(p: {
 }): string {
   // All interpolated values are machine-generated (ints / hex / our own
   // subdomain), so no untrusted shell content.
+  // The guest is reached only over the VMID-bound path: the host checks the
+  // VM's configured IP and running state, then pins SSH to the host key the
+  // QEMU Guest Agent attests. No expectedInstanceId: the clone is named
+  // wc-<subdomain>, not after the instance, so a name check would refuse it.
+  // The VM is still booting, hence the guest agent wait.
+  const guestSshPrelude = buildHermesVmidBoundGuestSshPrelude({
+    sshUser: "hermes",
+    connectTimeoutSeconds: 6,
+    agentAttempts: 24,
+  });
   return `set -euo pipefail
 TEMPLATE=${p.templateVmid}
 VMID=${p.vmid}
@@ -96,18 +111,24 @@ IP=${p.ip}
 FQDN=${p.fqdn}
 SUB=${p.subdomain}
 KEY=${p.apiKey}
-GUEST_SSH="ssh -n -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=6 -o BatchMode=yes -i ${GUEST_KEY_PATH} hermes@\${IP}"
+PRIVATE_IP="\${IP}"
+VM_SSH_KEY_PATH=${GUEST_KEY_PATH}
 
 echo "[wc] cloning \${TEMPLATE} -> \${VMID}"
 qm clone "\${TEMPLATE}" "\${VMID}" --name "wc-\${SUB}" --full >/dev/null
 qm set "\${VMID}" --ipconfig0 "ip=\${IP}/24,gw=${LANE_GATEWAY}" >/dev/null
+# The guest agent channel that attests the SSH host key only exists if it is
+# configured before boot, so set it here whatever the template carries.
+${buildEnsureQemuGuestAgentChannelScript()}
 qm start "\${VMID}" >/dev/null
 
-echo "[wc] waiting for guest ssh on \${IP}"
+echo "[wc] waiting for guest agent on \${IP}"
 ssh-keygen -R "\${IP}" >/dev/null 2>&1 || true
+${guestSshPrelude}
+echo "[wc] waiting for guest ssh on \${IP}"
 ready=0
 for i in $(seq 1 50); do
-  if \${GUEST_SSH} true >/dev/null 2>&1; then ready=1; echo "[wc] guest ssh ready (iter \${i})"; break; fi
+  if "\${GUEST_SSH[@]}" true </dev/null >/dev/null 2>&1; then ready=1; echo "[wc] guest ssh ready (iter \${i})"; break; fi
   echo "[wc] guest ssh not ready yet (iter \${i})"
   sleep 5
 done
@@ -120,7 +141,7 @@ echo "[wc] injecting API key + clearing baked provider key + restarting gateway"
 # provider key. We deliberately leave API_SERVER_MODEL_NAME (the model id, not a
 # secret) so the gateway still starts and /health stays green; the provider key
 # being blank just means requests fail until the user connects.
-if ! \${GUEST_SSH} "sed -i 's|^API_SERVER_KEY=.*|API_SERVER_KEY=\${KEY}|; s|^OPENROUTER_API_KEY=.*|OPENROUTER_API_KEY=|' /home/hermes/.hermes/.env && sudo systemctl restart hermes-gateway && echo INJECT_OK" 2>&1; then
+if ! printf '%s' '${b64(p.apiKey)}' | "\${GUEST_SSH[@]}" 'umask 077 && KEY_VAL="$(base64 -d)" && python3 -c "import os, re, sys; p=\"/home/hermes/.hermes/.env\"; k=sys.argv[1]; s=open(p).read() if os.path.exists(p) else \"\"; s=re.sub(r\"^API_SERVER_KEY=.*\", lambda _: \"API_SERVER_KEY=\"+k, s, flags=re.M); s=re.sub(r\"^OPENROUTER_API_KEY=.*\", \"OPENROUTER_API_KEY=\", s, flags=re.M); fd=os.open(p+\".tmp\", os.O_WRONLY|os.O_CREAT|os.O_TRUNC|os.O_NOFOLLOW, 0o600); os.write(fd, s.encode()); os.close(fd); os.replace(p+\".tmp\", p)" "$KEY_VAL" && sudo systemctl restart hermes-gateway && echo INJECT_OK' 2>&1; then
   echo "[wc] FAIL key injection/restart returned non-zero"; exit 23
 fi
 
@@ -132,7 +153,7 @@ cat > "/etc/caddy/hermes.d/\${SUB}.caddy" <<CADDY
   reverse_proxy \${IP}:8642
 }
 CADDY
-systemctl restart caddy
+caddy validate --config /etc/caddy/Caddyfile && systemctl reload caddy
 
 echo "[wc] waiting for local agent health"
 healthy=0
@@ -150,10 +171,14 @@ function buildTeardownScript(vmid: number, subdomain: string): string {
   return `set -uo pipefail
 VMID=${vmid}
 rm -f "/etc/caddy/hermes.d/${subdomain}.caddy" || true
-systemctl restart caddy || true
+systemctl reload caddy || true
 qm stop "\${VMID}" >/dev/null 2>&1 || true
 sleep 3
 qm destroy "\${VMID}" --purge >/dev/null 2>&1 || true
+if qm status "\${VMID}" >/dev/null 2>&1; then
+  echo "[wc] FAIL vm \${VMID} still exists after destroy" >&2
+  exit 24
+fi
 echo "[wc] TEARDOWN_OK vmid=\${VMID}"
 `;
 }
@@ -179,7 +204,7 @@ const PROVIDER_KEY_ENV: Record<string, string> = {
   zai: "GLM_API_KEY",
 };
 
-function buildApplyModelScript(p: {
+export function buildApplyModelScript(p: {
   ip: string;
   provider: string;
   model: string;
@@ -208,9 +233,25 @@ PYTHONUNBUFFERED=1 "$H" config set model.provider '${p.provider}'
 ${setModel}${writeKey}sudo systemctl restart hermes-gateway
 echo APPLY_OK`;
   return `set -euo pipefail
-IP=${p.ip}
-GUEST_SSH="ssh -n -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=8 -o BatchMode=yes -i ${GUEST_KEY_PATH} hermes@\${IP}"
-\${GUEST_SSH} "echo '${b64(guest)}' | base64 -d | bash"
+${guestSshScriptHeader(p.ip)}"\${GUEST_SSH[@]}" "echo '${b64(guest)}' | base64 -d | bash" </dev/null
+`;
+}
+
+/**
+ * The host-side prelude every guest call in this file runs after. The guest is
+ * reached only over the VMID-bound path: the VM is found from its configured
+ * IP (only one running VM may hold it), its SSH host key is attested by the
+ * QEMU Guest Agent and pinned, and nothing is sent before that. VMID is left
+ * to the prelude to resolve because these callers pass only the IP.
+ */
+function guestSshScriptHeader(ip: string): string {
+  const guestSshPrelude = buildHermesVmidBoundGuestSshPrelude({
+    sshUser: "hermes",
+    connectTimeoutSeconds: 8,
+  });
+  return `PRIVATE_IP=${shellQuote(ip)}
+VM_SSH_KEY_PATH=${GUEST_KEY_PATH}
+${guestSshPrelude}
 `;
 }
 
@@ -390,12 +431,12 @@ export async function powerWorkspaceCloudAgent(params: {
   let cmd: string;
   if (params.action === "stop") {
     cmd =
-      `qm shutdown ${vmid} --timeout 60 2>&1 | tail -1 ` +
+      `set -o pipefail; qm shutdown ${vmid} --timeout 60 2>&1 | tail -1 ` +
       `|| qm stop ${vmid} 2>&1 | tail -1`;
   } else if (params.action === "start") {
-    cmd = `qm start ${vmid} 2>&1 | tail -1`;
+    cmd = `set -o pipefail; qm start ${vmid} 2>&1 | tail -1`;
   } else {
-    cmd = `qm reboot ${vmid} 2>&1 | tail -1`;
+    cmd = `set -o pipefail; qm reboot ${vmid} 2>&1 | tail -1`;
   }
   const res = await runProxmoxHostScript(cmd, laneEnv());
   if (!res.ok) return { ok: false, status: 500, error: `Failed to ${params.action} instance` };
@@ -424,9 +465,13 @@ export async function destroyWorkspaceCloudAgent(params: {
     .maybeSingle<{ id: string; proxmox_vmid: number | null; subdomain: string | null }>();
   if (!inst?.proxmox_vmid || !inst.subdomain) return { ok: false, status: 404, error: "Instance not found" };
 
-  await runProxmoxHostScript(buildTeardownScript(inst.proxmox_vmid, inst.subdomain), laneEnv()).catch(
-    () => undefined
+  const teardown = await runProxmoxHostScript(
+    buildTeardownScript(inst.proxmox_vmid, inst.subdomain),
+    laneEnv()
   );
+  if (!teardown.ok) {
+    return { ok: false, status: 502, error: "Failed to destroy Workspace Cloud VM" };
+  }
   await supabaseAdmin
     .from("hermes_instances")
     .update({ status: "deleted", lifecycle_state: "deleted", updated_at: new Date().toISOString() })
@@ -459,9 +504,7 @@ for i in $(seq 1 25); do grep -q "Enter this code" "$OUT" 2>/dev/null && break; 
 cat "$OUT"
 `;
   return `set -euo pipefail
-IP=${p.ip}
-GUEST_SSH="ssh -n -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=8 -o BatchMode=yes -i ${GUEST_KEY_PATH} hermes@\${IP}"
-\${GUEST_SSH} "echo '${b64(guest)}' | base64 -d | bash"
+${guestSshScriptHeader(p.ip)}"\${GUEST_SSH[@]}" "echo '${b64(guest)}' | base64 -d | bash" </dev/null
 `;
 }
 
@@ -480,9 +523,7 @@ else
 fi
 `;
   return `set -euo pipefail
-IP=${p.ip}
-GUEST_SSH="ssh -n -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=8 -o BatchMode=yes -i ${GUEST_KEY_PATH} hermes@\${IP}"
-\${GUEST_SSH} "echo '${b64(guest)}' | base64 -d | bash"
+${guestSshScriptHeader(p.ip)}"\${GUEST_SSH[@]}" "echo '${b64(guest)}' | base64 -d | bash" </dev/null
 `;
 }
 

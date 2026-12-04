@@ -1,0 +1,132 @@
+{
+  "slug": "crosspoint-sync",
+  "checkedAt": "2026-12-03T08:49:51.871Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "crosspoint-reader/crosspoint-sync is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "crosspoint-reader/crosspoint-sync",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/crosspoint-reader/crosspoint-sync:main linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/crosspoint-reader/crosspoint-sync:main",
+        "digest": "sha256:821efaf1ecb667c6d2db134c536547f1d014efcdc9803f406024e808065e04e0",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-crosspoint-sync-2q5flk",
+        "hostPort": 4261,
+        "image": "ghcr.io/crosspoint-reader/crosspoint-sync:main",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-crosspoint-sync-2q5flk",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4261:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-crosspoint-sync-2q5flk-crosspoint-data:/data",
+          "ghcr.io/crosspoint-reader/crosspoint-sync:main"
+        ],
+        "pullStdout": "l complete\nf921110bde19: Pull complete\n474cbf32d249: Pull complete\nd764eed72727: Pull complete\n7c66a4580c51: Pull complete\n7990c2761486: Pull complete\nc4fae54248f2: Pull complete\n5be210e3e1b6: Pull complete\n986c8a3964cf: Pull complete\n8e0c7cf9231e: Pull complete\n66d6c8097cd1: Pull complete\nDigest: sha256:821efaf1ecb667c6d2db134c536547f1d014efcdc9803f406024e808065e04e0\nStatus: Downloaded newer image for ghcr.io/crosspoint-reader/crosspoint-sync:main\nghcr.io/crosspoint-reader/crosspoint-sync:main\n",
+        "runStdout": "519079c74d281f24e9181f08d3c503aa9ae929cbbcdf6e86aa7719c565d1ee11",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "54.73MiB / 7.747GiB",
+        "memBytes": 57388564
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-crosspoint-sync-2q5flk",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 52293,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>CrossPoint Sync: KOReader progress, highlights and stats on your phone</title>\n<meta name=\"description\" content=\"Free KOReader sync server and app. Sync reading progress, highlights and stats from KOReader on Kobo, Kindle, PocketBook and Android, or from CrossPoint",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404 Not Found"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 54.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 57388564,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

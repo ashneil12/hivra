@@ -169,34 +169,6 @@ export async function countAccountsWithFingerprint(
 }
 
 /**
- * Find a risk assessment by Stripe SetupIntent id. Used by the webhook
- * handler when setup_intent.succeeded fires — we don't get the user_id in
- * that event payload (only the intent id), so we look it up here.
- */
-async function findByCardSetupIntent(
-  intentId: string
-): Promise<RiskAssessmentRow | null> {
-  if (!supabaseAdmin) return null;
-
-  const { data, error } = await supabaseAdmin
-    .from("signup_risk_assessments")
-    .select("*")
-    .eq("card_setup_intent_id", intentId)
-    .maybeSingle();
-
-  if (error) {
-    log.warn("findByCardSetupIntent failed", {
-      source: LOG_SOURCE,
-      failureType: "find_by_setup_intent_failed",
-      errorCode: error.code,
-    });
-    return null;
-  }
-
-  return (data as RiskAssessmentRow | null) ?? null;
-}
-
-/**
  * Mark a user as having a card on file (called from setup_intent.succeeded
  * webhook). Sets card_satisfied_at + card_payment_method_id and flips
  * decision back to "allow" so subsequent provisioning attempts succeed.
@@ -212,8 +184,8 @@ export async function markCardOnFile(params: {
   paymentMethodId: string;
   cardFingerprint: string | null;
   cardFunding: string | null;
-}): Promise<void> {
-  if (!supabaseAdmin) return;
+}): Promise<{ collision: boolean }> {
+  if (!supabaseAdmin) return { collision: false };
 
   const now = new Date().toISOString();
 
@@ -235,6 +207,9 @@ export async function markCardOnFile(params: {
   );
 
   if (error) {
+    if (error.code === "23505") {
+      return { collision: true };
+    }
     log.error(
       "markCardOnFile failed",
       new Error(error.message || "supabase upsert failed"),
@@ -245,7 +220,9 @@ export async function markCardOnFile(params: {
         errorCode: error.code,
       }
     );
+    throw new Error(error.message || "markCardOnFile failed");
   }
+  return { collision: false };
 }
 
 /**
@@ -286,6 +263,7 @@ export async function markCardRejected(params: {
   const { error } = await supabaseAdmin.from("signup_risk_assessments").upsert(
     {
       user_id: params.userId,
+      card_satisfied_at: null,
       card_setup_intent_id: params.setupIntentId,
       card_payment_method_id: params.paymentMethodId,
       card_fingerprint: params.cardFingerprint,
@@ -313,6 +291,7 @@ export async function markCardRejected(params: {
         errorCode: error.code,
       }
     );
+    throw new Error(error.message || "markCardRejected failed");
   }
 }
 
@@ -344,12 +323,16 @@ export async function findOtherUserWithSatisfiedFingerprint(
     .maybeSingle();
 
   if (error) {
-    log.warn("findOtherUserWithSatisfiedFingerprint failed", {
-      source: LOG_SOURCE,
-      failureType: "card_fingerprint_lookup_failed",
-      errorCode: error.code,
-    });
-    return null;
+    log.error(
+      "findOtherUserWithSatisfiedFingerprint failed — failing closed",
+      new Error(error.message || "card fingerprint lookup failed"),
+      {
+        source: LOG_SOURCE,
+        failureType: "card_fingerprint_lookup_failed",
+        errorCode: error.code,
+      }
+    );
+    throw new Error(error.message || "card fingerprint lookup failed");
   }
 
   return (data as { user_id: string } | null)?.user_id ?? null;

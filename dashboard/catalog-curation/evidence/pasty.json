@@ -1,0 +1,134 @@
+{
+  "slug": "pasty",
+  "checkedAt": "2026-12-03T02:36:19.692Z",
+  "gitSha": "c9c4916c19f0567f7cc3f1bcc4f71c85af940311",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "lus/pasty is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "lus/pasty",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/lus/pasty:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/lus/pasty:latest",
+        "digest": "sha256:5ab500e6b5352dcb81a38215f60a65f9ebebf8a0e47ded82e7c2fae4af0ea85a",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0.1s",
+      "evidence": {
+        "container": "hivra-verify-pasty-dlm7a8",
+        "hostPort": 4137,
+        "image": "ghcr.io/lus/pasty:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-pasty-dlm7a8",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4137:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-pasty-dlm7a8-data:/data",
+          "ghcr.io/lus/pasty:latest"
+        ],
+        "pullStdout": "f883aa: Pulling fs layer\n5764c66ae294: Pulling fs layer\n5764c66ae294: Verifying Checksum\n5764c66ae294: Download complete\n9b3977197b4f: Verifying Checksum\n9b3977197b4f: Download complete\nfec0dcf883aa: Verifying Checksum\nfec0dcf883aa: Download complete\n9b3977197b4f: Pull complete\nfec0dcf883aa: Pull complete\n5764c66ae294: Pull complete\nDigest: sha256:5ab500e6b5352dcb81a38215f60a65f9ebebf8a0e47ded82e7c2fae4af0ea85a\nStatus: Downloaded newer image for ghcr.io/lus/pasty:latest\nghcr.io/lus/pasty:latest\n",
+        "runStdout": "fb8428eeecf2437bdd0a2f786b52dd6057ee131298228cbf7f10646a849d71f2",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0.1,
+          "attempts": 1
+        },
+        "memUsage": "7.238MiB / 7.747GiB",
+        "memBytes": 7589593
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-pasty-dlm7a8",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 50653,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>pasty</title>\n    <link rel=\"stylesheet\" href=\"assets/css/style.css\">\n    <link rel=\"stylesheet\" href=\"assets/libs/highlightjs/solarized-dark.min.css\">\n    <link rel=\"stylesheet\" href=\"assets/libs/animatecss/animate.min.css\">\n</head>\n\n<body>\n    ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/libs/highlightjs/highlight.min.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "Method Not Allowed"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 7.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 7589593,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

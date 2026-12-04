@@ -1,12 +1,13 @@
 'use client';
 
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useMemo } from 'react';
 import { usePathname } from 'next/navigation';
 import { Search } from 'lucide-react';
 import Link from '@/components/ui/NavigationLink';
 import { UserButton } from '@clerk/nextjs';
 import styles from './ClientLayoutWrapper.module.css';
-import { DashboardSidebar } from './DashboardSidebar';
+import { DashboardSidebar, type SidebarDesktopDownload } from './DashboardSidebar';
+import { PwaAppExperience } from '@/components/pwa/PwaAppExperience';
 import { PwaBottomNavigation } from '@/components/pwa/PwaBottomNavigation';
 import { WorkspaceModalLayerProvider } from '@/components/workspace/WorkspaceModalLayerContext';
 import InteractiveBackground from '@/components/InteractiveBackground';
@@ -14,6 +15,10 @@ import { useWorkspaceViewport } from './useWorkspaceViewport';
 import { NativeWorkspaceProvider, useNativeWorkspace, useNativeWorkspaceEnabled } from './NativeWorkspaceBridge';
 import { accountCode } from '@/lib/account-code';
 import { WorkspaceOwnerContext } from '@/components/workspace/useWorkspaceAgents';
+import { useDesktopShell } from './useDesktopShell';
+import { AppShellContext } from './AppShellContext';
+import { PendingBridgeCard } from '@/components/hivra/PendingBridgeCard';
+import { CookieConsentDock } from '@/components/consent/CookieConsentDock';
 
 interface ClientLayoutWrapperProps {
   children: React.ReactNode;
@@ -21,8 +26,15 @@ interface ClientLayoutWrapperProps {
   userEmail: string;
   resourceOwnerKey?: string;
   showOpsLink?: boolean;
+  macDownloadHref?: string | null;
+  desktopDownload?: SidebarDesktopDownload | null;
+  localBridgeEnabled?: boolean;
 }
 
+const AGENT_VIEW_ROUTE_PATTERN = /^\/dashboard\/agent\/[^/]+\/?$/;
+const FREE_AGENT_ROUTE_PATTERN = /^\/dashboard\/free-agent\/?$/;
+// Where a command an agent is waiting to run on your computer is shown, so it is never missed.
+const BRIDGE_CARD_ROUTE_PATTERN = /^\/dashboard\/?$|^\/dashboard\/agent\/[^/]+\/?$/;
 const FULLSCREEN_TUI_ROUTE_PATTERN = /^\/dashboard\/instances\/[^/]+\/tui(?:\/|$)/;
 
 function NativeAccountHeader({ userName }: { userName: string }) {
@@ -53,40 +65,53 @@ export function ClientLayoutWrapper({
   userEmail,
   resourceOwnerKey,
   showOpsLink = false,
+  macDownloadHref,
+  desktopDownload,
+  localBridgeEnabled = true,
 }: ClientLayoutWrapperProps) {
   const [workspaceModalOpen, setWorkspaceModalOpen] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
-  const [activeResource, setActiveResource] = useState<{
-    owner: string; pathname: string | null; kind: 'agent' | 'computer' | null;
-  } | null>(null);
   const [attention, setAttention] = useState<{ owner: string; count: number } | null>(null);
   const pathname = usePathname();
   const nativeWorkspace = useNativeWorkspaceEnabled();
+  // A desktop app view wrapped in native navigation leaves out the web sidebar,
+  // phone chrome and environment badge; a window without it (the Mac alpha's
+  // detached surfaces) keeps them. Presentation only: the metadata bridge
+  // keeps its own capability check.
+  const desktopShell = useDesktopShell();
   const { keyboardOpen } = useWorkspaceViewport();
   const owner = resourceOwnerKey ?? userEmail;
   // resourceOwnerKey is the signed-in user id: the account code shown in the
   // account menu is the one the server setup script names.
   const ownerAccountCode = resourceOwnerKey ? accountCode(resourceOwnerKey) : null;
-  const handleActiveResourceKindChange = useCallback((kind: 'agent' | 'computer' | null) => {
-    setActiveResource((current) => current?.owner === owner && current.pathname === pathname && current.kind === kind
-      ? current : { owner, pathname, kind });
-  }, [owner, pathname]);
-  const activeResourceKind = activeResource?.owner === owner && activeResource.pathname === pathname
-    ? activeResource.kind : null;
   const handleAttentionCountChange = useCallback((count: number) => {
     setAttention((current) => current?.owner === owner && current.count === count ? current : { owner, count });
   }, [owner]);
   const attentionCount = attention?.owner === owner ? attention.count : 0;
   const openSwitcher = useCallback(() => setSwitcherOpen(true), []);
+  const appShell = useMemo(() => ({ openSwitcher, userName }), [openSwitcher, userName]);
   const isInstancePage = pathname?.startsWith('/dashboard/instances/');
-  const isWorkspacePage = pathname === '/dashboard/workspace' || /^\/dashboard\/agent\/[^/]+$/.test(pathname ?? '');
+  const isAgentView = AGENT_VIEW_ROUTE_PATTERN.test(pathname ?? '');
+  const isFreeAgentView = FREE_AGENT_ROUTE_PATTERN.test(pathname ?? '');
+  const hasLocalSidebar = isAgentView || isFreeAgentView;
+  const isWorkspacePage = pathname === '/dashboard/workspace' || hasLocalSidebar;
+  const compactRail = hasLocalSidebar && !nativeWorkspace;
   // Runtime pages carry identity and back in their own resource bar.
-  const showMobileHeader = !nativeWorkspace && !workspaceModalOpen && !pathname?.includes('/chat') && !pathname?.includes('/console') && !isInstancePage && !isWorkspacePage;
-  const showPwaBottomNavigation = !nativeWorkspace && shouldShowPwaBottomNavigation(pathname) && !workspaceModalOpen && !keyboardOpen;
+  const showMobileHeader = !desktopShell && !workspaceModalOpen && !pathname?.includes('/chat') && !pathname?.includes('/console') && !isInstancePage && !isWorkspacePage;
+  const showPwaBottomNavigation = !desktopShell && shouldShowPwaBottomNavigation(pathname) && !workspaceModalOpen && !keyboardOpen;
+  const suppressPwaNudge =
+    !showPwaBottomNavigation ||
+    keyboardOpen ||
+    workspaceModalOpen ||
+    Boolean(isInstancePage) ||
+    Boolean(isWorkspacePage) ||
+    Boolean(pathname?.includes('/chat')) ||
+    Boolean(pathname?.includes('/console')) ||
+    pathname === '/dashboard/settings/applications';
   // The canvas loop runs behind opaque runtime surfaces for no visible gain.
   const showInteractiveBackground = !pathname?.includes('/chat') && !isWorkspacePage && !isInstancePage;
   const deployEnv = process.env.NEXT_PUBLIC_HERMES_DEPLOY_ENV?.trim();
-  const showEnvironmentBanner = Boolean(deployEnv && deployEnv.toLowerCase() !== 'production');
+  const showEnvironmentBanner = !desktopShell && Boolean(deployEnv && deployEnv.toLowerCase() !== 'production');
   const environmentLabel = deployEnv?.toUpperCase();
 
   return (
@@ -95,6 +120,7 @@ export function ClientLayoutWrapper({
         the sidebar does with the same key. */}
     <WorkspaceOwnerContext.Provider value={owner}>
     <WorkspaceModalLayerProvider onActiveChange={setWorkspaceModalOpen}>
+    <AppShellContext.Provider value={appShell}>
       <div data-testid="dashboard-viewport" data-keyboard-open={keyboardOpen} className={`flex flex-col md:flex-row w-full overflow-hidden relative ${styles.viewport}`}>
       {/* ServiceWorkerRegistration now mounts in the root layout so the offline
           shell registers on public routes too — see src/app/layout.tsx. */}
@@ -105,7 +131,7 @@ export function ClientLayoutWrapper({
         {/* First in source order so screen readers and Tab reach it before the
             page; it is absolutely positioned, so layout is unchanged. */}
         {showMobileHeader && (
-          <header data-testid="dashboard-mobile-header" className={styles.mobileHeader}>
+          <header data-testid="dashboard-mobile-header" data-web-chrome className={styles.mobileHeader}>
             <Link href="/dashboard" aria-label="Hivra home" className={styles.brand}>
               <span className={styles.brandMark} aria-hidden="true">H.</span>
               <span className={styles.brandName}>Hivra</span>
@@ -125,8 +151,9 @@ export function ClientLayoutWrapper({
         )}
 
         {/* Sidebar */}
-        {!nativeWorkspace && <div
+        {!desktopShell && <div
           data-testid="dashboard-sidebar-chrome"
+          data-web-chrome
           aria-hidden={workspaceModalOpen ? "true" : undefined}
           className={workspaceModalOpen ? "hidden" : "contents"}
         >
@@ -135,11 +162,13 @@ export function ClientLayoutWrapper({
             userEmail={userEmail}
             accountCode={ownerAccountCode}
             resourceOwnerKey={resourceOwnerKey}
-            onActiveResourceKindChange={handleActiveResourceKindChange}
             onAttentionCountChange={handleAttentionCountChange}
             switcherOpen={switcherOpen}
             onSwitcherOpenChange={setSwitcherOpen}
             showOpsLink={showOpsLink}
+            macDownloadHref={macDownloadHref}
+            desktopDownload={desktopDownload}
+            compact={compactRail}
           />
         </div>}
 
@@ -155,6 +184,7 @@ export function ClientLayoutWrapper({
           {showEnvironmentBanner && !workspaceModalOpen && (
             <div
               data-testid="environment-banner"
+              data-web-chrome
               style={{ color: "var(--ink-black)" }}
               className="static md:sticky top-0 z-[70] overflow-hidden text-ellipsis whitespace-nowrap md:overflow-visible border-b border-amber-500/40 bg-amber-500/15 px-4 py-1 text-center text-[11px] font-semibold uppercase tracking-[0.12em] shadow-[0_4px_20px_rgba(0,0,0,0.16)] backdrop-blur md:whitespace-normal md:py-2 md:text-xs md:tracking-[0.24em]"
             >
@@ -162,13 +192,18 @@ export function ClientLayoutWrapper({
               <span className="hidden md:inline">{environmentLabel} — non-production test environment</span>
             </div>
           )}
-          {nativeWorkspace && pathname === '/dashboard/settings' && <NativeAccountHeader userName={userName} />}
+          {desktopShell && pathname === '/dashboard/settings' && <NativeAccountHeader userName={userName} />}
+          {localBridgeEnabled && BRIDGE_CARD_ROUTE_PATTERN.test(pathname ?? '') && <PendingBridgeCard />}
           {children}
+          {hasLocalSidebar && <CookieConsentDock />}
         </main>
+
+        {!desktopShell && (
+          <PwaAppExperience attentionCount={attentionCount} suppressNudge={suppressPwaNudge} />
+        )}
 
         {showPwaBottomNavigation && (
           <PwaBottomNavigation
-            resourceKind={activeResourceKind}
             attentionCount={attentionCount}
             userName={userName}
             userEmail={userEmail}
@@ -178,6 +213,7 @@ export function ClientLayoutWrapper({
         )}
       </div>
       </div>
+    </AppShellContext.Provider>
     </WorkspaceModalLayerProvider>
     </WorkspaceOwnerContext.Provider>
     </NativeWorkspaceProvider>

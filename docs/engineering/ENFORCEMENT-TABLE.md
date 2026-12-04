@@ -1,0 +1,12 @@
+# Repeated Mistake Enforcement Table
+
+Every recurring failure class identified from git history, PR review comments, and security/reliability audits is listed below alongside the highest mechanical enforcement layer that prevents recurrence.
+
+| Mistake Class | Historical Evidence | Level | Mechanical Enforcement | Negative Proof |
+| :--- | :--- | :--- | :--- | :--- |
+| Fail-open / partial payer checks in destructive crons & recovery sweeps | `d602ba30b`, `d95dc0432`, `dormant-reclaim.ts:756` | Architecture + Lint | Canonical `hasAnyPaidEntitlement()` in `dashboard/src/lib/billing/paid-entitlement-guard.ts` (5 lanes + token grace, fail-closed) + ESLint `hivra/no-bypassed-payer-guard` | `dashboard/__tests__/hivra-eslint-guards.test.ts`, `paid-entitlement-guard.test.ts` |
+| CodeQL polynomial trim regexes (`/\/+$/`, `/\s+$/`) | `64f0c42ab`, `026568ece`, `79f080f58`, PR #1071, PR #1104 | Architecture + Lint | `trimTrailingSlashes()` in `dashboard/src/lib/string-utils.ts` + ESLint `hivra/no-polynomial-trim-regex` | `dashboard/__tests__/hivra-eslint-guards.test.ts` |
+| CodeQL unsafe `<script>` HTML-stripping regexes | `f11e57faa`, PR #1052 | Lint | ESLint `hivra/no-html-script-regex` (directs to `DOMParser`) | `dashboard/__tests__/hivra-eslint-guards.test.ts` |
+| CodeQL incomplete URL substring host checks (`url.includes("domain")`) | PR #1121, `agent-sleep-ui.ts`, `instance-health-sweep.ts`, `webui-instance-builder.ts` | Architecture + Lint | `hasHostname()` / `hasHostnameSuffix()` in `dashboard/src/lib/string-utils.ts` + ESLint `hivra/no-url-substring-host-check` | `dashboard/__tests__/hivra-eslint-guards.test.ts`, `string-utils.test.ts` |
+| Unhygienic local paths & live fleet hostnames (`pve<N>`) in test fixtures | `cf316bdc4`, `9edb20ac6`, `486d66245`, `7965440df`, `8311ff19b` (12 commits) | Lint + CI | ESLint `hivra/no-unhygienic-test-fixtures` + `scripts/release/public-tree-hygiene.mjs` wired into `dashboard/package.json` `verify` | `dashboard/__tests__/hivra-eslint-guards.test.ts`, `public-tree-hygiene.test.mjs` |
+| New Supabase table/function migrations missing `REVOKE ... FROM anon, authenticated` | `a91f6fe08` (`web_push_subscriptions`), `user_pool_preferences`, `hivra_lab_enrollments` | CI Migration Guard | `dashboard/scripts/check-supabase-migration-hygiene.cjs` diff-level grant check on newly added migrations | `dashboard/__tests__/check-supabase-migration-hygiene.test.ts` |

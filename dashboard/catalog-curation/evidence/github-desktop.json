@@ -1,0 +1,136 @@
+{
+  "slug": "github-desktop",
+  "checkedAt": "2026-12-02T21:51:57.148Z",
+  "gitSha": "0b7d560551348dcae3a87fd914a9a127ffa2c5f2",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "desktop/desktop is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "desktop/desktop",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "lscr.io/linuxserver/github-desktop:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "lscr.io/linuxserver/github-desktop:latest",
+        "digest": "sha256:f6059bebdc06b84bcb646a2b25f6128f624ca77763a710306fa051efc02573dc",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4.3s",
+      "evidence": {
+        "container": "hivra-verify-github-desktop-amgh2i",
+        "hostPort": 3616,
+        "image": "lscr.io/linuxserver/github-desktop:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-github-desktop-amgh2i",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3616:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-github-desktop-amgh2i-config:/config",
+          "lscr.io/linuxserver/github-desktop:latest"
+        ],
+        "pullStdout": "67f4267: Already exists\n2d5af5b70cfb: Already exists\n8a47d97f05cf: Pulling fs layer\nf2a2bf07cad9: Pulling fs layer\nf2a2bf07cad9: Verifying Checksum\nf2a2bf07cad9: Download complete\n8a47d97f05cf: Verifying Checksum\n8a47d97f05cf: Download complete\n8a47d97f05cf: Pull complete\nf2a2bf07cad9: Pull complete\nDigest: sha256:f6059bebdc06b84bcb646a2b25f6128f624ca77763a710306fa051efc02573dc\nStatus: Downloaded newer image for lscr.io/linuxserver/github-desktop:latest\nlscr.io/linuxserver/github-desktop:latest\n",
+        "runStdout": "d4b3928f793d6a600aa257e84d1d14db07b00c14d129fe99d7d5c94a599f77f3",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4.3,
+          "attempts": 3
+        },
+        "memUsage": "104MiB / 7.747GiB",
+        "memBytes": 109051904
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-github-desktop-amgh2i",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 52944,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><script>!function(){var e=new URL(document.URL);(e.username||e.password)&&(e.username=\"\",e.password=\"\",location.replace(e.href))}()</script><title>Selkies</title><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no\"><meta name=\"mobile-web-app-capable\" content=\"yes\"><meta name=\"apple-mobile-web-",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-B4cmJCK2.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 104.0MiB vs floor 2GB*0.8=1.6GiB",
+      "evidence": {
+        "memBytes": 109051904,
+        "floorRamGb": 2
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

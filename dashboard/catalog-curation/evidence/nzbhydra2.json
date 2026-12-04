@@ -1,0 +1,136 @@
+{
+  "slug": "nzbhydra2",
+  "checkedAt": "2026-12-02T21:56:29.794Z",
+  "gitSha": "0b7d560551348dcae3a87fd914a9a127ffa2c5f2",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "theotherp/nzbhydra2 is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "theotherp/nzbhydra2",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "lscr.io/linuxserver/nzbhydra2:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "lscr.io/linuxserver/nzbhydra2:latest",
+        "digest": "sha256:dd496b336d1b1415f340bf1dd1bc89ffa646be1ebfef1f317e3d5c81a84c230e",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 6.3s",
+      "evidence": {
+        "container": "hivra-verify-nzbhydra2-ij1ldb",
+        "hostPort": 3736,
+        "image": "lscr.io/linuxserver/nzbhydra2:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-nzbhydra2-ij1ldb",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3736:5076",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-nzbhydra2-ij1ldb-config:/config",
+          "lscr.io/linuxserver/nzbhydra2:latest"
+        ],
+        "pullStdout": "b84aa28e884: Download complete\nc1595ee2a44d: Pull complete\nf6a4c3e338ed: Pull complete\n4a3de1638b0c: Pull complete\n75a757b1941d: Pull complete\na74dc5775442: Pull complete\n6bc864fa6e29: Pull complete\n5f5fe0c9bfa6: Pull complete\n97672dd4ac58: Pull complete\n7b84aa28e884: Pull complete\nc586253b2005: Pull complete\nDigest: sha256:dd496b336d1b1415f340bf1dd1bc89ffa646be1ebfef1f317e3d5c81a84c230e\nStatus: Downloaded newer image for lscr.io/linuxserver/nzbhydra2:latest\nlscr.io/linuxserver/nzbhydra2:latest\n",
+        "runStdout": "78b97667a02104300d2c8f04a8e9518756e8b71736291ca0704bf16a8195795e",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 6.3,
+          "attempts": 4
+        },
+        "memUsage": "455.6MiB / 7.747GiB",
+        "memBytes": 477731226
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-nzbhydra2-ij1ldb",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 55699,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html>\n    <head>\n        <title>NZBHydra 2</title>\n        <base href=\"/\" />\n        <meta name=\"robots\" content=\"noindex\" />\n        <meta name=\"referrer\" content=\"no-referrer\" />\n        <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n        <link rel=\"shortcut icon\" type=\"image/x-icon\" href=\"static/img/favicon.ico\" />\n        <link rel=\"icon\" href=\"sta",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/react/assets/index.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 403,
+          "bodyHead": "<!DOCTYPE html>\n\n\n<html>\n<head>\n    <title>NZBHydra 2</title>\n    <meta name=\"robots\" content=\"noindex\"/>\n    <meta name=\"referrer\" content=\"no-referrer\"/>\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\"/>\n    <link rel=\"shortcut icon\" type=\"image/x-icon\" href=\"static/img/f"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 455.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 477731226,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

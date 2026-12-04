@@ -54,18 +54,12 @@ function classifyUrl(url: string): string {
 }
 
 async function fetchWithTimeout(url: string, init: RequestInit): Promise<Response> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
-  try {
-    return await fetch(url, {
-      ...init,
-      redirect: "manual",
-      cache: "no-store",
-      signal: controller.signal,
-    });
-  } finally {
-    clearTimeout(timer);
-  }
+  return await fetch(url, {
+    ...init,
+    redirect: "manual",
+    cache: "no-store",
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+  });
 }
 
 /** Strip a single trailing slash so /features and /features/ compare equal. */

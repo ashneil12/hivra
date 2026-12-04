@@ -1,5 +1,5 @@
 import { BlogArticle } from "../types";
-import { ENTRY_PLAN_PRICE, ENTRY_PLAN_SIZE, LARGER_PLAN_PRICE, LARGER_PLAN_SIZE, MONEY_BACK_GUARANTEE } from "../plan-facts";
+import { ENTRY_PLAN_PRICE, ENTRY_PLAN_SIZE, HOSTED_COMPUTE_NEEDS_PLAN_SENTENCE, LARGER_PLAN_PRICE, LARGER_PLAN_SIZE, MONEY_BACK_GUARANTEE } from "../plan-facts";
 import { CLI_RUN_LIFETIME, SERVER_SIDE_AGENTS_KEEP_WORKING } from "../runtime-facts";
 
 export const article: BlogArticle = {
@@ -10,7 +10,7 @@ export const article: BlogArticle = {
   metaDescription:
     "Where to host an AI agent: your own hardware, a $5-10/month VPS or managed hosting. Serverless is a poor fit. Costs, security basics and upkeep compared.",
   publishedDate: "2026-07-15",
-  lastModified: "2026-10-05",
+  lastModified: "2026-12-01",
   readingTimeMin: 11,
   author: "Hivra team",
   tagline: "An agent that lives on your laptop isn't really an agent.",
@@ -30,7 +30,7 @@ export const article: BlogArticle = {
     {
       heading: "The four options",
       paragraphs: [
-        "**Option 1: your own hardware.** A desktop that stays on, a home server, a Raspberry Pi, an old laptop with lid-close sleep turned off. The extra cash cost is close to zero, because you already own the machine. The catch is everything else. Your home internet drops, the power flickers, the machine needs OS updates, and remote access means either exposing SSH to the internet or running a tunnel. Fine for tinkering. Fragile as the thing your agent's uptime depends on.",
+        "**Option 1: your own hardware.** A desktop that stays on, a home server, a Raspberry Pi, an old laptop with lid-close sleep turned off. The extra cash cost is close to zero, because you already own the machine. The catch is everything else. Your home internet drops, the power flickers, the machine needs OS updates, and remote access means either exposing SSH to the internet or running a tunnel. Fine for tinkering. Fragile as the thing your agent's uptime depends on. If you are weighing buying a Mac mini against renting a cloud Linux computer, run the 12 to 36 month break-even math in the [Mac mini vs cloud cost calculator](/tools/mac-mini-vs-cloud-cost).",
         "**Option 2: a VPS.** Rent a small virtual server for $5-10/month from Hetzner, DigitalOcean, or similar. It's the classic DIY answer, and it works. You get root, a static IP, and a datacenter's uptime instead of your apartment's. You also take on the sysadmin job: hardening SSH, applying patches, watching disk usage, and rebuilding the server when something breaks at 2am. The concrete setup is in [best VPS for Hermes Agent](/blog/best-vps-for-hermes-agent), and the [AI agent VPS guide](/blog/ai-agent-vps) has specs and provider picks for any CLI agent.",
         "**Option 3: serverless.** Lambda, Cloud Run, Workers and the like. They're great for stateless request-response code and a poor fit for agents. Serverless platforms bill per invocation and shut your process down between requests. Execution time limits (often 5-15 minutes) kill long tasks. Local disk is ephemeral, so the agent's memory and workspace vanish between runs. You can bolt on external storage and queues to fake persistence, but by then you've built a distributed system to avoid renting a $6 server. Serverless makes sense for narrow event-driven automations. A persistent agent with a workspace needs one of the other three.",
         "**Option 4: managed agent hosting.** A platform provisions a dedicated machine, installs the agent, wires up a web interface, and runs the server for you. You give up root access and some flexibility, and you skip building the setup. This category barely existed two years ago. [Hivra](/) is our version. Each agent runs on its own private VM, and Claude Code and Codex are the vendors' official CLIs, so you sign in to [Claude Code](/agents/claude-code) with your own Anthropic account and to [Codex](/agents/codex) with your own ChatGPT login. On your own Anthropic or ChatGPT login, usage bills through your account, not ours, with no Hivra markup. Hivra is independent and is not affiliated with Anthropic or OpenAI. The full cost comparison with DIY is in [managed vs self-hosted AI agents](/blog/managed-vs-self-hosted-ai-agents).",
@@ -63,7 +63,7 @@ export const article: BlogArticle = {
       paragraphs: [
         "\"Deploy an AI agent in one click\" is a claim worth checking, because it covers two very different products. The first is a template that spins up a container with a chatbot wrapper and a text box. It demos well and does little, because there's no persistent workspace, no browser, and often no real CLI underneath. The second is a platform that provisions actual infrastructure with the real agent on it.",
         "The test is what exists after the click. You should be able to answer yes to all of these:\n\n- Is the real agent underneath (the vendor's CLI or the open-source project), and does the host tell you which build it runs and with which permission settings?\n- Do you sign in with your own model account, so usage bills at provider rates with no markup?\n- Is there a persistent VM with a workspace, or just a stateless container?\n- Can the agent drive a real browser?\n- Can you reach the terminal, the files and the running session from a browser, including on your phone?",
-        "On Hivra the launch provisions a private VM with the agent running on it, and chat, terminal, files, and browser tabs on top. Six agents are launchable today: Hermes, Claude Code, Codex, [Aeon](/agents/aeon), [OpenClaw](/agents/openclaw), and [Agent Zero](/agents/agent-zero). OpenClaw and Agent Zero need a paid plan. If you're weighing those last two against each other, see [Agent Zero vs OpenClaw hosting](/blog/agent-zero-vs-openclaw-hosting).",
+        `On Hivra the launch provisions a private VM with the agent running on it, and chat, terminal, files, and browser tabs on top. Examples include Hermes, Claude Code, Codex, [Aeon](/agents/aeon), [OpenClaw](/agents/openclaw), and [Agent Zero](/agents/agent-zero). See the [agent catalog](/agents) for the current list and requirements. If you're weighing OpenClaw against Agent Zero, see [Agent Zero vs OpenClaw hosting](/blog/agent-zero-vs-openclaw-hosting). ${HOSTED_COMPUTE_NEEDS_PLAN_SENTENCE}`,
       ],
     },
     {

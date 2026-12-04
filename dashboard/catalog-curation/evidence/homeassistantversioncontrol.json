@@ -1,0 +1,140 @@
+{
+  "slug": "homeassistantversioncontrol",
+  "checkedAt": "2026-12-03T07:09:18.364Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "saihgupr/HomeAssistantVersionControl is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "saihgupr/HomeAssistantVersionControl",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/saihgupr/home-assistant-version-control:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/saihgupr/home-assistant-version-control:latest",
+        "digest": "sha256:0f3f4b7237694ae8b2115748308071fe8de9c7aa75580bf07e36bd4f99f5457a",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-homeassistantversioncontrol-w4kalq",
+        "hostPort": 4172,
+        "image": "ghcr.io/saihgupr/home-assistant-version-control:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-homeassistantversioncontrol-w4kalq",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4172:54001",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-homeassistantversioncontrol-w4kalq-config:/config",
+          "-v",
+          "hivra-verify-homeassistantversioncontrol-w4kalq-share:/share",
+          "-v",
+          "hivra-verify-homeassistantversioncontrol-w4kalq-havc-data:/data",
+          "ghcr.io/saihgupr/home-assistant-version-control:latest"
+        ],
+        "pullStdout": " Checksum\na273b43f9068: Download complete\nc6e5703b1b9c: Verifying Checksum\nc6e5703b1b9c: Download complete\na273b43f9068: Pull complete\na87e637f3f9c: Pull complete\n672fecf80b4d: Pull complete\n8b676fdc0f4f: Pull complete\nf5259b6372d4: Pull complete\nc6e5703b1b9c: Pull complete\nDigest: sha256:0f3f4b7237694ae8b2115748308071fe8de9c7aa75580bf07e36bd4f99f5457a\nStatus: Downloaded newer image for ghcr.io/saihgupr/home-assistant-version-control:latest\nghcr.io/saihgupr/home-assistant-version-control:latest\n",
+        "runStdout": "8a90c2cd58671f90b469f21b7d7c2a1885d7cfbe6e007e2934f12514db394f4a",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "28.77MiB / 7.747GiB",
+        "memBytes": 30167532
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-homeassistantversioncontrol-w4kalq",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 65011,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html>\n\n<head>\n  <meta charset=\"UTF-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover\">\n  <meta name=\"apple-mobile-web-app-capable\" content=\"yes\">\n  <meta name=\"apple-mobile-web-app-status-bar-style\" content=\"black-translucent\">\n  <meta name=\"apple-mobile-web-app-title\" content=\"HAVC\">\n  <meta name=\"t",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/js/diff.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot POST /login</pre>\n</body>\n</html>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 28.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 30167532,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

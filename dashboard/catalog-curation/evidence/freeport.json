@@ -1,0 +1,136 @@
+{
+  "slug": "freeport",
+  "checkedAt": "2026-12-02T20:55:34.683Z",
+  "gitSha": "bbedae136b167eca936ecd43c8fbadf6ddfbe198",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "ptrinh/freeport is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "ptrinh/freeport",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/ptrinh/freeport-self-hosted:0.7.1 linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/ptrinh/freeport-self-hosted:0.7.1",
+        "digest": "sha256:c94e39ac3974dfaa957a72e7add5b6ae44bb4987122b5ae960e190f93238753d",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-freeport-otachv",
+        "hostPort": 3776,
+        "image": "ghcr.io/ptrinh/freeport-self-hosted:0.7.1",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-freeport-otachv",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3776:1988",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-freeport-otachv-data:/data",
+          "ghcr.io/ptrinh/freeport-self-hosted:0.7.1"
+        ],
+        "pullStdout": "b731ca7: Download complete\nc666bb731ca7: Pull complete\n4f4fb700ef54: Download complete\nb1fb8eeb3f74: Verifying Checksum\nb1fb8eeb3f74: Download complete\nda3eda66c6bb: Verifying Checksum\nda3eda66c6bb: Download complete\nb1fb8eeb3f74: Pull complete\nda3eda66c6bb: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:c94e39ac3974dfaa957a72e7add5b6ae44bb4987122b5ae960e190f93238753d\nStatus: Downloaded newer image for ghcr.io/ptrinh/freeport-self-hosted:0.7.1\nghcr.io/ptrinh/freeport-self-hosted:0.7.1\n",
+        "runStdout": "b635346b16a8a0fd68d31a00a27097d4d41e814bd46efcab877c1dcd2ce9b815",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "71.79MiB / 7.747GiB",
+        "memBytes": 75277271
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-freeport-otachv",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 63195,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta httpEquiv=\"X-UA-Compatible\" content=\"IE=edge\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, shrink-to-fit=no\" />\n    <title>Freeport</title>\n    <!-- The `react-native-web` recommended style reset: https://necolas.github.io/react-native-web/docs/setup/#root-element -->\n    <style id=\"expo-",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_expo/static/js/web/__expo-metro-runtime-0c48b0beee2d3ce6030b475fcc5b1846.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot POST /login</pre>\n</body>\n</html>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 71.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 75277271,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

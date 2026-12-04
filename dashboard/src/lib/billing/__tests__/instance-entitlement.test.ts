@@ -1,4 +1,4 @@
-import { readPlanOnHold, resolveEffectiveSubscription } from "@/lib/billing/instance-entitlement";
+import { hasTokenTierInGrace, readPlanOnHold, resolveEffectiveSubscription } from "@/lib/billing/instance-entitlement";
 import { holdsPaidPlan } from "@/lib/billing/subscription-status";
 import { supabaseAdmin } from "@/lib/supabase";
 import { PLANS } from "@/lib/subscription/plans";
@@ -39,6 +39,10 @@ function mockTables(opts: {
   quals?: MockQualRow[];
   yearly?: MockYearlyRow | MockYearlyRow[] | null;
   apple?: MockAppleRow | null;
+  // Existing token-entitlement fixtures predate admissions: they represent
+  // admitted holders unless a test explicitly chooses another durable state.
+  admissionState?: "none" | "waitlisted" | "admitted";
+  admissionTier?: "pro" | "power";
 }) {
   const subQuery = {
     select: jest.fn().mockReturnThis(),
@@ -116,6 +120,14 @@ function mockTables(opts: {
     in: jest.fn().mockReturnThis(),
     maybeSingle: jest.fn().mockResolvedValue({ data: appleRow, error: null }),
   };
+
+  (supabaseAdmin!.rpc as jest.Mock).mockImplementation(async (fn: string) => {
+    if (fn === "holder_admission_state") {
+      const tier = opts.admissionTier ?? (opts.quals?.some((q) => q.tier === "power") ? "power" : "pro");
+      return { data: { state: opts.admissionState ?? "admitted", tier }, error: null };
+    }
+    return { data: null, error: { message: `Unexpected rpc: ${fn}` } };
+  });
 
   (supabaseAdmin!.from as jest.Mock).mockImplementation((table: string) => {
     if (table === "hermes_subscriptions") return subQuery;
@@ -205,7 +217,7 @@ describe("resolveEffectiveSubscription", () => {
       plan: "operator",
       status: "active",
       // Pro tier maps to operator plan limits.
-      instance_limit: 3,
+      instance_limit: 8,
       total_cpu_budget: 2,
       total_ram_budget: 4096,
       source: "token_holding",
@@ -268,7 +280,7 @@ describe("resolveEffectiveSubscription", () => {
     expect(result?.source).toBe("token_holding");
     expect(result?.tokenTier).toBe("power");
     expect(result?.plan).toBe("fleet");
-    expect(result?.instance_limit).toBe(5);
+    expect(result?.instance_limit).toBe(16);
   });
 
   // A zeroed past_due row with no token tier underneath should resolve to
@@ -493,7 +505,7 @@ describe("resolveEffectiveSubscription", () => {
       expect(result?.source).toBe("token_holding");
       expect(result?.plan).toBe("operator");
       expect(result?.tokenTier).toBe("pro");
-      expect(result?.instance_limit).toBe(3);
+      expect(result?.instance_limit).toBe(8);
     });
 
     it("Power token qualification beats an active Free Stripe row", async () => {
@@ -513,6 +525,36 @@ describe("resolveEffectiveSubscription", () => {
       expect(result?.plan).toBe("fleet");
       expect(result?.tokenTier).toBe("power");
     });
+
+
+    it.each([["pro", "power"], ["power", "pro"]] as const)(
+      "caps a %s qualification with a %s reservation at Pro",
+      async (qualification, reservation) => {
+        mockTables({ sub: null, quals: [{ tier: qualification, currently_eligible: true }], admissionTier: reservation });
+        await expect(resolveEffectiveSubscription("holder")).resolves.toMatchObject({ plan: "operator", tokenTier: "pro" });
+      },
+    );
+
+    it.each(["none", "waitlisted"] as const)(
+      "a token qualification does not entitle while admission is %s",
+      async (admissionState) => {
+        mockTables({
+          sub: {
+            plan: "free",
+            status: "active",
+            instance_limit: 1,
+            total_cpu_budget: 0.5,
+            total_ram_budget: 1024,
+          },
+          quals: [{ tier: "power", currently_eligible: true }],
+          admissionState,
+        });
+
+        const result = await resolveEffectiveSubscription("user_not_admitted");
+        expect(result?.source).toBe("free");
+        expect(result?.plan).toBe("free");
+      },
+    );
 
     it("Yearly token sub beats an active Free Stripe row", async () => {
       mockTables({
@@ -578,7 +620,7 @@ describe("resolveEffectiveSubscription", () => {
         plan: "operator",
         status: "active",
         // operator plan budgets (PLANS.operator).
-        instance_limit: 3,
+        instance_limit: 8,
         total_cpu_budget: 2,
         total_ram_budget: 4096,
         source: "apple_iap",
@@ -620,7 +662,7 @@ describe("resolveEffectiveSubscription", () => {
       const result = await resolveEffectiveSubscription("user_apple_grace");
       expect(result?.status).toBe("past_due");
       expect(result?.source).toBe("apple_iap");
-      expect(result?.instance_limit).toBe(3);
+      expect(result?.instance_limit).toBe(8);
     });
 
     it("only asks the DB for access-granting Apple statuses", async () => {
@@ -874,5 +916,39 @@ describe("readPlanOnHold", () => {
       maybeSingle: jest.fn().mockResolvedValue({ data: null, error: { code: "08006", message: "down" } }),
     }));
     await expect(readPlanOnHold("user_unreadable")).resolves.toBeNull();
+  });
+});
+
+describe("hasTokenTierInGrace", () => {
+  const NOW = new Date("2026-10-21T12:00:00.000Z");
+
+  function mockGraceRows(result: { data: unknown; error: { message: string } | null }) {
+    const query: Record<string, jest.Mock> & { then?: (resolve: (value: unknown) => unknown, reject: (reason: unknown) => unknown) => Promise<unknown> } = {};
+    for (const method of ["select", "eq", "is", "gt", "limit"]) query[method] = jest.fn(() => query);
+    query.then = (resolve, reject) => Promise.resolve(result).then(resolve, reject);
+    (supabaseAdmin!.from as jest.Mock).mockImplementation((table: string) => {
+      if (table === "token_tier_qualifications") return query;
+      throw new Error(`Unexpected table: ${table}`);
+    });
+    return query;
+  }
+
+  it("asks for an unsuspended row whose breach is less than 24 hours old", async () => {
+    const query = mockGraceRows({ data: [{ tier: "pro" }], error: null });
+    await expect(hasTokenTierInGrace("user_breached", NOW)).resolves.toBe(true);
+    expect(query.eq).toHaveBeenCalledWith("user_id", "user_breached");
+    expect(query.is).toHaveBeenCalledWith("last_suspend_at", null);
+    // The evaluator suspends at last_breach_at + 24h, so only a later breach is still in grace.
+    expect(query.gt).toHaveBeenCalledWith("last_breach_at", "2026-10-20T12:00:00.000Z");
+  });
+
+  it("is false when no row is in grace", async () => {
+    mockGraceRows({ data: [], error: null });
+    await expect(hasTokenTierInGrace("user_none", NOW)).resolves.toBe(false);
+  });
+
+  it("throws when the row cannot be read, so the caller can treat it as unknown", async () => {
+    mockGraceRows({ data: null, error: { message: "down" } });
+    await expect(hasTokenTierInGrace("user_unreadable", NOW)).rejects.toThrow("Token tier grace could not be read");
   });
 });

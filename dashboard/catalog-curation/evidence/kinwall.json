@@ -1,0 +1,136 @@
+{
+  "slug": "kinwall",
+  "checkedAt": "2026-12-03T08:07:04.245Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "JohnDuprey/kinwall is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "JohnDuprey/kinwall",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/johnduprey/kinwall:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/johnduprey/kinwall:latest",
+        "digest": "sha256:9628a32bccca1c9cdd2aa2841383b53dec22511e8c3283a19598e1815d624f53",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.2s",
+      "evidence": {
+        "container": "hivra-verify-kinwall-9whkrk",
+        "hostPort": 3888,
+        "image": "ghcr.io/johnduprey/kinwall:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-kinwall-9whkrk",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3888:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-kinwall-9whkrk-data:/data",
+          "ghcr.io/johnduprey/kinwall:latest"
+        ],
+        "pullStdout": "complete\n055bc5bfa66f: Pull complete\nc55ed24f3d38: Pull complete\nd986258b0f32: Pull complete\n3b9db0f2083f: Pull complete\n2771b64fbebd: Pull complete\n009add3f5b4d: Pull complete\nb7939a5510d2: Pull complete\nbe567fc49f58: Pull complete\need589bb7cba: Pull complete\nae1c8c559537: Pull complete\n7941c6df3637: Pull complete\nDigest: sha256:9628a32bccca1c9cdd2aa2841383b53dec22511e8c3283a19598e1815d624f53\nStatus: Downloaded newer image for ghcr.io/johnduprey/kinwall:latest\nghcr.io/johnduprey/kinwall:latest\n",
+        "runStdout": "cb4e579cef77d283e799d58f39fd093434da03651709b20ac10c3b42e334df1b",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.2,
+          "attempts": 2
+        },
+        "memUsage": "146.4MiB / 7.747GiB",
+        "memBytes": 153511526
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-kinwall-9whkrk",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 59688,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, viewport-fit=cover\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"icon.svg\" />\n    <link rel=\"icon\" type=\"image/png\" sizes=\"32x32\" href=\"icon-32.png\" />\n    <link rel=\"apple-touch-icon\" href=\"icon-180.png\" />\n    <meta name=\"apple-mobile-web-app-titl",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-Dl2yKRxz.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404 Not Found"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 146.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 153511526,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,0 +1,142 @@
+{
+  "slug": "tvheadend",
+  "checkedAt": "2026-12-02T21:56:11.313Z",
+  "gitSha": "0b7d560551348dcae3a87fd914a9a127ffa2c5f2",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "tvheadend/tvheadend is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "tvheadend/tvheadend",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "lscr.io/linuxserver/tvheadend:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "lscr.io/linuxserver/tvheadend:latest",
+        "digest": "sha256:989fd717b2b143b8861ab60c31053c1d3542368532af1d429e996fa61e4fc04b",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.6s",
+      "evidence": {
+        "container": "hivra-verify-tvheadend-8j55m1",
+        "hostPort": 3688,
+        "image": "lscr.io/linuxserver/tvheadend:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-tvheadend-8j55m1",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3688:9981",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-tvheadend-8j55m1-config:/config",
+          "lscr.io/linuxserver/tvheadend:latest"
+        ],
+        "pullStdout": "ull complete\n6e22b40a7c34: Verifying Checksum\n6e22b40a7c34: Download complete\n50edd9aaaf86: Verifying Checksum\n50edd9aaaf86: Download complete\n5266e842e43a: Pull complete\nfc7b03f3c003: Pull complete\n042bfea3267d: Pull complete\n3fcfdf662549: Pull complete\n50edd9aaaf86: Pull complete\n6e22b40a7c34: Pull complete\nDigest: sha256:989fd717b2b143b8861ab60c31053c1d3542368532af1d429e996fa61e4fc04b\nStatus: Downloaded newer image for lscr.io/linuxserver/tvheadend:latest\nlscr.io/linuxserver/tvheadend:latest\n",
+        "runStdout": "5e21778cd58cf22dd27c2346a14d03921b0402cbffe779609a3e16eb8d551f16",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.6,
+          "attempts": 2
+        },
+        "memUsage": "80.18MiB / 7.747GiB",
+        "memBytes": 84074824
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-tvheadend-8j55m1",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /extjs.html",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 55546,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "extjs.html"
+          },
+          {
+            "hop": 2,
+            "path": "/extjs.html",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/extjs.html",
+        "bodyHead": "<!DOCTYPE html>\n<html>\n<head>\n<link rel=\"shortcut icon\" href=\"static/img/logo.png\" type=\"image/png\">\n<meta name=\"apple-itunes-app\" content=\"app-id=638900112\">\n<link rel=\"stylesheet\" type=\"text/css\" href=\"redir/theme.css\"/>\n<script type=\"text/javascript\" src=\"redir/locale.js\"></script>\n<script type=\"text/javascript\" src=\"static/tvh.js.gz\"></script>\n<script type=\"text/javascript\">\nExt.BLANK_IMAGE_UR",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/redir/locale.js",
+          "status": 302
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 503,
+          "bodyHead": "<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"15\"><title>Updating</title><p style=\"font:15px system-ui;margin:2em\">Tvheadend is being updated. It will be back in a minute.</p>"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 80.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 84074824,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

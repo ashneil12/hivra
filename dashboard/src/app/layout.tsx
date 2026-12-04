@@ -1,66 +1,33 @@
 import type { Metadata, Viewport } from "next";
 
 import { DeferredGTM } from "@/components/DeferredGTM";
-import { Outfit, Playfair_Display, Space_Mono, Space_Grotesk } from "next/font/google";
-import { cookies, headers } from "next/headers";
 import Script from "next/script";
 import { ThemeProvider } from "@/components/theme-provider";
 import { PreloadHandler } from "@/components/PreloadHandler";
 import { OpsTelemetryProvider } from "./providers/OpsTelemetryProvider";
 import { PostHogProvider } from "./providers/PostHogProvider";
 import { CookieConsentBanner } from "@/components/consent/CookieConsentBanner";
+import { CookieConsentDockProvider } from "@/components/consent/CookieConsentDock";
 import { ServiceWorkerRegistration } from "@/components/pwa/ServiceWorkerRegistration";
 import { HERMES_RUNTIME_CONFIG_BOOTSTRAP } from "@/lib/client/runtime-config-bootstrap";
-import { LOCALE_COOKIE_NAME, localeToHtmlLang, resolveRequestLocale } from "@/lib/i18n";
+import { DESKTOP_SHELL_BOOTSTRAP } from "@/lib/desktop-shell";
 import { SITE_URL } from "@/lib/seo-urls";
 import { OG_IMAGE } from "@/lib/og-meta";
 import { isLocalAuthMode } from "@/lib/self-host/config";
+import { GOOGLE_ANALYTICS_ID, isGaPublicPagesOnly } from "@/lib/telemetry/ga-config";
 import "./globals.css";
 
-// These faces are not used by the public site shell (it ships its own
-// "Hivra Manrope"/"Hivra Plex Mono"), but next/font preloads every font declared
-// in the root layout on every route, which puts ~130 KB of woff2 on the same
-// constrained link as the render-blocking CSS. `preload: false` keeps the
-// @font-face rules and CSS variables, so routes that do render these faces
-// (dashboard, sign-in, get-started, cookie banner) fetch them on demand.
-const outfit = Outfit({
-  preload: false,
-  subsets: ["latin"],
-  variable: "--font-outfit",
-});
+// Hivra uses the system faces (SF Pro / Segoe UI / Roboto and the system
+// monospace), as the native apps do. globals.css names them in --font-sans,
+// --font-display and --font-mono, so no web font is downloaded at all.
 
-const playfair = Playfair_Display({
-  preload: false,
-  subsets: ["latin"],
-  variable: "--font-playfair",
-});
-
-const spaceMono = Space_Mono({
-  preload: false,
-  weight: ["400", "700"],
-  subsets: ["latin"],
-  variable: "--font-mono",
-});
-
-// Hivra brand display typeface — technical, gridded, used for landing headlines.
-const spaceGrotesk = Space_Grotesk({
-  preload: false,
-  weight: ["400", "500", "700"],
-  subsets: ["latin"],
-  variable: "--font-grotesk",
-});
-
-const GOOGLE_ANALYTICS_ID =
-  process.env.NEXT_PUBLIC_GOOGLE_ANALYTICS_ID ||
-  process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID ||
-  "G-ML3NFRHMYF";
 const CLIENT_RELEASE_FINGERPRINT =
   process.env.VERCEL_DEPLOYMENT_ID || process.env.VERCEL_GIT_COMMIT_SHA || undefined;
 
 export const viewport: Viewport = {
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#f5f0e8" },
-    { media: "(prefers-color-scheme: dark)", color: "#1a1a18" },
+    { media: "(prefers-color-scheme: light)", color: "#f7f7f7" },
+    { media: "(prefers-color-scheme: dark)", color: "#171717" },
   ],
   width: "device-width",
   initialScale: 1,
@@ -106,6 +73,7 @@ export const metadata: Metadata = {
     email: false,
   },
   appleWebApp: {
+    capable: true,
     title: "Hivra",
     // Opaque bar with theme-appropriate glyphs. black-translucent drew white
     // glyphs over the light header, unreadable in the installed app.
@@ -154,27 +122,14 @@ export const metadata: Metadata = {
   },
 };
 
-async function getRootLocale() {
-  const [cookieStore, headerStore] = await Promise.all([cookies(), headers()]);
-  return resolveRequestLocale({
-    cookieLocale: cookieStore.get(LOCALE_COOKIE_NAME)?.value,
-    acceptLanguage: headerStore.get("accept-language"),
-  });
-}
-
-export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  const locale = await getRootLocale();
+export default function RootLayout({ children }: { children: React.ReactNode }) {
   const selfHosted = isLocalAuthMode();
 
   return (
-    <html lang={localeToHtmlLang(locale)} data-scroll-behavior="smooth" suppressHydrationWarning className={`${outfit.variable} ${playfair.variable} ${spaceMono.variable} ${spaceGrotesk.variable}`}>
+    <html lang="en" data-scroll-behavior="smooth" suppressHydrationWarning>
       <head>
-        {!selfHosted ? (
-          <>
-            <link rel="preconnect" href="https://clerk.hermesos.cloud" crossOrigin="anonymous" />
-            <link rel="dns-prefetch" href="https://clerk.hermesos.cloud" />
-          </>
-        ) : null}
+        {/* First in <head>: marks a desktop app's web view before anything paints. */}
+        <script id="hivra-desktop-shell" dangerouslySetInnerHTML={{ __html: DESKTOP_SHELL_BOOTSTRAP }} />
       </head>
       <body suppressHydrationWarning className="antialiased bg-[var(--vellum-bg)] text-[var(--ink-black)] preload">
         <Script
@@ -188,17 +143,19 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         <ServiceWorkerRegistration />
         <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
           <PreloadHandler />
-          <div className="vellum-texture"></div>
+          <div className="vellum-texture" data-web-chrome></div>
           {selfHosted ? children : (
             <PostHogProvider>
-              <OpsTelemetryProvider releaseFingerprint={CLIENT_RELEASE_FINGERPRINT}>
-                {children}
-              </OpsTelemetryProvider>
-              <CookieConsentBanner />
+              <CookieConsentDockProvider>
+                <OpsTelemetryProvider releaseFingerprint={CLIENT_RELEASE_FINGERPRINT}>
+                  {children}
+                </OpsTelemetryProvider>
+                <CookieConsentBanner />
+              </CookieConsentDockProvider>
             </PostHogProvider>
           )}
         </ThemeProvider>
-        {!selfHosted ? <DeferredGTM gtmId="GTM-T6GPHP4N" gaId={GOOGLE_ANALYTICS_ID} /> : null}
+        {!selfHosted ? <DeferredGTM gtmId="GTM-T6GPHP4N" gaId={GOOGLE_ANALYTICS_ID} publicPagesOnly={isGaPublicPagesOnly()} /> : null}
       </body>
     </html>
   );

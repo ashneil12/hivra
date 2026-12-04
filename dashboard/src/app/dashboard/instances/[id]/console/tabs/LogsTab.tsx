@@ -6,24 +6,29 @@ export default function LogsTab({ instanceId }: { instanceId: string }) {
   const [logs, setLogs] = useState<string>('');
   const [source, setSource] = useState<string>('');
   const [loading, setLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [pollError, setPollError] = useState<string | null>(null);
 
   const fetchLogs = useCallback(async () => {
+    setIsRefreshing(true);
     try {
       const res = await fetch(`/api/instances/${instanceId}/console/logs`);
       const data = await res.json();
       if (data.success) {
-        setLogs(data.data.logs);
+        setLogs(data.data.logs ?? '');
         setSource(data.data.source || '');
+        setPollError(null);
       } else {
-        setLogs(`Error finding logs: ${data.error}`);
+        setPollError(data.error ? `Error finding logs: ${data.error}` : 'Unable to load gateway logs.');
         setSource('error');
       }
     } catch {
-      // Network drop or a non-JSON error body (Safari rejects res.json() with a
-      // DOMException). Keep any logs we already have and let the next poll retry.
-      setLogs((prev) => prev || 'Unable to reach the gateway log stream. Retrying...');
+      setPollError('Unable to reach the gateway log stream. Retrying...');
       setSource('error');
-    } finally { setLoading(false); }
+    } finally {
+      setLoading(false);
+      setIsRefreshing(false);
+    }
   }, [instanceId]);
 
   useEffect(() => {
@@ -34,31 +39,84 @@ export default function LogsTab({ instanceId }: { instanceId: string }) {
 
   return (
     <div className="interrogation-box" style={{ padding: '1rem', height: 'min(640px, calc(var(--workspace-viewport-height, 100dvh) - 200px))', minHeight: 320, display: 'flex', flexDirection: 'column', background: 'var(--ink-black)' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: '1rem', borderBottom: '1px solid var(--overlay-bg)', marginBottom: '1rem' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <div className="indicator-pulse" />
-            <div style={{ display: 'grid', gap: 4 }}>
-              <span className="mono" style={{ fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.15em', color: "var(--bg-surface)", fontWeight: 700 }}>Gateway Output Stream</span>
-              <span className="mono" style={{ fontSize: 11, letterSpacing: '0.08em', color: "var(--bg-surface)", opacity: 0.58, textTransform: 'uppercase' }}>
-                {source === 'docker-stdout'
-                  ? 'Source: container stdout fallback'
-                  : source === 'host-update-log'
-                    ? 'Source: host update log'
-                    : source === 'error'
-                      ? 'Source: unavailable'
-                      : source
-                        ? `Source: ${source}`
-                        : 'Source: resolving'}
-              </span>
-            </div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingBottom: '1rem', borderBottom: '1px solid var(--overlay-bg)', marginBottom: '1rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <div className="indicator-pulse" />
+          <div style={{ display: 'grid', gap: 4 }}>
+            <span className="mono" style={{ fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.15em', color: 'var(--bg-surface)', fontWeight: 700 }}>Gateway Output Stream</span>
+            <span className="mono" style={{ fontSize: 11, letterSpacing: '0.08em', color: 'var(--bg-surface)', opacity: 0.58, textTransform: 'uppercase' }}>
+              {source === 'docker-stdout'
+                ? 'Source: container stdout fallback'
+                : source === 'host-update-log'
+                  ? 'Source: host update log'
+                  : source === 'error'
+                    ? 'Source: unavailable'
+                    : source
+                      ? `Source: ${source}`
+                      : 'Source: resolving'}
+            </span>
           </div>
-          <Loader2 size={14} className="animate-spin" style={{ color: "var(--bg-surface)", opacity: 0.5 }} />
-       </div>
-      {loading && !logs ? <div style={{ opacity: 0.3, color: "var(--bg-surface)" }} className="mono">Connecting to gateway...</div> : (
-        <pre style={{ flex: 1, minHeight: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-word', margin: 0, fontFamily: 'var(--font-mono), monospace', fontSize: 11, overflowY: 'auto', overscrollBehavior: 'contain', color: '#a1a1aa', lineHeight: 1.55 }}>
+        </div>
+        {isRefreshing ? (
+          <Loader2
+            size={14}
+            className="animate-spin"
+            aria-hidden="true"
+            data-testid="logs-refresh-spinner"
+            style={{ color: 'var(--bg-surface)', opacity: 0.5 }}
+          />
+        ) : null}
+      </div>
+      {pollError ? (
+        <div
+          role="status"
+          data-testid="logs-poll-error"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+            flexWrap: 'wrap',
+            padding: '8px 10px',
+            marginBottom: '0.75rem',
+            border: '1px solid rgba(245, 158, 11, 0.45)',
+            background: 'rgba(245, 158, 11, 0.1)',
+            color: '#fcd34d',
+            fontFamily: 'var(--font-mono)',
+            fontSize: 11,
+          }}
+        >
+          <span style={{ overflowWrap: 'anywhere' }}>{pollError}</span>
+          <button
+            type="button"
+            disabled={isRefreshing}
+            onClick={() => void fetchLogs()}
+            className="mono"
+            style={{
+              padding: '4px 10px',
+              border: '1px solid rgba(245, 158, 11, 0.6)',
+              background: 'transparent',
+              color: '#fcd34d',
+              fontSize: 10,
+              fontWeight: 700,
+              textTransform: 'uppercase',
+              letterSpacing: '0.1em',
+              cursor: isRefreshing ? 'not-allowed' : 'pointer',
+              opacity: isRefreshing ? 0.6 : 1,
+              flexShrink: 0,
+            }}
+          >
+            {isRefreshing ? 'Retrying…' : 'Retry'}
+          </button>
+        </div>
+      ) : null}
+      {loading && !logs ? (
+        <div style={{ opacity: 0.3, color: 'var(--bg-surface)' }} className="mono">Connecting to gateway...</div>
+      ) : logs || !pollError ? (
+        <pre style={{ flex: 1, minHeight: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-word', margin: 0, fontFamily: 'var(--font-mono)', fontSize: 11, overflowY: 'auto', overscrollBehavior: 'contain', color: '#a1a1aa', lineHeight: 1.55 }}>
           {logs || 'No logs available.'}
         </pre>
-      )}
+      ) : null}
     </div>
   );
 }

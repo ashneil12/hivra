@@ -1,0 +1,132 @@
+{
+  "slug": "mist",
+  "checkedAt": "2026-12-03T08:17:17.587Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Kusefiru/Mist is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "Kusefiru/Mist",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/kusefiru/mist:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/kusefiru/mist:latest",
+        "digest": "sha256:951398675586d0779da3de5710fda8cb97c1458c915cb8715f6e44cd8f856352",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-mist-3hswn2",
+        "hostPort": 4036,
+        "image": "ghcr.io/kusefiru/mist:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-mist-3hswn2",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:4036:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-mist-3hswn2-data:/data",
+          "ghcr.io/kusefiru/mist:latest"
+        ],
+        "pullStdout": ": Download complete\n9b0f7dfe35b2: Pull complete\n2ca279c6d657: Verifying Checksum\n2ca279c6d657: Download complete\nb9b388a21ecf: Verifying Checksum\nb9b388a21ecf: Download complete\nde706463fc76: Verifying Checksum\nde706463fc76: Download complete\nb9b388a21ecf: Pull complete\n2ca279c6d657: Pull complete\nde706463fc76: Pull complete\nDigest: sha256:951398675586d0779da3de5710fda8cb97c1458c915cb8715f6e44cd8f856352\nStatus: Downloaded newer image for ghcr.io/kusefiru/mist:latest\nghcr.io/kusefiru/mist:latest\n",
+        "runStdout": "b4ff45dfe321260bb07120adf161db6ece40fc8c419e31f7c8492e05b984c83a",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "28.55MiB / 7.747GiB",
+        "memBytes": 29936845
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-mist-3hswn2",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 49270,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n\t<head>\n\t\t<link rel=\"preconnect\" href=\"https://fonts.googleapis.com\">\n\t\t<link rel=\"preconnect\" href=\"https://fonts.gstatic.com\" crossorigin>\n\t\t<link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css2?family=Figtree:ital,wght@0,400..700;1,400&display=swap\">\n\t\t<link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400..700&displ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx/1.31.8</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 28.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 29936845,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

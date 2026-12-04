@@ -1,0 +1,138 @@
+{
+  "slug": "immerle",
+  "checkedAt": "2026-12-03T05:35:31.398Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "immerle/immerle is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "immerle/immerle",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/immerle/immerle:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/immerle/immerle:latest",
+        "digest": "sha256:1732c02a0c85cbd73792bb319ea31011e1a1931401789693713d3493890954d5",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-immerle-u0p5eb",
+        "hostPort": 3867,
+        "image": "ghcr.io/immerle/immerle:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-immerle-u0p5eb",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3867:4533",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-immerle-u0p5eb-music:/music",
+          "-v",
+          "hivra-verify-immerle-u0p5eb-immerle-data:/data",
+          "ghcr.io/immerle/immerle:latest"
+        ],
+        "pullStdout": ": Verifying Checksum\nb998088f21d9: Download complete\ndbcfc570e4fa: Verifying Checksum\ndbcfc570e4fa: Download complete\na9986cd6f37d: Pull complete\n859992d55e80: Verifying Checksum\n859992d55e80: Download complete\n859992d55e80: Pull complete\ncb86e1df0060: Pull complete\ndbcfc570e4fa: Pull complete\nb998088f21d9: Pull complete\nDigest: sha256:1732c02a0c85cbd73792bb319ea31011e1a1931401789693713d3493890954d5\nStatus: Downloaded newer image for ghcr.io/immerle/immerle:latest\nghcr.io/immerle/immerle:latest\n",
+        "runStdout": "07191865877bd57c7f5805d4a43ffd3dffa8acb198a7486ac4b47c299cefd443",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "24.25MiB / 7.747GiB",
+        "memBytes": 25427968
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-immerle-u0p5eb",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 58598,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html><html  lang=\"en\"><head><title data-rh=\"true\"></title><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, shrink-to-fit=no, viewport-fit=cover\"/><meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\"/><link rel=\"manifest\" href=\"/manifest.json\"/><meta name=\"theme-color\" content=\"#121212\"/><link rel=\"apple-touch-icon\" href=\"/icons/icon-192.png\"/><me",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_expo/static/js/web/entry-29d45655aefdbc5c1aabf5bddf210da7.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404 page not found\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 24.3MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 25427968,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

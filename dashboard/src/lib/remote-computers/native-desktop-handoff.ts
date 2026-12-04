@@ -85,7 +85,7 @@ function record(value: unknown): Record<string, unknown> | null {
 
 function exactKeys(value: Record<string, unknown>, expected: readonly string[]): boolean {
   const actual = Object.keys(value).sort();
-  const wanted = [...expected].sort();
+  const wanted = expected.toSorted();
   return actual.length === wanted.length && wanted.every((key, index) => actual[index] === key);
 }
 
@@ -348,7 +348,16 @@ export async function activateNativeOmarchyDesktop(
       || grant.computerId !== params.computerId || grant.transport !== "sunshine-moonlight"
       || grant.inputRole !== "controller" || grant.inputReady !== false
       || !/^hrs1_[A-Za-z0-9_-]{43}$/.test(sessionToken)
-    ) return { ok: false, code: "native_exchange_uncertain", profileReleasePending: true, sessionReleasePending: true };
+    ) {
+      const sessionReleased = await revokeSession(dependencies.fetch, handoff.sessionId);
+      const released = await discardProfile(dependencies.bridge, handoff.sessionId);
+      return {
+        ok: false,
+        code: "native_exchange_uncertain",
+        profileReleasePending: !released,
+        sessionReleasePending: !sessionReleased,
+      };
+    }
 
     const activationResponse = await dependencies.fetch("/api/remote-desktop/native/omarchy/activate", {
       method: "POST",
@@ -425,7 +434,25 @@ export async function activateNativeOmarchyDesktop(
         connectionIpv4: String(activation.connectionIpv4),
       },
     };
-  } catch {
+  } catch (err) {
+    const rawMsg = err instanceof Error ? err.message : typeof err === "string" ? err : "";
+    const definiteBridgeCode =
+      rawMsg.includes("native_moonlight_launch_failed")
+        ? "native_moonlight_launch_failed"
+        : rawMsg.includes("native_relay_unavailable")
+          ? "native_relay_unavailable"
+          : rawMsg.includes("native_launch_request_denied")
+            ? "native_launch_request_denied"
+            : null;
+    if (definiteBridgeCode) {
+      const released = await discardProfile(dependencies.bridge, handoff.sessionId);
+      return {
+        ok: false,
+        code: definiteBridgeCode,
+        profileReleasePending: !released,
+        sessionReleasePending: true,
+      };
+    }
     return { ok: false, code: "native_activation_uncertain", profileReleasePending: true, sessionReleasePending: true };
   }
 }

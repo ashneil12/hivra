@@ -1,0 +1,136 @@
+{
+  "slug": "gatecha",
+  "checkedAt": "2026-12-01T06:05:51.320Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "gatecha-org/gatecha is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "gatecha-org/gatecha",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/gatecha-org/gatecha:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/gatecha-org/gatecha:latest",
+        "digest": "sha256:d99a944b5eab565623303b334c3fb7590c98e766f7b032eac4e400c76ec0a48f",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-gatecha-6umotk",
+        "hostPort": 3525,
+        "image": "ghcr.io/gatecha-org/gatecha:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-gatecha-6umotk",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3525:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-gatecha-6umotk-gatecha-data:/app/data",
+          "ghcr.io/gatecha-org/gatecha:latest"
+        ],
+        "pullStdout": "ying Checksum\n4f4fb700ef54: Download complete\n6581a6045d59: Verifying Checksum\n6581a6045d59: Download complete\n1bdd6000f812: Download complete\n8403b78d8ff1: Download complete\n8403b78d8ff1: Pull complete\n53ef48fea1b9: Pull complete\n4f4fb700ef54: Pull complete\n6581a6045d59: Pull complete\n1bdd6000f812: Pull complete\nDigest: sha256:d99a944b5eab565623303b334c3fb7590c98e766f7b032eac4e400c76ec0a48f\nStatus: Downloaded newer image for ghcr.io/gatecha-org/gatecha:latest\nghcr.io/gatecha-org/gatecha:latest\n",
+        "runStdout": "daf8c93099a02818abe078dd3605e9d82c9bb63609621d9872847fd6b9dfc44c",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "4.543MiB / 7.652GiB",
+        "memBytes": 4763681
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-gatecha-6umotk",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 54088,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>GateCHA</title>\n    <script type=\"module\" crossorigin src=\"/assets/index-Bxdbe_ZA.js\"></script>\n    <link rel=\"stylesheet\" crossorigin href=\"/assets/index-BOJlpX-S.css\">\n  </he",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-Bxdbe_ZA.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>GateCHA</title>\n    <script type=\"module\" crossorigin src=\"/assets/index-Bxd"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 4.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 4763681,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

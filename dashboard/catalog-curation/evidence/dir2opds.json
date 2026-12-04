@@ -1,0 +1,130 @@
+{
+  "slug": "dir2opds",
+  "checkedAt": "2026-12-01T07:01:42.804Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "dubyte/dir2opds is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "dubyte/dir2opds",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/dubyte/dir2opds:v1.12.3 linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/dubyte/dir2opds:v1.12.3",
+        "digest": "sha256:e4f359548767034689b9fa72214d130f59662e2cea5d14894f4180a5bdc59682",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0s",
+      "evidence": {
+        "container": "hivra-verify-dir2opds-zyl2fg",
+        "hostPort": 3620,
+        "image": "ghcr.io/dubyte/dir2opds:v1.12.3",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-dir2opds-zyl2fg",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3620:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-dir2opds-zyl2fg-books:/books",
+          "ghcr.io/dubyte/dir2opds:v1.12.3"
+        ],
+        "pullStdout": "v1.12.3: Pulling from dubyte/dir2opds\n5a2eef1f884d: Pulling fs layer\n5a2eef1f884d: Verifying Checksum\n5a2eef1f884d: Download complete\n5a2eef1f884d: Pull complete\nDigest: sha256:e4f359548767034689b9fa72214d130f59662e2cea5d14894f4180a5bdc59682\nStatus: Downloaded newer image for ghcr.io/dubyte/dir2opds:v1.12.3\nghcr.io/dubyte/dir2opds:v1.12.3\n",
+        "runStdout": "3c69f0c5192848dcaf48d2d1d873ac9962ed1f72c4a09069d5367f74d14941b6",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0,
+          "attempts": 1
+        },
+        "memUsage": "3.434MiB / 7.652GiB",
+        "memBytes": 3600810
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-dir2opds-zyl2fg",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 56648,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n  <feed xmlns=\"http://www.w3.org/2005/Atom\" xmlns:opds=\"http://opds-spec.org/2010/catalog\">\n      <title>Catalog in /</title>\n      <id>/</id>\n      <link rel=\"start\" href=\"/\" type=\"application/atom+xml;profile=opds-catalog;kind=navigation\"></link>\n      <link rel=\"self\" href=\"/\" type=\"application/atom+xml;profile=opds-catalog;kind=navigation\"></link>\n      <",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": false
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 3.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 3600810,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

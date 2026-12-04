@@ -1,0 +1,136 @@
+{
+  "slug": "yarr",
+  "checkedAt": "2026-12-02T19:24:10.651Z",
+  "gitSha": "c12a681065ddd4b0fd60442f0d7fda1bddab311f",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "nkanaev/yarr is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "nkanaev/yarr",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/nkanaev/yarr:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/nkanaev/yarr:latest",
+        "digest": "sha256:804f15f7eaa8669e839aa420d584174a0566fee7c28ef4448b0468f4110f3c16",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-yarr-41df26",
+        "hostPort": 3668,
+        "image": "ghcr.io/nkanaev/yarr:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-yarr-41df26",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3668:7070",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-yarr-41df26-data:/data",
+          "ghcr.io/nkanaev/yarr:latest"
+        ],
+        "pullStdout": ": Pulling fs layer\na76d2f233a47: Pulling fs layer\nb5c40183de5a: Verifying Checksum\nb5c40183de5a: Download complete\n5de55e5ef9c0: Verifying Checksum\n5de55e5ef9c0: Download complete\na76d2f233a47: Verifying Checksum\na76d2f233a47: Download complete\n5de55e5ef9c0: Pull complete\nb5c40183de5a: Pull complete\na76d2f233a47: Pull complete\nDigest: sha256:804f15f7eaa8669e839aa420d584174a0566fee7c28ef4448b0468f4110f3c16\nStatus: Downloaded newer image for ghcr.io/nkanaev/yarr:latest\nghcr.io/nkanaev/yarr:latest\n",
+        "runStdout": "a5c15682eb34279e6967b21858f8e627b5ea2c7b67b20562975da1cce61f4b3b",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "5.668MiB / 7.747GiB",
+        "memBytes": 5943329
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-yarr-41df26",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 60996,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\" data-theme=\"light\">\n<head>\n    <meta charset=\"UTF-8\">\n    <title>yarr!</title>\n    <link rel=\"stylesheet\" href=\"./static/bundle.css\">\n    <link rel=\"icon\" href=\"./static/favicon.svg\" type=\"image/svg+xml\">\n    <link rel=\"alternate icon\" href=\"./static/favicon.png\" type=\"image/png\">\n    <link rel=\"manifest\" href=\"./manifest.json\" />\n    <meta name=\"theme-color\" conten",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/bundle.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 401,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 5.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 5943329,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,0 +1,136 @@
+{
+  "slug": "alexandrite",
+  "checkedAt": "2026-12-03T08:47:24.875Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "sheodox/alexandrite is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "sheodox/alexandrite",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/sheodox/alexandrite:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/sheodox/alexandrite:latest",
+        "digest": "sha256:0c1bd9671b05ac6e018f8f23eb2d408ff67130bbf1132915dd88fa21ea91bb18",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-alexandrite-p60u8o",
+        "hostPort": 4247,
+        "image": "ghcr.io/sheodox/alexandrite:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-alexandrite-p60u8o",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4247:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-alexandrite-p60u8o-data:/data",
+          "ghcr.io/sheodox/alexandrite:latest"
+        ],
+        "pullStdout": "4e727e: Download complete\nbb32ee480413: Verifying Checksum\nbb32ee480413: Download complete\n7d74d04e727e: Pull complete\nc68f72f66458: Pull complete\nda92c639a9bf: Pull complete\n7083572e12ea: Pull complete\ne0a186ac3cd0: Pull complete\ne646d7c60f0b: Pull complete\n2db8ff11b18f: Pull complete\nbb32ee480413: Pull complete\nDigest: sha256:0c1bd9671b05ac6e018f8f23eb2d408ff67130bbf1132915dd88fa21ea91bb18\nStatus: Downloaded newer image for ghcr.io/sheodox/alexandrite:latest\nghcr.io/sheodox/alexandrite:latest\n",
+        "runStdout": "69ec0860faa6abf18b633973384b5df3bf190d99ed5b40a1963d764352665fcd",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "37.47MiB / 7.747GiB",
+        "memBytes": 39290143
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-alexandrite-p60u8o",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 50711,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n\t<head>\n\t\t<meta charset=\"utf-8\" />\n\t\t<meta name=\"darkreader-lock\" />\n\t\t<link rel=\"icon\" href=\"./logo.svg\" />\n\t\t<meta name=\"viewport\" content=\"width=device-width\" />\n\t\t\n\t\t<link href=\"./_app/immutable/assets/Toasts.866943e3.css\" rel=\"stylesheet\">\n\t</head>\n\t<body data-sveltekit-preload-data=\"tap\">\n\t\t<div style=\"display: contents\">\n\t\t\t<script nonce=\"0TFz/pMlwfFXA5rlOKT",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_app/immutable/assets/Toasts.866943e3.css",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<!doctype html>\n<html lang=\"en\">\n\t<head>\n\t\t<meta charset=\"utf-8\" />\n\t\t<meta name=\"darkreader-lock\" />\n\t\t<link rel=\"icon\" href=\"./logo.svg\" />\n\t\t<meta name=\"viewport\" content=\"width=device-width\" />\n\t\t\n\t\t<link href=\"./_app/immutable/assets/Toasts.866943e3.css\" rel=\"stylesheet\">\n\t</head>\n\t<body data-s"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 37.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 39290143,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

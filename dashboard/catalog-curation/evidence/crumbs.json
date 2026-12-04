@@ -1,0 +1,140 @@
+{
+  "slug": "crumbs",
+  "checkedAt": "2026-12-03T09:17:26.764Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "bretzel-app/crumbs is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "bretzel-app/crumbs",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/bretzel-app/crumbs:0.38.0 linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/bretzel-app/crumbs:0.38.0",
+        "digest": "sha256:61ac82d4f20ab26b68ea4903f81b65920820970014bbb43d236841e05de91a6b",
+        "platforms": [
+          "linux/arm64",
+          "linux/amd64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-crumbs-uprctt",
+        "hostPort": 4370,
+        "image": "ghcr.io/bretzel-app/crumbs:0.38.0",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-crumbs-uprctt",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4370:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-crumbs-uprctt-crumbs-data:/data",
+          "ghcr.io/bretzel-app/crumbs:0.38.0"
+        ],
+        "pullStdout": "lete\ne9000d2c5ae7: Download complete\n45f4d16cf8ff: Pull complete\n4dceb4523c02: Pull complete\n3d414f437f98: Pull complete\n955b248bbca2: Pull complete\nb2216f9868eb: Pull complete\n6396d52c7133: Pull complete\ne9000d2c5ae7: Pull complete\ne78b78926f4f: Pull complete\n9233e7ccadc1: Pull complete\nf6983b4d2bc2: Pull complete\nDigest: sha256:61ac82d4f20ab26b68ea4903f81b65920820970014bbb43d236841e05de91a6b\nStatus: Downloaded newer image for ghcr.io/bretzel-app/crumbs:0.38.0\nghcr.io/bretzel-app/crumbs:0.38.0\n",
+        "runStdout": "80488f317a1a8d7c219eb8e0eb5f21cd4765460ead7953f75aed01e3ca2c4616",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "70.84MiB / 7.747GiB",
+        "memBytes": 74281124
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-crumbs-uprctt",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /setup",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 53253,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/setup"
+          },
+          {
+            "hop": 2,
+            "path": "/setup",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/setup",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <!-- interactive-widget=resizes-content: on Android the keyboard shrinks the layout viewport via\n         the native inset path, so bottom-anchored UI (editor toolbar) lands exactly on the keyboard —\n         Chromium's visualViewport.height can under-report by the nav-bar height. iOS ignores this\n         attribute and rel",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_app/immutable/assets/0.fT6P_qZy.css",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <!-- interactive-widget=resizes-content: on Android the keyboard shrinks the layout viewport via\n         the native inset path, so bottom-anchored UI (editor toolbar) lands exactly on the keyboard —\n         Chromium's visua"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 70.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 74281124,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

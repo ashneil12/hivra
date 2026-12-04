@@ -1,0 +1,142 @@
+{
+  "slug": "fox-in-the-box",
+  "checkedAt": "2026-12-01T05:28:26.193Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "fox-in-the-box-ai/fox-in-the-box is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "fox-in-the-box-ai/fox-in-the-box",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/fox-in-the-box-ai/cloud:stable linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/fox-in-the-box-ai/cloud:stable",
+        "digest": "sha256:a7df0e89a4b6a13eb766bc126e8fdcaa8e42cd35cc04788705f3bdb7c34d939e",
+        "platforms": [
+          "linux/arm64",
+          "unknown/unknown",
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 6s",
+      "evidence": {
+        "container": "hivra-verify-fox-in-the-box-v7twcu",
+        "hostPort": 3465,
+        "image": "ghcr.io/fox-in-the-box-ai/cloud:stable",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-fox-in-the-box-v7twcu",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3465:8787",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-fox-in-the-box-v7twcu-foxinthebox:/data",
+          "ghcr.io/fox-in-the-box-ai/cloud:stable"
+        ],
+        "pullStdout": "b95addcbc2b: Pull complete\n02f5111494fd: Pull complete\nde53658d3a94: Pull complete\ne2f471bf3628: Pull complete\n706f836b0a8a: Pull complete\nb7fdce556781: Pull complete\nc27014225ad7: Pull complete\n33ac3ad367d3: Pull complete\nf16b037c339c: Pull complete\ncf6db90b769d: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:a7df0e89a4b6a13eb766bc126e8fdcaa8e42cd35cc04788705f3bdb7c34d939e\nStatus: Downloaded newer image for ghcr.io/fox-in-the-box-ai/cloud:stable\nghcr.io/fox-in-the-box-ai/cloud:stable\n",
+        "runStdout": "a503e4f92d255425138d65547250fdf8f7ea141c9659ecea0ed39a6928f54b16",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 6,
+          "attempts": 4
+        },
+        "memUsage": "524MiB / 7.652GiB",
+        "memBytes": 549453824
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-fox-in-the-box-v7twcu",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /setup",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 53486,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/setup"
+          },
+          {
+            "hop": 2,
+            "path": "/setup",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/setup",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"UTF-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n  <title>Fox in the Box -- Setup</title>\n  <link rel=\"stylesheet\" href=\"/extensions/setup.css\">\n</head>\n<body>\n  <div id=\"wizard\">\n    <div id=\"progress-bar\"></div>\n    <div id=\"step-container\"></div>\n  </div>\n  <script src=\"/extensions/setup.js\"></script>\n</bod",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/extensions/setup.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "{\n  \"error\": \"not found\"\n}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 524.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 549453824,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

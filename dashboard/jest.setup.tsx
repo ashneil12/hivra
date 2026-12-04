@@ -61,3 +61,25 @@ const mockClerk = {
 jest.mock('@clerk/nextjs', () => mockClerk);
 jest.mock('@clerk/react', () => mockClerk);
 jest.mock('server-only', () => ({}));
+
+// jsdom omits AbortSignal.timeout even though Node 18+ and Baseline browsers ship it.
+if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout !== 'function') {
+  Object.defineProperty(AbortSignal, 'timeout', {
+    configurable: true,
+    writable: true,
+    value(ms: number): AbortSignal {
+      const controller = new AbortController();
+      const timer = setTimeout(() => {
+        const reason =
+          typeof DOMException === 'function'
+            ? new DOMException('The operation timed out.', 'TimeoutError')
+            : Object.assign(new Error('The operation timed out.'), { name: 'TimeoutError' });
+        controller.abort(reason);
+      }, ms);
+      if (typeof (timer as { unref?: () => void }).unref === 'function') {
+        (timer as { unref: () => void }).unref();
+      }
+      return controller.signal;
+    },
+  });
+}

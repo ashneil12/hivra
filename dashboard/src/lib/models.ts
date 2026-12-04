@@ -77,12 +77,12 @@ export function normalizeModelValue(modelValue: string, provider?: string | null
   const trimmed = modelValue.trim();
   if (!trimmed) return trimmed;
 
-  if (provider === "openrouter" || trimmed in OPENROUTER_MODEL_ALIASES) {
-    return OPENROUTER_MODEL_ALIASES[trimmed] ?? trimmed;
+  if ((provider == null || provider === "openrouter") && Object.hasOwn(OPENROUTER_MODEL_ALIASES, trimmed)) {
+    return OPENROUTER_MODEL_ALIASES[trimmed];
   }
 
-  if (provider === "anthropic" || trimmed in ANTHROPIC_MODEL_ALIASES) {
-    return ANTHROPIC_MODEL_ALIASES[trimmed] ?? trimmed;
+  if ((provider == null || provider === "anthropic") && Object.hasOwn(ANTHROPIC_MODEL_ALIASES, trimmed)) {
+    return ANTHROPIC_MODEL_ALIASES[trimmed];
   }
 
   return trimmed;
@@ -240,7 +240,8 @@ models: [
     keyLabel: "Venice API Key",
     models: [
       // Venice defaults & top recommendations
-      { value: 'deepseek-v4-flash', label: 'DeepSeek V4 Flash (via Venice · recommended)' },
+      { value: 'deepseek-v4-1-flash', label: 'DeepSeek V4.1 Flash (via Venice · recommended)' },
+      { value: 'deepseek-v4-flash', label: 'DeepSeek V4 Flash (via Venice)' },
       { value: 'deepseek-v4-pro', label: 'DeepSeek V4 Pro (via Venice)' },
       { value: 'deepseek-v3.2', label: 'DeepSeek V3.2 (via Venice)' },
       { value: 'kimi-k2-6', label: 'Kimi K2.6 (via Venice)' },

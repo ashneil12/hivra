@@ -1,0 +1,136 @@
+{
+  "slug": "garagestack",
+  "checkedAt": "2026-12-01T06:04:42.206Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "joszz/GarageStack is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "joszz/GarageStack",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/joszz/garagestack:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/joszz/garagestack:latest",
+        "digest": "sha256:146621472a54afc1014c318be20a3455636ed935466039959e172265de19aaaa",
+        "platforms": [
+          "linux/arm64",
+          "unknown/unknown",
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-garagestack-otdvw2",
+        "hostPort": 3524,
+        "image": "ghcr.io/joszz/garagestack:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-garagestack-otdvw2",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3524:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-garagestack-otdvw2-garagestack-data:/data",
+          "ghcr.io/joszz/garagestack:latest"
+        ],
+        "pullStdout": "ad complete\ne8f13c85e23c: Pull complete\nc8faf2fc0b70: Verifying Checksum\nc8faf2fc0b70: Download complete\nc8faf2fc0b70: Pull complete\n8894348ca60c: Verifying Checksum\n8894348ca60c: Download complete\n8894348ca60c: Pull complete\nb037b99734e5: Verifying Checksum\nb037b99734e5: Download complete\nb037b99734e5: Pull complete\nDigest: sha256:146621472a54afc1014c318be20a3455636ed935466039959e172265de19aaaa\nStatus: Downloaded newer image for ghcr.io/joszz/garagestack:latest\nghcr.io/joszz/garagestack:latest\n",
+        "runStdout": "7d47173106978b5949b5444daf3f2466f1d3971456ab74dd75d072764231e7f3",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "130.8MiB / 7.652GiB",
+        "memBytes": 137153741
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-garagestack-otdvw2",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 52447,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>GarageStack</title>\n    <meta name=\"description\" content=\"MG vehicle telemetry dashboard\" />\n    <meta name=\"theme-color\" content=\"#0f1117\" media=\"(prefers-color-scheme: dark)\" />\n    <meta name=\"theme-color\" content=\"#f0f4f8\" media=\"(prefer",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/theme-init.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 130.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 137153741,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

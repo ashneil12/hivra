@@ -57,20 +57,32 @@ import {
   type ProxmoxHostLocalFailureClass,
 } from "@/lib/services/proxmox-host-guards";
 import { stripProxmoxInfrastructure } from "@/lib/services/proxmox-infrastructure";
+export { placementSkipsDeepSleep, resolveHostCpuOvercommitRatio } from "@/lib/proxmox/placement-policy";
 import { HIVRA_AGENT_VM_DISK_GB } from "@/lib/infrastructure/portable-provisioner-contract";
+import { selectAvoidingCriticalHosts } from "@/lib/hivra/capacity/placement";
+import {
+  placementSkipsDeepSleep,
+  proxmoxPlacementRpcPolicy,
+  resolveHostCpuOvercommitRatio,
+  resolveProxmoxCpuOvercommitRatio,
+} from "@/lib/proxmox/placement-policy";
 import { buildInstanceInsertPayload } from "@/lib/instance-record";
+import { decideProvisionSeatFunding, provisionSeatCanReceiveBoost } from "@/lib/billing/provision-seat-funding";
+import type { SeatFunding } from "@/lib/hivra/seat-funding";
 import {
   SLOT_FREEING_LIFECYCLE_STATES,
   SLOT_FREEING_LIFECYCLE_IN_LIST,
 } from "@/lib/instance-lifecycle";
 import { buildStoredInstanceConfig, extractGlobalHermesSettings, getAutoUpdateConfig } from "@/lib/instance-settings";
 import { getPlan } from "@/lib/subscription";
-import { isPaidTier, VENICE_BOOST_CPU, VENICE_BOOST_RAM_MB } from "@/lib/services/tier-boost";
+import { VENICE_BOOST_CPU, VENICE_BOOST_RAM_MB } from "@/lib/services/tier-boost";
 import { isVeniceBoostEligible } from "@/lib/billing/venice-compute-boost";
 import {
+  readPlanOnHold,
   resolveEffectiveSubscription,
   resolveWorkspaceCloudEntitlement,
 } from "@/lib/billing/instance-entitlement";
+import { PAYMENT_GRACE_HOURS } from "@/lib/subscription/plans";
 import { normalizeModelValue } from "@/lib/models";
 import { validateProviderKeyShape } from "@/lib/provider-key-shape";
 import { reconcileModelForProvider } from "@/lib/services/provider-config";
@@ -99,6 +111,7 @@ import { agentWebApi, type AgentWebApiClient } from "@/lib/agent-web-api";
 import { fetchFirstReachableGatewayResponse } from "@/lib/agent-gateway";
 import { extractHermesSessionToken } from "@/lib/hermes-web";
 import { CURATED_SKILLS } from "@/data/curated-skills";
+import { recordHetznerCreationReceipt } from "@/lib/hetzner/creation-receipt";
 
 const LOG_SOURCE = "instance-service";
 const LIVE_CREATE_VALIDATION_PROVIDERS = new Set(["gemini"]);
@@ -406,7 +419,14 @@ type ProxmoxProvisionTargetCandidate = {
 // distinctly from "no candidate passed the filters" — an unreadable registry is
 // a hard stop, not an empty candidate list to fail over through.
 type ProxmoxProvisionTargetCandidateSet =
-  | { ok: true; candidates: ProxmoxProvisionTargetCandidate[] }
+  | {
+      ok: true;
+      candidates: ProxmoxProvisionTargetCandidate[];
+      /** Registry hosts left out of the ranking because their placement
+       *  budget is full. When every remaining candidate then fails for
+       *  another reason (e.g. an unprepared host), "full" is the true answer. */
+      capacityFullHostIds?: string[];
+    }
   | {
       ok: false;
       status: number;
@@ -420,6 +440,7 @@ type ProxmoxProvisionTargetSelection =
       targetId: string | null;
       env: NodeJS.ProcessEnv;
       diskSizeGb: number;
+      provisionerVersion?: string;
     }
   | {
       ok: false;
@@ -432,7 +453,7 @@ type ProxmoxProvisionTargetReadinessCheck = (candidate: {
   targetId: string | null;
   env: NodeJS.ProcessEnv;
 }) => Promise<
-  | { ok: true }
+  | { ok: true; provisionerVersion?: string }
   | {
       ok: false;
       status?: number;
@@ -537,6 +558,14 @@ type ProxmoxHostRegistryRow = {
   max_tenant_instances: number | null;
   thinpool_size_gb: number | null;
   thinpool_overcommit_ratio: number | null;
+  /** Per-host CPU overcommit; null/absent = HERMES_PROXMOX_CPU_OVERCOMMIT_RATIO. */
+  cpu_overcommit_ratio?: number | string | null;
+  /** Per-host: deep-sleeping agents hold no CPU/RAM in placement. */
+  placement_skip_deep_sleep?: boolean | null;
+  sleep_mode?: string | null;
+  decommissioned_at?: string | null;
+  /** Latest capacity sweep reading (hivra/capacity/sweep), when the host is swept. */
+  capacity_reading?: unknown;
 };
 
 // The one `proxmox_hosts.status` value that means "in rotation". Everything
@@ -545,25 +574,9 @@ type ProxmoxHostRegistryRow = {
 // legacy env-order fallback.
 const PROXMOX_HOST_STATUS_ACTIVE = "active";
 
-// Lifecycle states that consume host RAM/CPU right now. Stopped (paused/
-// suspended), pending-but-not-yet-provisioned, deleting, deleted, and
-// failed rows do not — that's what enables aggressive packing once the
-// inactivity-shutdown cron lands.
-const PROXMOX_HOST_ALLOCATION_STATES = ["provisioning", "active"] as const;
-const DEFAULT_PROXMOX_CPU_OVERCOMMIT_RATIO = 5;
-
-function resolveProxmoxCpuOvercommitRatio(
-  env: NodeJS.ProcessEnv | Record<string, string | undefined> = process.env
-): number {
-  const raw = env.HERMES_PROXMOX_CPU_OVERCOMMIT_RATIO?.trim();
-  if (!raw) return DEFAULT_PROXMOX_CPU_OVERCOMMIT_RATIO;
-
-  const parsed = Number.parseFloat(raw);
-  return Number.isFinite(parsed) && parsed >= 1
-    ? parsed
-    : DEFAULT_PROXMOX_CPU_OVERCOMMIT_RATIO;
-}
-
+// A sleeping Classic holder still owns its disk and consumes its reserved seat.
+const CLASSIC_HOST_ALLOCATION_FILTER =
+  "lifecycle_state.in.(provisioning,active),and(lifecycle_state.eq.paused,seat_funding.eq.holder,paused_reason.eq.holder_idle)";
 /**
  * What the registry read actually told us. The distinction between `empty` and
  * `query_failed` is the whole point of this type:
@@ -671,7 +684,10 @@ async function loadProxmoxHostRegistry(
     supabase
       .from("proxmox_hosts")
       .select(
-        "id, status, env_prefix, total_cpu, total_ram_mb, reserved_cpu, reserved_ram_mb, wake_headroom_ram_mb, max_tenant_instances, thinpool_size_gb, thinpool_overcommit_ratio"
+        // "*" so optional per-host settings added later (cpu_overcommit_ratio,
+        // placement_skip_deep_sleep) read as undefined on a database that does
+        // not have them yet, instead of halting placement on schema skew.
+        "*"
       )
   );
 
@@ -720,8 +736,27 @@ async function loadProxmoxHostRegistry(
   return { active: [], nonActiveHostIds, registryHasAnyRows, outcome: "empty" };
 }
 
+export const PROXMOX_SERVERS_FULL_MESSAGE =
+  "Our servers are full right now. Please try again in a few minutes.";
+
 // Hivra agent statuses whose VM holds CPU and RAM on its host.
 const HIVRA_AGENT_POWERED_STATUSES: ReadonlySet<string> = new Set(["provisioning", "running"]);
+
+// Sleep states whose VM is saved to disk and holds no CPU or RAM on its host
+// (status stays "running" while asleep). Wake admission checks the host's real
+// free memory before it starts one again, so placement may give their CPU and
+// RAM to new agents. Opt-in: HIVRA_PLACEMENT_SKIP_DEEP_SLEEP=1.
+const HIVRA_AGENT_DEEP_SLEEP_STATES: ReadonlySet<string> = new Set(["hibernated"]);
+
+export function hivraAgentHoldsCpuAndRam(
+  row: { status?: string | null; sleep_state?: string | null },
+  skipDeepSleep: boolean
+): boolean {
+  const status = row.status;
+  if (status === null || status === undefined || !HIVRA_AGENT_POWERED_STATUSES.has(status)) return false;
+  if (skipDeepSleep && row.sleep_state && HIVRA_AGENT_DEEP_SLEEP_STATES.has(row.sleep_state)) return false;
+  return true;
+}
 
 type RankedProxmoxHost = {
   host: ProxmoxHostRegistryRow;
@@ -731,6 +766,37 @@ type RankedProxmoxHost = {
   diskSizeGb: number;
 };
 
+// Disk by measurement (stress test 2026-11-18): agents really use 7-17 GB of
+// the thin pool, but placement counted a flat HIVRA_AGENT_VM_DISK_GB each, so a
+// server full of sleeping agents looked out of disk while it had room. When a
+// host has a fresh capacity reading with its pool, placement uses the pool's
+// real use instead: room up to MEASURED_POOL_FILL_LIMIT, with
+// MEASURED_DISK_RESERVE_GB kept for the new agent and for each launch still
+// in progress (they are not in the reading yet).
+export const MEASURED_POOL_FILL_LIMIT = 0.85;
+export const MEASURED_DISK_RESERVE_GB = 20;
+const MEASURED_POOL_READING_MAX_AGE_MS = 15 * 60 * 1000;
+
+export function measuredFreeDiskGb(
+  reading: unknown,
+  launchesInProgress: number,
+  nowMs: number,
+): number | null {
+  if (!reading || typeof reading !== "object") return null;
+  const r = reading as { v?: unknown; at?: unknown; pool?: unknown };
+  if (r.v !== 1 || typeof r.at !== "string") return null;
+  const age = nowMs - Date.parse(r.at);
+  if (!Number.isFinite(age) || age < 0 || age > MEASURED_POOL_READING_MAX_AGE_MS) return null;
+  const pool = r.pool as { sizeMb?: unknown; usedPercent?: unknown } | null | undefined;
+  if (!pool || typeof pool !== "object") return null;
+  const sizeMb = Number(pool.sizeMb);
+  const usedPercent = Number(pool.usedPercent);
+  if (!Number.isFinite(sizeMb) || sizeMb <= 0 || !Number.isFinite(usedPercent) || usedPercent < 0) return null;
+  const sizeGb = sizeMb / 1024;
+  const usedGb = (sizeGb * usedPercent) / 100;
+  return sizeGb * MEASURED_POOL_FILL_LIMIT - usedGb - Math.max(0, launchesInProgress) * MEASURED_DISK_RESERVE_GB;
+}
+
 async function rankProxmoxHostsForPlacement(params: {
   supabase: NonNullable<typeof supabaseAdmin>;
   env: NodeJS.ProcessEnv;
@@ -738,15 +804,17 @@ async function rankProxmoxHostsForPlacement(params: {
   neededCpu: number;
   neededRamMb: number;
   neededDiskGb: number;
+  holderUserId?: string;
+  onCapacityFull?: (hostId: string) => void;
 }): Promise<RankedProxmoxHost[]> {
   const hostIds = params.hosts.map((h) => h.id);
   if (hostIds.length === 0) return [];
 
   const { data: rows, error } = await params.supabase
     .from("hermes_instances")
-    .select("proxmox_node, cpu_limit, ram_limit, disk_size_gb, lifecycle_state")
+    .select("proxmox_node, user_id, cpu_limit, ram_limit, disk_size_gb, lifecycle_state, seat_funding, paused_reason, lifecycle_substate")
     .in("proxmox_node", hostIds)
-    .in("lifecycle_state", Array.from(PROXMOX_HOST_ALLOCATION_STATES));
+    .or(CLASSIC_HOST_ALLOCATION_FILTER);
   // Every Hivra row that is not deleted, not only the powered-on ones: a
   // stopped or errored computer still owns its thin-pool disk. The
   // delete paths flip a row to `deleted` only after the VM and its local-lvm
@@ -754,12 +822,25 @@ async function rankProxmoxHostsForPlacement(params: {
   // disk. CPU/RAM are split out below by status.
   const { data: hivraRows, error: hivraError } = await params.supabase
     .from("hivra_agents")
-    .select("proxmox_host, cpu, ram, status, vmid")
+    .select("proxmox_host, user_id, cpu, ram, status, vmid, sleep_state, seat_funding")
     .in("proxmox_host", hostIds)
     .neq("status", "deleted");
+  // Admitted holder seats are real scheduler reservations, not only a billing
+  // queue annotation. Their unlaunched remainder is charged to the host the
+  // admission transaction selected so ordinary non-holder placement cannot
+  // consume capacity that was already reserved for a holder.
+  const { data: holderReservationRows, error: holderReservationError } = await params.supabase
+    .from("holder_admissions")
+    .select("user_id, assigned_host_id, reserved_cpu, reserved_ram_mb")
+    .in("assigned_host_id", hostIds)
+    .eq("state", "admitted");
+  const skipDeepSleepEverywhere = placementSkipsDeepSleep(params.env);
+  const skipDeepSleepHosts = new Set(
+    params.hosts.filter((h) => h.placement_skip_deep_sleep === true).map((h) => h.id)
+  );
 
-  if (error || hivraError) {
-    const allocationError = error ?? hivraError;
+  if (error || hivraError || holderReservationError) {
+    const allocationError = error ?? hivraError ?? holderReservationError;
     log.error(
       "failed to compute proxmox host allocations",
       new Error(allocationError?.message ?? "unknown allocation query error"),
@@ -775,12 +856,32 @@ async function rankProxmoxHostsForPlacement(params: {
   }
 
   const allocByHost = new Map<string, { cpu: number; ram: number; disk: number }>();
+  const launchesInProgressByHost = new Map<string, number>();
+  const holderUsageByUser = new Map<string, { cpu: number; ramMb: number }>();
+  const addHolderUsage = (userId: unknown, cpu: number, ramMb: number) => {
+    if (typeof userId !== "string" || !userId) return;
+    const usage = holderUsageByUser.get(userId) ?? { cpu: 0, ramMb: 0 };
+    usage.cpu += cpu;
+    usage.ramMb += ramMb;
+    holderUsageByUser.set(userId, usage);
+  };
   for (const row of rows ?? []) {
     const node = (row as { proxmox_node?: string | null }).proxmox_node;
     if (!node) continue;
+    if (row.lifecycle_state === "provisioning") {
+      launchesInProgressByHost.set(node, (launchesInProgressByHost.get(node) ?? 0) + 1);
+    }
     const acc = allocByHost.get(node) ?? { cpu: 0, ram: 0, disk: 0 };
-    acc.cpu += Number((row as { cpu_limit?: number | null }).cpu_limit ?? 0);
-    acc.ram += Number((row as { ram_limit?: number | null }).ram_limit ?? 0);
+    const rowCpu = Number((row as { cpu_limit?: number | null }).cpu_limit ?? 0);
+    const rowRamMb = Number((row as { ram_limit?: number | null }).ram_limit ?? 0);
+    const holderSleep = row.lifecycle_state === "paused" && row.seat_funding === "holder" && row.paused_reason === "holder_idle";
+    if (!(holderSleep && row.lifecycle_substate === "holder_hibernated" && (skipDeepSleepEverywhere || skipDeepSleepHosts.has(node)))) {
+      acc.cpu += rowCpu;
+      acc.ram += rowRamMb;
+    }
+    if ((row as { seat_funding?: unknown }).seat_funding === "holder") {
+      addHolderUsage((row as { user_id?: unknown }).user_id, rowCpu, rowRamMb);
+    }
     // disk_size_gb can be NULL on legacy rows that were inserted before
     // we tracked per-instance disk. Fall back to the template default so
     // those rows still count toward the host's thin-pool budget — the
@@ -795,23 +896,91 @@ async function rankProxmoxHostsForPlacement(params: {
   for (const row of hivraRows ?? []) {
     const node = (row as { proxmox_host?: string | null }).proxmox_host;
     if (!node) continue;
-    const { status, vmid } = row as { status?: string | null; vmid?: number | null };
+    const { status, vmid, sleep_state } = row as {
+      status?: string | null;
+      vmid?: number | null;
+      sleep_state?: string | null;
+    };
     const powered = status !== null && status !== undefined && HIVRA_AGENT_POWERED_STATUSES.has(status);
+    const holdsCpuAndRam = hivraAgentHoldsCpuAndRam(
+      { status, sleep_state },
+      skipDeepSleepEverywhere || skipDeepSleepHosts.has(node)
+    );
     // A powered row owns (or is about to own) a VM. Any other non-deleted row
     // owns one only if it recorded a vmid: a stopped computer keeps its disk,
     // and an errored one may have allocated before it failed.
     const ownsVm = powered || (vmid !== null && vmid !== undefined);
+    const rowCpu = Number((row as { cpu?: number | null }).cpu ?? 0);
+    const rowRamMb = Number((row as { ram?: number | null }).ram ?? 0) * 1024;
+    // Holder reservation consumption follows the database authority: seat
+    // lifecycle (provisioning/running), not whether deep-sleep placement reuse
+    // currently makes the VM's CPU/RAM available to other tenants. Without this
+    // split a hibernated holder seat would be subtracted nowhere and its full
+    // reservation would be charged again as unlaunched remainder below.
+    if (powered && (row as { seat_funding?: unknown }).seat_funding === "holder") {
+      addHolderUsage((row as { user_id?: unknown }).user_id, rowCpu, rowRamMb);
+    }
     if (!ownsVm) continue;
+    if (status === "provisioning") {
+      launchesInProgressByHost.set(node, (launchesInProgressByHost.get(node) ?? 0) + 1);
+    }
     const acc = allocByHost.get(node) ?? { cpu: 0, ram: 0, disk: 0 };
-    if (powered) {
-      acc.cpu += Number((row as { cpu?: number | null }).cpu ?? 0);
-      acc.ram += Number((row as { ram?: number | null }).ram ?? 0) * 1024;
+    if (holdsCpuAndRam) {
+      acc.cpu += rowCpu;
+      acc.ram += rowRamMb;
     }
     acc.disk += HIVRA_AGENT_VM_DISK_GB;
     allocByHost.set(node, acc);
   }
 
-  const cpuOvercommitRatio = resolveProxmoxCpuOvercommitRatio(params.env);
+  for (const row of holderReservationRows ?? []) {
+    const reservation = row as {
+      user_id?: unknown;
+      assigned_host_id?: unknown;
+      reserved_cpu?: unknown;
+      reserved_ram_mb?: unknown;
+    };
+    const node = typeof reservation.assigned_host_id === "string" ? reservation.assigned_host_id : null;
+    if (!node) continue;
+    const usage = holderUsageByUser.get(
+      typeof reservation.user_id === "string" ? reservation.user_id : ""
+    ) ?? { cpu: 0, ramMb: 0 };
+    const remainingCpu = Math.max(0, Number(reservation.reserved_cpu ?? 0) - usage.cpu);
+    const remainingRamMb = Math.max(0, Number(reservation.reserved_ram_mb ?? 0) - usage.ramMb);
+    if (remainingCpu <= 0 && remainingRamMb <= 0) continue;
+    const acc = allocByHost.get(node) ?? { cpu: 0, ram: 0, disk: 0 };
+    // This launch draws from its own reservation on this host. Ranking later
+    // checks the entire request against free capacity, including disk.
+    const spendsReservation = params.holderUserId !== undefined && reservation.user_id === params.holderUserId;
+    acc.cpu += Math.max(0, remainingCpu - (spendsReservation ? params.neededCpu : 0));
+    acc.ram += Math.max(0, remainingRamMb - (spendsReservation ? params.neededRamMb : 0));
+    allocByHost.set(node, acc);
+  }
+
+  const defaultCpuOvercommitRatio = resolveProxmoxCpuOvercommitRatio(params.env);
+  // On disk-constrained hosts the admission ledger also reserves space for a
+  // future VM. Its SQL distinguishes a stopped seat with a disk from an
+  // unlaunched seat. Use that same calculation for placement, including when
+  // the launching holder is spending their own reservation.
+  const reservationDisk = new Map<string, number | null>();
+  if (holderReservationRows?.length && params.hosts.some(host => host.thinpool_size_gb != null || host.capacity_reading != null)) {
+    const diskSizes = Object.fromEntries(params.hosts.map(host => [
+      normalizeProxmoxCapacityScopeId(host.id),
+      resolveProxmoxVmDiskGb(resolveProxmoxTargetConfiguration(params.env, host.id).env),
+    ]));
+    const { data, error: diskError } = await params.supabase.rpc("holder_admission_host_availability", {
+      p_targets: hostIds, p_ratio: defaultCpuOvercommitRatio, p_skip_sleep: skipDeepSleepEverywhere,
+      p_disk_sizes: diskSizes, p_ignore_user_id: params.holderUserId ?? null,
+    });
+    if (diskError || !Array.isArray(data)) {
+      log.error("could not verify reserved host disk space", diskError, { source: LOG_SOURCE });
+      return [];
+    }
+    for (const row of data) {
+      reservationDisk.set(row.host_id, row.free_disk_gb === null ? null : Number(row.free_disk_gb));
+    }
+    if (hostIds.some(id => !reservationDisk.has(id))) return [];
+  }
   const ranked: RankedProxmoxHost[] = [];
   const placementDiagnostics: Array<Record<string, unknown>> = [];
   for (const host of params.hosts) {
@@ -821,6 +990,7 @@ async function rankProxmoxHostsForPlacement(params: {
       resolveProxmoxVmDiskGb(target.env)
     );
     const alloc = allocByHost.get(host.id) ?? { cpu: 0, ram: 0, disk: 0 };
+    const cpuOvercommitRatio = resolveHostCpuOvercommitRatio(host.cpu_overcommit_ratio, defaultCpuOvercommitRatio);
     const cpuBudget = (host.total_cpu - host.reserved_cpu) * cpuOvercommitRatio;
     const freeCpu = cpuBudget - alloc.cpu;
     const freeRamMb =
@@ -838,7 +1008,20 @@ async function rankProxmoxHostsForPlacement(params: {
       thinpoolSizeGb !== null && thinpoolSizeGb !== undefined
         ? thinpoolSizeGb * overcommitRatio
         : null;
-    const freeDiskGb = diskBudgetGb !== null ? diskBudgetGb - alloc.disk : null;
+    const measuredDiskGb = measuredFreeDiskGb(
+      host.capacity_reading,
+      launchesInProgressByHost.get(host.id) ?? 0,
+      Date.now()
+    );
+    const diskMeasured = measuredDiskGb !== null;
+    const localFreeDiskGb = diskMeasured
+      ? measuredDiskGb
+      : diskBudgetGb !== null ? diskBudgetGb - alloc.disk : null;
+    const reservedFreeDiskGb = reservationDisk.get(host.id);
+    // The two snapshots may straddle a launch. Respect the smaller headroom.
+    const freeDiskGb = reservedFreeDiskGb == null ? localFreeDiskGb
+      : Math.min(reservedFreeDiskGb, localFreeDiskGb ?? Infinity);
+    const neededDiskForCheckGb = diskMeasured ? MEASURED_DISK_RESERVE_GB : diskSizeGb;
 
     placementDiagnostics.push({
       hostId: host.id,
@@ -860,12 +1043,18 @@ async function rankProxmoxHostsForPlacement(params: {
       diskBudgetGb,
       allocatedDiskGb: alloc.disk,
       freeDiskGb,
-      neededDiskGb: diskSizeGb,
+      diskMeasured,
+      neededDiskGb: neededDiskForCheckGb,
     });
 
-    if (freeCpu < params.neededCpu) continue;
-    if (freeRamMb < params.neededRamMb) continue;
-    if (freeDiskGb !== null && freeDiskGb < diskSizeGb) continue;
+    if (
+      freeCpu < params.neededCpu ||
+      freeRamMb < params.neededRamMb ||
+      (freeDiskGb !== null && freeDiskGb < neededDiskForCheckGb)
+    ) {
+      params.onCapacityFull?.(host.id);
+      continue;
+    }
 
     ranked.push({ host, freeCpu, freeRamMb, freeDiskGb, diskSizeGb });
   }
@@ -878,7 +1067,7 @@ async function rankProxmoxHostsForPlacement(params: {
       neededCpu: params.neededCpu,
       neededRamMb: params.neededRamMb,
       neededDiskGb: params.neededDiskGb,
-      cpuOvercommitRatio,
+      cpuOvercommitRatio: defaultCpuOvercommitRatio,
       placementDiagnostics,
     });
   }
@@ -1044,14 +1233,17 @@ async function buildProxmoxProvisionTargetCandidates(params: {
   neededCpu: number;
   neededRamMb: number;
   neededDiskGb: number;
+  holderUserId?: string;
+  rankManagedTarget?: boolean;
   forceTargetId?: string | null;
+  paidSleepPlacement?: { stickyHost: string | null };
 }): Promise<ProxmoxProvisionTargetCandidateSet> {
   // Forced single-host placement (Workspace Cloud lane). Resolve the host's
   // per-host env directly and return exactly one candidate, bypassing the
   // active-status registry filter so a deliberately non-'active' lane host
   // (e.g. wrk1 kept out of Hivra rotation) is still targetable. Capacity
   // and template-availability checks still run on this single candidate.
-  if (params.forceTargetId) {
+  if (params.forceTargetId && !params.rankManagedTarget && !params.holderUserId) {
     const target = resolveProxmoxTargetConfiguration(params.env, params.forceTargetId);
     return {
       ok: true,
@@ -1140,7 +1332,7 @@ async function buildProxmoxProvisionTargetCandidates(params: {
           )
         : registry;
 
-    if (configuredTargetIdSet.size > 0 && registryForPlacement.length === 0) {
+    if (configuredTargetIdSet.size > 0 && registryForPlacement.length === 0 && !(params.rankManagedTarget && params.forceTargetId) && !params.holderUserId) {
       log.warn(
         "proxmox registry has no active hosts matching configured target list; falling back to explicit env targets",
         {
@@ -1169,14 +1361,26 @@ async function buildProxmoxProvisionTargetCandidates(params: {
       };
     }
 
+    const capacityFullHostIds: string[] = [];
     const ranked = await rankProxmoxHostsForPlacement({
       supabase: params.supabase,
       env: params.env,
       hosts: registryForPlacement,
+      holderUserId: params.holderUserId,
       neededCpu: params.neededCpu,
       neededRamMb: params.neededRamMb,
       neededDiskGb: params.neededDiskGb,
+      onCapacityFull: (hostId) => capacityFullHostIds.push(hostId),
     });
+
+    if (params.paidSleepPlacement && !params.forceTargetId) {
+      const stickyId = normalizeProxmoxCapacityScopeId(params.paidSleepPlacement.stickyHost);
+      const sleepPreference = (host: ProxmoxHostRegistryRow) => {
+        const sleepEnabled = host.decommissioned_at == null && (host.sleep_mode === "on" || host.sleep_mode === "canary");
+        return 2 * Number(sleepEnabled) + Number(normalizeProxmoxCapacityScopeId(host.id) === stickyId);
+      };
+      ranked.sort((a, b) => sleepPreference(b.host) - sleepPreference(a.host));
+    }
 
     log.info("proxmox placement using registry path", {
       source: LOG_SOURCE,
@@ -1190,7 +1394,10 @@ async function buildProxmoxProvisionTargetCandidates(params: {
 
     return {
       ok: true,
-      candidates: ranked.map(({ host, diskSizeGb }) => {
+      candidates: ranked.filter(({ host }) =>
+        (!params.holderUserId || host.sleep_mode === "canary" || host.sleep_mode === "on")
+        && (!params.forceTargetId || normalizeProxmoxCapacityScopeId(host.id) === normalizeProxmoxCapacityScopeId(params.forceTargetId))
+      ).map(({ host, diskSizeGb }) => {
         const target = resolveProxmoxTargetConfiguration(params.env, host.id);
         return {
           targetId: target.id,
@@ -1199,10 +1406,11 @@ async function buildProxmoxProvisionTargetCandidates(params: {
           maxTenantInstancesOverride: host.max_tenant_instances,
         };
       }),
+      capacityFullHostIds,
     };
   }
 
-  if (registryHasAnyRows) {
+  if (registryHasAnyRows || params.holderUserId || (params.rankManagedTarget && params.forceTargetId)) {
     // Registry is seeded but every host is non-active (draining /
     // maintenance). The env-order fallback below does NOT honor status,
     // so falling through would route placement onto the hosts the
@@ -1249,8 +1457,12 @@ export async function selectAvailableProxmoxProvisionTarget(params: {
   neededDiskGb: number;
   forceTargetId?: string | null;
   excludeTargetIds?: string[];
+  rankManagedTarget?: boolean;
   skipTemplateAvailabilityCheck?: boolean;
   readinessCheck?: ProxmoxProvisionTargetReadinessCheck;
+  /** Funding cohort of the seat being placed. Only holder seats use the admission-assigned host preference. */
+  seatFunding?: SeatFunding | null;
+  paidSleepPlacement?: { stickyHost: string | null };
 }): Promise<ProxmoxProvisionTargetSelection> {
   if (!params.supabase) {
     return {
@@ -1267,6 +1479,9 @@ export async function selectAvailableProxmoxProvisionTarget(params: {
     neededRamMb: params.neededRamMb,
     neededDiskGb: params.neededDiskGb,
     forceTargetId: params.forceTargetId,
+    rankManagedTarget: params.rankManagedTarget,
+    holderUserId: params.seatFunding === "holder" ? params.userId : undefined,
+    paidSleepPlacement: params.seatFunding === "paid" ? params.paidSleepPlacement : undefined,
   });
 
   // Hard stop: the host registry could not be read, so no host is vetted.
@@ -1281,7 +1496,36 @@ export async function selectAvailableProxmoxProvisionTarget(params: {
     };
   }
 
-  const candidates = candidateSet.candidates;
+  // Prefer the host that the holder-admission transaction reserved for this
+  // user. This is a preference, not a pin: configuration, tenant-capacity and
+  // template/readiness checks below still apply, and failover may use another
+  // candidate. Keeping the normal launch on the reserved host is what makes the
+  // reservation charged in rankProxmoxHostsForPlacement match reality. A read
+  // failure never widens placement; ranking has already failed closed if the
+  // reservation table itself is unreadable.
+  let holderAssignedTargetId: string | null = null;
+  if (params.seatFunding === "holder" && !params.forceTargetId && !params.hostConfig) {
+    try {
+      const { data: holderAdmission, error: holderAdmissionError } = await params.supabase
+        .from("holder_admissions")
+        .select("assigned_host_id")
+        .eq("user_id", params.userId)
+        .eq("state", "admitted")
+        .maybeSingle<{ assigned_host_id: string | null }>();
+      if (!holderAdmissionError && typeof holderAdmission?.assigned_host_id === "string") {
+        holderAssignedTargetId = normalizeProxmoxCapacityScopeId(holderAdmission.assigned_host_id);
+      }
+    } catch {
+      holderAssignedTargetId = null;
+    }
+  }
+  const candidates = holderAssignedTargetId
+    ? candidateSet.candidates.toSorted((a, b) => {
+        const aPreferred = normalizeProxmoxCapacityScopeId(a.targetId) === holderAssignedTargetId ? 0 : 1;
+        const bPreferred = normalizeProxmoxCapacityScopeId(b.targetId) === holderAssignedTargetId ? 0 : 1;
+        return aPreferred - bPreferred;
+      })
+    : candidateSet.candidates;
   const excludedTargetIds = new Set(
     (params.excludeTargetIds ?? [])
       .map((targetId) => normalizeProxmoxCapacityScopeId(targetId))
@@ -1499,6 +1743,7 @@ export async function selectAvailableProxmoxProvisionTarget(params: {
       continue;
     }
 
+    let provisionerVersion: string | undefined;
     if (params.readinessCheck) {
       const readiness = await params.readinessCheck({
         targetId: candidate.targetId,
@@ -1520,6 +1765,7 @@ export async function selectAvailableProxmoxProvisionTarget(params: {
         });
         continue;
       }
+      provisionerVersion = readiness.provisionerVersion;
     }
 
     return {
@@ -1527,6 +1773,7 @@ export async function selectAvailableProxmoxProvisionTarget(params: {
       targetId: candidate.targetId,
       env: candidate.env,
       diskSizeGb: candidate.diskSizeGb,
+      ...(provisionerVersion ? { provisionerVersion } : {}),
     };
   }
 
@@ -1592,6 +1839,30 @@ export async function selectAvailableProxmoxProvisionTarget(params: {
     };
   }
 
+  // A ready host was full and every other candidate failed for a different
+  // reason (an unprepared or unreachable spare). Telling the person the
+  // spare "needs an update" is misleading: the truthful answer is "full".
+  const capacityFullHostIds = candidateSet.capacityFullHostIds ?? [];
+  if (lastUnavailable && capacityFullHostIds.length > 0) {
+    log.warn("proxmox placement: ready hosts full, remaining candidates not usable", {
+      source: LOG_SOURCE,
+      failureType: "proxmox_capacity_full_spares_unusable",
+      userId: params.userId,
+      capacityFullHostIds,
+      lastUnavailableMessage: lastUnavailable.message,
+    });
+    return {
+      ok: false,
+      status: 503,
+      message: PROXMOX_SERVERS_FULL_MESSAGE,
+      error: {
+        code: "PROXMOX_NO_PLACEMENT_TARGET",
+        capacityFullHostIds,
+        otherCandidateError: lastUnavailable.error ?? null,
+      },
+    };
+  }
+
   if (lastUnavailable) {
     return { ok: false, ...lastUnavailable };
   }
@@ -1642,16 +1913,9 @@ function resolveInfrastructureProviderForUser(userId: string): "hetzner" | "prox
   // pinned to whichever infra they were provisioned on, no
   // cross-infra migration).
   //
-  // Two opt-out paths:
-  //   1. HERMES_PROXMOX_DISABLED_USER_IDS — emergency allowlist that
-  //      forces a specific user back onto Hetzner if Proxmox provisioning
-  //      breaks for them. Use this if a customer reports failures and we
-  //      want to keep them unblocked while we fix Proxmox.
-  //   2. HERMES_PROXMOX_ENABLED_USER_IDS still works as a *legacy*
-  //      whitelist when the environment is in transition: if it's set,
-  //      ONLY listed users get Proxmox (matches the old behaviour for
-  //      gradual rollout). Once you're ready for full self-serve, unset
-  //      that env var and the whole pool goes Proxmox.
+  // One opt-out: HERMES_PROXMOX_DISABLED_USER_IDS is an emergency list that
+  // forces a specific user back onto Hetzner if Proxmox provisioning breaks
+  // for them, keeping them unblocked while Proxmox is fixed.
   const proxmoxAvailable =
     process.env.HERMES_INFRA_PROVIDER?.trim().toLowerCase() === "proxmox";
   if (!proxmoxAvailable) {
@@ -1666,15 +1930,13 @@ function resolveInfrastructureProviderForUser(userId: string): "hetzner" | "prox
     return "hetzner";
   }
 
-  // Transitional: when HERMES_PROXMOX_ENABLED_USER_IDS is set, treat it
-  // as a whitelist (old behaviour). Unset → everyone gets Proxmox.
-  const enabledList = process.env.HERMES_PROXMOX_ENABLED_USER_IDS?.trim();
-  if (enabledList) {
-    return envListIncludes(enabledList, userId) ? "proxmox" : "hetzner";
-  }
-
   return "proxmox";
 }
+
+const singleLineSchemaString = () =>
+  z.string().refine((value) => !/[\r\n\0]/.test(value), {
+    message: "Value must not contain newlines or null bytes",
+  });
 
 export const CreateInstanceSchema = z.object({
   name: z
@@ -1687,12 +1949,22 @@ export const CreateInstanceSchema = z.object({
     .refine((value) => !/[\n\r\0]/.test(value), {
       message: "Name must not contain newlines or null bytes",
     }),
-  provider: z.string().default("openrouter"),
-  apiKey: z.string().optional().default(""),
-  vaultKeyId: z.string().optional(),
-  honchoVaultKeyId: z.string().optional(),
-  model: z.string().optional().default(""),
-  migrationPath: z.string().optional(),
+  provider: singleLineSchemaString().default("openrouter"),
+  apiKey: singleLineSchemaString().optional().default(""),
+  vaultKeyId: singleLineSchemaString().optional(),
+  honchoVaultKeyId: singleLineSchemaString().optional(),
+  model: singleLineSchemaString().optional().default(""),
+  // Storage object key for a migration archive. Traversal segments and
+  // control bytes are rejected here; ownership against the authenticated
+  // user is enforced in createInstance via isOwnedMigrationStoragePath (the
+  // schema can't see the userId).
+  migrationPath: z
+    .string()
+    .refine((value) => !value.includes("..") && !/[\n\r\0]/.test(value), {
+      message:
+        "migrationPath must not contain traversal segments or control characters",
+    })
+    .optional(),
   hostId: z.string().optional(), // If provided, deploy on existing host
   // Product lane. 'workspace_cloud' pins placement to the dedicated wrk1 lane
   // (separate from Hivra auto-placement) and tags the row so the two
@@ -1703,10 +1975,10 @@ export const CreateInstanceSchema = z.object({
   honcho: z
     .object({
       enabled: z.boolean().optional().default(true),
-      apiKey: z.string().optional(),
-      baseUrl: z.string().optional(),
-      peerName: z.string().optional(),
-      aiPeer: z.string().optional(),
+      apiKey: singleLineSchemaString().optional(),
+      baseUrl: singleLineSchemaString().optional(),
+      peerName: singleLineSchemaString().optional(),
+      aiPeer: singleLineSchemaString().optional(),
       memoryMode: z.enum(["hybrid", "honcho"]).optional().default("hybrid"),
       recallMode: z
         .enum(["hybrid", "context", "tools"])
@@ -1727,23 +1999,23 @@ export const CreateInstanceSchema = z.object({
       autoApproveToolCalls: z.boolean().optional().default(false),
       systemPrompt: z.string().optional(),
       browserProvider: z.string().optional().default("local"),
-      browserbaseApiKey: z.string().optional(),
-      browserbaseProjectId: z.string().optional(),
-      browserUseApiKey: z.string().optional(),
-      tavilyApiKey: z.string().optional(),
-      exaApiKey: z.string().optional(),
+      browserbaseApiKey: singleLineSchemaString().optional(),
+      browserbaseProjectId: singleLineSchemaString().optional(),
+      browserUseApiKey: singleLineSchemaString().optional(),
+      tavilyApiKey: singleLineSchemaString().optional(),
+      exaApiKey: singleLineSchemaString().optional(),
       webUseGateway: z.boolean().optional(),
       imageGenUseGateway: z.boolean().optional(),
       ttsUseGateway: z.boolean().optional(),
       browserUseGateway: z.boolean().optional(),
       fallbackModels: z.string().optional(),
-      subagentModel: z.string().optional(),
-      subagentApiKey: z.string().optional(),
+      subagentModel: singleLineSchemaString().optional(),
+      subagentApiKey: singleLineSchemaString().optional(),
       mountPersistentSource: z.boolean().optional().default(false),
       enableRootAccess: z.boolean().optional().default(false),
-      customLlmBaseUrl: z.string().optional(),
+      customLlmBaseUrl: singleLineSchemaString().optional(),
     })
-    .default({}),
+    .prefault({}),
   managedVenice: z
     .object({
       enabled: z.boolean().optional().default(false),
@@ -1764,6 +2036,33 @@ export const CreateInstanceSchema = z.object({
 });
 
 type CreateInstanceParams = z.infer<typeof CreateInstanceSchema>;
+
+// Matches exactly what /api/upload-migration writes:
+//   migrations/<clerk user id>/<16 random bytes as 32 lowercase hex>.zip
+const MIGRATION_STORAGE_PATH_PATTERN =
+  /^migrations\/[^/]+\/[0-9a-f]{32}\.zip$/;
+
+/**
+ * True only when `migrationPath` is a migration archive object key owned by
+ * `userId` — i.e. the exact `migrations/<userId>/<32 hex>.zip` shape the
+ * upload route produces. createInstance signs this key with the service-role
+ * client, so anything broader (or belonging to another user) would hand the
+ * caller a signed download URL for someone else's archive — or any other
+ * object in the bucket.
+ */
+export function isOwnedMigrationStoragePath(
+  migrationPath: string,
+  userId: string
+): boolean {
+  if (!userId) return false;
+  if (migrationPath.includes("..")) return false;
+  for (const char of migrationPath) {
+    const code = char.charCodeAt(0);
+    if (code < 0x20 || code === 0x7f) return false;
+  }
+  if (!migrationPath.startsWith(`migrations/${userId}/`)) return false;
+  return MIGRATION_STORAGE_PATH_PATTERN.test(migrationPath);
+}
 
 type ServiceResponse<T> =
   | { success: true; data: T }
@@ -2219,6 +2518,22 @@ export class InstanceService {
     userId: string,
     params: CreateInstanceParams
   ): Promise<ServiceResponse<Record<string, unknown>>> {
+    // SEC-01: migrationPath is a client-supplied storage object key that gets
+    // signed with the service-role client below. Without an ownership check a
+    // caller could name another user's archive (or any bucket key) and
+    // receive a working download URL for it. Fail closed before any DB write
+    // or provisioning work.
+    if (
+      params.migrationPath &&
+      !isOwnedMigrationStoragePath(params.migrationPath, userId)
+    ) {
+      return {
+        success: false,
+        status: 403,
+        message: "Invalid or unauthorized migration archive path.",
+      };
+    }
+
     const infraProvider = resolveInfrastructureProviderForUser(userId);
 
     if (infraProvider === "hetzner" && !process.env.HETZNER_API_TOKEN) {
@@ -2295,13 +2610,20 @@ export class InstanceService {
     }
 
     if (!sub) {
+      // A paid plan whose payment failed and whose grace is over resolves to
+      // no plan at all. Tell that owner what happened instead of asking them
+      // to choose a plan they already have.
+      const hold =
+        productSurface === "workspace_cloud" ? null : await readPlanOnHold(userId);
       return {
         success: false,
         status: 403,
         // No token wording: a user with no entitlement reads this in every
         // country, so it names only the plans every viewer can buy.
         message:
-          "Active subscription required. Choose a plan to start deploying agents.",
+          hold?.reason === "payment_overdue"
+            ? "Your plan is on hold because a payment didn't go through. Update your payment in Billing to launch a computer."
+            : "Active subscription required. Choose a plan to start deploying agents.",
       };
     }
 
@@ -2348,8 +2670,27 @@ export class InstanceService {
       return {
         success: false,
         status: 402,
-        message:
-          "Your last payment didn't go through. Update your payment method to deploy new agents — your existing agents keep running during the grace period.",
+        message: `Your last payment didn't go through. Update your payment method to launch a new computer. Your existing computers keep running for up to ${PAYMENT_GRACE_HOURS} hours after the first failed payment.`,
+      };
+    }
+
+    // Resolve funding per seat so a paid launch on a mixed account stays paid.
+    const seatFunding = decideProvisionSeatFunding(sub);
+    if (!seatFunding) {
+      return {
+        success: false,
+        status: 403,
+        message: "Active subscription required. Choose a plan to start deploying agents.",
+      };
+    }
+
+    // Classic holder seats are grandfathered. New holder seats use Hivra Agent Computers.
+    if (seatFunding === "holder") {
+      return {
+        success: false,
+        status: 403,
+        failureType: "holder_sleep_unsupported",
+        message: "Choose a Hivra Agent Computer with sleep support to use your holder access. This Hermes computer requires a paid plan.",
       };
     }
 
@@ -2399,7 +2740,34 @@ export class InstanceService {
       .not("status", "in", '("deleted")')
       .not("lifecycle_state", "in", SLOT_FREEING_LIFECYCLE_IN_LIST);
 
-    if ((agentCount || 0) >= sub.instance_limit) {
+    let combinedAgentCount = agentCount || 0;
+    let crossLaneHivraCpu = 0;
+    let crossLaneHivraRamMb = 0;
+    if (productSurface === "hermesos") {
+      const rpcDb = supabaseAdmin as unknown as {
+        rpc?: (fn: string, args: Record<string, unknown>) => PromiseLike<{ data: unknown; error: unknown }>;
+      };
+      if (typeof rpcDb.rpc === "function") {
+        try {
+          const { data: usageData, error: usageErr } = await rpcDb.rpc("hivra_owner_compute_usage", {
+            p_owner: userId,
+          });
+          if (!usageErr && usageData && typeof usageData === "object") {
+            const u = usageData as { active_slots?: unknown; total_cpu?: unknown; total_ram_mb?: unknown };
+            if (typeof u.active_slots === "number" && Number.isFinite(u.active_slots)) {
+              combinedAgentCount = Math.max(combinedAgentCount, u.active_slots);
+            }
+            const rpcCpu = Number(u.total_cpu ?? 0);
+            const rpcRamMb = Number(u.total_ram_mb ?? 0);
+            if (Number.isFinite(rpcCpu)) crossLaneHivraCpu = rpcCpu;
+            if (Number.isFinite(rpcRamMb)) crossLaneHivraRamMb = rpcRamMb;
+          }
+        } catch {
+          // Best-effort cross-lane RPC in unit tests without the RPC mocked.
+        }
+      }
+    }
+    if (combinedAgentCount >= sub.instance_limit) {
       return {
         success: false,
         status: 403,
@@ -2429,7 +2797,7 @@ export class InstanceService {
     // plan-budget check below, while the host-core and host-capacity checks
     // still see the real, boosted size.
     let veniceBoost = false;
-    if (isPaidTier(sub.plan)) {
+    if (provisionSeatCanReceiveBoost(sub)) {
       try {
         veniceBoost = await isVeniceBoostEligible(userId);
       } catch {
@@ -2501,10 +2869,15 @@ export class InstanceService {
     }
 
     if (resolvedHost) {
+      // Same slot-freeing exclusions as the user budget below: a deleted or
+      // archived instance keeps its host_id and limits, and must not count.
       const { data: siblings } = await supabaseAdmin
         .from("hermes_instances")
         .select("cpu_limit, ram_limit")
-        .eq("host_id", resolvedHost.id);
+        .eq("host_id", resolvedHost.id)
+        .not("status", "in", '("deleted")')
+        .is("deleted_at", null)
+        .not("lifecycle_state", "in", SLOT_FREEING_LIFECYCLE_IN_LIST);
       const usedCpu = (siblings || []).reduce(
         (acc, row) => acc + (row.cpu_limit || 0),
         0
@@ -2566,8 +2939,14 @@ export class InstanceService {
     const existingInstanceCount = (existingInstances || []).length;
     const boostCpuPerInstance = veniceBoost ? VENICE_BOOST_CPU : 0;
     const boostRamPerInstance = veniceBoost ? VENICE_BOOST_RAM_MB : 0;
-    const usedCpuBase = usedCpuTotal - boostCpuPerInstance * existingInstanceCount;
-    const usedRamBase = usedRamTotal - boostRamPerInstance * existingInstanceCount;
+    const usedCpuBase = Math.max(
+      usedCpuTotal - boostCpuPerInstance * existingInstanceCount,
+      crossLaneHivraCpu - boostCpuPerInstance * existingInstanceCount,
+    );
+    const usedRamBase = Math.max(
+      usedRamTotal - boostRamPerInstance * existingInstanceCount,
+      crossLaneHivraRamMb - boostRamPerInstance * existingInstanceCount,
+    );
     const requestedCpuBase = cpuLimit - boostCpuPerInstance;
     const requestedRamBase = ramLimit - boostRamPerInstance;
 
@@ -2595,16 +2974,30 @@ export class InstanceService {
       // exact size that provisionProxmoxInstance will apply. Keeping those two
       // values coupled prevents a large runtime override from bypassing the
       // thin-pool admission check.
-      const targetSelection = await selectAvailableProxmoxProvisionTarget({
-        supabase: supabaseAdmin,
-        env: proxmoxProvisionEnv,
-        hostConfig: proxmoxHostConfig,
-        userId,
-        neededCpu: cpuLimit,
-        neededRamMb: ramLimit,
-        neededDiskGb: proxmoxRequestedDiskGb,
-        forceTargetId: forceProxmoxTargetId,
-      });
+      const targetSelection = await selectAvoidingCriticalHosts(
+        (excludeTargetIds) =>
+          selectAvailableProxmoxProvisionTarget({
+            supabase: supabaseAdmin,
+            env: proxmoxProvisionEnv,
+            hostConfig: proxmoxHostConfig,
+            userId,
+            neededCpu: cpuLimit,
+            neededRamMb: ramLimit,
+            neededDiskGb: proxmoxRequestedDiskGb,
+            forceTargetId: forceProxmoxTargetId,
+            seatFunding,
+            ...(excludeTargetIds ? { excludeTargetIds } : {}),
+          }),
+        {
+          forced: Boolean(forceProxmoxTargetId),
+          env: proxmoxProvisionEnv,
+          densityRequest: {
+            ramMib: ramLimit,
+            vcpus: cpuLimit,
+            diskGib: proxmoxRequestedDiskGb,
+          },
+        }
+      );
       if (!targetSelection.ok) {
         return {
           success: false,
@@ -2943,31 +3336,38 @@ export class InstanceService {
           : storedConfig),
     };
 
-    const { data: instance, error: insertError } = await supabaseAdmin
-      .from("hermes_instances")
-      .insert(
-        buildInstanceInsertPayload({
-          userId,
-          name,
-          subdomain,
-          provider,
-          encryptedApiKey: encryptApiKey(finalApiKey),
-          apiKeyPreview: formatStoredProviderSecretPreview(provider, finalApiKey),
-          config: effectiveStoredConfig,
-          honchoApiKeyEncrypted,
-          hostId,
-          cpuLimit,
-          ramLimit,
-          resourceTier,
-          backend,
-          infrastructureProvider: infraProvider,
-          productSurface,
-          diskSizeGb:
-            infraProvider === "proxmox" ? proxmoxProvisionedDiskGb : undefined,
+    const instanceInsertPayload = buildInstanceInsertPayload({
+      userId,
+      name,
+      subdomain,
+      provider,
+      encryptedApiKey: encryptApiKey(finalApiKey),
+      apiKeyPreview: formatStoredProviderSecretPreview(provider, finalApiKey),
+      config: effectiveStoredConfig,
+      honchoApiKeyEncrypted,
+      hostId,
+      cpuLimit,
+      ramLimit,
+      resourceTier,
+      seatFunding,
+      backend,
+      infrastructureProvider: infraProvider,
+      productSurface,
+      diskSizeGb:
+        infraProvider === "proxmox" ? proxmoxProvisionedDiskGb : undefined,
+      proxmoxNode:
+        infraProvider === "proxmox" ? proxmoxProvisionTargetId ?? undefined : undefined,
+    });
+    const { data: instance, error: insertError } = infraProvider === "proxmox"
+      ? await supabaseAdmin.rpc("insert_hermes_instance", {
+          p_row: instanceInsertPayload,
+          ...proxmoxPlacementRpcPolicy(process.env),
         })
-      )
-      .select()
-      .single();
+      : await supabaseAdmin
+          .from("hermes_instances")
+          .insert(instanceInsertPayload)
+          .select()
+          .single();
 
     if (insertError || !instance) {
       const insertFailure = new Error(
@@ -3052,6 +3452,16 @@ export class InstanceService {
     // Generate signed URL for Hetzner cloud-init if migration path exists
     let migrationUrl: string | undefined = undefined;
     if (migrationPath) {
+      // Defense in depth: the top-of-function check already rejected unowned
+      // paths; re-validate at the signing site so a future refactor can't
+      // turn this into a sign-anything oracle for other tenants' objects.
+      if (!isOwnedMigrationStoragePath(migrationPath, userId)) {
+        return {
+          success: false,
+          status: 403,
+          message: "Invalid or unauthorized migration archive path.",
+        };
+      }
       const { data: signData, error: signError } = await supabaseAdmin.storage
         .from("hermes-attachments")
         .createSignedUrl(migrationPath, 60 * 60); // 1 hour expiry
@@ -3308,17 +3718,32 @@ export class InstanceService {
           );
         }
 
-        const nextTargetSelection = await selectAvailableProxmoxProvisionTarget({
-          supabase: supabaseAdmin,
-          env: process.env,
-          hostConfig: proxmoxHostConfig,
-          userId,
-          neededCpu: cpuLimit,
-          neededRamMb: ramLimit,
-          neededDiskGb: proxmoxRequestedDiskGb,
-          forceTargetId: forceProxmoxTargetId,
-          excludeTargetIds: [...exhaustedTargetIds, ...hostLocalFailedTargetIds],
-        });
+        const baseExcludedTargetIds = [...exhaustedTargetIds, ...hostLocalFailedTargetIds];
+        const nextTargetSelection = await selectAvoidingCriticalHosts(
+          (capacityExcluded) =>
+            selectAvailableProxmoxProvisionTarget({
+              supabase: supabaseAdmin,
+              env: process.env,
+              hostConfig: proxmoxHostConfig,
+              userId,
+              neededCpu: cpuLimit,
+              neededRamMb: ramLimit,
+              neededDiskGb: proxmoxRequestedDiskGb,
+              forceTargetId: forceProxmoxTargetId,
+              seatFunding,
+              excludeTargetIds: capacityExcluded
+                ? [...baseExcludedTargetIds, ...capacityExcluded]
+                : baseExcludedTargetIds,
+            }),
+          {
+            forced: Boolean(forceProxmoxTargetId),
+            densityRequest: {
+              ramMib: ramLimit,
+              vcpus: cpuLimit,
+              diskGib: proxmoxRequestedDiskGb,
+            },
+          }
+        );
         if (!nextTargetSelection.ok) {
           log.error(
             isVmidExhaustion
@@ -3352,6 +3777,31 @@ export class InstanceService {
           break;
         }
 
+        const { data: placementMoved, error: placementMoveError } = await supabaseAdmin.rpc(
+          "move_hermes_instance_placement",
+          {
+            p_instance_id: instance.id,
+            p_user_id: userId,
+            p_host_id: nextTargetSelection.targetId,
+            p_disk_gb: nextTargetSelection.diskSizeGb,
+            ...proxmoxPlacementRpcPolicy(process.env),
+          }
+        );
+        if (placementMoveError || placementMoved !== true) {
+          log.error("failed to move durable Proxmox placement before failover", placementMoveError, {
+            source: LOG_SOURCE,
+            failureType: "proxmox_placement_move_failed",
+            userId,
+            instanceId: instance.id,
+            targetId: nextTargetSelection.targetId,
+          });
+          result = {
+            ok: false,
+            error: "Selected Proxmox host filled before failover could start",
+          } as ProxmoxProvisionResult;
+          break;
+        }
+
         proxmoxProvisionEnv = nextTargetSelection.env;
         proxmoxProvisionTargetId = nextTargetSelection.targetId;
         proxmoxProvisionedDiskGb = nextTargetSelection.diskSizeGb;
@@ -3363,6 +3813,15 @@ export class InstanceService {
         hostHetznerServerId,
         hostIp,
         backend,
+        // Creation receipt (F090): the new server's id goes onto this row before
+        // the create action is awaited. A failed write throws, so
+        // provisionHetznerInstance deletes the server it just made.
+        onServerCreated: async ({ serverId }) => {
+          await recordHetznerCreationReceipt(supabaseAdmin!, {
+            instanceId: instance.id,
+            serverId,
+          });
+        },
       });
     }
 
@@ -3417,6 +3876,18 @@ export class InstanceService {
           }
         );
       }
+      // Revoke freshly minted managed Venice proxy key on failed provision so keys do not leak.
+      if (managedVeniceConfig?.proxyKeyId) {
+        try {
+          await supabaseAdmin
+            .from("managed_venice_proxy_keys")
+            .update({ status: "revoked", revoked_at: new Date().toISOString(), updated_at: new Date().toISOString() })
+            .eq("id", managedVeniceConfig.proxyKeyId)
+            .eq("user_id", userId);
+        } catch {
+          // Best-effort proxy key cleanup on rollback.
+        }
+      }
       // Rollback DB record
       const { error: rollbackError } = await supabaseAdmin.from("hermes_instances").delete().eq("id", instance.id);
       if (isVmidExhaustion) {
@@ -3464,28 +3935,47 @@ export class InstanceService {
     }
     if (infraProvider === "hetzner" && !finalHostId && result.serverId) {
       const specs = getServerSpecs(result.serverType || "cx23");
-      const { data: newHost } = await supabaseAdmin
-        .from("hermes_hosts")
-        .insert({
-          user_id: userId,
-          hetzner_server_id: result.serverId,
-          name: `Host - ${name}`,
-          ipv4_address: result.ipv4,
-          ssh_host_fingerprint_sha256: result.sshHostFingerprint ?? null,
-          total_cpu: specs.cpu,
-          total_ram: specs.ram,
-          status: "provisioning",
-        })
-        .select()
-        .single();
-      if (newHost) finalHostId = newHost.id;
+      const insertHostRow = () =>
+        supabaseAdmin!
+          .from("hermes_hosts")
+          .insert({
+            user_id: userId,
+            hetzner_server_id: result.serverId,
+            name: `Host - ${name}`,
+            ipv4_address: result.ipv4,
+            ssh_host_fingerprint_sha256: result.sshHostFingerprint ?? null,
+            total_cpu: specs.cpu,
+            total_ram: specs.ram,
+            status: "provisioning",
+          })
+          .select()
+          .single();
+      // The server is already billed and is never deleted here. One retry covers
+      // a transient insert failure before the gap is reported with the server id.
+      let hostInsert = await insertHostRow();
+      if (!hostInsert.data) hostInsert = await insertHostRow();
+      const { data: newHost, error: newHostError } = hostInsert;
+      if (newHost) {
+        finalHostId = newHost.id;
+      } else {
+        // The server exists and the instance keeps its hetzner_server_id, so it
+        // stays reachable through the legacy single-node path. Make the missing
+        // host row visible instead of silently continuing without one.
+        log.error("hetzner host row insert failed; instance is saved without a host_id", newHostError ?? new Error("hermes_hosts insert returned no row"), {
+          source: LOG_SOURCE,
+          failureType: "hetzner_host_row_insert_failed",
+          userId,
+          instanceId: instance.id,
+          hetznerServerId: result.serverId,
+        });
+      }
     }
 
     const infrastructure =
       "infrastructure" in result ? result.infrastructure : undefined;
     const finalConfig = infrastructure
-      ? { ...storedConfig, infrastructure }
-      : storedConfig;
+      ? { ...effectiveStoredConfig, infrastructure }
+      : effectiveStoredConfig;
 
     // Update DB with details. We capture the Supabase error response so a
     // silent constraint/RLS rejection doesn't masquerade as a 200 with an
@@ -3591,6 +4081,27 @@ export class InstanceService {
           });
         }
 
+        // The server the creation receipt named is gone now, so the row must not
+        // keep pointing at it. Clearing the pointer keeps later DELETE and status
+        // paths from acting on a server that no longer exists. Best-effort: a
+        // failed clear is logged, and the row still reads as unprovisioned.
+        if (rollbackOutcome === "deleted") {
+          const { error: receiptClearError } = await supabaseAdmin
+            .from("hermes_instances")
+            .update({ hetzner_server_id: null, updated_at: new Date().toISOString() })
+            .eq("id", instance.id);
+          if (receiptClearError) {
+            log.warn("post-provision rollback could not clear the creation receipt", {
+              source: LOG_SOURCE,
+              failureType: "post_provision_hetzner_receipt_clear_failed",
+              userId,
+              instanceId: instance.id,
+              hetznerServerId: rollbackServerId,
+              clearError: receiptClearError.message,
+            });
+          }
+        }
+
         // Double-failure: the metadata UPDATE failed AND the rollback delete
         // failed, so an orphan Hetzner server is still running/billing with no
         // DB pointer while the row is stuck at status='provisioning'. The
@@ -3687,7 +4198,7 @@ export class InstanceService {
         // lifecycle + no infra columns — still lets the user self-clear.
         if (rollbackOutcome === "deleted") {
           const releasedConfig = stripProxmoxInfrastructure(
-            storedConfig,
+            effectiveStoredConfig,
             "post_provision_rollback",
           );
           const { error: markerError } = await supabaseAdmin

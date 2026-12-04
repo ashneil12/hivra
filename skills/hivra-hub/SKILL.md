@@ -1,0 +1,76 @@
+---
+name: hivra-hub
+description: Turn any Windows, macOS, or Linux laptop into a lid-closed Hivra Host with dedicated Docker agent subnets, auto-connect coding agents in 1 click, run persistent local terminals with a live Needs Attention inbox, launch on-demand cloud sandboxes, and run hivra doctor diagnostics.
+---
+
+# Hivra — Unified Guide for Humans & Coding Agents
+
+Hivra connects **one** `hivra` MCP server (**34 tools**) and **one** `hivra` CLI automatically when you sign in (`hivra login`), run `hivra setup`, or press **Connect Coding Agents** in the Hivra app.
+
+## 1. Quick Start for Coding Agents
+
+Call `hivra_guide` anytime to see what is connected right now (Hub sign-in, active permission tier, connected coding agents, persistent local terminals, and anything waiting in the Needs Attention inbox).
+
+### When to use what
+1. **Persistent local terminals** (dev servers, tests, long-running agents that survive disconnects and can be attached from Ghostty, iTerm2, Warp, Kitty, or VS Code with `hivra attach`):
+   - `hivra_session_list` — see all live persistent terminals, splits, and current status
+   - `hivra_session_run` — run a command or dev server in a persistent terminal or split (optionally wait for exit + output)
+   - `hivra_session_read` — read recent terminal scrollback without interrupting what is running
+   - `hivra_session_send` — send text or keypresses (`enter`, `ctrl+c`, `tab`, etc.) to an interactive terminal
+   - `hivra_attention_inbox` — see every terminal or coding agent currently waiting for human input, done, or failed
+   - `hivra_session_manage` — create/rename/zoom/close/acknowledge terminals, manage port forwards, or inspect the self-describing session API
+2. **On-demand cloud sandboxes (isolated subagent workers):**
+   - `hivra_launch_computer`, `hivra_computer_lifecycle`, `hivra_exec_on_computer`, `hivra_list_computers`
+3. **Paired home & spare-laptop hosts:**
+   - `hivra_list_hosts`, `hivra_exec_on_host`, `hivra_read_host_file`, `hivra_write_host_file`, `hivra_start_host_job`, `hivra_host_jobs`, `hivra_list_host_services`, `hivra_capture_host_screen`
+4. **Fleet OS (shared repos, private previews, pooled models, encrypted secrets, workload dispatch):**
+   - `hivra_manage_project_sync`, `hivra_manage_preview_links`, `hivra_fleet_models`, `hivra_manage_fleet_secrets`, `hivra_dispatch_fleet_task`
+5. **Diagnostics, Discovery & Security:**
+   - `hivra_guide`, `hivra_doctor`, `hivra_status`, `hivra_list_targets`, `hivra_discover_lan_hosts`, `hivra_pair_lan_host`, `hivra_host_isolation_plan`, `hivra_update_host_policy`, `hivra_host_power_plan`, `hivra_list_cli_keys`, `hivra_connect_hetzner`
+
+### Working with humans
+- **Respect permissions:** Hivra enforces the user's permission tier (`observe` = read-only, `workspace-coop` = terminals & workspace, `fleet-operator` = full fleet). Always ask before destructive or out-of-scope actions.
+- **Speak plain English:** Tell the user what is running and how to see it (e.g. "I started the dev server in a persistent terminal — run `hivra attach` anytime to open it"). Avoid internal daemon or escape-sequence jargon.
+
+## 2. Automatic Setup (1 Command or 1 Click)
+
+- **CLI:** `hivra login` signs in and automatically wires every detected coding agent (T3 Code, Claude Code, Codex, Cursor, Windsurf, Antigravity, Gemini CLI, OpenCode, Pi, and Hermes) with one `hivra` MCP server, unified skill, status hooks, and permission tier.
+- **Re-run or change permission tier anytime:** `hivra setup --tier observe|workspace-coop|fleet-operator`
+- **Hivra App / Dashboard:** Go to **Infrastructure → Home & Spare-Laptop Hosts** and press **Connect Coding Agents**.
+- **Check everything in one command:** `hivra guide` or `hivra doctor`.
+
+## 3. Power-User CLI (1:1 Parity with MCP & App)
+
+```bash
+# Sign in & automatically wire all detected coding agents
+hivra login --url https://hivra.cloud
+hivra guide
+hivra doctor
+
+# Persistent local terminals (attach from any terminal emulator; Ctrl+] detaches)
+hivra term new --name dev
+hivra term run --split=right -- npm run dev
+hivra inbox
+hivra attach dev
+
+# On-demand cloud sandboxes for subagents
+hivra computers launch --name subagent-1 --cpu 2 --ram 4
+hivra exec --computer subagent-1 "pytest -q"
+hivra computers stop subagent-1
+hivra computers delete subagent-1
+
+# Lid-closed Host Mode with dedicated Docker agent subnet & workspace jail
+hivra host subnet apply --egress internet-no-lan
+hivra host enable --lid-closed --isolation docker-subnet --egress internet-no-lan --workspace ~/agent-work
+
+# Fleet OS: project sync, private preview links, pooled models, secrets & overflow dispatch
+hivra sync create --slug pluto --host "linux-machine" --path ~/Projects/pluto --peer user@mac-machine:~/Projects/pluto
+hivra previews create --host "linux-machine" --port 3000 --slug web-dev
+hivra models env
+hivra secrets set DATABASE_URL --from-env DATABASE_URL --env default --project pluto
+hivra fleet dispatch "pytest -q" --role main-hub --secrets-env default --project pluto
+```
+
+## Related
+- Self-hosting the Hivra control plane via Docker: `skills/hivra-self-host/SKILL.md`
+- Self-host quickstart: `docs/self-host/QUICKSTART.md`

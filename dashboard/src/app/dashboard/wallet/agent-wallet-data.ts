@@ -1,3 +1,8 @@
+import { mapWithConcurrencyLimit } from "@/lib/concurrency";
+
+// Balance reads per page load, at most this many agents at a time.
+const WALLET_CARD_CONCURRENCY = 4;
+
 export interface AgentInstanceSummary {
   id: string;
   name: string;
@@ -140,6 +145,7 @@ type HivraAgentListRow = {
   name?: unknown;
   status?: unknown;
   type?: unknown;
+  computer_substrate?: unknown;
 };
 
 async function loadHivraWalletInstances(): Promise<AgentInstanceSummary[]> {
@@ -155,7 +161,8 @@ async function loadHivraWalletInstances(): Promise<AgentInstanceSummary[]> {
           typeof agent.id === "string" &&
           agent.status === "running" &&
           typeof agent.type === "string" &&
-          HIVRA_WALLET_AGENT_TYPES.has(agent.type)
+          HIVRA_WALLET_AGENT_TYPES.has(agent.type) &&
+          (!agent.computer_substrate || agent.computer_substrate === "proxmox-kvm")
       )
       .map((agent) => ({
         id: agent.id as string,
@@ -193,7 +200,12 @@ export async function loadAgentWalletsFromApi(): Promise<AgentWalletsState> {
     ...instances.filter((instance) => instance.status === "running"),
     ...hivraInstances,
   ];
-  const cards = await Promise.all(runningInstances.map(loadWalletCard));
+  // Bounded: an owner with many running agents must not open that many balance reads at once.
+  const cards = await mapWithConcurrencyLimit(
+    runningInstances,
+    WALLET_CARD_CONCURRENCY,
+    (instance) => loadWalletCard(instance),
+  );
 
   return {
     totalAgents: instances.length + hivraInstances.length,

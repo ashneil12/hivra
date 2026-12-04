@@ -5,9 +5,25 @@ import { useTheme } from 'next-themes';
 import styles from './TerminalPanel.module.css';
 import { LoadingState } from '@/components/ui/LoadingState';
 import { clientLog } from '@/lib/client/logger';
+import { matchesMedia } from '@/lib/client/media-query';
 import { getHermesTuiTheme, resolveHermesTuiColorMode, type HermesTuiColorMode } from '@/lib/tui-theme';
+import { ProgramStatusStore, TerminalOscScanner, type TabProgramStatusSummary } from '@/lib/program-status';
+import {
+    TOUCH_KEYS,
+    TOUCH_LEAD_KEYS,
+    applyCtrlModifier,
+    chunkTerminalInput as splitTerminalInputChunks,
+    createTerminalLinkHandler,
+    isPrintableTerminalRttChar,
+    processTerminalOscChunk,
+    withIncludeScrollback,
+    type TouchKey,
+} from '@/lib/terminal-link-handler';
+import { TerminalReconnectBanner } from '@/components/hivra/TerminalReconnectBanner';
 interface TerminalPanelProps {
     instanceId: string; isActive: boolean; sessionMode?: 'shell' | 'tui'; colorMode?: HermesTuiColorMode; surfaceKey?: string;
+    onProgramStatusChange?: (summary: TabProgramStatusSummary | null) => void;
+    onRemoteFileLink?: (uri: string, potentiallyExecutable: boolean) => void;
 }
 interface PersistedTerminalSession { sessionKey: string; sessionToken: string; gatewayWebSocketUrl?: string; }
 type ConnState = 'init' | 'connecting' | 'connected' | 'error' | 'closed';
@@ -23,72 +39,21 @@ const RESTART_CONFIRM_MS = 3000;
 // A touch counts as a tap (and may raise the keyboard) only when it barely moved.
 const TAP_MAX_MOVE_PX = 8;
 const TAP_MAX_MS = 300;
-// Keys a phone keyboard lacks, shown in the coarse-pointer key strip after the
-// keyboard toggle. Esc and Ctrl lead (Ctrl is rendered between them and the
-// arrows) and Tab follows the arrows, so the toggle and all four arrows fit
-// the first screenful at 360px.
-type TouchKey = { label: string; aria: string; data: string };
-const TOUCH_LEAD_KEYS: ReadonlyArray<TouchKey> = [
-    { label: 'Esc', aria: 'Escape', data: '\x1b' },
-];
-const TOUCH_KEYS: ReadonlyArray<TouchKey> = [
-    { label: '←', aria: 'Left arrow', data: '\x1b[D' },
-    { label: '↑', aria: 'Up arrow', data: '\x1b[A' },
-    { label: '↓', aria: 'Down arrow', data: '\x1b[B' },
-    { label: '→', aria: 'Right arrow', data: '\x1b[C' },
-    { label: 'Tab', aria: 'Tab', data: '\t' },
-    { label: '|', aria: 'Pipe', data: '|' },
-    { label: '~', aria: 'Tilde', data: '~' },
-    { label: '/', aria: 'Slash', data: '/' },
-    { label: '-', aria: 'Dash', data: '-' },
-];
-// Ctrl chords as xterm sends them. Only letters and @ [ \ ] ^ _ map by masking
-// with 0x1f; anything without a control code is sent unmodified.
-const CTRL_CHORDS: Readonly<Record<string, string>> = {
-    ' ': '\x00', '2': '\x00', '3': '\x1b', '4': '\x1c', '5': '\x1d', '6': '\x1e',
-    '7': '\x1f', '8': '\x7f', '/': '\x1f', '-': '\x1f', '?': '\x7f',
-};
-function applyCtrlModifier(data: string) {
-    if (data.length !== 1) return data;
-    const chord = CTRL_CHORDS[data];
-    if (chord !== undefined) return chord;
-    const code = data.charCodeAt(0);
-    if (code >= 0x61 && code <= 0x7a) return String.fromCharCode(code - 0x60);
-    if (code >= 0x40 && code <= 0x5f) return String.fromCharCode(code & 0x1f);
-    return data;
-}
-function matchesMedia(query: string) {
-    return typeof window !== 'undefined'
-        && typeof window.matchMedia === 'function'
-        && window.matchMedia(query).matches;
-}
 function isPhoneViewport() {
     return matchesMedia('(max-width: 767px)');
 }
 function shouldPersistTerminalSession(surfaceKey: string | undefined) { return surfaceKey?.startsWith('tui-') === true; }
 function terminalRttDebugEnabled() { return process.env.NEXT_PUBLIC_TERMINAL_DEBUG_RTT === '1'; }
-function withIncludeScrollback(rawUrl: string, includeScrollback: boolean): string | null {
-    try {
-        const parsed = new URL(rawUrl);
-        parsed.searchParams.set('includeScrollback', includeScrollback ? '1' : '0');
-        return parsed.toString();
-    } catch {
-        return null;
-    }
-}
-function isPrintableTerminalRttChar(data: string) {
-    if (data.length !== 1) return false;
-    const code = data.charCodeAt(0);
-    return code >= 0x20 && code <= 0x7e;
-}
-function chunkTerminalInput(data: string) {
-    const chunks: string[] = [];
-    for (let i = 0; i < data.length; i += MAX_INPUT_CHUNK_BYTES) {
-        chunks.push(data.slice(i, i + MAX_INPUT_CHUNK_BYTES));
-    }
-    return chunks;
-}
-export function TerminalPanel({ instanceId, isActive, sessionMode = 'shell', colorMode, surfaceKey }: TerminalPanelProps) {
+function chunkTerminalInput(data: string) { return splitTerminalInputChunks(data, MAX_INPUT_CHUNK_BYTES); }
+export function TerminalPanel({
+    instanceId,
+    isActive,
+    sessionMode = 'shell',
+    colorMode,
+    surfaceKey,
+    onProgramStatusChange,
+    onRemoteFileLink,
+}: TerminalPanelProps) {
     const { resolvedTheme } = useTheme();
     const containerRef = useRef<HTMLDivElement>(null);
     const termRef = useRef<import('@xterm/xterm').Terminal | null>(null);
@@ -107,6 +72,14 @@ export function TerminalPanel({ instanceId, isActive, sessionMode = 'shell', col
     const terminalRttSequenceRef = useRef(0);
     const pendingTerminalRttSamplesRef = useRef(new Map<string, PendingTerminalRttSample>());
     const pendingTerminalRttKeysByCharRef = useRef(new Map<string, string[]>());
+    // SSE-mode input POSTs run one after another so keystrokes apply in typed order.
+    const fallbackInputQueueRef = useRef<Promise<void>>(Promise.resolve());
+    const oscScannerRef = useRef(new TerminalOscScanner());
+    const programStatusStoreRef = useRef(new ProgramStatusStore());
+    const onProgramStatusChangeRef = useRef(onProgramStatusChange);
+    const onRemoteFileLinkRef = useRef(onRemoteFileLink);
+    const hasReceivedOutputRef = useRef(false);
+    const [hasReceivedOutput, setHasReceivedOutput] = useState(false);
     const [connState, setConnState] = useState<ConnState>('init');
     const [errMsg, setErrMsg] = useState<string | null>(null);
     // Sticky Ctrl from the touch key strip: the next typed character is sent as
@@ -129,7 +102,11 @@ export function TerminalPanel({ instanceId, isActive, sessionMode = 'shell', col
         mountedRef.current = true;
         return () => { mountedRef.current = false; };
     }, []);
-    useEffect(() => { isActiveRef.current = isActive; }, [isActive]);
+    useEffect(() => {
+        isActiveRef.current = isActive;
+        onProgramStatusChangeRef.current = onProgramStatusChange;
+        onRemoteFileLinkRef.current = onRemoteFileLink;
+    }, [isActive, onProgramStatusChange, onRemoteFileLink]);
     const focusTerminal = useCallback(() => { termRef.current?.focus(); }, []);
     const setCtrl = useCallback((armed: boolean) => {
         ctrlArmedRef.current = armed;
@@ -292,19 +269,22 @@ export function TerminalPanel({ instanceId, isActive, sessionMode = 'shell', col
             return;
         }
         for (const chunk of chunkTerminalInput(data)) {
-            void fetch(apiBase, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    action: 'input',
-                    data: chunk,
-                    mode: sessionMode,
-                    sessionKey,
-                    sessionToken,
-                }),
-            }).catch((err) => {
-                logTerminalWarning('Terminal input request failed', 'terminal_input_request_failed', err);
-            });
+            fallbackInputQueueRef.current = fallbackInputQueueRef.current
+                .then(() => fetch(apiBase, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        action: 'input',
+                        data: chunk,
+                        mode: sessionMode,
+                        sessionKey,
+                        sessionToken,
+                    }),
+                }))
+                .then(() => undefined)
+                .catch((err) => {
+                    logTerminalWarning('Terminal input request failed', 'terminal_input_request_failed', err);
+                });
         }
     }, [apiBase, logTerminalWarning, sessionMode]);
     const sendResize = useCallback((cols: number, rows: number) => {
@@ -364,6 +344,8 @@ export function TerminalPanel({ instanceId, isActive, sessionMode = 'shell', col
         if (!term) return;
         if (parsed.type === 'output' && typeof parsed.data === 'string' && parsed.data) {
             observeTerminalRttOutput(parsed.data, transport);
+            if (!hasReceivedOutputRef.current) { hasReceivedOutputRef.current = true; setHasReceivedOutput(true); }
+            processTerminalOscChunk(oscScannerRef.current, programStatusStoreRef.current, parsed.data, onProgramStatusChangeRef.current);
             term.write(parsed.data);
             return;
         }
@@ -623,6 +605,7 @@ export function TerminalPanel({ instanceId, isActive, sessionMode = 'shell', col
                 allowTransparency: false,
                 scrollback: 20000,
                 convertEol: sessionMode !== 'tui',
+                linkHandler: createTerminalLinkHandler(() => onRemoteFileLinkRef.current),
             });
             const fitAddon = new FitAddon();
             term.loadAddon(fitAddon);
@@ -634,6 +617,9 @@ export function TerminalPanel({ instanceId, isActive, sessionMode = 'shell', col
             });
             term.onData((data) => {
                 const input = consumeCtrl(data);
+                if (programStatusStoreRef.current.acknowledgeTerminal()) {
+                    onProgramStatusChangeRef.current?.(programStatusStoreRef.current.effectiveSummary());
+                }
                 recordTerminalRttInput(input);
                 sendInput(input);
             });
@@ -770,6 +756,12 @@ export function TerminalPanel({ instanceId, isActive, sessionMode = 'shell', col
         sessionTokenRef.current = null;
         gatewayWebSocketUrlRef.current = null;
         streamRetryUsedRef.current = false;
+        hasReceivedOutputRef.current = false;
+        setHasReceivedOutput(false);
+        oscScannerRef.current = new TerminalOscScanner();
+        if (programStatusStoreRef.current.fullReset()) {
+            onProgramStatusChangeRef.current?.(null);
+        }
         setErrMsg(null);
         setConnState('connecting');
         termRef.current?.reset();
@@ -896,17 +888,17 @@ export function TerminalPanel({ instanceId, isActive, sessionMode = 'shell', col
     ];
     const chromeVars = {
         '--terminal-panel-bg': isLight ? '#f7f2ea' : '#050711',
-        '--terminal-header-bg': isLight ? 'rgba(255, 251, 244, 0.86)' : 'rgba(9, 12, 22, 0.92)',
-        '--terminal-border': isLight ? 'rgba(58, 45, 31, 0.12)' : 'rgba(150, 166, 190, 0.12)',
+        '--terminal-header-bg': 'var(--hg-glass)',
+        '--terminal-border': 'var(--hg-stroke-subtle)',
         '--terminal-header-text': tuiTheme.terminal.headerText,
         '--terminal-muted-text': tuiTheme.terminal.headerMutedText,
-        '--terminal-accent-border': isLight ? 'rgba(15, 118, 110, 0.2)' : 'rgba(45, 212, 191, 0.2)',
-        '--terminal-accent-bg': isLight ? 'rgba(15, 118, 110, 0.08)' : 'rgba(45, 212, 191, 0.08)',
+        '--terminal-accent-border': 'var(--hg-stroke)',
+        '--terminal-accent-bg': 'var(--hg-fill-2)',
         '--terminal-status-color': statusColor[connState],
-        '--terminal-status-border': statusIsError ? 'rgba(248, 113, 113, 0.28)' : isLight ? 'rgba(15, 118, 110, 0.18)' : 'rgba(45, 212, 191, 0.18)',
-        '--terminal-status-bg': statusIsError ? 'rgba(248, 113, 113, 0.08)' : isLight ? 'rgba(15, 118, 110, 0.08)' : 'rgba(45, 212, 191, 0.08)',
-        '--terminal-button-border': isLight ? 'rgba(58, 45, 31, 0.12)' : 'rgba(148, 163, 184, 0.12)',
-        '--terminal-button-bg': isLight ? 'rgba(255, 251, 244, 0.72)' : 'rgba(148, 163, 184, 0.06)',
+        '--terminal-status-border': statusIsError ? 'color-mix(in srgb, var(--hg-bad) 40%, transparent)' : 'var(--hg-stroke)',
+        '--terminal-status-bg': statusIsError ? 'color-mix(in srgb, var(--hg-bad) 8%, transparent)' : 'var(--hg-fill-1)',
+        '--terminal-button-border': 'var(--hg-stroke)',
+        '--terminal-button-bg': 'var(--hg-fill-1)',
         '--terminal-reconnect-bg': tuiTheme.terminal.reconnectBackground,
         '--terminal-reconnect-hover': tuiTheme.terminal.reconnectBackgroundHover,
         '--terminal-reconnect-border': tuiTheme.terminal.reconnectBorder,
@@ -1021,10 +1013,13 @@ export function TerminalPanel({ instanceId, isActive, sessionMode = 'shell', col
                     onPointerCancelCapture={handleViewportPointerCancel}
                     className={styles.viewport}
                 />
-                {isActive && (connState === "init" || connState === "connecting") && (
+                {isActive && !hasReceivedOutput && (connState === "init" || connState === "connecting") && (
                     <div style={{ position: "absolute", inset: 0, background: "var(--terminal-xterm-bg)" }}>
                         <LoadingState compact dark={resolvedColorMode === "dark"} label="Opening terminal…" />
                     </div>
+                )}
+                {isActive && hasReceivedOutput && (connState === "connecting" || connState === "error" || connState === "closed") && (
+                    <TerminalReconnectBanner connState={connState} errMsg={errMsg} onReconnect={handleReconnect} />
                 )}
             </div>
         </div>

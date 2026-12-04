@@ -47,6 +47,7 @@ describe("PostHogProvider bootstrap", () => {
     window.history.replaceState({}, "", "/test");
 
     await import("../PostHogProvider");
+    for (let _i = 0; _i < 6; _i++) await Promise.resolve();
 
     expect(mockInit).toHaveBeenCalledWith(
       expect.any(String),
@@ -82,6 +83,7 @@ describe("PostHogProvider bootstrap", () => {
     });
 
     await import("../PostHogProvider");
+    for (let _i = 0; _i < 6; _i++) await Promise.resolve();
 
     expect(mockInit).toHaveBeenCalledWith(
       expect.any(String),
@@ -96,6 +98,31 @@ describe("PostHogProvider bootstrap", () => {
       expect.any(String),
       expect.objectContaining({
         disable_external_dependency_loading: true,
+      })
+    );
+  });
+
+  it("keeps the automatic capture streams off on the production host", async () => {
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: {
+        ...originalLocation,
+        hostname: "hivra.cloud",
+        origin: "https://hivra.cloud",
+        href: "https://hivra.cloud/pricing",
+      },
+    });
+
+    await import("../PostHogProvider");
+    for (let _i = 0; _i < 6; _i++) await Promise.resolve();
+
+    expect(mockInit).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        autocapture: false,
+        capture_dead_clicks: false,
+        capture_heatmaps: false,
+        capture_performance: false,
       })
     );
   });

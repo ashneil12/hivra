@@ -1,0 +1,136 @@
+{
+  "slug": "lockstep",
+  "checkedAt": "2026-12-03T03:47:37.771Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "caglaryalcin/lockstep is GPL-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "caglaryalcin/lockstep",
+        "spdx_id": "GPL-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/caglaryalcin/lockstep:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/caglaryalcin/lockstep:latest",
+        "digest": "sha256:06f604b3c6d705e0828537128210fad1699b9e80c3f5a4e7eb916cf8ae3cc8fe",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 5.2s",
+      "evidence": {
+        "container": "hivra-verify-lockstep-zznddk",
+        "hostPort": 3935,
+        "image": "ghcr.io/caglaryalcin/lockstep:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-lockstep-zznddk",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3935:4174",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-lockstep-zznddk-lockstep-data:/data",
+          "ghcr.io/caglaryalcin/lockstep:latest"
+        ],
+        "pullStdout": "d69e3276747: Download complete\n11422d7ca1a4: Pull complete\n530d9424e036: Pull complete\n89eba3d7e3cc: Pull complete\n56b20f18b6b2: Pull complete\ne0291d1cf38e: Pull complete\n1207c19fdc76: Pull complete\n1d69e3276747: Pull complete\ncd3c1d395158: Pull complete\n24cb186e6df4: Pull complete\n9bd5614580a0: Pull complete\nDigest: sha256:06f604b3c6d705e0828537128210fad1699b9e80c3f5a4e7eb916cf8ae3cc8fe\nStatus: Downloaded newer image for ghcr.io/caglaryalcin/lockstep:latest\nghcr.io/caglaryalcin/lockstep:latest\n",
+        "runStdout": "57cc7dffecafc1438992fe366a76d9e0eff0e3a011bcaed62fcb5ebbbd21bd13",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 5.2,
+          "attempts": 3
+        },
+        "memUsage": "92.58MiB / 7.747GiB",
+        "memBytes": 97077166
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-lockstep-zznddk",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 55015,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en-us\" q:render=\"ssr\" q:route=\"/\" q:container=\"paused\" q:version=\"1.20.0\" q:base=\"/build/\" q:locale=\"\" q:manifest-hash=\"xf8jjo\" q:instance=\"3ndnh5w6a2n\"><!--qv q:id=0 q:key=7CN7:vF_0--><!--qv q:id=1 q:key=0FRW:Az_3--><!--qv q:s q:sref=1 q:key=--><head q:head><meta charSet=\"utf-8\" q:head><link rel=\"manifest\" href=\"/manifest.json\" q:head><!--qv q:id=2 q:key=Chkq:Az_0--><!-",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/build/q-naDMFAHy.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<html>\n<head>\n  <meta charset=\"utf-8\">\n  <meta http-equiv=\"Status\" content=\"404\">\n  <title>404 Resource Not Found</title>\n  <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n  <style>\n    body { color: #006ce9; background-color: #fafafa; padding: 30px; font-family: ui-sans-serif, s"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 92.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 97077166,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

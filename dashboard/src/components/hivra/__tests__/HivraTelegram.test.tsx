@@ -1,5 +1,5 @@
 /** @jest-environment jsdom */
-import React from "react";
+import { flushPostHogQueue } from "@/lib/telemetry/posthog-client";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import posthog from "posthog-js";
@@ -37,6 +37,7 @@ jest.mock("@/lib/client/logger", () => ({
 
 describe("HivraTelegram (deeplink pairing)", () => {
   beforeEach(() => {
+    flushPostHogQueue(posthog as never);
     jest.clearAllMocks();
     jest.useFakeTimers();
     (telegramStatus as jest.Mock).mockResolvedValue({ connected: false, active: false, ownerId: null });

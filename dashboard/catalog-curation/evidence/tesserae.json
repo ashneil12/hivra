@@ -1,0 +1,145 @@
+{
+  "slug": "tesserae",
+  "checkedAt": "2026-12-01T08:30:44.473Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "dmellok/tesserae is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "dmellok/tesserae",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/dmellok/tesserae:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/dmellok/tesserae:latest",
+        "digest": "sha256:455c385641f6493b2c169851bfac2a6f7b405ff705ea977841ec17cf3cae6b1c",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-tesserae-08nx7o",
+        "hostPort": 3741,
+        "image": "ghcr.io/dmellok/tesserae:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-tesserae-08nx7o",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3741:8765",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-tesserae-08nx7o-data:/app/data",
+          "ghcr.io/dmellok/tesserae:latest"
+        ],
+        "pullStdout": "ull complete\n4d1730002930: Pull complete\n607e25e1ce8a: Pull complete\n78c2db21a794: Pull complete\nf8de7b8d60fa: Pull complete\n12a34f1b025a: Pull complete\n48d987b9976e: Pull complete\n38eee4eef1df: Pull complete\nac0d2b457079: Pull complete\na29a04f3ef45: Pull complete\n0d33670eb7c5: Pull complete\n32f402fdb0aa: Pull complete\nDigest: sha256:455c385641f6493b2c169851bfac2a6f7b405ff705ea977841ec17cf3cae6b1c\nStatus: Downloaded newer image for ghcr.io/dmellok/tesserae:latest\nghcr.io/dmellok/tesserae:latest\n",
+        "runStdout": "a5d9d1eb61d81bf6c51a3f97c8b6eb50c52841569d67205d1e7fa519a58440d3",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "118.8MiB / 7.652GiB",
+        "memBytes": 124570829
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-tesserae-08nx7o",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /setup; form POST -> 200",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 54011,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/setup"
+          },
+          {
+            "hop": 2,
+            "path": "/setup",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/setup",
+        "bodyHead": "<!doctype html>\n\n\n\n\n\n\n\n<html lang=\"en\" data-ui=\"paper\">\n<head>\n  <meta charset=\"utf-8\">\n  \n  <meta name=\"referrer\" content=\"same-origin\">\n  \n  \n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no\">\n  \n  <title>Set a password, Tesserae</title>\n  \n\n\n<link rel=\"preload\" href=\"/plugins/fonts_core/static/inter/700.woff2\" as=\"font\" type=\"font/woff2\" cr",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/restart-form.js?v=0.515.0-219ff17e66",
+          "status": 200
+        },
+        "formPost": {
+          "path": "/setup",
+          "status": 200,
+          "location": null,
+          "bodyHead": "<!doctype html>\n\n\n\n\n\n\n\n<html lang=\"en\" data-ui=\"paper\">\n<head>\n  <meta charset=\"utf-8\">\n  \n  <meta name=\"referrer\" content=\"same-origin\">\n  \n  \n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no\">\n  \n  <title>Set a password, Tesserae</title>\n  \n\n\n<link rel=\"preload\" href=\"/plugins/fonts_core/static/inter/700.woff2\" as=\"font\" type=\"font/woff2\" cr"
+        },
+        "loginProbe": {
+          "status": 302,
+          "bodyHead": "<!doctype html>\n<html lang=en>\n<title>Redirecting...</title>\n<h1>Redirecting...</h1>\n<p>You should be redirected automatically to the target URL: <a href=\"/setup\">/setup</a>. If not, click the link.\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 118.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 124570829,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

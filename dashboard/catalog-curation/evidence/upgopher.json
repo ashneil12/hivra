@@ -1,0 +1,135 @@
+{
+  "slug": "upgopher",
+  "checkedAt": "2026-12-01T05:35:36.553Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "wanetty/upgopher is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "wanetty/upgopher",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/wanetty/upgopher:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/wanetty/upgopher:latest",
+        "digest": "sha256:12674d17913406d7a79c2544928b383615ff0ffb3e56810dddeb6aa6784f4665",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-upgopher-cn4m15",
+        "hostPort": 3485,
+        "image": "ghcr.io/wanetty/upgopher:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-upgopher-cn4m15",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3485:9090",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-upgopher-cn4m15-upgopher-data:/data",
+          "ghcr.io/wanetty/upgopher:latest"
+        ],
+        "pullStdout": "load complete\n50d95ebc567a: Verifying Checksum\n50d95ebc567a: Download complete\n78882d48ef55: Verifying Checksum\n78882d48ef55: Download complete\n78882d48ef55: Pull complete\nd63c0fbdcc15: Pull complete\n50d95ebc567a: Pull complete\n4f4fb700ef54: Verifying Checksum\n4f4fb700ef54: Download complete\n4f4fb700ef54: Pull complete\nDigest: sha256:12674d17913406d7a79c2544928b383615ff0ffb3e56810dddeb6aa6784f4665\nStatus: Downloaded newer image for ghcr.io/wanetty/upgopher:latest\nghcr.io/wanetty/upgopher:latest\n",
+        "runStdout": "b54d4766ad67d259296add425060b8bb13cae311d0b3fd9157069d5c89f1bbfd",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "7.141MiB / 7.652GiB",
+        "memBytes": 7487881
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-upgopher-cn4m15",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /; form POST -> 400",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 62126,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n    <head>\n        <meta charset=\"UTF-8\">\n        <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n        <title>File Manager</title>\n        <link rel=\"stylesheet\" href=\"https://cdnjs.cloudflare.com/ajax/libs/font-awesome/4.7.0/css/font-awesome.min.css\">\n        <style>\n            /* ── Theme variables ──────────────────────────────────────",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "path": "/",
+          "status": 400,
+          "location": null,
+          "bodyHead": "Invalid upload request\n"
+        },
+        "loginProbe": {
+          "status": 400,
+          "bodyHead": "Invalid upload request\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 7.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 7487881,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

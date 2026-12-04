@@ -261,7 +261,7 @@ export function quickWins(gscDaily: SeoGscDailyRow[]): RankedAction[] {
   for (const [page, entry] of byPage.entries()) {
     // Deterministic "best query" for the rationale: highest impressions,
     // then alphabetical.
-    const best = [...entry.queries].sort(
+    const best = entry.queries.toSorted(
       (a, b) => b.impressions - a.impressions || a.query.localeCompare(b.query),
     )[0];
     actions.push({

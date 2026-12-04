@@ -6,6 +6,13 @@
  */
 
 import { Client, type ConnectConfig } from "ssh2";
+import {
+    getHostFingerprintEnvKey,
+    isMissingFingerprintColumnError,
+    isSshHostVerificationFailure,
+    normalizeHostFingerprint,
+} from "./ssh-fingerprint-helpers";
+export { normalizeHostFingerprint };
 import { createHash } from "crypto";
 import * as fs from "fs";
 import { supabaseAdmin } from "@/lib/supabase";
@@ -220,53 +227,6 @@ printf '%s' "$COMMAND_B64" | base64 -d | "\${GUEST_SSH[@]}" "sudo bash -s"
     );
 }
 
-function getHostFingerprintEnvKey(ip: string): string {
-    return `HETZNER_SSH_HOST_FINGERPRINT_${ip.replace(/\./g, "_")}`;
-}
-
-export function normalizeHostFingerprint(fingerprint: string): string {
-    const trimmed = fingerprint.trim();
-    if (!trimmed) {
-        throw new Error("SSH host fingerprint is empty.");
-    }
-
-    const withoutPrefix = trimmed.replace(/^sha256:/i, "").trim();
-    const compactHex = withoutPrefix.replace(/[\s:]+/g, "");
-    if (/^[a-f0-9:\s]+$/i.test(withoutPrefix)) {
-        if (compactHex.length !== 64) {
-            throw new Error(
-                `Invalid SSH host fingerprint hex digest length (${compactHex.length}). Expected 64 hex characters.`
-            );
-        }
-        return compactHex.toLowerCase();
-    }
-
-    const compactBase64 = withoutPrefix.replace(/\s+/g, "");
-    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(compactBase64)) {
-        throw new Error(
-            "Invalid SSH host fingerprint format. Expected SHA256:BASE64 or a 64-character hex digest."
-        );
-    }
-
-    const padding = compactBase64.length % 4;
-    const paddedBase64 = compactBase64 + (padding === 0 ? "" : "=".repeat(4 - padding));
-    const digest = Buffer.from(paddedBase64, "base64");
-    if (digest.length !== 32) {
-        throw new Error(
-            `Invalid SSH host fingerprint digest length (${digest.length} bytes). Expected a SHA-256 digest.`
-        );
-    }
-
-    const canonicalBase64 = digest.toString("base64").replace(/=+$/g, "");
-    if (canonicalBase64 !== compactBase64.replace(/=+$/g, "")) {
-        throw new Error(
-            "Invalid SSH host fingerprint encoding. Expected a canonical SHA256:BASE64 fingerprint."
-        );
-    }
-
-    return digest.toString("hex");
-}
-
 export function getExpectedHostFingerprint(ip: string): string | null {
     validateIp(ip);
 
@@ -303,23 +263,44 @@ type FingerprintLookupRow = {
 const managedFingerprintCache = new Map<string, string>();
 const SSH_FINGERPRINT_RETRY_DELAY_MS = 1_000;
 
-function isSshHostVerificationFailure(message: string): boolean {
-    const normalized = message.toLowerCase();
-    return (
-        normalized.includes("verification failed") ||
-        normalized.includes("host denied") ||
-        normalized.includes("fingerprint mismatch")
-    );
+const FINGERPRINT_CACHE_TTL_MS = 60_000;
+const FINGERPRINT_CACHE_MAX_ENTRIES = 512;
+const fingerprintCacheByClient = new WeakMap<
+    object,
+    Map<string, { value: ManagedFingerprintLookup; expiresAt: number }>
+>();
+
+function getFingerprintCache(): Map<string, { value: ManagedFingerprintLookup; expiresAt: number }> | null {
+    if (!supabaseAdmin) return null;
+    let map = fingerprintCacheByClient.get(supabaseAdmin as unknown as object);
+    if (!map) {
+        map = new Map();
+        fingerprintCacheByClient.set(supabaseAdmin as unknown as object, map);
+    }
+    return map;
 }
 
-function isMissingFingerprintColumnError(error: { message?: string | null } | null | undefined): boolean {
-    const message = error?.message?.toLowerCase() ?? "";
-    return message.includes("ssh_host_fingerprint_sha256") && message.includes("does not exist");
+export function clearManagedHostFingerprintCache(ip?: string): void {
+    if (ip) {
+        managedFingerprintCache.delete(ip);
+    } else {
+        managedFingerprintCache.clear();
+    }
+    const cache = getFingerprintCache();
+    if (!cache) return;
+    if (ip) cache.delete(ip);
+    else cache.clear();
 }
 
 export async function lookupManagedHostFingerprint(ip: string): Promise<ManagedFingerprintLookup> {
     if (!supabaseAdmin) {
         return { managed: false, fingerprint: null };
+    }
+
+    const cache = getFingerprintCache();
+    const cached = cache?.get(ip);
+    if (cached && cached.expiresAt > Date.now()) {
+        return cached.value;
     }
 
     const [{ data: hosts, error: hostError }, { data: instances, error: instanceError }] = await Promise.all([
@@ -377,15 +358,26 @@ export async function lookupManagedHostFingerprint(ip: string): Promise<ManagedF
     const hostFingerprint = hostRows
         ?.map((row) => row.ssh_host_fingerprint_sha256)
         .find((value): value is string => typeof value === "string" && value.trim().length > 0);
+    const writeCache = (result: ManagedFingerprintLookup): ManagedFingerprintLookup => {
+        if (cache && result.fingerprint) {
+            if (cache.size >= FINGERPRINT_CACHE_MAX_ENTRIES) {
+                const oldest = cache.keys().next().value;
+                if (oldest !== undefined) cache.delete(oldest);
+            }
+            cache.set(ip, { value: result, expiresAt: Date.now() + FINGERPRINT_CACHE_TTL_MS });
+        }
+        return result;
+    };
+
     if (hostFingerprint) {
-        return { managed: true, fingerprint: normalizeHostFingerprint(hostFingerprint) };
+        return writeCache({ managed: true, fingerprint: normalizeHostFingerprint(hostFingerprint) });
     }
 
     const instanceFingerprint = instanceRows
         ?.map((row) => row.ssh_host_fingerprint_sha256)
         .find((value): value is string => typeof value === "string" && value.trim().length > 0);
     if (instanceFingerprint) {
-        return { managed: true, fingerprint: normalizeHostFingerprint(instanceFingerprint) };
+        return writeCache({ managed: true, fingerprint: normalizeHostFingerprint(instanceFingerprint) });
     }
 
     const managed = hostRows.length > 0 || instanceRows.length > 0;
@@ -397,6 +389,7 @@ export async function persistManagedHostFingerprint(ip: string, fingerprint: str
         return;
     }
 
+    clearManagedHostFingerprintCache(ip);
     const normalized = normalizeHostFingerprint(fingerprint);
     const [hostResult, instanceResult] = await Promise.all([
         supabaseAdmin
@@ -439,6 +432,7 @@ export async function refreshManagedHostFingerprint(
         return null;
     }
 
+    clearManagedHostFingerprintCache(ip);
     const managedFingerprint = await lookupManaged(ip);
     if (!managedFingerprint.managed) {
         return null;
@@ -693,6 +687,23 @@ export interface SshResult {
     stdout: string;
     stderr: string;
     error?: string;
+    /**
+     * How far the attempt got before it ended, so a caller can tell "the
+     * command provably never ran" from "the transport died and it may have".
+     *   - "connect": the transport/auth handshake never completed — the
+     *     command provably never ran on the remote.
+     *   - "ready": the session authenticated but the command channel never
+     *     opened — the command may have run.
+     *   - "command": the command channel opened — the command may have run.
+     * A bare timeout or error string cannot make this distinction: the same
+     * "SSH operation timed out" result is produced whether the handshake
+     * stalled (nothing reached the box) or the channel hung after the
+     * command was dispatched (it may be running). Only instrumented SSH2
+     * attempts set it; results synthesized before a connect (config/env
+     * refusals, the Proxmox guest path's own host-script result) carry their
+     * own evidence instead.
+     */
+    stage?: "connect" | "ready" | "command";
 }
 
 /**
@@ -798,18 +809,22 @@ export async function sshExec(
             const conn = new Client();
             let settled = false;
             const timerObj: { current?: NodeJS.Timeout } = {};
+            // How far this attempt got when it ended — stamped onto every
+            // result the attempt produced so a timeout's evidence is honest.
+            let stage: SshResult["stage"] = "connect";
 
             const finish = (result: SshResult) => {
                 if (settled) return;
                 settled = true;
                 if (timerObj.current !== undefined) clearTimeout(timerObj.current);
 
-                if (!result.ok) {
+                const stamped = result.stage === undefined ? { ...result, stage } : result;
+                if (!stamped.ok) {
                     conn.destroy();
                 } else {
                     conn.end();
                 }
-                resolve(result);
+                resolve(stamped);
             };
 
             // Global timeout for the entire operation
@@ -823,6 +838,9 @@ export async function sshExec(
             }, timeoutMs);
 
             conn.on("ready", () => {
+                // The session authenticated — from here on a dead result can
+                // no longer prove the command never ran.
+                stage = "ready";
                 conn.exec(command, (err, stream) => {
                     if (err) {
                         finish({
@@ -833,6 +851,10 @@ export async function sshExec(
                         });
                         return;
                     }
+                    // The channel opened: the remote side accepted the
+                    // command — it may be running even if everything below
+                    // never reports back.
+                    stage = "command";
 
                     if (stdin !== undefined) {
                         try {
@@ -896,6 +918,7 @@ export async function sshExec(
                     settled = true;
                     if (timerObj.current !== undefined) clearTimeout(timerObj.current);
                     conn.destroy();
+                    clearManagedHostFingerprintCache(ip);
 
                     void (async () => {
                         try {
@@ -915,6 +938,7 @@ export async function sshExec(
                                 error: `${errorMessage}. Fingerprint refresh failed: ${
                                     refreshErr instanceof Error ? refreshErr.message : String(refreshErr)
                                 }`,
+                                stage,
                             });
                             return;
                         }
@@ -924,6 +948,7 @@ export async function sshExec(
                             stdout: "",
                             stderr: "",
                             error: errorMessage,
+                            stage,
                         });
                     })();
                     return;

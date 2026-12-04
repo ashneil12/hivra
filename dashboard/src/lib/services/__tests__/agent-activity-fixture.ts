@@ -24,7 +24,7 @@
  */
 
 import { spawnSync, type SpawnSyncReturns } from "child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
 
@@ -46,6 +46,7 @@ state_for() {
 case "$1" in
   inspect)
     [ "\${FAKE_DOCKER_HANG:-}" = all ] && exec sleep 600
+    if [ "$3" = '{{.State.Pid}}' ]; then echo 123; exit 0; fi
     for name in "$@"; do :; done
     [ "\${FAKE_INSPECT_FAIL:-}" = 1 ] && exit 1
     s="$(state_for "$name")"
@@ -173,7 +174,7 @@ export function createActivityBox(prefix: string, instanceId: string = FIXTURE_I
       return Object.assign(result, { elapsedMs: Date.now() - started });
     },
     execTargets() {
-      const log = spawnSync("cat", [execLog], { encoding: "utf8" }).stdout;
+      const log = existsSync(execLog) ? readFileSync(execLog, "utf8") : "";
       return log
         .split("\n")
         .filter(Boolean)

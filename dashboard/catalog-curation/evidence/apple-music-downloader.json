@@ -1,0 +1,146 @@
+{
+  "slug": "apple-music-downloader",
+  "checkedAt": "2026-12-01T08:04:47.729Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "AMDL-Web/apple-music-downloader is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "AMDL-Web/apple-music-downloader",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/amdl-web/apple-music-downloader:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/amdl-web/apple-music-downloader:latest",
+        "digest": "sha256:51151d41b578f505d8fe20677f1b71c34ab57bc80bc33814f22d95119c94b7a0",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-apple-music-downloader-5nwybc",
+        "hostPort": 3609,
+        "image": "ghcr.io/amdl-web/apple-music-downloader:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-apple-music-downloader-5nwybc",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3609:18080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-apple-music-downloader-5nwybc-configs:/app/configs",
+          "-v",
+          "hivra-verify-apple-music-downloader-5nwybc-db:/app/data/db",
+          "-v",
+          "hivra-verify-apple-music-downloader-5nwybc-downloads:/app/data/downloads",
+          "ghcr.io/amdl-web/apple-music-downloader:latest"
+        ],
+        "pullStdout": "7d6d8: Verifying Checksum\n25675977d6d8: Download complete\n99f80b7c1e87: Pull complete\n85d57d7ebb46: Pull complete\n284e14c8e002: Pull complete\n6d906913878a: Pull complete\n25675977d6d8: Pull complete\nb269276e32ee: Verifying Checksum\nb269276e32ee: Download complete\nb269276e32ee: Pull complete\nDigest: sha256:51151d41b578f505d8fe20677f1b71c34ab57bc80bc33814f22d95119c94b7a0\nStatus: Downloaded newer image for ghcr.io/amdl-web/apple-music-downloader:latest\nghcr.io/amdl-web/apple-music-downloader:latest\n",
+        "runStdout": "e179c9c3472cd13a009371f1a9efcf0b6095aa42616dfe3d9276daf30b4e3dd8",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "10.85MiB / 7.652GiB",
+        "memBytes": 11377050
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-apple-music-downloader-5nwybc",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /console/",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 54406,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/console/"
+          },
+          {
+            "hop": 2,
+            "path": "/console/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/console/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\" data-skin=\"music\">\n  <head>\n    <meta charset=\"utf-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n    <meta name=\"color-scheme\" content=\"light dark\">\n    <meta name=\"referrer\" content=\"no-referrer\">\n    <title>AMDL Console</title>\n    <link rel=\"icon\" href=\"data:,\">\n    <script src=\"js/theme-boot.js\"></script>\n    <l",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/console/js/theme-boot.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404 page not found\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 10.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 11377050,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

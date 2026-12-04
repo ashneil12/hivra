@@ -1,0 +1,131 @@
+{
+  "slug": "fauceth",
+  "checkedAt": "2026-12-03T07:09:57.069Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "komputing/FaucETH is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "komputing/FaucETH",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/komputing/fauceth:release linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/komputing/fauceth:release",
+        "digest": "sha256:4ab8fa4143b48b5b9da8bbd01c4ef3fff2eefc637a5d003ca145e06129edf966",
+        "platforms": [
+          "linux/amd64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 8.5s",
+      "evidence": {
+        "container": "hivra-verify-fauceth-0pn43q",
+        "hostPort": 4174,
+        "image": "ghcr.io/komputing/fauceth:release",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-fauceth-0pn43q",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:4174:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-fauceth-0pn43q-data:/data",
+          "ghcr.io/komputing/fauceth:release"
+        ],
+        "pullStdout": "9bf: Verifying Checksum\n15194df179bf: Download complete\n845be36d0902: Verifying Checksum\n845be36d0902: Download complete\n5eb5b503b376: Pull complete\nfc79ff7de66b: Pull complete\n17e1acf77ba5: Pull complete\n15194df179bf: Pull complete\n40c78d461c9e: Pull complete\n845be36d0902: Pull complete\n961ebeded71a: Pull complete\nDigest: sha256:4ab8fa4143b48b5b9da8bbd01c4ef3fff2eefc637a5d003ca145e06129edf966\nStatus: Downloaded newer image for ghcr.io/komputing/fauceth:release\nghcr.io/komputing/fauceth:release\n",
+        "runStdout": "bfb3cf4dbdbbada169b648dcd4827f97e5d8b7c64fb0f63b28f9d2265f0929bf",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 8.5,
+          "attempts": 5
+        },
+        "memUsage": "256.3MiB / 7.747GiB",
+        "memBytes": 268750029
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-fauceth-0pn43q",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 65311,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "loading chains",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": false
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 256.3MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 268750029,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

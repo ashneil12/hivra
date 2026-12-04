@@ -1,0 +1,142 @@
+{
+  "slug": "explo",
+  "checkedAt": "2026-12-01T08:17:31.768Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "LumePart/Explo is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "LumePart/Explo",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/lumepart/explo:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/lumepart/explo:latest",
+        "digest": "sha256:680eac0592d013aac8768e2c3bae02345f74083f3a4585337420446764eb66fc",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "linux/arm/v7",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-explo-odfpvj",
+        "hostPort": 3673,
+        "image": "ghcr.io/lumepart/explo:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-explo-odfpvj",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3673:7288",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-explo-odfpvj-env:/opt/explo/.env",
+          "-v",
+          "hivra-verify-explo-odfpvj-config:/opt/explo/config",
+          "-v",
+          "hivra-verify-explo-odfpvj-explo:/data/",
+          "ghcr.io/lumepart/explo:latest"
+        ],
+        "pullStdout": "0e7de364fb1: Verifying Checksum\n00e7de364fb1: Download complete\nc2e73ddd2ffa: Pull complete\n71ad5dd73376: Pull complete\n86d94501ec67: Pull complete\n8866c07e61b6: Pull complete\n5191430562b6: Verifying Checksum\n5191430562b6: Download complete\n5191430562b6: Pull complete\n2a3f356127d0: Pull complete\n00e7de364fb1: Pull complete\nDigest: sha256:680eac0592d013aac8768e2c3bae02345f74083f3a4585337420446764eb66fc\nStatus: Downloaded newer image for ghcr.io/lumepart/explo:latest\nghcr.io/lumepart/explo:latest\n",
+        "runStdout": "8d1fd0f3f17b792b30d893446e6aff35ce3449662be09ddf174896a253aeab73",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "16.48MiB / 7.652GiB",
+        "memBytes": 17280532
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-explo-odfpvj",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 53454,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no\" />\n    <title>Explo</title>\n    <link rel=\"preconnect\" href=\"https://fonts.googleapis.com\">\n    <link rel=\"preconnect\" href=\"https://fonts.gstatic.com\" crossorigin>\n    <link href=\"https://fonts.googleapis.com/css2?fam",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-B4r4iOji.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 403,
+          "bodyHead": "CSRF token mismatch\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 16.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 17280532,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

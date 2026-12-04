@@ -1,0 +1,138 @@
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"net"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"syscall"
+	"time"
+
+	"github.com/ashneil12/hivra/services/hivra-sessiond/internal/agent"
+	"github.com/ashneil12/hivra/services/hivra-sessiond/internal/api"
+	"github.com/ashneil12/hivra/services/hivra-sessiond/internal/osc"
+	"github.com/ashneil12/hivra/services/hivra-sessiond/internal/session"
+)
+
+func defaultRuntimeDir() string {
+	if d := os.Getenv("HIVRA_RUNTIME_DIR"); d != "" {
+		return d
+	}
+	if xdg := os.Getenv("XDG_RUNTIME_DIR"); xdg != "" {
+		return filepath.Join(xdg, "hivra")
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".local", "state", "hivra", "run")
+}
+
+func defaultStateFile() string {
+	if xdg := os.Getenv("XDG_STATE_HOME"); xdg != "" {
+		return filepath.Join(xdg, "hivra", "session-state.json")
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".local", "state", "hivra", "session-state.json")
+}
+
+func main() {
+	sockPath := flag.String("socket", filepath.Join(defaultRuntimeDir(), "sessiond.sock"), "Unix socket path")
+	statePath := flag.String("state", defaultStateFile(), "Session restore state file")
+	computerID := flag.String("computer-id", os.Getenv("HIVRA_COMPUTER"), "Computer identifier")
+	authToken := flag.String("auth-token", os.Getenv("HIVRA_SESSIOND_TOKEN"), "Optional bearer token for TCP/WS")
+	autoExit := flag.Bool("auto-exit", false, "Exit ~10s after last session and client close (personal daemon mode)")
+	restore := flag.Bool("restore", true, "Restore saved sessions and trusted OSC 7577 programs on boot")
+	tierFlag := flag.String("tier", os.Getenv("HIVRA_ENFORCED_TIER"), "Optional enforced permission tier (observe|workspace-coop|fleet-operator)")
+	showVersion := flag.Bool("version", false, "Print version and exit")
+	flag.Parse()
+
+	if *showVersion {
+		fmt.Println(api.Version)
+		return
+	}
+
+	mgr := session.NewManager(session.ManagerConfig{
+		ComputerID:      *computerID,
+		SocketPath:      *sockPath,
+		StatePath:       *statePath,
+		ProcessVerifier: osc.DefaultProcessVerifier,
+	})
+
+	if *restore {
+		if n, err := mgr.RestoreFromState(); err == nil && n > 0 {
+			fmt.Fprintf(os.Stderr, "hivra-sessiond: restored %d blocks from %s\n", n, *statePath)
+		}
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	srv := api.NewServer(mgr, *sockPath, *authToken, cancel)
+	if *tierFlag != "" {
+		if parsed, err := agent.ParsePermissionTier(*tierFlag); err == nil {
+			srv.SetEnforcedTier(parsed)
+		}
+	}
+
+	// Signal handling
+	sigCh := make(chan os.Signal, 2)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	go func() {
+		<-sigCh
+		cancel()
+	}()
+
+	// Personal auto-started server idle exit (~10s after 0 sessions & 0 clients)
+	if *autoExit {
+		go func() {
+			ticker := time.NewTicker(2 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					sc, cc, idle := mgr.ActiveCounts()
+					if sc == 0 && cc == 0 && idle >= 10*time.Second {
+						cancel()
+						return
+					}
+				}
+			}
+		}()
+	}
+
+	// Support systemd socket activation (LISTEN_FDS >= 1 and LISTEN_PID matches our PID)
+	var serveErrCh = make(chan error, 1)
+	listenPID, _ := strconv.Atoi(os.Getenv("LISTEN_PID"))
+	if fdsStr := os.Getenv("LISTEN_FDS"); fdsStr != "" && (listenPID == 0 || listenPID == os.Getpid()) {
+		_ = os.Unsetenv("LISTEN_FDS")
+		_ = os.Unsetenv("LISTEN_PID")
+		if n, err := strconv.Atoi(fdsStr); err == nil && n >= 1 {
+			f := os.NewFile(3, "systemd-socket")
+			if ln, err := net.FileListener(f); err == nil {
+				_ = f.Close()
+				go func() { serveErrCh <- srv.ServeListener(ln) }()
+			} else {
+				fmt.Fprintf(os.Stderr, "hivra-sessiond: socket activation failed: %v\n", err)
+				os.Exit(1)
+			}
+		}
+	} else {
+		go func() { serveErrCh <- srv.ServeUnix() }()
+	}
+
+	select {
+	case <-ctx.Done():
+		shutCtx, shutCancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer shutCancel()
+		_ = srv.Shutdown(shutCtx)
+	case err := <-serveErrCh:
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "hivra-sessiond: %v\n", err)
+			os.Exit(1)
+		}
+	}
+}

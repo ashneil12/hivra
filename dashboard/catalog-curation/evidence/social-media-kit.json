@@ -1,0 +1,136 @@
+{
+  "slug": "social-media-kit",
+  "checkedAt": "2026-12-03T06:55:00.673Z",
+  "gitSha": "16ae1718ff5196f05e906484d9be8e1e8152d5d5",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "terrytangyuan/social-media-kit is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "terrytangyuan/social-media-kit",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/terrytangyuan/social-media-kit:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/terrytangyuan/social-media-kit:latest",
+        "digest": "sha256:b845ea6f53f85231518229583ddc795a0d6bb51df8548c81f090b16f9a2b1af0",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-social-media-kit-ha3h5v",
+        "hostPort": 4119,
+        "image": "ghcr.io/terrytangyuan/social-media-kit:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-social-media-kit-ha3h5v",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4119:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-social-media-kit-ha3h5v-data:/data",
+          "ghcr.io/terrytangyuan/social-media-kit:latest"
+        ],
+        "pullStdout": "oad complete\n03ae695e7697: Pull complete\n45b4862b6891: Pull complete\n10c60c56762a: Pull complete\n39e37a05947f: Pull complete\nda5cd0607938: Pull complete\nea197e73eafa: Pull complete\n4cf479cffc02: Pull complete\n477693867099: Pull complete\ne29925e149ce: Pull complete\n0a919288a90c: Pull complete\nDigest: sha256:b845ea6f53f85231518229583ddc795a0d6bb51df8548c81f090b16f9a2b1af0\nStatus: Downloaded newer image for ghcr.io/terrytangyuan/social-media-kit:latest\nghcr.io/terrytangyuan/social-media-kit:latest\n",
+        "runStdout": "8333bd07dab30d58d069fcc5574ad7dae50db5f289e93c8f5f2c0615c36a82fe",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "21.88MiB / 7.747GiB",
+        "memBytes": 22942843
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-social-media-kit-ha3h5v",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 57851,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    \n    <!-- Favicon -->\n    <link rel=\"icon\" href=\"/favicon.ico\" sizes=\"32x32\" />\n    <link rel=\"icon\" href=\"/favicon.svg\" type=\"image/svg+xml\" />\n    <link rel=\"apple-touch-icon\" href=\"/favicon-192x192.png\" />\n    <link rel=\"icon\" type=\"image/png\" s",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-Bb5cJI8R.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot POST /login</pre>\n</body>\n</html>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 21.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 22942843,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

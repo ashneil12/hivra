@@ -1,0 +1,136 @@
+{
+  "slug": "ferdium",
+  "checkedAt": "2026-12-02T21:50:34.080Z",
+  "gitSha": "0b7d560551348dcae3a87fd914a9a127ffa2c5f2",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "ferdium/ferdium-app is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "ferdium/ferdium-app",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "lscr.io/linuxserver/ferdium:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "lscr.io/linuxserver/ferdium:latest",
+        "digest": "sha256:62db8f8751f86fd582542e67fbd1e4979c19641c78b9adb0700f68d9039f792f",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4.2s",
+      "evidence": {
+        "container": "hivra-verify-ferdium-awgrky",
+        "hostPort": 3613,
+        "image": "lscr.io/linuxserver/ferdium:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-ferdium-awgrky",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3613:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-ferdium-awgrky-config:/config",
+          "lscr.io/linuxserver/ferdium:latest"
+        ],
+        "pullStdout": "13ad585cdb: Verifying Checksum\n1c13ad585cdb: Download complete\n1c13ad585cdb: Pull complete\n078ba5b9fa4a: Pull complete\n2ceb037672d2: Pull complete\nec3e52e82481: Pull complete\nb510e5d2d9d7: Pull complete\nfec8d67f4267: Pull complete\n2d5af5b70cfb: Pull complete\nab87e6e83da4: Pull complete\n3b828632c20c: Pull complete\nDigest: sha256:62db8f8751f86fd582542e67fbd1e4979c19641c78b9adb0700f68d9039f792f\nStatus: Downloaded newer image for lscr.io/linuxserver/ferdium:latest\nlscr.io/linuxserver/ferdium:latest\n",
+        "runStdout": "061eff3b5a208818c7cd45a8adc62946b43d5bfa429b58f4afc05423b053059c",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4.2,
+          "attempts": 3
+        },
+        "memUsage": "139.9MiB / 7.747GiB",
+        "memBytes": 146695782
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-ferdium-awgrky",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 51765,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><script>!function(){var e=new URL(document.URL);(e.username||e.password)&&(e.username=\"\",e.password=\"\",location.replace(e.href))}()</script><title>Selkies</title><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no\"><meta name=\"mobile-web-app-capable\" content=\"yes\"><meta name=\"apple-mobile-web-",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-B4cmJCK2.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 139.9MiB vs floor 2GB*0.8=1.6GiB",
+      "evidence": {
+        "memBytes": 146695782,
+        "floorRamGb": 2
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

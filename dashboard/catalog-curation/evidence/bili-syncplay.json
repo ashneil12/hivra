@@ -1,0 +1,132 @@
+{
+  "slug": "bili-syncplay",
+  "checkedAt": "2026-12-03T08:25:51.081Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "sky1wu/Bili-SyncPlay is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "sky1wu/Bili-SyncPlay",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/sky1wu/bili-syncplay-server:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/sky1wu/bili-syncplay-server:latest",
+        "digest": "sha256:b0114cbef292dd51a9db272b654e339d8eb65e0e2bd0dfa71853706ac6b6af19",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-bili-syncplay-h433i1",
+        "hostPort": 4099,
+        "image": "ghcr.io/sky1wu/bili-syncplay-server:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-bili-syncplay-h433i1",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4099:8787",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-bili-syncplay-h433i1-data:/data",
+          "ghcr.io/sky1wu/bili-syncplay-server:latest"
+        ],
+        "pullStdout": "5a0: Pull complete\nec9bc9ed3465: Pull complete\ncdfafc58c2cd: Pull complete\n72b2972c07b0: Pull complete\n5b6c8db23671: Pull complete\na2b3723c2663: Pull complete\n88adda94db0f: Pull complete\nd5e74010ff82: Pull complete\nacb6d42331b1: Pull complete\ne28ff6375662: Pull complete\nc838b5a7e177: Pull complete\nDigest: sha256:b0114cbef292dd51a9db272b654e339d8eb65e0e2bd0dfa71853706ac6b6af19\nStatus: Downloaded newer image for ghcr.io/sky1wu/bili-syncplay-server:latest\nghcr.io/sky1wu/bili-syncplay-server:latest\n",
+        "runStdout": "b605ee77159933fc1cb8e97a38fac7b8c86b3f599e3172756013320ddda38d8a",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "31.88MiB / 7.747GiB",
+        "memBytes": 33428603
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-bili-syncplay-h433i1",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 54071,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "{\"ok\":true,\"service\":\"bili-syncplay-server\"}",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": false
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "{\"ok\":true,\"service\":\"bili-syncplay-server\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 31.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 33428603,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

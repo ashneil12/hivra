@@ -80,6 +80,16 @@ export const ACCOUNT_DELETION_TABLES: AccountDeletionTable[] = [
     // Newer than hivra_agent_events; a database without it has nothing to delete.
     optionalIfMissing: true,
   },
+  // Setup requests from a coding agent, once a person claimed one: their
+  // account id, when they opened it and the agent it led to.
+  {
+    table: "hivra_agent_setup_requests",
+    filterColumn: "user_id",
+    source: "userId",
+    reason: "setup requests from a coding agent that the person opened",
+    // Newer than the other tables; a database without it has nothing to delete.
+    optionalIfMissing: true,
+  },
   // Server setup commands and their receipts. Receipts
   // (infrastructure_server_enrollment_events) go by cascade from their
   // enrollment; the service role can't delete them directly.
@@ -99,6 +109,44 @@ export const ACCOUNT_DELETION_TABLES: AccountDeletionTable[] = [
     source: "userId",
     reason: "Hivra computer usage reads (CPU, memory, disk, uptime) per computer",
     // Newer than the activity tables; a database without it has nothing to delete.
+    optionalIfMissing: true,
+  },
+  // Agent ↔ computer links and each agent's link key hash. Their rows go with
+  // a soft-deleted computer by trigger, so only an account deletion needs this.
+  {
+    table: "hivra_agent_computer_links",
+    filterColumn: "user_id",
+    source: "userId",
+    reason: "which of the owner's agents may use which of the owner's computers",
+    optionalIfMissing: true,
+  },
+  {
+    table: "hivra_agent_link_keys",
+    filterColumn: "user_id",
+    source: "userId",
+    reason: "the hash of each agent's key for using linked computers",
+    optionalIfMissing: true,
+  },
+  // Local bridge: requests and allowances first, then the enrolled computers.
+  {
+    table: "hivra_bridge_requests",
+    filterColumn: "user_id",
+    source: "userId",
+    reason: "commands agents asked to run on the owner's own computer, and the owner's decisions",
+    optionalIfMissing: true,
+  },
+  {
+    table: "hivra_bridge_allowances",
+    filterColumn: "user_id",
+    source: "userId",
+    reason: "one-hour allowances the owner gave an agent for the local bridge",
+    optionalIfMissing: true,
+  },
+  {
+    table: "hivra_bridge_computers",
+    filterColumn: "user_id",
+    source: "userId",
+    reason: "computers the owner enrolled for the local bridge",
     optionalIfMissing: true,
   },
   {
@@ -253,6 +301,30 @@ export const ACCOUNT_DELETION_TABLES: AccountDeletionTable[] = [
     source: "userId",
     reason: "token tier qualification history",
   },
+  // Starter ($5) and Builder ($25) cloud-holder qualifications. Note:
+  // `cloud_starter_allowance_claims` is intentionally omitted so deleting and
+  // re-creating an account cannot reset the one-claim-ever wallet ledger.
+  {
+    table: "cloud_holder_qualifications",
+    filterColumn: "user_id",
+    source: "userId",
+    reason: "Starter/Builder cloud-holder tier qualification history",
+    optionalIfMissing: true,
+  },
+  {
+    table: "user_pool_preferences",
+    filterColumn: "user_id",
+    source: "userId",
+    reason: "Basic/Advanced pool control mode and oversubscription ratio",
+    optionalIfMissing: true,
+  },
+  {
+    table: "hivra_lab_enrollments",
+    filterColumn: "user_id",
+    source: "userId",
+    reason: "Hivra Lab early-access opt-in preference",
+    optionalIfMissing: true,
+  },
   {
     table: "token_holding_snapshots",
     filterColumn: "user_id",
@@ -326,6 +398,90 @@ export const ACCOUNT_DELETION_TABLES: AccountDeletionTable[] = [
     filterColumn: "user_id",
     source: "userId",
     reason: "credit account after dependent ledger/reservation rows",
+  },
+  {
+    table: "hivra_remote_desktop_sessions",
+    filterColumn: "user_id",
+    source: "userId",
+    reason: "remote desktop sessions and grants tied to the account",
+    optionalIfMissing: true,
+  },
+  {
+    table: "hivra_remote_desktop_capabilities",
+    filterColumn: "user_id",
+    source: "userId",
+    reason: "remote desktop capability records tied to the account",
+    optionalIfMissing: true,
+  },
+  {
+    table: "hivra_buzz_agent_bindings",
+    filterColumn: "user_id",
+    source: "userId",
+    reason: "Buzz agent bindings before Buzz connections",
+    optionalIfMissing: true,
+  },
+  {
+    table: "hivra_buzz_connections",
+    filterColumn: "user_id",
+    source: "userId",
+    reason: "Buzz connections tied to the account",
+    optionalIfMissing: true,
+  },
+  {
+    table: "user_memory",
+    filterColumn: "user_id",
+    source: "userId",
+    reason: "shared account-level memory",
+    optionalIfMissing: true,
+  },
+  {
+    table: "workspace_cloud_handoff_codes",
+    filterColumn: "user_id",
+    source: "userId",
+    reason: "Workspace Cloud pairing handoff codes",
+    optionalIfMissing: true,
+  },
+  {
+    table: "workspace_cloud_subscriptions",
+    filterColumn: "user_id",
+    source: "userId",
+    reason: "Workspace Cloud subscription rows",
+    optionalIfMissing: true,
+  },
+  {
+    table: "apple_iap_account_tokens",
+    filterColumn: "user_id",
+    source: "userId",
+    reason: "Apple IAP appAccountToken mappings",
+    optionalIfMissing: true,
+  },
+  {
+    table: "apple_iap_subscriptions",
+    filterColumn: "user_id",
+    source: "userId",
+    reason: "Apple IAP subscription rows",
+    optionalIfMissing: true,
+  },
+  {
+    table: "infrastructure_connection_secrets",
+    filterColumn: "user_id",
+    source: "userId",
+    reason: "encrypted provider SSH keys and cloud API tokens before connection cleanup",
+    optionalIfMissing: true,
+  },
+  {
+    table: "infrastructure_connections",
+    filterColumn: "user_id",
+    source: "userId",
+    reason: "user infrastructure connections after live computer check",
+    optionalIfMissing: true,
+  },
+  {
+    table: "hivra_agents",
+    filterColumn: "user_id",
+    source: "userId",
+    reason: "deleted Hivra agent rows after assertNoLiveHivraComputers verified no live computers remain",
+    optionalIfMissing: true,
   },
   {
     table: "hermes_instances",

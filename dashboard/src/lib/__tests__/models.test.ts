@@ -62,9 +62,22 @@ describe('models.ts', () => {
   });
 
   describe('normalizeModelValue', () => {
+    it.each([
+      ['claude-sonnet-4-20250514', 'custom_llm'],
+      ['claude-sonnet-4-20250514', 'openrouter'],
+      ['deepseek/deepseek-reasoner', 'custom_llm'],
+      ['deepseek/deepseek-reasoner', 'venice'],
+    ])('preserves %s when explicitly selected on %s', (model, provider) => {
+      expect(normalizeModelValue(model, provider)).toBe(model);
+    });
+
     it('should pass canonical OpenRouter Claude 4.6 IDs through unchanged', () => {
       expect(normalizeModelValue('anthropic/claude-opus-4.6', 'openrouter')).toBe('anthropic/claude-opus-4.6');
       expect(normalizeModelValue('anthropic/claude-sonnet-4.6', 'openrouter')).toBe('anthropic/claude-sonnet-4.6');
+    });
+
+    it('keeps the OpenRouter compatibility alias for OpenRouter', () => {
+      expect(normalizeModelValue('deepseek/deepseek-reasoner', 'openrouter')).toBe('deepseek/deepseek-chat');
     });
 
     it('should rewrite stale regressed Anthropic snapshot IDs to the current direct API IDs', () => {
@@ -175,12 +188,12 @@ describe('models.ts', () => {
       expect(modelValues).not.toContain('google/gemma-4-26b-it');
     });
 
-    it('venice should remain visible as the default provider with DeepSeek V4 Flash as the recommended default', () => {
+    it('venice should remain visible as the default provider with DeepSeek V4.1 Flash as the recommended default', () => {
       const venice = PROVIDERS.find((provider) => provider.id === 'venice');
       expect(venice).toBeDefined();
       expect(venice!.hidden).toBeUndefined();
       expect(VISIBLE_PROVIDERS.map((provider) => provider.id)).toContain('venice');
-      expect(venice!.models[0]?.value).toBe('deepseek-v4-flash');
+      expect(venice!.models[0]?.value).toBe('deepseek-v4-1-flash');
       expect(venice!.models.map((m) => m.value)).toEqual(
         expect.arrayContaining([
           'deepseek-v4-flash',

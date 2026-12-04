@@ -3,10 +3,20 @@ import Stripe from "stripe";
 import { getStripe } from "@/lib/stripe";
 import { log } from "@/lib/logger";
 import { PLANS } from "@/lib/subscription";
+import { PLAN_LADDER_ID } from "@/lib/subscription/plan-ladder";
+import { testPlanLadder } from "@/test-utils/plan-ladder";
 
 process.env.STRIPE_SECRET_KEY = 'sk_test_123';
 
 jest.mock("@/lib/logger", () => require("@/test-utils").createLoggerMock());
+
+const recordCardTrialStartMock = jest.fn().mockResolvedValue({ endedEarly: false });
+const releaseCardTrialSleepMock = jest.fn().mockResolvedValue(false);
+jest.mock("@/lib/billing/card-trial", () => ({
+  ...jest.requireActual("@/lib/billing/card-trial"),
+  recordCardTrialStart: (...args: unknown[]) => recordCardTrialStartMock(...args),
+  releaseCardTrialSleep: (...args: unknown[]) => releaseCardTrialSleepMock(...args),
+}));
 
 jest.mock("stripe", () => {
   const MockStripe = jest.fn().mockImplementation(() => ({
@@ -51,7 +61,6 @@ jest.mock("@/lib/posthog", () => ({
 
 jest.mock("@/lib/billing/credits", () => ({
   grantStripeTopUpCredits: jest.fn().mockResolvedValue({ inserted: true, balance: 1000 }),
-  grantSubscriptionCycleCredits: jest.fn().mockResolvedValue({ inserted: true, balance: 2090 }),
   isTopUpPackageCredits: jest.fn((credits: number) =>
     [500, 1000, 2500, 5000].includes(credits)
   ),
@@ -73,6 +82,16 @@ jest.mock("@/lib/billing/dunning", () => ({
 // $HermesOS, token holdings) still entitles the user. Default: none.
 jest.mock("@/lib/billing/instance-entitlement", () => ({
   resolveEffectiveSubscription: jest.fn().mockResolvedValue(null),
+}));
+
+// A cancelled owner's running computer is powered off by the grace enforcer,
+// which has its own suite. Here it is only a collaborator.
+jest.mock("@/lib/recovery/dunning-grace-enforce", () => ({
+  enforceGraceExpiredComputeStop: jest.fn().mockResolvedValue({
+    userId: "user_1",
+    outcome: "dry_run",
+    affected: 0,
+  }),
 }));
 
 interface MockBuilder {
@@ -132,10 +151,10 @@ import {
 import { posthogClient } from "@/lib/posthog";
 import {
   grantStripeTopUpCredits,
-  grantSubscriptionCycleCredits,
 } from "@/lib/billing/credits";
 import { grantManagedVeniceCardTopUpCredit } from "@/lib/billing/managed-venice-wallets";
 import { maybeSendPaymentFailedRecoveryEmail } from "@/lib/billing/dunning";
+import { enforceGraceExpiredComputeStop } from "@/lib/recovery/dunning-grace-enforce";
 import {
   resolveEffectiveSubscription,
   type EffectiveSubscription,
@@ -435,7 +454,7 @@ describe("StripeWebhookService", () => {
           builder.select.mockImplementation(() => {
             const selectBuilder = createMockBuilder();
             selectBuilder.eq.mockImplementation(() => selectBuilder);
-            selectBuilder.single.mockResolvedValue({
+            selectBuilder.maybeSingle.mockResolvedValue({
               data: {
                 id: "inst_123",
                 name: "Atlas",
@@ -517,7 +536,7 @@ describe("StripeWebhookService", () => {
           builder.select.mockImplementation(() => {
             const selectBuilder = createMockBuilder();
             selectBuilder.eq.mockImplementation(() => selectBuilder);
-            selectBuilder.single.mockResolvedValue({
+            selectBuilder.maybeSingle.mockResolvedValue({
               data: {
                 id: "inst_123",
                 name: "Atlas",
@@ -578,6 +597,63 @@ describe("StripeWebhookService", () => {
       ).mockRestore();
     });
 
+    it("throws on an instance lookup error instead of treating it as a missing instance", async () => {
+      // Regression: a DB error used to take the "instance not found" branch,
+      // so the webhook returned success and the paid add-on was never applied.
+      (log.error as jest.Mock).mockClear();
+
+      const updateSpy = jest.fn();
+      (supabaseAdmin!.from as jest.Mock).mockImplementation((table: string) => {
+        const builder = createMockBuilder();
+
+        if (table === "hermes_instances") {
+          builder.select.mockImplementation(() => {
+            const selectBuilder = createMockBuilder();
+            selectBuilder.eq.mockImplementation(() => selectBuilder);
+            selectBuilder.maybeSingle.mockResolvedValue({
+              data: null,
+              error: { code: "XX000", message: "lookup-failed" },
+            });
+            return selectBuilder;
+          });
+
+          builder.update.mockImplementation((row: Record<string, unknown>) => {
+            updateSpy(row);
+            return { eq: jest.fn().mockResolvedValue({ error: null }) };
+          });
+        }
+
+        return builder;
+      });
+
+      await expect(
+        StripeWebhookService.handleStorageAddonPurchased({
+          id: "sess_lookup_err",
+          metadata: {
+            instance_id: "inst_123",
+            user_id: "user_123",
+            disk_gb_added: "20",
+          },
+        } as unknown as Stripe.Checkout.Session)
+      ).rejects.toMatchObject({ code: "XX000" });
+
+      expect(updateSpy).not.toHaveBeenCalled();
+      expect(log.error).toHaveBeenCalledWith(
+        "failed to load instance for storage addon",
+        expect.anything(),
+        expect.objectContaining({
+          failureType: "storage_addon_instance_lookup_failed",
+          instanceId: "inst_123",
+          errorCode: "XX000",
+        })
+      );
+      expect(log.error).not.toHaveBeenCalledWith(
+        "instance not found for storage addon",
+        expect.anything(),
+        expect.anything()
+      );
+    });
+
     it("marks disk_upgraded=true ONLY after a successful Hetzner resize", async () => {
       // Positive case: resize succeeds → DB flag updates → no throw.
       (log.error as jest.Mock).mockClear();
@@ -595,7 +671,7 @@ describe("StripeWebhookService", () => {
           builder.select.mockImplementation(() => {
             const selectBuilder = createMockBuilder();
             selectBuilder.eq.mockImplementation(() => selectBuilder);
-            selectBuilder.single.mockResolvedValue({
+            selectBuilder.maybeSingle.mockResolvedValue({
               data: {
                 id: "inst_123",
                 name: "Atlas",
@@ -643,6 +719,36 @@ describe("StripeWebhookService", () => {
     });
   });
 
+  describe("resumeBillingSuspendedInstances", () => {
+    it("still resumes the rows when the power-on snapshot fails, and logs it", async () => {
+      // The snapshot's error used to be dropped silently. It is now logged, but the
+      // resume still runs: yearly and Apple activations call this without a retry,
+      // so throwing would leave a paid user suspended.
+      const updateSpy = jest.fn();
+      (supabaseAdmin!.from as jest.Mock).mockImplementation((table: string) => {
+        const builder = createMockBuilder();
+
+        if (table === "hermes_instances") {
+          builder.select.mockImplementation(() => {
+            const snapshot = createMockBuilder();
+            snapshot.then = (resolve) =>
+              resolve({ data: null, error: { code: "XX000", message: "snapshot-failed" } });
+            return snapshot;
+          });
+          builder.update.mockImplementation((row: Record<string, unknown>) => {
+            updateSpy(row);
+            return createMockBuilder();
+          });
+        }
+
+        return builder;
+      });
+
+      await StripeWebhookService.resumeBillingSuspendedInstances("user_resume_err").catch(() => undefined);
+      expect(updateSpy).toHaveBeenCalled();
+    });
+  });
+
   describe("handleSubscriptionChange", () => {
     it("upserts subscription properly", async () => {
       const sub = {
@@ -677,13 +783,6 @@ describe("StripeWebhookService", () => {
           user_id: "user_1",
           plan: "operator",
           status: "active"
-      });
-      expect(grantSubscriptionCycleCredits).toHaveBeenCalledWith({
-        userId: "user_1",
-        planKey: "operator",
-        subscriptionId: "sub_1",
-        periodStart: 1000,
-        periodEnd: 2000,
       });
     });
 
@@ -740,13 +839,6 @@ describe("StripeWebhookService", () => {
           expect.anything(),
           expect.anything()
         );
-        expect(grantSubscriptionCycleCredits).toHaveBeenCalledWith({
-          userId: "user_1",
-          planKey: "operator",
-          subscriptionId: "sub_yearly",
-          periodStart: 1000,
-          periodEnd: 2000,
-        });
       } finally {
         operatorPlan.stripePriceId = originalMonthlyPriceId;
         operatorPlan.stripeYearlyPriceId = originalYearlyPriceId;
@@ -845,7 +937,6 @@ describe("StripeWebhookService", () => {
         } as unknown as Stripe.Subscription);
 
         expect(supabaseAdmin!.from).not.toHaveBeenCalled();
-        expect(grantSubscriptionCycleCredits).not.toHaveBeenCalled();
         expect(log.error).toHaveBeenCalledWith(
           "subscription plan/price mismatch — refusing to apply",
           expect.anything(),
@@ -1146,14 +1237,16 @@ describe("StripeWebhookService", () => {
         return builder;
       });
 
-      await StripeWebhookService.handleSubscriptionChange({
-        id: "sub_1",
-        customer: "cus_1",
-        status: "active",
-        start_date: 1000,
-        metadata: { user_id: "user_1", plan: "operator" },
-        items: { data: [{ current_period_start: 1000, current_period_end: 2000 }] },
-      } as unknown as Stripe.Subscription);
+      await expect(
+        StripeWebhookService.handleSubscriptionChange({
+          id: "sub_1",
+          customer: "cus_1",
+          status: "active",
+          start_date: 1000,
+          metadata: { user_id: "user_1", plan: "operator" },
+          items: { data: [{ current_period_start: 1000, current_period_end: 2000 }] },
+        } as unknown as Stripe.Subscription)
+      ).rejects.toThrow("subscription-upsert-secret-leak");
 
       expect(log.error).toHaveBeenCalledWith(
         "failed to upsert subscription",
@@ -1170,7 +1263,6 @@ describe("StripeWebhookService", () => {
       expect(stringifiedContext).not.toContain("subscription-upsert-secret-leak");
       expect(stringifiedContext).not.toContain("subscription-upsert-details-leak");
       expect(stringifiedContext).not.toContain("subscription-upsert-hint-leak");
-      expect(grantSubscriptionCycleCredits).not.toHaveBeenCalled();
     });
   });
 
@@ -1327,6 +1419,164 @@ describe("StripeWebhookService", () => {
     });
   });
 
+  describe("handleSubscriptionChange — card trial", () => {
+    function captureUpsert() {
+      const captured: { args?: Record<string, unknown> } = {};
+      (supabaseAdmin!.from as jest.Mock).mockImplementation((table: string) => {
+        const builder = createMockBuilder();
+        if (table === "hermes_subscriptions") {
+          builder.upsert.mockImplementation((args: Record<string, unknown>) => {
+            captured.args = args;
+            return Promise.resolve({ error: null });
+          });
+        }
+        if (table === "hermes_instances") {
+          builder.eq.mockImplementation(() => builder);
+          builder.then = (r: (v: unknown) => void) => r({ data: [] });
+        }
+        return builder;
+      });
+      return captured;
+    }
+
+    const trialSub = (status: string) => ({
+      id: "sub_card_trial",
+      customer: "cus_1",
+      status,
+      start_date: 1000,
+      trial_end: 1_800_000_000,
+      metadata: { user_id: "user_1", plan: "operator", hivra_trial: "card_7d" },
+      items: { data: [{ current_period_start: 1000, current_period_end: 2000 }] },
+    }) as unknown as Stripe.Subscription;
+
+    beforeEach(() => recordCardTrialStartMock.mockClear());
+
+    it("gives a trialing card trial the small pool, records the trial and does not resize to Pro", async () => {
+      const applyTierChangeMock = jest.fn();
+      jest.doMock("@/lib/services/tier-change-service", () => ({ applyTierChange: applyTierChangeMock }));
+      const captured = captureUpsert();
+
+      await StripeWebhookService.handleSubscriptionChange(trialSub("trialing"));
+
+      expect(recordCardTrialStartMock).toHaveBeenCalledWith(expect.objectContaining({ userId: "user_1" }));
+      expect(captured.args).toMatchObject({
+        plan: "operator",
+        status: "active",
+        instance_limit: 1,
+        total_cpu_budget: 1,
+        total_ram_budget: 2048,
+        trial_ends_at: new Date(1_800_000_000 * 1000).toISOString(),
+      });
+      expect(applyTierChangeMock).not.toHaveBeenCalled();
+      jest.dontMock("@/lib/services/tier-change-service");
+    });
+
+    it("writes nothing and reports rejection when the card already trialed on another account", async () => {
+      recordCardTrialStartMock.mockResolvedValueOnce({ endedEarly: true });
+      const captured = captureUpsert();
+
+      await expect(StripeWebhookService.handleSubscriptionChange(trialSub("trialing"))).resolves.toBe("trial_rejected");
+
+      expect(captured.args).toBeUndefined();
+    });
+
+    it("gives the full Pro pool and clears the trial once the card is charged", async () => {
+      const captured = captureUpsert();
+
+      await StripeWebhookService.handleSubscriptionChange(trialSub("active"));
+
+      expect(recordCardTrialStartMock).not.toHaveBeenCalled();
+      expect(releaseCardTrialSleepMock).toHaveBeenCalledWith("user_1");
+      expect(captured.args).toMatchObject({
+        status: "active",
+        instance_limit: PLANS.operator.maxAgents,
+        total_cpu_budget: PLANS.operator.totalCpu,
+        total_ram_budget: PLANS.operator.totalRam,
+        trial_ends_at: null,
+      });
+    });
+
+    it("clears a prior trial's limits and end date on direct paid resubscription", async () => {
+      const captured = captureUpsert();
+      releaseCardTrialSleepMock.mockResolvedValueOnce(true);
+      const sub = { ...trialSub("active"), id: "sub_paid", trial_end: null, metadata: { user_id: "user_1", plan: "operator" } };
+
+      await StripeWebhookService.handleSubscriptionChange(sub);
+
+      expect(captured.args).toMatchObject({
+        instance_limit: PLANS.operator.maxAgents,
+        stripe_subscription_id: "sub_paid",
+        trial_ends_at: null,
+      });
+      expect(releaseCardTrialSleepMock).toHaveBeenCalledWith("user_1");
+    });
+
+    it("omits trial fields for ordinary paid activation without prior trial state", async () => {
+      const captured = captureUpsert();
+      const sub = { ...trialSub("active"), id: "sub_paid", trial_end: null, metadata: { user_id: "user_1", plan: "operator" } };
+
+      await StripeWebhookService.handleSubscriptionChange(sub);
+
+      expect(captured.args).toMatchObject({ stripe_subscription_id: "sub_paid", status: "active" });
+      expect(captured.args).not.toHaveProperty("trial_ends_at");
+    });
+  });
+
+  it("keeps a ladder trial on the small pool and restores the bought plan on conversion", async () => {
+    const env = jest.replaceProperty(process, "env", {
+      ...process.env,
+      HIVRA_PLAN_LADDER_CONFIG: JSON.stringify(testPlanLadder),
+    });
+    try {
+      const subscription = {
+        id: "sub_card_trial",
+        customer: "cus_1",
+        status: "trialing",
+        start_date: 1000,
+        trial_end: 1_800_000_000,
+        metadata: { user_id: "user_1", plan: "operator", hivra_trial: "card_7d", plan_ladder: PLAN_LADDER_ID },
+        items: { data: [{ price: { id: testPlanLadder.plans.operator.monthlyPriceId }, current_period_start: 1000, current_period_end: 2000 }] },
+      } as unknown as Stripe.Subscription;
+      const upsert = jest.fn().mockResolvedValue({ error: null });
+      (supabaseAdmin!.from as jest.Mock).mockImplementation((table: string) => {
+        const builder = createMockBuilder();
+        if (table === "hermes_subscriptions") builder.upsert = upsert;
+        return builder;
+      });
+      recordCardTrialStartMock.mockClear();
+      releaseCardTrialSleepMock.mockClear();
+
+      await StripeWebhookService.handleSubscriptionChange(subscription);
+      expect(recordCardTrialStartMock).toHaveBeenCalledTimes(1);
+      expect(upsert).toHaveBeenLastCalledWith(expect.objectContaining({
+        plan: "operator",
+        plan_ladder: PLAN_LADDER_ID,
+        instance_limit: 1,
+        total_cpu_budget: 1,
+        total_ram_budget: 2048,
+        always_on_limit: 0,
+        always_on_extra: 0,
+        ai_allowance_micro_usd: 0,
+        trial_ends_at: new Date(1_800_000_000 * 1000).toISOString(),
+      }), expect.anything());
+
+      await StripeWebhookService.handleSubscriptionChange({ ...subscription, status: "active" });
+      expect(releaseCardTrialSleepMock).toHaveBeenCalledWith("user_1");
+      expect(upsert).toHaveBeenLastCalledWith(expect.objectContaining({
+        plan: "operator",
+        plan_ladder: PLAN_LADDER_ID,
+        instance_limit: 4,
+        total_cpu_budget: 8,
+        total_ram_budget: 16384,
+        always_on_limit: 2,
+        ai_allowance_micro_usd: 5_000_000,
+        trial_ends_at: null,
+      }), expect.anything());
+    } finally {
+      env.restore();
+    }
+  });
+
   describe("handleSubscriptionChange — tier-change wiring", () => {
     it("calls applyTierChange when subscription transitions to active", async () => {
       // Regression: an active/trialing subscription event MUST update
@@ -1429,6 +1679,69 @@ describe("StripeWebhookService", () => {
       );
     });
 
+    it("fails closed and rethrows when stripe.customers.retrieve fails so Stripe retries", async () => {
+      const sub = {
+        id: "sub_transient",
+        customer: "cus_99",
+        status: "active",
+        start_date: 1000,
+        metadata: { user_id: "user_1", plan: "operator" },
+        items: { data: [{ current_period_start: 1000, current_period_end: 2000 }] },
+      } as unknown as Stripe.Subscription;
+
+      const stripe = getStripe() as unknown as { customers: { retrieve: jest.Mock } };
+      stripe.customers.retrieve.mockRejectedValueOnce(new Error("stripe 503"));
+
+      const upsertMock = jest.fn();
+      (supabaseAdmin!.from as jest.Mock).mockImplementation((table: string) => {
+        const builder = createMockBuilder();
+        if (table === "hermes_subscriptions") builder.upsert = upsertMock;
+        return builder;
+      });
+
+      await expect(StripeWebhookService.handleSubscriptionChange(sub)).rejects.toThrow("stripe 503");
+      expect(upsertMock).not.toHaveBeenCalled();
+    });
+
+    it("ignores delayed past_due webhook for a superseded subscription while a newer subscription is active", async () => {
+      const staleSub = {
+        id: "sub_old",
+        customer: "cus_42",
+        status: "past_due",
+        start_date: 1000,
+        metadata: { user_id: "user_1", plan: "operator" },
+        items: { data: [{ current_period_start: 1000, current_period_end: 2000 }] },
+      } as unknown as Stripe.Subscription;
+
+      const stripe = getStripe() as unknown as { customers: { retrieve: jest.Mock } };
+      stripe.customers.retrieve.mockResolvedValueOnce({
+        id: "cus_42",
+        deleted: false,
+        metadata: { clerk_user_id: "user_1" },
+      });
+
+      const upsertMock = jest.fn();
+      const instanceUpdateMock = jest.fn();
+      (supabaseAdmin!.from as jest.Mock).mockImplementation((table: string) => {
+        const builder = createMockBuilder();
+        if (table === "hermes_subscriptions") {
+          builder.maybeSingle.mockResolvedValue({
+            data: { plan: "command", status: "active", upgraded_at: "2026-11-01T00:00:00Z", stripe_subscription_id: "sub_new" },
+            error: null,
+          });
+          builder.upsert = upsertMock;
+        }
+        if (table === "hermes_instances") {
+          builder.update = instanceUpdateMock;
+        }
+        return builder;
+      });
+
+      await StripeWebhookService.handleSubscriptionChange(staleSub);
+      expect(instanceUpdateMock).not.toHaveBeenCalled();
+      expect(upsertMock).not.toHaveBeenCalled();
+    });
+
   });
 
   // Helper: capture every hermes_instances UPDATE payload while letting the
@@ -1507,28 +1820,81 @@ describe("StripeWebhookService", () => {
       }
     });
 
-    it("does NOT write the suspend shape when the legacy hard-delete revert flag is set", async () => {
-      process.env.HERMES_BILLING_LEGACY_HARD_DELETE = "true";
-      try {
-        const sub = {
+    it("powers off the cancelled owner's computers right after the suspend", async () => {
+      const payloads = mockInstanceUpdateCapture();
+      let suspendedBeforeStop = false;
+      (enforceGraceExpiredComputeStop as jest.Mock).mockImplementationOnce(async () => {
+        suspendedBeforeStop = payloads.some(
+          (p) => p.entitlement_reason === "subscription_canceled"
+        );
+        return { userId: "user_1", outcome: "stopped", affected: 1 };
+      });
+
+      await StripeWebhookService.handleSubscriptionDeleted({
+        id: "sub_1",
+        metadata: { user_id: "user_1" },
+      } as unknown as Stripe.Subscription);
+
+      expect(enforceGraceExpiredComputeStop).toHaveBeenCalledTimes(1);
+      expect(enforceGraceExpiredComputeStop).toHaveBeenCalledWith("user_1");
+      expect(suspendedBeforeStop).toBe(true);
+    });
+
+    it("a failing enforcer is logged and never breaks the webhook", async () => {
+      mockInstanceUpdateCapture();
+      (enforceGraceExpiredComputeStop as jest.Mock).mockRejectedValueOnce(
+        new Error("proxmox unreachable")
+      );
+
+      await expect(
+        StripeWebhookService.handleSubscriptionDeleted({
           id: "sub_1",
           metadata: { user_id: "user_1" },
-        } as unknown as Stripe.Subscription;
-        const payloads = mockInstanceUpdateCapture();
-        await StripeWebhookService.handleSubscriptionDeleted(sub);
-        // Flag routes to the legacy scheduleInstancesForDeletion path, so the
-        // new suspend shape must never be written.
-        expect(
-          payloads.find((p) => p.entitlement_state === "suspended")
-        ).toBeUndefined();
-      } finally {
-        delete process.env.HERMES_BILLING_LEGACY_HARD_DELETE;
-      }
+        } as unknown as Stripe.Subscription)
+      ).resolves.toBeUndefined();
+
+      expect(log.error).toHaveBeenCalledWith(
+        expect.stringContaining("power off"),
+        expect.any(Error),
+        expect.objectContaining({ failureType: "subscription_deletion_compute_stop_failed" })
+      );
+    });
+
+    it("does not cancel or suspend when the row was rebound to another subscription after it was read", async () => {
+      const payloads = mockInstanceUpdateCapture();
+      const fromImpl = (supabaseAdmin!.from as jest.Mock).getMockImplementation() as (table: string) => MockBuilder;
+      const cancelEqs: unknown[][] = [];
+      (supabaseAdmin!.from as jest.Mock).mockImplementation((table: string) => {
+        const builder = fromImpl(table);
+        if (table === "hermes_subscriptions") {
+          builder.update.mockImplementation(() => {
+            const write = createMockBuilder();
+            write.eq.mockImplementation((...args: unknown[]) => {
+              cancelEqs.push(args);
+              return write;
+            });
+            // The conditional write matches no row: the row now names another subscription.
+            write.then = (resolve: (value: unknown) => void) => resolve({ data: [], error: null });
+            return write;
+          });
+        }
+        return builder;
+      });
+
+      await StripeWebhookService.handleSubscriptionDeleted({
+        id: "sub_1",
+        metadata: { user_id: "user_1" },
+      } as unknown as Stripe.Subscription);
+
+      // The cancel is only ever written against the subscription the event names.
+      expect(cancelEqs).toContainEqual(["stripe_subscription_id", "sub_1"]);
+      expect(resolveEffectiveSubscription).not.toHaveBeenCalled();
+      expect(payloads.find((p) => p.entitlement_state === "suspended")).toBeUndefined();
     });
   });
 
   describe("handlePaymentFailed", () => {
-    it("suspends instances instead of arming a deletion fuse on a failed invoice", async () => {
+    it("honors the 48h grace window instead of suspending or scheduling deletion at T=0", async () => {
       const stripe = getStripe();
       (stripe.subscriptions.retrieve as jest.Mock).mockResolvedValue({
         id: "sub_pf",
@@ -1540,12 +1906,7 @@ describe("StripeWebhookService", () => {
         subscription: "sub_pf",
       } as unknown as Stripe.Invoice);
 
-      const suspend = payloads.find((p) => p.entitlement_state === "suspended");
-      expect(suspend).toMatchObject({
-        status: "stopped",
-        lifecycle_state: "suspended",
-        entitlement_reason: "subscription_past_due",
-      });
+      expect(payloads.find((p) => p.entitlement_state === "suspended")).toBeUndefined();
       for (const p of payloads) {
         expect(p.status).not.toBe("scheduled_for_deletion");
         expect(p).not.toHaveProperty("scheduled_deletion_at");
@@ -1633,9 +1994,8 @@ describe("StripeWebhookService", () => {
         } as unknown as Stripe.Invoice)
       ).resolves.toBeUndefined();
 
-      // The suspend path still ran before the email hiccup.
-      const suspend = payloads.find((p) => p.entitlement_state === "suspended");
-      expect(suspend).toBeTruthy();
+      // No T=0 suspend ran, and the email hiccup was caught & logged.
+      expect(payloads.find((p) => p.entitlement_state === "suspended")).toBeUndefined();
       expect(stringifyLoggerCalls(log.warn as jest.Mock)).toContain(
         "payment-failed recovery email errored"
       );
@@ -1841,28 +2201,7 @@ describe("StripeWebhookService", () => {
       expect(applyTierChange).toHaveBeenCalledWith(
         expect.objectContaining({ userId: "user_1", newTier: "fleet", source: "stripe" })
       );
-    });
-
-    it("subscription.deleted arms no deletion fuse under the legacy hard-delete flag", async () => {
-      process.env.HERMES_BILLING_LEGACY_HARD_DELETE = "true";
-      const scheduleSpy = jest
-        .spyOn(StripeWebhookService, "scheduleInstancesForDeletion")
-        .mockResolvedValue(undefined);
-      try {
-        await mockApplyTierChange();
-        (resolveEffectiveSubscription as jest.Mock).mockResolvedValueOnce(YEARLY_POWER);
-        mockInstanceUpdateCapture();
-
-        await StripeWebhookService.handleSubscriptionDeleted({
-          id: "sub_1",
-          metadata: { user_id: "user_1" },
-        } as unknown as Stripe.Subscription);
-
-        expect(scheduleSpy).not.toHaveBeenCalled();
-      } finally {
-        scheduleSpy.mockRestore();
-        delete process.env.HERMES_BILLING_LEGACY_HARD_DELETE;
-      }
+      expect(enforceGraceExpiredComputeStop).not.toHaveBeenCalled();
     });
 
     it("subscription.deleted downgrades and suspends when no other lane pays", async () => {
@@ -1889,16 +2228,12 @@ describe("StripeWebhookService", () => {
         status: "past_due",
         metadata: { user_id: "user_pf_apple" },
       });
-      (resolveEffectiveSubscription as jest.Mock).mockResolvedValueOnce(APPLE_PRO);
       const payloads = mockInstanceUpdateCapture(undefined, boundSubscriptionRow("sub_pf_apple"));
 
       await StripeWebhookService.handlePaymentFailed({
         subscription: "sub_pf_apple",
       } as unknown as Stripe.Invoice);
 
-      expect(resolveEffectiveSubscription).toHaveBeenCalledWith("user_pf_apple", {
-        excludeStripe: true,
-      });
       expect(payloads.find((p) => p.entitlement_state === "suspended")).toBeUndefined();
       // The card still failed, so the dunning nudge still goes out.
       expect(maybeSendPaymentFailedRecoveryEmail).toHaveBeenCalled();
@@ -1992,7 +2327,6 @@ describe("StripeWebhookService", () => {
       } as unknown as Stripe.Invoice);
 
       expect(subscriptionUpdates).toHaveLength(0);
-      expect(grantSubscriptionCycleCredits).not.toHaveBeenCalled();
       expect(log.error).toHaveBeenCalledWith(
         expect.stringContaining("invoice.paid for a canceled subscription"),
         expect.anything(),
@@ -2189,6 +2523,14 @@ describe("StripeWebhookService", () => {
         };
         builder.eq.mockImplementation(filter);
         builder.is.mockImplementation(filter);
+        if (table === "workspace_cloud_subscriptions") {
+          builder.then = (resolve: (value: unknown) => void) => {
+            const write: RecordedWrite | null = current;
+            if (!write || write.op !== "update") return resolve({ data: null, error: null });
+            const matchedSub = write.filters.some(([c, v]) => c === "stripe_subscription_id" && v === "sub_wc");
+            return resolve({ data: matchedSub ? [{ user_id: USER }] : [], error: null });
+          };
+        }
         if (table === "hermes_subscriptions") {
           builder.maybeSingle.mockImplementation(() => {
             if (readError) return Promise.resolve({ data: null, error: readError });
@@ -2240,7 +2582,6 @@ describe("StripeWebhookService", () => {
 
           expect(db.to("hermes_subscriptions")).toEqual([]);
           expect(db.to("hermes_instances")).toEqual([]);
-          expect(grantSubscriptionCycleCredits).not.toHaveBeenCalled();
           // The payment still lands on the lane's own row.
           expect(db.to("workspace_cloud_subscriptions")).toEqual([
             expect.objectContaining({
@@ -2287,7 +2628,13 @@ describe("StripeWebhookService", () => {
 
           expect(deletedSpy).not.toHaveBeenCalled();
           expect(db.to("hermes_subscriptions")).toEqual([]);
-          expect(db.to("hermes_instances")).toEqual([]);
+          expect(db.to("hermes_instances")).toEqual([
+            expect.objectContaining({
+              op: "update",
+              payload: expect.objectContaining({ status: "stopped", lifecycle_state: "suspended" }),
+              filters: expect.arrayContaining([["product_surface", "workspace_cloud"]]),
+            }),
+          ]);
           expect(db.to("workspace_cloud_subscriptions")).toEqual([
             expect.objectContaining({
               op: "update",
@@ -2408,9 +2755,6 @@ describe("StripeWebhookService", () => {
             })
           );
           // The Operator cycle was paid, so its credits are still granted.
-          expect(grantSubscriptionCycleCredits).toHaveBeenCalledWith(
-            expect.objectContaining({ userId: USER, planKey: "operator", subscriptionId: "sub_hivra" })
-          );
         }
       );
 
@@ -2428,7 +2772,6 @@ describe("StripeWebhookService", () => {
 
         expect(db.row()).toMatchObject({ status: "past_due" });
         expect(db.to("hermes_instances")).toEqual([]);
-        expect(grantSubscriptionCycleCredits).not.toHaveBeenCalled();
       });
 
       it("invoice.paid activates only the row bound to that exact subscription", async () => {
@@ -2453,9 +2796,6 @@ describe("StripeWebhookService", () => {
         expect(
           db.to("hermes_instances").find((w) => w.payload.entitlement_state === "ok")
         ).toBeTruthy();
-        expect(grantSubscriptionCycleCredits).toHaveBeenCalledWith(
-          expect.objectContaining({ userId: USER, planKey: "operator", subscriptionId: "sub_hivra" })
-        );
         expect(db.to("workspace_cloud_subscriptions")).toEqual([]);
       });
 
@@ -2508,397 +2848,10 @@ describe("StripeWebhookService", () => {
         ]);
         expect(
           db.to("hermes_instances").find((w) => w.payload.entitlement_state === "suspended")
-        ).toBeTruthy();
+        ).toBeUndefined();
         expect(maybeSendPaymentFailedRecoveryEmail).toHaveBeenCalledTimes(1);
         expect(db.to("workspace_cloud_subscriptions")).toEqual([]);
       });
-    });
-  });
-
-  describe("instance deletion scheduling", () => {
-    it("starts shutdowns concurrently before awaiting the first one", async () => {
-      const shutdownServerMock = shutdownServer as jest.MockedFunction<typeof shutdownServer>;
-      const firstShutdown = createDeferredPromise<{ action: { id: number } }>();
-      const secondShutdown = createDeferredPromise<{ action: { id: number } }>();
-      shutdownServerMock
-        .mockImplementationOnce(() => firstShutdown.promise)
-        .mockImplementationOnce(() => secondShutdown.promise);
-
-      const updatedInstanceIds: string[] = [];
-      const updatedHostIds: string[] = [];
-
-      (supabaseAdmin!.from as jest.Mock).mockImplementation((table: string) => {
-        const builder = createMockBuilder();
-        if (table === "hermes_instances") {
-          builder.select.mockImplementation(() => {
-            const selectBuilder = createMockBuilder();
-            selectBuilder.eq.mockImplementation(() => selectBuilder);
-            selectBuilder.not.mockImplementation(() => selectBuilder);
-            selectBuilder.then = (resolve: (value: unknown) => void) =>
-              resolve({
-                data: [
-                  { id: "inst_1", host_id: "host_1", hetzner_server_id: "srv_1", status: "running" },
-                  { id: "inst_2", host_id: "host_2", hetzner_server_id: "srv_2", status: "running" },
-                ],
-                error: null,
-              });
-            return selectBuilder;
-          });
-
-          builder.update.mockImplementation(() => {
-            const updateBuilder = createMockBuilder();
-            updateBuilder.eq.mockImplementation((_: string, value: string) => {
-              updatedInstanceIds.push(value);
-              return Promise.resolve({ error: null });
-            });
-            return updateBuilder;
-          });
-        }
-
-        if (table === "hermes_hosts") {
-          builder.update.mockImplementation(() => {
-            const updateBuilder = createMockBuilder();
-            updateBuilder.eq.mockImplementation((_: string, value: string) => {
-              updatedHostIds.push(value);
-              return Promise.resolve({ error: null });
-            });
-            return updateBuilder;
-          });
-        }
-        return builder;
-      });
-
-      const pending = StripeWebhookService.scheduleInstancesForDeletion("user_1");
-      await flushAsyncStart();
-
-      expect(shutdownServerMock).toHaveBeenCalledTimes(2);
-
-      firstShutdown.resolve({ action: { id: 1 } });
-      secondShutdown.resolve({ action: { id: 2 } });
-      await pending;
-
-      expect(updatedInstanceIds).toEqual(expect.arrayContaining(["inst_1", "inst_2"]));
-      expect(updatedHostIds).toEqual(expect.arrayContaining(["host_1", "host_2"]));
-    });
-
-    it("deduplicates shared-host shutdowns and host sync writes", async () => {
-      const shutdownServerMock = shutdownServer as jest.MockedFunction<typeof shutdownServer>;
-      shutdownServerMock.mockResolvedValue({ action: { id: 1 } });
-
-      const updatedInstanceIds: string[] = [];
-      const updatedHostIds: string[] = [];
-
-      (supabaseAdmin!.from as jest.Mock).mockImplementation((table: string) => {
-        const builder = createMockBuilder();
-        if (table === "hermes_instances") {
-          builder.select.mockImplementation(() => {
-            const selectBuilder = createMockBuilder();
-            selectBuilder.eq.mockImplementation(() => selectBuilder);
-            selectBuilder.not.mockImplementation(() => selectBuilder);
-            selectBuilder.then = (resolve: (value: unknown) => void) =>
-              resolve({
-                data: [
-                  {
-                    id: "inst_1",
-                    host_id: "host_1",
-                    hetzner_server_id: "srv_1",
-                    status: "running",
-                    scheduled_deletion_at: null,
-                  },
-                  {
-                    id: "inst_2",
-                    host_id: "host_1",
-                    hetzner_server_id: "srv_1",
-                    status: "running",
-                    scheduled_deletion_at: null,
-                  },
-                ],
-                error: null,
-              });
-            return selectBuilder;
-          });
-
-          builder.update.mockImplementation(() => {
-            const updateBuilder = createMockBuilder();
-            updateBuilder.eq.mockImplementation((_: string, value: string) => {
-              updatedInstanceIds.push(value);
-              return Promise.resolve({ error: null });
-            });
-            return updateBuilder;
-          });
-        }
-
-        if (table === "hermes_hosts") {
-          builder.update.mockImplementation(() => {
-            const updateBuilder = createMockBuilder();
-            updateBuilder.eq.mockImplementation((_: string, value: string) => {
-              updatedHostIds.push(value);
-              return Promise.resolve({ error: null });
-            });
-            return updateBuilder;
-          });
-        }
-        return builder;
-      });
-
-      await StripeWebhookService.scheduleInstancesForDeletion("user_1");
-
-      expect(shutdownServerMock).toHaveBeenCalledTimes(1);
-      expect(updatedHostIds).toEqual(["host_1"]);
-      expect(updatedInstanceIds).toEqual(expect.arrayContaining(["inst_1", "inst_2"]));
-    });
-
-    it("redacts shutdown errors before logging them", async () => {
-      (log.error as jest.Mock).mockClear();
-      const shutdownServerMock = shutdownServer as jest.MockedFunction<typeof shutdownServer>;
-      shutdownServerMock.mockRejectedValue({
-        name: "ShutdownFailure",
-        message: "shutdown-secret-leak",
-        stack: "shutdown-stack-leak",
-      });
-
-      (supabaseAdmin!.from as jest.Mock).mockImplementation((table: string) => {
-        const builder = createMockBuilder();
-        if (table === "hermes_instances") {
-          builder.select.mockImplementation(() => {
-            const selectBuilder = createMockBuilder();
-            selectBuilder.eq.mockImplementation(() => selectBuilder);
-            selectBuilder.not.mockImplementation(() => selectBuilder);
-            selectBuilder.then = (resolve: (value: unknown) => void) =>
-              resolve({
-                data: [{ id: "inst_1", hetzner_server_id: "srv_1", status: "running" }],
-                error: null,
-              });
-            return selectBuilder;
-          });
-
-          builder.update.mockImplementation(() => ({
-            eq: jest.fn().mockResolvedValue({ error: null }),
-          }));
-        }
-        return builder;
-      });
-
-      await StripeWebhookService.scheduleInstancesForDeletion("user_1");
-
-      expect(log.error).toHaveBeenCalledWith(
-        "failed to shutdown hetzner server",
-        expect.anything(),
-        expect.objectContaining({
-          source: "stripe-webhook-service",
-          failureType: "instance_server_transition_failed",
-          action: "shutdown",
-          hetznerServerId: "srv_1",
-        })
-      );
-      const contextCalls = (log.error as jest.Mock).mock.calls.map((call) => call[2]);
-      const stringifiedContext = JSON.stringify(contextCalls);
-      expect(stringifiedContext).not.toContain("shutdown-secret-leak");
-      expect(stringifiedContext).not.toContain("shutdown-stack-leak");
-    });
-
-    it("still marks the row scheduled_for_deletion when Hetzner shutdown fails — purge cron converges later", async () => {
-      // Regression: 2026-04-29 trial cohort. Hetzner shutdown threw on
-      // some subscriptions (e.g. already-off VMs from a prior delivery
-      // of the same webhook); old behavior returned early so the DB
-      // row stayed 'running' forever and purge-expired (which filters
-      // status='scheduled_for_deletion') never picked them up. Result:
-      // canceled trials with phantom VMs accumulating Hetzner billing.
-      (log.error as jest.Mock).mockClear();
-      const shutdownServerMock = shutdownServer as jest.MockedFunction<typeof shutdownServer>;
-      shutdownServerMock.mockRejectedValue({
-        name: "ShutdownFailure",
-        message: "shutdown-secret-leak",
-        stack: "shutdown-stack-leak",
-      });
-
-      const updatedInstanceIds: string[] = [];
-      const updatedHostIds: string[] = [];
-
-      (supabaseAdmin!.from as jest.Mock).mockImplementation((table: string) => {
-        const builder = createMockBuilder();
-        if (table === "hermes_instances") {
-          builder.select.mockImplementation(() => {
-            const selectBuilder = createMockBuilder();
-            selectBuilder.eq.mockImplementation(() => selectBuilder);
-            selectBuilder.not.mockImplementation(() => selectBuilder);
-            selectBuilder.then = (resolve: (value: unknown) => void) =>
-              resolve({
-                data: [
-                  {
-                    id: "inst_1",
-                    host_id: "host_1",
-                    hetzner_server_id: "srv_1",
-                    status: "running",
-                    scheduled_deletion_at: null,
-                  },
-                ],
-                error: null,
-              });
-            return selectBuilder;
-          });
-
-          builder.update.mockImplementation(() => {
-            const updateBuilder = createMockBuilder();
-            updateBuilder.eq.mockImplementation((_: string, value: string) => {
-              updatedInstanceIds.push(value);
-              return Promise.resolve({ error: null });
-            });
-            return updateBuilder;
-          });
-        }
-
-        if (table === "hermes_hosts") {
-          builder.update.mockImplementation(() => {
-            const updateBuilder = createMockBuilder();
-            updateBuilder.eq.mockImplementation((_: string, value: string) => {
-              updatedHostIds.push(value);
-              return Promise.resolve({ error: null });
-            });
-            return updateBuilder;
-          });
-        }
-        return builder;
-      });
-
-      await StripeWebhookService.scheduleInstancesForDeletion("user_1");
-
-      expect(updatedInstanceIds).toEqual(["inst_1"]);
-      expect(updatedHostIds).toEqual(["host_1"]);
-      expect(log.error).toHaveBeenCalledWith(
-        "failed to shutdown hetzner server",
-        expect.anything(),
-        expect.objectContaining({
-          source: "stripe-webhook-service",
-          failureType: "instance_server_transition_failed",
-          action: "shutdown",
-          hetznerServerId: "srv_1",
-        })
-      );
-      const contextCalls = (log.error as jest.Mock).mock.calls.map((call) => call[2]);
-      expect(JSON.stringify(contextCalls)).not.toContain("shutdown-secret-leak");
-    });
-
-    it("redacts unexpected instance update errors before logging them", async () => {
-      (log.error as jest.Mock).mockClear();
-      const shutdownServerMock = shutdownServer as jest.MockedFunction<typeof shutdownServer>;
-      shutdownServerMock.mockResolvedValue({ action: { id: 1 } });
-
-      (supabaseAdmin!.from as jest.Mock).mockImplementation((table: string) => {
-        const builder = createMockBuilder();
-        if (table === "hermes_instances") {
-          builder.select.mockImplementation(() => {
-            const selectBuilder = createMockBuilder();
-            selectBuilder.eq.mockImplementation(() => selectBuilder);
-            selectBuilder.not.mockImplementation(() => selectBuilder);
-            selectBuilder.then = (resolve: (value: unknown) => void) =>
-              resolve({
-                data: [{ id: "inst_1", hetzner_server_id: "srv_1", status: "running" }],
-                error: null,
-              });
-            return selectBuilder;
-          });
-
-          builder.update.mockImplementation(() => ({
-            eq: jest.fn().mockRejectedValue({
-              name: "InstanceUpdateFailure",
-              message: "instance-update-secret-leak",
-              stack: "instance-update-stack-leak",
-            }),
-          }));
-        }
-        return builder;
-      });
-
-      await StripeWebhookService.scheduleInstancesForDeletion("user_1");
-
-      expect(log.error).toHaveBeenCalledWith(
-        "failed to soft-delete instance instance lifecycle row",
-        expect.anything(),
-        expect.objectContaining({
-          source: "stripe-webhook-service",
-          failureType: "instance_state_update_failed",
-          action: "soft-delete instance",
-          instanceId: "inst_1",
-        })
-      );
-      const contextCalls = (log.error as jest.Mock).mock.calls.map((call) => call[2]);
-      const stringifiedContext = JSON.stringify(contextCalls);
-      expect(stringifiedContext).not.toContain("instance-update-secret-leak");
-      expect(stringifiedContext).not.toContain("instance-update-stack-leak");
-    });
-
-    it("still updates instance rows when the shared host sync fails after shutdown succeeds", async () => {
-      (log.error as jest.Mock).mockClear();
-      const shutdownServerMock = shutdownServer as jest.MockedFunction<typeof shutdownServer>;
-      shutdownServerMock.mockResolvedValue({ action: { id: 1 } });
-      const updatedInstanceIds: string[] = [];
-
-      (supabaseAdmin!.from as jest.Mock).mockImplementation((table: string) => {
-        const builder = createMockBuilder();
-        if (table === "hermes_instances") {
-          builder.select.mockImplementation(() => {
-            const selectBuilder = createMockBuilder();
-            selectBuilder.eq.mockImplementation(() => selectBuilder);
-            selectBuilder.not.mockImplementation(() => selectBuilder);
-            selectBuilder.then = (resolve: (value: unknown) => void) =>
-              resolve({
-                data: [
-                  {
-                    id: "inst_1",
-                    host_id: "host_1",
-                    hetzner_server_id: "srv_1",
-                    status: "running",
-                    scheduled_deletion_at: null,
-                  },
-                ],
-                error: null,
-              });
-            return selectBuilder;
-          });
-
-          builder.update.mockImplementation(() => {
-            const updateBuilder = createMockBuilder();
-            updateBuilder.eq.mockImplementation((_: string, value: string) => {
-              updatedInstanceIds.push(value);
-              return Promise.resolve({ error: null });
-            });
-            return updateBuilder;
-          });
-        }
-
-        if (table === "hermes_hosts") {
-          builder.update.mockImplementation(() => {
-            const updateBuilder = createMockBuilder();
-            updateBuilder.eq.mockResolvedValue({
-              error: {
-                message: "host-update-secret-leak",
-              },
-            });
-            return updateBuilder;
-          });
-        }
-
-        return builder;
-      });
-
-      await StripeWebhookService.scheduleInstancesForDeletion("user_1");
-
-      expect(updatedInstanceIds).toEqual(["inst_1"]);
-      expect(log.error).toHaveBeenCalledWith(
-        "failed to sync host lifecycle state",
-        expect.anything(),
-        expect.objectContaining({
-          source: "stripe-webhook-service",
-          failureType: "host_state_update_failed",
-          action: "soft-delete instance",
-          hostId: "host_1",
-        })
-      );
-      const contextCalls = (log.error as jest.Mock).mock.calls.map((call) => call[2]);
-      const stringifiedContext = JSON.stringify(contextCalls);
-      expect(stringifiedContext).not.toContain("host-update-secret-leak");
-      expect(stringifiedContext).not.toContain("host-update-stack-leak");
     });
   });
 
@@ -2933,9 +2886,9 @@ describe("StripeWebhookService", () => {
 
           builder.update.mockImplementation(() => {
             const updateBuilder = createMockBuilder();
-            updateBuilder.eq.mockImplementation((_: string, value: string) => {
-              updatedInstanceIds.push(value);
-              return Promise.resolve({ error: null });
+            updateBuilder.eq.mockImplementation((column: string, value: string) => {
+              if (column === "id") updatedInstanceIds.push(value);
+              return updateBuilder;
             });
             return updateBuilder;
           });
@@ -2998,9 +2951,9 @@ describe("StripeWebhookService", () => {
 
           builder.update.mockImplementation(() => {
             const updateBuilder = createMockBuilder();
-            updateBuilder.eq.mockImplementation((_: string, value: string) => {
-              updatedInstanceIds.push(value);
-              return Promise.resolve({ error: null });
+            updateBuilder.eq.mockImplementation((column: string, value: string) => {
+              if (column === "id") updatedInstanceIds.push(value);
+              return updateBuilder;
             });
             return updateBuilder;
           });
@@ -3047,6 +3000,7 @@ describe("StripeWebhookService", () => {
         stack: "poweron-stack-leak",
       });
       const updatedInstanceIds: string[] = [];
+      const restoreWriteFilters: unknown[][] = [];
 
       (supabaseAdmin!.from as jest.Mock).mockImplementation((table: string) => {
         const builder = createMockBuilder();
@@ -3073,9 +3027,14 @@ describe("StripeWebhookService", () => {
 
           builder.update.mockImplementation(() => {
             const updateBuilder = createMockBuilder();
-            updateBuilder.eq.mockImplementation((_: string, value: string) => {
-              updatedInstanceIds.push(value);
-              return Promise.resolve({ error: null });
+            updateBuilder.eq.mockImplementation((column: string, value: string) => {
+              restoreWriteFilters.push(["eq", column, value]);
+              if (column === "id") updatedInstanceIds.push(value);
+              return updateBuilder;
+            });
+            updateBuilder.is.mockImplementation((column: string, value: unknown) => {
+              restoreWriteFilters.push(["is", column, value]);
+              return updateBuilder;
             });
             return updateBuilder;
           });
@@ -3093,6 +3052,20 @@ describe("StripeWebhookService", () => {
       await StripeWebhookService.restoreScheduledDeletions("user_1");
 
       expect(updatedInstanceIds).toEqual(["inst_1"]);
+      // The restore writes only while the row is still scheduled and not
+      // claimed by the purge cron (which stamps deleted_at), so it can never
+      // revive a row whose VM is being destroyed.
+      expect(restoreWriteFilters).toEqual(
+        expect.arrayContaining([
+          ["eq", "status", "scheduled_for_deletion"],
+          ["is", "deleted_at", null],
+        ])
+      );
+      expect(log.error).not.toHaveBeenCalledWith(
+        "failed to restore instance lifecycle row",
+        expect.anything(),
+        expect.anything()
+      );
       const contextCalls = (log.error as jest.Mock).mock.calls.map((call) => call[2]);
       expect(JSON.stringify(contextCalls)).not.toContain("poweron-secret-leak");
     });

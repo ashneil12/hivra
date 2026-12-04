@@ -1,0 +1,136 @@
+{
+  "slug": "darktable",
+  "checkedAt": "2026-12-02T19:34:30.177Z",
+  "gitSha": "c12a681065ddd4b0fd60442f0d7fda1bddab311f",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "darktable-org/darktable is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "darktable-org/darktable",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "lscr.io/linuxserver/darktable:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "lscr.io/linuxserver/darktable:latest",
+        "digest": "sha256:9c63c16a0d5335ca9c5110f90298edf0fb0e4be5ad1488f3abadd4c7bb182539",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-darktable-f9xywc",
+        "hostPort": 3750,
+        "image": "lscr.io/linuxserver/darktable:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-darktable-f9xywc",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3750:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-darktable-f9xywc-data:/config",
+          "lscr.io/linuxserver/darktable:latest"
+        ],
+        "pullStdout": "0c5114: Verifying Checksum\n50c7e70c5114: Download complete\n50c7e70c5114: Pull complete\n55760e8cbcd4: Pull complete\ncf0663acfe92: Pull complete\n3ab9988d6614: Pull complete\nf6f34e0ce76a: Pull complete\na01eefad3c9d: Pull complete\n6661f702dc48: Pull complete\n82ae15011303: Pull complete\n3ed741816fa5: Pull complete\nDigest: sha256:9c63c16a0d5335ca9c5110f90298edf0fb0e4be5ad1488f3abadd4c7bb182539\nStatus: Downloaded newer image for lscr.io/linuxserver/darktable:latest\nlscr.io/linuxserver/darktable:latest\n",
+        "runStdout": "80bd228e169b149a731929124bc074b302e6516353a2f4932eaedec2adcfe032",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "227.6MiB / 7.747GiB",
+        "memBytes": 238655898
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-darktable-f9xywc",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 63384,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><script>!function(){var e=new URL(document.URL);(e.username||e.password)&&(e.username=\"\",e.password=\"\",location.replace(e.href))}()</script><title>Selkies</title><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no\"><meta name=\"mobile-web-app-capable\" content=\"yes\"><meta name=\"apple-mobile-web-",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-B4cmJCK2.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx/1.30.6</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 227.6MiB vs floor 2GB*0.8=1.6GiB",
+      "evidence": {
+        "memBytes": 238655898,
+        "floorRamGb": 2
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

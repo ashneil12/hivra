@@ -7,7 +7,6 @@ import type { NextRequest } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import { z } from "zod";
 import { apiError, apiSuccess } from "@/lib/api-response";
-import { isHivraApiAllowed } from "@/lib/hivra/hivra-flag";
 import { createLaunchModelAdmissionService } from "@/lib/hivra/launch-model-admission";
 import {
   createHivraLaunchOperationService,
@@ -15,10 +14,7 @@ import {
 } from "@/lib/hivra/launch-operation-store";
 import { sanitizeHivraAgentRow } from "@/lib/hivra/agent-llm";
 import { findGvisorComputerByLaunchRequest } from "@/lib/hivra/gvisor-computer-service";
-
-const noStore = <T extends Response>(response: T): T => {
-  response.headers.set("Cache-Control", "no-store"); return response;
-};
+import { noStore } from "@/app/api/hivra/managed-sessions/route-support";
 
 function genericReceiptResponse(saved: HivraLaunchOperationReplay) {
   if (saved.state === "accepted") {
@@ -44,7 +40,6 @@ function genericReceiptResponse(saved: HivraLaunchOperationReplay) {
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ requestId: string }> }) {
   try {
-    if (!isHivraApiAllowed(req.headers.get("host"))) return noStore(apiError("Not found", 404));
     const { userId } = await auth();
     if (!userId) return noStore(apiError("Unauthorized", 401));
     const { requestId } = await params;
@@ -56,6 +51,28 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ requ
       agent: sanitizeHivraAgentRow(saved.agent) }));
     const gvisor = await findGvisorComputerByLaunchRequest(userId, requestId);
     if (!gvisor) return noStore(apiError("No saved launch was found for this request.", 404));
+    if (gvisor.status === "error") {
+      return noStore(apiError(
+        typeof gvisor.error === "string" && gvisor.error.trim()
+          ? gvisor.error
+          : "The saved launch stopped before a computer was accepted.",
+        409,
+        undefined,
+        {
+          code: "gvisor_launch_failed",
+          launchRequestId: requestId,
+          launch: { state: "failed", phase: "failed" },
+        },
+      ));
+    }
+    if (gvisor.deployment_mode === "hivra-managed" && gvisor.status === "provisioning") {
+      return noStore(apiSuccess({ launchRequestId: requestId, phase: "reconciling",
+        launch: { state: "reconciling", phase: "reconciling" } }, 202));
+    }
+    if (gvisor.deployment_mode === "hivra-managed" && gvisor.status !== "running" && gvisor.status !== "stopped") {
+      return noStore(apiError("This managed launch reservation was closed.", 409, undefined,
+        { code: "managed_gvisor_cancelled", launchRequestId: requestId }));
+    }
     return noStore(apiSuccess({ launchRequestId: requestId, phase: "accepted",
       agent: sanitizeHivraAgentRow(gvisor) }));
   } catch {

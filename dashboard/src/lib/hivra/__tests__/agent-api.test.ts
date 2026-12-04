@@ -8,6 +8,7 @@ import {
   HivraLaunchCorrectableError,
   HivraLaunchInProgressError,
   HivraLaunchRejectedError,
+  findHivraLaunchReceipt,
   confirmProviderResize,
   getProviderResizeState,
   listBoxSessions,
@@ -22,8 +23,58 @@ import {
   forceStopAgent,
   getComputerUsage,
   restartAgent,
+  saveAgentSleepSettings,
+  sleepAgentNow,
   stopAgent,
+  wakeAgent,
 } from "../agent-api";
+import { boxLoginStartRaw, getBoxChatMeta } from "../agent-api";
+
+describe("launch receipt read cancellation", () => {
+  const originalFetch = global.fetch;
+  const requestId = "11111111-1111-4111-8111-111111111111";
+
+  afterEach(() => {
+    global.fetch = originalFetch;
+    jest.useRealTimers();
+  });
+
+  it.each(["observer", "receipt timeout"])("cancels a pending receipt body via %s", async source => {
+    jest.useFakeTimers();
+    const observer = new AbortController();
+    const readingBody = jest.fn();
+    global.fetch = jest.fn(async (_url: RequestInfo | URL, init?: RequestInit) => ({
+      status: 200,
+      ok: true,
+      json: () => new Promise((_, reject) => {
+        readingBody();
+        init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
+      }),
+    }) as Response);
+    const result = findHivraLaunchReceipt(requestId, observer.signal);
+    const checked = expect(result).rejects.toThrow("The saved launch receipt could not be checked.");
+    await Promise.resolve();
+    expect(readingBody).toHaveBeenCalledTimes(1);
+
+    if (source === "observer") observer.abort();
+    else await jest.advanceTimersByTimeAsync(10_000);
+    await checked;
+  });
+
+  it("refuses a receipt answered for another request or owner-visible shape", async () => {
+    global.fetch = jest.fn(async () => ({
+      status: 200,
+      ok: true,
+      json: async () => ({ success: true, data: {
+        launchRequestId: "22222222-2222-4222-8222-222222222222",
+        phase: "accepted",
+        agent: { id: "agent-1", name: "Wrong" },
+      } }),
+    }) as Response);
+
+    await expect(findHivraLaunchReceipt(requestId)).rejects.toThrow("The saved launch receipt was invalid.");
+  });
+});
 
 describe("listBoxSessions", () => {
   const originalFetch = global.fetch;
@@ -688,7 +739,7 @@ describe("telegram box calls are bounded (regression: silent hang)", () => {
     expect(res).toEqual({ connected: false, active: false, ownerId: null });
   });
 
-  it("telegramDisconnect sends an AbortSignal and never throws (best-effort)", async () => {
+  it("telegramDisconnect sends an AbortSignal and resolves when the box disconnects", async () => {
     const dcFetch = jest.fn().mockResolvedValue({ ok: true } as Response);
     global.fetch = dcFetch;
     await expect(telegramDisconnect(BOX, "tok")).resolves.toBeUndefined();
@@ -696,6 +747,44 @@ describe("telegram box calls are bounded (regression: silent hang)", () => {
       expect.stringContaining("/api/telegram/disconnect"),
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
+  });
+
+  it("telegramDisconnect throws when the box refuses or the request fails (the bot may still be live)", async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: false,
+      status: 500,
+      json: async () => ({ error: "failed" }),
+    } as unknown as Response);
+    await expect(telegramDisconnect(BOX, "tok")).rejects.toThrow("failed");
+
+    global.fetch = jest.fn().mockRejectedValue(new TypeError("fetch failed"));
+    await expect(telegramDisconnect(BOX, "tok")).rejects.toThrow("fetch failed");
+  });
+});
+
+// Regression: the in-place update's answer said what it did about Claude Code
+// or Codex (agentCli), and why it refused (code), but the client dropped both,
+// so Manage could neither follow the update nor explain a refusal.
+describe("updateAgentRuntime", () => {
+  const originalFetch = global.fetch;
+  afterEach(() => { global.fetch = originalFetch; });
+
+  it("returns the agent CLI report the update came back with", async () => {
+    const agentCli = { name: "codex", version: "0.140.0", target: "0.149.1", state: "scheduled" };
+    global.fetch = jest.fn().mockResolvedValue({ ok: true, status: 200,
+      json: async () => ({ success: true, data: { status: "running", agentCli } }) } as Response);
+    const { updateAgentRuntime } = jest.requireActual("../agent-api") as typeof import("../agent-api");
+    await expect(updateAgentRuntime("agent-1")).resolves.toEqual({ status: "running", agentCli });
+    expect(JSON.parse((global.fetch as jest.Mock).mock.calls[0][1].body)).toEqual({ action: "update_runtime" });
+  });
+
+  it("carries the refusal's code with its status", async () => {
+    global.fetch = jest.fn().mockResolvedValue({ ok: false, status: 503,
+      json: async () => ({ success: false, error: "The host isn't ready.", code: "host_not_ready" }) } as Response);
+    const { updateAgentRuntime, AgentActionError } = jest.requireActual("../agent-api") as typeof import("../agent-api");
+    const error = await updateAgentRuntime("agent-1").catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(AgentActionError);
+    expect(error).toMatchObject({ message: "The host isn't ready.", status: 503, code: "host_not_ready" });
   });
 });
 
@@ -750,5 +839,109 @@ describe("power actions and live usage", () => {
     const limited = await getComputerUsage("agent-1").catch((error: unknown) => error);
     expect(limited).toBeInstanceOf(ComputerUsageError);
     expect(limited).toMatchObject({ status: 429, retryAfterSeconds: 42, message: "Usage was refreshed a lot just now." });
+  });
+});
+
+describe("boxLoginStartRaw", () => {
+  it.each([
+    ["a javascript: address", "javascript:alert(1)"],
+    ["a plain http address", "http://auth.example.test/device"],
+    ["a value that is not a URL", "not a url"],
+  ])("refuses %s returned by the box", async (_label, url) => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ url }),
+    }) as unknown as typeof fetch;
+
+    await expect(boxLoginStartRaw("https://box.example.test", "token")).rejects.toThrow(/usable sign-in link/i);
+  });
+
+  it("returns an https sign-in address and its code", async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ url: "https://auth.openai.com/codex/device", code: "ABCD-EFGH" }),
+    }) as unknown as typeof fetch;
+
+    await expect(boxLoginStartRaw("https://box.example.test", "token")).resolves.toEqual({
+      url: "https://auth.openai.com/codex/device",
+      code: "ABCD-EFGH",
+      deviceAuth: false,
+    });
+  });
+});
+
+describe("getBoxChatMeta", () => {
+  const originalFetch = global.fetch;
+  afterEach(() => { global.fetch = originalFetch; });
+
+  it("reads the effort levels a computer offers, sending the owner's token to that computer only", async () => {
+    global.fetch = jest.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ agentKind: "claude", model: "opus", chatEffort: ["low", "high", 3, null] }) }) as unknown as typeof fetch;
+    await expect(getBoxChatMeta("https://box.example.test/", "token")).resolves.toEqual({ agentKind: "claude", model: "opus", chatEffort: ["low", "high"] });
+    const [url, init] = (global.fetch as jest.Mock).mock.calls[0];
+    expect(url).toBe("https://box.example.test/api/meta");
+    expect((init as RequestInit).headers).toMatchObject({ Authorization: "Bearer token" });
+  });
+
+  it("offers no effort from a computer that does not say", async () => {
+    global.fetch = jest.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ agentKind: "codex" }) }) as unknown as typeof fetch;
+    await expect(getBoxChatMeta("https://box.example.test", "token")).resolves.toEqual({ agentKind: "codex", model: null, chatEffort: [] });
+  });
+
+  it("is null when the computer does not answer or answers with an error", async () => {
+    global.fetch = jest.fn().mockResolvedValue({ ok: false, status: 404, json: async () => ({}) }) as unknown as typeof fetch;
+    await expect(getBoxChatMeta("https://box.example.test", "token")).resolves.toBeNull();
+    global.fetch = jest.fn().mockRejectedValue(new Error("offline")) as unknown as typeof fetch;
+    await expect(getBoxChatMeta("https://box.example.test", "token")).resolves.toBeNull();
+  });
+});
+
+describe("agent sleep calls", () => {
+  const originalFetch = global.fetch;
+  afterEach(() => { global.fetch = originalFetch; });
+  const answer = (status: number, body: unknown) =>
+    jest.fn().mockResolvedValue({ ok: status >= 200 && status < 300, status, json: async () => body }) as unknown as typeof fetch;
+
+  it("wakes an agent: 200 is awake with how long it took, 202 is still waking", async () => {
+    global.fetch = answer(200, { success: true, data: { state: "awake", wakeMs: 1400 } });
+    await expect(wakeAgent("a/1")).resolves.toEqual({ state: "awake", wakeMs: 1400 });
+    const [url, init] = (global.fetch as jest.Mock).mock.calls[0];
+    expect(url).toBe("/api/hivra/agents/a%2F1/wake");
+    expect((init as RequestInit).method).toBe("POST");
+    global.fetch = answer(200, { success: true, data: { state: "awake" } });
+    await expect(wakeAgent("a1")).resolves.toEqual({ state: "awake", wakeMs: null });
+    global.fetch = answer(202, { success: true, data: { state: "waking" } });
+    await expect(wakeAgent("a1")).resolves.toEqual({ state: "waking" });
+  });
+
+  it("never throws from a wake: an error answer or a dead network is a plain failure", async () => {
+    global.fetch = answer(503, { success: false, error: "Your agent could not be woken up. Try again in a moment." });
+    await expect(wakeAgent("a1")).resolves.toEqual({ state: "failed", message: "Your agent could not be woken up. Try again in a moment." });
+    global.fetch = answer(500, null);
+    await expect(wakeAgent("a1")).resolves.toMatchObject({ state: "failed" });
+    global.fetch = jest.fn().mockRejectedValue(new TypeError("Failed to fetch")) as unknown as typeof fetch;
+    await expect(wakeAgent("a1")).resolves.toMatchObject({ state: "failed", message: expect.stringContaining("Check your connection") });
+  });
+
+  it("puts an agent to sleep by hand and reports how it ended", async () => {
+    global.fetch = answer(200, { success: true, data: { outcome: "slept", state: "napping" } });
+    await expect(sleepAgentNow("a1", "nap")).resolves.toEqual({ outcome: "slept", reason: null });
+    const [url, init] = (global.fetch as jest.Mock).mock.calls[0];
+    expect(url).toBe("/api/hivra/agents/a1/sleep");
+    expect(JSON.parse(String((init as RequestInit).body))).toEqual({ tier: "nap" });
+    global.fetch = answer(502, { success: false, error: "Your agent could not be put to sleep. It was left as it was." });
+    await expect(sleepAgentNow("a1", "hibernate")).rejects.toThrow("left as it was");
+  });
+
+  it("saves the two sleep settings", async () => {
+    global.fetch = answer(200, { success: true, data: { always_on: true, sleep_policy: "full" } });
+    await expect(saveAgentSleepSettings("a1", { always_on: true })).resolves.toEqual({ always_on: true, sleep_policy: "full" });
+    const [url, init] = (global.fetch as jest.Mock).mock.calls[0];
+    expect(url).toBe("/api/hivra/agents/a1/sleep-settings");
+    expect((init as RequestInit).method).toBe("PATCH");
+    expect(JSON.parse(String((init as RequestInit).body))).toEqual({ always_on: true });
+    global.fetch = answer(400, { success: false, error: "Keep awake must be on or off." });
+    await expect(saveAgentSleepSettings("a1", { sleep_policy: "off" })).rejects.toThrow("Keep awake must be on or off.");
   });
 });

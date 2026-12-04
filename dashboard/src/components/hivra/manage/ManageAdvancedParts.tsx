@@ -65,23 +65,29 @@ export function ManageHistory({ agentId }: { agentId: string }) {
   const [opened, setOpened] = useState(visible);
   if (visible && !opened) setOpened(true);
   const [version, setVersion] = useState(0);
-  const [result, setResult] = useState<{ version: number; events: ComputerHistoryEvent[] | null; error: string | null } | null>(null);
+  const [result, setResult] = useState<{ agentId: string; version: number; events: ComputerHistoryEvent[] | null; error: string | null } | null>(null);
   const refresh = useCallback(() => setVersion((value) => value + 1), []);
   useEffect(() => {
     if (!opened) return;
     const controller = new AbortController();
     getAgentEvents(agentId, controller.signal)
-      .then((next) => setResult({ version, events: next, error: null }))
+      .then((next) => setResult({ agentId, version, events: next, error: null }))
       .catch((cause: unknown) => {
         if (!controller.signal.aborted) {
-          setResult({ version, events: null, error: cause instanceof Error ? cause.message : "Could not load this computer's history." });
+          setResult((prev) => ({
+            agentId,
+            version,
+            events: prev?.agentId === agentId ? prev.events : null,
+            error: cause instanceof Error ? cause.message : "Could not load this computer's history.",
+          }));
         }
       });
     return () => controller.abort();
   }, [agentId, opened, version]);
-  const loading = opened && result?.version !== version;
-  const events = result?.events ?? null;
-  const error = loading ? null : result?.error ?? null;
+  const current = result?.agentId === agentId ? result : null;
+  const loading = opened && current?.version !== version;
+  const events = current?.events ?? null;
+  const error = loading ? null : current?.error ?? null;
 
   return (
     <div style={{ ...manageCard }}>
@@ -91,10 +97,10 @@ export function ManageHistory({ agentId }: { agentId: string }) {
           {loading ? <Loader2 size={13} style={{ animation: "spin 1s linear infinite" }} /> : <RefreshCw size={13} />} Refresh
         </button>
       </div>
-      {error ? <div role="alert" style={{ ...manageMuted, color: "#e06c5a" }}>{error}</div>
-        : events === null ? <div style={manageMuted}>Loading history…</div>
-          : events.length === 0 ? <div style={manageMuted}>No history yet.</div>
-            : (
+      {error ? <div role="alert" style={{ ...manageMuted, color: "var(--hg-bad)" }}>{error}</div> : null}
+      {events === null ? (error ? null : <div style={manageMuted}>Loading history…</div>)
+        : events.length === 0 ? <div style={manageMuted}>No history yet.</div>
+          : (
               <ol style={{ margin: 0, padding: 0, listStyle: "none", display: "grid", gap: 8 }}>
                 {events.map((event, index) => (
                   <li key={`${event.createdAt}-${index}`} style={{ display: "flex", gap: 12, flexWrap: "wrap", fontSize: 12.5, lineHeight: 1.5 }}>
@@ -128,11 +134,16 @@ export function ManageNotAvailable({ items }: { items: ManageCapabilities["notAv
 }
 
 /** A size that can't be changed here, and why. */
-export function ManageFixedSize({ size, reason }: { size: string; reason: string }) {
+export function ManageFixedSize({ size, reason, plain = false }: {
+  size: string;
+  reason: string;
+  /** The reason already says the size in plain words, so there is no heading. */
+  plain?: boolean;
+}) {
   return (
     <div style={{ ...manageCard }} data-testid="manage-fixed-size">
-      <div className="serif" style={{ fontSize: 16, fontWeight: 400, color: "var(--ink-black)" }}>Fixed size · {size}</div>
-      <div style={manageMuted}>{reason}</div>
+      {plain ? null : <div className="serif" style={{ fontSize: 16, fontWeight: 600, color: "var(--ink-black)" }}>Fixed size · {size}</div>}
+      <div style={plain ? { ...manageValue, lineHeight: 1.55 } : manageMuted}>{reason}</div>
     </div>
   );
 }

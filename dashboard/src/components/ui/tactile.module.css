@@ -1,0 +1,55 @@
+@keyframes hgHitstopPress {
+  0% {
+    transform: scale(0.975);
+  }
+  45% {
+    transform: scale(0.975);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes hgImpactOk {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--hg-ok, #16a34a) 48%, transparent);
+  }
+  45% {
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--hg-ok, #16a34a) 26%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 8px color-mix(in srgb, var(--hg-ok, #16a34a) 0%, transparent);
+  }
+}
+
+@keyframes hgImpactAccent {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--hg-accent, currentColor) 36%, transparent);
+  }
+  45% {
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--hg-accent, currentColor) 18%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 8px color-mix(in srgb, var(--hg-accent, currentColor) 0%, transparent);
+  }
+}
+
+.hitstopActive {
+  animation: hgHitstopPress 110ms var(--hg-ease, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+
+.impactOk {
+  animation: hgImpactOk 260ms var(--hg-ease, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+
+.impactAccent {
+  animation: hgImpactAccent 260ms var(--hg-ease, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hitstopActive,
+  .impactOk,
+  .impactAccent {
+    animation: none;
+  }
+}

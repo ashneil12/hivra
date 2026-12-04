@@ -7,6 +7,9 @@ on:
       # The dashboard suite checks the shared native-shell contract fixtures.
       - 'apps/shared/**'
       - 'docker-compose.yml'
+      - 'scripts/release/test-canary-qa-writer-fence.sh'
+      - 'scripts/release/fixtures/canary-qa-writer-fence-*'
+      - 'formal/**'
       # Workflow-only changes still report the same public verification check.
       - '.github/**'
   # Also verify the merged result. Two PRs that each pass can break canary
@@ -16,6 +19,9 @@ on:
     paths:
       - 'dashboard/**'
       - 'docker-compose.yml'
+      - 'scripts/release/test-canary-qa-writer-fence.sh'
+      - 'scripts/release/fixtures/canary-qa-writer-fence-*'
+      - 'formal/**'
       - '.github/**'
   # Lets "Verify Dashboard" gate a merge queue if the owner turns one on.
   merge_group:
@@ -25,12 +31,16 @@ permissions:
   contents: read
 
 # A newer commit on the same PR makes the older run obsolete, so cancel it.
-# Push, merge-queue and manual runs each verify one exact commit: they get their
-# own group and are never cancelled (a shared group would also drop a queued
-# run whenever a newer one arrived).
+# Pushes to canary work the same way: a newer push verifies a tree that
+# contains every earlier merge, so an older canary run still in progress is
+# cancelled (the same rule Current tree safety already uses). When merges land
+# minutes apart this saves a full run per superseded merge, and the newest
+# canary commit always gets a complete run.
+# Merge-queue and manual runs each verify one exact commit: they get their own
+# group and are never cancelled.
 concurrency:
-  group: dashboard-ci-${{ github.event.pull_request.number || format('{0}-{1}', github.ref, github.sha) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: dashboard-ci-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || format('{0}-{1}', github.ref, github.sha) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 # `npm run verify` (lint, typecheck, jest, build) ran as one serial job and hit
 # 20 minutes on 2026-09-24, 16 of them in `jest --runInBand`. The same work now
@@ -59,6 +69,15 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: dashboard/package-lock.json
+
+      - name: Verify formal concurrency and state-machine models
+        working-directory: .
+        run: node --test formal/verify.test.mjs && node formal/verify.mjs
+
+      - name: Check dashboard path casing
+        run: |
+          node --test scripts/check-path-casing.test.cjs
+          node scripts/check-path-casing.cjs
 
       - name: Determine migration diff range
         shell: bash
@@ -92,8 +111,25 @@ jobs:
       - name: Enforce append-only Supabase migrations
         run: node scripts/check-supabase-migration-hygiene.cjs --base "$MIGRATION_BASE_SHA" --head "$MIGRATION_HEAD_SHA"
 
+      - name: Verify Canary QA writer and dispatch isolation
+        working-directory: .
+        run: |
+          if git diff --quiet "$MIGRATION_BASE_SHA" "$MIGRATION_HEAD_SHA" -- \
+            dashboard/supabase/migrations/20261126203500_canary_qa_writer_fence.sql \
+            dashboard/src/lib/hivra/canary-qa-dispatch.ts \
+            scripts/release/test-canary-qa-writer-fence.sh scripts/release/fixtures/canary-qa-writer-fence-*; then
+            exit 0
+          fi
+          bash scripts/release/test-canary-qa-writer-fence.sh --pull-test-images
+
       - name: Enforce hot-surface regression coverage
         run: npm run guard:hot-surfaces -- --base "$MIGRATION_BASE_SHA" --head "$MIGRATION_HEAD_SHA"
+
+      - name: Enforce slop-ratchet ceilings
+        run: npm run guard:slop-ratchet
+
+      - name: Verify feature-map routes and specs
+        run: npm run guard:feature-map
 
       - name: Every test file is run by CI or exempted with a reason
         run: node scripts/check-test-wiring.cjs
@@ -101,16 +137,62 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Verify managed gVisor database bindings and lifecycle
+        run: |
+          node scripts/test-managed-gvisor-binding.cjs
+          node scripts/test-managed-gvisor-reservation.cjs
+          node scripts/test-managed-gvisor-tier-handoff.cjs
+
+      - name: Verify managed KVM portable placement claims
+        run: |
+          node scripts/test-managed-kvm-portable-handoff.cjs
+          node scripts/test-hivra-deep-hibernate-funding.cjs
+          node scripts/test-canary-deep-hibernate-scope.cjs
+          node scripts/test-kvm-portable-runtime-selector.cjs
+
+      - name: Verify Canary Hermes standby admission and shared transaction locks
+        run: |
+          node scripts/test-canary-hermes-standby.cjs
+          python3 -B scripts/check-canary-hermes-standby-lock.py
+
+      - name: Verify the gVisor adapter and workspace quotas
+        working-directory: .
+        run: |
+          python3 dashboard/provisioner/gvisor/test_hivra_gvisor_adapter.py
+          python3 dashboard/provisioner/gvisor/test_hivra_gvisor_xfs_workspace.py
+
+      - name: Verify the managed gVisor tier handoff
+        working-directory: .
+        run: |
+          sudo apt-get install -y python3-cryptography
+          /usr/bin/python3 -B dashboard/provisioner/gvisor/test_hivra_gvisor_generation.py
+          /usr/bin/python3 -B dashboard/provisioner/gvisor/test_hivra_gvisor_tier_handoff.py
+
+      - name: Catalog certification runner tests
+        run: node --test scripts/__tests__/catalog-certification.test.mjs scripts/__tests__/catalog-intake.test.mjs scripts/__tests__/catalog-curator-pipeline.test.mjs
+
+      - name: Verify read-only workspace measurements
+        working-directory: .
+        run: python3 -B dashboard/scripts/ops/test_workspace_measurements.py
+
+      - name: Verify the portable KVM disk checkpoint contracts
+        working-directory: .
+        run: |
+          sudo apt-get install -y --no-install-recommends qemu-utils restic
+          python3 -B dashboard/scripts/ops/test_kvm_portable_disk.py
+
       - name: Lint
         run: npm run lint
 
       - name: Typecheck
         run: npm run typecheck
 
-  jest:
-    name: Jest (shard ${{ matrix.shard }}/4)
+      - name: Venice promo SQL and service tests (PGlite)
+        run: npm run test:venice-promo
+
+  jest-unit:
+    name: Jest unit (shard ${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest
-    # A shard takes about 4 minutes of jest plus 1-2 minutes of setup.
     timeout-minutes: 15
     strategy:
       # Report every failing shard, not just the first one.
@@ -138,9 +220,56 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Restore Jest transform cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: dashboard/.jest-cache
+          key: jest-unit-${{ runner.os }}-${{ matrix.shard }}-${{ hashFiles('dashboard/jest.config.js', 'dashboard/package-lock.json') }}-${{ github.sha }}
+          restore-keys: |
+            jest-unit-${{ runner.os }}-${{ matrix.shard }}-${{ hashFiles('dashboard/jest.config.js', 'dashboard/package-lock.json') }}-
+            jest-unit-${{ runner.os }}-${{ matrix.shard }}-
+
+      # Pure unit suites need no Chromium, uv Python, restic, or PostgreSQL, so
+      # they run safely with parallel workers on lean runners.
+      - name: Run unit jest shard
+        run: NODE_OPTIONS=--experimental-vm-modules npm run test:unit -- --maxWorkers=2 --forceExit --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+
+  jest-integration:
+    name: Jest integration (serial)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: dashboard
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Restore Jest transform cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: dashboard/.jest-cache
+          key: jest-integration-${{ runner.os }}-${{ hashFiles('dashboard/jest.config.js', 'dashboard/package-lock.json') }}-${{ github.sha }}
+          restore-keys: |
+            jest-integration-${{ runner.os }}-${{ hashFiles('dashboard/jest.config.js', 'dashboard/package-lock.json') }}-
+            jest-integration-${{ runner.os }}-
+
       # Browser regression suites (recovery-control styles, desktop handoff)
-      # launch headless Chromium; the runner image does not ship Playwright's
-      # pinned build, so install exactly the version in package-lock.json.
+      # launch headless Chromium; install it only in this integration job.
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps --only-shell chromium
 
@@ -164,10 +293,29 @@ jobs:
           uv pip install --python "$HERMES_CONFIG_TEST_VENV/bin/python" PyYAML==6.0.3
           echo "HERMES_CONFIG_TEST_PYTHON=$HERMES_CONFIG_TEST_VENV/bin/python" >> "$GITHUB_ENV"
 
-      # The smoke-contract and hot-path suites are part of every shard's
-      # selection, so they are not run a second time here.
-      - name: Run jest shard
-        run: npm run test:ci -- --shard=${{ matrix.shard }}/4
+      # The restore drill suite restores a real restic snapshot from a
+      # disposable repo. Pin the release the managed hosts run and verify it.
+      - name: Install pinned restic
+        shell: bash
+        env:
+          RESTIC_VERSION: "0.18.0"
+          RESTIC_SHA256: 98f6dd8bf5b59058d04bfd8dab58e196cc2a680666ccee90275a3b722374438e
+        run: |
+          RESTIC_DIR="$RUNNER_TEMP/restic-$RESTIC_VERSION"
+          mkdir -p "$RESTIC_DIR"
+          curl -fsSL -o "$RESTIC_DIR/restic.bz2" "https://github.com/restic/restic/releases/download/v$RESTIC_VERSION/restic_${RESTIC_VERSION}_linux_amd64.bz2"
+          echo "$RESTIC_SHA256  $RESTIC_DIR/restic.bz2" | sha256sum -c -
+          bunzip2 "$RESTIC_DIR/restic.bz2"
+          chmod 755 "$RESTIC_DIR/restic"
+          "$RESTIC_DIR/restic" version
+          echo "$RESTIC_DIR" >> "$GITHUB_PATH"
+
+      # Playwright, uv Python, real restic, and PostgreSQL/PGlite suites run
+      # serially (--runInBand via test:ci) to avoid worker races and timeouts.
+      - name: Run integration-serial jest suites
+        env:
+          HIVRA_JEST_SUITE: integration-serial
+        run: NODE_OPTIONS=--experimental-vm-modules npm run test:ci
 
   build:
     name: Production build
@@ -232,6 +380,12 @@ jobs:
       - name: Attached network filter rendering (T5, T36, T37)
         run: python3 -I -B scripts/test-attached-network-sets.py
 
+      - name: Needs you add-on for Hermes (hivra-inbox plugin)
+        run: python3 -I -B scripts/test-hermes-inbox-plugin.py
+
+      - name: Ask me first hook for Claude Code
+        run: python3 -I -B scripts/test-hivra-ask-hook.py
+
       - name: Attached DNS relay (T36)
         run: docker run --rm --network none -v "$PWD":/src:ro "$PYTHON_IMAGE" python3 /src/scripts/test-attached-dns-relay.py
 
@@ -288,7 +442,7 @@ jobs:
 
   verify-dashboard:
     name: Verify Dashboard
-    needs: [static-checks, jest, build, attach-fixtures]
+    needs: [static-checks, jest-unit, jest-integration, build, attach-fixtures]
     # Always report, so a failed or cancelled job fails this check instead of
     # leaving it skipped.
     if: ${{ always() }}

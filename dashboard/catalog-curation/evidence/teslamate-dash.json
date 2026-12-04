@@ -1,0 +1,136 @@
+{
+  "slug": "teslamate-dash",
+  "checkedAt": "2026-12-01T07:58:12.456Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "gmaslowski/teslamate-dash is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "gmaslowski/teslamate-dash",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/gmaslowski/teslamate-dash:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/gmaslowski/teslamate-dash:latest",
+        "digest": "sha256:2dc93eabce6f5a918750cb4249e9c47df9171c6e1d4918d7c916d6365e669cc2",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0s",
+      "evidence": {
+        "container": "hivra-verify-teslamate-dash-kdw97w",
+        "hostPort": 3571,
+        "image": "ghcr.io/gmaslowski/teslamate-dash:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-teslamate-dash-kdw97w",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3571:4001",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-teslamate-dash-kdw97w-data:/data",
+          "ghcr.io/gmaslowski/teslamate-dash:latest"
+        ],
+        "pullStdout": "dfae01f6: Verifying Checksum\nb839dfae01f6: Download complete\nb839dfae01f6: Pull complete\ndcaa5a89b0cc: Pull complete\n4db96f2c7ae9: Verifying Checksum\n4db96f2c7ae9: Download complete\n4db96f2c7ae9: Pull complete\nf92774690234: Verifying Checksum\nf92774690234: Download complete\nf92774690234: Pull complete\nDigest: sha256:2dc93eabce6f5a918750cb4249e9c47df9171c6e1d4918d7c916d6365e669cc2\nStatus: Downloaded newer image for ghcr.io/gmaslowski/teslamate-dash:latest\nghcr.io/gmaslowski/teslamate-dash:latest\n",
+        "runStdout": "82d8b218c0511f0d15dfc39b14d0ef314568840c0b54076d811e20d60fade420",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0,
+          "attempts": 1
+        },
+        "memUsage": "3.469MiB / 7.652GiB",
+        "memBytes": 3637510
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-teslamate-dash-kdw97w",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 63023,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    <title>TeslaMate Dash</title>\n    <link rel=\"preconnect\" href=\"https://fonts.googleapis.com\" />\n    <link rel=\"preconnect\" href=\"https://fonts.gstatic.com\" crossorigin />\n    <link\n      href=\"https://fonts.googleapis.com/css2?family=Space+Grotesk:wg",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-BqNVkeX5.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404 page not found\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 3.5MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 3637510,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

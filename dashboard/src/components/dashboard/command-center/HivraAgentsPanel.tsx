@@ -7,23 +7,25 @@ import {
   ArrowUpRight,
   Bot,
   ChevronDown,
-  Loader2,
   Monitor,
   RefreshCw,
   Search,
   ServerCog,
   Wrench,
 } from "lucide-react";
+import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
 
 import { pollWhenVisible } from "@/lib/poll-when-visible";
 import { listAgentsResult, type HivraAgent } from "@/lib/hivra/agent-api";
 import {
+  isRunningState,
   unifiedStateLabel,
   unifyAll,
   type UnifiedAgent,
   type HermesInstanceLite,
 } from "@/lib/hivra/unified-agent";
 import { getAgent as catalogAgent } from "@/lib/hivra/agent-catalog";
+import type { AgentSoftwareBadge, AgentSoftwareSummary } from "@/lib/hivra/agent-cli-status";
 import styles from "../../agents/AgentsPage.module.css";
 
 export type { HermesInstanceLite };
@@ -47,6 +49,8 @@ export function matchesInventoryFilter(
   if (filter === "all") return true;
   if (filter === "starting")
     return state === "provisioning" || state === "updating";
+  // An agent asleep or waking up is still a running agent.
+  if (filter === "running") return isRunningState(state);
   return state === filter;
 }
 
@@ -90,6 +94,13 @@ export function HivraAgentsPanel({
     [],
   );
 
+  // Read through a ref so an inline onCounts callback from a parent does not
+  // change refresh's identity and refetch the inventory on every parent render.
+  const onCountsRef = useRef(onCounts);
+  useEffect(() => {
+    onCountsRef.current = onCounts;
+  }, [onCounts]);
+
   const refresh = useCallback(async () => {
     setRefreshing(true);
     const result = await listAgentsResult();
@@ -100,7 +111,7 @@ export function HivraAgentsPanel({
           catalogAgent(agent.type)?.resourceKind !== "computer",
       );
       setAgents(resources);
-      onCounts?.({
+      onCountsRef.current?.({
         running: resources.filter((agent) => agent.status === "running").length,
         total: resources.length,
       });
@@ -108,7 +119,7 @@ export function HivraAgentsPanel({
     setLoadError(result.error);
     setLoaded(true);
     setRefreshing(false);
-  }, [onCounts]);
+  }, []);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- Owns the initial async inventory request and visibility-aware refresh interval.
@@ -120,6 +131,16 @@ export function HivraAgentsPanel({
     return () => window.clearInterval(interval);
   }, [refresh]);
 
+  const prefetchedRef = useRef(new Set<string>());
+  const prefetch = useCallback(
+    (path: string) => {
+      const href = appendHivraQuery(path, hivraQuery);
+      if (prefetchedRef.current.has(href)) return;
+      prefetchedRef.current.add(href);
+      router.prefetch?.(href);
+    },
+    [router, hivraQuery],
+  );
   const go = useCallback(
     (path: string) => router.push(appendHivraQuery(path, hivraQuery)),
     [router, hivraQuery],
@@ -225,23 +246,27 @@ export function HivraAgentsPanel({
       ) : null}
       {loading ? (
         <div className={styles.loading} role="status">
-          <Loader2 size={16} className={styles.spin} aria-hidden />
+          <span aria-hidden="true" style={{ display: "inline-flex", flexShrink: 0 }}><ThinkingOrb state="searching" size={20} /></span>
           Loading agents…
         </div>
       ) : null}
       <div className={styles.agentList}>
-        {visible.map((agent) => (
+        {visible.map((agent) => {
+          const targetPath =
+            agent.kind === "hermes"
+              ? `/dashboard/instances/${encodeURIComponent(agent.id)}`
+              : `/dashboard/agent/${encodeURIComponent(agent.id)}`;
+          return (
           <AgentRow
             key={agent.uid}
             agent={agent}
             actionsOpen={openActions === agent.uid}
             onActionsOpenChange={setRowActionsOpen}
+            onPrefetch={() => prefetch(targetPath)}
             onOpen={() =>
-              agent.kind === "hermes"
-                ? onOpenInstance
-                  ? onOpenInstance(agent.id)
-                  : go(`/dashboard/instances/${encodeURIComponent(agent.id)}`)
-                : go(`/dashboard/agent/${encodeURIComponent(agent.id)}`)
+              agent.kind === "hermes" && onOpenInstance
+                ? onOpenInstance(agent.id)
+                : go(targetPath)
             }
             onConsole={
               agent.kind === "hermes" && onOpenConsole
@@ -250,7 +275,7 @@ export function HivraAgentsPanel({
             }
             onTools={
               agent.kind === "hivra" &&
-              agent.state === "running" &&
+              isRunningState(agent.state) &&
               TOOL_CAPABLE_TYPES.has(agent.agentType || "")
                 ? () =>
                     go(
@@ -259,7 +284,8 @@ export function HivraAgentsPanel({
                 : undefined
             }
           />
-        ))}
+          );
+        })}
       </div>
       {!loading && !incomplete && inventory.length === 0 ? (
         <div className={styles.empty}>
@@ -288,10 +314,26 @@ export function HivraAgentsPanel({
   );
 }
 
+const SOFTWARE_TAG: Record<AgentSoftwareBadge, string> = {
+  update_available: "Update available",
+  updating: "Updating",
+  update_failed: "Update didn't finish",
+};
+
+/** The tag's longer explanation. */
+function softwareTitle(software: AgentSoftwareSummary, name: string): string {
+  if (software.badge === "update_available") {
+    return "An update is waiting for this agent. Open the agent, then Updates.";
+  }
+  if (software.badge === "updating") return `${name} is being updated to its newest release.`;
+  return `The last ${name} update didn't finish. Open the agent, then Updates.`;
+}
+
 function AgentRow({
   agent,
   actionsOpen,
   onActionsOpenChange,
+  onPrefetch,
   onOpen,
   onConsole,
   onTools,
@@ -299,6 +341,7 @@ function AgentRow({
   agent: UnifiedAgent;
   actionsOpen: boolean;
   onActionsOpenChange: (uid: string, open: boolean) => void;
+  onPrefetch?: () => void;
   onOpen: () => void;
   onConsole?: () => void;
   onTools?: () => void;
@@ -310,6 +353,8 @@ function AgentRow({
   const menuRef = useRef<HTMLDivElement>(null);
   const statusLabel = unifiedStateLabel(agent.state);
   const pair = agent.computerPair ?? null;
+  const software = agent.software?.badge ? agent.software : null;
+  const softwareLabel = agent.software?.badge ? SOFTWARE_TAG[agent.software.badge] : null;
   const { uid } = agent;
   const setActionsOpen = useCallback(
     (open: boolean) => onActionsOpenChange(uid, open),
@@ -349,13 +394,23 @@ function AgentRow({
     action();
   };
 
+  const destinationLabel =
+    agent.resourceKind === "computer"
+      ? "Open computer"
+      : agent.surfaceKind === "dashboard"
+        ? "Open dashboard"
+        : "Open chat";
+
   return (
     <article className={styles.agentRow}>
       <button
         type="button"
         className={styles.agentPrimary}
+        title={destinationLabel}
+        onMouseEnter={onPrefetch}
+        onFocus={onPrefetch}
         onClick={onOpen}
-        aria-label={`Open ${agent.name}, ${[agent.typeLabel, pair?.relation.toLowerCase(), pair?.placement, pair?.size, statusLabel].filter(Boolean).join(", ")}`}
+        aria-label={`Open ${agent.name}, ${[agent.typeLabel, pair?.relation.toLowerCase(), pair?.placement, pair?.size, statusLabel, softwareLabel].filter(Boolean).join(", ")}`}
       >
         <span className={styles.agentIcon} aria-hidden>
           <Bot size={17} />
@@ -365,9 +420,14 @@ function AgentRow({
           <small>
             {agent.typeLabel}
             {agent.model ? ` · ${agent.model}` : ""}
-            {/* The linked pair (ATT-11); its size sits in the resources column. */}
             {pair ? <span data-testid="agent-computer-pair"> · {[pair.relation, pair.placement].filter(Boolean).join(" · ")}</span> : null}
+            <span aria-hidden="true"> · {destinationLabel}</span>
           </small>
+          {software && softwareLabel ? (
+            <span className={styles.agentSoftware} data-badge={software.badge} data-testid="agent-software-tag" title={softwareTitle(software, agent.typeLabel)}>
+              {softwareLabel}
+            </span>
+          ) : null}
         </span>
         <span className={styles.agentResources}>
           {pair?.size ?? (typeof agent.cpu === "number"

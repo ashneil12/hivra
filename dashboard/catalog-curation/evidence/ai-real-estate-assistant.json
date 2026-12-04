@@ -1,0 +1,142 @@
+{
+  "slug": "ai-real-estate-assistant",
+  "checkedAt": "2026-12-03T02:18:01.307Z",
+  "gitSha": "c9c4916c19f0567f7cc3f1bcc4f71c85af940311",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "AleksNeStu/ai-real-estate-assistant is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "AleksNeStu/ai-real-estate-assistant",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/aleksnestu/ai-real-estate-assistant/frontend:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/aleksnestu/ai-real-estate-assistant/frontend:latest",
+        "digest": "sha256:d167bb4023559339ed20ba111620ae673a3262e4baf9d6ed5664cb4c9e250d90",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.7s",
+      "evidence": {
+        "container": "hivra-verify-ai-real-estate-assistant-n5izo6",
+        "hostPort": 4083,
+        "image": "ghcr.io/aleksnestu/ai-real-estate-assistant/frontend:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-ai-real-estate-assistant-n5izo6",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4083:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-ai-real-estate-assistant-n5izo6-data:/data",
+          "ghcr.io/aleksnestu/ai-real-estate-assistant/frontend:latest"
+        ],
+        "pullStdout": "ull complete\n1dc6fd1f4516: Pull complete\n41077c84f34a: Pull complete\n4b773e215be1: Pull complete\ne67c1282dc08: Pull complete\n5645a9eb5814: Pull complete\n743c51821425: Pull complete\n83c383b3d2ed: Pull complete\nde10e0f5c35f: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:d167bb4023559339ed20ba111620ae673a3262e4baf9d6ed5664cb4c9e250d90\nStatus: Downloaded newer image for ghcr.io/aleksnestu/ai-real-estate-assistant/frontend:latest\nghcr.io/aleksnestu/ai-real-estate-assistant/frontend:latest\n",
+        "runStdout": "16211eef5e10b1bf19152f81367b8fa09b39c87e69d5b319ed7fb460e8a28581",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.7,
+          "attempts": 2
+        },
+        "memUsage": "84.81MiB / 7.747GiB",
+        "memBytes": 88929731
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-ai-real-estate-assistant-n5izo6",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 307 / -> 200 /en",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 58493,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 307,
+            "location": "/en"
+          },
+          {
+            "hop": 2,
+            "path": "/en",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/en",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, maximum-scale=5\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/1q-6grvnrce0l.css\" data-precedence=\"next\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/0squal0hsl4s0.css\" data-precedence=\"next\"/><link rel=\"preload\" as=\"script\" fetchPriority=\"low\" href=\"/_next/sta",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_next/static/chunks/1_3hshrvibse6.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 307,
+          "bodyHead": "/en/login"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 84.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 88929731,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -196,14 +196,40 @@ export async function orchestrateColdRestore(
   // since they got flattened to PROXMOX_* in the first pass) and throw
   // "no matching environment overrides". So just let restoreInstance handle
   // env resolution natively.
+  let routingAppliedBeforeActive = false;
   const restoreResult = await restoreInstance(supabase, instance.id, {
     destinationHostSlug: targetSlug,
     destinationVmid,
     destinationIp,
     destinationGateway: gateway,
+    gatewayHost: instance.gateway_host ?? null,
     templateVmid,
     targetDiskGb: diskGb,
     cpuLimit: cpu,
+    ramLimitMb: ramMb,
+    beforeActiveTransition: async ({ newPveHost: restoredHost, newIpv4: restoredIp }) => {
+      if (!instance.gateway_host || !restoredIp || !restoredHost) return;
+      const routing = await applyRestoreRouting({
+        instanceId: instance.id,
+        gatewayHost: instance.gateway_host,
+        newPrivateIp: restoredIp,
+        newHostSlug: restoredHost,
+        oldHostSlug: instance.proxmox_node ?? null,
+      });
+      routingAppliedBeforeActive = true;
+      log.info("post-restore routing applied before active transition", {
+        source: "cold-storage-restore-orchestrator",
+        instanceId: instance.id,
+        gatewayHost: instance.gateway_host,
+        newHostSlug: restoredHost,
+        oldHostSlug: instance.proxmox_node ?? null,
+        healthPending: false,
+        hostCaddyOk: routing.hostCaddy.ok,
+        cloudflareOk: routing.cloudflareDns.ok,
+        cloudflareOutcome: routing.cloudflareDns.outcome,
+        oldHostCleanupOk: routing.oldHostCaddyCleanup.ok,
+      });
+    },
   });
 
   // health_pending is NOT a failure: the data restored and the VM is live, the
@@ -228,7 +254,7 @@ export async function orchestrateColdRestore(
   // disk and the row is `active` (or parked health_pending), but the user's
   // URL may 502 until ops reruns. We log every leg so the failure mode is
   // observable.
-  if (instance.gateway_host && newIpv4 && newPveHost) {
+  if (!routingAppliedBeforeActive && instance.gateway_host && newIpv4 && newPveHost) {
     const routing = await applyRestoreRouting({
       instanceId: instance.id,
       gatewayHost: instance.gateway_host,

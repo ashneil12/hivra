@@ -56,7 +56,7 @@ describe("posthog-client init-safe wrappers", () => {
     expect(posthog.identify).not.toHaveBeenCalled();
     expect(posthog.reset).not.toHaveBeenCalled();
 
-    mod.flushPostHogQueue();
+    mod.flushPostHogQueue(posthog as never);
 
     expect(posthog.capture.mock.calls).toEqual([
       ["first", { n: 1 }],
@@ -77,7 +77,7 @@ describe("posthog-client init-safe wrappers", () => {
 
   it("identifyUserClient identifies when the current distinct_id differs", async () => {
     const { posthog, mod } = await load();
-    mod.flushPostHogQueue();
+    mod.flushPostHogQueue(posthog as never);
     posthog.get_distinct_id.mockReturnValue("anon-abc");
 
     mod.identifyUserClient("user_clerk_1", { email: "a@b.c" });
@@ -88,7 +88,7 @@ describe("posthog-client init-safe wrappers", () => {
 
   it("identifyUserClient no-ops when posthog already carries the same user id", async () => {
     const { posthog, mod } = await load();
-    mod.flushPostHogQueue();
+    mod.flushPostHogQueue(posthog as never);
     posthog.get_distinct_id.mockReturnValue("user_clerk_1");
 
     mod.identifyUserClient("user_clerk_1", { email: "a@b.c" });
@@ -103,14 +103,14 @@ describe("posthog-client init-safe wrappers", () => {
     posthog.get_distinct_id.mockReturnValue("user_clerk_1");
 
     mod.identifyUserClient("user_clerk_1");
-    mod.flushPostHogQueue();
+    mod.flushPostHogQueue(posthog as never);
 
     expect(posthog.identify).not.toHaveBeenCalled();
   });
 
   it("resetIfIdentifiedClient never resets an anonymous visitor", async () => {
     const { posthog, mod } = await load();
-    mod.flushPostHogQueue();
+    mod.flushPostHogQueue(posthog as never);
     posthog._isIdentified.mockReturnValue(false);
 
     mod.resetIfIdentifiedClient();
@@ -120,7 +120,7 @@ describe("posthog-client init-safe wrappers", () => {
 
   it("resetIfIdentifiedClient resets a genuinely signed-out (identified) visitor", async () => {
     const { posthog, mod } = await load();
-    mod.flushPostHogQueue();
+    mod.flushPostHogQueue(posthog as never);
     posthog._isIdentified.mockReturnValue(true);
 
     mod.resetIfIdentifiedClient();
@@ -130,7 +130,7 @@ describe("posthog-client init-safe wrappers", () => {
 
   it("fails safe (no reset) when identity state cannot be determined", async () => {
     const { posthog, mod } = await load();
-    mod.flushPostHogQueue();
+    mod.flushPostHogQueue(posthog as never);
     // Simulate a client with no introspection surface at all.
     (posthog as unknown as Record<string, unknown>)._isIdentified = undefined;
     (posthog as unknown as Record<string, unknown>).get_distinct_id = undefined;
@@ -143,7 +143,7 @@ describe("posthog-client init-safe wrappers", () => {
   it("passes calls straight through after the queue has flushed", async () => {
     const { posthog, mod } = await load();
 
-    mod.flushPostHogQueue();
+    mod.flushPostHogQueue(posthog as never);
     mod.captureClient("after_init", { ok: true });
 
     expect(posthog.capture).toHaveBeenCalledTimes(1);
@@ -153,6 +153,7 @@ describe("posthog-client init-safe wrappers", () => {
   it("treats posthog.__loaded === true as ready even without an explicit flush", async () => {
     const { posthog, mod } = await load();
     posthog.__loaded = true;
+    mod.setLoadedPostHog(posthog as never);
 
     expect(mod.isPostHogReady()).toBe(true);
     mod.captureClient("loaded_direct");
@@ -165,7 +166,7 @@ describe("posthog-client init-safe wrappers", () => {
     posthog.capture.mockImplementation(() => {
       throw new Error("posthog boom");
     });
-    mod.flushPostHogQueue();
+    mod.flushPostHogQueue(posthog as never);
 
     expect(() => mod.captureClient("explosive")).not.toThrow();
     expect(posthog.capture).toHaveBeenCalledTimes(1);
@@ -180,7 +181,7 @@ describe("posthog-client init-safe wrappers", () => {
     mod.captureClient("explodes");
     mod.captureClient("survives", { ok: true });
 
-    expect(() => mod.flushPostHogQueue()).not.toThrow();
+    expect(() => mod.flushPostHogQueue(posthog as never)).not.toThrow();
     expect(posthog.capture).toHaveBeenCalledTimes(2);
     expect(posthog.capture).toHaveBeenLastCalledWith("survives", { ok: true });
   });
@@ -194,7 +195,7 @@ describe("posthog-client init-safe wrappers", () => {
       mod.captureClient(`event_${i}`);
     }
 
-    mod.flushPostHogQueue();
+    mod.flushPostHogQueue(posthog as never);
 
     expect(posthog.capture).toHaveBeenCalledTimes(MAX);
     // The oldest 10 were dropped; the first surviving call is event_10.
@@ -206,8 +207,8 @@ describe("posthog-client init-safe wrappers", () => {
     const { posthog, mod } = await load();
 
     mod.captureClient("queued");
-    mod.flushPostHogQueue();
-    mod.flushPostHogQueue();
+    mod.flushPostHogQueue(posthog as never);
+    mod.flushPostHogQueue(posthog as never);
 
     expect(posthog.capture).toHaveBeenCalledTimes(1);
   });

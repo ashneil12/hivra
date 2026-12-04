@@ -1,4 +1,5 @@
 import "server-only";
+import { trimTrailingSlashes } from "@/lib/string-utils";
 
 import { createHash, randomUUID } from "node:crypto";
 import { finalizeEvent, generateSecretKey, getPublicKey, verifyEvent, type Event } from "nostr-tools";
@@ -6,6 +7,7 @@ import { z } from "zod";
 
 import { ssrfSafeFetch } from "@/lib/ssrf-safe-fetch";
 import { checkOutboundUrlSafety } from "@/lib/url-safety";
+import { discard } from "@/lib/hivra/agent-cli-meta";
 
 const MAX_RELAY_RESPONSE_BYTES = 64 * 1024;
 const RELAY_TIMEOUT_MS = 12_000;
@@ -159,10 +161,6 @@ function nip98Authorization(method: "GET" | "POST", url: string, privateKeyHex: 
   return `Nostr ${Buffer.from(JSON.stringify(event), "utf8").toString("base64")}`;
 }
 
-function discard(response: Response) {
-  void response.body?.cancel().catch(() => undefined);
-}
-
 async function boundedJson(response: Response, signal: AbortSignal): Promise<unknown> {
   if (!/^application\/json(?:\s*;|$)/i.test(response.headers.get("content-type") ?? "")) {
     discard(response);
@@ -241,7 +239,7 @@ export async function inspectBuzzRelay(rawRelay: string, fetcher?: Fetcher): Pro
     // NIP-11 list accidentally omits 98. Keep that compatibility exception
     // scoped to the official Block Buzz implementation; all other relays must
     // advertise the protocol they ask Hivra to sign.
-    const officialBuzz = parsed.data.software?.replace(/\/+$/, "").toLowerCase()
+    const officialBuzz = (parsed.data.software ? trimTrailingSlashes(parsed.data.software).toLowerCase() : "")
       === "https://github.com/block/buzz";
     if (!nips.has(42) || !nips.has(43) || (!nips.has(98) && !officialBuzz)) {
       throw new BuzzRelayError("relay_incompatible");

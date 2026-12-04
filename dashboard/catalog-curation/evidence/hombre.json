@@ -1,0 +1,138 @@
+{
+  "slug": "hombre",
+  "checkedAt": "2026-12-03T09:28:08.462Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "lovethatbrandx/hombre is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "lovethatbrandx/hombre",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/lovethatbrandx/hombre/hombre:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/lovethatbrandx/hombre/hombre:latest",
+        "digest": "sha256:22d12881db9bfa96429963aaa081e752c1fa587934e639d0b35487946eb2c9b6",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-hombre-4xx2d1",
+        "hostPort": 4397,
+        "image": "ghcr.io/lovethatbrandx/hombre/hombre:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-hombre-4xx2d1",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:4397:5000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-hombre-4xx2d1-env:/home/reposed/docker/honcho/.env",
+          "-v",
+          "hivra-verify-hombre-4xx2d1-honcho:/home/reposed/docker/honcho",
+          "ghcr.io/lovethatbrandx/hombre/hombre:latest"
+        ],
+        "pullStdout": "ing Checksum\nd3dc32f578eb: Download complete\n26c307b5e35a: Pull complete\nfa18dfb1257a: Pull complete\nb952fe9f6810: Pull complete\n6760bfe2ff00: Pull complete\n4f75db1d070b: Pull complete\nff128346ca3b: Pull complete\ne2bb0a7f3f15: Pull complete\nb20f685b0dbf: Pull complete\nd3dc32f578eb: Pull complete\nDigest: sha256:22d12881db9bfa96429963aaa081e752c1fa587934e639d0b35487946eb2c9b6\nStatus: Downloaded newer image for ghcr.io/lovethatbrandx/hombre/hombre:latest\nghcr.io/lovethatbrandx/hombre/hombre:latest\n",
+        "runStdout": "6ded05f50816833f7f228c05dfbd80ee21378afe894c261ddcaeac7261a92ac0",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "60.14MiB / 7.747GiB",
+        "memBytes": 63061361
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-hombre-4xx2d1",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 59591,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"UTF-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n  <title>Hombre</title>\n  <link rel=\"icon\" type=\"image/svg+xml\" href=\"/static/icon.svg\">\n  <link rel=\"stylesheet\" href=\"/static/style.css\">\n</head>\n<body>\n  <div class=\"layout\">\n    <aside class=\"sidebar\">\n      <div class=\"sidebar-logo\">\n        <img src=\"/stat",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/app.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "{\"detail\":\"Not Found\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 60.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 63061361,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

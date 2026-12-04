@@ -3,7 +3,7 @@ import type { ManagedVeniceWalletSummary } from "@/components/billing/ManagedVen
 import type { BrowserWalletProvider } from "@/lib/client/wallet-provider-errors";
 import { readJsonWithDiagnostics } from "@/lib/client/json-response-diagnostics";
 import { normalizeManagedVeniceTopUpAmount } from "@/lib/venice/managed-credit-topup";
-import posthog from "posthog-js";
+import { captureClient } from "@/lib/telemetry/posthog-client";
 
 /**
  * Pure formatters, validators, payload readers and feature-flag gates for the
@@ -48,7 +48,7 @@ export const CREDIT_TOP_UP_PACKAGES = [
 // analytics must never make billing controls fail closed.
 export function captureBillingEvent(event: string, properties: Record<string, unknown>) {
   try {
-    posthog.capture(event, properties);
+    captureClient(event, properties);
   } catch {
     // Best-effort instrumentation only.
   }
@@ -134,43 +134,28 @@ export function getBrowserWalletProvider(): EthereumProvider | null {
   if (typeof window === "undefined") return null;
   return (window as BrowserWalletWindow).ethereum ?? null;
 }
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value && typeof value === "object");
-}
+import {
+  isRecord,
+  apiPayloadError,
+  apiSuccessData,
+  interpolateCopy,
+  readWalletAccounts,
+  readChallengeData,
+} from "@/lib/format-shared";
+export {
+  isRecord,
+  apiPayloadError,
+  apiSuccessData,
+  interpolateCopy,
+  readWalletAccounts,
+  readChallengeData,
+};
 export async function readApiPayload(response: Response): Promise<Record<string, unknown> | null> {
   const payload = await readJsonWithDiagnostics(response, {
     source: "billing-page",
     route: "/dashboard/billing",
   });
   return isRecord(payload) ? payload : null;
-}
-export function apiPayloadError(payload: Record<string, unknown> | null, fallback: string) {
-  return typeof payload?.error === "string" ? payload.error : fallback;
-}
-export function apiSuccessData(payload: Record<string, unknown> | null): Record<string, unknown> | null {
-  if (payload?.success !== true || !isRecord(payload.data)) return null;
-  return payload.data;
-}
-export function interpolateCopy(template: string, values: Record<string, string>) {
-  return template.replace(/\{(\w+)\}/g, (_, key: string) => values[key] ?? `{${key}}`);
-}
-export function readWalletAccounts(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  return value.filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0);
-}
-export function readChallengeData(value: Record<string, unknown> | null) {
-  if (
-    !value ||
-    typeof value.challengeId !== "string" ||
-    typeof value.message !== "string"
-  ) {
-    return null;
-  }
-
-  return {
-    challengeId: value.challengeId,
-    message: value.message,
-  };
 }
 export function readVerifiedWallet(value: Record<string, unknown> | null): VerifiedWalletData | null {
   if (!value || !isRecord(value.wallet)) return null;
@@ -231,7 +216,7 @@ export function readCryptoTopUpIntent(value: Record<string, unknown> | null): Cr
 export function isFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
-export function isManagedVeniceDiscountRate(value: unknown): value is ManagedVeniceDashboardSummary["discount"]["rate"] {
+function isManagedVeniceDiscountRate(value: unknown): value is ManagedVeniceDashboardSummary["discount"]["rate"] {
   return (
     value === "launch_20" ||
     value === "standard_10" ||
@@ -239,7 +224,7 @@ export function isManagedVeniceDiscountRate(value: unknown): value is ManagedVen
     value === "none"
   );
 }
-export function readManagedVeniceKeySummary(value: unknown): ManagedVeniceKeySummary | null {
+function readManagedVeniceKeySummary(value: unknown): ManagedVeniceKeySummary | null {
   if (!isRecord(value)) return null;
   if (
     typeof value.id !== "string" ||
@@ -330,7 +315,4 @@ export function readManagedVeniceSummary(value: unknown): ManagedVeniceDashboard
 }
 export function usdToMicroUsd(amountUsd: number) {
   return Math.round(normalizeManagedVeniceTopUpAmount(amountUsd) * 1_000_000);
-}
-export function shortenAddress(address: string) {
-  return `${address.slice(0, 6)}...${address.slice(-4)}`;
 }

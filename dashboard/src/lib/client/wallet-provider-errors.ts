@@ -1,4 +1,4 @@
-import posthog from "posthog-js";
+import { captureExceptionClient } from "@/lib/telemetry/posthog-client";
 
 import { clientLog } from "@/lib/client/logger";
 import { toError } from "@/lib/clerk-runtime-errors";
@@ -116,7 +116,7 @@ export async function requestWalletProvider(
     };
 
     try {
-      posthog.captureException(error, metadata);
+      captureExceptionClient(error, metadata);
     } catch {
       // PostHog capture must not mask the wallet failure the UI is handling.
     }

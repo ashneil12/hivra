@@ -1,0 +1,136 @@
+{
+  "slug": "infinidysk",
+  "checkedAt": "2026-12-03T09:24:14.397Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "infinidysk/infinidysk is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "infinidysk/infinidysk",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/infinidysk/infinidysk-next:edge linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/infinidysk/infinidysk-next:edge",
+        "digest": "sha256:7f85fd43370f7cf90cc41a1859161bca1dacd8a1a14adc46b8a9c84d96c2d059",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0.1s",
+      "evidence": {
+        "container": "hivra-verify-infinidysk-60ebv5",
+        "hostPort": 4384,
+        "image": "ghcr.io/infinidysk/infinidysk-next:edge",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-infinidysk-60ebv5",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4384:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-infinidysk-60ebv5-config:/config",
+          "ghcr.io/infinidysk/infinidysk-next:edge"
+        ],
+        "pullStdout": "2c2ca81066: Verifying Checksum\n7f2c2ca81066: Download complete\n51916e1b827e: Verifying Checksum\n51916e1b827e: Download complete\n7f2c2ca81066: Pull complete\ncedc468d06b2: Pull complete\n1f1f68c08b64: Verifying Checksum\n1f1f68c08b64: Download complete\n1f1f68c08b64: Pull complete\n51916e1b827e: Pull complete\nDigest: sha256:7f85fd43370f7cf90cc41a1859161bca1dacd8a1a14adc46b8a9c84d96c2d059\nStatus: Downloaded newer image for ghcr.io/infinidysk/infinidysk-next:edge\nghcr.io/infinidysk/infinidysk-next:edge\n",
+        "runStdout": "ec6a983dd09030c75c929dacab6c18ff617e01dbe8062e35ef927961ed339678",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0.1,
+          "attempts": 1
+        },
+        "memUsage": "53.15MiB / 7.747GiB",
+        "memBytes": 55731814
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-infinidysk-60ebv5",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 57215,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/logo.svg\" />\n    <title>infinidysk</title>\n    <script type=\"module\" crossorigin src=\"/assets/index-CGtk37UJ.js\"></script>\n    <link rel=\"stylesheet\" crossorigin href=\"/assets/index-Ck__moPY.css\">\n  </he",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-CGtk37UJ.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 401,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 53.1MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 55731814,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -1,4 +1,5 @@
 /** @jest-environment jsdom */
+import { flushPostHogQueue } from "@/lib/telemetry/posthog-client";
 import '@testing-library/jest-dom';
 import { render, waitFor } from '@testing-library/react';
 
@@ -38,6 +39,7 @@ jest.mock('posthog-js', () => ({
 
 describe('OpsTelemetryProvider', () => {
   beforeEach(() => {
+    flushPostHogQueue(posthog as never);
     jest.clearAllMocks();
     sessionStorage.clear();
     delete (window as typeof window & { __hermesOpsTelemetryActive?: boolean }).__hermesOpsTelemetryActive;

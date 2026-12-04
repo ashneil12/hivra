@@ -1,0 +1,136 @@
+{
+  "slug": "nexdiary",
+  "checkedAt": "2026-12-01T07:33:22.473Z",
+  "gitSha": "e6edcb8e8af1a0636b535236295daae23b3ee0b3",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "DerKezorm/nexdiary is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "DerKezorm/nexdiary",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/derkezorm/nexdiary:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/derkezorm/nexdiary:latest",
+        "digest": "sha256:29dbea71afa6c91c907dda509e88914bf3cc4abb1aaf976dba0987c99c20f762",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2.1s",
+      "evidence": {
+        "container": "hivra-verify-nexdiary-gpwrea",
+        "hostPort": 3767,
+        "image": "ghcr.io/derkezorm/nexdiary:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-nexdiary-gpwrea",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3767:8000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-nexdiary-gpwrea-data:/data",
+          "ghcr.io/derkezorm/nexdiary:latest"
+        ],
+        "pullStdout": "401334bd: Download complete\n9cd718e552bf: Verifying Checksum\n9cd718e552bf: Download complete\n9cd718e552bf: Pull complete\n1668f7baab01: Pull complete\ndfc38352594e: Pull complete\ne3ee7e6dcd56: Pull complete\nab50b31ca562: Pull complete\ne753f523ddb9: Pull complete\n0fbf9f3f3cac: Pull complete\na4dd401334bd: Pull complete\nDigest: sha256:29dbea71afa6c91c907dda509e88914bf3cc4abb1aaf976dba0987c99c20f762\nStatus: Downloaded newer image for ghcr.io/derkezorm/nexdiary:latest\nghcr.io/derkezorm/nexdiary:latest\n",
+        "runStdout": "8b7cd0370f5a4f321f206a9d5309ec55bd6b1672cd8b8672c9c207f978243b60",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2.1,
+          "attempts": 2
+        },
+        "memUsage": "102MiB / 7.652GiB",
+        "memBytes": 106954752
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-nexdiary-gpwrea",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 51286,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"de\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <!--\n      ?v=2 since the new mark (0.12.0): browsers had kept the old icons, served without a cache header, and\n      kept showing them. A new address passes that entry by. Raise the number with a new mark, here, in the\n      manifest and in sw.js.\n    -->\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/logo.svg?v=2\" />\n ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/theme.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"detail\":\"Method Not Allowed\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 102.0MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 106954752,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

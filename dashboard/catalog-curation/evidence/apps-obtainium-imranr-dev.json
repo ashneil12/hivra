@@ -1,0 +1,136 @@
+{
+  "slug": "apps-obtainium-imranr-dev",
+  "checkedAt": "2026-12-03T01:48:10.004Z",
+  "gitSha": "c9c4916c19f0567f7cc3f1bcc4f71c85af940311",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "ImranR98/apps.obtainium.imranr.dev is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "ImranR98/apps.obtainium.imranr.dev",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/imranr98/apps.obtainium.imranr.dev:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/imranr98/apps.obtainium.imranr.dev:latest",
+        "digest": "sha256:209f5007f413b8a63668fb4428ae6de46dee553e874f7b5cec58eacb4805bdca",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 8s",
+      "evidence": {
+        "container": "hivra-verify-apps-obtainium-imranr-dev-hijwto",
+        "hostPort": 3973,
+        "image": "ghcr.io/imranr98/apps.obtainium.imranr.dev:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-apps-obtainium-imranr-dev-hijwto",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3973:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-apps-obtainium-imranr-dev-hijwto-data:/data",
+          "ghcr.io/imranr98/apps.obtainium.imranr.dev:latest"
+        ],
+        "pullStdout": " Verifying Checksum\n898eb45a30d7: Download complete\nae9428408b03: Verifying Checksum\nae9428408b03: Download complete\nae9428408b03: Pull complete\na40554055df0: Pull complete\nc6a02e53ae31: Pull complete\nea93ff28dcfc: Pull complete\n1464512030a0: Pull complete\n898eb45a30d7: Pull complete\nDigest: sha256:209f5007f413b8a63668fb4428ae6de46dee553e874f7b5cec58eacb4805bdca\nStatus: Downloaded newer image for ghcr.io/imranr98/apps.obtainium.imranr.dev:latest\nghcr.io/imranr98/apps.obtainium.imranr.dev:latest\n",
+        "runStdout": "74d0131475e1b4d63ca04bb87fe98876628100cc98230e8d48a07e42a84276f1",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 8,
+          "attempts": 4
+        },
+        "memUsage": "102.7MiB / 7.747GiB",
+        "memBytes": 107688755
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-apps-obtainium-imranr-dev-hijwto",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 56750,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html><html class=\"h-full\" lang=\"en\"><head><meta charset=\"UTF-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\"><title>Obtainium Apps</title><meta name=\"description\" content=\"Crowdsourced App Configurations for Obtainium\"><meta name=\"theme-color\" content=\"#6438B5\" media=\"(prefers-color-scheme: light)\"><meta name=\"theme-color\" content=\"#1A0E4A\" media=\"(prefers-color-",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_astro/Layout.DAMJKner.css",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!doctype html>\n<html lang=\"en\">\n\t<head>\n\t\t<meta charset=\"utf-8\">\n\t\t<title>404: Not Found</title>\n\t\t<style>\n\t\t\t:root {\n\t\t\t\t--gray-10: hsl(258, 7%, 10%);\n\t\t\t\t--gray-20: hsl(258, 7%, 20%);\n\t\t\t\t--gray-30: hsl(258, 7%, 30%);\n\t\t\t\t--gray-40: hsl(258, 7%, 40%);\n\t\t\t\t--gray-50: hsl(258, 7%, 50%);\n\t\t\t\t--gray-"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 102.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 107688755,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

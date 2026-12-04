@@ -1,0 +1,138 @@
+{
+  "slug": "rexarr",
+  "checkedAt": "2026-12-03T09:26:50.544Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "MoonlightLaboratory/rexarr is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "MoonlightLaboratory/rexarr",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/moonlightlaboratory/rexarr:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/moonlightlaboratory/rexarr:latest",
+        "digest": "sha256:8320776a9bf89cabb73cb565a5189d7d02e63b78d56552e091255e64be9380c9",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-rexarr-esm5a8",
+        "hostPort": 4391,
+        "image": "ghcr.io/moonlightlaboratory/rexarr:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-rexarr-esm5a8",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4391:3939",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-rexarr-esm5a8-config:/config",
+          "-v",
+          "hivra-verify-rexarr-esm5a8-media:/data/media",
+          "ghcr.io/moonlightlaboratory/rexarr:latest"
+        ],
+        "pullStdout": "8a0b2: Pull complete\n2dbe05a6d1fd: Pull complete\ncca846662e40: Pull complete\ne1237f91072c: Pull complete\n6442910ca66e: Pull complete\nf40f9aba896a: Pull complete\n43a98fe7a13f: Pull complete\ncb9036d7bbc2: Pull complete\ne90c8e6fdec7: Pull complete\n4858bcc9cb23: Pull complete\nfe46cefec2b5: Pull complete\nDigest: sha256:8320776a9bf89cabb73cb565a5189d7d02e63b78d56552e091255e64be9380c9\nStatus: Downloaded newer image for ghcr.io/moonlightlaboratory/rexarr:latest\nghcr.io/moonlightlaboratory/rexarr:latest\n",
+        "runStdout": "a7d27ed2c82e451d544ddb496013916098a0947b2c0dc5a3759d461192a5eb4a",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "50.25MiB / 7.747GiB",
+        "memBytes": 52690944
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-rexarr-esm5a8",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 58776,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <base href=\"/\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>Rexarr</title>\n    <link rel=\"preconnect\" href=\"https://fonts.googleapis.com\" />\n    <link rel=\"preconnect\" href=\"https://fonts.gstatic.com\" crossorigin />\n    <link href=\"https://fonts.googleapis.com/css2?family=Roboto:w",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-DxOD-ZTE.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 302,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 50.3MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 52690944,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

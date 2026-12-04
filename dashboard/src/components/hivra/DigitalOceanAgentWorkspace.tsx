@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, CalendarClock, Info, KeyRound, Loader2, Pause, Play, Unlink } from "lucide-react";
 
@@ -294,6 +295,13 @@ function DigitalOceanManage({
       <ManagePanel id="resources" selected={selected}>
         <ManageFixedSize size={size} reason={manage?.resize.cap.state === "unavailable" ? manage.resize.cap.reason : "DigitalOcean set this session's size when it was created, and it can't be changed."} />
       </ManagePanel>
+      {manage?.selfUpdate ? (
+        <ManagePanel id="updates" selected={selected}>
+          <div style={manageCard} data-testid="manage-self-update">
+            {manage.selfUpdate.lines.map((line) => <div key={line} style={manageMuted}>{line}</div>)}
+          </div>
+        </ManagePanel>
+      ) : null}
       <ManagePanel id="advanced" selected={selected}>
         <div style={{ display: "grid", gap: 20 }}>
           <div style={manageCard}>
@@ -402,7 +410,7 @@ export function DigitalOceanAgentWorkspace({
   if (!session) {
     return (
       <div role="status" style={{ padding: 24, display: "flex", gap: 8, alignItems: "center", color: "var(--text-muted)" }}>
-        <Loader2 size={16} aria-hidden /> Checking the DigitalOcean session…
+        <ThinkingOrb size={20} state="searching" /> Checking the DigitalOcean session…
       </div>
     );
   }

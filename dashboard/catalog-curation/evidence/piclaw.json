@@ -1,0 +1,136 @@
+{
+  "slug": "piclaw",
+  "checkedAt": "2026-12-01T03:06:04.523Z",
+  "gitSha": "2eb6a0dfe6d7efaa9f94f56a195bb70dc7485b02",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "rcarmo/piclaw is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "rcarmo/piclaw",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/rcarmo/piclaw:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/rcarmo/piclaw:latest",
+        "digest": "sha256:2106ba6e7421053095e7092d81adabf962e5b5336be61fffe916569fc03e6d57",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 6s",
+      "evidence": {
+        "container": "hivra-verify-piclaw-fa33dh",
+        "hostPort": 3274,
+        "image": "ghcr.io/rcarmo/piclaw:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-piclaw-fa33dh",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3274:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-piclaw-fa33dh-home:/config",
+          "-v",
+          "hivra-verify-piclaw-fa33dh-workspace:/workspace",
+          "ghcr.io/rcarmo/piclaw:latest"
+        ],
+        "pullStdout": "cksum\nd008289aea38: Download complete\n2ad6f6dc9031: Verifying Checksum\n2ad6f6dc9031: Download complete\n2ad6f6dc9031: Pull complete\n35935e33195f: Pull complete\nd008289aea38: Pull complete\n39495e5d8178: Pull complete\n9fd2eec16224: Pull complete\n0ddfa3044a66: Pull complete\ncee1c6f1c0ed: Pull complete\nd9cd89267215: Pull complete\nDigest: sha256:2106ba6e7421053095e7092d81adabf962e5b5336be61fffe916569fc03e6d57\nStatus: Downloaded newer image for ghcr.io/rcarmo/piclaw:latest\nghcr.io/rcarmo/piclaw:latest\n",
+        "runStdout": "ecd17e6327bf095a0def1cd3e297f739177ea74c504a4cb5a89c8b4055d7e683",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 6,
+          "attempts": 4
+        },
+        "memUsage": "238.6MiB / 7.652GiB",
+        "memBytes": 250190234
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-piclaw-fa33dh",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 61327,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<!--\n  index.html – Main web UI shell for PiClaw.\n\n  Single-page app entry point that loads the Preact-based timeline,\n  compose box, workspace explorer, and status components. Also loads\n  vendor libraries (marked, KaTeX, Mermaid) for markdown rendering.\n\n  Served by: channels/web/http/static.ts at the root URL.\n  Auth: This page is only served to authenticated us",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/common/js/marked.min.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "{\"error\":\"Not found\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 238.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 250190234,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

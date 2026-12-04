@@ -13,6 +13,7 @@ import {
   resolveInstanceResourceTier,
   selectAvailableProxmoxProvisionTarget,
 } from "../instance-service";
+import * as entitlement from "@/lib/billing/instance-entitlement";
 import { clerkClient } from "@clerk/nextjs/server";
 import { supabaseAdmin } from "@/lib/supabase";
 import { posthogClient } from "@/lib/posthog";
@@ -36,17 +37,38 @@ import { resolveCodexDeploymentSecret } from "@/lib/codex-oauth";
 import { fetchFirstReachableGatewayResponse } from "@/lib/agent-gateway";
 import { createManagedVeniceProxyKey } from "@/lib/venice/proxy-keys";
 import { SLOT_FREEING_LIFECYCLE_IN_LIST } from "@/lib/instance-lifecycle";
+import { PAYMENT_GRACE_HOURS } from "@/lib/subscription/plans";
 
 jest.mock("@clerk/nextjs/server", () => ({
   clerkClient: jest.fn(),
 }));
 
-jest.mock("@/lib/supabase", () => ({
-  supabaseAdmin: {
-    from: jest.fn(),
-    storage: { from: jest.fn() },
-  },
-}));
+jest.mock("@/lib/supabase", () => {
+  let insertCounter = 0;
+  const supabaseAdmin: Record<string, unknown> = { from: jest.fn() };
+  // The production write is the durable RPC, but these older table fixtures
+  // encode their pre/post-provision reads by hermes_instances lookup ordinal.
+  // Drive the RPC payload through the fixture's insert builder so that ordinal
+  // sequence remains explicit while the assertions are migrated to RPC shape.
+  supabaseAdmin.rpc = jest.fn(async (name: string, args: Record<string, unknown>) => {
+    if (name === "insert_hermes_instance") {
+      insertCounter += 1;
+      const row = (args?.p_row ?? {}) as Record<string, unknown>;
+      const table = (supabaseAdmin.from as jest.Mock)("hermes_instances") as Record<string, jest.Mock> | undefined;
+      if (table?.insert) {
+        const inserted = table.insert(row);
+        const selected = inserted?.select ? inserted.select() : inserted;
+        const single = selected?.single ? await selected.single() : null;
+        if (single) return single;
+      }
+      return { data: { id: row.id ?? `inst_inserted_${insertCounter}`, ...row }, error: null };
+    }
+    if (name === "move_hermes_instance_placement") return { data: true, error: null };
+    return { data: null, error: null };
+  });
+  supabaseAdmin.storage = { from: jest.fn() };
+  return { supabaseAdmin };
+});
 
 jest.mock("@/lib/logger", () => require("@/test-utils").createLoggerMock());
 
@@ -207,9 +229,13 @@ jest.mock("@/lib/venice/managed-endpoints", () => ({
   ),
 }));
 
-jest.mock("@/lib/instance-record", () => ({
-  buildInstanceInsertPayload: jest.fn((payload: Record<string, unknown>) => payload),
-}));
+jest.mock("@/lib/instance-record", () => {
+  const actual = jest.requireActual<typeof import("@/lib/instance-record")>("@/lib/instance-record");
+  return {
+    ...actual,
+    buildInstanceInsertPayload: jest.fn(actual.buildInstanceInsertPayload),
+  };
+});
 
 jest.mock("@/lib/instance-settings", () => ({
   buildStoredInstanceConfig: jest.fn(() => ({})),
@@ -364,6 +390,31 @@ function emptyHivraAgentsQuery() {
   return query;
 }
 
+function emptyHolderAdmissionsQuery() {
+  const query: Record<string, unknown> = {
+    select: jest.fn(() => query),
+    in: jest.fn(() => query),
+    eq: jest.fn(() => query),
+    maybeSingle: jest.fn(async () => ({ data: null, error: null })),
+    then: (resolve: (value: { data: unknown[]; error: null }) => unknown, reject?: (reason: unknown) => unknown) =>
+      Promise.resolve({ data: [], error: null }).then(resolve, reject),
+  };
+  return query;
+}
+
+function holderAdmissionsRowsQuery(rows: Array<Record<string, unknown>>, preferenceRow: Record<string, unknown> | null = rows[0] ?? null) {
+  const query: Record<string, unknown> = {
+    select: jest.fn(() => query),
+    in: jest.fn(() => query),
+    eq: jest.fn(() => query),
+    maybeSingle: jest.fn(async () => ({ data: preferenceRow, error: null })),
+    then: (resolve: (value: { data: unknown[]; error: null }) => unknown, reject?: (reason: unknown) => unknown) =>
+      Promise.resolve({ data: rows, error: null }).then(resolve, reject),
+  };
+  return query;
+}
+
+
 // hivra_agents allocation query that resolves to `rows` however the chain
 // filters it (the mock does not apply the filters; assert them instead).
 function hivraAllocationRowsQuery(rows: Array<Record<string, unknown>>) {
@@ -470,10 +521,10 @@ describe("isFreeTierKey", () => {
 });
 
 describe("isSingleInstanceBaseTierKey", () => {
-  it("limits Free and token-base tiers to one active base instance", () => {
+  it("limits Free tiers to one active base instance (the Starter tier is gone)", () => {
     expect(isSingleInstanceBaseTierKey("free")).toBe(true);
     expect(isSingleInstanceBaseTierKey("credit_base")).toBe(true);
-    expect(isSingleInstanceBaseTierKey("token_base")).toBe(true);
+    expect(isSingleInstanceBaseTierKey("token_base")).toBe(false);
     expect(isSingleInstanceBaseTierKey("operator")).toBe(false);
   });
 });
@@ -1013,6 +1064,7 @@ describe("InstanceService.createInstance free-tier guard", () => {
         return freeGuardQuery;
       }
       if (tableName === "proxmox_hosts") return proxmoxHostsRegistry();
+      if (tableName === "holder_admissions") return emptyHolderAdmissionsQuery();
       throw new Error(`Unexpected table lookup: ${tableName}`);
     });
 
@@ -1066,6 +1118,51 @@ describe("InstanceService.createInstance free-tier guard", () => {
       message: "Active subscription required. Choose a plan to start deploying agents.",
     });
     if (!result.success) expect(result.message).not.toMatch(/token|hermesos|hold/i);
+    expect(provisionProxmoxInstance).not.toHaveBeenCalled();
+  });
+
+  it("tells a paid plan whose payment failed past grace that it is on hold, not to choose a plan", async () => {
+    const emptyQuery: Record<string, unknown> = {};
+    for (const method of ["select", "eq", "in", "order", "limit", "not", "is"]) {
+      emptyQuery[method] = jest.fn().mockReturnThis();
+    }
+    emptyQuery.maybeSingle = jest.fn().mockResolvedValue({ data: null, error: null });
+    emptyQuery.then = (resolve: (value: unknown) => unknown) => resolve({ data: [], error: null });
+    const lapsedSubscription = {
+      select: jest.fn().mockReturnThis(),
+      eq: jest.fn().mockReturnThis(),
+      maybeSingle: jest.fn().mockResolvedValue({
+        data: {
+          plan: "operator",
+          status: "past_due",
+          instance_limit: 3,
+          total_cpu_budget: 2,
+          total_ram_budget: 4096,
+          grace_period_ends_at: "2020-01-01T00:00:00.000Z",
+          stripe_subscription_id: "sub_live_lapsed",
+        },
+        error: null,
+      }),
+    };
+    (supabaseAdmin!.from as jest.Mock).mockImplementation((tableName: string) =>
+      tableName === "hermes_subscriptions" ? lapsedSubscription : emptyQuery
+    );
+
+    const result = await InstanceService.createInstance(
+      "user_lapsed_past_grace",
+      CreateInstanceSchema.parse({
+        name: "Lapsed Agent",
+        provider: "openrouter",
+        apiKey: "sk-or-test",
+      })
+    );
+
+    expect(result).toEqual({
+      success: false,
+      status: 403,
+      message:
+        "Your plan is on hold because a payment didn't go through. Update your payment in Billing to launch a computer.",
+    });
     expect(provisionProxmoxInstance).not.toHaveBeenCalled();
   });
 
@@ -1154,6 +1251,10 @@ describe("InstanceService.createInstance free-tier guard", () => {
         message: expect.stringMatching(/payment/i),
       })
     );
+    // The grace window is named, not left as "the grace period".
+    if (!result.success) {
+      expect(result.message).toContain(`${PAYMENT_GRACE_HOURS} hours after the first failed payment`);
+    }
     expect(provisionProxmoxInstance).not.toHaveBeenCalled();
   });
 
@@ -1249,6 +1350,7 @@ describe("InstanceService.createInstance free-tier guard", () => {
         if (hermesInstancesCall === 5) return updateQuery;
       }
       if (tableName === "proxmox_hosts") return proxmoxHostsRegistry();
+      if (tableName === "holder_admissions") return emptyHolderAdmissionsQuery();
       throw new Error(`Unexpected table lookup: ${tableName}`);
     });
 
@@ -1349,6 +1451,7 @@ describe("InstanceService.createInstance free-tier guard", () => {
         if (hermesInstancesCall === 3) return insertQuery;
       }
       if (tableName === "proxmox_hosts") return proxmoxHostsRegistry();
+      if (tableName === "holder_admissions") return emptyHolderAdmissionsQuery();
       throw new Error(`Unexpected table lookup: ${tableName}`);
     });
 
@@ -1458,6 +1561,7 @@ describe("InstanceService.createInstance free-tier guard", () => {
         if (hermesInstancesCall === 4) return updateQuery;
       }
       if (tableName === "proxmox_hosts") return proxmoxHostsRegistry();
+      if (tableName === "holder_admissions") return emptyHolderAdmissionsQuery();
       throw new Error(`Unexpected table lookup: ${tableName}`);
     });
 
@@ -1591,6 +1695,7 @@ describe("InstanceService.createInstance free-tier guard", () => {
         if (hermesInstancesCall === 4) return updateQuery;
       }
       if (tableName === "proxmox_hosts") return proxmoxHostsRegistry();
+      if (tableName === "holder_admissions") return emptyHolderAdmissionsQuery();
       throw new Error(`Unexpected table lookup: ${tableName}`);
     });
 
@@ -1719,6 +1824,7 @@ describe("InstanceService.createInstance free-tier guard", () => {
         if (hermesInstancesCall === 4) return updateQuery;
       }
       if (tableName === "proxmox_hosts") return proxmoxHostsRegistry();
+      if (tableName === "holder_admissions") return emptyHolderAdmissionsQuery();
       throw new Error(`Unexpected table lookup: ${tableName}`);
     });
 
@@ -1825,6 +1931,7 @@ describe("InstanceService.createInstance free-tier guard", () => {
         if (hermesInstancesCall === 4) return updateQuery;
       }
       if (tableName === "proxmox_hosts") return proxmoxHostsRegistry();
+      if (tableName === "holder_admissions") return emptyHolderAdmissionsQuery();
       throw new Error(`Unexpected table lookup: ${tableName}`);
     });
 
@@ -1925,6 +2032,7 @@ describe("InstanceService.createInstance free-tier guard", () => {
         if (hermesInstancesCall === 4) return updateQuery;
       }
       if (tableName === "proxmox_hosts") return proxmoxHostsRegistry();
+      if (tableName === "holder_admissions") return emptyHolderAdmissionsQuery();
       throw new Error(`Unexpected table lookup: ${tableName}`);
     });
 
@@ -1950,69 +2058,6 @@ describe("InstanceService.createInstance free-tier guard", () => {
         })
       );
     }
-  });
-
-  it("rejects a second token-base provision before any backend call", async () => {
-    const subscriptionQuery = {
-      select: jest.fn().mockReturnThis(),
-      eq: jest.fn().mockReturnThis(),
-      maybeSingle: jest.fn().mockResolvedValue({
-        data: {
-          plan: "token_base",
-          status: "active",
-          instance_limit: 1,
-          total_cpu_budget: 0.5,
-          total_ram_budget: 1024,
-        },
-      }),
-    };
-
-    const baseGuardQuery = {
-      select: jest.fn().mockReturnThis(),
-      eq: jest.fn().mockReturnThis(),
-      or: jest.fn().mockReturnThis(),
-      not: jest.fn().mockReturnThis(),
-      neq: jest.fn().mockReturnThis(),
-      limit: jest.fn(async () => ({
-        data: [{ id: "inst_existing_token_base" }],
-        error: null,
-      })),
-    };
-
-    let hermesInstancesCall = 0;
-    const proxmoxHostsRegistry = createEmptyProxmoxHostsRegistry();
-    (supabaseAdmin!.from as jest.Mock).mockImplementation((tableName: string) => {
-      if (tableName === "hermes_subscriptions") return subscriptionQuery;
-      if (tableName === "hermes_instances") {
-        hermesInstancesCall += 1;
-        return baseGuardQuery;
-      }
-      if (tableName === "proxmox_hosts") return proxmoxHostsRegistry();
-      throw new Error(`Unexpected table lookup: ${tableName}`);
-    });
-
-    const result = await InstanceService.createInstance(
-      "user_token",
-      CreateInstanceSchema.parse({
-        name: "Token Agent",
-        provider: "openrouter",
-        apiKey: "sk-or-test",
-      })
-    );
-
-    expect(result).toEqual(
-      expect.objectContaining({
-        success: false,
-        status: 403,
-        message: expect.stringMatching(/one active base-tier agent/i),
-        error: expect.objectContaining({
-          code: "FREE_INSTANCE_LIMIT_REACHED",
-          existingInstanceId: "inst_existing_token_base",
-        }),
-      })
-    );
-    expect(hermesInstancesCall).toBe(1);
-    expect(provisionProxmoxInstance).not.toHaveBeenCalled();
   });
 
   it("falls through to the next Proxmox target when the primary target VMID range is full", async () => {
@@ -2116,6 +2161,7 @@ describe("InstanceService.createInstance free-tier guard", () => {
         if (hermesInstancesCall === 4) return updateQuery;
       }
       if (tableName === "proxmox_hosts") return proxmoxHostsRegistry();
+      if (tableName === "holder_admissions") return emptyHolderAdmissionsQuery();
       throw new Error(`Unexpected table lookup: ${tableName}`);
     });
 
@@ -2257,6 +2303,7 @@ describe("InstanceService.createInstance free-tier guard", () => {
         if (hermesInstancesCall === 4) return updateQuery;
       }
       if (tableName === "proxmox_hosts") return proxmoxHostsRegistry();
+      if (tableName === "holder_admissions") return emptyHolderAdmissionsQuery();
       throw new Error(`Unexpected table lookup: ${tableName}`);
     });
 
@@ -2408,6 +2455,7 @@ describe("InstanceService.createInstance free-tier guard", () => {
         if (hermesInstancesCall === 4) return updateQuery;
       }
       if (tableName === "proxmox_hosts") return proxmoxHostsRegistry();
+      if (tableName === "holder_admissions") return emptyHolderAdmissionsQuery();
       throw new Error(`Unexpected table lookup: ${tableName}`);
     });
 
@@ -2530,6 +2578,7 @@ describe("InstanceService.createInstance free-tier guard", () => {
         if (hermesInstancesCall === 4) return rollbackQuery;
       }
       if (tableName === "proxmox_hosts") return proxmoxHostsRegistry();
+      if (tableName === "holder_admissions") return emptyHolderAdmissionsQuery();
       throw new Error(`Unexpected table lookup: ${tableName}`);
     });
 
@@ -2623,6 +2672,7 @@ describe("InstanceService.createInstance free-tier guard", () => {
         if (hermesInstancesCall === 4) return rollbackQuery;
       }
       if (tableName === "proxmox_hosts") return proxmoxHostsRegistry();
+      if (tableName === "holder_admissions") return emptyHolderAdmissionsQuery();
       throw new Error(`Unexpected table lookup: ${tableName}`);
     });
 
@@ -2735,6 +2785,7 @@ describe("InstanceService.createInstance free-tier guard", () => {
         if (hermesInstancesCall === 4) return deleteQuery;
       }
       if (tableName === "proxmox_hosts") return proxmoxHostsRegistry();
+      if (tableName === "holder_admissions") return emptyHolderAdmissionsQuery();
       throw new Error(`Unexpected table lookup: ${tableName}`);
     });
 
@@ -2877,6 +2928,7 @@ describe("InstanceService.createInstance free-tier guard", () => {
         if (hermesInstancesCall === 4) return deleteQuery;
       }
       if (tableName === "proxmox_hosts") return proxmoxHostsRegistry();
+      if (tableName === "holder_admissions") return emptyHolderAdmissionsQuery();
       throw new Error(`Unexpected table lookup: ${tableName}`);
     });
 
@@ -3007,6 +3059,7 @@ describe("InstanceService.createInstance free-tier guard", () => {
         if (hermesInstancesCall === 4) return deleteQuery;
       }
       if (tableName === "proxmox_hosts") return proxmoxHostsRegistry();
+      if (tableName === "holder_admissions") return emptyHolderAdmissionsQuery();
       throw new Error(`Unexpected table lookup: ${tableName}`);
     });
 
@@ -3129,6 +3182,7 @@ describe("InstanceService.createInstance free-tier guard", () => {
         if (hermesInstancesCall === 4) return deleteQuery;
       }
       if (tableName === "proxmox_hosts") return proxmoxHostsRegistry();
+      if (tableName === "holder_admissions") return emptyHolderAdmissionsQuery();
       throw new Error(`Unexpected table lookup: ${tableName}`);
     });
 
@@ -3236,6 +3290,7 @@ describe("InstanceService.createInstance free-tier guard", () => {
           if (hermesInstancesCall === 4) return deleteQuery;
         }
         if (tableName === "proxmox_hosts") return proxmoxHostsRegistry();
+        if (tableName === "holder_admissions") return emptyHolderAdmissionsQuery();
         throw new Error(`Unexpected table lookup: ${tableName}`);
       });
 
@@ -3341,6 +3396,7 @@ describe("InstanceService.createInstance free-tier guard", () => {
         if (hermesInstancesCall === 4) return deleteQuery;
       }
       if (tableName === "proxmox_hosts") return proxmoxHostsRegistry();
+      if (tableName === "holder_admissions") return emptyHolderAdmissionsQuery();
       throw new Error(`Unexpected table lookup: ${tableName}`);
     });
 
@@ -3448,13 +3504,11 @@ describe("InstanceService.createInstance free-tier guard", () => {
     // Allocation query: fixturenodea has zero allocated, fixturenodea already runs a
     // big agent (8 vCPU / 49 GB). Both hosts can still fit a 4 GB
     // request, but fixturenodea has more free RAM, so worst-fit picks fixturenodea.
-    let allocInCalls = 0;
     const allocationQuery: Record<string, unknown> = {
       select: jest.fn().mockReturnThis(),
     };
-    allocationQuery.in = jest.fn(() => {
-      allocInCalls += 1;
-      if (allocInCalls === 1) return allocationQuery;
+    allocationQuery.in = jest.fn().mockReturnThis();
+    allocationQuery.or = jest.fn(() => {
       return Promise.resolve({
         data: [
           {
@@ -3522,6 +3576,7 @@ describe("InstanceService.createInstance free-tier guard", () => {
         if (hermesInstancesCall === 5) return updateQuery;
       }
       if (tableName === "hivra_agents") return emptyHivraAgentsQuery();
+      if (tableName === "holder_admissions") return emptyHolderAdmissionsQuery();
       throw new Error(`Unexpected table lookup: ${tableName}`);
     });
 
@@ -3618,13 +3673,11 @@ describe("InstanceService.createInstance free-tier guard", () => {
       }),
     };
 
-    let allocationInCalls = 0;
     const legacyAllocationQuery: Record<string, unknown> = {
       select: jest.fn().mockReturnThis(),
     };
-    legacyAllocationQuery.in = jest.fn(() => {
-      allocationInCalls += 1;
-      if (allocationInCalls === 1) return legacyAllocationQuery;
+    legacyAllocationQuery.in = jest.fn().mockReturnThis();
+    legacyAllocationQuery.or = jest.fn(() => {
       return Promise.resolve({ data: [], error: null });
     });
 
@@ -3643,6 +3696,7 @@ describe("InstanceService.createInstance free-tier guard", () => {
         if (tableName === "proxmox_hosts") return proxmoxHostsQuery;
         if (tableName === "hermes_instances") return legacyAllocationQuery;
         if (tableName === "hivra_agents") return hivraAllocationQuery;
+        if (tableName === "holder_admissions") return emptyHolderAdmissionsQuery();
         throw new Error(`Unexpected table lookup: ${tableName}`);
       }),
     } as unknown as typeof supabaseAdmin;
@@ -3664,7 +3718,264 @@ describe("InstanceService.createInstance free-tier guard", () => {
         env: expect.objectContaining({ PROXMOX_NODE: "fixturenode2" }),
       })
     );
-    expect(hivraAllocationQuery.select).toHaveBeenCalledWith("proxmox_host, cpu, ram, status, vmid");
+    expect(hivraAllocationQuery.select).toHaveBeenCalledWith("proxmox_host, user_id, cpu, ram, status, vmid, sleep_state, seat_funding");
+  });
+
+  it("charges admitted holder reservation remainders against their reserved host", async () => {
+    delete process.env.HERMES_PROXMOX_TARGETS;
+    delete process.env.HERMES_PROXMOX_TARGET;
+    process.env.HERMES_PROXMOX_MAX_TENANT_INSTANCES = "0";
+
+    const host = (id: string) => ({
+      id,
+      status: "active",
+      env_prefix: null,
+      total_cpu: 12,
+      total_ram_mb: 65536,
+      reserved_cpu: 2,
+      reserved_ram_mb: 4096,
+      wake_headroom_ram_mb: 8192,
+      max_tenant_instances: null,
+      thinpool_size_gb: null,
+      thinpool_overcommit_ratio: null,
+    });
+    const proxmoxHostsQuery = {
+      select: jest.fn().mockResolvedValue({ data: [host("fixturenode1"), host("fixturenode2")], error: null }),
+    };
+    const legacyAllocationQuery = {
+      select: jest.fn().mockReturnThis(),
+      in: jest.fn().mockReturnThis(),
+      or: jest.fn().mockImplementationOnce(async () => ({ data: [], error: null })),
+    };
+    const hivraAllocationQuery = hivraAllocationRowsQuery([
+      { proxmox_host: "fixturenode1", user_id: "other", cpu: 1, ram: 10, status: "running", vmid: 1101 },
+      { proxmox_host: "fixturenode2", user_id: "other", cpu: 1, ram: 8, status: "running", vmid: 1102 },
+    ]);
+    // fixturenode2 has 2GB more free RAM before reservations, so it would win
+    // ordinarily. The admitted holder's unlaunched Pro remainder (2 vCPU / 4GB)
+    // is charged there and flips placement back to fixturenode1.
+    const admissionsQuery = holderAdmissionsRowsQuery([
+      { user_id: "holder", assigned_host_id: "fixturenode2", reserved_cpu: 2, reserved_ram_mb: 4096 },
+    ], null);
+    const fakeSupabase = {
+      from: jest.fn((tableName: string) => {
+        if (tableName === "proxmox_hosts") return proxmoxHostsQuery;
+        if (tableName === "hermes_instances") return legacyAllocationQuery;
+        if (tableName === "hivra_agents") return hivraAllocationQuery;
+        if (tableName === "holder_admissions") return admissionsQuery;
+        throw new Error(`Unexpected table lookup: ${tableName}`);
+      }),
+    } as unknown as typeof supabaseAdmin;
+
+    const selection = await selectAvailableProxmoxProvisionTarget({
+      supabase: fakeSupabase,
+      env: process.env,
+      hostConfig: null,
+      userId: "nonholder",
+      neededCpu: 0.5,
+      neededRamMb: 1024,
+      neededDiskGb: 30,
+    });
+
+    expect(selection).toEqual(expect.objectContaining({ ok: true, targetId: "fixturenode1" }));
+  });
+
+  it.each([
+    ["hivra", "hibernated", "1", "fixturenode2"],
+    ["classic", "hibernated", "1", "fixturenode2"],
+    ["classic", "hibernated", "0", "fixturenode1"],
+    ["classic", "napping", "1", "fixturenode1"],
+    ["classic", "retry", "1", "fixturenode1"],
+  ])("ranks %s holder in %s with compute reuse %s on %s", async (lane, state, reuse, expected) => {
+    delete process.env.HERMES_PROXMOX_TARGETS;
+    delete process.env.HERMES_PROXMOX_TARGET;
+    process.env.HERMES_PROXMOX_MAX_TENANT_INSTANCES = "0";
+
+    const host = (id: string) => ({
+      id,
+      status: "active",
+      env_prefix: null,
+      total_cpu: 12,
+      total_ram_mb: 65536,
+      reserved_cpu: 2,
+      reserved_ram_mb: 4096,
+      wake_headroom_ram_mb: 8192,
+      max_tenant_instances: null,
+      thinpool_size_gb: null,
+      thinpool_overcommit_ratio: null,
+    });
+    const proxmoxHostsQuery = {
+      select: jest.fn().mockResolvedValue({ data: [host("fixturenode1"), host("fixturenode2")], error: null }),
+    };
+    const legacyAllocationQuery = {
+      select: jest.fn().mockReturnThis(),
+      in: jest.fn().mockReturnThis(),
+      or: jest.fn().mockResolvedValue({ data: lane === "classic" ? [{
+        proxmox_node: "fixturenode2", user_id: "holder", cpu_limit: 3, ram_limit: 6144, lifecycle_state: "paused",
+        seat_funding: "holder", paused_reason: "holder_idle", lifecycle_substate: "holder_" + state,
+      }] : [], error: null }),
+    };
+    const hivraAllocationQuery = hivraAllocationRowsQuery([
+      { proxmox_host: "fixturenode1", user_id: "other", cpu: 1, ram: 10, status: "running", vmid: 1101 },
+      { proxmox_host: "fixturenode2", user_id: "other", cpu: 1, ram: 7, status: "running", vmid: 1102 },
+      // Deep-sleep placement may reuse this seat's CPU/RAM because the VM is
+      // saved to disk. It is still a launched provisioning/running holder seat,
+      // so 3 vCPU / 6GB of the 4/8GB admission is already consumed.
+      ...(lane === "hivra" ? [{ proxmox_host: "fixturenode2", user_id: "holder", cpu: 3, ram: 6, status: "running", vmid: 1103, sleep_state: state, seat_funding: "holder" }] : []),
+    ]);
+    const admissionsQuery = holderAdmissionsRowsQuery([
+      { user_id: "holder", assigned_host_id: "fixturenode2", reserved_cpu: 4, reserved_ram_mb: 8192 },
+    ], null);
+    const fakeSupabase = {
+      from: jest.fn((tableName: string) => {
+        if (tableName === "proxmox_hosts") return proxmoxHostsQuery;
+        if (tableName === "hermes_instances") return legacyAllocationQuery;
+        if (tableName === "hivra_agents") return hivraAllocationQuery;
+        if (tableName === "holder_admissions") return admissionsQuery;
+        throw new Error(`Unexpected table lookup: ${tableName}`);
+      }),
+    } as unknown as typeof supabaseAdmin;
+
+    const selection = await selectAvailableProxmoxProvisionTarget({
+      supabase: fakeSupabase,
+      env: { ...process.env, HIVRA_PLACEMENT_SKIP_DEEP_SLEEP: reuse },
+      hostConfig: null,
+      userId: "nonholder",
+      neededCpu: 0.5,
+      neededRamMb: 1024,
+      neededDiskGb: 30,
+    });
+
+    expect(selection).toEqual(expect.objectContaining({ ok: true, targetId: expected }));
+  });
+
+  it.each([
+    ["holder", "holder", null, "on", "fixturenode2"],
+    ["holder", "paid", null, "on", "fixturenode1"],
+    ["holder", "paid", "fixturenode2", "on", false],
+    ["holder", "holder", "fixturenode2", "off", false],
+    ["other", "holder", null, "canary", "fixturenode1"],
+  ] as const)("checks %s / %s with pin %s and sleep mode %s when only reserved capacity remains", async (userId, seatFunding, forceTargetId, sleepMode, expectedHost) => {
+    delete process.env.HERMES_PROXMOX_TARGETS;
+    delete process.env.HERMES_PROXMOX_TARGET;
+    process.env.HERMES_PROXMOX_MAX_TENANT_INSTANCES = "0";
+
+    const host = (id: string) => ({
+      id,
+      status: "active",
+      sleep_mode: sleepMode,
+      env_prefix: null,
+      total_cpu: 12,
+      total_ram_mb: id === "fixturenode2" ? 16384 : 65536,
+      reserved_cpu: 2,
+      reserved_ram_mb: 4096,
+      wake_headroom_ram_mb: 8192,
+      max_tenant_instances: null,
+      thinpool_size_gb: 80,
+      thinpool_overcommit_ratio: null,
+    });
+    const proxmoxHostsQuery = {
+      select: jest.fn().mockResolvedValue({ data: [host("fixturenode1"), host("fixturenode2")], error: null }),
+    };
+    const legacyAllocationQuery = {
+      select: jest.fn().mockReturnThis(),
+      in: jest.fn().mockReturnThis(),
+      or: jest.fn().mockImplementationOnce(async () => ({ data: [], error: null })),
+    };
+    // After host reserves there are exactly 4 GiB left on node2, all reserved.
+    // Only the matching holder launch can spend that capacity.
+    const admissionsQuery = holderAdmissionsRowsQuery([
+      { user_id: "holder", assigned_host_id: "fixturenode2", reserved_cpu: 2, reserved_ram_mb: 4096 },
+    ], userId === "holder" ? { assigned_host_id: "fixturenode2" } : null);
+    const diskAvailability = jest.fn(async (_name: string, args: { p_ignore_user_id: string | null }) => ({
+      data: [
+        { host_id: "fixturenode1", free_disk_gb: 80 },
+        { host_id: "fixturenode2", free_disk_gb: args.p_ignore_user_id === "holder" ? 40 : 0 },
+      ], error: null,
+    }));
+    const fakeSupabase = {
+      rpc: diskAvailability,
+      from: jest.fn((tableName: string) => {
+        if (tableName === "proxmox_hosts") return proxmoxHostsQuery;
+        if (tableName === "hermes_instances") return legacyAllocationQuery;
+        if (tableName === "hivra_agents") return emptyHivraAgentsQuery();
+        if (tableName === "holder_admissions") return admissionsQuery;
+        throw new Error(`Unexpected table lookup: ${tableName}`);
+      }),
+    } as unknown as typeof supabaseAdmin;
+
+    const selection = await selectAvailableProxmoxProvisionTarget({
+      supabase: fakeSupabase,
+      env: process.env,
+      hostConfig: null,
+      userId,
+      neededCpu: 2,
+      neededRamMb: 4096,
+      neededDiskGb: 30,
+      seatFunding,
+      forceTargetId,
+      rankManagedTarget: true,
+    });
+
+    expect(diskAvailability).toHaveBeenCalledWith("holder_admission_host_availability", expect.objectContaining({
+      p_ignore_user_id: seatFunding === "holder" ? userId : null,
+    }));
+    expect(selection.ok && selection.targetId).toBe(expectedHost);
+  });
+
+  it.each([
+    ["eligible", "on", true, false, null, "fixturenode2", ["fixturenode2"]],
+    ["canary", "canary", true, false, null, "fixturenode2", ["fixturenode2"]],
+    ["readiness refuses", "on", false, false, null, "fixturenode1", ["fixturenode2", "fixturenode1"]],
+    ["insufficient RAM", "on", true, true, null, "fixturenode1", ["fixturenode1"]],
+    ["not acting", "observe", true, false, null, "fixturenode1", ["fixturenode1"]],
+    ["explicit pin", "on", true, false, "fixturenode1", "fixturenode1", ["fixturenode1"]],
+  ] as const)("prefers sleep admission without bypassing normal placement: %s", async (_scenario, mode, ready, underCapacity, forceTargetId, winner, probes) => {
+    const host = {
+      status: "active",
+      env_prefix: null,
+      total_cpu: 12,
+      reserved_cpu: 2,
+      reserved_ram_mb: 4096,
+      wake_headroom_ram_mb: 8192,
+      max_tenant_instances: null,
+      thinpool_size_gb: null,
+      thinpool_overcommit_ratio: null,
+    };
+    const db = {
+      from: jest.fn((table: string) => {
+        if (table === "proxmox_hosts") return { select: jest.fn().mockResolvedValue({ data: [
+          { ...host, id: "fixturenode1", total_ram_mb: 65536, sleep_mode: "off" },
+          { ...host, id: "fixturenode2", total_ram_mb: underCapacity ? 12288 : 32768, sleep_mode: mode },
+        ], error: null }) };
+        if (table === "hermes_instances") return {
+          select: jest.fn().mockReturnThis(), in: jest.fn().mockReturnThis(),
+          or: jest.fn().mockResolvedValue({ data: [], error: null }),
+        };
+        if (table === "hivra_agents") return emptyHivraAgentsQuery();
+        if (table === "holder_admissions") return emptyHolderAdmissionsQuery();
+        throw new Error(`Unexpected table ${table}`);
+      }),
+    } as unknown as typeof supabaseAdmin;
+    const readinessCheck = jest.fn(async ({ targetId }: { targetId: string | null }) =>
+      !ready && targetId === "fixturenode2" ? { ok: false as const, message: "Host admission refused" } : { ok: true as const });
+    const result = await selectAvailableProxmoxProvisionTarget({
+      supabase: db,
+      env: { ...process.env, HERMES_PROXMOX_TARGETS: "fixturenode1,fixturenode2", HERMES_PROXMOX_MAX_TENANT_INSTANCES: "0" },
+      hostConfig: null,
+      userId: "paid-sleep-placement",
+      neededCpu: 2,
+      neededRamMb: 4096,
+      neededDiskGb: 40,
+      rankManagedTarget: true,
+      skipTemplateAvailabilityCheck: true,
+      seatFunding: "paid",
+      paidSleepPlacement: { stickyHost: "fixturenode1" },
+      forceTargetId,
+      readinessCheck,
+    });
+    expect(result).toMatchObject({ ok: true, targetId: winner });
+    expect(readinessCheck.mock.calls.map(([x]) => x.targetId)).toEqual(probes);
   });
 
   it("counts stopped Hivra computers' disk but not their CPU/RAM when ranking hosts", async () => {
@@ -3715,13 +4026,11 @@ describe("InstanceService.createInstance free-tier guard", () => {
       }),
     };
 
-    let allocationInCalls = 0;
     const legacyAllocationQuery: Record<string, unknown> = {
       select: jest.fn().mockReturnThis(),
     };
-    legacyAllocationQuery.in = jest.fn(() => {
-      allocationInCalls += 1;
-      if (allocationInCalls === 1) return legacyAllocationQuery;
+    legacyAllocationQuery.in = jest.fn().mockReturnThis();
+    legacyAllocationQuery.or = jest.fn(() => {
       return Promise.resolve({ data: [], error: null });
     });
 
@@ -3746,6 +4055,7 @@ describe("InstanceService.createInstance free-tier guard", () => {
         if (tableName === "proxmox_hosts") return proxmoxHostsQuery;
         if (tableName === "hermes_instances") return legacyAllocationQuery;
         if (tableName === "hivra_agents") return hivraAllocationQuery;
+        if (tableName === "holder_admissions") return emptyHolderAdmissionsQuery();
         throw new Error(`Unexpected table lookup: ${tableName}`);
       }),
     } as unknown as typeof supabaseAdmin;
@@ -3797,11 +4107,9 @@ describe("InstanceService.createInstance free-tier guard", () => {
         error: null,
       }),
     };
-    let allocationInCalls = 0;
     const legacyAllocationQuery: Record<string, unknown> = { select: jest.fn().mockReturnThis() };
-    legacyAllocationQuery.in = jest.fn(() => {
-      allocationInCalls += 1;
-      if (allocationInCalls === 1) return legacyAllocationQuery;
+    legacyAllocationQuery.in = jest.fn().mockReturnThis();
+    legacyAllocationQuery.or = jest.fn(() => {
       return Promise.resolve({ data: [], error: null });
     });
     const hivraAllocationQuery = hivraAllocationRowsQuery(
@@ -3815,6 +4123,7 @@ describe("InstanceService.createInstance free-tier guard", () => {
         if (tableName === "proxmox_hosts") return proxmoxHostsQuery;
         if (tableName === "hermes_instances") return legacyAllocationQuery;
         if (tableName === "hivra_agents") return hivraAllocationQuery;
+        if (tableName === "holder_admissions") return emptyHolderAdmissionsQuery();
         throw new Error(`Unexpected table lookup: ${tableName}`);
       }),
     } as unknown as typeof supabaseAdmin;
@@ -3870,13 +4179,11 @@ describe("InstanceService.createInstance free-tier guard", () => {
         error: null,
       }),
     };
-    let allocationInCalls = 0;
     const allocationQuery: Record<string, unknown> = {
       select: jest.fn().mockReturnThis(),
     };
-    allocationQuery.in = jest.fn(() => {
-      allocationInCalls += 1;
-      if (allocationInCalls === 1) return allocationQuery;
+    allocationQuery.in = jest.fn().mockReturnThis();
+    allocationQuery.or = jest.fn(() => {
       return Promise.resolve({ data: [], error: null });
     });
 
@@ -3885,6 +4192,7 @@ describe("InstanceService.createInstance free-tier guard", () => {
         if (tableName === "proxmox_hosts") return proxmoxHostsQuery;
         if (tableName === "hermes_instances") return allocationQuery;
         if (tableName === "hivra_agents") return emptyHivraAgentsQuery();
+        if (tableName === "holder_admissions") return emptyHolderAdmissionsQuery();
         throw new Error(`Unexpected table lookup: ${tableName}`);
       }),
     } as unknown as typeof supabaseAdmin;
@@ -3955,13 +4263,11 @@ describe("InstanceService.createInstance free-tier guard", () => {
       }),
     };
 
-    let allocationInCalls = 0;
     const allocationQuery: Record<string, unknown> = {
       select: jest.fn().mockReturnThis(),
     };
-    allocationQuery.in = jest.fn(() => {
-      allocationInCalls += 1;
-      if (allocationInCalls === 1) return allocationQuery;
+    allocationQuery.in = jest.fn().mockReturnThis();
+    allocationQuery.or = jest.fn(() => {
       return Promise.resolve({ data: [], error: null });
     });
 
@@ -3969,6 +4275,7 @@ describe("InstanceService.createInstance free-tier guard", () => {
       from: jest.fn((tableName: string) => {
         if (tableName === "proxmox_hosts") return proxmoxHostsQuery;
         if (tableName === "hermes_instances") return allocationQuery;
+        if (tableName === "holder_admissions") return emptyHolderAdmissionsQuery();
         throw new Error(`Unexpected table lookup: ${tableName}`);
       }),
     } as unknown as typeof supabaseAdmin;
@@ -4050,6 +4357,7 @@ describe("InstanceService.createInstance free-tier guard", () => {
     const fakeSupabase = {
       from: jest.fn((tableName: string) => {
         if (tableName === "proxmox_hosts") return proxmoxHostsQuery;
+        if (tableName === "holder_admissions") return emptyHolderAdmissionsQuery();
         throw new Error(`Unexpected table lookup: ${tableName}`);
       }),
     } as unknown as typeof supabaseAdmin;
@@ -4112,10 +4420,8 @@ describe("InstanceService.createInstance free-tier guard", () => {
       }),
     };
     const allocationQuery: Record<string, unknown> = { select: jest.fn().mockReturnThis() };
-    let allocationInCalls = 0;
-    allocationQuery.in = jest.fn(() => {
-      allocationInCalls += 1;
-      if (allocationInCalls % 2 === 1) return allocationQuery;
+    allocationQuery.in = jest.fn().mockReturnThis();
+    allocationQuery.or = jest.fn(() => {
       return Promise.resolve({ data: [], error: null });
     });
 
@@ -4124,6 +4430,7 @@ describe("InstanceService.createInstance free-tier guard", () => {
         if (tableName === "proxmox_hosts") return proxmoxHostsQuery;
         if (tableName === "hermes_instances") return allocationQuery;
         if (tableName === "hivra_agents") return emptyHivraAgentsQuery();
+        if (tableName === "holder_admissions") return emptyHolderAdmissionsQuery();
         throw new Error(`Unexpected table lookup: ${tableName}`);
       }),
     } as unknown as typeof supabaseAdmin;
@@ -4169,10 +4476,8 @@ describe("InstanceService.createInstance free-tier guard", () => {
     const allocationQuery: Record<string, unknown> = {
       select: jest.fn().mockReturnThis(),
     };
-    let allocationInCalls = 0;
-    allocationQuery.in = jest.fn(() => {
-      allocationInCalls += 1;
-      if (allocationInCalls % 2 === 1) return allocationQuery;
+    allocationQuery.in = jest.fn().mockReturnThis();
+    allocationQuery.or = jest.fn(() => {
       return Promise.resolve({ data: [], error: null });
     });
     (getProxmoxVmidAvailability as jest.Mock).mockResolvedValue({
@@ -4197,6 +4502,7 @@ describe("InstanceService.createInstance free-tier guard", () => {
         if (tableName === "proxmox_hosts") return proxmoxHostsQuery;
         if (tableName === "hermes_instances") return allocationQuery;
         if (tableName === "hivra_agents") return emptyHivraAgentsQuery();
+        if (tableName === "holder_admissions") return emptyHolderAdmissionsQuery();
         throw new Error(`Unexpected table lookup: ${tableName}`);
       }),
     } as unknown as typeof supabaseAdmin;
@@ -4454,6 +4760,7 @@ describe("InstanceService.createInstance free-tier guard", () => {
         if (hermesCall === 3) return insertQuery;
         if (hermesCall === 4) return updateQuery;
       }
+      if (tableName === "holder_admissions") return emptyHolderAdmissionsQuery();
       throw new Error(`Unexpected table lookup: ${tableName}`);
     });
 
@@ -4566,6 +4873,7 @@ describe("InstanceService.createInstance free-tier guard", () => {
         if (hermesCall === 1) return agentCountQuery;
         if (hermesCall === 2) return resourceUsageQuery;
       }
+      if (tableName === "holder_admissions") return emptyHolderAdmissionsQuery();
       throw new Error(`Unexpected table lookup: ${tableName}`);
     });
 
@@ -4698,6 +5006,7 @@ describe("InstanceService.createInstance free-tier guard", () => {
         if (hermesCall === 1) return agentCountQuery;
         if (hermesCall === 2) return resourceUsageQuery;
       }
+      if (tableName === "holder_admissions") return emptyHolderAdmissionsQuery();
       throw new Error(`Unexpected table lookup: ${tableName}`);
     });
 
@@ -4755,6 +5064,7 @@ describe("InstanceService.createInstance free-tier guard", () => {
         if (hermesCall === 1) return agentCountQuery;
         if (hermesCall === 2) return resourceUsageQuery;
       }
+      if (tableName === "holder_admissions") return emptyHolderAdmissionsQuery();
       throw new Error(`Unexpected table lookup: ${tableName}`);
     });
 
@@ -4872,6 +5182,7 @@ describe("InstanceService.createInstance free-tier guard", () => {
         if (hermesCall === 3) return insertQuery;
         if (hermesCall === 4) return updateQuery;
       }
+      if (tableName === "holder_admissions") return emptyHolderAdmissionsQuery();
       throw new Error(`Unexpected table lookup: ${tableName}`);
     });
 
@@ -5015,6 +5326,7 @@ describe("InstanceService.createInstance free-tier guard", () => {
         if (hermesCall === 3) return insertQuery;
         if (hermesCall === 4) return updateQuery;
       }
+      if (tableName === "holder_admissions") return emptyHolderAdmissionsQuery();
       throw new Error(`Unexpected table lookup: ${tableName}`);
     });
 
@@ -5077,11 +5389,9 @@ describe("InstanceService.createInstance free-tier guard", () => {
       }),
     });
 
-    let allocationInCalls = 0;
     const allocationQuery: Record<string, unknown> = { select: jest.fn().mockReturnThis() };
-    allocationQuery.in = jest.fn(() => {
-      allocationInCalls += 1;
-      if (allocationInCalls === 1) return allocationQuery;
+    allocationQuery.in = jest.fn().mockReturnThis();
+    allocationQuery.or = jest.fn(() => {
       return Promise.resolve({ data: [], error: null });
     });
 
@@ -5108,6 +5418,7 @@ describe("InstanceService.createInstance free-tier guard", () => {
         if (hermesCall === 2) return resourceUsageQuery;
         if (hermesCall === 3) return allocationQuery;
       }
+      if (tableName === "holder_admissions") return emptyHolderAdmissionsQuery();
       throw new Error(`Unexpected table lookup: ${tableName}`);
     });
 
@@ -5152,6 +5463,7 @@ describe("InstanceService.createInstance free-tier guard", () => {
         if (hermesCall === 1) return agentCountQuery;
         if (hermesCall === 2) return resourceUsageQuery;
       }
+      if (tableName === "holder_admissions") return emptyHolderAdmissionsQuery();
       throw new Error(`Unexpected table lookup: ${tableName}`);
     });
 
@@ -5232,13 +5544,11 @@ describe("InstanceService.createInstance free-tier guard", () => {
       }),
     };
 
-    let allocationInCalls = 0;
     const allocationQuery: Record<string, unknown> = {
       select: jest.fn().mockReturnThis(),
     };
-    allocationQuery.in = jest.fn(() => {
-      allocationInCalls += 1;
-      if (allocationInCalls === 1) return allocationQuery;
+    allocationQuery.in = jest.fn().mockReturnThis();
+    allocationQuery.or = jest.fn(() => {
       return Promise.resolve({ data: [], error: null });
     });
 
@@ -5269,6 +5579,7 @@ describe("InstanceService.createInstance free-tier guard", () => {
           if (hermesInstancesCall === 2) return capacityQuery;
         }
         if (tableName === "hivra_agents") return emptyHivraAgentsQuery();
+        if (tableName === "holder_admissions") return emptyHolderAdmissionsQuery();
         throw new Error(`Unexpected table lookup: ${tableName}`);
       }),
     } as unknown as typeof supabaseAdmin;
@@ -5381,13 +5692,11 @@ describe("InstanceService.createInstance free-tier guard", () => {
     // Both hosts over-allocated: cpu_limit far exceeds total_cpu, so
     // rankProxmoxHostsForPlacement filters both out and the candidates
     // list is empty.
-    let allocInCalls = 0;
     const allocationQuery: Record<string, unknown> = {
       select: jest.fn().mockReturnThis(),
     };
-    allocationQuery.in = jest.fn(() => {
-      allocInCalls += 1;
-      if (allocInCalls === 1) return allocationQuery;
+    allocationQuery.in = jest.fn().mockReturnThis();
+    allocationQuery.or = jest.fn(() => {
       return Promise.resolve({
         data: [
           {
@@ -5418,6 +5727,7 @@ describe("InstanceService.createInstance free-tier guard", () => {
         if (hermesInstancesCall === 3) return allocationQuery;
       }
       if (tableName === "hivra_agents") return emptyHivraAgentsQuery();
+      if (tableName === "holder_admissions") return emptyHolderAdmissionsQuery();
       throw new Error(`Unexpected table lookup: ${tableName}`);
     });
 
@@ -5502,13 +5812,11 @@ describe("InstanceService.createInstance free-tier guard", () => {
       }),
     };
 
-    let allocInCalls = 0;
     const allocationQuery: Record<string, unknown> = {
       select: jest.fn().mockReturnThis(),
     };
-    allocationQuery.in = jest.fn(() => {
-      allocInCalls += 1;
-      if (allocInCalls === 1) return allocationQuery;
+    allocationQuery.in = jest.fn().mockReturnThis();
+    allocationQuery.or = jest.fn(() => {
       return Promise.resolve({
         data: Array.from({ length: 49 }, (_, index) => ({
           proxmox_node: "fixturenode1",
@@ -5570,6 +5878,7 @@ describe("InstanceService.createInstance free-tier guard", () => {
         if (hermesInstancesCall === 5) return updateQuery;
       }
       if (tableName === "hivra_agents") return emptyHivraAgentsQuery();
+      if (tableName === "holder_admissions") return emptyHolderAdmissionsQuery();
       throw new Error(`Unexpected table lookup: ${tableName}`);
     });
 
@@ -5682,13 +5991,11 @@ describe("InstanceService.createInstance free-tier guard", () => {
       }))
     );
 
-    let allocInCalls = 0;
     const allocationQuery: Record<string, unknown> = {
       select: jest.fn().mockReturnThis(),
     };
-    allocationQuery.in = jest.fn(() => {
-      allocInCalls += 1;
-      if (allocInCalls === 1) return allocationQuery;
+    allocationQuery.in = jest.fn().mockReturnThis();
+    allocationQuery.or = jest.fn(() => {
       return Promise.resolve({ data: allocationRows, error: null });
     });
 
@@ -5739,6 +6046,7 @@ describe("InstanceService.createInstance free-tier guard", () => {
         if (hermesInstancesCall === 5) return updateQuery;
       }
       if (tableName === "hivra_agents") return emptyHivraAgentsQuery();
+      if (tableName === "holder_admissions") return emptyHolderAdmissionsQuery();
       throw new Error(`Unexpected table lookup: ${tableName}`);
     });
 
@@ -5880,13 +6188,11 @@ describe("InstanceService.createInstance free-tier guard", () => {
       })),
     ];
 
-    let allocInCalls = 0;
     const allocationQuery: Record<string, unknown> = {
       select: jest.fn().mockReturnThis(),
     };
-    allocationQuery.in = jest.fn(() => {
-      allocInCalls += 1;
-      if (allocInCalls === 1) return allocationQuery;
+    allocationQuery.in = jest.fn().mockReturnThis();
+    allocationQuery.or = jest.fn(() => {
       return Promise.resolve({ data: allocationRows, error: null });
     });
 
@@ -5937,6 +6243,7 @@ describe("InstanceService.createInstance free-tier guard", () => {
         if (hermesInstancesCall === 5) return updateQuery;
       }
       if (tableName === "hivra_agents") return emptyHivraAgentsQuery();
+      if (tableName === "holder_admissions") return emptyHolderAdmissionsQuery();
       throw new Error(`Unexpected table lookup: ${tableName}`);
     });
 
@@ -6061,13 +6368,11 @@ describe("InstanceService.createInstance free-tier guard", () => {
       })),
     ];
 
-    let allocInCalls = 0;
     const allocationQuery: Record<string, unknown> = {
       select: jest.fn().mockReturnThis(),
     };
-    allocationQuery.in = jest.fn(() => {
-      allocInCalls += 1;
-      if (allocInCalls === 1) return allocationQuery;
+    allocationQuery.in = jest.fn().mockReturnThis();
+    allocationQuery.or = jest.fn(() => {
       return Promise.resolve({ data: allocationRows, error: null });
     });
 
@@ -6118,6 +6423,7 @@ describe("InstanceService.createInstance free-tier guard", () => {
         if (hermesInstancesCall === 5) return updateQuery;
       }
       if (tableName === "hivra_agents") return emptyHivraAgentsQuery();
+      if (tableName === "holder_admissions") return emptyHolderAdmissionsQuery();
       throw new Error(`Unexpected table lookup: ${tableName}`);
     });
 
@@ -6223,6 +6529,7 @@ describe("InstanceService.createInstance free-tier guard", () => {
         if (hermesInstancesCall === 4) return updateQuery;
       }
       if (tableName === "proxmox_hosts") return proxmoxHostsRegistry();
+      if (tableName === "holder_admissions") return emptyHolderAdmissionsQuery();
       throw new Error(`Unexpected table lookup: ${tableName}`);
     });
 
@@ -6248,6 +6555,24 @@ describe("InstanceService.createInstance free-tier guard", () => {
       }),
       expect.any(Object)
     );
+  });
+
+  it("refuses a new holder-funded Hermes seat before placement or insert", async () => {
+    const resolve = jest.spyOn(entitlement, "resolveEffectiveSubscription").mockResolvedValueOnce({
+      source: "token_holding", plan: "operator", status: "active", instance_limit: 2,
+      total_cpu_budget: 2, total_ram_budget: 4096, canChangePlanInPlace: false,
+    });
+    try {
+      const result = await InstanceService.createInstance("user_holder", CreateInstanceSchema.parse({
+        name: "Holder computer", provider: "openrouter",
+      }));
+      expect(result).toMatchObject({ success: false, status: 403, failureType: "holder_sleep_unsupported" });
+      expect(supabaseAdmin!.from).not.toHaveBeenCalled();
+      expect(buildInstanceInsertPayload).not.toHaveBeenCalled();
+      expect(provisionProxmoxInstance).not.toHaveBeenCalled();
+    } finally {
+      resolve.mockRestore();
+    }
   });
 
   it("refuses a Hivra-hosted computer for a Free account before any placement or record", async () => {
@@ -6377,6 +6702,7 @@ describe("InstanceService.createInstance free-tier guard", () => {
         if (hermesInstancesCall === 4) return updateQuery;
       }
       if (tableName === "proxmox_hosts") return proxmoxHostsRegistry();
+      if (tableName === "holder_admissions") return emptyHolderAdmissionsQuery();
       throw new Error(`Unexpected table lookup: ${tableName}`);
     });
 
@@ -6485,6 +6811,7 @@ describe("InstanceService.createInstance free-tier guard", () => {
       }
       if (tableName === "hivra_agents") return emptyHivraAgentsQuery();
       if (tableName === "proxmox_hosts") return proxmoxHostsRegistry();
+      if (tableName === "holder_admissions") return emptyHolderAdmissionsQuery();
       throw new Error(`Unexpected table lookup: ${tableName}`);
     });
 
@@ -6501,6 +6828,8 @@ describe("InstanceService.createInstance free-tier guard", () => {
 
     expect(result).toEqual(expect.objectContaining({ success: true }));
     expect(capacityEqCalls).toContainEqual({ column: "proxmox_node", value: "fixturelegacy" });
+    expect(buildInstanceInsertPayload).toHaveBeenCalledWith(expect.objectContaining({ seatFunding: "paid" }));
+    expect(insertQuery.insert).toHaveBeenCalledWith(expect.objectContaining({ seat_funding: "paid" }));
     expect(provisionProxmoxInstance).toHaveBeenCalled();
   });
 
@@ -6561,6 +6890,7 @@ describe("InstanceService.createInstance free-tier guard", () => {
       }
       if (tableName === "hivra_agents") return emptyHivraAgentsQuery();
       if (tableName === "proxmox_hosts") return proxmoxHostsRegistry();
+      if (tableName === "holder_admissions") return emptyHolderAdmissionsQuery();
       throw new Error(`Unexpected table lookup: ${tableName}`);
     });
 
@@ -6649,6 +6979,7 @@ describe("InstanceService.createInstance free-tier guard", () => {
       }
       if (tableName === "hivra_agents") return emptyHivraAgentsQuery();
       if (tableName === "proxmox_hosts") return proxmoxHostsRegistry();
+      if (tableName === "holder_admissions") return emptyHolderAdmissionsQuery();
       throw new Error(`Unexpected table lookup: ${tableName}`);
     });
 
@@ -6744,6 +7075,7 @@ describe("InstanceService.createInstance free-tier guard", () => {
       }
       if (tableName === "hivra_agents") return emptyHivraAgentsQuery();
       if (tableName === "proxmox_hosts") return proxmoxHostsRegistry();
+      if (tableName === "holder_admissions") return emptyHolderAdmissionsQuery();
       throw new Error(`Unexpected table lookup: ${tableName}`);
     });
 
@@ -6770,6 +7102,169 @@ describe("InstanceService.createInstance free-tier guard", () => {
       },
     });
     expect(provisionProxmoxInstance).not.toHaveBeenCalled();
+  });
+});
+
+describe("InstanceService.createInstance host capacity", () => {
+  const SAVED_ENV = {
+    HERMES_INFRA_PROVIDER: process.env.HERMES_INFRA_PROVIDER,
+    HERMES_PROXMOX_ENABLED_USER_IDS: process.env.HERMES_PROXMOX_ENABLED_USER_IDS,
+    HERMES_PROXMOX_MAX_TENANT_INSTANCES: process.env.HERMES_PROXMOX_MAX_TENANT_INSTANCES,
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    (guardProxmoxHostPlacementReadiness as jest.Mock).mockResolvedValue({ skip: false });
+    (getProxmoxTemplateAvailability as jest.Mock).mockResolvedValue({
+      ok: true,
+      targetId: "fixturenode1_node",
+      templateId: 9000,
+    });
+    (getProxmoxVmidAvailability as jest.Mock).mockResolvedValue({
+      ok: true,
+      vmidStart: 200,
+      vmidEnd: 219,
+      occupiedVmids: [],
+      freeVmids: [200],
+    });
+    process.env.HERMES_INFRA_PROVIDER = "proxmox";
+    process.env.HERMES_PROXMOX_ENABLED_USER_IDS = "user_free";
+    process.env.HERMES_PROXMOX_MAX_TENANT_INSTANCES = "0";
+    (process.env as Record<string, string | undefined>).NODE_ENV = "test";
+    (clerkClient as jest.Mock).mockResolvedValue({
+      users: { getUser: jest.fn().mockResolvedValue({ publicMetadata: {} }) },
+    });
+    (resolveCodexDeploymentSecret as jest.Mock).mockImplementation((apiKey: string) => ({ apiKey }));
+    (decryptApiKey as jest.Mock).mockImplementation((value: string) => value);
+    (createManagedVeniceProxyKey as jest.Mock).mockResolvedValue({
+      id: "managed_key_1",
+      plaintextKey: "hven_live_instance_proxy",
+      keyPrefix: "hven_live_instance_",
+      defaultWalletType: "hermesos",
+    });
+    (fetchFirstReachableGatewayResponse as jest.Mock).mockRejectedValue(
+      new Error("agent gateway unavailable in test")
+    );
+  });
+
+  afterEach(() => {
+    for (const [key, value] of Object.entries(SAVED_ENV)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+
+  it("does not count a purged instance still attached to the host against its capacity", async () => {
+    // The host has 2 CPU. A purged instance keeps host_id and its 2 CPU limit
+    // (purge sets lifecycle_state deleted and leaves the rest in place). Counting
+    // it made a 1-CPU request look like 4 CPU of demand and returned a false 400.
+    const host = {
+      id: "host_capacity",
+      user_id: "user_free",
+      name: "Host Capacity",
+      total_cpu: 2,
+      total_ram: 4096,
+      hetzner_server_id: null,
+      ipv4_address: null,
+      ssh_host_fingerprint_sha256: null,
+      status: "active",
+    };
+    const siblings = [
+      { status: "running", lifecycle_state: "active", cpu_limit: 1, ram_limit: 1024 },
+      { status: "stopped", lifecycle_state: "deleted", cpu_limit: 2, ram_limit: 3072 },
+    ];
+    let siblingReads = 0;
+    // Applies .not(column, "in", list) like PostgREST: a row is dropped when its
+    // value is in the list.
+    const applyNots = (nots: Array<[string, string]>) =>
+      siblings.filter((row) =>
+        nots.every(([column, list]) => !list.includes(String((row as Record<string, unknown>)[column])))
+      );
+
+    (supabaseAdmin!.from as jest.Mock).mockImplementation((table: string) => {
+      if (table === "hermes_hosts") {
+        const builder: Record<string, unknown> = {};
+        builder.select = jest.fn(() => builder);
+        builder.eq = jest.fn(() => builder);
+        builder.single = jest.fn().mockResolvedValue({ data: host, error: null });
+        return builder;
+      }
+      if (table === "hermes_subscriptions") {
+        const builder: Record<string, unknown> = {};
+        builder.select = jest.fn(() => builder);
+        builder.eq = jest.fn(() => builder);
+        builder.maybeSingle = jest.fn().mockResolvedValue({
+          data: { plan: "operator", status: "active", instance_limit: 10, total_cpu_budget: 16, total_ram_budget: 32768 },
+          error: null,
+        });
+        return builder;
+      }
+      if (table === "hermes_instances") {
+        const nots: Array<[string, string]> = [];
+        const isChecks: Array<[string, unknown]> = [];
+        let hostScoped = false;
+        const builder: Record<string, unknown> = {};
+        const resolveRows = () => {
+          if (!hostScoped) return { data: [], count: 0, error: null };
+          siblingReads += 1;
+          const filtered = applyNots(nots).filter((row) =>
+            isChecks.every(([column, value]) => ((row as Record<string, unknown>)[column] ?? null) === value)
+          );
+          return { data: filtered, error: null };
+        };
+        builder.select = jest.fn(() => builder);
+        builder.eq = jest.fn((column: string) => {
+          if (column === "host_id") hostScoped = true;
+          return builder;
+        });
+        builder.is = jest.fn((column: string, value: unknown) => {
+          isChecks.push([column, value]);
+          return builder;
+        });
+        builder.not = jest.fn((column: string, _op: string, list: string) => {
+          nots.push([column, list]);
+          return builder;
+        });
+        builder.single = jest.fn().mockResolvedValue({
+          data: { id: "inst_host_capacity", name: "Host Capacity Agent", subdomain: "host-capacity" },
+          error: null,
+        });
+        builder.insert = jest.fn(() => builder);
+        builder.update = jest.fn(() => builder);
+        builder.delete = jest.fn(() => builder);
+        builder.then = (resolve: (value: unknown) => unknown, reject?: (reason: unknown) => unknown) =>
+          Promise.resolve(resolveRows()).then(resolve, reject);
+        return builder;
+      }
+      if (table === "proxmox_hosts") return createEmptyProxmoxHostsRegistry()();
+      if (table === "holder_admissions") return emptyHolderAdmissionsQuery();
+      throw new Error(`Unexpected table lookup: ${table}`);
+    });
+
+    // Capacity passes; the placement itself is stubbed to fail, which is outside
+    // what this test checks.
+    (provisionProxmoxInstance as jest.Mock).mockResolvedValue({
+      ok: false,
+      error: "stubbed placement failure",
+      failureType: "other",
+    });
+
+    const result = await InstanceService.createInstance(
+      "user_free",
+      CreateInstanceSchema.parse({
+        name: "Host Capacity Agent",
+        provider: "openrouter",
+        apiKey: "sk-or-test",
+        cpuLimit: 1,
+        ramLimit: 1024,
+        hostId: "host_capacity",
+      })
+    );
+
+    expect(siblingReads).toBe(1);
+    expect(result).not.toEqual(
+      expect.objectContaining({ message: expect.stringContaining("Insufficient Host capacity") })
+    );
   });
 });
 
@@ -6872,6 +7367,7 @@ describe("InstanceService.createInstance box_created activation event", () => {
         if (hermesInstancesCall === 4) return updateQuery;
       }
       if (tableName === "proxmox_hosts") return proxmoxHostsRegistry();
+      if (tableName === "holder_admissions") return emptyHolderAdmissionsQuery();
       throw new Error(`Unexpected table lookup: ${tableName}`);
     });
 

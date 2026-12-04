@@ -1,0 +1,132 @@
+{
+  "slug": "ollaya",
+  "checkedAt": "2026-12-01T03:02:17.107Z",
+  "gitSha": "2eb6a0dfe6d7efaa9f94f56a195bb70dc7485b02",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "ollaya-dev/ollaya is Apache-2.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "ollaya-dev/ollaya",
+        "spdx_id": "Apache-2.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/ollaya-dev/ollaya:cuda linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/ollaya-dev/ollaya:cuda",
+        "digest": "sha256:82f118ce5549ad8a1e437c03f471bfb94c134bef7522664e5d66a3ddd5bab0b4",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-ollaya-3vk4ut",
+        "hostPort": 3239,
+        "image": "ghcr.io/ollaya-dev/ollaya:cuda",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-ollaya-3vk4ut",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3239:11435",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-ollaya-3vk4ut-ollaya:/home/ollaya/.ollaya",
+          "ghcr.io/ollaya-dev/ollaya:cuda"
+        ],
+        "pullStdout": "6e85fe204: Pull complete\nefc3e4da36e0: Pull complete\n68549e0d1c14: Pull complete\ned85072622dc: Pull complete\n4f4fb700ef54: Pull complete\nc6933be5329d: Verifying Checksum\nc6933be5329d: Download complete\nc6933be5329d: Pull complete\n954198b362ab: Verifying Checksum\n954198b362ab: Download complete\n954198b362ab: Pull complete\nDigest: sha256:82f118ce5549ad8a1e437c03f471bfb94c134bef7522664e5d66a3ddd5bab0b4\nStatus: Downloaded newer image for ghcr.io/ollaya-dev/ollaya:cuda\nghcr.io/ollaya-dev/ollaya:cuda\n",
+        "runStdout": "52caf4f2588bb1305e7e632d93e9b23edc88e99de2496f65f613e17b17c1189e",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "26.95MiB / 7.652GiB",
+        "memBytes": 28259123
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-ollaya-3vk4ut",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 52373,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "Ollaya is running",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": false
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "{\"error\":\"/login not found\",\"code\":\"NOT_FOUND\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 26.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 28259123,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

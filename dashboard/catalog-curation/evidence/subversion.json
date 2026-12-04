@@ -1,0 +1,138 @@
+{
+  "slug": "subversion",
+  "checkedAt": "2026-12-01T08:16:53.680Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "MarvAmBass/docker-subversion is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "MarvAmBass/docker-subversion",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/marvambass/subversion:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/marvambass/subversion:latest",
+        "digest": "sha256:8c731c374f49bb5f5122fe882440b7269c3f85e17668ad2cd2089d21ca21225d",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "linux/arm/v7",
+          "linux/arm/v6",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-subversion-w3at8p",
+        "hostPort": 3667,
+        "image": "ghcr.io/marvambass/subversion:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-subversion-w3at8p",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3667:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-subversion-w3at8p-backup:/var/local/svn",
+          "-v",
+          "hivra-verify-subversion-w3at8p-svn:/var/svn-backup",
+          "ghcr.io/marvambass/subversion:latest"
+        ],
+        "pullStdout": "b7f881: Verifying Checksum\n311701b7f881: Download complete\n7a6b1350abe3: Pull complete\n395cb846233d: Pull complete\na4b5fa9629fa: Pull complete\n17843497433a: Pull complete\nc34fe3f6aad6: Pull complete\n3fd9bd81bd47: Pull complete\n7bd50cf570c1: Pull complete\nc55d6bfb6013: Pull complete\n311701b7f881: Pull complete\nDigest: sha256:8c731c374f49bb5f5122fe882440b7269c3f85e17668ad2cd2089d21ca21225d\nStatus: Downloaded newer image for ghcr.io/marvambass/subversion:latest\nghcr.io/marvambass/subversion:latest\n",
+        "runStdout": "63a40d986b265d3781cbf1018557c237620277a252ca7846b1badc0d434ddc15",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "12.45MiB / 7.652GiB",
+        "memBytes": 13054771
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-subversion-w3at8p",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 52784,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 3.2 Final//EN\">\n<html>\n <head>\n  <title>Index of /</title>\n </head>\n <body>\n<h1>Index of /</h1>\n  <table>\n   <tr><th valign=\"top\"><img src=\"/icons/blank.gif\" alt=\"[ICO]\"></th><th><a href=\"?C=N;O=D\">Name</a></th><th><a href=\"?C=M;O=A\">Last modified</a></th><th><a href=\"?C=S;O=A\">Size</a></th><th><a href=\"?C=D;O=A\">Description</a></th></tr>\n   <tr><th colspan=",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<!DOCTYPE HTML PUBLIC \"-//IETF//DTD HTML 2.0//EN\">\n<html><head>\n<title>404 Not Found</title>\n</head><body>\n<h1>Not Found</h1>\n<p>The requested URL was not found on this server.</p>\n</body></html>\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 12.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 13054771,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

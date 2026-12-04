@@ -1,0 +1,136 @@
+{
+  "slug": "dobbelt-pi-hole",
+  "checkedAt": "2026-12-01T05:42:36.630Z",
+  "gitSha": "956bc0c04eb4320c6627d2b6226879162ae96871",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "tursoe/Dobbelt-Pi-hole is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "tursoe/Dobbelt-Pi-hole",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/tursoe/dobbelt-pi-hole:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/tursoe/dobbelt-pi-hole:latest",
+        "digest": "sha256:ac59389ec679d3b0047ccd60ed049fc0f60af1b05b5df1fdbe19bf376e142ca9",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-dobbelt-pi-hole-uvxvda",
+        "hostPort": 3492,
+        "image": "ghcr.io/tursoe/dobbelt-pi-hole:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-dobbelt-pi-hole-uvxvda",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3492:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-dobbelt-pi-hole-uvxvda-data:/data",
+          "ghcr.io/tursoe/dobbelt-pi-hole:latest"
+        ],
+        "pullStdout": "ecksum\n86500778bb9c: Download complete\n85009c41958a: Verifying Checksum\n85009c41958a: Download complete\nbbafeec41f96: Verifying Checksum\nbbafeec41f96: Download complete\nbbafeec41f96: Pull complete\n016f651e847c: Pull complete\n35b9c185702e: Pull complete\n86500778bb9c: Pull complete\n85009c41958a: Pull complete\nDigest: sha256:ac59389ec679d3b0047ccd60ed049fc0f60af1b05b5df1fdbe19bf376e142ca9\nStatus: Downloaded newer image for ghcr.io/tursoe/dobbelt-pi-hole:latest\nghcr.io/tursoe/dobbelt-pi-hole:latest\n",
+        "runStdout": "3bfac3d130e6be6c2899e4f08090dedff12d556116f464ad3a27063c50adc012",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "12.64MiB / 7.652GiB",
+        "memBytes": 13254001
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-dobbelt-pi-hole-uvxvda",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 56769,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"da\">\n\t<head>\n\t\t<!--\n\t\t\tCopyright © 2023–2026 Christian Kragh Jessen\n\t\t\thttps://christiankragh.dk\n\n\t\t\tProjektet blev oprindeligt udviklet til Pi-hole v5 i 2023 og opdateret\n\t\t\ttil Pi-hole v6 i 2026. Opdateringer findes på:\n\t\t\thttps://github.com/tursoe/Dobbelt-Pi-hole\n\t\t\tProjektet er udgivet under MIT-licensen. Se filen LICENSE.\n\n\t\t\tDaniel Dietz har bidraget med den nøgle",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/chart.umd.min.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx/1.31.10</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 12.6MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 13254001,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

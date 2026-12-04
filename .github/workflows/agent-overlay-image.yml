@@ -1,0 +1,159 @@
+name: Agent overlay image
+
+# Builds the no-fork Hivra Hermes overlay image on a digest-pinned stock
+# nousresearch/hermes-agent base, runs check-overlay.sh and run-tests.sh
+# against the matching upstream checkout, and on canary/main pushes or
+# manual dispatches publishes an immutable <tag>-<overlay>-<sha12> tag to
+# ghcr.io/ashneil12/hivra-hermes. Never pushes :stable or :latest.
+
+on:
+  pull_request:
+    paths:
+      - 'agent-overlay/**'
+      - '.github/workflows/agent-overlay-image.yml'
+  push:
+    branches: [canary, main]
+    paths:
+      - 'agent-overlay/**'
+      - '.github/workflows/agent-overlay-image.yml'
+  workflow_dispatch:
+    inputs:
+      upstream_tag:
+        description: 'Upstream NousResearch/hermes-agent release tag'
+        required: false
+        default: 'v0.23.6'
+        type: string
+      overlay_version:
+        description: 'Hivra overlay version suffix'
+        required: false
+        default: 'hivra.1'
+        type: string
+      upstream_ref:
+        description: 'Upstream Docker Hub image ref to resolve by digest (defaults to upstream_tag)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-overlay-image-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Resolve inputs and clone upstream Hermes at peeled tag commit
+        id: resolve
+        env:
+          INPUT_UPSTREAM_TAG: ${{ inputs.upstream_tag }}
+          INPUT_OVERLAY_VERSION: ${{ inputs.overlay_version }}
+          INPUT_UPSTREAM_REF: ${{ inputs.upstream_ref }}
+        run: |
+          set -euo pipefail
+          UPSTREAM_TAG="${INPUT_UPSTREAM_TAG:-v0.23.6}"
+          OVERLAY_VERSION="${INPUT_OVERLAY_VERSION:-hivra.1}"
+          HIVRA_UPSTREAM_REF="${INPUT_UPSTREAM_REF:-${UPSTREAM_TAG}}"
+
+          for pair in "UPSTREAM_TAG=$UPSTREAM_TAG" "OVERLAY_VERSION=$OVERLAY_VERSION" "HIVRA_UPSTREAM_REF=$HIVRA_UPSTREAM_REF"; do
+            k="${pair%%=*}"
+            v="${pair#*=}"
+            if [[ ! "$v" =~ ^[A-Za-z0-9._-]+$ ]]; then
+              echo "invalid $k: $v" >&2
+              exit 1
+            fi
+          done
+
+          UPSTREAM_COMMIT="$(git ls-remote https://github.com/NousResearch/hermes-agent.git "refs/tags/${UPSTREAM_TAG}^{}" "refs/tags/${UPSTREAM_TAG}" \
+            | awk '$2 ~ /\^\{\}$/ {peeled=$1} {any=$1} END {print (peeled ? peeled : any)}')"
+          if [[ ! "$UPSTREAM_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "cannot resolve upstream tag $UPSTREAM_TAG to a commit" >&2
+            exit 1
+          fi
+
+          rm -rf /tmp/hermes-upstream
+          mkdir -p /tmp/hermes-upstream
+          git -C /tmp/hermes-upstream init -q
+          git -C /tmp/hermes-upstream remote add origin https://github.com/NousResearch/hermes-agent.git
+          git -C /tmp/hermes-upstream fetch -q --depth 1 origin "$UPSTREAM_COMMIT"
+          git -C /tmp/hermes-upstream -c advice.detachedHead=false checkout -q FETCH_HEAD
+
+          REPO_SHA="$(git rev-parse --short=12 HEAD)"
+          echo "Resolved ${UPSTREAM_TAG} -> ${UPSTREAM_COMMIT} (overlay=${OVERLAY_VERSION}, upstream_ref=${HIVRA_UPSTREAM_REF}, repo_sha=${REPO_SHA})"
+
+          {
+            echo "upstream_tag=${UPSTREAM_TAG}"
+            echo "overlay_version=${OVERLAY_VERSION}"
+            echo "upstream_ref=${HIVRA_UPSTREAM_REF}"
+            echo "upstream_commit=${UPSTREAM_COMMIT}"
+            echo "repo_sha=${REPO_SHA}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build, check, and test agent-overlay image
+        env:
+          UPSTREAM_TAG: ${{ steps.resolve.outputs.upstream_tag }}
+          OVERLAY_VERSION: ${{ steps.resolve.outputs.overlay_version }}
+          HIVRA_UPSTREAM_REF: ${{ steps.resolve.outputs.upstream_ref }}
+        run: |
+          set -euo pipefail
+          bash agent-overlay/scripts/build-overlay.sh "$UPSTREAM_TAG" "$OVERLAY_VERSION" /tmp/hermes-upstream
+
+      - name: Publish immutable image to GHCR
+        if: >-
+          github.event_name == 'workflow_dispatch' ||
+          (github.event_name == 'push' && (github.ref == 'refs/heads/canary' || github.ref == 'refs/heads/main'))
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GHCR_USER: ${{ github.actor }}
+          UPSTREAM_TAG: ${{ steps.resolve.outputs.upstream_tag }}
+          OVERLAY_VERSION: ${{ steps.resolve.outputs.overlay_version }}
+          UPSTREAM_COMMIT: ${{ steps.resolve.outputs.upstream_commit }}
+          REPO_SHA: ${{ steps.resolve.outputs.repo_sha }}
+        run: |
+          set -euo pipefail
+          tag="${UPSTREAM_TAG}-${OVERLAY_VERSION}-${REPO_SHA}"
+          if [[ "$tag" == "stable" || "$tag" == "latest" ]]; then
+            echo "refusing to push mutable tag :$tag" >&2
+            exit 1
+          fi
+
+          local_img="hivra-hermes:${tag}"
+          target="ghcr.io/ashneil12/hivra-hermes:${tag}"
+
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+
+          if docker manifest inspect "$target" >/dev/null 2>&1; then
+            echo "$target already exists; refusing to overwrite immutable tag" >&2
+            exit 1
+          fi
+
+          docker tag "$local_img" "$target"
+          docker push "$target"
+
+          digest="$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$target" | grep '^ghcr\.io/ashneil12/hivra-hermes@sha256:' | head -n 1 || true)"
+          if [[ -z "$digest" ]]; then
+            raw_digest="$(docker buildx imagetools inspect "$target" --format '{{json .Manifest.Digest}}' | tr -d '"')"
+            digest="ghcr.io/ashneil12/hivra-hermes@${raw_digest}"
+          fi
+
+          echo "Published $target"
+          echo "Immutable ref: $digest"
+          {
+            echo "### Agent overlay image"
+            echo
+            echo "- tag: \`$target\`"
+            echo "- immutable ref: \`$digest\`"
+            echo "- upstream tag: \`$UPSTREAM_TAG\` (\`$UPSTREAM_COMMIT\`)"
+            echo "- overlay version: \`$OVERLAY_VERSION\`"
+            echo "- \`:stable\` and \`:latest\` were not moved."
+          } >> "$GITHUB_STEP_SUMMARY"

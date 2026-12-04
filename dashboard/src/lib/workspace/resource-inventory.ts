@@ -27,6 +27,12 @@
  * showing anything, so one account's list is never shown to another after a
  * switch.
  */
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
 
 export type InventorySource = "hermes" | "hivra" | "attached";
 
@@ -35,7 +41,7 @@ export const INVENTORY_SOURCES = ["hermes", "hivra", "attached"] as const satisf
 export const INVENTORY_PATHS: Record<InventorySource, string> = {
   hermes: "/api/instances?summary=true",
   hivra: "/api/hivra/agents",
-  attached: "/api/hivra/attached-agents",
+  attached: "/api/hivra/attached-agents?summary=1",
 };
 
 /** How long a read is reused before the next caller reads again. */
@@ -115,12 +121,6 @@ const INITIAL_SNAPSHOT: InventorySnapshot = Object.freeze({
   hivra: INITIAL_SOURCE,
   attached: INITIAL_SOURCE,
 });
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
 
 /** The envelope each route promises; row-level checks stay with each reader. */
 export function isInventoryEnvelope(source: InventorySource, body: unknown): boolean {

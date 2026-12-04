@@ -14,16 +14,15 @@ import {
   assertManagedSessionStreamable,
   ManagedSessionError,
   streamManagedSessionEvents,
+  type ResolvedManagedSessionStream,
 } from "@/lib/hivra/do-managed-sessions";
-import { managedSessionFailure, noStore, UUID, hivraApiUnavailable } from "../../route-support";
+import { managedSessionFailure, noStore, UUID } from "../../route-support";
 
 const EVENT_ID = /^[A-Za-z0-9_.:-]{1,200}$/;
 const STREAM_WINDOW_MS = 280_000;
 const HEARTBEAT_MS = 20_000;
 
 export async function GET(request: NextRequest, context: { params: Promise<{ id: string }> }) {
-  const unavailable = hivraApiUnavailable(request);
-  if (unavailable) return unavailable;
   const { userId } = await auth();
   if (!userId) return noStore(apiError("Unauthorized", 401));
   const { id } = await context.params;
@@ -31,10 +30,11 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
   const agentId = id.toLowerCase();
   const requested = request.headers.get("last-event-id") ?? request.nextUrl.searchParams.get("after");
   const after = requested && EVENT_ID.test(requested) ? requested : null;
+  let resolvedStream: ResolvedManagedSessionStream;
   try {
-    // An unready or foreign session fails as a normal JSON error, before any
-    // event-stream bytes are sent.
-    await assertManagedSessionStreamable(userId, agentId);
+    // Validate once and pass the resolved session straight to streamManagedSessionEvents
+    // to avoid a duplicate Supabase query + token decrypt before first SSE byte.
+    resolvedStream = await assertManagedSessionStreamable(userId, agentId);
   } catch (error) {
     return managedSessionFailure(error, "/api/hivra/managed-sessions/[id]/events");
   }
@@ -50,7 +50,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
       const windowTimer = setTimeout(() => upstreamAbort.abort(), STREAM_WINDOW_MS);
       write("retry: 2000\n\n");
       try {
-        for await (const event of streamManagedSessionEvents(userId, agentId, { after, signal: upstreamAbort.signal })) {
+        for await (const event of streamManagedSessionEvents(userId, agentId, { after, signal: upstreamAbort.signal, resolved: resolvedStream })) {
           write(`id: ${event.id}\ndata: ${JSON.stringify(event)}\n\n`);
         }
       } catch (error) {

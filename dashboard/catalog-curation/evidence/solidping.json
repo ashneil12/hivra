@@ -1,0 +1,144 @@
+{
+  "slug": "solidping",
+  "checkedAt": "2026-12-02T23:51:15.367Z",
+  "gitSha": "2e6c641e5170ec13544f3a559d589d6d92c51dc9",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "fclairamb/solidping is AGPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "fclairamb/solidping",
+        "spdx_id": "AGPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/fclairamb/solidping:0.61.0 linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/fclairamb/solidping:0.61.0",
+        "digest": "sha256:c8eb45896a497c7b5d0abf7063bc7b22f4cbd7ca78185b4e6a93dfbbced9e611",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "linux/riscv64",
+          "unknown/unknown",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 4.1s",
+      "evidence": {
+        "container": "hivra-verify-solidping-26mowe",
+        "hostPort": 4041,
+        "image": "ghcr.io/fclairamb/solidping:0.61.0",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-solidping-26mowe",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4041:4000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-solidping-26mowe-data:/data",
+          "ghcr.io/fclairamb/solidping:0.61.0"
+        ],
+        "pullStdout": "mplete\ndd64bf2dd177: Pull complete\nb839dfae01f6: Pull complete\nc3c9c2f21e6c: Pull complete\n5689407c3340: Pull complete\nfb8f40b23d68: Pull complete\nbbae597d320e: Pull complete\ndee9abade56d: Pull complete\n18656c54523e: Pull complete\n35dc5b75ce0c: Pull complete\n16d1f9e51460: Pull complete\n2b98f1ae640b: Pull complete\nDigest: sha256:c8eb45896a497c7b5d0abf7063bc7b22f4cbd7ca78185b4e6a93dfbbced9e611\nStatus: Downloaded newer image for ghcr.io/fclairamb/solidping:0.61.0\nghcr.io/fclairamb/solidping:0.61.0\n",
+        "runStdout": "51bf63e5380119017910a41709cabd39b20b75c508907c2d535916e01d09a8b1",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 4.1,
+          "attempts": 3
+        },
+        "memUsage": "42.77MiB / 7.747GiB",
+        "memBytes": 44847596
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-solidping-26mowe",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 302 / -> 200 /d/",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 59319,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 302,
+            "location": "/d/"
+          },
+          {
+            "hop": 2,
+            "path": "/d/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/d/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <!--\n      Icon hrefs must start with \"/\" so Vite rebases them onto the app base\n      (/d/assets/...) at build time. A bare relative href resolves against\n      the current SPA route (/d/orgs/x/checks/favicon.svg), which the\n      server answers with the index.html fallback — a broken favicon.\n    -->\n    <link rel=\"icon\" ",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/d/assets/index-C3qdC0nv.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": ""
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 42.8MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 44847596,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

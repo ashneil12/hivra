@@ -1,0 +1,136 @@
+{
+  "slug": "webtop",
+  "checkedAt": "2026-12-02T19:36:45.682Z",
+  "gitSha": "c12a681065ddd4b0fd60442f0d7fda1bddab311f",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "linuxserver/docker-webtop is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "linuxserver/docker-webtop",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "lscr.io/linuxserver/webtop:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "lscr.io/linuxserver/webtop:latest",
+        "digest": "sha256:891bd43c748f02b8031e59986a84624b849cc0ce3d94c6e2655d31252ecaa944",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown",
+          "linux/arm64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-webtop-kyp5gm",
+        "hostPort": 3768,
+        "image": "lscr.io/linuxserver/webtop:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-webtop-kyp5gm",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3768:3000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-webtop-kyp5gm-data:/config",
+          "lscr.io/linuxserver/webtop:latest"
+        ],
+        "pullStdout": "913411657dcd: Verifying Checksum\n913411657dcd: Download complete\n92699deb44e7: Pull complete\n97f37faa31c1: Pull complete\nde47b5bdcba1: Pull complete\n88f3bdaebcdc: Pull complete\na6eaad15577c: Pull complete\naace61942fbc: Pull complete\nc7a886f0bba9: Pull complete\n913411657dcd: Pull complete\n4c206f2905c5: Pull complete\nDigest: sha256:891bd43c748f02b8031e59986a84624b849cc0ce3d94c6e2655d31252ecaa944\nStatus: Downloaded newer image for lscr.io/linuxserver/webtop:latest\nlscr.io/linuxserver/webtop:latest\n",
+        "runStdout": "0d9096c0c1145f06f7839cde28d09fe969263ea393d1d52348df75a8dce840a8",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "480.7MiB / 7.747GiB",
+        "memBytes": 504050483
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-webtop-kyp5gm",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 49921,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><script>!function(){var e=new URL(document.URL);(e.username||e.password)&&(e.username=\"\",e.password=\"\",location.replace(e.href))}()</script><title>Selkies</title><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no\"><meta name=\"mobile-web-app-capable\" content=\"yes\"><meta name=\"apple-mobile-web-",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-B4cmJCK2.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 480.7MiB vs floor 2GB*0.8=1.6GiB",
+      "evidence": {
+        "memBytes": 504050483,
+        "floorRamGb": 2
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

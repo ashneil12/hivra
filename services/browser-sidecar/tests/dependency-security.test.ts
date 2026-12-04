@@ -26,8 +26,10 @@ describe("reviewed dependency security floors (2026-09-21)", () => {
     ["nanoid", "3.3.18"],
     ["fastify", "5.12.1"],
     ["nodemailer", "9.1.1"],
-    ["vitest", "4.1.11"],
-    ["@vitest/mocker", "4.1.11"],
+    ["vitest", "4.1.12"],
+    ["@vitest/mocker", "4.1.12"],
+    ["vite", "8.3.3"],
+    ["zod", "4.6.6"],
   ])("keeps every %s copy at least %s", (name, minimum) => {
     const copies = copiesOf(name);
     expect(copies.length).toBeGreaterThan(0);
@@ -51,7 +53,7 @@ describe("reviewed dependency security floors (2026-09-21)", () => {
   it("patches both fast-uri major lines without forcing a cross-major override", () => {
     const copies = copiesOf("fast-uri");
     expect(copies.length).toBeGreaterThan(0);
-    const floors: Record<string, string> = { "3": "3.1.6", "4": "4.1.3" };
+    const floors: Record<string, string> = { "3": "3.1.9", "4": "4.2.3" };
     for (const copy of copies) {
       expect(copy.version).toMatch(/^\d+\.\d+\.\d+$/);
       const minimum = floors[copy.version.split(".")[0]];

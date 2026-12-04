@@ -1,8 +1,17 @@
-import { LaunchJourney } from "@/components/launch/LaunchJourney";
-import { preparedProfilesForDeployment } from "@/lib/hivra/prepared-canary-computers";
+import { auth } from "@clerk/nextjs/server";
 
-export default function LaunchPage() {
-  // The prepared desktop computer is offered from the same server configuration
-  // the claim route reads, so the tile and the claim cannot disagree.
-  return <LaunchJourney preparedProfiles={preparedProfilesForDeployment()} />;
+import { LaunchJourney } from "@/components/launch/LaunchJourney";
+import { canCertifyCatalog } from "@/lib/hivra/catalog-certifier-access";
+import { claudeSandboxPilot } from "@/lib/hivra/claude-sandbox-pilot";
+import { managedGvisorLaunchAdmittedForUser } from "@/lib/hivra/managed-gvisor-launch-config";
+
+export const dynamic = "force-dynamic";
+
+export default async function LaunchPage() {
+  const { userId } = await auth();
+  return <LaunchJourney
+    managedLinuxSandboxEligible={managedGvisorLaunchAdmittedForUser(userId)}
+    catalogCertifier={canCertifyCatalog(userId)}
+    claudeSandboxTargetId={claudeSandboxPilot(userId)?.target}
+  />;
 }

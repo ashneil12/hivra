@@ -16,7 +16,7 @@
 // limit is never rated, and the page says so. The dollar figure is an estimate
 // and is labelled as one.
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { ArrowUpRight } from "lucide-react";
 
@@ -35,6 +35,18 @@ import {
 } from "@/lib/tools/claude-plan-calc";
 import { TOOLS_CTA } from "@/lib/tools/tool-catalog";
 import { monthYear } from "@/lib/tools/month-year";
+import { trackToolCopy, trackToolCta, trackToolShare } from "@/lib/tools/tool-analytics";
+import {
+  PLAN_CALC_PARAM_KEYS,
+  absoluteLinkFor,
+  currentSearch,
+  parsePlanCalcParams,
+  replaceToolSearch,
+  serializePlanCalcParams,
+} from "@/lib/tools/tool-params";
+import CopyButton from "./CopyButton";
+
+const SLUG = "claude-code-plan-calculator";
 
 const F = CLAUDE_PLAN_FACTS;
 
@@ -51,8 +63,41 @@ export default function PlanCalculatorTool() {
   const [heavyUse, setHeavyUse] = useState(PLAN_DEFAULTS.heavyUse);
   const [proHit, setProHit] = useState<ProHit>(PLAN_DEFAULTS.proHit);
   const [proWeekly, setProWeekly] = useState<ProWeekly>(PLAN_DEFAULTS.proWeekly);
+  const [hydrated, setHydrated] = useState(false);
 
-  const result = computePlanResult({ daysPerWeek, hoursPerDay, opusPct, heavyUse, proHit, proWeekly });
+  useEffect(() => {
+    const parsed = parsePlanCalcParams(currentSearch());
+    // Reading an external system (the address bar) once after hydration.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setDaysPerWeek(parsed.daysPerWeek);
+    setHoursPerDay(parsed.hoursPerDay);
+    setOpusPct(parsed.opusPct);
+    setHeavyUse(parsed.heavyUse);
+    setProHit(parsed.proHit);
+    setProWeekly(parsed.proWeekly);
+    setHydrated(true);
+  }, []);
+
+  const inputs = { daysPerWeek, hoursPerDay, opusPct, heavyUse, proHit, proWeekly };
+  const shareSearch = serializePlanCalcParams(inputs);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    replaceToolSearch(shareSearch, PLAN_CALC_PARAM_KEYS);
+  }, [hydrated, shareSearch]);
+
+  const result = computePlanResult(inputs);
+  const shareUrl = () =>
+    typeof window === "undefined"
+      ? `https://hivra.cloud/tools/${SLUG}${shareSearch ? `?${shareSearch}` : ""}`
+      : absoluteLinkFor(shareSearch);
+  const summaryText = () =>
+    [
+      `Claude Code schedule: ${daysPerWeek}d/wk, ${hoursPerDay}h/day (${opusPct}% Opus)`,
+      `API list price estimate: ${formatUsd(result.apiCostPerMonth)}/mo`,
+      result.verdict,
+      shareUrl(),
+    ].join("\n");
   const normalOutputK = Math.round(F.estimate.outputMPerHour.normal * 1000);
   const heavyOutputK = Math.round(F.estimate.outputMPerHour.heavy * 1000);
 
@@ -135,39 +180,62 @@ export default function PlanCalculatorTool() {
       </div>
 
       <div className={styles.list}>
-        {result.planFits.map((plan) => (
-          <div key={plan.key} className={styles.listRow}>
-            <div>
-              <span className={styles.listName}>{plan.label}</span>
-              <span className={styles.listPrice}>{formatUsd(plan.priceUsd)}/mo</span>
+        {result.planFits.map((plan) => {
+          const cheapestFitKey = result.planFits.find((p) => p.fit === "headroom" || p.fit === "tight")?.key;
+          return (
+            <div
+              key={plan.key}
+              className={[
+                styles.listRow,
+                cheapestFitKey === plan.key ? styles.listRowFeatured : null,
+              ]
+                .filter(Boolean)
+                .join(" ")}
+            >
+              <div>
+                <span className={styles.listName}>{plan.label}</span>
+                <span className={styles.listPrice}>{formatUsd(plan.priceUsd)}/mo</span>
+              </div>
+              <div className={styles.listDetail}>
+                <span>{plan.detail}</span>
+                {plan.fit ? <span className={[styles.badge, FIT_TONE[plan.fit]].filter(Boolean).join(" ")}>{FIT_LABELS[plan.fit]}</span> : null}
+              </div>
             </div>
-            <div className={styles.listDetail}>
-              <span>{plan.detail}</span>
-              {plan.fit ? <span className={[styles.badge, FIT_TONE[plan.fit]].filter(Boolean).join(" ")}>{FIT_LABELS[plan.fit]}</span> : null}
-            </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
       <p className={styles.verdict} data-testid="pc-verdict">{result.verdict}</p>
 
+      <div className={styles.actionBar}>
+        <span className={styles.actionBarLabel}>Share this Claude Code estimate</span>
+        <div className={styles.citeActions}>
+          <CopyButton text={shareUrl} label="Copy link" copiedLabel="Link copied" onCopied={() => trackToolShare(SLUG)} />
+          <CopyButton text={summaryText} label="Copy summary" copiedLabel="Summary copied" onCopied={() => trackToolCopy(SLUG, "summary")} />
+        </div>
+      </div>
+
       <p className={styles.note}>
-        Every number here is an estimate, not a quote. Anthropic states Max 5x and Max 20x as five and twenty times Pro&apos;s
+        <strong className={styles.noteLead}>Every number here is an estimate, not a quote.</strong> Anthropic states Max 5x and Max 20x as five and twenty times Pro&apos;s
         usage per five-hour session and publishes no caps, no weekly multiple and no size for Pro&apos;s allowance, so the
         ratings scale your own Pro reading by those multiples and never rate the weekly limit. The API figure is list price
         for your schedule, built from Anthropic&apos;s published rates and two assumptions of ours: about {normalOutputK}K
         output tokens in a normal hour ({heavyOutputK}K in a heavy one), and {Math.round(F.estimate.cacheReadShare * 100)}%
         of input read from the prompt cache. Method, sources and worked examples are below. Prices and plan facts
-        as of {monthYear(F.lastVerified)}, from Anthropic&apos;s own pages.
+        as of {monthYear(F.lastVerified)} (API rates as of {monthYear(F.apiRatesRead)}), from Anthropic&apos;s own pages.
       </p>
 
       <div className={styles.bridge}>
         <p>
           Whichever plan you pick, it only pays off while the agent is running. Put the same Claude login on an
-          always-on computer, start long runs inside tmux or from Telegram, and the hours you pay for keep working
+          always-on computer (subject to the provider&apos;s terms), start long runs inside tmux or from Telegram, and the hours you pay for keep working
           after you close the laptop.
         </p>
-        <Link href={TOOLS_CTA.claudeCodeHref} className={styles.bridgeLink}>
+        <Link
+          href={TOOLS_CTA.claudeCodeHref}
+          className={styles.bridgeLink}
+          onClick={() => trackToolCta(SLUG, "inline", TOOLS_CTA.claudeCodeHref, proHit)}
+        >
           Run Claude Code on Hivra
           <ArrowUpRight size={18} aria-hidden="true" />
         </Link>

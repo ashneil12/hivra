@@ -27,6 +27,9 @@ export const PLANS = {
     maxRamPerAgent: 1024,
     totalCpu: 0.5,
     totalRam: 1024,
+    totalStorageGb: 0,
+    defaultOversubscription: 1.0,
+    maxOversubscription: 1.0,
     features: [
       "Sign in and use Hivra free",
       "Connect your own computer or server",
@@ -36,6 +39,7 @@ export const PLANS = {
     specs: {
       cpu: "Your own computer",
       ram: "No Hivra-run computer",
+      storage: "Your own disk",
       agents: "Run on your computer",
     },
   },
@@ -49,9 +53,11 @@ export const PLANS = {
     name: "Pro",
     price: 999, // $9.99/mo in cents
     yearlyPrice: 7900, // $79.00/yr in cents
-    stripePriceId: process.env.STRIPE_OPERATOR_PRICE_ID || "",
-    stripeYearlyPriceId: process.env.STRIPE_OPERATOR_YEARLY_PRICE_ID || "",
-    description: "Run up to 3 active agents with enough compute for real workloads",
+    get stripePriceId(): string { return process.env.STRIPE_OPERATOR_PRICE_ID || ""; },
+    set stripePriceId(v: string) { process.env.STRIPE_OPERATOR_PRICE_ID = v; },
+    get stripeYearlyPriceId(): string { return process.env.STRIPE_OPERATOR_YEARLY_PRICE_ID || ""; },
+    set stripeYearlyPriceId(v: string) { process.env.STRIPE_OPERATOR_YEARLY_PRICE_ID = v; },
+    description: "Run up to 8 pooled agents with 40 GB SSD storage for real workloads",
     tagline: "prove it works.",
     maxAgents: AGENT_SLOTS.operator,
     priority: SCHEDULING_PRIORITY.operator,
@@ -59,17 +65,21 @@ export const PLANS = {
     maxRamPerAgent: 4096,   // MB
     totalCpu: 2,
     totalRam: 4096,         // MB
+    totalStorageGb: 40,
+    defaultOversubscription: 2.0,
+    maxOversubscription: 3.0,
     features: [
       "Always-on — never paused for inactivity",
+      "40 GB SSD storage pool across up to 8 agents",
       "Autonomous browsing & tool use",
       "Persistent memory across sessions",
-      "Scheduled tasks & cron jobs",
       "BYO AI key — zero markup",
     ],
     specs: {
       cpu: "2 vCPU total",
       ram: "4GB total",
-      agents: "3 agents",
+      storage: "40 GB SSD",
+      agents: "8 agents",
     },
   },
   fleet: {
@@ -80,9 +90,11 @@ export const PLANS = {
     name: "Power",
     price: 1999, // $19.99/mo in cents
     yearlyPrice: 14900, // $149.00/yr in cents
-    stripePriceId: process.env.STRIPE_FLEET_PRICE_ID || "",
-    stripeYearlyPriceId: process.env.STRIPE_FLEET_YEARLY_PRICE_ID || "",
-    description: "Run up to 5 active agents with more compute and fleet controls",
+    get stripePriceId(): string { return process.env.STRIPE_FLEET_PRICE_ID || ""; },
+    set stripePriceId(v: string) { process.env.STRIPE_FLEET_PRICE_ID = v; },
+    get stripeYearlyPriceId(): string { return process.env.STRIPE_FLEET_YEARLY_PRICE_ID || ""; },
+    set stripeYearlyPriceId(v: string) { process.env.STRIPE_FLEET_YEARLY_PRICE_ID = v; },
+    description: "Run up to 16 pooled agents with 100 GB SSD storage and fleet controls",
     tagline: "this is where it scales.",
     popular: true,
     maxAgents: AGENT_SLOTS.fleet,
@@ -91,42 +103,52 @@ export const PLANS = {
     maxRamPerAgent: 8192,
     totalCpu: 4,
     totalRam: 8192,
+    totalStorageGb: 100,
+    defaultOversubscription: 2.0,
+    maxOversubscription: 3.0,
     features: [
       "Everything in Pro",
-      "Burst CPU when capacity allows",
+      "100 GB SSD storage pool across up to 16 agents",
+      "Burst CPU & advanced pool oversubscription (up to 3x)",
       "Priority scheduling",
-      "Future marketplace access",
-      "Email support (48 hr)",
     ],
     specs: {
       cpu: "4 vCPU total",
       ram: "8GB total",
-      agents: "5 agents",
+      storage: "100 GB SSD",
+      agents: "16 agents",
     },
   },
   command: {
     name: "Command",
-    price: 4900, // $49/mo in cents
-    stripePriceId: process.env.STRIPE_COMMAND_PRICE_ID || "",
-    description: "Full-scale fleet operations — maximum hardware, priority everything",
+    price: 9900, // $99/mo in cents
+    yearlyPrice: 95000, // $950/yr in cents
+    get stripePriceId(): string { return process.env.STRIPE_COMMAND_PRICE_ID || ""; },
+    set stripePriceId(v: string) { process.env.STRIPE_COMMAND_PRICE_ID = v; },
+    get stripeYearlyPriceId(): string { return process.env.STRIPE_COMMAND_YEARLY_PRICE_ID || ""; },
+    set stripeYearlyPriceId(v: string) { process.env.STRIPE_COMMAND_YEARLY_PRICE_ID = v; },
+    description: "Full-scale fleet operations — 16 vCPU / 32 GB / 320 GB SSD across up to 40 pooled agents",
     tagline: "fleet-scale operations.",
     maxAgents: AGENT_SLOTS.command,
     priority: SCHEDULING_PRIORITY.command,
     maxCpuPerAgent: 8,
     maxRamPerAgent: 16384,
-    totalCpu: 8,
-    totalRam: 16384,
+    totalCpu: 16,
+    totalRam: 32768,
+    totalStorageGb: 320,
+    defaultOversubscription: 2.0,
+    maxOversubscription: 3.0,
     features: [
       "Everything in Power",
-      "1-click deploy from prompt library",
-      "Future marketplace access",
+      "320 GB SSD storage pool across up to 40 pooled agents",
+      "Advanced gVisor + KVM pool oversubscription (up to 3x)",
       "Priority infrastructure support (24 hr)",
-      "1:1 dedicated support (first 14 days)",
     ],
     specs: {
-      cpu: "10 vCPU total",
-      ram: "56GB total",
-      agents: "8 agents",
+      cpu: "16 vCPU total",
+      ram: "32GB total",
+      storage: "320 GB SSD",
+      agents: "40 agents",
     },
   },
 } as const;
@@ -268,9 +290,10 @@ export const BACKUP_ADDON = {
 } as const;
 
 /**
- * Grace period (in hours) after cancellation or payment failure before
- * the server is scheduled for deletion. Kept short because we're running
- * real Hetzner infrastructure that costs money every hour.
+ * Grace period (in hours) after the first failed card payment. The plan keeps
+ * working for this long while the card is retried; if it is still unpaid then,
+ * the computer is stopped (its files are kept). Kept short because every
+ * running computer costs money every hour.
  */
 export const PAYMENT_GRACE_HOURS = 48;
 
@@ -319,13 +342,14 @@ export function isPaidPlanDowngrade(currentPlan: PlanKey, targetPlan: PlanKey): 
 export function getPlanDiff(
   from: PlanKey,
   to: PlanKey
-): { agents: number; cpu: number; ramGb: number } {
+): { agents: number; cpu: number; ramGb: number; storageGb: number } {
   const fromPlan = PLANS[from];
   const toPlan = PLANS[to];
   return {
     agents: toPlan.maxAgents - fromPlan.maxAgents,
     cpu: toPlan.totalCpu - fromPlan.totalCpu,
     ramGb: (toPlan.totalRam - fromPlan.totalRam) / 1024,
+    storageGb: toPlan.totalStorageGb - fromPlan.totalStorageGb,
   };
 }
 
@@ -351,14 +375,30 @@ export type Cadence = "monthly" | "yearly";
  * `cadence` defaults to "monthly" so existing call sites that pre-date
  * the yearly feature continue working without changes.
  */
+const PLAN_STRIPE_ENV_KEYS: Record<PlanKey, { monthly?: string; yearly?: string }> = {
+  free: {},
+  operator: { monthly: "STRIPE_OPERATOR_PRICE_ID", yearly: "STRIPE_OPERATOR_YEARLY_PRICE_ID" },
+  fleet: { monthly: "STRIPE_FLEET_PRICE_ID", yearly: "STRIPE_FLEET_YEARLY_PRICE_ID" },
+  command: { monthly: "STRIPE_COMMAND_PRICE_ID", yearly: "STRIPE_COMMAND_YEARLY_PRICE_ID" },
+};
+
+function resolvePlanKey(key: string): PlanKey {
+  if (key === "credit_base") return "free";
+  return key in PLANS ? (key as PlanKey) : "operator";
+}
+
+function resolveConfiguredStripePriceId(planKey: string, cadence: Cadence): string {
+  const key = resolvePlanKey(planKey);
+  const envVar = PLAN_STRIPE_ENV_KEYS[key][cadence];
+  if (envVar && Object.prototype.hasOwnProperty.call(process.env, envVar)) {
+    return process.env[envVar]?.trim() || "";
+  }
+  const plan = PLANS[key];
+  return cadence === "yearly" ? plan.stripeYearlyPriceId : plan.stripePriceId;
+}
+
 export function getStripePriceId(planKey: string, cadence: Cadence = "monthly"): string {
-  const plan = getPlan(planKey);
-  const priceId =
-    cadence === "yearly"
-      ? "stripeYearlyPriceId" in plan
-        ? plan.stripeYearlyPriceId
-        : ""
-      : plan.stripePriceId;
+  const priceId = resolveConfiguredStripePriceId(planKey, cadence);
   if (!priceId) {
     const envVar =
       cadence === "yearly"
@@ -374,8 +414,7 @@ export function getStripePriceId(planKey: string, cadence: Cadence = "monthly"):
 
 /** True if the plan has a configured yearly Stripe price (i.e. the env var resolved). */
 export function planHasYearlyPrice(planKey: string): boolean {
-  const plan = getPlan(planKey);
-  return "stripeYearlyPriceId" in plan && Boolean(plan.stripeYearlyPriceId);
+  return Boolean(resolveConfiguredStripePriceId(planKey, "yearly"));
 }
 
 /**

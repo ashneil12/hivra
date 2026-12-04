@@ -1,24 +1,9 @@
-import type { Metadata } from 'next';
-
 import { metadata as homeMetadata } from '../page';
 import { metadata as downloadMetadata } from '../download/page';
-import { generateMetadata as generateTokenomicsMetadata } from '../tokenomics/page';
 import { metadata as roadmapMetadata } from '../roadmap/page';
-import { generateMetadata as generateTokenMetadata } from '../token/page';
-import { metadata as blogIndexMetadata } from '../blog/page';
 import { metadata as featuresIndexMetadata } from '../features/page';
-import { metadata as compareIndexMetadata } from '../compare/page';
 import { buildBlogArticleMetadata } from '@/lib/blog/metadata';
 import { generateMetadata as generateFeatureMetadata } from '../features/[slug]/page';
-import { generateMetadata as generateCompareMetadata } from '../compare/[slug]/page';
-
-// Both token pages generate their metadata from the $HIVRA phase; dormant here.
-let tokenomicsMetadata: Metadata;
-let tokenMetadata: Metadata;
-beforeAll(async () => {
-  tokenomicsMetadata = await generateTokenomicsMetadata();
-  tokenMetadata = await generateTokenMetadata();
-});
 
 function getObject(value: unknown): Record<string, unknown> | null {
   if (!value || typeof value !== 'object') return null;
@@ -34,31 +19,32 @@ function getTwitterValue(metadataValue: unknown, key: string): unknown {
 }
 
 describe('route Open Graph metadata', () => {
-  it('reflects the current homepage computer choices in metadata', () => {
-    expect(homeMetadata.description).toContain('launch Ubuntu, Windows or Omarchy for yourself');
-    expect(String(homeMetadata.description)).not.toMatch(/launching now/i);
-    // Windows and Omarchy are private-preview templates in the computer catalog, not generally available.
-    expect(String(homeMetadata.description)).not.toContain('Launch Ubuntu, Windows or Omarchy');
-    expect(getTwitterValue(homeMetadata.twitter, 'description')).toContain('launch Ubuntu, Windows or Omarchy for yourself');
-  });
-
-  it('keeps the Hermes OS brand bridge on the homepage, where most search clicks come from', () => {
-    // ~75% of hivra.cloud's Search Console clicks (Jun-Sep 2026) were "hermes os" searches.
-    expect(String(homeMetadata.title)).toMatch(/^Hermes OS is now Hivra \| /);
-    expect(String(homeMetadata.description)).toMatch(/^Hermes OS is now Hivra\./);
+  it('words the homepage description for non-brand agent hosting intent, with no keep-running claim and no token', () => {
+    expect(homeMetadata.description).toBe(
+      'Run Claude Code, Codex, Hermes and OpenClaw on dedicated cloud computers. Bring your own AI key. Hivra Cloud from $9.99/month, or use your own server.',
+    );
     expect(String(homeMetadata.description).length).toBeLessThanOrEqual(160);
-    expect(getOpenGraphValue(homeMetadata.openGraph, 'title')).toBe(homeMetadata.title);
+    expect(String(homeMetadata.description)).not.toMatch(/keep(?:s)? (?:them )?running|\$HIVRA|\$HermesOS|launching now|preview/i);
+    expect(getTwitterValue(homeMetadata.twitter, 'description')).toBe(homeMetadata.description);
+    expect(getOpenGraphValue(homeMetadata.openGraph, 'description')).toBe(homeMetadata.description);
   });
 
-  it('labels the /tokenomics title as proposed and sets its own description', () => {
-    expect(tokenomicsMetadata.title).toBe('Proposed $HIVRA tokenomics');
-    expect(String(tokenomicsMetadata.description)).toMatch(/proposed migration/);
+  it('keeps the Hermes OS brand bridge on the homepage title within 60 chars so SERPs do not truncate it', () => {
+    // ~75% of hivra.cloud's Search Console clicks (Jun-Sep 2026) were "hermes os" searches.
+    // The title is written finished (absoluteTitle), so the layout does not add " | Hivra" after it.
+    const title = (homeMetadata.title as { absolute: string }).absolute;
+    expect(title).toBe('Hermes OS is now Hivra | Cloud computers for your AI agents');
+    expect(title.length).toBeLessThanOrEqual(60);
+    expect(title).toMatch(/^Hermes OS is now Hivra \| /);
+    expect(getOpenGraphValue(homeMetadata.openGraph, 'title')).toBe(title);
+    expect(getTwitterValue(homeMetadata.twitter, 'title')).toBe(title);
   });
 
   it('gives /download its own title and description, not the site defaults', () => {
-    expect(downloadMetadata.title).toBe('Download Hivra');
-    expect(downloadMetadata.description).toBe('The Hivra desktop app for macOS is coming soon. Open Hivra in your browser today.');
-    expect(String(downloadMetadata.description)).not.toMatch(/Windows/);
+    expect(downloadMetadata.title).toEqual({ absolute: 'Download Hivra | Desktop Availability' });
+    expect(getOpenGraphValue(downloadMetadata.openGraph, 'title')).toBe('Download Hivra | Desktop Availability');
+    expect(getTwitterValue(downloadMetadata.twitter, 'title')).toBe('Download Hivra | Desktop Availability');
+    expect(downloadMetadata.description).toBe('Find Hivra desktop downloads, system requirements, and browser access.');
   });
 
   it('keeps the shared website Open Graph defaults on every static route that overrides openGraph metadata', () => {
@@ -66,29 +52,13 @@ describe('route Open Graph metadata', () => {
     // so it is asserted separately below — these routes still use the shared default.
     for (const pageMetadata of [
       roadmapMetadata,
-      blogIndexMetadata,
       featuresIndexMetadata,
-      compareIndexMetadata,
     ]) {
       expect(getOpenGraphValue(pageMetadata.openGraph, 'type')).toBe('website');
       expect(getOpenGraphValue(pageMetadata.openGraph, 'siteName')).toBe('Hivra');
       expect(getOpenGraphValue(pageMetadata.openGraph, 'locale')).toBe('en_US');
       expect(getTwitterValue(pageMetadata.twitter, 'card')).toBe('summary_large_image');
       expect(getTwitterValue(pageMetadata.twitter, 'images')).toContain('https://hivra.cloud/opengraph-image');
-    }
-  });
-
-  it('gives /token and /tokenomics their own share cards on the real page metadata', () => {
-    for (const [pageMetadata, card] of [
-      [tokenMetadata, 'https://hivra.cloud/token/opengraph-image'],
-      [tokenomicsMetadata, 'https://hivra.cloud/tokenomics/opengraph-image'],
-    ] as const) {
-      expect(getOpenGraphValue(pageMetadata.openGraph, 'type')).toBe('website');
-      expect(getOpenGraphValue(pageMetadata.openGraph, 'siteName')).toBe('Hivra');
-      const images = getOpenGraphValue(pageMetadata.openGraph, 'images') as Array<{ url: string }>;
-      expect(images.map((image) => image.url)).toEqual([card]);
-      expect(getTwitterValue(pageMetadata.twitter, 'card')).toBe('summary_large_image');
-      expect(getTwitterValue(pageMetadata.twitter, 'images')).toEqual([card]);
     }
   });
 
@@ -104,22 +74,15 @@ describe('route Open Graph metadata', () => {
     );
   });
 
-  it('keeps the shared website Open Graph defaults on generated feature and comparison route metadata', async () => {
+  it('keeps the shared website Open Graph defaults on generated feature route metadata', async () => {
     const featureMetadata = await generateFeatureMetadata({
       params: Promise.resolve({ slug: 'persistent-memory' }),
-    });
-    const compareMetadata = await generateCompareMetadata({
-      params: Promise.resolve({ slug: 'vs-self-hosted' }),
     });
 
     expect(getOpenGraphValue(featureMetadata.openGraph, 'type')).toBe('website');
     expect(getOpenGraphValue(featureMetadata.openGraph, 'siteName')).toBe('Hivra');
     expect(getOpenGraphValue(featureMetadata.openGraph, 'url')).toBe('https://hivra.cloud/features/persistent-memory');
-    expect(getOpenGraphValue(compareMetadata.openGraph, 'type')).toBe('website');
-    expect(getOpenGraphValue(compareMetadata.openGraph, 'siteName')).toBe('Hivra');
-    expect(getOpenGraphValue(compareMetadata.openGraph, 'url')).toBe('https://hivra.cloud/compare/vs-self-hosted');
     expect(getTwitterValue(featureMetadata.twitter, 'images')).toContain('https://hivra.cloud/opengraph-image');
-    expect(getTwitterValue(compareMetadata.twitter, 'images')).toContain('https://hivra.cloud/opengraph-image');
   });
 
   it('keeps the article Open Graph shape and points blog articles at their own generated card', async () => {

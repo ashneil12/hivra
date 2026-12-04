@@ -11,6 +11,7 @@ import {
   Server,
   ShieldCheck,
 } from "lucide-react";
+import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
 
 import { listInfrastructureTargets } from "@/lib/infrastructure/client";
 import { isProxmoxDeploymentTarget, type DeploymentTargetDto } from "@/lib/infrastructure/contracts";
@@ -78,7 +79,9 @@ export function useLaunchDestination(
     handoff = null,
     managedAvailable = true,
     selfManagedAvailable = true,
+    preferSelfManaged = false,
     targetKind = "any",
+    lockedTargetId,
   }: {
     handoff?: LaunchTargetHandoff | null;
     /** False for runtimes Hivra Cloud cannot run; placement is then always
@@ -87,7 +90,11 @@ export function useLaunchDestination(
     /** False for runtimes that run on Hivra Cloud only (Hermes); placement is
      * then always Hivra Cloud, whatever the owner chose for another runtime. */
     selfManagedAvailable?: boolean;
+    /** True for a Free account: Hivra Cloud needs a paid plan, so a ready host
+     * you connected is the default until you choose otherwise. */
+    preferSelfManaged?: boolean;
     targetKind?: "any" | "proxmox" | "gvisor";
+    lockedTargetId?: string;
   } = {},
 ): LaunchDestinationState {
   const selfHosted = isLocalAuthMode();
@@ -100,19 +107,16 @@ export function useLaunchDestination(
     // null means no selection yet; an invalid handoff is an explicit blocked
     // selection, not permission to auto-pick a different computer.
     targetId: handoff ? handoff.targetId ?? "" : null as string | null,
+    // True once the owner picked a destination or a host themselves.
+    explicit: false,
   };
   const [choice, setChoice] = useState(initialChoice);
   if (choice.handoffKey !== handoffKey) setChoice(initialChoice);
   const currentChoice = choice.handoffKey === handoffKey ? choice : initialChoice;
-  // Derived, not stored: switching to a runtime Hivra Cloud can run restores
-  // the owner's own choice instead of inheriting a forced one.
-  const mode: LaunchDestinationMode = !selfManagedAvailable && !selfHosted
-    ? "hivra-managed"
-    : managedAvailable ? currentChoice.mode : "self-managed";
   const [refreshToken, setRefreshToken] = useState(0);
   const scope = useMemo(
-    () => ({ catalogRuntimeId, handoffKey, refreshToken, targetKind }),
-    [catalogRuntimeId, handoffKey, refreshToken, targetKind],
+    () => ({ catalogRuntimeId, handoffKey, refreshToken, targetKind, lockedTargetId }),
+    [catalogRuntimeId, handoffKey, refreshToken, targetKind, lockedTargetId],
   );
   const [evidence, setEvidence] = useState<{
     scope: typeof scope;
@@ -129,6 +133,14 @@ export function useLaunchDestination(
   const incompatibleReadyTargetCount = !loading && evidence ? evidence.incompatibleReadyTargetCount : 0;
   const error = !loading && evidence ? evidence.error : null;
 
+  // Derived, not stored: switching to a runtime Hivra Cloud can run restores
+  // the owner's own choice instead of inheriting a forced one.
+  const autoSelfManaged = preferSelfManaged && !selfHosted && !handoff && selfManagedAvailable
+    && managedAvailable && !currentChoice.explicit && targets.length > 0;
+  const mode: LaunchDestinationMode = !selfManagedAvailable && !selfHosted
+    ? "hivra-managed"
+    : managedAvailable ? (autoSelfManaged ? "self-managed" : currentChoice.mode) : "self-managed";
+
   useEffect(() => {
     const controller = new AbortController();
     listInfrastructureTargets(undefined, controller.signal)
@@ -142,7 +154,7 @@ export function useLaunchDestination(
           && (targetKind !== "gvisor" || (target.capabilities as unknown as { kind?: string }).kind === "gvisor"),
         );
         const nextReadyTargets = kindTargets.filter((target) =>
-          targetSupportsCatalogRuntime(target, catalogRuntimeId),
+          (!lockedTargetId || target.id === lockedTargetId) && targetSupportsCatalogRuntime(target, catalogRuntimeId),
         );
         setEvidence({ scope, targets: nextReadyTargets, launchReadyTargets: nextLaunchReadyTargets,
           incompatibleReadyTargetCount: kindTargets.length - nextReadyTargets.length, error: null });
@@ -159,14 +171,15 @@ export function useLaunchDestination(
             : "Hivra could not load your ready hosts." });
       });
     return () => controller.abort();
-  }, [catalogRuntimeId, handoffKey, scope, targetKind]);
+  }, [catalogRuntimeId, handoffKey, lockedTargetId, scope, targetKind]);
 
-  const selectedTarget = targets.find((target) => target.id === currentChoice.targetId) ?? null;
+  const selectedTarget = targets.find((target) => target.id === (lockedTargetId ?? currentChoice.targetId))
+    ?? (autoSelfManaged && currentChoice.targetId === null ? targets[0] ?? null : null);
 
   const setMode = useCallback((nextMode: LaunchDestinationMode) => {
     if (selfHosted && nextMode === "hivra-managed") return;
     if (nextMode === "self-managed" && (targets.length === 0 || !selfManagedAvailable)) return;
-    setChoice(current => ({ ...current, mode: nextMode }));
+    setChoice(current => ({ ...current, mode: nextMode, explicit: true }));
   }, [selfHosted, selfManagedAvailable, targets.length]);
 
   const deployment = useMemo<AgentDeploymentDestination | null>(
@@ -195,7 +208,7 @@ export function useLaunchDestination(
     // Selecting or restoring a target is itself an explicit self-managed
     // choice. Preserve even a disappeared ID so a refresh blocks instead of
     // silently falling back to managed capacity.
-    setSelectedTargetId: targetId => setChoice(current => ({ ...current, mode: "self-managed", targetId })),
+    setSelectedTargetId: targetId => setChoice(current => ({ ...current, mode: "self-managed", targetId, explicit: true })),
     deployment,
     loading,
     error,
@@ -324,7 +337,7 @@ export function DeploymentDestinationControl({
           <span>
             <strong>{selfHosted ? "Connected host" : "My infrastructure"}</strong>
             <small>{!ownServerSupported
-              ? <>Not available for {runtimeName} yet. It runs on Hivra Cloud.</>
+              ? <>Not available for {runtimeName}. It runs on Hivra Cloud only.</>
               : selfHosted
                 ? "A compatible computer prepared by this installation. Uses its measured capacity."
                 : "A compatible host you connected. Uses its measured capacity, not Hivra plan compute."}</small>
@@ -336,7 +349,7 @@ export function DeploymentDestinationControl({
 
       {!ownServerSupported || otherSelected ? null : state.loading ? (
         <div className={styles.notice} role="status" aria-live="polite">
-          <Loader2 size={14} className={styles.spin} aria-hidden="true" />
+          <span aria-hidden="true" style={{ display: "inline-flex", flexShrink: 0 }}><ThinkingOrb state="searching" size={20} /></span>
           <span>Checking your ready hosts...</span>
         </div>
       ) : state.error ? (

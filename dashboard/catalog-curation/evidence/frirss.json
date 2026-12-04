@@ -1,0 +1,136 @@
+{
+  "slug": "frirss",
+  "checkedAt": "2026-12-01T04:11:01.802Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Fripix/Frirss is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "Fripix/Frirss",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/fripix/frirss:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/fripix/frirss:latest",
+        "digest": "sha256:4578e8c53574d7b939c64db58256ddd50a4f8da0990bd2f8402a57972d1d5f01",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0s",
+      "evidence": {
+        "container": "hivra-verify-frirss-t9knxd",
+        "hostPort": 3326,
+        "image": "ghcr.io/fripix/frirss:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-frirss-t9knxd",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3326:80",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-frirss-t9knxd-frirss-data:/app/data",
+          "ghcr.io/fripix/frirss:latest"
+        ],
+        "pullStdout": "fying Checksum\n99fa165b6c91: Download complete\n99fa165b6c91: Pull complete\n6cb1c441df0f: Pull complete\n600dba283728: Pull complete\n983b165edd79: Pull complete\n304d123bd33d: Pull complete\nd043f2381f71: Pull complete\n7d73b8ca003b: Pull complete\nb56dd3c58cee: Pull complete\na85aaee52bd8: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:4578e8c53574d7b939c64db58256ddd50a4f8da0990bd2f8402a57972d1d5f01\nStatus: Downloaded newer image for ghcr.io/fripix/frirss:latest\nghcr.io/fripix/frirss:latest\n",
+        "runStdout": "e69d6d06dfe89937b780d0c4dcc3b30e2371f65439d306983a845595deda3bd5",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0,
+          "attempts": 1
+        },
+        "memUsage": "123.7MiB / 7.652GiB",
+        "memBytes": 129708851
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-frirss-t9knxd",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 65281,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"fr\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/png\" href=\"/logo_frirss.png\" />\n    <link rel=\"apple-touch-icon\" href=\"/pwa-icon.png\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, viewport-fit=cover\" />\n    <meta name=\"apple-mobile-web-app-capable\" content=\"yes\" />\n    <meta name=\"mobile-web-app-capable\" content",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-D50Fi_yn.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 123.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 129708851,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

@@ -568,3 +568,87 @@ export function bankrDepositWalletPublicSummary(credential: BankrDepositWalletCr
     allowedRecipientEvm: credential.allowedRecipientEvm,
   };
 }
+
+
+/**
+ * Reuse the wallet's stored encrypted treasury-scoped Bankr API key when it is
+ * active and scoped to the exact treasury address. Only mints a new key when
+ * absent, revoked, or the treasury address changed, preventing Bankr's 20-key
+ * per-wallet cap from being exhausted by repeated sweeps.
+ */
+export async function getOrMintTreasurySweepApiKey(params: {
+  db: SupabaseLike;
+  credential: BankrDepositWalletCredential;
+  treasuryAddress: string;
+  mintApiKey: (args: {
+    bankrWalletId: string;
+    recipientAddress: string;
+    env?: Record<string, string | undefined>;
+    fetchImpl?: typeof fetch;
+  }) => Promise<string | null>;
+  env?: Record<string, string | undefined>;
+  fetchImpl?: typeof fetch;
+}): Promise<{ apiKey: string | null; fromCache: boolean }> {
+  const normalizedTreasury = normalizeEvmAddress(params.treasuryAddress);
+  const cachedRecipient = params.credential.allowedRecipientEvm
+    ? normalizeEvmAddress(params.credential.allowedRecipientEvm)
+    : null;
+
+  if (
+    params.credential.apiKeyStatus === "active" &&
+    params.credential.apiKeyEncrypted &&
+    cachedRecipient === normalizedTreasury
+  ) {
+    try {
+      const decrypted = decryptApiKey(params.credential.apiKeyEncrypted);
+      if (decrypted && decrypted.trim()) {
+        return { apiKey: decrypted.trim(), fromCache: true };
+      }
+    } catch {
+      // Fall through to mint a fresh key if the stored ciphertext cannot be decrypted.
+    }
+  }
+
+  const minted = await params.mintApiKey({
+    bankrWalletId: params.credential.bankrWalletId,
+    recipientAddress: normalizedTreasury,
+    env: params.env,
+    fetchImpl: params.fetchImpl,
+  });
+  if (!minted) return { apiKey: null, fromCache: false };
+
+  if (params.credential.id) {
+    try {
+      const encryptedSecret = encryptApiKey(minted);
+      const updateQuery = table(params.db, "bankr_deposit_wallet_credentials").update({
+        api_key_encrypted: encryptedSecret,
+        api_key_preview: formatKeyPreview(minted),
+        api_key_status: "active",
+        allowed_recipient_evm: normalizedTreasury,
+        updated_at: new Date().toISOString(),
+      });
+      await updateQuery.eq("id", params.credential.id);
+    } catch {
+      // Best-effort cache write; the freshly minted key can still complete this sweep.
+    }
+  }
+
+  return { apiKey: minted, fromCache: false };
+}
+
+export async function markBankrDepositWalletKeyRevoked(
+  db: SupabaseLike,
+  credentialId: string | null | undefined,
+): Promise<void> {
+  if (!credentialId) return;
+  try {
+    await table(db, "bankr_deposit_wallet_credentials")
+      .update({
+        api_key_status: "revoked",
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", credentialId);
+  } catch {
+    // Best-effort revocation flag.
+  }
+}

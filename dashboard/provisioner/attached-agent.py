@@ -666,7 +666,7 @@ def current_observation(record, token):
     properties = show(name + ".service", "ActiveState", "MainPID")
     pid = int(properties.get("MainPID", "0") or 0)
     if properties.get("ActiveState") == "active" and pid > 1 and phase in ("start_requested", "service_started"):
-        if instance_ready(installation, token):
+        if phase == "service_started" and instance_ready(installation, token) and gateway_reaches(installation):
             return observation(record, "native_protocol_available", phase, pid), pid
         return observation(record, "process_running", phase, pid), pid
     if phase in ("start_requested", "service_started"):
@@ -1184,7 +1184,22 @@ def remove(packet, helpers):
     return receipt
 
 
+LOCK_DIR = "/run/hivra-attached-locks"
+MUTATING_ACTIONS = ("activate", "access", "remove")
 ACTIONS = {"activate": activate, "observe": observe, "access": access, "remove": remove, "state": state_action}
+
+
+def _acquire_installation_lock(installation):
+    import fcntl
+    os.makedirs(LOCK_DIR, mode=0o700, exist_ok=True)
+    lock_path = os.path.join(LOCK_DIR, installation + ".lock")
+    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+    except Exception:
+        os.close(fd)
+        raise
+    return fd
 
 
 def main(packet, helpers):
@@ -1193,4 +1208,17 @@ def main(packet, helpers):
     action = packet.get("action") if isinstance(packet, dict) else None
     if action not in ACTIONS:
         raise ValueError("invalid action")
+    if action in MUTATING_ACTIONS:
+        installation = packet.get("installationId")
+        if not isinstance(installation, str) or not UUID.fullmatch(installation):
+            raise ValueError("invalid installationId")
+        lock_fd = _acquire_installation_lock(installation)
+        try:
+            return ACTIONS[action](packet, helpers)
+        finally:
+            try:
+                import fcntl
+                fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            finally:
+                os.close(lock_fd)
     return ACTIONS[action](packet, helpers)

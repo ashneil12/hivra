@@ -1,0 +1,138 @@
+{
+  "slug": "bookaneer",
+  "checkedAt": "2026-12-01T08:13:36.734Z",
+  "gitSha": "5aaee497f988274ff3ec4a14c93f3b9c32c567ed",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "woliveiras/bookaneer is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "woliveiras/bookaneer",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/woliveiras/bookaneer:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/woliveiras/bookaneer:latest",
+        "digest": "sha256:a1ffa905e5c85cd240cc05ab73964c214daf6a6b144056f0e588dc282a1677fc",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-bookaneer-kph5a4",
+        "hostPort": 3654,
+        "image": "ghcr.io/woliveiras/bookaneer:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-bookaneer-kph5a4",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3654:9090",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-bookaneer-kph5a4-bookaneer-data:/data",
+          "-v",
+          "hivra-verify-bookaneer-kph5a4-library:/library",
+          "ghcr.io/woliveiras/bookaneer:latest"
+        ],
+        "pullStdout": "latest: Pulling from woliveiras/bookaneer\nb82459dbffa5: Pulling fs layer\nb09bcba60386: Pulling fs layer\nb82459dbffa5: Verifying Checksum\nb82459dbffa5: Download complete\nb82459dbffa5: Pull complete\nb09bcba60386: Verifying Checksum\nb09bcba60386: Download complete\nb09bcba60386: Pull complete\nDigest: sha256:a1ffa905e5c85cd240cc05ab73964c214daf6a6b144056f0e588dc282a1677fc\nStatus: Downloaded newer image for ghcr.io/woliveiras/bookaneer:latest\nghcr.io/woliveiras/bookaneer:latest\n",
+        "runStdout": "3822d2b4078cb5fc7912e7ea9db9ae996dc287401104bb82db471f0364eeb0f9",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "7.887MiB / 7.652GiB",
+        "memBytes": 8270119
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-bookaneer-kph5a4",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 65211,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, viewport-fit=cover\" />\n    <meta name=\"description\" content=\"Bookaneer — self-hosted ebook collection manager\" />\n    <meta name=\"theme-color\" content=\"#0a0a0a\" media=\"(prefers-color-scheme:",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/assets/index-BIEevWMq.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"message\":\"Method Not Allowed\"}\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 7.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 8270119,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

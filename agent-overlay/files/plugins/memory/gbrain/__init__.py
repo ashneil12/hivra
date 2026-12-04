@@ -19,9 +19,9 @@ MCP endpoint over Streamable-HTTP at ``<GBRAIN_BASE_URL>/mcp``:
    "params":{"name":<op>,"arguments":{...}}}
 
 The StreamableHTTP transport may answer with either a plain JSON body or an
-SSE frame (``data: {...}``). We handle both. The MCP tool result arrives as
-``result.content[0].text`` which is itself a JSON *string* - we json.loads
-it to get the structured payload.
+SSE frame (``event: message\ndata: {...}``). We handle both. The MCP tool
+result arrives as ``result.content[0].text`` which is itself a JSON *string* -
+we json.loads it to get the structured payload.
 
 Config (env vars):
   GBRAIN_BASE_URL    - server base URL (default: http://127.0.0.1:3131)
@@ -33,15 +33,19 @@ from __future__ import annotations
 import json
 import logging
 import os
+import queue
 import re
 import threading
-from typing import Any, Dict, List, Optional
+import uuid
+from typing import Any, Dict, List, Optional, Tuple
 
 from agent.memory_provider import MemoryProvider
 
 logger = logging.getLogger(__name__)
 
 _DEFAULT_BASE_URL = "http://127.0.0.1:3131"
+_SYNC_QUEUE_MAX = 256
+_SHUTDOWN_SENTINEL = object()
 
 
 def _tool_error(message: str) -> str:
@@ -52,10 +56,6 @@ def _tool_error(message: str) -> str:
     """
     return json.dumps({"error": message})
 
-
-# ---------------------------------------------------------------------------
-# Tool schemas (OpenAI function-calling format)
-# ---------------------------------------------------------------------------
 
 SEARCH_SCHEMA = {
     "name": "gbrain_search",
@@ -106,10 +106,6 @@ PUT_PAGE_SCHEMA = {
 }
 
 
-# ---------------------------------------------------------------------------
-# JSON-RPC / Streamable-HTTP MCP client
-# ---------------------------------------------------------------------------
-
 class _Client:
     """Thin client for GBrain's stateless ``/mcp`` JSON-RPC endpoint."""
 
@@ -119,6 +115,7 @@ class _Client:
         self.timeout = timeout
         self._id = 0
         self._id_lock = threading.Lock()
+        self._thread_local = threading.local()
 
     @property
     def endpoint(self) -> str:
@@ -139,49 +136,67 @@ class _Client:
 
     @staticmethod
     def _parse_body(text: str, content_type: str) -> Dict[str, Any]:
-        """Parse a StreamableHTTP response that may be plain JSON or SSE.
-
-        SSE frames look like ``event: message\\ndata: {...}\\n\\n``. We pull
-        the JSON out of the last ``data:`` line. Plain JSON bodies parse
-        directly.
-        """
+        """Parse a StreamableHTTP response that may be plain JSON or SSE."""
         stripped = (text or "").lstrip()
-        is_sse = "text/event-stream" in (content_type or "") or stripped.startswith("data:")
+        is_sse = (
+            "text/event-stream" in (content_type or "").lower()
+            or stripped.startswith("data:")
+            or stripped.startswith("event:")
+        )
         if is_sse:
-            data_payload = None
-            for line in (text or "").splitlines():
-                line = line.strip()
+            events: List[str] = []
+            current_data: List[str] = []
+            for raw_line in (text or "").splitlines():
+                line = raw_line.strip()
+                if not line:
+                    if current_data:
+                        events.append("\n".join(current_data))
+                        current_data = []
+                    continue
                 if line.startswith("data:"):
-                    data_payload = line[len("data:"):].strip()
-            if data_payload is None:
+                    current_data.append(line[len("data:"):].strip())
+            if current_data:
+                events.append("\n".join(current_data))
+            if not events:
                 raise RuntimeError("GBrain SSE response had no data frame")
-            return json.loads(data_payload)
+            return json.loads(events[-1])
         return json.loads(text)
 
+    @staticmethod
+    def _extract_content_text(result: Dict[str, Any]) -> Optional[str]:
+        content = result.get("content")
+        if isinstance(content, list):
+            for block in content:
+                if isinstance(block, dict) and block.get("type") == "text" and "text" in block:
+                    return str(block["text"])
+        return None
+
+    def _http_session(self):
+        session = getattr(self._thread_local, "session", None)
+        if session is None:
+            import requests
+            session = requests.Session()
+            self._thread_local.session = session
+        return session
+
     def call(self, name: str, arguments: Dict[str, Any]) -> Any:
-        """Invoke an MCP tool and return the parsed result payload.
-
-        The MCP envelope returns ``result.content[0].text`` as a JSON string;
-        we json.loads it. Falls back to the raw text if it is not JSON.
-        """
-        import requests
-
+        """Invoke an MCP tool and return the parsed result payload."""
         rpc = {
             "jsonrpc": "2.0",
             "id": self._next_id(),
             "method": "tools/call",
             "params": {"name": name, "arguments": arguments},
         }
-        resp = requests.post(
+        resp = self._http_session().post(
             self.endpoint,
             json=rpc,
             headers=self._headers(),
             timeout=self.timeout,
         )
-        payload = self._parse_body(resp.text, resp.headers.get("Content-Type", ""))
-
         if not resp.ok:
-            raise RuntimeError(f"GBrain {name} failed ({resp.status_code}): {resp.text}")
+            raise RuntimeError(f"GBrain {name} failed ({resp.status_code}): {resp.text[:500]}")
+
+        payload = self._parse_body(resp.text, resp.headers.get("Content-Type", ""))
 
         if isinstance(payload, dict) and payload.get("error"):
             err = payload["error"]
@@ -192,22 +207,19 @@ class _Client:
         if not isinstance(result, dict):
             return result
 
-        # MCP content array → first text block (a JSON string)
-        content = result.get("content")
-        if isinstance(content, list):
-            for block in content:
-                if isinstance(block, dict) and block.get("type") == "text" and "text" in block:
-                    text = block["text"]
-                    try:
-                        return json.loads(text)
-                    except (ValueError, TypeError):
-                        return text
-        # Some servers return structuredContent directly
+        if result.get("isError"):
+            detail = self._extract_content_text(result) or str(result)
+            raise RuntimeError(f"GBrain {name} tool error: {detail}")
+
+        text = self._extract_content_text(result)
+        if text is not None:
+            try:
+                return json.loads(text)
+            except (ValueError, TypeError):
+                return text
         if "structuredContent" in result:
             return result["structuredContent"]
         return result
-
-    # ── Operations ─────────────────────────────────────────────────────────
 
     def volunteer_context(self, window: str) -> Any:
         return self.call("volunteer_context", {"window": window})
@@ -222,10 +234,6 @@ class _Client:
         return self.call("put_page", {"slug": slug, "body": body})
 
 
-# ---------------------------------------------------------------------------
-# Provider
-# ---------------------------------------------------------------------------
-
 class GBrainProvider(MemoryProvider):
     """Shared org-brain memory provider backed by the GBrain MCP server."""
 
@@ -233,19 +241,18 @@ class GBrainProvider(MemoryProvider):
         self._client: Optional[_Client] = None
         self._session_id: str = ""
         self._lock = threading.Lock()
-        self._prefetch_result: str = ""
-        self._prefetch_thread: Optional[threading.Thread] = None
-
-    # ── Core identity ──────────────────────────────────────────────────────
+        self._prefetch_results: Dict[str, Tuple[int, str]] = {}
+        self._prefetch_gen: Dict[str, int] = {}
+        self._prefetch_threads: Dict[str, threading.Thread] = {}
+        self._turn_seq: Dict[str, int] = {}
+        self._sync_queue: "queue.Queue[Any]" = queue.Queue(maxsize=_SYNC_QUEUE_MAX)
+        self._sync_worker_thread: Optional[threading.Thread] = None
 
     @property
     def name(self) -> str:
         return "gbrain"
 
     def is_available(self) -> bool:
-        # Both the endpoint and the shared org bearer token must be set.
-        # GBRAIN_BASE_URL has a loopback default, but we still require it to be
-        # explicitly present so the operator opts in deliberately.
         return bool(os.environ.get("GBRAIN_BASE_URL")) and bool(os.environ.get("GBRAIN_MCP_TOKEN"))
 
     def get_config_schema(self) -> List[Dict[str, Any]]:
@@ -265,14 +272,9 @@ class GBrainProvider(MemoryProvider):
             },
         ]
 
-    # ── Lifecycle ──────────────────────────────────────────────────────────
-
     def initialize(self, session_id: str, **kwargs) -> None:
         base_url = os.environ.get("GBRAIN_BASE_URL", _DEFAULT_BASE_URL) or _DEFAULT_BASE_URL
         token = os.environ.get("GBRAIN_MCP_TOKEN", "")
-        # Single shared org workspace: one bearer token for EVERY persona.
-        # Intentionally NOT scoped by profile/agent_identity so the org brain
-        # is shared, not siloed per persona.
         self._client = _Client(base_url, token)
         self._session_id = session_id
 
@@ -285,49 +287,98 @@ class GBrainProvider(MemoryProvider):
             "should see."
         )
 
-    # ── Background prefetch (fires at turn-end, consumed next turn-start) ──
+    def _resolve_session_id(self, session_id: str = "") -> str:
+        return session_id or self._session_id or "default"
 
     def queue_prefetch(self, query: str, *, session_id: str = "") -> None:
         if not self._client or not query:
             return
-        # Don't pile up threads if turns fire faster than prefetches complete.
-        if self._prefetch_thread is not None:
-            self._prefetch_thread.join(timeout=2.0)
+        sid = self._resolve_session_id(session_id)
+        with self._lock:
+            prev = self._prefetch_threads.get(sid)
+            gen = self._prefetch_gen.get(sid, 0) + 1
+            self._prefetch_gen[sid] = gen
+        if prev is not None and prev.is_alive():
+            prev.join(timeout=0.5)
         t = threading.Thread(
             target=self._prefetch_worker,
-            args=(query,),
-            name="gbrain-prefetch",
+            args=(sid, gen, query),
+            name=f"gbrain-prefetch-{sid[:12]}",
             daemon=True,
         )
-        self._prefetch_thread = t
+        with self._lock:
+            self._prefetch_threads[sid] = t
         t.start()
 
-    def _prefetch_worker(self, query: str) -> None:
-        parts: List[str] = []
-        try:
-            volunteered = self._client.volunteer_context(query)
-            text = self._stringify(volunteered)
-            if text:
-                parts.append(f"[GBrain Volunteered Context]\n{text}")
-        except Exception as exc:
-            logger.debug("GBrain volunteer_context failed: %s", exc)
-        try:
-            results = self._client.search(query, limit=5)
-            text = self._stringify(results)
-            if text:
-                parts.append(f"[GBrain Search]\n{text}")
-        except Exception as exc:
-            logger.debug("GBrain search prefetch failed: %s", exc)
+    def _prefetch_worker(self, sid: str, gen: int, query: str) -> None:
+        from concurrent.futures import ThreadPoolExecutor
+
+        client = self._client
+        if not client:
+            return
+
+        def fetch_volunteered() -> Optional[str]:
+            try:
+                text = self._stringify(client.volunteer_context(query))
+                return f"[GBrain Volunteered Context]\n{text}" if text else None
+            except Exception as exc:
+                logger.debug("GBrain volunteer_context failed: %s", exc)
+                return None
+
+        def fetch_search() -> Optional[str]:
+            try:
+                text = self._stringify(client.search(query, limit=5))
+                return f"[GBrain Search]\n{text}" if text else None
+            except Exception as exc:
+                logger.debug("GBrain search prefetch failed: %s", exc)
+                return None
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_vol = pool.submit(fetch_volunteered)
+            f_sea = pool.submit(fetch_search)
+            parts = [p for p in (f_vol.result(), f_sea.result()) if p]
+
         with self._lock:
-            self._prefetch_result = "\n\n".join(parts)
+            if self._prefetch_gen.get(sid) == gen:
+                self._prefetch_results[sid] = (gen, "\n\n".join(parts))
 
     def prefetch(self, query: str, *, session_id: str = "") -> str:
+        sid = self._resolve_session_id(session_id)
         with self._lock:
-            result = self._prefetch_result
-            self._prefetch_result = ""
-        return result
+            thread = self._prefetch_threads.get(sid)
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=0.5)
+        with self._lock:
+            entry = self._prefetch_results.pop(sid, None)
+            if not entry:
+                return ""
+            gen, result = entry
+            if gen != self._prefetch_gen.get(sid):
+                return ""
+            return result
 
-    # ── Turn sync (best-effort, never blocks/raises into the turn) ─────────
+    def _ensure_sync_worker(self) -> None:
+        with self._lock:
+            if self._sync_worker_thread is not None and self._sync_worker_thread.is_alive():
+                return
+            worker = threading.Thread(
+                target=self._sync_queue_loop,
+                name="gbrain-sync-worker",
+                daemon=True,
+            )
+            self._sync_worker_thread = worker
+            worker.start()
+
+    def _sync_queue_loop(self) -> None:
+        while True:
+            item = self._sync_queue.get()
+            try:
+                if item is _SHUTDOWN_SENTINEL:
+                    return
+                slug, turn = item
+                self._sync_turn_worker(slug, turn)
+            finally:
+                self._sync_queue.task_done()
 
     def sync_turn(
         self,
@@ -339,26 +390,32 @@ class GBrainProvider(MemoryProvider):
     ) -> None:
         if not self._client or not user_content:
             return
-        sid = session_id or self._session_id or "default"
+        sid = self._resolve_session_id(session_id)
+        with self._lock:
+            seq = self._turn_seq.get(sid, 0) + 1
+            self._turn_seq[sid] = seq
+        slug = f"sessions/{sid}/turns/{seq:06d}-{uuid.uuid4().hex[:8]}"
         turn = {
+            "session_id": sid,
+            "turn_index": seq,
             "user": user_content,
             "assistant": assistant_content,
         }
-        threading.Thread(
-            target=self._sync_turn_worker,
-            args=(sid, turn),
-            name="gbrain-sync-turn",
-            daemon=True,
-        ).start()
-
-    def _sync_turn_worker(self, session_id: str, turn: Dict[str, Any]) -> None:
+        self._ensure_sync_worker()
         try:
+            self._sync_queue.put_nowait((slug, turn))
+        except queue.Full:
+            logger.warning("GBrain sync_turn queue full; dropping turn %s", slug)
+
+    def _sync_turn_worker(self, slug: str, turn: Dict[str, Any]) -> None:
+        try:
+            client = self._client
+            if not client:
+                return
             body = json.dumps(turn, ensure_ascii=False, indent=2)
-            self._client.put_page(slug=f"sessions/{session_id}", body=body)
+            client.put_page(slug=slug, body=body)
         except Exception as exc:
             logger.debug("GBrain sync_turn failed (best-effort): %s", exc)
-
-    # ── Tools ──────────────────────────────────────────────────────────────
 
     def get_tool_schemas(self) -> List[Dict[str, Any]]:
         return [SEARCH_SCHEMA, RECALL_SCHEMA, PUT_PAGE_SCHEMA]
@@ -385,8 +442,6 @@ class GBrainProvider(MemoryProvider):
 
         raise RuntimeError(f"Unknown GBrain tool: {tool_name}")
 
-    # ── Helpers ─────────────────────────────────────────────────────────────
-
     @staticmethod
     def _stringify(payload: Any) -> str:
         if payload is None:
@@ -399,8 +454,18 @@ class GBrainProvider(MemoryProvider):
             return str(payload).strip()
 
     def shutdown(self) -> None:
-        if self._prefetch_thread is not None:
-            self._prefetch_thread.join(timeout=1.0)
+        with self._lock:
+            threads = list(self._prefetch_threads.values())
+            worker = self._sync_worker_thread
+        for t in threads:
+            if t.is_alive():
+                t.join(timeout=1.0)
+        if worker is not None and worker.is_alive():
+            try:
+                self._sync_queue.put(_SHUTDOWN_SENTINEL, timeout=1.0)
+            except queue.Full:
+                pass
+            worker.join(timeout=5.0)
 
 
 def register(ctx) -> None:

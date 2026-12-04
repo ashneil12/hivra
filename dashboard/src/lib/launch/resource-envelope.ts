@@ -1,4 +1,8 @@
-import { resizeFloor } from "@/lib/hivra/agent-catalog";
+import { BASE_FLOOR, resizeFloor, UBUNTU_SERVER_FLOOR } from "@/lib/hivra/agent-catalog";
+import {
+  UNIVERSAL_CATALOG_MANIFESTS,
+  type UniversalCatalogAppId,
+} from "@/lib/hivra/catalog-manifests";
 import type { LaunchProfileId } from "./contracts";
 
 export type ResourceEnvelope = {
@@ -39,7 +43,7 @@ export const LAUNCH_RESOURCE_POLICY: Record<LaunchProfileId, LaunchResourcePolic
     floor: resizeFloor("codex", true),
     recommended: { cpu: 1.5, ram: 3, maximumCpu: 2, maximumRam: 4 },
   },
-  // Claude Code, OpenClaw, Agent Zero, Aeon and Hermes keep the size they
+  // Claude Code, OpenClaw, Agent Zero, Aeon, DeepSeek Harness and Hermes keep the size they
   // launch with as their hard limit; their setup forms never sent maxima.
   "claude-code": {
     // With the browser: the welcome form's 2 CPU / 4 GB recommendation.
@@ -57,26 +61,62 @@ export const LAUNCH_RESOURCE_POLICY: Record<LaunchProfileId, LaunchResourcePolic
     recommended: pinned(2, 4),
     candidates: [pinned(2, 4), pinned(1, 2)],
   },
+  openbot: {
+    // The catalog floor stays one click away; Medium is proposed.
+    floor: resizeFloor("openbot", false),
+    recommended: pinned(2, 4),
+    candidates: [pinned(2, 4), pinned(1, 3)],
+  },
+  nuphos: {
+    // The catalog floor stays one click away; Medium is proposed.
+    floor: resizeFloor("nuphos", false),
+    recommended: pinned(2, 4),
+    candidates: [pinned(2, 4), pinned(1, 3)],
+  },
+  "deepseek-harness": {
+    // The catalog floor; the recommendation is the 2 CPU / 4 GB its live
+    // acceptance ran at, and it keeps that size as its hard limit.
+    floor: resizeFloor("deepseek-harness", false),
+    recommended: pinned(2, 4),
+  },
   aeon: {
     // Only its dashboard runs here; Hivra Cloud pins it to the catalog floor.
     floor: resizeFloor("aeon", false),
     recommended: pinned(0.5, 1),
   },
   hermes: {
-    floor: resizeFloor("hermes", false),
+    // The Hermes instance lane's own floor, not the catalog's: the catalog
+    // entry now describes Hermes as a Hivra computer (see hermes-computer).
+    floor: { ...BASE_FLOOR },
     // The Hermes setup form gave a new agent the whole plan, leaving nothing
     // for a second agent. Hivra proposes Medium, or the largest smaller size
     // that fits what is left; Large stays one click away.
     recommended: pinned(2, 4),
     candidates: [pinned(2, 4), pinned(1, 2), pinned(0.5, 1)],
   },
+  // Hermes as a Hivra computer: the catalog floor (its web UI is built on the
+  // computer at install). Medium is proposed; the floor stays one click away.
+  "hermes-computer": {
+    floor: resizeFloor("hermes", false),
+    recommended: pinned(2, 4),
+    candidates: [pinned(2, 4), pinned(1, 2)],
+  },
   "ubuntu-desktop": {
     floor: { cpu: 2, ram: 4 },
     recommended: { cpu: 2, ram: 4, maximumCpu: 4, maximumRam: 8 },
   },
+  // A small Linux computer without a desktop: it may burst past its reservation.
+  "ubuntu-server": {
+    floor: { ...UBUNTU_SERVER_FLOOR },
+    recommended: { cpu: 1, ram: 2, maximumCpu: 2, maximumRam: 4 },
+  },
   "linux-terminal": {
     floor: { cpu: 0.5, ram: 1 },
     recommended: { cpu: 1, ram: 1, maximumCpu: 1, maximumRam: 1 },
+  },
+  "claude-code-sandbox": {
+    floor: { cpu: 0.5, ram: 1 },
+    recommended: pinned(1, 1),
   },
   omarchy: {
     floor: { cpu: 4, ram: 8 },
@@ -86,6 +126,22 @@ export const LAUNCH_RESOURCE_POLICY: Record<LaunchProfileId, LaunchResourcePolic
     floor: { cpu: 4, ram: 8 },
     recommended: { cpu: 4, ram: 8, maximumCpu: 4, maximumRam: 8 },
   },
+  "github-app": {
+    floor: { cpu: 1, ram: 2 },
+    recommended: pinned(1, 2),
+  },
+  ...(Object.fromEntries(
+    UNIVERSAL_CATALOG_MANIFESTS.map((manifest) => [
+      manifest.id,
+      {
+        floor: { ...manifest.floor },
+        recommended: pinned(manifest.recommended.cpu, manifest.recommended.ram),
+        ...(manifest.candidates
+          ? { candidates: manifest.candidates.map((c) => pinned(c.cpu, c.ram)) }
+          : {}),
+      } satisfies LaunchResourcePolicy,
+    ]),
+  ) as unknown as Record<UniversalCatalogAppId, LaunchResourcePolicy>),
 };
 
 /** Without their browser, Codex and Claude Code keep the catalog base floor

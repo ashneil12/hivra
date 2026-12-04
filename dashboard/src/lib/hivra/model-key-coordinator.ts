@@ -1,3 +1,4 @@
+import { trimTrailingSlashes } from "@/lib/string-utils";
 import "server-only";
 
 import { createHmac, randomUUID } from "node:crypto";
@@ -5,7 +6,6 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { decryptSecret, encryptSecret } from "@/lib/crypto";
 import { ssrfSafeFetch } from "@/lib/ssrf-safe-fetch";
-import { log } from "@/lib/logger";
 import { ensureManagedVeniceWalletAccount } from "@/lib/billing/managed-venice-wallets";
 import { generateManagedVenicePlaintextKey, hashManagedVeniceProxyKey } from "@/lib/venice/proxy-keys";
 import { getManagedVeniceProxyBaseUrl } from "@/lib/venice/managed-endpoints";
@@ -169,8 +169,8 @@ export function createModelKeyCoordinator(deps: Dependencies = {}) {
       if (await store.operation(userId, agentId)) throw new ModelKeyError("pending_change");
       let baseUrl: string | null = null;
       try {
-        baseUrl = selection ? (selection.mode === "managed"
-          ? (deps.managedBaseUrl ?? getManagedVeniceProxyBaseUrl)() : VENICE_DIRECT_BASE_URL).replace(/\/+$/, "") : null;
+        baseUrl = selection ? trimTrailingSlashes(selection.mode === "managed"
+          ? (deps.managedBaseUrl ?? getManagedVeniceProxyBaseUrl)() : VENICE_DIRECT_BASE_URL) : null;
         // Validate all non-secret payload fields before generating a managed
         // credential or creating/granting anything in the owner's wallet.
         expectedGuestLlmReceipt({ target: recipient, operationId, expectedStateDigest: "0".repeat(64),

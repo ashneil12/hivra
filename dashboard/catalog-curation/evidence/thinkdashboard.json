@@ -1,0 +1,136 @@
+{
+  "slug": "thinkdashboard",
+  "checkedAt": "2026-12-01T04:30:58.488Z",
+  "gitSha": "9e34948ed4ea13889df2132133c6f94ef2663952",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "MatiasDesuu/ThinkDashboard is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "MatiasDesuu/ThinkDashboard",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/matiasdesuu/thinkdashboard:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/matiasdesuu/thinkdashboard:latest",
+        "digest": "sha256:3bd3ac29fcd0329673a1b4946e4e63ecc55239e6221a00bd4b407a5343c55079",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 0s",
+      "evidence": {
+        "container": "hivra-verify-thinkdashboard-9hwepc",
+        "hostPort": 3406,
+        "image": "ghcr.io/matiasdesuu/thinkdashboard:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-thinkdashboard-9hwepc",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:3406:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-thinkdashboard-9hwepc-data:/app/data",
+          "ghcr.io/matiasdesuu/thinkdashboard:latest"
+        ],
+        "pullStdout": "76e46a93182: Download complete\nb76e46a93182: Pull complete\n772c91201bf5: Pull complete\nc4d5f42221a9: Pull complete\n740349a20f94: Verifying Checksum\n740349a20f94: Download complete\n740349a20f94: Pull complete\ncfc715ef03a8: Verifying Checksum\ncfc715ef03a8: Download complete\ncfc715ef03a8: Pull complete\nDigest: sha256:3bd3ac29fcd0329673a1b4946e4e63ecc55239e6221a00bd4b407a5343c55079\nStatus: Downloaded newer image for ghcr.io/matiasdesuu/thinkdashboard:latest\nghcr.io/matiasdesuu/thinkdashboard:latest\n",
+        "runStdout": "a38ad172bd3cc6f8f02452b56e98f4d6bff90aaf24e97d188e1564832dc77548",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 0,
+          "attempts": 1
+        },
+        "memUsage": "2.73MiB / 7.652GiB",
+        "memBytes": 2862612
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-thinkdashboard-9hwepc",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 59604,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\" data-theme=\"dark\" data-font-size=\"medium\" data-show-background-dots=\"true\" data-enable-custom-font=\"false\" data-custom-font-path=\"\" data-lang=\"en\" data-show-search-button-text=\"true\" data-show-finders-button-text=\"true\" data-show-commands-button-text=\"true\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/static/js/theme-loader.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "404 page not found\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 2.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 2862612,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

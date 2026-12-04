@@ -9,6 +9,7 @@ export const UNHANDLED_ROTATION_DEPENDENCIES = [
   { table: "hivra_launch_model_requests", column: "encrypted_key" },
   { table: "hivra_launch_model_requests", column: "fingerprint_key_tag", equals: { fingerprint_version: 1 } },
   { table: "infrastructure_first_boot_enrollments", column: "encrypted_token" },
+  { table: "infrastructure_server_enrollments", column: "sealed_admin_private_key" },
   // Buzz identities are encrypted with the primary ENCRYPTION_KEY and are not
   // rewrapped by this script: service_role can only read the table, and the
   // lifecycle RPCs own every write (migration 20260901000000), so a rewrap needs
@@ -18,6 +19,9 @@ export const UNHANDLED_ROTATION_DEPENDENCIES = [
   { table: "hivra_buzz_agent_bindings", column: "encrypted_private_key" },
   { table: "hivra_buzz_agent_bindings", column: "encrypted_invite_code" },
   { table: "hivra_buzz_agent_bindings", column: "encrypted_runtime_api_key" },
+  // Fleet OS encrypted secrets & model gateway API keys use primary ENCRYPTION_KEY.
+  { table: "hivra_fleet_secrets", column: "encrypted_value" },
+  { table: "hivra_fleet_model_accounts", column: "encrypted_api_key" },
 ] as const;
 
 export type RotationDependency = (typeof UNHANDLED_ROTATION_DEPENDENCIES)[number];

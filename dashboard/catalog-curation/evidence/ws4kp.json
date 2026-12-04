@@ -1,0 +1,136 @@
+{
+  "slug": "ws4kp",
+  "checkedAt": "2026-12-03T09:00:50.920Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "netbymatt/ws4kp is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "netbymatt/ws4kp",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/netbymatt/ws4kp:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/netbymatt/ws4kp:latest",
+        "digest": "sha256:6d13d925e84061e20e5b167141c42312672f8c8e1974497df948d838f2b823e4",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-ws4kp-ohnal3",
+        "hostPort": 4307,
+        "image": "ghcr.io/netbymatt/ws4kp:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-ws4kp-ohnal3",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4307:8080",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-ws4kp-ohnal3-data:/data",
+          "ghcr.io/netbymatt/ws4kp:latest"
+        ],
+        "pullStdout": "75cc3: Pull complete\na5a88daca465: Download complete\ne247f6b02c13: Verifying Checksum\ne247f6b02c13: Download complete\n31ef14bd8672: Verifying Checksum\n31ef14bd8672: Download complete\n31ef14bd8672: Pull complete\ne2d4b54444ba: Pull complete\n4f4fb700ef54: Pull complete\na5a88daca465: Pull complete\ne247f6b02c13: Pull complete\nDigest: sha256:6d13d925e84061e20e5b167141c42312672f8c8e1974497df948d838f2b823e4\nStatus: Downloaded newer image for ghcr.io/netbymatt/ws4kp:latest\nghcr.io/netbymatt/ws4kp:latest\n",
+        "runStdout": "2cba02b4b2cb8c77b9cfc89b414b139471748660147d401f618f879241263822",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "14.17MiB / 7.747GiB",
+        "memBytes": 14858322
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-ws4kp-ohnal3",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 59422,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>WeatherStar 4000+</title><meta name=\"description\" content=\"Web based WeatherStar 4000 simulator that reports current and forecast weather conditions plus a few extras!\"><meta name=\"keywords\" content=\"WeatherStar 4000+\"><meta name=\"author\" content=\"Matt Walsh\"><meta name=\"application-name\" content=\"WeatherStar 4000+\"><meta name=\"view",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/resources/ws.min.js?_=8.2.4",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 404,
+          "bodyHead": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx/1.31.9</center>\r\n</body>\r\n</html>\r\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 14.2MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 14858322,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

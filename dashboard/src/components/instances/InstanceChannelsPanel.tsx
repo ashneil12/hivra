@@ -22,16 +22,9 @@ import { SafePortal } from "@/components/ui/SafePortal";
 import { InstanceTelegramConnect } from "@/components/instances/InstanceTelegramConnect";
 import { InstanceChannelConnect } from "@/components/instances/InstanceChannelConnect";
 import { CHANNEL_SURFACE } from "@/lib/integrations/channel-surface";
+import { readJson } from "@/lib/client/read-json";
 
 type StatusMap = Record<string, { configured?: boolean; partial?: boolean }>;
-
-async function readJson(r: Response): Promise<Record<string, unknown> | null> {
-  try {
-    return (await r.json()) as Record<string, unknown>;
-  } catch {
-    return null;
-  }
-}
 
 // Under 640px a channel's connect flow replaces the tile grid in place rather
 // than stacking a second full-screen dialog over the channels modal.
@@ -68,7 +61,12 @@ export function InstanceChannelsPanel({
   /** Open straight into this channel's connect flow (deep-link from a tile). */
   initialChannel?: string | null;
 }) {
-  const [statuses, setStatuses] = useState<StatusMap | null>(null);
+  const [statusesState, setStatusesState] = useState<{
+    instanceId: string;
+    data: StatusMap | null;
+    error: string | null;
+  }>({ instanceId, data: null, error: null });
+  const [retrying, setRetrying] = useState(false);
   const [open, setOpen] = useState<string | null>(() =>
     initialChannel && CHANNEL_SURFACE.some((c) => c.id === initialChannel) ? initialChannel : null,
   );
@@ -77,36 +75,50 @@ export function InstanceChannelsPanel({
   const tileRefs = useRef(new Map<string, HTMLButtonElement>());
   const returnFocusRef = useRef<string | null>(null);
 
-  // Fetches the current statuses without touching React state — the caller
-  // decides when/whether to commit. Keeping the network read pure of setState
-  // lets the mount effect commit inside a guarded callback (the lint rule
-  // forbids synchronous setState in an effect body).
-  const fetchStatuses = useCallback(async (): Promise<StatusMap> => {
+  const statuses = statusesState.instanceId === instanceId ? statusesState.data : null;
+  const statusesError = statusesState.instanceId === instanceId ? statusesState.error : null;
+
+  const fetchStatuses = useCallback(async (): Promise<{ ok: true; statuses: StatusMap } | { ok: false }> => {
     try {
       const r = await fetch(`/api/instances/${instanceId}/integrations`, { cache: "no-store" });
       const j = await readJson(r);
       const data = (j?.data ?? null) as { statuses?: StatusMap } | null;
-      return data?.statuses ?? {};
+      if (!r.ok || !data?.statuses) return { ok: false };
+      return { ok: true, statuses: data.statuses };
     } catch {
-      return {};
+      return { ok: false };
     }
   }, [instanceId]);
 
-  // Imperative refresh used by the modal-close handler (already outside an
-  // effect body, so a direct commit here is fine).
+  const applyStatusResult = useCallback((result: { ok: true; statuses: StatusMap } | { ok: false }) => {
+    if (result.ok) {
+      setStatusesState({ instanceId, data: result.statuses, error: null });
+    } else {
+      setStatusesState((prev) => ({
+        instanceId,
+        data: prev.instanceId === instanceId ? prev.data : null,
+        error: "Couldn't refresh channel status.",
+      }));
+    }
+  }, [instanceId]);
+
   const loadStatuses = useCallback(() => {
-    void fetchStatuses().then(setStatuses);
-  }, [fetchStatuses]);
+    setRetrying(true);
+    void fetchStatuses().then((result) => {
+      applyStatusResult(result);
+      setRetrying(false);
+    });
+  }, [fetchStatuses, applyStatusResult]);
 
   useEffect(() => {
     let alive = true;
-    void fetchStatuses().then((next) => {
-      if (alive) setStatuses(next);
+    void fetchStatuses().then((result) => {
+      if (alive) applyStatusResult(result);
     });
     return () => {
       alive = false;
     };
-  }, [fetchStatuses]);
+  }, [fetchStatuses, applyStatusResult]);
 
   // Close the modal + refresh the grid so connect/disconnect reflects at once.
   const closeModal = useCallback(() => {
@@ -164,7 +176,7 @@ export function InstanceChannelsPanel({
         style={{
           textAlign: "left",
           border: "1px solid var(--etched-border)",
-          background: connected ? "rgba(34,197,94,0.05)" : "rgba(255,255,255,0.02)",
+          background: connected ? "color-mix(in srgb, var(--hg-ok) 5%, transparent)" : "var(--hg-fill-1)",
           padding: 14,
           display: "grid",
           gap: 8,
@@ -190,17 +202,17 @@ export function InstanceChannelsPanel({
             {meta.label ?? meta.id}
           </span>
           <span style={{ flex: 1 }} />
-          {statuses === null ? (
+          {statuses === null && !statusesError ? (
             <Loader2 size={13} style={{ animation: "spin 1s linear infinite", opacity: 0.4 }} />
           ) : connected ? (
             <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-              <span style={{ width: 8, height: 8, borderRadius: "50%", background: "#22c55e" }} />
-              <span className="mono" style={{ ...mono, color: "#16a34a" }}>
+              <span style={{ width: 8, height: 8, borderRadius: "50%", background: "var(--hg-ok)" }} />
+              <span className="mono" style={{ ...mono, color: "var(--hg-ok)" }}>
                 Connected
               </span>
             </span>
           ) : partial ? (
-            <span className="mono" style={{ ...mono, color: "var(--amber, #d97706)" }}>
+            <span className="mono" style={{ ...mono, color: "var(--hg-warn)" }}>
               Incomplete
             </span>
           ) : (
@@ -273,6 +285,44 @@ export function InstanceChannelsPanel({
 
   return (
     <div style={{ display: "grid", gap: 22 }}>
+      {statusesError ? (
+        <div
+          role="status"
+          data-testid="channels-status-error"
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 12,
+            flexWrap: "wrap",
+            border: "1px solid var(--etched-border)",
+            background: "var(--hg-fill-1)",
+            padding: "10px 12px",
+            fontSize: 12.5,
+            color: "var(--text-secondary)",
+          }}
+        >
+          <span>{statuses ? `${statusesError} Showing the last known status.` : statusesError}</span>
+          <button
+            type="button"
+            disabled={retrying}
+            onClick={loadStatuses}
+            className="mono"
+            style={{
+              ...mono,
+              border: "1px solid var(--etched-border)",
+              background: "transparent",
+              color: "var(--ink-black)",
+              padding: "6px 12px",
+              minHeight: 36,
+              cursor: retrying ? "default" : "pointer",
+              opacity: retrying ? 0.6 : 1,
+            }}
+          >
+            {retrying ? "Retrying…" : "Retry"}
+          </button>
+        </div>
+      ) : null}
       <div style={{ display: "grid", gap: 12 }}>
         <div className="mono" style={{ ...mono, color: "var(--text-secondary)", opacity: 0.8 }}>
           Messaging channels
@@ -325,7 +375,7 @@ export function InstanceChannelsPanel({
                 overflow: "hidden",
                 background: "color-mix(in srgb, var(--bg-surface) 96%, transparent)",
                 border: "1px solid var(--etched-border)",
-                boxShadow: "0 24px 80px rgba(0, 0, 0, 0.22)",
+                boxShadow: "var(--hg-shadow-lg)",
               }}
             >
               <div

@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 
 import { GET } from "../route";
-import { validateConsoleAccess, discoverContainerName } from "@/lib/services/console-helpers";
+import { validateConsoleAccess } from "@/lib/services/console-helpers";
 import { sshExec } from "@/lib/hetzner/ssh";
 
 jest.mock("@/lib/services/console-helpers");
@@ -15,7 +15,6 @@ describe("GET /api/instances/[id]/console/logs", () => {
       hostIp: "127.0.0.1",
       errorResponse: null,
     });
-    (discoverContainerName as jest.Mock).mockResolvedValue("agent-inst_123");
   });
 
   it("returns logs when docker logs succeeds", async () => {

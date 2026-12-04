@@ -1,0 +1,136 @@
+{
+  "slug": "gamearr",
+  "checkedAt": "2026-12-03T08:17:28.999Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "Tyxton/Gamearr is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "Tyxton/Gamearr",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/tyxton/gamearr:latest linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/tyxton/gamearr:latest",
+        "digest": "sha256:1edbaf7bc0779cc50163fb379377f2b636faf506a535c0db91ae7fd1795e8d49",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-gamearr-no1azp",
+        "hostPort": 4037,
+        "image": "ghcr.io/tyxton/gamearr:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-gamearr-no1azp",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:4037:8000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-gamearr-no1azp-data:/data",
+          "ghcr.io/tyxton/gamearr:latest"
+        ],
+        "pullStdout": "ing Checksum\ned57194355f0: Download complete\n03836314fc07: Pull complete\nb5094efe5197: Pull complete\n9964293a8503: Pull complete\n3a8aae9337a2: Pull complete\ned57194355f0: Pull complete\nd2df905f90f8: Pull complete\neaab35151d36: Pull complete\n9a2d3bf8e22d: Pull complete\n3a1870720968: Pull complete\n904f19748e0d: Pull complete\nDigest: sha256:1edbaf7bc0779cc50163fb379377f2b636faf506a535c0db91ae7fd1795e8d49\nStatus: Downloaded newer image for ghcr.io/tyxton/gamearr:latest\nghcr.io/tyxton/gamearr:latest\n",
+        "runStdout": "56a92fb7e9d5b66644d96b7d6f544989f450ca73960a99a9fac058532f1d48a7",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "104.7MiB / 7.747GiB",
+        "memBytes": 109785907
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-gamearr-no1azp",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 49423,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>Gamearr</title>\n    <link\n      rel=\"stylesheet\"\n      href=\"https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css\"\n    />\n    <link rel=\"stylesheet\" href=\"css/variables.css\" />\n    <link rel=\"stylesheet\" href=\"css/layout",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/js/api.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 405,
+          "bodyHead": "{\"detail\":\"Method Not Allowed\"}"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 104.7MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 109785907,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

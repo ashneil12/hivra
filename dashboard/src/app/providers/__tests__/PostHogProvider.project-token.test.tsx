@@ -45,6 +45,8 @@ jest.mock("@/lib/telemetry/posthog-client", () => ({
   identifyUserClient: jest.fn(),
   resetIfIdentifiedClient: jest.fn(),
   flushPostHogQueue: jest.fn(),
+  getLoadedPostHog: () => mockPosthog,
+  loadPostHogClient: () => Promise.resolve(mockPosthog),
   disablePostHogClient: () => mockDisablePostHogClient(),
 }));
 
@@ -90,6 +92,8 @@ async function loadProviderWith(key: string | undefined) {
 
   installImmediateIdleCallback();
   const mod = await import("../PostHogProvider");
+  for (let _i = 0; _i < 6; _i++) await Promise.resolve();
+    for (let _i = 0; _i < 6; _i++) await Promise.resolve();
 
   process.env.NEXT_PUBLIC_POSTHOG_KEY = prev;
   process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN = prevToken;

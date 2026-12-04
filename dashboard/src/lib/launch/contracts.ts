@@ -1,4 +1,14 @@
 import type { DigitalOceanSandboxSize } from "@/lib/infrastructure/contracts";
+import {
+  UNIVERSAL_CATALOG_IDS,
+  UNIVERSAL_CATALOG_MANIFESTS,
+  type UniversalCatalogAppId,
+} from "@/lib/hivra/catalog-manifests";
+import type {
+  GitHubDeployRuntime,
+  GitHubDetectionSource,
+  GitHubLicenseCategory,
+} from "@/lib/hivra/github-deploy";
 import { recommendedResourceEnvelope } from "./resource-envelope";
 
 export const LAUNCH_DRAFT_SCHEMA_VERSION = 1 as const;
@@ -8,8 +18,11 @@ export const LAUNCH_DRAFT_SCHEMA_VERSION = 1 as const;
  * type and profile screens are restored by the draft store. */
 export type LaunchStage = "choose" | "plan" | "review" | "launch";
 export type LaunchResourceKind = "agent" | "computer";
-export type LaunchAgentProfileId = "claude-code" | "codex" | "hermes" | "openclaw" | "agent-zero" | "aeon";
-export type LaunchComputerProfileId = "ubuntu-desktop" | "linux-terminal" | "omarchy" | "windows";
+/** "hermes" is the Hermes instance lane; "hermes-computer" is Hermes as a Hivra
+ * computer (the official Hermes, its own web UI), offered where the Hermes
+ * computer lane is on. Both are named Hermes to the owner. */
+export type LaunchAgentProfileId = "claude-code" | "codex" | "hermes" | "hermes-computer" | "openclaw" | "agent-zero" | "openbot" | "nuphos" | "aeon" | "deepseek-harness" | "github-app" | UniversalCatalogAppId;
+export type LaunchComputerProfileId = "ubuntu-desktop" | "ubuntu-server" | "linux-terminal" | "claude-code-sandbox" | "omarchy" | "windows";
 export type LaunchProfileId = LaunchAgentProfileId | LaunchComputerProfileId;
 export type LaunchState = "idle" | "submitting" | "uncertain" | "accepted" | "failed";
 
@@ -131,6 +144,30 @@ export type LaunchModelAccess = {
 /** A saved template a draft starts from. */
 export type LaunchDraftTemplate = { id: string; name: string | null };
 
+/** Secret-free user-selected GitHub repository deployment state for github-app. */
+export type LaunchGitHubDeployDraft = {
+  sourceUrl: string;
+  repoFullName: string;
+  licenseSpdx: string | null;
+  licenseName: string | null;
+  licenseUrl: string;
+  licenseCategory: GitHubLicenseCategory;
+  licenseAccepted: boolean;
+  detectionSource: GitHubDetectionSource;
+  detectedFile: string | null;
+  warnings: string[];
+  runtime: GitHubDeployRuntime;
+};
+
+/** Identity and memory summary carried from a Personal Cloud Agent upgrade. */
+export type LaunchDraftLiteHandoff = {
+  liteAgentId: string;
+  name: string;
+  context: string;
+  noteCount: number;
+  sharedMemoryConnected: boolean;
+};
+
 /** A next step a correctable launch error can offer beside its message. */
 export type LaunchErrorAction =
   | { kind: "open"; label: string; href: string };
@@ -166,6 +203,10 @@ export type LaunchDraft = {
   /** The saved template this launch starts from, for the draft's profile.
    * Only its id and name: the server applies the rest at launch. */
   template: LaunchDraftTemplate | null;
+  /** Personal cloud agent details carried over when upgrading via "Give it a computer". */
+  liteHandoff?: LaunchDraftLiteHandoff | null;
+  /** User-selected GitHub repo spec when profileId === "github-app". */
+  githubDeploy?: LaunchGitHubDeployDraft | null;
   submittedDeployment: LaunchDeploymentSnapshot | null;
   /** When the first launch request was sent. Receipt-free lanes use it to
    * recognise the computer that request created. */
@@ -189,19 +230,20 @@ export const DEFAULT_MODEL_ACCESS: LaunchModelAccess = {
   baseUrl: "",
 };
 
-/** Where a runtime's launch request goes. Hermes keeps its own instance lane;
- * every other runtime uses the Hivra agent launch. */
+/** Where a runtime's launch request goes. Hermes (the "hermes" profile) keeps
+ * its own instance lane; every other runtime, including Hermes as a Hivra
+ * computer ("hermes-computer"), uses the Hivra agent launch. */
 export type LaunchLane = "hivra-agent" | "hermes-instance" | "prepared-computer" | "windows-installer";
 
-export const PROFILE_DETAILS: Record<LaunchProfileId, {
+export type ProfileDetailEntry = {
   resourceKind: LaunchResourceKind;
   name: string;
-  runtimeId: "codex" | "claude-code" | "hermes" | "openclaw" | "agent-zero" | "aeon" | "linux-desktop" | "linux-terminal";
+  runtimeId: "codex" | "claude-code" | "hermes" | "openclaw" | "agent-zero" | "openbot" | "nuphos" | "aeon" | "deepseek-harness" | "linux-desktop" | "linux-terminal" | "github-app" | UniversalCatalogAppId;
   /** Compatibility evidence required from the exact selected launch target.
    * This is deliberately separate from the guest runtime sent at launch: a
    * generic Linux desktop adapter is not evidence of Windows capability. */
-  placementRuntimeId: "codex" | "claude-code" | "hermes" | "openclaw" | "agent-zero" | "aeon"
-    | "linux-desktop" | "linux-terminal" | "windows-installer";
+  placementRuntimeId: "codex" | "claude-code" | "hermes" | "openclaw" | "agent-zero" | "openbot" | "nuphos" | "aeon" | "deepseek-harness"
+    | "catalog-app" | "linux-desktop" | "linux-server" | "linux-terminal" | "windows-installer";
   managedCapacity: "plan" | "entitlement-required" | "self-managed-only";
   /** Whether a server the owner connected can run it. Hermes runs on Hivra
    * Cloud only. */
@@ -219,7 +261,35 @@ export const PROFILE_DETAILS: Record<LaunchProfileId, {
   /** Selectable sizes; the journey hides those below the active floor. */
   cpuOptions: readonly number[];
   ramOptions: readonly number[];
-}> = {
+};
+
+const UNIVERSAL_PROFILE_DETAILS = Object.fromEntries(
+  UNIVERSAL_CATALOG_MANIFESTS.map((manifest) => [
+    manifest.id,
+    {
+      resourceKind: "agent" as const,
+      name: manifest.name,
+      runtimeId: manifest.id as UniversalCatalogAppId,
+      placementRuntimeId: "catalog-app" as const,
+      managedCapacity: "plan" as const,
+      ownServer: true,
+      lane: "hivra-agent" as const,
+      browser: "none" as const,
+      sizing: "pinned" as const,
+      recommended: {
+        cpu: manifest.recommended.cpu,
+        ram: manifest.recommended.ram,
+        maximumCpu: manifest.recommended.cpu,
+        maximumRam: manifest.recommended.ram,
+        source: "recommended" as const,
+      },
+      cpuOptions: manifest.cpuOptions,
+      ramOptions: manifest.ramOptions,
+    } satisfies ProfileDetailEntry,
+  ]),
+) as unknown as Record<UniversalCatalogAppId, ProfileDetailEntry>;
+
+export const PROFILE_DETAILS: Record<LaunchProfileId, ProfileDetailEntry> = {
   codex: {
     resourceKind: "agent",
     name: "Codex",
@@ -263,6 +333,24 @@ export const PROFILE_DETAILS: Record<LaunchProfileId, {
     cpuOptions: [0.5, 1, 2, 4, 8],
     ramOptions: [1, 2, 4, 8, 16],
   },
+  "hermes-computer": {
+    resourceKind: "agent",
+    name: "Hermes",
+    runtimeId: "hermes",
+    placementRuntimeId: "hermes",
+    managedCapacity: "plan",
+    // Hivra Cloud only for now: the install and its readiness are accepted
+    // there first (Canary); a connected server or a computer in the owner's
+    // own cloud comes after.
+    ownServer: false,
+    lane: "hivra-agent",
+    browser: "none",
+    sizing: "pinned",
+    recommended: { ...recommendedResourceEnvelope("hermes-computer"), source: "recommended" },
+    // Hermes's web UI is built on the computer at install: 1 CPU / 2 GB is the least that holds it.
+    cpuOptions: [1, 2, 4, 8],
+    ramOptions: [2, 4, 8, 16],
+  },
   openclaw: {
     resourceKind: "agent",
     name: "OpenClaw",
@@ -291,6 +379,34 @@ export const PROFILE_DETAILS: Record<LaunchProfileId, {
     cpuOptions: [1, 2, 4, 8],
     ramOptions: [2, 4, 8, 16],
   },
+  openbot: {
+    resourceKind: "agent",
+    name: "OpenBot",
+    runtimeId: "openbot",
+    placementRuntimeId: "openbot",
+    managedCapacity: "plan",
+    ownServer: true,
+    lane: "hivra-agent",
+    browser: "none",
+    sizing: "pinned",
+    recommended: { ...recommendedResourceEnvelope("openbot"), source: "recommended" },
+    cpuOptions: [1, 2, 4, 8],
+    ramOptions: [3, 4, 8, 16],
+  },
+  nuphos: {
+    resourceKind: "agent",
+    name: "Nuphos",
+    runtimeId: "nuphos",
+    placementRuntimeId: "nuphos",
+    managedCapacity: "plan",
+    ownServer: true,
+    lane: "hivra-agent",
+    browser: "none",
+    sizing: "pinned",
+    recommended: { ...recommendedResourceEnvelope("nuphos"), source: "recommended" },
+    cpuOptions: [1, 2, 4, 8],
+    ramOptions: [3, 4, 8, 16],
+  },
   aeon: {
     resourceKind: "agent",
     name: "Aeon",
@@ -307,6 +423,23 @@ export const PROFILE_DETAILS: Record<LaunchProfileId, {
     cpuOptions: [0.5, 1, 2, 4],
     ramOptions: [1, 2, 4, 8],
   },
+  "deepseek-harness": {
+    resourceKind: "agent",
+    name: "DeepSeek Harness",
+    runtimeId: "deepseek-harness",
+    placementRuntimeId: "deepseek-harness",
+    managedCapacity: "plan",
+    // Accepted only on Hivra's managed hosts: no connected server, no computer
+    // in the owner's own cloud.
+    ownServer: false,
+    lane: "hivra-agent",
+    browser: "none",
+    // The size its acceptance ran at, always kept: the route accepts no maxima.
+    sizing: "pinned",
+    recommended: { ...recommendedResourceEnvelope("deepseek-harness"), source: "recommended" },
+    cpuOptions: [2, 4, 8],
+    ramOptions: [3, 4, 8, 16],
+  },
   "ubuntu-desktop": {
     resourceKind: "computer",
     name: "Ubuntu Desktop",
@@ -321,9 +454,39 @@ export const PROFILE_DETAILS: Record<LaunchProfileId, {
     cpuOptions: [2, 4, 8],
     ramOptions: [4, 8, 16],
   },
+  "ubuntu-server": {
+    resourceKind: "computer",
+    name: "Linux computer",
+    // Stored and launched as the linux-desktop type with the ubuntu-server
+    // profile; only its provisioner kind and placement evidence are new.
+    runtimeId: "linux-desktop",
+    placementRuntimeId: "linux-server",
+    managedCapacity: "plan",
+    ownServer: true,
+    lane: "hivra-agent",
+    browser: "none",
+    sizing: "burst",
+    recommended: { ...recommendedResourceEnvelope("ubuntu-server"), source: "recommended" },
+    cpuOptions: [0.5, 1, 2, 4],
+    ramOptions: [1, 2, 4, 8],
+  },
   "linux-terminal": {
     resourceKind: "computer",
     name: "Linux Sandbox",
+    runtimeId: "linux-terminal",
+    placementRuntimeId: "linux-terminal",
+    managedCapacity: "self-managed-only",
+    ownServer: true,
+    lane: "hivra-agent",
+    browser: "none",
+    sizing: "pinned",
+    recommended: { ...recommendedResourceEnvelope("linux-terminal"), source: "recommended" },
+    cpuOptions: [0.5, 1, 2, 4],
+    ramOptions: [1, 2, 4, 8],
+  },
+  "claude-code-sandbox": {
+    resourceKind: "computer",
+    name: "Claude Code (sandbox)",
     runtimeId: "linux-terminal",
     placementRuntimeId: "linux-terminal",
     managedCapacity: "self-managed-only",
@@ -365,12 +528,37 @@ export const PROFILE_DETAILS: Record<LaunchProfileId, {
     cpuOptions: [4],
     ramOptions: [8],
   },
+  "github-app": {
+    resourceKind: "agent",
+    name: "GitHub App",
+    runtimeId: "github-app",
+    placementRuntimeId: "catalog-app",
+    managedCapacity: "plan",
+    ownServer: true,
+    lane: "hivra-agent",
+    browser: "none",
+    sizing: "pinned",
+    recommended: { cpu: 1, ram: 2, maximumCpu: 1, maximumRam: 2, source: "recommended" },
+    cpuOptions: [1, 2, 4, 8],
+    ramOptions: [2, 4, 8, 16],
+  },
+  ...UNIVERSAL_PROFILE_DETAILS,
 };
 
+/** The profiles a launch link, draft or tile may name. The native route
+ * grammar mirrors this list. */
 export const LAUNCH_PROFILE_IDS: readonly LaunchProfileId[] = [
-  "claude-code", "codex", "hermes", "openclaw", "agent-zero", "aeon",
-  "ubuntu-desktop", "linux-terminal", "omarchy", "windows",
+  "claude-code", "codex", "hermes", "hermes-computer", "openclaw", "agent-zero", "openbot", "nuphos", "aeon", "deepseek-harness", "github-app",
+  "ubuntu-desktop", "ubuntu-server", "linux-terminal", "claude-code-sandbox", "omarchy", "windows",
+  ...UNIVERSAL_CATALOG_IDS,
 ];
+
+/** Profiles that run on Hivra Cloud only, whatever else was chosen. Hermes has
+ * its own instance lane; DeepSeek Harness and Hermes as a Hivra computer are
+ * accepted only on Hivra's hosts so far. */
+export function runsOnHivraCloudOnly(profileId: LaunchProfileId | null): boolean {
+  return profileId !== null && (PROFILE_DETAILS[profileId].lane === "hermes-instance" || profileId === "deepseek-harness" || profileId === "hermes-computer");
+}
 
 /** Profiles whose computer can carry the optional browser. */
 export function profileHasBrowser(profileId: LaunchProfileId | null): boolean {

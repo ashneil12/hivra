@@ -97,21 +97,31 @@ describe("buildLifecycleEmail", () => {
   });
 
   it("day-7 offer states the real prices and what changes", () => {
-    const { text } = buildLifecycleEmail("day7_offer", PARAMS);
+    const { subject, text, html } = buildLifecycleEmail("day7_offer", PARAMS);
+    expect(subject).toBe("what a paid plan adds");
     expect(text).toContain("$9.99/mo");
     expect(text).toContain("$79/yr");
-    expect(text).toContain("2 vCPU / 4 GB");
+    expect(text).toContain("2 vCPU and 4 GB of RAM: run by Hivra");
     expect(text).toMatch(/web browsing/i);
     expect(text).toMatch(/persistent memory/i);
     expect(text).toMatch(/scheduled tasks/i);
+    expect(html).toContain("What a paid plan adds.");
   });
 
-  it("day-1 active introduces the three Pro capabilities", () => {
-    const { text } = buildLifecycleEmail("day1_active", PARAMS);
+  it("day-7 offer sells a computer Hivra runs, not a free agent that sleeps", () => {
+    const { subject, text, html } = buildLifecycleEmail("day7_offer", PARAMS);
+    const all = `${subject}\n${text}\n${html}`;
+    expect(all).toContain("A computer that stays on");
+    expect(all).not.toMatch(/free agent sleeps|4 idle days|double the headroom|honest pitch|Pro\b/);
+  });
+
+  it("day-1 active introduces the three capabilities and promises nothing about a free account", () => {
+    const { text, html } = buildLifecycleEmail("day1_active", PARAMS);
     expect(text).toMatch(/web browsing/i);
     expect(text).toMatch(/persistent memory/i);
     expect(text).toMatch(/scheduled tasks/i);
     expect(text).toContain("Hermes has been up for a day");
+    expect(`${text}\n${html}`).not.toMatch(/stays free|free account|come with Pro|Pro\b/);
   });
 
   it("personalizes the greeting and falls back cleanly", () => {
@@ -303,5 +313,42 @@ describe("sendLifecycleEmail", () => {
       idempotencyKey: "lifecycle_day1_idle_user_1",
     });
     expect(res).toEqual({ sent: false, reason: "not_configured" });
+  });
+});
+
+describe("user-typed text in the HTML body is escaped (F106)", () => {
+  const NAME_MARKUP = `<a href="https://evil.example/x">Sam</a>`;
+  const AGENT_MARKUP = `<img src=x onerror=alert(1)>`;
+
+  it.each(LIFECYCLE_EMAIL_KEYS)("%s escapes a first name carrying markup", (key) => {
+    const { html } = buildLifecycleEmail(key, { ...PARAMS, firstName: NAME_MARKUP });
+    expect(html).not.toContain('<a href="https://evil.example/x">');
+    expect(html).toContain("&lt;a href=&quot;https://evil.example/x&quot;&gt;Sam&lt;/a&gt;");
+  });
+
+  it.each(["day1_active", "stalled_5d", "activity_digest"] as const)(
+    "%s escapes an agent name carrying markup",
+    (key) => {
+      const { html } = buildLifecycleEmail(key, { ...PARAMS, agentName: AGENT_MARKUP });
+      expect(html).not.toContain("<img src=x");
+      expect(html).toContain("&lt;img src=x onerror=alert(1)&gt;");
+    }
+  );
+
+  it("escapes the activity digest's attention labels and model name", () => {
+    const { html } = buildLifecycleEmail("activity_digest", {
+      ...PARAMS,
+      activityDigest: {
+        sessionCount: 1,
+        totalMessages: null,
+        topModel: "<b>model</b>",
+        estimatedCostUsd: null,
+        attentionLabels: ["<script>alert(1)</script>"],
+      },
+    });
+    expect(html).not.toContain("<script>");
+    expect(html).not.toContain("<b>model</b>");
+    expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+    expect(html).toContain("&lt;b&gt;model&lt;/b&gt;");
   });
 });

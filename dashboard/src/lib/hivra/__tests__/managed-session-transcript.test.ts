@@ -39,6 +39,26 @@ describe("sanitizeManagedSessionEvent", () => {
       data: { request_id: "req_2", payload: { action: "HITL_ACTION_GITHUB_CREATE_PR" } } });
     expect(legacy?.data).toMatchObject({ requestId: "req_2", action: "HITL_ACTION_GITHUB_CREATE_PR" });
   });
+
+  it("ignores empty or blank command/argv arrays and falls through to later descriptor fields", () => {
+    const emptyCommand = sanitizeManagedSessionEvent({
+      eventId: "e1", runId: "r", at: null, type: "run.tool_call_started",
+      data: { tool_call_id: "t1", name: "edit", arguments: { command: [], file_path: "/workspace/src/index.ts" } },
+    });
+    expect(emptyCommand?.data).toEqual({ toolCallId: "t1", label: "src/index.ts" });
+
+    const blankCommand = sanitizeManagedSessionEvent({
+      eventId: "e2", runId: "r", at: null, type: "run.tool_call_started",
+      data: { tool_call_id: "t2", name: "edit", arguments: { command: ["   ", ""], path: "/workspace/README.md" } },
+    });
+    expect(blankCommand?.data).toEqual({ toolCallId: "t2", label: "README.md" });
+
+    const emptyArgv = sanitizeManagedSessionEvent({
+      eventId: "e3", runId: "r", at: null, type: "run.tool_call_started",
+      data: { tool_call_id: "t3", name: "search", arguments: { argv: [], query: "billing" } },
+    });
+    expect(emptyArgv?.data).toEqual({ toolCallId: "t3", label: "billing" });
+  });
 });
 
 describe("applyManagedSessionEvent", () => {
@@ -58,6 +78,22 @@ describe("applyManagedSessionEvent", () => {
     const delta = event("run.token_delta", { text: "once" });
     const transcript = [delta, delta].reduce(applyManagedSessionEvent, emptyManagedTranscript());
     expect(transcript.runs[0].text).toBe("once");
+  });
+
+  it("keeps the first 256 KiB of an answer and the last 256 KiB of its reasoning as the deltas stream in", () => {
+    const cap = 256 * 1024;
+    // Each delta is at most 16 KiB (the sanitizer's per-event bound), so 20 of them overrun the cap.
+    const deltas = (text: string, isReasoning: boolean) => Array.from({ length: 20 }, () =>
+      event("run.token_delta", { text: text.repeat(16 * 1024), is_reasoning: isReasoning }));
+    const transcript = fold([
+      event("run.started", {}),
+      ...deltas("A", false),
+      event("run.token_delta", { text: "BBBBB" }),
+      ...deltas("R", true),
+      event("run.token_delta", { text: "SSSSS", is_reasoning: true }),
+    ]);
+    expect(transcript.runs[0].text).toBe("A".repeat(cap));
+    expect(transcript.runs[0].reasoning).toBe("R".repeat(cap - 5) + "SSSSS");
   });
 
   it("tracks a tool call from start to failure", () => {

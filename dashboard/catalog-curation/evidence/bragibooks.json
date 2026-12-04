@@ -1,0 +1,142 @@
+{
+  "slug": "bragibooks",
+  "checkedAt": "2026-12-01T03:13:05.481Z",
+  "gitSha": "2eb6a0dfe6d7efaa9f94f56a195bb70dc7485b02",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "djdembeck/bragibooks is GPL-3.0",
+      "evidence": {
+        "archived": false,
+        "full_name": "djdembeck/bragibooks",
+        "spdx_id": "GPL-3.0"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/djdembeck/bragibooks:develop linux/amd64 only",
+      "evidence": {
+        "ref": "ghcr.io/djdembeck/bragibooks:develop",
+        "digest": "sha256:9e4487edb0cdea27b0574b462244924603b868efdd5634a55ee97bc754e60e37",
+        "platforms": [
+          "linux/amd64",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-bragibooks-h1s373",
+        "hostPort": 3342,
+        "image": "ghcr.io/djdembeck/bragibooks:develop",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-bragibooks-h1s373",
+          "--security-opt",
+          "no-new-privileges",
+          "--platform",
+          "linux/amd64",
+          "-p",
+          "127.0.0.1:3342:8000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-bragibooks-h1s373-config:/config",
+          "-v",
+          "hivra-verify-bragibooks-h1s373-input:/input",
+          "-v",
+          "hivra-verify-bragibooks-h1s373-output:/output",
+          "-v",
+          "hivra-verify-bragibooks-h1s373-completed:/input/done",
+          "ghcr.io/djdembeck/bragibooks:develop"
+        ],
+        "pullStdout": "oad complete\n4f4fb700ef54: Verifying Checksum\n4f4fb700ef54: Download complete\nb9d04198214a: Verifying Checksum\nb9d04198214a: Download complete\nb9d04198214a: Pull complete\nb7a2917cd25e: Pull complete\ne07dd2e4c151: Pull complete\nce9bea399027: Pull complete\n07b37dd6a790: Pull complete\n4f4fb700ef54: Pull complete\nDigest: sha256:9e4487edb0cdea27b0574b462244924603b868efdd5634a55ee97bc754e60e37\nStatus: Downloaded newer image for ghcr.io/djdembeck/bragibooks:develop\nghcr.io/djdembeck/bragibooks:develop\n",
+        "runStdout": "d54b85d244b4fd3269e06c40dcbc48975619def33c0785b46410f0a84550d167",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "45.43MiB / 7.652GiB",
+        "memBytes": 47636808
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-bragibooks-h1s373",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 58535,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!doctype html>\n<html lang=\"en\">\n\t<head>\n\t\t<meta charset=\"utf-8\" />\n\t\t<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n\t\t<meta name=\"text-scale\" content=\"scale\" />\n\t\t<link rel=\"icon\" type=\"image/x-icon\" href=\"/favicon.ico?v=65a3378a\" />\n\t\t<link href=\"/_app/immutable/entry/start.BSFYwidT.js\" rel=\"modulepreload\">\n\t\t<link href=\"/_app/immutable/entry/payload.DSmR2FwN.js\" rel=\"mod",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/_app/immutable/assets/components.Cj0h3Cyp.css",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 200,
+          "bodyHead": "<!doctype html>\n<html lang=\"en\">\n\t<head>\n\t\t<meta charset=\"utf-8\" />\n\t\t<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n\t\t<meta name=\"text-scale\" content=\"scale\" />\n\t\t<link rel=\"icon\" type=\"image/x-icon\" href=\"/favicon.ico?v=65a3378a\" />\n\t\t<link href=\"/_app/immutable/entry/start"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 45.4MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 47636808,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

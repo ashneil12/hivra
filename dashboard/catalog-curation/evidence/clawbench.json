@@ -1,0 +1,136 @@
+{
+  "slug": "clawbench",
+  "checkedAt": "2026-12-03T09:13:23.826Z",
+  "gitSha": "ac1908956a7ff3b6bdc9cd4dc002b466cdd22106",
+  "checks": [
+    {
+      "name": "license",
+      "status": "pass",
+      "detail": "clawbench-dev/clawbench is MIT",
+      "evidence": {
+        "archived": false,
+        "full_name": "clawbench-dev/clawbench",
+        "spdx_id": "MIT"
+      }
+    },
+    {
+      "name": "image",
+      "status": "pass",
+      "detail": "ghcr.io/clawbench-dev/clawbench:latest linux/amd64 + linux/arm64",
+      "evidence": {
+        "ref": "ghcr.io/clawbench-dev/clawbench:latest",
+        "digest": "sha256:3bfea61f6ad39dab11a1faa15716625855ac7db89022eced6beb032efb695fc5",
+        "platforms": [
+          "linux/amd64",
+          "linux/arm64",
+          "unknown/unknown",
+          "unknown/unknown"
+        ]
+      }
+    },
+    {
+      "name": "boot",
+      "status": "pass",
+      "detail": "health / -> 200 in 2s",
+      "evidence": {
+        "container": "hivra-verify-clawbench-iojq48",
+        "hostPort": 4356,
+        "image": "ghcr.io/clawbench-dev/clawbench:latest",
+        "runArgs": [
+          "run",
+          "-d",
+          "--name",
+          "hivra-verify-clawbench-iojq48",
+          "--security-opt",
+          "no-new-privileges",
+          "-p",
+          "127.0.0.1:4356:20000",
+          "--env-file",
+          "<env-file>",
+          "-v",
+          "hivra-verify-clawbench-iojq48-clawbench-data:/data",
+          "ghcr.io/clawbench-dev/clawbench:latest"
+        ],
+        "pullStdout": "load complete\nd2de3521eb0a: Verifying Checksum\nd2de3521eb0a: Download complete\nba7585b26b89: Download complete\nd2de3521eb0a: Pull complete\na50c3bf397fb: Pull complete\n89f3b436ff79: Pull complete\nbc7ebbb10ed9: Pull complete\neb6ad26208f3: Pull complete\n413b8c204c3d: Pull complete\nba7585b26b89: Pull complete\nDigest: sha256:3bfea61f6ad39dab11a1faa15716625855ac7db89022eced6beb032efb695fc5\nStatus: Downloaded newer image for ghcr.io/clawbench-dev/clawbench:latest\nghcr.io/clawbench-dev/clawbench:latest\n",
+        "runStdout": "b8aef2df28b7e6d71e8d123c504f6ac3bb4160728acefa580baffbf8d93cdb2a",
+        "health": {
+          "ok": true,
+          "status": 200,
+          "seconds": 2,
+          "attempts": 2
+        },
+        "memUsage": "389.9MiB / 7.747GiB",
+        "memBytes": 408839782
+      }
+    },
+    {
+      "name": "stability",
+      "status": "pass",
+      "detail": "1 container(s) stayed running with 0 restarts over 5s",
+      "evidence": {
+        "soakMs": 5000,
+        "states": [
+          {
+            "name": "hivra-verify-clawbench-iojq48",
+            "running": true,
+            "restartCount": 0,
+            "oomKilled": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "gateway",
+      "status": "pass",
+      "detail": "through gateway: 303 /app/ -> 200 /",
+      "evidence": {
+        "publicHost": "box-verify.example.test",
+        "gatewayPort": 50753,
+        "proxyMode": "standard",
+        "hops": [
+          {
+            "hop": 0,
+            "path": "/app/",
+            "status": 303,
+            "location": "/"
+          },
+          {
+            "hop": 1,
+            "path": "/",
+            "status": 200,
+            "location": null
+          }
+        ],
+        "finalStatus": 200,
+        "finalPath": "/",
+        "bodyHead": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <meta charset=\"UTF-8\">\n    <!-- `interactive-widget=resizes-content` makes the LAYOUT viewport shrink\n         when the on-screen keyboard opens. Chrome 108+ defaults to\n         `resizes-visual`, which shrinks only the visual viewport and leaves the\n         layout viewport full-height — so a `position: fixed; inset: 0` shell\n         stays full-height,",
+        "uiQuality": {
+          "ok": true,
+          "isHtml": true
+        },
+        "assetProbe": {
+          "path": "/main-B-2iRSHH.js",
+          "status": 200
+        },
+        "formPost": {
+          "found": false
+        },
+        "loginProbe": {
+          "status": 401,
+          "bodyHead": "{\"ok\":false}\n"
+        }
+      }
+    },
+    {
+      "name": "floor",
+      "status": "pass",
+      "detail": "idle memory 389.9MiB vs floor 1GB*0.8=0.8GiB",
+      "evidence": {
+        "memBytes": 408839782,
+        "floorRamGb": 1
+      }
+    }
+  ],
+  "verdict": "pass",
+  "reasons": []
+}

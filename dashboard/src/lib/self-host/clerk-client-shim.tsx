@@ -11,6 +11,8 @@ import {
   useState,
 } from "react";
 
+import { safeInternalPath } from "@/lib/safe-internal-path";
+
 interface LocalUser {
   createdAt: Date;
   emailAddresses: Array<{ emailAddress: string; id: string }>;
@@ -115,6 +117,21 @@ export function useSession() {
 }
 
 /**
+ * The desktop app's ticket sign-in (app/desktop/finish) is a hosted-only
+ * flow: a self-hosted install signs in with its local operator account, so
+ * this stand-in is never loaded and never signs anyone in.
+ */
+export function useClerk() {
+  return {
+    loaded: false,
+    session: null,
+    client: null,
+    signOut: async () => {},
+    setActive: async () => {},
+  };
+}
+
+/**
  * Clerk's useReverification retries a request after its "confirm it's you"
  * dialog. A local operator has no such dialog, and the server shim answers
  * that check for any signed-in operator, so requests go straight through.
@@ -124,30 +141,66 @@ export function useReverification<Fetcher extends (...args: never[]) => unknown>
 }
 
 function safeRedirect(value: unknown, fallback: string): string {
-  return typeof value === "string" && value.startsWith("/") && !value.startsWith("//")
-    ? value
-    : fallback;
+  return safeInternalPath(value) ?? fallback;
 }
 
 function LocalOperatorSignIn(props: Record<string, unknown>) {
+  const [mode, setMode] = useState<"signin" | "setup">("signin");
+  const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/self-host/auth/setup", { cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) return;
+        const body = await response.json().catch(() => ({}));
+        if (!cancelled && body?.needsSetup === true) {
+          setMode("setup");
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setSubmitting(true);
     setError(null);
+
+    if (mode === "setup") {
+      if (password.length < 12) {
+        setError("Password must contain at least 12 characters.");
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError("Passwords do not match.");
+        return;
+      }
+    }
+
+    setSubmitting(true);
     try {
-      const response = await fetch("/api/self-host/auth/login", {
+      const endpoint = mode === "setup" ? "/api/self-host/auth/setup" : "/api/self-host/auth/login";
+      const payload = mode === "setup" ? { name, email, password } : { email, password };
+      const response = await fetch(endpoint, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify(payload),
       });
       const body = await response.json().catch(() => ({}));
       if (!response.ok) {
-        setError(typeof body.error === "string" ? body.error : "Sign in failed.");
+        if (mode === "signin" && body?.needsSetup === true) {
+          setMode("setup");
+          setError("Create your local operator account to finish setup.");
+          return;
+        }
+        setError(typeof body.error === "string" ? body.error : mode === "setup" ? "Setup failed." : "Sign in failed.");
         return;
       }
       window.location.assign(
@@ -165,21 +218,43 @@ function LocalOperatorSignIn(props: Record<string, unknown>) {
       onSubmit={submit}
       style={{
         width: "100%",
-        border: "1px solid var(--etched-border)",
-        background: "var(--bg-surface)",
-        boxShadow: "0 24px 80px rgba(0,0,0,0.08)",
+        border: "1px solid var(--hg-stroke)",
+        borderRadius: "var(--hg-radius-xl)",
+        background: "var(--hg-glass-strong)",
+        backdropFilter: "blur(var(--hg-glass-blur)) saturate(1.3)",
+        WebkitBackdropFilter: "blur(var(--hg-glass-blur)) saturate(1.3)",
+        boxShadow: "var(--hg-shadow-lg)",
         padding: "2rem",
       }}
     >
-      <p className="mono" style={{ fontSize: 10, letterSpacing: "0.18em", textTransform: "uppercase", color: "var(--red)", marginBottom: 12 }}>
+      <p style={{ fontSize: 11, fontWeight: 600, letterSpacing: "0.05em", textTransform: "uppercase", color: "var(--hg-text-3)", marginBottom: 12 }}>
         Independent Hivra
       </p>
       <h1 className="serif" style={{ fontSize: "2.35rem", lineHeight: 1, marginBottom: 10 }}>
-        Open local Hivra.
+        {mode === "setup" ? "Create your Hivra operator." : "Open local Hivra."}
       </h1>
       <p style={{ color: "var(--text-secondary)", fontSize: 13, lineHeight: 1.6, marginBottom: 24 }}>
-        Use the local operator created during setup. This is not a Hivra Cloud account, and the credentials stay on this installation.
+        {mode === "setup"
+          ? "Set up the single operator account for this self-hosted installation. Credentials are hashed and stored only on this server."
+          : "Use the local operator created during setup. This is not a Hivra Cloud account, and the credentials stay on this installation."}
       </p>
+      {mode === "setup" ? (
+        <>
+          <label className="mono" htmlFor="hivra-local-name" style={{ display: "block", fontSize: 9, letterSpacing: "0.14em", textTransform: "uppercase", marginBottom: 7 }}>
+            Operator name
+          </label>
+          <input
+            id="hivra-local-name"
+            name="name"
+            type="text"
+            autoComplete="name"
+            required
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            style={{ width: "100%", border: "1px solid var(--etched-border)", background: "transparent", padding: "12px 14px", marginBottom: 18 }}
+          />
+        </>
+      ) : null}
       <label className="mono" htmlFor="hivra-local-email" style={{ display: "block", fontSize: 9, letterSpacing: "0.14em", textTransform: "uppercase", marginBottom: 7 }}>
         Operator email
       </label>
@@ -191,33 +266,55 @@ function LocalOperatorSignIn(props: Record<string, unknown>) {
         required
         value={email}
         onChange={(event) => setEmail(event.target.value)}
-        style={{ width: "100%", border: "1px solid var(--etched-border)", background: "transparent", padding: "12px 14px", marginBottom: 18 }}
+        style={{ width: "100%", border: "1px solid var(--hg-stroke-strong)", borderRadius: "var(--hg-radius-md)", background: "var(--hg-fill-1)", padding: "12px 14px", marginBottom: 18 }}
       />
       <label className="mono" htmlFor="hivra-local-password" style={{ display: "block", fontSize: 9, letterSpacing: "0.14em", textTransform: "uppercase", marginBottom: 7 }}>
-        Password
+        {mode === "setup" ? "Password (12+ characters)" : "Password"}
       </label>
       <input
         id="hivra-local-password"
         name="password"
         type="password"
-        autoComplete="current-password"
+        autoComplete={mode === "setup" ? "new-password" : "current-password"}
         required
+        minLength={mode === "setup" ? 12 : undefined}
         value={password}
         onChange={(event) => setPassword(event.target.value)}
-        style={{ width: "100%", border: "1px solid var(--etched-border)", background: "transparent", padding: "12px 14px", marginBottom: 18 }}
+        style={{ width: "100%", border: "1px solid var(--hg-stroke-strong)", borderRadius: "var(--hg-radius-md)", background: "var(--hg-fill-1)", padding: "12px 14px", marginBottom: 18 }}
       />
+      {mode === "setup" ? (
+        <>
+          <label className="mono" htmlFor="hivra-local-confirm-password" style={{ display: "block", fontSize: 9, letterSpacing: "0.14em", textTransform: "uppercase", marginBottom: 7 }}>
+            Confirm password
+          </label>
+          <input
+            id="hivra-local-confirm-password"
+            name="confirmPassword"
+            type="password"
+            autoComplete="new-password"
+            required
+            minLength={12}
+            value={confirmPassword}
+            onChange={(event) => setConfirmPassword(event.target.value)}
+            style={{ width: "100%", border: "1px solid var(--etched-border)", background: "transparent", padding: "12px 14px", marginBottom: 18 }}
+          />
+        </>
+      ) : null}
       {error ? <p role="alert" style={{ color: "var(--red)", fontSize: 12, marginBottom: 14 }}>{error}</p> : null}
       <button
         type="submit"
         disabled={submitting}
-        className="mono"
-        style={{ width: "100%", border: 0, background: "var(--red)", color: "#fff", padding: "14px 18px", letterSpacing: "0.14em", textTransform: "uppercase", cursor: submitting ? "wait" : "pointer", opacity: submitting ? 0.7 : 1 }}
+        style={{ width: "100%", border: 0, borderRadius: "var(--hg-radius-md)", background: "var(--hg-accent)", color: "var(--hg-on-accent)", padding: "13px 18px", fontSize: 14, fontWeight: 600, cursor: submitting ? "wait" : "pointer", opacity: submitting ? 0.7 : 1 }}
       >
-        {submitting ? "Signing in…" : "Open command center"}
+        {submitting
+          ? (mode === "setup" ? "Creating operator…" : "Signing in…")
+          : (mode === "setup" ? "Create operator & open Hivra" : "Open command center")}
       </button>
-      <p style={{ color: "var(--text-secondary)", fontSize: 11, lineHeight: 1.55, margin: "16px 0 0" }}>
-        New installation? Finish setup in the Hivra app, or run the self-host setup command from your clone first.
-      </p>
+      {mode === "signin" ? (
+        <p style={{ color: "var(--text-secondary)", fontSize: 11, lineHeight: 1.55, margin: "16px 0 0" }}>
+          New installation? Finish setup in the Hivra app, or run the self-host setup command from your clone first.
+        </p>
+      ) : null}
     </form>
   );
 }
