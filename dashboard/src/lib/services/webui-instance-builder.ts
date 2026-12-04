@@ -44,6 +44,14 @@ import {
   buildWebUISignalDaemonScript,
   WEBUI_SIGNAL_DAEMON_CONTAINER_PATH,
 } from "@/lib/services/webui-signal-daemon";
+import {
+  buildCustomServicesCaddyBlock,
+  buildCustomServicesManifestJson,
+  buildCustomServicesOptionsCaddyBlock,
+  CUSTOM_SERVICE_MANIFEST_CONTAINER_DIR,
+  CUSTOM_SERVICE_MANIFEST_CONTAINER_PATH,
+  type RuntimeCustomService,
+} from "@/lib/custom-services";
 import { buildCodexHermesAuthStore, type CodexVaultBundle } from "@/lib/codex-oauth";
 import { deriveBrowserVncPassword } from "@/lib/browser-vnc";
 import { deploymentScopedDefault } from "@/lib/deployment-channel";
@@ -429,6 +437,8 @@ export interface WebUIDeployParams {
    * no-persona deploys: the zero-regression contract).
    */
   personaSoulPrompt?: string | null;
+  /** Pro+ scoped custom services exposed at /services/<slug> and supervised in gateway. */
+  customServices?: RuntimeCustomService[];
   /** External memory provider settings (Honcho/Mem0/Hindsight/OpenViking/RetainDB/ByteRover/Supermemory). */
   memorySystem?: MemorySystemConfig;
   /** Legacy/direct Honcho settings (used as fallback when memorySystem.provider === "honcho" omits honchoApiKey). */
@@ -442,6 +452,7 @@ export interface WebUIProvisioningArtifacts {
   caddyfile: string;
   sidecarServerFile: string;
   signalDaemonFile: string;
+  customServicesManifestFile: string;
   envFile: string;
   configYaml: string;
   hermesEnvFile: string;
@@ -804,6 +815,7 @@ export function buildWebUIProvisioningArtifacts(
     caddyfile: buildWebUICaddyfile(p.fqdn, p.containerName, p.webuiPassword, {
       browserSidecarEnabled: p.browserSidecarEnabled === true,
       instanceId: p.instanceId,
+      customServices: p.customServices,
     }),
     // WebUI sidecar = base + handoff appendage. Base stays byte-identical
     // to its pre-iframe-migration state (Hetzner agents need that to fit
@@ -812,6 +824,7 @@ export function buildWebUIProvisioningArtifacts(
     // /webui-login + /webui-session-check.
     sidecarServerFile: SIDECAR_SERVER_CODE + WEBUI_HANDOFF_APPENDAGE,
     signalDaemonFile: buildWebUISignalDaemonScript(),
+    customServicesManifestFile: buildCustomServicesManifestJson(p.customServices ?? []),
     envFile: buildWebUIComposeEnv(p),
     configYaml: buildWebUIConfigYaml(p, mode),
     hermesEnvFile: buildHermesEnvFile(p),
@@ -1466,17 +1479,145 @@ ${WEBUI_PERSISTENT_INSTALL_ENV_LINES.map((line) => `      - ${line}`).join("\n")
               signal_state["last_spawn"] = time.time()
               print("[gateway-supervisor] started signal-cli daemon log=" + str(log_path), flush=True)
 
+          CUSTOM_SERVICES_MANIFEST = Path("${CUSTOM_SERVICE_MANIFEST_CONTAINER_PATH}")
+          CUSTOM_SERVICE_BASE_ENV_KEYS = set(["HOME","HERMES_HOME","PATH","LANG","LC_ALL","TZ","TMPDIR","TERM","XDG_CONFIG_HOME","XDG_STATE_HOME","XDG_DATA_HOME","XDG_CACHE_HOME"]) | set(${JSON.stringify(WEBUI_PERSISTENT_INSTALL_ENV_KEYS)})
+          custom_service_children = {}
+          custom_service_specs = {}
+          custom_service_last_spec = {}
+          custom_service_spawn_times = {}
+          custom_service_fail_streak = {}
+          custom_service_cooldown_until = {}
+          custom_service_manifest_state = {"err": None}
+
+          def resolve_custom_service_cwd(raw_cwd):
+              workspace_root = Path("/workspace").resolve(strict=False)
+              hermes_root = base_home.resolve(strict=False)
+              candidate = Path(str(raw_cwd or "/workspace")).resolve(strict=False)
+              for root in (workspace_root, hermes_root):
+                  if candidate == root or root in candidate.parents:
+                      return candidate
+              return workspace_root
+
+          def build_custom_service_env(slug, port):
+              env = {}
+              for k in CUSTOM_SERVICE_BASE_ENV_KEYS:
+                  v = os.environ.get(k)
+                  if v is not None:
+                      env[k] = v
+              env["HOST"] = "0.0.0.0"
+              env["PORT"] = str(port)
+              env["HIVRA_SERVICE_SLUG"] = slug
+              env["HIVRA_SERVICE_PREFIX"] = "/services/" + slug
+              env["HIVRA_SERVICE_DATA_DIR"] = "/workspace/services/" + slug + "/data"
+              return env
+
+          def manage_custom_services():
+              desired = {}
+              if CUSTOM_SERVICES_MANIFEST.is_file():
+                  try:
+                      payload = _json.loads(CUSTOM_SERVICES_MANIFEST.read_text(encoding="utf-8"))
+                      raw_list = payload.get("services") if isinstance(payload, dict) else []
+                      if isinstance(raw_list, list):
+                          for item in raw_list:
+                              if not isinstance(item, dict) or item.get("enabled") is not True:
+                                  continue
+                              slug = str(item.get("slug") or "").strip().lower()
+                              cmd = str(item.get("startCommand") or "").strip()
+                              port = item.get("port")
+                              if not cmd or not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?", slug):
+                                  continue
+                              if not isinstance(port, int) or isinstance(port, bool) or port < 1024 or port > 65535:
+                                  continue
+                              cwd = str(resolve_custom_service_cwd(item.get("workingDir")))
+                              desired[slug] = (cmd, cwd, port)
+                      custom_service_manifest_state["err"] = None
+                  except Exception as exc:
+                      msg = str(exc)
+                      if custom_service_manifest_state["err"] != msg:
+                          custom_service_manifest_state["err"] = msg
+                          print("[gateway-supervisor] custom services manifest unreadable: " + msg, flush=True)
+                      return
+
+              for slug in list(custom_service_last_spec.keys()):
+                  if slug not in desired or custom_service_last_spec.get(slug) != desired[slug]:
+                      custom_service_fail_streak.pop(slug, None)
+                      custom_service_cooldown_until.pop(slug, None)
+                      if slug not in desired:
+                          custom_service_last_spec.pop(slug, None)
+
+              for slug, child in list(custom_service_children.items()):
+                  if slug not in desired or custom_service_specs.get(slug) != desired[slug]:
+                      stop_gateway_child("custom-service:" + slug, child, "config_changed")
+                      custom_service_children.pop(slug, None)
+                      custom_service_specs.pop(slug, None)
+                      custom_service_spawn_times.pop(slug, None)
+                      custom_service_fail_streak.pop(slug, None)
+                      custom_service_cooldown_until.pop(slug, None)
+
+              now = time.time()
+              for slug, child in list(custom_service_children.items()):
+                  if child.poll() is not None:
+                      ran = now - custom_service_spawn_times.pop(slug, now)
+                      print("[gateway-supervisor] custom-service:" + slug + " exited code=" + str(child.returncode) + " after " + str(round(ran, 1)) + "s", flush=True)
+                      custom_service_children.pop(slug, None)
+                      custom_service_specs.pop(slug, None)
+                      if ran < 30:
+                          n = custom_service_fail_streak.get(slug, 0) + 1
+                          custom_service_fail_streak[slug] = n
+                          backoff = min(60, 5 * (2 ** min(n - 1, 4)))
+                          custom_service_cooldown_until[slug] = now + backoff
+                          print("[gateway-supervisor] custom-service:" + slug + " failing fast (" + str(n) + "x); backing off " + str(backoff) + "s", flush=True)
+                      else:
+                          custom_service_fail_streak[slug] = 0
+                          custom_service_cooldown_until.pop(slug, None)
+
+              for slug, spec in desired.items():
+                  if slug in custom_service_children:
+                      continue
+                  if now < custom_service_cooldown_until.get(slug, 0.0):
+                      continue
+                  cmd, cwd, port = spec
+                  try:
+                      Path(cwd).mkdir(parents=True, exist_ok=True)
+                      Path("/workspace/services/" + slug + "/data").mkdir(parents=True, exist_ok=True)
+                      log_path = base_home / "logs" / ("custom-service-" + slug + ".log")
+                      log_path.parent.mkdir(parents=True, exist_ok=True)
+                      try:
+                          if log_path.is_file() and log_path.stat().st_size > 5 * 1024 * 1024:
+                              log_path.replace(log_path.with_suffix(".log.1"))
+                      except OSError:
+                          pass
+                      with log_path.open("ab", buffering=0) as log_file:
+                          custom_service_children[slug] = subprocess.Popen(
+                              ["/bin/sh", "-lc", cmd],
+                              cwd=cwd,
+                              env=build_custom_service_env(slug, port),
+                              stdout=log_file,
+                              stderr=subprocess.STDOUT,
+                              start_new_session=True,
+                          )
+                      custom_service_specs[slug] = spec
+                      custom_service_last_spec[slug] = spec
+                      custom_service_spawn_times[slug] = time.time()
+                      print("[gateway-supervisor] started custom-service:" + slug + " port=" + str(port) + " log=" + str(log_path), flush=True)
+                  except Exception as exc:
+                      print("[gateway-supervisor] failed to start custom-service:" + slug + ": " + str(exc), flush=True)
+                      custom_service_cooldown_until[slug] = time.time() + 15
+
           def stop_all(_signum=None, _frame=None) -> None:
-              signal_child = signal_state.get("child")
-              if signal_child is not None:
-                  stop_gateway_child("signal-daemon", signal_child, "supervisor_shutdown")
-                  signal_state["child"] = None
               profile_homes = dict(active_profiles())
               for profile_name, child in list(children.items()):
                   home = profile_homes.get(profile_name)
                   if home is not None:
                       mark_gateway_planned_stop(home)
                   stop_gateway_child(profile_name, child, "supervisor_shutdown")
+              signal_child = signal_state.get("child")
+              if signal_child is not None:
+                  stop_gateway_child("signal-daemon", signal_child, "supervisor_shutdown")
+                  signal_state["child"] = None
+              for slug, svc_child in list(custom_service_children.items()):
+                  stop_gateway_child("custom-service:" + slug, svc_child, "supervisor_shutdown")
+                  custom_service_children.pop(slug, None)
               sys.exit(0)
 
           signal.signal(signal.SIGTERM, stop_all)
@@ -1632,6 +1773,10 @@ ${WEBUI_PERSISTENT_INSTALL_ENV_LINES.map((line) => `      - ${line}`).join("\n")
                       print("[gateway-supervisor] heartbeat failed for " + _profile_name + ": " + str(_exc), flush=True)
 
           while True:
+              try:
+                  manage_custom_services()
+              except Exception as exc:
+                  print("[gateway-supervisor] custom services management failed: " + str(exc), flush=True)
               seed_active_markers_from_existing_env()
               profiles = active_profiles()
               if not profiles:
@@ -1730,6 +1875,7 @@ ${WEBUI_PERSISTENT_INSTALL_ENV_LINES.map((line) => `      - ${line}`).join("\n")
       # Mounted read-only from the instance dir so the supervisor always runs
       # the builder-fresh copy, never a stale persisted one.
       - ./signal-daemon.sh:${WEBUI_SIGNAL_DAEMON_CONTAINER_PATH}:ro
+      - ./custom-services:${CUSTOM_SERVICE_MANIFEST_CONTAINER_DIR}:ro
 ${agentDockerSocketMount}    networks:
       - hermes_net
     deploy:
@@ -1974,8 +2120,14 @@ export function buildWebUICaddyfile(
   fqdn: string,
   containerName: string,
   bearerToken: string,
-  opts: { browserSidecarEnabled?: boolean; instanceId?: string } = {},
+  opts: {
+    browserSidecarEnabled?: boolean;
+    instanceId?: string;
+    customServices?: RuntimeCustomService[];
+  } = {},
 ): string {
+  const customServicesOptionsBlock = buildCustomServicesOptionsCaddyBlock(opts.customServices);
+  const customServicesBlock = buildCustomServicesCaddyBlock(containerName, opts.customServices);
   // HermesOS webui-free surface: file_server the tokenless rich-chat + dashboard
   // bundles from the instance dir (the caddy container mounts /opt/hermes/instances
   // read-only; the bootstrap extracts webchat_dist + dash there). Empty when no
@@ -2160,7 +2312,7 @@ export function buildWebUICaddyfile(
   @legacyChatSteer path /api/chats/steer
   rewrite @legacyChatSteer /api/chat/steer
 
-  @options method OPTIONS
+${customServicesOptionsBlock}  @options method OPTIONS
   handle @options {
     header Access-Control-Allow-Origin "*"
     header Access-Control-Allow-Methods "GET, POST, OPTIONS"
@@ -2277,7 +2429,7 @@ export function buildWebUICaddyfile(
   handle @desktopUnauthed {
     respond 401
   }
-${browserSidecarNovncBlock}
+${customServicesBlock}${browserSidecarNovncBlock}
 ${browserSidecarCookieBlock}
 ${webfreeBlock}
   # Generated images come back from hermes-agent as absolute cache paths in
@@ -4308,6 +4460,11 @@ ${heredoc("Caddyfile", artifacts.caddyfile)}
 ${heredoc("sidecar_server.js", artifacts.sidecarServerFile)}
 ${p.browserSidecarEnabled ? heredoc(BROWSER_SIDECAR_SECCOMP_FILE, browserSidecarSeccompProfileJson()) : `rm -f ${BROWSER_SIDECAR_SECCOMP_FILE}\n`}
 ${heredoc("signal-daemon.sh", artifacts.signalDaemonFile)}
+mkdir -p "$INSTANCE_DIR/custom-services"
+chmod 755 "$INSTANCE_DIR/custom-services"
+${heredoc("custom-services/manifest.json.tmp", artifacts.customServicesManifestFile)}
+chmod 644 custom-services/manifest.json.tmp
+mv -f custom-services/manifest.json.tmp custom-services/manifest.json
 ${heredoc(".env", artifacts.envFile)}
 ${heredoc("config.yaml", artifacts.configYaml)}
 ${heredoc("hermes.env", artifacts.hermesEnvFile)}

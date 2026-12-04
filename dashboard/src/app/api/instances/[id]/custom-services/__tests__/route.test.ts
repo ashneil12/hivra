@@ -1,0 +1,248 @@
+/** @jest-environment node */
+
+import { NextRequest } from "next/server";
+
+jest.mock("@clerk/nextjs/server", () => ({
+  auth: jest.fn(),
+}));
+jest.mock("@/lib/billing/pro-tier", () => ({
+  isProTierUser: jest.fn(),
+}));
+jest.mock("@/lib/hetzner/ssh", () => ({
+  sshExec: jest.fn(),
+}));
+jest.mock("@/lib/services/instance-orchestrator", () => ({
+  resolveInstanceIpv4: jest.fn(),
+  applyLiveUpdate: jest.fn(),
+}));
+
+const mockSingle = jest.fn();
+const mockUpdateEq2 = jest.fn();
+const mockUpdateEq1 = jest.fn(() => ({ eq: mockUpdateEq2 }));
+const mockUpdate = jest.fn(() => ({ eq: mockUpdateEq1 }));
+const mockSelect = jest.fn(() => ({
+  eq: jest.fn(() => ({
+    eq: jest.fn(() => ({
+      neq: jest.fn(() => ({ single: mockSingle })),
+    })),
+  })),
+}));
+
+jest.mock("@/lib/supabase", () => ({
+  supabaseAdmin: {
+    from: jest.fn(() => ({
+      select: mockSelect,
+      update: mockUpdate,
+    })),
+  },
+}));
+
+import { auth } from "@clerk/nextjs/server";
+import { isProTierUser } from "@/lib/billing/pro-tier";
+import { encryptApiKey } from "@/lib/crypto";
+import { createStoredCustomService } from "@/lib/custom-services";
+import { sshExec } from "@/lib/hetzner/ssh";
+import { applyLiveUpdate, resolveInstanceIpv4 } from "@/lib/services/instance-orchestrator";
+import { GET, POST } from "../route";
+import { DELETE, PATCH } from "../[serviceId]/route";
+
+const TEST_KEY = "b".repeat(64);
+
+function makeInstance(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "inst-123",
+    user_id: "user-1",
+    name: "My Hermes",
+    status: "running",
+    backend: "gateway",
+    provider: "openrouter",
+    subdomain: "myhermes",
+    gateway_url: "https://myhermes.hermesos.cloud",
+    host_id: null,
+    hetzner_server_id: null,
+    ipv4_address: "10.241.0.44",
+    api_key_encrypted: encryptApiKey("llm-key"),
+    api_server_key_encrypted: encryptApiKey("master-dashboard-key"),
+    honcho_api_key_encrypted: null,
+    cpu_limit: 2,
+    ram_limit: 4096,
+    proxmox_vmid: 101,
+    proxmox_node: "fixture-node",
+    config: {},
+    ...overrides,
+  };
+}
+
+describe("/api/instances/[id]/custom-services", () => {
+  const prevKey = process.env.ENCRYPTION_KEY;
+
+  beforeAll(() => {
+    process.env.ENCRYPTION_KEY = TEST_KEY;
+  });
+
+  afterAll(() => {
+    if (prevKey === undefined) delete process.env.ENCRYPTION_KEY;
+    else process.env.ENCRYPTION_KEY = prevKey;
+  });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    (auth as unknown as jest.Mock).mockResolvedValue({ userId: "user-1" });
+    (isProTierUser as jest.Mock).mockResolvedValue({ ok: true, tier: "operator" });
+    (resolveInstanceIpv4 as jest.Mock).mockResolvedValue("10.241.0.44");
+    mockUpdateEq2.mockResolvedValue({ error: null });
+    (sshExec as jest.Mock).mockResolvedValue({
+      ok: true,
+      stdout: "SUPERVISOR_MOUNT=present\nCUSTOM_SERVICES_SYNC_OK\n",
+      stderr: "",
+    });
+    (applyLiveUpdate as jest.Mock).mockResolvedValue({ applied: true });
+  });
+
+  it("blocks non-Pro users from creating custom services with 403", async () => {
+    (isProTierUser as jest.Mock).mockResolvedValue({
+      ok: false,
+      tier: "credit_base",
+      reason: "tier_below_pro",
+    });
+    const req = new NextRequest("https://hivra.cloud/api/instances/inst-123/custom-services", {
+      method: "POST",
+      body: JSON.stringify({ name: "Task Sync", slug: "task-sync", port: 8100 }),
+    });
+    const res = await POST(req, { params: Promise.resolve({ id: "inst-123" }) });
+    expect(res.status).toBe(403);
+    expect(sshExec).not.toHaveBeenCalled();
+  });
+
+  it("creates a custom service, mints a one-time scoped token, and applies live without compose restart when mount is present", async () => {
+    mockSingle.mockResolvedValue({ data: makeInstance(), error: null });
+    const req = new NextRequest("https://hivra.cloud/api/instances/inst-123/custom-services", {
+      method: "POST",
+      body: JSON.stringify({
+        name: "Task Sync",
+        slug: "task-sync",
+        port: 8100,
+        startCommand: "uv run uvicorn app:app --host 0.0.0.0 --port 8100",
+        workingDir: "/workspace/task-sync",
+      }),
+    });
+
+    const res = await POST(req, { params: Promise.resolve({ id: "inst-123" }) });
+    const body = await res.json();
+
+    expect(res.status).toBe(201);
+    expect(body.success).toBe(true);
+    expect(body.data.authToken).toMatch(/^hsvc_[a-f0-9]{64}$/);
+    expect(body.data.endpointUrl).toBe("https://myhermes.hermesos.cloud/services/task-sync");
+    expect(body.data.supervisorUpgraded).toBe(false);
+    expect(applyLiveUpdate).not.toHaveBeenCalled();
+    expect(mockUpdate).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not mutate DB when live SSH sync fails", async () => {
+    mockSingle.mockResolvedValue({ data: makeInstance(), error: null });
+    (sshExec as jest.Mock).mockResolvedValue({ ok: false, stdout: "", stderr: "caddy error" });
+
+    const req = new NextRequest("https://hivra.cloud/api/instances/inst-123/custom-services", {
+      method: "POST",
+      body: JSON.stringify({ name: "Task Sync", slug: "task-sync", port: 8100 }),
+    });
+    const res = await POST(req, { params: Promise.resolve({ id: "inst-123" }) });
+    expect(res.status).toBe(502);
+    expect(mockUpdate).not.toHaveBeenCalled();
+  });
+
+  it("auto-upgrades legacy Pro VMs via applyLiveUpdate when SUPERVISOR_MOUNT=absent and startCommand is set", async () => {
+    mockSingle.mockResolvedValue({ data: makeInstance(), error: null });
+    (sshExec as jest.Mock).mockResolvedValue({
+      ok: true,
+      stdout: "SUPERVISOR_MOUNT=absent\nCUSTOM_SERVICES_SYNC_OK\n",
+      stderr: "",
+    });
+
+    const req = new NextRequest("https://hivra.cloud/api/instances/inst-123/custom-services", {
+      method: "POST",
+      body: JSON.stringify({
+        name: "Task Sync",
+        slug: "task-sync",
+        port: 8100,
+        startCommand: "node server.js",
+      }),
+    });
+    const res = await POST(req, { params: Promise.resolve({ id: "inst-123" }) });
+    const body = await res.json();
+
+    expect(res.status).toBe(201);
+    expect(body.data.supervisorUpgraded).toBe(true);
+    expect(applyLiveUpdate).toHaveBeenCalledTimes(1);
+  });
+
+  it("rolls back DB and Caddyfile if auto-upgrade fails", async () => {
+    mockSingle.mockResolvedValue({ data: makeInstance(), error: null });
+    (sshExec as jest.Mock).mockResolvedValue({
+      ok: true,
+      stdout: "SUPERVISOR_MOUNT=absent\nCUSTOM_SERVICES_SYNC_OK\n",
+      stderr: "",
+    });
+    (applyLiveUpdate as jest.Mock).mockResolvedValue({ applied: false, error: "update failed" });
+
+    const req = new NextRequest("https://hivra.cloud/api/instances/inst-123/custom-services", {
+      method: "POST",
+      body: JSON.stringify({
+        name: "Task Sync",
+        slug: "task-sync",
+        port: 8100,
+        startCommand: "node server.js",
+      }),
+    });
+    const res = await POST(req, { params: Promise.resolve({ id: "inst-123" }) });
+    expect(res.status).toBe(502);
+    // First update wrote new config, second update rolled back to prevConfig
+    expect(mockUpdate).toHaveBeenCalledTimes(2);
+    expect(sshExec).toHaveBeenCalledTimes(2);
+  });
+
+  it("never returns plaintext or encrypted tokens on GET, rotates token on PATCH, and deletes on DELETE", async () => {
+    const { stored, token } = createStoredCustomService({
+      name: "Task Sync",
+      slug: "task-sync",
+      port: 8100,
+      workingDir: "/workspace",
+      enabled: true,
+    });
+    mockSingle.mockResolvedValue({
+      data: makeInstance({ config: { customServices: [stored] } }),
+      error: null,
+    });
+
+    const getRes = await GET(
+      new NextRequest("https://hivra.cloud/api/instances/inst-123/custom-services"),
+      { params: Promise.resolve({ id: "inst-123" }) },
+    );
+    const getBody = await getRes.json();
+    expect(getRes.status).toBe(200);
+    expect(getBody.data.services).toHaveLength(1);
+    expect(JSON.stringify(getBody)).not.toContain(token);
+    expect(JSON.stringify(getBody)).not.toContain(stored.authTokenEncrypted);
+
+    const patchRes = await PATCH(
+      new NextRequest(`https://hivra.cloud/api/instances/inst-123/custom-services/${stored.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ rotateToken: true }),
+      }),
+      { params: Promise.resolve({ id: "inst-123", serviceId: stored.id }) },
+    );
+    const patchBody = await patchRes.json();
+    expect(patchRes.status).toBe(200);
+    expect(patchBody.data.authToken).toMatch(/^hsvc_[a-f0-9]{64}$/);
+    expect(patchBody.data.authToken).not.toBe(token);
+
+    const delRes = await DELETE(
+      new NextRequest(`https://hivra.cloud/api/instances/inst-123/custom-services/${stored.id}`, {
+        method: "DELETE",
+      }),
+      { params: Promise.resolve({ id: "inst-123", serviceId: stored.id }) },
+    );
+    expect(delRes.status).toBe(200);
+  });
+});
