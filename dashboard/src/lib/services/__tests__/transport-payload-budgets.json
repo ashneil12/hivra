@@ -252,9 +252,9 @@
     },
     "first-boot": {
       "userData": {
-        "bytes": 16681,
+        "bytes": 16945,
         "limit": "cloud-init-user-data",
-        "percent": 50.9
+        "percent": 51.7
       }
     },
     "omarchy-capability": {
