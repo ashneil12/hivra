@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Download } from "lucide-react";
 
+import { WindowsUnsignedNotice } from "@/components/desktop/WindowsUnsignedNotice";
 import { ActionLinks } from "@/components/public-editorial/ActionLinks";
 import { orderDesktopPlatforms, resolveRecommendedDesktopPlatform } from "@/lib/desktop/detect-platform";
 import { getDesktopDownloads, PUBLIC_PROJECT_LINKS, type DesktopDownloads, type DesktopPlatform } from "@/lib/public-project-links";
@@ -97,9 +98,21 @@ export default function DownloadPage({
                   </p>
                 ) : null}
                 {id === "windows" && release.status === "published" ? (
-                  <p>
-                    If Windows SmartScreen appears on first launch, choose More info, then Run anyway.
-                  </p>
+                  release.signed === true ? (
+                    release.checksumsHref ? (
+                      <p>
+                        <a href={release.checksumsHref} target="_blank" rel="noopener noreferrer">
+                          SHA-256 checksums
+                        </a>
+                      </p>
+                    ) : null
+                  ) : (
+                    <WindowsUnsignedNotice
+                      variant="editorial"
+                      browserHref={browserHref}
+                      checksumsHref={release.checksumsHref}
+                    />
+                  )
                 ) : null}
                 {id === "linux" && release.status === "published" ? (
                   <p>
