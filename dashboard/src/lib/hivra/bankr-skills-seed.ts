@@ -15,7 +15,8 @@
 // (deliberate — see the 2026-05-12 decoupling note in instance-service.ts). The
 // per-box Bankr wallet is a separate, later concern.
 
-import { CURATED_SKILLS } from "@/data/curated-skills";
+import { CURATED_SKILLS, type CuratedSkillEntry } from "@/data/curated-skills";
+import { buildCuratedSkillsByCategory } from "@/lib/hivra/curated-skills-index";
 import { log } from "@/lib/logger";
 import {
   buildPinnedGuestHostScript,
@@ -58,11 +59,21 @@ export interface BankrSkillFile {
  * skill that can't be made loadable is left out and logged, since nobody picked
  * it and one broken file must not hold back the rest of the suite.
  */
+let cachedCatalogRef: readonly CuratedSkillEntry[] | null = null;
+let cachedBankrSkills: readonly CuratedSkillEntry[] | null = null;
+
+function getBankrCuratedSkills(): readonly CuratedSkillEntry[] {
+  if (cachedCatalogRef !== CURATED_SKILLS || !cachedBankrSkills) {
+    cachedCatalogRef = CURATED_SKILLS;
+    cachedBankrSkills = buildCuratedSkillsByCategory(CURATED_SKILLS).get("bankr") ?? [];
+  }
+  return cachedBankrSkills;
+}
+
 export function collectBankrSkillFiles(): BankrSkillFile[] {
   const files: BankrSkillFile[] = [];
   const seen = new Set<string>();
-  for (const skill of CURATED_SKILLS) {
-    if (skill.category !== "bankr") continue;
+  for (const skill of getBankrCuratedSkills()) {
     if (typeof skill.content !== "string" || !skill.content.trim()) continue;
     const base = bankrSkillSlug(skill.identifier);
     if (!base) continue;

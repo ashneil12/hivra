@@ -19,11 +19,49 @@ import "server-only";
 //   * content     — only entries with an inline SKILL.md body are re-seedable;
 //                   recording an id we can't reproduce would be misleading.
 
-import { CURATED_SKILLS } from "@/data/curated-skills";
-import { isCuratedSkillInstalled, type InstalledBoxSkill } from "@/lib/hivra/curated-skill-match";
+import { CURATED_SKILLS, type CuratedSkillEntry } from "@/data/curated-skills";
+import { normalizeSavedName, type InstalledBoxSkill } from "@/lib/hivra/curated-skill-match";
 
 interface BoxSkillsResponse {
   skills?: Array<{ name?: unknown }>;
+}
+
+interface TemplateSkillIndex {
+  source: readonly CuratedSkillEntry[];
+  eligibleIds: string[];
+  tokenToEligibleIndexes: Map<string, number[]>;
+}
+
+let cachedTemplateIndex: TemplateSkillIndex | null = null;
+
+function getTemplateSkillIndex(): TemplateSkillIndex {
+  if (cachedTemplateIndex && cachedTemplateIndex.source === CURATED_SKILLS) {
+    return cachedTemplateIndex;
+  }
+  const eligibleIds: string[] = [];
+  const tokenToEligibleIndexes = new Map<string, number[]>();
+
+  const registerToken = (token: string, eligibleIndex: number): void => {
+    if (!token) return;
+    const existing = tokenToEligibleIndexes.get(token);
+    if (existing) {
+      if (existing[existing.length - 1] !== eligibleIndex) existing.push(eligibleIndex);
+    } else {
+      tokenToEligibleIndexes.set(token, [eligibleIndex]);
+    }
+  };
+
+  for (const entry of CURATED_SKILLS) {
+    if (entry.category === "bankr") continue; // auto-seeded on every box
+    if (typeof entry.content !== "string" || !entry.content.trim()) continue; // not re-seedable
+    const eligibleIndex = eligibleIds.length;
+    eligibleIds.push(entry.id);
+    registerToken(normalizeSavedName(entry.name), eligibleIndex);
+    registerToken(normalizeSavedName(entry.installedAs), eligibleIndex);
+  }
+
+  cachedTemplateIndex = { source: CURATED_SKILLS, eligibleIds, tokenToEligibleIndexes };
+  return cachedTemplateIndex;
 }
 
 /**
@@ -31,13 +69,20 @@ interface BoxSkillsResponse {
  * template: installed AND non-Bankr AND content-bearing (re-seedable). Pure.
  */
 export function resolveTemplateSkillIds(boxSkills: InstalledBoxSkill[]): string[] {
-  const ids: string[] = [];
-  for (const entry of CURATED_SKILLS) {
-    if (entry.category === "bankr") continue; // auto-seeded on every box
-    if (typeof entry.content !== "string" || !entry.content.trim()) continue; // not re-seedable
-    if (isCuratedSkillInstalled(entry, boxSkills)) ids.push(entry.id);
+  if (boxSkills.length === 0) return [];
+  const index = getTemplateSkillIndex();
+  const matchedIndexes = new Set<number>();
+  for (const skill of boxSkills) {
+    const token = normalizeSavedName(skill.name);
+    if (!token) continue;
+    const hits = index.tokenToEligibleIndexes.get(token);
+    if (!hits) continue;
+    for (const hit of hits) matchedIndexes.add(hit);
   }
-  return ids;
+  if (matchedIndexes.size === 0) return [];
+  return Array.from(matchedIndexes)
+    .sort((a, b) => a - b)
+    .map((idx) => index.eligibleIds[idx]);
 }
 
 /**
