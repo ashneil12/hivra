@@ -142,6 +142,14 @@ describe("secrets and sizes", () => {
       expect(Number(res.stdout.trim())).toBe(200);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
+  it("unpack streams decryption directly into tar, moves zip without duplicating, and checks 2x headroom", () => {
+    const body = jobBody(allScripts().unpack);
+    expect(body).toContain('SUM * 2 + 1073741824');
+    expect(body).toContain('| tar -C "$W" -xf -)');
+    expect(body).toContain('mv "$W/hermes-home.zip" "$IMPORT_DIR/hermes-home.zip"');
+    expect(body).not.toContain('$W/bundle.tar');
+    expect(body).not.toContain('$D/bundle.enc');
+  });
   it("unpack enables Hermes webapp and updates to the latest release before starting", () => {
     const body = jobBody(allScripts().unpack);
     const webappIdx = body.indexOf("hermes_cfg webapp.enabled true || true");

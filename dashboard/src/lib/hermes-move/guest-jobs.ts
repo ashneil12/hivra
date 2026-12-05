@@ -42,7 +42,7 @@ export function moveCountsArrived(before: MoveCounts, after: MoveCounts, managed
 /** Parts are at most this many bytes (the project upload limit is 50 MB). */
 export const MOVE_PART_BYTES = 45_000_000;
 /** Refuse to move more than this (zip + workspace archive, before encryption). */
-export const MOVE_MAX_BYTES = 8 * 1024 * 1024 * 1024;
+export const MOVE_MAX_BYTES = 16 * 1024 * 1024 * 1024;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const KEY_HEX = /^[0-9a-f]{64}$/;
@@ -69,7 +69,7 @@ function checkCounts(c: MoveCounts) {
   }
   need(Array.isArray(c.envKeys) && c.envKeys.length <= 2000 && c.envKeys.every((k) => typeof k === "string" && ENV_KEY.test(k)), "env key names");
 }
-function uniqueNames(names: string[]) { need(new Set(names).size === names.length && names.length > 0 && names.length <= 400, "part list"); }
+function uniqueNames(names: string[]) { need(new Set(names).size === names.length && names.length > 0 && names.length <= 450, "part list"); }
 
 function b64(s: string): string { return Buffer.from(s, "utf8").toString("base64"); }
 function sh(strings: TemplateStringsArray, ...values: unknown[]): string {
@@ -743,7 +743,7 @@ else
 fi
 [ "$RC" = 0 ] || fail archiving "Packing your workspace files failed. Your agent was started again."
 TOTAL=$(( $(stat -c %s "$W/hermes-home.zip") + $(stat -c %s "$W/$WS_NAME") ))
-[ "$TOTAL" -le "$CAP" ] || fail archiving "Your agent's data is larger than the 8 GB this move supports, so nothing was moved. Your agent was started again."
+[ "$TOTAL" -le "$CAP" ] || fail archiving "Your agent's data is larger than the 16 GB this move supports, so nothing was moved. Your agent was started again."
 
 st running encrypting "Encrypting and splitting your data."
 (set -o pipefail; tar -C "$W" -cf - hermes-home.zip "$WS_NAME" \
@@ -906,7 +906,7 @@ WIRING="$D/managed-wiring.json"
 IMPORT_DIR="$AGENT_HOME/.hivra-move-import"
 FINISHED=0
 
-cleanup() { rm -rf "$W" "$D/dl" "$D/bundle.enc" "$KEY" "$WIRING" "$IMPORT_DIR" "$D/expected.json" "$D/parts.tsv"; }
+cleanup() { rm -rf "$W" "$D/dl" "$KEY" "$WIRING" "$IMPORT_DIR" "$D/expected.json" "$D/parts.tsv"; }
 fail() {
   FINISHED=1
   cleanup
@@ -925,7 +925,7 @@ if [ -e /workspace ] || [ -L /workspace ]; then
 fi
 SUM=$(awk '{s+=$2} END {print s+0}' "$D/parts.tsv")
 AVAIL=$(df -B1 --output=avail "$D" | tail -1 | tr -d ' ')
-[ "$AVAIL" -ge $((SUM * 4 + 1073741824)) ] || fail checking "The new computer does not have enough free disk space to unpack your data."
+[ "$AVAIL" -ge $((SUM * 2 + 1073741824)) ] || fail checking "The new computer does not have enough free disk space to unpack your data."
 
 cat > "$D/unpack_tool.py" <<'PY'
 ${MOVE_UNPACK_PY}
@@ -941,13 +941,12 @@ while read -r name bytes sha; do
   [ "$(sha256sum "$D/dl/$name" | awk '{print $1}')" = "$sha" ] || fail downloading "Part $I of $N did not match its checksum."
 done < "$D/parts.tsv"
 
-st running decrypting "Decrypting your data."
-while read -r name bytes sha; do cat "$D/dl/$name" >> "$D/bundle.enc"; rm -f "$D/dl/$name"; done < "$D/parts.tsv"
-openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 -pass "file:$KEY" -in "$D/bundle.enc" -out "$W/bundle.tar" \
-  || fail decrypting "Your data could not be decrypted."
-rm -f "$D/bundle.enc"
-tar -C "$W" -xf "$W/bundle.tar" || fail decrypting "Your data could not be unpacked."
-rm -f "$W/bundle.tar"
+st running decrypting "Decrypting and unpacking your data."
+(set -o pipefail; while read -r name bytes sha; do cat "$D/dl/$name"; done < "$D/parts.tsv" \
+  | openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 -pass "file:$KEY" \
+  | tar -C "$W" -xf -) \
+  || fail decrypting "Your data could not be decrypted or unpacked."
+rm -rf "$D/dl"
 [ -f "$W/hermes-home.zip" ] || fail decrypting "The packed data has no Hermes settings in it."
 WS_FILE=$(ls "$W"/workspace.tar.* 2>/dev/null | head -1)
 
@@ -961,7 +960,7 @@ fi
 
 st running importing "Restoring your chats, memory, skills and settings with Hermes's own importer."
 install -d -m 700 -o bux -g bux "$IMPORT_DIR"
-cp "$W/hermes-home.zip" "$IMPORT_DIR/hermes-home.zip"
+mv "$W/hermes-home.zip" "$IMPORT_DIR/hermes-home.zip"
 chown bux:bux "$IMPORT_DIR/hermes-home.zip"
 timeout 1800 sudo -u bux -H env HOME=$AGENT_HOME HERMES_HOME=$HH "$HBIN" import "$IMPORT_DIR/hermes-home.zip" --force </dev/null >"$D/import.log" 2>&1 \
   || fail importing "Hermes could not import your data. The new computer was left stopped."
