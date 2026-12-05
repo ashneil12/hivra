@@ -147,16 +147,19 @@ Hivra for Mac 0.3.0 is available as a signed, notarized [Mac installer](https://
 | Ubuntu Desktop | Available | Hivra Cloud or a Proxmox server you connected |
 | Linux computer | Available | Hivra Cloud on a paid plan. A headless Ubuntu computer with a terminal and files, no desktop (provisioner release 2026.11.10.4). Attaching an agent to it is not supported yet. |
 | Linux Sandbox | Available on a connected server or on Hivra Cloud where managed launch is enabled | An isolated gVisor shell for one-shot commands with a persistent workspace, not a full VM. Managed launch requires a paid plan and available storage. |
-| Omarchy | Available, with a condition | Existing claims only; new claims are paused. A retained guest cannot be assigned again until its clean reset or rebuild can be verified. |
+| Omarchy | Available, with a condition | Prepared computer on Hivra Cloud (paid plan required, subject to slot availability). Claiming verifies a clean-snapshot rollback (`hivra-clean-base`) before assigning the slot; deleting releases the claim and rolls the guest back. |
 | Windows | Available, with a condition | On a Proxmox server you connected, from your own licensed Windows ISO. Hivra-managed Windows is not offered. |
 | macOS | Not offered | Planned only. |
 
-An already-reserved Omarchy refresh continues to require verification of the
-exact release, migrations and rebooted kernel before Desktop opens. Refresh
-is not a guest reset. Existing owner opens do not start a new refresh.
+A new Omarchy claim first verifies a Proxmox clean-snapshot rollback
+(`hivra-clean-base`, failing closed if the snapshot or `parent:` config is
+unconfirmed), then runs the Omarchy refresh to verify the exact release,
+migrations and rebooted kernel before Desktop opens. Existing owner opens do
+not reset the guest or start a new refresh.
 See [the rollout and recovery notes](release/OMARCHY-PREPARED-REFRESH.md).
 
-Public copy says Omarchy (prepared computer) is paused for new claims.
+Public copy says Omarchy (prepared computer) is available where configured on
+Hivra Cloud with a verified clean-snapshot reset between claims.
 Windows requires your own server and your licensed image. Neither is a preview.
 
 ### Managed Linux Sandbox

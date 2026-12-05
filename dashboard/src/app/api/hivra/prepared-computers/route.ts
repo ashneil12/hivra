@@ -1,5 +1,5 @@
 export const runtime = "nodejs";
-export const maxDuration = 60;
+export const maxDuration = 120;
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
@@ -11,7 +11,7 @@ import { apiError, apiSuccess, handleApiError } from "@/lib/api-response";
 import { enforceAuthenticatedRouteRateLimit } from "@/lib/authenticated-rate-limit";
 import { hasStrictJsonContentType, isSameOriginMutationRequest, readBoundedJson } from "@/app/api/infrastructure/connections/request-security";
 import { sanitizeHivraAgentRow } from "@/lib/hivra/agent-llm";
-import { resumePreparedCanaryComputer } from "@/lib/hivra/prepared-canary-computers";
+import { claimPreparedCanaryComputer } from "@/lib/hivra/prepared-canary-computers";
 import { log } from "@/lib/logger";
 import { isOpsAdminUser, verifiedPrimaryEmailOf } from "@/lib/ops-access";
 
@@ -38,7 +38,12 @@ export async function POST(request: NextRequest) {
     if (!parsed.success) return apiError("Invalid request", 400);
     try {
       const operator = isOpsAdminUser({ userId, email: verifiedPrimaryEmailOf(await currentUser()) });
-      const agent = await resumePreparedCanaryComputer({ userId, profile: parsed.data.profile, operator });
+      const agent = await claimPreparedCanaryComputer({
+        userId,
+        profile: parsed.data.profile,
+        name: parsed.data.name,
+        operator,
+      });
       return apiSuccess({ agent: sanitizeHivraAgentRow(agent) }, agent.status === "provisioning" ? 202 : 200);
     } catch (error) {
       const raw = error instanceof Error ? error.message : FALLBACK_CLAIM_CODE;
@@ -46,11 +51,20 @@ export async function POST(request: NextRequest) {
       if (code !== raw) {
         log.error("prepared computer claim failed", error, { source: "prepared-computers", userId, verboseErrors: true });
       }
-      if (code === "prepared_computer_operator_only") {
-        return apiError("Prepared computers are limited to operator accounts.", 403, undefined, { code });
+      if (code === "invalid_name") {
+        return apiError("Invalid computer name.", 400, undefined, { code });
       }
-      if (code === "prepared_slot_claimed") {
+      if (code === "hosted_compute_requires_plan" || code === "plan_access_required") {
+        return apiError("A paid plan is required to claim a Hivra Cloud prepared computer.", 403, undefined, { code });
+      }
+      if (code === "plan_agent_limit") {
+        return apiError("Your plan has reached its computer limit.", 403, undefined, { code });
+      }
+      if (code === "prepared_slot_claimed" || code === "profile_already_claimed") {
         return apiError("This prepared computer is already claimed.", 409, undefined, { code });
+      }
+      if (code === "prepared_guest_reset_unverified") {
+        return apiError("The prepared computer could not be cleanly reset and was not claimed.", 503, undefined, { code });
       }
       if (code === "prepared_profile_unavailable") {
         return apiError("This prepared computer is not available for a new claim.", 503, undefined, { code });

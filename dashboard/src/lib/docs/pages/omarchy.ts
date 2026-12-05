@@ -5,9 +5,9 @@ export const doc: DocPage = {
   section: "computers",
   title: "Omarchy (prepared computer)",
   metaTitle: "Omarchy (prepared computer) on Hivra",
-  metaDescription: "Omarchy is an Arch and Hyprland desktop for development and AI work. Hivra supports existing prepared computers; new claims are paused.",
-  summary: "An Arch and Hyprland desktop for existing owners. New claims are paused.",
-  lastReviewed: "2026-11-19",
+  metaDescription: "Omarchy is an Arch and Hyprland desktop for development and AI work, offered as a prepared computer on Hivra Cloud with verified clean-snapshot reset.",
+  summary: "An Arch and Hyprland desktop offered as a prepared computer on Hivra Cloud.",
+  lastReviewed: "2026-12-05",
   status: "condition",
   blocks: [
     {
@@ -20,9 +20,10 @@ export const doc: DocPage = {
       ],
     },
     {
-      heading: "New claims are paused",
+      heading: "How claiming and clean reset work",
       paragraphs: [
-        "If you already have a prepared Omarchy computer, open it from Computers. Hivra is not assigning prepared Omarchy computers again until a clean reset or rebuild can be verified. For a new desktop, use [Ubuntu Desktop](/docs/ubuntu-desktop).",
+        "Omarchy appears in **Launch** and **Computers** whenever a prepared slot is configured on Hivra Cloud. Claiming requires a paid plan and available slot capacity.",
+        "Before Hivra assigns an unclaimed Omarchy slot, the host verifies an atomic clean-snapshot rollback to its clean base image, boots the guest, confirms the guest agent is ready, and verifies the Omarchy release and migrations before Desktop opens. If clean reset cannot be verified, the claim fails closed and nothing is assigned.",
       ],
     },
     {
@@ -47,7 +48,7 @@ export const doc: DocPage = {
       heading: "Manage: power, usage and updates",
       paragraphs: [
         "Open the computer and choose **Manage**. For Omarchy the Manage side nav shows **Overview**, **Agents**, **Resources**, **Updates** and **Advanced**. There is no Recovery section because prepared computers have no restore points yet, and no Private network section. **Agents** lists agents on the computer, but adding one is not offered on Omarchy.",
-        "- **Power.** Start, Stop and Restart live on **Overview**. Each is disabled with a reason when it cannot apply.\n- **Force off.** Prepared computers are one of the kinds that offer a force off for when a computer will not shut down in time. It switches the machine off at once, so unsaved work in open apps is lost. Use it only when the computer is stuck.\n- **Resources.** Fixed, as described above. There is no resize.\n- **Delete.** Removing the claim ends your access without destroying the VM. Back up anything you want to keep before deleting. You cannot claim it again while new claims are paused.",
+        "- **Power.** Start, Stop and Restart live on **Overview**. Each is disabled with a reason when it cannot apply.\n- **Force off.** Prepared computers are one of the kinds that offer a force off for when a computer will not shut down in time. It switches the machine off at once, so unsaved work in open apps is lost. Use it only when the computer is stuck.\n- **Resources.** Fixed, as described above. There is no resize.\n- **Delete.** Removing the claim ends your access, releases your binding, and rolls the prepared VM back to its clean base snapshot. Back up anything you want to keep before deleting.",
         "Omarchy has no restore points yet, and Manage has no Recovery section for it. Hivra does not promise backups of what is on the computer.",
       ],
     },
@@ -63,7 +64,7 @@ export const doc: DocPage = {
     {
       heading: "When something goes wrong",
       paragraphs: [
-        "| What you see | What it means and what to do |\n| --- | --- |\n| No Omarchy tile in Launch | New claims are paused. Choose another computer, such as [Ubuntu Desktop](/docs/ubuntu-desktop). |\n| This prepared computer no longer matches the setup Hivra has on record, so its power controls are off. Contact support. | Hivra cannot confirm the computer is the configured one, so it turned the power controls off. Restart and Force off will not work. Contact support. |\n| \"Desktop is still opening\" | The computer answered but the desktop has not finished. Wait, then retry. |\n| \"Desktop couldn’t open\" with Retry | The desktop runtime did not start. Retry. A retry can repair the runtime. |\n| \"Desktop couldn’t open right now\" | Preparing the desktop is paused for now. Try again later. |\n| \"This computer needs a current launch\" | The computer's desktop setup is out of date for this site. If it is the prepared computer, contact support. |\n| \"Stream disconnected\" | Only the stream dropped. Your desktop and its apps are still running. Reconnect. |",
+        "| What you see | What it means and what to do |\n| --- | --- |\n| No Omarchy tile in Launch | No prepared Omarchy slot is configured on this deployment. Choose another computer, such as [Ubuntu Desktop](/docs/ubuntu-desktop). |\n| This prepared computer no longer matches the setup Hivra has on record, so its power controls are off. Contact support. | Hivra cannot confirm the computer is the configured one, so it turned the power controls off. Restart and Force off will not work. Contact support. |\n| \"Desktop is still opening\" | The computer answered but the desktop has not finished. Wait, then retry. |\n| \"Desktop couldn’t open\" with Retry | The desktop runtime did not start. Retry. A retry can repair the runtime. |\n| \"Desktop couldn’t open right now\" | Preparing the desktop is paused for now. Try again later. |\n| \"This computer needs a current launch\" | The computer's desktop setup is out of date for this site. If it is the prepared computer, contact support. |\n| \"Stream disconnected\" | Only the stream dropped. Your desktop and its apps are still running. Reconnect. |",
         "If the computer will not respond at all, open **Manage**, read the status, and use Restart. If it stays stuck, **Force off** under **Advanced**, then Start. If the power controls are off with a message about the setup on record, Restart and Force off are not available and you need to contact support. For problems that are not specific to Omarchy, see [Troubleshooting](/docs/troubleshooting).",
       ],
     },
@@ -77,7 +78,7 @@ export const doc: DocPage = {
   faqs: [
     {
       q: "Why is there no Omarchy tile for me?",
-      a: "New Omarchy claims are paused. Existing owners can still open their computer from Computers. For a new desktop, choose Ubuntu Desktop.",
+      a: "The Omarchy tile appears only on deployments with a configured prepared slot. If it is not shown, choose Ubuntu Desktop instead.",
     },
     {
       q: "Can I run Omarchy on my own server?",
