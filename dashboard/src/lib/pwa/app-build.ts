@@ -1,7 +1,11 @@
 export function resolveAppBuildId(
-  env: Record<string, string | undefined> = process.env,
+  env?: Record<string, string | undefined>,
 ): string | null {
-  const raw = env.NEXT_PUBLIC_APP_BUILD_ID || env.NEXT_PUBLIC_BUILD_GENERATED_AT || "";
+  const raw = env
+    ? env.NEXT_PUBLIC_APP_BUILD_ID || env.NEXT_PUBLIC_BUILD_GENERATED_AT || ""
+    : process.env.NEXT_PUBLIC_APP_BUILD_ID ||
+      process.env.NEXT_PUBLIC_BUILD_GENERATED_AT ||
+      "";
   const trimmed = raw.trim();
   if (!trimmed || trimmed === "dev") {
     return null;
