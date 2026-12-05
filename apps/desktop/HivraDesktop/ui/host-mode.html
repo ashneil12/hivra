@@ -94,6 +94,25 @@
       </div>
       <div id="agent-setup-status" class="note" style="margin-top: 10px;"></div>
       <ul id="mesh-roster" class="highlights" style="margin-top: 10px;"></ul>
+      <div style="margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--hg-stroke);">
+        <div style="font-size: 13px; font-weight: 600; margin-bottom: 6px;">Invite Any Cloud or Custom Agent</div>
+        <p class="note" style="margin: 0 0 8px;">Generate a ready-to-paste join prompt for Grok Bot, Devin, Manus, OpenHands, or any other agent.</p>
+        <div class="row" style="justify-content: flex-start; flex-wrap: wrap; gap: 6px;">
+          <select id="invite-agent-preset">
+            <option value="grok-bot">Grok Bot (cloud)</option>
+            <option value="devin">Devin (cloud / CLI)</option>
+            <option value="manus">Manus (cloud)</option>
+            <option value="openhands">OpenHands</option>
+            <option value="grok-cli">Grok CLI (local)</option>
+            <option value="kiro">Kiro (local)</option>
+            <option value="factory-droid">Factory Droid (local)</option>
+            <option value="custom">Any Custom Agent</option>
+          </select>
+          <input type="text" id="invite-agent-label" placeholder="Optional label (e.g. Grok Research)" style="min-width: 180px;">
+          <button id="copy-agent-invite">Copy Join Prompt</button>
+        </div>
+        <div id="invite-agent-status" class="note" style="margin-top: 6px;"></div>
+      </div>
     </section>
 
     <section class="section-block">

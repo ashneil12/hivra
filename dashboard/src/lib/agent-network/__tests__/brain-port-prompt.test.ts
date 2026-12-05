@@ -1,6 +1,7 @@
 import {
   buildAgentSelfPortPrompt,
   buildExternalClientMcpSnippet,
+  EXTERNAL_AGENT_TEMPLATES,
   EXTERNAL_CLIENT_KINDS,
   formatConnectedAppsPageBody,
   isExternalClientKind,
@@ -160,6 +161,17 @@ describe("brain-port-prompt", () => {
       expect(body).toContain("`slack`");
       expect(body).toContain("apps/github");
       expect(body).toContain("Never store OAuth tokens");
+    });
+  });
+
+  describe("EXTERNAL_AGENT_TEMPLATES", () => {
+    it("includes Grok Bot, Devin, Manus, and Custom mapped onto valid ExternalClientKind values", () => {
+      const ids = EXTERNAL_AGENT_TEMPLATES.map((t) => t.id);
+      expect(ids).toEqual(expect.arrayContaining(["grok-bot", "grok-cli", "devin", "kiro", "factory-droid", "manus", "openhands", "custom"]));
+      for (const tpl of EXTERNAL_AGENT_TEMPLATES) {
+        expect(isExternalClientKind(tpl.clientKind)).toBe(true);
+        expect(tpl.cliInviteCommand).toContain("hivra peer invite");
+      }
     });
   });
 });

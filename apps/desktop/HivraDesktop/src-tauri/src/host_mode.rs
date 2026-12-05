@@ -2415,6 +2415,30 @@ pub fn build_peer_alias_args(alias: &str, peer_id: &str) -> Result<Vec<String>, 
     ])
 }
 
+pub fn build_agent_invite_args(agent: &str, label: Option<&str>) -> Result<Vec<String>, String> {
+    let a = agent.trim().to_ascii_lowercase();
+    if a.is_empty()
+        || a.len() > 32
+        || a.starts_with('-')
+        || !a.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+    {
+        return Err("Invalid agent preset id".to_string());
+    }
+    let mut args = vec!["peer".to_string(), "invite".to_string(), a];
+    if let Some(raw_label) = label {
+        let trimmed = raw_label.trim();
+        if !trimmed.is_empty() {
+            if trimmed.starts_with('-') || trimmed.len() > 64 || trimmed.chars().any(|c| c.is_control()) {
+                return Err("Invalid agent label".to_string());
+            }
+            args.push("--name".to_string());
+            args.push(trimmed.to_string());
+        }
+    }
+    args.push("--json".to_string());
+    Ok(args)
+}
+
 fn is_mesh_autostart_enabled_at(home: &std::path::Path) -> bool {
     if cfg!(target_os = "macos") {
         home.join("Library")
@@ -2546,10 +2570,25 @@ fn detect_local_agents_fast(home: &std::path::Path) -> Vec<String> {
         ("Codex", home.join(".codex").exists()),
         ("Cursor", home.join(".cursor").exists()),
         ("Windsurf", home.join(".codeium").join("windsurf").exists()),
+        ("Grok CLI", home.join(".grok").exists()),
+        (
+            "Devin",
+            home.join(".config").join("devin").exists()
+                || std::env::var_os("APPDATA")
+                    .map(|a| std::path::PathBuf::from(a).join("devin").exists())
+                    .unwrap_or(false),
+        ),
+        ("Kiro", home.join(".kiro").exists()),
+        ("Factory Droid", home.join(".factory").exists()),
+        ("Amp", home.join(".config").join("amp").exists()),
         ("Cline", home.join(".cline").exists()),
+        ("Roo Code", home.join(".roo").exists()),
+        ("Continue", home.join(".continue").exists()),
+        ("Copilot CLI", home.join(".copilot").exists()),
         ("Zed", home.join(".config").join("zed").exists()),
         ("Aider", home.join(".aider.conf.yml").exists()),
         ("OpenCode", home.join(".config").join("opencode").exists()),
+        ("OpenHands", home.join(".openhands").exists()),
         ("Gemini CLI", home.join(".gemini").exists()),
         ("T3 Code", home.join(".t3").exists()),
         ("Antigravity", home.join(".gemini").join("antigravity").exists()),
@@ -3440,5 +3479,28 @@ mod tests {
 
         assert!(parse_windows_worker_response("ERR:\n").is_err());
         assert!(parse_windows_worker_response("malformed").is_err());
+    }
+
+    #[test]
+    fn agent_invite_arg_builder_and_ecosystem_detection() {
+        let args = build_agent_invite_args("grok-bot", Some("Grok Research")).unwrap();
+        assert_eq!(args, vec!["peer", "invite", "grok-bot", "--name", "Grok Research", "--json"]);
+        let plain = build_agent_invite_args("devin", None).unwrap();
+        assert_eq!(plain, vec!["peer", "invite", "devin", "--json"]);
+        assert!(build_agent_invite_args("--evil", None).is_err());
+        assert!(build_agent_invite_args("grok-bot", Some("--flag")).is_err());
+
+        let tmp = std::env::temp_dir().join(format!("hivra-eco-detect-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(tmp.join(".grok")).unwrap();
+        std::fs::create_dir_all(tmp.join(".config").join("devin")).unwrap();
+        std::fs::create_dir_all(tmp.join(".kiro")).unwrap();
+        std::fs::create_dir_all(tmp.join(".factory")).unwrap();
+        let detected = detect_local_agents_fast(&tmp);
+        assert!(detected.contains(&"Grok CLI".to_string()));
+        assert!(detected.contains(&"Devin".to_string()));
+        assert!(detected.contains(&"Kiro".to_string()));
+        assert!(detected.contains(&"Factory Droid".to_string()));
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }
