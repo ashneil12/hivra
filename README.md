@@ -6,7 +6,7 @@ Hivra is building an open, self-hostable cloud-computing layer for AI agents: on
 
 ## Choose how to run Hivra
 
-- **Run your own control plane (preview):** Start with the [self-host quickstart](docs/self-host/QUICKSTART.md). The install runs the dashboard and database on your machine without a Hivra or Clerk account. Launching an agent also requires supported compute; installing the dashboard doesn't provision it.
+- **Run your own control plane (self-hosted):** Start with the [self-host quickstart](docs/self-host/QUICKSTART.md). The install runs the dashboard and database on your machine without a Hivra or Clerk account. Launching an agent also requires supported compute; installing the dashboard doesn't provision it.
 - **Keep compute on your own server:** Use the hosted dashboard with a [connected Proxmox VE server](docs/STATUS.md#agents) for supported agents. The one-command Ubuntu connection provides a Linux Sandbox, not an agent launch host.
 - **Let Hivra run the compute:** Use [Hivra Cloud](https://hivra.cloud) for [supported managed agents and computers](docs/STATUS.md). Check the status guide for availability and plan requirements.
 
@@ -46,7 +46,7 @@ See the [documentation index](docs/README.md) for setup, architecture, contribut
 - [Contributing](CONTRIBUTING.md) and [reporting vulnerabilities](SECURITY.md)
 - [Public repository and hosted-service transition](docs/release/PUBLIC-TRANSITION.md)
 
-## Self-host preview
+## Self-host Hivra
 
 Run Hivra on your own laptop, home server, or VPS with one command (~300 MB RAM, Docker Compose v2 only, browser first-run setup):
 

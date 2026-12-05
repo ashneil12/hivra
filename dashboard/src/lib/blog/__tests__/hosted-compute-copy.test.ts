@@ -53,7 +53,7 @@ describe("hosted computer eligibility and pricing copy", () => {
   it("separates standalone-agent cost estimates from the Hivra platform preview", () => {
     const copy = copyOf("managed-vs-self-hosted-ai-agents");
     expect(copy).toContain("not a price or setup estimate for self-hosting Hivra");
-    expect(copy).toContain("[single-operator self-host preview](https://github.com/ashneil12/hivra/blob/main/docs/self-host/QUICKSTART.md)");
+    expect(copy).toContain("[single-operator self-host stack](https://github.com/ashneil12/hivra/blob/main/docs/self-host/QUICKSTART.md)");
     expect(copy).toContain("Agent compute and model access are separate");
     expect(copy).toContain("[how to connect your own server](/docs/connect-your-own-server)");
   });

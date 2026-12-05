@@ -65,8 +65,8 @@ export interface RoadmapSection {
  */
 export const ROADMAP_NEGATIONS = [
   "Self-hosting does not require a Hivra account or a token.",
-  "Neither using a card nor trying the self-host preview requires you to participate in a token.",
-  "You can inspect the work, try the self-host preview, report problems and contribute ideas without having to buy a token.",
+  "Neither using a card nor self-hosting Hivra requires you to participate in a token.",
+  "You can inspect the work, self-host Hivra, report problems and contribute ideas without having to buy a token.",
 ] as const;
 
 // UNVERIFIED: this sentence says the snapshot has been taken. It has not been taken yet, so it
@@ -122,9 +122,8 @@ export const roadmapContent: RoadmapContent = {
               // if the release that ships this copy includes the connect flow. ROADMAP.md still lists it as "On
               // Canary, not yet on hivra.cloud" (the "Where things stand" paragraph, lines 22 to 24, and the Slice 3
               // row), so ecosystem-alignment.test.ts keeps reading that line: when it changes, confirm this sentence.
-              // Self-hosting the whole platform stays a preview (README.md headlines "Self-host preview"), as does
-              // every other mention of it on this page, including ROADMAP_NEGATIONS.
-              "Hivra Cloud is where Hivra runs computers for you, on a paid plan. You can also connect a server you already have, and a free account is enough for that. Self-hosting the whole platform is a preview.",
+              // Self-hosting the whole platform is live-verified as a single-operator Docker Compose stack.
+              "Hivra Cloud is where Hivra runs computers for you, on a paid plan. You can also connect a server you already have, and a free account is enough for that. You can also self-host the whole platform on your own hardware with Docker Compose.",
               ROADMAP_NEGATIONS[0],
             ],
           ],
