@@ -206,6 +206,75 @@ interface ManagedHostRecoveryInstance {
 
 type ManagedHostSshOptions = { timeoutMs: number; proxmoxHostConfig?: ProxmoxSshHostConfig };
 
+const API_KEY_CANDIDATE_MARKER = "HIVRA_KEY_CANDIDATE";
+
+export type RecoveredApiKeyCandidate =
+  | { recoverySource: "container_env"; containerName: string; apiServerKey: string }
+  | { recoverySource: "discovered_dashboard_sidecar"; containerName: string; apiServerKey: string }
+  | { recoverySource: "caddyfile"; apiServerKey: string };
+
+function shellSingleQuote(value: string): string {
+  return "'" + value.replace(/'/g, "'\\''") + "'";
+}
+
+export function buildApiServerKeyRecoveryScript(
+  instanceId: string,
+  containerNames: readonly string[],
+  includeCaddyfile: boolean,
+): string {
+  const quotedContainers = containerNames.map(shellSingleQuote).join(" ");
+  const lines = [
+    `for container in ${quotedContainers}; do`,
+    `  api_key=$(docker inspect "$container" --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null | sed -n 's/^API_SERVER_KEY=//p' | head -n1)`,
+    `  if [ -n "$api_key" ]; then`,
+    `    printf '${API_KEY_CANDIDATE_MARKER}\\tcontainer_env\\t%s\\t%s\\n' "$container" "$api_key"`,
+    `  fi`,
+    `done`,
+    `docker ps --filter 'label=com.docker.compose.service=dashboard-sidecar' --format '{{.Names}}' 2>/dev/null | while IFS= read -r container; do`,
+    `  [ -n "$container" ] || continue`,
+    `  api_key=$(docker inspect "$container" --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null | sed -n 's/^API_SERVER_KEY=//p' | head -n1)`,
+    `  if printf '%s' "$api_key" | grep -Eq '^[a-f0-9]{64}$'; then`,
+    `    printf '${API_KEY_CANDIDATE_MARKER}\\tdiscovered_dashboard_sidecar\\t%s\\t%s\\n' "$container" "$api_key"`,
+    `  fi`,
+    `done`,
+  ];
+
+  if (includeCaddyfile && SAFE_INSTANCE_ID.test(instanceId)) {
+    lines.push(
+      `caddyfile=/opt/hermes/instances/${instanceId}/Caddyfile`,
+      `if [ -f "$caddyfile" ]; then`,
+      `  caddy_key=$(awk '/header Authorization "Bearer / { token = $0; sub(/.*Bearer /, "", token); sub(/".*/, "", token); if (token ~ /^[a-f0-9]{64}$/) { print token; exit } }' "$caddyfile" | head -n1)`,
+      `  if [ -n "$caddy_key" ]; then`,
+      `    printf '${API_KEY_CANDIDATE_MARKER}\\tcaddyfile\\tcaddyfile\\t%s\\n' "$caddy_key"`,
+      `  fi`,
+      `fi`,
+    );
+  }
+
+  lines.push("exit 0");
+  return lines.join("\n");
+}
+
+export function parseApiServerKeyRecoveryOutput(stdout: string): RecoveredApiKeyCandidate[] {
+  const candidates: RecoveredApiKeyCandidate[] = [];
+  for (const line of stdout.split(/\r?\n/)) {
+    if (!line.startsWith(API_KEY_CANDIDATE_MARKER + "\t")) continue;
+    const parts = line.split("\t");
+    const source = parts[1];
+    const containerName = parts[2] ?? "";
+    const apiServerKey = (parts[3] ?? "").trim();
+    if (!apiServerKey) continue;
+    if (source === "container_env" && containerName) {
+      candidates.push({ recoverySource: "container_env", containerName, apiServerKey });
+    } else if (source === "discovered_dashboard_sidecar" && containerName) {
+      candidates.push({ recoverySource: "discovered_dashboard_sidecar", containerName, apiServerKey });
+    } else if (source === "caddyfile") {
+      candidates.push({ recoverySource: "caddyfile", apiServerKey });
+    }
+  }
+  return candidates;
+}
+
 async function recoverApiServerKeyFromManagedHost(
   instance: ManagedHostRecoveryInstance,
   options: ApiServerKeyRecoveryOptions = {},
@@ -267,105 +336,41 @@ async function recoverApiServerKeyFromManagedHost(
     `agent-${instance.id}-web`,
   ];
 
-  for (const containerName of containerNames) {
-    const result = await sshExec(
-      instanceIpv4,
-      `docker inspect ${containerName} --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null | sed -n 's/^API_SERVER_KEY=//p' | head -n1`,
-      sshOptions
-    );
-
-    if (!result.ok) {
-      continue;
-    }
-
-    const apiServerKey = result.stdout.trim();
-    if (shouldUseRecoveredApiServerKey(apiServerKey, options)) {
-      return {
-        apiServerKey,
-        instanceIpv4,
-      };
-    }
-    if (/^[a-f0-9]{64}$/i.test(apiServerKey)) {
-      log.warn("recovered API server key candidate matched rejected bearer; continuing recovery", {
-        source: "instance-security",
-        instanceId: instance.id,
-        recoverySource: "container_env",
-        containerName,
-        failureType: "recovered_bearer_matched_rejected_token",
-      });
-    }
-  }
-
-  const discoveredSidecarResult = await sshExec(
+  const includeCaddyfile = SAFE_INSTANCE_ID.test(instance.id);
+  const recoveryResult = await sshExec(
     instanceIpv4,
-    `docker ps --filter 'label=com.docker.compose.service=dashboard-sidecar' --format '{{.Names}}' 2>/dev/null | while IFS= read -r container; do
-  [ -n "$container" ] || continue
-  api_key=$(docker inspect "$container" --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null | sed -n 's/^API_SERVER_KEY=//p' | head -n1)
-  if printf '%s' "$api_key" | grep -Eq '^[a-f0-9]{64}$'; then
-    printf '%s\t%s\n' "$container" "$api_key"
-  fi
-done`,
+    buildApiServerKeyRecoveryScript(instance.id, containerNames, includeCaddyfile),
     sshOptions
   );
 
-  if (discoveredSidecarResult.ok) {
-    for (const line of discoveredSidecarResult.stdout.split(/\r?\n/)) {
-      const [containerName, apiServerKey] = line.split("\t");
-      if (!containerName || !apiServerKey) {
-        continue;
-      }
-      if (shouldUseRecoveredApiServerKey(apiServerKey, options)) {
-        return {
-          apiServerKey,
-          instanceIpv4,
-        };
-      }
-      if (/^[a-f0-9]{64}$/i.test(apiServerKey)) {
-        log.warn("recovered API server key candidate matched rejected bearer; continuing recovery", {
-          source: "instance-security",
-          instanceId: instance.id,
-          recoverySource: "discovered_dashboard_sidecar",
-          containerName,
-          failureType: "recovered_bearer_matched_rejected_token",
-        });
-      }
-    }
-  }
-
-  if (!SAFE_INSTANCE_ID.test(instance.id)) {
+  if (!recoveryResult.ok) {
     return null;
   }
 
-  const webuiCaddyResult = await sshExec(
-    instanceIpv4,
-    `caddyfile=/opt/hermes/instances/${instance.id}/Caddyfile
-[ -f "$caddyfile" ] && awk '/header Authorization "Bearer / {
-    token = $0
-    sub(/.*Bearer /, "", token)
-    sub(/".*/, "", token)
-    if (token ~ /^[a-f0-9]{64}$/) {
-      print token
-      exit
-    }
-  }' "$caddyfile" | head -n1`,
-    sshOptions
-  );
-
-  if (webuiCaddyResult.ok) {
-    const apiServerKey = webuiCaddyResult.stdout.trim();
-    if (shouldUseRecoveredApiServerKey(apiServerKey, options)) {
+  for (const candidate of parseApiServerKeyRecoveryOutput(recoveryResult.stdout)) {
+    if (shouldUseRecoveredApiServerKey(candidate.apiServerKey, options)) {
       return {
-        apiServerKey,
+        apiServerKey: candidate.apiServerKey,
         instanceIpv4,
       };
     }
-    if (/^[a-f0-9]{64}$/i.test(apiServerKey)) {
-      log.warn("recovered API server key candidate matched rejected bearer; no alternate bearer found", {
-        source: "instance-security",
-        instanceId: instance.id,
-        recoverySource: "caddyfile",
-        failureType: "recovered_bearer_matched_rejected_token",
-      });
+    if (/^[a-f0-9]{64}$/i.test(candidate.apiServerKey)) {
+      if (candidate.recoverySource === "caddyfile") {
+        log.warn("recovered API server key candidate matched rejected bearer; no alternate bearer found", {
+          source: "instance-security",
+          instanceId: instance.id,
+          recoverySource: "caddyfile",
+          failureType: "recovered_bearer_matched_rejected_token",
+        });
+      } else {
+        log.warn("recovered API server key candidate matched rejected bearer; continuing recovery", {
+          source: "instance-security",
+          instanceId: instance.id,
+          recoverySource: candidate.recoverySource,
+          containerName: candidate.containerName,
+          failureType: "recovered_bearer_matched_rejected_token",
+        });
+      }
     }
   }
 

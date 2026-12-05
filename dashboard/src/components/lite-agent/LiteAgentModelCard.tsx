@@ -5,7 +5,6 @@ import {
   Check,
   Copy,
   ExternalLink,
-  KeyRound,
   LogOut,
   RefreshCw,
   Sparkles,
@@ -13,6 +12,8 @@ import {
 
 import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
 import { copyTextToClipboard } from "@/lib/client/clipboard";
+import { formatByokProviderLabel, isNamedByokProvider } from "@/lib/lite-agents/byok-presets";
+import { LiteAgentByokPanel } from "./LiteAgentByokPanel";
 import {
   type Agent,
   type EntitlementSummary,
@@ -48,22 +49,48 @@ const KNOWN_MODEL_LABELS: Record<string, string> = {
   "deepseek-v4-1-flash": "DeepSeek V4.1 Flash",
   "deepseek-v4-pro": "DeepSeek V4 Pro",
   "claude-opus-4-8": "Claude Opus 4.8",
+  "claude-opus-4-7": "Claude Opus 4.7",
   "claude-sonnet-4-6": "Claude Sonnet 4.6",
+  "claude-haiku-4-5": "Claude Haiku 4.5",
   "claude-fable-5": "Claude Fable 5",
+  "anthropic/claude-sonnet-4.6": "Claude Sonnet 4.6",
+  "anthropic/claude-opus-4.7": "Claude Opus 4.7",
+  "gpt-5.4": "GPT-5.4",
+  "gpt-5.4-mini": "GPT-5.4 Mini",
+  "gpt-4.1": "GPT-4.1",
+  "openai/gpt-5.4": "GPT-5.4",
+  "o3": "o3",
   "gemini-3-1-pro-preview": "Gemini 3.1 Pro",
+  "gemini-3.1-pro-preview": "Gemini 3.1 Pro",
   "gemini-3-flash-preview": "Gemini 3 Flash",
+  "google/gemini-3.1-pro-preview": "Gemini 3.1 Pro",
+  "gemini-2.5-pro": "Gemini 2.5 Pro",
+  "gemini-2.5-flash": "Gemini 2.5 Flash",
+  "deepseek/deepseek-chat": "DeepSeek V3.2 Chat",
+  "deepseek-chat": "DeepSeek Chat",
+  "deepseek-reasoner": "DeepSeek Reasoner",
   "kimi-k2-6": "Kimi K2.6",
   "grok-4-20": "Grok 4.20",
+  "x-ai/grok-4.20": "Grok 4.20",
+  "grok-4-1-fast": "Grok 4.1 Fast",
   "zai-org-glm-5-1": "GLM-5.1",
   "qwen3-vl-235b-a22b": "Qwen3 VL 235B",
+  "qwen/qwen3-32b": "Qwen3 32B",
+  "llama-3.3-70b-versatile": "Llama 3.3 70B",
   "gpt-6.2-sol": "GPT-6.2 Sol",
   "gpt-6.2-astra": "GPT-6.2 Astra",
   "gpt-6-luna": "GPT-6 Luna",
 };
 
-export function formatFriendlyModelLabel(modelId: string | null | undefined): string {
+export function formatFriendlyModelLabel(
+  modelId: string | null | undefined,
+  options?: { allowAutoDefault?: boolean },
+): string {
   const trimmed = (modelId ?? "").trim();
-  if (!trimmed || trimmed === "auto") return "Auto (DeepSeek V4.1 Flash)";
+  if (!trimmed) return options?.allowAutoDefault === false ? "" : "Auto (DeepSeek V4.1 Flash)";
+  if (trimmed === "auto" && options?.allowAutoDefault !== false) {
+    return "Auto (DeepSeek V4.1 Flash)";
+  }
   return KNOWN_MODEL_LABELS[trimmed] ?? trimmed;
 }
 
@@ -74,7 +101,12 @@ function formatRate(usdPerMillion: number): string {
 
 export function describeActiveAgentModel(agent: Agent): string {
   if (agent.usesOwnKey) {
-    return agent.ownKeyModel ? `Own key · ${agent.ownKeyModel}` : "Own API key";
+    const modelLabel = formatFriendlyModelLabel(agent.ownKeyModel, { allowAutoDefault: false });
+    if (isNamedByokProvider(agent.ownKeyProvider)) {
+      const providerLabel = formatByokProviderLabel(agent.ownKeyProvider);
+      return modelLabel ? `${providerLabel} · ${modelLabel}` : `${providerLabel} key`;
+    }
+    return modelLabel ? `Own key · ${modelLabel}` : "Own API key";
   }
   if (agent.modelProvider === "codex") {
     return `ChatGPT · ${formatFriendlyModelLabel(agent.preferredModel || "gpt-6.2-sol")}`;
@@ -113,9 +145,7 @@ export function LiteAgentModelCard({
   const [catalogLoading, setCatalogLoading] = useState(true);
   const [catalogError, setCatalogError] = useState(false);
 
-  const [baseUrl, setBaseUrl] = useState("");
-  const [ownModel, setOwnModel] = useState("");
-  const [apiKey, setApiKey] = useState("");
+
 
   const [deviceFlow, setDeviceFlow] = useState<{
     verificationUrl: string;
@@ -519,7 +549,9 @@ export function LiteAgentModelCard({
           }
         >
           {activeSource === "own_key"
-            ? "Own key"
+            ? isNamedByokProvider(agent.ownKeyProvider)
+              ? `${formatByokProviderLabel(agent.ownKeyProvider)} key`
+              : "Own key"
             : activeSource === "codex"
               ? catalog === null
                 ? catalogError
@@ -879,75 +911,16 @@ export function LiteAgentModelCard({
       )}
 
       {selectedSource === "own_key" && (
-        <div role="tabpanel" id="lite-model-panel-own_key" aria-labelledby="lite-model-tab-own_key" className={styles.modelTabPanel}>
-          <p className={styles.detailHint}>
-            {agent.usesOwnKey
-              ? `Using your own key with ${agent.ownKeyModel}.`
-              : "Bring any OpenAI-compatible provider key (OpenRouter, Anthropic proxy, Venice, OpenAI) to chat without credit limits."}
-          </p>
-          {agent.usesOwnKey ? (
-            <button
-              type="button"
-              className={styles.secondaryPill}
-              disabled={busy}
-              onClick={() =>
-                void onPatch(
-                  { ownKey: null, modelProvider: "managed", preferredModel: null },
-                  "Switched back to Hivra Cloud.",
-                )
-              }
-            >
-              <KeyRound size={13} aria-hidden="true" /> Remove my key
-            </button>
-          ) : (
-            <>
-              <label className={styles.field}>
-                Provider base URL
-                <input
-                  className={styles.input}
-                  value={baseUrl}
-                  onChange={(e) => setBaseUrl(e.target.value)}
-                  placeholder="https://api.provider.com/v1"
-                />
-              </label>
-              <label className={styles.field}>
-                Model ID
-                <input
-                  className={styles.input}
-                  value={ownModel}
-                  onChange={(e) => setOwnModel(e.target.value)}
-                  placeholder="Model id"
-                />
-              </label>
-              <label className={styles.field}>
-                API key
-                <input
-                  className={styles.input}
-                  value={apiKey}
-                  onChange={(e) => setApiKey(e.target.value)}
-                  placeholder="API key"
-                  type="password"
-                  autoComplete="off"
-                />
-              </label>
-              <button
-                type="button"
-                className={styles.secondaryPill}
-                disabled={busy || !baseUrl.trim() || !ownModel.trim() || !apiKey.trim()}
-                onClick={() =>
-                  void onPatch(
-                    { ownKey: { baseUrl: baseUrl.trim(), model: ownModel.trim(), apiKey: apiKey.trim() } },
-                    "Your key is saved.",
-                  ).then((ok) => {
-                    if (ok) setApiKey("");
-                  })
-                }
-              >
-                Use my key
-              </button>
-            </>
-          )}
-        </div>
+        <LiteAgentByokPanel
+          key={agent.id}
+          agent={agent}
+          presets={catalog?.byok?.presets ?? []}
+          vaultKeys={catalog?.byok?.vaultKeys ?? []}
+          busy={busy}
+          onPatch={onPatch}
+          onStatusMessage={onStatusMessage}
+          onCatalogRefresh={loadCatalog}
+        />
       )}
     </section>
   );

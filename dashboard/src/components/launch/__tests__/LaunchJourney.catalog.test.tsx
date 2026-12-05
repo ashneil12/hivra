@@ -204,7 +204,7 @@ describe("every catalog agent launches in the Launch journey", () => {
     expect(screen.getByText("Add credit to start chatting, or choose another option.")).toBeInTheDocument();
 
     fireEvent.click(within(screen.getByRole("group", { name: "Model access" })).getByRole("button", { name: "Add credit" }));
-    expect(screen.getByRole("dialog", { name: "Add Hivra credit" })).toBeInTheDocument();
+    expect(await screen.findByRole("dialog", { name: "Add Hivra credit" })).toBeInTheDocument();
 
     fireEvent.click(modelChoice(/^Set up inside Hermes after it opens/));
     const review = await reviewLaunch();

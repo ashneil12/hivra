@@ -17,8 +17,8 @@ const TasksPanel = dynamic(
 );
 import { fetchPlan, type PlanInfo } from '@/lib/hivra/agent-api';
 import { ConnectDesktopButton } from '@/components/instances/ConnectDesktopButton';
-import { ConnectDesktopModal } from '@/components/instances/ConnectDesktopModal';
-import { AutoUpdateModal } from '@/components/instances/AutoUpdateModal';
+const ConnectDesktopModal = dynamic(() => import('@/components/instances/ConnectDesktopModal').then((m) => m.ConnectDesktopModal), { ssr: false });
+const AutoUpdateModal = dynamic(() => import('@/components/instances/AutoUpdateModal').then((m) => m.AutoUpdateModal), { ssr: false });
 import { UpdateAvailableBanner } from '@/components/instances/UpdateAvailableBanner';
 import { SafePortal } from '@/components/ui/SafePortal';
 import {

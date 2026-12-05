@@ -682,4 +682,61 @@ describe("runRecoverUnhealthyActiveInstancesSweep", () => {
       /hermes_instances unreachable/,
     );
   });
+
+  it("runs distinct hosts in parallel, bounds per-host concurrency to 2, enforces MAX_REPAIRS_PER_RUN atomically, and isolates errors", async () => {
+    const baseMs = Date.now() - 4 * 60 * 60 * 1000;
+    const specs = [
+      { id: "h1-a", node: "fixturenode1", fail: false },
+      { id: "h1-b", node: "fixturenode1", fail: true },
+      { id: "h1-c", node: "fixturenode1", fail: false },
+      { id: "h2-a", node: "fixturenode2", fail: false },
+      { id: "h2-b", node: "fixturenode2", fail: false },
+      { id: "h3-a", node: "fixturenode3", fail: false },
+      { id: "h3-b", node: "fixturenode3", fail: false },
+      { id: "h4-a", node: "fixturenode4", fail: false },
+    ];
+    const events: EventRow[] = specs.map((s, i) => ({
+      instance_id: s.id,
+      first_seen_at: new Date(baseMs - (specs.length - i) * 60_000).toISOString(),
+    }));
+    const rows = specs.map((s, i) =>
+      buildRow({ id: s.id, proxmox_node: s.node, ipv4_address: `10.240.1.${i + 1}` }),
+    );
+    mockSupabase({ events, rows });
+    mockedProbe.mockResolvedValue({
+      response: { ok: false, status: 521, text: async () => "" },
+      url: "https://inst.agents.hermesos.cloud/health",
+    });
+
+    const activeByHost = new Map<string, number>();
+    const peakByHost = new Map<string, number>();
+    let activeGlobal = 0;
+    let peakGlobal = 0;
+
+    mockedApplyLiveUpdate.mockImplementation(async (row: { id: string; proxmox_node?: string | null }) => {
+      const host = row.proxmox_node ?? "unknown";
+      activeGlobal += 1;
+      peakGlobal = Math.max(peakGlobal, activeGlobal);
+      const cur = (activeByHost.get(host) ?? 0) + 1;
+      activeByHost.set(host, cur);
+      peakByHost.set(host, Math.max(peakByHost.get(host) ?? 0, cur));
+      await new Promise((r) => setTimeout(r, 20));
+      activeByHost.set(host, (activeByHost.get(host) ?? 1) - 1);
+      activeGlobal -= 1;
+      if (row.id === "h1-b") {
+        throw new Error("simulated ssh failure on h1-b");
+      }
+      return { applied: true };
+    });
+
+    const summary = await runRecoverUnhealthyActiveInstancesSweep();
+
+    expect(summary.candidates).toBe(8);
+    expect(summary.redeployAttempted).toBe(5);
+    expect(summary.errors).toBe(1);
+    expect(peakGlobal).toBeGreaterThanOrEqual(3);
+    for (const peak of peakByHost.values()) {
+      expect(peak).toBeLessThanOrEqual(2);
+    }
+  });
 });

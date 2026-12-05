@@ -924,11 +924,11 @@ describe("AdvancedConsolePage", () => {
       const actions = screen.getByTestId("console-actions");
       fireEvent.click(within(actions).getByText("Actions"));
       fireEvent.click(within(actions).getByRole("button", { name: /connect desktop/i, hidden: true }));
-      expect(screen.getByRole("dialog", { name: "Connect Hermes Desktop" })).toBeInTheDocument();
+      expect(await screen.findByRole("dialog", { name: "Connect Hermes Desktop" })).toBeInTheDocument();
 
       viewport.set([]);
       expect(screen.getByTestId("console-ops-row")).toBeInTheDocument();
-      expect(screen.getByRole("dialog", { name: "Connect Hermes Desktop" })).toBeInTheDocument();
+      expect(await screen.findByRole("dialog", { name: "Connect Hermes Desktop" })).toBeInTheDocument();
 
       fireEvent.click(screen.getByRole("button", { name: "Close" }));
       expect(screen.queryByRole("dialog", { name: "Connect Hermes Desktop" })).not.toBeInTheDocument();

@@ -289,6 +289,35 @@ describe("settleManagedVeniceChatUsage (the Worker's settle)", () => {
     }
   });
 
+  it("forwards existingWalletAccountId through createManagedVeniceStreamSettlement", async () => {
+    const { createManagedVeniceStreamSettlement } = await import("@/lib/venice/stream-settlement");
+    world.fundCard(USER, 1_000_000);
+    await reserve("ref_stream_existing_wallet", "card");
+    const accountId = String(hold("ref_stream_existing_wallet").account_id);
+    mockDb = world.db;
+
+    const settlement = createManagedVeniceStreamSettlement({
+      userId: USER,
+      existingWalletAccountId: accountId,
+      proxyKeyId: KEY_ID,
+      referenceId: "ref_stream_existing_wallet",
+      walletType: "card",
+      model: MODEL,
+      upstreamStatus: 200,
+      pricingMap: new Map(),
+      source: "managed-venice-chat",
+      route: "/api/managed-venice/v1/chat/completions",
+      reasons: {
+        usageMissing: () => "managed_venice_missing_stream_usage",
+        captureFailed: () => "managed_venice_stream_settlement_failed",
+      },
+    });
+    settlement.observeUsage({ prompt_tokens: 100, completion_tokens: 200, total_tokens: 300 });
+    const err = await settlement.settle("completed");
+    expect(err).toBeNull();
+    expect(hold("ref_stream_existing_wallet")).toMatchObject({ status: "captured" });
+  });
+
   it("files a usage-less stream for the sweep when an older Worker sends no observed output", async () => {
     world.fundCard(USER, 1_000_000);
     await reserve("ref_old_worker", "card");

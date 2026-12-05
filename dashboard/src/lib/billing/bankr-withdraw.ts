@@ -58,7 +58,12 @@ import {
 import { supabaseAdmin } from "@/lib/supabase";
 import { log } from "@/lib/logger";
 import {
+  BANKR_WITHDRAWAL_STAGE_PRE_SEND,
   BankrTransferHttpError,
+  WITHDRAWAL_ALREADY_IN_FLIGHT_MESSAGE,
+  WITHDRAWAL_RECONCILIATION_REQUIRED_MESSAGE,
+  markWithdrawalClaimBroadcastAttempted,
+  resolveInFlightClaimConflict,
   submitBankrTransfer,
   waitForTransferReceipt,
 } from "./bankr-withdraw-helpers";
@@ -412,86 +417,69 @@ export async function withdrawAllHermesTokensForUser(
   // ────────────────────────────────────────────────────────────────────
   let claimId: string | null = null;
   if (supabaseAdmin) {
+    const claimInsertRow = {
+      user_id: params.userId,
+      status: "in_flight" as const,
+      stage: BANKR_WITHDRAWAL_STAGE_PRE_SEND,
+      amount_raw: balance.balanceRaw,
+      recipient,
+      // $HERMESOS rows keep their original shape; a $HIVRA row names its
+      // token so the ledger never reads it as $HermesOS.
+      ...(hivraToken
+        ? {
+            chain: "base",
+            token_symbol: hivraToken.symbol,
+            token_address: hivraToken.address,
+            token_decimals: hivraToken.decimals,
+          }
+        : {}),
+    };
     let { data: claim, error: claimErr } = await supabaseAdmin
       .from("bankr_withdrawals")
-      .insert({
-        user_id: params.userId,
-        status: "in_flight",
-        amount_raw: balance.balanceRaw,
-        recipient,
-        // $HERMESOS rows keep their original shape; a $HIVRA row names its
-        // token so the ledger never reads it as $HermesOS.
-        ...(hivraToken
-          ? {
-              chain: "base",
-              token_symbol: hivraToken.symbol,
-              token_address: hivraToken.address,
-              token_decimals: hivraToken.decimals,
-            }
-          : {}),
-      })
+      .insert(claimInsertRow)
       .select("id")
       .single();
     if (claimErr) {
       // 23505 = unique_violation on the in-flight partial index.
       if (claimErr.code === "23505") {
-        // Check if an older pre-broadcast in_flight lock (>15m, no tx_hash, no error) was wedged by a crashed invocation.
-        let clearedStale = false;
-        try {
-          const staleCutoff = new Date(Date.now() - 15 * 60 * 1000).toISOString();
-          const staleQuery = supabaseAdmin
-            .from("bankr_withdrawals")
-            .update({
-              status: "failed",
-              error_message: "Stale pre-broadcast in_flight claim cleared after TTL",
-              updated_at: new Date().toISOString(),
-            })
-            .eq("user_id", params.userId)
-            .eq("status", "in_flight") as unknown as {
-              is?: (col: string, val: null) => {
-                is?: (col: string, val: null) => {
-                  lt?: (col: string, val: string) => {
-                    select?: (cols: string) => Promise<{ data?: unknown[] | null; error?: unknown }>;
-                  };
-                };
-              };
-            };
-          const s2 = staleQuery.is?.("tx_hash", null);
-          const s3 = s2?.is?.("error_message", null);
-          const s4 = s3?.lt?.("created_at", staleCutoff);
-          if (typeof s4?.select === "function") {
-            const { data: cleared } = await s4.select("id");
-            clearedStale = Array.isArray(cleared) && cleared.length > 0;
-          }
-        } catch {
-          clearedStale = false;
-        }
-        if (clearedStale) {
+        const resolution = await resolveInFlightClaimConflict({
+          db: supabaseAdmin,
+          userId: params.userId,
+          rpcUrl: params.rpcUrl,
+          fetchImpl: params.fetchImpl,
+        });
+        if (resolution.action === "retry_insert") {
           const retry = await supabaseAdmin
             .from("bankr_withdrawals")
-            .insert({
-              user_id: params.userId,
-              status: "in_flight",
-              amount_raw: balance.balanceRaw,
-              recipient,
-            })
+            .insert(claimInsertRow)
             .select("id")
             .single();
           claim = retry.data;
           claimErr = retry.error;
+        } else if (resolution.action === "reconciliation_required") {
+          log.warn("bankr withdrawal blocked by stale broadcast_attempted claim requiring reconciliation", {
+            source: "bankr-withdraw",
+            failureType: "withdrawal_broadcast_reconciliation_required",
+            userId: params.userId,
+            claimId: resolution.claimId,
+            txHash: resolution.txHash,
+          });
+          return {
+            status: "already_in_flight",
+            errorMessage: WITHDRAWAL_RECONCILIATION_REQUIRED_MESSAGE,
+          };
         }
         if (claimErr && claimErr.code === "23505") {
           return {
             status: "already_in_flight",
-            errorMessage:
-              "A withdraw is already in flight for this account. Wait for it to settle before retrying.",
+            errorMessage: WITHDRAWAL_ALREADY_IN_FLIGHT_MESSAGE,
           };
         }
       }
       if (claimErr) {
-      // Any other DB failure is a hard refusal — don't proceed to mint
-      // a Bankr key without a claim row, otherwise the cross-process
-      // lock guarantee evaporates.
+        // Any other DB failure is a hard refusal — don't proceed to mint
+        // a Bankr key without a claim row, otherwise the cross-process
+        // lock guarantee evaporates.
         return {
           status: "transfer_failed",
           errorMessage: `Failed to record withdrawal claim: ${claimErr.message}`,
@@ -651,6 +639,28 @@ export async function withdrawAllHermesTokensForUser(
       amountRaw: balance.balanceRaw,
       amountDisplay: balance.balanceDisplay,
       ...(gasTopup ? { gasTopup } : {}),
+    };
+  }
+
+  const broadcastMarked = await markWithdrawalClaimBroadcastAttempted({
+    db: supabaseAdmin,
+    claimId,
+  });
+  if (!broadcastMarked.ok) {
+    log.error("bankr withdrawal stage transition failed; refusing to broadcast", new Error(broadcastMarked.errorMessage), {
+      source: "bankr-withdraw",
+      failureType: "withdrawal_stage_transition_failed",
+      claimId,
+      userId: params.userId,
+    });
+    await finalizeClaim("cancelled", { error_message: broadcastMarked.errorMessage });
+    return {
+      status: "transfer_failed",
+      errorMessage: broadcastMarked.errorMessage,
+      recipientAddress: recipient,
+      amountRaw: balance.balanceRaw,
+      amountDisplay: balance.balanceDisplay,
+      gasTopup,
     };
   }
 

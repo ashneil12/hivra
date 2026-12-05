@@ -1182,7 +1182,7 @@ describe("applyLiveUpdate", () => {
     // that still means the update is live: a box-side failed verdict that
     // landed mid-launch keeps this attempt's stamp but flips status to
     // 'failed', and that box must NOT be counted synced on stale evidence.
-    expect(writes[1].patch).toEqual({ last_synced_at: expect.any(String) });
+    expect(writes[1].patch).toEqual({ last_synced_at: expect.any(String), lifecycle_substate: null });
     expect(writes[1].filters).toContainEqual(["eq", "last_lifecycle_transition_at", attemptStamp]);
     expect(writes[1].filters).toContainEqual(["or", "status.eq.redeploying,status.eq.running"]);
   });
@@ -1423,8 +1423,8 @@ describe("applyLiveUpdate", () => {
 
     expect(result).toMatchObject({ applied: false, deferred: true, reason: "deferred_busy" });
     expect(writes).toHaveLength(2);
-    // The claim cleared the stale reach marker…
-    expect(writes[0].patch).toMatchObject({ lifecycle_substate: null });
+    // The claim replaced the stale reach marker with redeploy_dispatching…
+    expect(writes[0].patch).toMatchObject({ lifecycle_substate: "redeploy_dispatching" });
     const attemptStamp = writes[0].patch.last_lifecycle_transition_at;
     // …the revert restores the whole snapshot, substate included…
     expect(writes[1].patch).toMatchObject({
@@ -1438,6 +1438,39 @@ describe("applyLiveUpdate", () => {
     expect(writes[1].filters).toContainEqual(["eq", "status", "redeploying"]);
     expect(writes[1].filters).toContainEqual(["eq", "lifecycle_state", "provisioning"]);
     expect(writes[1].filters).toContainEqual(["eq", "last_lifecycle_transition_at", attemptStamp]);
+  });
+
+  it("stamps redeploy_dispatching in the pre-launch CAS and clears it once SSH dispatch succeeds", async () => {
+    (sshExec as jest.Mock).mockResolvedValue({ ok: true, stdout: "4242\n", stderr: "" });
+    const { supabase, writes } = liveUpdateDb();
+
+    const result = await applyLiveUpdate(
+      {
+        id: "inst-dispatching-substate",
+        user_id: "user-123",
+        provider: "openai",
+        hetzner_server_id: 1,
+        api_key_encrypted: "enc-api-key",
+        api_server_key_encrypted: "enc-gateway",
+        config: {},
+      },
+      "127.0.0.1",
+      {},
+      supabase,
+      { initiator: OPERATOR_LIVE_UPDATE }
+    );
+
+    expect(result).toMatchObject({ applied: true });
+    expect(writes).toHaveLength(2);
+    expect(writes[0].patch).toMatchObject({
+      status: "redeploying",
+      lifecycle_state: "provisioning",
+      lifecycle_substate: "redeploy_dispatching",
+    });
+    expect(writes[1].patch).toMatchObject({
+      lifecycle_substate: null,
+      last_synced_at: expect.any(String),
+    });
   });
 
   it("stands down before launch when the attempt claim matches nothing — the row moved under it", async () => {
@@ -2872,7 +2905,7 @@ describe("applyLiveUpdate in-flight turn gate", () => {
       inFlightGate: { action: "proceed", reason: "deferral_cap", deferrals: 2 },
     });
     expect(writes[0].patch).toMatchObject({ status: "redeploying" });
-    expect(writes[1].patch).toEqual({ last_synced_at: expect.any(String) });
+    expect(writes[1].patch).toEqual({ last_synced_at: expect.any(String), lifecycle_substate: null });
     expect(warn).toHaveBeenCalledWith(
       "system live update proceeding past the in-flight gate",
       expect.objectContaining({ instanceId: "inst-capped", gateReason: "deferral_cap" })

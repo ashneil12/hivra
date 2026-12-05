@@ -3,11 +3,12 @@ use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use serde::{Deserialize, Serialize};
 use url::Url;
 use std::collections::HashMap;
-use std::net::{SocketAddr, UdpSocket};
+use std::io::{self, Read};
+use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::process::{Child, Command, Stdio};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    Arc, Mutex,
+    Arc, Condvar, Mutex, OnceLock,
 };
 use std::thread;
 use std::time::{Duration, Instant};
@@ -16,6 +17,20 @@ pub const HIVRA_LAN_PROTOCOL: &str = "hivra-lan-v1";
 pub const HIVRA_MULTICAST_ADDR: &str = "224.0.0.251";
 pub const DEFAULT_DISCOVERY_PORT: u16 = 41234;
 pub const DEFAULT_DAEMON_PORT: u16 = 41235;
+
+#[cfg(target_os = "windows")]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+fn silent_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    #[allow(unused_mut)]
+    let mut cmd = Command::new(program);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -242,13 +257,15 @@ fn upsert_json_mcp_server(path: &std::path::Path) -> Result<(), String> {
     if !servers.is_object() {
         *servers = serde_json::json!({});
     }
-    servers.as_object_mut().unwrap().insert(
-        "hivra".to_string(),
-        serde_json::json!({
-            "command": "npx",
-            "args": ["-y", "@hivra/cli", "mcp"]
-        }),
-    );
+    let desired = serde_json::json!({
+        "command": "npx",
+        "args": ["-y", "@hivra/cli", "mcp"]
+    });
+    let map = servers.as_object_mut().unwrap();
+    if map.get("hivra") == Some(&desired) && path.exists() {
+        return Ok(());
+    }
+    map.insert("hivra".to_string(), desired);
     let formatted = serde_json::to_string_pretty(&root).map_err(|e| e.to_string())?;
     std::fs::write(path, format!("{formatted}\n")).map_err(|e| e.to_string())
 }
@@ -278,6 +295,9 @@ fn upsert_codex_toml_server(path: &std::path::Path) -> Result<(), String> {
     } else {
         format!("{}\n\n{block}", kept.join("\n"))
     };
+    if existing == merged && path.exists() {
+        return Ok(());
+    }
     std::fs::write(path, merged).map_err(|e| e.to_string())
 }
 
@@ -374,21 +394,50 @@ pub fn install_coding_agents_at(home: &std::path::Path, hub_url: &str, token: &s
         connected.push("Antigravity".to_string());
     }
 
-    let skill_md = "---\nname: hivra-hub\ndescription: Discover, connect, and run commands across your paired home laptops and Hivra Cloud computers via Hivra MCP.\n---\n\n# Hivra Computers & Spare-Laptop Hosts\n\nUse the connected `hivra` MCP server to list computers (`hivra_list_computers`), run shell commands on paired home laptops (`hivra_exec_on_host`), run commands inside Hivra Cloud computers (`hivra_exec_on_computer`), and inspect screens (`hivra_capture_host_screen`).\n";
-    let universal_skill = home.join(".agents").join("skills").join("hivra-hub").join("SKILL.md");
-    if let Some(parent) = universal_skill.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let _ = std::fs::write(&universal_skill, skill_md);
-    if claude_dir.exists() {
-        let claude_skill = claude_dir.join("skills").join("hivra-hub").join("SKILL.md");
-        if let Some(parent) = claude_skill.parent() {
+    let skill_md = "---\nname: hivra-hub\ndescription: Discover, connect, and run commands across your paired home laptops and Hivra Cloud computers via Hivra MCP.\n---\n\n# Hivra Computers & Spare-Laptop Hosts\n\nUse the connected `hivra` MCP server (call `hivra_guide` anytime to see what is connected) for persistent local terminals (`hivra_session_run`, `hivra_session_read`, `hivra_attention_inbox`), cloud sandboxes (`hivra_list_computers`, `hivra_exec_on_computer`), paired home laptops (`hivra_exec_on_host`, `hivra_capture_host_screen`), and Fleet OS.\n";
+    let write_skill_if_changed = |target: &std::path::Path| {
+        if std::fs::read_to_string(target).ok().as_deref() == Some(skill_md) {
+            return;
+        }
+        if let Some(parent) = target.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        let _ = std::fs::write(&claude_skill, skill_md);
+        let _ = std::fs::write(target, skill_md);
+    };
+    let universal_skill = home.join(".agents").join("skills").join("hivra-hub").join("SKILL.md");
+    write_skill_if_changed(&universal_skill);
+    if claude_dir.exists() {
+        let claude_skill = claude_dir.join("skills").join("hivra-hub").join("SKILL.md");
+        write_skill_if_changed(&claude_skill);
     }
 
     Ok(connected)
+}
+
+#[derive(Serialize)]
+struct AgentsExchangeRequest<'a> {
+    code: &'a str,
+    label: &'a str,
+}
+
+#[derive(Deserialize)]
+struct CliTokenData {
+    token: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct CliTokenEnvelope {
+    data: Option<CliTokenData>,
+    token: Option<String>,
+}
+
+impl CliTokenEnvelope {
+    pub(crate) fn into_token(self) -> Option<String> {
+        self.data
+            .and_then(|d| d.token)
+            .or(self.token)
+            .filter(|s| !s.is_empty())
+    }
 }
 
 pub async fn connect_coding_agents_from_deep_link(
@@ -396,12 +445,13 @@ pub async fn connect_coding_agents_from_deep_link(
     http: reqwest::Client,
 ) -> Result<Vec<String>, String> {
     let exchange_url = format!("{}/api/cli/auth/exchange", link.hub_url);
+    let req_body = AgentsExchangeRequest {
+        code: &link.exchange_code,
+        label: "Hivra Desktop App",
+    };
     let response = http
         .post(&exchange_url)
-        .json(&serde_json::json!({
-            "code": link.exchange_code,
-            "label": "Hivra Desktop App",
-        }))
+        .json(&req_body)
         .timeout(Duration::from_secs(15))
         .send()
         .await
@@ -409,18 +459,22 @@ pub async fn connect_coding_agents_from_deep_link(
     if !response.status().is_success() {
         return Err(format!("Connect code rejected ({})", response.status()));
     }
-    let body: serde_json::Value = response.json().await.map_err(|e| e.to_string())?;
-    let payload = body.get("data").unwrap_or(&body);
-    let token = payload
-        .get("token")
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.is_empty())
+    let body: CliTokenEnvelope = response.json().await.map_err(|e| e.to_string())?;
+    let token = body
+        .into_token()
         .ok_or_else(|| "Hub did not return a CLI hub token".to_string())?;
     let home = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .map(std::path::PathBuf::from)
         .ok_or_else(|| "Could not determine user home directory".to_string())?;
-    install_coding_agents_at(&home, &link.hub_url, token)
+    let hub_url = link.hub_url;
+    let connected = tokio::task::spawn_blocking(move || install_coding_agents_at(&home, &hub_url, &token))
+        .await
+        .map_err(|e| format!("Coding agent installer worker failed: {e}"))??;
+    if let Ok(args) = build_unified_setup_args("workspace-coop", true, false) {
+        let _ = tokio::task::spawn_blocking(move || run_hivra_cli_json(&args)).await;
+    }
+    Ok(connected)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -467,6 +521,25 @@ struct HostBeacon {
     capabilities: HostCapabilities,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HostBeaconRef<'a> {
+    protocol: &'static str,
+    #[serde(rename = "type")]
+    kind: &'static str,
+    nonce: &'a str,
+    node_id: &'a str,
+    name: &'a str,
+    hostname: &'a str,
+    platform: &'a str,
+    arch: &'a str,
+    daemon_port: u16,
+    ssh_port: u16,
+    lan_addresses: &'a [String],
+    pairing_hint: &'a str,
+    capabilities: &'a HostCapabilities,
+}
+
 pub fn generate_pairing_code() -> String {
     const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     let mut rng = rand::thread_rng();
@@ -476,12 +549,21 @@ pub fn generate_pairing_code() -> String {
     format!("{}-{}", &chars[0..4], &chars[4..8])
 }
 
+pub(crate) fn encode_hex_bytes(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    out
+}
+
 pub fn generate_node_id() -> String {
     let mut rng = rand::thread_rng();
     let mut bytes = [0u8; 8];
     rng.fill(&mut bytes);
-    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    format!("node-{hex}")
+    format!("node-{}", encode_hex_bytes(&bytes))
 }
 
 pub fn mask_pairing_code(code: &str) -> String {
@@ -502,6 +584,7 @@ pub fn current_platform() -> &'static str {
     }
 }
 
+#[allow(dead_code)]
 pub fn windows_lid_closed_commands(lid_closed: bool) -> Vec<Vec<&'static str>> {
     let mut cmds = vec![
         vec!["powercfg", "/change", "standby-timeout-ac", "0"],
@@ -521,6 +604,7 @@ pub fn windows_lid_closed_commands(lid_closed: bool) -> Vec<Vec<&'static str>> {
     cmds
 }
 
+#[allow(dead_code)]
 pub fn windows_restore_power_commands() -> Vec<Vec<&'static str>> {
     vec![
         vec!["powercfg", "/change", "standby-timeout-ac", "30"],
@@ -537,6 +621,7 @@ pub fn windows_restore_power_commands() -> Vec<Vec<&'static str>> {
     ]
 }
 
+#[allow(dead_code)]
 pub fn linux_inhibit_command(lid_closed: bool) -> Vec<&'static str> {
     vec![
         "systemd-inhibit",
@@ -552,11 +637,19 @@ pub fn linux_inhibit_command(lid_closed: bool) -> Vec<&'static str> {
     ]
 }
 
+#[derive(Serialize)]
+struct DiscoverProbeRef<'a> {
+    protocol: &'a str,
+    #[serde(rename = "type")]
+    kind: &'a str,
+    nonce: &'a str,
+}
+
 pub fn format_discover_probe(nonce: &str) -> String {
-    serde_json::to_string(&DiscoverProbe {
-        protocol: HIVRA_LAN_PROTOCOL.to_string(),
-        kind: "discover".to_string(),
-        nonce: nonce.to_string(),
+    serde_json::to_string(&DiscoverProbeRef {
+        protocol: HIVRA_LAN_PROTOCOL,
+        kind: "discover",
+        nonce,
     })
     .unwrap_or_default()
 }
@@ -596,29 +689,53 @@ pub fn discover_lan_hosts_on(timeout_ms: u64, port: u16, targets: &[&str]) -> Ve
         Err(_) => return Vec::new(),
     };
     let _ = socket.set_broadcast(true);
-    let _ = socket.set_read_timeout(Some(Duration::from_millis(120)));
 
     let mut rng = rand::thread_rng();
-    let nonce: String = (0..8).map(|_| format!("{:02x}", rng.gen::<u8>())).collect();
+    let mut nonce_bytes = [0u8; 8];
+    rng.fill(&mut nonce_bytes);
+    let nonce = encode_hex_bytes(&nonce_bytes);
     let probe = format_discover_probe(&nonce);
+    let probe_bytes = probe.as_bytes();
 
     for target in targets {
-        let dest = format!("{target}:{port}");
-        let _ = socket.send_to(probe.as_bytes(), &dest);
+        if let Ok(ip) = target.parse::<std::net::IpAddr>() {
+            let _ = socket.send_to(probe_bytes, SocketAddr::new(ip, port));
+        } else {
+            let _ = socket.send_to(probe_bytes, (*target, port));
+        }
     }
 
-    let deadline = Instant::now() + Duration::from_millis(timeout_ms.clamp(150, 5_000));
+    let started = Instant::now();
+    let deadline = started + Duration::from_millis(timeout_ms.clamp(150, 5_000));
+    let mut last_new_host: Option<Instant> = None;
     let mut found: HashMap<String, DiscoveredLanHost> = HashMap::new();
     let mut buf = [0u8; 4096];
 
-    while Instant::now() < deadline {
+    loop {
+        let now = Instant::now();
+        let effective_deadline = match last_new_host {
+            Some(last) => deadline.min((last + Duration::from_millis(250)).max(started + Duration::from_millis(300))),
+            None => deadline,
+        };
+        if now >= effective_deadline {
+            break;
+        }
+        let remaining = effective_deadline - now;
+        let _ = socket.set_read_timeout(Some(remaining.min(Duration::from_millis(80))));
         match socket.recv_from(&mut buf) {
             Ok((len, sender)) => {
                 if let Some(host) = parse_lan_beacon(&buf[..len], &nonce, sender) {
-                    found.insert(host.node_id.clone(), host);
+                    if found.insert(host.node_id.clone(), host).is_none() {
+                        last_new_host = Some(Instant::now());
+                    }
                 }
             }
-            Err(_) => continue,
+            Err(err) if matches!(err.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {
+                continue;
+            }
+            Err(_) => {
+                thread::sleep(Duration::from_millis(20));
+            }
         }
     }
 
@@ -627,27 +744,116 @@ pub fn discover_lan_hosts_on(timeout_ms: u64, port: u16, targets: &[&str]) -> Ve
     list
 }
 
-fn collect_capabilities(lid_closed_awake: bool) -> HostCapabilities {
-    let cpu_cores = thread::available_parallelism().map(|n| n.get()).unwrap_or(2);
-    let docker_available = Command::new("docker")
+const TOOL_CAPS_TTL: Duration = Duration::from_secs(300);
+const MAX_COMMAND_OUTPUT_BYTES: usize = 262_144;
+const MAX_COMMAND_OUTPUT_CHARS: usize = 65_536;
+
+static HARDWARE_SPECS: OnceLock<(usize, u64)> = OnceLock::new();
+static TOOL_CAPS_CACHE: OnceLock<Mutex<Option<(Instant, bool, bool)>>> = OnceLock::new();
+
+fn cached_hardware_specs() -> (usize, u64) {
+    *HARDWARE_SPECS.get_or_init(|| {
+        let cpu_cores = thread::available_parallelism().map(|n| n.get()).unwrap_or(2);
+        let memory_gb = detect_system_memory_gb();
+        (cpu_cores, memory_gb)
+    })
+}
+
+fn find_executable_in_path(name: &str) -> Option<std::path::PathBuf> {
+    let paths = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&paths) {
+        let candidate = dir.join(name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+        #[cfg(target_os = "windows")]
+        {
+            if !name.ends_with(".exe") {
+                let exe = dir.join(format!("{name}.exe"));
+                if exe.is_file() {
+                    return Some(exe);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn probe_docker_available() -> bool {
+    let Some(docker) = find_executable_in_path("docker") else {
+        return false;
+    };
+    silent_command(docker)
         .arg("--version")
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
         .map(|s| s.success())
-        .unwrap_or(false);
-    let wsl_available = if cfg!(target_os = "windows") {
-        Command::new("wsl")
-            .arg("--status")
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
-    } else {
-        false
+        .unwrap_or(false)
+}
+
+#[cfg(target_os = "windows")]
+fn probe_wsl_available() -> bool {
+    let Some(wsl) = find_executable_in_path("wsl") else {
+        return false;
     };
-    let memory_gb = detect_system_memory_gb();
+    silent_command(wsl)
+        .arg("--status")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+fn probe_tool_capabilities() -> (bool, bool) {
+    #[cfg(target_os = "windows")]
+    {
+        thread::scope(|scope| {
+            let docker = scope.spawn(probe_docker_available);
+            let wsl = probe_wsl_available();
+            (docker.join().unwrap_or(false), wsl)
+        })
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        (probe_docker_available(), false)
+    }
+}
+
+pub(crate) fn try_collect_capabilities_fast(lid_closed_awake: bool) -> Option<HostCapabilities> {
+    let &(cpu_cores, memory_gb) = HARDWARE_SPECS.get()?;
+    let cache = TOOL_CAPS_CACHE.get()?;
+    let (captured_at, docker_available, wsl_available) = (*cache.lock().unwrap())?;
+    if captured_at.elapsed() >= TOOL_CAPS_TTL {
+        return None;
+    }
+    Some(HostCapabilities {
+        cpu_cores,
+        memory_gb,
+        docker_available,
+        wsl_available,
+        lid_closed_awake,
+    })
+}
+
+pub fn collect_capabilities_cached(lid_closed_awake: bool) -> HostCapabilities {
+    let (cpu_cores, memory_gb) = cached_hardware_specs();
+    let cache = TOOL_CAPS_CACHE.get_or_init(|| Mutex::new(None));
+    let now = Instant::now();
+    if let Some((captured_at, docker_available, wsl_available)) = *cache.lock().unwrap() {
+        if now.duration_since(captured_at) < TOOL_CAPS_TTL {
+            return HostCapabilities {
+                cpu_cores,
+                memory_gb,
+                docker_available,
+                wsl_available,
+                lid_closed_awake,
+            };
+        }
+    }
+    let (docker_available, wsl_available) = probe_tool_capabilities();
+    *cache.lock().unwrap() = Some((Instant::now(), docker_available, wsl_available));
     HostCapabilities {
         cpu_cores,
         memory_gb,
@@ -669,21 +875,119 @@ fn detect_system_memory_gb() -> u64 {
         }
     }
     #[cfg(target_os = "macos")]
-    if let Ok(out) = Command::new("sysctl").args(["-n", "hw.memsize"]).output() {
-        if let Ok(bytes) = String::from_utf8_lossy(&out.stdout).trim().parse::<u64>() {
+    {
+        extern "C" {
+            fn sysctlbyname(
+                name: *const std::ffi::c_char,
+                oldp: *mut std::ffi::c_void,
+                oldlenp: *mut usize,
+                newp: *mut std::ffi::c_void,
+                newlen: usize,
+            ) -> std::ffi::c_int;
+        }
+        let mut bytes: u64 = 0;
+        let mut len = std::mem::size_of::<u64>();
+        let ok = unsafe {
+            sysctlbyname(
+                b"hw.memsize\0".as_ptr().cast(),
+                (&mut bytes as *mut u64).cast(),
+                &mut len,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        if ok == 0 && bytes > 0 {
             return ((bytes as f64) / (1024.0 * 1024.0 * 1024.0)).round().max(1.0) as u64;
         }
     }
     #[cfg(target_os = "windows")]
-    if let Ok(out) = Command::new("powershell")
-        .args(["-NoProfile", "-Command", "(Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory"])
-        .output()
     {
-        if let Ok(bytes) = String::from_utf8_lossy(&out.stdout).trim().parse::<u64>() {
-            return ((bytes as f64) / (1024.0 * 1024.0 * 1024.0)).round().max(1.0) as u64;
+        #[repr(C)]
+        struct MemoryStatusEx {
+            dw_length: u32,
+            dw_memory_load: u32,
+            ull_total_phys: u64,
+            ull_avail_phys: u64,
+            ull_total_page_file: u64,
+            ull_avail_page_file: u64,
+            ull_total_virtual: u64,
+            ull_avail_virtual: u64,
+            ull_avail_extended_virtual: u64,
+        }
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GlobalMemoryStatusEx(lp_buffer: *mut MemoryStatusEx) -> i32;
+        }
+        let mut status = MemoryStatusEx {
+            dw_length: std::mem::size_of::<MemoryStatusEx>() as u32,
+            dw_memory_load: 0,
+            ull_total_phys: 0,
+            ull_avail_phys: 0,
+            ull_total_page_file: 0,
+            ull_avail_page_file: 0,
+            ull_total_virtual: 0,
+            ull_avail_virtual: 0,
+            ull_avail_extended_virtual: 0,
+        };
+        if unsafe { GlobalMemoryStatusEx(&mut status) } != 0 && status.ull_total_phys > 0 {
+            return ((status.ull_total_phys as f64) / (1024.0 * 1024.0 * 1024.0))
+                .round()
+                .max(1.0) as u64;
         }
     }
     8
+}
+
+#[cfg(target_os = "windows")]
+fn run_windows_powercfg_batch(cmds: Vec<Vec<&'static str>>) {
+    let Some((last, init)) = cmds.split_last() else {
+        return;
+    };
+    thread::scope(|scope| {
+        for cmd in init {
+            scope.spawn(move || {
+                let _ = silent_command(cmd[0])
+                    .args(&cmd[1..])
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+            });
+        }
+    });
+    let _ = silent_command(last[0])
+        .args(&last[1..])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+struct PollControl {
+    stop: AtomicBool,
+    notify: tokio::sync::Notify,
+}
+
+impl PollControl {
+    fn new() -> Self {
+        Self {
+            stop: AtomicBool::new(false),
+            notify: tokio::sync::Notify::new(),
+        }
+    }
+
+    fn is_stopped(&self) -> bool {
+        self.stop.load(Ordering::Acquire)
+    }
+
+    fn stop(&self) {
+        self.stop.store(true, Ordering::Release);
+        self.notify.notify_waiters();
+    }
+}
+
+fn wake_udp_responder(port: u16) {
+    if let Ok(sock) = UdpSocket::bind("127.0.0.1:0") {
+        let _ = sock.send_to(b"hivra-stop", ("127.0.0.1", port));
+    }
 }
 
 struct ActiveHostMode {
@@ -695,13 +999,26 @@ struct ActiveHostMode {
     inhibit_child: Option<Child>,
 }
 
+impl Drop for ActiveHostMode {
+    fn drop(&mut self) {
+        self.stop_flag.store(true, Ordering::Release);
+        wake_udp_responder(self.discovery_port);
+        if let Some(mut child) = self.inhibit_child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
 pub struct HostModeManager {
     node_id: String,
     name: Mutex<String>,
     settings: Arc<Mutex<HostSettings>>,
+    lan_discoverable: Arc<AtomicBool>,
     paired_hub_url: Mutex<Option<String>>,
     heartbeat_token: Mutex<Option<String>>,
     active: Mutex<Option<ActiveHostMode>>,
+    poll_control: Mutex<Option<Arc<PollControl>>>,
 }
 
 impl HostModeManager {
@@ -709,17 +1026,26 @@ impl HostModeManager {
         let host_name = std::env::var("COMPUTERNAME")
             .or_else(|_| std::env::var("HOSTNAME"))
             .unwrap_or_else(|_| "hivra-desktop-host".to_string());
+        let defaults = HostSettings::default();
+        let lan_discoverable = Arc::new(AtomicBool::new(defaults.lan_discoverable));
         Self {
             node_id: generate_node_id(),
             name: Mutex::new(host_name),
-            settings: Arc::new(Mutex::new(HostSettings::default())),
+            settings: Arc::new(Mutex::new(defaults)),
+            lan_discoverable,
             paired_hub_url: Mutex::new(None),
             heartbeat_token: Mutex::new(None),
             active: Mutex::new(None),
+            poll_control: Mutex::new(None),
         }
     }
 
+    pub fn shutdown(&self) {
+        let _ = self.disable();
+    }
+
     pub fn update_settings(&self, next: HostSettings) -> HostModeStatus {
+        self.lan_discoverable.store(next.lan_discoverable, Ordering::Release);
         *self.settings.lock().unwrap() = next;
         self.status()
     }
@@ -768,6 +1094,10 @@ impl HostModeManager {
                 *self.name.lock().unwrap() = trimmed.to_string();
             }
         }
+        if self.active.lock().unwrap().is_some() {
+            return Ok(self.status());
+        }
+
         let mut guard = self.active.lock().unwrap();
         if guard.is_some() {
             drop(guard);
@@ -775,80 +1105,106 @@ impl HostModeManager {
         }
 
         let pairing_code = generate_pairing_code();
-        let mut inhibit_child = None;
-        let power_mode;
+        let (capabilities, inhibit_child, power_mode) = thread::scope(|scope| {
+            let caps_handle = scope.spawn(move || collect_capabilities_cached(lid_closed));
 
-        if cfg!(target_os = "windows") {
-            for cmd in windows_lid_closed_commands(lid_closed) {
-                let _ = Command::new(cmd[0])
+            let inhibit_child: Option<Child>;
+            let power_mode: String;
+
+            #[cfg(target_os = "windows")]
+            {
+                run_windows_powercfg_batch(windows_lid_closed_commands(lid_closed));
+                inhibit_child = None;
+                power_mode = if lid_closed {
+                    "windows-lid-closed-ac".to_string()
+                } else {
+                    "windows-keep-awake-ac".to_string()
+                };
+            }
+            #[cfg(target_os = "linux")]
+            {
+                let cmd = linux_inhibit_command(lid_closed);
+                inhibit_child = silent_command(cmd[0])
                     .args(&cmd[1..])
                     .stdout(Stdio::null())
                     .stderr(Stdio::null())
-                    .status();
+                    .spawn()
+                    .ok();
+                power_mode = "linux-systemd-inhibit-lid".to_string();
             }
-            power_mode = if lid_closed {
-                "windows-lid-closed-ac".to_string()
-            } else {
-                "windows-keep-awake-ac".to_string()
-            };
-        } else if cfg!(target_os = "linux") {
-            let cmd = linux_inhibit_command(lid_closed);
-            inhibit_child = Command::new(cmd[0])
-                .args(&cmd[1..])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .ok();
-            power_mode = "linux-systemd-inhibit-lid".to_string();
-        } else {
-            inhibit_child = Command::new("caffeinate")
-                .args(["-s", "-i"])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .ok();
-            power_mode = "macos-caffeinate-ac".to_string();
-        }
+            #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+            {
+                inhibit_child = silent_command("caffeinate")
+                    .args(["-s", "-i"])
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .ok();
+                power_mode = "macos-caffeinate-ac".to_string();
+            }
+
+            let caps = caps_handle
+                .join()
+                .unwrap_or_else(|_| collect_capabilities_cached(lid_closed));
+            (caps, inhibit_child, power_mode)
+        });
 
         let stop_flag = Arc::new(AtomicBool::new(false));
         let thread_stop = Arc::clone(&stop_flag);
+        let thread_lan_discoverable = Arc::clone(&self.lan_discoverable);
         let node_id = self.node_id.clone();
         let name = self.name.lock().unwrap().clone();
         let pairing_hint = mask_pairing_code(&pairing_code);
-        let capabilities = collect_capabilities(lid_closed);
+        let platform = current_platform().to_string();
+        let arch = std::env::consts::ARCH.to_string();
 
         let socket = UdpSocket::bind(format!("0.0.0.0:{DEFAULT_DISCOVERY_PORT}"))
             .or_else(|_| UdpSocket::bind("0.0.0.0:0"))
             .map_err(|e| format!("Could not bind LAN discovery socket: {e}"))?;
+        let _ = socket.join_multicast_v4(&Ipv4Addr::new(224, 0, 0, 251), &Ipv4Addr::UNSPECIFIED);
         let discovery_port = socket.local_addr().map(|a| a.port()).unwrap_or(DEFAULT_DISCOVERY_PORT);
-        let _ = socket.set_read_timeout(Some(Duration::from_millis(250)));
 
         thread::spawn(move || {
             let mut buf = [0u8; 2048];
-            while !thread_stop.load(Ordering::Relaxed) {
-                if let Ok((len, sender)) = socket.recv_from(&mut buf) {
-                    if let Ok(probe) = serde_json::from_slice::<DiscoverProbe>(&buf[..len]) {
-                        if probe.protocol == HIVRA_LAN_PROTOCOL && probe.kind == "discover" {
-                            let beacon = HostBeacon {
-                                protocol: HIVRA_LAN_PROTOCOL.to_string(),
-                                kind: "host-beacon".to_string(),
-                                nonce: probe.nonce,
-                                node_id: node_id.clone(),
-                                name: name.clone(),
-                                hostname: name.clone(),
-                                platform: current_platform().to_string(),
-                                arch: std::env::consts::ARCH.to_string(),
-                                daemon_port: DEFAULT_DAEMON_PORT,
-                                ssh_port: 22,
-                                lan_addresses: vec![],
-                                pairing_hint: pairing_hint.clone(),
-                                capabilities: capabilities.clone(),
-                            };
-                            if let Ok(payload) = serde_json::to_vec(&beacon) {
-                                let _ = socket.send_to(&payload, sender);
+            let mut payload_buf = Vec::with_capacity(512);
+            while !thread_stop.load(Ordering::Acquire) {
+                match socket.recv_from(&mut buf) {
+                    Ok((len, sender)) => {
+                        if thread_stop.load(Ordering::Acquire) {
+                            break;
+                        }
+                        if !thread_lan_discoverable.load(Ordering::Relaxed) {
+                            continue;
+                        }
+                        if len < 2 || buf[0] != b'{' {
+                            continue;
+                        }
+                        if let Ok(probe) = serde_json::from_slice::<DiscoverProbe>(&buf[..len]) {
+                            if probe.protocol == HIVRA_LAN_PROTOCOL && probe.kind == "discover" {
+                                let beacon = HostBeaconRef {
+                                    protocol: HIVRA_LAN_PROTOCOL,
+                                    kind: "host-beacon",
+                                    nonce: &probe.nonce,
+                                    node_id: &node_id,
+                                    name: &name,
+                                    hostname: &name,
+                                    platform: &platform,
+                                    arch: &arch,
+                                    daemon_port: DEFAULT_DAEMON_PORT,
+                                    ssh_port: 22,
+                                    lan_addresses: &[],
+                                    pairing_hint: &pairing_hint,
+                                    capabilities: &capabilities,
+                                };
+                                payload_buf.clear();
+                                if serde_json::to_writer(&mut payload_buf, &beacon).is_ok() {
+                                    let _ = socket.send_to(&payload_buf, sender);
+                                }
                             }
                         }
                     }
+                    Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(_) => break,
                 }
             }
         });
@@ -866,50 +1222,72 @@ impl HostModeManager {
     }
 
     pub fn disable(&self) -> HostModeStatus {
-        let mut guard = self.active.lock().unwrap();
-        if let Some(mut state) = guard.take() {
-            state.stop_flag.store(true, Ordering::Relaxed);
-            if let Some(mut child) = state.inhibit_child.take() {
-                let _ = child.kill();
-            }
-            if cfg!(target_os = "windows") {
-                for cmd in windows_restore_power_commands() {
-                    let _ = Command::new(cmd[0])
-                        .args(&cmd[1..])
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null())
-                        .status();
-                }
-            }
+        if let Some(control) = self.poll_control.lock().unwrap().take() {
+            control.stop();
         }
-        drop(guard);
+        shutdown_windows_screen_worker();
+        let had_active = {
+            let mut guard = self.active.lock().unwrap();
+            guard.take().is_some()
+        };
+        #[cfg(target_os = "windows")]
+        if had_active {
+            run_windows_powercfg_batch(windows_restore_power_commands());
+        }
+        #[cfg(not(target_os = "windows"))]
+        let _ = had_active;
         self.status()
     }
 
     pub async fn enable_from_deep_link(
-        &self,
+        self: &Arc<Self>,
         req: HostEnableDeepLink,
         http: reqwest::Client,
     ) -> Result<HostModeStatus, String> {
+        self.lan_discoverable.store(req.settings.lan_discoverable, Ordering::Release);
         *self.settings.lock().unwrap() = req.settings.clone();
-        let _ = self.enable(req.name.clone(), req.settings.lid_closed_awake)?;
+        let manager_for_enable = Arc::clone(self);
+        let enable_name = req.name.clone();
+        let lid_closed = req.settings.lid_closed_awake;
+        let _ = tokio::task::spawn_blocking(move || manager_for_enable.enable(enable_name, lid_closed))
+            .await
+            .map_err(|e| format!("Host Mode enable worker failed: {e}"))??;
 
         let node_id = self.node_id.clone();
         let name = self.name.lock().unwrap().clone();
-        let capabilities = collect_capabilities(req.settings.lid_closed_awake);
+        let capabilities = match try_collect_capabilities_fast(lid_closed) {
+            Some(c) => c,
+            None => tokio::task::spawn_blocking(move || collect_capabilities_cached(lid_closed))
+                .await
+                .map_err(|e| format!("Capability probe failed: {e}"))?,
+        };
+
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct ClaimRequest<'a> {
+            node_id: &'a str,
+            name: &'a str,
+            hostname: &'a str,
+            platform: &'a str,
+            arch: &'a str,
+            lan_addresses: &'a [&'a str],
+            daemon_port: u16,
+            ssh_port: u16,
+            capabilities: HostCapabilities,
+        }
 
         let claim_url = format!("{}/api/infrastructure/lan-hosts/claim", req.hub_url);
-        let payload = serde_json::json!({
-            "nodeId": node_id,
-            "name": name,
-            "hostname": name,
-            "platform": current_platform(),
-            "arch": std::env::consts::ARCH,
-            "lanAddresses": [],
-            "daemonPort": DEFAULT_DAEMON_PORT,
-            "sshPort": 22,
-            "capabilities": capabilities,
-        });
+        let payload = ClaimRequest {
+            node_id: &node_id,
+            name: &name,
+            hostname: &name,
+            platform: current_platform(),
+            arch: std::env::consts::ARCH,
+            lan_addresses: &[],
+            daemon_port: DEFAULT_DAEMON_PORT,
+            ssh_port: 22,
+            capabilities,
+        };
 
         let response = http
             .post(&claim_url)
@@ -924,27 +1302,23 @@ impl HostModeManager {
             return Err(format!("Hivra claim failed (HTTP {})", response.status().as_u16()));
         }
 
-        let body: serde_json::Value = response
+        let body: ClaimTokenEnvelope = response
             .json()
             .await
             .map_err(|e| format!("Invalid claim response: {e}"))?;
-        let data = body.get("data").unwrap_or(&body);
-        let heartbeat_token = data
-            .get("heartbeatToken")
-            .and_then(|v| v.as_str())
-            .filter(|s| s.starts_with("hvn_"))
-            .ok_or_else(|| "Hub did not return a host heartbeat token".to_string())?
-            .to_string();
+        let heartbeat_token = body
+            .into_heartbeat_token()
+            .ok_or_else(|| "Hub did not return a host heartbeat token".to_string())?;
 
         *self.paired_hub_url.lock().unwrap() = Some(req.hub_url.clone());
         *self.heartbeat_token.lock().unwrap() = Some(heartbeat_token.clone());
 
-        let stop_flag = {
-            let guard = self.active.lock().unwrap();
-            guard.as_ref().map(|a| a.stop_flag.clone())
-        };
-
-        if let Some(stop_flag) = stop_flag {
+        let is_active = self.active.lock().unwrap().is_some();
+        if is_active {
+            let next_control = Arc::new(PollControl::new());
+            if let Some(prev) = self.poll_control.lock().unwrap().replace(Arc::clone(&next_control)) {
+                prev.stop();
+            }
             let hub_url = req.hub_url;
             let poll_node_id = self.node_id.clone();
             let poll_settings = Arc::clone(&self.settings);
@@ -955,13 +1329,35 @@ impl HostModeManager {
                     heartbeat_token,
                     poll_node_id,
                     poll_settings,
-                    stop_flag,
+                    next_control,
                 )
                 .await;
             });
         }
 
         Ok(self.status())
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ClaimTokenData {
+    heartbeat_token: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ClaimTokenEnvelope {
+    data: Option<ClaimTokenData>,
+    heartbeat_token: Option<String>,
+}
+
+impl ClaimTokenEnvelope {
+    pub(crate) fn into_heartbeat_token(self) -> Option<String> {
+        self.data
+            .and_then(|d| d.heartbeat_token)
+            .or(self.heartbeat_token)
+            .filter(|s| s.starts_with("hvn_"))
     }
 }
 
@@ -974,61 +1370,196 @@ fn clamp_remote_settings(local: &HostSettings, remote: HostSettings) -> HostSett
     }
 }
 
+pub(crate) fn next_poll_delay(consecutive_errors: u32, executed_command: bool) -> Duration {
+    if executed_command {
+        return Duration::from_millis(250);
+    }
+    if consecutive_errors == 0 {
+        return Duration::from_secs(2);
+    }
+    let shift = consecutive_errors.min(4);
+    Duration::from_secs((2u64 << shift).min(30))
+}
+
+pub(crate) fn next_poll_delay_with_idle(
+    consecutive_errors: u32,
+    executed_command: bool,
+    idle_elapsed: Duration,
+) -> Duration {
+    if executed_command || consecutive_errors > 0 {
+        return next_poll_delay(consecutive_errors, executed_command);
+    }
+    if idle_elapsed >= Duration::from_secs(60) {
+        Duration::from_secs(5)
+    } else {
+        Duration::from_secs(2)
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PollRequest<'a> {
+    node_id: &'a str,
+    daemon_port: u16,
+    capabilities: HostCapabilities,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PollCommand {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default = "default_shell_kind")]
+    pub kind: String,
+    #[serde(default)]
+    pub command: String,
+    pub timeout_seconds: Option<u64>,
+}
+
+fn default_shell_kind() -> String {
+    "shell".to_string()
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PollData {
+    pub settings: Option<HostSettings>,
+    pub command: Option<PollCommand>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PollEnvelope {
+    pub data: Option<PollData>,
+    pub settings: Option<HostSettings>,
+    pub command: Option<PollCommand>,
+}
+
+impl PollEnvelope {
+    pub(crate) fn into_parts(self) -> (Option<HostSettings>, Option<PollCommand>) {
+        if let Some(d) = self.data {
+            (d.settings, d.command)
+        } else {
+            (self.settings, self.command)
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ScreenshotResultJson {
+    pub image_data_url: String,
+    pub bytes: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CommandResult {
+    pub status: &'static str,
+    pub exit_code: i32,
+    pub stdout: String,
+    pub stderr: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub result_json: Option<ScreenshotResultJson>,
+}
+
+impl CommandResult {
+    fn failed(stderr: impl Into<String>) -> Self {
+        Self {
+            status: "failed",
+            exit_code: 1,
+            stdout: String::new(),
+            stderr: stderr.into(),
+            result_json: None,
+        }
+    }
+}
+
 async fn run_remote_control_poll_loop(
     http: reqwest::Client,
     hub_url: String,
     token: String,
     node_id: String,
     shared_settings: Arc<Mutex<HostSettings>>,
-    stop_flag: Arc<AtomicBool>,
+    control: Arc<PollControl>,
 ) {
     let poll_url = format!("{hub_url}/api/infrastructure/lan-hosts/poll");
-    while !stop_flag.load(Ordering::Relaxed) {
-        let mut settings = shared_settings.lock().unwrap().clone();
-        let caps = collect_capabilities(settings.lid_closed_awake);
+    let auth_header = format!("Bearer {token}");
+    let mut consecutive_errors: u32 = 0;
+    let mut last_command_at = Instant::now();
+    let mut cached_poll: Option<(HostCapabilities, String)> = None;
+
+    while !control.is_stopped() {
+        let lid_closed = shared_settings.lock().unwrap().lid_closed_awake;
+        let caps = match try_collect_capabilities_fast(lid_closed) {
+            Some(c) => c,
+            None => match tokio::task::spawn_blocking(move || collect_capabilities_cached(lid_closed)).await {
+                Ok(c) => c,
+                Err(_) => HostCapabilities {
+                    cpu_cores: 2,
+                    memory_gb: 8,
+                    docker_available: false,
+                    wsl_available: false,
+                    lid_closed_awake: lid_closed,
+                },
+            },
+        };
+        if control.is_stopped() {
+            break;
+        }
+        let body_json = match &cached_poll {
+            Some((cached_caps, cached_json)) if *cached_caps == caps => cached_json.clone(),
+            _ => {
+                let poll_body = PollRequest {
+                    node_id: &node_id,
+                    daemon_port: DEFAULT_DAEMON_PORT,
+                    capabilities: caps.clone(),
+                };
+                let serialized = serde_json::to_string(&poll_body).unwrap_or_else(|_| "{}".to_string());
+                cached_poll = Some((caps, serialized.clone()));
+                serialized
+            }
+        };
         let res = http
             .post(&poll_url)
-            .header("authorization", format!("Bearer {token}"))
-            .json(&serde_json::json!({
-                "nodeId": node_id,
-                "daemonPort": DEFAULT_DAEMON_PORT,
-                "capabilities": caps,
-            }))
+            .header("authorization", &auth_header)
+            .header("content-type", "application/json")
+            .body(body_json)
             .timeout(Duration::from_secs(15))
             .send()
             .await;
 
+        let mut executed_command = false;
+        let mut poll_ok = false;
+
         if let Ok(resp) = res {
             if resp.status().is_success() {
-                if let Ok(json) = resp.json::<serde_json::Value>().await {
-                    let data = json.get("data").unwrap_or(&json);
-                    if let Some(s) = data.get("settings") {
-                        if let Ok(parsed) = serde_json::from_value::<HostSettings>(s.clone()) {
+                if let Ok(envelope) = resp.json::<PollEnvelope>().await {
+                    poll_ok = true;
+                    let (remote_settings, maybe_cmd) = envelope.into_parts();
+                    if let Some(cmd_obj) = maybe_cmd {
+                        let timeout_secs = cmd_obj.timeout_seconds.unwrap_or(60).clamp(5, 300);
+                        if !cmd_obj.id.is_empty() {
                             let local = shared_settings.lock().unwrap().clone();
-                            settings = clamp_remote_settings(&local, parsed);
-                        }
-                    }
-                    if let Some(cmd_obj) = data.get("command").filter(|v| v.is_object()) {
-                        let cmd_id = cmd_obj.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                        let kind = cmd_obj.get("kind").and_then(|v| v.as_str()).unwrap_or("shell").to_string();
-                        let command = cmd_obj.get("command").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                        if !cmd_id.is_empty() {
-                            let s_clone = settings.clone();
+                            let s_clone = match remote_settings {
+                                Some(parsed) => clamp_remote_settings(&local, parsed),
+                                None => local,
+                            };
+                            executed_command = true;
+                            last_command_at = Instant::now();
+                            let cmd_id = cmd_obj.id;
+                            let kind = cmd_obj.kind;
+                            let command = cmd_obj.command;
                             let result_payload = tokio::task::spawn_blocking(move || {
-                                execute_remote_command(&kind, &command, &s_clone)
+                                execute_remote_command(&kind, &command, &s_clone, Duration::from_secs(timeout_secs))
                             })
                             .await
-                            .unwrap_or_else(|_| serde_json::json!({
-                                "status": "failed",
-                                "exitCode": 1,
-                                "stdout": "",
-                                "stderr": "Command worker panicked"
-                            }));
+                            .unwrap_or_else(|_| CommandResult::failed("Command worker panicked"));
 
                             let result_url = format!("{hub_url}/api/infrastructure/lan-hosts/commands/{cmd_id}/result");
                             let _ = http
                                 .post(&result_url)
-                                .header("authorization", format!("Bearer {token}"))
+                                .header("authorization", &auth_header)
                                 .json(&result_payload)
                                 .timeout(Duration::from_secs(20))
                                 .send()
@@ -1039,128 +1570,1297 @@ async fn run_remote_control_poll_loop(
             }
         }
 
-        tokio::time::sleep(Duration::from_secs(2)).await;
+        if poll_ok {
+            consecutive_errors = 0;
+        } else {
+            consecutive_errors = consecutive_errors.saturating_add(1);
+        }
+
+        if control.is_stopped() {
+            break;
+        }
+        let delay = next_poll_delay_with_idle(consecutive_errors, executed_command, last_command_at.elapsed());
+        let _ = tokio::time::timeout(delay, control.notify.notified()).await;
     }
 }
 
-fn execute_remote_command(kind: &str, command: &str, settings: &HostSettings) -> serde_json::Value {
-    match kind {
-        "shell" => {
-            if !settings.allow_remote_commands {
-                return serde_json::json!({
-                    "status": "failed",
-                    "exitCode": 1,
-                    "stdout": "",
-                    "stderr": "Remote commands are disabled in this host's Customize settings."
-                });
-            }
-            let output = if cfg!(target_os = "windows") {
-                Command::new("cmd").args(["/C", command]).output()
-            } else {
-                Command::new("sh").args(["-lc", command]).output()
-            };
-            match output {
-                Ok(out) => {
-                    let stdout = String::from_utf8_lossy(&out.stdout).chars().take(65536).collect::<String>();
-                    let stderr = String::from_utf8_lossy(&out.stderr).chars().take(65536).collect::<String>();
-                    let code = out.status.code().unwrap_or(1);
-                    serde_json::json!({
-                        "status": if code == 0 { "completed" } else { "failed" },
-                        "exitCode": code,
-                        "stdout": stdout,
-                        "stderr": stderr,
-                    })
+fn read_capped<R: Read>(mut reader: R, max_bytes: usize) -> Vec<u8> {
+    let mut captured = Vec::with_capacity(max_bytes.min(16 * 1024));
+    let mut scratch = [0u8; 8192];
+    loop {
+        match reader.read(&mut scratch) {
+            Ok(0) => break,
+            Ok(n) => {
+                if captured.len() < max_bytes {
+                    let take = (max_bytes - captured.len()).min(n);
+                    captured.extend_from_slice(&scratch[..take]);
                 }
-                Err(err) => serde_json::json!({
-                    "status": "failed",
-                    "exitCode": 1,
-                    "stdout": "",
-                    "stderr": err.to_string(),
-                }),
             }
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
         }
-        "screenshot" => {
-            if !settings.allow_screen_stream {
-                return serde_json::json!({
-                    "status": "failed",
-                    "exitCode": 1,
-                    "stdout": "",
-                    "stderr": "Desktop screen view is disabled in this host's Customize settings."
-                });
-            }
-            capture_screen_jpeg_payload()
-        }
-        _ => serde_json::json!({
-            "status": "completed",
-            "exitCode": 0,
-            "stdout": "ok",
-            "stderr": "",
-        }),
     }
+    captured
 }
 
-fn capture_screen_jpeg_payload() -> serde_json::Value {
-    let tmp = std::env::temp_dir().join(format!("hivra-screen-{}.jpg", rand::thread_rng().gen::<u64>()));
-    let captured = if cfg!(target_os = "windows") {
-        const PS_SCRIPT: &str = "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.SystemInformation]::VirtualScreen; $bmp=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g=[System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Left,$b.Top,0,0,$bmp.Size); $bmp.Save($env:HIVRA_SCREEN_OUT,[System.Drawing.Imaging.ImageFormat]::Jpeg); $g.Dispose(); $bmp.Dispose();";
-        Command::new("powershell")
-            .args(["-NoProfile", "-Command", PS_SCRIPT])
-            .env("HIVRA_SCREEN_OUT", &tmp)
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
-    } else if cfg!(target_os = "macos") {
-        Command::new("/usr/sbin/screencapture")
-            .args(["-x", "-t", "jpg", &tmp.to_string_lossy()])
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
+pub(crate) fn run_shell_with_timeout(command: &str, timeout: Duration) -> CommandResult {
+    let spawn_result = if cfg!(target_os = "windows") {
+        silent_command("cmd")
+            .args(["/C", command])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
     } else {
-        Command::new("scrot")
-            .arg(&tmp)
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
-            || Command::new("grim")
-                .args(["-t", "jpeg", &tmp.to_string_lossy()])
-                .status()
-                .map(|s| s.success())
-                .unwrap_or(false)
+        silent_command("sh")
+            .args(["-lc", command])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
     };
 
-    if !captured {
-        let _ = std::fs::remove_file(&tmp);
-        return serde_json::json!({
-            "status": "failed",
-            "exitCode": 1,
-            "stdout": "",
-            "stderr": "Could not capture desktop screen on this host."
+    let mut child = match spawn_result {
+        Ok(c) => c,
+        Err(err) => return CommandResult::failed(err.to_string()),
+    };
+
+    let eof_signal = Arc::new((Mutex::new(0u8), Condvar::new()));
+    let mut expected_pipes: u8 = 0;
+
+    let (out_tx, out_rx) = std::sync::mpsc::channel();
+    if let Some(out) = child.stdout.take() {
+        expected_pipes += 1;
+        let eof = Arc::clone(&eof_signal);
+        thread::spawn(move || {
+            let data = read_capped(out, MAX_COMMAND_OUTPUT_BYTES);
+            let _ = out_tx.send(data);
+            let (lock, cvar) = &*eof;
+            *lock.lock().unwrap() += 1;
+            cvar.notify_one();
+        });
+    }
+    let (err_tx, err_rx) = std::sync::mpsc::channel();
+    if let Some(err) = child.stderr.take() {
+        expected_pipes += 1;
+        let eof = Arc::clone(&eof_signal);
+        thread::spawn(move || {
+            let data = read_capped(err, MAX_COMMAND_OUTPUT_BYTES);
+            let _ = err_tx.send(data);
+            let (lock, cvar) = &*eof;
+            *lock.lock().unwrap() += 1;
+            cvar.notify_one();
         });
     }
 
-    let bytes = std::fs::read(&tmp);
-    let _ = std::fs::remove_file(&tmp);
-    match bytes {
-        Ok(data) => {
-            let b64 = BASE64.encode(&data);
-            serde_json::json!({
-                "status": "completed",
-                "exitCode": 0,
-                "stdout": "",
-                "stderr": "",
-                "resultJson": {
-                    "imageDataUrl": format!("data:image/jpeg;base64,{b64}"),
-                    "bytes": data.len(),
+    let deadline = Instant::now() + timeout;
+    let mut timed_out = false;
+    let mut wait_step = Duration::from_millis(1);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break Some(st),
+            Ok(None) => {
+                let now = Instant::now();
+                if now >= deadline {
+                    timed_out = true;
+                    #[cfg(target_os = "windows")]
+                    {
+                        let _ = silent_command("taskkill")
+                            .args(["/F", "/T", "/PID", &child.id().to_string()])
+                            .stdout(Stdio::null())
+                            .stderr(Stdio::null())
+                            .status();
+                    }
+                    let _ = child.kill();
+                    break child.wait().ok();
                 }
+                let sleep_for = wait_step.min(deadline - now);
+                let (lock, cvar) = &*eof_signal;
+                let guard = lock.lock().unwrap();
+                if *guard < expected_pipes {
+                    let _ = cvar.wait_timeout_while(guard, sleep_for, |done| *done < expected_pipes);
+                } else {
+                    drop(guard);
+                    thread::sleep(sleep_for);
+                }
+                wait_step = adaptive_wait_step(wait_step, deadline.saturating_duration_since(Instant::now()));
+            }
+            Err(_) => break None,
+        }
+    };
+
+    let out_bytes = if timed_out {
+        out_rx.recv_timeout(Duration::from_millis(200)).unwrap_or_default()
+    } else {
+        out_rx.recv().unwrap_or_default()
+    };
+    let err_bytes = if timed_out {
+        err_rx.recv_timeout(Duration::from_millis(200)).unwrap_or_default()
+    } else {
+        err_rx.recv().unwrap_or_default()
+    };
+    let stdout = bytes_to_capped_utf8(out_bytes, MAX_COMMAND_OUTPUT_CHARS);
+    let stderr = bytes_to_capped_utf8(err_bytes, MAX_COMMAND_OUTPUT_CHARS);
+    let code = status.and_then(|s| s.code()).unwrap_or(1);
+
+    CommandResult {
+        status: if timed_out { "timed_out" } else if code == 0 { "completed" } else { "failed" },
+        exit_code: code,
+        stdout,
+        stderr,
+        result_json: None,
+    }
+}
+
+fn execute_remote_command(
+    kind: &str,
+    command: &str,
+    settings: &HostSettings,
+    timeout: Duration,
+) -> CommandResult {
+    match kind {
+        "shell" => {
+            if !settings.allow_remote_commands {
+                return CommandResult::failed("Remote commands are disabled in this host's Customize settings.");
+            }
+            run_shell_with_timeout(command, timeout)
+        }
+        "screenshot" => {
+            if !settings.allow_screen_stream {
+                return CommandResult::failed("Desktop screen view is disabled in this host's Customize settings.");
+            }
+            capture_screen_jpeg_payload()
+        }
+        _ => CommandResult {
+            status: "completed",
+            exit_code: 0,
+            stdout: "ok".to_string(),
+            stderr: String::new(),
+            result_json: None,
+        },
+    }
+}
+
+pub(crate) fn adaptive_wait_step(current: Duration, remaining: Duration) -> Duration {
+    let next_ms = match current.as_millis() {
+        0..=1 => 2,
+        2..=3 => 4,
+        4..=7 => 8,
+        8..=14 => 15,
+        _ => 25,
+    };
+    Duration::from_millis(next_ms).min(remaining)
+}
+
+pub(crate) fn bytes_to_capped_utf8(bytes: Vec<u8>, max_chars: usize) -> String {
+    if bytes.len() <= max_chars {
+        match String::from_utf8(bytes) {
+            Ok(s) => return s,
+            Err(err) => return String::from_utf8_lossy(err.as_bytes()).chars().take(max_chars).collect(),
+        }
+    }
+    String::from_utf8_lossy(&bytes).chars().take(max_chars).collect()
+}
+
+pub(crate) fn encode_jpeg_data_url(data: &[u8]) -> String {
+    const PREFIX: &str = "data:image/jpeg;base64,";
+    let mut out = String::with_capacity(PREFIX.len() + (data.len() * 4).div_ceil(3) + 4);
+    out.push_str(PREFIX);
+    BASE64.encode_string(data, &mut out);
+    out
+}
+
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn parse_windows_base64_capture_line(stdout: &str) -> Option<(usize, String)> {
+    const PREFIX: &str = "data:image/jpeg;base64,";
+    let line = stdout.trim();
+    let (len_str, b64) = line.split_once(':')?;
+    let bytes: usize = len_str.trim().parse().ok()?;
+    let b64 = b64.trim();
+    if bytes == 0 || b64.is_empty() {
+        return None;
+    }
+    let mut data_url = String::with_capacity(PREFIX.len() + b64.len());
+    data_url.push_str(PREFIX);
+    data_url.push_str(b64);
+    Some((bytes, data_url))
+}
+
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn parse_windows_worker_response(line: &str) -> Result<(usize, String), String> {
+    let trimmed = line.trim();
+    if let Some(err_msg) = trimmed.strip_prefix("ERR:") {
+        let detail = err_msg.trim();
+        return Err(if detail.is_empty() {
+            "Could not capture desktop screen on this host.".to_string()
+        } else {
+            detail.to_string()
+        });
+    }
+    parse_windows_base64_capture_line(trimmed)
+        .ok_or_else(|| "Could not capture desktop screen on this host.".to_string())
+}
+
+#[cfg(target_os = "windows")]
+struct WindowsScreenWorker {
+    child: Child,
+    stdin: std::process::ChildStdin,
+    rx: std::sync::mpsc::Receiver<String>,
+    last_used: Instant,
+}
+
+#[cfg(target_os = "windows")]
+impl WindowsScreenWorker {
+    fn spawn() -> Option<Self> {
+        use std::io::{BufRead, BufReader};
+
+        const PS_WORKER_SCRIPT: &str = r#"Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $enc=[System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object {$_.MimeType -eq 'image/jpeg'}; $ep=New-Object System.Drawing.Imaging.EncoderParameters 1; $ep.Param[0]=New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality, 75L); $ms=New-Object System.IO.MemoryStream; while (($line = [Console]::In.ReadLine()) -ne $null) { if ($line -eq 'QUIT') { break } try { $b=[System.Windows.Forms.SystemInformation]::VirtualScreen; $raw=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g=[System.Drawing.Graphics]::FromImage($raw); $g.CopyFromScreen($b.Left,$b.Top,0,0,$raw.Size); $g.Dispose(); $out=$raw; if($b.Width -gt 1920){ $nw=1920; $nh=[int][Math]::Round($b.Height * (1920.0 / $b.Width)); $scaled=New-Object System.Drawing.Bitmap $nw,$nh; $sg=[System.Drawing.Graphics]::FromImage($scaled); $sg.InterpolationMode=[System.Drawing.Drawing2D.InterpolationMode]::Bilinear; $sg.DrawImage($raw,0,0,$nw,$nh); $sg.Dispose(); $raw.Dispose(); $out=$scaled; } $ms.SetLength(0); $out.Save($ms,$enc,$ep); $out.Dispose(); $arr=$ms.ToArray(); [Console]::Out.WriteLine("$($arr.Length):$([Convert]::ToBase64String($arr))"); [Console]::Out.Flush() } catch { [Console]::Out.WriteLine("ERR:$($_.Exception.Message)"); [Console]::Out.Flush() } } $ms.Dispose();"#;
+
+        let mut child = silent_command("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-NoLogo", "-Command", PS_WORKER_SCRIPT])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()?;
+        let stdin = child.stdin.take()?;
+        let stdout = child.stdout.take()?;
+        let (tx, rx) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            let mut reader = BufReader::new(stdout);
+            let mut line = String::new();
+            loop {
+                line.clear();
+                match reader.read_line(&mut line) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {
+                        if tx.send(line.clone()).is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+        Some(Self {
+            child,
+            stdin,
+            rx,
+            last_used: Instant::now(),
+        })
+    }
+
+    fn capture(&mut self) -> Result<Result<(usize, String), String>, ()> {
+        use std::io::Write;
+        if self.stdin.write_all(b"SNAP
+").is_err() || self.stdin.flush().is_err() {
+            return Err(());
+        }
+        let line = self.rx.recv_timeout(Duration::from_secs(10)).map_err(|_| ())?;
+        self.last_used = Instant::now();
+        Ok(parse_windows_worker_response(&line))
+    }
+}
+
+#[cfg(target_os = "windows")]
+impl Drop for WindowsScreenWorker {
+    fn drop(&mut self) {
+        use std::io::Write;
+        let _ = self.stdin.write_all(b"QUIT
+");
+        let _ = self.stdin.flush();
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+#[cfg(target_os = "windows")]
+static WINDOWS_SCREEN_WORKER: OnceLock<Mutex<Option<WindowsScreenWorker>>> = OnceLock::new();
+
+fn shutdown_windows_screen_worker() {
+    #[cfg(target_os = "windows")]
+    if let Some(lock) = WINDOWS_SCREEN_WORKER.get() {
+        *lock.lock().unwrap() = None;
+    }
+}
+
+#[cfg(any(not(any(target_os = "windows", target_os = "macos")), test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LinuxCaptureTool {
+    Grim,
+    Maim,
+    Import,
+    Scrot,
+}
+
+#[cfg(any(not(any(target_os = "windows", target_os = "macos")), test))]
+pub(crate) fn linux_capture_tool_order(is_wayland: bool) -> &'static [LinuxCaptureTool] {
+    if is_wayland {
+        &[
+            LinuxCaptureTool::Grim,
+            LinuxCaptureTool::Maim,
+            LinuxCaptureTool::Import,
+            LinuxCaptureTool::Scrot,
+        ]
+    } else {
+        &[
+            LinuxCaptureTool::Maim,
+            LinuxCaptureTool::Import,
+            LinuxCaptureTool::Scrot,
+            LinuxCaptureTool::Grim,
+        ]
+    }
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+static LINUX_CAPTURE_TOOL: OnceLock<Mutex<Option<LinuxCaptureTool>>> = OnceLock::new();
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+fn try_capture_with_linux_tool(tool: LinuxCaptureTool) -> Option<Vec<u8>> {
+    match tool {
+        LinuxCaptureTool::Grim => {
+            let bin = find_executable_in_path("grim")?;
+            let out = silent_command(bin)
+                .args(["-t", "jpeg", "-q", "75", "-"])
+                .stderr(Stdio::null())
+                .output()
+                .ok()?;
+            (out.status.success() && !out.stdout.is_empty()).then_some(out.stdout)
+        }
+        LinuxCaptureTool::Maim => {
+            let bin = find_executable_in_path("maim")?;
+            let out = silent_command(bin)
+                .args(["-f", "jpg", "-m", "7"])
+                .stderr(Stdio::null())
+                .output()
+                .ok()?;
+            (out.status.success() && !out.stdout.is_empty()).then_some(out.stdout)
+        }
+        LinuxCaptureTool::Import => {
+            let bin = find_executable_in_path("import")?;
+            let out = silent_command(bin)
+                .args(["-window", "root", "-quality", "75", "jpeg:-"])
+                .stderr(Stdio::null())
+                .output()
+                .ok()?;
+            (out.status.success() && !out.stdout.is_empty()).then_some(out.stdout)
+        }
+        LinuxCaptureTool::Scrot => {
+            let bin = find_executable_in_path("scrot")?;
+            let tmp = std::env::temp_dir().join(format!("hivra-screen-{}.jpg", rand::thread_rng().gen::<u64>()));
+            let ok = silent_command(bin)
+                .args(["-q", "75", &tmp.to_string_lossy()])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
+            let bytes = if ok { std::fs::read(&tmp).ok() } else { None };
+            let _ = std::fs::remove_file(&tmp);
+            bytes.filter(|data| !data.is_empty())
+        }
+    }
+}
+
+fn screenshot_completed(data: &[u8]) -> CommandResult {
+    CommandResult {
+        status: "completed",
+        exit_code: 0,
+        stdout: String::new(),
+        stderr: String::new(),
+        result_json: Some(ScreenshotResultJson {
+            image_data_url: encode_jpeg_data_url(data),
+            bytes: data.len(),
+        }),
+    }
+}
+
+fn capture_screen_jpeg_payload() -> CommandResult {
+    #[cfg(target_os = "windows")]
+    {
+        const WORKER_IDLE_TTL: Duration = Duration::from_secs(120);
+        let lock = WINDOWS_SCREEN_WORKER.get_or_init(|| Mutex::new(None));
+        let mut slot = lock.lock().unwrap();
+        if slot.as_ref().is_some_and(|w| w.last_used.elapsed() >= WORKER_IDLE_TTL) {
+            *slot = None;
+        }
+        for _attempt in 0..2 {
+            if slot.is_none() {
+                *slot = WindowsScreenWorker::spawn();
+            }
+            let Some(worker) = slot.as_mut() else {
+                break;
+            };
+            match worker.capture() {
+                Ok(Ok((bytes, image_data_url))) => {
+                    return CommandResult {
+                        status: "completed",
+                        exit_code: 0,
+                        stdout: String::new(),
+                        stderr: String::new(),
+                        result_json: Some(ScreenshotResultJson { image_data_url, bytes }),
+                    };
+                }
+                Ok(Err(msg)) => return CommandResult::failed(msg),
+                Err(()) => {
+                    *slot = None;
+                }
+            }
+        }
+        return CommandResult::failed("Could not capture desktop screen on this host.");
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let tmp = std::env::temp_dir().join(format!("hivra-screen-{}.jpg", rand::thread_rng().gen::<u64>()));
+        let ok = silent_command("/usr/sbin/screencapture")
+            .args(["-x", "-t", "jpg", &tmp.to_string_lossy()])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if !ok {
+            let _ = std::fs::remove_file(&tmp);
+            return CommandResult::failed("Could not capture desktop screen on this host.");
+        }
+        if std::fs::metadata(&tmp).map(|m| m.len()).unwrap_or(0) > 400_000 {
+            let tmp_str = tmp.to_string_lossy().into_owned();
+            let _ = silent_command("/usr/bin/sips")
+                .args(["-Z", "1920", "--setProperty", "formatOptions", "75", &tmp_str, "--out", &tmp_str])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+        let bytes = std::fs::read(&tmp);
+        let _ = std::fs::remove_file(&tmp);
+        return match bytes {
+            Ok(data) if !data.is_empty() => screenshot_completed(&data),
+            Ok(_) => CommandResult::failed("Could not capture desktop screen on this host."),
+            Err(err) => CommandResult::failed(err.to_string()),
+        };
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        let cache = LINUX_CAPTURE_TOOL.get_or_init(|| Mutex::new(None));
+        let cached = *cache.lock().unwrap();
+        if let Some(tool) = cached {
+            if let Some(data) = try_capture_with_linux_tool(tool) {
+                return screenshot_completed(&data);
+            }
+            *cache.lock().unwrap() = None;
+        }
+        let is_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+        for &tool in linux_capture_tool_order(is_wayland) {
+            if Some(tool) == cached {
+                continue;
+            }
+            if let Some(data) = try_capture_with_linux_tool(tool) {
+                *cache.lock().unwrap() = Some(tool);
+                return screenshot_completed(&data);
+            }
+        }
+        CommandResult::failed("Could not capture desktop screen on this host.")
+    }
+}
+
+pub fn build_unified_setup_args(
+    tier: &str,
+    include_mcp: bool,
+    accept_memory_consent: bool,
+) -> Result<Vec<String>, String> {
+    let clean_tier = tier.trim().to_lowercase();
+    if !matches!(
+        clean_tier.as_str(),
+        "observe" | "workspace-coop" | "fleet-operator"
+    ) {
+        return Err(format!(
+            "Invalid permission tier '{tier}' (expected observe, workspace-coop, or fleet-operator)"
+        ));
+    }
+    let mut args = vec![
+        "setup".to_string(),
+        "--tier".to_string(),
+        clean_tier,
+        "--json".to_string(),
+    ];
+    if include_mcp {
+        args.push("--with-mcp".to_string());
+    } else {
+        args.push("--no-mcp".to_string());
+    }
+    if accept_memory_consent {
+        args.push("--accept-memory-consent".to_string());
+    }
+    Ok(args)
+}
+
+pub fn build_agent_move_args(
+    direction: &str,
+    mode: &str,
+    computer_id: Option<&str>,
+    workspace_path: Option<&str>,
+) -> Result<Vec<String>, String> {
+    let dir = direction.trim().to_lowercase();
+    if !matches!(dir.as_str(), "cloud" | "local") {
+        return Err(format!(
+            "Invalid move direction '{direction}' (expected cloud or local)"
+        ));
+    }
+    let clean_mode = mode.trim().to_lowercase();
+    if !matches!(clean_mode.as_str(), "transfer" | "delegate") {
+        return Err(format!(
+            "Invalid move mode '{mode}' (expected transfer or delegate)"
+        ));
+    }
+    let mut args = vec![
+        "move".to_string(),
+        dir,
+        "--mode".to_string(),
+        clean_mode,
+        "--json".to_string(),
+    ];
+    if let Some(comp) = computer_id.map(str::trim).filter(|s| !s.is_empty()) {
+        if comp.starts_with('-') || comp.len() > 160 {
+            return Err("Invalid computer_id".to_string());
+        }
+        args.push("--computer".to_string());
+        args.push(comp.to_string());
+    }
+    if let Some(cwd) = workspace_path.map(str::trim).filter(|s| !s.is_empty()) {
+        if cwd.starts_with('-') || cwd.len() > 512 {
+            return Err("Invalid workspace_path".to_string());
+        }
+        args.push("--cwd".to_string());
+        args.push(cwd.to_string());
+    }
+    Ok(args)
+}
+
+pub fn build_peer_send_args(to_peer_id: &str, body: &str) -> Result<Vec<String>, String> {
+    let target = to_peer_id.trim();
+    let msg = body.trim();
+    if target.is_empty() || target.starts_with('-') || target.len() > 160 {
+        return Err("Invalid to_peer_id".to_string());
+    }
+    if msg.is_empty() || msg.len() > 4096 {
+        return Err("Message body must be 1..4096 characters".to_string());
+    }
+    Ok(vec![
+        "peer".to_string(),
+        "send".to_string(),
+        target.to_string(),
+        msg.to_string(),
+        "--json".to_string(),
+    ])
+}
+
+pub fn read_local_moves_from_dir(dir: &std::path::Path) -> Vec<serde_json::Value> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(_) => return Vec::new(),
+    };
+    let mut moves: Vec<serde_json::Value> = entries
+        .flatten()
+        .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("json"))
+        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+        .filter_map(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+        .collect();
+    moves.sort_by(|a, b| {
+        let ta = a.get("updated_at").or_else(|| a.get("created_at")).and_then(|v| v.as_str()).unwrap_or("");
+        let tb = b.get("updated_at").or_else(|| b.get("created_at")).and_then(|v| v.as_str()).unwrap_or("");
+        tb.cmp(ta)
+    });
+    moves.truncate(25);
+    moves
+}
+
+fn resolve_local_mesh_socket_path() -> Option<std::path::PathBuf> {
+    if let Ok(raw) = std::env::var("HIVRA_MESH_SOCKET") {
+        let t = raw.trim();
+        if !t.is_empty() {
+            return Some(std::path::PathBuf::from(t));
+        }
+    }
+    if let Ok(rt) = std::env::var("HIVRA_RUNTIME_DIR") {
+        let t = rt.trim();
+        if !t.is_empty() {
+            return Some(std::path::PathBuf::from(t).join("mesh.sock"));
+        }
+    }
+    if let Ok(xdg) = std::env::var("XDG_RUNTIME_DIR") {
+        let t = xdg.trim();
+        if !t.is_empty() {
+            return Some(std::path::PathBuf::from(t).join("hivra").join("mesh.sock"));
+        }
+    }
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
+    Some(std::path::PathBuf::from(home).join(".local").join("state").join("hivra").join("run").join("mesh.sock"))
+}
+
+#[cfg(unix)]
+pub fn query_mesh_peers_unix(socket_path: &std::path::Path) -> Option<Vec<serde_json::Value>> {
+    use std::io::{Read, Write};
+    use std::os::unix::net::UnixStream;
+    let mut stream = UnixStream::connect(socket_path).ok()?;
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(150)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(150)));
+    stream
+        .write_all(b"GET /v1/peers HTTP/1.1\r\nHost: hivra.local\r\nConnection: close\r\n\r\n")
+        .ok()?;
+    let mut raw = String::new();
+    let _ = stream.read_to_string(&mut raw);
+    let body = raw.split_once("\r\n\r\n")?.1.trim();
+    let parsed: serde_json::Value = serde_json::from_str(body).ok()?;
+    parsed.get("peers")?.as_array().cloned()
+}
+
+#[cfg(not(unix))]
+pub fn query_mesh_peers_unix(_socket_path: &std::path::Path) -> Option<Vec<serde_json::Value>> {
+    None
+}
+
+pub fn read_unified_mesh_roster_fast() -> serde_json::Value {
+    let peers = resolve_local_mesh_socket_path()
+        .and_then(|sock| query_mesh_peers_unix(&sock))
+        .unwrap_or_else(|| {
+            let peers_args = vec!["peer".to_string(), "ls".to_string(), "--json".to_string()];
+            run_hivra_cli_json(&peers_args)
+                .ok()
+                .and_then(|v| v.get("peers").and_then(|p| p.as_array()).cloned())
+                .unwrap_or_default()
+        });
+    let moves = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(|h| read_local_moves_from_dir(&std::path::PathBuf::from(h).join(".hivra").join("moves")))
+        .unwrap_or_default();
+    serde_json::json!({ "peers": peers, "moves": moves })
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FeatureFlags {
+    #[serde(rename = "shared-memory", default = "default_true")]
+    pub shared_memory: bool,
+    #[serde(rename = "agent-mesh", default = "default_true")]
+    pub agent_mesh: bool,
+    #[serde(rename = "cloud-move", default = "default_true")]
+    pub cloud_move: bool,
+    #[serde(rename = "mcp-server", default = "default_true")]
+    pub mcp_server: bool,
+    #[serde(rename = "agent-hooks", default = "default_true")]
+    pub agent_hooks: bool,
+    #[serde(rename = "peer-wake", default = "default_true")]
+    pub peer_wake: bool,
+    #[serde(rename = "host-mode", default)]
+    pub host_mode: bool,
+}
+
+impl Default for FeatureFlags {
+    fn default() -> Self {
+        Self {
+            shared_memory: true,
+            agent_mesh: true,
+            cloud_move: true,
+            mcp_server: true,
+            agent_hooks: true,
+            peer_wake: true,
+            host_mode: false,
+        }
+    }
+}
+
+pub fn validate_feature_id(feature: &str) -> Result<&'static str, String> {
+    match feature.trim().to_ascii_lowercase().as_str() {
+        "shared-memory" | "memory" | "shared_memory" => Ok("shared-memory"),
+        "agent-mesh" | "mesh" | "agent_mesh" => Ok("agent-mesh"),
+        "cloud-move" | "move" | "cloud_move" => Ok("cloud-move"),
+        "mcp-server" | "mcp" | "mcp_server" => Ok("mcp-server"),
+        "agent-hooks" | "hooks" | "agent_hooks" => Ok("agent-hooks"),
+        "peer-wake" | "wake" | "peer_wake" => Ok("peer-wake"),
+        "host-mode" | "host" | "host_mode" => Ok("host-mode"),
+        other => Err(format!("Unknown feature '{other}'")),
+    }
+}
+
+pub fn read_feature_flags_at(home: &std::path::Path) -> FeatureFlags {
+    let path = home.join(".hivra").join("features.json");
+    let raw = match std::fs::read_to_string(&path) {
+        Ok(s) => s,
+        Err(_) => return FeatureFlags::default(),
+    };
+    let parsed: serde_json::Value = match serde_json::from_str(&raw) {
+        Ok(v) => v,
+        Err(_) => return FeatureFlags::default(),
+    };
+    let features_val = parsed.get("features").cloned().unwrap_or(parsed);
+    serde_json::from_value::<FeatureFlags>(features_val).unwrap_or_default()
+}
+
+pub fn write_feature_flags_at(
+    home: &std::path::Path,
+    flags: &FeatureFlags,
+) -> Result<std::path::PathBuf, String> {
+    let hivra_dir = home.join(".hivra");
+    std::fs::create_dir_all(&hivra_dir).map_err(|e| e.to_string())?;
+    let target = hivra_dir.join("features.json");
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let payload = serde_json::json!({
+        "version": 1,
+        "features": flags,
+        "updatedAt": format!("{now_secs}"),
+    });
+    let bytes = format!(
+        "{}\n",
+        serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?
+    );
+    let tmp = hivra_dir.join(format!(".features.json.tmp.{}", rand::thread_rng().gen::<u64>()));
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let _ = std::fs::set_permissions(&hivra_dir, std::fs::Permissions::from_mode(0o700));
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp)
+            .map_err(|e| e.to_string())?;
+        f.write_all(bytes.as_bytes()).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            e.to_string()
+        })?;
+        drop(f);
+        std::fs::rename(&tmp, &target).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            e.to_string()
+        })?;
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
+        std::fs::rename(&tmp, &target).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            e.to_string()
+        })?;
+    }
+    Ok(target)
+}
+
+pub fn set_feature_flag_in_struct(flags: &mut FeatureFlags, feature: &str, enabled: bool) -> Result<&'static str, String> {
+    let canonical = validate_feature_id(feature)?;
+    match canonical {
+        "shared-memory" => flags.shared_memory = enabled,
+        "agent-mesh" => flags.agent_mesh = enabled,
+        "cloud-move" => flags.cloud_move = enabled,
+        "mcp-server" => flags.mcp_server = enabled,
+        "agent-hooks" => flags.agent_hooks = enabled,
+        "peer-wake" => flags.peer_wake = enabled,
+        "host-mode" => flags.host_mode = enabled,
+        _ => {}
+    }
+    Ok(canonical)
+}
+
+pub fn build_feature_toggle_args(feature: &str, enabled: bool) -> Result<Vec<String>, String> {
+    let canonical = validate_feature_id(feature)?;
+    Ok(vec![
+        "features".to_string(),
+        if enabled { "enable".to_string() } else { "disable".to_string() },
+        canonical.to_string(),
+        "--json".to_string(),
+    ])
+}
+
+pub fn build_peer_broadcast_args(body: &str) -> Result<Vec<String>, String> {
+    let msg = body.trim();
+    if msg.is_empty() || msg.len() > 4096 {
+        return Err("Broadcast message must be 1..4096 characters".to_string());
+    }
+    Ok(vec![
+        "peer".to_string(),
+        "broadcast".to_string(),
+        msg.to_string(),
+        "--json".to_string(),
+    ])
+}
+
+pub fn build_mesh_autostart_args(enabled: bool) -> Vec<String> {
+    vec![
+        "mesh".to_string(),
+        "autostart".to_string(),
+        if enabled { "enable".to_string() } else { "disable".to_string() },
+        "--json".to_string(),
+    ]
+}
+
+pub fn build_peer_alias_args(alias: &str, peer_id: &str) -> Result<Vec<String>, String> {
+    let a = alias.trim().to_ascii_lowercase();
+    let p = peer_id.trim();
+    if a.is_empty()
+        || a.len() > 32
+        || a.starts_with('-')
+        || !a.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+    {
+        return Err("Invalid alias (use 1-32 lowercase letters, digits, '-' or '_')".to_string());
+    }
+    if p.is_empty() || p.starts_with('-') || p.len() > 160 {
+        return Err("Invalid peer_id".to_string());
+    }
+    Ok(vec![
+        "peer".to_string(),
+        "alias".to_string(),
+        "set".to_string(),
+        a,
+        p.to_string(),
+        "--json".to_string(),
+    ])
+}
+
+fn is_mesh_autostart_enabled_at(home: &std::path::Path) -> bool {
+    if cfg!(target_os = "macos") {
+        home.join("Library")
+            .join("LaunchAgents")
+            .join("cloud.hivra.mesh.plist")
+            .exists()
+    } else if cfg!(windows) {
+        home.join("AppData")
+            .join("Roaming")
+            .join("Microsoft")
+            .join("Windows")
+            .join("Start Menu")
+            .join("Programs")
+            .join("Startup")
+            .join("hivra-mesh.cmd")
+            .exists()
+    } else {
+        home.join(".config")
+            .join("systemd")
+            .join("user")
+            .join("hivra-mesh.service")
+            .exists()
+    }
+}
+
+fn user_home_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(std::path::PathBuf::from)
+}
+
+fn is_executable_candidate(path: &std::path::Path) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+pub fn find_hivra_cli_binary(home: Option<&std::path::Path>) -> Option<std::path::PathBuf> {
+    let bin_names: &[&str] = if cfg!(windows) {
+        &["hivra.cmd", "hivra.exe", "hivra"]
+    } else {
+        &["hivra"]
+    };
+
+    let mut dirs: Vec<std::path::PathBuf> = Vec::new();
+    if let Some(path_os) = std::env::var_os("PATH") {
+        dirs.extend(std::env::split_paths(&path_os));
+    }
+    if let Some(h) = home {
+        dirs.push(h.join(".local").join("bin"));
+        dirs.push(h.join(".hivra").join("bin"));
+    }
+    #[cfg(windows)]
+    {
+        if let Some(appdata) = std::env::var_os("APPDATA") {
+            dirs.push(std::path::PathBuf::from(appdata).join("npm"));
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        dirs.push(std::path::PathBuf::from("/opt/homebrew/bin"));
+        dirs.push(std::path::PathBuf::from("/usr/local/bin"));
+    }
+
+    for dir in dirs {
+        for name in bin_names {
+            let candidate = dir.join(name);
+            if is_executable_candidate(&candidate) {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+fn find_companion_in_common_paths(name: &str, home: Option<&std::path::Path>) -> Option<std::path::PathBuf> {
+    let mut dirs: Vec<std::path::PathBuf> = Vec::new();
+    if let Some(h) = home {
+        dirs.push(h.join(".local").join("bin"));
+        dirs.push(h.join(".hivra").join("bin"));
+    }
+    if let Some(path_os) = std::env::var_os("PATH") {
+        dirs.extend(std::env::split_paths(&path_os));
+    }
+    #[cfg(not(windows))]
+    {
+        dirs.push(std::path::PathBuf::from("/opt/homebrew/bin"));
+        dirs.push(std::path::PathBuf::from("/usr/local/bin"));
+    }
+    for dir in dirs {
+        let candidate = dir.join(name);
+        if is_executable_candidate(&candidate) {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn command_first_line(program: &str, args: &[&str]) -> Option<String> {
+    let out = silent_command(program).args(args).output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    text.lines().next().map(|l| l.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+fn detect_local_agents_fast(home: &std::path::Path) -> Vec<String> {
+    let mut found = Vec::new();
+    let checks: Vec<(&str, bool)> = vec![
+        ("Claude Code", home.join(".claude").exists() || home.join(".claude.json").exists()),
+        (
+            "Claude Desktop",
+            home.join("Library").join("Application Support").join("Claude").exists()
+                || home.join(".config").join("Claude").exists(),
+        ),
+        ("Codex", home.join(".codex").exists()),
+        ("Cursor", home.join(".cursor").exists()),
+        ("Windsurf", home.join(".codeium").join("windsurf").exists()),
+        ("Cline", home.join(".cline").exists()),
+        ("Zed", home.join(".config").join("zed").exists()),
+        ("Aider", home.join(".aider.conf.yml").exists()),
+        ("OpenCode", home.join(".config").join("opencode").exists()),
+        ("Gemini CLI", home.join(".gemini").exists()),
+        ("T3 Code", home.join(".t3").exists()),
+        ("Antigravity", home.join(".gemini").join("antigravity").exists()),
+    ];
+    for (name, present) in checks {
+        if present {
+            found.push(name.to_string());
+        }
+    }
+    found
+}
+
+fn is_shared_memory_enrolled_at(home: &std::path::Path) -> bool {
+    let config_dir = std::env::var_os("XDG_CONFIG_HOME")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| home.join(".config"));
+    let primary = config_dir.join("hivra").join("brain-link").join("config.json");
+    if primary.exists() {
+        return true;
+    }
+    #[cfg(windows)]
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        if std::path::PathBuf::from(appdata).join("hivra").join("brain-link").join("config.json").exists() {
+            return true;
+        }
+    }
+    false
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CliInstallStatus {
+    pub cli_installed: bool,
+    pub cli_path: Option<String>,
+    pub cli_version: Option<String>,
+    pub node_installed: bool,
+    pub node_version: Option<String>,
+    pub npm_installed: bool,
+    pub sessiond_installed: bool,
+    pub sessiond_path: Option<String>,
+    pub mesh_running: bool,
+    pub mesh_autostart_enabled: bool,
+    pub shared_memory_enrolled: bool,
+    pub detected_agents: Vec<String>,
+    pub features: FeatureFlags,
+    pub node_install_hint: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+struct CachedCliProbe {
+    cli_path: Option<String>,
+    cli_version: Option<String>,
+    node_version: Option<String>,
+    npm_installed: bool,
+    sessiond_path: Option<String>,
+}
+
+static CLI_PROBE_CACHE: OnceLock<Mutex<Option<(Instant, CachedCliProbe)>>> = OnceLock::new();
+const CLI_PROBE_CACHE_TTL: Duration = Duration::from_secs(15);
+
+pub fn invalidate_cli_probe_cache() {
+    let lock = CLI_PROBE_CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(mut guard) = lock.lock() {
+        *guard = None;
+    }
+}
+
+fn probe_cli_tools_cached(home: Option<&std::path::Path>) -> CachedCliProbe {
+    let lock = CLI_PROBE_CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = lock.lock() {
+        if let Some((at, ref cached)) = *guard {
+            if at.elapsed() < CLI_PROBE_CACHE_TTL {
+                return cached.clone();
+            }
+        }
+    }
+
+    let cli_bin = find_hivra_cli_binary(home);
+    let sessiond_name = if cfg!(windows) { "hivra-sessiond.exe" } else { "hivra-sessiond" };
+    let sessiond_bin = find_companion_in_common_paths(sessiond_name, home);
+    let cli_bin_str = cli_bin.as_ref().map(|p| p.to_string_lossy().to_string());
+    let npm_program = if cfg!(windows) { "npm.cmd" } else { "npm" };
+
+    // Run all 3 version probes in parallel so cold probe stays fast.
+    let (cli_version, node_version, npm_installed) = std::thread::scope(|s| {
+        let cli_handle = s.spawn(|| {
+            cli_bin_str
+                .as_deref()
+                .and_then(|p| command_first_line(p, &["--version"]))
+        });
+        let node_handle = s.spawn(|| command_first_line("node", &["--version"]));
+        let npm_handle = s.spawn(|| command_first_line(npm_program, &["--version"]).is_some());
+        (
+            cli_handle.join().ok().flatten(),
+            node_handle.join().ok().flatten(),
+            npm_handle.join().unwrap_or(false),
+        )
+    });
+
+    let probe = CachedCliProbe {
+        cli_path: cli_bin_str,
+        cli_version,
+        node_version,
+        npm_installed,
+        sessiond_path: sessiond_bin.map(|p| p.to_string_lossy().to_string()),
+    };
+    if let Ok(mut guard) = lock.lock() {
+        *guard = Some((Instant::now(), probe.clone()));
+    }
+    probe
+}
+
+pub fn detect_cli_install_status() -> CliInstallStatus {
+    let home = user_home_dir();
+    let tools = probe_cli_tools_cached(home.as_deref());
+    let cli_bin = tools.cli_path.clone();
+    let cli_version = tools.cli_version;
+    let node_version = tools.node_version;
+    let npm_installed = tools.npm_installed;
+    let sessiond_bin = tools.sessiond_path;
+
+    let mesh_running = resolve_local_mesh_socket_path()
+        .map(|sock| {
+            query_mesh_peers_unix(&sock).is_some()
+                || std::path::PathBuf::from(format!("{}.json", sock.to_string_lossy())).exists()
+        })
+        .unwrap_or(false);
+
+    let mesh_autostart_enabled = home
+        .as_deref()
+        .map(is_mesh_autostart_enabled_at)
+        .unwrap_or(false);
+    let shared_memory_enrolled = home
+        .as_deref()
+        .map(is_shared_memory_enrolled_at)
+        .unwrap_or(false);
+    let detected_agents = home
+        .as_deref()
+        .map(detect_local_agents_fast)
+        .unwrap_or_default();
+    let features = home
+        .as_deref()
+        .map(read_feature_flags_at)
+        .unwrap_or_default();
+
+    let node_install_hint = if node_version.is_none() || !npm_installed {
+        Some(if cfg!(target_os = "macos") {
+            "Install Node.js 20+ via https://nodejs.org or `brew install node`.".to_string()
+        } else if cfg!(windows) {
+            "Install Node.js 20+ via https://nodejs.org or `winget install OpenJS.NodeJS.LTS`.".to_string()
+        } else {
+            "Install Node.js 20+ via https://nodejs.org or your Linux package manager.".to_string()
+        })
+    } else {
+        None
+    };
+
+    CliInstallStatus {
+        cli_installed: cli_bin.is_some(),
+        cli_path: cli_bin,
+        cli_version,
+        node_installed: node_version.is_some(),
+        node_version,
+        npm_installed,
+        sessiond_installed: sessiond_bin.is_some(),
+        sessiond_path: sessiond_bin,
+        mesh_running,
+        mesh_autostart_enabled,
+        shared_memory_enrolled,
+        detected_agents,
+        features,
+        node_install_hint,
+    }
+}
+
+pub fn install_cli_shim_at(
+    bin_dir: &std::path::Path,
+    cli_entry: &std::path::Path,
+) -> Result<std::path::PathBuf, String> {
+    std::fs::create_dir_all(bin_dir).map_err(|e| e.to_string())?;
+    let entry_str = cli_entry.to_string_lossy();
+    #[cfg(windows)]
+    {
+        let shim = bin_dir.join("hivra.cmd");
+        let body = format!("@echo off\r\nnode \"{entry_str}\" %*\r\n");
+        std::fs::write(&shim, body).map_err(|e| e.to_string())?;
+        Ok(shim)
+    }
+    #[cfg(not(windows))]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let shim = bin_dir.join("hivra");
+        let body = format!("#!/bin/sh\n# Managed by Hivra CLI installer\nexec node \"{entry_str}\" \"$@\"\n");
+        std::fs::write(&shim, body).map_err(|e| e.to_string())?;
+        std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755))
+            .map_err(|e| e.to_string())?;
+        Ok(shim)
+    }
+}
+
+pub fn install_hivra_cli_one_click() -> serde_json::Value {
+    let home = user_home_dir();
+    if let Ok(local_entry) = std::env::var("HIVRA_CLI_LOCAL_BIN") {
+        let entry_path = std::path::PathBuf::from(local_entry.trim());
+        if entry_path.is_file() {
+            let bin_dir = home
+                .as_deref()
+                .map(|h| {
+                    if cfg!(windows) {
+                        h.join(".hivra").join("bin")
+                    } else {
+                        h.join(".local").join("bin")
+                    }
+                })
+                .unwrap_or_else(std::env::temp_dir);
+            return match install_cli_shim_at(&bin_dir, &entry_path) {
+                Ok(shim) => {
+                    invalidate_cli_probe_cache();
+                    serde_json::json!({
+                    "ok": true,
+                    "method": "local-shim",
+                    "message": format!("Installed Hivra CLI shim at {}", shim.display()),
+                    "shimPath": shim.to_string_lossy(),
+                    "status": detect_cli_install_status(),
+                })
+                }
+                Err(err) => serde_json::json!({
+                    "ok": false,
+                    "message": format!("Could not write CLI shim: {err}"),
+                    "status": detect_cli_install_status(),
+                }),
+            };
+        }
+    }
+
+    let before = detect_cli_install_status();
+    if !before.npm_installed {
+        return serde_json::json!({
+            "ok": false,
+            "needsNode": true,
+            "message": "Node.js / npm is required to install @hivra/cli.",
+            "installHint": before.node_install_hint,
+            "status": before,
+        });
+    }
+
+    let npm_program = if cfg!(windows) { "npm.cmd" } else { "npm" };
+    let output = silent_command(npm_program)
+        .args(["install", "-g", "@hivra/cli@latest"])
+        .output();
+
+    match output {
+        Ok(out) if out.status.success() => {
+            invalidate_cli_probe_cache();
+            let after = detect_cli_install_status();
+            serde_json::json!({
+                "ok": true,
+                "method": "npm-global",
+                "message": if let Some(ref p) = after.cli_path {
+                    format!("Installed @hivra/cli ({p}).")
+                } else {
+                    "Installed @hivra/cli globally via npm.".to_string()
+                },
+                "status": after,
+            })
+        }
+        Ok(out) => {
+            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            serde_json::json!({
+                "ok": false,
+                "message": if stderr.is_empty() {
+                    format!("npm install -g @hivra/cli exited with {}", out.status)
+                } else {
+                    stderr
+                },
+                "status": detect_cli_install_status(),
             })
         }
         Err(err) => serde_json::json!({
-            "status": "failed",
-            "exitCode": 1,
-            "stdout": "",
-            "stderr": err.to_string(),
+            "ok": false,
+            "message": format!("Failed to run npm: {err}"),
+            "status": before,
         }),
     }
+}
+
+pub fn run_hivra_cli_json(args: &[String]) -> Result<serde_json::Value, String> {
+    let home = user_home_dir();
+    let output = if let Some(bin) = find_hivra_cli_binary(home.as_deref()) {
+        silent_command(&bin).args(args).output()
+    } else {
+        let npx_bin = if cfg!(windows) { "npx.cmd" } else { "npx" };
+        let mut npx_args = vec!["-y".to_string(), "@hivra/cli".to_string()];
+        npx_args.extend(args.iter().cloned());
+        silent_command(npx_bin).args(&npx_args).output()
+    }
+    .map_err(|e| format!("Failed to invoke hivra CLI: {e}"))?;
+
+    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    if !output.status.success() {
+        return Err(if !stderr.is_empty() {
+            stderr
+        } else if !stdout.is_empty() {
+            stdout
+        } else {
+            format!("hivra CLI exited with status {}", output.status)
+        });
+    }
+    serde_json::from_str(&stdout)
+        .map_err(|e| format!("Invalid JSON from hivra CLI: {e}"))
 }
 
 #[cfg(test)]
@@ -1222,10 +2922,12 @@ mod tests {
             }
         });
 
-        let discovered = discover_lan_hosts_on(600, port, &["127.0.0.1"]);
+        let scan_started = Instant::now();
+        let discovered = discover_lan_hosts_on(1500, port, &["127.0.0.1"]);
         let _ = handle.join();
 
         assert_eq!(discovered.len(), 1);
+        assert!(scan_started.elapsed() < Duration::from_millis(900));
         assert_eq!(discovered[0].node_id, "node-rust-test");
         assert_eq!(discovered[0].name, "Old-Windows-Laptop");
         assert_eq!(discovered[0].pairing_hint, "AB**-**34");
@@ -1318,6 +3020,425 @@ mod tests {
         assert!(tmp.join(".agents").join("skills").join("hivra-hub").join("SKILL.md").exists());
         assert!(tmp.join(".hivra").join("cli.json").exists());
 
+        // Second run is idempotent and preserves existing servers cleanly.
+        let reinstalled = install_coding_agents_at(&tmp, "https://hivra.cloud", "hvu_test_secret_token").unwrap();
+        assert_eq!(reinstalled, installed);
+        let t3_json_after: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(t3_dir.join("mcp.json")).unwrap()
+        ).unwrap();
+        assert!(t3_json_after["mcpServers"]["other"].is_object());
+        assert_eq!(t3_json_after["mcpServers"]["hivra"]["command"], "npx");
+
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn poll_delay_accelerates_after_command_and_backs_off_on_errors() {
+        assert_eq!(next_poll_delay(0, true), Duration::from_millis(250));
+        assert_eq!(next_poll_delay(3, true), Duration::from_millis(250));
+        assert_eq!(next_poll_delay(0, false), Duration::from_secs(2));
+        assert_eq!(next_poll_delay(1, false), Duration::from_secs(4));
+        assert_eq!(next_poll_delay(2, false), Duration::from_secs(8));
+        assert_eq!(next_poll_delay(3, false), Duration::from_secs(16));
+        assert_eq!(next_poll_delay(4, false), Duration::from_secs(30));
+        assert_eq!(next_poll_delay(10, false), Duration::from_secs(30));
+    }
+
+    #[test]
+    fn shell_with_timeout_completes_caps_output_and_enforces_timeout() {
+        let ok = run_shell_with_timeout("echo hello-hivra", Duration::from_secs(5));
+        assert_eq!(ok.status, "completed");
+        assert_eq!(ok.exit_code, 0);
+        assert!(ok.stdout.contains("hello-hivra"));
+
+        let slow_cmd = if cfg!(target_os = "windows") { "ping -n 20 127.0.0.1" } else { "sleep 15" };
+        let start = Instant::now();
+        let timed = run_shell_with_timeout(slow_cmd, Duration::from_millis(150));
+        assert_eq!(timed.status, "timed_out");
+        assert!(start.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn host_mode_responder_honors_lan_discoverable_and_stops_promptly() {
+        let manager = HostModeManager::new();
+        let status = manager.enable(Some("TestHost".into()), false).expect("enable host mode");
+        assert!(status.enabled);
+        let port = status.discovery_port;
+
+        let found_when_enabled = discover_lan_hosts_on(400, port, &["127.0.0.1"]);
+        assert_eq!(found_when_enabled.len(), 1);
+        assert_eq!(found_when_enabled[0].name, "TestHost");
+
+        let mut hidden = status.settings;
+        hidden.lan_discoverable = false;
+        manager.update_settings(hidden);
+        let found_when_hidden = discover_lan_hosts_on(250, port, &["127.0.0.1"]);
+        assert!(found_when_hidden.is_empty());
+
+        let stop_start = Instant::now();
+        let stopped = manager.disable();
+        assert!(!stopped.enabled);
+        assert!(stop_start.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn native_memory_detection_and_cached_capabilities_are_fast() {
+        let mem = detect_system_memory_gb();
+        assert!(mem >= 1);
+        let first = collect_capabilities_cached(true);
+        assert!(first.cpu_cores >= 1);
+        assert_eq!(first.memory_gb, mem);
+        let started = Instant::now();
+        let second = collect_capabilities_cached(false);
+        assert!(started.elapsed() < Duration::from_millis(5), "cached capability read took {:?}", started.elapsed());
+        assert_eq!(second.memory_gb, first.memory_gb);
+        assert!(!second.lid_closed_awake);
+    }
+
+    #[test]
+    fn lan_discovery_exits_early_after_beacon_quiet_grace() {
+        let responder = UdpSocket::bind("127.0.0.1:0").expect("bind responder");
+        let port = responder.local_addr().unwrap().port();
+        responder.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+
+        let handle = thread::spawn(move || {
+            let mut buf = [0u8; 2048];
+            if let Ok((len, sender)) = responder.recv_from(&mut buf) {
+                let probe: DiscoverProbe = serde_json::from_slice(&buf[..len]).unwrap();
+                let beacon = HostBeacon {
+                    protocol: HIVRA_LAN_PROTOCOL.to_string(),
+                    kind: "host-beacon".to_string(),
+                    nonce: probe.nonce,
+                    node_id: "node-fast-test".to_string(),
+                    name: "Fast-Host".to_string(),
+                    hostname: "fast-host".to_string(),
+                    platform: "linux".to_string(),
+                    arch: "x86_64".to_string(),
+                    daemon_port: DEFAULT_DAEMON_PORT,
+                    ssh_port: 22,
+                    lan_addresses: vec!["127.0.0.1".to_string()],
+                    pairing_hint: "FA**-**ST".to_string(),
+                    capabilities: HostCapabilities {
+                        cpu_cores: 4,
+                        memory_gb: 8,
+                        docker_available: false,
+                        wsl_available: false,
+                        lid_closed_awake: true,
+                    },
+                };
+                let bytes = serde_json::to_vec(&beacon).unwrap();
+                let _ = responder.send_to(&bytes, sender);
+            }
+        });
+
+        let started = Instant::now();
+        let discovered = discover_lan_hosts_on(2_500, port, &["127.0.0.1"]);
+        let elapsed = started.elapsed();
+        let _ = handle.join();
+
+        assert_eq!(discovered.len(), 1);
+        assert!(elapsed < Duration::from_millis(900), "expected early exit, took {elapsed:?}");
+    }
+
+    #[test]
+    fn unified_setup_and_move_arg_builders_validate_inputs() {
+        let no_mcp = build_unified_setup_args("workspace-coop", false, true).unwrap();
+        assert!(no_mcp.contains(&"--no-mcp".to_string()));
+        assert!(no_mcp.contains(&"--accept-memory-consent".to_string()));
+        assert!(build_unified_setup_args("root-admin", true, false).is_err());
+
+        let move_args = build_agent_move_args("cloud", "delegate", Some("comp-1"), Some("/tmp/repo")).unwrap();
+        assert_eq!(move_args[0], "move");
+        assert_eq!(move_args[1], "cloud");
+        assert!(move_args.contains(&"delegate".to_string()));
+        assert!(build_agent_move_args("mars", "transfer", None, None).is_err());
+        assert!(build_agent_move_args("cloud", "transfer", Some("--evil"), None).is_err());
+
+        let send_args = build_peer_send_args("local:codex:app", "sync check").unwrap();
+        assert_eq!(send_args[0], "peer");
+        assert_eq!(send_args[1], "send");
+        assert!(build_peer_send_args("--evil", "hi").is_err());
+        assert!(build_peer_send_args("local:codex:app", "   ").is_err());
+    }
+
+    #[test]
+    fn fast_local_moves_reader_parses_and_sorts_newest_first() {
+        let dir = std::env::temp_dir().join(format!("hivra-moves-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("m1.json"),
+            r#"{"move_id":"m1","updated_at":"2026-12-04T10:00:00Z","state":"active"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("m2.json"),
+            r#"{"move_id":"m2","updated_at":"2026-12-04T12:00:00Z","state":"active"}"#,
+        )
+        .unwrap();
+        let moves = read_local_moves_from_dir(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(moves.len(), 2);
+        assert_eq!(moves[0].get("move_id").and_then(|v| v.as_str()), Some("m2"));
+    }
+
+    #[test]
+    fn feature_flags_round_trip_and_validation() {
+        let dir = std::env::temp_dir().join(format!("hivra-feat-test-{}", rand::thread_rng().gen::<u64>()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let defaults = read_feature_flags_at(&dir);
+        assert!(defaults.shared_memory);
+        assert!(defaults.agent_mesh);
+        assert!(!defaults.host_mode);
+
+        let mut updated = defaults.clone();
+        assert_eq!(set_feature_flag_in_struct(&mut updated, "mcp", false).unwrap(), "mcp-server");
+        assert_eq!(set_feature_flag_in_struct(&mut updated, "host-mode", true).unwrap(), "host-mode");
+        assert!(set_feature_flag_in_struct(&mut updated, "not-a-feature", true).is_err());
+
+        write_feature_flags_at(&dir, &updated).unwrap();
+        let reloaded = read_feature_flags_at(&dir);
+        assert!(!reloaded.mcp_server);
+        assert!(reloaded.host_mode);
+        assert!(reloaded.shared_memory);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cli_shim_installer_creates_executable_wrapper() {
+        let dir = std::env::temp_dir().join(format!("hivra-shim-test-{}", rand::thread_rng().gen::<u64>()));
+        let bin_dir = dir.join("bin");
+        let fake_entry = dir.join("hivra.mjs");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&fake_entry, "#!/usr/bin/env node\n").unwrap();
+
+        let shim = install_cli_shim_at(&bin_dir, &fake_entry).unwrap();
+        assert!(shim.exists());
+        let body = std::fs::read_to_string(&shim).unwrap();
+        assert!(body.contains("hivra.mjs"));
+        assert!(is_executable_candidate(&shim));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn feature_toggle_and_broadcast_arg_builders_validate_inputs() {
+        let en = build_feature_toggle_args("memory", true).unwrap();
+        assert_eq!(en, vec!["features", "enable", "shared-memory", "--json"]);
+        let dis = build_feature_toggle_args("peer-wake", false).unwrap();
+        assert_eq!(dis, vec!["features", "disable", "peer-wake", "--json"]);
+        assert!(build_feature_toggle_args("--evil", true).is_err());
+
+        let bc = build_peer_broadcast_args("Syncing main branch").unwrap();
+        assert_eq!(bc, vec!["peer", "broadcast", "Syncing main branch", "--json"]);
+        assert!(build_peer_broadcast_args("   ").is_err());
+    }
+
+    #[test]
+    fn cli_probe_cache_is_fast_and_invalidates_cleanly() {
+        invalidate_cli_probe_cache();
+        let _first = detect_cli_install_status();
+        let started = Instant::now();
+        let second = detect_cli_install_status();
+        assert!(
+            started.elapsed() < Duration::from_millis(50),
+            "cached detect_cli_install_status took {:?}",
+            started.elapsed()
+        );
+        assert_eq!(second.features.shared_memory, read_feature_flags_at(&user_home_dir().unwrap_or_else(std::env::temp_dir)).shared_memory);
+        invalidate_cli_probe_cache();
+    }
+
+    #[test]
+    fn mesh_autostart_and_alias_arg_builders_validate_inputs() {
+        assert_eq!(
+            build_mesh_autostart_args(true),
+            vec!["mesh", "autostart", "enable", "--json"]
+        );
+        assert_eq!(
+            build_mesh_autostart_args(false),
+            vec!["mesh", "autostart", "disable", "--json"]
+        );
+        let ok_alias = build_peer_alias_args("Reviewer", "cloud:codex:box-1").unwrap();
+        assert_eq!(
+            ok_alias,
+            vec!["peer", "alias", "set", "reviewer", "cloud:codex:box-1", "--json"]
+        );
+        assert!(build_peer_alias_args("--evil", "cloud:codex:box-1").is_err());
+        assert!(build_peer_alias_args("bad alias!", "cloud:codex:box-1").is_err());
+        assert!(build_peer_alias_args("ok", "--evil").is_err());
+    }
+
+    #[test]
+    fn fast_capabilities_hit_returns_immediately_after_warm() {
+        let warm = collect_capabilities_cached(true);
+        let started = Instant::now();
+        let fast = try_collect_capabilities_fast(false).expect("fast cache hit");
+        assert!(started.elapsed() < Duration::from_millis(1));
+        assert_eq!(fast.cpu_cores, warm.cpu_cores);
+        assert_eq!(fast.memory_gb, warm.memory_gb);
+        assert!(!fast.lid_closed_awake);
+    }
+
+    #[test]
+    fn encode_jpeg_data_url_matches_standard_base64_with_prefix() {
+        let sample = b"\xff\xd8\xff\xe0hivra-jpeg-bytes";
+        let expected = format!("data:image/jpeg;base64,{}", BASE64.encode(sample));
+        assert_eq!(encode_jpeg_data_url(sample), expected);
+    }
+
+    #[test]
+    fn adaptive_wait_step_ramps_and_clamps_to_remaining() {
+        let long = Duration::from_secs(10);
+        assert_eq!(adaptive_wait_step(Duration::from_millis(1), long), Duration::from_millis(2));
+        assert_eq!(adaptive_wait_step(Duration::from_millis(2), long), Duration::from_millis(4));
+        assert_eq!(adaptive_wait_step(Duration::from_millis(4), long), Duration::from_millis(8));
+        assert_eq!(adaptive_wait_step(Duration::from_millis(8), long), Duration::from_millis(15));
+        assert_eq!(adaptive_wait_step(Duration::from_millis(15), long), Duration::from_millis(25));
+        assert_eq!(adaptive_wait_step(Duration::from_millis(25), long), Duration::from_millis(25));
+        assert_eq!(adaptive_wait_step(Duration::from_millis(8), Duration::from_millis(5)), Duration::from_millis(5));
+    }
+
+    #[test]
+    fn encode_hex_bytes_formats_lowercase_hex() {
+        assert_eq!(encode_hex_bytes(&[0x00, 0x0a, 0x7f, 0xff]), "000a7fff");
+    }
+
+    #[test]
+    fn poll_envelope_parses_wrapped_and_flat_payloads() {
+        let wrapped: PollEnvelope = serde_json::from_str(
+            r#"{"data":{"settings":{"allowRemoteCommands":false},"command":{"id":"cmd-1","kind":"shell","command":"ls","timeoutSeconds":30}}}"#,
+        )
+        .unwrap();
+        let (ws, wc) = wrapped.into_parts();
+        assert!(!ws.unwrap().allow_remote_commands);
+        let cmd = wc.unwrap();
+        assert_eq!(cmd.id, "cmd-1");
+        assert_eq!(cmd.kind, "shell");
+        assert_eq!(cmd.command, "ls");
+        assert_eq!(cmd.timeout_seconds, Some(30));
+
+        let flat: PollEnvelope = serde_json::from_str(
+            r#"{"command":{"id":"cmd-2","command":"pwd"}}"#,
+        )
+        .unwrap();
+        let (fs, fc) = flat.into_parts();
+        assert!(fs.is_none());
+        let cmd2 = fc.unwrap();
+        assert_eq!(cmd2.id, "cmd-2");
+        assert_eq!(cmd2.kind, "shell");
+    }
+
+    #[test]
+    fn command_result_serializes_expected_camel_case_contract() {
+        let res = CommandResult {
+            status: "completed",
+            exit_code: 0,
+            stdout: "ok".into(),
+            stderr: String::new(),
+            result_json: None,
+        };
+        let v = serde_json::to_value(&res).unwrap();
+        assert_eq!(v["status"], "completed");
+        assert_eq!(v["exitCode"], 0);
+        assert!(v.get("resultJson").is_none());
+
+        let shot = CommandResult {
+            status: "completed",
+            exit_code: 0,
+            stdout: String::new(),
+            stderr: String::new(),
+            result_json: Some(ScreenshotResultJson {
+                image_data_url: "data:image/jpeg;base64,AA==".into(),
+                bytes: 1,
+            }),
+        };
+        let sv = serde_json::to_value(&shot).unwrap();
+        assert_eq!(sv["resultJson"]["imageDataUrl"], "data:image/jpeg;base64,AA==");
+        assert_eq!(sv["resultJson"]["bytes"], 1);
+    }
+
+    #[test]
+    fn poll_delay_with_idle_steps_to_five_seconds_when_idle() {
+        assert_eq!(next_poll_delay_with_idle(0, true, Duration::from_secs(120)), Duration::from_millis(250));
+        assert_eq!(next_poll_delay_with_idle(0, false, Duration::from_secs(10)), Duration::from_secs(2));
+        assert_eq!(next_poll_delay_with_idle(0, false, Duration::from_secs(60)), Duration::from_secs(5));
+        assert_eq!(next_poll_delay_with_idle(2, false, Duration::from_secs(120)), Duration::from_secs(8));
+    }
+
+    #[test]
+    fn bytes_to_capped_utf8_zero_copy_and_truncates_safely() {
+        let ascii = b"hello world".to_vec();
+        assert_eq!(bytes_to_capped_utf8(ascii, 64), "hello world");
+
+        let long = "🚀".repeat(20).into_bytes();
+        assert_eq!(bytes_to_capped_utf8(long, 5), "🚀🚀🚀🚀🚀");
+
+        let invalid = vec![0xff, b'a', b'b'];
+        assert_eq!(bytes_to_capped_utf8(invalid, 10), "�ab");
+    }
+
+    #[test]
+    fn token_and_claim_envelopes_parse_wrapped_and_flat_responses() {
+        let wrapped_cli: CliTokenEnvelope =
+            serde_json::from_str(r#"{"data":{"token":"hvu_abc"}}"#).unwrap();
+        assert_eq!(wrapped_cli.into_token().as_deref(), Some("hvu_abc"));
+        let flat_cli: CliTokenEnvelope =
+            serde_json::from_str(r#"{"token":"hvu_xyz"}"#).unwrap();
+        assert_eq!(flat_cli.into_token().as_deref(), Some("hvu_xyz"));
+
+        let wrapped_claim: ClaimTokenEnvelope =
+            serde_json::from_str(r#"{"data":{"heartbeatToken":"hvn_123"}}"#).unwrap();
+        assert_eq!(wrapped_claim.into_heartbeat_token().as_deref(), Some("hvn_123"));
+        let bad_claim: ClaimTokenEnvelope =
+            serde_json::from_str(r#"{"heartbeatToken":"invalid"}"#).unwrap();
+        assert_eq!(bad_claim.into_heartbeat_token(), None);
+    }
+
+    #[test]
+    fn parse_windows_base64_capture_line_extracts_exact_bytes_and_data_url() {
+        let parsed = parse_windows_base64_capture_line("1234:AQIDBA==\r\n").expect("valid line");
+        assert_eq!(parsed.0, 1234);
+        assert_eq!(parsed.1, "data:image/jpeg;base64,AQIDBA==");
+        assert_eq!(parse_windows_base64_capture_line("0:AQID"), None);
+        assert_eq!(parse_windows_base64_capture_line("bad"), None);
+    }
+
+    #[test]
+    fn linux_capture_tool_order_prefers_piped_tools_per_display_server() {
+        assert_eq!(
+            linux_capture_tool_order(true),
+            &[
+                LinuxCaptureTool::Grim,
+                LinuxCaptureTool::Maim,
+                LinuxCaptureTool::Import,
+                LinuxCaptureTool::Scrot,
+            ]
+        );
+        assert_eq!(
+            linux_capture_tool_order(false),
+            &[
+                LinuxCaptureTool::Maim,
+                LinuxCaptureTool::Import,
+                LinuxCaptureTool::Scrot,
+                LinuxCaptureTool::Grim,
+            ]
+        );
+    }
+
+    #[test]
+    fn parse_windows_worker_response_handles_success_and_error_lines() {
+        let ok = parse_windows_worker_response("42:AQID\r\n").expect("valid worker response");
+        assert_eq!(ok.0, 42);
+        assert_eq!(ok.1, "data:image/jpeg;base64,AQID");
+
+        let err = parse_windows_worker_response("ERR:Access denied\r\n").unwrap_err();
+        assert_eq!(err, "Access denied");
+
+        assert!(parse_windows_worker_response("ERR:\n").is_err());
+        assert!(parse_windows_worker_response("malformed").is_err());
     }
 }

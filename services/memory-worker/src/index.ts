@@ -519,6 +519,7 @@ export class MemoryStore extends DurableObject<Env> {
         embedTexts.push(cleaned[i].text);
       }
 
+      this.settle();
       const rawVectors = embedTexts.length > 0 ? await embed(this.env, embedTexts) : [];
       const vectorByIndex = new Map<number, number[]>();
       if (rawVectors && embedTexts.length > 0) {
@@ -639,7 +640,8 @@ export class MemoryStore extends DurableObject<Env> {
           this.settle();
         });
       } catch (txErr) {
-        // Transaction rolled back: drop in-memory vector cache so it reloads from SQLite.
+        this.tally = {};
+        this.pending = { read: 0, written: 0 };
         this.vecLoaded = false;
         this.vecByProject.clear();
         this.projectByVecId.clear();
@@ -888,6 +890,7 @@ export class MemoryStore extends DurableObject<Env> {
         hits.forEach((hit, rank) => bump(hit.id, rank, 1));
       }
 
+      this.settle();
       const vectors = await embed(this.env, [query]);
       if (vectors) {
         this.count('embed_tokens', tokens(query));
@@ -1007,6 +1010,8 @@ export class MemoryStore extends DurableObject<Env> {
           this.settle();
         });
       } catch (txErr) {
+        this.tally = {};
+        this.pending = { read: 0, written: 0 };
         this.vecLoaded = false;
         this.vecByProject.clear();
         this.projectByVecId.clear();

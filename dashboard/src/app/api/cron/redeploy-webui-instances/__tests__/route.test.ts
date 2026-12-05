@@ -553,7 +553,7 @@ describe("GET /api/cron/redeploy-webui-instances (scheduled fleet sweep)", () =>
         'and(lifecycle_state.eq.failed,lifecycle_substate.in.("live_update_failed_vm_reached","live_update_failed_vm_maybe_reached")),'
     );
     expect(orArg).toMatch(
-      /and\(status\.eq\.redeploying,lifecycle_substate\.in\.\("live_update_failed_vm_reached","live_update_failed_vm_maybe_reached"\),last_lifecycle_transition_at\.lt\."\d{4}-\d{2}-\d{2}T[^"]+"\)$/,
+      /and\(status\.eq\.redeploying,lifecycle_substate\.in\.\("live_update_failed_vm_reached","live_update_failed_vm_maybe_reached","redeploy_dispatching"\),last_lifecycle_transition_at\.lt\."\d{4}-\d{2}-\d{2}T[^"]+"\)$/,
     );
     expect(LIFECYCLE_CHECK_STATES).toContain("active");
     // ...and the deny-list is what keeps that arm from redeploying a destroyed
@@ -589,6 +589,37 @@ describe("GET /api/cron/redeploy-webui-instances (scheduled fleet sweep)", () =>
     for (const call of mockedApplyLiveUpdate.mock.calls) {
       expect(call[4]).toEqual({ initiator: FLEET_SYNC, imageIntent: "release" });
     }
+  });
+
+  it("recovers stale redeploy_dispatching rows in the eligibility predicate while bounding by takeover age", async () => {
+    const query = fleetSelectQuery([
+      {
+        id: "inst-stale-dispatch",
+        user_id: "user-stale",
+        name: "Stale Dispatch",
+        status: "redeploying",
+        lifecycle_state: "provisioning",
+        lifecycle_substate: "redeploy_dispatching",
+        backend: "webui",
+        provider: "openrouter",
+        hetzner_server_id: 303,
+        api_key_encrypted: "key-stale",
+      },
+    ]);
+    mockedSupabaseAdmin.from.mockReturnValue(query);
+
+    const response = await GET(getRequest());
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body.data.launched).toBe(1);
+    const orArg = String(query.orMock.mock.calls[0][0]);
+    expect(orArg).toContain('"redeploy_dispatching"');
+    expect(orArg).toMatch(
+      /and\(status\.eq\.redeploying,lifecycle_substate\.in\.\([^)]*"redeploy_dispatching"[^)]*\),last_lifecycle_transition_at\.lt\."[^"]+"\)/,
+    );
+    expect(mockedApplyLiveUpdate).toHaveBeenCalledTimes(1);
+    expect(mockedApplyLiveUpdate.mock.calls[0][0].id).toBe("inst-stale-dispatch");
   });
 
   it("admits a failed row only when its last update reached — or may have reached — the guest", async () => {

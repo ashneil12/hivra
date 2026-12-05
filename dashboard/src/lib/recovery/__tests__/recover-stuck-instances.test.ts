@@ -33,6 +33,14 @@ jest.mock("@/lib/crypto", () => ({
 jest.mock("@/lib/recovery/soul-seed-reconcile", () => ({
   reconcileSoulSeedAfterReady: jest.fn().mockResolvedValue(null),
 }));
+const mockApplyRestoreRouting = jest.fn().mockResolvedValue({
+  hostCaddy: { ok: true },
+  oldHostCaddyCleanup: { ok: true },
+  cloudflareDns: { ok: true, outcome: "updated" },
+});
+jest.mock("@/lib/services/cold-storage-restore-routing", () => ({
+  applyRestoreRouting: (...args: unknown[]) => mockApplyRestoreRouting(...args),
+}));
 
 import { reconcileSoulSeedAfterReady } from "@/lib/recovery/soul-seed-reconcile";
 
@@ -625,5 +633,36 @@ describe("runRecoverStuckRestoringSweep", () => {
 
     expect(summary.candidates).toBe(0);
     expect(mockedProbe).not.toHaveBeenCalled();
+  });
+
+  it("A4-1: idempotently re-applies restore routing on 502/503/DNS probe errors and promotes once healthy", async () => {
+    const { updatePatches } = mockRestoringSelect([
+      buildRestoringRow({
+        gateway_url: "https://restored-box.agents.hermesos.cloud",
+        proxmox_node: "fixturenode7",
+        ipv4_address: "10.250.20.78",
+      }),
+    ]);
+    mockedProbe
+      .mockResolvedValueOnce({
+        response: { ok: false, status: 502, text: async () => "" },
+        url: "https://restored-box.agents.hermesos.cloud/health",
+      })
+      .mockResolvedValueOnce({
+        response: { ok: true, status: 200, text: async () => "" },
+        url: "https://restored-box.agents.hermesos.cloud/health",
+      });
+
+    const summary = await runRecoverStuckRestoringSweep();
+
+    expect(mockApplyRestoreRouting).toHaveBeenCalledWith({
+      instanceId: expect.any(String),
+      gatewayHost: "restored-box.agents.hermesos.cloud",
+      newPrivateIp: "10.250.20.78",
+      newHostSlug: "fixturenode7",
+      oldHostSlug: null,
+    });
+    expect(summary.recovered).toBe(1);
+    expect(updatePatches).toHaveLength(1);
   });
 });

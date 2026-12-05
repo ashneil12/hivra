@@ -1,9 +1,17 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Bell, Check, Play, Plus, Sparkles, Trash2 } from "lucide-react";
 
 import type { useWebPushNotifications } from "@/lib/pwa/web-push-client";
+import {
+  CHANNEL_LABELS,
+  OUTCOME_LABELS,
+  formatRelativeTime,
+  outcomeToneClass,
+  toSafeIso,
+} from "./checkins-format";
+import { LiteAgentWatchesSection, type WatchControls } from "./LiteAgentWatchesSection";
 import {
   CHECKIN_PRESETS,
   liteApi,
@@ -14,19 +22,11 @@ import {
 } from "./types";
 import styles from "./LiteAgentApp.module.css";
 
-const CHANNEL_LABELS: Record<ScheduleChannel, string> = {
-  web: "Web chat",
-  push: "App & browser alert",
-  telegram: "Telegram",
-  whatsapp: "WhatsApp",
-  discord: "Discord",
-  webhook: "Webhook",
-};
-
 export function LiteAgentCheckinsPanel({
   agent,
   schedules,
   scheduleUsage,
+  watchControls,
   busy,
   push,
   highlightedScheduleId,
@@ -34,7 +34,6 @@ export function LiteAgentCheckinsPanel({
   onHighlightSchedule,
   onPatch,
   onRun,
-  onCreateSchedule,
   onSchedulesChanged,
   onRefreshAgent,
   onFeedback,
@@ -42,6 +41,7 @@ export function LiteAgentCheckinsPanel({
   agent: Agent;
   schedules: ScheduleItem[];
   scheduleUsage: { usedToday: number; dailyLimit: number };
+  watchControls: WatchControls;
   busy: boolean;
   push: ReturnType<typeof useWebPushNotifications>;
   highlightedScheduleId: string | null;
@@ -49,17 +49,34 @@ export function LiteAgentCheckinsPanel({
   onHighlightSchedule: (id: string) => void;
   onPatch: (body: Record<string, unknown>, done: string) => Promise<boolean>;
   onRun: (work: () => Promise<string | void>, fallbackDone: string) => Promise<boolean>;
-  onCreateSchedule: (title: string, prompt: string, intervalMinutes: number, channel: ScheduleChannel) => Promise<boolean>;
   onSchedulesChanged: () => Promise<void>;
   onRefreshAgent?: () => Promise<void>;
   onFeedback: (msg: { text: string; isError: boolean }) => void;
 }) {
+  const formId = useId();
   const [schedTitle, setSchedTitle] = useState("");
   const [schedPrompt, setSchedPrompt] = useState("");
   const [schedInterval, setSchedInterval] = useState(1440);
   const [schedChannel, setSchedChannel] = useState<ScheduleChannel>("web");
   const [confirmDeleteScheduleId, setConfirmDeleteScheduleId] = useState<string | null>(null);
+
   const proactiveRadioRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const proactiveStatus = agent.proactiveStatus;
+
+  const createSchedule = (title: string, prompt: string, intervalMinutes: number, channel: ScheduleChannel) =>
+    onRun(async () => {
+      const created = await liteApi<{ schedule?: ScheduleItem }>("POST", `/agents/${agent.id}/schedules`, {
+        title,
+        prompt,
+        intervalMinutes,
+        channel,
+        ...(watchControls.currentSessionId ? { originSessionId: watchControls.currentSessionId } : {}),
+      });
+      await onSchedulesChanged();
+      if (created.schedule?.id) {
+        onHighlightSchedule(created.schedule.id);
+      }
+    }, `Added "${title}".`);
 
   const findExistingScheduleByTitle = (title: string) => {
     const normalized = title.trim().toLowerCase();
@@ -94,10 +111,10 @@ export function LiteAgentCheckinsPanel({
               void onPatch(
                 { proactiveMode: nextMode },
                 nextMode === "on"
-                  ? `${agent.name} will check in proactively when something is genuinely useful.`
+                  ? `${agent.name} will check quietly and only speak when it can save you work.`
                   : nextMode === "quiet"
-                    ? "Quiet mode on — only your explicit check-ins will run."
-                    : "Proactive nudges turned off.",
+                    ? "Quiet mode on — only your explicit watches and check-ins will run."
+                    : "Proactive nudges turned off — in-flight checks will not deliver.",
               );
             return (
               <button
@@ -111,18 +128,27 @@ export function LiteAgentCheckinsPanel({
                 tabIndex={active ? 0 : -1}
                 data-selected={active ? "true" : "false"}
                 className={styles.modelSourceTab}
-                disabled={busy}
+                aria-disabled={busy || undefined}
                 onKeyDown={(e) => {
-                  let delta = 0;
-                  if (e.key === "ArrowRight" || e.key === "ArrowDown") delta = 1;
-                  else if (e.key === "ArrowLeft" || e.key === "ArrowUp") delta = -1;
-                  else return;
+                  let nextIdx: number | null = null;
+                  if (e.key === "ArrowRight" || e.key === "ArrowDown") {
+                    nextIdx = (idx + 1) % all.length;
+                  } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
+                    nextIdx = (idx - 1 + all.length) % all.length;
+                  } else if (e.key === "Home") {
+                    nextIdx = 0;
+                  } else if (e.key === "End") {
+                    nextIdx = all.length - 1;
+                  } else {
+                    return;
+                  }
                   e.preventDefault();
-                  const nextIdx = (idx + delta + all.length) % all.length;
                   proactiveRadioRefs.current[nextIdx]?.focus();
-                  selectMode(all[nextIdx][0]);
+                  if (!busy) selectMode(all[nextIdx][0]);
                 }}
-                onClick={() => selectMode(mode)}
+                onClick={() => {
+                  if (!busy) selectMode(mode);
+                }}
               >
                 {label}
               </button>
@@ -130,9 +156,45 @@ export function LiteAgentCheckinsPanel({
           })}
         </div>
         <p className={styles.detailHint}>
-          When on, {agent.name} can wake up occasionally to follow up on your goals or surface something timely — backs off if you&apos;re busy and stops immediately if you say &ldquo;leave me alone.&rdquo;
+          Checks quietly when you&apos;re away and stays silent unless it can save you work. Switching Off stops delivery even mid-check.
         </p>
+        {proactiveStatus?.lastCheckedAt && Number.isFinite(proactiveStatus.lastCheckedAt) && (
+          <div className={styles.watchAuditBox}>
+            <div className={styles.watchAuditTop}>
+              <span className={styles.watchAuditMeta}>
+                Last checked{" "}
+                <time dateTime={toSafeIso(proactiveStatus.lastCheckedAt)}>
+                  {formatRelativeTime(proactiveStatus.lastCheckedAt)}
+                </time>
+              </span>
+              {proactiveStatus.lastOutcome && (
+                <span className={outcomeToneClass(proactiveStatus.lastOutcome)}>
+                  {OUTCOME_LABELS[proactiveStatus.lastOutcome]}
+                </span>
+              )}
+            </div>
+            {proactiveStatus.lastOutcomeReason && (
+              <p className={styles.watchAuditReason}>{proactiveStatus.lastOutcomeReason}</p>
+            )}
+            {proactiveStatus.lastPingedAt && Number.isFinite(proactiveStatus.lastPingedAt) && proactiveStatus.lastPingReason && proactiveStatus.lastOutcome !== "pinged" && (
+              <p className={styles.watchPingReasonLine}>
+                <strong>Why I last pinged</strong>{" "}
+                (<time dateTime={toSafeIso(proactiveStatus.lastPingedAt)}>
+                  {formatRelativeTime(proactiveStatus.lastPingedAt)}
+                </time>): {proactiveStatus.lastPingReason}
+              </p>
+            )}
+          </div>
+        )}
       </section>
+
+      <LiteAgentWatchesSection
+        agent={agent}
+        controls={watchControls}
+        busy={busy}
+        onRun={onRun}
+        onRefreshAgent={onRefreshAgent}
+      />
 
       <section className={styles.detailSection}>
         <div className={styles.pushBanner}>
@@ -142,12 +204,12 @@ export function LiteAgentCheckinsPanel({
             </strong>
             <span className={styles.detailHint}>
               {push.status === "subscribed"
-                ? "Lock-screen alerts are active on this device for check-ins set to App & browser alert."
+                ? "Lock-screen alerts are active on this device for watches and check-ins set to App & browser alert."
                 : push.status === "needs-ios-install"
                   ? "On iPhone/iPad: tap Share → Add to Home Screen, open Hivra from your Home Screen, then turn on alerts."
                   : push.status === "denied"
                     ? "Notifications are blocked in your browser settings. Re-enable them for Hivra and refresh."
-                    : "Get a push notification on your phone or browser whenever a reminder or check-in runs."}
+                    : "Get a push notification on your phone or browser whenever a watch or check-in has something worth pinging."}
             </span>
           </div>
           {(push.status === "ready" || push.status === "subscribed") && (
@@ -178,7 +240,7 @@ export function LiteAgentCheckinsPanel({
         </div>
 
         <p className={styles.detailHint}>
-          {agent.name} can reach out on a schedule so you don&apos;t have to remember to ask. ({scheduleUsage.usedToday} of {scheduleUsage.dailyLimit} used today)
+          Scheduled check-ins run on a timer and stay silent if there&apos;s nothing useful to report. ({scheduleUsage.usedToday} of {scheduleUsage.dailyLimit} used today)
         </p>
 
         <div className={styles.actionRow}>
@@ -197,7 +259,7 @@ export function LiteAgentCheckinsPanel({
                     return;
                   }
                   const defaultCh: ScheduleChannel = push.status === "subscribed" ? "push" : "web";
-                  void onCreateSchedule(preset.title, preset.prompt, preset.intervalMinutes, defaultCh);
+                  void createSchedule(preset.title, preset.prompt, preset.intervalMinutes, defaultCh);
                 }}
               >
                 {existing ? <Check size={12} aria-hidden="true" /> : <Plus size={12} aria-hidden="true" />}
@@ -225,6 +287,32 @@ export function LiteAgentCheckinsPanel({
                       Every {s.intervalMinutes >= 60 ? `${Math.round(s.intervalMinutes / 60)}h` : `${s.intervalMinutes}m`} · {CHANNEL_LABELS[s.channel] ?? s.channel}
                     </span>
                   </div>
+                  {(s.lastRunAt || s.lastOutcome) && (
+                    <div className={styles.watchAuditBox}>
+                      <div className={styles.watchAuditTop}>
+                        <span className={styles.watchAuditMeta}>
+                          {s.lastRunAt && Number.isFinite(s.lastRunAt) ? (
+                            <>
+                              Last checked{" "}
+                              <time dateTime={toSafeIso(s.lastRunAt)}>
+                                {formatRelativeTime(s.lastRunAt)}
+                              </time>
+                            </>
+                          ) : (
+                            "Checked"
+                          )}
+                        </span>
+                        {s.lastOutcome && (
+                          <span className={outcomeToneClass(s.lastOutcome)}>
+                            {OUTCOME_LABELS[s.lastOutcome]}
+                          </span>
+                        )}
+                      </div>
+                      {s.lastOutcomeReason && (
+                        <p className={styles.watchAuditReason}>{s.lastOutcomeReason}</p>
+                      )}
+                    </div>
+                  )}
                   {confirming ? (
                     <div className={styles.confirmInlineRow}>
                       <span className={styles.detailHint}>Remove &ldquo;{s.title}&rdquo;?</span>
@@ -258,20 +346,31 @@ export function LiteAgentCheckinsPanel({
                       <button
                         type="button"
                         className={styles.taskNeutralBtn}
+                        aria-label={`Run now: ${s.title}`}
                         disabled={busy}
                         onClick={() =>
                           void onRun(async () => {
-                            await liteApi("POST", `/agents/${agent.id}/schedules/${s.id}/run`, {});
+                            const res = await liteApi<{ silent?: boolean; reason?: string | null }>(
+                              "POST",
+                              `/agents/${agent.id}/schedules/${s.id}/run`,
+                              {},
+                            );
                             await onSchedulesChanged();
-                            if (onRefreshAgent) await onRefreshAgent().catch(() => {});
+                            if (!res.silent && onRefreshAgent) await onRefreshAgent().catch(() => {});
+                            if (res.silent) {
+                              return res.reason
+                                ? `${s.title}: quiet (${res.reason})`
+                                : `${s.title}: quiet — nothing worth pinging.`;
+                            }
                           }, `Ran ${s.title}.`)
                         }
                       >
-                        <Play size={11} /> Run now
+                        <Play size={11} aria-hidden="true" /> Run now
                       </button>
                       <button
                         type="button"
                         className={styles.taskNeutralBtn}
+                        aria-label={`${s.enabled ? "Pause" : "Resume"} ${s.title}`}
                         disabled={busy}
                         onClick={() =>
                           void onRun(async () => {
@@ -289,7 +388,7 @@ export function LiteAgentCheckinsPanel({
                         disabled={busy}
                         onClick={() => setConfirmDeleteScheduleId(s.id)}
                       >
-                        <Trash2 size={13} />
+                        <Trash2 size={13} aria-hidden="true" />
                       </button>
                     </div>
                   )}
@@ -302,14 +401,22 @@ export function LiteAgentCheckinsPanel({
 
       <section className={styles.detailSection}>
         <strong className={styles.detailSectionTitle}>Add a custom check-in</strong>
+        <label htmlFor={`${formId}-s-title`} className={styles.fieldLabel}>
+          Check-in title
+        </label>
         <input
+          id={`${formId}-s-title`}
           className={styles.input}
           value={schedTitle}
           onChange={(e) => setSchedTitle(e.target.value)}
           placeholder="Title (e.g. Friday review)"
           maxLength={80}
         />
+        <label htmlFor={`${formId}-s-prompt`} className={styles.fieldLabel}>
+          Check-in instructions
+        </label>
         <textarea
+          id={`${formId}-s-prompt`}
           className={styles.textarea}
           style={{ minHeight: 72 }}
           value={schedPrompt}
@@ -349,7 +456,7 @@ export function LiteAgentCheckinsPanel({
           className={styles.secondaryPill}
           disabled={busy || !schedTitle.trim() || !schedPrompt.trim()}
           onClick={async () => {
-            const ok = await onCreateSchedule(schedTitle.trim(), schedPrompt.trim(), schedInterval, schedChannel);
+            const ok = await createSchedule(schedTitle.trim(), schedPrompt.trim(), schedInterval, schedChannel);
             if (ok) {
               setSchedTitle("");
               setSchedPrompt("");

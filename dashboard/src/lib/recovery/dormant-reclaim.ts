@@ -16,6 +16,7 @@ import {
   DELETE_RUNNING_REFUSED_MARKER,
   DORMANT_ARCHIVE_NOT_STOPPED_MARKER,
 } from "@/lib/services/proxmox/script-builders";
+import { runByHostWithConcurrency } from "@/lib/recovery/host-concurrency";
 import { stripProxmoxInfrastructure } from "@/lib/services/proxmox-infrastructure";
 
 const LOG_SOURCE = "dormant-reclaim";
@@ -610,265 +611,148 @@ export async function runDormantReclaimSweep(
   let skipped = 0;
   let failed = 0;
 
-  for (const candidate of candidates) {
-    const infrastructure = resolveCandidateInfrastructure(candidate);
-    if (!infrastructure) {
-      skipped += 1;
-      log.warn("dormant reclaim skipped instance without Proxmox infrastructure", {
-        source: LOG_SOURCE,
-        instanceId: candidate.id,
-        userId: candidate.user_id,
-        failureType: "dormant_reclaim_missing_proxmox_infrastructure",
-      });
-      await deferCandidateInQueue({ candidate, nowIso, commit });
-      continue;
-    }
-
-    if (await hadAgentUsageBeforePause(candidate)) {
-      skipped += 1;
-      log.info("dormant reclaim skipped agent-side-active instance", {
-        source: LOG_SOURCE,
-        instanceId: candidate.id,
-        userId: candidate.user_id,
-        proxmoxNode: infrastructure.node ?? null,
-        proxmoxVmid: infrastructure.vmid,
-        signal: "instance_usage_snapshots.sessions",
-        cutoffIso,
-      });
-      await deferCandidateInQueue({ candidate, nowIso, commit });
-      continue;
-    }
-
-    if (!commit) {
-      skipped += 1;
-      log.info("dormant reclaim dry-run candidate", {
-        source: LOG_SOURCE,
-        instanceId: candidate.id,
-        userId: candidate.user_id,
-        proxmoxNode: infrastructure.node ?? null,
-        proxmoxVmid: infrastructure.vmid,
-        cutoffIso,
-      });
-      continue;
-    }
-
-    const archiveDir = process.env.HERMES_DORMANT_ARCHIVE_DIR?.trim();
-    if (!archiveDir) {
-      failed += 1;
-      log.error("dormant reclaim cannot commit without archive directory", undefined, {
-        source: LOG_SOURCE,
-        instanceId: candidate.id,
-        userId: candidate.user_id,
-        failureType: "dormant_reclaim_archive_dir_missing",
-        requiredEnv: "HERMES_DORMANT_ARCHIVE_DIR",
-      });
-      await deferCandidateInQueue({ candidate, nowIso, commit });
-      continue;
-    }
-
-    if (await hasAnyPaidEntitlement(candidate.user_id)) {
-      skipped += 1;
-      log.info("dormant reclaim skipped paid-entitled user", {
-        source: LOG_SOURCE,
-        instanceId: candidate.id,
-        userId: candidate.user_id,
-      });
-      await deferCandidateInQueue({ candidate, nowIso, commit });
-      continue;
-    }
-
-    const hostConfig = getProxmoxHostRoutingConfigFromInfrastructure(
-      infrastructure,
-      { host_id: candidate.host_id }
-    );
-
-    try {
-      const recorded =
-        candidate.paused_reason === "dormant_reclaiming"
-          ? readRecordedDormantArchive(candidate.config)
-          : null;
-
-      let archiveId: string;
-      let archivePath: string;
-
-      if (recorded) {
-        archiveId = recorded.archiveId;
-        archivePath = recorded.archivePath;
-        log.info("dormant reclaim resuming from recorded archive", {
-          source: LOG_SOURCE,
-          instanceId: candidate.id,
-          userId: candidate.user_id,
-          archiveId,
-        });
-      } else {
-        const beforeArchive = await readDormantRowState(candidate.id);
-        if (!rowStillPaused(beforeArchive, candidate)) {
+  await runByHostWithConcurrency(
+    candidates,
+    (candidate) => candidate.proxmox_node ?? candidate.host_id ?? "__default__",
+    async (candidate) => {
+      const infrastructure = resolveCandidateInfrastructure(candidate);
+      try {
+        if (!infrastructure) {
           skipped += 1;
-          logDormantRowChanged(candidate, "before archive", infrastructure);
-          continue;
-        }
-
-        const archiveResult = await archiveProxmoxDormantInstance(
-          infrastructure,
-          {
-            archiveDir,
-            instanceId: candidate.id,
-            hostConfig,
-          }
-        );
-        if (!archiveResult.ok && archiveResult.stderr.includes(DORMANT_ARCHIVE_NOT_STOPPED_MARKER)) {
-          skipped += 1;
-          log.warn("dormant reclaim skipped instance whose VM is not stopped", {
-            source: LOG_SOURCE,
-            instanceId: candidate.id,
-            userId: candidate.user_id,
-            proxmoxNode: infrastructure.node ?? null,
-            proxmoxVmid: infrastructure.vmid,
-            failureType: "dormant_reclaim_vm_not_stopped",
+          log.warn("dormant reclaim skipped instance without Proxmox infrastructure", {
+            source: LOG_SOURCE, instanceId: candidate.id, userId: candidate.user_id,
+            failureType: "dormant_reclaim_missing_proxmox_infrastructure",
           });
           await deferCandidateInQueue({ candidate, nowIso, commit });
-          continue;
+          return;
         }
-        const resolvedPath = archiveResult.ok
-          ? extractArchivePath(archiveResult.stdout)
-          : null;
-        const archiveSizeBytes = archiveResult.ok
-          ? extractArchiveSizeBytes(archiveResult.stdout)
-          : null;
-        if (!archiveResult.ok || !resolvedPath || archiveSizeBytes === null) {
-          throw new Error(
-            archiveResult.error ||
-              archiveResult.stderr ||
-              "Proxmox dormant archive did not produce an archive path and size"
-          );
-        }
-        archiveId = await recordDormancyArchive({
-          candidate,
-          infrastructure,
-          archivePath: resolvedPath,
-          archiveSizeBytes,
-          nowIso,
-        });
-        archivePath = resolvedPath;
-
-        const marked = await markDormantArchiveRecorded({
-          candidate,
-          archiveId,
-          archivePath,
-          nowIso,
-        });
-        if (!marked) {
-          await discardAbandonedDormantArchive({
-            infrastructure,
-            hostConfig,
-            archiveDir,
-            archiveId,
-            archivePath,
-          });
+        if (await hadAgentUsageBeforePause(candidate)) {
           skipped += 1;
-          logDormantRowChanged(candidate, "while archiving", infrastructure, {
-            archiveId,
-            archivePath,
+          log.info("dormant reclaim skipped agent-side-active instance", {
+            source: LOG_SOURCE, instanceId: candidate.id, userId: candidate.user_id,
+            proxmoxNode: infrastructure.node ?? null, proxmoxVmid: infrastructure.vmid,
+            signal: "instance_usage_snapshots.sessions", cutoffIso,
           });
-          continue;
+          await deferCandidateInQueue({ candidate, nowIso, commit });
+          return;
         }
-        archived += 1;
-      }
-
-      const beforeDestroy = await readDormantRowState(candidate.id);
-      if (
-        !rowStillPaused(beforeDestroy, {
-          paused_reason: "dormant_reclaiming",
-          last_lifecycle_transition_at: candidate.last_lifecycle_transition_at,
-        })
-      ) {
-        await abandonRecordedDormantArchive({
-          candidate,
-          infrastructure,
-          hostConfig,
-          archiveDir,
-          archiveId,
-          archivePath,
-          nowIso,
-          resumed: recorded !== null,
-        });
-        skipped += 1;
-        logDormantRowChanged(candidate, "before destroy", infrastructure, {
-          archiveId,
-          archivePath,
-        });
-        continue;
-      }
-
-      const deleteResult = await deleteProxmoxInstance(infrastructure, {
-        hostConfig,
-        expectedInstanceId: candidate.id,
-        refuseIfRunning: true,
-      });
-      if (!deleteResult.ok) {
-        if (deleteResult.stderr.includes(DELETE_RUNNING_REFUSED_MARKER)) {
-          await abandonRecordedDormantArchive({
-            candidate,
-            infrastructure,
-            hostConfig,
-            archiveDir,
-            archiveId,
-            archivePath,
-            nowIso,
-            resumed: recorded !== null,
-          });
+        if (!commit) {
           skipped += 1;
-          logDormantRowChanged(candidate, "VM is running at destroy", infrastructure, {
-            archiveId,
-            archivePath,
+          log.info("dormant reclaim dry-run candidate", {
+            source: LOG_SOURCE, instanceId: candidate.id, userId: candidate.user_id,
+            proxmoxNode: infrastructure.node ?? null, proxmoxVmid: infrastructure.vmid, cutoffIso,
           });
-          if (recorded !== null) {
-            await deferCandidateInQueue({ candidate, nowIso, commit });
+          return;
+        }
+        const archiveDir = process.env.HERMES_DORMANT_ARCHIVE_DIR?.trim();
+        if (!archiveDir) {
+          failed += 1;
+          log.error("dormant reclaim cannot commit without archive directory", undefined, {
+            source: LOG_SOURCE, instanceId: candidate.id, userId: candidate.user_id,
+            failureType: "dormant_reclaim_archive_dir_missing", requiredEnv: "HERMES_DORMANT_ARCHIVE_DIR",
+          });
+          await deferCandidateInQueue({ candidate, nowIso, commit });
+          return;
+        }
+        if (await hasAnyPaidEntitlement(candidate.user_id)) {
+          skipped += 1;
+          log.info("dormant reclaim skipped paid-entitled user", {
+            source: LOG_SOURCE, instanceId: candidate.id, userId: candidate.user_id,
+          });
+          await deferCandidateInQueue({ candidate, nowIso, commit });
+          return;
+        }
+
+        const hostConfig = getProxmoxHostRoutingConfigFromInfrastructure(infrastructure, { host_id: candidate.host_id });
+        const recorded = candidate.paused_reason === "dormant_reclaiming"
+          ? readRecordedDormantArchive(candidate.config) : null;
+        let archiveId: string;
+        let archivePath: string;
+
+        if (recorded) {
+          archiveId = recorded.archiveId;
+          archivePath = recorded.archivePath;
+          log.info("dormant reclaim resuming from recorded archive", {
+            source: LOG_SOURCE, instanceId: candidate.id, userId: candidate.user_id, archiveId,
+          });
+        } else {
+          const beforeArchive = await readDormantRowState(candidate.id);
+          if (!rowStillPaused(beforeArchive, candidate)) {
+            skipped += 1;
+            logDormantRowChanged(candidate, "before archive", infrastructure);
+            return;
           }
-          continue;
+          const archiveResult = await archiveProxmoxDormantInstance(infrastructure, {
+            archiveDir, instanceId: candidate.id, hostConfig,
+          });
+          if (!archiveResult.ok && archiveResult.stderr.includes(DORMANT_ARCHIVE_NOT_STOPPED_MARKER)) {
+            skipped += 1;
+            log.warn("dormant reclaim skipped instance whose VM is not stopped", {
+              source: LOG_SOURCE, instanceId: candidate.id, userId: candidate.user_id,
+              proxmoxNode: infrastructure.node ?? null, proxmoxVmid: infrastructure.vmid,
+              failureType: "dormant_reclaim_vm_not_stopped",
+            });
+            await deferCandidateInQueue({ candidate, nowIso, commit });
+            return;
+          }
+          const resolvedPath = archiveResult.ok ? extractArchivePath(archiveResult.stdout) : null;
+          const archiveSizeBytes = archiveResult.ok ? extractArchiveSizeBytes(archiveResult.stdout) : null;
+          if (!archiveResult.ok || !resolvedPath || archiveSizeBytes === null) {
+            throw new Error(archiveResult.error || archiveResult.stderr || "Proxmox dormant archive did not produce an archive path and size");
+          }
+          archiveId = await recordDormancyArchive({ candidate, infrastructure, archivePath: resolvedPath, archiveSizeBytes, nowIso });
+          archivePath = resolvedPath;
+
+          const marked = await markDormantArchiveRecorded({ candidate, archiveId, archivePath, nowIso });
+          if (!marked) {
+            await discardAbandonedDormantArchive({ infrastructure, hostConfig, archiveDir, archiveId, archivePath });
+            skipped += 1;
+            logDormantRowChanged(candidate, "while archiving", infrastructure, { archiveId, archivePath });
+            return;
+          }
+          archived += 1;
         }
-        throw new Error(
-          deleteResult.error ||
-            deleteResult.stderr ||
-            "Proxmox delete failed after dormant archive"
-        );
+
+        const beforeDestroy = await readDormantRowState(candidate.id);
+        if (!rowStillPaused(beforeDestroy, { paused_reason: "dormant_reclaiming", last_lifecycle_transition_at: candidate.last_lifecycle_transition_at })) {
+          await abandonRecordedDormantArchive({ candidate, infrastructure, hostConfig, archiveDir, archiveId, archivePath, nowIso, resumed: recorded !== null });
+          skipped += 1;
+          logDormantRowChanged(candidate, "before destroy", infrastructure, { archiveId, archivePath });
+          return;
+        }
+
+        const deleteResult = await deleteProxmoxInstance(infrastructure, { hostConfig, expectedInstanceId: candidate.id, refuseIfRunning: true });
+        if (!deleteResult.ok) {
+          if (deleteResult.stderr.includes(DELETE_RUNNING_REFUSED_MARKER)) {
+            await abandonRecordedDormantArchive({ candidate, infrastructure, hostConfig, archiveDir, archiveId, archivePath, nowIso, resumed: recorded !== null });
+            skipped += 1;
+            logDormantRowChanged(candidate, "VM is running at destroy", infrastructure, { archiveId, archivePath });
+            if (recorded !== null) await deferCandidateInQueue({ candidate, nowIso, commit });
+            return;
+          }
+          throw new Error(deleteResult.error || deleteResult.stderr || "Proxmox delete failed after dormant archive");
+        }
+
+        await removeInstanceDnsBestEffort(candidate.subdomain, { source: LOG_SOURCE, instanceId: candidate.id, userId: candidate.user_id });
+        await markDormantReclaimed({ candidate, archiveId, archivePath, nowIso });
+        reclaimed += 1;
+        log.info("dormant reclaim archived and released instance", {
+          source: LOG_SOURCE, instanceId: candidate.id, userId: candidate.user_id, archiveId, archivePath,
+          proxmoxNode: infrastructure.node ?? null, proxmoxVmid: infrastructure.vmid,
+        });
+      } catch (err) {
+        failed += 1;
+        log.error("dormant reclaim failed for instance", err, {
+          source: LOG_SOURCE, instanceId: candidate.id, userId: candidate.user_id,
+          proxmoxNode: infrastructure?.node ?? candidate.proxmox_node ?? null,
+          proxmoxVmid: infrastructure?.vmid ?? candidate.proxmox_vmid ?? null,
+          failureType: "dormant_reclaim_instance_failed",
+        });
+        await deferCandidateInQueue({ candidate, nowIso, commit }).catch(() => {});
       }
-
-      await removeInstanceDnsBestEffort(candidate.subdomain, {
-        source: LOG_SOURCE,
-        instanceId: candidate.id,
-        userId: candidate.user_id,
-      });
-
-      await markDormantReclaimed({
-        candidate,
-        archiveId,
-        archivePath,
-        nowIso,
-      });
-      reclaimed += 1;
-      log.info("dormant reclaim archived and released instance", {
-        source: LOG_SOURCE,
-        instanceId: candidate.id,
-        userId: candidate.user_id,
-        archiveId,
-        archivePath,
-        proxmoxNode: infrastructure.node ?? null,
-        proxmoxVmid: infrastructure.vmid,
-      });
-    } catch (err) {
-      failed += 1;
-      log.error("dormant reclaim failed for instance", err, {
-        source: LOG_SOURCE,
-        instanceId: candidate.id,
-        userId: candidate.user_id,
-        proxmoxNode: infrastructure.node ?? null,
-        proxmoxVmid: infrastructure.vmid,
-        failureType: "dormant_reclaim_instance_failed",
-      });
-      await deferCandidateInQueue({ candidate, nowIso, commit });
-    }
-  }
+    },
+    { perHostConcurrency: 2, maxGlobalConcurrency: 8 },
+  );
 
   return {
     enabled: true,

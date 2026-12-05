@@ -18,25 +18,49 @@ const TRIVIAL_NOISE_RE = /^(ok|okay|k|thanks|thank you|thx|done|yes|no|sure|got 
 const MISTAKE_SIGNAL_RE = /\b(mistake|regression|rollback|reverted|fixed bug|postmortem|failed test|tests? failed|wrong approach|actually,? don't|stop doing|never do)\b/i;
 
 const SECRET_PATTERNS = [
-  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
-  /\bhvra_brain_v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g,
-  /\bsk-(?:or-v1-|ant-api\d*-|proj-)?[A-Za-z0-9_-]{16,}\b/g,
-  /\bsk_(?:live|test)_[A-Za-z0-9]{16,}\b/g,
-  /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/g,
-  /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g,
+  /\bhvra_brain_v1\.[A-Za-z0-9_-]{1,128}\.[A-Za-z0-9_-]{1,128}\b/g,
+  /\bsk-(?:or-v1-|ant-api\d{0,4}-|proj-)?[A-Za-z0-9_-]{16,256}\b/g,
+  /\bsk_(?:live|test)_[A-Za-z0-9]{16,256}\b/g,
+  /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,256}\b/g,
+  /\bgithub_pat_[A-Za-z0-9_]{20,256}\b/g,
   /\bAKIA[0-9A-Z]{16}\b/g,
-  /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g,
-  /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g,
-  /(Bearer\s+)[A-Za-z0-9._~+/=-]{12,}/gi,
-  /\b((?:postgres|postgresql|mysql|mongodb|redis)s?:\/\/[^\s:@/]+:)[^\s@/]+(@)/gi,
+  /\bxox[baprs]-[A-Za-z0-9-]{10,256}\b/g,
+  /\beyJ[A-Za-z0-9_-]{10,256}\.[A-Za-z0-9_-]{10,512}\.[A-Za-z0-9_-]{10,512}\b/g,
+  /(Bearer[ \t]{1,8})[A-Za-z0-9._~+/=-]{12,512}/gi,
+  /\b((?:postgres|postgresql|mysql|mongodb|redis)s?:\/\/[^\s:@/]{1,128}:)[^\s@/]{1,256}(@)/gi,
 ];
+
+function redactPemPrivateKeys(text) {
+  let out = text;
+  let searchFrom = 0;
+  while (searchFrom < out.length) {
+    const start = out.indexOf("-----BEGIN ", searchFrom);
+    if (start === -1) break;
+    const headerEnd = out.indexOf("PRIVATE KEY-----", start);
+    if (headerEnd === -1 || headerEnd - start > 64) {
+      searchFrom = start + 11;
+      continue;
+    }
+    const endMarkerStart = out.indexOf("-----END ", headerEnd + 16);
+    if (endMarkerStart === -1) break;
+    const footerEnd = out.indexOf("PRIVATE KEY-----", endMarkerStart);
+    if (footerEnd === -1 || footerEnd - endMarkerStart > 64) {
+      searchFrom = endMarkerStart + 9;
+      continue;
+    }
+    const blockEnd = footerEnd + "PRIVATE KEY-----".length;
+    out = out.slice(0, start) + "[REDACTED]" + out.slice(blockEnd);
+    searchFrom = start + "[REDACTED]".length;
+  }
+  return out;
+}
 
 /**
  * Deterministic local secret scrubber. Redacts credentials, keys, JWTs, and
  * bearer headers BEFORE anything leaves the agent box.
  */
 export function scrubSecretsFromText(input) {
-  let out = String(input ?? "");
+  let out = redactPemPrivateKeys(String(input ?? ""));
   for (const re of SECRET_PATTERNS) {
     if (re.source.startsWith("(Bearer")) {
       out = out.replace(re, "$1[REDACTED]");

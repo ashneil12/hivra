@@ -116,9 +116,9 @@ describe("HivraManage lifecycle guidance", () => {
   const agent: HivraAgent = { id: "test-agent", name: "TEST", type: "codex", status: "running", cpu: 2, ram: 4, deployment_mode: "hivra-managed" };
   const plan: PlanInfo = { key: "command", name: "Command", subscribed: true, maxAgents: 8, maxCpuPerAgent: 8, maxRamPerAgent: 16, poolCpu: 24, poolRam: 128, usage: { agentCount: 3, usedCpu: 22, usedRam: 124 } };
 
-  function confirmDeletion() {
+  async function confirmDeletion() {
     openSection("Advanced");
-    fireEvent.click(screen.getByRole("button", { name: "Destroy" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Destroy" }));
     fireEvent.click(screen.getByRole("checkbox", { name: /I understand this is irreversible/ }));
     fireEvent.change(screen.getByPlaceholderText("TEST"), { target: { value: "TEST" } });
     fireEvent.click(screen.getByRole("button", { name: "Permanently destroy" }));
@@ -132,8 +132,9 @@ describe("HivraManage lifecycle guidance", () => {
     });
     const onDestroyed = jest.fn();
     render(<HivraManage agent={{ ...agent, computer_substrate: "provider-vm", deployment_mode: "self-managed" }} plan={null} onChanged={jest.fn()} onDestroyed={onDestroyed} browserOn={false} />);
-    expect(screen.getByText(/dedicated cloud computer/)).toHaveTextContent("Billing may continue");
-    confirmDeletion();
+    openSection("Advanced");
+    expect(await screen.findByText(/dedicated cloud computer/)).toHaveTextContent("Billing may continue");
+    await confirmDeletion();
     expect(screen.getByText(/This also deletes its original Hetzner server/)).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent("Removing the original server and IPs");
     expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
@@ -147,7 +148,7 @@ describe("HivraManage lifecycle guidance", () => {
     mockDeleteAgent.mockRejectedValue(new Error("Computer deletion is incomplete. Provider billing may continue."));
     const onDestroyed = jest.fn();
     render(<HivraManage agent={agent} plan={plan} onChanged={jest.fn()} onDestroyed={onDestroyed} browserOn={false} />);
-    confirmDeletion();
+    await confirmDeletion();
     await waitFor(() => expect(screen.getByText("Computer deletion is incomplete. Provider billing may continue.")).toBeInTheDocument());
     expect(onDestroyed).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
@@ -160,7 +161,7 @@ describe("HivraManage lifecycle guidance", () => {
     const onDestroyed = jest.fn();
     const props = { agent, plan, onChanged: jest.fn(), onDestroyed, browserOn: false };
     const view = render(<HivraManage {...props} />);
-    confirmDeletion();
+    await confirmDeletion();
     const signal = mockDeleteAgent.mock.calls[0][1].signal as AbortSignal;
     expect(signal.aborted).toBe(false);
     if (change === "unmount") view.unmount();
@@ -185,12 +186,14 @@ describe("HivraManage lifecycle guidance", () => {
 
   it("does not imply that disabling a provider computer browser resizes its billed server", () => {
     render(<HivraManage agent={{ ...agent, chat_url: "https://box.test", computer_substrate: "provider-vm", deployment_mode: "self-managed" }} def={getAgent("codex")} plan={null} browserOn={false} onChanged={jest.fn()} onDestroyed={jest.fn()} />);
+    openSection("Model & tools");
     expect(screen.getByText(/turning the browser off does not resize/)).toBeInTheDocument();
     expect(screen.queryByText(/can resize down to/)).not.toBeInTheDocument();
   });
 
   it("describes a connected computer without claiming Hivra-operated host access", async () => {
     render(<HivraManage agent={{ ...agent, chat_url: "https://box.test", computer_substrate: "provider-vm", deployment_mode: "self-managed" }} def={getAgent("codex")} plan={null} browserOn={false} onChanged={jest.fn()} onDestroyed={jest.fn()} />);
+    openSection("Advanced");
     expect(screen.getByText(/Hivra does not become the host operator/)).toBeInTheDocument();
     expect(screen.queryByText(/Hivra administrators retain infrastructure access/)).not.toBeInTheDocument();
     openSection("Model & tools");
@@ -314,13 +317,14 @@ describe("HivraManage lifecycle guidance", () => {
   it("shows an unsupported provider resize as a fixed size while provider power controls remain available", async () => {
     mockGetProviderResizeState.mockRejectedValue(new ProviderResizeApiError("This computer does not have a verified Hetzner resize capability.", 409, "not_supported"));
     render(<HivraManage agent={{ ...agent, computer_substrate: "provider-vm", deployment_mode: "self-managed" }} plan={null} onChanged={jest.fn()} onDestroyed={jest.fn()} browserOn={false} />);
+    expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Restart" })).toBeEnabled();
+    openSection("Resources");
     await waitFor(() => expect(mockGetProviderResizeState).toHaveBeenCalledWith("test-agent"));
     expect(screen.queryByTestId("provider-resize-panel")).not.toBeInTheDocument();
     // Resources is never empty: it says the size is fixed, and why.
     expect(await screen.findByTestId("provider-resize-fixed")).toHaveTextContent("Hivra can't change this Hetzner server type from here.");
     expect(screen.queryByRole("button", { name: "Apply" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Restart" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: "Update connection service" })).not.toBeInTheDocument();
   });
   it("updates a running Proxmox computer's runtime in place without presenting a restart", async () => {
@@ -569,7 +573,7 @@ describe("HivraManage lifecycle guidance", () => {
     await waitFor(() => expect(screen.queryByRole("status")).not.toBeInTheDocument());
     expect(onChanged).toHaveBeenCalledTimes(1);
   });
-  it("keeps agent-free Ubuntu management copy computer-specific", () => {
+  it("keeps agent-free Ubuntu management copy computer-specific", async () => {
     render(<HivraManage
       agent={{ ...agent, type: "linux-desktop", computer_profile: "ubuntu-desktop", computer_substrate: "proxmox-kvm" }}
       def={getAgent("linux-desktop")}
@@ -579,8 +583,10 @@ describe("HivraManage lifecycle guidance", () => {
       browserOn={false}
     />);
     expect(screen.getByText("Computer")).toBeInTheDocument();
+    openSection("Updates");
     expect(screen.getByText(/apps, files, and local logins stay as they are/)).toHaveTextContent("without restarting the computer");
-    expect(screen.getByText(/Permanently deletes this computer and everything on it/)).toBeInTheDocument();
+    openSection("Advanced");
+    expect(await screen.findByText(/Permanently deletes this computer and everything on it/)).toBeInTheDocument();
     expect(screen.queryByText(/Permanently deletes the agent and everything on it/)).not.toBeInTheDocument();
   });
   it("lets a Linux computer shrink to its light floor and never mentions a desktop", () => {
@@ -672,6 +678,7 @@ describe("HivraManage lifecycle guidance", () => {
     render(<HivraManage agent={{ ...agent, computer_substrate: "provider-vm", deployment_mode: "self-managed" }} plan={null} onChanged={jest.fn()} onDestroyed={jest.fn()} browserOn={false} />);
     expect(screen.queryByRole("tab", { name: "Recovery" })).not.toBeInTheDocument();
     expect(screen.queryByText("Same-host recovery")).not.toBeInTheDocument();
+    openSection("Advanced");
     expect(screen.getByText("Restore points aren't available on My cloud computers yet.")).toBeInTheDocument();
     expect(mockListAgentSnapshots).not.toHaveBeenCalled();
   });
@@ -738,22 +745,22 @@ describe("HivraManage lifecycle guidance", () => {
     expect(await screen.findByText("Advanced — connect a raw MCP server")).toBeInTheDocument();
   });
 
-  it.each(["proxmox-kvm", undefined] as const)("keeps the catalog install for a %s agent", (substrate) => {
+  it.each(["proxmox-kvm", undefined] as const)("keeps the catalog install for a %s agent", async (substrate) => {
     window.history.replaceState(null, "", "/dashboard/agent/test-agent?tab=manage&tools=1");
     render(<HivraManage agent={{ ...agent, chat_url: "https://box.test", computer_substrate: substrate }} def={getAgent("codex")} plan={null} browserOn={false} onChanged={jest.fn()} onDestroyed={jest.fn()} />);
     expect(screen.getByRole("button", { name: /Browse tools/ })).toBeInTheDocument();
-    expect(screen.getByText("Tool picker")).toBeInTheDocument();
+    expect(await screen.findByText("Tool picker")).toBeInTheDocument();
     expect(screen.queryByText(/Catalog tools aren't available/)).not.toBeInTheDocument();
   });
 
   // Regression: the enrollment panel rendered for every computer and agent,
   // including ones the server refuses (agents, prepared and Hetzner rows).
-  it("offers a private network only where the server allows one, and says why elsewhere", () => {
+  it("offers a private network only where the server allows one, and says why elsewhere", async () => {
     const props = { plan, onChanged: jest.fn(), onDestroyed: jest.fn(), browserOn: false };
     const ubuntu = { ...agent, type: "linux-desktop" as const, computer_profile: "ubuntu-desktop" as const };
     const view = render(<HivraManage {...props} agent={{ ...ubuntu, computer_substrate: "proxmox-kvm" }} />);
     openSection("Private network");
-    expect(screen.getByText("Private access panel")).toBeVisible();
+    expect(await screen.findByText("Private access panel")).toBeVisible();
     view.unmount();
 
     const hetzner = render(<HivraManage {...props} agent={{ ...ubuntu, computer_substrate: "provider-vm", deployment_mode: "self-managed" }} />);

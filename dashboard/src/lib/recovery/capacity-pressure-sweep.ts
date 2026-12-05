@@ -14,6 +14,7 @@ import { buildInstanceLifecyclePatch } from "@/lib/instance-lifecycle";
 import { reportOpsEvent } from "@/lib/ops-events";
 import { pickVerifiedEmail } from "@/lib/email/clerk-verified-email";
 import { sendCapacityPausedEmail } from "@/lib/email/capacity-pause";
+import { runByHostWithConcurrency } from "@/lib/recovery/host-concurrency";
 import { fetchClerkUser } from "@/lib/recovery/lifecycle-email-sweep";
 
 /**
@@ -520,47 +521,43 @@ export async function runCapacityPressureSweep(
   const hosts = await fetchSweepHosts();
   const globalCap = resolveProxmoxMaxTenantInstances();
 
-  const evaluations: Array<{
-    report: CapacityPressureHostReport;
-    cap: number | null;
-    instances: ParkCandidate[];
-  }> = [];
+  const evaluations = await Promise.all(
+    hosts.map(async (host) => {
+      const instances = await fetchHostActiveInstances(host.id);
+      const cap = host.max_tenant_instances ?? globalCap;
+      const pressure = cap && cap > 0 ? instances.length / cap : null;
 
-  for (const host of hosts) {
-    const instances = await fetchHostActiveInstances(host.id);
-    const cap = host.max_tenant_instances ?? globalCap;
-    const pressure = cap && cap > 0 ? instances.length / cap : null;
+      // RAM pressure is informational only: allocated ram_limit of the live
+      // tenants vs what the host can actually hand out (total minus the
+      // Proxmox reserve and the wake-burst headroom).
+      const ramAllocatedMb = instances.reduce(
+        (sum, instance) => sum + (instance.ram_limit ?? 0),
+        0
+      );
+      const ramUsableMb = Math.max(
+        0,
+        host.total_ram_mb - host.reserved_ram_mb - host.wake_headroom_ram_mb
+      );
+      const ramPressure = ramUsableMb > 0 ? ramAllocatedMb / ramUsableMb : null;
 
-    // RAM pressure is informational only: allocated ram_limit of the live
-    // tenants vs what the host can actually hand out (total minus the
-    // Proxmox reserve and the wake-burst headroom).
-    const ramAllocatedMb = instances.reduce(
-      (sum, instance) => sum + (instance.ram_limit ?? 0),
-      0
-    );
-    const ramUsableMb = Math.max(
-      0,
-      host.total_ram_mb - host.reserved_ram_mb - host.wake_headroom_ram_mb
-    );
-    const ramPressure = ramUsableMb > 0 ? ramAllocatedMb / ramUsableMb : null;
-
-    evaluations.push({
-      report: {
-        host: host.id,
-        status: host.status,
-        active: instances.length,
+      return {
+        report: {
+          host: host.id,
+          status: host.status,
+          active: instances.length,
+          cap,
+          pressure: round3(pressure),
+          ramAllocatedMb,
+          ramUsableMb,
+          ramPressure: round3(ramPressure),
+          hot: pressure !== null && pressure >= countThreshold,
+          parked: [] as CapacityPressureParkedInstance[],
+        },
         cap,
-        pressure: round3(pressure),
-        ramAllocatedMb,
-        ramUsableMb,
-        ramPressure: round3(ramPressure),
-        hot: pressure !== null && pressure >= countThreshold,
-        parked: [],
-      },
-      cap,
-      instances,
-    });
-  }
+        instances,
+      };
+    })
+  );
 
   // Worst hosts first so they get relief before the global cap runs out.
   evaluations.sort(
@@ -572,19 +569,21 @@ export async function runCapacityPressureSweep(
   let vmMissing = 0;
   let emailsSent = 0;
 
+  const workItems: Array<{
+    report: CapacityPressureHostReport;
+    candidate: ParkCandidate;
+    parkedEntry: CapacityPressureParkedInstance;
+    orderIndex: number;
+  }> = [];
+  let remainingPlanned = maxTotal;
+
   for (const { report, cap, instances } of evaluations) {
     if (!report.hot || cap === null) continue;
+    if (remainingPlanned <= 0) break;
 
-    const remainingGlobal = maxTotal - parked;
-    if (remainingGlobal <= 0) break;
-
-    // Park enough to land back under (threshold - margin), never more than
-    // the per-host / global caps allow.
-    // Never plan to fully drain a host: tiny caps (e.g. max_tenant_instances=1
-    // on a maintenance box) would otherwise floor to a target of 0.
     const targetCount = Math.max(1, Math.floor(cap * (countThreshold - RELIEF_MARGIN)));
     const needed = Math.max(0, report.active - targetCount);
-    const budget = Math.min(needed, maxPerHost, remainingGlobal);
+    const budget = Math.min(needed, maxPerHost, remainingPlanned);
     if (budget <= 0) continue;
 
     const candidates = rankParkCandidates(instances, now, {
@@ -592,74 +591,118 @@ export async function runCapacityPressureSweep(
       includePaid,
     }).slice(0, budget);
 
-    for (const candidate of candidates) {
+    for (let i = 0; i < candidates.length; i += 1) {
+      const candidate = candidates[i];
       const parkedEntry: CapacityPressureParkedInstance = {
         id: candidate.id,
         tier: candidate.resource_tier,
         idleDays: idleDaysOf(candidate, now.getTime()),
       };
-
       if (dryRun) {
         report.parked.push(parkedEntry);
         parked += 1;
-        continue;
+        remainingPlanned -= 1;
+      } else {
+        workItems.push({ report, candidate, parkedEntry, orderIndex: i });
+        remainingPlanned -= 1;
       }
+    }
+  }
 
-      try {
-        const { outcome, pausedAtIso } = await parkInstance(candidate);
-        if (outcome === "paused") {
-          report.parked.push(parkedEntry);
-          parked += 1;
-          log.info("capacity pressure sweep parked instance", {
-            source: LOG_SOURCE,
-            instanceId: candidate.id,
-            userId: candidate.user_id,
-            resourceTier: candidate.resource_tier,
-            proxmoxNode: report.host,
-            lastActivityAt: candidate.last_activity_at,
-            idleDays: parkedEntry.idleDays,
-          });
-          if (pausedAtIso && (await notifyOwnerOfPark(candidate, pausedAtIso))) {
-            emailsSent += 1;
-          }
-        } else if (outcome === "vm_missing") {
-          vmMissing += 1;
-          log.warn("capacity pressure sweep found missing VM, marked failed", {
-            source: LOG_SOURCE,
-            failureType: "capacity_pressure_vm_missing",
-            instanceId: candidate.id,
-            userId: candidate.user_id,
-            resourceTier: candidate.resource_tier,
-            proxmoxNode: report.host,
-            proxmoxVmid: candidate.proxmox_vmid,
-          });
-        }
-        // not_proxmox_backed: nothing to park, nothing to count.
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        failed += 1;
-        log.error("capacity pressure sweep failed to park instance", err, {
-          source: LOG_SOURCE,
-          failureType: "capacity_pressure_park_failed",
-          instanceId: candidate.id,
-          userId: candidate.user_id,
-          resourceTier: candidate.resource_tier,
-          proxmoxNode: report.host,
-        });
+  if (!dryRun && workItems.length > 0) {
+    let totalReserved = 0;
+    const tryReservePark = (): boolean => {
+      if (totalReserved >= maxTotal) return false;
+      totalReserved += 1;
+      return true;
+    };
+    const releaseParkSlot = (): void => {
+      totalReserved = Math.max(0, totalReserved - 1);
+    };
+    const parkedByReport = new Map<
+      CapacityPressureHostReport,
+      Array<{ orderIndex: number; entry: CapacityPressureParkedInstance }>
+    >();
+
+    await runByHostWithConcurrency(
+      workItems,
+      (item) => item.report.host,
+      async ({ report, candidate, parkedEntry, orderIndex }) => {
+        if (!tryReservePark()) return;
         try {
-          await reportOpsEvent({
+          const { outcome, pausedAtIso } = await parkInstance(candidate);
+          if (outcome === "paused") {
+            let entries = parkedByReport.get(report);
+            if (!entries) {
+              entries = [];
+              parkedByReport.set(report, entries);
+            }
+            entries.push({ orderIndex, entry: parkedEntry });
+            parked += 1;
+            log.info("capacity pressure sweep parked instance", {
+              source: LOG_SOURCE,
+              instanceId: candidate.id,
+              userId: candidate.user_id,
+              resourceTier: candidate.resource_tier,
+              proxmoxNode: report.host,
+              lastActivityAt: candidate.last_activity_at,
+              idleDays: parkedEntry.idleDays,
+            });
+            if (pausedAtIso && (await notifyOwnerOfPark(candidate, pausedAtIso))) {
+              emailsSent += 1;
+            }
+          } else {
+            releaseParkSlot();
+            if (outcome === "vm_missing") {
+              vmMissing += 1;
+              log.warn("capacity pressure sweep found missing VM, marked failed", {
+                source: LOG_SOURCE,
+                failureType: "capacity_pressure_vm_missing",
+                instanceId: candidate.id,
+                userId: candidate.user_id,
+                resourceTier: candidate.resource_tier,
+                proxmoxNode: report.host,
+                proxmoxVmid: candidate.proxmox_vmid,
+              });
+            }
+          }
+        } catch (err) {
+          releaseParkSlot();
+          const message = err instanceof Error ? err.message : String(err);
+          failed += 1;
+          log.error("capacity pressure sweep failed to park instance", err, {
             source: LOG_SOURCE,
-            title: "capacity_pressure_park_failed",
-            message: "capacity pressure sweep failed to park instance",
-            severity: "error",
+            failureType: "capacity_pressure_park_failed",
             instanceId: candidate.id,
             userId: candidate.user_id,
-            metadata: { error: message, proxmoxNode: report.host },
+            resourceTier: candidate.resource_tier,
+            proxmoxNode: report.host,
           });
-        } catch {
-          // Ops-event logging is best-effort; never let it derail the sweep.
+          try {
+            await reportOpsEvent({
+              source: LOG_SOURCE,
+              title: "capacity_pressure_park_failed",
+              message: "capacity pressure sweep failed to park instance",
+              severity: "error",
+              instanceId: candidate.id,
+              userId: candidate.user_id,
+              metadata: { error: message, proxmoxNode: report.host },
+            });
+          } catch {
+            // Ops-event logging is best-effort; never let it derail the sweep.
+          }
         }
-      }
+      },
+      {
+        perHostConcurrency: 2,
+        maxGlobalConcurrency: 8,
+        shouldStop: () => totalReserved >= maxTotal,
+      },
+    );
+
+    for (const [report, entries] of parkedByReport) {
+      entries.sort((a, b) => a.orderIndex - b.orderIndex);
+      report.parked.push(...entries.map((item) => item.entry));
     }
   }
 

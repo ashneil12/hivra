@@ -1,13 +1,77 @@
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import os from "node:os";
 
-import { detectCodingAgents } from "./agent-installer.mjs";
-import { loadCliConfig, resolveCliDir } from "./config.mjs";
+import { detectCodingAgents, inspectAgentHooks } from "./agent-installer.mjs";
+import { detectCliInstallation } from "./cli-installer.mjs";
+import { loadCliConfig, loadFeatures, resolveCliDir } from "./config.mjs";
+import { getSharedMemoryLocalStatus } from "./memory-bridge.mjs";
+import { isMeshDaemonHealthy, resolveMeshSocketPath } from "./mesh-client.mjs";
 import { HubClient } from "./hub-client.mjs";
 import { detectGpuInfo, detectInstalledTools, probeLocalLlmRuntimes } from "./local-runtimes.mjs";
-import { detectMutagen } from "./project-sync.mjs";
+import { detectMutagen, installMutagenHint } from "./project-sync.mjs";
 import { DEFAULT_AGENT_NETWORK_NAME, inspectAgentSubnet } from "./sandbox-network.mjs";
-import { detectTailnetStatus } from "./tailnet.mjs";
+import {
+  checkSessionDaemonHealth,
+  findCompanionBinary,
+  readAgentPolicy,
+} from "./session-bridge.mjs";
+import { detectTailnetStatus, detectTailnetStatusAsync } from "./tailnet.mjs";
+
+function execFileAsync(bin, args, timeout) {
+  return new Promise((resolve, reject) => {
+    try {
+      execFile(bin, args, { encoding: "utf8", timeout }, (err, stdout) => {
+        if (err) reject(err);
+        else resolve(String(stdout || ""));
+      });
+    } catch (err) {
+      reject(err);
+    }
+  });
+}
+
+async function inspectAgentSubnetAsync(networkName) {
+  try {
+    const raw = await execFileAsync("docker", ["network", "inspect", networkName, "--format", "{{json .}}"], 5_000);
+    const parsed = JSON.parse(raw);
+    const subnet = parsed?.IPAM?.Config?.[0]?.Subnet || null;
+    return {
+      dockerAvailable: true,
+      exists: true,
+      networkExists: true,
+      networkName,
+      id: parsed?.Id ? String(parsed.Id).slice(0, 12) : null,
+      internal: Boolean(parsed?.Internal),
+      subnet,
+    };
+  } catch {
+    let dockerAvailable = false;
+    try {
+      await execFileAsync("docker", ["info", "--format", "{{.ServerVersion}}"], 3_000);
+      dockerAvailable = true;
+    } catch {
+      dockerAvailable = false;
+    }
+    return {
+      dockerAvailable,
+      exists: false,
+      networkExists: false,
+      networkName,
+      id: null,
+      internal: false,
+      subnet: null,
+    };
+  }
+}
+
+async function detectMutagenAsync() {
+  try {
+    const version = (await execFileAsync("mutagen", ["version"], 1_500)).trim();
+    return { installed: true, version: version || "unknown" };
+  } catch {
+    return { installed: false, version: null, installHint: installMutagenHint() };
+  }
+}
 
 export async function runDoctor({
   cliDir,
@@ -19,11 +83,65 @@ export async function runDoctor({
 } = {}) {
   const dir = resolveCliDir(cliDir);
   const config = loadCliConfig(dir);
+  const client = config?.url && config?.token ? new HubClient({ cliDir: dir, fetchImpl }) : null;
+
+  // Kick off all independent async network/socket probes concurrently.
+  const hubAuthPromise = client
+    ? client.listCliSessions().then(
+        (data) => ({ ok: true, data }),
+        (err) => ({ ok: false, err }),
+      )
+    : Promise.resolve(null);
+
+  const fleetPromise = client
+    ? client.listAllComputersAndHosts().then(
+        (data) => ({ ok: true, data }),
+        (err) => ({ ok: false, err }),
+      )
+    : Promise.resolve(null);
+
+  const runtimesPromise = probeLocalLlmRuntimes({ fetchImpl });
+  const sessionHealthPromise = checkSessionDaemonHealth({ homeDir, env });
+  const meshSocket = resolveMeshSocketPath({ homeDir, env });
+  const meshHealthyPromise = isMeshDaemonHealthy({ socketPath: meshSocket, timeoutMs: 250 });
+  const useAsyncSubprocesses = execImpl === execFileSync;
+
+  const subnetPromise = useAsyncSubprocesses
+    ? inspectAgentSubnetAsync(DEFAULT_AGENT_NETWORK_NAME)
+    : Promise.resolve(inspectAgentSubnet({ networkName: DEFAULT_AGENT_NETWORK_NAME, execImpl }));
+  const tailnetPromise = useAsyncSubprocesses
+    ? detectTailnetStatusAsync()
+    : Promise.resolve(detectTailnetStatus({ execImpl }));
+  const mutagenPromise = useAsyncSubprocesses
+    ? detectMutagenAsync()
+    : Promise.resolve(detectMutagen({ execImpl }));
+
+  // Fast in-process checks run while all network and subprocess probes are in flight.
+  const agents = detectCodingAgents({ homeDir, platform, env });
+  const gpu = detectGpuInfo({ platform, execImpl });
+  const tools = detectInstalledTools({ execImpl, env, platform });
+  const policy = readAgentPolicy({ homeDir, env });
+  const sessiondBin = findCompanionBinary("hivra-sessiond", { homeDir, env });
+  const features = loadFeatures(dir);
+  const cliInstall = detectCliInstallation({ homeDir, env, platform, execImpl });
+  const sharedMem = getSharedMemoryLocalStatus({});
+  const agentHooks = inspectAgentHooks({ homeDir });
+
+  const [hubAuthRes, fleetRes, runtimes, sessionHealth, subnetStatus, tailnet, mutagen, meshHealthy] = await Promise.all([
+    hubAuthPromise,
+    fleetPromise,
+    runtimesPromise,
+    sessionHealthPromise,
+    subnetPromise,
+    tailnetPromise,
+    mutagenPromise,
+    meshHealthyPromise,
+  ]);
+
   const checks = [];
 
   // 1. CLI login config & Hub auth + active scopes
-  let client = null;
-  if (!config?.url || !config?.token) {
+  if (!client) {
     checks.push({
       id: "hub-auth",
       name: "Hivra Hub authentication",
@@ -31,41 +149,39 @@ export async function runDoctor({
       detail: "Not signed in. No stored Hub URL or personal key found.",
       fix: "Run: hivra login --url https://hivra.cloud",
     });
+  } else if (hubAuthRes?.ok) {
+    const sessionInfo = hubAuthRes.data;
+    const scopes = Array.isArray(sessionInfo?.scopes) ? sessionInfo.scopes : [];
+    const keyCount = Array.isArray(sessionInfo?.sessions) ? sessionInfo.sessions.length : 0;
+    checks.push({
+      id: "hub-auth",
+      name: "Hivra Hub authentication",
+      status: "pass",
+      detail: `Authenticated against ${config.url} (${sessionInfo?.authMethod || "cli_token"}, ${scopes.length || "all"} scopes, ${keyCount} active key(s)).`,
+      fix: null,
+      meta: {
+        hubUrl: config.url,
+        authMethod: sessionInfo?.authMethod ?? null,
+        tokenId: sessionInfo?.tokenId ?? null,
+        scopes,
+        activeKeyCount: keyCount,
+      },
+    });
   } else {
-    client = new HubClient({ cliDir: dir, fetchImpl });
-    try {
-      const sessionInfo = await client.listCliSessions();
-      const scopes = Array.isArray(sessionInfo?.scopes) ? sessionInfo.scopes : [];
-      const keyCount = Array.isArray(sessionInfo?.sessions) ? sessionInfo.sessions.length : 0;
-      checks.push({
-        id: "hub-auth",
-        name: "Hivra Hub authentication",
-        status: "pass",
-        detail: `Authenticated against ${config.url} (${sessionInfo?.authMethod || "cli_token"}, ${scopes.length || "all"} scopes, ${keyCount} active key(s)).`,
-        fix: null,
-        meta: {
-          hubUrl: config.url,
-          authMethod: sessionInfo?.authMethod ?? null,
-          tokenId: sessionInfo?.tokenId ?? null,
-          scopes,
-          activeKeyCount: keyCount,
-        },
-      });
-    } catch (err) {
-      checks.push({
-        id: "hub-auth",
-        name: "Hivra Hub authentication",
-        status: "fail",
-        detail: `Stored key for ${config.url} failed verification: ${err instanceof Error ? err.message : String(err)}`,
-        fix: `Run: hivra login --url ${config.url}`,
-      });
-    }
+    const err = hubAuthRes?.err;
+    checks.push({
+      id: "hub-auth",
+      name: "Hivra Hub authentication",
+      status: "fail",
+      detail: `Stored key for ${config.url} failed verification: ${err instanceof Error ? err.message : String(err)}`,
+      fix: `Run: hivra login --url ${config.url}`,
+    });
   }
 
   // 2. Fleet reachability (cloud computers + paired home hosts)
   if (client) {
-    try {
-      const fleet = await client.listAllComputersAndHosts();
+    if (fleetRes?.ok) {
+      const fleet = fleetRes.data;
       const computers = Array.isArray(fleet?.computers) ? fleet.computers : [];
       const hosts = Array.isArray(fleet?.lanHosts) ? fleet.lanHosts : [];
       const onlineHosts = hosts.filter((h) => h.status === "online");
@@ -84,7 +200,8 @@ export async function runDoctor({
           onlineHosts: onlineHosts.length,
         },
       });
-    } catch (err) {
+    } else {
+      const err = fleetRes?.err;
       checks.push({
         id: "fleet",
         name: "Cloud sandboxes & paired hosts",
@@ -96,7 +213,6 @@ export async function runDoctor({
   }
 
   // 3. Coding-agent MCP wiring
-  const agents = detectCodingAgents({ homeDir, platform, env });
   const detectedAgents = agents.filter((a) => a.detected);
   const configuredAgents = detectedAgents.filter((a) => a.configured);
   const unwired = detectedAgents.filter((a) => !a.configured);
@@ -117,7 +233,6 @@ export async function runDoctor({
   });
 
   // 4. Docker & dedicated agent subnet status
-  const subnetStatus = inspectAgentSubnet({ networkName: DEFAULT_AGENT_NETWORK_NAME, execImpl });
   checks.push({
     id: "agent-subnet",
     name: "Docker & dedicated agent subnet",
@@ -136,11 +251,6 @@ export async function runDoctor({
   });
 
   // 5. Local AI runtimes, GPU & dev CLIs
-  const [runtimes, gpu, tools] = await Promise.all([
-    probeLocalLlmRuntimes({ fetchImpl }),
-    Promise.resolve(detectGpuInfo({ platform, execImpl })),
-    Promise.resolve(detectInstalledTools({ execImpl })),
-  ]);
   const gpuText = gpu ? `${gpu.name}${gpu.vramGb ? ` (${gpu.vramGb} GB)` : ""}` : "no GPU detected";
   const rtText =
     runtimes.length > 0
@@ -156,8 +266,6 @@ export async function runDoctor({
   });
 
   // 6. Tailnet mesh & Mutagen shared-project sync readiness
-  const tailnet = detectTailnetStatus({ execImpl });
-  const mutagen = detectMutagen({ execImpl });
   checks.push({
     id: "mesh-sync",
     name: "Tailnet mesh & Mutagen project sync",
@@ -165,6 +273,76 @@ export async function runDoctor({
     detail: `Tailnet: ${tailnet.active ? `active (${tailnet.dnsName || tailnet.ipv4 || "connected"})` : "not detected (Hivra HTTPS preview tunnel still works)"}; Mutagen: ${mutagen.installed ? `installed (${mutagen.version})` : "not installed"}.`,
     fix: !mutagen.installed ? `Optional for live two-way project sync: ${mutagen.installHint}` : null,
     meta: { tailnet, mutagen },
+  });
+
+  // 7. Persistent local terminals & agent permission tier
+  checks.push({
+    id: "session-daemon",
+    name: "Persistent terminals & attention inbox",
+    status: sessiondBin ? "pass" : "warn",
+    detail: sessiondBin
+      ? `Installed (${sessionHealth.running ? "running" : "starts automatically on demand"}); agent permission tier: ${policy.tier}.`
+      : `Local terminal daemon not installed yet (cloud sandboxes and paired hosts still work); agent permission tier: ${policy.tier}.`,
+    fix: !sessiondBin
+      ? "Optional: install hivra-sessiond + hivra-session into ~/.local/bin for local persistent terminals."
+      : null,
+    meta: {
+      installed: Boolean(sessiondBin),
+      running: sessionHealth.running,
+      tier: policy.tier,
+      policyPath: policy.path,
+    },
+  });
+
+  // 8. Standalone CLI on PATH & feature toggles
+  const enabledFeatureCount = Object.values(features).filter(Boolean).length;
+  checks.push({
+    id: "cli-install",
+    name: "Hivra CLI installation & features",
+    status: cliInstall.cliInstalled ? "pass" : "warn",
+    detail: cliInstall.cliInstalled
+      ? `Installed at ${cliInstall.cliPath} (on PATH: ${cliInstall.onPath ? "yes" : "no"}); ${enabledFeatureCount}/${Object.keys(features).length} features enabled.`
+      : `hivra binary not found on PATH yet; ${enabledFeatureCount}/${Object.keys(features).length} features enabled.`,
+    fix: !cliInstall.cliInstalled ? "Run: hivra cli install  (or install from Hivra Desktop in 1 click)" : null,
+    meta: { cliInstall, features },
+  });
+
+  // 9. Zero-MCP Shared Memory
+  checks.push({
+    id: "shared-memory",
+    name: "Shared Memory (Zero-MCP)",
+    status: !features["shared-memory"] ? "pass" : sharedMem.enrolled ? "pass" : "warn",
+    detail: !features["shared-memory"]
+      ? "Disabled by user feature toggle."
+      : sharedMem.enrolled
+        ? `Enrolled against ${sharedMem.gatewayUrl || "Hivra Hub"}.`
+        : "Enabled, but not enrolled on this machine yet.",
+    fix: features["shared-memory"] && !sharedMem.enrolled
+      ? "Run: hivra setup --accept-memory-consent"
+      : null,
+    meta: { enabled: features["shared-memory"], ...sharedMem },
+  });
+
+  // 10. Unified Agent Mesh & passive hooks
+  checks.push({
+    id: "agent-mesh-and-hooks",
+    name: "Unified Agent Mesh & passive hooks",
+    status: !features["agent-mesh"] && !features["agent-hooks"]
+      ? "pass"
+      : meshHealthy || agentHooks.wired.length > 0
+        ? "pass"
+        : "warn",
+    detail: `Mesh: ${!features["agent-mesh"] ? "disabled" : meshHealthy ? "running" : "stopped (auto-starts on demand)"}; Hooks: ${!features["agent-hooks"] ? "disabled" : `${agentHooks.wired.length}/${agentHooks.detected.length} wired`}.`,
+    fix: features["agent-hooks"] && agentHooks.detected.length > 0 && agentHooks.wired.length === 0
+      ? "Run: hivra features enable agent-hooks"
+      : null,
+    meta: {
+      meshEnabled: features["agent-mesh"],
+      meshRunning: meshHealthy,
+      socketPath: meshSocket,
+      hooksEnabled: features["agent-hooks"],
+      hooks: agentHooks,
+    },
   });
 
   const failed = checks.filter((c) => c.status === "fail").length;

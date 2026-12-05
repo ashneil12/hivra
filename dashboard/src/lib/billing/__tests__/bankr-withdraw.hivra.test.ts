@@ -161,6 +161,7 @@ describe("lock-wallet $HIVRA withdraw", () => {
       {
         user_id: "user_1",
         status: "in_flight",
+        stage: "claimed_pre_send",
         amount_raw: BALANCE_RAW.toString(),
         recipient: "0x1111111111111111111111111111111111111111",
         chain: "base",
@@ -198,6 +199,7 @@ describe("lock-wallet $HIVRA withdraw", () => {
       {
         user_id: "user_1",
         status: "in_flight",
+        stage: "claimed_pre_send",
         amount_raw: BALANCE_RAW.toString(),
         recipient: "0x1111111111111111111111111111111111111111",
       },

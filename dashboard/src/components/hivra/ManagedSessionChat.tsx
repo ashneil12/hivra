@@ -7,6 +7,7 @@
 // DigitalOcean reported — nothing here marks a run done on its own.
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useLatestRef } from "@/hooks/primitives";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { AlertTriangle, Check, Info, Loader2, Pause, Play, Send, ShieldQuestion, Trash2, X } from "lucide-react";
@@ -205,12 +206,11 @@ export function ManagedSessionChat({
     setSeenObserved(observedSession);
     setOwnSession(observedSession);
   }
-  const onSessionChangeRef = useRef(onSessionChange);
-  useEffect(() => { onSessionChangeRef.current = onSessionChange; }, [onSessionChange]);
+  const onSessionChangeRef = useLatestRef(onSessionChange);
   const setSession = useCallback((next: ManagedSessionDto) => {
     setOwnSession(next);
     onSessionChangeRef.current?.(next);
-  }, []);
+  }, [onSessionChangeRef]);
   const [transcript, setTranscript] = useState<ManagedTranscript>(emptyManagedTranscript);
   const [historyLoaded, setHistoryLoaded] = useState(false);
   const [streamState, setStreamState] = useState<StreamState>("idle");
@@ -222,19 +222,15 @@ export function ManagedSessionChat({
   const [lifecycleBusy, setLifecycleBusy] = useState<"pause" | "resume" | "delete" | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const lastEventIdRef = useRef<string | null>(null);
-  const onDeletedRef = useRef(onDeleted);
-  useEffect(() => { onDeletedRef.current = onDeleted; }, [onDeleted]);
-  const onCredentialProblemRef = useRef(onCredentialProblem);
-  useEffect(() => { onCredentialProblemRef.current = onCredentialProblem; }, [onCredentialProblem]);
+  const lastEventIdRef = useLatestRef<string | null>(transcript.lastEventId);
+  const onDeletedRef = useLatestRef(onDeleted);
+  const onCredentialProblemRef = useLatestRef(onCredentialProblem);
   const noteFailure = useCallback((error: unknown) => {
     if (isManagedSessionCredentialProblem(error)) onCredentialProblemRef.current?.(error);
-  }, []);
+  }, [onCredentialProblemRef]);
   const streamable = Boolean(session.sessionId) && session.status !== "deleted" && session.status !== "deleting";
-  const firstTaskRef = useRef(firstTask);
-  useEffect(() => { firstTaskRef.current = firstTask; }, [firstTask]);
-  const nameRef = useRef(session.name);
-  useEffect(() => { nameRef.current = session.name; }, [session.name]);
+  const firstTaskRef = useLatestRef(firstTask);
+  const nameRef = useLatestRef(session.name);
   const firstTaskOfferedRef = useRef(false);
   // Reload the stored conversation when asked, the same way Reconnect does.
   const [seenHistoryVersion, setSeenHistoryVersion] = useState(historyVersion);
@@ -244,7 +240,6 @@ export function ManagedSessionChat({
     setStreamState("idle");
   }
 
-  useEffect(() => { lastEventIdRef.current = transcript.lastEventId; }, [transcript.lastEventId]);
 
   // A starting session is reconciled against DigitalOcean until it settles. Each
   // read is scheduled only after the last one settles, backing off, and hidden
@@ -274,7 +269,7 @@ export function ManagedSessionChat({
     };
     schedule();
     return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [agentId, session.status, setSession]);
+  }, [agentId, session.status, setSession, onDeletedRef]);
 
   // Stored history first, then the live tail from the last event it held.
   useEffect(() => {
@@ -305,7 +300,7 @@ export function ManagedSessionChat({
         setHistoryLoaded(true);
       });
     return () => controller.abort();
-  }, [agentId, historyLoaded, noteFailure, streamable]);
+  }, [agentId, historyLoaded, noteFailure, streamable, firstTaskRef, nameRef]);
 
   useEffect(() => {
     if (!streamable || !historyLoaded) return;
@@ -330,7 +325,7 @@ export function ManagedSessionChat({
       setStreamState(source.readyState === EventSource.CLOSED ? "stopped" : "reconnecting");
     };
     return () => source.close();
-  }, [agentId, historyLoaded, streamable]);
+  }, [agentId, historyLoaded, streamable, lastEventIdRef]);
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -390,7 +385,7 @@ export function ManagedSessionChat({
       setLifecycleBusy(null);
       setConfirmDelete(false);
     }
-  }, [agentId, noteFailure, setSession]);
+  }, [agentId, noteFailure, setSession, onDeletedRef]);
 
   const status = statusCopy(session, transcript);
   const paused = status.label === "Paused";

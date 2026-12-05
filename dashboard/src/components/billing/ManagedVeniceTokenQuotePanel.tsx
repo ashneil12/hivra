@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertCircle, ArrowRight, CheckCircle, Loader2, RefreshCw, Sparkles, Wallet } from "lucide-react";
 
 import { clientLog } from "@/lib/client/logger";
+import { pollWhenVisible } from "@/lib/poll-when-visible";
 import { formatMicroUsd } from "@/components/billing/ManagedVeniceSubsidyBanner";
 import {
   DepositAddressField,
@@ -147,7 +148,7 @@ export function ManagedVeniceTokenQuotePanel({
     let cancelled = false;
 
     const initialHandle = window.setTimeout(() => void checkQuote({ isCancelled: () => cancelled }), INITIAL_BACKGROUND_CHECK_DELAY_MS);
-    const intervalHandle = window.setInterval(() => void checkQuote({ isCancelled: () => cancelled }), BACKGROUND_CHECK_INTERVAL_MS);
+    const intervalHandle = window.setInterval(pollWhenVisible(() => checkQuote({ isCancelled: () => cancelled })), BACKGROUND_CHECK_INTERVAL_MS);
     return () => {
       cancelled = true;
       window.clearTimeout(initialHandle);

@@ -14,7 +14,13 @@ import { log } from "@/lib/logger";
 export const maxDuration = 60;
 
 function extractCallbackToken(req: NextRequest): string | null {
-  return req.headers.get("x-hivra-callback-token")?.trim() || null;
+  const headerToken = req.headers.get("x-hivra-callback-token")?.trim();
+  if (headerToken) return headerToken;
+  const authHeader = req.headers.get("authorization")?.trim();
+  if (authHeader && /^Bearer\s+/i.test(authHeader)) {
+    return authHeader.replace(/^Bearer\s+/i, "").trim() || null;
+  }
+  return null;
 }
 
 export async function POST(req: NextRequest) {

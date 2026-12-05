@@ -1,3 +1,5 @@
+import { normalizeWatchSource } from "./watches";
+
 export type ProactiveMode = "on" | "quiet" | "off";
 
 export type MessageAction =
@@ -13,6 +15,18 @@ export type MessageAction =
       type: "connect_channel";
       channel: "telegram" | "whatsapp" | "discord" | "push";
       label: string;
+      reason?: string;
+    }
+  | {
+      type: "suggest_watch";
+      title: string;
+      what: string;
+      sourceUrl: string;
+      sourceLabel?: string;
+      compareUrl?: string;
+      compareLabel?: string;
+      pingCriteria: string;
+      intervalMinutes?: number;
       reason?: string;
     };
 
@@ -123,6 +137,56 @@ export function sanitizeMessageActions(raw: unknown): MessageAction[] {
           ? rec.reason.replace(/\s+/g, " ").trim().slice(0, 140)
           : undefined;
       out.push({ type: "connect_channel", channel: ch, label, ...(reason ? { reason } : {}) });
+      continue;
+    }
+    if (
+      rec.type === "suggest_watch" &&
+      typeof rec.title === "string" &&
+      typeof rec.what === "string" &&
+      typeof rec.sourceUrl === "string" &&
+      typeof rec.pingCriteria === "string"
+    ) {
+      const normalizedSource = normalizeWatchSource(
+        rec.sourceUrl,
+        typeof rec.sourceLabel === "string" ? rec.sourceLabel : undefined,
+      );
+      if (!normalizedSource) continue;
+      const normalizedCompare =
+        typeof rec.compareUrl === "string" && rec.compareUrl.trim()
+          ? normalizeWatchSource(
+              rec.compareUrl,
+              typeof rec.compareLabel === "string" ? rec.compareLabel : undefined,
+            )
+          : null;
+      if (typeof rec.compareUrl === "string" && rec.compareUrl.trim() && !normalizedCompare) continue;
+      const title = rec.title.replace(/\s+/g, " ").trim().slice(0, 80);
+      const what = rec.what.replace(/\s+/g, " ").trim().slice(0, 240);
+      const pingCriteria = rec.pingCriteria.replace(/\s+/g, " ").trim().slice(0, 240);
+      if (!title || !what || !pingCriteria) continue;
+      const intervalMinutes =
+        typeof rec.intervalMinutes === "number" &&
+        Number.isInteger(rec.intervalMinutes) &&
+        rec.intervalMinutes >= 60 &&
+        rec.intervalMinutes <= 10_080
+          ? rec.intervalMinutes
+          : 1440;
+      const reason =
+        typeof rec.reason === "string" && rec.reason.trim()
+          ? rec.reason.replace(/\s+/g, " ").trim().slice(0, 140)
+          : undefined;
+      out.push({
+        type: "suggest_watch",
+        title,
+        what,
+        sourceUrl: normalizedSource.htmlUrl,
+        sourceLabel: normalizedSource.label,
+        ...(normalizedCompare
+          ? { compareUrl: normalizedCompare.htmlUrl, compareLabel: normalizedCompare.label }
+          : {}),
+        pingCriteria,
+        intervalMinutes,
+        ...(reason ? { reason } : {}),
+      });
     }
   }
   return out;

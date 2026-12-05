@@ -4,8 +4,8 @@
 set -euo pipefail
 umask 077
 
-REPO="${CERT_REPO:-$HOME/Projects/Hivra-public-canary}"
-WORKTREE="${CERT_WORKTREE:-$HOME/Worktrees/hivra/catalog-certification-runner}"
+REPO="${CERT_REPO:-$HOME/Projects/hivra-cloud}"
+WORKTREE="${CERT_WORKTREE:-$HOME/Worktrees/hivra-cloud/catalog-certification-runner}"
 STATE="${CERT_STATE:-$HOME/.local/state/hivra-catalog-certification}"
 HOST=canary.hermesos.cloud
 REF=canary
@@ -44,7 +44,14 @@ need node
 need npm
 
 echo "[certify] resolving served Canary revision"
-served_json="$(node "$SCRIPT_DIR/served-canary-revision.mjs")" || exit 2
+if ! served_json="$(node "$SCRIPT_DIR/served-canary-revision.mjs")"; then
+  if command -v vercel >/dev/null 2>&1; then
+    vercel whoami >/dev/null 2>&1 || true
+    served_json="$(node "$SCRIPT_DIR/served-canary-revision.mjs")" || exit 2
+  else
+    exit 2
+  fi
+fi
 sha="$(printf '%s' "$served_json" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);process.stdout.write(j.sha)})')"
 deployment="$(printf '%s' "$served_json" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);process.stdout.write(j.deploymentId)})')"
 export CERT_VERCEL_DEPLOYMENT_ID="$deployment"

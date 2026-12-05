@@ -32,6 +32,7 @@ import { log } from "@/lib/logger";
 import { reportOpsEvent } from "@/lib/ops-events";
 import { supabaseAdmin } from "@/lib/supabase";
 import { hasAnyPaidEntitlement } from "@/lib/billing/paid-entitlement-guard";
+import { runByHostWithConcurrency } from "@/lib/recovery/host-concurrency";
 
 export const dynamic = "force-dynamic";
 // Pass B makes one SSH-backed purgeArchive() per due row up to batchSize=100; a
@@ -68,6 +69,7 @@ async function handle(req: NextRequest) {
   if (!cronSecret) return apiError("Cron secret is not configured", 500);
   if (!verifyBearerHeader(req, cronSecret)) return apiError("Unauthorized", 401);
   if (!supabaseAdmin) return apiError("Database not configured", 500);
+  const db = supabaseAdmin;
 
   const enabled = envBool("COLD_STORAGE_RETENTION_ENABLED", false);
   const freeDays = Math.max(7, envInt("COLD_STORAGE_RETENTION_FREE_DAYS", 60));
@@ -83,89 +85,116 @@ async function handle(req: NextRequest) {
   const markResults = { free_marked: 0, paid_marked: 0, failed: 0 };
 
   if (enabled) {
-    const { data: freeCandidates, error: freeErr } = await supabaseAdmin
-      .from("hermes_instances")
-      .select("id, archived_at")
-      .eq("lifecycle_state", "cold_archived")
-      .is("lifecycle_substate", null)
-      .eq("resource_tier", "credit_base")
-      .lt("archived_at", freeMarkBefore)
-      .is("scheduled_deletion_at", null)
-      .is("deleted_at", null)
-      .limit(batchSize);
-    if (freeErr) return apiError(`free-tier candidate query failed: ${freeErr.message}`, 500);
-
-    for (const row of (freeCandidates ?? []) as Array<{ id: string; archived_at: string | null }>) {
-      if (!row.archived_at) continue;
-      const scheduled = new Date(new Date(row.archived_at).getTime() + freeDays * day).toISOString();
-      const upd = await supabaseAdmin
+    const [
+      { data: freeCandidates, error: freeErr },
+      { data: paidCandidates, error: paidErr },
+    ] = await Promise.all([
+      supabaseAdmin
         .from("hermes_instances")
-        .update({
-          lifecycle_state: "pending_deletion",
-          scheduled_deletion_at: scheduled,
-          last_lifecycle_transition_at: new Date().toISOString(),
-        })
-        .eq("id", row.id)
+        .select("id, archived_at")
         .eq("lifecycle_state", "cold_archived")
         .is("lifecycle_substate", null)
-        .select("id")
-        .maybeSingle();
-      if (upd.error) {
-        markResults.failed += 1;
-        log.warn("mark for deletion failed", {
-          source: LOG_SOURCE,
-          instanceId: row.id,
-          failureType: "cold_mark_failed",
-          tier: "free",
-          message: upd.error.message,
-        });
-      } else if (upd.data) {
-        markResults.free_marked += 1;
-      }
-    }
-
-    const { data: paidCandidates, error: paidErr } = await supabaseAdmin
-      .from("hermes_instances")
-      .select("id, user_id, archived_at, resource_tier, entitlement_state")
-      .eq("lifecycle_state", "cold_archived")
-      .is("lifecycle_substate", null)
-      .neq("resource_tier", "credit_base")
-      .eq("entitlement_state", "suspended")
-      .lt("archived_at", paidMarkBefore)
-      .is("scheduled_deletion_at", null)
-      .is("deleted_at", null)
-      .limit(batchSize);
+        .eq("resource_tier", "credit_base")
+        .lt("archived_at", freeMarkBefore)
+        .is("scheduled_deletion_at", null)
+        .is("deleted_at", null)
+        .limit(batchSize),
+      supabaseAdmin
+        .from("hermes_instances")
+        .select("id, user_id, archived_at, resource_tier, entitlement_state")
+        .eq("lifecycle_state", "cold_archived")
+        .is("lifecycle_substate", null)
+        .neq("resource_tier", "credit_base")
+        .eq("entitlement_state", "suspended")
+        .lt("archived_at", paidMarkBefore)
+        .is("scheduled_deletion_at", null)
+        .is("deleted_at", null)
+        .limit(batchSize),
+    ]);
+    if (freeErr) return apiError(`free-tier candidate query failed: ${freeErr.message}`, 500);
     if (paidErr) return apiError(`paid-tier candidate query failed: ${paidErr.message}`, 500);
 
-    for (const row of (paidCandidates ?? []) as Array<{ id: string; user_id?: string | null; archived_at: string | null }>) {
-      if (!row.archived_at) continue;
-      if (row.user_id && (await hasAnyPaidEntitlement(row.user_id))) continue;
-      const scheduled = new Date(new Date(row.archived_at).getTime() + paidDays * day).toISOString();
-      const upd = await supabaseAdmin
-        .from("hermes_instances")
-        .update({
-          lifecycle_state: "pending_deletion",
-          scheduled_deletion_at: scheduled,
-          last_lifecycle_transition_at: new Date().toISOString(),
-        })
-        .eq("id", row.id)
-        .eq("lifecycle_state", "cold_archived")
-        .is("lifecycle_substate", null)
-        .select("id")
-        .maybeSingle();
-      if (upd.error) {
-        markResults.failed += 1;
-        log.warn("mark for deletion failed", {
-          source: LOG_SOURCE,
-          instanceId: row.id,
-          failureType: "cold_mark_failed",
-          tier: "paid",
-          message: upd.error.message,
-        });
-      } else if (upd.data) {
-        markResults.paid_marked += 1;
+    const MARK_CONCURRENCY = 6;
+    const paidEntitlementByUser = new Map<string, Promise<boolean>>();
+    const checkPaidEntitlement = (userId: string): Promise<boolean> => {
+      let pending = paidEntitlementByUser.get(userId);
+      if (!pending) {
+        pending = hasAnyPaidEntitlement(userId);
+        paidEntitlementByUser.set(userId, pending);
       }
-    }
+      return pending;
+    };
+
+    type MarkTask =
+      | { tier: "free"; row: { id: string; archived_at: string | null } }
+      | { tier: "paid"; row: { id: string; user_id?: string | null; archived_at: string | null } };
+
+    const markTasks: MarkTask[] = [
+      ...((freeCandidates ?? []) as Array<{ id: string; archived_at: string | null }>)
+        .filter((row) => Boolean(row.archived_at))
+        .map((row): MarkTask => ({ tier: "free", row })),
+      ...((paidCandidates ?? []) as Array<{ id: string; user_id?: string | null; archived_at: string | null }>)
+        .filter((row) => Boolean(row.archived_at))
+        .map((row): MarkTask => ({ tier: "paid", row })),
+    ];
+
+    let nextMarkIndex = 0;
+    const markWorkerCount = Math.min(MARK_CONCURRENCY, markTasks.length);
+    await Promise.all(
+      Array.from({ length: markWorkerCount }, async () => {
+        while (true) {
+          const idx = nextMarkIndex;
+          nextMarkIndex += 1;
+          if (idx >= markTasks.length) return;
+          const task = markTasks[idx];
+          if (task.tier === "paid" && task.row.user_id) {
+            let hasPaid: boolean;
+            try {
+              hasPaid = await checkPaidEntitlement(task.row.user_id);
+            } catch (err) {
+              markResults.failed += 1;
+              log.warn("paid entitlement check failed; skipping deletion mark", {
+                source: LOG_SOURCE,
+                instanceId: task.row.id,
+                failureType: "cold_mark_entitlement_check_failed",
+                message: err instanceof Error ? err.message : String(err),
+              });
+              continue;
+            }
+            if (hasPaid) {
+              continue;
+            }
+          }
+          const retentionDays = task.tier === "free" ? freeDays : paidDays;
+          const scheduled = new Date(new Date(task.row.archived_at!).getTime() + retentionDays * day).toISOString();
+          const upd = await db
+            .from("hermes_instances")
+            .update({
+              lifecycle_state: "pending_deletion",
+              scheduled_deletion_at: scheduled,
+              last_lifecycle_transition_at: new Date().toISOString(),
+            })
+            .eq("id", task.row.id)
+            .eq("lifecycle_state", "cold_archived")
+            .is("lifecycle_substate", null)
+            .select("id")
+            .maybeSingle();
+          if (upd.error) {
+            markResults.failed += 1;
+            log.warn("mark for deletion failed", {
+              source: LOG_SOURCE,
+              instanceId: task.row.id,
+              failureType: "cold_mark_failed",
+              tier: task.tier,
+              message: upd.error.message,
+            });
+          } else if (upd.data) {
+            if (task.tier === "free") markResults.free_marked += 1;
+            else markResults.paid_marked += 1;
+          }
+        }
+      }),
+    );
   }
 
   // Pass B: purge expired rows
@@ -191,39 +220,49 @@ async function handle(req: NextRequest) {
     if (dueCandidates.length > 0 && !purgeHost) {
       return apiError("COLD_STORAGE_PURGE_HOST is required when archive purging is enabled", 500);
     }
-    for (const row of dueCandidates) {
-      let result: ColdPurgeResult;
-      try {
-        result = await purgeArchive(supabaseAdmin, row.id, { hostSlug: purgeHost! });
-      } catch (err) {
-        purgeResults.failed += 1;
-        purgeResults.perInstance.push({
-          id: row.id,
-          ok: false,
-          reason: err instanceof Error ? err.message : String(err),
-        });
-        continue;
-      }
-      if (result.ok) {
-        purgeResults.purged += 1;
-        purgeResults.perInstance.push({ id: row.id, ok: true });
-        log.info("purged cold archive", {
-          source: LOG_SOURCE,
-          instanceId: row.id,
-          trashUri: result.trashUri,
-        });
-      } else {
-        purgeResults.failed += 1;
-        purgeResults.perInstance.push({ id: row.id, ok: false, reason: result.reason });
-        log.warn("purge failed", {
-          source: LOG_SOURCE,
-          instanceId: row.id,
-          failureType: "cold_purge_failed",
-          reason: result.reason,
-          message: result.message,
-        });
-      }
-    }
+    const perInstanceSlots: Array<{ id: string; ok: boolean; reason?: string } | undefined> =
+      new Array(dueCandidates.length);
+    await runByHostWithConcurrency(
+      dueCandidates.map((row, index) => ({ row, index })),
+      () => purgeHost!,
+      async ({ row, index }) => {
+        let result: ColdPurgeResult;
+        try {
+          result = await purgeArchive(db, row.id, { hostSlug: purgeHost! });
+        } catch (err) {
+          purgeResults.failed += 1;
+          perInstanceSlots[index] = {
+            id: row.id,
+            ok: false,
+            reason: err instanceof Error ? err.message : String(err),
+          };
+          return;
+        }
+        if (result.ok) {
+          purgeResults.purged += 1;
+          perInstanceSlots[index] = { id: row.id, ok: true };
+          log.info("purged cold archive", {
+            source: LOG_SOURCE,
+            instanceId: row.id,
+            trashUri: result.trashUri,
+          });
+        } else {
+          purgeResults.failed += 1;
+          perInstanceSlots[index] = { id: row.id, ok: false, reason: result.reason };
+          log.warn("purge failed", {
+            source: LOG_SOURCE,
+            instanceId: row.id,
+            failureType: "cold_purge_failed",
+            reason: result.reason,
+            message: result.message,
+          });
+        }
+      },
+      { perHostConcurrency: 2, maxGlobalConcurrency: 8 },
+    );
+    purgeResults.perInstance = perInstanceSlots.filter(
+      (entry): entry is { id: string; ok: boolean; reason?: string } => entry !== undefined,
+    );
   }
 
   log.info("cold-retention sweep complete", {

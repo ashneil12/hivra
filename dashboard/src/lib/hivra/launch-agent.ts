@@ -29,7 +29,6 @@ import {
   type CatalogAppLaunchSpec,
 } from "@/lib/hivra/catalog-manifests";
 import { posthogClient } from "@/lib/posthog";
-import { getManagedVeniceAnthropicBaseUrl, getManagedVeniceProxyBaseUrl } from "@/lib/venice/managed-endpoints";
 import {
   buildProxmoxVmidReferenceLedger,
   declaredProxmoxTargetIds,
@@ -50,6 +49,13 @@ import { getOrCreatePoolId } from "@/lib/pools/pool-service";
 import { priorityToCpuUnits } from "@/lib/proxmox/cpu-priority";
 import { recommendedResourceEnvelope, validateResourceEnvelope } from "@/lib/launch/resource-envelope";
 import { checkHostWakeCapacity } from "@/lib/proxmox/wake-admission";
+import {
+  preparedKvmImageGate,
+  preparedKvmImagePath,
+  runBatchedLaunchHostProbes,
+  type PreparedImageProbeSpec,
+  type PreparedKvmImage,
+} from "@/lib/hivra/launch-host-probes";
 import { selectAvoidingCriticalHosts } from "@/lib/hivra/capacity/placement";
 import { GOALS } from "@/lib/hivra/agent-identity";
 import { MAX_CONTEXT_LEN } from "@/lib/hivra/agent-limits";
@@ -71,7 +77,8 @@ import { resolveLaunchLlmVaultKey } from "@/lib/hivra/launch-llm-vault-key";
 import { getTemplateForLaunch, type TemplateIdentity } from "@/lib/hivra/agent-templates";
 import { bankrSkillsDirForType } from "@/lib/hivra/bankr-skills-seed";
 import { coerceSkillIds } from "@/lib/hivra/template-skills";
-import { createManagedVeniceProxyKey, revokeManagedVeniceProxyKey } from "@/lib/venice/proxy-keys";
+import { revokeManagedVeniceProxyKey } from "@/lib/venice/proxy-keys";
+import { mintAndPersistManagedVeniceForAgent } from "./launch-agent-managed-venice";
 import { encryptApiKey } from "@/lib/crypto";
 import { getInfrastructureDeploymentTarget, InfrastructureConnectionStoreError } from "@/lib/infrastructure/connection-store";
 import { isGvisorDeploymentTarget, isProxmoxDeploymentTarget } from "@/lib/infrastructure/contracts";
@@ -271,7 +278,6 @@ function submittedLaunchRequestIntent(
 // Phase 1 (synchronous over SSH): pick a free VMID in range, kick the host
 // orchestrator in the background (it does VM create + provisioner + tunnel,
 // ~10 min), and print a marker so this call returns in seconds.
-type PreparedKvmImage = { kind: "deepseek-harness" | "ubuntu-qga" | "agent-zero" | "bux-dependencies" | "universal-base"; digest: string };
 const STOCK_QGA_AGENT_KINDS = ["claude", "codex", "openclaw", "deepseek-harness", "agent-zero", "catalog-app", "openbot", "nuphos", "aeon", "linux-server"];
 const PREPARED_RUNTIME_BUNDLE_VERSION = "2026.11.27.6";
 
@@ -286,27 +292,6 @@ function supportsPreparedKvmImage(kind: PreparedKvmImage["kind"], version: strin
   }
   return ["2026.11.27.4", "2026.11.27.5", ...HERMES_STANDBY_PROVISIONER_VERSIONS, PREPARED_RUNTIME_BUNDLE_VERSION].some(candidate => candidate === version)
     && (kind === "ubuntu-qga" ? STOCK_QGA_AGENT_KINDS.includes(agentKind) : agentKind === kind);
-}
-
-function preparedKvmImagePath(image: PreparedKvmImage): string {
-  return `/var/lib/vz/template/iso/hivra-${image.kind}-${image.digest}.qcow2`;
-}
-
-function preparedKvmImageGate(image: PreparedKvmImage): string {
-  const diskGiB = image.kind === "agent-zero" ? 24 : 8;
-  return `PREPARED_IMAGE=${shellQuote(preparedKvmImagePath(image))}
-[ -f "$PREPARED_IMAGE" ] && [ ! -L "$PREPARED_IMAGE" ] \\
-  && [ "$(stat -c '%u:%g:%a:%h' -- "$PREPARED_IMAGE")" = '0:0:444:1' ] \\
-  || { echo 'prepared KVM image is missing or not a read-only root-owned file' >&2; exit 1; }
-printf '%s  %s\\n' ${shellQuote(image.digest)} "$PREPARED_IMAGE" | sha256sum --check --status \\
-  || { echo 'prepared KVM image digest mismatch' >&2; exit 1; }
-qemu-img info --output=json "$PREPARED_IMAGE" | python3 -I -B -c '
-import json, sys
-d = json.load(sys.stdin)
-sys.exit(0 if d.get("format") == "qcow2" and d.get("virtual-size") == ${diskGiB} * 1024**3
-         and not any(k in d for k in ("backing-filename", "full-backing-filename"))
-         and not d.get("format-specific", {}).get("data", {}).get("data-file") else 1)
-' || { echo 'prepared KVM image is not standalone ${diskGiB} GiB qcow2' >&2; exit 1; }`;
 }
 
 export function phase1Script(params: {
@@ -1657,18 +1642,7 @@ export async function launchHivraAgentForUser(
       }
       preferSleepPlacement = seatFunding === "paid" && !options?.moveFromInstanceId
         && !explicitClaudeHost && supportsIdleNap(type) && sleepActs;
-      const hostFitsMaximum = async (hostEnv: typeof env) => {
-        if (!hasExplicitEnvelope) return true;
-        const maximumEvidence = await runProxmoxHostScript(`set -euo pipefail
-HOST_CPU="$(nproc)"
-HOST_RAM_MB="$(awk '$1=="MemTotal:" {print int($2/1024)}' /proc/meminfo)"
-[[ "$HOST_CPU" =~ ^[0-9]+$ && "$HOST_RAM_MB" =~ ^[0-9]+$ ]] \\
-  || { echo "could not measure selected host totals" >&2; exit 1; }
-[ "$HOST_CPU" -ge ${Math.ceil(maximumCpu)} ] && [ "$HOST_RAM_MB" -ge ${maximumRam * 1024} ] \\
-  || { echo "resource maximum exceeds selected host totals" >&2; exit 1; }
-printf 'HIVRA_RESOURCE_MAXIMUM_FITS %s %s\\n' "$HOST_CPU" "$HOST_RAM_MB"`, hostEnv);
-        return maximumEvidence.ok && maximumEvidence.stdout.includes("HIVRA_RESOURCE_MAXIMUM_FITS ");
-      };
+
       // With HIVRA_HOST_CAPACITY_ALERTS on, a host whose latest capacity reading
       // is critical is tried only when no other host can take the launch.
       const placeOn = (forceTargetId: string | null) => selectAvoidingCriticalHosts(excludeTargetIds => selectAvailableProxmoxProvisionTarget({
@@ -1706,13 +1680,19 @@ printf 'HIVRA_RESOURCE_MAXIMUM_FITS %s %s\\n' "$HOST_CPU" "$HOST_RAM_MB"`, hostE
               : {}),
           });
           if (!readiness.ok || !preferSleepPlacement) return readiness;
-          const [fitsMaximum, admission] = await Promise.all([
-            hostFitsMaximum(candidate.env),
-            checkHostWakeCapacity(ram * 1024, candidate.env),
-          ]);
-          if (!fitsMaximum) {
-            return { ok: false, status: 409, message: "No managed host can enforce that CPU and memory maximum." };
+          if (hasExplicitEnvelope) {
+            const probe = await runBatchedLaunchHostProbes({
+              resourceMaximum: { maximumCpu, maximumRamMb: maximumRam * 1024 },
+              wakeCapacity: { neededRamMb: ram * 1024 },
+            }, candidate.env);
+            if (!probe.resourceMaximumFits) {
+              return { ok: false, status: 409, message: "No managed host can enforce that CPU and memory maximum." };
+            }
+            return probe.wakeCapacity?.ok === false
+              ? { ok: false, status: 503, message: "Host is at capacity — try again shortly" }
+              : readiness;
           }
+          const admission = await checkHostWakeCapacity(ram * 1024, candidate.env);
           return admission.ok ? readiness : { ok: false, status: 503, message: "Host is at capacity — try again shortly" };
         },
       }), {
@@ -1799,6 +1779,7 @@ printf 'HIVRA_RESOURCE_MAXIMUM_FITS %s %s\\n' "$HOST_CPU" "$HOST_RAM_MB"`, hostE
         hermesImageSha256 = pilot.image_sha256;
         useHermesStandby = pilot.standby_enabled && pilot.owner_id === userId;
       }
+      let preparedImageSpec: PreparedImageProbeSpec | null = null;
       if (managedGitCanary && STOCK_QGA_AGENT_KINDS.includes(agentKind) && !wantBrowser && !options?.moveFromInstanceId && !qaHolderDeadline) {
         const trials = [
           ...(type === "deepseek-harness" ? [["deepseek-harness", "HIVRA_CANARY_DEEPSEEK_IMAGE"]] as const : []),
@@ -1821,39 +1802,34 @@ printf 'HIVRA_RESOURCE_MAXIMUM_FITS %s %s\\n' "$HOST_CPU" "$HOST_RAM_MB"`, hostE
           if (!supportsPreparedKvmImage(kind, canaryProvisionerVersion, agentKind)) {
             return apiError("The selected Canary host does not support the prepared image.", 503);
           }
-          const candidate = { kind, digest: bakeSha };
-          const imageCheck = await runProxmoxHostScript(`set -euo pipefail
-${preparedKvmImageGate(candidate)}
-printf 'HIVRA_PREPARED_IMAGE_VERIFIED\\n'`, env, { timeoutMs: 15_000 });
-          if (!imageCheck.ok || !imageCheck.stdout.split("\n").includes("HIVRA_PREPARED_IMAGE_VERIFIED")) {
-            return apiError("The selected Canary image could not be verified.", 503);
-          }
-          preparedImage = candidate;
+          preparedImageSpec = { mode: "required", image: { kind, digest: bakeSha } };
           break;
         }
-        if (!preparedImage && !wantBrowser) {
+        if (!preparedImageSpec && !wantBrowser) {
           const universalSha = resolveUniversalBaseImageSha256(process.env);
           if (universalSha && supportsPreparedKvmImage("universal-base", canaryProvisionerVersion, agentKind)) {
-            const candidate: PreparedKvmImage = { kind: "universal-base", digest: universalSha };
-            const imageCheck = await runProxmoxHostScript(`set -euo pipefail
-${preparedKvmImageGate(candidate)}
-printf 'HIVRA_PREPARED_IMAGE_VERIFIED\\n'`, env, { timeoutMs: 15_000 });
-            if (imageCheck.ok && imageCheck.stdout.split("\n").includes("HIVRA_PREPARED_IMAGE_VERIFIED")) {
-              preparedImage = candidate;
-            }
+            preparedImageSpec = { mode: "optional", image: { kind: "universal-base", digest: universalSha } };
           }
         }
       }
-      if (!preferSleepPlacement) {
-        if (hasExplicitEnvelope) {
-          const [fitsMaximum, wakeCapacity] = await Promise.all([
-            hostFitsMaximum(env),
-            checkHostWakeCapacity(ram * 1024, env),
-          ]);
-          if (!fitsMaximum) {
-            return apiError("No managed host can enforce that CPU and memory maximum.", 409);
-          }
-          precheckedWakeCapacity = wakeCapacity;
+      const needsResourceMaximum = !preferSleepPlacement && hasExplicitEnvelope;
+      if (preparedImageSpec || needsResourceMaximum) {
+        const probe = await runBatchedLaunchHostProbes({
+          ...(preparedImageSpec ? { preparedImage: preparedImageSpec } : {}),
+          ...(needsResourceMaximum ? { resourceMaximum: { maximumCpu, maximumRamMb: maximumRam * 1024 } } : {}),
+          ...(!preferSleepPlacement ? { wakeCapacity: { neededRamMb: ram * 1024 } } : {}),
+        }, env);
+        if (preparedImageSpec?.mode === "required" && !probe.preparedImage) {
+          return apiError("The selected Canary image could not be verified.", 503);
+        }
+        if (probe.preparedImage) {
+          preparedImage = probe.preparedImage;
+        }
+        if (needsResourceMaximum && !probe.resourceMaximumFits) {
+          return apiError("No managed host can enforce that CPU and memory maximum.", 409);
+        }
+        if (!preferSleepPlacement) {
+          precheckedWakeCapacity = probe.wakeCapacity;
         }
       }
     }
@@ -1967,33 +1943,11 @@ printf 'HIVRA_PREPARED_IMAGE_VERIFIED\\n'`, env, { timeoutMs: 15_000 });
     let llmModel: string | null = null;
     // Codex's recoverable path keeps encrypted intent in the precursor until
     // guest readiness. It never mints or bakes an active-looking key here.
-    // Overlap independent pre-row setup calls (managed Venice proxy key minting,
-    // managed pool resolution, and plan slot lookup). If a sibling fails after a
-    // managed proxy key was minted, overlapPreRowLaunchSetup revokes the key
-    // before rethrowing so no key leaks.
-    const {
-      proxyKey: mintedManagedProxyKey,
-      poolId,
-      slotPlan,
-    } = await overlapPreRowLaunchSetup({
-      mintManagedProxyKey:
-        resolvedLlmInput && !launchAdmission && resolvedLlmInput.mode === "managed"
-          ? () => createManagedVeniceProxyKey({
-              userId,
-              name: `${name} (${type}) managed Venice`,
-              defaultWalletType: resolvedLlmInput.walletType,
-            })
-          : null,
-      revokeManagedProxyKey: async (proxyKey) => {
-        await revokeManagedVeniceProxyKey({ userId, keyId: proxyKey.id }).catch((revokeError) => {
-          log.error("managed Venice proxy key revoke failed after a launch failure", revokeError, {
-            source: "hivra/agents",
-            failureType: "managed_venice_key_release_failed",
-            userId,
-            keyId: proxyKey.id,
-          });
-        });
-      },
+    // Overlap pre-row pool and plan-slot resolution; managed Venice proxy keys
+    // are minted AFTER the hivra_agents row is inserted so early failures never orphan keys.
+    const { poolId, slotPlan } = await overlapPreRowLaunchSetup({
+      mintManagedProxyKey: null,
+      revokeManagedProxyKey: async () => undefined,
       resolvePoolId: () => deployment.mode === "hivra-managed" && !qaHolderDeadline
         ? getOrCreatePoolId(userId, "hermesos")
         : Promise.resolve(null),
@@ -2003,27 +1957,7 @@ printf 'HIVRA_PREPARED_IMAGE_VERIFIED\\n'`, env, { timeoutMs: 15_000 });
           ? resolvePlanAgentSlots(userId)
           : Promise.resolve(null),
     });
-    if (resolvedLlmInput && !launchAdmission) {
-      if (resolvedLlmInput.mode === "managed" && mintedManagedProxyKey) {
-        const proxyKey = mintedManagedProxyKey;
-        llmConfig = {
-          provider: "venice",
-          mode: "managed",
-          model: resolvedLlmInput.model ?? null,
-          proxyKeyId: proxyKey.id,
-          keyPrefix: proxyKey.keyPrefix,
-          walletType: resolvedLlmInput.walletType,
-          enabledAt: new Date().toISOString(),
-        };
-        llmKeyEncrypted = encryptApiKey(proxyKey.plaintextKey);
-        llmPlaintextKey = proxyKey.plaintextKey;
-        // Claude Code speaks Anthropic Messages, so it reaches Venice through
-        // the dashboard's translating route instead of the OpenAI proxy.
-        const anthropicWire = def.llm?.wire === "anthropic";
-        llmBaseUrl = anthropicWire ? getManagedVeniceAnthropicBaseUrl() : getManagedVeniceProxyBaseUrl();
-        llmModel = resolvedLlmInput.model
-          ?? (anthropicWire ? MANAGED_CLAUDE_CODE_DEFAULT_MODEL : type === "deepseek-harness" ? DEEPSEEK_HARNESS_DEFAULT_MODEL : type === "hermes" ? HERMES_DEFAULT_MODEL : type === "openclaw" ? OPENCLAW_DEFAULT_MODEL : "deepseek-v4-pro");
-      } else {
+    if (resolvedLlmInput && !launchAdmission && resolvedLlmInput.mode !== "managed") {
         llmConfig = {
           provider: "venice",
           mode: "byok",
@@ -2045,7 +1979,6 @@ printf 'HIVRA_PREPARED_IMAGE_VERIFIED\\n'`, env, { timeoutMs: 15_000 });
         } else {
           llmModel = resolvedLlmInput.model ?? null;
         }
-      }
     }
     const releaseLlmKeyOnFailure = async () => {
       const proxyKeyId = llmConfig?.proxyKeyId;
@@ -2293,6 +2226,32 @@ printf 'HIVRA_PREPARED_IMAGE_VERIFIED\\n'`, env, { timeoutMs: 15_000 });
         : apiError("Could not create agent", 500);
     }
     checkpointLaunchTiming("agentRowCreatedMs");
+    if (resolvedLlmInput && !launchAdmission && resolvedLlmInput.mode === "managed") {
+      const anthropicWire = def.llm?.wire === "anthropic";
+      const defaultModel = anthropicWire ? MANAGED_CLAUDE_CODE_DEFAULT_MODEL : type === "deepseek-harness" ? DEEPSEEK_HARNESS_DEFAULT_MODEL : type === "hermes" ? HERMES_DEFAULT_MODEL : type === "openclaw" ? OPENCLAW_DEFAULT_MODEL : "deepseek-v4-pro";
+      const minted = await mintAndPersistManagedVeniceForAgent({
+        agentId: String(agent.id),
+        userId,
+        name,
+        type,
+        walletType: resolvedLlmInput.walletType,
+        model: resolvedLlmInput.model,
+        anthropicWire,
+        defaultModel,
+      });
+      if (!minted.ok) {
+        await failHivraAgentBeforeAllocation({ userId, agentId: String(agent.id), operationId: provisionOperationId, error: "Managed Venice is not ready right now." }).catch(() => false);
+        if (launchOperations && launchOperationAdmission) {
+          await launchOperations.fail(launchOperationAdmission, 503, "managed_venice_key_failed");
+        }
+        return apiError("Managed Venice is not ready right now. Please try again.", 503);
+      }
+      llmConfig = minted.llmConfig;
+      llmKeyEncrypted = minted.llmKeyEncrypted;
+      llmPlaintextKey = minted.llmPlaintextKey;
+      llmBaseUrl = minted.llmBaseUrl;
+      llmModel = minted.llmModel;
+    }
     if (hermesStandby) {
       const operation = { userId, agentId: String(agent.id), operationId: provisionOperationId };
       const claim = await supabaseAdmin!.rpc("claim_hivra_hermes_standby", {

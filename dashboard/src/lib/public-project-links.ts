@@ -38,6 +38,10 @@ export type DesktopRelease =
       actionLabel?: string;
       /** Additional package formats for the same platform (e.g., Linux .deb alongside AppImage). */
       alternates?: readonly DesktopDownloadLink[];
+      /** Whether the published installer is signed with an OS-trusted publisher certificate. */
+      signed?: boolean;
+      /** Optional HTTPS URL to the release SHA-256 checksums file. */
+      checksumsHref?: `https://${string}`;
     }>;
 
 export type DesktopDownloads = Readonly<Record<DesktopPlatform, DesktopRelease>>;
@@ -59,10 +63,17 @@ export function getPublishedDesktopPlatforms(downloads: DesktopDownloads): Deskt
 
 const DEFAULT_WINDOWS_DOWNLOAD_URL =
   "https://github.com/ashneil12/hivra/releases/download/windows-v0.1.1/Hivra_0.1.1_x64-setup.exe" as const;
+const DEFAULT_WINDOWS_CHECKSUMS_URL =
+  "https://github.com/ashneil12/hivra/releases/download/windows-v0.1.1/SHA256SUMS.txt" as const;
 const DEFAULT_LINUX_APPIMAGE_DOWNLOAD_URL =
   "https://github.com/ashneil12/hivra/releases/download/linux-v0.1.1/Hivra_0.1.1_amd64.AppImage" as const;
 const DEFAULT_LINUX_DEB_DOWNLOAD_URL =
   "https://github.com/ashneil12/hivra/releases/download/linux-v0.1.1/Hivra_0.1.1_amd64.deb" as const;
+
+function parseEnvBoolean(raw: string | undefined): boolean {
+  const normalized = raw?.trim().toLowerCase();
+  return normalized === "1" || normalized === "true" || normalized === "yes" || normalized === "on";
+}
 
 function resolveReleaseUrl(
   override: string | undefined,
@@ -82,6 +93,13 @@ export function getDesktopDownloads(env: Record<string, string | undefined> = pr
   }
 
   const windowsHref = resolveReleaseUrl(env.HIVRA_WINDOWS_DOWNLOAD_URL, DEFAULT_WINDOWS_DOWNLOAD_URL);
+  const windowsSigned = parseEnvBoolean(env.HIVRA_WINDOWS_SIGNED);
+  const windowsChecksumsHref =
+    env.HIVRA_WINDOWS_CHECKSUMS_URL !== undefined
+      ? parsePublishedHttpsUrl(env.HIVRA_WINDOWS_CHECKSUMS_URL)
+      : env.HIVRA_WINDOWS_DOWNLOAD_URL === undefined
+        ? DEFAULT_WINDOWS_CHECKSUMS_URL
+        : null;
   const linuxAppImageHref = resolveReleaseUrl(env.HIVRA_LINUX_APPIMAGE_DOWNLOAD_URL, DEFAULT_LINUX_APPIMAGE_DOWNLOAD_URL);
   const linuxDebHref = resolveReleaseUrl(env.HIVRA_LINUX_DEB_DOWNLOAD_URL, DEFAULT_LINUX_DEB_DOWNLOAD_URL);
 
@@ -121,6 +139,8 @@ export function getDesktopDownloads(env: Record<string, string | undefined> = pr
           status: "published",
           href: windowsHref,
           label: "For Windows 10 and 11 (64-bit).",
+          signed: windowsSigned,
+          ...(windowsChecksumsHref ? { checksumsHref: windowsChecksumsHref } : {}),
         }
       : { status: "pending", href: null },
     linux,

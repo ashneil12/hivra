@@ -6,16 +6,17 @@ import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { AlertTriangle, CalendarClock, ExternalLink, Loader2, PanelRightOpen, Radio, RotateCcw, Send, ServerCog, Sparkles, Terminal as TerminalIcon, X } from "lucide-react";
 import { captureClient } from "@/lib/telemetry/posthog-client";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { ShellTerminalWorkspace } from "@/components/ShellTerminalWorkspace";
-import { TerminalPanel } from "@/components/TerminalPanel";
-import { CodexOAuthModal } from "@/components/console/CodexOAuthModal";
-import { FileExplorer } from "@/components/explorer/FileExplorer";
+import dynamic from "next/dynamic";
 import { AgentSwitcher } from "@/components/instances/AgentSwitcher";
 import { SafePortal } from "@/components/ui/SafePortal";
 import { ReportProblemLink } from "@/components/support/ReportProblemLink";
 import { WebuiIframe } from "@/components/webui/WebuiIframe";
-import { InstanceTelegramConnect } from "@/components/instances/InstanceTelegramConnect";
-import { InstanceChannelsPanel } from "@/components/instances/InstanceChannelsPanel";
+const ShellTerminalWorkspace = dynamic(() => import("@/components/ShellTerminalWorkspace").then((m) => m.ShellTerminalWorkspace), { ssr: false });
+const TerminalPanel = dynamic(() => import("@/components/TerminalPanel").then((m) => m.TerminalPanel), { ssr: false });
+const CodexOAuthModal = dynamic(() => import("@/components/console/CodexOAuthModal").then((m) => m.CodexOAuthModal), { ssr: false });
+const FileExplorer = dynamic(() => import("@/components/explorer/FileExplorer").then((m) => m.FileExplorer), { ssr: false });
+const InstanceTelegramConnect = dynamic(() => import("@/components/instances/InstanceTelegramConnect").then((m) => m.InstanceTelegramConnect), { ssr: false });
+const InstanceChannelsPanel = dynamic(() => import("@/components/instances/InstanceChannelsPanel").then((m) => m.InstanceChannelsPanel), { ssr: false });
 import { CommandPanel } from "@/components/instances/CommandPanel";
 import { StorageUsageBanner } from "@/components/storage/StorageUsageBanner";
 import { clientLog } from "@/lib/client/logger";
@@ -52,12 +53,7 @@ import { hermesRuntimeUid } from "@/lib/workspace/runtime-selection";
 import { resourceInventory } from "@/lib/workspace/resource-inventory";
 
 import { LoadingState } from "@/components/ui/LoadingState";
-import {
-  CONNECT_MODAL_OVERLAY_STYLE,
-  CONNECT_MODAL_PANEL_STYLE,
-  ConnectModalHeader,
-  InstanceStaleBanner,
-} from "./InstanceStaleBanner";
+import { CONNECT_MODAL_OVERLAY_STYLE, CONNECT_MODAL_PANEL_STYLE, ConnectModalHeader, InstanceStaleBanner } from "./InstanceStaleBanner";
 interface Instance {
   id: string;
   name: string;

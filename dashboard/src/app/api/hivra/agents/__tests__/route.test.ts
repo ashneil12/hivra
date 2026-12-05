@@ -145,6 +145,7 @@ jest.mock("@/lib/billing/hosted-compute", () => {
 });
 let mockExistingAgents: Array<Record<string, unknown>>;
 let mockVmIdentityUpdateError: unknown;
+let mockManagedKeyPersistError: { message: string } | null = null;
 let mockInsertedAgentId = "agent-1";
 let mockManagedAgentReceiptRow: Record<string, unknown> | null;
 let mockManagedConnectionRow: Record<string, unknown> | null;
@@ -640,6 +641,7 @@ describe("POST /api/hivra/agents", () => {
       current_period_end: null,
     };
     mockVmIdentityUpdateError = null;
+    mockManagedKeyPersistError = null;
     mockInsertedAgentId = "agent-1";
     mockCollectorUpsert.mockReset().mockResolvedValue({ error: null });
     mockAgentInsertError = null;
@@ -852,8 +854,13 @@ describe("POST /api/hivra/agents", () => {
           state.updatePayloads.push(payload);
           const isIdentityReservation =
             Object.keys(payload).length === 2 && "vmid" in payload && "ip" in payload;
+          const isManagedKeyPersist = "llm_api_key_encrypted" in payload;
           const chain = {
-            error: isIdentityReservation ? mockVmIdentityUpdateError : null,
+            error: isIdentityReservation
+              ? mockVmIdentityUpdateError
+              : isManagedKeyPersist
+                ? mockManagedKeyPersistError
+                : null,
             eq: jest.fn(),
             select: jest.fn(),
             single: jest.fn(async () => ({
@@ -4671,15 +4678,16 @@ describe("POST /api/hivra/agents", () => {
 
   it("logs a failed managed-key revoke on a failure path instead of dropping it silently", async () => {
     // releaseLlmKeyOnFailure used to swallow the revoke rejection with no log, so a
-    // minted key stayed active with nothing to show for it. The response stays the same.
+    // minted key stayed active with nothing to show for it. Keys are now minted after
+    // row insertion, so trigger a post-insert failure (tunnel setup) to exercise revoke logging.
     mockSubscriptionRow = { plan: "operator", status: "active", instance_limit: 4, total_cpu_budget: 4, total_ram_budget: 8192 };
     mockCreateManagedVeniceProxyKey.mockResolvedValueOnce({ id: "key-setup", keyPrefix: "test", plaintextKey: "test-key" });
-    mockAgentInsertError = { code: "fixture_insert_rejected" };
+    mockManagedKeyPersistError = { message: "fixture_update_rejected" };
     mockRevokeManagedVeniceProxyKey.mockRejectedValue(new Error("DB unavailable"));
     const errorSpy = jest.spyOn(log, "error").mockImplementation(() => {});
     try {
       const response = await POST(makeRequest({ type: "openclaw", cpu: 2, ram: 4, managedVenice: true, llm: { provider: "venice", mode: "managed", walletType: "hermesos" } }) as never);
-      expect(response.status).toBe(500);
+      expect(response.status).toBe(503);
       expect(mockRevokeManagedVeniceProxyKey).toHaveBeenCalledWith({ userId: "user-free", keyId: "key-setup" });
       expect(errorSpy).toHaveBeenCalledWith(
         "managed Venice proxy key revoke failed after a launch failure",

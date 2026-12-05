@@ -3,41 +3,128 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Hivra Host Mode</title>
+  <title>Hivra Control Center</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <main class="card">
-    <div class="mark"><img src="hivra-icon.png" width="24" height="24" alt="">Hivra Host Mode</div>
-    <h1>Turn this computer into a Hivra Host.</h1>
-    <p class="lede">Keep it plugged in, close the lid, and control it from your other Hivra app — terminal, agents, and secondary desktop streaming.</p>
+  <main class="card card-wide">
+    <div class="mark"><img src="hivra-icon.png" width="24" height="24" decoding="async" alt="">Hivra Control Center</div>
+    <h1>Agents, CLI &amp; Host Mode.</h1>
+    <p class="lede">Install the Hivra CLI in one click, enable or disable features anytime, coordinate local and cloud agents, or turn this machine into a Hivra Host.</p>
 
-    <div class="actions" style="margin-top: 16px;">
-      <button class="primary" id="enable-host">Turn this computer into a Hivra Host</button>
-      <button id="disable-host" hidden>Stop Host Mode &amp; restore power</button>
-    </div>
-
-    <div id="host-status" class="note" style="margin-top: 16px;">Checking Host Mode status…</div>
-    <div id="pairing-box" hidden style="margin-top: 12px; padding: 12px; border: 1px solid rgba(127,127,127,0.3);">
-      <div><strong>Pairing code:</strong> <code id="pairing-code"></code></div>
-      <div class="note" style="margin-top: 6px;">Or sign into Hivra and press <strong>Turn this computer into a Hivra Host</strong> for 1-click cloud connection.</div>
-    </div>
-
-    <details style="margin-top: 16px;">
-      <summary style="cursor: pointer; font-weight: 600; font-size: 13px;">Customize Host Permissions</summary>
-      <div style="display: grid; gap: 8px; margin-top: 10px; font-size: 12px;">
-        <label><input type="checkbox" id="opt-lid" checked> Keep awake with lid closed on AC power</label>
-        <label><input type="checkbox" id="opt-cmd" checked> Allow full remote terminal &amp; commands</label>
-        <label><input type="checkbox" id="opt-screen" checked> Allow secondary desktop screen view</label>
-        <label><input type="checkbox" id="opt-agents" checked> Let Hivra &amp; coding agents run tasks here</label>
-        <label><input type="checkbox" id="opt-lan" checked> Auto-discover on local Wi-Fi</label>
+    <section class="section-block" style="margin-top: 12px; padding-top: 12px;">
+      <h2>Hivra CLI &amp; Local Toolkit</h2>
+      <p class="note" style="margin-top: 0;">Everything here also works directly from your terminal via <code>hivra</code> (for users who prefer CLI-only workflows).</p>
+      <div id="cli-status-pills" class="status-pills">
+        <span class="pill">Checking CLI &amp; toolkit…</span>
       </div>
-    </details>
+      <div class="row" style="justify-content: flex-start; flex-wrap: wrap;">
+        <button class="primary" id="install-cli">Install Hivra CLI (1-Click)</button>
+        <button id="run-doctor">Run Doctor</button>
+        <button id="refresh-cli-status">Refresh Status</button>
+      </div>
+      <div id="cli-install-status" class="note" style="margin-top: 8px;"></div>
+      <ul id="doctor-results" class="highlights" hidden style="margin-top: 10px;"></ul>
+    </section>
 
-    <div style="margin-top: 20px;">
-      <button id="scan-lan">Scan Wi-Fi for nearby Hivra computers</button>
-      <ul id="lan-list" class="highlights" style="margin-top: 10px;"></ul>
-    </div>
+    <section class="section-block">
+      <h2>Enable / Disable Features</h2>
+      <p class="note" style="margin-top: 0;">Shared between Hivra Desktop and <code>hivra features</code>. Toggling updates hooks, MCP configs, and the local mesh daemon immediately.</p>
+      <div class="toggle-grid">
+        <label class="toggle-item">
+          <input type="checkbox" data-feature="shared-memory" id="feat-shared-memory" checked>
+          <span><strong>Shared Memory (Zero-MCP)</strong><small>Auto memory brief on session start, passive learning capture on stop, and <code>hivra mem</code>.</small></span>
+        </label>
+        <label class="toggle-item">
+          <input type="checkbox" data-feature="agent-mesh" id="feat-agent-mesh" checked>
+          <span><strong>Unified Agent Mesh</strong><small>Local + cloud peer discovery, inbox delivery, messaging, and broadcast (<code>hivra peer</code>).</small></span>
+        </label>
+        <label class="toggle-item">
+          <input type="checkbox" data-feature="cloud-move" id="feat-cloud-move" checked>
+          <span><strong>Local &harr; Cloud Move</strong><small>Move sessions to the cloud and back in Transfer or Delegate mode (<code>hivra move</code>).</small></span>
+        </label>
+        <label class="toggle-item">
+          <input type="checkbox" data-feature="mcp-server" id="feat-mcp-server" checked>
+          <span><strong>MCP Server Integration</strong><small>Optional MCP config in coding agents. Uncheck for pure Zero-MCP mode.</small></span>
+        </label>
+        <label class="toggle-item">
+          <input type="checkbox" data-feature="agent-hooks" id="feat-agent-hooks" checked>
+          <span><strong>Automatic Agent Hooks</strong><small>Passive Claude Code &amp; Codex hooks for turn-1 awareness and inbox delivery.</small></span>
+        </label>
+        <label class="toggle-item">
+          <input type="checkbox" data-feature="peer-wake" id="feat-peer-wake" checked>
+          <span><strong>Headless Peer Wake</strong><small>Allow sibling peers to wake idle local agents on <code>hivra peer ask --wake</code>.</small></span>
+        </label>
+        <label class="toggle-item">
+          <input type="checkbox" data-feature="host-mode" id="feat-host-mode">
+          <span><strong>Host Mode</strong><small>Keep this machine available as a paired Hivra Host over Wi-Fi or cloud.</small></span>
+        </label>
+        <label class="toggle-item">
+          <input type="checkbox" id="opt-mesh-autostart">
+          <span><strong>Start Agent Mesh on Login</strong><small>Keep the local mesh daemon warm after reboot (LaunchAgent / systemd / Startup).</small></span>
+        </label>
+      </div>
+      <div id="feature-toggle-status" class="note" style="margin-top: 8px;"></div>
+    </section>
+
+    <section class="section-block">
+      <h2>Connected Agents &amp; Unified Mesh</h2>
+      <p class="note" style="margin: 0 0 12px;">Connect Claude Code, Claude Desktop, Codex, Cursor, and cloud agents in one click — Shared Memory, peer messaging, and local &harr; cloud move work with or without MCP.</p>
+      <div style="display: grid; gap: 8px; font-size: 12px; margin-bottom: 12px;">
+        <label>Permission tier:
+          <select id="agent-tier">
+            <option value="observe">observe (read-only)</option>
+            <option value="workspace-coop" selected>workspace-coop (recommended)</option>
+            <option value="fleet-operator">fleet-operator (full fleet)</option>
+          </select>
+        </label>
+        <label><input type="checkbox" id="opt-include-mcp" checked> Include optional MCP server (works without MCP via CLI &amp; hooks)</label>
+        <label><input type="checkbox" id="opt-memory-consent" checked> Enable Shared Memory &amp; Personal Agent Mesh</label>
+        <label>Cloud Move mode:
+          <select id="agent-move-mode">
+            <option value="transfer" selected>Full Transfer (move session + workspace)</option>
+            <option value="delegate">Stay-in-App Delegate (offload heavy runs)</option>
+          </select>
+        </label>
+      </div>
+      <div class="row" style="justify-content: flex-start; flex-wrap: wrap;">
+        <button class="primary" id="connect-all-agents">Connect All Agents</button>
+        <button id="refresh-mesh">Refresh Live Roster</button>
+        <button id="broadcast-mesh">Broadcast to All Agents</button>
+      </div>
+      <div id="agent-setup-status" class="note" style="margin-top: 10px;"></div>
+      <ul id="mesh-roster" class="highlights" style="margin-top: 10px;"></ul>
+    </section>
+
+    <section class="section-block">
+      <h2>Host Mode (Spare-Laptop / LAN Host)</h2>
+      <p class="note" style="margin-top: 0;">Keep this computer plugged in, close the lid, and control it from your other Hivra apps.</p>
+      <div class="actions" style="margin-top: 12px;">
+        <button class="primary" id="enable-host">Turn this computer into a Hivra Host</button>
+        <button id="disable-host" hidden>Stop Host Mode &amp; restore power</button>
+      </div>
+      <div id="host-status" class="note" style="margin-top: 10px;">Checking Host Mode status…</div>
+      <div id="pairing-box" hidden style="margin-top: 10px; padding: 12px; border: 1px solid var(--hg-stroke-strong); border-radius: 10px;">
+        <div><strong>Pairing code:</strong> <code id="pairing-code"></code></div>
+        <div class="note" style="margin-top: 6px;">Or sign into Hivra and press <strong>Turn this computer into a Hivra Host</strong> for 1-click cloud connection.</div>
+      </div>
+
+      <details style="margin-top: 12px;">
+        <summary style="cursor: pointer; font-weight: 600; font-size: 13px;">Customize Host Permissions</summary>
+        <div style="display: grid; gap: 8px; margin-top: 10px; font-size: 12px;">
+          <label><input type="checkbox" id="opt-lid" checked> Keep awake with lid closed on AC power</label>
+          <label><input type="checkbox" id="opt-cmd" checked> Allow full remote terminal &amp; commands</label>
+          <label><input type="checkbox" id="opt-screen" checked> Allow secondary desktop screen view</label>
+          <label><input type="checkbox" id="opt-agents" checked> Let Hivra &amp; coding agents run tasks here</label>
+          <label><input type="checkbox" id="opt-lan" checked> Auto-discover on local Wi-Fi</label>
+        </div>
+      </details>
+
+      <div style="margin-top: 14px;">
+        <button id="scan-lan">Scan Wi-Fi for nearby Hivra computers</button>
+        <ul id="lan-list" class="highlights" style="margin-top: 10px;"></ul>
+      </div>
+    </section>
 
     <p class="note" style="margin-top: 16px;"><a href="welcome.html">Back to Welcome</a></p>
   </main>

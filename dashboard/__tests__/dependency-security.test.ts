@@ -30,7 +30,7 @@ describe("dependency security", () => {
   // GHSA-p98j-92pf-mc4p (fixed in 3.4.16).
   it.each([
     ["next", "16.4.6"],
-    ["dompurify", "3.4.17"],
+    ["dompurify", "3.5.1"],
     ["undici", "7.30.2"],
     ["sharp", "0.35.4"],
     ["cross-spawn", "7.1.0"],

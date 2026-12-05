@@ -25,6 +25,7 @@ import { copyTextToClipboard } from "@/lib/client/clipboard";
 import { useWebPushNotifications } from "@/lib/pwa/web-push-client";
 import { normalizeAgentVibe, type AgentVibe } from "@/lib/lite-agents/vibes";
 import { LiteAgentCheckinsPanel } from "./LiteAgentCheckinsPanel";
+import { useIsDrawerOverlayMode, useSwipeGesture } from "./useLiteAgentMobile";
 import { LiteAgentComposioCard } from "./LiteAgentComposioCard";
 import { describeActiveAgentModel, LiteAgentModelCard } from "./LiteAgentModelCard";
 import { VibePicker } from "./VibePicker";
@@ -37,9 +38,8 @@ import {
   type DrawerTab,
   type EnsureSandboxResponse,
   type EntitlementSummary,
-  type ScheduleChannel,
-  type ScheduleItem,
 } from "./types";
+import type { CheckinsControls } from "./useLiteAgentWatches";
 import styles from "./LiteAgentApp.module.css";
 
 function CopyRow({ label, value }: { label: string; value: string }) {
@@ -100,39 +100,39 @@ function SetupGuide({
 export function LiteAgentSettingsDrawer({
   agent,
   entitlement,
-  schedules,
-  scheduleUsage,
+  checkinsControls,
   tab,
   onTabChange,
   prefs,
   onPrefsChange,
   onChange,
   onRefreshAgent,
-  onSchedulesChanged,
   onOpenComputeModal,
   highlightAppSlug,
   onAppsChanged,
   onSpinSandbox,
   spinningSandbox,
+  onStartCloudComputer,
+  startingComputerIds,
   onRequestDelete,
   onClose,
 }: {
   agent: Agent;
   entitlement?: EntitlementSummary;
-  schedules: ScheduleItem[];
-  scheduleUsage: { usedToday: number; dailyLimit: number };
+  checkinsControls: CheckinsControls;
   tab: DrawerTab;
   onTabChange: (next: DrawerTab) => void;
   prefs: LiteAgentVisualPrefs;
   onPrefsChange: (next: LiteAgentVisualPrefs) => void;
   onChange: (agent: Agent) => void;
   onRefreshAgent?: () => Promise<void>;
-  onSchedulesChanged: () => Promise<void>;
   onOpenComputeModal: () => void;
   highlightAppSlug?: string | null;
   onAppsChanged?: () => void;
   onSpinSandbox: () => Promise<EnsureSandboxResponse | null>;
   spinningSandbox: boolean;
+  onStartCloudComputer?: (computerId: string, computerName: string) => Promise<{ ok: boolean; message: string }>;
+  startingComputerIds?: ReadonlySet<string>;
   onRequestDelete: () => void;
   onClose: () => void;
 }) {
@@ -157,11 +157,21 @@ export function LiteAgentSettingsDrawer({
   const [computerLabel, setComputerLabel] = useState("My computer");
   const [installCommand, setInstallCommand] = useState<string | null>(null);
   const [copiedCommand, setCopiedCommand] = useState(false);
+  const isDrawerOverlayMode = useIsDrawerOverlayMode();
+  const drawerSwipe = useSwipeGesture({
+    enabled: isDrawerOverlayMode,
+    direction: "right",
+    edgeMaxX: 44,
+    minDistance: 64,
+    onTrigger: onClose,
+  });
 
   const [openGuide, setOpenGuide] = useState<"telegram" | "whatsapp" | "discord" | "imessage" | null>(null);
+  const { schedules, scheduleUsage, onSchedulesChanged } = checkinsControls;
   const [highlightedScheduleId, setHighlightedScheduleId] = useState<string | null>(null);
 
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
   const [message, setMessage] = useState<{ text: string; isError: boolean } | null>(null);
 
   const photoInputRef = useRef<HTMLInputElement>(null);
@@ -185,13 +195,19 @@ export function LiteAgentSettingsDrawer({
     if (!highlightedScheduleId) return;
     const el = scheduleRefs.current[highlightedScheduleId];
     if (el && typeof el.scrollIntoView === "function") {
-      el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      const reduced =
+        typeof window !== "undefined" &&
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      el.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "nearest" });
     }
     const timer = window.setTimeout(() => setHighlightedScheduleId(null), 2200);
     return () => window.clearTimeout(timer);
   }, [highlightedScheduleId, schedules]);
 
   const run = async (work: () => Promise<string | void>, fallbackDone: string): Promise<boolean> => {
+    if (busyRef.current) return false;
+    busyRef.current = true;
     setBusy(true);
     setMessage(null);
     try {
@@ -202,6 +218,7 @@ export function LiteAgentSettingsDrawer({
       setMessage({ text: (e as Error).message, isError: true });
       return false;
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   };
@@ -288,29 +305,17 @@ export function LiteAgentSettingsDrawer({
       setInstallCommand(payload.data.command);
     }, "Paste the command below on your computer to connect it.");
 
-  const createSchedule = (
-    title: string,
-    prompt: string,
-    intervalMinutes: number,
-    channel: ScheduleChannel,
-  ) =>
-    run(async () => {
-      const created = await liteApi<{ schedule?: ScheduleItem }>("POST", `/agents/${agent.id}/schedules`, {
-        title,
-        prompt,
-        intervalMinutes,
-        channel,
-      });
-      await onSchedulesChanged();
-      if (created.schedule?.id) {
-        setHighlightedScheduleId(created.schedule.id);
-      }
-    }, `Added "${title}".`);
-
   const homeComputers = (agent.compute?.targets ?? []).filter((t) => t.kind === "home_computer");
 
   return (
-    <aside className={styles.detailsPanel} aria-label={`Customize ${agent.name}`}>
+    <aside
+      className={styles.detailsPanel}
+      aria-label={`Customize ${agent.name}`}
+      onTouchStart={drawerSwipe.onTouchStart}
+      onTouchMove={drawerSwipe.onTouchMove}
+      onTouchEnd={drawerSwipe.onTouchEnd}
+      onTouchCancel={drawerSwipe.onTouchCancel}
+    >
       <div className={styles.detailsHeader}>
         <strong>Customize {agent.name}</strong>
         <button type="button" onClick={onClose} className={styles.closeCircleBtn} aria-label="Close settings">
@@ -656,8 +661,33 @@ export function LiteAgentSettingsDrawer({
                           ({t.label || (t.kind === "gvisor_sandbox" ? "Cloud sandbox" : t.kind === "cloud_computer" ? "Cloud computer" : "Home computer")})
                         </span>
                       </span>
-                      <span style={{ color: t.online ? "var(--hg-ok, #16a34a)" : "var(--lite-sub)", fontWeight: 550 }}>
-                        {t.online ? "Ready" : t.status || "Offline"}
+                      <span className={styles.targetRowRight}>
+                        <span style={{ color: t.online ? "var(--hg-ok, #16a34a)" : "var(--lite-sub)", fontWeight: 550 }}>
+                          {t.online
+                            ? "Ready"
+                            : startingComputerIds?.has(t.id)
+                              ? "Starting…"
+                              : t.status || "Offline"}
+                        </span>
+                        {t.kind === "cloud_computer" &&
+                          !t.online &&
+                          (t.status === "stopped" || t.status === "paused") &&
+                          onStartCloudComputer && (
+                            <button
+                              type="button"
+                              className={styles.targetStartBtn}
+                              disabled={busy || Boolean(startingComputerIds?.has(t.id))}
+                              onClick={() => {
+                                void run(async () => {
+                                  const res = await onStartCloudComputer(t.id, t.name);
+                                  if (!res.ok) throw new Error(res.message);
+                                  return res.message;
+                                }, `Starting ${t.name}...`);
+                              }}
+                            >
+                              {startingComputerIds?.has(t.id) ? "Starting..." : "Start"}
+                            </button>
+                          )}
                       </span>
                     </li>
                   ))}
@@ -723,7 +753,7 @@ export function LiteAgentSettingsDrawer({
               )}
               {agent.compute?.canUseCloudSandbox && (
                 <div className={styles.actionRow}>
-                  <Link href="/dashboard/launch?kind=computer&start=1" className={styles.inlineLink}>
+                  <Link href="/dashboard/launch?kind=computer&start=1" className={styles.inlineLinkRow}>
                     Launch cloud computer <ArrowUpRight size={12} aria-hidden="true" />
                   </Link>
                 </div>
@@ -1051,6 +1081,7 @@ export function LiteAgentSettingsDrawer({
             agent={agent}
             schedules={schedules}
             scheduleUsage={scheduleUsage}
+            watchControls={checkinsControls}
             busy={busy}
             push={push}
             highlightedScheduleId={highlightedScheduleId}
@@ -1060,7 +1091,6 @@ export function LiteAgentSettingsDrawer({
             onHighlightSchedule={setHighlightedScheduleId}
             onPatch={patch}
             onRun={run}
-            onCreateSchedule={createSchedule}
             onSchedulesChanged={onSchedulesChanged}
             onRefreshAgent={onRefreshAgent}
             onFeedback={setMessage}

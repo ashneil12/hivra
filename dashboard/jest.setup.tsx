@@ -1,4 +1,9 @@
 import React from 'react';
+import { resetResourceInventory } from '@/lib/workspace/resource-inventory';
+
+afterEach(() => {
+  resetResourceInventory();
+});
 
 // PostHogProvider and lib/posthog resolve their project token from the env and
 // have NO baked-in fallback — a missing key means analytics OFF. Give the suite

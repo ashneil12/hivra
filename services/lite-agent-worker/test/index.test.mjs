@@ -70,9 +70,12 @@ async function worker(t, { script, bindings = {} } = {}) {
         assert.equal(owner, 'user_alice');
         assert.equal(request.headers.get('x-hivra-signature'), expected);
       }
-      const result = script ? script(url.host, body, calls, url.pathname) : reply('Hello!');
+      const result = script ? await script(url.host, body, calls, url.pathname, request) : reply('Hello!');
       if (result.rawBody !== undefined) {
-        return new Response(result.rawBody, { status: result.status ?? 200, headers: { 'content-type': 'text/event-stream', ...result.headers } });
+        return new Response(result.rawBody, { status: result.status ?? 200, headers: { 'content-type': result.contentType ?? 'text/event-stream', ...result.headers } });
+      }
+      if (result.status === 304) {
+        return new Response(null, { status: 304, headers: { ...result.headers } });
       }
       return new Response(JSON.stringify(result.body), { status: result.status ?? 200, headers: { 'content-type': 'application/json', ...result.headers } });
     },
@@ -2695,4 +2698,1584 @@ test('streaming SSE delivers deltas, sanitizes DSML via reset, and falls back on
   assert.ok(ev3.some((e) => e.ev === 'reset'), 'truncated primary stream fallback must emit reset event');
   assert.equal(ev3.at(-1)?.ev, 'done');
   assert.equal(ev3.at(-1)?.data?.reply?.content, 'Recovered reply');
+});
+
+test('silent proactive checks and scheduled check-ins create zero chat bubbles and zero push alerts', async (t) => {
+  const notifyHits = [];
+  let modelCalls = 0;
+  const { call } = await worker(t, {
+    bindings: {
+      LITE_DAILY_MESSAGES: '10',
+      NOTIFY_BRIDGE_URL: 'https://notify.example.test/api/internal/lite-notify',
+    },
+    script: (host, body) => {
+      if (host === 'notify.example.test') {
+        notifyHits.push(body);
+        return { body: { ok: true } };
+      }
+      modelCalls += 1;
+      if (modelCalls === 1) {
+        return reply('NO_NUDGE: Nothing urgent to interrupt you about today.');
+      }
+      if (modelCalls === 2) {
+        return reply('`NO_NUDGE`. Already up to date.');
+      }
+      return reply('NO_CHANGE — Hivra already merged the fix.');
+    },
+  });
+
+  const { agentId, sessionId } = await agentWithSession(call);
+
+  const proactive = await call('user_alice', 'POST', `/v1/agents/${agentId}/proactive/check`, { dailyCronLimit: 5 });
+  assert.equal(proactive.status, 200);
+  assert.equal(proactive.body.outcome, 'silent');
+  assert.equal(proactive.body.pinged, false);
+  assert.equal(proactive.body.reply, null);
+
+  const msgsAfterProactive = await call('user_alice', 'GET', `/v1/agents/${agentId}/sessions/${sessionId}`);
+  assert.equal(msgsAfterProactive.body.messages.length, 0);
+  assert.equal(notifyHits.length, 0);
+
+  const view = await call('user_alice', 'GET', `/v1/agents/${agentId}`);
+  assert.equal(view.body.agent.proactiveStatus.lastOutcome, 'silent');
+  assert.ok(view.body.agent.proactiveStatus.lastCheckedAt > 0);
+  assert.match(view.body.agent.proactiveStatus.lastOutcomeReason, /Nothing urgent/);
+
+  const sched = await call('user_alice', 'POST', `/v1/agents/${agentId}/schedules`, {
+    title: 'Quiet check',
+    prompt: 'Only ping if something broke.',
+    intervalMinutes: 1440,
+    channel: 'push',
+    originSessionId: sessionId,
+  });
+  assert.equal(sched.status, 201);
+
+  const run = await call('user_alice', 'POST', `/v1/agents/${agentId}/schedules/${sched.body.schedule.id}/run`, {
+    dailyCronLimit: 5,
+  });
+  assert.equal(run.status, 200);
+  assert.equal(run.body.silent, true);
+  assert.equal(run.body.reply, null);
+  assert.equal(notifyHits.length, 0);
+
+  const msgsAfterSched = await call('user_alice', 'GET', `/v1/agents/${agentId}/sessions/${sessionId}`);
+  assert.equal(msgsAfterSched.body.messages.length, 0, 'silent check-in must not insert synthetic user or assistant bubbles');
+
+  const listed = await call('user_alice', 'GET', `/v1/agents/${agentId}/schedules`);
+  assert.equal(listed.body.schedules[0].lastOutcome, 'silent');
+  assert.ok(listed.body.schedules[0].lastRunAt > 0);
+});
+
+test('switching proactive nudges off mid-check stops delivery for both proactive checks and watches', async (t) => {
+  const notifyHits = [];
+  let releaseProactiveModel;
+  let proactiveModelStarted;
+  const proactiveStartedPromise = new Promise((resolve) => {
+    proactiveModelStarted = resolve;
+  });
+  let releaseWatchModel;
+  let watchModelStarted;
+  const watchStartedPromise = new Promise((resolve) => {
+    watchModelStarted = resolve;
+  });
+
+  const { call } = await worker(t, {
+    bindings: {
+      LITE_DAILY_MESSAGES: '10',
+      NOTIFY_BRIDGE_URL: 'https://notify.example.test/api/internal/lite-notify',
+    },
+    script: async (host, body, _calls, pathname) => {
+      if (host === 'notify.example.test') {
+        notifyHits.push(body);
+        return { body: { ok: true } };
+      }
+      if (host === 'api.github.com' && pathname.includes('/releases/latest')) {
+        return {
+          body: {
+            tag_name: 'v2.0.0',
+            name: 'v2.0.0',
+            published_at: '2026-12-04T12:00:00Z',
+            html_url: 'https://github.com/example-org/upstream/releases/tag/v2.0.0',
+            body: 'Shipped critical fix.',
+          },
+        };
+      }
+      const userText = body.messages?.at(-1)?.content ?? '';
+      if (userText.includes('Quiet Watch Evaluation')) {
+        watchModelStarted();
+        await new Promise((resolve) => {
+          releaseWatchModel = resolve;
+        });
+        return reply('Upstream shipped v2.0.0.\nPING_REASON: Upstream shipped v2.0.0');
+      }
+      proactiveModelStarted();
+      await new Promise((resolve) => {
+        releaseProactiveModel = resolve;
+      });
+      return reply('Hey! Thought of something to nudge you about.');
+    },
+  });
+
+  const { agentId, sessionId } = await agentWithSession(call);
+
+  const inFlightProactive = call('user_alice', 'POST', `/v1/agents/${agentId}/proactive/check`, { dailyCronLimit: 5 });
+  await proactiveStartedPromise;
+  const turnedOff = await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, { proactiveMode: 'off' });
+  assert.equal(turnedOff.status, 200);
+  releaseProactiveModel();
+
+  const proactiveRes = await inFlightProactive;
+  assert.equal(proactiveRes.status, 200);
+  assert.equal(proactiveRes.body.outcome, 'stopped_mid_check');
+  assert.equal(proactiveRes.body.pinged, false);
+  assert.equal(proactiveRes.body.reply, null);
+  assert.equal(notifyHits.length, 0);
+
+  const msgsAfterProactive = await call('user_alice', 'GET', `/v1/agents/${agentId}/sessions/${sessionId}`);
+  assert.equal(msgsAfterProactive.body.messages.length, 0);
+
+  await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, { proactiveMode: 'on' });
+  const createdWatch = await call('user_alice', 'POST', `/v1/agents/${agentId}/watches`, {
+    title: 'Upstream releases',
+    what: 'Track upstream releases',
+    sourceUrl: 'example-org/upstream',
+    pingCriteria: 'Ping on new releases',
+    channel: 'push',
+    originSessionId: sessionId,
+  });
+  assert.equal(createdWatch.status, 201);
+
+  const inFlightWatch = call('user_alice', 'POST', `/v1/agents/${agentId}/watches/${createdWatch.body.watch.id}/check`, {
+    dailyCronLimit: 5,
+  });
+  await watchStartedPromise;
+  await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, { proactiveMode: 'off' });
+  releaseWatchModel();
+
+  const watchRes = await inFlightWatch;
+  assert.equal(watchRes.status, 200);
+  assert.equal(watchRes.body.outcome, 'stopped_mid_check');
+  assert.equal(watchRes.body.pinged, false);
+  assert.equal(watchRes.body.reply, null);
+  assert.equal(notifyHits.length, 0);
+
+  const msgsAfterWatch = await call('user_alice', 'GET', `/v1/agents/${agentId}/sessions/${sessionId}`);
+  assert.equal(msgsAfterWatch.body.messages.length, 0);
+});
+
+test('watches probe GitHub cheaply (0 LLM calls when unchanged), deliver one useful bubble with verified links in original chat, enforce free 1-daily limit and SSRF guard', async (t) => {
+  const notifyHits = [];
+  let modelCalls = 0;
+  let observedWatchTools = null;
+  let releaseTag = 'v0.9.1';
+  let pinContent = 'HERMES_PIN=v0.9.0\n';
+
+  const { call } = await worker(t, {
+    bindings: {
+      LITE_DAILY_MESSAGES: '10',
+      NOTIFY_BRIDGE_URL: 'https://notify.example.test/api/internal/lite-notify',
+    },
+    script: (host, body, _calls, pathname) => {
+      if (host === 'notify.example.test') {
+        notifyHits.push(body);
+        return { body: { ok: true } };
+      }
+      if (host === 'api.github.com' && pathname === '/repos/NousResearch/hermes-agent/releases/latest') {
+        return {
+          body: {
+            tag_name: releaseTag,
+            name: `Hermes ${releaseTag}`,
+            published_at: '2026-12-04T10:00:00Z',
+            html_url: `https://github.com/NousResearch/hermes-agent/releases/tag/${releaseTag}`,
+            body: 'Fixes streaming reconnect race on mobile.',
+          },
+        };
+      }
+      if (host === 'raw.githubusercontent.com' && pathname === '/ashneil12/hivra/canary/pin.txt') {
+        return { rawBody: pinContent, contentType: 'text/plain' };
+      }
+      modelCalls += 1;
+      observedWatchTools = body.tools ?? [];
+      if (pinContent.includes(releaseTag)) {
+        return reply(`NO_NUDGE: Hivra already pins ${releaseTag}.`);
+      }
+      return reply(
+        `Hermes shipped ${releaseTag} with the mobile reconnect fix. Hivra still pins v0.9.0, so new agents won't get it yet.\nPING_REASON: Hermes ${releaseTag} is newer than Hivra pin v0.9.0`,
+      );
+    },
+  });
+
+  const { agentId, sessionId } = await agentWithSession(call);
+
+  for (const badUrl of [
+    'http://example.com/feed',
+    'https://127.0.0.1/admin',
+    'https://169.254.169.254/latest/meta-data',
+    'https://metadata.google.internal/computeMetadata',
+    'https://router.local/status',
+  ]) {
+    const blocked = await call('user_alice', 'POST', `/v1/agents/${agentId}/watches`, {
+      title: 'Bad target',
+      what: 'SSRF test',
+      sourceUrl: badUrl,
+      pingCriteria: 'Any change',
+    });
+    assert.equal(blocked.status, 400, `must reject ${badUrl}`);
+    assert.equal(blocked.body.error, 'watch_source_invalid');
+  }
+
+  const tooFrequent = await call('user_alice', 'POST', `/v1/agents/${agentId}/watches`, {
+    title: 'Hourly watch on free tier',
+    what: 'Too frequent',
+    sourceUrl: 'NousResearch/hermes-agent',
+    pingCriteria: 'New release',
+    intervalMinutes: 60,
+  });
+  assert.equal(tooFrequent.status, 400);
+  assert.equal(tooFrequent.body.error, 'watch_interval_too_short');
+
+  const created = await call('user_alice', 'POST', `/v1/agents/${agentId}/watches`, {
+    title: 'Hermes releases vs Hivra pin',
+    what: 'Watch Hermes releases and check if Hivra pin needs updating',
+    sourceUrl: 'NousResearch/hermes-agent',
+    sourceLabel: 'Release notes',
+    compareUrl: 'https://github.com/ashneil12/hivra/blob/canary/pin.txt',
+    compareLabel: 'Hivra pin',
+    pingCriteria: 'Only ping if Hermes shipped a newer release than Hivra pins',
+    intervalMinutes: 1440,
+    channel: 'push',
+    originSessionId: sessionId,
+  });
+  assert.equal(created.status, 201);
+  const watchId = created.body.watch.id;
+  assert.equal(created.body.watch.sourceKind, 'github_releases');
+
+  const second = await call('user_alice', 'POST', `/v1/agents/${agentId}/watches`, {
+    title: 'Second watch',
+    what: 'Another watch',
+    sourceUrl: 'example-org/another',
+    pingCriteria: 'Any change',
+  });
+  assert.equal(second.status, 409);
+  assert.equal(second.body.error, 'watch_limit');
+  assert.equal(second.body.limit, 1);
+
+  const check1 = await call('user_alice', 'POST', `/v1/agents/${agentId}/watches/${watchId}/check`, {
+    dailyCronLimit: 5,
+  });
+  assert.equal(check1.status, 200);
+  assert.equal(check1.body.outcome, 'pinged');
+  assert.equal(check1.body.pinged, true);
+  assert.equal(modelCalls, 1);
+  assert.deepEqual(observedWatchTools, [], 'watch evaluation must expose zero privileged tools against prompt injection');
+  assert.equal(notifyHits.length, 1);
+  assert.equal(check1.body.watch.lastPingReason, 'Hermes v0.9.1 is newer than Hivra pin v0.9.0');
+  assert.equal(check1.body.watch.lastPingLinks.length, 2);
+
+  const thread = await call('user_alice', 'GET', `/v1/agents/${agentId}/sessions/${sessionId}`);
+  assert.equal(thread.body.messages.length, 1);
+  assert.equal(thread.body.messages[0].bubbles.length, 1, 'watch poke must be a single crisp bubble');
+  assert.match(thread.body.messages[0].content, /Hermes shipped v0\.9\.1/);
+  assert.doesNotMatch(thread.body.messages[0].content, /PING_REASON:/);
+  assert.match(thread.body.messages[0].content, /\[Release notes\]\(https:\/\/github\.com\/NousResearch\/hermes-agent\/releases\/tag\/v0\.9\.1\)/);
+  assert.match(thread.body.messages[0].content, /\[Hivra pin\]\(https:\/\/github\.com\/ashneil12\/hivra\/blob\/canary\/pin\.txt\)/);
+
+  const check2 = await call('user_alice', 'POST', `/v1/agents/${agentId}/watches/${watchId}/check`, {
+    dailyCronLimit: 5,
+  });
+  assert.equal(check2.status, 200);
+  assert.equal(check2.body.outcome, 'unchanged');
+  assert.equal(check2.body.changed, false);
+  assert.equal(check2.body.pinged, false);
+  assert.equal(modelCalls, 1, 'unchanged watch check must NOT call the model');
+  assert.equal(notifyHits.length, 1);
+  assert.equal(check2.body.watch.recentChecks.length, 2);
+
+  pinContent = 'HERMES_PIN=v0.9.1\n';
+  const check3 = await call('user_alice', 'POST', `/v1/agents/${agentId}/watches/${watchId}/check`, {
+    dailyCronLimit: 5,
+  });
+  assert.equal(check3.status, 200);
+  assert.equal(check3.body.outcome, 'silent');
+  assert.equal(check3.body.changed, true);
+  assert.equal(check3.body.pinged, false);
+  assert.equal(modelCalls, 2);
+  assert.equal(notifyHits.length, 1);
+  assert.match(check3.body.watch.lastOutcomeReason, /already pins v0\.9\.1/);
+
+  const threadAfterQuiet = await call('user_alice', 'GET', `/v1/agents/${agentId}/sessions/${sessionId}`);
+  assert.equal(threadAfterQuiet.body.messages.length, 1);
+});
+
+test('agent tools manage_watch and suggest_watch create watches and attach sanitized inline suggestion cards', async (t) => {
+  let turn = 0;
+  const { call } = await worker(t, {
+    bindings: { LITE_DAILY_MESSAGES: '10' },
+    script: () => {
+      turn += 1;
+      if (turn === 1) {
+        return {
+          body: {
+            choices: [{
+              message: {
+                content: null,
+                tool_calls: [
+                  {
+                    id: 'sw-bad',
+                    type: 'function',
+                    function: {
+                      name: 'suggest_watch',
+                      arguments: JSON.stringify({
+                        title: 'Localhost trap',
+                        what: 'Blocked',
+                        sourceUrl: 'http://127.0.0.1:8080/status',
+                        pingCriteria: 'Any',
+                      }),
+                    },
+                  },
+                  {
+                    id: 'sw-good',
+                    type: 'function',
+                    function: {
+                      name: 'suggest_watch',
+                      arguments: JSON.stringify({
+                        title: 'Hermes releases',
+                        what: 'Watch Hermes releases against Hivra pin',
+                        sourceUrl: 'NousResearch/hermes-agent',
+                        compareUrl: 'https://github.com/ashneil12/hivra/blob/canary/pin.txt',
+                        pingCriteria: 'New release not yet pinned',
+                        reason: 'You have hit this twice — want me to watch it and tell you when it is unblocked?',
+                      }),
+                    },
+                  },
+                ],
+              },
+            }],
+          },
+        };
+      }
+      return reply('Want me to watch Hermes releases and tell you when Hivra needs an update?');
+    },
+  });
+
+  const { agentId, sessionId } = await agentWithSession(call);
+  const sent = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, {
+    content: 'Still waiting on that Hermes streaming fix',
+  });
+  assert.equal(sent.status, 200);
+  assert.equal(sent.body.reply.actions.length, 1);
+  assert.equal(sent.body.reply.actions[0].type, 'suggest_watch');
+  assert.equal(sent.body.reply.actions[0].sourceUrl, 'https://github.com/NousResearch/hermes-agent/releases');
+  assert.equal(sent.body.reply.actions[0].compareUrl, 'https://github.com/ashneil12/hivra/blob/canary/pin.txt');
+});
+
+test('watch SSRF hardening rejects trailing-dot internal hosts, wildcard-IP DNS, and path traversal', async (t) => {
+  const { call } = await worker(t, {
+    bindings: { LITE_DAILY_MESSAGES: '10' },
+    script: () => reply('ok'),
+  });
+  const { agentId } = await agentWithSession(call);
+
+  for (const badUrl of [
+    'https://localhost./admin',
+    'https://metadata.google.internal./computeMetadata',
+    'https://127.0.0.1.nip.io/status',
+    'https://192.0.2.1.sslip.io/status',
+    'https://app.localtest.me/status',
+    'owner/..',
+    'https://github.com/NousResearch/hermes-agent/blob/main/%2e%2e/secret',
+    'https://example.com:8443/feed',
+    'https://user:pass@example.com/feed',
+  ]) {
+    const blocked = await call('user_alice', 'POST', `/v1/agents/${agentId}/watches`, {
+      title: 'Blocked SSRF target',
+      what: 'SSRF hardening check',
+      sourceUrl: badUrl,
+      pingCriteria: 'Any change',
+    });
+    assert.equal(blocked.status, 400, `must reject ${badUrl}`);
+    assert.equal(blocked.body.error, 'watch_source_invalid');
+  }
+});
+
+test('watch pokes strip unverified phishing links, respect NO_NUDGE punctuation variants, and meter silent LLM checks while unchanged probes cost 0 quota', async (t) => {
+  const notifyHits = [];
+  let releaseTag = 'v1.0.0';
+  let llmStep = 0;
+
+  const { call } = await worker(t, {
+    bindings: {
+      LITE_DAILY_MESSAGES: '10',
+      NOTIFY_BRIDGE_URL: 'https://notify.example.test/api/internal/lite-notify',
+    },
+    script: (host, _body, _calls, pathname) => {
+      if (host === 'notify.example.test') {
+        notifyHits.push(pathname);
+        return { body: { ok: true } };
+      }
+      if (host === 'api.github.com' && pathname === '/repos/example-org/tool/releases/latest') {
+        return {
+          body: {
+            tag_name: releaseTag,
+            name: `Tool ${releaseTag}`,
+            published_at: '2026-12-04T12:00:00Z',
+            html_url: `https://github.com/example-org/tool/releases/tag/${releaseTag}`,
+            body: 'Release notes body.',
+          },
+        };
+      }
+      llmStep += 1;
+      if (llmStep === 1) {
+        return reply(
+          'Tool shipped v1.0.0! Check [Fake patch](https://evil.example/phish) or https://evil.example/raw now.\nPING_REASON: Tool v1.0.0 released',
+        );
+      }
+      if (llmStep === 2) {
+        return reply('NO_NUDGE, already handled in your pin.');
+      }
+      return reply('NO_NUDGE (nothing actionable)');
+    },
+  });
+
+  const { agentId, sessionId } = await agentWithSession(call);
+  const created = await call('user_alice', 'POST', `/v1/agents/${agentId}/watches`, {
+    title: 'Tool releases',
+    what: 'Watch tool releases',
+    sourceUrl: 'example-org/tool',
+    sourceLabel: 'Release notes',
+    pingCriteria: 'Ping on actionable releases',
+    channel: 'push',
+    originSessionId: sessionId,
+  });
+  assert.equal(created.status, 201);
+  const watchId = created.body.watch.id;
+
+  // Check 1: changed -> LLM called (quota 1/2), phishing links stripped, verified link attached
+  const c1 = await call('user_alice', 'POST', `/v1/agents/${agentId}/watches/${watchId}/check`, { dailyCronLimit: 2 });
+  assert.equal(c1.status, 200);
+  assert.equal(c1.body.outcome, 'pinged');
+  assert.equal(llmStep, 1);
+
+  const thread1 = await call('user_alice', 'GET', `/v1/agents/${agentId}/sessions/${sessionId}`);
+  assert.equal(thread1.body.messages.length, 1);
+  assert.doesNotMatch(thread1.body.messages[0].content, /evil\.example/);
+  assert.match(
+    thread1.body.messages[0].content,
+    /\[Release notes\]\(https:\/\/github\.com\/example-org\/tool\/releases\/tag\/v1\.0\.0\)/,
+  );
+
+  // Unchanged cheap probes cost 0 LLM calls and 0 dailyCronLimit quota
+  for (let i = 0; i < 3; i += 1) {
+    const cheap = await call('user_alice', 'POST', `/v1/agents/${agentId}/watches/${watchId}/check`, { dailyCronLimit: 2 });
+    assert.equal(cheap.status, 200);
+    assert.equal(cheap.body.outcome, 'unchanged');
+  }
+  assert.equal(llmStep, 1);
+
+  // Check 2: changed -> LLM replies "NO_NUDGE, already handled..." -> stays silent, uses quota 2/2
+  releaseTag = 'v1.0.1';
+  const c2 = await call('user_alice', 'POST', `/v1/agents/${agentId}/watches/${watchId}/check`, { dailyCronLimit: 2 });
+  assert.equal(c2.status, 200);
+  assert.equal(c2.body.outcome, 'silent');
+  assert.equal(c2.body.pinged, false);
+  assert.equal(llmStep, 2);
+  assert.equal(notifyHits.length, 1);
+
+  // Check 3: changed again -> dailyCronLimit 2 already reached by check 1 + silent check 2 -> 429
+  releaseTag = 'v1.0.2';
+  const c3 = await call('user_alice', 'POST', `/v1/agents/${agentId}/watches/${watchId}/check`, { dailyCronLimit: 2 });
+  assert.equal(c3.status, 429);
+  assert.equal(c3.body.error, 'cron_daily_limit');
+});
+
+test('toggling proactiveMode off then back on mid-check still aborts delivery and concurrent watch checks return 409', async (t) => {
+  const notifyHits = [];
+  let releaseModel;
+  let modelStarted;
+  const startedPromise = new Promise((resolve) => {
+    modelStarted = resolve;
+  });
+
+  const { call } = await worker(t, {
+    bindings: {
+      LITE_DAILY_MESSAGES: '10',
+      NOTIFY_BRIDGE_URL: 'https://notify.example.test/api/internal/lite-notify',
+    },
+    script: async (host, _body, _calls, pathname) => {
+      if (host === 'notify.example.test') {
+        notifyHits.push(pathname);
+        return { body: { ok: true } };
+      }
+      if (host === 'api.github.com' && pathname.includes('/releases/latest')) {
+        return {
+          body: {
+            tag_name: 'v3.0.0',
+            name: 'v3.0.0',
+            published_at: '2026-12-04T12:00:00Z',
+            html_url: 'https://github.com/example-org/race/releases/tag/v3.0.0',
+            body: 'Shipped.',
+          },
+        };
+      }
+      modelStarted();
+      await new Promise((resolve) => {
+        releaseModel = resolve;
+      });
+      return reply('Race shipped v3.0.0!\nPING_REASON: Race v3.0.0 shipped');
+    },
+  });
+
+  const { agentId, sessionId } = await agentWithSession(call);
+  const created = await call('user_alice', 'POST', `/v1/agents/${agentId}/watches`, {
+    title: 'Race repo',
+    what: 'Track releases',
+    sourceUrl: 'example-org/race',
+    pingCriteria: 'Any release',
+    channel: 'push',
+    originSessionId: sessionId,
+  });
+  assert.equal(created.status, 201);
+  const watchId = created.body.watch.id;
+
+  const firstCheck = call('user_alice', 'POST', `/v1/agents/${agentId}/watches/${watchId}/check`, { dailyCronLimit: 5 });
+  await startedPromise;
+
+  // Overlapping check on the same watch must fail fast with 409 check_in_progress
+  const overlapping = await call('user_alice', 'POST', `/v1/agents/${agentId}/watches/${watchId}/check`, { dailyCronLimit: 5 });
+  assert.equal(overlapping.status, 409);
+  assert.equal(overlapping.body.error, 'check_in_progress');
+
+  // Toggle nudges off AND back on while check is still in flight
+  await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, { proactiveMode: 'off' });
+  await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, { proactiveMode: 'on' });
+  releaseModel();
+
+  const res = await firstCheck;
+  assert.equal(res.status, 200);
+  assert.equal(res.body.outcome, 'stopped_mid_check');
+  assert.equal(res.body.pinged, false);
+  assert.equal(notifyHits.length, 0);
+
+  const thread = await call('user_alice', 'GET', `/v1/agents/${agentId}/sessions/${sessionId}`);
+  assert.equal(thread.body.messages.length, 0);
+});
+
+test('watchLimits sync on message sends so chat manage_watch enforces current tier limits', async (t) => {
+  let turn = 0;
+  const { call } = await worker(t, {
+    bindings: { LITE_DAILY_MESSAGES: '10' },
+    script: () => {
+      turn += 1;
+      if (turn === 1) {
+        return {
+          body: {
+            choices: [{
+              message: {
+                content: null,
+                tool_calls: [{
+                  id: 'mw-1',
+                  type: 'function',
+                  function: {
+                    name: 'manage_watch',
+                    arguments: JSON.stringify({
+                      action: 'create',
+                      title: 'Paid hourly watch',
+                      what: 'Track upstream hourly',
+                      sourceUrl: 'example-org/fast',
+                      pingCriteria: 'New tag',
+                      intervalMinutes: 60,
+                    }),
+                  },
+                }],
+              },
+            }],
+          },
+        };
+      }
+      if (turn === 2) return reply('Created hourly watch.');
+      if (turn === 3) {
+        return {
+          body: {
+            choices: [{
+              message: {
+                content: null,
+                tool_calls: [{
+                  id: 'mw-2',
+                  type: 'function',
+                  function: {
+                    name: 'manage_watch',
+                    arguments: JSON.stringify({
+                      action: 'create',
+                      title: 'Second watch after downgrade',
+                      what: 'Should be blocked on free tier',
+                      sourceUrl: 'example-org/second',
+                      pingCriteria: 'New tag',
+                      intervalMinutes: 1440,
+                    }),
+                  },
+                }],
+              },
+            }],
+          },
+        };
+      }
+      return reply('Hit free watch limit.');
+    },
+  });
+
+  const { agentId, sessionId } = await agentWithSession(call);
+
+  // Paid tier limits forwarded via chat message enable hourly watch creation
+  const paidMsg = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, {
+    content: 'Watch example-org/fast every hour',
+    maxActiveWatches: 10,
+    minWatchIntervalMinutes: 60,
+  });
+  assert.equal(paidMsg.status, 200);
+  const afterPaid = await call('user_alice', 'GET', `/v1/agents/${agentId}/watches`);
+  assert.equal(afterPaid.body.watches.length, 1);
+  assert.equal(afterPaid.body.watches[0].intervalMinutes, 60);
+
+  // Downgrade to free limits forwarded on next message blocks a 2nd watch
+  const freeMsg = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, {
+    content: 'Also watch example-org/second',
+    maxActiveWatches: 1,
+    minWatchIntervalMinutes: 1440,
+  });
+  assert.equal(freeMsg.status, 200);
+  const afterDowngrade = await call('user_alice', 'GET', `/v1/agents/${agentId}/watches`);
+  assert.equal(afterDowngrade.body.watches.length, 1);
+});
+
+test('see_screen and drive_screen inject live desktop vision frames, compact stale frames across rounds, and attach final screenshot to reply', async (t) => {
+  const computePayloads = [];
+  const seenModelMessages = [];
+  const fakeJpegA = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q==';
+  const fakeJpegB = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q==';
+  let turn = 0;
+
+  const { call } = await worker(t, {
+    bindings: {
+      LITE_DAILY_MESSAGES: '10',
+      COMPUTE_BRIDGE_URL: 'https://compute.example.test/api/internal/lite-compute',
+    },
+    script: (host, body) => {
+      if (host === 'compute.example.test') {
+        computePayloads.push(body);
+        if (body.action === 'computer_see') {
+          return {
+            status: 200,
+            body: {
+              ok: true,
+              kind: 'cloud_computer',
+              imageDataUrl: fakeJpegA,
+              screenWidth: 1920,
+              screenHeight: 1080,
+              imageWidth: 1280,
+              imageHeight: 720,
+              display: 'x11::0',
+              activeWindow: 'Chrome',
+              bytes: 130,
+            },
+          };
+        }
+        if (body.action === 'computer_action') {
+          return {
+            status: 200,
+            body: {
+              ok: true,
+              kind: 'cloud_computer',
+              action: body.desktopAction.type,
+              display: 'x11::0',
+              mappedX: 960,
+              mappedY: 540,
+              screenshot: {
+                imageDataUrl: fakeJpegB,
+                screenWidth: 1920,
+                screenHeight: 1080,
+                imageWidth: 1280,
+                imageHeight: 720,
+                display: 'x11::0',
+                activeWindow: 'Dashboard',
+                bytes: 132,
+              },
+            },
+          };
+        }
+        return { status: 200, body: { ok: true } };
+      }
+
+      seenModelMessages.push(body.messages);
+      turn += 1;
+      if (turn === 1) {
+        return {
+          body: {
+            choices: [{
+              message: {
+                content: null,
+                tool_calls: [{
+                  id: 'cua-see-1',
+                  type: 'function',
+                  function: {
+                    name: 'see_screen',
+                    arguments: JSON.stringify({
+                      targetId: '44444444-4444-4444-8444-444444444444',
+                      targetKind: 'cloud_computer',
+                    }),
+                  },
+                }],
+              },
+            }],
+          },
+        };
+      }
+      if (turn === 2) {
+        return {
+          body: {
+            choices: [{
+              message: {
+                content: null,
+                tool_calls: [{
+                  id: 'cua-act-1',
+                  type: 'function',
+                  function: {
+                    name: 'drive_screen',
+                    arguments: JSON.stringify({
+                      targetId: '44444444-4444-4444-8444-444444444444',
+                      targetKind: 'cloud_computer',
+                      action: 'click',
+                      x: 640,
+                      y: 360,
+                      imageWidth: 1280,
+                      imageHeight: 720,
+                    }),
+                  },
+                }],
+              },
+            }],
+          },
+        };
+      }
+      return reply('Clicked the Deploy button on your cloud desktop and verified the dashboard opened.');
+    },
+  });
+
+  const { agentId, sessionId } = await agentWithSession(call);
+  const sent = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, {
+    content: 'Look at my cloud computer and click the center button',
+  });
+  assert.equal(sent.status, 200);
+  assert.equal(computePayloads.length, 2);
+  assert.equal(computePayloads[0].action, 'computer_see');
+  assert.equal(computePayloads[1].action, 'computer_action');
+  assert.deepEqual(computePayloads[1].desktopAction, { type: 'click', x: 640, y: 360 });
+
+  // Round 2 saw frame A as multimodal user image_url (and tool content had no giant base64)
+  const round2Msgs = seenModelMessages[1];
+  const toolMsg1 = round2Msgs.find((m) => m.role === 'tool' && m.tool_call_id === 'cua-see-1');
+  assert.ok(toolMsg1 && !toolMsg1.content.includes('data:image/'), 'tool result must stay compact without base64');
+  const visionMsg1 = round2Msgs.find((m) => m.role === 'user' && Array.isArray(m.content));
+  assert.ok(visionMsg1, 'captured screen must be injected as a multimodal user image_url message');
+  assert.equal(visionMsg1.content[1].image_url.url, fakeJpegA);
+
+  // Round 3 compacted frame A and injected frame B
+  const round3Msgs = seenModelMessages[2];
+  const multimodalMsgsRound3 = round3Msgs.filter((m) => m.role === 'user' && Array.isArray(m.content));
+  assert.equal(multimodalMsgsRound3.length, 1, 'earlier desktop frame must be compacted so only the latest frame stays in context');
+  assert.equal(multimodalMsgsRound3[0].content[1].image_url.url, fakeJpegB);
+
+  // Final assistant reply attaches the latest captured screenshot for the user to inspect
+  assert.equal(sent.body.reply.attachments.length, 1);
+  assert.equal(sent.body.reply.attachments[0].kind, 'image');
+  assert.equal(sent.body.reply.attachments[0].dataUrl, fakeJpegB);
+});
+
+test('see_screen and drive_screen on home_computer require owner Approve and webhooks disable visual screen tools', async (t) => {
+  const computePayloads = [];
+  let webhookToolNames = [];
+  const fakeJpeg = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q==';
+  let turn = 0;
+
+  const { call, mf } = await worker(t, {
+    bindings: {
+      LITE_DAILY_MESSAGES: '10',
+      COMPUTE_BRIDGE_URL: 'https://compute.example.test/api/internal/lite-compute',
+    },
+    script: (host, body) => {
+      if (host === 'compute.example.test') {
+        computePayloads.push(body);
+        return {
+          status: 200,
+          body: {
+            ok: true,
+            kind: 'home_computer',
+            action: 'click',
+            display: 'macos:macos',
+            screenshot: {
+              imageDataUrl: fakeJpeg,
+              screenWidth: 1440,
+              screenHeight: 900,
+              imageWidth: 1280,
+              imageHeight: 800,
+              display: 'macos:macos',
+              bytes: 120,
+            },
+          },
+        };
+      }
+      if (body.messages?.some((m) => typeof m.content === 'string' && m.content.includes('Webhook screen test'))) {
+        webhookToolNames = (body.tools ?? []).map((tool) => tool?.function?.name);
+        return reply('Webhook safe.');
+      }
+      turn += 1;
+      if (turn === 1) {
+        return {
+          body: {
+            choices: [{
+              message: {
+                content: null,
+                tool_calls: [{
+                  id: 'home-cua-1',
+                  type: 'function',
+                  function: {
+                    name: 'drive_screen',
+                    arguments: JSON.stringify({
+                      targetId: '33333333-3333-4333-8333-333333333333',
+                      targetKind: 'home_computer',
+                      action: 'click',
+                      x: 200,
+                      y: 150,
+                      captureAfter: true,
+                      reason: 'Click Confirm in Safari',
+                    }),
+                  },
+                }],
+              },
+            }],
+          },
+        };
+      }
+      return reply('Queued the click on your Mac. Tap Approve above chat when ready.');
+    },
+  });
+
+  const { agentId, sessionId } = await agentWithSession(call);
+  await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, {
+    webhook: { secret: 'webhook-secret-at-least-16-chars' },
+  });
+
+  const res = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, {
+    content: 'Click Confirm on my Mac',
+  });
+  assert.equal(res.status, 200);
+  assert.equal(computePayloads.length, 0, 'home_computer GUI action must NOT execute before owner Approve');
+
+  const tasksRes = await call('user_alice', 'GET', `/v1/agents/${agentId}/tasks`);
+  const task = tasksRes.body.tasks[0];
+  assert.equal(task.status, 'awaiting_approval');
+  assert.match(task.approvalSummary, /Click \(200, 150\)/);
+  assert.match(task.approvalSummary, /take a screenshot afterward/);
+
+  const approved = await call('user_alice', 'POST', `/v1/agents/${agentId}/tasks/${task.id}/approve`, { approved: true });
+  assert.equal(approved.status, 200);
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(computePayloads.length, 1);
+  assert.equal(computePayloads[0].action, 'computer_action');
+  assert.equal(computePayloads[0].targetKind, 'home_computer');
+  assert.equal(computePayloads[0].captureAfter, true);
+  assert.equal(computePayloads[0].ownerApproved, true);
+
+  const msgs = await call('user_alice', 'GET', `/v1/agents/${agentId}/sessions/${sessionId}`);
+  const lastMsg = msgs.body.messages.at(-1);
+  assert.equal(lastMsg.attachments?.[0]?.dataUrl, fakeJpeg);
+
+  const whRes = await mf.dispatchFetch(`${BASE}/webhook/${agentId}`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-hivra-webhook-secret': 'webhook-secret-at-least-16-chars',
+    },
+    body: JSON.stringify({ message: 'Webhook screen test', sender: 'external' }),
+  });
+  assert.equal(whRes.status, 200);
+  assert.ok(!webhookToolNames.includes('see_screen'));
+  assert.ok(!webhookToolNames.includes('drive_screen'));
+});
+
+test('background home CUA pauses in-task, resumes smoothly under Allow 10 min pass with batched steps and auto-dimensions, and revokes immediately', async (t) => {
+  const HOME_ID = '22222222-2222-4222-8222-222222222222';
+  const frame1 = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q==';
+  const frame2 = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q==';
+  const computePayloads = [];
+  let bgRound = 0;
+
+  const { call } = await worker(t, {
+    bindings: {
+      LITE_DAILY_MESSAGES: '10',
+      COMPUTE_BRIDGE_URL: 'https://compute.example.test/api/internal/lite-compute',
+    },
+    script: (host, body) => {
+      if (host === 'compute.example.test') {
+        computePayloads.push(body);
+        if (body.action === 'computer_see') {
+          return {
+            status: 200,
+            body: {
+              ok: true,
+              kind: 'home_computer',
+              imageDataUrl: frame1,
+              screenWidth: 1512,
+              screenHeight: 982,
+              imageWidth: 1280,
+              imageHeight: 832,
+              display: 'macos:macos',
+              activeWindow: 'Google Chrome',
+              frameHash: '1111222233334444',
+              bytes: 160,
+            },
+          };
+        }
+        if (body.action === 'computer_action') {
+          return {
+            status: 200,
+            body: {
+              ok: true,
+              kind: 'home_computer',
+              action: 'key',
+              completedSteps: Array.isArray(body.steps) ? body.steps.length : 1,
+              display: 'macos:macos',
+              mappedX: 500,
+              mappedY: 320,
+              screenshot: {
+                imageDataUrl: frame2,
+                screenWidth: 1512,
+                screenHeight: 982,
+                imageWidth: 1280,
+                imageHeight: 832,
+                display: 'macos:macos',
+                activeWindow: 'Linear',
+                frameHash: '5555666677778888',
+                bytes: 160,
+              },
+            },
+          };
+        }
+        return { status: 200, body: { ok: true } };
+      }
+
+      const sys = typeof body.messages?.[0]?.content === 'string' ? body.messages[0].content : '';
+      const isWorker = sys.includes('focused background worker');
+      if (!isWorker) {
+        const hasToolResult = body.messages.some((m) => m.role === 'tool');
+        if (!hasToolResult) {
+          return {
+            status: 200,
+            body: {
+              choices: [{
+                message: {
+                  role: 'assistant',
+                  content: null,
+                  tool_calls: [{
+                    id: 'call_dispatch_cua',
+                    type: 'function',
+                    function: {
+                      name: 'dispatch_task',
+                      arguments: JSON.stringify({
+                        title: 'Check Linear inbox on Mac',
+                        instructions: 'Inspect the Mac screen, navigate to Linear, and report back.',
+                      }),
+                    },
+                  }],
+                },
+              }],
+            },
+          };
+        }
+        return reply('On it. Watching your Mac workflow quietly from the task bar.');
+      }
+
+      bgRound += 1;
+      if (bgRound === 1) {
+        return {
+          status: 200,
+          body: {
+            choices: [{
+              message: {
+                role: 'assistant',
+                content: null,
+                tool_calls: [{
+                  id: 'call_bg_see',
+                  type: 'function',
+                  function: {
+                    name: 'see_screen',
+                    arguments: JSON.stringify({
+                      targetId: HOME_ID,
+                      targetKind: 'home_computer',
+                      reason: 'Inspect browser window on Mac',
+                    }),
+                  },
+                }],
+              },
+            }],
+          },
+        };
+      }
+      if (bgRound === 2) {
+        return {
+          status: 200,
+          body: {
+            choices: [{
+              message: {
+                role: 'assistant',
+                content: null,
+                tool_calls: [{
+                  id: 'call_bg_drive',
+                  type: 'function',
+                  function: {
+                    name: 'drive_screen',
+                    arguments: JSON.stringify({
+                      targetId: HOME_ID,
+                      targetKind: 'home_computer',
+                      steps: [
+                        { type: 'click', x: 420, y: 80 },
+                        { type: 'type', text: 'https://linear.app' },
+                        { type: 'key', keys: 'Return' },
+                      ],
+                      reason: 'Open Linear in Chrome',
+                    }),
+                  },
+                }],
+              },
+            }],
+          },
+        };
+      }
+      const lastTool = [...body.messages].reverse().find((m) => m.role === 'tool');
+      assert.match(lastTool.content, /"screenChanged":true/);
+      assert.match(lastTool.content, /"completedSteps":3/);
+      return reply('Opened Linear on your Mac — inbox is clear.');
+    },
+  });
+
+  const { agentId, sessionId } = await agentWithSession(call);
+  const sendRes = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, {
+    content: 'Open Linear on my Mac and check my inbox',
+  });
+  assert.equal(sendRes.status, 200);
+  await new Promise((r) => setTimeout(r, 120));
+
+  assert.equal(computePayloads.length, 0);
+  const beforeApprove = await call('user_alice', 'GET', `/v1/agents/${agentId}/tasks`);
+  assert.equal(beforeApprove.status, 200);
+  assert.equal(beforeApprove.body.tasks.length, 1);
+  assert.equal(beforeApprove.body.cuaGrants.length, 0);
+  const paused = beforeApprove.body.tasks[0];
+  assert.equal(paused.status, 'awaiting_approval');
+  assert.equal(paused.approvalKind, 'home_cua');
+  assert.equal(paused.approvalTargetId, HOME_ID);
+
+  const msgsWhilePaused = await call('user_alice', 'GET', `/v1/agents/${agentId}/sessions/${sessionId}`);
+  assert.equal(msgsWhilePaused.body.messages.filter((m) => m.role === 'assistant').length, 1);
+
+  const approved = await call('user_alice', 'POST', `/v1/agents/${agentId}/tasks/${paused.id}/approve`, {
+    approved: true,
+    grantMode: 'session_10m',
+  });
+  assert.equal(approved.status, 200);
+  assert.equal(approved.body.cuaGrants.length, 1);
+  assert.equal(approved.body.cuaGrants[0].targetId, HOME_ID);
+
+  await new Promise((r) => setTimeout(r, 180));
+
+  assert.equal(computePayloads.length, 2);
+  assert.equal(computePayloads[0].action, 'computer_see');
+  assert.equal(computePayloads[0].ownerApproved, true);
+  assert.equal(computePayloads[1].action, 'computer_action');
+  assert.equal(computePayloads[1].ownerApproved, true);
+  assert.equal(computePayloads[1].steps.length, 3);
+  assert.equal(computePayloads[1].imageWidth, 1280);
+  assert.equal(computePayloads[1].imageHeight, 832);
+
+  const afterDone = await call('user_alice', 'GET', `/v1/agents/${agentId}/tasks`);
+  assert.equal(afterDone.body.tasks.length, 1);
+  assert.equal(afterDone.body.tasks[0].status, 'completed');
+  assert.equal(afterDone.body.tasks[0].previewImageUrl, null, 'preview image clears after completion');
+  assert.equal(afterDone.body.cuaGrants.length, 1);
+
+  const msgsAfter = await call('user_alice', 'GET', `/v1/agents/${agentId}/sessions/${sessionId}`);
+  const assistantMsgs = msgsAfter.body.messages.filter((m) => m.role === 'assistant');
+  assert.equal(assistantMsgs.length, 2);
+  assert.match(assistantMsgs[1].content, /Opened Linear on your Mac/);
+  assert.equal(assistantMsgs[1].attachments?.[0]?.dataUrl, frame2);
+
+  const revoked = await call('user_alice', 'POST', `/v1/agents/${agentId}/cua-grants/${HOME_ID}/revoke`, {});
+  assert.equal(revoked.status, 200);
+  assert.equal(revoked.body.revoked, true);
+  assert.equal(revoked.body.cuaGrants.length, 0);
+});
+
+test('Once approval on a multi-step home CUA task runs one step then re-pauses without granting a 10m pass', async (t) => {
+  const HOME_ID = '33333333-3333-4333-8333-333333333333';
+  const frame1 = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q==';
+  let bgRound = 0;
+
+  const { call } = await worker(t, {
+    bindings: {
+      LITE_DAILY_MESSAGES: '10',
+      COMPUTE_BRIDGE_URL: 'https://compute.example.test/api/internal/lite-compute',
+    },
+    script: (host, body) => {
+      if (host === 'compute.example.test') {
+        if (body.action === 'computer_see') {
+          return {
+            status: 200,
+            body: {
+              ok: true,
+              kind: 'home_computer',
+              imageDataUrl: frame1,
+              screenWidth: 1440,
+              screenHeight: 900,
+              imageWidth: 1280,
+              imageHeight: 800,
+              display: 'macos:macos',
+              frameHash: 'aaaa1111bbbb2222',
+              bytes: 160,
+            },
+          };
+        }
+        return { status: 200, body: { ok: true } };
+      }
+
+      const sys = typeof body.messages?.[0]?.content === 'string' ? body.messages[0].content : '';
+      if (!sys.includes('focused background worker')) {
+        if (!body.messages.some((m) => m.role === 'tool')) {
+          return {
+            status: 200,
+            body: {
+              choices: [{
+                message: {
+                  role: 'assistant',
+                  content: null,
+                  tool_calls: [{
+                    id: 'call_dispatch_once',
+                    type: 'function',
+                    function: {
+                      name: 'dispatch_task',
+                      arguments: JSON.stringify({
+                        title: 'Two-step Mac check',
+                        instructions: 'See screen then click button.',
+                      }),
+                    },
+                  }],
+                },
+              }],
+            },
+          };
+        }
+        return reply('Started.');
+      }
+      bgRound += 1;
+      if (bgRound === 1) {
+        return {
+          status: 200,
+          body: {
+            choices: [{
+              message: {
+                role: 'assistant',
+                content: null,
+                tool_calls: [{
+                  id: 'call_see_once',
+                  type: 'function',
+                  function: {
+                    name: 'see_screen',
+                    arguments: JSON.stringify({ targetId: HOME_ID, targetKind: 'home_computer' }),
+                  },
+                }],
+              },
+            }],
+          },
+        };
+      }
+      return {
+        status: 200,
+        body: {
+          choices: [{
+            message: {
+              role: 'assistant',
+              content: null,
+              tool_calls: [{
+                id: 'call_click_once',
+                type: 'function',
+                function: {
+                  name: 'drive_screen',
+                  arguments: JSON.stringify({
+                    targetId: HOME_ID,
+                    targetKind: 'home_computer',
+                    action: 'click',
+                    x: 100,
+                    y: 200,
+                  }),
+                },
+              }],
+            },
+          }],
+        },
+      };
+    },
+  });
+
+  const { agentId, sessionId } = await agentWithSession(call);
+  await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, {
+    content: 'Check my Mac then click',
+  });
+  await new Promise((r) => setTimeout(r, 120));
+
+  const t1 = (await call('user_alice', 'GET', `/v1/agents/${agentId}/tasks`)).body.tasks[0];
+  assert.equal(t1.status, 'awaiting_approval');
+
+  const approveOnce = await call('user_alice', 'POST', `/v1/agents/${agentId}/tasks/${t1.id}/approve`, {
+    approved: true,
+    grantMode: 'once',
+  });
+  assert.equal(approveOnce.status, 200);
+  assert.equal(approveOnce.body.cuaGrants.length, 0);
+  await new Promise((r) => setTimeout(r, 150));
+
+  const t2Res = await call('user_alice', 'GET', `/v1/agents/${agentId}/tasks`);
+  assert.equal(t2Res.body.tasks.length, 1, 'still one single task, no duplicate cards');
+  assert.equal(t2Res.body.tasks[0].id, t1.id);
+  assert.equal(t2Res.body.tasks[0].status, 'awaiting_approval');
+  assert.match(t2Res.body.tasks[0].approvalSummary, /Click \(100, 200\)/);
+  assert.equal(t2Res.body.tasks[0].previewImageUrl, frame1, 'keeps live preview thumbnail while paused');
+  assert.equal(t2Res.body.cuaGrants.length, 0);
+});
+test('Anthropic native BYOK sends x-api-key to /messages with streaming, tools, and vision screenshot merge', async (t) => {
+  const CLOUD_ID = '22222222-2222-4222-8222-222222222222';
+  const frameDataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+  let round = 0;
+
+  const { mf, call, calls } = await worker(t, {
+    bindings: {
+      COMPUTE_BRIDGE_URL: 'https://compute.example.test/api/internal/lite-compute',
+      LITE_MODELS: '[]',
+    },
+    script: (host, body, _calls, pathname) => {
+      if (host === 'compute.example.test') {
+        return {
+          body: {
+            ok: true,
+            width: 1280,
+            height: 800,
+            imageDataUrl: frameDataUrl,
+            frameHash: 'anth_frame_1',
+          },
+        };
+      }
+      if (host === 'api.anthropic.com') {
+        assert.equal(pathname, '/v1/messages');
+        assert.equal(body.model, 'claude-sonnet-4-6');
+        assert.ok(typeof body.system === 'string' && body.system.length > 0, 'system prompt extracted to top level');
+        assert.ok(body.messages.every((m) => m.role === 'user' || m.role === 'assistant'), 'no system/tool roles inside Anthropic messages');
+        round += 1;
+        if (round === 1) {
+          assert.ok(Array.isArray(body.tools) && body.tools.some((tool) => tool.name === 'see_screen' && tool.input_schema));
+          return {
+            contentType: 'text/event-stream',
+            rawBody: [
+              'event: content_block_start',
+              'data: ' + JSON.stringify({ type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'toolu_see_1', name: 'see_screen', input: {} } }),
+              '',
+              'event: content_block_delta',
+              'data: ' + JSON.stringify({ type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: JSON.stringify({ targetId: CLOUD_ID, targetKind: 'cloud_computer' }) } }),
+              '',
+              'event: message_delta',
+              'data: ' + JSON.stringify({ type: 'message_delta', delta: { stop_reason: 'tool_use' } }),
+              '',
+              'event: message_stop',
+              'data: {"type":"message_stop"}',
+              '',
+            ].join('\n'),
+          };
+        }
+        // Round 2: verify tool_result AND screenshot image block were merged into a single alternating user turn!
+        const lastMsg = body.messages[body.messages.length - 1];
+        assert.equal(lastMsg.role, 'user');
+        assert.ok(lastMsg.content.some((b) => b.type === 'tool_result' && b.tool_use_id === 'toolu_see_1'));
+        assert.ok(lastMsg.content.some((b) => b.type === 'image' && b.source?.type === 'base64' && b.source?.media_type === 'image/png'));
+        for (let i = 1; i < body.messages.length; i += 1) {
+          assert.notEqual(body.messages[i].role, body.messages[i - 1].role, 'Anthropic messages must strictly alternate roles');
+        }
+        return {
+          contentType: 'text/event-stream',
+          rawBody: [
+            'event: content_block_start',
+            'data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}',
+            '',
+            'event: content_block_delta',
+            'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"I see "}}',
+            '',
+            'event: content_block_delta',
+            'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"your desktop."}}',
+            '',
+            'event: message_delta',
+            'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}',
+            '',
+            'event: message_stop',
+            'data: {"type":"message_stop"}',
+            '',
+          ].join('\n'),
+        };
+      }
+      throw new Error('Unexpected host: ' + host);
+    },
+  });
+
+  const { agentId, sessionId } = await agentWithSession(call);
+  const saved = await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, {
+    ownKey: {
+      providerId: 'anthropic',
+      model: 'claude-sonnet-4-6',
+      apiKey: 'sk-ant-api03-testkey99887766',
+    },
+  });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.body.agent.usesOwnKey, true);
+  assert.equal(saved.body.agent.ownKeyProvider, 'anthropic');
+  assert.equal(saved.body.agent.ownKeyWire, 'anthropic');
+  assert.equal(saved.body.agent.ownKeyModel, 'claude-sonnet-4-6');
+  assert.equal(saved.body.agent.ownKeyPreview, 'sk-ant-...7766');
+  assert.equal('apiKey' in saved.body.agent, false);
+
+  const streamReq = signed('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, {
+    content: 'Look at my screen',
+    stream: true,
+  });
+  const streamRes = await mf.dispatchFetch(`${BASE}/v1/agents/${agentId}/sessions/${sessionId}/messages`, streamReq);
+  assert.equal(streamRes.status, 200);
+  const sseText = await streamRes.text();
+  assert.match(sseText, /"delta":"I see "/);
+  assert.match(sseText, /"delta":"your desktop."/);
+  assert.match(sseText, /event: done/);
+
+  const anthCalls = calls.filter((c) => c.host === 'api.anthropic.com');
+  assert.equal(anthCalls.length, 2);
+  assert.equal(anthCalls[0].headers['x-api-key'], 'sk-ant-api03-testkey99887766');
+  assert.equal(anthCalls[0].headers['anthropic-version'], '2023-06-01');
+  assert.equal(anthCalls[0].auth, null);
+});
+
+test('BYOK keyless model switch preserves encrypted key and opt-in allowManagedSearch enables web_search', async (t) => {
+  let sawModel = null;
+  let searchCalled = false;
+  const { call } = await worker(t, {
+    bindings: {
+      SEARCH_BRIDGE_URL: 'https://search.example.test/api/internal/lite-search',
+      LITE_MODELS: '[]',
+    },
+    script: (host, body) => {
+      if (host === 'search.example.test') {
+        searchCalled = true;
+        return { body: { query: body.query, results: [{ title: 'Result', url: 'https://example.org', snippet: 'Fresh.' }] } };
+      }
+      if (host === 'api.openai.com') {
+        sawModel = body.model;
+        if (!searchCalled && body.tools?.some((tool) => tool.function?.name === 'web_search')) {
+          return {
+            body: {
+              choices: [{
+                message: {
+                  content: null,
+                  tool_calls: [{ id: 's1', type: 'function', function: { name: 'web_search', arguments: JSON.stringify({ query: 'hello' }) } }],
+                },
+              }],
+            },
+          };
+        }
+        return reply(`Answered via ${body.model}`);
+      }
+      throw new Error('Unexpected host: ' + host);
+    },
+  });
+
+  const { agentId, sessionId } = await agentWithSession(call);
+  // Keyless model switch before a key exists returns 409 own_key_required
+  const beforeKey = await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, {
+    ownKey: { model: 'gpt-5.4' },
+  });
+  assert.equal(beforeKey.status, 409);
+  assert.equal(beforeKey.body.error, 'own_key_required');
+
+  const set = await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, {
+    ownKey: { providerId: 'openai', model: 'gpt-5.4-mini', apiKey: 'sk-test-000000000000' },
+  });
+  assert.equal(set.status, 200);
+  assert.equal(set.body.agent.ownKeyAllowSearch, false);
+
+  // Switch model + toggle allowManagedSearch WITHOUT re-sending apiKey
+  const switched = await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, {
+    ownKey: { model: 'gpt-5.4', allowManagedSearch: true },
+  });
+  assert.equal(switched.status, 200);
+  assert.equal(switched.body.agent.ownKeyModel, 'gpt-5.4');
+  assert.equal(switched.body.agent.ownKeyProvider, 'openai');
+  assert.equal(switched.body.agent.ownKeyAllowSearch, true);
+
+  const msg = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, {
+    content: 'Search hello',
+  });
+  assert.equal(msg.status, 200);
+  assert.equal(sawModel, 'gpt-5.4');
+  assert.equal(searchCalled, true);
+});
+
+test('BYOK rejects unsafe SSRF base URLs and surfaces structured provider errors (auth, quota, missing model)', async (t) => {
+  let upstreamStatus = 401;
+  let upstreamBody = { error: { message: 'Invalid API key provided' } };
+  const { call } = await worker(t, {
+    bindings: { LITE_MODELS: '[]' },
+    script: (host) => {
+      if (host === 'api.openai.com') {
+        return { status: upstreamStatus, body: upstreamBody };
+      }
+      throw new Error('Unexpected host: ' + host);
+    },
+  });
+
+  const { agentId, sessionId } = await agentWithSession(call);
+
+  for (const badUrl of [
+    'https://127.0.0.1/v1',
+    'https://169.254.169.254/v1',
+    'https://localhost/v1',
+    'https://[::1]/v1',
+    'https://10.240.0.1/v1',
+    'https://metadata.google.internal/v1',
+    'https://api.openai.com:8443/v1',
+  ]) {
+    const bad = await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, {
+      ownKey: { baseUrl: badUrl, model: 'gpt-5.4', apiKey: 'sk-test-000000000002' },
+    });
+    assert.equal(bad.status, 400, `expected 400 for ${badUrl}`);
+    assert.equal(bad.body.error, 'own_key_base_url_unsafe', `expected own_key_base_url_unsafe for ${badUrl}`);
+  }
+
+  await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, {
+    ownKey: { providerId: 'openai', model: 'gpt-5.4', apiKey: 'sk-test-000000000003' },
+  });
+
+  const authFail = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, { content: 'Hi' });
+  assert.equal(authFail.status, 401);
+  assert.equal(authFail.body.error, 'own_key_auth_failed');
+
+  upstreamStatus = 429;
+  upstreamBody = { error: { message: 'You exceeded your current quota' } };
+  const quotaFail = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, { content: 'Hi' });
+  assert.equal(quotaFail.status, 429);
+  assert.equal(quotaFail.body.error, 'own_key_quota_exceeded');
+
+  upstreamStatus = 404;
+  upstreamBody = { error: { message: 'The model nonexistent does not exist' } };
+  const modelFail = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, { content: 'Hi' });
+  assert.equal(modelFail.status, 400);
+  assert.equal(modelFail.body.error, 'own_key_model_not_found');
+
+  // Strict own-key-messages QA route keeps its bounded 502 own_key_failed contract
+  const qaFail = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/own-key-messages`, { content: 'QA check' });
+  assert.equal(qaFail.status, 502);
+  assert.deepEqual(qaFail.body, { error: 'own_key_failed' });
+});
+
+test('POST /v1/agents/:id/own-key/verify probes saved encrypted key without exposing secret', async (t) => {
+  const { call, calls } = await worker(t, {
+    bindings: { LITE_MODELS: '[]' },
+    script: (host, _body, _calls, pathname) => {
+      if (host === 'api.anthropic.com' && pathname === '/v1/models') {
+        return {
+          body: {
+            data: [
+              { id: 'claude-sonnet-4-6', display_name: 'Claude Sonnet 4.6' },
+              { id: 'claude-opus-4-7', display_name: 'Claude Opus 4.7' },
+            ],
+          },
+        };
+      }
+      throw new Error('Unexpected call: ' + host + pathname);
+    },
+  });
+
+  const { agentId } = await agentWithSession(call);
+  const missing = await call('user_alice', 'POST', `/v1/agents/${agentId}/own-key/verify`, {});
+  assert.equal(missing.status, 409);
+  assert.equal(missing.body.error, 'own_key_required');
+
+  await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, {
+    ownKey: { providerId: 'anthropic', model: 'claude-sonnet-4-6', apiKey: 'sk-ant-api03-liveverify9911' },
+  });
+
+  const verified = await call('user_alice', 'POST', `/v1/agents/${agentId}/own-key/verify`, {});
+  assert.equal(verified.status, 200);
+  assert.equal(verified.body.ok, true);
+  assert.equal(verified.body.source, 'live');
+  assert.equal(verified.body.models.length, 2);
+  assert.equal('apiKey' in verified.body, false);
+  assert.equal(calls.find((c) => c.host === 'api.anthropic.com')?.headers['x-api-key'], 'sk-ant-api03-liveverify9911');
+});
+
+test('BYOK handles flagship parameter quirks (claude-opus-4-7, gpt-5.4, o3), blocks trailing-dot/nip.io SSRF, and scrubs echoed secrets', async (t) => {
+  const seen = [];
+  const { call } = await worker(t, {
+    bindings: { LITE_MODELS: '[]' },
+    script: (host, body) => {
+      seen.push({ host, body });
+      if (host === 'api.anthropic.com') {
+        return { body: { content: [{ type: 'text', text: 'Opus 4.7 reply' }] } };
+      }
+      if (host === 'api.openai.com') {
+        if (body.model === 'bad-secret-model') {
+          return { status: 401, body: { error: { message: 'Invalid key sk-proj-supersecret99887766' } } };
+        }
+        return reply('OpenAI flagship reply');
+      }
+      throw new Error('Unexpected host: ' + host);
+    },
+  });
+
+  const { agentId, sessionId } = await agentWithSession(call);
+
+  // Trailing-dot, wildcard private DNS, query suffix, and sk-ant-oat blocked
+  for (const bad of [
+    { baseUrl: 'https://localhost./v1', model: 'm', apiKey: 'k'.repeat(16) },
+    { baseUrl: 'https://127.0.0.1.nip.io/v1', model: 'm', apiKey: 'k'.repeat(16) },
+    { baseUrl: 'https://api.openai.com/v1?', model: 'm', apiKey: 'k'.repeat(16) },
+    { providerId: 'anthropic', model: 'claude-sonnet-4-6', apiKey: 'sk-ant-oat01-consumer-token' },
+    { model: 'gpt-5.4', wire: 'anthropic' },
+  ]) {
+    const res = await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, { ownKey: bad });
+    assert.equal(res.status, 400, JSON.stringify(bad));
+  }
+
+  // claude-opus-4-7 omits temperature
+  await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, {
+    ownKey: { providerId: 'anthropic', model: 'claude-opus-4-7', apiKey: 'sk-ant-api03-opuskey9911' },
+  });
+  const r1 = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, { content: 'Hi Opus' });
+  assert.equal(r1.status, 200);
+  assert.equal('temperature' in seen[0].body, false);
+
+  // o3 uses max_completion_tokens and omits temperature
+  await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, {
+    ownKey: { providerId: 'openai', model: 'o3', apiKey: 'sk-proj-supersecret99887766' },
+  });
+  const r2 = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, { content: 'Hi o3' });
+  assert.equal(r2.status, 200);
+  assert.equal(typeof seen[1].body.max_completion_tokens, 'number');
+  assert.equal('max_tokens' in seen[1].body, false);
+  assert.equal('temperature' in seen[1].body, false);
+
+  // 401 never echoes the API key in detail
+  await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, { ownKey: { model: 'bad-secret-model' } });
+  const r3 = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, { content: 'Fail' });
+  assert.equal(r3.status, 401);
+  assert.equal(r3.body.error, 'own_key_auth_failed');
+  assert.equal(JSON.stringify(r3.body).includes('sk-proj-supersecret'), false);
 });

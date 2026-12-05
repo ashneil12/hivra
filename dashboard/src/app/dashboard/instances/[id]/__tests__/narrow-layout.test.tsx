@@ -138,7 +138,7 @@ it("keeps the channels modal reachable from the sheet with a pinned close contro
   fireEvent.click(screen.getByRole("button", { name: "View all channels" }));
 
   const channels = screen.getByRole("dialog", { name: "Connect channels" });
-  expect(within(channels).getByText("Channel grid")).toBeInTheDocument();
+  expect(await within(channels).findByText("Channel grid")).toBeInTheDocument();
   // Escape inside the channels modal must not also close the sheet underneath.
   const close = within(channels).getByRole("button", { name: "Close" });
   expect(close).toHaveFocus();

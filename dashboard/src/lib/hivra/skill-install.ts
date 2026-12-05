@@ -17,6 +17,7 @@ import "server-only";
 // re-installing an already-present skill simply overwrites its SKILL.md.
 
 import { CURATED_SKILLS, type CuratedSkillEntry } from "@/data/curated-skills";
+import { buildCuratedSkillsMap } from "@/lib/hivra/curated-skills-index";
 import {
   bankrSkillSlug,
   bankrSkillsDirForType,
@@ -47,13 +48,22 @@ export interface SkillInstallResult {
   error?: string;
 }
 
-const CURATED_BY_ID = new Map<string, CuratedSkillEntry>(
-  CURATED_SKILLS.map((s) => [s.id, s]),
-);
+let cachedCatalogRef: readonly CuratedSkillEntry[] | null = null;
+let cachedCuratedById: Map<string, CuratedSkillEntry> | null = null;
+let cachedInstallableMeta: InstallableSkillMeta[] | null = null;
+
+function getCuratedById(): Map<string, CuratedSkillEntry> {
+  if (cachedCatalogRef !== CURATED_SKILLS || !cachedCuratedById) {
+    cachedCatalogRef = CURATED_SKILLS;
+    cachedCuratedById = buildCuratedSkillsMap(CURATED_SKILLS);
+    cachedInstallableMeta = null;
+  }
+  return cachedCuratedById;
+}
 
 /** Only catalog entries with non-empty inline SKILL.md content are installable. */
 export function isInstallableCuratedId(id: string): boolean {
-  const entry = CURATED_BY_ID.get(id);
+  const entry = getCuratedById().get(id);
   return Boolean(entry && typeof entry.content === "string" && entry.content.trim());
 }
 
@@ -70,15 +80,19 @@ export interface InstallableSkillMeta {
 
 /** The installable slice of the catalog (entries with content), content stripped. */
 export function listInstallableSkillMeta(): InstallableSkillMeta[] {
-  return CURATED_SKILLS.filter(
-    (s) => typeof s.content === "string" && s.content.trim().length > 0,
-  ).map((s) => ({
-    id: s.id,
-    name: s.name,
-    description: s.description,
-    category: s.category ?? null,
-    installedAs: s.installedAs ?? null,
-  }));
+  if (cachedCatalogRef !== CURATED_SKILLS || !cachedInstallableMeta) {
+    getCuratedById();
+    cachedInstallableMeta = CURATED_SKILLS.filter(
+      (s) => typeof s.content === "string" && s.content.trim().length > 0,
+    ).map((s) => ({
+      id: s.id,
+      name: s.name,
+      description: s.description,
+      category: s.category ?? null,
+      installedAs: s.installedAs ?? null,
+    }));
+  }
+  return cachedInstallableMeta.slice();
 }
 
 /**
@@ -101,7 +115,7 @@ export function collectSkillFilesForIds(skillIds: string[]): {
   for (const id of skillIds) {
     if (seenIds.has(id)) continue;
     seenIds.add(id);
-    const entry = CURATED_BY_ID.get(id);
+    const entry = getCuratedById().get(id);
     if (!entry || typeof entry.content !== "string" || !entry.content.trim()) {
       skipped.push(id);
       continue;
@@ -135,7 +149,8 @@ export function collectSkillFilesForIds(skillIds: string[]): {
 }
 
 function unloadableSkillsError(ids: string[]): string {
-  const names = ids.map((id) => CURATED_BY_ID.get(id)?.name ?? id);
+  const curatedById = getCuratedById();
+  const names = ids.map((id) => curatedById.get(id)?.name ?? id);
   const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
   const one = names.length === 1;
   return `Couldn't install ${list}: ${one ? "its skill file is" : "their skill files are"} broken, so your agent couldn't use ${one ? "it" : "them"}. Nothing was installed.`;

@@ -439,3 +439,31 @@ test('routes /anthropic/v1/* requests to /api/managed-venice/anthropic/v1/*', as
   assert.equal(res.status, 200);
   assert.equal(seen[0], `${base}/api/managed-venice/anthropic/v1/messages?beta=true`);
 });
+
+test('flushes buffered trailing usage frame when client disconnects before stream ends cleanly', async (t) => {
+  const streamBody = { ...body, stream: true };
+  const encoder = new TextEncoder();
+  const harness = await create(t, chatUpstream(() => {
+    const stream = new ReadableStream({
+      async start(controller) {
+        for (let i = 0; i < 6; i += 1) {
+          controller.enqueue(encoder.encode(contentFrame('abcd')));
+          await new Promise((r) => setTimeout(r, 15));
+        }
+        controller.enqueue(encoder.encode(`data: ${JSON.stringify({ choices: [], usage })}`));
+        await new Promise((r) => setTimeout(r, 30));
+        controller.error(new Error('upstream reset after usage frame'));
+      },
+    });
+    return new Response(stream, {
+      status: 200,
+      headers: { 'content-type': 'text/event-stream' },
+    });
+  }, streamBody, { checkReference: false }));
+
+  const url = new URL('/v1/chat/completions', await harness.mf.ready);
+  await boxThatLeaves(url, streamBody, (seen) => (seen.match(/"content"/g) ?? []).length >= 2);
+  const settlement = JSON.parse((await harness.waitForCall((call) => call.url === settle)).body);
+  assert.deepEqual(settlement.usage, usage);
+  assert.equal(settlement.cause, 'client_cancelled');
+});

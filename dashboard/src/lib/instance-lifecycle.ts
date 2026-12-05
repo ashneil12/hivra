@@ -115,6 +115,7 @@ export const FLEET_SYNC_SKIP_LIFECYCLE_IN_LIST = `("${FLEET_SYNC_SKIP_LIFECYCLE_
 // describes the LAST failed update attempt: a box that dies after a
 // reachable failure is reclassified by its next attempt and drops back out
 // of the sweep.
+export const LIVE_UPDATE_DISPATCHING_SUBSTATE = "redeploy_dispatching";
 export const LIVE_UPDATE_FAILED_VM_REACHED_SUBSTATE = "live_update_failed_vm_reached";
 export const LIVE_UPDATE_FAILED_VM_MAYBE_REACHED_SUBSTATE = "live_update_failed_vm_maybe_reached";
 export const LIVE_UPDATE_FAILED_VM_UNREACHABLE_SUBSTATE = "live_update_failed_vm_unreachable";

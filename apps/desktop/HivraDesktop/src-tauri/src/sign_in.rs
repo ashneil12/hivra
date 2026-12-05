@@ -98,9 +98,22 @@ pub fn finish_url(connection: &Url, ticket: &str) -> Option<Url> {
 }
 
 /// `{"success":true,"data":{"ticket":"…"}}` → the ticket.
+#[cfg(test)]
 pub fn ticket_from_response(body: &serde_json::Value) -> Option<String> {
     let ticket = body.get("data")?.get("ticket")?.as_str()?;
     (!ticket.is_empty()).then(|| ticket.to_string())
+}
+
+fn matches_path_prefix_ignore_ascii_case(path: &str, prefix: &str) -> bool {
+    let path_bytes = path.as_bytes();
+    let prefix_bytes = prefix.as_bytes();
+    if path_bytes.len() < prefix_bytes.len() {
+        return false;
+    }
+    if !path_bytes[..prefix_bytes.len()].eq_ignore_ascii_case(prefix_bytes) {
+        return false;
+    }
+    path_bytes.len() == prefix_bytes.len() || path_bytes[prefix_bytes.len()] == b'/'
 }
 
 /// The website's own sign-in or sign-up page on this connection.
@@ -111,10 +124,9 @@ pub fn is_sign_in_page(url: &Url, connection: &Url) -> bool {
     {
         return false;
     }
-    let path = url.path().to_ascii_lowercase();
-    ["/sign-in", "/sign-up"]
-        .iter()
-        .any(|prefix| path == *prefix || path.starts_with(&format!("{prefix}/")))
+    let path = url.path();
+    matches_path_prefix_ignore_ascii_case(path, "/sign-in")
+        || matches_path_prefix_ignore_ascii_case(path, "/sign-up")
 }
 
 pub fn challenge_for(verifier: &str) -> String {
@@ -202,7 +214,9 @@ mod tests {
     fn spots_sign_in_pages_on_the_same_origin_only() {
         let c = connection();
         assert!(is_sign_in_page(&Url::parse("https://hivra.cloud/sign-in?redirect_url=%2Fdashboard").unwrap(), &c));
+        assert!(is_sign_in_page(&Url::parse("https://hivra.cloud/Sign-In/sso").unwrap(), &c));
         assert!(is_sign_in_page(&Url::parse("https://hivra.cloud/sign-up/verify").unwrap(), &c));
+        assert!(!is_sign_in_page(&Url::parse("https://hivra.cloud/sign-in-other").unwrap(), &c));
         assert!(!is_sign_in_page(&Url::parse("https://hivra.cloud/dashboard").unwrap(), &c));
         assert!(!is_sign_in_page(&Url::parse("https://evil.example/sign-in").unwrap(), &c));
     }

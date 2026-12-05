@@ -34,4 +34,17 @@ describe("validateProviderKeyShape", () => {
   it("does not guess for providers without a stable local shape rule", () => {
     expect(validateProviderKeyShape("custom_llm", "anything-user-configured")).toBeNull();
   });
+  it("validates Anthropic API keys and rejects Claude.ai OAuth tokens", () => {
+    expect(validateProviderKeyShape("anthropic", "sk-ant-api03-valid123")).toBeNull();
+    expect(validateProviderKeyShape("anthropic", "sk-ant-oat01-consumer-token")).toEqual({
+      failureType: "provider_key_invalid_shape",
+      message: "That looks like a Claude.ai consumer OAuth token, not an Anthropic API key. Create an API key (sk-ant-api...) at console.anthropic.com.",
+      provider: "anthropic",
+    });
+    expect(validateProviderKeyShape("anthropic", "sk-proj-openai-key")).toEqual({
+      failureType: "provider_key_invalid_shape",
+      message: "Anthropic API keys must start with sk-ant-.",
+      provider: "anthropic",
+    });
+  });
 });

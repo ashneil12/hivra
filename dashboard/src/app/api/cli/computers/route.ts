@@ -16,6 +16,7 @@ import {
   isDirectCliTokenRequest,
   resolveHubUserId,
 } from "@/lib/infrastructure/cli-auth";
+import { resolveCliDeploymentDestination } from "@/lib/infrastructure/cli-placement";
 import { listLanHostNodes } from "@/lib/infrastructure/lan-hosts";
 import {
   hasStrictJsonContentType,
@@ -123,9 +124,14 @@ export async function POST(request: NextRequest) {
     }
 
     const launchRequestId = parsed.data.launchRequestId ?? crypto.randomUUID();
-    const deployment = parsed.data.targetId
-      ? { mode: "self-managed", targetId: parsed.data.targetId }
-      : { mode: "hivra-managed" };
+    const resolvedDeployment = await resolveCliDeploymentDestination(
+      resolved.userId,
+      parsed.data.targetId,
+    );
+    if (!resolvedDeployment.ok) {
+      return noStore(apiError(resolvedDeployment.error, resolvedDeployment.status));
+    }
+    const deployment = resolvedDeployment.deployment;
 
     const launchBody: Record<string, unknown> = {
       type: parsed.data.type,

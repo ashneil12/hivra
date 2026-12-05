@@ -101,9 +101,9 @@ export function HivraAgentsPanel({
     onCountsRef.current = onCounts;
   }, [onCounts]);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (force = false) => {
     setRefreshing(true);
-    const result = await listAgentsResult();
+    const result = await listAgentsResult(force ? { force: true } : undefined);
     if (!result.error) {
       const resources = result.agents.filter(
         (agent) =>
@@ -123,9 +123,9 @@ export function HivraAgentsPanel({
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- Owns the initial async inventory request and visibility-aware refresh interval.
-    void refresh();
+    void refresh(false);
     const interval = window.setInterval(
-      pollWhenVisible(() => void refresh()),
+      pollWhenVisible(() => void refresh(true)),
       15_000,
     );
     return () => window.clearInterval(interval);
@@ -179,7 +179,7 @@ export function HivraAgentsPanel({
           className={styles.textButton}
           disabled={refreshing || hermesLoading}
           onClick={() => {
-            void refresh();
+            void refresh(true);
             onRetryHermes?.();
           }}
           aria-label="Refresh agents"

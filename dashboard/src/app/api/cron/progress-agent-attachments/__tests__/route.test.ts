@@ -65,3 +65,48 @@ it("gives every item the pass's one deadline, inside the function's own limit", 
   }
   expect(jest.mocked(progressAttachmentWork)).toHaveBeenCalledTimes(work.length);
 });
+
+it("runs distinct owners in parallel, caps per-owner concurrency at 2, preserves order, and isolates throwing items", async () => {
+  const mkId = (n: number) => `${n}`.repeat(8) + "-1111-4111-8111-111111111111";
+  const work = [
+    { kind: "attach" as const, ownerId: "owner-a", id: mkId(1) },
+    { kind: "attach" as const, ownerId: "owner-a", id: mkId(2) },
+    { kind: "attach" as const, ownerId: "owner-a", id: mkId(3) },
+    { kind: "attach" as const, ownerId: "owner-b", id: mkId(4) },
+    { kind: "attach" as const, ownerId: "owner-c", id: mkId(5) },
+  ];
+  listWork.mockResolvedValue(work);
+
+  const activeByOwner = new Map<string, number>();
+  const peakByOwner = new Map<string, number>();
+  let activeGlobal = 0;
+  let peakGlobal = 0;
+
+  jest.mocked(progressAttachmentWork).mockImplementation(async (item) => {
+    activeGlobal += 1;
+    peakGlobal = Math.max(peakGlobal, activeGlobal);
+    const cur = (activeByOwner.get(item.ownerId) ?? 0) + 1;
+    activeByOwner.set(item.ownerId, cur);
+    peakByOwner.set(item.ownerId, Math.max(peakByOwner.get(item.ownerId) ?? 0, cur));
+    await new Promise((r) => setTimeout(r, 20));
+    activeByOwner.set(item.ownerId, (activeByOwner.get(item.ownerId) ?? 1) - 1);
+    activeGlobal -= 1;
+    if (item.id === work[1].id) {
+      throw new Error("simulated worker throw");
+    }
+    return { kind: item.kind, id: item.id, state: "progressing" };
+  });
+
+  const res = await get();
+  const body = (await res.json()).data;
+
+  expect(res.status).toBe(200);
+  expect(peakGlobal).toBeGreaterThanOrEqual(3);
+  expect(peakByOwner.get("owner-a")).toBeLessThanOrEqual(2);
+  expect(body.results.map((r: { id: string }) => r.id)).toEqual(work.map((w) => w.id));
+  expect(body.results[1]).toEqual({ kind: "attach", id: work[1].id, state: "held", reason: "worker_error" });
+  expect(log.error).toHaveBeenCalledTimes(1);
+  expect(log.warn).toHaveBeenCalledWith("attached agent steps held", expect.objectContaining({
+    held: [{ kind: "attach", id: work[1].id, reason: "worker_error" }],
+  }));
+});

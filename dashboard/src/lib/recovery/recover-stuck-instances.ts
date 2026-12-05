@@ -44,6 +44,7 @@ import { fetchFirstReachableGatewayResponse } from "@/lib/agent-gateway";
 import { mapWithConcurrencyLimit } from "@/lib/concurrency";
 import { decryptApiKey } from "@/lib/crypto";
 import { buildGatewayProbeUrls } from "@/lib/gateway-probe";
+import { applyRestoreRouting } from "@/lib/services/cold-storage-restore-routing";
 import {
   buildClearedArchivePointerPatch,
   buildInstanceLifecyclePatch,
@@ -136,7 +137,28 @@ function buildStuckProbeTarget(row: StuckInstanceRow): {
   return { pathname: "/health" };
 }
 
-async function probeHealth(row: StuckInstanceRow): Promise<boolean> {
+function isRoutingOrDnsProbeError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? "");
+  const code =
+    (err as { code?: unknown; cause?: { code?: unknown } } | null)?.code ??
+    (err as { cause?: { code?: unknown } } | null)?.cause?.code ??
+    "";
+  const combined = `${msg} ${String(code)}`;
+  return /\b(502|503|ENOTFOUND|EAI_AGAIN|ERR_NAME_NOT_RESOLVED|NXDOMAIN)\b|getaddrinfo/i.test(combined);
+}
+
+function extractGatewayHost(gatewayUrl: string): string | null {
+  try {
+    const host = new URL(gatewayUrl).hostname.trim();
+    return host.length > 0 ? host : null;
+  } catch {
+    return null;
+  }
+}
+
+async function probeHealthDetailed(
+  row: StuckInstanceRow,
+): Promise<{ healthy: boolean; routingError: boolean }> {
   const startedAt = Date.now();
   const target = buildStuckProbeTarget(row);
   try {
@@ -161,9 +183,9 @@ async function probeHealth(row: StuckInstanceRow): Promise<boolean> {
         status: response.status,
         elapsedMs: Date.now() - startedAt,
       });
-      return false;
+      return { healthy: false, routingError: response.status === 502 || response.status === 503 };
     }
-    return true;
+    return { healthy: true, routingError: false };
   } catch (err) {
     const probeUrls = buildGatewayProbeUrls(
       row.gateway_url.replace(/\/$/, ""),
@@ -185,8 +207,12 @@ async function probeHealth(row: StuckInstanceRow): Promise<boolean> {
       errorMessage: truncateMessage(rawMessage),
       elapsedMs: Date.now() - startedAt,
     });
-    return false;
+    return { healthy: false, routingError: isRoutingOrDnsProbeError(err) };
   }
+}
+
+async function probeHealth(row: StuckInstanceRow): Promise<boolean> {
+  return (await probeHealthDetailed(row)).healthy;
 }
 
 function shouldAttemptAutoRestart(row: StuckInstanceRow, now: number): boolean {
@@ -405,14 +431,40 @@ export async function runRecoverStuckRestoringSweep(): Promise<RecoverStuckResto
     candidates,
     10,
     async (row) => {
-      const healthy = await probeHealth({
+      const probeRow: StuckInstanceRow = {
         ...row,
         // probeHealth only reads gateway_url + ipv4_address + identity fields.
         created_at: row.last_lifecycle_transition_at ?? new Date(now).toISOString(),
         last_auto_restart_at: null,
         auto_restart_attempts: null,
-      });
-      if (!healthy) {
+      };
+      let probe = await probeHealthDetailed(probeRow);
+      if (!probe.healthy && probe.routingError && row.proxmox_node && row.ipv4_address) {
+        const gatewayHost = extractGatewayHost(row.gateway_url);
+        if (gatewayHost) {
+          const routing = await applyRestoreRouting({
+            instanceId: row.id,
+            gatewayHost,
+            newPrivateIp: row.ipv4_address,
+            newHostSlug: row.proxmox_node,
+            oldHostSlug: null,
+          }).catch((err) => {
+            log.warn("recover-stuck-restoring routing reapply threw", {
+              source: "recover-stuck-instances",
+              failureType: "recover_stuck_restoring_routing_reapply_failed",
+              instanceId: row.id,
+              gatewayHost,
+              proxmoxNode: row.proxmox_node,
+              errorMessage: err instanceof Error ? err.message : String(err),
+            });
+            return null;
+          });
+          if (routing && routing.hostCaddy.ok && routing.cloudflareDns.ok) {
+            probe = await probeHealthDetailed(probeRow);
+          }
+        }
+      }
+      if (!probe.healthy) {
         stillUnreachable += 1;
         // Leave it in 'restoring' for ops. A row stuck health_pending will
         // typically go green on the next sweep once the cold Docker pull

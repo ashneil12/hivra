@@ -147,25 +147,11 @@ function stripSqlComments(sql) {
     .replace(/\/\*[\s\S]*?\*\//g, "");
 }
 
-function escapeRegExp(value) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-function revokesObjectInLaterMigrations(kind, name, laterStrippedSqls) {
-  const escaped = escapeRegExp(name);
-  const stmtRe = new RegExp(
-    `\\brevoke\\b[^;]*\\bon\\s+(?:${kind}\\s+)?(?:public\\.)?"?${escaped}"?(?:\\s*\\([^)]*\\))?[^;]*\\bfrom\\b[^;]*`,
-    "gi",
-  );
-  for (const stripped of laterStrippedSqls) {
-    const matches = stripped.match(stmtRe);
-    if (!matches) continue;
-    const combined = matches.join("; ");
-    if (/\banon\b/i.test(combined) && /\bauthenticated\b/i.test(combined)) {
-      return true;
-    }
-  }
-  return false;
+function revokedInLaterMigrations(objectName, laterStrippedSqls) {
+  const escaped = objectName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const revokeAnonRe = new RegExp(`\\brevoke\\b[^;]*\\b(?:public\\.)?"?${escaped}"?[^;]*\\bfrom\\b[^;]*\\banon\\b`, "i");
+  const revokeAuthRe = new RegExp(`\\brevoke\\b[^;]*\\b(?:public\\.)?"?${escaped}"?[^;]*\\bfrom\\b[^;]*\\bauthenticated\\b`, "i");
+  return laterStrippedSqls.some((s) => revokeAnonRe.test(s) && revokeAuthRe.test(s));
 }
 
 function validateAddedMigrationApiGrants(filename, sql, laterStrippedSqls = []) {
@@ -187,21 +173,18 @@ function validateAddedMigrationApiGrants(filename, sql, laterStrippedSqls = []) 
     return [];
   }
 
-  const unlockedTargets = [
-    ...createdTables
-      .filter((t) => !revokesObjectInLaterMigrations("table", t, laterStrippedSqls))
-      .map((t) => `table public.${t}`),
-    ...createdFuncs
-      .filter((f) => !revokesObjectInLaterMigrations("function", f, laterStrippedSqls))
-      .map((f) => `function public.${f}`),
-  ];
-
-  if (unlockedTargets.length === 0) {
+  const unrevokedTables = createdTables.filter((t) => !revokedInLaterMigrations(t, laterStrippedSqls));
+  const unrevokedFuncs = createdFuncs.filter((f) => !revokedInLaterMigrations(f, laterStrippedSqls));
+  if (unrevokedTables.length === 0 && unrevokedFuncs.length === 0) {
     return [];
   }
 
+  const targets = [
+    ...unrevokedTables.map((t) => `table public.${t}`),
+    ...unrevokedFuncs.map((f) => `function public.${f}`),
+  ];
   return [
-    `Added migration ${filename} creates ${unlockedTargets.join(", ")} without revoking anon/authenticated grants. Add explicit ` +
+    `Added migration ${filename} creates ${targets.join(", ")} without revoking anon/authenticated grants. Add explicit ` +
       `"revoke all on <object> from public, anon, authenticated; grant ... to service_role;" (or annotate with "-- allow-api-role-grant: <reason>" when public API access is intentional).`,
   ];
 }
@@ -239,41 +222,35 @@ function main() {
 
   const changes = parseNameStatus(diffOutput);
   const violations = [];
-  const addedEntries = changes
-    .filter((fields) => fields[0][0] === "A")
-    .map((fields) => {
+
+  const addedEntries = [];
+  for (const fields of changes) {
+    if (fields[0][0] === "A") {
       const addedPath = fields[1];
       const addedName = path.basename(addedPath);
-      const addedSql = MIGRATION_NAME_RE.test(addedName)
-        ? git(repoRoot, ["show", `${head}:${addedPath}`])
-        : null;
-      return {
-        addedPath,
-        addedName,
-        addedSql,
-        strippedSql: addedSql ? stripSqlComments(addedSql) : "",
-      };
-    });
+      if (MIGRATION_NAME_RE.test(addedName)) {
+        const addedSql = git(repoRoot, ["show", `${head}:${addedPath}`]);
+        addedEntries.push({ addedName, addedSql, stripped: stripSqlComments(addedSql) });
+      }
+    }
+  }
+  addedEntries.sort((a, b) => a.addedName.localeCompare(b.addedName));
 
   for (const fields of changes) {
     const status = fields[0];
     const kind = status[0];
 
     if (kind === "A") {
-      const entry = addedEntries.find((e) => e.addedPath === fields[1]);
-      if (!MIGRATION_NAME_RE.test(entry.addedName)) {
+      const addedPath = fields[1];
+      const addedName = path.basename(addedPath);
+      if (!MIGRATION_NAME_RE.test(addedName)) {
         violations.push(
-          `Added migration has invalid filename: ${entry.addedName}. Expected format YYYYMMDDHHMMSS_description.sql`,
+          `Added migration has invalid filename: ${addedName}. Expected format YYYYMMDDHHMMSS_description.sql`,
         );
       } else {
-        const laterStrippedSqls = addedEntries
-          .filter((other) => other.addedSql && other.addedName > entry.addedName)
-          .map((other) => other.strippedSql);
-        const grantViolations = validateAddedMigrationApiGrants(
-          entry.addedName,
-          entry.addedSql,
-          laterStrippedSqls,
-        );
+        const idx = addedEntries.findIndex((e) => e.addedName === addedName);
+        const laterStripped = idx >= 0 ? addedEntries.slice(idx + 1).map((e) => e.stripped) : [];
+        const grantViolations = validateAddedMigrationApiGrants(addedName, addedEntries[idx].addedSql, laterStripped);
         violations.push(...grantViolations);
       }
       continue;

@@ -1971,4 +1971,77 @@ describe("runRecoverStuckHivraProvisioningSweep", () => {
       });
     });
   });
+
+  describe("A2-1: stale update_runtime lease recovery", () => {
+    it("settles a stale update_runtime lease from running VM state instead of looping on skipped", async () => {
+      const staleRow = buildStuckRow({
+        status: "provisioning",
+        desired_state: "running",
+        operation_kind: "update_runtime",
+        operation_id: "op-update-runtime-1",
+        provisioned_at: "2026-09-20T00:00:00Z",
+      });
+      installSupabase([staleRow]);
+      mockedRunScript.mockResolvedValue({
+        ok: true,
+        stdout: [
+          "HIVRA_RECOVERY_VM_EXISTS yes",
+          "HIVRA_RECOVERY_VM_STATUS running",
+          "HIVRA_RECOVERY_OWNERSHIP match",
+          "HIVRA_RECOVERY_OPERATION_RECEIPT missing",
+        ].join("\n"),
+        stderr: "",
+      });
+
+      const summary = await runRecoverStuckHivraProvisioningSweep({
+        now: new Date("2026-09-24T12:00:00Z"),
+      });
+
+      expect(summary.recovered).toBe(1);
+      expect(summary.results[0]).toMatchObject({
+        agentId: AGENT_ID,
+        action: "recovered_from_log",
+        reason: expect.stringContaining("stale update_runtime settled from provider VM state"),
+      });
+      expect(mockedCompleteOperation).toHaveBeenCalledWith(
+        expect.objectContaining({
+          agentId: AGENT_ID,
+          operationId: "op-update-runtime-1",
+          expectedDesiredState: "running",
+          status: "running",
+        }),
+      );
+    });
+
+    it("marks error when a stale update_runtime lease finds the VM missing", async () => {
+      const staleRow = buildStuckRow({
+        status: "provisioning",
+        desired_state: "running",
+        operation_kind: "update_runtime",
+        operation_id: "op-update-runtime-2",
+        provisioned_at: "2026-09-20T00:00:00Z",
+      });
+      installSupabase([staleRow]);
+      mockedRunScript.mockResolvedValue({
+        ok: true,
+        stdout: [
+          "HIVRA_RECOVERY_VM_EXISTS no",
+          "HIVRA_RECOVERY_VM_STATUS missing",
+          "HIVRA_RECOVERY_OWNERSHIP match",
+          "HIVRA_RECOVERY_OPERATION_RECEIPT missing",
+        ].join("\n"),
+        stderr: "",
+      });
+
+      const summary = await runRecoverStuckHivraProvisioningSweep({
+        now: new Date("2026-09-24T12:00:00Z"),
+      });
+
+      expect(summary.markedError).toBe(1);
+      expect(summary.results[0]).toMatchObject({
+        agentId: AGENT_ID,
+        action: "marked_error",
+      });
+    });
+  });
 });

@@ -23,14 +23,27 @@ function clearSurfaces(pathname: string) {
 
 function NativeResources({ ownerKey, pathname }: { ownerKey: string; pathname: string }) {
   const { resources, loading, errors, refresh } = useDashboardResources(ownerKey, pathname);
+  const metadata = useMemo(() => workspaceMetadata(resources), [resources]);
+  const lastSentKeyRef = useRef<string | null>(null);
   useEffect(() => {
-    postNativeWorkspace({ version: 1, kind: "workspace", ownerKey, resources: workspaceMetadata(resources), loading,
-      errors: { hermes: errors.hermes, hivra: errors.hivra } });
-  }, [ownerKey, resources, loading, errors.hermes, errors.hivra]);
+    const payload = {
+      version: 1 as const,
+      kind: "workspace" as const,
+      ownerKey,
+      resources: metadata,
+      loading,
+      errors: { hermes: errors.hermes, hivra: errors.hivra },
+    };
+    const key = JSON.stringify(payload);
+    if (key === lastSentKeyRef.current) return;
+    lastSentKeyRef.current = key;
+    postNativeWorkspace(payload);
+  }, [ownerKey, metadata, loading, errors.hermes, errors.hivra]);
   useEffect(() => {
     const handleRefresh = (event: Event) => {
       if (!nativeWorkspaceHandler()) return;
       event.preventDefault();
+      lastSentKeyRef.current = null;
       refresh();
     };
     window.addEventListener("hivra:refresh", handleRefresh);
@@ -100,10 +113,10 @@ export function NativeWorkspaceProvider({ enabled, pathname, ownerKey, children 
 /** Keep the web surface's actual onSelect path, including its existing guards. */
 export function useNativeWorkspaceSurfaces<T extends string>(surfaces: { id: T; label: string }[], active: T, onSelect: (id: T) => void) {
   const { enabled, pathname, ownerKey, clearSurfaces: clearCurrentSurfaces } = useNativeWorkspace();
-  const serialized = JSON.stringify(surfaces.map(({ id, label }) => ({ id, label })));
+  const serialized = enabled ? JSON.stringify(surfaces.map(({ id, label }) => ({ id, label }))) : "";
+  const metadata = useMemo<{ id: T; label: string }[]>(() => (serialized ? JSON.parse(serialized) : []), [serialized]);
   useEffect(() => {
     if (!enabled || !ownerKey) return;
-    const metadata: { id: T; label: string }[] = JSON.parse(serialized);
     const publish = () => postNativeWorkspace({ version: 1, kind: "surfaces", pathname, active, surfaces: metadata });
     publish();
     // Restoring a cached document does not remount React, so restore the controls
@@ -114,13 +127,12 @@ export function useNativeWorkspaceSurfaces<T extends string>(surfaces: { id: T; 
       window.removeEventListener("pageshow", publish);
       window.removeEventListener("hivra:refresh", publish);
     };
-  }, [enabled, pathname, ownerKey, active, serialized]);
+  }, [enabled, pathname, ownerKey, active, metadata]);
   useEffect(() => {
     if (enabled && ownerKey) return clearCurrentSurfaces;
   }, [enabled, ownerKey, clearCurrentSurfaces]);
   useEffect(() => {
     if (!enabled || !ownerKey) return;
-    const metadata: { id: T; label: string }[] = JSON.parse(serialized);
     const select = (event: Event) => {
       if (!nativeWorkspaceHandler()) return;
       const detail: unknown = (event as CustomEvent<unknown>).detail;
@@ -135,6 +147,6 @@ export function useNativeWorkspaceSurfaces<T extends string>(surfaces: { id: T; 
     };
     window.addEventListener("hivra:select-surface", select);
     return () => window.removeEventListener("hivra:select-surface", select);
-  }, [enabled, pathname, ownerKey, serialized, onSelect]);
+  }, [enabled, pathname, ownerKey, metadata, onSelect]);
   return enabled;
 }

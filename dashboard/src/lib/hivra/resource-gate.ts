@@ -19,6 +19,12 @@ import { SLOT_FREEING_LIFECYCLE_IN_LIST } from "@/lib/instance-lifecycle";
 import { loadLadderEntitlement } from "@/lib/billing/plan-ladder-entitlement";
 import { CARD_TRIAL_UPGRADE_HINT, isInCardTrial } from "@/lib/billing/card-trial";
 
+export function isLaunchQuotaExceededError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const message = (err as { message?: unknown }).message;
+  return typeof message === "string" && message.includes("launch_quota_exceeded");
+}
+
 export function isActiveComputeStatus(status: unknown): boolean {
   return status === "provisioning" || status === "running" || status === "stopped";
 }

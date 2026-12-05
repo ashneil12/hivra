@@ -12,7 +12,7 @@ import {
   TokenContractLine,
 } from '@/components/billing/TransferDetails';
 import { useLocale } from '@/components/i18n/LocaleProvider';
-import { BankrTrustFooter } from '@/components/wallet/AgentWalletCards';
+import { BankrTrustFooter } from './BankrTrustFooter';
 import { hermesosTransferUri } from '@/lib/billing/eip681';
 import { displayTokenUnit } from '@/lib/billing/token-plan-prices';
 import { HERMESOS_TOKEN, primaryPlatformToken } from '@/lib/billing/token-registry';

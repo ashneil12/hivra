@@ -12,6 +12,7 @@ import {
 import { AGENTS } from "@/lib/hivra/agent-catalog";
 import { isFreeCloudAgentEnabled } from "@/lib/lite-agents/flag";
 import { buildLaunchHref, launchProfileForAgentType } from "@/lib/hivra/launch-navigation";
+import { resourceInventory } from "@/lib/workspace/resource-inventory";
 import { AttachedAgentsList } from "./AttachedAgentsList";
 import styles from "./AgentsPage.module.css";
 
@@ -42,23 +43,19 @@ export function AgentsPage() {
   const [error, setError] = useState<string | null>(null);
   const catalogBodyRef = useRef<HTMLDivElement>(null);
 
-  const loadHermesInstances = useCallback(async () => {
+  const loadHermesInstances = useCallback(async (force = false) => {
     setLoading(true);
     try {
-      const response = await fetch("/api/instances?summary=true", {
-        cache: "no-store",
-      });
-      const payload = await response.json();
-      if (
-        !response.ok ||
-        payload?.success !== true ||
-        !Array.isArray(payload.data)
-      )
+      await resourceInventory.load("hermes", { force });
+      const state = resourceInventory.getSnapshot().hermes;
+      const payload = state.body as { data?: InstanceSummary[] } | undefined;
+      if (state.failed || !state.hasBody || !Array.isArray(payload?.data)) {
         throw new Error(
-          payload?.error || "Could not load existing Hermes agents.",
+          state.error || "Could not load existing Hermes agents.",
         );
+      }
       setHermesInstances(
-        (payload.data as InstanceSummary[])
+        payload.data
           .filter((instance) => instance.status !== "deleted")
           .map((instance) => ({
             id: instance.id,
@@ -118,7 +115,7 @@ export function AgentsPage() {
         hermesInstances={hermesInstances}
         hermesLoading={loading}
         hermesError={error}
-        onRetryHermes={() => void loadHermesInstances()}
+        onRetryHermes={() => void loadHermesInstances(true)}
         onOpenInstance={(id) =>
           router.push(`/dashboard/instances/${encodeURIComponent(id)}`)
         }

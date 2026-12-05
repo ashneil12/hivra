@@ -14,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -33,10 +34,7 @@ import {
   updateInfrastructureConnection,
   type InfrastructurePreparation,
 } from "@/lib/infrastructure/client";
-import {
-  cancelServerEnrollment,
-  listServerEnrollments,
-} from "@/lib/infrastructure/server-enrollment-client";
+import { cancelServerEnrollment, listServerEnrollments } from "@/lib/infrastructure/server-enrollment-client";
 import type { ServerEnrollmentDto } from "@/lib/infrastructure/server-enrollment-contracts";
 import {
   listManagedSessions,
@@ -87,23 +85,20 @@ import { isLocalAuthMode } from "@/lib/self-host/config";
 import { pollWhenVisible } from "@/lib/poll-when-visible";
 import { InfrastructureEntryChooser } from "./InfrastructureEntryChooser";
 import { HivraCloudLine, ServerRow, type ServerRowMenuItem } from "./ServerRow";
-import { HivraCloudPurchaseDialog } from "./HivraCloudPurchaseDialog";
 import { InfrastructureConnectionCard } from "./InfrastructureConnectionCard";
-import { InfrastructureConnectionWizard } from "./InfrastructureConnectionWizard";
-import {
-  InfrastructureHostDiscoveryResult,
-  supportsStrictProxmoxDiscovery,
-} from "./InfrastructureHostDiscoveryResult";
+import { InfrastructureHostDiscoveryResult, supportsStrictProxmoxDiscovery } from "./InfrastructureHostDiscoveryResult";
 import { InfrastructurePreflightResult } from "./InfrastructurePreflightResult";
-import { InfrastructurePrepareDialog } from "./InfrastructurePrepareDialog";
-import { HetznerCloudCapacityDialog } from "./HetznerCloudCapacityDialog";
-import { ProviderComputerSetupDialog } from "./ProviderComputerSetupDialog";
-import { HetznerCloudCleanupDialog } from "./HetznerCloudCleanupDialog";
 import { HetznerCloudConnectionCard, type HetznerSetupEvidenceStatus } from "./HetznerCloudConnectionCard";
-import { HetznerCloudConnectionDialog } from "./HetznerCloudConnectionDialog";
 import { DigitalOceanConnectionCard, digitalOceanLaunchHref } from "./DigitalOceanConnectionCard";
-import { DigitalOceanConnectionDialog } from "./DigitalOceanConnectionDialog";
-import { ServerEnrollmentDialog } from "./ServerEnrollmentDialog";
+const HivraCloudPurchaseDialog = dynamic(() => import("./HivraCloudPurchaseDialog").then((m) => m.HivraCloudPurchaseDialog), { ssr: false });
+const InfrastructureConnectionWizard = dynamic(() => import("./InfrastructureConnectionWizard").then((m) => m.InfrastructureConnectionWizard), { ssr: false });
+const InfrastructurePrepareDialog = dynamic(() => import("./InfrastructurePrepareDialog").then((m) => m.InfrastructurePrepareDialog), { ssr: false });
+const HetznerCloudCapacityDialog = dynamic(() => import("./HetznerCloudCapacityDialog").then((m) => m.HetznerCloudCapacityDialog), { ssr: false });
+const ProviderComputerSetupDialog = dynamic(() => import("./ProviderComputerSetupDialog").then((m) => m.ProviderComputerSetupDialog), { ssr: false });
+const HetznerCloudCleanupDialog = dynamic(() => import("./HetznerCloudCleanupDialog").then((m) => m.HetznerCloudCleanupDialog), { ssr: false });
+const HetznerCloudConnectionDialog = dynamic(() => import("./HetznerCloudConnectionDialog").then((m) => m.HetznerCloudConnectionDialog), { ssr: false });
+const DigitalOceanConnectionDialog = dynamic(() => import("./DigitalOceanConnectionDialog").then((m) => m.DigitalOceanConnectionDialog), { ssr: false });
+const ServerEnrollmentDialog = dynamic(() => import("./ServerEnrollmentDialog").then((m) => m.ServerEnrollmentDialog), { ssr: false });
 import { ServerEnrollmentCard, useNow } from "./ServerEnrollmentCard";
 import { CopyButton } from "./CopyButton";
 import enrollmentStyles from "./ServerEnrollment.module.css";

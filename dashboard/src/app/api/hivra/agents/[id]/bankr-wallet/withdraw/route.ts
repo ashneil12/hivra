@@ -30,8 +30,6 @@ const LOG_CONTEXT = {
   method: "POST",
 };
 
-const inFlightByAgent = new Map<string, Promise<unknown>>();
-
 interface HivraAgentRow {
   id: string;
   user_id: string;
@@ -73,7 +71,6 @@ async function loadOwnedAgent(id: string, userId: string) {
 
 export const POST = createBankrWithdrawHandler({
   logContext: LOG_CONTEXT,
-  inFlight: inFlightByAgent,
   rateLimitKeyPrefix: "hivra-bankr-wallet-withdraw",
   failureTypePrefix: "hivra_bankr_withdraw",
   walletNoun: "agent",

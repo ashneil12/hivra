@@ -435,49 +435,62 @@ export async function mintInstanceDns(
 
   if (existingRecords.length > 0) {
     const [primary, ...duplicates] = existingRecords;
-    for (const dup of duplicates) {
-      try {
-        await deleteDnsRecordById(config, dup.id);
-        log.warn("cloudflare DNS removed duplicate record", {
-          source: LOG_SOURCE,
-          fqdn,
-          ip: params.ip,
-          removedRecordId: dup.id,
-          removedContent: dup.content,
-          keptRecordId: primary.id,
-        });
-      } catch (deleteErr) {
-        // Non-fatal: a leftover dup is worse than the primary being wrong,
-        // but the primary repoint below is what unblocks routing. Log and
-        // let the reconcile-cloudflare-dns GC mop up later.
-        log.error("cloudflare DNS duplicate record delete failed", deleteErr, {
-          source: LOG_SOURCE,
-          fqdn,
-          recordId: dup.id,
-        });
-      }
-    }
+    const needsRepoint = primary.content !== params.ip || Boolean(primary.proxied) !== proxied;
 
-    if (primary.content !== params.ip || Boolean(primary.proxied) !== proxied) {
-      try {
-        await updateDnsRecordContent(config, primary.id, {
+    const deleteDuplicatesPromise = Promise.all(
+      duplicates.map(async (dup) => {
+        try {
+          await deleteDnsRecordById(config, dup.id);
+          log.warn("cloudflare DNS removed duplicate record", {
+            source: LOG_SOURCE,
+            fqdn,
+            ip: params.ip,
+            removedRecordId: dup.id,
+            removedContent: dup.content,
+            keptRecordId: primary.id,
+          });
+        } catch (deleteErr) {
+          // Non-fatal: a leftover dup is worse than the primary being wrong,
+          // but the primary repoint below is what unblocks routing. Log and
+          // let the reconcile-cloudflare-dns GC mop up later.
+          log.error("cloudflare DNS duplicate record delete failed", deleteErr, {
+            source: LOG_SOURCE,
+            fqdn,
+            recordId: dup.id,
+          });
+        }
+      }),
+    );
+
+    const repointPromise: Promise<{ ok: true } | { ok: false; error: string }> = needsRepoint
+      ? updateDnsRecordContent(config, primary.id, {
           ip: params.ip,
           proxied,
           comment: params.comment,
-        });
-      } catch (updateErr) {
-        log.error("cloudflare DNS existing record repoint failed", updateErr, {
-          source: LOG_SOURCE,
-          fqdn,
-          ip: params.ip,
-          recordId: primary.id,
-          previousContent: primary.content,
-        });
-        return {
-          ok: false,
-          error: updateErr instanceof Error ? updateErr.message : String(updateErr),
-        };
-      }
+        }).then(
+          () => ({ ok: true as const }),
+          (updateErr) => {
+            log.error("cloudflare DNS existing record repoint failed", updateErr, {
+              source: LOG_SOURCE,
+              fqdn,
+              ip: params.ip,
+              recordId: primary.id,
+              previousContent: primary.content,
+            });
+            return {
+              ok: false as const,
+              error: updateErr instanceof Error ? updateErr.message : String(updateErr),
+            };
+          },
+        )
+      : Promise.resolve({ ok: true as const });
+
+    const [, repointResult] = await Promise.all([deleteDuplicatesPromise, repointPromise]);
+    if (!repointResult.ok) {
+      return repointResult;
+    }
+
+    if (needsRepoint) {
       log.info("cloudflare DNS repointed existing record", {
         source: LOG_SOURCE,
         fqdn,
@@ -604,9 +617,9 @@ export async function removeInstanceDns(
   if (!config) return { ok: false, error: "cloudflare_not_configured" };
   const fqdn = `${subdomain}.${config.domain}`;
   try {
-    const record = await findDnsRecord(config, fqdn);
-    if (!record) return { ok: true, removed: false };
-    await deleteDnsRecordById(config, record.id);
+    const records = await findAllDnsRecords(config, fqdn);
+    if (records.length === 0) return { ok: true, removed: false };
+    await Promise.all(records.map((record) => deleteDnsRecordById(config, record.id)));
     return { ok: true, removed: true };
   } catch (err) {
     log.error("cloudflare DNS remove failed", err, { source: LOG_SOURCE, fqdn });

@@ -8,6 +8,7 @@ import { z } from "zod";
 import { apiError, apiSuccess } from "@/lib/api-response";
 import { enforceAuthenticatedRouteRateLimit } from "@/lib/authenticated-rate-limit";
 import { supabaseAdmin } from "@/lib/supabase";
+import { sanitizeHivraAgentRow } from "@/lib/hivra/agent-llm";
 import {
   GvisorComputerError,
   mutateGvisorComputer,
@@ -147,7 +148,11 @@ export async function PATCH(
 
     const { id } = await context.params;
     if (!UUID_REGEX.test(id)) return noStore(apiError("Invalid computer ID.", 400));
-    const result = await mutateGvisorComputer(resolved.userId, id, parsed.data);
+    const rawResult = await mutateGvisorComputer(resolved.userId, id, parsed.data);
+    const result =
+      rawResult && typeof rawResult === "object"
+        ? sanitizeHivraAgentRow(rawResult as Record<string, unknown>)
+        : rawResult;
     return noStore(apiSuccess({ result }));
   } catch (error) {
     return mapGvisorError(error, "Failed to update computer state.");
@@ -182,7 +187,11 @@ export async function DELETE(
 
     const { id } = await context.params;
     if (!UUID_REGEX.test(id)) return noStore(apiError("Invalid computer ID.", 400));
-    const result = await mutateGvisorComputer(resolved.userId, id, { action: "delete" });
+    const rawResult = await mutateGvisorComputer(resolved.userId, id, { action: "delete" });
+    const result =
+      rawResult && typeof rawResult === "object"
+        ? sanitizeHivraAgentRow(rawResult as Record<string, unknown>)
+        : rawResult;
     return noStore(apiSuccess({ deleted: true, result }));
   } catch (error) {
     return mapGvisorError(error, "Failed to delete computer.");

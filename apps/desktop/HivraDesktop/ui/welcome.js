@@ -1,12 +1,42 @@
-import { createOrb } from "./orb.js";
-
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 const $ = (id) => document.getElementById(id);
 
-// Keep the orb stopped while the choices view is showing (0% idle CPU/GPU).
-const orb = createOrb($("orb"));
+let orb = null;
+let orbPromise = null;
+let orbWanted = false;
 let helpTimer = 0;
+
+const startOrb = () => {
+  orbWanted = true;
+  if (orb) {
+    orb.start();
+    return;
+  }
+  if (!orbPromise) {
+    orbPromise = import("./orb.js")
+      .then(({ createOrb }) => {
+        orb = createOrb($("orb"));
+        if (orbWanted) {
+          orb.start();
+        }
+      })
+      .catch(() => {
+        orbPromise = null;
+      });
+  }
+};
+
+const stopOrb = () => {
+  orbWanted = false;
+  orb?.stop();
+};
+
+const destroyOrb = () => {
+  orbWanted = false;
+  orb?.destroy();
+  orb = null;
+};
 
 const clearHelpTimer = () => {
   if (helpTimer) {
@@ -17,7 +47,7 @@ const clearHelpTimer = () => {
 
 const showChoices = (message) => {
   clearHelpTimer();
-  orb.stop();
+  stopOrb();
   $("waiting").hidden = true;
   $("waiting-help").hidden = true;
   $("choices").hidden = false;
@@ -35,7 +65,7 @@ const showWaiting = () => {
   $("waiting-steps").hidden = false;
   $("waiting-actions").hidden = false;
   $("waiting-help").hidden = true;
-  orb.start();
+  startOrb();
   $("reopen").focus();
   helpTimer = window.setTimeout(() => {
     if (!$("waiting").hidden && !$("waiting-actions").hidden) {
@@ -49,7 +79,7 @@ const start = (intent) =>
 
 const useEmbedded = () => {
   clearHelpTimer();
-  orb.stop();
+  stopOrb();
   invoke("use_embedded_sign_in");
 };
 
@@ -70,13 +100,13 @@ document.addEventListener("keydown", (event) => {
 
 window.addEventListener("pagehide", () => {
   clearHelpTimer();
-  orb.destroy();
+  destroyOrb();
 });
 
 listen("sign-in-failed", (event) => showChoices(event.payload));
 listen("sign-in-finishing", () => {
   clearHelpTimer();
-  $("waiting-title").textContent = "Signing you in…";
+  $("waiting-title").textContent = "Signing you in\u2026";
   $("waiting-detail").textContent = "This only takes a moment.";
   $("waiting-steps").hidden = true;
   $("waiting-actions").hidden = true;

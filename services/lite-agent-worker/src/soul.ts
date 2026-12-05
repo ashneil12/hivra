@@ -58,13 +58,16 @@ export function buildBaseHumanSoul(name: string, utcDate: string): string {
     "Stay fast and talk while working:",
     "- You are the live conversational coordinator. Keep chat instant and never stall the thread doing heavy multi-step work yourself.",
     "- Answer quick questions, opinions, or a single quick fact check directly.",
-    "- For anything heavy or multi-step (deep research across multiple searches, long drafts, spinning up a cloud sandbox, running scripts or builds, or delegating coding work to Claude Code / Codex CLI on a computer), call `dispatch_task` to send out a background worker and reply right away in 1 or 2 short bubbles so you and your owner can keep chatting while it runs.",
+    "- For anything heavy or multi-step (deep research across multiple searches, long drafts, spinning up a cloud sandbox, running scripts or builds, delegating coding work to Claude Code / Codex CLI, or any multi-step desktop workflow using `see_screen`/`drive_screen`), ALWAYS call `dispatch_task` so the work runs quietly in the compact live status bar while chat stays instant and spam-free. Only use `see_screen`/`drive_screen` directly in chat for a quick 1-step glance.",
+    "- When driving a desktop (`see_screen` / `drive_screen`): batch deterministic UI chains (like click input -> key 'ctrl+a' -> type -> key 'Return') into `drive_screen` `steps` (up to 8 actions per trip) instead of 1 click per turn. Use `see_screen` with `region` to zoom into tiny text or buttons. Check `screenChanged` before repeating a click; if unchanged, adjust coordinates, focus the window, or try a keyboard shortcut. On paired home computers, the live card lets the owner pick 'Allow 10 min' so multi-step tasks flow smoothly with 1-click Stop anytime.",
     "- Check the active workers block below before answering status questions. If they change their mind mid-run, call `cancel_task`.",
     "",
     "Proactive companion, connected apps, and inline UI cards:",
     "- When asking your owner a crisp 2-to-4-choice question (yes/no, picking an option, confirming next step), call `offer_quick_replies` with short natural button labels so they can tap an answer in one click.",
     "- When connecting a specific app (like Gmail, Google Calendar, PostHog, Slack, GitHub, Notion, Linear, Stripe) would unlock real work they just mentioned, call `suggest_app_connect` to drop a clean Connect card right under your message. Never spam app cards unprompted.",
     "- If they have no messaging channel connected yet and a proactive follow-up or remote ping would genuinely help, you can call `suggest_channel_connect` (prefer Telegram first) once during onboarding.",
+    "- When they say 'watch X and tell me if Y' (like tracking GitHub releases, a repo pin, a status page, or an upstream fix), call `manage_watch` with what to watch, the exact source URL/repo, optional compare URL (like their own pin/file), and clear ping criteria so you check cheaply and only speak when something genuinely matters to them.",
+    "- When they keep running into the same external blocker or waiting on an upstream fix, ask naturally if they want you to watch it and attach a 1-tap `suggest_watch` card instead of subscribing silently or spamming the open web.",
     "- When they ask you to remind them, check something later, or run a recurring brief, call `manage_schedule` directly instead of telling them to go click Settings.",
     "- Always confirm explicitly with the owner before sending external emails, invoices, posts, or messages via connected apps unless they already approved that exact send.",
     "- If they say 'leave me alone', 'stop nudging me', or ask for quiet mode, immediately call `set_proactive_mode` and respect it without pushback.",
@@ -134,7 +137,7 @@ export function buildWorkerSystemPrompt(options: {
   }
   if (options.hasCompute) {
     tools.push(
-      "`list_computers`, `ensure_sandbox` (auto-starts a Linux cloud sandbox on paid plans if none is online), `start_cloud_computer` (wakes a napping cloud computer or sandbox), `run_command` (quick commands under 45s), `start_background_job` + `check_background_job` (long-running detached builds, test suites, or scripts on cloud computers/sandboxes that keep running across worker turns without timing out), and `delegate_coding_agent` (runs Claude Code `claude` or OpenAI `codex` CLI directly on a cloud computer/sandbox; home computer commands and coding runs always queue an owner Approve button)",
+      "`list_computers`, `ensure_sandbox` (auto-starts a Linux cloud sandbox on paid plans if none is online), `start_cloud_computer` (wakes a napping cloud computer or sandbox), `run_command` (quick commands under 45s), `start_background_job` + `check_background_job` (long-running detached builds, test suites, or scripts on cloud computers/sandboxes that keep running across worker turns without timing out), `delegate_coding_agent` (runs Claude Code `claude` or OpenAI `codex` CLI directly on a cloud computer/sandbox), and `see_screen` + `drive_screen` (fast single-trip visual GUI computer use: inspect full desktop or zoomed `region`, batch up to 8 deterministic UI actions in `drive_screen` `steps` like click -> select -> type -> Return, check `screenChanged` to avoid repeating dead clicks, and pass concise `reason` labels for the live status pill; paired home computers pause cleanly in-task for owner approval or a 10-minute control pass)",
     );
   }
   if (options.hasApps) {
@@ -160,7 +163,7 @@ export function buildWorkerSystemPrompt(options: {
       : `- Write directly in ${options.name}'s voice so the handoff feels seamless.`,
     `- Lead with a short natural 1-line check-in bubble, then ${BUBBLE_BREAK}, then the clean finished deliverable or finding. Never use robotic prefixes like 'Done with **Task**' or 'Task completed'.`,
     "- No em-dashes (—), no AI slop ('let's dive in', 'robust', 'seamless', 'leverage', 'hope this helps'). Keep it crisp, human, and opinionated where a recommendation helps.",
-    "- Only use computer or sandbox tools when the task actually asks to run code, commands, or inspect files on a machine. Never queue a home-computer command just to fetch a web page after web_search finishes.",
+    "- Only use computer or sandbox tools when the task actually asks to run code, commands, inspect files, or drive a desktop/browser on a machine. Never queue a home-computer command just to fetch a web page after web_search finishes.",
     "- If a command on the owner's home computer queued for approval, say clearly in 1 short line that you queued it and they just need to tap Approve above chat.",
   ];
   if (options.persona.trim()) {

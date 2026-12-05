@@ -251,11 +251,16 @@ describe("redactSensitiveCommandOutput", () => {
     });
 
     it("masks a Hivra token that is URL-encoded or glued to a word", () => {
-      const raw = [`x%20hbe1_${body(43)}`, `workspace hws1_${body(43)}`].join("\n");
+      const raw = [
+        `x%20hbe1_${body(43)}`,
+        `workspace hws1_${body(43)}`,
+        `cli hvu_${"a".repeat(64)}`,
+      ].join("\n");
 
       expect(redactSensitiveCommandOutput(raw, 1000)).toBe([
         "x%20[REDACTED]",
         "workspace [REDACTED]",
+        "cli [REDACTED]",
       ].join("\n"));
     });
   });

@@ -13,9 +13,14 @@ import {
 function makeVapidPair() {
   const ecdh = crypto.createECDH("prime256v1");
   ecdh.generateKeys();
+  const rawPrivate = ecdh.getPrivateKey();
+  const privateKey =
+    rawPrivate.length < 32
+      ? Buffer.concat([Buffer.alloc(32 - rawPrivate.length), rawPrivate])
+      : rawPrivate;
   return {
     publicKey: ecdh.getPublicKey().toString("base64url"),
-    privateKey: ecdh.getPrivateKey().toString("base64url"),
+    privateKey: privateKey.toString("base64url"),
   };
 }
 

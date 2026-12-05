@@ -284,5 +284,49 @@ describe("/api/instances/[id]/custom-services", () => {
     expect(syncCmd).toContain("docker exec -u 1024:1024");
     expect(syncCmd).toContain("server.py");
     expect(syncCmd).toContain("[ ! -e ");
+    expect(body.data.healthUrl).toBe("https://myhermes.hermesos.cloud/services/task-sync/health");
+  });
+
+  it("rejects unknown fields and non-numeric port arrays on strict schema, and rolls back VM on CAS 409 conflict", async () => {
+    const badRes = await POST(
+      new NextRequest("https://hivra.cloud/api/instances/inst-123/custom-services", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          name: "Tasks",
+          slug: "tasks",
+          port: [8100],
+          extraUnexpectedField: true,
+        }),
+      }),
+      { params: Promise.resolve({ id: "inst-123" }) },
+    );
+    expect(badRes.status).toBe(400);
+
+    mockSingle.mockResolvedValueOnce({
+      data: makeInstance({ updated_at: "2026-12-04T00:00:00.000Z" }),
+      error: null,
+    });
+    mockUpdateEq2.mockReturnValueOnce({
+      eq: jest.fn(() => ({
+        select: jest.fn(() => ({
+          maybeSingle: jest.fn().mockResolvedValue({ data: null, error: null }),
+        })),
+      })),
+    });
+    const casRes = await POST(
+      new NextRequest("https://hivra.cloud/api/instances/inst-123/custom-services", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          name: "Tasks",
+          slug: "tasks",
+          port: 8100,
+        }),
+      }),
+      { params: Promise.resolve({ id: "inst-123" }) },
+    );
+    expect(casRes.status).toBe(409);
+    expect(sshExec).toHaveBeenCalledTimes(2);
   });
 });

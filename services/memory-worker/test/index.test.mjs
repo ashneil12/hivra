@@ -422,3 +422,26 @@ test('skips embedding on exact duplicate batches and keeps in-memory vector reca
   const r2 = await (await call(key, 'POST', '/v1/recall', { query: 'alpha launch checklist' })).json();
   assert.equal(r2.results.some((r) => r.id === alphaId), false);
 });
+
+test('refused remember at capacity and concurrent recall do not drift active or log_length counters', async (t) => {
+  const { newKey, call, mf } = await worker(t, { bindings: { MEMORY_MAX_ITEMS: '2' } });
+  const key = await newKey('ash');
+
+  const ok1 = await (await call(key, 'POST', '/v1/remember', {
+    items: [{ text: 'first durable fact' }, { text: 'second durable fact' }],
+  })).json();
+  assert.equal(ok1.ok, true);
+
+  const [fullRes, recallRes] = await Promise.all([
+    call(key, 'POST', '/v1/remember', { text: 'third fact exceeds limit' }),
+    call(key, 'POST', '/v1/recall', { query: 'first durable' }),
+  ]);
+  assert.equal(fullRes.status, 403);
+  assert.equal(recallRes.status, 200);
+
+  const statsRes = await mf.dispatchFetch(`${BASE}/admin/stats`, signed('ash', 'GET', '/admin/stats'));
+  assert.equal(statsRes.status, 200);
+  const stats = await statsRes.json();
+  assert.equal(stats.active, 2);
+  assert.equal(stats.log_length, 2);
+});

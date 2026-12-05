@@ -68,6 +68,20 @@ export function clearBlockAttention(instanceId: string, tabId: string): void {
   }
 }
 
+export function clearCompletedAttention(instanceId?: string): string[] {
+  const clearedTabIds: string[] = [];
+  for (const [key, item] of [...items.entries()]) {
+    if (instanceId && item.instanceId !== instanceId) continue;
+    if (item.summary.state === "blocked") continue;
+    items.delete(key);
+    clearedTabIds.push(item.tabId);
+  }
+  if (clearedTabIds.length > 0) {
+    emit();
+  }
+  return clearedTabIds;
+}
+
 export function clearInstanceAttention(instanceId: string): void {
   const prefix = `${instanceId}::`;
   let removed = false;

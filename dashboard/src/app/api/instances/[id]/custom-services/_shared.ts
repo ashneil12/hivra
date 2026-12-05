@@ -8,6 +8,7 @@ import {
 } from "@/lib/custom-services";
 import { sshExec, type SshResult } from "@/lib/hetzner/ssh";
 import { getRuntimeAgentSettings } from "@/lib/instance-settings";
+import { trimTrailingSlashes } from "@/lib/string-utils";
 import {
   buildCustomServicesLiveSyncScript,
   parseStarterScaffoldState,
@@ -119,7 +120,7 @@ export function resolveGatewayBaseUrl(
 ): string | null {
   const raw = instance.gateway_url?.trim();
   if (!raw) return null;
-  return raw.replace(/\/+$/, "");
+  return trimTrailingSlashes(raw);
 }
 
 export async function applyCustomServicesChange(params: {
@@ -237,7 +238,7 @@ export async function applyCustomServicesChange(params: {
     ).catch(() => {});
   };
 
-  const { error: persistError } = await supabaseAdmin!
+  const baseUpdate = supabaseAdmin!
     .from("hermes_instances")
     .update({
       config: nextConfig,
@@ -245,6 +246,44 @@ export async function applyCustomServicesChange(params: {
     })
     .eq("id", instance.id)
     .eq("user_id", instance.user_id);
+
+  let persistError: unknown = null;
+  let casConflict = false;
+  if (
+    typeof instance.updated_at === "string" &&
+    instance.updated_at.trim().length > 0 &&
+    baseUpdate &&
+    typeof (baseUpdate as unknown as { eq?: unknown }).eq === "function"
+  ) {
+    const casResult = await (
+      baseUpdate as unknown as {
+        eq: (col: string, val: string) => {
+          select: (cols: string) => {
+            maybeSingle: () => Promise<{ data: { id?: string } | null; error: unknown }>;
+          };
+        };
+      }
+    )
+      .eq("updated_at", instance.updated_at)
+      .select("id")
+      .maybeSingle();
+    persistError = casResult?.error ?? null;
+    if (!persistError && !casResult?.data?.id) {
+      casConflict = true;
+    }
+  } else {
+    const plainResult = await baseUpdate;
+    persistError = plainResult?.error ?? null;
+  }
+
+  if (casConflict) {
+    await rollbackVm();
+    return {
+      ok: false,
+      status: 409,
+      error: "Another custom service update was saved at the same time. Please retry.",
+    };
+  }
 
   if (persistError) {
     await rollbackVm();

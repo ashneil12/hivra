@@ -62,3 +62,42 @@ test("ensureSelfHostEnvFile creates 0600 secrets and preserves them on re-run", 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("ensureSelfHostEnvFile preserves custom port/image when omitted and updates them when explicit", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "hivra-secrets-override-"));
+  try {
+    const envFile = path.join(dir, ".env");
+    ensureSelfHostEnvFile({
+      envFile,
+      port: 3456,
+      image: "ghcr.io/ashneil12/hivra:v0.1.0",
+    });
+    const first = parseEnvText(readFileSync(envFile, "utf8"));
+    assert.equal(first.HIVRA_PORT, "3456");
+    assert.equal(first.HIVRA_IMAGE, "ghcr.io/ashneil12/hivra:v0.1.0");
+    assert.equal(first.NEXT_PUBLIC_APP_URL, "http://127.0.0.1:3456");
+
+    // Re-run without port/image: custom values must be preserved.
+    ensureSelfHostEnvFile({ envFile });
+    const preserved = parseEnvText(readFileSync(envFile, "utf8"));
+    assert.equal(preserved.HIVRA_PORT, "3456");
+    assert.equal(preserved.HIVRA_IMAGE, "ghcr.io/ashneil12/hivra:v0.1.0");
+    assert.equal(preserved.NEXT_PUBLIC_APP_URL, "http://127.0.0.1:3456");
+    assert.equal(preserved.POSTGRES_PASSWORD, first.POSTGRES_PASSWORD);
+
+    // Re-run with explicit overrides: port/image update while secrets stay intact.
+    ensureSelfHostEnvFile({
+      envFile,
+      port: 4100,
+      image: "ghcr.io/ashneil12/hivra:v0.2.0",
+    });
+    const updated = parseEnvText(readFileSync(envFile, "utf8"));
+    assert.equal(updated.HIVRA_PORT, "4100");
+    assert.equal(updated.HIVRA_IMAGE, "ghcr.io/ashneil12/hivra:v0.2.0");
+    assert.equal(updated.NEXT_PUBLIC_APP_URL, "http://127.0.0.1:4100");
+    assert.equal(updated.POSTGRES_PASSWORD, first.POSTGRES_PASSWORD);
+    assert.equal(updated.SUPABASE_SERVICE_ROLE_KEY, first.SUPABASE_SERVICE_ROLE_KEY);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

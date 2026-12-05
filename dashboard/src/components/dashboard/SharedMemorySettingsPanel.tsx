@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 
 import type { BrainPage, BrainPageRevision } from "@/lib/agent-network/brain-types";
+import { AgentMeshAndMovesPanel } from "./AgentMeshAndMovesPanel";
 import styles from "./SharedMemorySettingsPanel.module.css";
 
 export interface SharedMemoryConfigView {
@@ -3512,16 +3513,12 @@ export function SharedMemorySettingsPanel() {
         </div>
 
         <div className={styles.actionsRow}>
-          <button
-            type="button"
-            className={styles.dangerButton}
-            disabled={eraseConfirmInput !== ERASE_CONFIRM_PHRASE || busyAction !== null}
-            onClick={() => void handleEraseAll()}
-          >
+          <button type="button" className={styles.dangerButton} disabled={eraseConfirmInput !== ERASE_CONFIRM_PHRASE || busyAction !== null} onClick={() => void handleEraseAll()}>
             {busyAction === "erase" ? "Erasing…" : "Erase All Shared Memory"}
           </button>
         </div>
       </section>
+      <AgentMeshAndMovesPanel />
     </div>
   );
 }

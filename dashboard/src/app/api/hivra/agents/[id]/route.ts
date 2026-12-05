@@ -115,57 +115,67 @@ async function maybeSeedBootstrap(
   // Wave 5.1: fold the account-level shared memory into the new box's USER.md
   // (read-only). Best-effort — getAccountMemory never throws (returns "" on any
   // failure), so a memory lookup miss can't block the one-time identity seed.
-  const sharedMemory = await getAccountMemory(userId);
   let sharedMemoryLinkEnabled = false;
   let sharedMemoryOrgId: string | null = null;
   let sharedMemoryIdentityId: string | null = null;
   const agentType = (agent.type as string | null) ?? null;
   const brainRuntime = brainLinkRuntimeForType(agentType);
-  if (supabaseAdmin && isSharedMemoryCompatibleType(agentType)) {
-    try {
-      const { data: personalOrg } = await supabaseAdmin
-        .from("hivra_orgs")
-        .select("id")
-        .eq("kind", "personal")
-        .eq("personal_owner_user_id", userId)
-        .maybeSingle();
-      if (personalOrg?.id) {
-        const orgId = String(personalOrg.id);
-        const brainConfig = await getOrgBrainConfig(supabaseAdmin, orgId);
-        if (
-          brainConfig?.sharedMemoryOptedInAt &&
-          !brainConfig.sharedMemoryOptedOutAt &&
-          brainConfig.autoJoinPersonalDefault
-        ) {
-          const { data: mapping } = await supabaseAdmin
+  const checkSharedMemory = Boolean(supabaseAdmin && isSharedMemoryCompatibleType(agentType));
+  const [sharedMemory, personalOrgRes, mappingRes] = await Promise.all([
+    getAccountMemory(userId),
+    checkSharedMemory
+      ? Promise.resolve(
+          supabaseAdmin
+            .from("hivra_orgs")
+            .select("id")
+            .eq("kind", "personal")
+            .eq("personal_owner_user_id", userId)
+            .maybeSingle(),
+        ).catch(() => ({ data: null }))
+      : Promise.resolve({ data: null }),
+    checkSharedMemory
+      ? Promise.resolve(
+          supabaseAdmin
             .from("hivra_canonical_source_mappings")
             .select("agent_identity_id")
             .eq("user_id", userId)
             .eq("source_kind", "hivra")
             .eq("source_id", String(agent.id))
-            .maybeSingle();
-          const identityId = mapping?.agent_identity_id ? String(mapping.agent_identity_id) : null;
-          let optedOutOrRevoked = false;
-          if (identityId) {
-            const { data: enrollment } = await supabaseAdmin
+            .maybeSingle(),
+        ).catch(() => ({ data: null }))
+      : Promise.resolve({ data: null }),
+  ]);
+  if (checkSharedMemory && personalOrgRes?.data?.id) {
+    try {
+      const orgId = String(personalOrgRes.data.id);
+      const identityId = mappingRes?.data?.agent_identity_id
+        ? String(mappingRes.data.agent_identity_id)
+        : null;
+      const [brainConfig, enrollmentRes] = await Promise.all([
+        getOrgBrainConfig(supabaseAdmin, orgId),
+        identityId
+          ? supabaseAdmin
               .from("hivra_brain_enrollments")
               .select("opted_out, status")
               .eq("agent_identity_id", identityId)
               .eq("org_id", orgId)
-              .maybeSingle();
-            if (
-              enrollment?.opted_out === true ||
-              enrollment?.status === "opted_out" ||
-              enrollment?.status === "revoked"
-            ) {
-              optedOutOrRevoked = true;
-            }
-          }
-          if (!optedOutOrRevoked) {
-            sharedMemoryLinkEnabled = true;
-            sharedMemoryOrgId = orgId;
-            sharedMemoryIdentityId = identityId;
-          }
+              .maybeSingle()
+          : Promise.resolve({ data: null }),
+      ]);
+      if (
+        brainConfig?.sharedMemoryOptedInAt &&
+        !brainConfig.sharedMemoryOptedOutAt &&
+        brainConfig.autoJoinPersonalDefault
+      ) {
+        const enrollment = enrollmentRes?.data;
+        const optedOutOrRevoked =
+          enrollment?.opted_out === true ||
+          enrollment?.status === "opted_out" ||
+          enrollment?.status === "revoked";
+        if (!optedOutOrRevoked) {
+          sharedMemoryLinkEnabled = true;
+          sharedMemoryOrgId = orgId;
+          sharedMemoryIdentityId = identityId;
         }
       }
     } catch {

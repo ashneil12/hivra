@@ -9,8 +9,9 @@ const BASELINE_PATH = path.join(__dirname, "slop-ratchet-baseline.json");
 const MAX_NEW_FILE_LINES = 800;
 
 const TEST_PATH_RE = /(?:^|\/)(?:__tests__|__mocks__|e2e)(?:\/|$)|\.(?:test|spec)\.[cm]?[jt]sx?$/;
-const EXEMPT_PATH_RE = /(?:^|\/)(?:hooks\/primitives|lib\/generated)(?:\/|$)/;
-const UI_PATH_RE = /^src\/(?:components|app)\//;
+const GENERATED_PATH_RE = /(?:^|\/)lib\/generated(?:\/|$)/;
+const PRIMITIVES_PATH_RE = /(?:^|\/)hooks\/primitives(?:\/|$)/;
+const UI_PATH_RE = /^src\/(?:components|app|hooks|lib\/client)\//;
 const API_PATH_RE = /^src\/app\/api\//;
 
 function stripCommentsAndStrings(source) {
@@ -39,6 +40,7 @@ function stripCommentsAndStrings(source) {
       i += 1;
       while (i < len && source[i] !== quote) {
         if (source[i] === "\\") {
+          if (source[i + 1] === "\n") out += "\n";
           i += 2;
           continue;
         }
@@ -67,7 +69,7 @@ function isUiFile(relPath) {
 function scanSourceMetrics(relPath, source) {
   const codeOnly = stripCommentsAndStrings(source);
   const lines = source.length === 0 ? 0 : source.split("\n").length;
-  const ui = isUiFile(relPath);
+  const ui = isUiFile(relPath) && !PRIMITIVES_PATH_RE.test(relPath);
   return {
     useEffect: ui ? countMatches(codeOnly, /\buseEffect\s*\(/g) : 0,
     rawTimers: ui
@@ -93,7 +95,7 @@ function collectSourceFiles(dir, rootDir, acc = []) {
       collectSourceFiles(full, rootDir, acc);
     } else if (/\.tsx?$/.test(entry.name) && !entry.name.endsWith(".d.ts")) {
       const rel = path.relative(rootDir, full).split(path.sep).join("/");
-      if (TEST_PATH_RE.test(rel) || EXEMPT_PATH_RE.test(rel)) continue;
+      if (TEST_PATH_RE.test(rel) || GENERATED_PATH_RE.test(rel)) continue;
       acc.push({ full, rel });
     }
   }

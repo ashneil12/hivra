@@ -45,27 +45,38 @@ function quarterTokens(text: string): number {
   return units;
 }
 
-function textOf(value: unknown): string {
-  if (typeof value === "string") return value;
-  if (Array.isArray(value)) return value.map(textOf).join("");
-  if (isRecord(value) && typeof value.text === "string") return value.text;
-  return "";
+function textQuarterTokensOf(value: unknown): number {
+  if (typeof value === "string") return value ? quarterTokens(value) : 0;
+  if (Array.isArray(value)) {
+    let total = 0;
+    for (let i = 0; i < value.length; i += 1) total += textQuarterTokensOf(value[i]);
+    return total;
+  }
+  if (isRecord(value) && typeof value.text === "string") {
+    return value.text ? quarterTokens(value.text) : 0;
+  }
+  return 0;
 }
 
-// The generated text of one chat choice: a stream `delta` or a whole `message`.
-function chatChoiceText(part: unknown): string {
-  if (!isRecord(part)) return "";
-  let text =
-    textOf(part.content) + textOf(part.reasoning_content) + textOf(part.reasoning) + textOf(part.refusal);
-  const calls = Array.isArray(part.tool_calls) ? part.tool_calls : [];
-  for (const call of calls) {
-    if (!isRecord(call) || !isRecord(call.function)) continue;
-    text += textOf(call.function.name) + textOf(call.function.arguments);
+// The generated quarter-token weight of one chat choice: a stream `delta` or a whole `message`.
+function chatChoiceQuarterTokens(part: unknown): number {
+  if (!isRecord(part)) return 0;
+  let total =
+    textQuarterTokensOf(part.content) +
+    textQuarterTokensOf(part.reasoning_content) +
+    textQuarterTokensOf(part.reasoning) +
+    textQuarterTokensOf(part.refusal);
+  if (Array.isArray(part.tool_calls)) {
+    for (let i = 0; i < part.tool_calls.length; i += 1) {
+      const call = part.tool_calls[i];
+      if (!isRecord(call) || !isRecord(call.function)) continue;
+      total += textQuarterTokensOf(call.function.name) + textQuarterTokensOf(call.function.arguments);
+    }
   }
   if (isRecord(part.function_call)) {
-    text += textOf(part.function_call.name) + textOf(part.function_call.arguments);
+    total += textQuarterTokensOf(part.function_call.name) + textQuarterTokensOf(part.function_call.arguments);
   }
-  return text;
+  return total;
 }
 
 const RESPONSES_TEXT_KEYS = ["text", "arguments", "input", "refusal"] as const;
@@ -115,7 +126,7 @@ export interface ManagedVeniceOutputMeter {
    * One SSE frame of an OpenAI-compatible chat stream. Returns the `usage`
    * block the frame carried, if any, so callers parse each frame once.
    */
-  observeChatSseFrame(frame: string): unknown;
+  observeChatSseFrame(frame: string, onParsed?: (parsed: unknown) => void): unknown;
   /** One parsed Responses stream event. */
   observeResponsesEvent(event: unknown): void;
   /** A whole non-streamed Responses body. */
@@ -157,13 +168,16 @@ export function createManagedVeniceOutputMeter(): ManagedVeniceOutputMeter {
     if (!isRecord(chunk) || !Array.isArray(chunk.choices)) return;
     for (const choice of chunk.choices) {
       if (!isRecord(choice)) continue;
-      count(chatChoiceText(choice.delta) + chatChoiceText(choice.message));
+      const units = chatChoiceQuarterTokens(choice.delta) + chatChoiceQuarterTokens(choice.message);
+      if (units <= 0) continue;
+      textFrames += 1;
+      textQuarterTokens += units;
     }
   };
 
   return {
     observeChatChunk,
-    observeChatSseFrame(frame) {
+    observeChatSseFrame(frame, onParsed) {
       let usage: unknown = null;
       for (const line of frame.split(/\r?\n/)) {
         const trimmed = line.trim();
@@ -177,6 +191,7 @@ export function createManagedVeniceOutputMeter(): ManagedVeniceOutputMeter {
           continue; // keep-alive or comment frame
         }
         observeChatChunk(parsed);
+        onParsed?.(parsed);
         if (isRecord(parsed) && parsed.usage) usage = parsed.usage;
       }
       return usage;

@@ -7,6 +7,7 @@ import {
   enforceAuthenticatedRouteRateLimit,
 } from "@/lib/authenticated-rate-limit";
 import { decryptApiKey } from "@/lib/crypto";
+import { consumePlatformKeyDailyQuota } from "@/lib/platform-key-quota";
 import { supabaseAdmin } from "@/lib/supabase";
 
 jest.mock("@clerk/nextjs/server", () => ({
@@ -14,15 +15,21 @@ jest.mock("@clerk/nextjs/server", () => ({
 }));
 
 jest.mock("@/lib/authenticated-rate-limit", () => ({
-  RATE_LIMIT_PRESETS: {
-    uploadWrite: { limit: 10, windowMs: 300000 },
-  },
+  ...jest.requireActual("@/lib/authenticated-rate-limit"),
   enforceAuthenticatedRouteRateLimit: jest.fn(),
 }));
 
 jest.mock("@/lib/crypto", () => ({
   decryptApiKey: jest.fn(),
 }));
+
+jest.mock("@/lib/platform-key-quota", () => {
+  const actual = jest.requireActual("@/lib/platform-key-quota");
+  return {
+    ...actual,
+    consumePlatformKeyDailyQuota: jest.fn(),
+  };
+});
 
 jest.mock("@/lib/supabase", () => ({ supabaseAdmin: require("@/test-utils/supabase").createSupabaseMock().admin }));;
 
@@ -34,6 +41,9 @@ describe("POST /api/openai/transcriptions", () => {
   >;
   const mockedRateLimit = enforceAuthenticatedRouteRateLimit as jest.MockedFunction<
     typeof enforceAuthenticatedRouteRateLimit
+  >;
+  const mockedPlatformQuota = consumePlatformKeyDailyQuota as jest.MockedFunction<
+    typeof consumePlatformKeyDailyQuota
   >;
   const mockedFrom = (supabaseAdmin as NonNullable<typeof supabaseAdmin>).from as jest.Mock;
   let fetchMock: jest.SpiedFunction<typeof fetch>;
@@ -49,6 +59,7 @@ describe("POST /api/openai/transcriptions", () => {
     jest.clearAllMocks();
     delete process.env.VOICE_TRANSCRIPTION_OPENAI_API_KEY;
     mockedRateLimit.mockReturnValue(null);
+    mockedPlatformQuota.mockResolvedValue({ allowed: true, used: 1, limit: 20 });
     fetchMock = jest.spyOn(global, "fetch");
     consoleErrorSpy = jest.spyOn(console, "error").mockImplementation(() => {});
   });
@@ -161,7 +172,7 @@ describe("POST /api/openai/transcriptions", () => {
     });
   });
 
-  it("prefers the server transcription key over the instance OpenAI key", async () => {
+  it("prefers the instance OpenAI key over the platform fallback key and skips platform quota", async () => {
     mockedAuth.mockResolvedValue({ userId: "user_123" } as Awaited<ReturnType<typeof auth>>);
     process.env.VOICE_TRANSCRIPTION_OPENAI_API_KEY = "vercel-fallback-openai-key";
 
@@ -173,10 +184,11 @@ describe("POST /api/openai/transcriptions", () => {
     query.select.mockReturnValue(query);
     query.eq.mockReturnValue(query);
     query.single.mockResolvedValue({
-      data: { provider: "openai", api_key_encrypted: null },
+      data: { provider: "openai", api_key_encrypted: "enc-user-openai-key" },
       error: null,
     });
     mockedFrom.mockReturnValue(query);
+    mockedDecryptApiKey.mockReturnValue("user-own-openai-key");
     fetchMock.mockResolvedValue(
       new Response("transcribed text", {
         status: 200,
@@ -192,12 +204,13 @@ describe("POST /api/openai/transcriptions", () => {
     const json = await response.json();
 
     expect(response.status).toBe(200);
-    expect(mockedDecryptApiKey).not.toHaveBeenCalled();
+    expect(mockedDecryptApiKey).toHaveBeenCalledWith("enc-user-openai-key");
+    expect(mockedPlatformQuota).not.toHaveBeenCalled();
     expect(fetchMock).toHaveBeenCalledWith(
       "https://api.openai.com/v1/audio/transcriptions",
       expect.objectContaining({
         headers: expect.objectContaining({
-          Authorization: "Bearer vercel-fallback-openai-key",
+          Authorization: "Bearer user-own-openai-key",
         }),
       })
     );
@@ -205,6 +218,92 @@ describe("POST /api/openai/transcriptions", () => {
       model: "gpt-4o-transcribe",
       text: "transcribed text",
     });
+  });
+
+  it("prefers the user vault OpenAI key over the platform fallback key", async () => {
+    mockedAuth.mockResolvedValue({ userId: "user_123" } as Awaited<ReturnType<typeof auth>>);
+    process.env.VOICE_TRANSCRIPTION_OPENAI_API_KEY = "vercel-fallback-openai-key";
+
+    const instanceQuery = {
+      select: jest.fn().mockReturnThis(),
+      eq: jest.fn().mockReturnThis(),
+      single: jest.fn().mockResolvedValue({
+        data: { provider: "openrouter", api_key_encrypted: "enc-openrouter" },
+        error: null,
+      }),
+    };
+    const vaultQuery = {
+      select: jest.fn().mockReturnThis(),
+      eq: jest.fn().mockReturnThis(),
+      order: jest.fn().mockReturnThis(),
+      limit: jest.fn().mockReturnThis(),
+      maybeSingle: jest.fn().mockResolvedValue({
+        data: { encrypted_key: "enc-vault-openai-key" },
+        error: null,
+      }),
+    };
+    mockedFrom.mockImplementation((table: string) =>
+      table === "user_api_keys" ? vaultQuery : instanceQuery,
+    );
+    mockedDecryptApiKey.mockReturnValue("vault-openai-key");
+    fetchMock.mockResolvedValue(
+      new Response("transcribed text", {
+        status: 200,
+        headers: { "Content-Type": "text/plain" },
+      })
+    );
+
+    const formData = new FormData();
+    formData.set("instanceId", "inst_123");
+    formData.set("file", new File(["audio"], "recording.webm", { type: "audio/webm" }));
+
+    const response = await POST(buildRequest(formData));
+
+    expect(response.status).toBe(200);
+    expect(mockedPlatformQuota).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://api.openai.com/v1/audio/transcriptions",
+      expect.objectContaining({
+        headers: expect.objectContaining({
+          Authorization: "Bearer vault-openai-key",
+        }),
+      })
+    );
+  });
+
+  it("enforces the durable per-user daily cap when falling back to the platform key", async () => {
+    mockedAuth.mockResolvedValue({ userId: "user_123" } as Awaited<ReturnType<typeof auth>>);
+    process.env.VOICE_TRANSCRIPTION_OPENAI_API_KEY = "vercel-fallback-openai-key";
+    mockedPlatformQuota.mockResolvedValue({
+      allowed: false,
+      retryAfterMs: 3600_000,
+      reason: "quota_exceeded",
+    });
+
+    const query = {
+      select: jest.fn().mockReturnThis(),
+      eq: jest.fn().mockReturnThis(),
+      single: jest.fn().mockResolvedValue({
+        data: { provider: "openrouter", api_key_encrypted: "enc" },
+        error: null,
+      }),
+      order: jest.fn().mockReturnThis(),
+      limit: jest.fn().mockReturnThis(),
+      maybeSingle: jest.fn().mockResolvedValue({ data: null, error: null }),
+    };
+    mockedFrom.mockReturnValue(query);
+
+    const formData = new FormData();
+    formData.set("instanceId", "inst_123");
+    formData.set("file", new File(["audio"], "recording.webm", { type: "audio/webm" }));
+
+    const response = await POST(buildRequest(formData));
+    const json = await response.json();
+
+    expect(response.status).toBe(429);
+    expect(response.headers.get("Retry-After")).toBe("3600");
+    expect(json.error).toContain("Daily voice transcription limit reached");
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("returns 400 when no instance key or server transcription key is configured", async () => {

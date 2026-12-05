@@ -1,5 +1,5 @@
 // Lightweight client-safe projection of the Universal Catalog.
-// Built from compact client-meta.json (~190 KB raw vs 2.35+ MB full manifests)
+// Built from compact client-meta.json (~200 KB raw vs 1.66+ MB full manifests)
 // with zero Zod or SHA-256 runtime cost. Parity against UNIVERSAL_CATALOG_MANIFESTS
 // and certification-allowlist.json is enforced in catalog-manifests.test.ts.
 
@@ -7,6 +7,7 @@ import type { AgentDef } from "@/lib/hivra/agent-catalog";
 import { isUniversalCatalogEnabled } from "@/lib/hivra/universal-catalog-flag";
 import rawMeta from "./client-meta.json";
 import type { UniversalCatalogAppId } from "./ids";
+import type { CatalogAppCategory, CatalogSharedMemoryMode } from "./schema";
 
 export type CompactCatalogTuple = readonly [
   id: string,
@@ -29,9 +30,23 @@ export type CompactCatalogTuple = readonly [
   llmWire: string,
   llmProviders: string,
   certified: 0 | 1,
+  recommendedCpu: number,
+  recommendedRam: number,
+  candidatesEncoded: string,
+  cpuOptionsIdx: number,
+  ramOptionsIdx: number,
+  sharedMemory: "" | CatalogSharedMemoryMode,
+  category: CatalogAppCategory,
 ];
 
-const TUPLES = rawMeta as unknown as readonly CompactCatalogTuple[];
+interface CompactClientMetaPayload {
+  readonly cpuOptions: readonly (readonly number[])[];
+  readonly ramOptions: readonly (readonly number[])[];
+  readonly tuples: readonly CompactCatalogTuple[];
+}
+
+const META = rawMeta as unknown as CompactClientMetaPayload;
+const TUPLES = META.tuples;
 
 const TUPLE_BY_ID: ReadonlyMap<string, CompactCatalogTuple> = new Map(
   TUPLES.map((t) => [t[0], t]),
@@ -91,4 +106,133 @@ export function clientCatalogHostingDisclaimer(
     ? " Models can run through Venice on Hivra credits or your own API key."
     : "";
   return `This ${upstreamMethod} on the agent's private virtual machine ${surfaceText}.${modelText} Update it with the Update button. ${credentialNotice} Hivra is an independent hosting service and isn't affiliated with or endorsed by ${vendor}.`;
+}
+
+export function isClientCatalogAppLaunchable(id: unknown, certifier = false): boolean {
+  if (typeof id !== "string") return false;
+  const t = TUPLE_BY_ID.get(id);
+  if (!t) return false;
+  return isUniversalCatalogEnabled() && (certifier || t[19] === 1);
+}
+
+export function getClientCatalogModelMeta(id: unknown): { name: string; managedVenice: boolean } | undefined {
+  if (typeof id !== "string") return undefined;
+  const t = TUPLE_BY_ID.get(id);
+  if (!t) return undefined;
+  return { name: t[1], managedVenice: t[14] === 1 };
+}
+
+export function getClientCatalogSizing(id: unknown): {
+  floor: { cpu: number; ram: number };
+  recommended: { cpu: number; ram: number };
+} | undefined {
+  if (typeof id !== "string") return undefined;
+  const t = TUPLE_BY_ID.get(id);
+  if (!t) return undefined;
+  return {
+    floor: { cpu: t[15], ram: t[16] },
+    recommended: { cpu: t[20], ram: t[21] },
+  };
+}
+
+export function getClientCatalogSharedMemoryInput(id: unknown): {
+  id: string;
+  name: string;
+  tagline: string;
+  category: CatalogAppCategory;
+  badge: string;
+  sharedMemory?: CatalogSharedMemoryMode;
+} | undefined {
+  if (typeof id !== "string") return undefined;
+  const t = TUPLE_BY_ID.get(id);
+  if (!t) return undefined;
+  return {
+    id: t[0],
+    name: t[1],
+    tagline: t[3],
+    category: t[26],
+    badge: t[6],
+    ...(t[25] ? { sharedMemory: t[25] } : {}),
+  };
+}
+
+export interface ClientProfileDetailEntry {
+  resourceKind: "agent";
+  name: string;
+  runtimeId: UniversalCatalogAppId;
+  placementRuntimeId: "catalog-app";
+  managedCapacity: "plan";
+  ownServer: true;
+  lane: "hivra-agent";
+  browser: "none";
+  sizing: "pinned";
+  recommended: {
+    cpu: number;
+    ram: number;
+    maximumCpu: number;
+    maximumRam: number;
+    source: "recommended";
+  };
+  cpuOptions: readonly number[];
+  ramOptions: readonly number[];
+}
+
+export function buildClientProfileDetails(): Record<UniversalCatalogAppId, ClientProfileDetailEntry> {
+  return Object.fromEntries(
+    TUPLES.map((t) => [
+      t[0],
+      {
+        resourceKind: "agent" as const,
+        name: t[1],
+        runtimeId: t[0] as UniversalCatalogAppId,
+        placementRuntimeId: "catalog-app" as const,
+        managedCapacity: "plan" as const,
+        ownServer: true as const,
+        lane: "hivra-agent" as const,
+        browser: "none" as const,
+        sizing: "pinned" as const,
+        recommended: {
+          cpu: t[20],
+          ram: t[21],
+          maximumCpu: t[20],
+          maximumRam: t[21],
+          source: "recommended" as const,
+        },
+        cpuOptions: META.cpuOptions[t[23]],
+        ramOptions: META.ramOptions[t[24]],
+      } satisfies ClientProfileDetailEntry,
+    ]),
+  ) as unknown as Record<UniversalCatalogAppId, ClientProfileDetailEntry>;
+}
+
+export interface ClientResourcePolicy {
+  floor: Readonly<{ cpu: number; ram: number }>;
+  recommended: Readonly<{ cpu: number; ram: number; maximumCpu: number; maximumRam: number }>;
+  candidates?: readonly Readonly<{ cpu: number; ram: number; maximumCpu: number; maximumRam: number }>[];
+}
+
+function parseCandidates(encoded: string): ClientResourcePolicy["candidates"] {
+  if (!encoded) return undefined;
+  return encoded.split(",").map((pair) => {
+    const [cpuStr, ramStr] = pair.split(":");
+    const cpu = Number(cpuStr);
+    const ram = Number(ramStr);
+    return { cpu, ram, maximumCpu: cpu, maximumRam: ram };
+  });
+}
+
+export function buildClientResourcePolicies(): Record<UniversalCatalogAppId, ClientResourcePolicy> {
+  return Object.fromEntries(
+    TUPLES.map((t) => {
+      const candidates = parseCandidates(t[22]);
+      return [
+        t[0],
+        {
+          floor: { cpu: t[15], ram: t[16] },
+          recommended: { cpu: t[20], ram: t[21], maximumCpu: t[20], maximumRam: t[21] },
+          ...(candidates ? { candidates } : {}),
+        } satisfies ClientResourcePolicy,
+      ];
+    }),
+  ) as unknown as Record<UniversalCatalogAppId, ClientResourcePolicy>;
 }
