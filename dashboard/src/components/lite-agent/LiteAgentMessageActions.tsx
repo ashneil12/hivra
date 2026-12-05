@@ -5,7 +5,11 @@ import Image from "next/image";
 import { Check, Eye, FileText, Send, X } from "lucide-react";
 
 import { useManagedTimeout } from "@/hooks/primitives";
-import { splitIntoBubbles } from "@/lib/lite-agents/bubbles";
+import {
+  parseStreamingBubbles,
+  selectStreamingDisplayBubbles,
+  splitIntoBubbles,
+} from "@/lib/lite-agents/bubbles";
 import { formatByokProviderLabel, isNamedByokProvider } from "@/lib/lite-agents/byok-presets";
 import { formatBytes } from "./attachments";
 import { LiteBubbleMarkdown } from "./LiteBubbleMarkdown";
@@ -597,15 +601,21 @@ export function BubbleGroup({
     [message.role, message.bubbles, message.content],
   );
 
+  const preShownCount =
+    typeof message.initialVisibleCount === "number" && message.initialVisibleCount > 0
+      ? Math.min(allBubbles.length, message.initialVisibleCount)
+      : 0;
+  const initialRevealed = preShownCount > 0 ? preShownCount : 1;
+
   const shouldStagger = Boolean(
     !instantReplies &&
       message.animate &&
       message.role === "assistant" &&
-      allBubbles.length > 1 &&
+      allBubbles.length > initialRevealed &&
       !allBubbles.some((b) => isStructuredBubble(b)),
   );
 
-  const [visibleCount, setVisibleCount] = useState(shouldStagger ? 1 : allBubbles.length);
+  const [visibleCount, setVisibleCount] = useState(shouldStagger ? initialRevealed : allBubbles.length);
 
   const nextBubbleDelay =
     shouldStagger && visibleCount < allBubbles.length
@@ -646,7 +656,7 @@ export function BubbleGroup({
             data-role={message.role}
             data-tail={showTail ? "true" : "false"}
             data-wide={wide ? "true" : "false"}
-            data-enter={message.animate ? "true" : "false"}
+            data-enter={message.animate && idx >= preShownCount ? "true" : "false"}
           >
             <div className={styles.bubbleContent}>
               {showAttachments && (
@@ -715,5 +725,64 @@ export function BubbleGroup({
         />
       )}
     </div>
+  );
+}
+
+export function LiveStreamingSection({
+  sending,
+  streamingRaw,
+  instantReplies,
+  agentName,
+  lastWasAssistant,
+}: {
+  sending: boolean;
+  streamingRaw: string;
+  instantReplies: boolean;
+  agentName: string;
+  lastWasAssistant: boolean;
+}) {
+  const liveDisplay =
+    sending && streamingRaw
+      ? selectStreamingDisplayBubbles(parseStreamingBubbles(streamingRaw), { instantReplies })
+      : null;
+
+  return (
+    <>
+      {liveDisplay && liveDisplay.visibleBubbles.length > 0 && (
+        <div
+          className={styles.turn}
+          data-role="assistant"
+          data-tight={lastWasAssistant ? "true" : "false"}
+          aria-live="off"
+          aria-busy="true"
+        >
+          {!lastWasAssistant && <small className={styles.sender}>{agentName}</small>}
+          {liveDisplay.visibleBubbles.map((bubble, idx) => {
+            const isLast = idx === liveDisplay.visibleBubbles.length - 1;
+            const isActiveStream = isLast && liveDisplay.streamingActiveBubble;
+            const wide = isStructuredBubble(bubble);
+            const animatePop = !instantReplies && !isActiveStream && !wide;
+            return (
+              <article
+                key={`streaming-${idx}`}
+                className={styles.bubble}
+                data-role="assistant"
+                data-tail={isLast && !liveDisplay.showTypingBelow ? "true" : "false"}
+                data-wide={wide ? "true" : "false"}
+                data-streaming={isActiveStream ? "true" : "false"}
+                data-enter={animatePop ? "true" : "false"}
+              >
+                <div className={styles.bubbleContent}>
+                  <LiteBubbleMarkdown text={bubble} />
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+      {sending && (!liveDisplay || liveDisplay.showTypingBelow) && (
+        <TypingBubble agentName={agentName} />
+      )}
+    </>
   );
 }

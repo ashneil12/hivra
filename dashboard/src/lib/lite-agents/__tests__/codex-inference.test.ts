@@ -557,4 +557,97 @@ describe("lite-agents codex OAuth & GPT-6.2 inference bridge", () => {
     );
     expect(transient).toEqual({ ok: false, status: 502, body: { error: "codex_reply_failed" } });
   });
+
+  it("streams incremental deltas via onDelta from Codex Responses SSE without buffering", async () => {
+    const encoder = new TextEncoder();
+    const chunks = [
+      'data: {"type":"response.output_text.delta","delta":"Fast "}\n\n',
+      'data: {"type":"response.output_text.delta","delta":"reply!"}\n\n',
+      'data: {"type":"response.completed","response":{"status":"completed","model":"gpt-6.2-sol","output":[{"type":"message","content":[{"type":"output_text","text":"Fast reply!"}]}]}}\n\n',
+    ];
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const c of chunks) controller.enqueue(encoder.encode(c));
+        controller.close();
+      },
+    });
+    const jwt = makeFakeJwt({ exp: Math.floor(Date.now() / 1000) + 3600, "https://api.openai.com/auth": { chatgpt_account_id: "acc_stream" } });
+    const deltas: string[] = [];
+    const res = await runLiteCodexInference(
+      {
+        userId: "user_stream",
+        model: "gpt-6.2-sol",
+        messages: [{ role: "user", content: "Stream test" }],
+        onDelta: (d) => deltas.push(d),
+      },
+      {
+        fetchFn: jest.fn().mockResolvedValueOnce(
+          new Response(stream, { status: 200, headers: { "content-type": "text/event-stream" } }),
+        ) as unknown as typeof fetch,
+        loadBundle: async () => ({
+          bundle: { accessToken: jwt, refreshToken: "rt_live", lastRefresh: new Date().toISOString() },
+          encryptedKey: "enc",
+          vaultKeyId: "vk_stream",
+        }),
+        saveBundle: jest.fn(),
+        now: () => new Date(),
+      },
+    );
+    expect(res.ok).toBe(true);
+    expect(deltas).toEqual(["Fast ", "reply!"]);
+    if (res.ok) {
+      expect(res.body.choices[0]?.message.content).toBe("Fast reply!");
+    }
+  });
+
+  it("handles chunk boundaries splitting data: from { without misclassifying as JSON and rejects response.incomplete", async () => {
+    const encoder = new TextEncoder();
+    const splitChunks = [
+      "data: ",
+      '{"type":"response.output_text.delta","delta":"Split "}\n\n',
+      "data: ",
+      '{"type":"response.completed","response":{"status":"completed","model":"gpt-6.2-sol","output":[{"type":"message","content":[{"type":"output_text","text":"Split ok"}]}]}}\n\n',
+    ];
+    const splitStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const c of splitChunks) controller.enqueue(encoder.encode(c));
+        controller.close();
+      },
+    });
+    const jwt = makeFakeJwt({ exp: Math.floor(Date.now() / 1000) + 3600, "https://api.openai.com/auth": { chatgpt_account_id: "acc_split" } });
+    const deltas: string[] = [];
+    const okRes = await runLiteCodexInference(
+      {
+        userId: "user_split",
+        model: "gpt-6.2-sol",
+        messages: [{ role: "user", content: "Split" }],
+        onDelta: (d) => deltas.push(d),
+      },
+      {
+        fetchFn: jest.fn().mockResolvedValueOnce(
+          new Response(splitStream, { status: 200, headers: { "content-type": "text/event-stream" } }),
+        ) as unknown as typeof fetch,
+        loadBundle: async () => ({
+          bundle: { accessToken: jwt, refreshToken: "rt_split", lastRefresh: new Date().toISOString() },
+          encryptedKey: "enc",
+          vaultKeyId: "vk_split",
+        }),
+        saveBundle: jest.fn(),
+        now: () => new Date(),
+      },
+    );
+    expect(okRes.ok).toBe(true);
+    expect(deltas).toEqual(["Split "]);
+
+    const incompleteSse = [
+      'data: {"type":"response.output_text.delta","delta":"Cut off"}',
+      "",
+      'data: {"type":"response.incomplete","response":{"status":"incomplete"}}',
+      "",
+    ].join("\n");
+    expect(parseCodexResponsesBody(incompleteSse, "text/event-stream", LITE_CODEX_DEFAULT_MODEL)).toEqual({
+      ok: false,
+      error: "codex_upstream_error",
+    });
+  });
 });

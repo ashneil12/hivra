@@ -133,4 +133,53 @@ describe("POST /api/internal/lite-inference", () => {
     expect(res.status).toBe(200);
     expect(mockRunInference).toHaveBeenCalledWith(expect.objectContaining({ temperature: 0.45 }));
   });
+
+  it("streams SSE delta and done events when stream: true is requested", async () => {
+    mockRunInference.mockImplementation(async (input: { onDelta?: (d: string) => void }) => {
+      input.onDelta?.("Live ");
+      input.onDelta?.("tokens");
+      return {
+        ok: true,
+        status: 200,
+        body: {
+          model: "gpt-6.2-sol",
+          choices: [{ message: { role: "assistant", content: "Live tokens" } }],
+          billing: { source: "chatgpt_codex", model: "gpt-6.2-sol", costMicroUsd: 0 },
+        },
+      };
+    });
+    const body = JSON.stringify({
+      provider: "codex",
+      messages: [{ role: "user", content: "hello" }],
+      stream: true,
+    });
+    const headers = liteSignatureHeaders(
+      SECRET,
+      "POST",
+      LITE_INFERENCE_CALLBACK_PATH,
+      "user_alice",
+      body,
+      Date.now(),
+      LITE_INFERENCE_SIGNATURE_VERSION,
+    );
+    const res = await POST(
+      new Request("https://canary.hermesos.cloud/api/internal/lite-inference", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "text/event-stream",
+          "x-hivra-agent": AGENT_ID,
+          ...headers,
+        },
+        body,
+      }),
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("text/event-stream");
+    const sse = await res.text();
+    expect(sse).toContain('event: delta\ndata: {"delta":"Live "}');
+    expect(sse).toContain('event: delta\ndata: {"delta":"tokens"}');
+    expect(sse).toContain('event: done');
+    expect(sse).toContain('"source":"chatgpt_codex"');
+  });
 });

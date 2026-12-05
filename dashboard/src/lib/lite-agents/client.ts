@@ -58,3 +58,39 @@ export async function callLiteWorker(
   }
   return { status: response.status, body: parsed };
 }
+
+/**
+ * Opens a streaming request to an allow-listed Lite agent Worker route (such as
+ * SSE chat token delivery), returning the raw Response so the proxy can pipe
+ * chunks straight through to the browser without buffering.
+ */
+export async function callLiteWorkerStream(
+  config: LiteWorkerConfig,
+  account: string,
+  method: string,
+  path: string,
+  body?: unknown,
+  signal?: AbortSignal,
+): Promise<Response> {
+  if (!isAllowedLiteRoute(method, path)) {
+    return new Response(JSON.stringify({ error: "not_found" }), {
+      status: 404,
+      headers: { "content-type": "application/json", "cache-control": "no-store" },
+    });
+  }
+  const text = body === undefined || method === "GET" || method === "DELETE" ? "" : JSON.stringify(body);
+  const timeoutSignal = AbortSignal.timeout(TIMEOUT_MS);
+  const combinedSignal = signal ? AbortSignal.any([timeoutSignal, signal]) : timeoutSignal;
+  return fetch(`${config.url}${path}`, {
+    method,
+    headers: {
+      ...(text ? { "content-type": "application/json" } : {}),
+      accept: "text/event-stream",
+      ...liteSignatureHeaders(config.secret, method, path, account, text),
+    },
+    ...(text ? { body: text } : {}),
+    cache: "no-store",
+    redirect: "error",
+    signal: combinedSignal,
+  });
+}

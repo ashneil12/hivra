@@ -2463,4 +2463,152 @@ it("maps raw own-key verify error codes cleanly, handles custom provider + auto 
     await waitFor(() => expect(patchedBodies).toHaveLength(2));
     expect(patchedBodies[1]).toEqual({ ownKey: null, modelProvider: "managed", preferredModel: null });
   });
+
+  it("streams texting bubbles live as <<<BUBBLE>>> completes and streams words immediately in instant mode", async () => {
+    const makeSseResponse = (steps: Array<string | (() => Promise<string>)>) => {
+      let idx = 0;
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: (k: string) => (k.toLowerCase() === "content-type" ? "text/event-stream; charset=utf-8" : null) },
+        body: {
+          getReader: () => ({
+            read: async () => {
+              if (idx >= steps.length) return { done: true, value: undefined };
+              const step = steps[idx++];
+              const text = typeof step === "function" ? await step() : step;
+              return { done: false, value: Uint8Array.from(Buffer.from(text, "utf8")) };
+            },
+            releaseLock: () => {},
+          }),
+        },
+      };
+    };
+
+    const release: { fn: (() => void) | null } = { fn: null };
+    let streamCallCount = 0;
+
+    const agentState = {
+      id: AGENT_ID,
+      name: "Pip",
+      persona: "Helpful assistant.",
+      vibe: "default",
+      usesOwnKey: false,
+      ownKeyModel: null,
+      modelProvider: "codex",
+      preferredModel: "gpt-6.2-sol",
+      notes: [],
+      sessions: [{ id: SESSION_ID, title: "New chat", updatedAt: "2026-12-05T00:00:00Z" }],
+    };
+
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method || "GET").toUpperCase();
+      if (url.endsWith("/api/lite-agents/me")) {
+        return jsonResponse({
+          agents: [{ id: AGENT_ID, name: "Pip", createdAt: "2026-12-05T00:00:00Z" }],
+          allowance: { day: "2026-12-05", used: 0, limit: 20 },
+          limits: { maxAgents: 1, maxSessions: 256 },
+          modelsConfigured: true,
+        });
+      }
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}`) && method === "GET") {
+        return jsonResponse({ agent: agentState });
+      }
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}/sessions/${SESSION_ID}`) && method === "GET") {
+        return jsonResponse({ messages: [] });
+      }
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}/tasks`)) return jsonResponse({ tasks: [], cuaGrants: [] });
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}/schedules`)) return jsonResponse({ schedules: [], usedToday: 0, dailyLimit: 3 });
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}/watches`)) return jsonResponse({ watches: [], limits: { maxActive: 1, minIntervalMinutes: 1440 } });
+      if (url.endsWith("/api/lite-agents/models")) {
+        return jsonResponse({
+          managedDefaultModel: "deepseek-v4-1-flash",
+          managedModels: [],
+          codex: { connected: true, defaultModel: "gpt-6.2-sol", models: [], source: "live" },
+          byok: { presets: [], vaultKeys: [] },
+        });
+      }
+      if (url.includes("/api/composio/")) return jsonResponse({ configured: false, hasKey: false, keyPreview: null, connectedApps: [], items: [] });
+      if (url.includes("/api/pwa/push/config")) return jsonResponse({ success: true, data: { enabled: false, subscribedCount: 0, endpoints: [] } });
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}/sessions/${SESSION_ID}/messages`) && method === "POST") {
+        streamCallCount += 1;
+        if (streamCallCount === 1) {
+          return makeSseResponse([
+            'event: delta\ndata: ' + JSON.stringify({ delta: 'First bubble done!<<<BUBBLE>>>Still typ' }) + '\n\n',
+            () =>
+              new Promise<string>((resolve) => {
+                release.fn = () =>
+                  resolve(
+                    'event: delta\ndata: ' +
+                      JSON.stringify({ delta: 'ing second.' }) +
+                      '\n\nevent: done\ndata: ' +
+                      JSON.stringify({
+                        reply: {
+                          id: 901,
+                          role: 'assistant',
+                          content: 'First bubble done!\n\nStill typing second.',
+                          bubbles: ['First bubble done!', 'Still typing second.'],
+                          createdAt: '2026-12-05T02:45:00Z',
+                        },
+                        allowance: { day: '2026-12-05', used: 1, limit: 20 },
+                      }) +
+                      '\n\n',
+                  );
+              }),
+          ]);
+        }
+        return makeSseResponse([
+          'event: delta\ndata: ' + JSON.stringify({ delta: 'Live word stream' }) + '\n\n',
+          () =>
+            new Promise<string>((resolve) => {
+              release.fn = () =>
+                resolve(
+                  'event: done\ndata: ' +
+                    JSON.stringify({
+                      reply: {
+                        id: 902,
+                        role: 'assistant',
+                        content: 'Live word stream complete.',
+                        bubbles: ['Live word stream complete.'],
+                        createdAt: '2026-12-05T02:46:00Z',
+                      },
+                      allowance: { day: '2026-12-05', used: 2, limit: 20 },
+                    }) +
+                    '\n\n',
+                );
+            }),
+        ]);
+      }
+      return jsonResponse({});
+    }) as unknown as typeof fetch;
+
+    render(<LiteAgentApp />);
+    const input = await screen.findByPlaceholderText(/Message Pip/i);
+    fireEvent.change(input, { target: { value: "Text me" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Send$/i }));
+
+    // Bubble 1 pops in live while Bubble 2 is still behind typing dots
+    expect(await screen.findByText("First bubble done!")).toBeInTheDocument();
+    expect(screen.queryByText(/Still typ/)).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/Pip is typing/i)).toBeInTheDocument();
+
+    // Release rest of stream -> Bubble 2 lands cleanly
+    release.fn?.();
+    expect(await screen.findByText("Still typing second.")).toBeInTheDocument();
+
+    // Turn on "Send replies all at once" (instant word-by-word streaming)
+    fireEvent.click(screen.getByRole("button", { name: /Name and bubbles/i }));
+    const instantSwitch = await screen.findByRole("switch", { name: /Send replies all at once/i });
+    fireEvent.click(instantSwitch);
+    fireEvent.click(screen.getAllByRole("button", { name: /Close settings/i })[0]);
+
+    fireEvent.change(input, { target: { value: "Stream words" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Send$/i }));
+
+    // Partial words render immediately before done!
+    expect(await screen.findByText("Live word stream")).toBeInTheDocument();
+    release.fn?.();
+    expect(await screen.findByText("Live word stream complete.")).toBeInTheDocument();
+  });
 });
