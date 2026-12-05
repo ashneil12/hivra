@@ -43,7 +43,7 @@ export const MCP_INSTRUCTIONS = [
   "",
   "Quick guide (call hivra_guide anytime to see what is connected right now):",
   "- Shared Memory (cloud <-> local, works with or without MCP): hivra_mem_brief, hivra_mem_recall, hivra_mem_remember (CLI: hivra mem brief|recall|remember|handoff|claim).",
-  "- Unified Local + Cloud Agent Mesh (coordinate with Claude Code, Claude Desktop, Codex, Cursor, Grok CLI, Grok Bot, Devin, Kiro, Factory Droid, Hermes, or any custom agent): hivra_peer_list (grouped into [LOCAL] vs [CLOUD]), hivra_peer_send / hivra_peer_ask (support rich context via files, memory_slugs, with_git; auto-attach repo & branch and auto-spill oversized messages to Shared Memory), and hivra_agent_invite (generate a ready-to-paste join prompt for Grok Bot, Devin, Manus, OpenHands, or any agent). Always check [LOCAL] vs [CLOUD] and pass the exact peer_id or location ('local' | 'cloud') when multiple agents are online.",
+  "- Unified Local + Cloud Agent Mesh (coordinate with Claude Code, Claude Desktop, Codex, Cursor, Grok CLI, Grok Bot, Devin, Kiro, Factory Droid, Hermes, or any custom agent): hivra_peer_list (grouped into [LOCAL] vs [CLOUD]), hivra_peer_send / hivra_peer_ask (auto-attach repo, branch, HEAD commit, modified files, and mentioned workspace files by default with secret filtering; auto-spill oversized messages to Shared Memory), and hivra_agent_invite (generate a ready-to-paste join prompt for Grok Bot, Devin, Manus, OpenHands, or any agent). Always check [LOCAL] vs [CLOUD] and pass the exact peer_id or location ('local' | 'cloud') when multiple agents are online.",
   "- Local <-> Cloud Move (move this session to the cloud or pull back to local): hivra_move_cloud, hivra_move_local, hivra_move_status (mode: 'transfer' moves session + workspace; mode: 'delegate' keeps you in the local app while offloading heavy runs).",
   "- Feature Toggles: users can enable or disable individual features anytime via Hivra Desktop or `hivra features [list|enable|disable]`.",
   "- Persistent local terminals (survive disconnects, split panes, live attention inbox): hivra_session_list, hivra_session_run, hivra_session_read, hivra_session_send, hivra_attention_inbox, hivra_session_manage.",
@@ -668,7 +668,7 @@ export const MCP_TOOLS = [
   },
   {
     name: "hivra_peer_send",
-    description: "Send a message to another online local or cloud agent with automatic repo/branch context. Optionally attach files, Shared Memory slugs, or git status/commit.",
+    description: "Send a message to another online local or cloud agent. Automatically attaches repo, branch, HEAD commit, modified files, and mentioned workspace files (secrets filtered; set with_git: false to omit git metadata).",
     inputSchema: {
       type: "object",
       required: ["to_peer_id", "body"],
@@ -687,7 +687,7 @@ export const MCP_TOOLS = [
   },
   {
     name: "hivra_peer_ask",
-    description: "Ask another local or cloud agent a question with automatic repo/branch context, optionally waking it headlessly (--wake). Pass exact peer_id or location ('local' or 'cloud') to disambiguate.",
+    description: "Ask another local or cloud agent a question (optionally waking it headlessly with wake: true). Automatically attaches repo, branch, HEAD commit, modified files, and mentioned workspace files (secrets filtered).",
     inputSchema: {
       type: "object",
       required: ["to_peer_id", "question"],
@@ -1665,7 +1665,7 @@ export async function callHubTool(
               threadId: typeof args?.thread_id === "string" ? args.thread_id : undefined,
               files: Array.isArray(args?.files) ? args.files : undefined,
               memorySlugs: Array.isArray(args?.memory_slugs) ? args.memory_slugs : undefined,
-              withGit: Boolean(args?.with_git),
+              withGit: args?.with_git !== false,
               cwd: typeof args?.cwd === "string" ? args.cwd : process.cwd(),
             },
             { socketPath },
@@ -1691,7 +1691,7 @@ export async function callHubTool(
               threadId: typeof args?.thread_id === "string" ? args.thread_id : undefined,
               files: Array.isArray(args?.files) ? args.files : undefined,
               memorySlugs: Array.isArray(args?.memory_slugs) ? args.memory_slugs : undefined,
-              withGit: Boolean(args?.with_git),
+              withGit: args?.with_git !== false,
               cwd: typeof args?.cwd === "string" ? args.cwd : process.cwd(),
             },
             { socketPath },

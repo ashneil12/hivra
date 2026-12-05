@@ -26,7 +26,7 @@ export const DEFAULT_HUB_SKILL_MD = [
   "   - `hivra mem handoff` / `hivra mem claim` — structured cross-agent task handoffs.",
   "2. **Unified Agent Mesh (See & Talk to Local + Cloud Agents):**",
   "   - `hivra peer ls [--local|--cloud]` / `hivra peer status <peer>` — see every online `[LOCAL]` (user's machine) and `[CLOUD]` (Hivra Cloud computer) agent, grouped by location with host/computer, repo, branch, and summary.",
-  '   - `hivra peer send <peer_id> "<message>" [--local|--cloud] [--files a,b] [--memory slug] [--with-git]` — drop a message with rich repo/file/memory context into a peer\'s inbox. Always check `[LOCAL]` vs `[CLOUD]` and pass the exact `peer_id` or `--local`/`--cloud` when multiple agents are online.',
+  '   - `hivra peer send <peer_id> "<message>" [--local|--cloud] [--files a,b] [--memory slug] [--no-git]` — drop a message into a peer\'s inbox (repo, branch, HEAD commit, modified files, and any workspace files mentioned in the message auto-attach with secrets stripped). Always check `[LOCAL]` vs `[CLOUD]` and pass the exact `peer_id` or `--local`/`--cloud` when multiple agents are online.',
   '   - `hivra peer ask <peer_id> "<question>" [--local|--cloud] [--with-git] --wake` — ask a peer directly and wait for its answer.',
   '   - `hivra peer broadcast "<message>" [--with-git]` — notify all online local and cloud sibling agents at once.',
   '   - `hivra peer invite [grok-bot|devin|manus|custom]` — generate a ready-to-paste join prompt + zero-secret MCP snippet so ANY other cloud or local agent can join your Hivra mesh.',
