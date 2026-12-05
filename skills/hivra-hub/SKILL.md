@@ -76,3 +76,12 @@ hivra fleet dispatch "pytest -q" --role main-hub --secrets-env default --project
 ## Related
 - Self-hosting the Hivra control plane via Docker: `skills/hivra-self-host/SKILL.md`
 - Self-host quickstart: `docs/self-host/QUICKSTART.md`
+
+## 6. Zero-MCP Shared Memory, Unified Agent Mesh & Local ↔ Cloud Move
+
+Hivra works **without MCP** via CLI commands and lightweight runtime hooks installed by `hivra setup --no-mcp`:
+
+- **Shared Memory (`hivra mem`):** `hivra mem brief`, `hivra mem recall "<query>"`, `hivra mem remember "<title>" --slug <slug> --body "<md>"`, `hivra mem handoff`, `hivra mem claim`.
+- **Unified Agent Mesh (`hivra peer`):** `hivra peer ls [--local|--cloud]` (grouped into `[LOCAL]` agents on the user's machine and `[CLOUD]` agents on Hivra Cloud computers with host/computer, repo, branch, and live task), `hivra peer status <peer>`, `hivra peer send <peer_id> "<msg>" [--local|--cloud]`, `hivra peer ask <peer_id> "<question>" [--local|--cloud] --wake`, `hivra peer inbox`. Always use the exact `peer_id` or `--local`/`--cloud` when multiple agents are online.
+- **Local ↔ Cloud Lift-and-Shift (`hivra move`):** `hivra move cloud [--mode transfer|delegate]`, `hivra move local`, `hivra move status`, `hivra move rollback <move-id>` (run directly when the user asks to move the session to the cloud or pull back to local).
+- **Broadcast & Feature Toggles:** `hivra peer broadcast "<msg>"` notifies all online local + cloud agents; `hivra features [list|enable|disable]` controls Shared Memory, Agent Mesh, Cloud Move, MCP, Hooks, Peer Wake, and Host Mode.

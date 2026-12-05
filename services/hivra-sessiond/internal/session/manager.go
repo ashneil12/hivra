@@ -1113,6 +1113,7 @@ func (m *Manager) handleStreamEvents(b *Block, events []osc.StreamEvent) {
 					CreatorName: b.CreatorName,
 					Payload:     map[string]any{"id": rec.ID, "record": rec, "reason": "report"},
 				})
+				go forwardStatusToMesh(b.SessionID, b.ID, b.Cwd, rec)
 			}
 		case osc.EventOSC7577:
 			rep, authOK, parseOK := osc.ParseAndVerifyResume(ev.Payload, b.resumeToken, now)

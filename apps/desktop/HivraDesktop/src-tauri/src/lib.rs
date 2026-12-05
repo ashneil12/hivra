@@ -1195,6 +1195,153 @@ fn host_mode_update_settings(
 }
 
 #[tauri::command]
+async fn run_unified_agent_setup(
+    tier: String,
+    include_mcp: bool,
+    accept_memory_consent: bool,
+) -> Result<serde_json::Value, String> {
+    let args = host_mode::build_unified_setup_args(&tier, include_mcp, accept_memory_consent)?;
+    tauri::async_runtime::spawn_blocking(move || host_mode::run_hivra_cli_json(&args))
+        .await
+        .map_err(|e| format!("Setup task failed: {e}"))?
+}
+
+#[tauri::command]
+async fn get_unified_mesh_roster() -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(host_mode::read_unified_mesh_roster_fast)
+        .await
+        .map_err(|e| format!("Roster task failed: {e}"))
+}
+
+#[tauri::command]
+async fn trigger_agent_move(
+    direction: String,
+    mode: String,
+    computer_id: Option<String>,
+    workspace_path: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let args = host_mode::build_agent_move_args(
+        &direction,
+        &mode,
+        computer_id.as_deref(),
+        workspace_path.as_deref(),
+    )?;
+    tauri::async_runtime::spawn_blocking(move || host_mode::run_hivra_cli_json(&args))
+        .await
+        .map_err(|e| format!("Move task failed: {e}"))?
+}
+
+#[tauri::command]
+async fn send_mesh_peer_message(
+    to_peer_id: String,
+    body: String,
+) -> Result<serde_json::Value, String> {
+    let args = host_mode::build_peer_send_args(&to_peer_id, &body)?;
+    tauri::async_runtime::spawn_blocking(move || host_mode::run_hivra_cli_json(&args))
+        .await
+        .map_err(|e| format!("Peer message task failed: {e}"))?
+}
+
+#[tauri::command]
+async fn broadcast_mesh_peer_message(body: String) -> Result<serde_json::Value, String> {
+    let args = host_mode::build_peer_broadcast_args(&body)?;
+    tauri::async_runtime::spawn_blocking(move || host_mode::run_hivra_cli_json(&args))
+        .await
+        .map_err(|e| format!("Broadcast task failed: {e}"))?
+}
+
+#[tauri::command]
+async fn get_cli_and_features_status() -> Result<host_mode::CliInstallStatus, String> {
+    tauri::async_runtime::spawn_blocking(host_mode::detect_cli_install_status)
+        .await
+        .map_err(|e| format!("CLI status task failed: {e}"))
+}
+
+#[tauri::command]
+async fn install_hivra_cli() -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(host_mode::install_hivra_cli_one_click)
+        .await
+        .map_err(|e| format!("CLI install task failed: {e}"))
+}
+
+#[tauri::command]
+async fn set_feature_flag(
+    host: State<'_, Arc<host_mode::HostModeManager>>,
+    feature: String,
+    enabled: bool,
+) -> Result<serde_json::Value, String> {
+    let canonical = host_mode::validate_feature_id(&feature)?;
+    if canonical == "host-mode" {
+        let manager = Arc::clone(&*host);
+        let _ = tokio::task::spawn_blocking(move || {
+            if enabled {
+                let _ = manager.enable(None, true);
+            } else {
+                let _ = manager.disable();
+            }
+        })
+        .await;
+    }
+
+    let args = host_mode::build_feature_toggle_args(canonical, enabled)?;
+    let cli_res = tauri::async_runtime::spawn_blocking(move || host_mode::run_hivra_cli_json(&args))
+        .await
+        .ok()
+        .and_then(|r| r.ok());
+
+    if let Some(res) = cli_res {
+        return Ok(serde_json::json!({
+            "ok": true,
+            "feature": canonical,
+            "enabled": enabled,
+            "appliedVia": "cli",
+            "result": res,
+            "status": host_mode::detect_cli_install_status(),
+        }));
+    }
+
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(std::path::PathBuf::from)
+        .ok_or_else(|| "Could not determine user home directory".to_string())?;
+    let mut flags = host_mode::read_feature_flags_at(&home);
+    host_mode::set_feature_flag_in_struct(&mut flags, canonical, enabled)?;
+    host_mode::write_feature_flags_at(&home, &flags)?;
+
+    Ok(serde_json::json!({
+        "ok": true,
+        "feature": canonical,
+        "enabled": enabled,
+        "appliedVia": "local-config",
+        "status": host_mode::detect_cli_install_status(),
+    }))
+}
+
+#[tauri::command]
+async fn run_hivra_doctor() -> Result<serde_json::Value, String> {
+    let args = vec!["doctor".to_string(), "--json".to_string()];
+    tauri::async_runtime::spawn_blocking(move || host_mode::run_hivra_cli_json(&args))
+        .await
+        .map_err(|e| format!("Doctor task failed: {e}"))?
+}
+
+#[tauri::command]
+async fn set_mesh_autostart(enabled: bool) -> Result<serde_json::Value, String> {
+    let args = host_mode::build_mesh_autostart_args(enabled);
+    tauri::async_runtime::spawn_blocking(move || host_mode::run_hivra_cli_json(&args))
+        .await
+        .map_err(|e| format!("Autostart task failed: {e}"))?
+}
+
+#[tauri::command]
+async fn set_peer_alias(alias: String, peer_id: String) -> Result<serde_json::Value, String> {
+    let args = host_mode::build_peer_alias_args(&alias, &peer_id)?;
+    tauri::async_runtime::spawn_blocking(move || host_mode::run_hivra_cli_json(&args))
+        .await
+        .map_err(|e| format!("Alias task failed: {e}"))?
+}
+
+#[tauri::command]
 async fn discover_lan_hosts(timeout_ms: Option<u64>) -> Vec<host_mode::DiscoveredLanHost> {
     let timeout = timeout_ms.unwrap_or(1500);
     tokio::task::spawn_blocking(move || {
@@ -1249,7 +1396,18 @@ pub fn run() {
             host_mode_enable,
             host_mode_disable,
             host_mode_update_settings,
-            discover_lan_hosts
+            discover_lan_hosts,
+            run_unified_agent_setup,
+            get_unified_mesh_roster,
+            trigger_agent_move,
+            send_mesh_peer_message,
+            broadcast_mesh_peer_message,
+            get_cli_and_features_status,
+            install_hivra_cli,
+            set_feature_flag,
+            run_hivra_doctor,
+            set_mesh_autostart,
+            set_peer_alias
         ])
         .setup(move |app| {
             let handle = app.handle().clone();

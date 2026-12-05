@@ -468,9 +468,13 @@ pub async fn connect_coding_agents_from_deep_link(
         .map(std::path::PathBuf::from)
         .ok_or_else(|| "Could not determine user home directory".to_string())?;
     let hub_url = link.hub_url;
-    tokio::task::spawn_blocking(move || install_coding_agents_at(&home, &hub_url, &token))
+    let connected = tokio::task::spawn_blocking(move || install_coding_agents_at(&home, &hub_url, &token))
         .await
-        .map_err(|e| format!("Coding agent installer worker failed: {e}"))?
+        .map_err(|e| format!("Coding agent installer worker failed: {e}"))??;
+    if let Ok(args) = build_unified_setup_args("workspace-coop", true, false) {
+        let _ = tokio::task::spawn_blocking(move || run_hivra_cli_json(&args)).await;
+    }
+    Ok(connected)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2056,6 +2060,809 @@ fn capture_screen_jpeg_payload() -> CommandResult {
     }
 }
 
+pub fn build_unified_setup_args(
+    tier: &str,
+    include_mcp: bool,
+    accept_memory_consent: bool,
+) -> Result<Vec<String>, String> {
+    let clean_tier = tier.trim().to_lowercase();
+    if !matches!(
+        clean_tier.as_str(),
+        "observe" | "workspace-coop" | "fleet-operator"
+    ) {
+        return Err(format!(
+            "Invalid permission tier '{tier}' (expected observe, workspace-coop, or fleet-operator)"
+        ));
+    }
+    let mut args = vec![
+        "setup".to_string(),
+        "--tier".to_string(),
+        clean_tier,
+        "--json".to_string(),
+    ];
+    if include_mcp {
+        args.push("--with-mcp".to_string());
+    } else {
+        args.push("--no-mcp".to_string());
+    }
+    if accept_memory_consent {
+        args.push("--accept-memory-consent".to_string());
+    }
+    Ok(args)
+}
+
+pub fn build_agent_move_args(
+    direction: &str,
+    mode: &str,
+    computer_id: Option<&str>,
+    workspace_path: Option<&str>,
+) -> Result<Vec<String>, String> {
+    let dir = direction.trim().to_lowercase();
+    if !matches!(dir.as_str(), "cloud" | "local") {
+        return Err(format!(
+            "Invalid move direction '{direction}' (expected cloud or local)"
+        ));
+    }
+    let clean_mode = mode.trim().to_lowercase();
+    if !matches!(clean_mode.as_str(), "transfer" | "delegate") {
+        return Err(format!(
+            "Invalid move mode '{mode}' (expected transfer or delegate)"
+        ));
+    }
+    let mut args = vec![
+        "move".to_string(),
+        dir,
+        "--mode".to_string(),
+        clean_mode,
+        "--json".to_string(),
+    ];
+    if let Some(comp) = computer_id.map(str::trim).filter(|s| !s.is_empty()) {
+        if comp.starts_with('-') || comp.len() > 160 {
+            return Err("Invalid computer_id".to_string());
+        }
+        args.push("--computer".to_string());
+        args.push(comp.to_string());
+    }
+    if let Some(cwd) = workspace_path.map(str::trim).filter(|s| !s.is_empty()) {
+        if cwd.starts_with('-') || cwd.len() > 512 {
+            return Err("Invalid workspace_path".to_string());
+        }
+        args.push("--cwd".to_string());
+        args.push(cwd.to_string());
+    }
+    Ok(args)
+}
+
+pub fn build_peer_send_args(to_peer_id: &str, body: &str) -> Result<Vec<String>, String> {
+    let target = to_peer_id.trim();
+    let msg = body.trim();
+    if target.is_empty() || target.starts_with('-') || target.len() > 160 {
+        return Err("Invalid to_peer_id".to_string());
+    }
+    if msg.is_empty() || msg.len() > 4096 {
+        return Err("Message body must be 1..4096 characters".to_string());
+    }
+    Ok(vec![
+        "peer".to_string(),
+        "send".to_string(),
+        target.to_string(),
+        msg.to_string(),
+        "--json".to_string(),
+    ])
+}
+
+pub fn read_local_moves_from_dir(dir: &std::path::Path) -> Vec<serde_json::Value> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(_) => return Vec::new(),
+    };
+    let mut moves: Vec<serde_json::Value> = entries
+        .flatten()
+        .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("json"))
+        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+        .filter_map(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+        .collect();
+    moves.sort_by(|a, b| {
+        let ta = a.get("updated_at").or_else(|| a.get("created_at")).and_then(|v| v.as_str()).unwrap_or("");
+        let tb = b.get("updated_at").or_else(|| b.get("created_at")).and_then(|v| v.as_str()).unwrap_or("");
+        tb.cmp(ta)
+    });
+    moves.truncate(25);
+    moves
+}
+
+fn resolve_local_mesh_socket_path() -> Option<std::path::PathBuf> {
+    if let Ok(raw) = std::env::var("HIVRA_MESH_SOCKET") {
+        let t = raw.trim();
+        if !t.is_empty() {
+            return Some(std::path::PathBuf::from(t));
+        }
+    }
+    if let Ok(rt) = std::env::var("HIVRA_RUNTIME_DIR") {
+        let t = rt.trim();
+        if !t.is_empty() {
+            return Some(std::path::PathBuf::from(t).join("mesh.sock"));
+        }
+    }
+    if let Ok(xdg) = std::env::var("XDG_RUNTIME_DIR") {
+        let t = xdg.trim();
+        if !t.is_empty() {
+            return Some(std::path::PathBuf::from(t).join("hivra").join("mesh.sock"));
+        }
+    }
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
+    Some(std::path::PathBuf::from(home).join(".local").join("state").join("hivra").join("run").join("mesh.sock"))
+}
+
+#[cfg(unix)]
+pub fn query_mesh_peers_unix(socket_path: &std::path::Path) -> Option<Vec<serde_json::Value>> {
+    use std::io::{Read, Write};
+    use std::os::unix::net::UnixStream;
+    let mut stream = UnixStream::connect(socket_path).ok()?;
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(150)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(150)));
+    stream
+        .write_all(b"GET /v1/peers HTTP/1.1\r\nHost: hivra.local\r\nConnection: close\r\n\r\n")
+        .ok()?;
+    let mut raw = String::new();
+    let _ = stream.read_to_string(&mut raw);
+    let body = raw.split_once("\r\n\r\n")?.1.trim();
+    let parsed: serde_json::Value = serde_json::from_str(body).ok()?;
+    parsed.get("peers")?.as_array().cloned()
+}
+
+#[cfg(not(unix))]
+pub fn query_mesh_peers_unix(_socket_path: &std::path::Path) -> Option<Vec<serde_json::Value>> {
+    None
+}
+
+pub fn read_unified_mesh_roster_fast() -> serde_json::Value {
+    let peers = resolve_local_mesh_socket_path()
+        .and_then(|sock| query_mesh_peers_unix(&sock))
+        .unwrap_or_else(|| {
+            let peers_args = vec!["peer".to_string(), "ls".to_string(), "--json".to_string()];
+            run_hivra_cli_json(&peers_args)
+                .ok()
+                .and_then(|v| v.get("peers").and_then(|p| p.as_array()).cloned())
+                .unwrap_or_default()
+        });
+    let moves = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(|h| read_local_moves_from_dir(&std::path::PathBuf::from(h).join(".hivra").join("moves")))
+        .unwrap_or_default();
+    serde_json::json!({ "peers": peers, "moves": moves })
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FeatureFlags {
+    #[serde(rename = "shared-memory", default = "default_true")]
+    pub shared_memory: bool,
+    #[serde(rename = "agent-mesh", default = "default_true")]
+    pub agent_mesh: bool,
+    #[serde(rename = "cloud-move", default = "default_true")]
+    pub cloud_move: bool,
+    #[serde(rename = "mcp-server", default = "default_true")]
+    pub mcp_server: bool,
+    #[serde(rename = "agent-hooks", default = "default_true")]
+    pub agent_hooks: bool,
+    #[serde(rename = "peer-wake", default = "default_true")]
+    pub peer_wake: bool,
+    #[serde(rename = "host-mode", default)]
+    pub host_mode: bool,
+}
+
+impl Default for FeatureFlags {
+    fn default() -> Self {
+        Self {
+            shared_memory: true,
+            agent_mesh: true,
+            cloud_move: true,
+            mcp_server: true,
+            agent_hooks: true,
+            peer_wake: true,
+            host_mode: false,
+        }
+    }
+}
+
+pub fn validate_feature_id(feature: &str) -> Result<&'static str, String> {
+    match feature.trim().to_ascii_lowercase().as_str() {
+        "shared-memory" | "memory" | "shared_memory" => Ok("shared-memory"),
+        "agent-mesh" | "mesh" | "agent_mesh" => Ok("agent-mesh"),
+        "cloud-move" | "move" | "cloud_move" => Ok("cloud-move"),
+        "mcp-server" | "mcp" | "mcp_server" => Ok("mcp-server"),
+        "agent-hooks" | "hooks" | "agent_hooks" => Ok("agent-hooks"),
+        "peer-wake" | "wake" | "peer_wake" => Ok("peer-wake"),
+        "host-mode" | "host" | "host_mode" => Ok("host-mode"),
+        other => Err(format!("Unknown feature '{other}'")),
+    }
+}
+
+pub fn read_feature_flags_at(home: &std::path::Path) -> FeatureFlags {
+    let path = home.join(".hivra").join("features.json");
+    let raw = match std::fs::read_to_string(&path) {
+        Ok(s) => s,
+        Err(_) => return FeatureFlags::default(),
+    };
+    let parsed: serde_json::Value = match serde_json::from_str(&raw) {
+        Ok(v) => v,
+        Err(_) => return FeatureFlags::default(),
+    };
+    let features_val = parsed.get("features").cloned().unwrap_or(parsed);
+    serde_json::from_value::<FeatureFlags>(features_val).unwrap_or_default()
+}
+
+pub fn write_feature_flags_at(
+    home: &std::path::Path,
+    flags: &FeatureFlags,
+) -> Result<std::path::PathBuf, String> {
+    let hivra_dir = home.join(".hivra");
+    std::fs::create_dir_all(&hivra_dir).map_err(|e| e.to_string())?;
+    let target = hivra_dir.join("features.json");
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let payload = serde_json::json!({
+        "version": 1,
+        "features": flags,
+        "updatedAt": format!("{now_secs}"),
+    });
+    let bytes = format!(
+        "{}\n",
+        serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?
+    );
+    let tmp = hivra_dir.join(format!(".features.json.tmp.{}", rand::thread_rng().gen::<u64>()));
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let _ = std::fs::set_permissions(&hivra_dir, std::fs::Permissions::from_mode(0o700));
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp)
+            .map_err(|e| e.to_string())?;
+        f.write_all(bytes.as_bytes()).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            e.to_string()
+        })?;
+        drop(f);
+        std::fs::rename(&tmp, &target).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            e.to_string()
+        })?;
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
+        std::fs::rename(&tmp, &target).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            e.to_string()
+        })?;
+    }
+    Ok(target)
+}
+
+pub fn set_feature_flag_in_struct(flags: &mut FeatureFlags, feature: &str, enabled: bool) -> Result<&'static str, String> {
+    let canonical = validate_feature_id(feature)?;
+    match canonical {
+        "shared-memory" => flags.shared_memory = enabled,
+        "agent-mesh" => flags.agent_mesh = enabled,
+        "cloud-move" => flags.cloud_move = enabled,
+        "mcp-server" => flags.mcp_server = enabled,
+        "agent-hooks" => flags.agent_hooks = enabled,
+        "peer-wake" => flags.peer_wake = enabled,
+        "host-mode" => flags.host_mode = enabled,
+        _ => {}
+    }
+    Ok(canonical)
+}
+
+pub fn build_feature_toggle_args(feature: &str, enabled: bool) -> Result<Vec<String>, String> {
+    let canonical = validate_feature_id(feature)?;
+    Ok(vec![
+        "features".to_string(),
+        if enabled { "enable".to_string() } else { "disable".to_string() },
+        canonical.to_string(),
+        "--json".to_string(),
+    ])
+}
+
+pub fn build_peer_broadcast_args(body: &str) -> Result<Vec<String>, String> {
+    let msg = body.trim();
+    if msg.is_empty() || msg.len() > 4096 {
+        return Err("Broadcast message must be 1..4096 characters".to_string());
+    }
+    Ok(vec![
+        "peer".to_string(),
+        "broadcast".to_string(),
+        msg.to_string(),
+        "--json".to_string(),
+    ])
+}
+
+pub fn build_mesh_autostart_args(enabled: bool) -> Vec<String> {
+    vec![
+        "mesh".to_string(),
+        "autostart".to_string(),
+        if enabled { "enable".to_string() } else { "disable".to_string() },
+        "--json".to_string(),
+    ]
+}
+
+pub fn build_peer_alias_args(alias: &str, peer_id: &str) -> Result<Vec<String>, String> {
+    let a = alias.trim().to_ascii_lowercase();
+    let p = peer_id.trim();
+    if a.is_empty()
+        || a.len() > 32
+        || a.starts_with('-')
+        || !a.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+    {
+        return Err("Invalid alias (use 1-32 lowercase letters, digits, '-' or '_')".to_string());
+    }
+    if p.is_empty() || p.starts_with('-') || p.len() > 160 {
+        return Err("Invalid peer_id".to_string());
+    }
+    Ok(vec![
+        "peer".to_string(),
+        "alias".to_string(),
+        "set".to_string(),
+        a,
+        p.to_string(),
+        "--json".to_string(),
+    ])
+}
+
+fn is_mesh_autostart_enabled_at(home: &std::path::Path) -> bool {
+    if cfg!(target_os = "macos") {
+        home.join("Library")
+            .join("LaunchAgents")
+            .join("cloud.hivra.mesh.plist")
+            .exists()
+    } else if cfg!(windows) {
+        home.join("AppData")
+            .join("Roaming")
+            .join("Microsoft")
+            .join("Windows")
+            .join("Start Menu")
+            .join("Programs")
+            .join("Startup")
+            .join("hivra-mesh.cmd")
+            .exists()
+    } else {
+        home.join(".config")
+            .join("systemd")
+            .join("user")
+            .join("hivra-mesh.service")
+            .exists()
+    }
+}
+
+fn user_home_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(std::path::PathBuf::from)
+}
+
+fn is_executable_candidate(path: &std::path::Path) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+pub fn find_hivra_cli_binary(home: Option<&std::path::Path>) -> Option<std::path::PathBuf> {
+    let bin_names: &[&str] = if cfg!(windows) {
+        &["hivra.cmd", "hivra.exe", "hivra"]
+    } else {
+        &["hivra"]
+    };
+
+    let mut dirs: Vec<std::path::PathBuf> = Vec::new();
+    if let Some(path_os) = std::env::var_os("PATH") {
+        dirs.extend(std::env::split_paths(&path_os));
+    }
+    if let Some(h) = home {
+        dirs.push(h.join(".local").join("bin"));
+        dirs.push(h.join(".hivra").join("bin"));
+    }
+    #[cfg(windows)]
+    {
+        if let Some(appdata) = std::env::var_os("APPDATA") {
+            dirs.push(std::path::PathBuf::from(appdata).join("npm"));
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        dirs.push(std::path::PathBuf::from("/opt/homebrew/bin"));
+        dirs.push(std::path::PathBuf::from("/usr/local/bin"));
+    }
+
+    for dir in dirs {
+        for name in bin_names {
+            let candidate = dir.join(name);
+            if is_executable_candidate(&candidate) {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+fn find_companion_in_common_paths(name: &str, home: Option<&std::path::Path>) -> Option<std::path::PathBuf> {
+    let mut dirs: Vec<std::path::PathBuf> = Vec::new();
+    if let Some(h) = home {
+        dirs.push(h.join(".local").join("bin"));
+        dirs.push(h.join(".hivra").join("bin"));
+    }
+    if let Some(path_os) = std::env::var_os("PATH") {
+        dirs.extend(std::env::split_paths(&path_os));
+    }
+    #[cfg(not(windows))]
+    {
+        dirs.push(std::path::PathBuf::from("/opt/homebrew/bin"));
+        dirs.push(std::path::PathBuf::from("/usr/local/bin"));
+    }
+    for dir in dirs {
+        let candidate = dir.join(name);
+        if is_executable_candidate(&candidate) {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn command_first_line(program: &str, args: &[&str]) -> Option<String> {
+    let out = silent_command(program).args(args).output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    text.lines().next().map(|l| l.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+fn detect_local_agents_fast(home: &std::path::Path) -> Vec<String> {
+    let mut found = Vec::new();
+    let checks: Vec<(&str, bool)> = vec![
+        ("Claude Code", home.join(".claude").exists() || home.join(".claude.json").exists()),
+        (
+            "Claude Desktop",
+            home.join("Library").join("Application Support").join("Claude").exists()
+                || home.join(".config").join("Claude").exists(),
+        ),
+        ("Codex", home.join(".codex").exists()),
+        ("Cursor", home.join(".cursor").exists()),
+        ("Windsurf", home.join(".codeium").join("windsurf").exists()),
+        ("Cline", home.join(".cline").exists()),
+        ("Zed", home.join(".config").join("zed").exists()),
+        ("Aider", home.join(".aider.conf.yml").exists()),
+        ("OpenCode", home.join(".config").join("opencode").exists()),
+        ("Gemini CLI", home.join(".gemini").exists()),
+        ("T3 Code", home.join(".t3").exists()),
+        ("Antigravity", home.join(".gemini").join("antigravity").exists()),
+    ];
+    for (name, present) in checks {
+        if present {
+            found.push(name.to_string());
+        }
+    }
+    found
+}
+
+fn is_shared_memory_enrolled_at(home: &std::path::Path) -> bool {
+    let config_dir = std::env::var_os("XDG_CONFIG_HOME")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| home.join(".config"));
+    let primary = config_dir.join("hivra").join("brain-link").join("config.json");
+    if primary.exists() {
+        return true;
+    }
+    #[cfg(windows)]
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        if std::path::PathBuf::from(appdata).join("hivra").join("brain-link").join("config.json").exists() {
+            return true;
+        }
+    }
+    false
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CliInstallStatus {
+    pub cli_installed: bool,
+    pub cli_path: Option<String>,
+    pub cli_version: Option<String>,
+    pub node_installed: bool,
+    pub node_version: Option<String>,
+    pub npm_installed: bool,
+    pub sessiond_installed: bool,
+    pub sessiond_path: Option<String>,
+    pub mesh_running: bool,
+    pub mesh_autostart_enabled: bool,
+    pub shared_memory_enrolled: bool,
+    pub detected_agents: Vec<String>,
+    pub features: FeatureFlags,
+    pub node_install_hint: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+struct CachedCliProbe {
+    cli_path: Option<String>,
+    cli_version: Option<String>,
+    node_version: Option<String>,
+    npm_installed: bool,
+    sessiond_path: Option<String>,
+}
+
+static CLI_PROBE_CACHE: OnceLock<Mutex<Option<(Instant, CachedCliProbe)>>> = OnceLock::new();
+const CLI_PROBE_CACHE_TTL: Duration = Duration::from_secs(15);
+
+pub fn invalidate_cli_probe_cache() {
+    let lock = CLI_PROBE_CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(mut guard) = lock.lock() {
+        *guard = None;
+    }
+}
+
+fn probe_cli_tools_cached(home: Option<&std::path::Path>) -> CachedCliProbe {
+    let lock = CLI_PROBE_CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = lock.lock() {
+        if let Some((at, ref cached)) = *guard {
+            if at.elapsed() < CLI_PROBE_CACHE_TTL {
+                return cached.clone();
+            }
+        }
+    }
+
+    let cli_bin = find_hivra_cli_binary(home);
+    let sessiond_name = if cfg!(windows) { "hivra-sessiond.exe" } else { "hivra-sessiond" };
+    let sessiond_bin = find_companion_in_common_paths(sessiond_name, home);
+    let cli_bin_str = cli_bin.as_ref().map(|p| p.to_string_lossy().to_string());
+    let npm_program = if cfg!(windows) { "npm.cmd" } else { "npm" };
+
+    // Run all 3 version probes in parallel so cold probe stays fast.
+    let (cli_version, node_version, npm_installed) = std::thread::scope(|s| {
+        let cli_handle = s.spawn(|| {
+            cli_bin_str
+                .as_deref()
+                .and_then(|p| command_first_line(p, &["--version"]))
+        });
+        let node_handle = s.spawn(|| command_first_line("node", &["--version"]));
+        let npm_handle = s.spawn(|| command_first_line(npm_program, &["--version"]).is_some());
+        (
+            cli_handle.join().ok().flatten(),
+            node_handle.join().ok().flatten(),
+            npm_handle.join().unwrap_or(false),
+        )
+    });
+
+    let probe = CachedCliProbe {
+        cli_path: cli_bin_str,
+        cli_version,
+        node_version,
+        npm_installed,
+        sessiond_path: sessiond_bin.map(|p| p.to_string_lossy().to_string()),
+    };
+    if let Ok(mut guard) = lock.lock() {
+        *guard = Some((Instant::now(), probe.clone()));
+    }
+    probe
+}
+
+pub fn detect_cli_install_status() -> CliInstallStatus {
+    let home = user_home_dir();
+    let tools = probe_cli_tools_cached(home.as_deref());
+    let cli_bin = tools.cli_path.clone();
+    let cli_version = tools.cli_version;
+    let node_version = tools.node_version;
+    let npm_installed = tools.npm_installed;
+    let sessiond_bin = tools.sessiond_path;
+
+    let mesh_running = resolve_local_mesh_socket_path()
+        .map(|sock| {
+            query_mesh_peers_unix(&sock).is_some()
+                || std::path::PathBuf::from(format!("{}.json", sock.to_string_lossy())).exists()
+        })
+        .unwrap_or(false);
+
+    let mesh_autostart_enabled = home
+        .as_deref()
+        .map(is_mesh_autostart_enabled_at)
+        .unwrap_or(false);
+    let shared_memory_enrolled = home
+        .as_deref()
+        .map(is_shared_memory_enrolled_at)
+        .unwrap_or(false);
+    let detected_agents = home
+        .as_deref()
+        .map(detect_local_agents_fast)
+        .unwrap_or_default();
+    let features = home
+        .as_deref()
+        .map(read_feature_flags_at)
+        .unwrap_or_default();
+
+    let node_install_hint = if node_version.is_none() || !npm_installed {
+        Some(if cfg!(target_os = "macos") {
+            "Install Node.js 20+ via https://nodejs.org or `brew install node`.".to_string()
+        } else if cfg!(windows) {
+            "Install Node.js 20+ via https://nodejs.org or `winget install OpenJS.NodeJS.LTS`.".to_string()
+        } else {
+            "Install Node.js 20+ via https://nodejs.org or your Linux package manager.".to_string()
+        })
+    } else {
+        None
+    };
+
+    CliInstallStatus {
+        cli_installed: cli_bin.is_some(),
+        cli_path: cli_bin,
+        cli_version,
+        node_installed: node_version.is_some(),
+        node_version,
+        npm_installed,
+        sessiond_installed: sessiond_bin.is_some(),
+        sessiond_path: sessiond_bin,
+        mesh_running,
+        mesh_autostart_enabled,
+        shared_memory_enrolled,
+        detected_agents,
+        features,
+        node_install_hint,
+    }
+}
+
+pub fn install_cli_shim_at(
+    bin_dir: &std::path::Path,
+    cli_entry: &std::path::Path,
+) -> Result<std::path::PathBuf, String> {
+    std::fs::create_dir_all(bin_dir).map_err(|e| e.to_string())?;
+    let entry_str = cli_entry.to_string_lossy();
+    #[cfg(windows)]
+    {
+        let shim = bin_dir.join("hivra.cmd");
+        let body = format!("@echo off\r\nnode \"{entry_str}\" %*\r\n");
+        std::fs::write(&shim, body).map_err(|e| e.to_string())?;
+        Ok(shim)
+    }
+    #[cfg(not(windows))]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let shim = bin_dir.join("hivra");
+        let body = format!("#!/bin/sh\n# Managed by Hivra CLI installer\nexec node \"{entry_str}\" \"$@\"\n");
+        std::fs::write(&shim, body).map_err(|e| e.to_string())?;
+        std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755))
+            .map_err(|e| e.to_string())?;
+        Ok(shim)
+    }
+}
+
+pub fn install_hivra_cli_one_click() -> serde_json::Value {
+    let home = user_home_dir();
+    if let Ok(local_entry) = std::env::var("HIVRA_CLI_LOCAL_BIN") {
+        let entry_path = std::path::PathBuf::from(local_entry.trim());
+        if entry_path.is_file() {
+            let bin_dir = home
+                .as_deref()
+                .map(|h| {
+                    if cfg!(windows) {
+                        h.join(".hivra").join("bin")
+                    } else {
+                        h.join(".local").join("bin")
+                    }
+                })
+                .unwrap_or_else(std::env::temp_dir);
+            return match install_cli_shim_at(&bin_dir, &entry_path) {
+                Ok(shim) => {
+                    invalidate_cli_probe_cache();
+                    serde_json::json!({
+                    "ok": true,
+                    "method": "local-shim",
+                    "message": format!("Installed Hivra CLI shim at {}", shim.display()),
+                    "shimPath": shim.to_string_lossy(),
+                    "status": detect_cli_install_status(),
+                })
+                }
+                Err(err) => serde_json::json!({
+                    "ok": false,
+                    "message": format!("Could not write CLI shim: {err}"),
+                    "status": detect_cli_install_status(),
+                }),
+            };
+        }
+    }
+
+    let before = detect_cli_install_status();
+    if !before.npm_installed {
+        return serde_json::json!({
+            "ok": false,
+            "needsNode": true,
+            "message": "Node.js / npm is required to install @hivra/cli.",
+            "installHint": before.node_install_hint,
+            "status": before,
+        });
+    }
+
+    let npm_program = if cfg!(windows) { "npm.cmd" } else { "npm" };
+    let output = silent_command(npm_program)
+        .args(["install", "-g", "@hivra/cli@latest"])
+        .output();
+
+    match output {
+        Ok(out) if out.status.success() => {
+            invalidate_cli_probe_cache();
+            let after = detect_cli_install_status();
+            serde_json::json!({
+                "ok": true,
+                "method": "npm-global",
+                "message": if let Some(ref p) = after.cli_path {
+                    format!("Installed @hivra/cli ({p}).")
+                } else {
+                    "Installed @hivra/cli globally via npm.".to_string()
+                },
+                "status": after,
+            })
+        }
+        Ok(out) => {
+            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            serde_json::json!({
+                "ok": false,
+                "message": if stderr.is_empty() {
+                    format!("npm install -g @hivra/cli exited with {}", out.status)
+                } else {
+                    stderr
+                },
+                "status": detect_cli_install_status(),
+            })
+        }
+        Err(err) => serde_json::json!({
+            "ok": false,
+            "message": format!("Failed to run npm: {err}"),
+            "status": before,
+        }),
+    }
+}
+
+pub fn run_hivra_cli_json(args: &[String]) -> Result<serde_json::Value, String> {
+    let home = user_home_dir();
+    let output = if let Some(bin) = find_hivra_cli_binary(home.as_deref()) {
+        silent_command(&bin).args(args).output()
+    } else {
+        let npx_bin = if cfg!(windows) { "npx.cmd" } else { "npx" };
+        let mut npx_args = vec!["-y".to_string(), "@hivra/cli".to_string()];
+        npx_args.extend(args.iter().cloned());
+        silent_command(npx_bin).args(&npx_args).output()
+    }
+    .map_err(|e| format!("Failed to invoke hivra CLI: {e}"))?;
+
+    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    if !output.status.success() {
+        return Err(if !stderr.is_empty() {
+            stderr
+        } else if !stdout.is_empty() {
+            stdout
+        } else {
+            format!("hivra CLI exited with status {}", output.status)
+        });
+    }
+    serde_json::from_str(&stdout)
+        .map_err(|e| format!("Invalid JSON from hivra CLI: {e}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2331,6 +3138,138 @@ mod tests {
 
         assert_eq!(discovered.len(), 1);
         assert!(elapsed < Duration::from_millis(900), "expected early exit, took {elapsed:?}");
+    }
+
+    #[test]
+    fn unified_setup_and_move_arg_builders_validate_inputs() {
+        let no_mcp = build_unified_setup_args("workspace-coop", false, true).unwrap();
+        assert!(no_mcp.contains(&"--no-mcp".to_string()));
+        assert!(no_mcp.contains(&"--accept-memory-consent".to_string()));
+        assert!(build_unified_setup_args("root-admin", true, false).is_err());
+
+        let move_args = build_agent_move_args("cloud", "delegate", Some("comp-1"), Some("/tmp/repo")).unwrap();
+        assert_eq!(move_args[0], "move");
+        assert_eq!(move_args[1], "cloud");
+        assert!(move_args.contains(&"delegate".to_string()));
+        assert!(build_agent_move_args("mars", "transfer", None, None).is_err());
+        assert!(build_agent_move_args("cloud", "transfer", Some("--evil"), None).is_err());
+
+        let send_args = build_peer_send_args("local:codex:app", "sync check").unwrap();
+        assert_eq!(send_args[0], "peer");
+        assert_eq!(send_args[1], "send");
+        assert!(build_peer_send_args("--evil", "hi").is_err());
+        assert!(build_peer_send_args("local:codex:app", "   ").is_err());
+    }
+
+    #[test]
+    fn fast_local_moves_reader_parses_and_sorts_newest_first() {
+        let dir = std::env::temp_dir().join(format!("hivra-moves-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("m1.json"),
+            r#"{"move_id":"m1","updated_at":"2026-12-04T10:00:00Z","state":"active"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("m2.json"),
+            r#"{"move_id":"m2","updated_at":"2026-12-04T12:00:00Z","state":"active"}"#,
+        )
+        .unwrap();
+        let moves = read_local_moves_from_dir(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(moves.len(), 2);
+        assert_eq!(moves[0].get("move_id").and_then(|v| v.as_str()), Some("m2"));
+    }
+
+    #[test]
+    fn feature_flags_round_trip_and_validation() {
+        let dir = std::env::temp_dir().join(format!("hivra-feat-test-{}", rand::thread_rng().gen::<u64>()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let defaults = read_feature_flags_at(&dir);
+        assert!(defaults.shared_memory);
+        assert!(defaults.agent_mesh);
+        assert!(!defaults.host_mode);
+
+        let mut updated = defaults.clone();
+        assert_eq!(set_feature_flag_in_struct(&mut updated, "mcp", false).unwrap(), "mcp-server");
+        assert_eq!(set_feature_flag_in_struct(&mut updated, "host-mode", true).unwrap(), "host-mode");
+        assert!(set_feature_flag_in_struct(&mut updated, "not-a-feature", true).is_err());
+
+        write_feature_flags_at(&dir, &updated).unwrap();
+        let reloaded = read_feature_flags_at(&dir);
+        assert!(!reloaded.mcp_server);
+        assert!(reloaded.host_mode);
+        assert!(reloaded.shared_memory);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cli_shim_installer_creates_executable_wrapper() {
+        let dir = std::env::temp_dir().join(format!("hivra-shim-test-{}", rand::thread_rng().gen::<u64>()));
+        let bin_dir = dir.join("bin");
+        let fake_entry = dir.join("hivra.mjs");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&fake_entry, "#!/usr/bin/env node\n").unwrap();
+
+        let shim = install_cli_shim_at(&bin_dir, &fake_entry).unwrap();
+        assert!(shim.exists());
+        let body = std::fs::read_to_string(&shim).unwrap();
+        assert!(body.contains("hivra.mjs"));
+        assert!(is_executable_candidate(&shim));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn feature_toggle_and_broadcast_arg_builders_validate_inputs() {
+        let en = build_feature_toggle_args("memory", true).unwrap();
+        assert_eq!(en, vec!["features", "enable", "shared-memory", "--json"]);
+        let dis = build_feature_toggle_args("peer-wake", false).unwrap();
+        assert_eq!(dis, vec!["features", "disable", "peer-wake", "--json"]);
+        assert!(build_feature_toggle_args("--evil", true).is_err());
+
+        let bc = build_peer_broadcast_args("Syncing main branch").unwrap();
+        assert_eq!(bc, vec!["peer", "broadcast", "Syncing main branch", "--json"]);
+        assert!(build_peer_broadcast_args("   ").is_err());
+    }
+
+    #[test]
+    fn cli_probe_cache_is_fast_and_invalidates_cleanly() {
+        invalidate_cli_probe_cache();
+        let _first = detect_cli_install_status();
+        let started = Instant::now();
+        let second = detect_cli_install_status();
+        assert!(
+            started.elapsed() < Duration::from_millis(50),
+            "cached detect_cli_install_status took {:?}",
+            started.elapsed()
+        );
+        assert_eq!(second.features.shared_memory, read_feature_flags_at(&user_home_dir().unwrap_or_else(std::env::temp_dir)).shared_memory);
+        invalidate_cli_probe_cache();
+    }
+
+    #[test]
+    fn mesh_autostart_and_alias_arg_builders_validate_inputs() {
+        assert_eq!(
+            build_mesh_autostart_args(true),
+            vec!["mesh", "autostart", "enable", "--json"]
+        );
+        assert_eq!(
+            build_mesh_autostart_args(false),
+            vec!["mesh", "autostart", "disable", "--json"]
+        );
+        let ok_alias = build_peer_alias_args("Reviewer", "cloud:codex:box-1").unwrap();
+        assert_eq!(
+            ok_alias,
+            vec!["peer", "alias", "set", "reviewer", "cloud:codex:box-1", "--json"]
+        );
+        assert!(build_peer_alias_args("--evil", "cloud:codex:box-1").is_err());
+        assert!(build_peer_alias_args("bad alias!", "cloud:codex:box-1").is_err());
+        assert!(build_peer_alias_args("ok", "--evil").is_err());
     }
 
     #[test]

@@ -1,8 +1,11 @@
 import { execFile, execFileSync } from "node:child_process";
 import os from "node:os";
 
-import { detectCodingAgents } from "./agent-installer.mjs";
-import { loadCliConfig, resolveCliDir } from "./config.mjs";
+import { detectCodingAgents, inspectAgentHooks } from "./agent-installer.mjs";
+import { detectCliInstallation } from "./cli-installer.mjs";
+import { loadCliConfig, loadFeatures, resolveCliDir } from "./config.mjs";
+import { getSharedMemoryLocalStatus } from "./memory-bridge.mjs";
+import { isMeshDaemonHealthy, resolveMeshSocketPath } from "./mesh-client.mjs";
 import { HubClient } from "./hub-client.mjs";
 import { detectGpuInfo, detectInstalledTools, probeLocalLlmRuntimes } from "./local-runtimes.mjs";
 import { detectMutagen, installMutagenHint } from "./project-sync.mjs";
@@ -99,6 +102,8 @@ export async function runDoctor({
 
   const runtimesPromise = probeLocalLlmRuntimes({ fetchImpl });
   const sessionHealthPromise = checkSessionDaemonHealth({ homeDir, env });
+  const meshSocket = resolveMeshSocketPath({ homeDir, env });
+  const meshHealthyPromise = isMeshDaemonHealthy({ socketPath: meshSocket, timeoutMs: 250 });
   const useAsyncSubprocesses = execImpl === execFileSync;
 
   const subnetPromise = useAsyncSubprocesses
@@ -117,8 +122,12 @@ export async function runDoctor({
   const tools = detectInstalledTools({ execImpl, env, platform });
   const policy = readAgentPolicy({ homeDir, env });
   const sessiondBin = findCompanionBinary("hivra-sessiond", { homeDir, env });
+  const features = loadFeatures(dir);
+  const cliInstall = detectCliInstallation({ homeDir, env, platform, execImpl });
+  const sharedMem = getSharedMemoryLocalStatus({});
+  const agentHooks = inspectAgentHooks({ homeDir });
 
-  const [hubAuthRes, fleetRes, runtimes, sessionHealth, subnetStatus, tailnet, mutagen] = await Promise.all([
+  const [hubAuthRes, fleetRes, runtimes, sessionHealth, subnetStatus, tailnet, mutagen, meshHealthy] = await Promise.all([
     hubAuthPromise,
     fleetPromise,
     runtimesPromise,
@@ -126,6 +135,7 @@ export async function runDoctor({
     subnetPromise,
     tailnetPromise,
     mutagenPromise,
+    meshHealthyPromise,
   ]);
 
   const checks = [];
@@ -281,6 +291,57 @@ export async function runDoctor({
       running: sessionHealth.running,
       tier: policy.tier,
       policyPath: policy.path,
+    },
+  });
+
+  // 8. Standalone CLI on PATH & feature toggles
+  const enabledFeatureCount = Object.values(features).filter(Boolean).length;
+  checks.push({
+    id: "cli-install",
+    name: "Hivra CLI installation & features",
+    status: cliInstall.cliInstalled ? "pass" : "warn",
+    detail: cliInstall.cliInstalled
+      ? `Installed at ${cliInstall.cliPath} (on PATH: ${cliInstall.onPath ? "yes" : "no"}); ${enabledFeatureCount}/${Object.keys(features).length} features enabled.`
+      : `hivra binary not found on PATH yet; ${enabledFeatureCount}/${Object.keys(features).length} features enabled.`,
+    fix: !cliInstall.cliInstalled ? "Run: hivra cli install  (or install from Hivra Desktop in 1 click)" : null,
+    meta: { cliInstall, features },
+  });
+
+  // 9. Zero-MCP Shared Memory
+  checks.push({
+    id: "shared-memory",
+    name: "Shared Memory (Zero-MCP)",
+    status: !features["shared-memory"] ? "pass" : sharedMem.enrolled ? "pass" : "warn",
+    detail: !features["shared-memory"]
+      ? "Disabled by user feature toggle."
+      : sharedMem.enrolled
+        ? `Enrolled against ${sharedMem.gatewayUrl || "Hivra Hub"}.`
+        : "Enabled, but not enrolled on this machine yet.",
+    fix: features["shared-memory"] && !sharedMem.enrolled
+      ? "Run: hivra setup --accept-memory-consent"
+      : null,
+    meta: { enabled: features["shared-memory"], ...sharedMem },
+  });
+
+  // 10. Unified Agent Mesh & passive hooks
+  checks.push({
+    id: "agent-mesh-and-hooks",
+    name: "Unified Agent Mesh & passive hooks",
+    status: !features["agent-mesh"] && !features["agent-hooks"]
+      ? "pass"
+      : meshHealthy || agentHooks.wired.length > 0
+        ? "pass"
+        : "warn",
+    detail: `Mesh: ${!features["agent-mesh"] ? "disabled" : meshHealthy ? "running" : "stopped (auto-starts on demand)"}; Hooks: ${!features["agent-hooks"] ? "disabled" : `${agentHooks.wired.length}/${agentHooks.detected.length} wired`}.`,
+    fix: features["agent-hooks"] && agentHooks.detected.length > 0 && agentHooks.wired.length === 0
+      ? "Run: hivra features enable agent-hooks"
+      : null,
+    meta: {
+      meshEnabled: features["agent-mesh"],
+      meshRunning: meshHealthy,
+      socketPath: meshSocket,
+      hooksEnabled: features["agent-hooks"],
+      hooks: agentHooks,
     },
   });
 

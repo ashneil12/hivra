@@ -10,6 +10,7 @@ import { isSameOriginMutationRequest } from "@/app/api/infrastructure/connection
 import {
   buildAgentSelfPortPrompt,
   buildExternalClientMcpSnippet,
+  EXTERNAL_CLIENT_KINDS,
   isExternalClientKind,
 } from "@/lib/agent-network/brain-port-prompt";
 import {
@@ -145,7 +146,7 @@ export async function POST(req: NextRequest) {
     }
     if (!isExternalClientKind(record.clientKind)) {
       return apiError(
-        "`clientKind` must be one of claude_desktop, cursor, windsurf, local_cli, custom_app.",
+        `\`clientKind\` must be one of ${EXTERNAL_CLIENT_KINDS.join(", ")}.`,
         400
       );
     }

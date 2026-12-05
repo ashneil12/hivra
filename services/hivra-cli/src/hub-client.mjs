@@ -737,4 +737,62 @@ export class HubClient {
     );
     return res?.data ?? res;
   }
+
+  async autoEnrollSharedMemory({ label, clientKind = "local_cli", acceptConsent = false } = {}) {
+    const url = `${this.hubUrl}/api/account/shared-memory/clients/auto-enroll`;
+    const response = await this.fetchImpl(url, {
+      method: "POST",
+      headers: {
+        ...this.authHeaders(),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ label, clientKind, acceptConsent }),
+    });
+    const text = await response.text();
+    let parsed = {};
+    try {
+      parsed = text ? JSON.parse(text) : {};
+    } catch {
+      parsed = { error: text };
+    }
+    if (response.status === 409 && parsed?.code === "consent_required") {
+      return parsed;
+    }
+    if (!response.ok) {
+      throw new Error(parsed?.error || `Shared Memory auto-enroll failed (HTTP ${response.status}).`);
+    }
+    return parsed?.data ?? parsed;
+  }
+
+  async getAccountMeshState() {
+    const res = await this.request("/api/account/shared-memory/mesh");
+    return res?.data ?? res;
+  }
+
+  async createSessionMove(payload) {
+    const res = await this.request("/api/agent-network/moves", {
+      method: "POST",
+      body: payload,
+      timeoutMs: 60_000,
+    });
+    return res?.data ?? res;
+  }
+
+  async getSessionMove(moveId) {
+    const res = await this.request(`/api/agent-network/moves/${encodeURIComponent(String(moveId))}`);
+    return res?.data ?? res;
+  }
+
+  async updateSessionMove(moveId, payload) {
+    const res = await this.request(`/api/agent-network/moves/${encodeURIComponent(String(moveId))}`, {
+      method: "PATCH",
+      body: payload,
+    });
+    return res?.data ?? res;
+  }
+
+  async listSessionMoves(limit = 20) {
+    const res = await this.request(`/api/agent-network/moves?limit=${encodeURIComponent(String(limit))}`);
+    return res?.data ?? res;
+  }
 }

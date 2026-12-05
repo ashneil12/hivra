@@ -75,6 +75,77 @@ body {
   contain: layout style paint;
 }
 
+.card.card-wide {
+  width: min(640px, 100%);
+  text-align: left;
+}
+
+.status-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0 12px;
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 500;
+  border: 1px solid var(--hg-stroke-strong);
+  background: var(--hg-fill-2);
+  color: var(--hg-fg);
+}
+
+.pill.ok {
+  border-color: color-mix(in srgb, #16a34a 45%, transparent);
+}
+
+.pill.warn {
+  border-color: color-mix(in srgb, #d97706 45%, transparent);
+}
+
+.toggle-grid {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: 12.5px;
+}
+
+.toggle-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--hg-stroke);
+  background: var(--hg-fill-2);
+}
+
+.toggle-item input[type="checkbox"] {
+  margin-top: 2px;
+}
+
+.toggle-item small {
+  display: block;
+  color: var(--hg-text-2);
+  font-size: 11.5px;
+}
+
+.section-block {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--hg-stroke);
+}
+
+.section-block h2 {
+  font-size: 15.5px;
+  margin: 0 0 6px;
+}
+
 html[data-hivra-platform="windows"] .card {
   /* Windows 11 Mica already blurs the desktop in DWM; skip redundant CSS blur. */
   background: color-mix(in srgb, var(--hg-bg) 78%, transparent);

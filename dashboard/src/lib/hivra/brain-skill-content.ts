@@ -31,6 +31,11 @@ You are connected to your owner's Hivra Shared Memory over local stdio MCP (\`hi
    - When corrected by the owner or after recovering from a repeatable mistake, submit a concise reusable rule via \`memory_propose_lesson(title, lesson, rationale, evidence_episode_ids)\`.
    - Proposals wait in the owner's Review Memory inbox for explicit approval and 1-click Undo — never attempt to alter permissions, spend limits, or approval rules.
 
+7. **Coordinate across Local & Cloud Agents (\`hivra-mem peer\`):**
+   - Run \`hivra-mem peer ls [--local|--cloud]\` to see all online \`[LOCAL]\` (owner's laptop/desktop: Claude Code, Claude Desktop, Codex, Cursor) and \`[CLOUD]\` (Hivra Cloud computer) agents, grouped by location with host/computer, repo, branch, and live task.
+   - Run \`hivra-mem peer send <peer_id_or_name> "<message>" [--local|--cloud]\` to coordinate directly with a local or cloud peer. Always check \`[LOCAL]\` vs \`[CLOUD]\` and use the exact \`peer_id\` (or \`--local\` / \`--cloud\`) when multiple agents are online; ambiguous names fail closed with the candidate list.
+   - Run \`hivra-mem peer inbox --ack\` to check unread messages from sibling agents (each envelope is tagged with the sender's \`[LOCAL]\` or \`[CLOUD]\` origin).
+
 ## Strict Security Rules
 
 - **NEVER store secrets in Shared Memory:** no API keys, credentials, passwords, signing keys, cookies, or \`.env\` values.
