@@ -3,7 +3,11 @@ import {
   claimLocalOperatorCredentials,
   loadLocalOperatorAuthRecord,
 } from "@/lib/self-host/operator-store";
+import { mkdtempSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { SELF_HOST_SESSION_COOKIE } from "@/lib/self-host/config";
+import { ensureSetupCode, readCurrentSetupCode } from "@/lib/self-host/setup-code";
 
 jest.mock("@/lib/self-host/operator-store", () => ({
   loadLocalOperatorAuthRecord: jest.fn(),
@@ -11,8 +15,8 @@ jest.mock("@/lib/self-host/operator-store", () => ({
 }));
 
 jest.mock("@/lib/rate-limit", () => ({
-  enforceRateLimit: jest.fn(() => ({ success: true, remaining: 4, reset: Date.now() + 60_000 })),
-  getIP: jest.fn(() => "127.0.0.1"),
+  reserveFailureBudget: jest.fn(() => ({ success: true, remaining: 4, reset: Date.now() + 60_000 })),
+  resetFailureBudget: jest.fn(),
 }));
 
 describe("/api/self-host/auth/setup", () => {
@@ -45,7 +49,7 @@ describe("/api/self-host/auth/setup", () => {
     const body = await response.json();
 
     expect(response.status).toBe(200);
-    expect(body).toEqual({ needsSetup: true, source: "unconfigured" });
+    expect(body).toEqual({ needsSetup: true, source: "unconfigured", setupCodeRequired: false });
     expect(response.headers.get("cache-control")).toBe("no-store");
   });
 
@@ -61,7 +65,7 @@ describe("/api/self-host/auth/setup", () => {
     const body = await response.json();
 
     expect(response.status).toBe(200);
-    expect(body).toEqual({ needsSetup: false, source: "database" });
+    expect(body).toEqual({ needsSetup: false, source: "database", setupCodeRequired: false });
     expect(JSON.stringify(body)).not.toContain("admin@example.com");
     expect(JSON.stringify(body)).not.toContain("scrypt$");
   });
@@ -175,5 +179,66 @@ describe("/api/self-host/auth/setup", () => {
     expect(setCookie).toContain(`${SELF_HOST_SESSION_COOKIE}=`);
     expect(setCookie.toLowerCase()).toContain("httponly");
     expect(setCookie.toLowerCase()).toContain("samesite=strict");
+  });
+
+  it("POST enforces setupCode when HIVRA_SETUP_CODE_REQUIRED=1 and clears it on success", async () => {
+    const tmpDir = mkdtempSync(path.join(os.tmpdir(), "hivra-route-setup-code-"));
+    try {
+      process.env.HIVRA_DATA_DIR = tmpDir;
+      process.env.HIVRA_SETUP_CODE_REQUIRED = "1";
+      process.env.ENCRYPTION_KEY = "hivra-test-encryption-key-for-route-tests-64-chars-value";
+      const code = await ensureSetupCode();
+
+      mockedLoad.mockResolvedValue({
+        source: "unconfigured",
+        email: null,
+        name: null,
+        passwordHash: null,
+      });
+      mockedClaim.mockResolvedValue({ claimed: true, reason: "claimed" });
+
+      const getRes = await GET();
+      expect(await getRes.json()).toEqual({
+        needsSetup: true,
+        source: "unconfigured",
+        setupCodeRequired: true,
+      });
+
+      const badReq = new Request("http://127.0.0.1:3000/api/self-host/auth/setup", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin: "http://127.0.0.1:3000",
+        },
+        body: JSON.stringify({
+          name: "Home Operator",
+          email: "operator@example.com",
+          password: "super-secure-passphrase-123",
+          setupCode: "WRONG-CODE-1234",
+        }),
+      });
+      const badRes = await POST(badReq);
+      expect(badRes.status).toBe(403);
+      expect(mockedClaim).not.toHaveBeenCalled();
+
+      const goodReq = new Request("http://127.0.0.1:3000/api/self-host/auth/setup", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin: "http://127.0.0.1:3000",
+        },
+        body: JSON.stringify({
+          name: "Home Operator",
+          email: "operator@example.com",
+          password: "super-secure-passphrase-123",
+          setupCode: code,
+        }),
+      });
+      const goodRes = await POST(goodReq);
+      expect(goodRes.status).toBe(201);
+      expect(await readCurrentSetupCode()).toBeNull();
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

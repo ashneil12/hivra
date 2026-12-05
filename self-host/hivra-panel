@@ -1,0 +1,236 @@
+#!/usr/bin/env bash
+# Day-to-day management CLI for a self-hosted Hivra installation.
+#
+#   hivra-panel status                 Show running services
+#   hivra-panel logs [service]         Follow container logs
+#   hivra-panel setup-code             Print pending first-run setup code
+#   hivra-panel backup [--quiet]       Back up Postgres, /data, and .env
+#   hivra-panel restore <stamp|path>   Restore a backup snapshot
+#   hivra-panel upgrade [version]      Backup, pull image, refresh compose, restart
+#   hivra-panel domain <fqdn>          Move installation to a custom domain
+#   hivra-panel nightly                Sync cron schedule and run quiet backup
+#   hivra-panel updater                Claim and apply any in-UI update request
+#   hivra-panel schedule               Write /etc/cron.d/hivra-panel from settings
+#   hivra-panel restart | stop | start Control stack lifecycle
+set -euo pipefail
+
+DIR="${HIVRA_DIR:-$HOME/.hivra}"
+if [ ! -f "$DIR/docker-compose.yml" ] && [ -f "/opt/hivra/docker-compose.yml" ]; then
+  DIR="/opt/hivra"
+fi
+CRON="/etc/cron.d/hivra-panel"
+SELF_BIN="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
+
+say() { printf '%s\n' "$*"; }
+fail() { printf 'hivra-panel: %s\n' "$*" >&2; exit 1; }
+
+case "${1:-}" in
+  help|-h|--help)
+    sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
+    exit 0
+    ;;
+esac
+
+[ -f "$DIR/docker-compose.yml" ] || fail "No Hivra self-host install found in $DIR (set HIVRA_DIR if installed elsewhere)."
+cd "$DIR"
+
+compose() {
+  local args=(-f "$DIR/docker-compose.yml")
+  if grep -qE '^CLOUDFLARE_TUNNEL_TOKEN=.+' .env 2>/dev/null && [ -f "$DIR/docker-compose.tunnel.yml" ]; then
+    args+=(-f "$DIR/docker-compose.tunnel.yml")
+  elif grep -qE '^HIVRA_DOMAIN=.+' .env 2>/dev/null && [ -f "$DIR/docker-compose.https.yml" ]; then
+    args+=(-f "$DIR/docker-compose.https.yml")
+  fi
+  docker compose "${args[@]}" --env-file "$DIR/.env" "$@"
+}
+
+current_image() {
+  local val
+  val="$(grep -E '^HIVRA_IMAGE=' .env 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d '\r' || true)"
+  printf '%s' "${val:-ghcr.io/ashneil12/hivra:latest}"
+}
+
+image_repo_without_tag() {
+  local ref="$1" last_slash last_colon
+  ref="${ref%%@*}"
+  last_slash="${ref##*/}"
+  if [[ "$last_slash" == *:* ]]; then
+    printf '%s' "${ref%:*}"
+  else
+    printf '%s' "$ref"
+  fi
+}
+
+set_env() {
+  local key="$1" value="$2" tmp
+  [[ "$value" != *$'\n'* && "$value" != *$'\r'* ]] || return 1
+  tmp=".env.tmp.$$"
+  if grep -qE "^${key}=" .env 2>/dev/null; then
+    awk -v k="$key" -v v="$value" 'BEGIN{FS=OFS="="} $1==k{$0=k"="v} {print}' .env > "$tmp"
+  else
+    cp .env "$tmp"
+    printf '%s=%s\n' "$key" "$value" >> "$tmp"
+  fi
+  chmod 600 "$tmp"
+  mv "$tmp" .env
+}
+
+wait_healthy() {
+  local tries=0
+  until compose exec -T hivra curl -fsS http://127.0.0.1:3000/api/self-host/health >/dev/null 2>&1; do
+    tries=$((tries + 1))
+    if [ "$tries" -ge 60 ]; then
+      printf 'hivra-panel: Hivra did not become healthy within 120s. Check: hivra-panel logs hivra\n' >&2
+      return 1
+    fi
+    sleep 2
+  done
+}
+
+backup_schedule() {
+  compose exec -T hivra node /app/self-host/scripts/panel-update-worker.mjs backup-schedule 2>/dev/null | tr -d '\r' | tail -n 1 || true
+}
+
+backup() {
+  local quiet="${1:-}" stamp target keep="${HIVRA_BACKUP_KEEP:-14}" sched
+  sched="$(backup_schedule)"
+  if [ -n "$sched" ]; then
+    keep="${sched##* }"
+  fi
+  stamp="$(date -u +%Y%m%d-%H%M%S)"
+  target="$DIR/backups/$stamp"
+  mkdir -p "$target"
+  chmod 700 "$DIR/backups" "$target"
+  [ -n "$quiet" ] || say "Backing up Hivra to $target..."
+  compose exec -T postgres sh -c 'pg_dump -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-hivra}" --format=custom' > "$target/database.dump"
+  compose exec -T hivra tar czf - -C /data . > "$target/data.tar.gz"
+  cp .env "$target/env"
+  chmod 600 "$target"/*
+  if [[ "$keep" =~ ^[1-9][0-9]*$ ]]; then
+    ls -1d "$DIR"/backups/*/ 2>/dev/null | sort -r | tail -n +"$((keep + 1))" | while read -r old; do
+      rm -rf "$old"
+    done
+  fi
+  [ -n "$quiet" ] || say "Backup complete: $target"
+}
+
+restore() {
+  local source="${1:-}"
+  [ -n "$source" ] || fail "Usage: hivra-panel restore <timestamp|backup-dir>"
+  [ -d "$source" ] || source="$DIR/backups/$source"
+  [ -f "$source/database.dump" ] && [ -f "$source/data.tar.gz" ] || fail "Invalid backup directory: $source"
+  say "Restoring $source replaces the current database and /data volume."
+  if [ -t 0 ]; then
+    read -r -p "Type restore to continue: " answer
+    [ "$answer" = "restore" ] || fail "Restore cancelled."
+  fi
+  compose stop hivra postgrest
+  compose up -d postgres
+  compose exec -T postgres sh -c 'pg_restore -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-hivra}" --clean --if-exists --no-owner' < "$source/database.dump"
+  compose run --rm --no-deps -T --entrypoint sh hivra -c 'tar xzf - -C /data' < "$source/data.tar.gz"
+  compose up -d
+  wait_healthy || fail "Restored stack failed health check."
+  say "Restore complete."
+}
+
+schedule() {
+  [ -d /etc/cron.d ] && [ -w /etc/cron.d ] || return 0
+  local sched minute hour weekday keep
+  sched="$(backup_schedule)"
+  [ -n "$sched" ] || sched="17 3 * 14"
+  read -r minute hour weekday keep <<< "$sched"
+  cat > "$CRON.new" <<EOF
+HIVRA_DIR=$DIR
+HIVRA_BACKUP_KEEP=$keep
+$minute $hour * * $weekday root $SELF_BIN nightly >> /var/log/hivra-panel-nightly.log 2>&1
+* * * * * root $SELF_BIN updater >> /var/log/hivra-panel-update.log 2>&1
+EOF
+  chmod 644 "$CRON.new"
+  if [ -f "$CRON" ] && cmp -s "$CRON.new" "$CRON"; then
+    rm -f "$CRON.new"
+  else
+    mv "$CRON.new" "$CRON"
+  fi
+}
+
+upgrade() {
+  local version="${1:-}" current img_base
+  current="$(current_image)"
+  if [ -n "$version" ]; then
+    [[ "$version" =~ ^[0-9A-Za-z._-]{1,64}$ ]] || { printf 'hivra-panel: Invalid version tag: %s\n' "$version" >&2; return 1; }
+    img_base="$(image_repo_without_tag "$current")"
+    set_env HIVRA_IMAGE "${img_base}:${version}" || return 1
+    set_env HIVRA_PANEL_VERSION "$version" || return 1
+  fi
+  say "Backing up before upgrade..."
+  backup quiet || return 1
+  say "Pulling $(current_image)..."
+  compose pull || return 1
+  compose up -d --remove-orphans || return 1
+  wait_healthy || return 1
+  schedule || true
+  say "Upgraded to $(current_image)."
+}
+
+updater() {
+  local claim id version previous rc=0
+  if command -v flock >/dev/null 2>&1; then
+    exec 9>"$DIR/.updater.lock"
+    flock -n 9 || return 0
+  fi
+  compose exec -T hivra node -e 'const fs=require("node:fs");fs.mkdirSync("/var/lib/hivra",{recursive:true});fs.writeFileSync("/var/lib/hivra/scheduler-heartbeat.json.tmp",JSON.stringify({lastBeatAt:new Date().toISOString()}));fs.renameSync("/var/lib/hivra/scheduler-heartbeat.json.tmp","/var/lib/hivra/scheduler-heartbeat.json");' >/dev/null 2>&1 || true
+  claim="$(compose exec -T hivra node /app/self-host/scripts/panel-update-worker.mjs claim 2>/dev/null | tr -d '\r' | tail -n 1 || true)"
+  if [ -z "$claim" ]; then
+    return 0
+  fi
+  id="${claim%% *}"
+  version="${claim#* }"
+  previous="$(current_image)"
+  set +e
+  ( set -euo pipefail; upgrade "$version" )
+  rc=$?
+  set -e
+  if [ "$rc" -eq 0 ]; then
+    compose exec -T hivra node /app/self-host/scripts/panel-update-worker.mjs finish "$id" succeeded || true
+  else
+    set_env HIVRA_IMAGE "$previous" || true
+    compose up -d --remove-orphans >/dev/null 2>&1 || true
+    wait_healthy >/dev/null 2>&1 || true
+    compose exec -T hivra node /app/self-host/scripts/panel-update-worker.mjs finish "$id" failed "Upgrade failed; reverted to $previous." || true
+    return 1
+  fi
+}
+
+domain() {
+  local fqdn="${1:-}"
+  fqdn="$(printf '%s' "$fqdn" | tr '[:upper:]' '[:lower:]' | sed -E -e 's#^https?://##' -e 's#/.*$##' -e 's#:[0-9]*$##')"
+  [[ "$fqdn" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] || fail "Usage: hivra-panel domain <fqdn>"
+  set_env HIVRA_DOMAIN "$fqdn"
+  if ! grep -qE '^CLOUDFLARE_TUNNEL_TOKEN=.+' .env 2>/dev/null; then
+    set_env HIVRA_CADDY_ADDRESS "$fqdn"
+  fi
+  set_env NEXT_PUBLIC_APP_URL "https://$fqdn"
+  set_env NEXT_PUBLIC_SITE_URL "https://$fqdn"
+  compose up -d --remove-orphans
+  wait_healthy || fail "Hivra failed health check after domain change."
+  say "Hivra is now configured for https://$fqdn"
+}
+
+cmd="${1:-status}"
+shift || true
+case "$cmd" in
+  status) compose ps ;;
+  logs) compose logs -f --tail=200 "$@" ;;
+  setup-code) compose exec -T hivra node /app/self-host/scripts/setup-code.mjs show ;;
+  backup) backup "${1:-}" ;;
+  restore) restore "${1:-}" ;;
+  upgrade) upgrade "${1:-}" || exit 1 ;;
+  domain) domain "${1:-}" ;;
+  nightly) schedule || true; backup quiet ;;
+  updater) updater ;;
+  schedule) schedule ;;
+  restart) compose restart ;;
+  stop) compose stop ;;
+  start) compose up -d ;;
+  *) fail "Unknown command: $cmd (run hivra-panel help)" ;;
+esac

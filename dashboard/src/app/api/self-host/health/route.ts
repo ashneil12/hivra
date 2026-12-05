@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { isLocalAuthMode, SELF_HOST_USER_ID } from "@/lib/self-host/config";
+import { readSchedulerHeartbeat } from "@/lib/self-host/scheduler-heartbeat";
 import { supabaseAdmin } from "@/lib/supabase";
 
 export const runtime = "nodejs";
@@ -13,6 +14,7 @@ export async function GET() {
 
   const startedAt = Date.now();
   const timestamp = new Date(startedAt).toISOString();
+  const scheduler = readSchedulerHeartbeat({ nowMs: startedAt });
 
   if (!supabaseAdmin) {
     return NextResponse.json(
@@ -21,6 +23,7 @@ export async function GET() {
         mode: "self-host",
         db: { status: "down", latency_ms: 0 },
         setup: { needsSetup: null },
+        scheduler,
         timestamp,
       },
       { status: 503, headers: { "Cache-Control": "no-store" } },
@@ -43,6 +46,7 @@ export async function GET() {
           mode: "self-host",
           db: { status: "down", latency_ms: latencyMs },
           setup: { needsSetup: null },
+          scheduler,
           timestamp: new Date().toISOString(),
         },
         { status: 503, headers: { "Cache-Control": "no-store" } },
@@ -58,6 +62,7 @@ export async function GET() {
         mode: "self-host",
         db: { status: "up", latency_ms: latencyMs },
         setup: { needsSetup: !hasEnvHash && !hasDbHash },
+        scheduler,
         timestamp: new Date().toISOString(),
       },
       { status: 200, headers: { "Cache-Control": "no-store" } },
@@ -69,6 +74,7 @@ export async function GET() {
         mode: "self-host",
         db: { status: "down", latency_ms: Date.now() - startedAt },
         setup: { needsSetup: null },
+        scheduler,
         timestamp: new Date().toISOString(),
       },
       { status: 503, headers: { "Cache-Control": "no-store" } },

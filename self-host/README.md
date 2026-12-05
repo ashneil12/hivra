@@ -1,0 +1,53 @@
+# Self-Hosting Hivra
+
+Run the open-source Hivra control plane on your own Linux server (or locally with Docker).
+
+## Quick Install
+
+```bash
+# 1. Read-only preflight check
+curl -fsSL https://raw.githubusercontent.com/ashneil12/hivra/main/self-host/install.sh | bash -s -- --check
+
+# 2. Install on a VPS with your own domain (automatic Caddy HTTPS)
+curl -fsSL https://raw.githubusercontent.com/ashneil12/hivra/main/self-host/install.sh | bash -s -- --domain panel.example.com
+
+# Zero-domain HTTPS (automatic sslip.io + Caddy)
+curl -fsSL https://raw.githubusercontent.com/ashneil12/hivra/main/self-host/install.sh | bash -s -- --auto-https
+
+# Behind Cloudflare Tunnel (no ports 80/443 required)
+curl -fsSL https://raw.githubusercontent.com/ashneil12/hivra/main/self-host/install.sh | bash -s -- --tunnel-token <TOKEN>
+
+# Local Docker preview on 127.0.0.1:3000
+curl -fsSL https://raw.githubusercontent.com/ashneil12/hivra/main/self-host/install.sh | bash -s -- --local
+```
+
+On public installs, the container prints a one-time **Terminal Setup Code** (`setup-code.json`) required to create the first operator account so an exposed panel cannot be claimed by someone else.
+
+## Day-2 Operations (`hivra-panel`)
+
+```bash
+hivra-panel status              # container health & current image
+hivra-panel logs                # tail control-plane logs
+hivra-panel backup [file.sql.gz]# compressed Postgres backup
+hivra-panel restore <file>      # restore Postgres backup
+hivra-panel upgrade [tag]       # pull & roll forward with healthcheck + auto-rollback
+hivra-panel rollback            # revert to previous image
+hivra-panel domain <fqdn>       # update Caddy domain
+hivra-panel schedule            # install systemd timer / cron for background updates & heartbeat
+```
+
+## Ops & Security Center, APIs & MCP
+
+- **Ops & Security Center UI:** `/dashboard/infrastructure/ops-center` — held high-risk command approvals, 15-minute Console Lock, time-boxed JIT SSH grants, Diagnose & Propose Fix, OpenBao external vaults, Daemon mTLS certificates, fleet policies, spend circuit breakers, S3 backup probe, and 1-click redacted Support Bundle download (`/api/self-host/support-bundle`).
+- **OpenAPI 3.1 Spec & REST Tools:** `/api/v1/openapi.json` and `/api/v1/tools/<slug>` (auto-derived from the unified Hub tool catalog).
+- **Accountless Install MCP:** `POST /api/mcp/install` (`/.well-known/mcp/server-card.json`).
+- **Remote Hub MCP (OAuth 2.1 + PKCE):** `POST /api/mcp/hub` (`/.well-known/oauth-protected-resource`).
+
+## `@hivra/cli` Portability & Safety Commands
+
+```bash
+npx @hivra/cli@latest doctor --bundle          # redacted diagnostic ZIP bundle
+npx @hivra/cli@latest export ./workspace       # portable SHA-256 verified bundle (excludes .env/keys)
+npx @hivra/cli@latest import ./agent-bundle.zip --dir ./restored
+npx @hivra/cli@latest egress-proxy --port 8118 # local HTTP/CONNECT domain allowlist proxy
+```

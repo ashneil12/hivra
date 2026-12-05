@@ -77,6 +77,8 @@ export function ensureSelfHostEnvFile({
   port,
   domain,
   image,
+  tunnelToken = "",
+  setupCodeRequired = "",
 } = {}) {
   if (!envFile) {
     throw new Error("An --env-file path is required.");
@@ -134,15 +136,26 @@ export function ensureSelfHostEnvFile({
     ? `https://${normalizedDomain}`
     : `http://127.0.0.1:${normalizedPort}`;
 
+  const effectiveTunnelToken = String(tunnelToken || existing.CLOUDFLARE_TUNNEL_TOKEN || "").trim();
+  if (/[\r\n]/.test(effectiveTunnelToken) || /[\r\n]/.test(normalizedDomain) || /[\r\n]/.test(String(image))) {
+    throw new Error("Environment values must not contain newline characters.");
+  }
+  const effectiveSetupCodeRequired =
+    String(setupCodeRequired || "").trim() ||
+    existing.HIVRA_SETUP_CODE_REQUIRED ||
+    (normalizedDomain || effectiveTunnelToken ? "1" : "0");
+
   const merged = {
     ...existing,
     HIVRA_IMAGE: effectiveImage,
     HIVRA_PORT: String(normalizedPort),
     HIVRA_BIND_HOST: existing.HIVRA_BIND_HOST || "127.0.0.1",
     HIVRA_DOMAIN: normalizedDomain,
-    HIVRA_CADDY_ADDRESS: normalizedDomain || ":80",
+    HIVRA_CADDY_ADDRESS: effectiveTunnelToken ? ":80" : (normalizedDomain || ":80"),
     NEXT_PUBLIC_APP_URL: appUrl,
     NEXT_PUBLIC_SITE_URL: appUrl,
+    HIVRA_SETUP_CODE_REQUIRED: effectiveSetupCodeRequired,
+    ...(effectiveTunnelToken ? { CLOUDFLARE_TUNNEL_TOKEN: effectiveTunnelToken } : {}),
     POSTGRES_USER: existing.POSTGRES_USER || "postgres",
     POSTGRES_DB: existing.POSTGRES_DB || "hivra",
     POSTGRES_PASSWORD: postgresPassword,
@@ -179,10 +192,25 @@ function parseCliArgs(argv) {
     const arg = argv[i];
     if (arg === "--json") {
       options.json = true;
-    } else if (arg === "--out" || arg === "--env-file" || arg === "--port" || arg === "--domain" || arg === "--image") {
+    } else if (
+      arg === "--out" ||
+      arg === "--env-file" ||
+      arg === "--port" ||
+      arg === "--domain" ||
+      arg === "--image" ||
+      arg === "--tunnel-token" ||
+      arg === "--setup-code-required"
+    ) {
       const value = argv[i + 1];
       if (!value) throw new Error(`Missing value for ${arg}`);
-      const key = arg === "--out" || arg === "--env-file" ? "envFile" : arg.slice(2);
+      const key =
+        arg === "--out" || arg === "--env-file"
+          ? "envFile"
+          : arg === "--tunnel-token"
+            ? "tunnelToken"
+            : arg === "--setup-code-required"
+              ? "setupCodeRequired"
+              : arg.slice(2);
       options[key] = value;
       i += 1;
     } else {

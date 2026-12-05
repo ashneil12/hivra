@@ -1,7 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { runDoctor } from "./doctor.mjs";
+import { runDoctor, writeDoctorSupportBundle } from "./doctor.mjs";
+import { createEgressAllowlistProxy, DEFAULT_AGENT_EGRESS_ALLOWLIST } from "./egress-proxy.mjs";
+import { exportAgentBundle, importAgentBundle } from "./portable-bundle.mjs";
 import { detectTailnetStatus } from "./tailnet.mjs";
 import {
   defaultMcpServerEntry,
@@ -253,6 +255,11 @@ function helpText() {
     "  hivra agents uninstall [--agent <id>] [--config <path>] [--dry-run] [--json]",
     "",
     "Cloud sandboxes, home laptops & Fleet OS:",
+    "  hivra status [--json]",
+    "  hivra doctor [--bundle [path]] [--json]",
+    "  hivra export <workspace-dir> [--out <bundle.zip>] [--name <name>] [--json]",
+    "  hivra import <bundle.zip> [--dir <target-dir>] [--json]",
+    "  hivra egress-proxy [--port <port>] [--allow <csv-domains>] [--connect-ports <csv>] [--json]",
     "  hivra discover [--timeout <ms>] [--json]",
     "  hivra host enable [--name <name>] [--lid-closed] [--hub <url> --claim-token <hvc_...>] [--dry-run] [--json]   (alias: hivra join)",
     "  hivra host disable [--restore-power] [--dry-run] [--json]",
@@ -1759,6 +1766,11 @@ export async function runCli(
 
   if (cmd === "doctor") {
     const report = await runDoctor({ cliDir: stateDir, homeDir, fetchImpl });
+    if (flags.bundle) {
+      const bundlePath = typeof flags.bundle === "string" ? flags.bundle : undefined;
+      const bundle = writeDoctorSupportBundle(report, { outputPath: bundlePath, cliDir: stateDir });
+      report.bundle = bundle;
+    }
     if (json) {
       emit(report, { json: true, stdout });
     } else {
@@ -1767,6 +1779,9 @@ export async function runCli(
         const icon = c.status === "pass" ? "[PASS]" : c.status === "warn" ? "[WARN]" : "[FAIL]";
         stdout.write(`${icon} ${c.name}: ${c.detail}\n`);
         if (c.fix) stdout.write(`       Fix: ${c.fix}\n`);
+      }
+      if (report.bundle) {
+        stdout.write(`Bundle: ${report.bundle.path} (${report.bundle.bytes} bytes)\n`);
       }
     }
     return report.ok ? 0 : 1;
@@ -2196,6 +2211,66 @@ export async function runCli(
       return 0;
     }
     throw new Error("Usage: hivra computers <list|launch|inspect|start|stop|resize|delete>");
+  }
+
+  if (cmd === "export") {
+    const workspaceDir = positionals[1];
+    if (!workspaceDir) throw new Error("Usage: hivra export <workspace-dir> [--out <bundle.zip>] [--name <name>] [--json]");
+    const outPath = typeof flags.out === "string" ? flags.out : undefined;
+    const name = typeof flags.name === "string" ? flags.name : path.basename(path.resolve(workspaceDir));
+    const res = exportAgentBundle({ workspaceDir, outputPath: outPath, name });
+    if (json) {
+      emit(res, { json: true, stdout });
+    } else {
+      stdout.write(`Exported ${res.fileCount} file(s) to ${res.path} (${res.bytes} bytes)\n`);
+    }
+    return 0;
+  }
+
+  if (cmd === "import") {
+    const bundlePath = positionals[1];
+    if (!bundlePath) throw new Error("Usage: hivra import <bundle.zip> [--dir <target-dir>] [--json]");
+    const targetDir = typeof flags.dir === "string" ? flags.dir : process.cwd();
+    const res = importAgentBundle({ bundlePath, targetDir });
+    if (json) {
+      emit(res, { json: true, stdout });
+    } else {
+      stdout.write(`Imported ${res.importedFiles.length} file(s) into ${res.targetDir}\n`);
+    }
+    return 0;
+  }
+
+  if (cmd === "egress-proxy") {
+    const port = flags.port !== undefined ? Number(flags.port) : 8118;
+    const allowedDomains =
+      typeof flags.allow === "string" && flags.allow.trim()
+        ? flags.allow.split(",").map((s) => s.trim()).filter(Boolean)
+        : DEFAULT_AGENT_EGRESS_ALLOWLIST;
+    const allowedConnectPorts =
+      typeof flags["connect-ports"] === "string" && flags["connect-ports"].trim()
+        ? flags["connect-ports"].split(",").map((s) => Number(s.trim())).filter((n) => Number.isInteger(n) && n >= 1 && n <= 65535)
+        : [443];
+    const proxy = createEgressAllowlistProxy({
+      allowedDomains,
+      allowedConnectPorts,
+      onEvent: (ev) => {
+        if (!ev.allowed) {
+          stderr.write(`[egress-proxy] DENIED ${ev.method} ${ev.host}:${ev.port} (${ev.reason})\n`);
+        }
+      },
+    });
+    const addr = await proxy.listen(port, "127.0.0.1");
+    if (json) {
+      emit({ listening: `http://${addr.host}:${addr.port}`, allowedDomains, allowedConnectPorts }, { json: true, stdout });
+    } else {
+      stdout.write(`Hivra Egress Allowlist Proxy listening on http://${addr.host}:${addr.port} (${allowedDomains.length} allowed domains)\n`);
+    }
+    await new Promise((resolve) => {
+      const shutdown = () => { void proxy.close().then(resolve); };
+      process.once("SIGINT", shutdown);
+      process.once("SIGTERM", shutdown);
+    });
+    return 0;
   }
 
   if (cmd === "mcp") {

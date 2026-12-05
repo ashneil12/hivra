@@ -4,6 +4,7 @@ import dgram from "node:dgram";
 import os from "node:os";
 import { detectGpuInfo, detectInstalledTools, probeLocalLlmRuntimes } from "./local-runtimes.mjs";
 import { listMountedNasSharesAsync } from "./nas-storage.mjs";
+import { detectPowerState } from "./power-policy.mjs";
 import { detectTailnetStatusAsync } from "./tailnet.mjs";
 
 export const HIVRA_LAN_PROTOCOL = "hivra-lan-v1";
@@ -87,6 +88,7 @@ export async function collectLocalCapabilitiesAsync({
     detectTailnetStatusAsync(),
     listMountedNasSharesAsync(),
   ]);
+  const powerState = detectPowerState();
   const tailnet = tailnetRaw.active
     ? {
         active: true,
@@ -100,6 +102,7 @@ export async function collectLocalCapabilitiesAsync({
     ...(localLlmRuntimes.length > 0 ? { localLlmRuntimes } : {}),
     ...(tailnet ? { tailnet } : {}),
     ...(nasMounts.length > 0 ? { nasMounts } : {}),
+    ...(powerState.onAcPower !== null || powerState.batteryPercent !== null ? { powerState } : {}),
   };
 }
 

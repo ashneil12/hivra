@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { resolveCliDir } from "./config.mjs";
@@ -161,4 +161,55 @@ export function restorePowerPolicy({ platform = process.platform, cliDir, dryRun
   }
 
   return { restored: true, dryRun: false, commands: plan.restoreCommands };
+}
+
+
+export function detectPowerState({
+  platform = process.platform,
+  execImpl = execFileSync,
+  linuxPowerSupplyDir = "/sys/class/power_supply",
+} = {}) {
+  try {
+    if (platform === "darwin") {
+      const out = String(execImpl("pmset", ["-g", "batt"], { encoding: "utf8", timeout: 3000 }) || "");
+      const onAcPower = /'AC Power'/i.test(out) ? true : /'Battery Power'/i.test(out) ? false : null;
+      const pctMatch = /(\d{1,3})%/.exec(out);
+      const batteryPercent = pctMatch ? Math.min(100, Math.max(0, Number.parseInt(pctMatch[1], 10))) : null;
+      return { onAcPower, batteryPercent };
+    }
+    if (platform === "linux") {
+      if (!existsSync(linuxPowerSupplyDir)) return { onAcPower: null, batteryPercent: null };
+      let onAcPower = null;
+      let batteryPercent = null;
+      for (const entry of readdirSync(linuxPowerSupplyDir)) {
+        const entryDir = path.join(linuxPowerSupplyDir, entry);
+        const typePath = path.join(entryDir, "type");
+        const supplyType = existsSync(typePath) ? readFileSync(typePath, "utf8").trim().toLowerCase() : "";
+        const isMains = supplyType === "mains" || /^(?:ac|acad|adp|ucsi)/i.test(entry);
+        const isBattery = supplyType === "battery" || /^(?:bat|cmb)/i.test(entry);
+
+        if (isMains) {
+          const onlinePath = path.join(entryDir, "online");
+          if (existsSync(onlinePath)) {
+            const onlineVal = readFileSync(onlinePath, "utf8").trim();
+            if (onlineVal === "1") onAcPower = true;
+            else if (onlineVal === "0" && onAcPower === null) onAcPower = false;
+          }
+        }
+        if (isBattery && batteryPercent === null) {
+          const capPath = path.join(entryDir, "capacity");
+          if (existsSync(capPath)) {
+            const parsed = Number.parseInt(readFileSync(capPath, "utf8").trim(), 10);
+            if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 100) {
+              batteryPercent = parsed;
+            }
+          }
+        }
+      }
+      return { onAcPower, batteryPercent };
+    }
+  } catch {
+    return { onAcPower: null, batteryPercent: null };
+  }
+  return { onAcPower: null, batteryPercent: null };
 }

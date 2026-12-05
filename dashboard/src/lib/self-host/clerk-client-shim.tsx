@@ -146,6 +146,8 @@ function safeRedirect(value: unknown, fallback: string): string {
 
 function LocalOperatorSignIn(props: Record<string, unknown>) {
   const [mode, setMode] = useState<"signin" | "setup">("signin");
+  const [setupCodeRequired, setSetupCodeRequired] = useState(false);
+  const [setupCode, setSetupCode] = useState("");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -161,6 +163,7 @@ function LocalOperatorSignIn(props: Record<string, unknown>) {
         const body = await response.json().catch(() => ({}));
         if (!cancelled && body?.needsSetup === true) {
           setMode("setup");
+          setSetupCodeRequired(body?.setupCodeRequired === true);
         }
       })
       .catch(() => undefined);
@@ -187,7 +190,10 @@ function LocalOperatorSignIn(props: Record<string, unknown>) {
     setSubmitting(true);
     try {
       const endpoint = mode === "setup" ? "/api/self-host/auth/setup" : "/api/self-host/auth/login";
-      const payload = mode === "setup" ? { name, email, password } : { email, password };
+      const payload =
+        mode === "setup"
+          ? { name, email, password, ...(setupCodeRequired ? { setupCode } : {}) }
+          : { email, password };
       const response = await fetch(endpoint, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -197,6 +203,9 @@ function LocalOperatorSignIn(props: Record<string, unknown>) {
       if (!response.ok) {
         if (mode === "signin" && body?.needsSetup === true) {
           setMode("setup");
+          if (typeof body?.setupCodeRequired === "boolean") {
+            setSetupCodeRequired(body.setupCodeRequired);
+          }
           setError("Create your local operator account to finish setup.");
           return;
         }
@@ -238,6 +247,27 @@ function LocalOperatorSignIn(props: Record<string, unknown>) {
           ? "Set up the single operator account for this self-hosted installation. Credentials are hashed and stored only on this server."
           : "Use the local operator created during setup. This is not a Hivra Cloud account, and the credentials stay on this installation."}
       </p>
+      {mode === "setup" && setupCodeRequired ? (
+        <>
+          <label className="mono" htmlFor="hivra-local-setup-code" style={{ display: "block", fontSize: 9, letterSpacing: "0.14em", textTransform: "uppercase", marginBottom: 7 }}>
+            Setup code
+          </label>
+          <input
+            id="hivra-local-setup-code"
+            name="setupCode"
+            type="text"
+            autoComplete="one-time-code"
+            placeholder="XXXX-XXXX-XXXX"
+            required
+            value={setupCode}
+            onChange={(event) => setSetupCode(event.target.value)}
+            style={{ width: "100%", border: "1px solid var(--etched-border)", background: "transparent", padding: "12px 14px", marginBottom: 6, fontFamily: "monospace", letterSpacing: "0.08em" }}
+          />
+          <p style={{ color: "var(--text-secondary)", fontSize: 11, margin: "0 0 18px" }}>
+            Run <code>hivra-panel setup-code</code> on your server.
+          </p>
+        </>
+      ) : null}
       {mode === "setup" ? (
         <>
           <label className="mono" htmlFor="hivra-local-name" style={{ display: "block", fontSize: 9, letterSpacing: "0.14em", textTransform: "uppercase", marginBottom: 7 }}>
