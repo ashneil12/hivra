@@ -15,6 +15,10 @@ import {
   startLiteCloudComputer,
   startLiteDetachedJob,
 } from "@/lib/lite-agents/compute-jobs";
+import {
+  captureLiteComputerScreen,
+  performLiteDesktopAction,
+} from "@/lib/lite-agents/computer-use";
 import { noStoreJson, verifyLiteInternalRequest } from "@/lib/lite-agents/internal-auth";
 import {
   LITE_COMPUTE_CALLBACK_PATH,
@@ -108,6 +112,37 @@ export async function POST(request: Request) {
         jobId: body.jobId,
         tailLines: body.tailLines,
         cancel: body.cancel,
+      });
+      return noStoreJson(res, res.ok ? 200 : res.status);
+    }
+    if (action === "computer_see") {
+      const targetId = typeof body.targetId === "string" ? body.targetId : "";
+      const res = await captureLiteComputerScreen({
+        ownerId,
+        agentId,
+        targetKind: body.targetKind,
+        targetId,
+        maxWidth: body.maxWidth,
+        region: body.region,
+        ownerApproved: body.ownerApproved,
+      });
+      return noStoreJson(res, res.ok ? 200 : res.status);
+    }
+    if (action === "computer_action") {
+      const targetId = typeof body.targetId === "string" ? body.targetId : "";
+      const res = await performLiteDesktopAction({
+        ownerId,
+        agentId,
+        targetKind: body.targetKind,
+        targetId,
+        action: body.desktopAction,
+        steps: body.steps,
+        imageWidth: body.imageWidth,
+        imageHeight: body.imageHeight,
+        captureAfter: body.captureAfter,
+        waitAfterMs: body.waitAfterMs,
+        maxWidth: body.maxWidth,
+        ownerApproved: body.ownerApproved,
       });
       return noStoreJson(res, res.ok ? 200 : res.status);
     }

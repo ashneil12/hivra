@@ -2,7 +2,11 @@
 import "@testing-library/jest-dom";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
-import { clearAllAttentionForTests } from "@/lib/attention-inbox-store";
+import {
+  clearAllAttentionForTests,
+  getAttentionInboxSnapshot,
+  publishBlockAttention,
+} from "@/lib/attention-inbox-store";
 import type { TabProgramStatusSummary } from "@/lib/program-status";
 import { CommandPalettePrompt } from "@/components/hivra/CommandPalettePrompt";
 import { getTerminalWorkspaceStorageKey } from "@/lib/terminal-workspace-state";
@@ -324,5 +328,71 @@ describe("ShellTerminalWorkspace Rex-class UX (OSC 7501, Inbox, Palette, Nav, Fi
     await waitFor(() => {
       expect(screen.getByRole("button", { name: /^api-server$/i })).toBeInTheDocument();
     });
+  });
+
+  it("opens a new tab with Alt+N and clears finished notifications via the command palette", async () => {
+    publishBlockAttention("inst_w7", "tab_done", "Build", {
+      recordId: "build-done",
+      state: "done",
+      app: "vite",
+      msg: "Build succeeded",
+      updatedAt: new Date(Date.now() - 1000).toISOString(),
+    });
+    publishBlockAttention("inst_w7", "tab_wait", "Claude", {
+      recordId: "claude-wait",
+      state: "blocked",
+      kind: "permission",
+      app: "claude",
+      msg: "Approve deploy",
+      updatedAt: new Date().toISOString(),
+    });
+
+    render(<ShellTerminalWorkspace instanceId="inst_w7" isActive />);
+    const ws = screen.getByTestId("shell-terminal-workspace");
+
+    expect(screen.getAllByTestId(/^shell-terminal-tab-/)).toHaveLength(1);
+    fireEvent.keyDown(ws, { code: "KeyN", key: "n", altKey: true });
+    await waitFor(() => {
+      expect(screen.getAllByTestId(/^shell-terminal-tab-/)).toHaveLength(2);
+    });
+
+    fireEvent.keyDown(ws, { key: "p", metaKey: true, shiftKey: true });
+    const clearAction = await screen.findByText(/clear finished notifications/i);
+    fireEvent.click(clearAction);
+
+    await waitFor(() => {
+      expect(screen.getByText(/cleared finished notifications/i)).toBeInTheDocument();
+    });
+    const remaining = getAttentionInboxSnapshot().filter((i) => i.instanceId === "inst_w7");
+    expect(remaining).toHaveLength(1);
+    expect(remaining[0].summary.state).toBe("blocked");
+  });
+
+  it("renders shortcut kbd badges and supports multi-word token search in the command palette", async () => {
+    publishBlockAttention("inst_w8", "tab_done", "Tests", {
+      recordId: "tests-done",
+      state: "done",
+      app: "jest",
+      msg: "All tests passed",
+      updatedAt: new Date().toISOString(),
+    });
+
+    render(<ShellTerminalWorkspace instanceId="inst_w8" isActive />);
+    const ws = screen.getByTestId("shell-terminal-workspace");
+
+    fireEvent.keyDown(ws, { key: "p", metaKey: true, shiftKey: true });
+    expect(screen.getByTestId("palette-shortcut-new_tab")).toHaveTextContent("Alt+N");
+    expect(screen.getByTestId("palette-shortcut-jump_next_attention")).toHaveTextContent("⌘⇧A");
+
+    const filterInput = screen.getByRole("textbox", { name: /filter commands/i });
+    fireEvent.change(filterInput, { target: { value: "clear done" } });
+    expect(screen.getByTestId("palette-action-clear_done_attention")).toBeInTheDocument();
+    expect(screen.queryByTestId("palette-action-new_tab")).not.toBeInTheDocument();
+
+    fireEvent.keyDown(filterInput, { key: "Enter" });
+    await waitFor(() => {
+      expect(screen.getByText(/cleared finished notifications/i)).toBeInTheDocument();
+    });
+    expect(getAttentionInboxSnapshot().filter((i) => i.instanceId === "inst_w8")).toHaveLength(0);
   });
 });

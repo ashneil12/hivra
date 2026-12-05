@@ -98,6 +98,7 @@ pub fn finish_url(connection: &Url, ticket: &str) -> Option<Url> {
 }
 
 /// `{"success":true,"data":{"ticket":"…"}}` → the ticket.
+#[cfg(test)]
 pub fn ticket_from_response(body: &serde_json::Value) -> Option<String> {
     let ticket = body.get("data")?.get("ticket")?.as_str()?;
     (!ticket.is_empty()).then(|| ticket.to_string())

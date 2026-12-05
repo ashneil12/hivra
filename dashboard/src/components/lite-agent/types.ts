@@ -40,6 +40,68 @@ export interface ComputeTarget {
 
 export type ProactiveMode = "on" | "quiet" | "off";
 
+export type CheckOutcome =
+  | "unchanged"
+  | "silent"
+  | "pinged"
+  | "stopped_mid_check"
+  | "baseline"
+  | "error";
+
+export type WatchSourceKind = "github_releases" | "github_file" | "github_commits" | "url";
+
+export interface WatchLink {
+  label: string;
+  url: string;
+}
+
+export interface WatchCheckEntry {
+  checkedAt: number;
+  outcome: CheckOutcome;
+  changed: boolean;
+  reason: string | null;
+  links?: WatchLink[];
+}
+
+export interface WatchItem {
+  id: string;
+  title: string;
+  what: string;
+  sourceKind: WatchSourceKind;
+  sourceUrl: string;
+  sourceLabel: string;
+  compareUrl: string | null;
+  compareLabel: string | null;
+  pingCriteria: string;
+  originSessionId: string | null;
+  channel: ScheduleChannel;
+  intervalMinutes: number;
+  enabled: boolean;
+  nextRunAt: number;
+  lastCheckedAt: number | null;
+  lastOutcome: CheckOutcome | null;
+  lastOutcomeReason: string | null;
+  lastPingedAt: number | null;
+  lastPingReason: string | null;
+  lastPingLinks: WatchLink[];
+  recentChecks: WatchCheckEntry[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WatchLimits {
+  maxActive: number;
+  minIntervalMinutes: number;
+}
+
+export interface ProactiveStatus {
+  lastCheckedAt: number | null;
+  lastOutcome: CheckOutcome | null;
+  lastOutcomeReason: string | null;
+  lastPingedAt: number | null;
+  lastPingReason: string | null;
+}
+
 export type MessageAction =
   | { type: "quick_replies"; options: string[] }
   | {
@@ -53,6 +115,18 @@ export type MessageAction =
       type: "connect_channel";
       channel: "telegram" | "whatsapp" | "discord" | "push";
       label: string;
+      reason?: string;
+    }
+  | {
+      type: "suggest_watch";
+      title: string;
+      what: string;
+      sourceUrl: string;
+      sourceLabel?: string;
+      compareUrl?: string;
+      compareLabel?: string;
+      pingCriteria: string;
+      intervalMinutes?: number;
       reason?: string;
     };
 
@@ -71,6 +145,7 @@ export interface Agent {
   modelProvider?: "managed" | "codex";
   preferredModel?: string | null;
   proactiveMode?: ProactiveMode;
+  proactiveStatus?: ProactiveStatus;
   sharedMemoryConnected?: boolean;
   sharedMemoryBackend?: "gbrain" | "hivra_pg" | "memory_worker" | null;
   compute?: {
@@ -101,8 +176,18 @@ export interface BackgroundTask {
   title: string;
   status: "queued" | "running" | "awaiting_approval" | "completed" | "failed" | "cancelled";
   approvalSummary: string | null;
+  approvalKind?: "home_cua" | "home_exec" | "agent" | null;
+  approvalTargetId?: string | null;
   progressText?: string | null;
+  previewImageUrl?: string | null;
   result: string | null;
+}
+
+export interface CuaGrant {
+  targetId: string;
+  sessionId: string;
+  expiresAt: string;
+  remainingMs: number;
 }
 
 export type ScheduleChannel = "web" | "push" | "telegram" | "whatsapp" | "discord" | "webhook";
@@ -116,6 +201,11 @@ export interface ScheduleItem {
   enabled: boolean;
   nextRunAt: number;
   lastRunAt: number | null;
+  originSessionId?: string | null;
+  lastOutcome?: CheckOutcome | null;
+  lastOutcomeReason?: string | null;
+  lastPingedAt?: number | null;
+  lastPingReason?: string | null;
 }
 
 export interface Message {
@@ -215,6 +305,12 @@ export const ERRORS: Record<string, string> = {
   webhook_outbound_url_invalid: "Outbound webhook URL must start with https://.",
   schedule_interval_invalid: "Choose a valid check-in schedule interval.",
   schedule_limit: "You've reached the maximum number of check-ins for this agent.",
+  watch_limit: "You've reached your active watch limit. Pause an existing watch or upgrade to add more.",
+  watch_source_invalid: "Enter a GitHub owner/repo (like owner/repo) or a public https:// URL to watch.",
+  watch_compare_invalid: "Compare target must be a GitHub owner/repo or a public https:// URL.",
+  watch_interval_invalid: "Choose a valid watch frequency.",
+  watch_interval_too_short: "Your current plan checks watches once a day (every 24h).",
+  watch_not_found: "That watch no longer exists.",
   name_too_long: "Keep the agent name under 60 characters.",
   persona_too_long: "Keep personality instructions under 4,000 characters.",
   content_too_long: "Keep each message under 8,000 characters.",
@@ -245,12 +341,18 @@ export const STARTER_PROMPTS = [
   "Set up a quick daily morning check-in",
 ] as const;
 
-export async function liteApi<T>(method: string, path: string, body?: unknown): Promise<T> {
+export async function liteApi<T>(
+  method: string,
+  path: string,
+  body?: unknown,
+  options?: { signal?: AbortSignal },
+): Promise<T> {
   const response = await fetch(`${API}${path}`, {
     method,
     headers: body === undefined ? undefined : { "content-type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
     cache: "no-store",
+    ...(options?.signal ? { signal: options.signal } : {}),
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
@@ -270,4 +372,22 @@ export async function liteApi<T>(method: string, path: string, body?: unknown): 
 export function formatUsdFromMicro(microUsd: number): string {
   const flooredCents = Math.floor(Math.max(0, microUsd) / 10_000);
   return `$${(flooredCents / 100).toFixed(2)}`;
+}
+
+export function safeExternalHref(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === "https:" ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function defaultWatchLimitsForTier(
+  tier: EntitlementSummary["tier"] | undefined,
+): WatchLimits {
+  return tier === "paid" || tier === "builder"
+    ? { maxActive: 10, minIntervalMinutes: 60 }
+    : { maxActive: 1, minIntervalMinutes: 1440 };
 }

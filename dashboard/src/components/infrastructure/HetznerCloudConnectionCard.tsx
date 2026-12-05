@@ -30,7 +30,7 @@ import {
 import type { PortableLaunchResourceId } from "@/lib/hivra/launch-navigation";
 import { launchOnProviderServer } from "@/lib/infrastructure/launch-on-server";
 
-import { hasSavedCapacityRequest } from "./HetznerCloudCapacityDialog";
+import { hasSavedCapacityRequest } from "./hetzner-capacity-recovery";
 import { LaunchOnServerLink, useLaunchOnServer } from "./LaunchOnServer";
 import styles from "./Infrastructure.module.css";
 

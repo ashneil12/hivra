@@ -12,8 +12,8 @@
 mod host_mode;
 mod sign_in;
 
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -142,6 +142,12 @@ fn load_window_bounds(app: &AppHandle) -> WindowBounds {
         .unwrap_or_default()
 }
 
+fn bounds_changed(prev: WindowBounds, next: WindowBounds) -> bool {
+    prev.maximized != next.maximized
+        || (prev.width - next.width).abs() >= 0.5
+        || (prev.height - next.height).abs() >= 0.5
+}
+
 fn save_window_bounds(app: &AppHandle, bounds: WindowBounds) {
     let Some(path) = window_state_path(app) else { return };
     if let Some(parent) = path.parent() {
@@ -150,6 +156,15 @@ fn save_window_bounds(app: &AppHandle, bounds: WindowBounds) {
     if let Ok(json) = serde_json::to_string(&sanitize_window_bounds(bounds)) {
         let _ = std::fs::write(path, json);
     }
+}
+
+fn flush_window_bounds(app: &AppHandle) {
+    let shell = app.state::<Shell>();
+    if !shell.window_bounds_dirty.swap(false, Ordering::AcqRel) {
+        return;
+    }
+    let snapshot = *shell.window_bounds.lock().unwrap();
+    save_window_bounds(app, snapshot);
 }
 
 const PROBE_CACHE_TTL_SECS: u64 = 86_400;
@@ -224,8 +239,8 @@ fn save_cached_probe(app: &AppHandle, connection: &Url, supported: bool) {
 
 struct Shell {
     connection: Url,
-    /// Shared pooled HTTP client (reuses TLS root certs and warm connections).
-    http: reqwest::Client,
+    /// Lazily initialized pooled HTTP client so OS cert-store loading never blocks window creation.
+    http: OnceLock<reqwest::Client>,
     /// Startup probe status for browser sign-in availability.
     probe_tx: watch::Sender<ProbeState>,
     probe_rx: watch::Receiver<ProbeState>,
@@ -233,14 +248,21 @@ struct Shell {
     cached_supported: AtomicU8,
     /// True once a same-origin remote page finishes loading in the main window.
     has_loaded_remote: AtomicBool,
-    /// Last known logical window size/maximized state, persisted only on close/exit.
+    /// Last known logical window size/maximized state, persisted only on close/exit when changed.
     window_bounds: Mutex<WindowBounds>,
+    window_bounds_dirty: AtomicBool,
+    /// Cached monitor DPI scale factor (f64 bits), updated on ScaleFactorChanged.
+    scale_factor_bits: AtomicU64,
     /// The person chose the website's own sign-in page instead.
-    embedded: Mutex<bool>,
+    embedded: AtomicBool,
     pending: Mutex<Option<(sign_in::Request, sign_in::Intent)>>,
 }
 
 impl Shell {
+    fn http(&self) -> &reqwest::Client {
+        self.http.get_or_init(build_http_client)
+    }
+
     fn effective_probe_state(&self) -> ProbeState {
         let live = *self.probe_rx.borrow();
         if live != ProbeState::Pending {
@@ -261,15 +283,26 @@ impl Shell {
     }
 }
 
-fn build_http_client() -> reqwest::Client {
+fn try_build_http_client() -> Result<reqwest::Client, reqwest::Error> {
+    if rustls::crypto::CryptoProvider::get_default().is_none() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    }
     reqwest::Client::builder()
         .user_agent(USER_AGENT)
         .pool_max_idle_per_host(4)
-        .pool_idle_timeout(Duration::from_secs(30))
+        .pool_idle_timeout(Duration::from_secs(60))
         .tcp_nodelay(true)
+        .tcp_keepalive(Duration::from_secs(30))
+        .http2_adaptive_window(true)
+        .http2_keep_alive_interval(Duration::from_secs(20))
+        .http2_keep_alive_timeout(Duration::from_secs(10))
+        .http2_keep_alive_while_idle(true)
         .connect_timeout(Duration::from_secs(5))
         .build()
-        .unwrap_or_else(|_| reqwest::Client::new())
+}
+
+fn build_http_client() -> reqwest::Client {
+    try_build_http_client().unwrap_or_else(|_| reqwest::Client::new())
 }
 
 fn connection() -> Url {
@@ -351,6 +384,34 @@ fn is_desktop_entry_ready(contents: &str, exec: &str) -> bool {
     has_exec && has_mime
 }
 
+#[cfg(any(target_os = "linux", test))]
+fn mimeapps_has_default_handler(contents: &str, mime_type: &str, expected_handler: &str) -> bool {
+    let mut in_default_section = false;
+    for raw_line in contents.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            in_default_section = line == "[Default Applications]";
+            continue;
+        }
+        if !in_default_section {
+            continue;
+        }
+        if let Some((key, value)) = line.split_once('=') {
+            if key.trim() == mime_type {
+                let first = value
+                    .split(';')
+                    .map(str::trim)
+                    .find(|entry| !entry.is_empty());
+                return first == Some(expected_handler);
+            }
+        }
+    }
+    false
+}
+
 #[cfg(target_os = "linux")]
 fn is_linux_handler_registered(app: &AppHandle) -> bool {
     let Ok(binary) = tauri::utils::platform::current_exe() else { return false };
@@ -369,6 +430,15 @@ fn is_linux_handler_registered(app: &AppHandle) -> bool {
     let Ok(contents) = std::fs::read_to_string(&target) else { return false };
     if !is_desktop_entry_ready(&contents, &exec) {
         return false;
+    }
+    let mimeapps_path = std::env::var_os("XDG_CONFIG_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config")))
+        .map(|dir| dir.join("mimeapps.list"));
+    if let Some(raw) = mimeapps_path.and_then(|p| std::fs::read_to_string(p).ok()) {
+        if mimeapps_has_default_handler(&raw, "x-scheme-handler/hivra", &file_name) {
+            return true;
+        }
     }
     std::process::Command::new("xdg-mime")
         .args(["query", "default", "x-scheme-handler/hivra"])
@@ -458,17 +528,22 @@ async fn run_probe(app: AppHandle) -> ProbeState {
         return state;
     };
     let outcome = shell
-        .http
+        .http()
         .post(url)
-        .json(&serde_json::json!({}))
+        .header("content-type", "application/json")
+        .body("{}")
         .timeout(Duration::from_secs(5))
         .send()
         .await;
     let state = match outcome {
         Ok(response) => {
             let supported = response.status().as_u16() == 400;
+            let next_code = if supported { CACHED_PROBE_TRUE } else { CACHED_PROBE_FALSE };
+            let prev_code = shell.cached_supported.load(Ordering::Acquire);
             shell.set_cached_supported(supported);
-            save_cached_probe(&app, &shell.connection, supported);
+            if prev_code != next_code {
+                save_cached_probe(&app, &shell.connection, supported);
+            }
             ProbeState::Ready(supported)
         }
         Err(_) => ProbeState::Unreachable,
@@ -551,7 +626,7 @@ fn cancel_sign_in(app: AppHandle) {
 #[tauri::command]
 fn use_embedded_sign_in(app: AppHandle) {
     let shell = app.state::<Shell>();
-    *shell.embedded.lock().unwrap() = true;
+    shell.embedded.store(true, Ordering::Release);
     if let Ok(url) = shell.connection.join("/sign-in") {
         navigate(&app, url);
     }
@@ -586,7 +661,7 @@ fn confirm_and_connect_agents(app: &AppHandle, agents_req: host_mode::AgentsConn
             if !confirmed {
                 return;
             }
-            let http = app_handle.state::<Shell>().http.clone();
+            let http = app_handle.state::<Shell>().http().clone();
             tauri::async_runtime::spawn(async move {
                 match host_mode::connect_coding_agents_from_deep_link(agents_req, http).await {
                     Ok(names) => eprintln!("hivra: connected coding agents: {}", names.join(", ")),
@@ -626,7 +701,7 @@ fn confirm_and_enable_host(app: &AppHandle, host_req: host_mode::HostEnableDeepL
                 return;
             }
             let nav_handle = app_handle.clone();
-            let http = app_handle.state::<Shell>().http.clone();
+            let http = app_handle.state::<Shell>().http().clone();
             tauri::async_runtime::spawn(async move {
                 let manager = Arc::clone(&*nav_handle.state::<Arc<host_mode::HostModeManager>>());
                 if let Err(err) = manager.enable_from_deep_link(host_req, http).await {
@@ -659,7 +734,7 @@ fn handle_link(app: &AppHandle, url: &Url) {
     };
     let app = app.clone();
     let connection = shell.connection.clone();
-    let http = shell.http.clone();
+    let http = shell.http().clone();
     tauri::async_runtime::spawn(async move {
         let _ = app.emit_to("main", "sign-in-finishing", ());
         match exchange(&http, &connection, &callback.code, &request.verifier).await {
@@ -669,11 +744,36 @@ fn handle_link(app: &AppHandle, url: &Url) {
     });
 }
 
+#[derive(Serialize)]
+struct ExchangeRequest<'a> {
+    code: &'a str,
+    verifier: &'a str,
+}
+
+#[derive(Deserialize)]
+struct SessionTicketData {
+    ticket: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct SessionTicketEnvelope {
+    data: Option<SessionTicketData>,
+}
+
+impl SessionTicketEnvelope {
+    fn into_ticket(self) -> Option<String> {
+        self.data
+            .and_then(|d| d.ticket)
+            .filter(|t| !t.is_empty())
+    }
+}
+
 async fn exchange(http: &reqwest::Client, connection: &Url, code: &str, verifier: &str) -> Result<Url, String> {
     let url = sign_in::exchange_url(connection).ok_or("This connection can't finish browser sign-in.")?;
+    let payload = ExchangeRequest { code, verifier };
     let response = http
         .post(url)
-        .json(&serde_json::json!({ "code": code, "verifier": verifier }))
+        .json(&payload)
         .timeout(Duration::from_secs(20))
         .send()
         .await
@@ -681,8 +781,11 @@ async fn exchange(http: &reqwest::Client, connection: &Url, code: &str, verifier
     if response.status().as_u16() != 200 {
         return Err("That sign-in has expired. Please try again.".into());
     }
-    let body: serde_json::Value = response.json().await.map_err(|_| "That sign-in has expired. Please try again.".to_string())?;
-    let ticket = sign_in::ticket_from_response(&body).ok_or("That sign-in has expired. Please try again.")?;
+    let body: SessionTicketEnvelope = response
+        .json()
+        .await
+        .map_err(|_| "That sign-in has expired. Please try again.".to_string())?;
+    let ticket = body.into_ticket().ok_or("That sign-in has expired. Please try again.")?;
     sign_in::finish_url(connection, &ticket).ok_or_else(|| "That sign-in has expired. Please try again.".into())
 }
 
@@ -718,24 +821,143 @@ fn should_reset_embedded(url: &Url, connection: &Url) -> bool {
     same_origin(url, connection) && !sign_in::is_sign_in_page(url, connection)
 }
 
-const LINUX_PERF_CSS: &str = "html[data-hivra-platform=\"linux\"]{--hg-glass-blur:0px}html[data-hivra-platform=\"linux\"] body::before{filter:none}html[data-hivra-platform=\"linux\"] .hg-glass,html[data-hivra-platform=\"linux\"] .etched-card{-webkit-backdrop-filter:none;backdrop-filter:none;background:var(--hg-surface)}html[data-hivra-platform=\"linux\"] .hg-glass-strong,html[data-hivra-platform=\"linux\"] .chat-input-composer,html[data-hivra-platform=\"linux\"] .chat-input-drop-overlay{-webkit-backdrop-filter:none;backdrop-filter:none;background:var(--hg-surface-2)}";
+#[cfg(any(not(windows), test))]
+fn window_background_color(dark: bool) -> tauri::window::Color {
+    if dark {
+        tauri::window::Color(23, 23, 23, 255)
+    } else {
+        tauri::window::Color(247, 247, 247, 255)
+    }
+}
 
-fn desktop_init_script(platform_name: &str) -> String {
-    if platform_name == "linux" {
+#[cfg(any(target_os = "linux", test))]
+fn parse_linux_dark_preference(gtk_theme_env: Option<&str>, settings_ini: Option<&str>) -> bool {
+    if let Some(theme) = gtk_theme_env {
+        if theme.to_ascii_lowercase().contains("dark") {
+            return true;
+        }
+    }
+    if let Some(ini) = settings_ini {
+        for line in ini.lines() {
+            if let Some((key, value)) = line.split_once('=') {
+                if key.trim().eq_ignore_ascii_case("gtk-application-prefer-dark-theme") {
+                    let v = value.trim();
+                    return v == "1" || v.eq_ignore_ascii_case("true");
+                }
+            }
+        }
+    }
+    false
+}
+
+#[cfg(not(windows))]
+fn detect_system_dark_mode() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        use std::ffi::{c_char, c_void, CStr};
+        type CFTypeRef = *const c_void;
+        type CFStringRef = *const c_void;
+        type CFTypeID = usize;
+        const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
+
+        #[link(name = "CoreFoundation", kind = "framework")]
+        extern "C" {
+            static kCFPreferencesAnyApplication: CFStringRef;
+            fn CFStringCreateWithCString(
+                alloc: CFTypeRef,
+                c_str: *const c_char,
+                encoding: u32,
+            ) -> CFStringRef;
+            fn CFPreferencesCopyAppValue(
+                key: CFStringRef,
+                application_id: CFStringRef,
+            ) -> CFTypeRef;
+            fn CFGetTypeID(cf: CFTypeRef) -> CFTypeID;
+            fn CFStringGetTypeID() -> CFTypeID;
+            fn CFStringGetCString(
+                the_string: CFStringRef,
+                buffer: *mut c_char,
+                buffer_size: isize,
+                encoding: u32,
+            ) -> bool;
+            fn CFRelease(cf: CFTypeRef);
+        }
+
+        unsafe {
+            let key = CFStringCreateWithCString(
+                std::ptr::null(),
+                b"AppleInterfaceStyle\0".as_ptr().cast(),
+                K_CF_STRING_ENCODING_UTF8,
+            );
+            if key.is_null() {
+                return false;
+            }
+            let val = CFPreferencesCopyAppValue(key, kCFPreferencesAnyApplication);
+            CFRelease(key);
+            if val.is_null() {
+                return false;
+            }
+            let mut is_dark = false;
+            if CFGetTypeID(val) == CFStringGetTypeID() {
+                let mut buf = [0 as c_char; 32];
+                if CFStringGetCString(val, buf.as_mut_ptr(), buf.len() as isize, K_CF_STRING_ENCODING_UTF8) {
+                    if let Ok(style) = CStr::from_ptr(buf.as_ptr()).to_str() {
+                        is_dark = style.eq_ignore_ascii_case("dark");
+                    }
+                }
+            }
+            CFRelease(val);
+            is_dark
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let gtk_theme = std::env::var("GTK_THEME").ok();
+        let config_dir = std::env::var_os("XDG_CONFIG_HOME")
+            .map(std::path::PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config")));
+        let gtk3_ini = config_dir
+            .as_ref()
+            .and_then(|dir| std::fs::read_to_string(dir.join("gtk-3.0").join("settings.ini")).ok());
+        if parse_linux_dark_preference(gtk_theme.as_deref(), gtk3_ini.as_deref()) {
+            return true;
+        }
+        let gtk4_ini = config_dir
+            .as_ref()
+            .and_then(|dir| std::fs::read_to_string(dir.join("gtk-4.0").join("settings.ini")).ok());
+        parse_linux_dark_preference(None, gtk4_ini.as_deref())
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        false
+    }
+}
+
+const LINUX_PERF_CSS: &str = "html[data-hivra-platform=\"linux\"]{--hg-glass-blur:0px;--hg-glass:var(--hg-surface);--hg-glass-strong:var(--hg-surface-2)}html[data-hivra-platform=\"linux\"] *{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}html[data-hivra-platform=\"linux\"] body::before{filter:none}html[data-hivra-platform=\"linux\"] .hg-glass,html[data-hivra-platform=\"linux\"] .etched-card{background:var(--hg-surface)}html[data-hivra-platform=\"linux\"] .hg-glass-strong,html[data-hivra-platform=\"linux\"] .chat-input-composer,html[data-hivra-platform=\"linux\"] .chat-input-drop-overlay{background:var(--hg-surface-2)}";
+
+fn desktop_init_script(platform_name: &str, connection_origin: &str) -> String {
+    let origin_json = serde_json::to_string(connection_origin).unwrap_or_else(|_| "\"\"".to_string());
+    let linux_block = if platform_name == "linux" {
         let css_json = serde_json::to_string(LINUX_PERF_CSS).unwrap_or_else(|_| "\"\"".to_string());
         format!(
-            "(function(){{var p='linux';var c={css_json};var a=function(){{var d=document.documentElement;if(!d)return;d.dataset.hivraPlatform=p;d.style.setProperty('--hg-glass-blur','0px');if(!document.getElementById('hivra-linux-perf')){{var s=document.createElement('style');s.id='hivra-linux-perf';s.textContent=c;(document.head||d).appendChild(s);}}}};a();if(!document.documentElement)document.addEventListener('DOMContentLoaded',a,{{once:true}});}})();"
+            "d.style.setProperty('--hg-glass-blur','0px');if(!document.getElementById('hivra-linux-perf')){{var s=document.createElement('style');s.id='hivra-linux-perf';s.textContent={css_json};(document.head||d).appendChild(s);}}"
         )
     } else {
-        format!(
-            "(function(){{var p='{platform_name}';var a=function(){{if(document.documentElement)document.documentElement.dataset.hivraPlatform=p;}};a();if(!document.documentElement)document.addEventListener('DOMContentLoaded',a,{{once:true}});}})();"
-        )
-    }
+        String::new()
+    };
+    let is_mac = if platform_name == "macos" { "true" } else { "false" };
+    format!(
+        "(function(){{var p='{platform_name}';var o={origin_json};var a=function(){{var d=document.documentElement;if(!d)return;d.dataset.hivraPlatform=p;{linux_block}if(o&&(location.protocol==='tauri:'||location.hostname==='tauri.localhost')&&!document.getElementById('hivra-preconnect')){{var h=document.head||d;var l1=document.createElement('link');l1.id='hivra-preconnect';l1.rel='preconnect';l1.href=o;l1.crossOrigin='anonymous';var l2=document.createElement('link');l2.rel='dns-prefetch';l2.href=o;h.appendChild(l1);h.appendChild(l2);}}}};a();if(!document.documentElement)document.addEventListener('DOMContentLoaded',a,{{once:true}});if(!window.__hivraNavBound){{window.__hivraNavBound=true;var m={is_mac};window.addEventListener('keydown',function(e){{if(e.defaultPrevented)return;var t=e.target;if(t&&(t.tagName==='INPUT'||t.tagName==='TEXTAREA'||t.tagName==='SELECT'||t.isContentEditable||(t.closest&&t.closest('.xterm,[data-hivra-terminal]'))))return;if(m){{if(e.metaKey&&!e.ctrlKey&&!e.altKey&&!e.shiftKey){{if(e.key==='['){{e.preventDefault();history.back();}}else if(e.key===']'){{e.preventDefault();history.forward();}}else if(e.key==='r'||e.key==='R'){{e.preventDefault();location.reload();}}}}}}else{{if(e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey){{if(e.key==='ArrowLeft'){{e.preventDefault();history.back();}}else if(e.key==='ArrowRight'){{e.preventDefault();history.forward();}}}}else if((e.ctrlKey&&!e.altKey&&!e.metaKey&&!e.shiftKey&&(e.key==='r'||e.key==='R'))||(!e.ctrlKey&&!e.altKey&&!e.metaKey&&e.key==='F5')){{e.preventDefault();location.reload();}}}}}},false);}}}})();"
+    )
 }
 
 fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let bounds = load_window_bounds(app);
-    *app.state::<Shell>().window_bounds.lock().unwrap() = bounds;
+    let connection_origin = {
+        let shell = app.state::<Shell>();
+        *shell.window_bounds.lock().unwrap() = bounds;
+        shell.connection.origin().ascii_serialization()
+    };
     let handle = app.clone();
     let page_load_handle = app.clone();
     let new_window_handle = app.clone();
@@ -745,10 +967,11 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .min_inner_size(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)
         .maximized(bounds.maximized)
         .user_agent(USER_AGENT)
+        .zoom_hotkeys_enabled(true)
         // Mica needs transparency on Windows. Linux WebKitGTK only composites a
         // transparent window reliably under a compositor, so it stays opaque there.
         .transparent(cfg!(windows))
-        .initialization_script(desktop_init_script(platform()))
+        .initialization_script(desktop_init_script(platform(), &connection_origin))
         .on_navigation(move |url| {
             if url.scheme() == "hivra" {
                 let shell = handle.state::<Shell>();
@@ -770,10 +993,10 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
             }
             let shell = handle.state::<Shell>();
             if should_reset_embedded(url, &shell.connection) {
-                *shell.embedded.lock().unwrap() = false;
+                shell.embedded.store(false, Ordering::Release);
                 return true;
             }
-            let embedded = *shell.embedded.lock().unwrap();
+            let embedded = shell.embedded.load(Ordering::Acquire);
             if sign_in::is_sign_in_page(url, &shell.connection) {
                 match decide_sign_in_interception(shell.effective_probe_state(), embedded) {
                     SignInRouteAction::RedirectWelcome => {
@@ -823,43 +1046,69 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
                     NewWindowResponse::Deny
                 }
                 NewWindowAction::OpenExternalBrowser => {
-                    if let Err(error) = new_window_handle.opener().open_url(url.as_str(), None::<&str>) {
-                        eprintln!("hivra: couldn't open external link in browser: {error}");
-                    }
+                    let open_handle = new_window_handle.clone();
+                    let target = url.to_string();
+                    tauri::async_runtime::spawn_blocking(move || {
+                        if let Err(error) = open_handle.opener().open_url(&target, None::<&str>) {
+                            eprintln!("hivra: couldn't open external link in browser: {error}");
+                        }
+                    });
                     NewWindowResponse::Deny
                 }
                 NewWindowAction::Deny => NewWindowResponse::Deny,
             }
         })
 ;
+    #[cfg(windows)]
+    let builder = builder.additional_browser_args(
+        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,msEdgeEdgeShoppingAssistant,msEdgeMiniMenu,msEdgeVisualSearch --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows",
+    );
     #[cfg(not(windows))]
-    let builder = builder.background_color(tauri::window::Color(247, 247, 247, 255));
+    let builder = builder.background_color(window_background_color(detect_system_dark_mode()));
     let window = builder.build()?;
+    if let Ok(initial_scale) = window.scale_factor() {
+        if initial_scale.is_finite() && initial_scale > 0.0 {
+            app.state::<Shell>()
+                .scale_factor_bits
+                .store(initial_scale.to_bits(), Ordering::Relaxed);
+        }
+    }
     let event_handle = app.clone();
     let event_window = window.clone();
     window.on_window_event(move |event| match event {
-        WindowEvent::Resized(_) => {
+        WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+            if scale_factor.is_finite() && *scale_factor > 0.0 {
+                event_handle
+                    .state::<Shell>()
+                    .scale_factor_bits
+                    .store(scale_factor.to_bits(), Ordering::Relaxed);
+            }
+        }
+        WindowEvent::Resized(size) => {
             let maximized = event_window.is_maximized().unwrap_or(false);
             let shell = event_handle.state::<Shell>();
             let mut stored = shell.window_bounds.lock().unwrap();
-            stored.maximized = maximized;
-            if !maximized {
-                if let (Ok(size), Ok(scale)) = (event_window.inner_size(), event_window.scale_factor()) {
-                    if scale > 0.0 {
-                        let logical = sanitize_window_bounds(WindowBounds {
-                            width: (size.width as f64) / scale,
-                            height: (size.height as f64) / scale,
-                            maximized: false,
-                        });
-                        stored.width = logical.width;
-                        stored.height = logical.height;
-                    }
+            let mut next = *stored;
+            next.maximized = maximized;
+            if !maximized && size.width > 0 && size.height > 0 {
+                let scale = f64::from_bits(shell.scale_factor_bits.load(Ordering::Relaxed));
+                if scale.is_finite() && scale > 0.0 {
+                    let logical = sanitize_window_bounds(WindowBounds {
+                        width: (size.width as f64) / scale,
+                        height: (size.height as f64) / scale,
+                        maximized: false,
+                    });
+                    next.width = logical.width;
+                    next.height = logical.height;
                 }
+            }
+            if bounds_changed(*stored, next) {
+                *stored = next;
+                shell.window_bounds_dirty.store(true, Ordering::Release);
             }
         }
         WindowEvent::CloseRequested { .. } => {
-            let snapshot = *event_handle.state::<Shell>().window_bounds.lock().unwrap();
-            save_window_bounds(&event_handle, snapshot);
+            flush_window_bounds(&event_handle);
         }
         _ => {}
     });
@@ -911,12 +1160,20 @@ async fn host_mode_enable(
     host: State<'_, Arc<host_mode::HostModeManager>>,
     name: Option<String>,
     lid_closed: Option<bool>,
+    settings: Option<host_mode::HostSettings>,
 ) -> Result<host_mode::HostModeStatus, String> {
     let manager = Arc::clone(&*host);
-    let lid_closed = lid_closed.unwrap_or(true);
-    tokio::task::spawn_blocking(move || manager.enable(name, lid_closed))
-        .await
-        .map_err(|e| format!("Host Mode worker failed: {e}"))?
+    let lid_closed = lid_closed
+        .or_else(|| settings.as_ref().map(|s| s.lid_closed_awake))
+        .unwrap_or(true);
+    tokio::task::spawn_blocking(move || {
+        if let Some(next_settings) = settings {
+            let _ = manager.update_settings(next_settings);
+        }
+        manager.enable(name, lid_closed)
+    })
+    .await
+    .map_err(|e| format!("Host Mode worker failed: {e}"))?
 }
 
 #[tauri::command]
@@ -1117,13 +1374,15 @@ pub fn run() {
     builder
         .manage(Shell {
             connection: connection(),
-            http: build_http_client(),
+            http: OnceLock::new(),
             probe_tx,
             probe_rx,
             cached_supported: AtomicU8::new(CACHED_PROBE_UNKNOWN),
             has_loaded_remote: AtomicBool::new(false),
             window_bounds: Mutex::new(WindowBounds::default()),
-            embedded: Mutex::new(false),
+            window_bounds_dirty: AtomicBool::new(false),
+            scale_factor_bits: AtomicU64::new(1.0_f64.to_bits()),
+            embedded: AtomicBool::new(false),
             pending: Mutex::new(None),
         })
         .manage(Arc::new(host_mode::HostModeManager::new()))
@@ -1161,15 +1420,16 @@ pub fn run() {
             // Create the window immediately, and run OS protocol registration +
             // the browser sign-in capability probe in parallel so first paint is
             // never blocked on xdg-mime or a network round-trip.
-            {
-                let shell = handle.state::<Shell>();
-                if let Some(cached) = load_cached_probe(&handle, &shell.connection) {
-                    shell.set_cached_supported(cached);
-                }
-            }
             build_window(&handle)?;
             let probe_handle = handle.clone();
             tauri::async_runtime::spawn(async move {
+                let cache_handle = probe_handle.clone();
+                let conn = probe_handle.state::<Shell>().connection.clone();
+                if let Ok(Some(cached)) =
+                    tokio::task::spawn_blocking(move || load_cached_probe(&cache_handle, &conn)).await
+                {
+                    probe_handle.state::<Shell>().set_cached_supported(cached);
+                }
                 if run_probe(probe_handle.clone()).await == ProbeState::Unreachable
                     && !probe_handle.state::<Shell>().has_loaded_remote.load(Ordering::Acquire)
                 {
@@ -1202,8 +1462,7 @@ pub fn run() {
         .expect("error while building Hivra")
         .run(|app, event| {
             if matches!(event, RunEvent::Exit) {
-                let snapshot = *app.state::<Shell>().window_bounds.lock().unwrap();
-                save_window_bounds(app, snapshot);
+                flush_window_bounds(app);
                 app.state::<Arc<host_mode::HostModeManager>>().shutdown();
             }
         });
@@ -1212,6 +1471,11 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn http_client_builds_cleanly_with_ring_provider() {
+        assert!(try_build_http_client().is_ok());
+    }
 
     #[test]
     fn user_agent_carries_the_desktop_token_and_version() {
@@ -1226,16 +1490,93 @@ mod tests {
 
     #[test]
     fn desktop_init_script_disables_software_blur_only_on_linux() {
-        let linux = desktop_init_script("linux");
+        let origin = "https://canary.hermesos.cloud";
+        let linux = desktop_init_script("linux", origin);
         assert!(linux.contains("hivra-linux-perf"));
         assert!(linux.contains("--hg-glass-blur:0px"));
+        assert!(linux.contains("backdrop-filter:none!important"));
+        assert!(linux.contains(origin));
+        assert!(linux.contains("__hivraNavBound"));
+        assert!(linux.contains("data-hivra-terminal"));
 
         for other in ["windows", "macos"] {
-            let script = desktop_init_script(other);
+            let script = desktop_init_script(other, origin);
             assert!(script.contains(other));
+            assert!(script.contains(origin));
+            assert!(script.contains("__hivraNavBound"));
             assert!(!script.contains("hivra-linux-perf"));
             assert!(!script.contains("--hg-glass-blur:0px"));
         }
+    }
+
+    #[test]
+    fn window_bounds_dirty_check_ignores_subpixel_noise_and_detects_real_changes() {
+        let base = WindowBounds { width: 1280.0, height: 820.0, maximized: false };
+        assert!(!bounds_changed(base, base));
+        assert!(!bounds_changed(base, WindowBounds { width: 1280.4, height: 820.2, maximized: false }));
+        assert!(bounds_changed(base, WindowBounds { width: 1400.0, height: 820.0, maximized: false }));
+        assert!(bounds_changed(base, WindowBounds { width: 1280.0, height: 820.0, maximized: true }));
+    }
+
+    #[test]
+    fn window_background_color_matches_dark_and_light_theme() {
+        assert_eq!(window_background_color(true), tauri::window::Color(23, 23, 23, 255));
+        assert_eq!(window_background_color(false), tauri::window::Color(247, 247, 247, 255));
+    }
+
+    #[test]
+    fn mimeapps_parser_detects_default_handler_and_ignores_other_sections() {
+        let sample = r#"
+# User defaults
+[Added Associations]
+x-scheme-handler/hivra=other.desktop;
+
+[Default Applications]
+x-scheme-handler/http=firefox.desktop
+x-scheme-handler/hivra=hivra-desktop-handler.desktop;backup.desktop;
+"#;
+        assert!(mimeapps_has_default_handler(sample, "x-scheme-handler/hivra", "hivra-desktop-handler.desktop"));
+        assert!(!mimeapps_has_default_handler(sample, "x-scheme-handler/hivra", "backup.desktop"));
+        assert!(!mimeapps_has_default_handler(sample, "x-scheme-handler/hivra", "other.desktop"));
+        assert!(!mimeapps_has_default_handler("[Added Associations]
+x-scheme-handler/hivra=hivra-desktop-handler.desktop;
+", "x-scheme-handler/hivra", "hivra-desktop-handler.desktop"));
+    }
+
+    #[test]
+    fn linux_dark_preference_detects_env_and_gtk_ini() {
+        assert!(parse_linux_dark_preference(Some("Adwaita:dark"), None));
+        assert!(parse_linux_dark_preference(Some("Yaru-DARK"), None));
+        assert!(!parse_linux_dark_preference(Some("Adwaita"), None));
+        assert!(parse_linux_dark_preference(
+            None,
+            Some("[Settings]\ngtk-application-prefer-dark-theme=1\n")
+        ));
+        assert!(parse_linux_dark_preference(
+            None,
+            Some("[Settings]\ngtk-application-prefer-dark-theme = true\n")
+        ));
+        assert!(!parse_linux_dark_preference(
+            None,
+            Some("[Settings]\ngtk-application-prefer-dark-theme=0\n")
+        ));
+    }
+
+    #[test]
+    fn session_ticket_envelope_parses_nested_ticket() {
+        let env: SessionTicketEnvelope =
+            serde_json::from_str(r#"{"success":true,"data":{"ticket":"tkt_123"}}"#).unwrap();
+        assert_eq!(env.into_ticket().as_deref(), Some("tkt_123"));
+
+        let empty: SessionTicketEnvelope =
+            serde_json::from_str(r#"{"success":true,"data":{"ticket":""}}"#).unwrap();
+        assert_eq!(empty.into_ticket(), None);
+    }
+
+    #[test]
+    fn exchange_request_serializes_code_and_verifier() {
+        let json = serde_json::to_string(&ExchangeRequest { code: "c1", verifier: "v1" }).unwrap();
+        assert_eq!(json, r#"{"code":"c1","verifier":"v1"}"#);
     }
 
     #[test]

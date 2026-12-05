@@ -2,10 +2,9 @@
 
 import { useMemo, useState } from "react";
 import Image from "next/image";
-import { Check, Cpu, FileText, Send, X } from "lucide-react";
+import { Check, Eye, FileText, Send, X } from "lucide-react";
 
 import { useManagedTimeout } from "@/hooks/primitives";
-import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
 import { splitIntoBubbles } from "@/lib/lite-agents/bubbles";
 import { formatBytes } from "./attachments";
 import { LiteBubbleMarkdown } from "./LiteBubbleMarkdown";
@@ -14,13 +13,17 @@ import { formatFriendlyModelLabel } from "./LiteAgentModelCard";
 import {
   formatUsdFromMicro,
   type Allowance,
-  type BackgroundTask,
   type EntitlementSummary,
   type Message,
   type MessageAction,
   type MessageAttachment,
+  type ScheduleChannel,
+  type WatchItem,
+  type WatchLimits,
 } from "./types";
 import styles from "./LiteAgentApp.module.css";
+
+export { ActiveTasksBanner, type TaskActionKind } from "./LiteAgentActiveTasksBanner";
 
 export function numericMessageId(id: number | string): number | null {
   if (typeof id === "number" && Number.isFinite(id)) return id;
@@ -116,9 +119,18 @@ export function MessageActionsBlock({
   connectedAppSlugs,
   launchingAppSlug,
   connectedChannels,
+  activeWatches,
+  watchLimits,
+  defaultWatchChannel,
+  creatingWatchKey,
+  watchActionError,
+  dismissedWatchKeys,
   onQuickReply,
   onConnectApp,
   onConnectChannel,
+  onAcceptWatch,
+  onDismissWatch,
+  onManageWatches,
 }: {
   actions: MessageAction[];
   isLatestAssistant?: boolean;
@@ -127,9 +139,18 @@ export function MessageActionsBlock({
   connectedAppSlugs?: ReadonlySet<string>;
   launchingAppSlug?: string | null;
   connectedChannels?: { telegram: boolean; whatsapp: boolean; discord: boolean };
+  activeWatches?: WatchItem[];
+  watchLimits?: WatchLimits;
+  defaultWatchChannel?: ScheduleChannel;
+  creatingWatchKey?: string | null;
+  watchActionError?: { key: string; message: string } | null;
+  dismissedWatchKeys?: ReadonlySet<string>;
   onQuickReply?: (text: string) => void;
   onConnectApp?: (slug: string, label: string) => void;
   onConnectChannel?: (channel: "telegram" | "whatsapp" | "discord" | "push") => void;
+  onAcceptWatch?: (action: Extract<MessageAction, { type: "suggest_watch" }>, key: string) => void;
+  onDismissWatch?: (key: string) => void;
+  onManageWatches?: () => void;
 }) {
   return (
     <div className={styles.inlineActionsWrap}>
@@ -197,6 +218,98 @@ export function MessageActionsBlock({
                   "Connect"
                 )}
               </button>
+            </div>
+          );
+        }
+        if (action.type === "suggest_watch") {
+          const watchKey = `${action.sourceUrl}|${action.title.toLowerCase()}`;
+          if (dismissedWatchKeys?.has(watchKey)) return null;
+          const matchingWatch = activeWatches?.find((w) => {
+            const sameSource = w.sourceUrl.toLowerCase() === action.sourceUrl.toLowerCase();
+            if (!sameSource) return false;
+            if (!action.compareUrl) return true;
+            return (w.compareUrl ?? "").toLowerCase() === action.compareUrl.toLowerCase();
+          });
+          const isSaving = creatingWatchKey === watchKey;
+          const minInterval = watchLimits?.minIntervalMinutes ?? 1440;
+          const effectiveInterval = Math.max(minInterval, action.intervalMinutes ?? 1440);
+          const cadenceLabel =
+            effectiveInterval >= 1440
+              ? "Checks daily · only pings on change"
+              : `Checks every ${Math.round(effectiveInterval / 60)}h · only pings on change`;
+          const channelLabel =
+            defaultWatchChannel === "telegram"
+              ? "Telegram"
+              : defaultWatchChannel === "whatsapp"
+                ? "WhatsApp"
+                : defaultWatchChannel === "discord"
+                  ? "Discord"
+                  : "this chat";
+          const sourceSummary = [action.sourceLabel ?? action.sourceUrl, action.compareLabel]
+            .filter(Boolean)
+            .join(" vs ");
+          const cardError = watchActionError?.key === watchKey ? watchActionError.message : null;
+          return (
+            <div key={`watch-${actionIdx}-${action.title}`} className={styles.inlineActionCard}>
+              <div className={styles.inlineActionHead}>
+                <span className={styles.inlineActionLogo} aria-hidden="true">
+                  <Eye size={15} />
+                </span>
+                <div className={styles.inlineActionMeta}>
+                  <strong>{action.title}</strong>
+                  <span
+                    className={
+                      matchingWatch?.enabled ? styles.inlineActionConnected : styles.inlineActionSub
+                    }
+                  >
+                    {matchingWatch
+                      ? matchingWatch.enabled
+                        ? "Watching quietly"
+                        : "Paused"
+                      : cadenceLabel}
+                  </span>
+                </div>
+              </div>
+              <p className={styles.inlineActionReason}>{action.reason ?? action.what}</p>
+              <p className={styles.inlineActionMetaLine}>
+                {sourceSummary} · Pings {channelLabel}
+              </p>
+              {cardError && (
+                <p className={styles.inlineWatchError} role="alert">
+                  {cardError}
+                </p>
+              )}
+              <div className={styles.inlineWatchBtnRow}>
+                {matchingWatch ? (
+                  <button
+                    type="button"
+                    className={styles.inlineActionBtnDone}
+                    onClick={() => onManageWatches?.()}
+                  >
+                    <Check size={13} aria-hidden="true" />{" "}
+                    {matchingWatch.enabled ? "Watching · Manage" : "Paused · Manage"}
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      className={styles.inlineActionBtn}
+                      disabled={isSaving}
+                      onClick={() => onAcceptWatch?.(action, watchKey)}
+                    >
+                      {isSaving ? "Setting up…" : "Start watching"}
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.inlineActionGhostBtn}
+                      disabled={isSaving}
+                      onClick={() => onDismissWatch?.(watchKey)}
+                    >
+                      Not now
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
           );
         }
@@ -361,78 +474,6 @@ export function AllowanceLine({
   return <span>{left} starter replies left today</span>;
 }
 
-export function ActiveTasksBanner({
-  tasks,
-  busyTaskId,
-  onActOnTask,
-}: {
-  tasks: BackgroundTask[];
-  busyTaskId: string | null;
-  onActOnTask: (taskId: string, action: "approve" | "deny" | "cancel") => void;
-}) {
-  if (tasks.length === 0) return null;
-  return (
-    <div className={styles.decisionStack}>
-      {tasks.map((t) => (
-        <div key={t.id} className={styles.taskCard}>
-          <div className={styles.taskCardMain}>
-            <span className={styles.taskCardIcon} aria-hidden="true">
-              {t.status === "awaiting_approval" ? (
-                <Cpu size={16} />
-              ) : (
-                <ThinkingOrb state="working" size={18} />
-              )}
-            </span>
-            <div className={styles.taskCardCopy}>
-              <strong>{t.title}</strong>
-              <small>
-                {t.status === "awaiting_approval"
-                  ? t.approvalSummary || "Waiting for your approval"
-                  : t.status === "running"
-                    ? t.progressText
-                      ? `${t.progressText} · keep chatting`
-                      : "Worker running in the background · keep chatting"
-                    : "Worker starting · keep chatting"}
-              </small>
-            </div>
-          </div>
-          <div className={styles.taskCardActions}>
-            {t.status === "awaiting_approval" ? (
-              <>
-                <button
-                  type="button"
-                  className={styles.taskApproveBtn}
-                  disabled={busyTaskId === t.id}
-                  onClick={() => onActOnTask(t.id, "approve")}
-                >
-                  <Check size={13} /> Approve
-                </button>
-                <button
-                  type="button"
-                  className={styles.taskNeutralBtn}
-                  disabled={busyTaskId === t.id}
-                  onClick={() => onActOnTask(t.id, "deny")}
-                >
-                  Deny
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                className={styles.taskNeutralBtn}
-                disabled={busyTaskId === t.id}
-                onClick={() => onActOnTask(t.id, "cancel")}
-              >
-                Cancel
-              </button>
-            )}
-          </div>
-        </div>
-      ))}
-    </div>
-  );
-}
-
 export function PendingAttachmentsStrip({
   attachments,
   onRemove,
@@ -488,9 +529,18 @@ export function BubbleGroup({
   connectedAppSlugs,
   launchingAppSlug,
   connectedChannels,
+  activeWatches,
+  watchLimits,
+  defaultWatchChannel,
+  creatingWatchKey,
+  watchActionError,
+  dismissedWatchKeys,
   onQuickReply,
   onConnectApp,
   onConnectChannel,
+  onAcceptWatch,
+  onDismissWatch,
+  onManageWatches,
   onBubbleRevealed,
   onOpenImage,
 }: {
@@ -506,9 +556,18 @@ export function BubbleGroup({
   connectedAppSlugs?: ReadonlySet<string>;
   launchingAppSlug?: string | null;
   connectedChannels?: { telegram: boolean; whatsapp: boolean; discord: boolean };
+  activeWatches?: WatchItem[];
+  watchLimits?: WatchLimits;
+  defaultWatchChannel?: ScheduleChannel;
+  creatingWatchKey?: string | null;
+  watchActionError?: { key: string; message: string } | null;
+  dismissedWatchKeys?: ReadonlySet<string>;
   onQuickReply?: (text: string) => void;
   onConnectApp?: (slug: string, label: string) => void;
   onConnectChannel?: (channel: "telegram" | "whatsapp" | "discord" | "push") => void;
+  onAcceptWatch?: (action: Extract<MessageAction, { type: "suggest_watch" }>, key: string) => void;
+  onDismissWatch?: (key: string) => void;
+  onManageWatches?: () => void;
   onBubbleRevealed?: () => void;
   onOpenImage?: (img: { name: string; dataUrl: string }) => void;
 }) {
@@ -549,7 +608,12 @@ export function BubbleGroup({
   const effectiveCount = shouldStagger ? Math.min(visibleCount, allBubbles.length) : allBubbles.length;
   const shown = allBubbles.slice(0, effectiveCount);
   const stillTyping = effectiveCount < allBubbles.length;
-  const attachments = message.role === "user" ? message.attachments ?? [] : [];
+  const attachments = (message.attachments ?? []).filter((att) => {
+    if (att.kind === "image") {
+      return /^data:image\/(?:jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(att.dataUrl);
+    }
+    return message.role === "user";
+  });
 
   return (
     <div className={styles.turn} data-role={message.role} data-tight={followsSameRole ? "true" : "false"}>
@@ -620,9 +684,18 @@ export function BubbleGroup({
           connectedAppSlugs={connectedAppSlugs}
           launchingAppSlug={launchingAppSlug}
           connectedChannels={connectedChannels}
+          activeWatches={activeWatches}
+          watchLimits={watchLimits}
+          defaultWatchChannel={defaultWatchChannel}
+          creatingWatchKey={creatingWatchKey}
+          watchActionError={watchActionError}
+          dismissedWatchKeys={dismissedWatchKeys}
           onQuickReply={onQuickReply}
           onConnectApp={onConnectApp}
           onConnectChannel={onConnectChannel}
+          onAcceptWatch={onAcceptWatch}
+          onDismissWatch={onDismissWatch}
+          onManageWatches={onManageWatches}
         />
       )}
     </div>

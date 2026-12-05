@@ -117,18 +117,40 @@ async function handle(request: Request, context: Context, method: "GET" | "POST"
     });
   }
 
+  if (body && typeof body === "object" && !Array.isArray(body)) {
+    const sanitizedBody = { ...(body as Record<string, unknown>) };
+    delete sanitizedBody.maxAgents;
+    delete sanitizedBody.dailyCronLimit;
+    delete sanitizedBody.maxActiveWatches;
+    delete sanitizedBody.minWatchIntervalMinutes;
+    body = sanitizedBody;
+  }
+
   if (entitlement && method === "POST" && workerPath === "/v1/agents" && body && typeof body === "object" && !Array.isArray(body)) {
     body = { ...(body as Record<string, unknown>), maxAgents: entitlement.maxAgents };
   }
+  const watchTierLimits =
+    entitlement && (entitlement.tier === "paid" || entitlement.tier === "builder")
+      ? { maxActiveWatches: 10, minWatchIntervalMinutes: 60 }
+      : { maxActiveWatches: 1, minWatchIntervalMinutes: 1440 };
+  const resolvedDailyCronLimit = entitlement ? entitlement.dailyCronQuota : 3;
   if (
-    entitlement &&
     method === "POST" &&
-    (workerPath.endsWith("/schedules") || workerPath.endsWith("/run")) &&
+    (workerPath.endsWith("/schedules") || workerPath.endsWith("/run") || workerPath.endsWith("/check")) &&
     body &&
     typeof body === "object" &&
     !Array.isArray(body)
   ) {
-    body = { ...(body as Record<string, unknown>), dailyCronLimit: entitlement.dailyCronQuota };
+    body = { ...(body as Record<string, unknown>), dailyCronLimit: resolvedDailyCronLimit };
+  }
+  if (
+    (method === "POST" || method === "PATCH") &&
+    (/^\/v1\/agents\/[^/]+\/watches(?:\/[^/]+)?$/.test(workerPath) || isMessage) &&
+    body &&
+    typeof body === "object" &&
+    !Array.isArray(body)
+  ) {
+    body = { ...(body as Record<string, unknown>), ...watchTierLimits };
   }
 
   try {
@@ -160,6 +182,23 @@ async function handle(request: Request, context: Context, method: "GET" | "POST"
             entitlement,
           }
         : result.body;
+
+    if (
+      method === "GET" &&
+      /^\/v1\/agents\/[^/]+\/watches$/.test(workerPath) &&
+      result.status === 200 &&
+      responseBody &&
+      typeof responseBody === "object" &&
+      !Array.isArray(responseBody)
+    ) {
+      responseBody = {
+        ...(responseBody as Record<string, unknown>),
+        limits: {
+          maxActive: watchTierLimits.maxActiveWatches,
+          minIntervalMinutes: watchTierLimits.minWatchIntervalMinutes,
+        },
+      };
+    }
 
     if (
       method === "GET" &&

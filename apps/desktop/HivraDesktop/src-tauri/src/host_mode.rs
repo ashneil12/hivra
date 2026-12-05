@@ -4,11 +4,11 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 use std::collections::HashMap;
 use std::io::{self, Read};
-use std::net::{SocketAddr, UdpSocket};
+use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::process::{Child, Command, Stdio};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    Arc, Mutex, OnceLock,
+    Arc, Condvar, Mutex, OnceLock,
 };
 use std::thread;
 use std::time::{Duration, Instant};
@@ -21,7 +21,7 @@ pub const DEFAULT_DAEMON_PORT: u16 = 41235;
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-fn silent_command(program: &str) -> Command {
+fn silent_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
     #[allow(unused_mut)]
     let mut cmd = Command::new(program);
     #[cfg(target_os = "windows")]
@@ -257,13 +257,15 @@ fn upsert_json_mcp_server(path: &std::path::Path) -> Result<(), String> {
     if !servers.is_object() {
         *servers = serde_json::json!({});
     }
-    servers.as_object_mut().unwrap().insert(
-        "hivra".to_string(),
-        serde_json::json!({
-            "command": "npx",
-            "args": ["-y", "@hivra/cli", "mcp"]
-        }),
-    );
+    let desired = serde_json::json!({
+        "command": "npx",
+        "args": ["-y", "@hivra/cli", "mcp"]
+    });
+    let map = servers.as_object_mut().unwrap();
+    if map.get("hivra") == Some(&desired) && path.exists() {
+        return Ok(());
+    }
+    map.insert("hivra".to_string(), desired);
     let formatted = serde_json::to_string_pretty(&root).map_err(|e| e.to_string())?;
     std::fs::write(path, format!("{formatted}\n")).map_err(|e| e.to_string())
 }
@@ -293,6 +295,9 @@ fn upsert_codex_toml_server(path: &std::path::Path) -> Result<(), String> {
     } else {
         format!("{}\n\n{block}", kept.join("\n"))
     };
+    if existing == merged && path.exists() {
+        return Ok(());
+    }
     std::fs::write(path, merged).map_err(|e| e.to_string())
 }
 
@@ -390,20 +395,49 @@ pub fn install_coding_agents_at(home: &std::path::Path, hub_url: &str, token: &s
     }
 
     let skill_md = "---\nname: hivra-hub\ndescription: Discover, connect, and run commands across your paired home laptops and Hivra Cloud computers via Hivra MCP.\n---\n\n# Hivra Computers & Spare-Laptop Hosts\n\nUse the connected `hivra` MCP server (call `hivra_guide` anytime to see what is connected) for persistent local terminals (`hivra_session_run`, `hivra_session_read`, `hivra_attention_inbox`), cloud sandboxes (`hivra_list_computers`, `hivra_exec_on_computer`), paired home laptops (`hivra_exec_on_host`, `hivra_capture_host_screen`), and Fleet OS.\n";
-    let universal_skill = home.join(".agents").join("skills").join("hivra-hub").join("SKILL.md");
-    if let Some(parent) = universal_skill.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let _ = std::fs::write(&universal_skill, skill_md);
-    if claude_dir.exists() {
-        let claude_skill = claude_dir.join("skills").join("hivra-hub").join("SKILL.md");
-        if let Some(parent) = claude_skill.parent() {
+    let write_skill_if_changed = |target: &std::path::Path| {
+        if std::fs::read_to_string(target).ok().as_deref() == Some(skill_md) {
+            return;
+        }
+        if let Some(parent) = target.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        let _ = std::fs::write(&claude_skill, skill_md);
+        let _ = std::fs::write(target, skill_md);
+    };
+    let universal_skill = home.join(".agents").join("skills").join("hivra-hub").join("SKILL.md");
+    write_skill_if_changed(&universal_skill);
+    if claude_dir.exists() {
+        let claude_skill = claude_dir.join("skills").join("hivra-hub").join("SKILL.md");
+        write_skill_if_changed(&claude_skill);
     }
 
     Ok(connected)
+}
+
+#[derive(Serialize)]
+struct AgentsExchangeRequest<'a> {
+    code: &'a str,
+    label: &'a str,
+}
+
+#[derive(Deserialize)]
+struct CliTokenData {
+    token: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct CliTokenEnvelope {
+    data: Option<CliTokenData>,
+    token: Option<String>,
+}
+
+impl CliTokenEnvelope {
+    pub(crate) fn into_token(self) -> Option<String> {
+        self.data
+            .and_then(|d| d.token)
+            .or(self.token)
+            .filter(|s| !s.is_empty())
+    }
 }
 
 pub async fn connect_coding_agents_from_deep_link(
@@ -411,12 +445,13 @@ pub async fn connect_coding_agents_from_deep_link(
     http: reqwest::Client,
 ) -> Result<Vec<String>, String> {
     let exchange_url = format!("{}/api/cli/auth/exchange", link.hub_url);
+    let req_body = AgentsExchangeRequest {
+        code: &link.exchange_code,
+        label: "Hivra Desktop App",
+    };
     let response = http
         .post(&exchange_url)
-        .json(&serde_json::json!({
-            "code": link.exchange_code,
-            "label": "Hivra Desktop App",
-        }))
+        .json(&req_body)
         .timeout(Duration::from_secs(15))
         .send()
         .await
@@ -424,18 +459,18 @@ pub async fn connect_coding_agents_from_deep_link(
     if !response.status().is_success() {
         return Err(format!("Connect code rejected ({})", response.status()));
     }
-    let body: serde_json::Value = response.json().await.map_err(|e| e.to_string())?;
-    let payload = body.get("data").unwrap_or(&body);
-    let token = payload
-        .get("token")
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.is_empty())
+    let body: CliTokenEnvelope = response.json().await.map_err(|e| e.to_string())?;
+    let token = body
+        .into_token()
         .ok_or_else(|| "Hub did not return a CLI hub token".to_string())?;
     let home = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .map(std::path::PathBuf::from)
         .ok_or_else(|| "Could not determine user home directory".to_string())?;
-    let connected = install_coding_agents_at(&home, &link.hub_url, token)?;
+    let hub_url = link.hub_url;
+    let connected = tokio::task::spawn_blocking(move || install_coding_agents_at(&home, &hub_url, &token))
+        .await
+        .map_err(|e| format!("Coding agent installer worker failed: {e}"))??;
     if let Ok(args) = build_unified_setup_args("workspace-coop", true, false) {
         let _ = tokio::task::spawn_blocking(move || run_hivra_cli_json(&args)).await;
     }
@@ -514,12 +549,21 @@ pub fn generate_pairing_code() -> String {
     format!("{}-{}", &chars[0..4], &chars[4..8])
 }
 
+pub(crate) fn encode_hex_bytes(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    out
+}
+
 pub fn generate_node_id() -> String {
     let mut rng = rand::thread_rng();
     let mut bytes = [0u8; 8];
     rng.fill(&mut bytes);
-    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    format!("node-{hex}")
+    format!("node-{}", encode_hex_bytes(&bytes))
 }
 
 pub fn mask_pairing_code(code: &str) -> String {
@@ -593,11 +637,19 @@ pub fn linux_inhibit_command(lid_closed: bool) -> Vec<&'static str> {
     ]
 }
 
+#[derive(Serialize)]
+struct DiscoverProbeRef<'a> {
+    protocol: &'a str,
+    #[serde(rename = "type")]
+    kind: &'a str,
+    nonce: &'a str,
+}
+
 pub fn format_discover_probe(nonce: &str) -> String {
-    serde_json::to_string(&DiscoverProbe {
-        protocol: HIVRA_LAN_PROTOCOL.to_string(),
-        kind: "discover".to_string(),
-        nonce: nonce.to_string(),
+    serde_json::to_string(&DiscoverProbeRef {
+        protocol: HIVRA_LAN_PROTOCOL,
+        kind: "discover",
+        nonce,
     })
     .unwrap_or_default()
 }
@@ -639,7 +691,9 @@ pub fn discover_lan_hosts_on(timeout_ms: u64, port: u16, targets: &[&str]) -> Ve
     let _ = socket.set_broadcast(true);
 
     let mut rng = rand::thread_rng();
-    let nonce: String = (0..8).map(|_| format!("{:02x}", rng.gen::<u8>())).collect();
+    let mut nonce_bytes = [0u8; 8];
+    rng.fill(&mut nonce_bytes);
+    let nonce = encode_hex_bytes(&nonce_bytes);
     let probe = format_discover_probe(&nonce);
     let probe_bytes = probe.as_bytes();
 
@@ -705,46 +759,82 @@ fn cached_hardware_specs() -> (usize, u64) {
     })
 }
 
-fn executable_in_path(name: &str) -> bool {
-    let Some(paths) = std::env::var_os("PATH") else {
-        return false;
-    };
+fn find_executable_in_path(name: &str) -> Option<std::path::PathBuf> {
+    let paths = std::env::var_os("PATH")?;
     for dir in std::env::split_paths(&paths) {
-        if dir.join(name).is_file() {
-            return true;
+        let candidate = dir.join(name);
+        if candidate.is_file() {
+            return Some(candidate);
         }
         #[cfg(target_os = "windows")]
         {
-            if !name.ends_with(".exe") && dir.join(format!("{name}.exe")).is_file() {
-                return true;
+            if !name.ends_with(".exe") {
+                let exe = dir.join(format!("{name}.exe"));
+                if exe.is_file() {
+                    return Some(exe);
+                }
             }
         }
     }
-    false
+    None
+}
+
+fn probe_docker_available() -> bool {
+    let Some(docker) = find_executable_in_path("docker") else {
+        return false;
+    };
+    silent_command(docker)
+        .arg("--version")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+#[cfg(target_os = "windows")]
+fn probe_wsl_available() -> bool {
+    let Some(wsl) = find_executable_in_path("wsl") else {
+        return false;
+    };
+    silent_command(wsl)
+        .arg("--status")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
 }
 
 fn probe_tool_capabilities() -> (bool, bool) {
-    let docker_available = executable_in_path("docker")
-        && silent_command("docker")
-            .arg("--version")
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false);
-    let wsl_available = if cfg!(target_os = "windows") {
-        executable_in_path("wsl")
-            && silent_command("wsl")
-                .arg("--status")
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .map(|s| s.success())
-                .unwrap_or(false)
-    } else {
-        false
-    };
-    (docker_available, wsl_available)
+    #[cfg(target_os = "windows")]
+    {
+        thread::scope(|scope| {
+            let docker = scope.spawn(probe_docker_available);
+            let wsl = probe_wsl_available();
+            (docker.join().unwrap_or(false), wsl)
+        })
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        (probe_docker_available(), false)
+    }
+}
+
+pub(crate) fn try_collect_capabilities_fast(lid_closed_awake: bool) -> Option<HostCapabilities> {
+    let &(cpu_cores, memory_gb) = HARDWARE_SPECS.get()?;
+    let cache = TOOL_CAPS_CACHE.get()?;
+    let (captured_at, docker_available, wsl_available) = (*cache.lock().unwrap())?;
+    if captured_at.elapsed() >= TOOL_CAPS_TTL {
+        return None;
+    }
+    Some(HostCapabilities {
+        cpu_cores,
+        memory_gb,
+        docker_available,
+        wsl_available,
+        lid_closed_awake,
+    })
 }
 
 pub fn collect_capabilities_cached(lid_closed_awake: bool) -> HostCapabilities {
@@ -924,6 +1014,7 @@ pub struct HostModeManager {
     node_id: String,
     name: Mutex<String>,
     settings: Arc<Mutex<HostSettings>>,
+    lan_discoverable: Arc<AtomicBool>,
     paired_hub_url: Mutex<Option<String>>,
     heartbeat_token: Mutex<Option<String>>,
     active: Mutex<Option<ActiveHostMode>>,
@@ -935,10 +1026,13 @@ impl HostModeManager {
         let host_name = std::env::var("COMPUTERNAME")
             .or_else(|_| std::env::var("HOSTNAME"))
             .unwrap_or_else(|_| "hivra-desktop-host".to_string());
+        let defaults = HostSettings::default();
+        let lan_discoverable = Arc::new(AtomicBool::new(defaults.lan_discoverable));
         Self {
             node_id: generate_node_id(),
             name: Mutex::new(host_name),
-            settings: Arc::new(Mutex::new(HostSettings::default())),
+            settings: Arc::new(Mutex::new(defaults)),
+            lan_discoverable,
             paired_hub_url: Mutex::new(None),
             heartbeat_token: Mutex::new(None),
             active: Mutex::new(None),
@@ -951,6 +1045,7 @@ impl HostModeManager {
     }
 
     pub fn update_settings(&self, next: HostSettings) -> HostModeStatus {
+        self.lan_discoverable.store(next.lan_discoverable, Ordering::Release);
         *self.settings.lock().unwrap() = next;
         self.status()
     }
@@ -1003,7 +1098,6 @@ impl HostModeManager {
             return Ok(self.status());
         }
 
-        let capabilities = collect_capabilities_cached(lid_closed);
         let mut guard = self.active.lock().unwrap();
         if guard.is_some() {
             drop(guard);
@@ -1011,44 +1105,53 @@ impl HostModeManager {
         }
 
         let pairing_code = generate_pairing_code();
-        let inhibit_child: Option<Child>;
-        let power_mode;
+        let (capabilities, inhibit_child, power_mode) = thread::scope(|scope| {
+            let caps_handle = scope.spawn(move || collect_capabilities_cached(lid_closed));
 
-        #[cfg(target_os = "windows")]
-        {
-            run_windows_powercfg_batch(windows_lid_closed_commands(lid_closed));
-            inhibit_child = None;
-            power_mode = if lid_closed {
-                "windows-lid-closed-ac".to_string()
-            } else {
-                "windows-keep-awake-ac".to_string()
-            };
-        }
-        #[cfg(target_os = "linux")]
-        {
-            let cmd = linux_inhibit_command(lid_closed);
-            inhibit_child = silent_command(cmd[0])
-                .args(&cmd[1..])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .ok();
-            power_mode = "linux-systemd-inhibit-lid".to_string();
-        }
-        #[cfg(not(any(target_os = "windows", target_os = "linux")))]
-        {
-            inhibit_child = silent_command("caffeinate")
-                .args(["-s", "-i"])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .ok();
-            power_mode = "macos-caffeinate-ac".to_string();
-        }
+            let inhibit_child: Option<Child>;
+            let power_mode: String;
+
+            #[cfg(target_os = "windows")]
+            {
+                run_windows_powercfg_batch(windows_lid_closed_commands(lid_closed));
+                inhibit_child = None;
+                power_mode = if lid_closed {
+                    "windows-lid-closed-ac".to_string()
+                } else {
+                    "windows-keep-awake-ac".to_string()
+                };
+            }
+            #[cfg(target_os = "linux")]
+            {
+                let cmd = linux_inhibit_command(lid_closed);
+                inhibit_child = silent_command(cmd[0])
+                    .args(&cmd[1..])
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .ok();
+                power_mode = "linux-systemd-inhibit-lid".to_string();
+            }
+            #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+            {
+                inhibit_child = silent_command("caffeinate")
+                    .args(["-s", "-i"])
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .ok();
+                power_mode = "macos-caffeinate-ac".to_string();
+            }
+
+            let caps = caps_handle
+                .join()
+                .unwrap_or_else(|_| collect_capabilities_cached(lid_closed));
+            (caps, inhibit_child, power_mode)
+        });
 
         let stop_flag = Arc::new(AtomicBool::new(false));
         let thread_stop = Arc::clone(&stop_flag);
-        let thread_settings = Arc::clone(&self.settings);
+        let thread_lan_discoverable = Arc::clone(&self.lan_discoverable);
         let node_id = self.node_id.clone();
         let name = self.name.lock().unwrap().clone();
         let pairing_hint = mask_pairing_code(&pairing_code);
@@ -1058,17 +1161,22 @@ impl HostModeManager {
         let socket = UdpSocket::bind(format!("0.0.0.0:{DEFAULT_DISCOVERY_PORT}"))
             .or_else(|_| UdpSocket::bind("0.0.0.0:0"))
             .map_err(|e| format!("Could not bind LAN discovery socket: {e}"))?;
+        let _ = socket.join_multicast_v4(&Ipv4Addr::new(224, 0, 0, 251), &Ipv4Addr::UNSPECIFIED);
         let discovery_port = socket.local_addr().map(|a| a.port()).unwrap_or(DEFAULT_DISCOVERY_PORT);
 
         thread::spawn(move || {
             let mut buf = [0u8; 2048];
+            let mut payload_buf = Vec::with_capacity(512);
             while !thread_stop.load(Ordering::Acquire) {
                 match socket.recv_from(&mut buf) {
                     Ok((len, sender)) => {
                         if thread_stop.load(Ordering::Acquire) {
                             break;
                         }
-                        if !thread_settings.lock().unwrap().lan_discoverable {
+                        if !thread_lan_discoverable.load(Ordering::Relaxed) {
+                            continue;
+                        }
+                        if len < 2 || buf[0] != b'{' {
                             continue;
                         }
                         if let Ok(probe) = serde_json::from_slice::<DiscoverProbe>(&buf[..len]) {
@@ -1088,8 +1196,9 @@ impl HostModeManager {
                                     pairing_hint: &pairing_hint,
                                     capabilities: &capabilities,
                                 };
-                                if let Ok(payload) = serde_json::to_vec(&beacon) {
-                                    let _ = socket.send_to(&payload, sender);
+                                payload_buf.clear();
+                                if serde_json::to_writer(&mut payload_buf, &beacon).is_ok() {
+                                    let _ = socket.send_to(&payload_buf, sender);
                                 }
                             }
                         }
@@ -1116,6 +1225,7 @@ impl HostModeManager {
         if let Some(control) = self.poll_control.lock().unwrap().take() {
             control.stop();
         }
+        shutdown_windows_screen_worker();
         let had_active = {
             let mut guard = self.active.lock().unwrap();
             guard.take().is_some()
@@ -1134,6 +1244,7 @@ impl HostModeManager {
         req: HostEnableDeepLink,
         http: reqwest::Client,
     ) -> Result<HostModeStatus, String> {
+        self.lan_discoverable.store(req.settings.lan_discoverable, Ordering::Release);
         *self.settings.lock().unwrap() = req.settings.clone();
         let manager_for_enable = Arc::clone(self);
         let enable_name = req.name.clone();
@@ -1144,22 +1255,39 @@ impl HostModeManager {
 
         let node_id = self.node_id.clone();
         let name = self.name.lock().unwrap().clone();
-        let capabilities = tokio::task::spawn_blocking(move || collect_capabilities_cached(lid_closed))
-            .await
-            .map_err(|e| format!("Capability probe failed: {e}"))?;
+        let capabilities = match try_collect_capabilities_fast(lid_closed) {
+            Some(c) => c,
+            None => tokio::task::spawn_blocking(move || collect_capabilities_cached(lid_closed))
+                .await
+                .map_err(|e| format!("Capability probe failed: {e}"))?,
+        };
+
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct ClaimRequest<'a> {
+            node_id: &'a str,
+            name: &'a str,
+            hostname: &'a str,
+            platform: &'a str,
+            arch: &'a str,
+            lan_addresses: &'a [&'a str],
+            daemon_port: u16,
+            ssh_port: u16,
+            capabilities: HostCapabilities,
+        }
 
         let claim_url = format!("{}/api/infrastructure/lan-hosts/claim", req.hub_url);
-        let payload = serde_json::json!({
-            "nodeId": node_id,
-            "name": name,
-            "hostname": name,
-            "platform": current_platform(),
-            "arch": std::env::consts::ARCH,
-            "lanAddresses": [],
-            "daemonPort": DEFAULT_DAEMON_PORT,
-            "sshPort": 22,
-            "capabilities": capabilities,
-        });
+        let payload = ClaimRequest {
+            node_id: &node_id,
+            name: &name,
+            hostname: &name,
+            platform: current_platform(),
+            arch: std::env::consts::ARCH,
+            lan_addresses: &[],
+            daemon_port: DEFAULT_DAEMON_PORT,
+            ssh_port: 22,
+            capabilities,
+        };
 
         let response = http
             .post(&claim_url)
@@ -1174,17 +1302,13 @@ impl HostModeManager {
             return Err(format!("Hivra claim failed (HTTP {})", response.status().as_u16()));
         }
 
-        let body: serde_json::Value = response
+        let body: ClaimTokenEnvelope = response
             .json()
             .await
             .map_err(|e| format!("Invalid claim response: {e}"))?;
-        let data = body.get("data").unwrap_or(&body);
-        let heartbeat_token = data
-            .get("heartbeatToken")
-            .and_then(|v| v.as_str())
-            .filter(|s| s.starts_with("hvn_"))
-            .ok_or_else(|| "Hub did not return a host heartbeat token".to_string())?
-            .to_string();
+        let heartbeat_token = body
+            .into_heartbeat_token()
+            .ok_or_else(|| "Hub did not return a host heartbeat token".to_string())?;
 
         *self.paired_hub_url.lock().unwrap() = Some(req.hub_url.clone());
         *self.heartbeat_token.lock().unwrap() = Some(heartbeat_token.clone());
@@ -1215,6 +1339,28 @@ impl HostModeManager {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ClaimTokenData {
+    heartbeat_token: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ClaimTokenEnvelope {
+    data: Option<ClaimTokenData>,
+    heartbeat_token: Option<String>,
+}
+
+impl ClaimTokenEnvelope {
+    pub(crate) fn into_heartbeat_token(self) -> Option<String> {
+        self.data
+            .and_then(|d| d.heartbeat_token)
+            .or(self.heartbeat_token)
+            .filter(|s| s.starts_with("hvn_"))
+    }
+}
+
 fn clamp_remote_settings(local: &HostSettings, remote: HostSettings) -> HostSettings {
     HostSettings {
         allow_remote_commands: local.allow_remote_commands && remote.allow_remote_commands,
@@ -1235,6 +1381,100 @@ pub(crate) fn next_poll_delay(consecutive_errors: u32, executed_command: bool) -
     Duration::from_secs((2u64 << shift).min(30))
 }
 
+pub(crate) fn next_poll_delay_with_idle(
+    consecutive_errors: u32,
+    executed_command: bool,
+    idle_elapsed: Duration,
+) -> Duration {
+    if executed_command || consecutive_errors > 0 {
+        return next_poll_delay(consecutive_errors, executed_command);
+    }
+    if idle_elapsed >= Duration::from_secs(60) {
+        Duration::from_secs(5)
+    } else {
+        Duration::from_secs(2)
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PollRequest<'a> {
+    node_id: &'a str,
+    daemon_port: u16,
+    capabilities: HostCapabilities,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PollCommand {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default = "default_shell_kind")]
+    pub kind: String,
+    #[serde(default)]
+    pub command: String,
+    pub timeout_seconds: Option<u64>,
+}
+
+fn default_shell_kind() -> String {
+    "shell".to_string()
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PollData {
+    pub settings: Option<HostSettings>,
+    pub command: Option<PollCommand>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PollEnvelope {
+    pub data: Option<PollData>,
+    pub settings: Option<HostSettings>,
+    pub command: Option<PollCommand>,
+}
+
+impl PollEnvelope {
+    pub(crate) fn into_parts(self) -> (Option<HostSettings>, Option<PollCommand>) {
+        if let Some(d) = self.data {
+            (d.settings, d.command)
+        } else {
+            (self.settings, self.command)
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ScreenshotResultJson {
+    pub image_data_url: String,
+    pub bytes: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CommandResult {
+    pub status: &'static str,
+    pub exit_code: i32,
+    pub stdout: String,
+    pub stderr: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub result_json: Option<ScreenshotResultJson>,
+}
+
+impl CommandResult {
+    fn failed(stderr: impl Into<String>) -> Self {
+        Self {
+            status: "failed",
+            exit_code: 1,
+            stdout: String::new(),
+            stderr: stderr.into(),
+            result_json: None,
+        }
+    }
+}
+
 async fn run_remote_control_poll_loop(
     http: reqwest::Client,
     hub_url: String,
@@ -1244,32 +1484,47 @@ async fn run_remote_control_poll_loop(
     control: Arc<PollControl>,
 ) {
     let poll_url = format!("{hub_url}/api/infrastructure/lan-hosts/poll");
+    let auth_header = format!("Bearer {token}");
     let mut consecutive_errors: u32 = 0;
+    let mut last_command_at = Instant::now();
+    let mut cached_poll: Option<(HostCapabilities, String)> = None;
 
     while !control.is_stopped() {
-        let mut settings = shared_settings.lock().unwrap().clone();
-        let lid_closed = settings.lid_closed_awake;
-        let caps = match tokio::task::spawn_blocking(move || collect_capabilities_cached(lid_closed)).await {
-            Ok(c) => c,
-            Err(_) => HostCapabilities {
-                cpu_cores: 2,
-                memory_gb: 8,
-                docker_available: false,
-                wsl_available: false,
-                lid_closed_awake: lid_closed,
+        let lid_closed = shared_settings.lock().unwrap().lid_closed_awake;
+        let caps = match try_collect_capabilities_fast(lid_closed) {
+            Some(c) => c,
+            None => match tokio::task::spawn_blocking(move || collect_capabilities_cached(lid_closed)).await {
+                Ok(c) => c,
+                Err(_) => HostCapabilities {
+                    cpu_cores: 2,
+                    memory_gb: 8,
+                    docker_available: false,
+                    wsl_available: false,
+                    lid_closed_awake: lid_closed,
+                },
             },
         };
         if control.is_stopped() {
             break;
         }
+        let body_json = match &cached_poll {
+            Some((cached_caps, cached_json)) if *cached_caps == caps => cached_json.clone(),
+            _ => {
+                let poll_body = PollRequest {
+                    node_id: &node_id,
+                    daemon_port: DEFAULT_DAEMON_PORT,
+                    capabilities: caps.clone(),
+                };
+                let serialized = serde_json::to_string(&poll_body).unwrap_or_else(|_| "{}".to_string());
+                cached_poll = Some((caps, serialized.clone()));
+                serialized
+            }
+        };
         let res = http
             .post(&poll_url)
-            .header("authorization", format!("Bearer {token}"))
-            .json(&serde_json::json!({
-                "nodeId": node_id,
-                "daemonPort": DEFAULT_DAEMON_PORT,
-                "capabilities": caps,
-            }))
+            .header("authorization", &auth_header)
+            .header("content-type", "application/json")
+            .body(body_json)
             .timeout(Duration::from_secs(15))
             .send()
             .await;
@@ -1279,42 +1534,32 @@ async fn run_remote_control_poll_loop(
 
         if let Ok(resp) = res {
             if resp.status().is_success() {
-                if let Ok(json) = resp.json::<serde_json::Value>().await {
+                if let Ok(envelope) = resp.json::<PollEnvelope>().await {
                     poll_ok = true;
-                    let data = json.get("data").unwrap_or(&json);
-                    if let Some(s) = data.get("settings") {
-                        if let Ok(parsed) = serde_json::from_value::<HostSettings>(s.clone()) {
+                    let (remote_settings, maybe_cmd) = envelope.into_parts();
+                    if let Some(cmd_obj) = maybe_cmd {
+                        let timeout_secs = cmd_obj.timeout_seconds.unwrap_or(60).clamp(5, 300);
+                        if !cmd_obj.id.is_empty() {
                             let local = shared_settings.lock().unwrap().clone();
-                            settings = clamp_remote_settings(&local, parsed);
-                        }
-                    }
-                    if let Some(cmd_obj) = data.get("command").filter(|v| v.is_object()) {
-                        let cmd_id = cmd_obj.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                        let kind = cmd_obj.get("kind").and_then(|v| v.as_str()).unwrap_or("shell").to_string();
-                        let command = cmd_obj.get("command").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                        let timeout_secs = cmd_obj
-                            .get("timeoutSeconds")
-                            .and_then(|v| v.as_u64())
-                            .unwrap_or(60)
-                            .clamp(5, 300);
-                        if !cmd_id.is_empty() {
+                            let s_clone = match remote_settings {
+                                Some(parsed) => clamp_remote_settings(&local, parsed),
+                                None => local,
+                            };
                             executed_command = true;
-                            let s_clone = settings.clone();
+                            last_command_at = Instant::now();
+                            let cmd_id = cmd_obj.id;
+                            let kind = cmd_obj.kind;
+                            let command = cmd_obj.command;
                             let result_payload = tokio::task::spawn_blocking(move || {
                                 execute_remote_command(&kind, &command, &s_clone, Duration::from_secs(timeout_secs))
                             })
                             .await
-                            .unwrap_or_else(|_| serde_json::json!({
-                                "status": "failed",
-                                "exitCode": 1,
-                                "stdout": "",
-                                "stderr": "Command worker panicked"
-                            }));
+                            .unwrap_or_else(|_| CommandResult::failed("Command worker panicked"));
 
                             let result_url = format!("{hub_url}/api/infrastructure/lan-hosts/commands/{cmd_id}/result");
                             let _ = http
                                 .post(&result_url)
-                                .header("authorization", format!("Bearer {token}"))
+                                .header("authorization", &auth_header)
                                 .json(&result_payload)
                                 .timeout(Duration::from_secs(20))
                                 .send()
@@ -1334,13 +1579,13 @@ async fn run_remote_control_poll_loop(
         if control.is_stopped() {
             break;
         }
-        let delay = next_poll_delay(consecutive_errors, executed_command);
+        let delay = next_poll_delay_with_idle(consecutive_errors, executed_command, last_command_at.elapsed());
         let _ = tokio::time::timeout(delay, control.notify.notified()).await;
     }
 }
 
 fn read_capped<R: Read>(mut reader: R, max_bytes: usize) -> Vec<u8> {
-    let mut captured = Vec::new();
+    let mut captured = Vec::with_capacity(max_bytes.min(16 * 1024));
     let mut scratch = [0u8; 8192];
     loop {
         match reader.read(&mut scratch) {
@@ -1358,7 +1603,7 @@ fn read_capped<R: Read>(mut reader: R, max_bytes: usize) -> Vec<u8> {
     captured
 }
 
-pub(crate) fn run_shell_with_timeout(command: &str, timeout: Duration) -> serde_json::Value {
+pub(crate) fn run_shell_with_timeout(command: &str, timeout: Duration) -> CommandResult {
     let spawn_result = if cfg!(target_os = "windows") {
         silent_command("cmd")
             .args(["/C", command])
@@ -1375,36 +1620,46 @@ pub(crate) fn run_shell_with_timeout(command: &str, timeout: Duration) -> serde_
 
     let mut child = match spawn_result {
         Ok(c) => c,
-        Err(err) => {
-            return serde_json::json!({
-                "status": "failed",
-                "exitCode": 1,
-                "stdout": "",
-                "stderr": err.to_string(),
-            });
-        }
+        Err(err) => return CommandResult::failed(err.to_string()),
     };
+
+    let eof_signal = Arc::new((Mutex::new(0u8), Condvar::new()));
+    let mut expected_pipes: u8 = 0;
 
     let (out_tx, out_rx) = std::sync::mpsc::channel();
     if let Some(out) = child.stdout.take() {
+        expected_pipes += 1;
+        let eof = Arc::clone(&eof_signal);
         thread::spawn(move || {
-            let _ = out_tx.send(read_capped(out, MAX_COMMAND_OUTPUT_BYTES));
+            let data = read_capped(out, MAX_COMMAND_OUTPUT_BYTES);
+            let _ = out_tx.send(data);
+            let (lock, cvar) = &*eof;
+            *lock.lock().unwrap() += 1;
+            cvar.notify_one();
         });
     }
     let (err_tx, err_rx) = std::sync::mpsc::channel();
     if let Some(err) = child.stderr.take() {
+        expected_pipes += 1;
+        let eof = Arc::clone(&eof_signal);
         thread::spawn(move || {
-            let _ = err_tx.send(read_capped(err, MAX_COMMAND_OUTPUT_BYTES));
+            let data = read_capped(err, MAX_COMMAND_OUTPUT_BYTES);
+            let _ = err_tx.send(data);
+            let (lock, cvar) = &*eof;
+            *lock.lock().unwrap() += 1;
+            cvar.notify_one();
         });
     }
 
     let deadline = Instant::now() + timeout;
     let mut timed_out = false;
+    let mut wait_step = Duration::from_millis(1);
     let status = loop {
         match child.try_wait() {
             Ok(Some(st)) => break Some(st),
             Ok(None) => {
-                if Instant::now() >= deadline {
+                let now = Instant::now();
+                if now >= deadline {
                     timed_out = true;
                     #[cfg(target_os = "windows")]
                     {
@@ -1417,7 +1672,16 @@ pub(crate) fn run_shell_with_timeout(command: &str, timeout: Duration) -> serde_
                     let _ = child.kill();
                     break child.wait().ok();
                 }
-                thread::sleep(Duration::from_millis(10));
+                let sleep_for = wait_step.min(deadline - now);
+                let (lock, cvar) = &*eof_signal;
+                let guard = lock.lock().unwrap();
+                if *guard < expected_pipes {
+                    let _ = cvar.wait_timeout_while(guard, sleep_for, |done| *done < expected_pipes);
+                } else {
+                    drop(guard);
+                    thread::sleep(sleep_for);
+                }
+                wait_step = adaptive_wait_step(wait_step, deadline.saturating_duration_since(Instant::now()));
             }
             Err(_) => break None,
         }
@@ -1433,22 +1697,17 @@ pub(crate) fn run_shell_with_timeout(command: &str, timeout: Duration) -> serde_
     } else {
         err_rx.recv().unwrap_or_default()
     };
-    let stdout = String::from_utf8_lossy(&out_bytes)
-        .chars()
-        .take(MAX_COMMAND_OUTPUT_CHARS)
-        .collect::<String>();
-    let stderr = String::from_utf8_lossy(&err_bytes)
-        .chars()
-        .take(MAX_COMMAND_OUTPUT_CHARS)
-        .collect::<String>();
+    let stdout = bytes_to_capped_utf8(out_bytes, MAX_COMMAND_OUTPUT_CHARS);
+    let stderr = bytes_to_capped_utf8(err_bytes, MAX_COMMAND_OUTPUT_CHARS);
     let code = status.and_then(|s| s.code()).unwrap_or(1);
 
-    serde_json::json!({
-        "status": if timed_out { "timed_out" } else if code == 0 { "completed" } else { "failed" },
-        "exitCode": code,
-        "stdout": stdout,
-        "stderr": stderr,
-    })
+    CommandResult {
+        status: if timed_out { "timed_out" } else if code == 0 { "completed" } else { "failed" },
+        exit_code: code,
+        stdout,
+        stderr,
+        result_json: None,
+    }
 }
 
 fn execute_remote_command(
@@ -1456,111 +1715,348 @@ fn execute_remote_command(
     command: &str,
     settings: &HostSettings,
     timeout: Duration,
-) -> serde_json::Value {
+) -> CommandResult {
     match kind {
         "shell" => {
             if !settings.allow_remote_commands {
-                return serde_json::json!({
-                    "status": "failed",
-                    "exitCode": 1,
-                    "stdout": "",
-                    "stderr": "Remote commands are disabled in this host's Customize settings."
-                });
+                return CommandResult::failed("Remote commands are disabled in this host's Customize settings.");
             }
             run_shell_with_timeout(command, timeout)
         }
         "screenshot" => {
             if !settings.allow_screen_stream {
-                return serde_json::json!({
-                    "status": "failed",
-                    "exitCode": 1,
-                    "stdout": "",
-                    "stderr": "Desktop screen view is disabled in this host's Customize settings."
-                });
+                return CommandResult::failed("Desktop screen view is disabled in this host's Customize settings.");
             }
             capture_screen_jpeg_payload()
         }
-        _ => serde_json::json!({
-            "status": "completed",
-            "exitCode": 0,
-            "stdout": "ok",
-            "stderr": "",
+        _ => CommandResult {
+            status: "completed",
+            exit_code: 0,
+            stdout: "ok".to_string(),
+            stderr: String::new(),
+            result_json: None,
+        },
+    }
+}
+
+pub(crate) fn adaptive_wait_step(current: Duration, remaining: Duration) -> Duration {
+    let next_ms = match current.as_millis() {
+        0..=1 => 2,
+        2..=3 => 4,
+        4..=7 => 8,
+        8..=14 => 15,
+        _ => 25,
+    };
+    Duration::from_millis(next_ms).min(remaining)
+}
+
+pub(crate) fn bytes_to_capped_utf8(bytes: Vec<u8>, max_chars: usize) -> String {
+    if bytes.len() <= max_chars {
+        match String::from_utf8(bytes) {
+            Ok(s) => return s,
+            Err(err) => return String::from_utf8_lossy(err.as_bytes()).chars().take(max_chars).collect(),
+        }
+    }
+    String::from_utf8_lossy(&bytes).chars().take(max_chars).collect()
+}
+
+pub(crate) fn encode_jpeg_data_url(data: &[u8]) -> String {
+    const PREFIX: &str = "data:image/jpeg;base64,";
+    let mut out = String::with_capacity(PREFIX.len() + (data.len() * 4).div_ceil(3) + 4);
+    out.push_str(PREFIX);
+    BASE64.encode_string(data, &mut out);
+    out
+}
+
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn parse_windows_base64_capture_line(stdout: &str) -> Option<(usize, String)> {
+    const PREFIX: &str = "data:image/jpeg;base64,";
+    let line = stdout.trim();
+    let (len_str, b64) = line.split_once(':')?;
+    let bytes: usize = len_str.trim().parse().ok()?;
+    let b64 = b64.trim();
+    if bytes == 0 || b64.is_empty() {
+        return None;
+    }
+    let mut data_url = String::with_capacity(PREFIX.len() + b64.len());
+    data_url.push_str(PREFIX);
+    data_url.push_str(b64);
+    Some((bytes, data_url))
+}
+
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn parse_windows_worker_response(line: &str) -> Result<(usize, String), String> {
+    let trimmed = line.trim();
+    if let Some(err_msg) = trimmed.strip_prefix("ERR:") {
+        let detail = err_msg.trim();
+        return Err(if detail.is_empty() {
+            "Could not capture desktop screen on this host.".to_string()
+        } else {
+            detail.to_string()
+        });
+    }
+    parse_windows_base64_capture_line(trimmed)
+        .ok_or_else(|| "Could not capture desktop screen on this host.".to_string())
+}
+
+#[cfg(target_os = "windows")]
+struct WindowsScreenWorker {
+    child: Child,
+    stdin: std::process::ChildStdin,
+    rx: std::sync::mpsc::Receiver<String>,
+    last_used: Instant,
+}
+
+#[cfg(target_os = "windows")]
+impl WindowsScreenWorker {
+    fn spawn() -> Option<Self> {
+        use std::io::{BufRead, BufReader};
+
+        const PS_WORKER_SCRIPT: &str = r#"Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $enc=[System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object {$_.MimeType -eq 'image/jpeg'}; $ep=New-Object System.Drawing.Imaging.EncoderParameters 1; $ep.Param[0]=New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality, 75L); $ms=New-Object System.IO.MemoryStream; while (($line = [Console]::In.ReadLine()) -ne $null) { if ($line -eq 'QUIT') { break } try { $b=[System.Windows.Forms.SystemInformation]::VirtualScreen; $raw=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g=[System.Drawing.Graphics]::FromImage($raw); $g.CopyFromScreen($b.Left,$b.Top,0,0,$raw.Size); $g.Dispose(); $out=$raw; if($b.Width -gt 1920){ $nw=1920; $nh=[int][Math]::Round($b.Height * (1920.0 / $b.Width)); $scaled=New-Object System.Drawing.Bitmap $nw,$nh; $sg=[System.Drawing.Graphics]::FromImage($scaled); $sg.InterpolationMode=[System.Drawing.Drawing2D.InterpolationMode]::Bilinear; $sg.DrawImage($raw,0,0,$nw,$nh); $sg.Dispose(); $raw.Dispose(); $out=$scaled; } $ms.SetLength(0); $out.Save($ms,$enc,$ep); $out.Dispose(); $arr=$ms.ToArray(); [Console]::Out.WriteLine("$($arr.Length):$([Convert]::ToBase64String($arr))"); [Console]::Out.Flush() } catch { [Console]::Out.WriteLine("ERR:$($_.Exception.Message)"); [Console]::Out.Flush() } } $ms.Dispose();"#;
+
+        let mut child = silent_command("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-NoLogo", "-Command", PS_WORKER_SCRIPT])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()?;
+        let stdin = child.stdin.take()?;
+        let stdout = child.stdout.take()?;
+        let (tx, rx) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            let mut reader = BufReader::new(stdout);
+            let mut line = String::new();
+            loop {
+                line.clear();
+                match reader.read_line(&mut line) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {
+                        if tx.send(line.clone()).is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+        Some(Self {
+            child,
+            stdin,
+            rx,
+            last_used: Instant::now(),
+        })
+    }
+
+    fn capture(&mut self) -> Result<Result<(usize, String), String>, ()> {
+        use std::io::Write;
+        if self.stdin.write_all(b"SNAP
+").is_err() || self.stdin.flush().is_err() {
+            return Err(());
+        }
+        let line = self.rx.recv_timeout(Duration::from_secs(10)).map_err(|_| ())?;
+        self.last_used = Instant::now();
+        Ok(parse_windows_worker_response(&line))
+    }
+}
+
+#[cfg(target_os = "windows")]
+impl Drop for WindowsScreenWorker {
+    fn drop(&mut self) {
+        use std::io::Write;
+        let _ = self.stdin.write_all(b"QUIT
+");
+        let _ = self.stdin.flush();
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+#[cfg(target_os = "windows")]
+static WINDOWS_SCREEN_WORKER: OnceLock<Mutex<Option<WindowsScreenWorker>>> = OnceLock::new();
+
+fn shutdown_windows_screen_worker() {
+    #[cfg(target_os = "windows")]
+    if let Some(lock) = WINDOWS_SCREEN_WORKER.get() {
+        *lock.lock().unwrap() = None;
+    }
+}
+
+#[cfg(any(not(any(target_os = "windows", target_os = "macos")), test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LinuxCaptureTool {
+    Grim,
+    Maim,
+    Import,
+    Scrot,
+}
+
+#[cfg(any(not(any(target_os = "windows", target_os = "macos")), test))]
+pub(crate) fn linux_capture_tool_order(is_wayland: bool) -> &'static [LinuxCaptureTool] {
+    if is_wayland {
+        &[
+            LinuxCaptureTool::Grim,
+            LinuxCaptureTool::Maim,
+            LinuxCaptureTool::Import,
+            LinuxCaptureTool::Scrot,
+        ]
+    } else {
+        &[
+            LinuxCaptureTool::Maim,
+            LinuxCaptureTool::Import,
+            LinuxCaptureTool::Scrot,
+            LinuxCaptureTool::Grim,
+        ]
+    }
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+static LINUX_CAPTURE_TOOL: OnceLock<Mutex<Option<LinuxCaptureTool>>> = OnceLock::new();
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+fn try_capture_with_linux_tool(tool: LinuxCaptureTool) -> Option<Vec<u8>> {
+    match tool {
+        LinuxCaptureTool::Grim => {
+            let bin = find_executable_in_path("grim")?;
+            let out = silent_command(bin)
+                .args(["-t", "jpeg", "-q", "75", "-"])
+                .stderr(Stdio::null())
+                .output()
+                .ok()?;
+            (out.status.success() && !out.stdout.is_empty()).then_some(out.stdout)
+        }
+        LinuxCaptureTool::Maim => {
+            let bin = find_executable_in_path("maim")?;
+            let out = silent_command(bin)
+                .args(["-f", "jpg", "-m", "7"])
+                .stderr(Stdio::null())
+                .output()
+                .ok()?;
+            (out.status.success() && !out.stdout.is_empty()).then_some(out.stdout)
+        }
+        LinuxCaptureTool::Import => {
+            let bin = find_executable_in_path("import")?;
+            let out = silent_command(bin)
+                .args(["-window", "root", "-quality", "75", "jpeg:-"])
+                .stderr(Stdio::null())
+                .output()
+                .ok()?;
+            (out.status.success() && !out.stdout.is_empty()).then_some(out.stdout)
+        }
+        LinuxCaptureTool::Scrot => {
+            let bin = find_executable_in_path("scrot")?;
+            let tmp = std::env::temp_dir().join(format!("hivra-screen-{}.jpg", rand::thread_rng().gen::<u64>()));
+            let ok = silent_command(bin)
+                .args(["-q", "75", &tmp.to_string_lossy()])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
+            let bytes = if ok { std::fs::read(&tmp).ok() } else { None };
+            let _ = std::fs::remove_file(&tmp);
+            bytes.filter(|data| !data.is_empty())
+        }
+    }
+}
+
+fn screenshot_completed(data: &[u8]) -> CommandResult {
+    CommandResult {
+        status: "completed",
+        exit_code: 0,
+        stdout: String::new(),
+        stderr: String::new(),
+        result_json: Some(ScreenshotResultJson {
+            image_data_url: encode_jpeg_data_url(data),
+            bytes: data.len(),
         }),
     }
 }
 
-fn capture_screen_jpeg_payload() -> serde_json::Value {
-    let tmp = std::env::temp_dir().join(format!("hivra-screen-{}.jpg", rand::thread_rng().gen::<u64>()));
-    let captured = if cfg!(target_os = "windows") {
-        const PS_SCRIPT: &str = "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.SystemInformation]::VirtualScreen; $bmp=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g=[System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Left,$b.Top,0,0,$bmp.Size); $enc=[System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object {$_.MimeType -eq 'image/jpeg'}; $ep=New-Object System.Drawing.Imaging.EncoderParameters 1; $ep.Param[0]=New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality, 75L); $bmp.Save($env:HIVRA_SCREEN_OUT,$enc,$ep); $g.Dispose(); $bmp.Dispose();";
-        silent_command("powershell")
-            .args(["-NoProfile", "-Command", PS_SCRIPT])
-            .env("HIVRA_SCREEN_OUT", &tmp)
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
-    } else if cfg!(target_os = "macos") {
-        silent_command("/usr/sbin/screencapture")
+fn capture_screen_jpeg_payload() -> CommandResult {
+    #[cfg(target_os = "windows")]
+    {
+        const WORKER_IDLE_TTL: Duration = Duration::from_secs(120);
+        let lock = WINDOWS_SCREEN_WORKER.get_or_init(|| Mutex::new(None));
+        let mut slot = lock.lock().unwrap();
+        if slot.as_ref().is_some_and(|w| w.last_used.elapsed() >= WORKER_IDLE_TTL) {
+            *slot = None;
+        }
+        for _attempt in 0..2 {
+            if slot.is_none() {
+                *slot = WindowsScreenWorker::spawn();
+            }
+            let Some(worker) = slot.as_mut() else {
+                break;
+            };
+            match worker.capture() {
+                Ok(Ok((bytes, image_data_url))) => {
+                    return CommandResult {
+                        status: "completed",
+                        exit_code: 0,
+                        stdout: String::new(),
+                        stderr: String::new(),
+                        result_json: Some(ScreenshotResultJson { image_data_url, bytes }),
+                    };
+                }
+                Ok(Err(msg)) => return CommandResult::failed(msg),
+                Err(()) => {
+                    *slot = None;
+                }
+            }
+        }
+        return CommandResult::failed("Could not capture desktop screen on this host.");
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let tmp = std::env::temp_dir().join(format!("hivra-screen-{}.jpg", rand::thread_rng().gen::<u64>()));
+        let ok = silent_command("/usr/sbin/screencapture")
             .args(["-x", "-t", "jpg", &tmp.to_string_lossy()])
             .status()
             .map(|s| s.success())
-            .unwrap_or(false)
-    } else if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-        silent_command("grim")
-            .args(["-t", "jpeg", "-q", "75", &tmp.to_string_lossy()])
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
-            || silent_command("scrot")
-                .args(["-q", "75", &tmp.to_string_lossy()])
-                .status()
-                .map(|s| s.success())
-                .unwrap_or(false)
-    } else {
-        silent_command("scrot")
-            .args(["-q", "75", &tmp.to_string_lossy()])
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
-            || silent_command("grim")
-                .args(["-t", "jpeg", "-q", "75", &tmp.to_string_lossy()])
-                .status()
-                .map(|s| s.success())
-                .unwrap_or(false)
-    };
-
-    if !captured {
+            .unwrap_or(false);
+        if !ok {
+            let _ = std::fs::remove_file(&tmp);
+            return CommandResult::failed("Could not capture desktop screen on this host.");
+        }
+        if std::fs::metadata(&tmp).map(|m| m.len()).unwrap_or(0) > 400_000 {
+            let tmp_str = tmp.to_string_lossy().into_owned();
+            let _ = silent_command("/usr/bin/sips")
+                .args(["-Z", "1920", "--setProperty", "formatOptions", "75", &tmp_str, "--out", &tmp_str])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+        let bytes = std::fs::read(&tmp);
         let _ = std::fs::remove_file(&tmp);
-        return serde_json::json!({
-            "status": "failed",
-            "exitCode": 1,
-            "stdout": "",
-            "stderr": "Could not capture desktop screen on this host."
-        });
+        return match bytes {
+            Ok(data) if !data.is_empty() => screenshot_completed(&data),
+            Ok(_) => CommandResult::failed("Could not capture desktop screen on this host."),
+            Err(err) => CommandResult::failed(err.to_string()),
+        };
     }
 
-    let bytes = std::fs::read(&tmp);
-    let _ = std::fs::remove_file(&tmp);
-    match bytes {
-        Ok(data) => {
-            let b64 = BASE64.encode(&data);
-            serde_json::json!({
-                "status": "completed",
-                "exitCode": 0,
-                "stdout": "",
-                "stderr": "",
-                "resultJson": {
-                    "imageDataUrl": format!("data:image/jpeg;base64,{b64}"),
-                    "bytes": data.len(),
-                }
-            })
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        let cache = LINUX_CAPTURE_TOOL.get_or_init(|| Mutex::new(None));
+        let cached = *cache.lock().unwrap();
+        if let Some(tool) = cached {
+            if let Some(data) = try_capture_with_linux_tool(tool) {
+                return screenshot_completed(&data);
+            }
+            *cache.lock().unwrap() = None;
         }
-        Err(err) => serde_json::json!({
-            "status": "failed",
-            "exitCode": 1,
-            "stdout": "",
-            "stderr": err.to_string(),
-        }),
+        let is_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+        for &tool in linux_capture_tool_order(is_wayland) {
+            if Some(tool) == cached {
+                continue;
+            }
+            if let Some(data) = try_capture_with_linux_tool(tool) {
+                *cache.lock().unwrap() = Some(tool);
+                return screenshot_completed(&data);
+            }
+        }
+        CommandResult::failed("Could not capture desktop screen on this host.")
     }
 }
 
@@ -2343,7 +2839,7 @@ pub fn install_hivra_cli_one_click() -> serde_json::Value {
 pub fn run_hivra_cli_json(args: &[String]) -> Result<serde_json::Value, String> {
     let home = user_home_dir();
     let output = if let Some(bin) = find_hivra_cli_binary(home.as_deref()) {
-        silent_command(&bin.to_string_lossy()).args(args).output()
+        silent_command(&bin).args(args).output()
     } else {
         let npx_bin = if cfg!(windows) { "npx.cmd" } else { "npx" };
         let mut npx_args = vec!["-y".to_string(), "@hivra/cli".to_string()];
@@ -2524,6 +3020,15 @@ mod tests {
         assert!(tmp.join(".agents").join("skills").join("hivra-hub").join("SKILL.md").exists());
         assert!(tmp.join(".hivra").join("cli.json").exists());
 
+        // Second run is idempotent and preserves existing servers cleanly.
+        let reinstalled = install_coding_agents_at(&tmp, "https://hivra.cloud", "hvu_test_secret_token").unwrap();
+        assert_eq!(reinstalled, installed);
+        let t3_json_after: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(t3_dir.join("mcp.json")).unwrap()
+        ).unwrap();
+        assert!(t3_json_after["mcpServers"]["other"].is_object());
+        assert_eq!(t3_json_after["mcpServers"]["hivra"]["command"], "npx");
+
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
@@ -2542,14 +3047,14 @@ mod tests {
     #[test]
     fn shell_with_timeout_completes_caps_output_and_enforces_timeout() {
         let ok = run_shell_with_timeout("echo hello-hivra", Duration::from_secs(5));
-        assert_eq!(ok["status"], "completed");
-        assert_eq!(ok["exitCode"], 0);
-        assert!(ok["stdout"].as_str().unwrap_or("").contains("hello-hivra"));
+        assert_eq!(ok.status, "completed");
+        assert_eq!(ok.exit_code, 0);
+        assert!(ok.stdout.contains("hello-hivra"));
 
         let slow_cmd = if cfg!(target_os = "windows") { "ping -n 20 127.0.0.1" } else { "sleep 15" };
         let start = Instant::now();
         let timed = run_shell_with_timeout(slow_cmd, Duration::from_millis(150));
-        assert_eq!(timed["status"], "timed_out");
+        assert_eq!(timed.status, "timed_out");
         assert!(start.elapsed() < Duration::from_secs(10));
     }
 
@@ -2765,5 +3270,175 @@ mod tests {
         assert!(build_peer_alias_args("--evil", "cloud:codex:box-1").is_err());
         assert!(build_peer_alias_args("bad alias!", "cloud:codex:box-1").is_err());
         assert!(build_peer_alias_args("ok", "--evil").is_err());
+    }
+
+    #[test]
+    fn fast_capabilities_hit_returns_immediately_after_warm() {
+        let warm = collect_capabilities_cached(true);
+        let started = Instant::now();
+        let fast = try_collect_capabilities_fast(false).expect("fast cache hit");
+        assert!(started.elapsed() < Duration::from_millis(1));
+        assert_eq!(fast.cpu_cores, warm.cpu_cores);
+        assert_eq!(fast.memory_gb, warm.memory_gb);
+        assert!(!fast.lid_closed_awake);
+    }
+
+    #[test]
+    fn encode_jpeg_data_url_matches_standard_base64_with_prefix() {
+        let sample = b"\xff\xd8\xff\xe0hivra-jpeg-bytes";
+        let expected = format!("data:image/jpeg;base64,{}", BASE64.encode(sample));
+        assert_eq!(encode_jpeg_data_url(sample), expected);
+    }
+
+    #[test]
+    fn adaptive_wait_step_ramps_and_clamps_to_remaining() {
+        let long = Duration::from_secs(10);
+        assert_eq!(adaptive_wait_step(Duration::from_millis(1), long), Duration::from_millis(2));
+        assert_eq!(adaptive_wait_step(Duration::from_millis(2), long), Duration::from_millis(4));
+        assert_eq!(adaptive_wait_step(Duration::from_millis(4), long), Duration::from_millis(8));
+        assert_eq!(adaptive_wait_step(Duration::from_millis(8), long), Duration::from_millis(15));
+        assert_eq!(adaptive_wait_step(Duration::from_millis(15), long), Duration::from_millis(25));
+        assert_eq!(adaptive_wait_step(Duration::from_millis(25), long), Duration::from_millis(25));
+        assert_eq!(adaptive_wait_step(Duration::from_millis(8), Duration::from_millis(5)), Duration::from_millis(5));
+    }
+
+    #[test]
+    fn encode_hex_bytes_formats_lowercase_hex() {
+        assert_eq!(encode_hex_bytes(&[0x00, 0x0a, 0x7f, 0xff]), "000a7fff");
+    }
+
+    #[test]
+    fn poll_envelope_parses_wrapped_and_flat_payloads() {
+        let wrapped: PollEnvelope = serde_json::from_str(
+            r#"{"data":{"settings":{"allowRemoteCommands":false},"command":{"id":"cmd-1","kind":"shell","command":"ls","timeoutSeconds":30}}}"#,
+        )
+        .unwrap();
+        let (ws, wc) = wrapped.into_parts();
+        assert!(!ws.unwrap().allow_remote_commands);
+        let cmd = wc.unwrap();
+        assert_eq!(cmd.id, "cmd-1");
+        assert_eq!(cmd.kind, "shell");
+        assert_eq!(cmd.command, "ls");
+        assert_eq!(cmd.timeout_seconds, Some(30));
+
+        let flat: PollEnvelope = serde_json::from_str(
+            r#"{"command":{"id":"cmd-2","command":"pwd"}}"#,
+        )
+        .unwrap();
+        let (fs, fc) = flat.into_parts();
+        assert!(fs.is_none());
+        let cmd2 = fc.unwrap();
+        assert_eq!(cmd2.id, "cmd-2");
+        assert_eq!(cmd2.kind, "shell");
+    }
+
+    #[test]
+    fn command_result_serializes_expected_camel_case_contract() {
+        let res = CommandResult {
+            status: "completed",
+            exit_code: 0,
+            stdout: "ok".into(),
+            stderr: String::new(),
+            result_json: None,
+        };
+        let v = serde_json::to_value(&res).unwrap();
+        assert_eq!(v["status"], "completed");
+        assert_eq!(v["exitCode"], 0);
+        assert!(v.get("resultJson").is_none());
+
+        let shot = CommandResult {
+            status: "completed",
+            exit_code: 0,
+            stdout: String::new(),
+            stderr: String::new(),
+            result_json: Some(ScreenshotResultJson {
+                image_data_url: "data:image/jpeg;base64,AA==".into(),
+                bytes: 1,
+            }),
+        };
+        let sv = serde_json::to_value(&shot).unwrap();
+        assert_eq!(sv["resultJson"]["imageDataUrl"], "data:image/jpeg;base64,AA==");
+        assert_eq!(sv["resultJson"]["bytes"], 1);
+    }
+
+    #[test]
+    fn poll_delay_with_idle_steps_to_five_seconds_when_idle() {
+        assert_eq!(next_poll_delay_with_idle(0, true, Duration::from_secs(120)), Duration::from_millis(250));
+        assert_eq!(next_poll_delay_with_idle(0, false, Duration::from_secs(10)), Duration::from_secs(2));
+        assert_eq!(next_poll_delay_with_idle(0, false, Duration::from_secs(60)), Duration::from_secs(5));
+        assert_eq!(next_poll_delay_with_idle(2, false, Duration::from_secs(120)), Duration::from_secs(8));
+    }
+
+    #[test]
+    fn bytes_to_capped_utf8_zero_copy_and_truncates_safely() {
+        let ascii = b"hello world".to_vec();
+        assert_eq!(bytes_to_capped_utf8(ascii, 64), "hello world");
+
+        let long = "🚀".repeat(20).into_bytes();
+        assert_eq!(bytes_to_capped_utf8(long, 5), "🚀🚀🚀🚀🚀");
+
+        let invalid = vec![0xff, b'a', b'b'];
+        assert_eq!(bytes_to_capped_utf8(invalid, 10), "�ab");
+    }
+
+    #[test]
+    fn token_and_claim_envelopes_parse_wrapped_and_flat_responses() {
+        let wrapped_cli: CliTokenEnvelope =
+            serde_json::from_str(r#"{"data":{"token":"hvu_abc"}}"#).unwrap();
+        assert_eq!(wrapped_cli.into_token().as_deref(), Some("hvu_abc"));
+        let flat_cli: CliTokenEnvelope =
+            serde_json::from_str(r#"{"token":"hvu_xyz"}"#).unwrap();
+        assert_eq!(flat_cli.into_token().as_deref(), Some("hvu_xyz"));
+
+        let wrapped_claim: ClaimTokenEnvelope =
+            serde_json::from_str(r#"{"data":{"heartbeatToken":"hvn_123"}}"#).unwrap();
+        assert_eq!(wrapped_claim.into_heartbeat_token().as_deref(), Some("hvn_123"));
+        let bad_claim: ClaimTokenEnvelope =
+            serde_json::from_str(r#"{"heartbeatToken":"invalid"}"#).unwrap();
+        assert_eq!(bad_claim.into_heartbeat_token(), None);
+    }
+
+    #[test]
+    fn parse_windows_base64_capture_line_extracts_exact_bytes_and_data_url() {
+        let parsed = parse_windows_base64_capture_line("1234:AQIDBA==\r\n").expect("valid line");
+        assert_eq!(parsed.0, 1234);
+        assert_eq!(parsed.1, "data:image/jpeg;base64,AQIDBA==");
+        assert_eq!(parse_windows_base64_capture_line("0:AQID"), None);
+        assert_eq!(parse_windows_base64_capture_line("bad"), None);
+    }
+
+    #[test]
+    fn linux_capture_tool_order_prefers_piped_tools_per_display_server() {
+        assert_eq!(
+            linux_capture_tool_order(true),
+            &[
+                LinuxCaptureTool::Grim,
+                LinuxCaptureTool::Maim,
+                LinuxCaptureTool::Import,
+                LinuxCaptureTool::Scrot,
+            ]
+        );
+        assert_eq!(
+            linux_capture_tool_order(false),
+            &[
+                LinuxCaptureTool::Maim,
+                LinuxCaptureTool::Import,
+                LinuxCaptureTool::Scrot,
+                LinuxCaptureTool::Grim,
+            ]
+        );
+    }
+
+    #[test]
+    fn parse_windows_worker_response_handles_success_and_error_lines() {
+        let ok = parse_windows_worker_response("42:AQID\r\n").expect("valid worker response");
+        assert_eq!(ok.0, 42);
+        assert_eq!(ok.1, "data:image/jpeg;base64,AQID");
+
+        let err = parse_windows_worker_response("ERR:Access denied\r\n").unwrap_err();
+        assert_eq!(err, "Access denied");
+
+        assert!(parse_windows_worker_response("ERR:\n").is_err());
+        assert!(parse_windows_worker_response("malformed").is_err());
     }
 }

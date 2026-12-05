@@ -2,6 +2,7 @@ package api
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/subtle"
 	"encoding/base64"
@@ -340,17 +341,11 @@ func (s *Server) dispatch(ctx context.Context, method string, p map[string]any) 
 		}, http.StatusOK, "", nil
 
 	case "session.view":
-		q := strParam(p, "session_id")
-		sess, err := s.mgr.ResolveSession(q)
+		v, err := s.mgr.GetSessionView(strParam(p, "session_id"))
 		if err != nil {
 			return nil, errStatus(err), errCode(err), err
 		}
-		for _, v := range s.mgr.ListSessions() {
-			if v.SessionID == sess.ID {
-				return v, http.StatusOK, "", nil
-			}
-		}
-		return nil, http.StatusNotFound, "not_found", session.ErrNotFound
+		return v, http.StatusOK, "", nil
 
 	case "session.set_label":
 		view, err := s.mgr.RenameSession(strParam(p, "session_id"), strParam(p, "label"))
@@ -378,8 +373,15 @@ func (s *Server) dispatch(ctx context.Context, method string, p map[string]any) 
 				return nil, http.StatusRequestTimeout, "wait_cancelled", werr
 			}
 			lines := intParam(p, "capture_lines", 200)
+			out := blk.Capture(pty.CaptureOptions{Format: "text", Trim: true, Lines: lines})
 			result["exit_code"] = exitCode
-			result["output"] = blk.Capture(pty.CaptureOptions{Format: "text", Trim: true, Lines: lines})
+			if filtered, matched, total, active := applyCaptureGrep(out, p); active {
+				result["output"] = filtered
+				result["matched_lines"] = matched
+				result["total_lines"] = total
+			} else {
+				result["output"] = out
+			}
 		}
 		return result, http.StatusOK, "", nil
 
@@ -426,14 +428,7 @@ func (s *Server) dispatch(ctx context.Context, method string, p map[string]any) 
 			Unwrap: boolParam(p, "unwrap", false),
 			Lines:  intParam(p, "lines", 0),
 		})
-		if needle := strings.TrimSpace(strParam(p, "grep")); needle != "" {
-			ctxLines := intParam(p, "context_lines", 0)
-			if ctxLines < 0 {
-				ctxLines = 0
-			} else if ctxLines > 10 {
-				ctxLines = 10
-			}
-			filtered, matched, total := filterCapturedLines(out, needle, ctxLines)
+		if filtered, matched, total, active := applyCaptureGrep(out, p); active {
 			return map[string]any{
 				"block_id":      blk.ID,
 				"content":       filtered,
@@ -454,7 +449,14 @@ func (s *Server) dispatch(ctx context.Context, method string, p map[string]any) 
 		}
 		res := map[string]any{"block_id": blk.ID, "exit_code": code}
 		if lines := intParam(p, "capture_lines", 0); lines > 0 {
-			res["output"] = blk.Capture(pty.CaptureOptions{Format: "text", Trim: true, Lines: lines})
+			out := blk.Capture(pty.CaptureOptions{Format: "text", Trim: true, Lines: lines})
+			if filtered, matched, total, active := applyCaptureGrep(out, p); active {
+				res["output"] = filtered
+				res["matched_lines"] = matched
+				res["total_lines"] = total
+			} else {
+				res["output"] = out
+			}
 		}
 		return res, http.StatusOK, "", nil
 
@@ -511,6 +513,10 @@ func (s *Server) dispatch(ctx context.Context, method string, p map[string]any) 
 
 	case "inbox.list":
 		return map[string]any{"items": s.mgr.Inbox()}, http.StatusOK, "", nil
+
+	case "inbox.clear_done":
+		cleared, blocks := s.mgr.ClearDoneInbox()
+		return map[string]any{"cleared": cleared, "block_ids": blocks}, http.StatusOK, "", nil
 
 	case "forward.open":
 		fwd, err := s.mgr.OpenForward(strParam(p, "session_id"), strParam(p, "block_id"), intParam(p, "port", 0), boolParam(p, "shared", false))
@@ -763,6 +769,29 @@ func (s *Server) handleAttachStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	const maxCoalesceBytes = 64 * 1024
+	var coalesced []byte
+	var frameBuf bytes.Buffer
+
+	writeOutputFrame := func(data []byte) bool {
+		encLen := base64.StdEncoding.EncodedLen(len(data))
+		frameBuf.Reset()
+		frameBuf.Grow(34 + encLen)
+		frameBuf.WriteString(`{"type":"output","data_base64":"`)
+		encStart := frameBuf.Len()
+		frameBuf.Write(make([]byte, encLen))
+		base64.StdEncoding.Encode(frameBuf.Bytes()[encStart:], data)
+		frameBuf.WriteString("\"}\n")
+		if _, err := bw.Write(frameBuf.Bytes()); err != nil {
+			return false
+		}
+		if err := bw.Flush(); err != nil {
+			return false
+		}
+		flusher.Flush()
+		return true
+	}
+
 	for {
 		select {
 		case <-r.Context().Done():
@@ -772,9 +801,26 @@ func (s *Server) handleAttachStream(w http.ResponseWriter, r *http.Request) {
 				_ = writeFrame("exit", map[string]any{"block_id": blk.ID})
 				return
 			}
-			if !writeFrame("output", map[string]any{
-				"data_base64": base64.StdEncoding.EncodeToString(chunk),
-			}) {
+			coalesced = append(coalesced[:0], chunk...)
+			closedDuringDrain := false
+		drainLoop:
+			for len(coalesced) < maxCoalesceBytes {
+				select {
+				case extra, ok := <-ch:
+					if !ok {
+						closedDuringDrain = true
+						break drainLoop
+					}
+					coalesced = append(coalesced, extra...)
+				default:
+					break drainLoop
+				}
+			}
+			if !writeOutputFrame(coalesced) {
+				return
+			}
+			if closedDuringDrain {
+				_ = writeFrame("exit", map[string]any{"block_id": blk.ID})
 				return
 			}
 		}
@@ -944,10 +990,12 @@ func buildMethodDocs() map[string]MethodDoc {
 				"keep_open": map[string]any{"type": "boolean"}, "focus": map[string]any{"type": "boolean"},
 				"rows": map[string]any{"type": "integer"}, "cols": map[string]any{"type": "integer"},
 				"wait": map[string]any{"type": "boolean"}, "capture_lines": map[string]any{"type": "integer"},
+				"grep": map[string]any{"type": "string"}, "context_lines": map[string]any{"type": "integer"},
 			}),
 			OutputSchema: objSchema(map[string]any{
 				"block_id": map[string]any{"type": "string"}, "revision": map[string]any{"type": "integer"},
 				"exit_code": map[string]any{"type": "integer"}, "output": map[string]any{"type": "string"},
+				"matched_lines": map[string]any{"type": "integer"}, "total_lines": map[string]any{"type": "integer"},
 			}),
 			RequestExample: map[string]any{"label": "tests", "split": "below", "command": []string{"npm", "test"}},
 		},
@@ -983,8 +1031,12 @@ func buildMethodDocs() map[string]MethodDoc {
 			InputSchema: objSchema(map[string]any{
 				"session_id": map[string]any{"type": "string"}, "block_id": map[string]any{"type": "string"},
 				"capture_lines": map[string]any{"type": "integer"},
+				"grep": map[string]any{"type": "string"}, "context_lines": map[string]any{"type": "integer"},
 			}),
-			OutputSchema: objSchema(map[string]any{"exit_code": map[string]any{"type": "integer"}, "output": map[string]any{"type": "string"}}),
+			OutputSchema: objSchema(map[string]any{
+				"exit_code": map[string]any{"type": "integer"}, "output": map[string]any{"type": "string"},
+				"matched_lines": map[string]any{"type": "integer"}, "total_lines": map[string]any{"type": "integer"},
+			}),
 		},
 		{
 			Name: "block.resize", Category: "block.write", Description: "Resize a block's PTY dimensions or split ratio.",
@@ -1014,6 +1066,14 @@ func buildMethodDocs() map[string]MethodDoc {
 		{
 			Name: "inbox.list", Category: "read", Description: "List all blocked, done, and error OSC 7501 records needing attention.",
 			InputSchema: objSchema(map[string]any{}), OutputSchema: objSchema(map[string]any{"items": map[string]any{"type": "array"}}),
+		},
+		{
+			Name: "inbox.clear_done", Category: "block.write", Description: "Clear all finished and failed inbox items across sessions while keeping waiting/blocked items.",
+			InputSchema: objSchema(map[string]any{}),
+			OutputSchema: objSchema(map[string]any{
+				"cleared":   map[string]any{"type": "integer"},
+				"block_ids": map[string]any{"type": "array"},
+			}),
 		},
 		{
 			Name: "forward.open", Category: "forward.open", Description: "Open a local or Hivra preview port forward for a running service.",
@@ -1078,6 +1138,21 @@ func buildMethodDocs() map[string]MethodDoc {
 		out[d.Name] = d
 	}
 	return out
+}
+
+func applyCaptureGrep(out string, p map[string]any) (string, int, int, bool) {
+	needle := strings.TrimSpace(strParam(p, "grep"))
+	if needle == "" {
+		return out, 0, 0, false
+	}
+	ctxLines := intParam(p, "context_lines", 0)
+	if ctxLines < 0 {
+		ctxLines = 0
+	} else if ctxLines > 10 {
+		ctxLines = 10
+	}
+	filtered, matched, total := filterCapturedLines(out, needle, ctxLines)
+	return filtered, matched, total, true
 }
 
 func filterCapturedLines(content, needle string, contextLines int) (string, int, int) {

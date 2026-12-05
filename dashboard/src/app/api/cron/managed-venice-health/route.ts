@@ -44,10 +44,15 @@ export async function GET(req: NextRequest) {
   const config = resolveManagedVeniceHealthConfig();
   const now = Date.now();
 
-  let drought;
-  try {
-    drought = await runCaptureDroughtDetector(supabaseAdmin, config, now);
-  } catch (err) {
+  // Run DB drought query and upstream Venice probe concurrently.
+  const [droughtResult, probeResult] = await Promise.allSettled([
+    runCaptureDroughtDetector(supabaseAdmin, config, now),
+    probeManagedVeniceUpstream({
+      minBalanceUsd: config.minUpstreamBalanceUsd,
+    }),
+  ]);
+  if (droughtResult.status === "rejected") {
+    const err = droughtResult.reason;
     log.error(
       "managed-Venice health monitor could not read reservations",
       err instanceof Error ? err : new Error("capture_drought_query_failed"),
@@ -60,11 +65,20 @@ export async function GET(req: NextRequest) {
     );
     return apiError("Failed to query managed-Venice reservations", 500);
   }
-
-  // The probe never throws — network/parse failures come back "inconclusive".
-  const probe = await probeManagedVeniceUpstream({
-    minBalanceUsd: config.minUpstreamBalanceUsd,
-  });
+  const drought = droughtResult.value;
+  const probe =
+    probeResult.status === "fulfilled"
+      ? probeResult.value
+      : {
+          status: "inconclusive" as const,
+          httpStatus: null,
+          balanceUsd: null,
+          balanceDiem: null,
+          accessPermitted: null,
+          keySource: null,
+          poolSize: 0,
+          reason: "probe_rejected",
+        };
 
   const candidates: OpsEventInput[] = [
     buildDroughtOpsEvent(drought, config, { source: SOURCE, route: ROUTE }),
@@ -72,52 +86,56 @@ export async function GET(req: NextRequest) {
   ].filter((event): event is OpsEventInput => event !== null);
 
   const dedupeMs = config.dedupeHours * 3_600_000;
-  const events: Array<{ title: string; severity: string; deduped: boolean }> = [];
-
-  for (const event of candidates) {
-    // Each emit is individually guarded: alerting must never 500 the cron —
-    // that would lose the very signal this monitor exists to raise.
-    try {
-      const fingerprint = buildOpsEventFingerprint({
-        source: event.source,
-        title: event.title,
-        message: event.message,
-        route: event.route,
-      });
-      const recentlyReported = await wasOpsEventRecentlyReported(
-        supabaseAdmin,
-        fingerprint,
-        dedupeMs,
-        now
-      );
-      if (recentlyReported) {
-        events.push({
+  const adminClient = supabaseAdmin;
+  const emitResults = await Promise.all(
+    candidates.map(async (event) => {
+      // Each emit is individually guarded: alerting must never 500 the cron —
+      // that would lose the very signal this monitor exists to raise.
+      try {
+        const fingerprint = buildOpsEventFingerprint({
+          source: event.source,
+          title: event.title,
+          message: event.message,
+          route: event.route,
+        });
+        const recentlyReported = await wasOpsEventRecentlyReported(
+          adminClient,
+          fingerprint,
+          dedupeMs,
+          now
+        );
+        if (recentlyReported) {
+          return {
+            title: event.title,
+            severity: event.severity ?? "error",
+            deduped: true,
+          };
+        }
+        await reportOpsEvent(event);
+        return {
           title: event.title,
           severity: event.severity ?? "error",
-          deduped: true,
-        });
-        continue;
+          deduped: false,
+        };
+      } catch (err) {
+        log.error(
+          "managed-Venice health monitor failed to emit an ops event",
+          err instanceof Error ? err : new Error("ops_event_emit_failed"),
+          {
+            source: SOURCE,
+            route: ROUTE,
+            method: "GET",
+            failureType: "managed_venice_health_emit_failed",
+            eventTitle: event.title,
+          }
+        );
+        return null;
       }
-      await reportOpsEvent(event);
-      events.push({
-        title: event.title,
-        severity: event.severity ?? "error",
-        deduped: false,
-      });
-    } catch (err) {
-      log.error(
-        "managed-Venice health monitor failed to emit an ops event",
-        err instanceof Error ? err : new Error("ops_event_emit_failed"),
-        {
-          source: SOURCE,
-          route: ROUTE,
-          method: "GET",
-          failureType: "managed_venice_health_emit_failed",
-          eventTitle: event.title,
-        }
-      );
-    }
-  }
+    })
+  );
+  const events: Array<{ title: string; severity: string; deduped: boolean }> = emitResults.filter(
+    (item): item is NonNullable<typeof item> => item !== null
+  );
 
   return apiSuccess({
     drought: {

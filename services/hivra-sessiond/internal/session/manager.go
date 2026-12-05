@@ -555,6 +555,16 @@ func (m *Manager) ResolveSession(query string) (*Session, error) {
 	return m.resolveSessionLocked(query)
 }
 
+func (m *Manager) GetSessionView(query string) (SessionView, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	s, err := m.resolveSessionLocked(query)
+	if err != nil {
+		return SessionView{}, err
+	}
+	return m.sessionViewLocked(s), nil
+}
+
 func (m *Manager) resolveSessionLocked(query string) (*Session, error) {
 	q := strings.TrimSpace(query)
 	if q == "" {
@@ -1411,6 +1421,44 @@ func (m *Manager) Inbox() []InboxItem {
 		return items[i].Record.UpdatedAt > items[j].Record.UpdatedAt
 	})
 	return items
+}
+
+func (m *Manager) ClearDoneInbox() (int, []string) {
+	m.mu.RLock()
+	var clearedCount int
+	var clearedBlocks []string
+	var events []Event
+	for _, s := range m.sessions {
+		for _, w := range s.Windows {
+			for _, b := range w.Blocks {
+				b.mu.Lock()
+				removed := b.statusStore.AcknowledgeTerminal()
+				b.mu.Unlock()
+				if len(removed) > 0 {
+					clearedCount += len(removed)
+					clearedBlocks = append(clearedBlocks, b.ID)
+					events = append(events, Event{
+						Type:        "terminal.program_status_removed",
+						SessionID:   b.SessionID,
+						WindowID:    b.WindowID,
+						BlockID:     b.ID,
+						CreatorName: b.CreatorName,
+						Payload:     map[string]any{"ids": removed, "reason": "cleared_done"},
+					})
+				}
+			}
+		}
+	}
+	m.mu.RUnlock()
+
+	sort.Strings(clearedBlocks)
+	for _, ev := range events {
+		m.emit(ev)
+	}
+	if clearedBlocks == nil {
+		clearedBlocks = []string{}
+	}
+	return clearedCount, clearedBlocks
 }
 
 func (m *Manager) OpenForward(sessionID, blockID string, port int, shared bool) (PortForward, error) {
