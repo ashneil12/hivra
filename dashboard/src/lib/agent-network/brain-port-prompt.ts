@@ -267,3 +267,115 @@ export function buildExternalClientMcpSnippet(
     configPathHint: getConfigPathHint(input.clientKind),
   };
 }
+
+export interface ExternalAgentTemplate {
+  id: string;
+  displayName: string;
+  surface: "local" | "cloud" | "both";
+  clientKind: ExternalClientKind;
+  configPathHint: string;
+  cliInviteCommand: string;
+}
+
+/**
+ * Universal catalog of first-class and third-party external agents that can join
+ * Hivra Shared Memory & the Unified Agent Mesh without changing DB client_kind constraints.
+ */
+export const EXTERNAL_AGENT_TEMPLATES: readonly ExternalAgentTemplate[] = [
+  {
+    id: "grok-bot",
+    displayName: "Grok Bot",
+    surface: "cloud",
+    clientKind: "custom_app",
+    configPathHint: "Paste the join prompt from `hivra peer invite grok-bot` into your Grok Bot workspace or custom instructions.",
+    cliInviteCommand: "hivra peer invite grok-bot",
+  },
+  {
+    id: "grok-cli",
+    displayName: "Grok CLI",
+    surface: "local",
+    clientKind: "local_cli",
+    configPathHint: "~/.grok/config.toml & ~/.grok/hooks.json (auto-configured by `hivra setup`)",
+    cliInviteCommand: "hivra peer invite grok-cli",
+  },
+  {
+    id: "devin",
+    displayName: "Devin",
+    surface: "both",
+    clientKind: "custom_app",
+    configPathHint: "~/.config/devin/mcp_config.json or paste `hivra peer invite devin` into Devin.",
+    cliInviteCommand: "hivra peer invite devin",
+  },
+  {
+    id: "kiro",
+    displayName: "Kiro",
+    surface: "local",
+    clientKind: "custom_app",
+    configPathHint: "~/.kiro/settings/mcp.json (auto-configured by `hivra setup`)",
+    cliInviteCommand: "hivra peer invite kiro",
+  },
+  {
+    id: "factory-droid",
+    displayName: "Factory Droid",
+    surface: "local",
+    clientKind: "custom_app",
+    configPathHint: "~/.factory/mcp.json (auto-configured by `hivra setup`)",
+    cliInviteCommand: "hivra peer invite factory-droid",
+  },
+  {
+    id: "amp",
+    displayName: "Amp",
+    surface: "local",
+    clientKind: "custom_app",
+    configPathHint: "~/.config/amp/settings.json (auto-configured by `hivra setup`)",
+    cliInviteCommand: "hivra peer invite amp",
+  },
+  {
+    id: "cline",
+    displayName: "Cline",
+    surface: "local",
+    clientKind: "custom_app",
+    configPathHint: "~/.cline/mcp_settings.json (auto-configured by `hivra setup`)",
+    cliInviteCommand: "hivra peer invite cline",
+  },
+  {
+    id: "roo-code",
+    displayName: "Roo Code",
+    surface: "local",
+    clientKind: "custom_app",
+    configPathHint: "~/.roo/mcp.json (auto-configured by `hivra setup`)",
+    cliInviteCommand: "hivra peer invite roo-code",
+  },
+  {
+    id: "copilot-cli",
+    displayName: "GitHub Copilot CLI",
+    surface: "local",
+    clientKind: "local_cli",
+    configPathHint: "~/.copilot/mcp-config.json (auto-configured by `hivra setup`)",
+    cliInviteCommand: "hivra peer invite copilot-cli",
+  },
+  {
+    id: "manus",
+    displayName: "Manus",
+    surface: "cloud",
+    clientKind: "custom_app",
+    configPathHint: "Paste the join prompt from `hivra peer invite manus` into Manus.",
+    cliInviteCommand: "hivra peer invite manus",
+  },
+  {
+    id: "openhands",
+    displayName: "OpenHands",
+    surface: "both",
+    clientKind: "custom_app",
+    configPathHint: "~/.openhands/config.toml or paste `hivra peer invite openhands`.",
+    cliInviteCommand: "hivra peer invite openhands",
+  },
+  {
+    id: "custom",
+    displayName: "Any Custom Agent",
+    surface: "both",
+    clientKind: "custom_app",
+    configPathHint: "Works with any terminal or MCP-capable agent via `hivra peer invite custom`.",
+    cliInviteCommand: "hivra peer invite custom",
+  },
+];

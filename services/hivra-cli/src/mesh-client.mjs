@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -9,7 +9,8 @@ import { fileURLToPath } from "node:url";
 import { runCaptureHook } from "../../hivra-agent-link/src/capture-hook.mjs";
 import { formatOnlineAgentsContext, formatPeerLine } from "../../hivra-agent-link/src/peer-roster.mjs";
 import { loadFeatures } from "./config.mjs";
-import { getMemoryBriefSafe, getSharedMemoryLocalStatus } from "./memory-bridge.mjs";
+import { getMemoryBriefSafe, getSharedMemoryLocalStatus, runMemoryCommand } from "./memory-bridge.mjs";
+import { isSecretPath } from "./move-engine.mjs";
 import {
   formatUntrustedPeerEnvelope,
   MAX_HOP_DEPTH,
@@ -287,6 +288,122 @@ export async function reportPresence(record, { socketPath = resolveMeshSocketPat
   return res.body;
 }
 
+const OVERSIZED_BODY_SPILL_CHARS = 6500;
+
+export function collectLocalGitSummary(cwd = process.cwd()) {
+  const resolved = path.resolve(cwd || process.cwd());
+  const branch = detectGitBranchSafe(resolved);
+  let headSha = null;
+  let changedFiles = [];
+  try {
+    headSha = execFileSync("git", ["rev-parse", "--short", "HEAD"], {
+      cwd: resolved,
+      encoding: "utf8",
+      timeout: 2000,
+      stdio: ["ignore", "pipe", "pipe"],
+    }).trim() || null;
+  } catch {
+    headSha = null;
+  }
+  try {
+    const statusOut = execFileSync("git", ["status", "--short"], {
+      cwd: resolved,
+      encoding: "utf8",
+      timeout: 2000,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    changedFiles = statusOut
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .map((line) => {
+        const match = line.match(/^(\S+)\s+(.+)$/);
+        if (!match) return null;
+        const relPath = match[2].trim();
+        if (isSecretPath(relPath)) return null;
+        return `${match[1]} ${relPath}`;
+      })
+      .filter(Boolean)
+      .slice(0, 20);
+  } catch {
+    changedFiles = [];
+  }
+  return { branch, headSha, changedFiles };
+}
+
+export function buildMessageContextAndArtifacts({
+  cwd = process.cwd(),
+  files = [],
+  memorySlugs = [],
+  withGit = false,
+  artifacts = [],
+} = {}) {
+  const resolvedCwd = cwd ? path.resolve(cwd) : process.cwd();
+  const gitBranch = detectGitBranchSafe(resolvedCwd);
+  const context = {
+    repo_root: resolvedCwd,
+    repo_label: path.basename(resolvedCwd) || "workspace",
+    ...(gitBranch ? { git_branch: gitBranch } : {}),
+  };
+
+  const outArtifacts = Array.isArray(artifacts) ? [...artifacts] : [];
+  for (const f of Array.isArray(files) ? files : []) {
+    const clean = String(f || "").trim();
+    if (clean && !isSecretPath(clean)) {
+      outArtifacts.push({ type: "file", value: clean });
+    }
+  }
+  for (const slug of Array.isArray(memorySlugs) ? memorySlugs : []) {
+    const clean = String(slug || "").trim();
+    if (clean) {
+      outArtifacts.push({ type: "memory", value: clean });
+    }
+  }
+  if (withGit) {
+    const git = collectLocalGitSummary(resolvedCwd);
+    if (git.headSha) {
+      outArtifacts.push({ type: "commit", value: git.headSha });
+    }
+    if (git.changedFiles.length > 0) {
+      outArtifacts.push({
+        type: "git_status",
+        value: git.changedFiles.slice(0, 12).join(", "),
+      });
+    }
+  }
+
+  return { context, artifacts: outArtifacts.slice(0, 10) };
+}
+
+async function maybeSpillOversizedBody(body, artifacts, { brainStateDir, fetchImpl = globalThis.fetch, fromPeerId } = {}) {
+  const text = String(body || "");
+  if (text.length <= OVERSIZED_BODY_SPILL_CHARS) {
+    return { body: text, artifacts, spilledSlug: null };
+  }
+  const memStatus = getSharedMemoryLocalStatus({ brainStateDir });
+  if (!memStatus.enrolled) {
+    return { body: text.slice(0, 7800), artifacts, spilledSlug: null };
+  }
+  const slug = `peer-ctx-${crypto.randomBytes(4).toString("hex")}`;
+  try {
+    const res = await runMemoryCommand(
+      "handoff",
+      [`Peer context from ${fromPeerId || "agent"}`],
+      { slug, body: text, status: "open", from: fromPeerId || "agent" },
+      { brainStateDir: memStatus.stateDir, fetchImpl },
+    );
+    if (res?.ok) {
+      const nextArtifacts = [...artifacts, { type: "memory", value: slug }].slice(0, 10);
+      const preview = text.slice(0, 1200).trim();
+      const compactBody = `${preview}\n\n[Full context (${text.length} chars) saved in Shared Memory — read with: hivra mem read ${slug}]`;
+      return { body: compactBody, artifacts: nextArtifacts, spilledSlug: slug };
+    }
+  } catch {
+    // Fall back to bounded truncation if gateway is unreachable.
+  }
+  return { body: text.slice(0, 7800), artifacts, spilledSlug: null };
+}
+
 export async function sendPeerMessage(
   {
     toPeerId,
@@ -298,14 +415,20 @@ export async function sendPeerMessage(
     hopDepth,
     traceId,
     artifacts,
+    cwd = process.cwd(),
+    files = [],
+    memorySlugs = [],
+    withGit = false,
   },
-  { socketPath = resolveMeshSocketPath(), env = process.env, timeoutMs = 4000 } = {},
+  { socketPath = resolveMeshSocketPath(), env = process.env, timeoutMs = 4000, brainStateDir, fetchImpl } = {},
 ) {
   const currentDepth =
     hopDepth !== undefined ? Number(hopDepth) : Number(env?.HIVRA_MESH_DEPTH || 0);
   if (currentDepth > MAX_HOP_DEPTH) {
     throw new Error(`hop_depth_exceeded: current depth ${currentDepth} exceeds max ${MAX_HOP_DEPTH}`);
   }
+  const built = buildMessageContextAndArtifacts({ cwd, files, memorySlugs, withGit, artifacts });
+  const spilled = await maybeSpillOversizedBody(body, built.artifacts, { brainStateDir, fetchImpl, fromPeerId });
   const res = await meshHttpRequest({
     socketPath,
     method: "POST",
@@ -320,8 +443,9 @@ export async function sendPeerMessage(
       delivery_mode: "inbox",
       hop_depth: currentDepth,
       trace_id: traceId || crypto.randomUUID(),
-      body,
-      artifacts: artifacts || [],
+      body: spilled.body,
+      context: built.context,
+      artifacts: spilled.artifacts,
     },
     timeoutMs,
   });
@@ -331,7 +455,7 @@ export async function sendPeerMessage(
     if (Array.isArray(res.body?.candidates)) err.candidates = res.body.candidates;
     throw err;
   }
-  return res.body;
+  return spilled.spilledSlug ? { ...res.body, spilledMemorySlug: spilled.spilledSlug } : res.body;
 }
 
 export async function askPeer(
@@ -345,11 +469,18 @@ export async function askPeer(
     timeoutMs = 45_000,
     hopDepth,
     traceId,
+    artifacts,
+    cwd = process.cwd(),
+    files = [],
+    memorySlugs = [],
+    withGit = false,
   },
-  { socketPath = resolveMeshSocketPath(), env = process.env } = {},
+  { socketPath = resolveMeshSocketPath(), env = process.env, brainStateDir, fetchImpl } = {},
 ) {
   const currentDepth =
     hopDepth !== undefined ? Number(hopDepth) : Number(env?.HIVRA_MESH_DEPTH || 0);
+  const built = buildMessageContextAndArtifacts({ cwd, files, memorySlugs, withGit, artifacts });
+  const spilled = await maybeSpillOversizedBody(question, built.artifacts, { brainStateDir, fetchImpl, fromPeerId });
   const res = await meshHttpRequest({
     socketPath,
     method: "POST",
@@ -365,7 +496,9 @@ export async function askPeer(
       timeout_ms: timeoutMs,
       hop_depth: currentDepth,
       trace_id: traceId || crypto.randomUUID(),
-      body: question,
+      body: spilled.body,
+      context: built.context,
+      artifacts: spilled.artifacts,
     },
     timeoutMs: timeoutMs + 5000,
   });
@@ -375,7 +508,7 @@ export async function askPeer(
     if (Array.isArray(res.body?.candidates)) err.candidates = res.body.candidates;
     throw err;
   }
-  return res.body;
+  return spilled.spilledSlug ? { ...res.body, spilledMemorySlug: spilled.spilledSlug } : res.body;
 }
 
 export async function broadcastPeerMessage(
@@ -386,11 +519,18 @@ export async function broadcastPeerMessage(
     kind = "note",
     hopDepth,
     traceId,
+    artifacts,
+    cwd = process.cwd(),
+    files = [],
+    memorySlugs = [],
+    withGit = false,
   },
-  { socketPath = resolveMeshSocketPath(), env = process.env, timeoutMs = 4000 } = {},
+  { socketPath = resolveMeshSocketPath(), env = process.env, timeoutMs = 4000, brainStateDir, fetchImpl } = {},
 ) {
   const currentDepth =
     hopDepth !== undefined ? Number(hopDepth) : Number(env?.HIVRA_MESH_DEPTH || 0);
+  const built = buildMessageContextAndArtifacts({ cwd, files, memorySlugs, withGit, artifacts });
+  const spilled = await maybeSpillOversizedBody(body, built.artifacts, { brainStateDir, fetchImpl, fromPeerId });
   const res = await meshHttpRequest({
     socketPath,
     method: "POST",
@@ -401,7 +541,9 @@ export async function broadcastPeerMessage(
       kind,
       hop_depth: currentDepth,
       trace_id: traceId || crypto.randomUUID(),
-      body,
+      body: spilled.body,
+      context: built.context,
+      artifacts: spilled.artifacts,
     },
     timeoutMs,
   });
