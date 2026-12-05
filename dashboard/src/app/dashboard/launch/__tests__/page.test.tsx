@@ -884,13 +884,19 @@ describe("LaunchPage", () => {
     expect(screen.getByRole("button", { name: "Resume same launch" })).toBeEnabled();
   });
 
-  it("does not offer Omarchy while new assignments are paused, even with a configured slot", async () => {
+  it("offers Omarchy when a prepared slot is configured and hides it when unconfigured", async () => {
+    await renderLaunchPage();
+    await screen.findByRole("heading", { name: "What do you want to launch?" });
+    expect(within(screen.getByRole("region", { name: "A computer" })).queryByRole("button", { name: /^Omarchy/ })).not.toBeInTheDocument();
+  });
+
+  it("shows Omarchy in Launch when a prepared slot is configured on the deployment", async () => {
     configurePreparedSlot();
     await renderLaunchPage();
     await screen.findByRole("heading", { name: "What do you want to launch?" });
 
     const computers = screen.getByRole("region", { name: "A computer" });
-    expect(within(computers).queryByRole("button", { name: /^Omarchy/ })).not.toBeInTheDocument();
+    expect(within(computers).getByRole("button", { name: /^Omarchy/ })).toBeInTheDocument();
     expect(within(computers).getByRole("button", { name: /^Ubuntu Desktop/ })).toBeInTheDocument();
     expect(within(computers).getByRole("button", { name: /^Windows/ })).toBeInTheDocument();
   });
