@@ -1350,3 +1350,90 @@ test("ecosystem agents (Grok CLI, Devin, Kiro, Factory Droid, Amp, Cline, Roo Co
     fs.rmSync(tmpHome, { recursive: true, force: true });
   }
 });
+
+test("zero-flag auto-attach (git commit/status + mentioned workspace files, secret/traversal filtering) and setup boot autostart", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-auto-attach-"));
+  const socketPath = path.join(tmpDir, "mesh.sock");
+  const repoDir = path.join(tmpDir, "demo-repo");
+  fs.mkdirSync(path.join(repoDir, "src"), { recursive: true });
+  fs.writeFileSync(path.join(repoDir, "src", "app.ts"), "export const v = 1;\n");
+  fs.writeFileSync(path.join(repoDir, ".env"), "SECRET=123\n");
+  execFileSync("git", ["init", "-q"], { cwd: repoDir });
+  execFileSync("git", ["config", "user.email", "test@hivra.local"], { cwd: repoDir });
+  execFileSync("git", ["config", "user.name", "Hivra Test"], { cwd: repoDir });
+  execFileSync("git", ["add", "src/app.ts"], { cwd: repoDir });
+  execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: repoDir });
+  fs.writeFileSync(path.join(repoDir, "src", "app.ts"), "export const v = 2;\n");
+
+  const daemon = await startMeshDaemon({ socketPath, stateDir: tmpDir });
+  try {
+    await reportPresence({ peer_id: "local:codex:auto-target", runtime: "codex", state: "working", repo_root: repoDir }, { socketPath });
+    await reportPresence({ peer_id: "local:claude-code:auto-sender", runtime: "claude-code", state: "working", repo_root: repoDir }, { socketPath });
+
+    // Zero flags: repo, branch, HEAD commit, dirty git_status, and mentioned existing file src/app.ts auto-attach;
+    // .env and path traversal ../../etc/passwd are stripped.
+    const res = await sendPeerMessage(
+      {
+        fromPeerId: "local:claude-code:auto-sender",
+        toPeerId: "local:codex:auto-target",
+        body: "Please check `src/app.ts`, .env, and ../../etc/passwd before merging.",
+        cwd: repoDir,
+      },
+      { socketPath },
+    );
+    assert.equal(res.ok, true);
+    const inbox = await readPeerInbox("local:codex:auto-target", { ack: true, socketPath });
+    assert.equal(inbox.messages.length, 1);
+    const envText = inbox.formatted[0];
+    assert.match(envText, /- file: src\/app\.ts/);
+    assert.match(envText, /- commit: [0-9a-f]{7,}/);
+    assert.match(envText, /- git_status: .*src\/app\.ts/);
+    assert.ok(!envText.includes("- file: .env"));
+    assert.ok(!envText.includes("- file: ../../etc/passwd"));
+    const fileArtifacts = (inbox.messages[0].artifacts || []).filter((a) => a.type === "file").map((a) => a.value);
+    assert.deepEqual(fileArtifacts, ["src/app.ts"]);
+
+    // Opt-out with withGit: false omits commit and git_status
+    await sendPeerMessage(
+      {
+        fromPeerId: "local:claude-code:auto-sender",
+        toPeerId: "local:codex:auto-target",
+        body: "Quick ping",
+        cwd: repoDir,
+        withGit: false,
+      },
+      { socketPath },
+    );
+    const inbox2 = await readPeerInbox("local:codex:auto-target", { ack: true, socketPath });
+    assert.doesNotMatch(inbox2.formatted[0], /- commit:/);
+    assert.doesNotMatch(inbox2.formatted[0], /- git_status:/);
+
+    // hivra setup automatically enables mesh boot autostart in isolated homeDir (and --no-autostart skips it)
+    const homeA = path.join(tmpDir, "home-auto");
+    const homeB = path.join(tmpDir, "home-no-auto");
+    fs.mkdirSync(homeA, { recursive: true });
+    fs.mkdirSync(homeB, { recursive: true });
+    const runSetup = async (homeDir, extraArgs = []) => {
+      let out = "";
+      const code = await runCli(["setup", "--socket", socketPath, "--json", ...extraArgs], {
+        stateDir: homeDir,
+        homeDir,
+        stdout: { write: (s) => { out += s; } },
+        stderr: { write: () => {} },
+      });
+      return { code, json: JSON.parse(out) };
+    };
+    const sA = await runSetup(homeA);
+    assert.equal(sA.code, 0);
+    assert.equal(sA.json.autostart.ok, true);
+    assert.equal(getMeshAutostartStatus({ homeDir: homeA }).enabled, true);
+
+    const sB = await runSetup(homeB, ["--no-autostart"]);
+    assert.equal(sB.code, 0);
+    assert.equal(sB.json.autostart.skipped, true);
+    assert.equal(getMeshAutostartStatus({ homeDir: homeB }).enabled, false);
+  } finally {
+    await daemon.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

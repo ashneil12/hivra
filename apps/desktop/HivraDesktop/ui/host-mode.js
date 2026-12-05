@@ -155,9 +155,29 @@ installCliBtn?.addEventListener("click", async () => {
   try {
     const res = await invoke("install_hivra_cli");
     if (res?.status) renderCliAndFeaturesStatus(res.status);
-    if (cliInstallStatusEl) {
+    if (res?.ok) {
+      if (cliInstallStatusEl) cliInstallStatusEl.textContent = "CLI installed — connecting detected agents & starting mesh…";
+      try {
+        const setupRes = await invoke("run_unified_agent_setup", {
+          tier: agentTierEl?.value || "workspace-coop",
+          includeMcp: Boolean(optIncludeMcp?.checked),
+          acceptMemoryConsent: Boolean(optMemoryConsent?.checked),
+        });
+        const names = Array.isArray(setupRes?.agents?.installed)
+          ? setupRes.agents.installed.map((a) => a.name).join(", ")
+          : "";
+        if (cliInstallStatusEl) {
+          cliInstallStatusEl.textContent = `Ready! Installed CLI & connected ${names || "local agents"} (mesh + boot autostart active).`;
+        }
+        await Promise.all([refreshMeshRoster(), refreshCliAndFeatures()]);
+      } catch {
+        if (cliInstallStatusEl) {
+          cliInstallStatusEl.textContent = res?.message || "Installed @hivra/cli.";
+        }
+      }
+    } else if (cliInstallStatusEl) {
       const hint = res?.installHint ? ` ${res.installHint}` : "";
-      cliInstallStatusEl.textContent = `${res?.message || (res?.ok ? "Installed." : "Install failed.")}${hint}`;
+      cliInstallStatusEl.textContent = `${res?.message || "Install failed."}${hint}`;
     }
   } catch (err) {
     if (cliInstallStatusEl) cliInstallStatusEl.textContent = `CLI install failed: ${err}`;
