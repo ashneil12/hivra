@@ -3,6 +3,7 @@ import { omarchyX86IsoFilename } from "../omarchy-iso";
 
 export const PREPARED_OMARCHY_REFRESH_STAGE = "prepared_omarchy_refresh";
 export const PREPARED_OMARCHY_REFRESH_MARKER = "HIVRA_PREPARED_OMARCHY_REFRESH ";
+export const DEFAULT_PREPARED_CLEAN_SNAPSHOT = "hivra-clean-base";
 const UUID = z.string().uuid();
 export const PreparedDesktopSlotSchema = z.object({
   host: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/),
@@ -11,7 +12,21 @@ export const PreparedDesktopSlotSchema = z.object({
   ip: z.ipv4(),
   claim: UUID,
   name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/).optional(),
+  cleanSnapshot: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,62}$/).optional(),
 }).strict();
+
+export function slotForReservationRpc(
+  slot: z.infer<typeof PreparedDesktopSlotSchema>,
+): Omit<z.infer<typeof PreparedDesktopSlotSchema>, "cleanSnapshot"> {
+  return {
+    host: slot.host,
+    node: slot.node,
+    vmid: slot.vmid,
+    ip: slot.ip,
+    claim: slot.claim,
+    ...(slot.name !== undefined ? { name: slot.name } : {}),
+  };
+}
 export const OmarchyRefreshReleaseSchema = z.object({
   release: z.string().regex(/^v4\.[0-9]{1,4}\.[0-9]{1,4}$/),
   releaseCommit: z.string().regex(/^[a-f0-9]{40}$/),

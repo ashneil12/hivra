@@ -3,17 +3,22 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
+  claimPreparedCanaryComputer,
   resumePreparedCanaryComputer,
   matchPreparedCanaryComputer,
   preparedCanaryBindingScript,
+  preparedCanaryCleanResetScript,
   preparedCanaryLifecycleScript,
   preparedCanaryReleaseScript,
+  preparedCleanSnapshotName,
   preparedComputerForDelete,
+  preparedProfilesForDeployment,
   releasePreparedComputerClaim,
   preparedConsoleHostPreparationScript,
   preparedConsoleOrigin,
   readPreparedSlot,
 } from "../prepared-canary-computers";
+import { slotForReservationRpc } from "../prepared-omarchy-refresh-contract";
 
 const CONFIG = JSON.stringify({
   omarchy: { host: "node-b", node: "node-b", vmid: 2099, ip: "10.240.20.99", claim: "019d13b0-4f19-7f55-9a22-83e72232d8c1" },
@@ -432,13 +437,305 @@ describe("prepared computer delete routing", () => {
   });
 });
 
+describe("prepared computer clean-snapshot reset script", () => {
+  const SLOT = {
+    host: "node-b",
+    node: "node-b",
+    vmid: 2099,
+    ip: "10.240.20.99",
+    claim: "019d13b0-4f19-7f55-9a22-83e72232d8c1",
+  };
+  const IDENTITY = `name: hivra-omarchy-canary\ndescription: hivra-omarchy-operation%3A${SLOT.claim}`;
+
+  function runReset(options: {
+    tags?: string | null;
+    hasSnapshot?: boolean;
+    setParentOnRollback?: boolean;
+    slot?: typeof SLOT & { cleanSnapshot?: string };
+  } = {}) {
+    const {
+      tags = null,
+      hasSnapshot = true,
+      setParentOnRollback = true,
+      slot = SLOT,
+    } = options;
+    const snapName = preparedCleanSnapshotName(slot);
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "prepared-reset-"));
+    try {
+      fs.mkdirSync(path.join(root, "bin"));
+      const stubQm = `#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$ROOT/calls"
+case "$1" in
+  config) cat "$ROOT/config" ;;
+  listsnapshot)
+    if [ "$HAS_SNAP" = "1" ]; then
+      printf ' -> %s 2026-12-05 12:00:00 Verified clean base\n' "$SNAP_NAME"
+    else
+      printf ' -> current You are here!\n'
+    fi ;;
+  status) cat "$ROOT/status" ;;
+  stop) echo "status: stopped" > "$ROOT/status" ;;
+  start) echo "status: running" > "$ROOT/status" ;;
+  rollback)
+    if [ "$SET_PARENT" = "1" ]; then
+      grep -v '^parent:' "$ROOT/config" > "$ROOT/next" || true
+      echo "parent: $3" >> "$ROOT/next"
+      mv "$ROOT/next" "$ROOT/config"
+    fi ;;
+  set)
+    if [ "$3" = --tags ] || [ "$3" = --delete ]; then
+      grep -v '^tags:' "$ROOT/config" > "$ROOT/next" || true
+      [ "$3" = --tags ] && echo "tags: $4" >> "$ROOT/next"
+      mv "$ROOT/next" "$ROOT/config"
+    fi ;;
+  agent) exit 0 ;;
+  *) exit 0 ;;
+esac
+`;
+      fs.writeFileSync(path.join(root, "bin/qm"), stubQm, { mode: 0o755 });
+      fs.writeFileSync(path.join(root, "bin/flock"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+      fs.writeFileSync(path.join(root, "config"), `${IDENTITY}\n${tags === null ? "" : `tags: ${tags}\n`}`);
+      fs.writeFileSync(path.join(root, "status"), "status: running\n");
+      fs.writeFileSync(path.join(root, "calls"), "");
+      const script = preparedCanaryCleanResetScript("omarchy", slot).replaceAll("/run/lock", path.join(root, "lock"));
+      const result = spawnSync("bash", ["-s"], {
+        input: script,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          ROOT: root,
+          HAS_SNAP: hasSnapshot ? "1" : "0",
+          SET_PARENT: setParentOnRollback ? "1" : "0",
+          SNAP_NAME: snapName,
+          PATH: `${path.join(root, "bin")}:${process.env.PATH}`,
+        },
+      });
+      return {
+        code: result.status,
+        stdout: result.stdout,
+        stderr: result.stderr,
+        config: fs.readFileSync(path.join(root, "config"), "utf8"),
+        calls: fs.readFileSync(path.join(root, "calls"), "utf8").split("\n").filter(Boolean),
+      };
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }
+
+  it("stops, rolls back to hivra-clean-base, verifies parent, starts, and confirms QGA", () => {
+    const result = runReset();
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain("HIVRA_PREPARED_GUEST_RESET_VERIFIED");
+    expect(result.config).toContain("parent: hivra-clean-base");
+    expect(result.calls).toContain("rollback 2099 hivra-clean-base");
+    expect(result.calls).toContain("start 2099");
+    expect(result.calls).toContain("agent 2099 ping");
+  });
+
+  it("refuses with exit 63 if any hivra-bind-* tag is still held", () => {
+    const result = runReset({ tags: `hivra-bind-${"a".repeat(32)}` });
+    expect(result.code).toBe(63);
+    expect(result.stdout).not.toContain("HIVRA_PREPARED_GUEST_RESET_VERIFIED");
+    expect(result.calls.some((call) => call.startsWith("rollback"))).toBe(false);
+  });
+
+  it("fails closed with exit 64 when the clean base snapshot is missing", () => {
+    const result = runReset({ hasSnapshot: false });
+    expect(result.code).toBe(64);
+    expect(result.stderr).toContain("prepared_clean_snapshot_missing");
+    expect(result.stdout).not.toContain("HIVRA_PREPARED_GUEST_RESET_VERIFIED");
+  });
+
+  it("fails closed with exit 65 when Proxmox config does not confirm parent after rollback", () => {
+    const result = runReset({ setParentOnRollback: false });
+    expect(result.code).toBe(65);
+    expect(result.stdout).not.toContain("HIVRA_PREPARED_GUEST_RESET_VERIFIED");
+  });
+
+  it("rolls back on Delete when the clean base snapshot is present", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "prepared-release-snap-"));
+    try {
+      const own = `hivra-bind-${"a".repeat(32)}`;
+      fs.mkdirSync(path.join(root, "bin"));
+      const stubQm = `#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$ROOT/calls"
+case "$1" in
+  config) cat "$ROOT/config" ;;
+  listsnapshot) printf ' -> hivra-clean-base 2026-12-05 12:00:00 Clean\n' ;;
+  status) cat "$ROOT/status" ;;
+  stop) echo "status: stopped" > "$ROOT/status" ;;
+  rollback)
+    grep -v '^parent:' "$ROOT/config" > "$ROOT/next" || true
+    echo "parent: $3" >> "$ROOT/next"
+    mv "$ROOT/next" "$ROOT/config" ;;
+  set)
+    grep -v '^tags:' "$ROOT/config" > "$ROOT/next" || true
+    [ "$3" = --tags ] && echo "tags: $4" >> "$ROOT/next"
+    mv "$ROOT/next" "$ROOT/config" ;;
+  *) exit 0 ;;
+esac
+`;
+      fs.writeFileSync(path.join(root, "bin/qm"), stubQm, { mode: 0o755 });
+      fs.writeFileSync(path.join(root, "bin/flock"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+      fs.writeFileSync(path.join(root, "config"), `${IDENTITY}\ntags: ${own}\n`);
+      fs.writeFileSync(path.join(root, "status"), "status: running\n");
+      fs.writeFileSync(path.join(root, "calls"), "");
+      const script = preparedCanaryReleaseScript("omarchy", SLOT, "a".repeat(64)).replaceAll("/run/lock", path.join(root, "lock"));
+      const result = spawnSync("bash", ["-s"], {
+        input: script,
+        encoding: "utf8",
+        env: { ...process.env, ROOT: root, PATH: `${path.join(root, "bin")}:${process.env.PATH}` },
+      });
+      expect(result.status).toBe(0);
+      expect(result.stdout).toContain("HIVRA_PREPARED_GUEST_RESET_VERIFIED");
+      expect(result.stdout).toContain("HIVRA_PREPARED_BINDING_RELEASED");
+      expect(fs.readFileSync(path.join(root, "config"), "utf8")).toContain("parent: hivra-clean-base");
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("prepared computer claims", () => {
-  it("refuses a claim from an account that is not an operator before touching any slot", async () => {
-    const findSlotOwner = jest.fn();
-    await expect(resumePreparedCanaryComputer(
-      { userId: "customer", profile: "omarchy", operator: false },
-      findSlotOwner,
-    )).rejects.toThrow("prepared_computer_operator_only");
-    expect(findSlotOwner).not.toHaveBeenCalled();
+  const RELEASE = {
+    release: "v4.0.6",
+    releaseCommit: "a".repeat(40),
+    isoFilename: "omarchy-4.0.6-x86_64.iso",
+    isoUrl: "https://iso.omarchy.org/omarchy-4.0.6-x86_64.iso",
+    isoSha256: "b".repeat(64),
+  };
+
+  beforeEach(() => {
+    process.env.HIVRA_MANAGED_PROVISIONER_CHANNEL = "canary";
+    process.env.HIVRA_PREPARED_COMPUTERS_JSON = JSON.stringify({
+      omarchy: {
+        host: "node-b",
+        node: "node-b",
+        vmid: 2099,
+        ip: "10.240.20.99",
+        claim: "019d13b0-4f19-7f55-9a22-83e72232d8c1",
+        cleanSnapshot: "hivra-clean-base",
+      },
+    });
+    Object.assign(process.env, HOST_ENV);
+  });
+
+  it("reports configured prepared profiles for the deployment and strips cleanSnapshot for the SQL RPC", () => {
+    expect(preparedProfilesForDeployment()).toEqual(["omarchy"]);
+    const slot = readPreparedSlot("omarchy")!;
+    expect(slot.cleanSnapshot).toBe("hivra-clean-base");
+    const rpcSlot = slotForReservationRpc(slot);
+    expect(rpcSlot).not.toHaveProperty("cleanSnapshot");
+    expect(Object.keys(rpcSlot).sort()).toEqual(["claim", "host", "ip", "node", "vmid"]);
+  });
+
+  it("allows a paid-plan customer to claim an unclaimed Omarchy slot only after verified clean-snapshot reset", async () => {
+    const checkPlanAccess = jest.fn().mockResolvedValue(undefined);
+    const runHost = jest.fn().mockResolvedValue({ ok: true, stdout: "HIVRA_PREPARED_GUEST_RESET_VERIFIED\n", stderr: "" });
+    const reservedRow = {
+      id: "agent_new",
+      user_id: "customer_paid",
+      computer_profile: "omarchy" as const,
+      proxmox_host: "node-b",
+      vmid: 2099,
+      status: "provisioning",
+      operation_kind: "provision",
+      operation_payload: { stage: "prepared_omarchy_refresh" },
+    };
+    const reserveRefresh = jest.fn().mockResolvedValue(reservedRow);
+    const advanceRefresh = jest.fn().mockResolvedValue(reservedRow);
+
+    const claimed = await claimPreparedCanaryComputer(
+      { userId: "customer_paid", profile: "omarchy", name: "My Omarchy", operator: false },
+      {
+        findOwnerProfile: jest.fn().mockResolvedValue(null),
+        findSlotOwner: jest.fn().mockResolvedValue(null),
+        checkPlanAccess,
+        latestRelease: jest.fn().mockResolvedValue(RELEASE),
+        runHost,
+        reserveRefresh,
+        advanceRefresh,
+      },
+    );
+
+    expect(claimed).toBe(reservedRow);
+    expect(checkPlanAccess).toHaveBeenCalledWith("customer_paid");
+    expect(runHost).toHaveBeenCalledTimes(1);
+    expect(runHost.mock.calls[0][0]).toContain("HIVRA_PREPARED_GUEST_RESET_VERIFIED");
+    expect(reserveRefresh).toHaveBeenCalledTimes(1);
+    expect(reserveRefresh.mock.calls[0][2]).not.toHaveProperty("cleanSnapshot");
+    expect(advanceRefresh).toHaveBeenCalledWith("customer_paid", reservedRow);
+  });
+
+  it("fails closed without inserting a row if clean-snapshot reset is not verified", async () => {
+    const reserveRefresh = jest.fn();
+    await expect(claimPreparedCanaryComputer(
+      { userId: "customer_paid", profile: "omarchy", name: "My Omarchy", operator: false },
+      {
+        findOwnerProfile: jest.fn().mockResolvedValue(null),
+        findSlotOwner: jest.fn().mockResolvedValue(null),
+        checkPlanAccess: jest.fn().mockResolvedValue(undefined),
+        latestRelease: jest.fn().mockResolvedValue(RELEASE),
+        runHost: jest.fn().mockResolvedValue({ ok: false, stdout: "", stderr: "prepared_clean_snapshot_missing" }),
+        reserveRefresh,
+      },
+    )).rejects.toThrow("prepared_guest_reset_unverified");
+    expect(reserveRefresh).not.toHaveBeenCalled();
+  });
+
+  it("rejects Free accounts before touching the Proxmox host", async () => {
+    const runHost = jest.fn();
+    await expect(claimPreparedCanaryComputer(
+      { userId: "customer_free", profile: "omarchy", name: "My Omarchy", operator: false },
+      {
+        findOwnerProfile: jest.fn().mockResolvedValue(null),
+        findSlotOwner: jest.fn().mockResolvedValue(null),
+        checkPlanAccess: jest.fn().mockRejectedValue(new Error("hosted_compute_requires_plan")),
+        runHost,
+      },
+    )).rejects.toThrow("hosted_compute_requires_plan");
+    expect(runHost).not.toHaveBeenCalled();
+  });
+
+  it("resumes an existing owner's Omarchy claim without wiping the VM", async () => {
+    const existing = {
+      id: "agent_existing",
+      user_id: "customer_paid",
+      computer_profile: "omarchy" as const,
+      proxmox_host: "node-b",
+      vmid: 2099,
+      status: "running",
+      infrastructure_binding_token_enforced: true,
+    };
+    const runHost = jest.fn();
+    const res = await claimPreparedCanaryComputer(
+      { userId: "customer_paid", profile: "omarchy", name: "My Omarchy", operator: false },
+      {
+        findOwnerProfile: jest.fn().mockResolvedValue(existing),
+        findSlotOwner: jest.fn().mockResolvedValue(existing),
+        runHost,
+      },
+    );
+    expect(res).toBe(existing);
+    expect(runHost).not.toHaveBeenCalled();
+  });
+
+  it("refuses a claim when another user already holds the slot", async () => {
+    const runHost = jest.fn();
+    await expect(claimPreparedCanaryComputer(
+      { userId: "customer_b", profile: "omarchy", name: "My Omarchy", operator: false },
+      {
+        findOwnerProfile: jest.fn().mockResolvedValue(null),
+        findSlotOwner: jest.fn().mockResolvedValue({
+          id: "agent_a",
+          user_id: "customer_a",
+          computer_profile: "omarchy",
+          proxmox_host: "node-b",
+          vmid: 2099,
+        }),
+        runHost,
+      },
+    )).rejects.toThrow("prepared_slot_claimed");
+    expect(runHost).not.toHaveBeenCalled();
   });
 });
