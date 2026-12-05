@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runDoctor } from "./doctor.mjs";
@@ -10,6 +11,7 @@ import {
   uninstallAgentHooks,
   uninstallHivraForAgents,
 } from "./agent-installer.mjs";
+import { buildUniversalAgentJoinPack } from "./agent-invite.mjs";
 import {
   detectCliInstallation,
   installCliShim,
@@ -142,6 +144,9 @@ const BOOLEAN_FLAGS = new Set([
   "no-mesh",
   "no-memory",
   "keep-auth",
+  "with-git",
+  "no-git",
+  "no-autostart",
 ]);
 
 function remoteCommandStartIndex(positionals, flags) {
@@ -234,7 +239,7 @@ function helpText() {
     "  hivra cli <status|install|uninstall> [--dir <path>] [--dry-run] [--json]  Install/check standalone CLI on PATH",
     "  hivra mesh <start|stop|restart|status|serve|autostart> [--json]           Manage local agent mesh daemon",
     "  hivra mem <brief|recall|remember|read|forget|list|handoff|claim|status>   Zero-MCP Shared Memory",
-    "  hivra peer <ls|status|send|ask|broadcast|inbox|alias|watch>               Unified Local + Cloud Agent Mesh",
+    "  hivra peer <ls|status|send|ask|broadcast|inbox|alias|watch|invite>        Unified Local + Cloud Agent Mesh",
     "  hivra move <cloud|local|status|rollback> [--mode transfer|delegate]       Local <-> Cloud Lift-and-Shift",
     "  hivra uninstall [--keep-auth] [--dry-run] [--json]                        Cleanly disable hooks, MCP & mesh",
     "  hivra guide [--json]                  Plain-English summary of everything connected right now",
@@ -251,6 +256,7 @@ function helpText() {
     "  hivra agents status [--json]",
     "  hivra agents install [--hub <url> --code <hvx_...>] [--tier workspace-coop] [--agent <list|all>] [--config <path>] [--dry-run] [--json]",
     "  hivra agents uninstall [--agent <id>] [--config <path>] [--dry-run] [--json]",
+    "  hivra agents invite [grok-bot|devin|manus|openhands|custom] [--name <label>] [--alias <alias>] [--json]",
     "",
     "Cloud sandboxes, home laptops & Fleet OS:",
     "  hivra discover [--timeout <ms>] [--json]",
@@ -605,6 +611,16 @@ export async function runCli(
         ? { dryRun: true, socketPath: meshSocket, healthy: await isMeshDaemonHealthy({ socketPath: meshSocket }) }
         : await ensureMeshDaemon({ socketPath: meshSocket });
 
+    let autostart = { enabled: false, skipped: true };
+    if (enableMesh && !dryRun && !flags["no-autostart"]) {
+      try {
+        const skipSystemCtl = Boolean(process.env.CI || process.env.HIVRA_SKIP_AUTOSTART || path.resolve(homeDir) !== path.resolve(os.homedir()));
+        autostart = enableMeshAutostart({ homeDir, skipSystemCtl });
+      } catch (err) {
+        autostart = { enabled: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    }
+
     const summary = {
       ok: Boolean(agentInstall.ok),
       dryRun,
@@ -613,6 +629,7 @@ export async function runCli(
       agents: agentInstall,
       sharedMemory: memory,
       mesh,
+      autostart,
     };
     emit(summary, {
       json,
@@ -621,7 +638,7 @@ export async function runCli(
         `READY  Hivra unified setup (${dryRun ? "dry-run" : "applied"}, tier: ${agentInstall.tier}, MCP: ${includeMcp ? "enabled" : "off / zero-MCP"})`,
         `Agents : ${agentInstall.installed.map((a) => a.name).join(", ") || "none detected"} (hooks wired: ${agentInstall.hooks?.wired?.length ?? 0})`,
         `Memory : ${memory.ok ? "enrolled & ready" : memory.consentRequired ? "consent required (re-run with --accept-memory-consent)" : memory.reason || memory.error || "not enrolled"}`,
-        `Mesh   : ${mesh.socketPath} (${mesh.started ? "started" : "ready"})`,
+        `Mesh   : ${mesh.socketPath} (${mesh.started ? "started" : "ready"})${autostart?.ok ? ` · boot autostart (${autostart.kind})` : ""}`,
       ],
     });
     return 0;
@@ -836,7 +853,7 @@ export async function runCli(
       const toPeerId = positionals[2];
       const body = positionals.slice(3).join(" ").trim();
       if (!toPeerId || !body) {
-        throw new Error('Usage: hivra peer send <peer> "<message>" [--local|--cloud] [--thread <id>]');
+        throw new Error('Usage: hivra peer send <peer> "<message>" [--local|--cloud] [--files a,b] [--memory slug] [--with-git] [--thread <id>]');
       }
       try {
         const res = await sendPeerMessage(
@@ -847,8 +864,12 @@ export async function runCli(
             fromPeerId: typeof flags.from === "string" ? flags.from : deriveLocalPeerId(),
             threadId: typeof flags.thread === "string" ? flags.thread : undefined,
             kind: typeof flags.kind === "string" ? flags.kind : "note",
+            cwd: typeof flags.cwd === "string" ? flags.cwd : process.cwd(),
+            files: parseAgentList(flags.files) || undefined,
+            memorySlugs: parseAgentList(flags.memory) || undefined,
+            withGit: flags["no-git"] ? false : true,
           },
-          { socketPath },
+          { socketPath, fetchImpl },
         );
         emit(res, {
           json,
@@ -872,7 +893,7 @@ export async function runCli(
       const toPeerId = positionals[2];
       const question = positionals.slice(3).join(" ").trim();
       if (!toPeerId || !question) {
-        throw new Error('Usage: hivra peer ask <peer> "<question>" [--local|--cloud] [--wake] [--timeout 45000]');
+        throw new Error('Usage: hivra peer ask <peer> "<question>" [--local|--cloud] [--files a,b] [--memory slug] [--with-git] [--wake] [--timeout 45000]');
       }
       try {
         const res = await askPeer(
@@ -884,8 +905,12 @@ export async function runCli(
             threadId: typeof flags.thread === "string" ? flags.thread : undefined,
             wake: Boolean(flags.wake),
             timeoutMs: flags.timeout !== undefined ? Number(flags.timeout) : 45_000,
+            cwd: typeof flags.cwd === "string" ? flags.cwd : process.cwd(),
+            files: parseAgentList(flags.files) || undefined,
+            memorySlugs: parseAgentList(flags.memory) || undefined,
+            withGit: flags["no-git"] ? false : true,
           },
-          { socketPath },
+          { socketPath, fetchImpl },
         );
         emit(res, {
           json,
@@ -957,15 +982,19 @@ export async function runCli(
 
     if (sub === "broadcast") {
       const body = positionals.slice(2).join(" ").trim();
-      if (!body) throw new Error('Usage: hivra peer broadcast "<message>" [--thread <id>]');
+      if (!body) throw new Error('Usage: hivra peer broadcast "<message>" [--files a,b] [--memory slug] [--with-git] [--thread <id>]');
       const res = await broadcastPeerMessage(
         {
           body,
           fromPeerId: typeof flags.from === "string" ? flags.from : deriveLocalPeerId(),
           threadId: typeof flags.thread === "string" ? flags.thread : undefined,
           kind: typeof flags.kind === "string" ? flags.kind : "note",
+          cwd: typeof flags.cwd === "string" ? flags.cwd : process.cwd(),
+          files: parseAgentList(flags.files) || undefined,
+          memorySlugs: parseAgentList(flags.memory) || undefined,
+          withGit: Boolean(flags["with-git"]),
         },
-        { socketPath },
+        { socketPath, fetchImpl },
       );
       emit(res, {
         json,
@@ -1076,7 +1105,47 @@ export async function runCli(
       return 0;
     }
 
-    throw new Error("Usage: hivra peer <ls|status|send|ask|broadcast|inbox|alias|watch>");
+    if (sub === "invite") {
+      const agentArg = positionals[2] || (typeof flags.agent === "string" ? flags.agent : "custom");
+      const label = typeof flags.name === "string" ? flags.name : typeof flags.label === "string" ? flags.label : undefined;
+      const alias = typeof flags.alias === "string" ? flags.alias : undefined;
+      const cfg = loadCliConfig(stateDir);
+      let enrollment = null;
+      if (cfg?.token && cfg?.url) {
+        try {
+          const hub = new HubClient({ baseUrl: cfg.url, token: cfg.token, fetchImpl });
+          enrollment = await hub.autoEnrollSharedMemory({
+            label: label || `${agentArg} (via Hivra invite)`,
+            clientKind: "custom_app",
+            acceptConsent: Boolean(flags["accept-memory-consent"]),
+          });
+        } catch {
+          enrollment = null;
+        }
+      }
+      const pack = buildUniversalAgentJoinPack({
+        agent: agentArg,
+        label,
+        alias,
+        hubUrl: cfg?.url || "https://hivra.cloud",
+        enrollment,
+      });
+      emit(pack, {
+        json,
+        stdout,
+        lines: [
+          `INVITE  ${pack.displayName} (${pack.surface}) -> peer_id: ${pack.peerId}`,
+          pack.hasNonce
+            ? "NONCE   Single-use join nonce embedded (ready to paste)."
+            : "NONCE   Not signed in or memory consent not yet granted — sign in with 'hivra login' to auto-embed a join nonce.",
+          "",
+          pack.prompt,
+        ],
+      });
+      return 0;
+    }
+
+    throw new Error("Usage: hivra peer <ls|status|send|ask|broadcast|inbox|alias|watch|invite>");
   }
 
   if (cmd === "move") {
@@ -1173,7 +1242,7 @@ export async function runCli(
     if (flags["no-agents"]) return null;
     try {
       const tier = typeof flags.tier === "string" && flags.tier.trim() ? flags.tier.trim() : "workspace-coop";
-      return installHivraForAgents({ homeDir, stateDir, tier });
+      return installHivraForAgents({ homeDir, stateDir, tier, installHooks: true });
     } catch {
       return null;
     }
@@ -1372,6 +1441,43 @@ export async function runCli(
           (a) =>
             `${a.name.padEnd(13)} detected=${a.detected ? "yes" : "no "}  hivra=${a.configured ? "connected" : "not set  "}  (${a.configPath})`,
         ),
+      });
+      return 0;
+    }
+
+    if (action === "invite") {
+      const agentArg = positionals[2] || (typeof flags.agent === "string" ? flags.agent : "custom");
+      const label = typeof flags.name === "string" ? flags.name : typeof flags.label === "string" ? flags.label : undefined;
+      const alias = typeof flags.alias === "string" ? flags.alias : undefined;
+      const cfg = loadCliConfig(stateDir);
+      let enrollment = null;
+      if (cfg?.token && cfg?.url) {
+        try {
+          const hub = new HubClient({ baseUrl: cfg.url, token: cfg.token, fetchImpl });
+          enrollment = await hub.autoEnrollSharedMemory({
+            label: label || `${agentArg} (via Hivra invite)`,
+            clientKind: "custom_app",
+            acceptConsent: Boolean(flags["accept-memory-consent"]),
+          });
+        } catch {
+          enrollment = null;
+        }
+      }
+      const pack = buildUniversalAgentJoinPack({
+        agent: agentArg,
+        label,
+        alias,
+        hubUrl: cfg?.url || "https://hivra.cloud",
+        enrollment,
+      });
+      emit(pack, {
+        json,
+        stdout,
+        lines: [
+          `INVITE  ${pack.displayName} (${pack.surface}) -> peer_id: ${pack.peerId}`,
+          "",
+          pack.prompt,
+        ],
       });
       return 0;
     }

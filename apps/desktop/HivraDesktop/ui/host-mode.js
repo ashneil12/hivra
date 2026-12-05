@@ -33,6 +33,10 @@ const optIncludeMcp = document.getElementById("opt-include-mcp");
 const optMemoryConsent = document.getElementById("opt-memory-consent");
 const agentSetupStatusEl = document.getElementById("agent-setup-status");
 const meshRosterEl = document.getElementById("mesh-roster");
+const inviteAgentPresetEl = document.getElementById("invite-agent-preset");
+const inviteAgentLabelEl = document.getElementById("invite-agent-label");
+const copyAgentInviteBtn = document.getElementById("copy-agent-invite");
+const inviteAgentStatusEl = document.getElementById("invite-agent-status");
 
 let toggling = false;
 let scanning = false;
@@ -151,9 +155,29 @@ installCliBtn?.addEventListener("click", async () => {
   try {
     const res = await invoke("install_hivra_cli");
     if (res?.status) renderCliAndFeaturesStatus(res.status);
-    if (cliInstallStatusEl) {
+    if (res?.ok) {
+      if (cliInstallStatusEl) cliInstallStatusEl.textContent = "CLI installed — connecting detected agents & starting mesh…";
+      try {
+        const setupRes = await invoke("run_unified_agent_setup", {
+          tier: agentTierEl?.value || "workspace-coop",
+          includeMcp: Boolean(optIncludeMcp?.checked),
+          acceptMemoryConsent: Boolean(optMemoryConsent?.checked),
+        });
+        const names = Array.isArray(setupRes?.agents?.installed)
+          ? setupRes.agents.installed.map((a) => a.name).join(", ")
+          : "";
+        if (cliInstallStatusEl) {
+          cliInstallStatusEl.textContent = `Ready! Installed CLI & connected ${names || "local agents"} (mesh + boot autostart active).`;
+        }
+        await Promise.all([refreshMeshRoster(), refreshCliAndFeatures()]);
+      } catch {
+        if (cliInstallStatusEl) {
+          cliInstallStatusEl.textContent = res?.message || "Installed @hivra/cli.";
+        }
+      }
+    } else if (cliInstallStatusEl) {
       const hint = res?.installHint ? ` ${res.installHint}` : "";
-      cliInstallStatusEl.textContent = `${res?.message || (res?.ok ? "Installed." : "Install failed.")}${hint}`;
+      cliInstallStatusEl.textContent = `${res?.message || "Install failed."}${hint}`;
     }
   } catch (err) {
     if (cliInstallStatusEl) cliInstallStatusEl.textContent = `CLI install failed: ${err}`;
@@ -488,6 +512,31 @@ broadcastMeshBtn?.addEventListener("click", async () => {
 });
 
 refreshMeshBtn?.addEventListener("click", () => { void refreshMeshRoster(); });
+
+copyAgentInviteBtn?.addEventListener("click", async () => {
+  if (!invoke) return;
+  copyAgentInviteBtn.disabled = true;
+  if (inviteAgentStatusEl) inviteAgentStatusEl.textContent = "Generating join prompt…";
+  try {
+    const agent = inviteAgentPresetEl?.value || "grok-bot";
+    const label = inviteAgentLabelEl?.value?.trim() || null;
+    const res = await invoke("generate_agent_invite", { agent, label });
+    const prompt = typeof res?.prompt === "string" ? res.prompt : "";
+    if (!prompt) throw new Error("Empty invite prompt");
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(prompt);
+      if (inviteAgentStatusEl) {
+        inviteAgentStatusEl.textContent = `Copied join prompt for ${res.displayName || agent} (${res.peerId || ""}). Paste it into the agent to connect.`;
+      }
+    } else if (inviteAgentStatusEl) {
+      inviteAgentStatusEl.textContent = prompt;
+    }
+  } catch (err) {
+    if (inviteAgentStatusEl) inviteAgentStatusEl.textContent = `Failed to generate invite: ${err}`;
+  } finally {
+    copyAgentInviteBtn.disabled = false;
+  }
+});
 
 if (invoke) {
   invoke("host_mode_status").then(renderStatus).catch(() => {});

@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { detectCodingAgents, installHivraForAgents } from "../src/agent-installer.mjs";
+import { detectCodingAgents, installAgentHooks, installHivraForAgents, uninstallAgentHooks, uninstallHivraForAgents } from "../src/agent-installer.mjs";
 import { runCli } from "../src/cli.mjs";
 import { MCP_INSTRUCTIONS } from "../src/mcp-server.mjs";
 import { getMemoryBriefSafe, invalidateBriefCache, writeBriefCache } from "../src/memory-bridge.mjs";
@@ -28,7 +28,7 @@ import {
   enableMeshAutostart,
   getMeshAutostartStatus,
 } from "../src/mesh-autostart.mjs";
-import { startMeshDaemon } from "../src/mesh-daemon.mjs";
+import { buildPeerWakeCommand, startMeshDaemon } from "../src/mesh-daemon.mjs";
 import {
   applyCloudBundleLocally,
   buildMoveBundle,
@@ -1182,6 +1182,256 @@ test("Pass 9: mid-session join/leave notices, peer aliases, live SSE /v1/events 
       assert.equal(dis.removed, true);
       assert.equal(getMeshAutostartStatus({ homeDir: tmpDir, platform: plat }).enabled, false);
     }
+  } finally {
+    await daemon.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("rich peer context (--files, --memory, --with-git, secret filtering) and oversized auto-spill to Shared Memory", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-rich-ctx-"));
+  const socketPath = path.join(tmpDir, "mesh.sock");
+  const daemon = await startMeshDaemon({ socketPath, stateDir: tmpDir });
+  try {
+    await reportPresence({ peer_id: "local:codex:ctx-target", runtime: "codex", state: "working", repo_root: tmpDir }, { socketPath });
+    await reportPresence({ peer_id: "local:claude-code:ctx-sender", runtime: "claude-code", state: "working", repo_root: tmpDir }, { socketPath });
+
+    // Send with --files (including .env which must be stripped), --memory, --with-git
+    const res = await sendPeerMessage(
+      {
+        fromPeerId: "local:claude-code:ctx-sender",
+        toPeerId: "local:codex:ctx-target",
+        body: "Please review auth refactor",
+        cwd: tmpDir,
+        files: ["src/auth.ts", ".env", "secrets/id_rsa", "src/login.ts"],
+        memorySlugs: ["decisions/auth-v2"],
+        withGit: true,
+      },
+      { socketPath },
+    );
+    assert.equal(res.ok, true);
+    const inbox = await readPeerInbox("local:codex:ctx-target", { ack: true, socketPath });
+    assert.equal(inbox.messages.length, 1);
+    const envText = inbox.formatted[0];
+    assert.match(envText, /- file: src\/auth\.ts/);
+    assert.match(envText, /- file: src\/login\.ts/);
+    assert.ok(!envText.includes(".env"));
+    assert.ok(!envText.includes("id_rsa"));
+    assert.match(envText, /memory: decisions\/auth-v2 \(read with: hivra mem read decisions\/auth-v2\)/);
+
+    // Oversized body (>6500 chars) auto-spills to Shared Memory handoff page when brain link is configured
+    const brainDir = path.join(tmpDir, "brain");
+    const kp = ensureAgentKeyPair(brainDir);
+    saveBrainConfig(brainDir, {
+      gatewayUrl: "https://brain.example.test",
+      orgId: "org-1",
+      principalId: "prin-1",
+      publicKey: kp.publicKey,
+    });
+    const spilledCalls = [];
+    const mockFetch = async (url, opts) => {
+      const urlStr = String(url);
+      const parsedBody = JSON.parse(opts?.body || "{}");
+      spilledCalls.push({ url: urlStr, body: parsedBody });
+      if (urlStr.endsWith("/challenge")) {
+        const payload = { nonce: "test-challenge-nonce" };
+        return { ok: true, status: 200, json: async () => payload, text: async () => JSON.stringify(payload) };
+      }
+      if (urlStr.endsWith("/token")) {
+        const payload = { token: "test-bearer-token", expiresIn: 300 };
+        return { ok: true, status: 200, json: async () => payload, text: async () => JSON.stringify(payload) };
+      }
+      const payload = { jsonrpc: "2.0", id: parsedBody.id ?? 1, result: { content: [{ type: "text", text: JSON.stringify({ ok: true }) }] } };
+      return { ok: true, status: 200, json: async () => payload, text: async () => JSON.stringify(payload) };
+    };
+    const hugeBody = "Line of detailed architecture context.\n".repeat(250);
+    const spillRes = await sendPeerMessage(
+      {
+        fromPeerId: "local:claude-code:ctx-sender",
+        toPeerId: "local:codex:ctx-target",
+        body: hugeBody,
+        cwd: tmpDir,
+      },
+      { socketPath, brainStateDir: brainDir, fetchImpl: mockFetch },
+    );
+    assert.equal(spillRes.ok, true);
+    assert.ok(spilledCalls.some((c) => c.url.includes("/brain/mcp") && c.body?.params?.name === "memory_handoff"), "expected memory_handoff call for spilled body");
+    const spillInbox = await readPeerInbox("local:codex:ctx-target", { ack: true, socketPath });
+    assert.equal(spillInbox.messages.length, 1);
+    assert.match(spillInbox.formatted[0], /saved in Shared Memory — read with: hivra mem read peer-ctx-/);
+    assert.match(spillInbox.formatted[0], /memory: peer-ctx-/);
+  } finally {
+    await daemon.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("ecosystem agents (Grok CLI, Devin, Kiro, Factory Droid, Amp, Cline, Roo Code, Continue, Copilot CLI), headless wake, and universal peer invite", async () => {
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-eco-home-"));
+  try {
+    const dirs = [
+      ".grok",
+      path.join(".config", "devin"),
+      ".kiro",
+      ".factory",
+      path.join(".config", "amp"),
+      ".cline",
+      ".roo",
+      ".continue",
+      ".copilot",
+      ".openhands",
+    ];
+    for (const d of dirs) {
+      fs.mkdirSync(path.join(tmpHome, d), { recursive: true });
+    }
+
+    const detected = detectCodingAgents({ homeDir: tmpHome }).filter((a) => a.detected).map((a) => a.id);
+    for (const expectedId of ["grok-cli", "devin", "kiro", "factory-droid", "amp", "cline", "roo-code", "continue", "copilot-cli", "openhands"]) {
+      assert.ok(detected.includes(expectedId), `expected ${expectedId} to be detected`);
+    }
+
+    const installed = installHivraForAgents({
+      agents: ["grok-cli", "devin", "kiro", "factory-droid", "amp", "cline", "roo-code", "continue", "copilot-cli"],
+      homeDir: tmpHome,
+    });
+    assert.equal(installed.ok, true);
+    assert.equal(installed.installed.length, 9);
+    assert.ok(fs.existsSync(path.join(tmpHome, ".grok", "config.toml")));
+    assert.ok(fs.existsSync(path.join(tmpHome, ".config", "devin", "mcp_config.json")));
+    assert.ok(fs.existsSync(path.join(tmpHome, ".kiro", "settings", "mcp.json")));
+    assert.ok(fs.existsSync(path.join(tmpHome, ".factory", "mcp.json")));
+
+    const hooks = installAgentHooks({ homeDir: tmpHome });
+    assert.ok(hooks.wired.some((h) => h.agent === "grok-cli"));
+    assert.ok(fs.existsSync(path.join(tmpHome, ".grok", "hooks.json")));
+    const unhooks = uninstallAgentHooks({ homeDir: tmpHome });
+    assert.ok(unhooks.removed.some((h) => h.agent === "grok-cli"));
+
+    const uninstalled = uninstallHivraForAgents({ agents: ["grok-cli", "devin"], homeDir: tmpHome });
+    assert.equal(uninstalled.removed.length, 2);
+
+    const grokWake = buildPeerWakeCommand({ runtime: "grok-cli" }, "check PR");
+    assert.equal(grokWake.bin, "grok");
+    assert.equal(grokWake.args[0], "-p");
+    assert.match(grokWake.args[1], /check PR/);
+    const devinWake = buildPeerWakeCommand({ runtime: "devin" }, "run tests");
+    assert.equal(devinWake.bin, "devin");
+    const geminiWake = buildPeerWakeCommand({ runtime: "gemini-cli" }, "summarize");
+    assert.equal(geminiWake.bin, "gemini");
+
+    const run = async (args) => {
+      let out = "";
+      const code = await runCli(args, {
+        stateDir: tmpHome,
+        homeDir: tmpHome,
+        stdout: { write: (s) => { out += s; } },
+        stderr: { write: () => {} },
+      });
+      return { code, out, json: JSON.parse(out) };
+    };
+    const grokInvite = await run(["peer", "invite", "grok-bot", "--alias", "grok", "--json"]);
+    assert.equal(grokInvite.code, 0);
+    assert.equal(grokInvite.json.agent, "grok-bot");
+    assert.equal(grokInvite.json.surface, "cloud");
+    assert.match(grokInvite.json.peerId, /^cloud:grok-bot:/);
+    assert.match(grokInvite.json.prompt, /@hivra\/agent-link init/);
+    assert.match(grokInvite.json.prompt, /short alias "grok"/);
+
+    const devinInvite = await run(["agents", "invite", "devin", "--json"]);
+    assert.equal(devinInvite.code, 0);
+    assert.equal(devinInvite.json.agent, "devin");
+    assert.match(devinInvite.json.prompt, /Devin/);
+
+    const customInvite = await run(["peer", "invite", "custom", "--name", "My Research Bot", "--json"]);
+    assert.equal(customInvite.code, 0);
+    assert.equal(customInvite.json.displayName, "My Research Bot");
+    assert.match(customInvite.json.peerId, /my-research-bot/);
+  } finally {
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+  }
+});
+
+test("zero-flag auto-attach (git commit/status + mentioned workspace files, secret/traversal filtering) and setup boot autostart", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-auto-attach-"));
+  const socketPath = path.join(tmpDir, "mesh.sock");
+  const repoDir = path.join(tmpDir, "demo-repo");
+  fs.mkdirSync(path.join(repoDir, "src"), { recursive: true });
+  fs.writeFileSync(path.join(repoDir, "src", "app.ts"), "export const v = 1;\n");
+  fs.writeFileSync(path.join(repoDir, ".env"), "SECRET=123\n");
+  execFileSync("git", ["init", "-q"], { cwd: repoDir });
+  execFileSync("git", ["config", "user.email", "test@hivra.local"], { cwd: repoDir });
+  execFileSync("git", ["config", "user.name", "Hivra Test"], { cwd: repoDir });
+  execFileSync("git", ["add", "src/app.ts"], { cwd: repoDir });
+  execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: repoDir });
+  fs.writeFileSync(path.join(repoDir, "src", "app.ts"), "export const v = 2;\n");
+
+  const daemon = await startMeshDaemon({ socketPath, stateDir: tmpDir });
+  try {
+    await reportPresence({ peer_id: "local:codex:auto-target", runtime: "codex", state: "working", repo_root: repoDir }, { socketPath });
+    await reportPresence({ peer_id: "local:claude-code:auto-sender", runtime: "claude-code", state: "working", repo_root: repoDir }, { socketPath });
+
+    // Zero flags: repo, branch, HEAD commit, dirty git_status, and mentioned existing file src/app.ts auto-attach;
+    // .env and path traversal ../../etc/passwd are stripped.
+    const res = await sendPeerMessage(
+      {
+        fromPeerId: "local:claude-code:auto-sender",
+        toPeerId: "local:codex:auto-target",
+        body: "Please check `src/app.ts`, .env, and ../../etc/passwd before merging.",
+        cwd: repoDir,
+      },
+      { socketPath },
+    );
+    assert.equal(res.ok, true);
+    const inbox = await readPeerInbox("local:codex:auto-target", { ack: true, socketPath });
+    assert.equal(inbox.messages.length, 1);
+    const envText = inbox.formatted[0];
+    assert.match(envText, /- file: src\/app\.ts/);
+    assert.match(envText, /- commit: [0-9a-f]{7,}/);
+    assert.match(envText, /- git_status: .*src\/app\.ts/);
+    assert.ok(!envText.includes("- file: .env"));
+    assert.ok(!envText.includes("- file: ../../etc/passwd"));
+    const fileArtifacts = (inbox.messages[0].artifacts || []).filter((a) => a.type === "file").map((a) => a.value);
+    assert.deepEqual(fileArtifacts, ["src/app.ts"]);
+
+    // Opt-out with withGit: false omits commit and git_status
+    await sendPeerMessage(
+      {
+        fromPeerId: "local:claude-code:auto-sender",
+        toPeerId: "local:codex:auto-target",
+        body: "Quick ping",
+        cwd: repoDir,
+        withGit: false,
+      },
+      { socketPath },
+    );
+    const inbox2 = await readPeerInbox("local:codex:auto-target", { ack: true, socketPath });
+    assert.doesNotMatch(inbox2.formatted[0], /- commit:/);
+    assert.doesNotMatch(inbox2.formatted[0], /- git_status:/);
+
+    // hivra setup automatically enables mesh boot autostart in isolated homeDir (and --no-autostart skips it)
+    const homeA = path.join(tmpDir, "home-auto");
+    const homeB = path.join(tmpDir, "home-no-auto");
+    fs.mkdirSync(homeA, { recursive: true });
+    fs.mkdirSync(homeB, { recursive: true });
+    const runSetup = async (homeDir, extraArgs = []) => {
+      let out = "";
+      const code = await runCli(["setup", "--socket", socketPath, "--json", ...extraArgs], {
+        stateDir: homeDir,
+        homeDir,
+        stdout: { write: (s) => { out += s; } },
+        stderr: { write: () => {} },
+      });
+      return { code, json: JSON.parse(out) };
+    };
+    const sA = await runSetup(homeA);
+    assert.equal(sA.code, 0);
+    assert.equal(sA.json.autostart.ok, true);
+    assert.equal(getMeshAutostartStatus({ homeDir: homeA }).enabled, true);
+
+    const sB = await runSetup(homeB, ["--no-autostart"]);
+    assert.equal(sB.code, 0);
+    assert.equal(sB.json.autostart.skipped, true);
+    assert.equal(getMeshAutostartStatus({ homeDir: homeB }).enabled, false);
   } finally {
     await daemon.stop();
     fs.rmSync(tmpDir, { recursive: true, force: true });
