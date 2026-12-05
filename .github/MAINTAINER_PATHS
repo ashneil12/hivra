@@ -1,0 +1,8 @@
+# Paths that require a maintainer approval on the exact PR head SHA.
+.github/
+dashboard/supabase/migrations/
+dashboard/src/proxy.ts
+dashboard/src/lib/security/
+dashboard/src/lib/self-host/
+self-host/install.sh
+self-host/hivra-panel

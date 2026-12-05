@@ -11,6 +11,7 @@ import { verifyLocalOperatorPassword } from "@/lib/self-host/password";
 import { isSameOriginRequest } from "@/lib/self-host/request-origin";
 import { createLocalSessionToken } from "@/lib/self-host/session-token";
 import { resetFailureBudget, reserveFailureBudget } from "@/lib/rate-limit";
+import { isSetupCodeRequired } from "@/lib/self-host/setup-code";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -48,7 +49,11 @@ export async function POST(request: Request) {
     const record = await loadLocalOperatorAuthRecord();
     if (record.source === "unconfigured") {
       return NextResponse.json(
-        { error: "Operator setup has not been completed yet.", needsSetup: true },
+        {
+          error: "Operator setup has not been completed yet.",
+          needsSetup: true,
+          setupCodeRequired: isSetupCodeRequired(),
+        },
         { status: 409 },
       );
     }

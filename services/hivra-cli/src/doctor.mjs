@@ -1,5 +1,9 @@
 import { execFile, execFileSync } from "node:child_process";
+import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readSync, writeFileSync } from "node:fs";
 import os from "node:os";
+import path from "node:path";
+import { SecretRedactor } from "./redactor.mjs";
+import { createZipBuffer } from "./zip.mjs";
 
 import { detectCodingAgents, inspectAgentHooks } from "./agent-installer.mjs";
 import { detectCliInstallation } from "./cli-installer.mjs";
@@ -354,4 +358,55 @@ export async function runDoctor({
     summary: { passed, warned, failed, total: checks.length },
     checks,
   };
+}
+
+function readTailUtf8(filePath, maxBytes = 1_048_576) {
+  const fd = openSync(filePath, "r");
+  try {
+    const size = fstatSync(fd).size;
+    const toRead = Math.min(size, maxBytes);
+    if (toRead <= 0) return "";
+    const buf = Buffer.allocUnsafe(toRead);
+    const offset = size - toRead;
+    const bytesRead = readSync(fd, buf, 0, toRead, offset);
+    return buf.subarray(0, bytesRead).toString("utf8");
+  } finally {
+    closeSync(fd);
+  }
+}
+
+export function writeDoctorSupportBundle(report, { outputPath, cliDir, env = process.env } = {}) {
+  const dir = resolveCliDir(cliDir);
+  const cliConfig = loadCliConfig(dir);
+  const extraSecrets = cliConfig?.token ? [cliConfig.token] : [];
+  const baseRedactor = SecretRedactor.fromEnv(env);
+  const redactor = new SecretRedactor([...baseRedactor.knownSecrets, ...extraSecrets]);
+  const logFile = path.join(dir, "host-daemon.log");
+  let logTail = "No local host-daemon.log found.\n";
+  if (existsSync(logFile)) {
+    const raw = readTailUtf8(logFile, 1_048_576);
+    const lines = raw.split(/\r?\n/).slice(-500);
+    logTail = redactor.redactText(lines.join("\n"));
+  }
+  const systemInfo = redactor.redactValue({
+    generatedAt: new Date().toISOString(),
+    node: process.version,
+    platform: `${os.platform()} ${os.release()}`,
+    arch: os.arch(),
+    cpus: os.cpus().length,
+  });
+  const redactedReport = redactor.redactValue(report);
+  const zip = createZipBuffer([
+    { name: "doctor.json", content: `${JSON.stringify(redactedReport, null, 2)}\n` },
+    { name: "system.json", content: `${JSON.stringify(systemInfo, null, 2)}\n` },
+    { name: "daemon-logs-tail.txt", content: logTail },
+  ]);
+
+  const stamp = new Date().toISOString().replace(/[-:]/g, "").slice(0, 15);
+  const target = outputPath && typeof outputPath === "string"
+    ? path.resolve(outputPath)
+    : path.resolve(process.cwd(), `hivra-doctor-bundle-${stamp}.zip`);
+  mkdirSync(path.dirname(target), { recursive: true });
+  writeFileSync(target, zip, { mode: 0o600 });
+  return { path: target, bytes: zip.length };
 }

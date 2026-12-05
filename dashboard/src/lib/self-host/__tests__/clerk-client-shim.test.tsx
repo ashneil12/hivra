@@ -148,4 +148,21 @@ describe("local operator sign-in redirect", () => {
     expect(screen.getByLabelText("Operator name")).toBeInTheDocument();
     expect(screen.getByLabelText("Confirm password")).toBeInTheDocument();
   });
+
+  it("renders the Setup code field when setupCodeRequired is true", async () => {
+    const { SignIn } = jest.requireActual("@/lib/self-host/clerk-client-shim") as {
+      SignIn: React.ComponentType<Record<string, unknown>>;
+    };
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ needsSetup: true, source: "unconfigured", setupCodeRequired: true }),
+    } as Response) as unknown as typeof fetch;
+
+    await act(async () => {
+      render(<SignIn />);
+    });
+
+    expect(await screen.findByLabelText("Setup code")).toBeInTheDocument();
+  });
 });

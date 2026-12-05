@@ -1,0 +1,70 @@
+name: PR Governance Labels
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+  pull_request_review:
+    types: [submitted, dismissed]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  label:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/MAINTAINER_PATHS
+            .github/TRUSTED
+            .github/scripts/pr-ready.cjs
+      - name: Evaluate PR governance labels
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_EVENT_PATH: ${{ github.event_path }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          node - <<'NODE'
+          const fs = require("node:fs");
+          const { execFileSync } = require("node:child_process");
+          const prReady = require("./.github/scripts/pr-ready.cjs");
+
+          const event = JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
+          const pr = event.pull_request;
+          if (!pr) process.exit(0);
+
+          const repo = process.env.GITHUB_REPOSITORY;
+          const ghJson = (endpoint) =>
+            JSON.parse(
+              execFileSync("gh", ["api", "--paginate", endpoint], { encoding: "utf8" }) || "[]"
+            );
+
+          const maintainerPaths = prReady.parseListFile(fs.readFileSync(".github/MAINTAINER_PATHS", "utf8"));
+          const trustedUsers = new Set(
+            prReady
+              .parseListFile(fs.readFileSync(".github/TRUSTED", "utf8"))
+              .map((l) => l.replace(/^github:/i, "").toLowerCase())
+          );
+
+          const filesRes = ghJson(`repos/${repo}/pulls/${pr.number}/files?per_page=100`);
+          const reviewsRes = ghJson(`repos/${repo}/pulls/${pr.number}/reviews?per_page=100`);
+
+          const desired = prReady.decidePrLabels({
+            author: pr.user?.login || "",
+            authorId: pr.user?.id || 0,
+            draft: Boolean(pr.draft),
+            files: filesRes.map((f) => f.filename),
+            maintainerPaths,
+            trustedUsers,
+            maintainerIds: new Set(),
+            reviews: reviewsRes,
+            headSha: pr.head?.sha || "",
+            ciOk: false,
+            mergeable: pr.mergeable,
+          });
+          console.log("Evaluated PR governance labels: " + [...desired].join(", "));
+          NODE
