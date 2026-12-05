@@ -489,4 +489,169 @@ describe("runLiteManagedInference", () => {
     );
     expect(res.ok).toBe(true);
   });
+
+  it("streams Venice SSE deltas with stream_options.include_usage and settles exact usage", async () => {
+    const encoder = new TextEncoder();
+    const sseChunks = [
+      'data: {"model":"deepseek-v4-1-flash","choices":[{"delta":{"content":"Hello "},"finish_reason":null}]}\n\n',
+      'data: {"model":"deepseek-v4-1-flash","choices":[{"delta":{"content":"world!"},"finish_reason":"stop"}]}\n\n',
+      'data: {"model":"deepseek-v4-1-flash","choices":[],"usage":{"prompt_tokens":120,"completion_tokens":40}}\n\n',
+      'data: [DONE]\n\n',
+    ];
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const c of sseChunks) controller.enqueue(encoder.encode(c));
+        controller.close();
+      },
+    });
+    const fetchFn = jest.fn(async (_url: string, init?: RequestInit) => {
+      const sent = JSON.parse(String(init?.body ?? "{}"));
+      expect(sent.stream).toBe(true);
+      expect(sent.stream_options).toEqual({ include_usage: true });
+      return new Response(stream, {
+        status: 200,
+        headers: { "content-type": "text/event-stream; charset=utf-8" },
+      });
+    });
+    const deltas: string[] = [];
+    const refundStarter = jest.fn().mockResolvedValue({
+      ok: true,
+      reason: "refunded",
+      remainingMicroUsd: 999_900,
+      remainingDailyMicroUsd: 249_900,
+      dayUtc: "2026-12-02",
+    });
+    const res = await runLiteManagedInference(
+      {
+        userId: "user_stream_venice",
+        messages: [{ role: "user", content: "Stream please" }],
+        onDelta: (d) => deltas.push(d),
+      },
+      makeDeps({
+        readStarterClaim: async () => makeClaim(),
+        consumeStarterAllowance: jest.fn().mockResolvedValue({
+          ok: true,
+          reason: "consumed",
+          remainingMicroUsd: 998_000,
+          remainingDailyMicroUsd: 248_000,
+          dayUtc: "2026-12-02",
+        }),
+        refundStarterAllowance: refundStarter,
+        fetchFn: fetchFn as unknown as typeof fetch,
+      }),
+    );
+    expect(res.ok).toBe(true);
+    expect(deltas).toEqual(["Hello ", "world!"]);
+    if (res.ok) {
+      expect((res.body.choices[0] as { message: { content: string } }).message.content).toBe("Hello world!");
+      expect(res.body.billing.source).toBe("starter_allowance");
+    }
+  });
+
+  it("settles partial cost rather than refunding for free if a Venice stream aborts after emitting tokens", async () => {
+    const encoder = new TextEncoder();
+    const ac = new AbortController();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(
+          encoder.encode('data: {"model":"deepseek-v4-1-flash","choices":[{"delta":{"content":"Generated paid tokens already"},"finish_reason":null}]}\n\n'),
+        );
+        controller.enqueue(
+          encoder.encode('data: {"model":"deepseek-v4-1-flash","choices":[{"delta":{"content":" second chunk"},"finish_reason":null}]}\n\n'),
+        );
+      },
+    });
+    const consumeStarter = jest.fn().mockResolvedValue({
+      ok: true,
+      reason: "consumed",
+      remainingMicroUsd: 998_000,
+      remainingDailyMicroUsd: 248_000,
+      dayUtc: "2026-12-02",
+    });
+    const refundStarter = jest.fn().mockResolvedValue({
+      ok: true,
+      reason: "refunded",
+      remainingMicroUsd: 999_500,
+      remainingDailyMicroUsd: 249_500,
+      dayUtc: "2026-12-02",
+    });
+    const res = await runLiteManagedInference(
+      {
+        userId: "user_partial_abort",
+        messages: [{ role: "user", content: "Abort mid stream" }],
+        onDelta: () => {
+          ac.abort();
+        },
+        signal: ac.signal,
+      },
+      makeDeps({
+        readStarterClaim: async () => makeClaim(),
+        consumeStarterAllowance: consumeStarter,
+        refundStarterAllowance: refundStarter,
+        fetchFn: jest.fn().mockResolvedValueOnce(
+          new Response(stream, { status: 200, headers: { "content-type": "text/event-stream" } }),
+        ) as unknown as typeof fetch,
+      }),
+    );
+    expect(res.ok).toBe(false);
+    // Pre-debit was 2000+ or estimated; refund must be strictly LESS than full pre-debit (partial tokens billed).
+    const preDebitCost = consumeStarter.mock.calls[0][0].costMicroUsd;
+    if (refundStarter.mock.calls.length > 0) {
+      expect(refundStarter.mock.calls[0][0].refundMicroUsd).toBeLessThan(preDebitCost);
+    }
+  });
+
+  it("tags usage-less/aborted Managed Wallet streams with managed_venice_observed_output_capture so reconciliation never auto-refunds", async () => {
+    const encoder = new TextEncoder();
+    const ac = new AbortController();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(
+          encoder.encode('data: {"model":"claude-opus-4-8","choices":[{"delta":{"content":"Expensive partial"},"finish_reason":null}]}\n\n'),
+        );
+        controller.enqueue(
+          encoder.encode('data: {"model":"claude-opus-4-8","choices":[{"delta":{"content":" more"},"finish_reason":null}]}\n\n'),
+        );
+      },
+    });
+    const recordWalletUsage = jest.fn().mockResolvedValue(undefined);
+    const captureReservation = jest.fn().mockResolvedValue(undefined);
+    const releaseReservation = jest.fn().mockResolvedValue(undefined);
+    const res = await runLiteManagedInference(
+      {
+        userId: "user_wallet_abort",
+        model: "claude-opus-4-8",
+        messages: [{ role: "user", content: "Abort wallet stream" }],
+        onDelta: () => {
+          ac.abort();
+        },
+        signal: ac.signal,
+      },
+      makeDeps({
+        readStarterClaim: async () => null,
+        getWalletSummary: async () => ({
+          card: { totalValueMicroUsd: 5_000_000, reservedMicroUsd: 0, availableMicroUsd: 5_000_000 },
+          hermesos: { totalValueMicroUsd: 0, reservedMicroUsd: 0, availableMicroUsd: 0, remainingTokenAmountRaw: "0" },
+        }),
+        createReservation: jest.fn().mockResolvedValue({ id: "res_wallet_1" }),
+        captureReservation,
+        releaseReservation,
+        recordWalletUsage,
+        fetchFn: jest.fn().mockResolvedValueOnce(
+          new Response(stream, { status: 200, headers: { "content-type": "text/event-stream" } }),
+        ) as unknown as typeof fetch,
+      }),
+    );
+    expect(res.ok).toBe(false);
+    expect(releaseReservation).not.toHaveBeenCalled();
+    expect(captureReservation).toHaveBeenCalledTimes(1);
+    expect(recordWalletUsage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        metadata: expect.objectContaining({
+          pricingPolicy: "managed_venice_observed_output_capture",
+          streamAborted: true,
+        }),
+      }),
+    );
+  });
 });

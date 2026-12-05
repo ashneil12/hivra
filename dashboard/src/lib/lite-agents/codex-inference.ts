@@ -12,6 +12,13 @@ import { encryptApiKey } from "@/lib/crypto";
 import { log } from "@/lib/logger";
 import { loadUserCodexVaultBundle } from "@/lib/services/codex-runtime-auth";
 import { supabaseAdmin } from "@/lib/supabase";
+import {
+  MAX_CODEX_RESPONSE_BYTES,
+  parseCodexResponsesBody,
+  readBoundedText,
+  readCodexResponsesStream,
+  type ParsedCodexToolCall,
+} from "./codex-sse";
 
 const CODEX_OAUTH_CLIENT_ID_FALLBACK = "app_EMoamEEZ73f0CkXaXp7hrann";
 const CODEX_DEVICE_USERCODE_URL = "https://auth.openai.com/api/accounts/deviceauth/usercode";
@@ -846,217 +853,11 @@ export function convertToolsToResponsesTools(
   return out.length > 0 ? out : undefined;
 }
 
-export interface ParsedCodexToolCall {
-  id: string;
-  type: "function";
-  function: { name: string; arguments: string };
-}
-
-export interface ParsedCodexResponse {
-  ok: true;
-  model: string;
-  content: string | null;
-  toolCalls: ParsedCodexToolCall[];
-  usage?: Record<string, unknown>;
-}
-
-function extractItemsFromResponseObject(
-  resp: Record<string, unknown>,
-  fallbackModel: string,
-): {
-  model: string;
-  texts: string[];
-  toolCalls: ParsedCodexToolCall[];
-  usage?: Record<string, unknown>;
-} {
-  const model =
-    typeof resp.model === "string" && resp.model.trim() ? resp.model.trim() : fallbackModel;
-  const texts: string[] = [];
-  const toolCalls: ParsedCodexToolCall[] = [];
-  if (Array.isArray(resp.output)) {
-    for (const rawItem of resp.output) {
-      if (!rawItem || typeof rawItem !== "object") continue;
-      const item = rawItem as Record<string, unknown>;
-      if (item.type === "message" && Array.isArray(item.content)) {
-        for (const part of item.content) {
-          if (!part || typeof part !== "object") continue;
-          const p = part as Record<string, unknown>;
-          if ((p.type === "output_text" || p.type === "text") && typeof p.text === "string") {
-            texts.push(p.text);
-          }
-        }
-      } else if (item.type === "function_call") {
-        const callId =
-          typeof item.call_id === "string" && item.call_id
-            ? item.call_id
-            : typeof item.id === "string" && item.id
-              ? item.id
-              : `call_${toolCalls.length + 1}`;
-        const name = typeof item.name === "string" ? item.name : "";
-        const args = typeof item.arguments === "string" ? item.arguments : "{}";
-        if (name) {
-          toolCalls.push({
-            id: callId,
-            type: "function",
-            function: { name, arguments: args },
-          });
-        }
-      }
-    }
-  }
-
-  let usage: Record<string, unknown> | undefined;
-  if (resp.usage && typeof resp.usage === "object" && !Array.isArray(resp.usage)) {
-    const u = resp.usage as Record<string, unknown>;
-    const promptTokens = typeof u.input_tokens === "number" ? u.input_tokens : u.prompt_tokens;
-    const completionTokens =
-      typeof u.output_tokens === "number" ? u.output_tokens : u.completion_tokens;
-    usage = {
-      ...(typeof promptTokens === "number" ? { prompt_tokens: promptTokens } : {}),
-      ...(typeof completionTokens === "number" ? { completion_tokens: completionTokens } : {}),
-      ...(typeof u.total_tokens === "number" ? { total_tokens: u.total_tokens } : {}),
-    };
-  }
-
-  return { model, texts, toolCalls, usage };
-}
-
-export function parseCodexResponsesBody(
-  rawBody: string,
-  contentType: string,
-  fallbackModel: string,
-): ParsedCodexResponse | { ok: false; error: string } {
-  const trimmed = rawBody.trim();
-  if (!trimmed) return { ok: false, error: "empty_response" };
-
-  if (contentType.includes("application/json") || trimmed.startsWith("{")) {
-    try {
-      const parsed = JSON.parse(trimmed) as Record<string, unknown>;
-      if (parsed.error || parsed.status === "failed" || parsed.status === "incomplete") {
-        return { ok: false, error: "codex_upstream_error" };
-      }
-      const extracted = extractItemsFromResponseObject(parsed, fallbackModel);
-      const text = extracted.texts.join("").trim();
-      return {
-        ok: true,
-        model: extracted.model,
-        content: text || null,
-        toolCalls: extracted.toolCalls,
-        ...(extracted.usage ? { usage: extracted.usage } : {}),
-      };
-    } catch {
-      return { ok: false, error: "invalid_json_response" };
-    }
-  }
-
-  let deltaText = "";
-  const seenCallIds = new Set<string>();
-  const streamedToolCalls: ParsedCodexToolCall[] = [];
-  let completedResp: Record<string, unknown> | null = null;
-  let failed = false;
-
-  const lines = rawBody.split(/\r?\n/);
-  let dataLines: string[] = [];
-
-  const flushEvent = () => {
-    if (dataLines.length === 0) return;
-    const dataStr = dataLines.join("\n").trim();
-    dataLines = [];
-    if (!dataStr || dataStr === "[DONE]") return;
-    let evt: Record<string, unknown>;
-    try {
-      const parsed = JSON.parse(dataStr);
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
-      evt = parsed as Record<string, unknown>;
-    } catch {
-      return;
-    }
-
-    const type = typeof evt.type === "string" ? evt.type : "";
-    if (type === "response.failed" || type === "error") {
-      failed = true;
-      return;
-    }
-    if (
-      (type === "response.output_text.delta" || type === "response.text.delta") &&
-      typeof evt.delta === "string"
-    ) {
-      deltaText += evt.delta;
-      return;
-    }
-    if (type === "response.output_item.done" && evt.item && typeof evt.item === "object") {
-      const item = evt.item as Record<string, unknown>;
-      if (item.type === "function_call") {
-        const callId =
-          typeof item.call_id === "string" && item.call_id
-            ? item.call_id
-            : typeof item.id === "string" && item.id
-              ? item.id
-              : `call_${streamedToolCalls.length + 1}`;
-        const name = typeof item.name === "string" ? item.name : "";
-        const args = typeof item.arguments === "string" ? item.arguments : "{}";
-        if (name && !seenCallIds.has(callId)) {
-          seenCallIds.add(callId);
-          streamedToolCalls.push({
-            id: callId,
-            type: "function",
-            function: { name, arguments: args },
-          });
-        }
-      }
-      return;
-    }
-    if (
-      (type === "response.completed" || type === "response.done") &&
-      evt.response &&
-      typeof evt.response === "object"
-    ) {
-      completedResp = evt.response as Record<string, unknown>;
-    }
-  };
-
-  for (const line of lines) {
-    if (line === "") {
-      flushEvent();
-    } else if (line.startsWith("data:")) {
-      dataLines.push(line.slice(5).trimStart());
-    }
-  }
-  flushEvent();
-
-  if (failed) {
-    return { ok: false, error: "codex_upstream_error" };
-  }
-
-  if (completedResp) {
-    const completed = completedResp as Record<string, unknown>;
-    if (completed.error || completed.status === "failed" || completed.status === "incomplete") {
-      return { ok: false, error: "codex_upstream_error" };
-    }
-    const extracted = extractItemsFromResponseObject(completed, fallbackModel);
-    const finalText = (extracted.texts.join("") || deltaText).trim();
-    const finalTools =
-      extracted.toolCalls.length > 0 ? extracted.toolCalls : streamedToolCalls;
-    return {
-      ok: true,
-      model: extracted.model,
-      content: finalText || null,
-      toolCalls: finalTools,
-      ...(extracted.usage ? { usage: extracted.usage } : {}),
-    };
-  }
-
-  const trimmedDelta = deltaText.trim();
-  if (!trimmedDelta && streamedToolCalls.length === 0) {
-    return { ok: false, error: "empty_stream" };
-  }
-  return {
-    ok: true,
-    model: fallbackModel,
-    content: trimmedDelta || null,
-    toolCalls: streamedToolCalls,
-  };
-}
+export {
+  parseCodexResponsesBody,
+  type ParsedCodexResponse,
+  type ParsedCodexToolCall,
+} from "./codex-sse";
 
 export interface LiteCodexInferenceInput {
   userId: string;
@@ -1064,6 +865,8 @@ export interface LiteCodexInferenceInput {
   messages: Array<Record<string, unknown>>;
   tools?: unknown[];
   toolChoice?: "auto" | "none";
+  onDelta?: (delta: string) => void;
+  signal?: AbortSignal;
 }
 
 export type LiteCodexInferenceResult =
@@ -1247,17 +1050,23 @@ export async function runLiteCodexInference(
     };
     if (accountId) headers["chatgpt-account-id"] = accountId;
 
+    const timeoutSignal = AbortSignal.timeout(UPSTREAM_TIMEOUT_MS);
+    const requestSignal = input.signal
+      ? AbortSignal.any([timeoutSignal, input.signal])
+      : timeoutSignal;
+
     return deps.fetchFn(CODEX_RESPONSES_URL, {
       method: "POST",
       headers,
       body: requestBody,
-      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+      signal: requestSignal,
     });
   };
 
   try {
     let response = await executeAttempt(bundle);
     if (response.status === 401 && bundle.refreshToken) {
+      await response.body?.cancel().catch(() => {});
       const refreshed = await refreshUserCodexBundleSingleflight(
         input.userId,
         bundle,
@@ -1292,10 +1101,17 @@ export async function runLiteCodexInference(
       return { ok: false, status: 502, body: { error: "codex_reply_failed" } };
     }
 
-    const rawText = await response.text();
-    const contentType = response.headers.get("content-type") ?? "";
-    const parsed = parseCodexResponsesBody(rawText, contentType, model);
+    const parsed = input.onDelta
+      ? await readCodexResponsesStream(response, model, input.onDelta, input.signal)
+      : await (async () => {
+          const { text, truncated } = await readBoundedText(response, MAX_CODEX_RESPONSE_BYTES);
+          if (truncated) return { ok: false as const, error: "response_too_large" };
+          return parseCodexResponsesBody(text, response.headers.get("content-type") ?? "", model);
+        })();
     if (!parsed.ok) {
+      if (parsed.error === "stream_aborted") {
+        return { ok: false, status: 502, body: { error: "codex_reply_failed" } };
+      }
       log.warn("ChatGPT Codex responses body parse failed", {
         source: "lite_codex_inference",
         userId: input.userId,

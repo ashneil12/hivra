@@ -62,6 +62,7 @@ import {
 import { callBrainBridge, extractBrainToolText, resolveBrainConfig, type BrainBackend, type BrainConfig } from "./brain";
 import {
   callManagedInferenceBridge,
+  callManagedInferenceBridgeStream,
   callManagedSearchBridge,
   formatSearchToolOutput,
   resolveInferenceConfig,
@@ -1071,7 +1072,14 @@ async function callModel(
       maxTokens: effectiveMaxTokens,
     });
     if (!res.ok) {
-      if (res.status === 400 || res.status === 401 || res.status === 402 || res.status === 429) {
+      if (
+        res.status === 400 ||
+        res.status === 401 ||
+        res.status === 402 ||
+        res.status === 429 ||
+        res.status === 502 ||
+        res.status === 503
+      ) {
         throw new HttpError(res.status, res.code, res.extra);
       }
       throw new Error(`managed inference answered ${res.status} (${res.code})`);
@@ -1182,12 +1190,41 @@ async function callModelStream(
   signal?: AbortSignal,
 ): Promise<CompletionChoice> {
   if (signal?.aborted) throw new Error("stream_aborted");
-  if (provider.kind === "managed-bridge" || !onDelta) {
-    const choice = await callModel(provider, messages, withTools, false, toolDefs, temperature, maxTokens);
-    if (onDelta && choice.toolCalls.length === 0 && choice.content && !signal?.aborted) {
-      onDelta(choice.content);
+  if (!onDelta) {
+    return callModel(provider, messages, withTools, false, toolDefs, temperature, maxTokens);
+  }
+  if (provider.kind === "managed-bridge") {
+    const res = await callManagedInferenceBridgeStream(provider.bridge, {
+      account: provider.owner,
+      agentId: provider.agentId,
+      provider: provider.modelProvider,
+      ...(provider.preferredModel ? { model: provider.preferredModel } : {}),
+      messages,
+      ...(withTools ? { tools: toolDefs } : {}),
+      ...(typeof temperature === "number" ? { temperature } : {}),
+      maxTokens,
+      onDelta,
+      signal,
+    });
+    if (!res.ok) {
+      if (
+        res.status === 400 ||
+        res.status === 401 ||
+        res.status === 402 ||
+        res.status === 429 ||
+        res.status === 502 ||
+        res.status === 503
+      ) {
+        throw new HttpError(res.status, res.code, res.extra);
+      }
+      throw new Error(`managed inference answered ${res.status} (${res.code})`);
     }
-    return choice;
+    return {
+      content: res.content,
+      toolCalls: res.toolCalls,
+      model: res.model,
+      ...(res.billing ? { billing: res.billing } : {}),
+    };
   }
 
   if (provider.kind === "anthropic") {
@@ -3808,6 +3845,7 @@ export class LiteAgent extends DurableObject<Env> {
       onUnchangedNote?: (note: string) => void;
       onPauseForHomeCua?: (pending: PendingHomeCuaCall) => void;
       onBilling?: (billing: ManagedBillingReceipt) => void;
+      onBubble?: (message: MessageView) => void;
       onSideEffect?: () => void;
     },
   ): Promise<string> {
@@ -3829,7 +3867,8 @@ export class LiteAgent extends DurableObject<Env> {
       }
       const text = typeof args.text === "string" ? args.text.trim().slice(0, 1000) : "";
       if (!text) return "error: text is empty";
-      this.appendAssistantMessage(ctx.sessionId, text);
+      const savedBubble = this.appendAssistantMessage(ctx.sessionId, text);
+      ctx.onBubble?.(savedBubble);
       ctx.onSideEffect?.();
       return "sent";
     }
@@ -4852,6 +4891,7 @@ export class LiteAgent extends DurableObject<Env> {
       attachments?: MessageAttachment[];
       watchLimits?: { maxActiveWatches?: number; minWatchIntervalMinutes?: number };
       onDelta?: (delta: string) => void;
+      onBubble?: (message: MessageView) => void;
       onStreamReset?: () => void;
       signal?: AbortSignal;
     },
@@ -4974,7 +5014,10 @@ export class LiteAgent extends DurableObject<Env> {
     let lastError: unknown = null;
     const turnState = { sideEffectsCommitted: false };
     for (const provider of managedRequestId ? [null] : providers) {
-      if (settings.signal?.aborted) throw new Error("stream_aborted");
+      if (settings.signal?.aborted) {
+        lastError = new Error("stream_aborted");
+        break;
+      }
       try {
         let reply: string;
         let replyActions: MessageAction[] = [];
@@ -5005,6 +5048,7 @@ export class LiteAgent extends DurableObject<Env> {
               turnState.sideEffectsCommitted = true;
             },
             ...(settings.onDelta ? { onDelta: settings.onDelta } : {}),
+            ...(settings.onBubble ? { onBubble: settings.onBubble } : {}),
             ...(settings.onStreamReset ? { onStreamReset: settings.onStreamReset } : {}),
             ...(settings.signal ? { signal: settings.signal } : {}),
           });
@@ -5073,6 +5117,10 @@ export class LiteAgent extends DurableObject<Env> {
             error.providerMessage ? { detail: error.providerMessage } : undefined,
           );
         }
+        if (settings.signal?.aborted) {
+          lastError = new Error("stream_aborted");
+          break;
+        }
         const httpErr = asHttpError(error);
         if (httpErr && (httpErr.status === 400 || httpErr.status === 401 || httpErr.status === 402 || httpErr.status === 429)) {
           if (!turnState.sideEffectsCommitted) {
@@ -5094,6 +5142,11 @@ export class LiteAgent extends DurableObject<Env> {
     }
     if (settings.requireOwnKey) throw new HttpError(502, "own_key_failed");
     if (enforceDailyLimit && !turnState.sideEffectsCommitted) await account.refund(day);
+    if (settings.signal?.aborted) throw new Error("stream_aborted");
+    const finalHttpErr = asHttpError(lastError);
+    if (!ownKey && finalHttpErr && (finalHttpErr.status === 502 || finalHttpErr.status === 503)) {
+      throw finalHttpErr;
+    }
     throw new HttpError(502, ownKey ? "own_key_failed" : "model_unavailable", { detail: String(lastError) });
   }
 
@@ -5111,6 +5164,7 @@ export class LiteAgent extends DurableObject<Env> {
       quietCheck?: boolean;
       onSideEffect?: () => void;
       onDelta?: (delta: string) => void;
+      onBubble?: (message: MessageView) => void;
       onStreamReset?: () => void;
       signal?: AbortSignal;
     },
@@ -5190,8 +5244,21 @@ export class LiteAgent extends DurableObject<Env> {
       if (ctx.signal?.aborted) throw new Error("stream_aborted");
       const maxRounds = usedScreenTools ? MAX_CUA_TOOL_ROUNDS : MAX_TOOL_ROUNDS;
       const withTools = round < maxRounds && toolDefs.length > 0;
+      let roundEmittedDelta = false;
       const choice = ctx.onDelta
-        ? await callModelStream(provider, messages, withTools, toolDefs, CHAT_TEMPERATURE, 1500, ctx.onDelta, ctx.signal)
+        ? await callModelStream(
+            provider,
+            messages,
+            withTools,
+            toolDefs,
+            CHAT_TEMPERATURE,
+            1500,
+            (delta) => {
+              if (delta.length > 0) roundEmittedDelta = true;
+              ctx.onDelta?.(delta);
+            },
+            ctx.signal,
+          )
         : await callModel(provider, messages, withTools, false, toolDefs, CHAT_TEMPERATURE);
       if (choice.billing) latestBilling = mergeBillingReceipt(latestBilling, choice.billing);
       if (choice.model) resolvedModel = choice.model;
@@ -5224,7 +5291,7 @@ export class LiteAgent extends DurableObject<Env> {
           ...(latestBilling ? { billing: latestBilling } : {}),
         };
       }
-      if (choice.content && ctx.onDelta) ctx.onStreamReset?.();
+      if ((choice.content || roundEmittedDelta) && ctx.onDelta) ctx.onStreamReset?.();
       messages.push({ role: "assistant", content: choice.content, tool_calls: choice.toolCalls });
       if (choice.toolCalls.some((c) => c.function.name === "see_screen" || c.function.name === "drive_screen")) {
         usedScreenTools = true;
@@ -5254,6 +5321,7 @@ export class LiteAgent extends DurableObject<Env> {
         onBilling: (b) => {
           latestBilling = mergeBillingReceipt(latestBilling, b);
         },
+        onBubble: ctx.onBubble,
         onSideEffect: ctx.onSideEffect,
       });
       if (ctx.signal?.aborted) throw new Error("stream_aborted");
@@ -5331,6 +5399,7 @@ export class LiteAgent extends DurableObject<Env> {
           ...(payload.attachments ? { attachments: payload.attachments } : {}),
           ...(payload.watchLimits ? { watchLimits: payload.watchLimits } : {}),
           onDelta: (delta) => writeEvent("delta", { delta }),
+          onBubble: (message) => writeEvent("bubble", { message }),
           onStreamReset: () => writeEvent("reset", {}),
           signal: abortController.signal,
         });
