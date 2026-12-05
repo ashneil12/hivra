@@ -926,11 +926,8 @@ fail() {
 }
 trap '[ "$FINISHED" = 1 ] || { FINISHED=1; cleanup; st failed unexpected "Unpacking stopped unexpectedly. The new computer was left stopped."; }' EXIT
 
-rm -rf "$W"
-mkdir -p "$W"
-chmod 700 "$W"
+rm -rf "$W"; mkdir -p "$W"; chmod 700 "$W"
 st running checking "Checking the new computer."
-
 [ -x "$HBIN" ] || fail checking "The official Hermes is not installed on the new computer."
 for c in openssl python3 tar curl; do command -v $c >/dev/null 2>&1 || fail checking "The new computer is missing $c."; done
 if [ -e /workspace ] || [ -L /workspace ]; then
@@ -1006,13 +1003,14 @@ if [ "$MANAGED" = 1 ]; then
   hermes_cfg model.base_url "$BASEURL" || fail settings "Could not set the model endpoint."
   if [ -n "$SETDEFAULT" ]; then hermes_cfg model.default "$SETDEFAULT" || fail settings "Could not set the model."; fi
 fi
+hermes_cfg webapp.enabled true || true
 find "$HH" -maxdepth 3 -name .env -exec chmod 600 {} +
 chown -R bux:bux "$HH"
-
 st running verifying "Checking that everything arrived."
 COUNTS=$(python3 -I "$D/unpack_tool.py" verify "$HH" "$D/expected.json" 2>"$D/verify.err") \
   || fail verifying "Some of your data did not arrive ($(head -c 300 "$D/verify.err" | tr '\n' ' ')). The new computer was left stopped."
-
+st running updating "Updating Hermes to the latest release."
+timeout -k 30 900 sudo -u bux -H env HOME=$AGENT_HOME HERMES_HOME=$HH PATH="$AGENT_HOME/.local/bin:/usr/local/bin:/usr/bin:/bin" "$HBIN" update --yes </dev/null >"$D/update.log" 2>&1 || true
 st running starting "Starting Hermes on the new computer."
 systemctl start bux-hermes || fail starting "Hermes did not start on the new computer."
 GATEWAY=stopped

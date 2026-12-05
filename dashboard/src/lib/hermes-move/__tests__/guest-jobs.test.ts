@@ -114,6 +114,17 @@ describe("secrets and sizes", () => {
     expect(success).not.toContain("resume_updates");
   });
   it("status dir", () => expect(MOVE_STATUS_DIR(MOVE)).toBe(`/var/lib/hivra-move/${MOVE}`));
+  it("unpack enables Hermes webapp and updates to the latest release before starting", () => {
+    const body = jobBody(allScripts().unpack);
+    const webappIdx = body.indexOf("hermes_cfg webapp.enabled true || true");
+    const verifyIdx = body.indexOf('st running verifying');
+    const updateIdx = body.indexOf('"$HBIN" update --yes');
+    const startIdx = body.indexOf("systemctl start bux-hermes");
+    expect(webappIdx).toBeGreaterThan(-1);
+    expect(verifyIdx).toBeGreaterThan(webappIdx);
+    expect(updateIdx).toBeGreaterThan(verifyIdx);
+    expect(startIdx).toBeGreaterThan(updateIdx);
+  });
 });
 
 describe("old agent's compose project", () => {
