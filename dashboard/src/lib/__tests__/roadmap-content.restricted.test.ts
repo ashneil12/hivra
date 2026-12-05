@@ -69,7 +69,7 @@ describe("resolveRoadmap(false): token surfaces hidden", () => {
     expect(topics).not.toContain("A possible launchpad and builder programme");
     const pay = roadmap.stages[0].blocks.find((block) => block.kind === "topic" && block.id === "a-straightforward-way-to-pay");
     expect(pay && pay.kind === "topic" ? pay.paragraphs : []).toEqual([
-      "Hivra Cloud has ordinary subscription pricing. Neither using a card nor trying the self-host preview requires you to participate in a token.",
+      "Hivra Cloud has ordinary subscription pricing. Neither using a card nor self-hosting Hivra requires you to participate in a token.",
     ]);
     expect(roadmap.history.paragraphs).toEqual([
       "The first roadmap, written in April 2026 when the project was moving out of HermesOS, described a wider agent operating system, operator packs, a Hive Mind intelligence layer and an agent marketplace.",

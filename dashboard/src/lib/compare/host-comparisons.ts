@@ -312,14 +312,14 @@ export const HOST_COMPARISONS: Record<CompetitorSlug, ComparePage> = {
     slug: "vs-hostinger",
     browserTitle: "Hostinger vs Hivra: prepaid savings or managed agent computers | Hivra",
     h1: "Hostinger vs Hivra: prepaid savings or managed agent computers",
-    metaDescription: "Compare Hostinger managed Hermes Agent APP 1 and KVM 2 VPS on prepaid 24-month terms with Hivra Cloud, connected Proxmox and the self-host preview.",
+    metaDescription: "Compare Hostinger managed Hermes Agent APP 1 and KVM 2 VPS on prepaid 24-month terms with Hivra Cloud, connected Proxmox and self-hosted Hivra.",
     sections: [
       {
         heading: "The real choice",
         tone: "lede",
         blocks: paragraphs(
           `Hostinger offers [managed Hermes Agent](${sourcesFor("vs-hostinger")[0].href}) and [1-click OpenClaw](${sourcesFor("vs-hostinger")[1].href}). Its KVM 2 VPS is a separate, self-managed product. The managed price quoted below is for Hermes Agent APP 1, not for OpenClaw.`,
-          `With Hivra, choose [managed Hivra Cloud](/pricing) (${ENTRY_PRICE_PROSE} on the standard monthly plan), or [connect a compatible Proxmox VE server over SSH](/docs/connect-your-own-server) with a free Hivra account and run supported agents on your hardware. The hosted dashboard and database stay with Hivra in both cases. The separate [single-operator self-host preview](${SELF_HOST_QUICKSTART_URL}) runs the dashboard and database on your own machine without a Hivra Cloud account; it does not supply agent compute or model access.`,
+          `With Hivra, choose [managed Hivra Cloud](/pricing) (${ENTRY_PRICE_PROSE} on the standard monthly plan), or [connect a compatible Proxmox VE server over SSH](/docs/connect-your-own-server) with a free Hivra account and run supported agents on your hardware. The hosted dashboard and database stay with Hivra in both cases. The standalone [single-operator self-host stack](${SELF_HOST_QUICKSTART_URL}) runs the dashboard and database on your own machine without a Hivra Cloud account; it does not supply agent compute or model access.`,
         ),
       },
       {
@@ -413,7 +413,7 @@ export const HOST_COMPARISONS: Record<CompetitorSlug, ComparePage> = {
                 hivra: "Your files are on the computer you can open. Copy out what you need",
                 alternative: "Check what you can export from the managed product before relying on it",
               },
-              { criterion: "Open source platform", hivra: "Open source. Running the dashboard and database yourself is a single-operator preview", alternative: "Not applicable: a hosted service" },
+              { criterion: "Open source platform", hivra: "Open source. Run the single-operator dashboard and database yourself with Docker Compose", alternative: "Not applicable: a hosted service" },
               {
                 criterion: "Best for",
                 hivra: "A monthly bill with no term and a machine you open and keep using",

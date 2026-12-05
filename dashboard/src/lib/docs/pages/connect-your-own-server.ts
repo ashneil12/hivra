@@ -16,7 +16,7 @@ export const doc: DocPage = {
       paragraphs: [
         `${HOSTED_COMPUTE_NEEDS_PLAN_SHORT} If you would rather use hardware you already control, you can connect a server and launch onto it instead. Your account must be eligible to connect a server. You supply the server and its capacity.`,
         "This page is for developers and AI power users who have a Linux server, a rented machine or a Proxmox VE host, and who are comfortable with a terminal and SSH. You get the same Launch flow, but the computer is created on your host and counts against that host's capacity, not a Hivra plan.",
-        `When you connect a server to hosted Hivra, Hivra still runs the dashboard and database. To run the Hivra platform yourself without a Hivra Cloud account, follow the [self-host quickstart](${SELF_HOST_QUICKSTART_URL}). That's a separate, single-operator preview.`,
+        `When you connect a server to hosted Hivra, Hivra still runs the dashboard and database. To run the Hivra platform yourself without a Hivra Cloud account, follow the [self-host quickstart](${SELF_HOST_QUICKSTART_URL}). That's a standalone single-operator Docker Compose stack.`,
         "Hivra is not a replacement for knowing your server. You own it, you pay your provider for it, and you decide who has access to it. Hivra inspects it, prepares it when you approve, and launches onto it when you ask.",
       ],
     },
