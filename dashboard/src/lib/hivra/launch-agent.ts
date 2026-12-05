@@ -990,20 +990,16 @@ export async function launchHivraAgentForUser(
       return apiError("Canary holder QA requires the named managed Hermes computer with 2 vCPU and 4 GB RAM and no launch overrides.", 400);
     }
     let excludeInstanceIds: string[] | undefined;
+    let replaceAllowance: { cpu: number; ram: number } | undefined;
     if (options?.moveFromInstanceId) {
       if (body.type !== "hermes") return apiError("Only a Hermes computer can replace an existing Hermes agent.", 400);
-      const { data: moveFrom, error: moveFromError } = await supabaseAdmin
-        .from("hermes_instances")
-        .select("id, user_id, status")
-        .eq("id", options.moveFromInstanceId)
-        .maybeSingle();
+      const { data: moveFrom, error: moveFromError } = await supabaseAdmin.from("hermes_instances").select("id, user_id, status, cpu_limit, ram_limit").eq("id", options.moveFromInstanceId).maybeSingle();
       if (moveFromError) return apiError("Could not verify the agent to replace.", 503);
-      const moveRow = moveFrom as { id?: unknown; user_id?: unknown; status?: unknown } | null;
+      const moveRow = moveFrom as { id?: unknown; user_id?: unknown; status?: unknown; cpu_limit?: unknown; ram_limit?: unknown } | null;
       if (!moveRow || moveRow.user_id !== userId) return apiError("The agent to replace was not found for this owner.", 400);
-      if (moveRow.status !== "running" && moveRow.status !== "stopped") {
-        return apiError("Only a running or stopped agent can be replaced.", 400);
-      }
+      if (moveRow.status !== "running" && moveRow.status !== "stopped") return apiError("Only a running or stopped agent can be replaced.", 400);
       excludeInstanceIds = [options.moveFromInstanceId];
+      replaceAllowance = { cpu: Math.max(1, Math.ceil((Number(moveRow.cpu_limit) || 1) * 2) / 2), ram: Math.max(2, Math.ceil((Number(moveRow.ram_limit) || 2048) / 1024)) };
     }
     // A move launch may use one agent slot more than the plan allows: the one
     // the replaced instance frees once the move completes.
@@ -1616,7 +1612,7 @@ export async function launchHivraAgentForUser(
         }
         seatFunding = "holder";
       } else {
-        const resourceGate = await validateAgentResources({ userId, type, cpu, ram, maximumCpu, maximumRam, browser: wantBrowser, mode: "launch", poolExempt, floor, agentLabel: launchLabel, excludeInstanceIds });
+        const resourceGate = await validateAgentResources({ userId, type, cpu, ram, maximumCpu, maximumRam, browser: wantBrowser, mode: "launch", poolExempt, floor, agentLabel: launchLabel, excludeInstanceIds, replaceAllowance });
         if (!resourceGate.ok) return apiError(resourceGate.message, resourceGate.status);
         seatFunding = decideProvisionSeatFunding(await resolveEffectiveSubscription(userId));
         if (!seatFunding) {
