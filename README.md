@@ -32,6 +32,7 @@ The approved target is to consolidate those capabilities behind canonical agent-
 
 See the [documentation index](docs/README.md) for setup, architecture, contribution, and release guides.
 
+- **[Complete Agent Handbook & Setup Guide](HIVRA_AGENT_GUIDE.md)** (also served at `https://hivra.cloud/agent-guide.md`) — point any AI agent here to understand all Hivra capabilities, CLI, MCP, Shared Memory, Unified Agent Mesh, self-hosting, and step-by-step user guidance
 - [Product vision](VISION.md)
 - [Approved platform design](docs/superpowers/specs/2026-08-24-hivra-agent-computers-design.md)
 - [Product architecture](docs/PRODUCT-ARCHITECTURE.md)
