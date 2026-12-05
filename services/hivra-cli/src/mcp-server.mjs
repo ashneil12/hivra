@@ -15,6 +15,7 @@ import {
 import { listLocalMoveRecords, moveToCloud, moveToLocal } from "./move-engine.mjs";
 
 import { detectCodingAgents } from "./agent-installer.mjs";
+import { buildUniversalAgentJoinPack } from "./agent-invite.mjs";
 import { loadCliConfig, loadFeatures, loadOrCreateHostIdentity } from "./config.mjs";
 import { runDoctor } from "./doctor.mjs";
 import {
@@ -42,7 +43,7 @@ export const MCP_INSTRUCTIONS = [
   "",
   "Quick guide (call hivra_guide anytime to see what is connected right now):",
   "- Shared Memory (cloud <-> local, works with or without MCP): hivra_mem_brief, hivra_mem_recall, hivra_mem_remember (CLI: hivra mem brief|recall|remember|handoff|claim).",
-  "- Unified Local + Cloud Agent Mesh (coordinate with Claude Code, Claude Desktop, Codex, Cursor, Hermes): hivra_peer_list (grouped into [LOCAL] agents on the user's machine vs [CLOUD] agents on Hivra Cloud computers), hivra_peer_send, hivra_peer_ask (CLI: hivra peer ls|send|ask|broadcast). Always check [LOCAL] vs [CLOUD] and pass the exact peer_id or location ('local' | 'cloud') when multiple agents are online.",
+  "- Unified Local + Cloud Agent Mesh (coordinate with Claude Code, Claude Desktop, Codex, Cursor, Grok CLI, Grok Bot, Devin, Kiro, Factory Droid, Hermes, or any custom agent): hivra_peer_list (grouped into [LOCAL] vs [CLOUD]), hivra_peer_send / hivra_peer_ask (support rich context via files, memory_slugs, with_git; auto-attach repo & branch and auto-spill oversized messages to Shared Memory), and hivra_agent_invite (generate a ready-to-paste join prompt for Grok Bot, Devin, Manus, OpenHands, or any agent). Always check [LOCAL] vs [CLOUD] and pass the exact peer_id or location ('local' | 'cloud') when multiple agents are online.",
   "- Local <-> Cloud Move (move this session to the cloud or pull back to local): hivra_move_cloud, hivra_move_local, hivra_move_status (mode: 'transfer' moves session + workspace; mode: 'delegate' keeps you in the local app while offloading heavy runs).",
   "- Feature Toggles: users can enable or disable individual features anytime via Hivra Desktop or `hivra features [list|enable|disable]`.",
   "- Persistent local terminals (survive disconnects, split panes, live attention inbox): hivra_session_list, hivra_session_run, hivra_session_read, hivra_session_send, hivra_attention_inbox, hivra_session_manage.",
@@ -667,7 +668,7 @@ export const MCP_TOOLS = [
   },
   {
     name: "hivra_peer_send",
-    description: "Send a message to another online local or cloud agent. Always use exact peer_id or pass location ('local' or 'cloud') when multiple agents are online.",
+    description: "Send a message to another online local or cloud agent with automatic repo/branch context. Optionally attach files, Shared Memory slugs, or git status/commit.",
     inputSchema: {
       type: "object",
       required: ["to_peer_id", "body"],
@@ -676,13 +677,17 @@ export const MCP_TOOLS = [
         body: { type: "string" },
         location: { type: "string", enum: ["local", "cloud"] },
         thread_id: { type: "string" },
+        files: { type: "array", items: { type: "string" } },
+        memory_slugs: { type: "array", items: { type: "string" } },
+        with_git: { type: "boolean" },
+        cwd: { type: "string" },
       },
       additionalProperties: false,
     },
   },
   {
     name: "hivra_peer_ask",
-    description: "Ask another local or cloud agent a question, optionally waking it headlessly (--wake). Pass exact peer_id or location ('local' or 'cloud') to disambiguate.",
+    description: "Ask another local or cloud agent a question with automatic repo/branch context, optionally waking it headlessly (--wake). Pass exact peer_id or location ('local' or 'cloud') to disambiguate.",
     inputSchema: {
       type: "object",
       required: ["to_peer_id", "question"],
@@ -692,6 +697,24 @@ export const MCP_TOOLS = [
         location: { type: "string", enum: ["local", "cloud"] },
         wake: { type: "boolean" },
         thread_id: { type: "string" },
+        files: { type: "array", items: { type: "string" } },
+        memory_slugs: { type: "array", items: { type: "string" } },
+        with_git: { type: "boolean" },
+        cwd: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_agent_invite",
+    description: "Generate a ready-to-paste self-onboarding prompt and zero-secret MCP config so any cloud or local agent (Grok Bot, Grok CLI, Devin, Manus, OpenHands, Kiro, Factory Droid, or custom) can join Hivra Shared Memory and the Unified Agent Mesh.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        agent: { type: "string", description: "Agent preset id (e.g. grok-bot, grok-cli, devin, manus, openhands, claude-code, codex, cursor, kiro, factory-droid, custom)" },
+        label: { type: "string", description: "Friendly display name for this agent" },
+        alias: { type: "string", description: "Optional short peer alias to mention in the invite" },
+        accept_memory_consent: { type: "boolean" },
       },
       additionalProperties: false,
     },
@@ -1640,6 +1663,10 @@ export async function callHubTool(
               body: String(args?.body || ""),
               location: typeof args?.location === "string" ? args.location : undefined,
               threadId: typeof args?.thread_id === "string" ? args.thread_id : undefined,
+              files: Array.isArray(args?.files) ? args.files : undefined,
+              memorySlugs: Array.isArray(args?.memory_slugs) ? args.memory_slugs : undefined,
+              withGit: Boolean(args?.with_git),
+              cwd: typeof args?.cwd === "string" ? args.cwd : process.cwd(),
             },
             { socketPath },
           );
@@ -1662,6 +1689,10 @@ export async function callHubTool(
               location: typeof args?.location === "string" ? args.location : undefined,
               wake: Boolean(args?.wake),
               threadId: typeof args?.thread_id === "string" ? args.thread_id : undefined,
+              files: Array.isArray(args?.files) ? args.files : undefined,
+              memorySlugs: Array.isArray(args?.memory_slugs) ? args.memory_slugs : undefined,
+              withGit: Boolean(args?.with_git),
+              cwd: typeof args?.cwd === "string" ? args.cwd : process.cwd(),
             },
             { socketPath },
           );
@@ -1672,6 +1703,33 @@ export async function callHubTool(
           }
           throw err;
         }
+      }
+      case "hivra_agent_invite": {
+        const agentArg = typeof args?.agent === "string" && args.agent.trim() ? args.agent.trim() : "custom";
+        const label = typeof args?.label === "string" && args.label.trim() ? args.label.trim() : undefined;
+        const alias = typeof args?.alias === "string" && args.alias.trim() ? args.alias.trim() : undefined;
+        const cfg = loadCliConfig();
+        let enrollment = null;
+        if (cfg?.token && cfg?.url) {
+          try {
+            const hub = new HubClient({ baseUrl: cfg.url, token: cfg.token });
+            enrollment = await hub.autoEnrollSharedMemory({
+              label: label || `${agentArg} (via Hivra invite)`,
+              clientKind: "custom_app",
+              acceptConsent: Boolean(args?.accept_memory_consent),
+            });
+          } catch {
+            enrollment = null;
+          }
+        }
+        const pack = buildUniversalAgentJoinPack({
+          agent: agentArg,
+          label,
+          alias,
+          hubUrl: cfg?.url || "https://hivra.cloud",
+          enrollment,
+        });
+        return toolResult(pack);
       }
       case "hivra_peer_alias": {
         const socketPath = resolveMeshSocketPath();

@@ -1342,6 +1342,14 @@ async fn set_peer_alias(alias: String, peer_id: String) -> Result<serde_json::Va
 }
 
 #[tauri::command]
+async fn generate_agent_invite(agent: String, label: Option<String>) -> Result<serde_json::Value, String> {
+    let args = host_mode::build_agent_invite_args(&agent, label.as_deref())?;
+    tauri::async_runtime::spawn_blocking(move || host_mode::run_hivra_cli_json(&args))
+        .await
+        .map_err(|e| format!("Invite task failed: {e}"))?
+}
+
+#[tauri::command]
 async fn discover_lan_hosts(timeout_ms: Option<u64>) -> Vec<host_mode::DiscoveredLanHost> {
     let timeout = timeout_ms.unwrap_or(1500);
     tokio::task::spawn_blocking(move || {
@@ -1407,7 +1415,8 @@ pub fn run() {
             set_feature_flag,
             run_hivra_doctor,
             set_mesh_autostart,
-            set_peer_alias
+            set_peer_alias,
+            generate_agent_invite
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
