@@ -91,26 +91,22 @@ describe("lite BYOK providers & verification", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("blocks custom hosts that resolve to private IPs and rejects 200 HTML fake positives", async () => {
-    const fetchMock = jest.fn(async () => new Response("<html>Not an API</html>", { status: 200 }));
+  it("blocks custom hosts rejected by ssrfSafeFetch DNS lookup and rejects 200 HTML fake positives", async () => {
+    const blockedFetch = jest.fn(async () => {
+      throw new Error("ssrf_blocked:private_ipv4 (rebind.example.test -> 10.240.0.42)");
+    });
 
     const privateDns = await verifyLiteByokCredentials(
       { providerId: "custom", baseUrl: "https://rebind.example.test/v1", model: "m", apiKey: "test-key-0000" },
-      {
-        fetchFn: fetchMock as unknown as typeof fetch,
-        resolveHostIps: async () => ["10.240.0.42"],
-      },
+      { fetchFn: blockedFetch as unknown as typeof fetch },
     );
     expect(privateDns.ok).toBe(false);
     if (!privateDns.ok) expect(privateDns.code).toBe("own_key_base_url_unsafe");
-    expect(fetchMock).not.toHaveBeenCalled();
 
+    const htmlFetch = jest.fn(async () => new Response("<html>Not an API</html>", { status: 200 }));
     const htmlFake = await verifyLiteByokCredentials(
       { providerId: "custom", baseUrl: "https://site.example.test/v1", model: "m", apiKey: "test-key-0000" },
-      {
-        fetchFn: fetchMock as unknown as typeof fetch,
-        resolveHostIps: async () => ["93.184.216.34"],
-      },
+      { fetchFn: htmlFetch as unknown as typeof fetch },
     );
     expect(htmlFake.ok).toBe(false);
     if (!htmlFake.ok) expect(htmlFake.code).toBe("own_key_verify_failed");
@@ -174,10 +170,7 @@ describe("lite BYOK providers & verification", () => {
         model: "gpt-5.4",
         apiKey: "custom-secret-123456",
       },
-      {
-        fetchFn: fetchMock as unknown as typeof fetch,
-        resolveHostIps: async () => ["93.184.216.34"],
-      },
+      { fetchFn: fetchMock as unknown as typeof fetch },
     );
     expect(res.ok).toBe(true);
     if (res.ok) expect(res.defaultModel).toBe("gpt-5.4");

@@ -1,11 +1,12 @@
 import "server-only";
 
-import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 
 import { decryptApiKey, encryptApiKey, formatKeyPreview } from "@/lib/crypto";
 import { validateProviderKeyShape } from "@/lib/provider-key-shape";
+import { ssrfSafeFetch } from "@/lib/ssrf-safe-fetch";
 import { supabaseAdmin } from "@/lib/supabase";
+import { checkOutboundUrlSafety } from "@/lib/url-safety";
 import {
   LITE_BYOK_PROVIDER_PRESETS,
   getByokProviderPreset,
@@ -224,7 +225,7 @@ export async function listOwnerByokVaultKeys(
 export interface DecryptedByokVaultKey {
   id: string;
   providerId: Exclude<LiteByokProviderId, "custom">;
-  apiKey: string;
+  headerValue: string;
   keyPreview: string;
 }
 
@@ -267,8 +268,8 @@ export async function readOwnerByokVaultKey(
     return { ok: false, status: 404, code: "vault_key_not_found", error: "That saved key has no stored secret. Re-save it in Vault." };
   }
   try {
-    const apiKey = decryptApiKey(encrypted).trim();
-    if (!apiKey) {
+    const headerValue = decryptApiKey(encrypted).trim();
+    if (!headerValue) {
       return { ok: false, status: 404, code: "vault_key_not_found", error: "That saved key is empty. Re-save it in Vault." };
     }
     return {
@@ -276,11 +277,11 @@ export async function readOwnerByokVaultKey(
       key: {
         id: String(row.id),
         providerId: provider as Exclude<LiteByokProviderId, "custom">,
-        apiKey,
+        headerValue,
         keyPreview:
           typeof row.key_preview === "string" && row.key_preview.trim()
             ? row.key_preview.trim()
-            : formatKeyPreview(apiKey),
+            : formatKeyPreview(headerValue),
       },
     };
   } catch {
@@ -475,11 +476,10 @@ export async function verifyLiteByokCredentials(
     model?: string;
   },
   deps: {
-    fetchFn?: typeof fetch;
-    resolveHostIps?: (hostname: string) => Promise<string[]>;
+    fetchFn?: typeof ssrfSafeFetch;
   } = {},
 ): Promise<VerifyLiteByokResult> {
-  const fetchFn = deps.fetchFn ?? fetch;
+  const fetchFn = deps.fetchFn ?? ssrfSafeFetch;
   const preset = PRESET_BY_ID.get(input.providerId);
   if (!preset) {
     return { ok: false, status: 400, code: "own_key_provider_invalid", error: "Choose a supported model provider." };
@@ -519,35 +519,19 @@ export async function verifyLiteByokCredentials(
     };
   }
 
-  // For custom user-entered URLs in Node, verify resolved DNS A/AAAA IPs are strictly public.
-  if (preset.id === "custom") {
-    const resolveIps =
-      deps.resolveHostIps ??
-      (async (host: string) => {
-        const records = await lookup(host, { all: true, verbatim: true });
-        return records.map((r) => r.address);
-      });
-    try {
-      const ips = await resolveIps(parsedBase.hostname);
-      if (!Array.isArray(ips) || ips.length === 0 || ips.some((ip) => isPrivateIpAddress(ip))) {
-        return {
-          ok: false,
-          status: 400,
-          code: "own_key_base_url_unsafe",
-          error: "Provider URL resolved to a private or non-public network address.",
-        };
-      }
-    } catch {
-      return {
-        ok: false,
-        status: 502,
-        code: "own_key_verify_failed",
-        error: `Couldn't resolve ${parsedBase.hostname}. Check the URL and try again.`,
-      };
-    }
+  const cleanBaseUrl =
+    preset.id === "custom"
+      ? `${parsedBase.origin}${trimSlashesLinear(parsedBase.pathname)}`
+      : preset.baseUrl;
+  const outboundSafety = checkOutboundUrlSafety(cleanBaseUrl);
+  if (!outboundSafety.ok) {
+    return {
+      ok: false,
+      status: 400,
+      code: "own_key_base_url_unsafe",
+      error: "Provider URL must be a public HTTPS host on port 443 (no localhost or private network addresses).",
+    };
   }
-
-  const cleanBaseUrl = `${parsedBase.origin}${trimSlashesLinear(parsedBase.pathname)}`;
   const modelsUrl = new URL(`${cleanBaseUrl}/models`);
 
   const headers: Record<string, string> =
@@ -570,7 +554,15 @@ export async function verifyLiteByokCredentials(
       redirect: "manual",
       signal: AbortSignal.timeout(VERIFY_TIMEOUT_MS),
     });
-  } catch {
+  } catch (err) {
+    if (err instanceof Error && err.message.startsWith("ssrf_blocked:")) {
+      return {
+        ok: false,
+        status: 400,
+        code: "own_key_base_url_unsafe",
+        error: "Provider URL resolved to a private or non-public network address.",
+      };
+    }
     return {
       ok: false,
       status: 502,
@@ -653,7 +645,15 @@ export async function verifyLiteByokCredentials(
         redirect: "manual",
         signal: AbortSignal.timeout(VERIFY_TIMEOUT_MS),
       });
-    } catch {
+    } catch (err) {
+      if (err instanceof Error && err.message.startsWith("ssrf_blocked:")) {
+        return {
+          ok: false,
+          status: 400,
+          code: "own_key_base_url_unsafe",
+          error: "Provider URL resolved to a private or non-public network address.",
+        };
+      }
       return {
         ok: false,
         status: 502,

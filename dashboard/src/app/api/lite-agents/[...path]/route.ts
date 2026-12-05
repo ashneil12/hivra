@@ -157,11 +157,13 @@ async function handle(request: Request, context: Context, method: "GET" | "POST"
         if (!preset || preset.id === "custom") {
           return NextResponse.json({ error: "own_key_provider_invalid" }, { status: 400 });
         }
-        ownKeyPatch.providerId = preset.id;
-        ownKeyPatch.wire = preset.wire;
-        ownKeyPatch.baseUrl = preset.baseUrl;
-        ownKeyPatch.apiKey = saved.key.apiKey;
-        ownKeyPatch.vaultKeyId = saved.key.id;
+        Object.assign(ownKeyPatch, {
+          providerId: preset.id,
+          wire: preset.wire,
+          baseUrl: preset.baseUrl,
+          apiKey: saved.key.headerValue,
+          vaultKeyId: saved.key.id,
+        });
         if (typeof ownKeyPatch.model !== "string" || !ownKeyPatch.model.trim()) {
           ownKeyPatch.model = preset.defaultModel;
         }

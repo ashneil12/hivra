@@ -2449,7 +2449,7 @@ it("maps raw own-key verify error codes cleanly, handles custom provider + auto 
     fireEvent.change(baseUrlInput, { target: { value: "http://insecure.example.test/v1" } });
     fireEvent.change(screen.getByLabelText(/^API key$/i), { target: { value: "custom-secret-1111" } });
     fireEvent.click(screen.getByRole("button", { name: /Test & save key/i }));
-    expect(await screen.findByText(/must start with https:///i)).toBeInTheDocument();
+    expect(await screen.findByText("Provider base URL must start with https://.")).toBeInTheDocument();
     expect(patchedBodies).toHaveLength(0);
 
     // Fix URL -> submit preserves allowManagedSearch: true

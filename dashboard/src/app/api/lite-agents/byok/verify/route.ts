@@ -52,7 +52,7 @@ export async function POST(request: Request) {
       return liteNoStoreJson({ ok: false, code: saved.code, error: saved.error }, saved.status);
     }
     providerId = saved.key.providerId;
-    apiKey = saved.key.apiKey;
+    apiKey = saved.key.headerValue;
     baseUrl = undefined;
     wire = undefined;
   } else {

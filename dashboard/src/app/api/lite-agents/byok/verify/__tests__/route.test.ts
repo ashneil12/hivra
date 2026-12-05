@@ -69,7 +69,7 @@ describe("POST /api/lite-agents/byok/verify", () => {
       key: {
         id: "00000000-0000-4000-8000-000000000088",
         providerId: "openai",
-        apiKey: "sk-proj-vaultsecret",
+        headerValue: "sk-proj-vaultsecret",
         keyPreview: "sk-p...cret",
       },
     });

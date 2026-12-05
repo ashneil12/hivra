@@ -172,7 +172,7 @@ describe("lite-agents proxy route tier limit enforcement", () => {
       key: {
         id: "00000000-0000-4000-8000-000000000088",
         providerId: "anthropic",
-        apiKey: "sk-ant-api03-vaultsecret9911",
+        headerValue: "sk-ant-api03-vaultsecret9911",
         keyPreview: "sk-ant-...9911",
       },
     });
