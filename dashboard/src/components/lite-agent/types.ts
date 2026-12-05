@@ -1,3 +1,9 @@
+import type {
+  LiteByokProviderId,
+  LiteByokProviderPreset,
+  LiteByokVaultKeySummary,
+  LiteByokWire,
+} from "@/lib/lite-agents/byok-presets";
 import type { AgentVibe } from "@/lib/lite-agents/vibes";
 
 export type { AgentVibe };
@@ -142,6 +148,13 @@ export interface Agent {
   persona: string;
   usesOwnKey: boolean;
   ownKeyModel: string | null;
+  ownKeyProvider?: LiteByokProviderId | null;
+  ownKeyWire?: LiteByokWire | null;
+  ownKeyBaseUrl?: string | null;
+  ownKeyPreview?: string | null;
+  ownKeyVaultId?: string | null;
+  ownKeyVaultStale?: boolean;
+  ownKeyAllowSearch?: boolean;
   modelProvider?: "managed" | "codex";
   preferredModel?: string | null;
   proactiveMode?: ProactiveMode;
@@ -250,6 +263,10 @@ export interface LiteModelsCatalogResponse {
     models: LiteCodexModelOption[];
     source: "live" | "curated";
   };
+  byok?: {
+    presets: LiteByokProviderPreset[];
+    vaultKeys: LiteByokVaultKeySummary[];
+  };
 }
 
 export interface EnsureSandboxResponse {
@@ -271,6 +288,18 @@ export const ERRORS: Record<string, string> = {
   model_unavailable: "The model didn't answer. Nothing was counted, so try again in a moment.",
   own_key_failed: "Your own model key didn't answer. Check it in Settings.",
   own_key_required: "Add your own model key in Settings before choosing it here.",
+  own_key_auth_failed: "Your model provider rejected this API key. Check that it's active in Settings → Credits.",
+  own_key_quota_exceeded: "Your model provider reported no remaining credits or a rate limit. Top up there or switch models.",
+  own_key_model_not_found: "That model ID wasn't found on your provider. Pick another model in Settings → Credits.",
+  own_key_bad_request: "Your model provider rejected this request (this model may not support images or tools). Try another model in Settings.",
+  own_key_base_url_invalid: "Enter a valid https:// provider base URL.",
+  own_key_base_url_unsafe: "Provider URL must be a public https:// host on port 443 (no localhost or private network addresses).",
+  own_key_provider_invalid: "Choose a supported model provider.",
+  own_key_model_invalid: "Enter a valid model ID.",
+  own_key_api_key_invalid: "Check that your API key matches the selected provider format.",
+  own_key_verify_failed: "Couldn't verify that API key with the provider. Double-check the URL and key, then try again.",
+  vault_key_not_found: "That saved key is no longer in your Hivra Vault. Paste a new key or pick another one.",
+  vault_unavailable: "Could not read your Hivra Vault right now. Try again in a moment.",
   inference_selection_required: "Choose how to run this chat before sending.",
   invalid_managed_request: "Keep this message under 1,000 characters.",
   managed_credits_required: "Your Hivra credit balance is too low for this reply. Add credits in Billing or switch to your own key.",
@@ -361,12 +390,41 @@ export async function liteApi<T>(
       typeof data?.error === "string" && data.error.includes(" ")
         ? data.error
         : "Something went wrong. Try again.";
-    const error = new Error(ERRORS[code] ?? fallbackMessage) as Error & { code?: string; data?: unknown };
+    const detailMessage =
+      code === "own_key_api_key_invalid" && typeof data?.detail === "string" && data.detail.trim()
+        ? data.detail.trim()
+        : null;
+    const error = new Error(detailMessage ?? ERRORS[code] ?? fallbackMessage) as Error & { code?: string; data?: unknown };
     error.code = code;
     error.data = data;
     throw error;
   }
   return data as T;
+}
+
+export function resolveByokApiError(
+  data: { code?: unknown; error?: unknown; detail?: unknown } | null | undefined,
+  fallback: string,
+): string {
+  const code =
+    typeof data?.code === "string" && data.code.trim()
+      ? data.code.trim()
+      : typeof data?.error === "string" && data.error.trim() && !data.error.includes(" ")
+        ? data.error.trim()
+        : null;
+  if (code === "own_key_api_key_invalid" && typeof data?.detail === "string" && data.detail.trim()) {
+    return data.detail.trim();
+  }
+  if (typeof data?.error === "string" && data.error.trim().includes(" ")) {
+    return data.error.trim();
+  }
+  if (code && ERRORS[code]) {
+    return ERRORS[code];
+  }
+  if (typeof data?.detail === "string" && data.detail.trim().includes(" ")) {
+    return data.detail.trim();
+  }
+  return fallback;
 }
 
 export function formatUsdFromMicro(microUsd: number): string {

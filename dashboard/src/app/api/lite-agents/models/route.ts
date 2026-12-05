@@ -12,6 +12,10 @@ import {
   pickDefaultCodexModel,
 } from "@/lib/lite-agents/codex-inference";
 import {
+  LITE_BYOK_PROVIDER_PRESETS,
+  listOwnerByokVaultKeys,
+} from "@/lib/lite-agents/byok-providers";
+import {
   buildLiteManagedModelCatalog,
   LITE_VENICE_STARTER_MODEL,
 } from "@/lib/lite-agents/model-catalog";
@@ -25,13 +29,14 @@ export async function GET(request: Request) {
   });
   if (!access.ok) return access.response;
 
-  const [pricingResult, codexVault] = await Promise.all([
+  const [pricingResult, codexVault, vaultKeys] = await Promise.all([
     getVenicePricingMap(),
     loadUserCodexVaultBundle(access.userId).catch(() => ({
       bundle: null,
       encryptedKey: null,
       vaultKeyId: null,
     })),
+    listOwnerByokVaultKeys(access.userId).catch(() => []),
   ]);
 
   const managedModels = buildLiteManagedModelCatalog(pricingResult.map);
@@ -51,6 +56,10 @@ export async function GET(request: Request) {
       defaultModel: pickDefaultCodexModel(codexCatalog.models),
       models: codexCatalog.models,
       source: codexCatalog.source,
+    },
+    byok: {
+      presets: LITE_BYOK_PROVIDER_PRESETS,
+      vaultKeys,
     },
   });
 }

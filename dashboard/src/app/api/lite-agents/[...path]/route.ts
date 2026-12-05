@@ -10,7 +10,15 @@ import { resolveUserSharedMemoryBackend } from "@/lib/agent-network/lite-brain-b
 import { enforceAuthenticatedRouteRateLimit, RATE_LIMIT_PRESETS } from "@/lib/authenticated-rate-limit";
 import { isCanonicalGitCanaryDeployment } from "@/lib/hivra/canonical-git-canary";
 import { readCanaryLiteManagedQaConfig, readCanaryLiteQaConfig } from "@/lib/lite-agents/canary-qa";
+import {
+  getByokProviderPreset,
+  inferByokPresetFromBaseUrl,
+  listOwnerByokVaultKeys,
+  readOwnerByokVaultKey,
+  upsertOwnerByokVaultKey,
+} from "@/lib/lite-agents/byok-providers";
 import { callLiteWorker, liteWorkerConfig } from "@/lib/lite-agents/client";
+import { validateProviderKeyShape } from "@/lib/provider-key-shape";
 import { ensureLiteCloudSandbox } from "@/lib/lite-agents/compute-bridge";
 import { listLiteComputeTargets } from "@/lib/lite-agents/compute-targets";
 import { resolveLiteAgentEntitlement } from "@/lib/lite-agents/entitlement";
@@ -123,6 +131,71 @@ async function handle(request: Request, context: Context, method: "GET" | "POST"
     delete sanitizedBody.dailyCronLimit;
     delete sanitizedBody.maxActiveWatches;
     delete sanitizedBody.minWatchIntervalMinutes;
+
+    if (
+      method === "PATCH" &&
+      /^\/v1\/agents\/[^/]+$/.test(workerPath) &&
+      sanitizedBody.ownKey &&
+      typeof sanitizedBody.ownKey === "object" &&
+      !Array.isArray(sanitizedBody.ownKey)
+    ) {
+      const ownKeyPatch = { ...(sanitizedBody.ownKey as Record<string, unknown>) };
+      const saveToVault = ownKeyPatch.saveToVault === true;
+      delete ownKeyPatch.saveToVault;
+      const hasApiKey = typeof ownKeyPatch.apiKey === "string" && ownKeyPatch.apiKey.trim().length > 0;
+      const rawVaultKeyId =
+        typeof ownKeyPatch.vaultKeyId === "string" && ownKeyPatch.vaultKeyId.trim()
+          ? ownKeyPatch.vaultKeyId.trim()
+          : null;
+
+      if (rawVaultKeyId && !hasApiKey) {
+        const saved = await readOwnerByokVaultKey(userId, rawVaultKeyId);
+        if (!saved.ok) {
+          return NextResponse.json({ error: saved.code, detail: saved.error }, { status: saved.status });
+        }
+        const preset = getByokProviderPreset(saved.key.providerId);
+        if (!preset || preset.id === "custom") {
+          return NextResponse.json({ error: "own_key_provider_invalid" }, { status: 400 });
+        }
+        Object.assign(ownKeyPatch, {
+          providerId: preset.id,
+          wire: preset.wire,
+          baseUrl: preset.baseUrl,
+          apiKey: saved.key.headerValue,
+          vaultKeyId: saved.key.id,
+        });
+        if (typeof ownKeyPatch.model !== "string" || !ownKeyPatch.model.trim()) {
+          ownKeyPatch.model = preset.defaultModel;
+        }
+      } else if (hasApiKey) {
+        // Never allow client-supplied vaultKeyId to ride along on a pasted key.
+        delete ownKeyPatch.vaultKeyId;
+        const rawBaseUrl = typeof ownKeyPatch.baseUrl === "string" ? ownKeyPatch.baseUrl : "";
+        const preset =
+          getByokProviderPreset(ownKeyPatch.providerId) ??
+          (rawBaseUrl ? inferByokPresetFromBaseUrl(rawBaseUrl) : null);
+        const cleanApiKey = (ownKeyPatch.apiKey as string).trim();
+        if (preset && preset.id !== "custom") {
+          // Lock named presets to their canonical wire & base URL (prevent exfiltration).
+          ownKeyPatch.providerId = preset.id;
+          ownKeyPatch.wire = preset.wire;
+          ownKeyPatch.baseUrl = preset.baseUrl;
+          const shapeErr = validateProviderKeyShape(preset.id, cleanApiKey);
+          if (shapeErr) {
+            return NextResponse.json({ error: "own_key_api_key_invalid", detail: shapeErr.message }, { status: 400 });
+          }
+          if (saveToVault) {
+            const synced = await upsertOwnerByokVaultKey(userId, preset.id, cleanApiKey);
+            if (!synced.ok) {
+              return NextResponse.json({ error: "vault_unavailable", detail: synced.error }, { status: 503 });
+            }
+            ownKeyPatch.vaultKeyId = synced.vaultKeyId;
+          }
+        }
+      }
+      sanitizedBody.ownKey = ownKeyPatch;
+    }
+
     body = sanitizedBody;
   }
 
@@ -213,15 +286,32 @@ async function handle(request: Request, context: Context, method: "GET" | "POST"
       typeof (responseBody as { agent?: unknown }).agent === "object"
     ) {
       try {
-        const [brainBackend, compute] = await Promise.all([
+        const agentObj = (responseBody as { agent: Record<string, unknown> }).agent;
+        const linkedVaultId =
+          typeof agentObj.ownKeyVaultId === "string" && agentObj.ownKeyVaultId ? agentObj.ownKeyVaultId : null;
+        const [brainBackend, compute, vaultKeys] = await Promise.all([
           resolveUserSharedMemoryBackend(supabaseAdmin, userId).catch(() => null),
           listLiteComputeTargets(userId).catch(() => null),
+          linkedVaultId ? listOwnerByokVaultKeys(userId).catch(() => null) : Promise.resolve(null),
         ]);
-        const agentObj = (responseBody as { agent: Record<string, unknown> }).agent;
+        const vaultPatch: Record<string, unknown> = {};
+        if (linkedVaultId && Array.isArray(vaultKeys)) {
+          const match = vaultKeys.find((vk) => vk.id === linkedVaultId);
+          if (!match) {
+            vaultPatch.ownKeyVaultId = null;
+          } else if (
+            typeof agentObj.ownKeyPreview === "string" &&
+            agentObj.ownKeyPreview &&
+            match.keyPreview !== agentObj.ownKeyPreview
+          ) {
+            vaultPatch.ownKeyVaultStale = true;
+          }
+        }
         responseBody = {
           ...(responseBody as Record<string, unknown>),
           agent: {
             ...agentObj,
+            ...vaultPatch,
             ...(brainBackend
               ? { sharedMemoryConnected: true, sharedMemoryBackend: brainBackend }
               : {}),

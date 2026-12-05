@@ -1608,6 +1608,9 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   transition: background-color 120ms ease, color 120ms ease;
 }
 
@@ -4533,4 +4536,226 @@
   font-weight: 550;
   color: var(--lite-sub);
   margin-bottom: -4px;
+}
+
+.byokActiveCard {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--lite-hair);
+  background: color-mix(in srgb, var(--lite-in-bg) 45%, var(--lite-stage-bg));
+}
+
+.byokActiveMeta {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.byokActiveMeta strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 620;
+  color: var(--lite-ink);
+}
+
+.byokVaultSection {
+  display: grid;
+  gap: 6px;
+}
+
+.byokSubLabel {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--lite-sub);
+}
+
+.byokVaultList {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+
+.byokVaultBtn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 38px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--lite-hair);
+  background: color-mix(in srgb, var(--lite-in-bg) 40%, var(--lite-stage-bg));
+  color: var(--lite-ink);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.byokVaultBtn:hover:not(:disabled) {
+  border-color: var(--lite-bubble-bg);
+}
+
+.byokVaultBtn:focus-visible {
+  outline: 2px solid var(--lite-bubble-bg);
+  outline-offset: 2px;
+}
+
+.byokVaultBtn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.byokVaultBtnMain {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.byokActiveMeta .detailHint {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.byokVaultAction {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #005fcc;
+  flex-shrink: 0;
+}
+
+:global(:root.dark) .byokVaultAction,
+:global(.dark) .byokVaultAction {
+  color: #7cc0ff;
+}
+
+.byokForm {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+
+.byokFieldHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.byokLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11.5px;
+  font-weight: 550;
+  color: #005fcc;
+  text-decoration: none;
+}
+
+:global(:root.dark) .byokLink,
+:global(.dark) .byokLink {
+  color: #7cc0ff;
+}
+
+.byokLink:hover {
+  text-decoration: underline;
+}
+
+.byokKeyWrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.byokKeyWrap .input {
+  width: 100%;
+  padding-inline-end: 38px;
+}
+
+.byokForm .input[aria-invalid="true"],
+.byokForm .select[aria-invalid="true"] {
+  border-color: #b91c1c;
+}
+
+.byokKeyToggle {
+  position: absolute;
+  inset-inline-end: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--lite-sub);
+  cursor: pointer;
+}
+
+.byokKeyToggle:hover {
+  color: var(--lite-ink);
+}
+
+.byokKeyToggle:focus-visible {
+  outline: 2px solid var(--lite-bubble-bg);
+  outline-offset: 1px;
+}
+
+.byokCheckRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--lite-sub);
+  cursor: pointer;
+}
+
+.byokCheckRow input[type="checkbox"] {
+  accent-color: var(--lite-bubble-bg);
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+
+.byokInlineError {
+  display: block;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, #b91c1c 38%, transparent);
+  background: color-mix(in srgb, #b91c1c 9%, transparent);
+  color: var(--hg-bad, #b91c1c);
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+:global(:root.dark) .byokInlineError,
+:global(.dark) .byokInlineError {
+  color: #fca5a5;
+}
+
+@media (max-width: 768px) {
+  .byokKeyWrap .input {
+    padding-inline-end: 44px;
+  }
+
+  .byokKeyToggle {
+    width: 36px;
+    height: 36px;
+  }
+
+  .byokCheckRow {
+    min-height: 36px;
+  }
 }
