@@ -1166,7 +1166,7 @@ export const GENERAL_COMPARISONS: Record<string, ComparePage> = {
         tone: "lede",
         blocks: paragraphs(
           "Running OpenClaw on a laptop stops the moment the lid shuts or the machine sleeps. Moving OpenClaw to an always-on host comes down to four practical routes: a monthly managed agent computer (Hivra Cloud), connecting your own Proxmox VE server to Hivra over SSH, renting a plain Linux VPS (such as Hetzner or DigitalOcean), or picking a prepaid managed host (such as Hostinger or KiloClaw).",
-          `With Hivra, you can launch OpenClaw on [Hivra Cloud](/pricing) (${ENTRY_PRICE_PROSE} on a standard monthly plan), or [connect a compatible Proxmox VE server over SSH](/docs/connect-your-own-server) with a free Hivra account. In both cases Launch provisions a fresh OpenClaw computer and does not adopt or import an existing OpenClaw install. If you want to run the Hivra dashboard and database on your own machine with no Hivra Cloud account, use the separate [single-operator self-host preview](${SELF_HOST_QUICKSTART_URL}). Where another host is the better fit, this page says so.`,
+          `With Hivra, you can launch OpenClaw on [Hivra Cloud](/pricing) (${ENTRY_PRICE_PROSE} on a standard monthly plan), or [connect a compatible Proxmox VE server over SSH](/docs/connect-your-own-server) with a free Hivra account. In both cases Launch provisions a fresh OpenClaw computer and does not adopt or import an existing OpenClaw install. If you want to run the Hivra dashboard and database on your own machine with no Hivra Cloud account, use the separate [single-operator self-host stack](${SELF_HOST_QUICKSTART_URL}). Where another host is the better fit, this page says so.`,
         ),
       },
       {
@@ -1250,7 +1250,7 @@ export const GENERAL_COMPARISONS: Record<string, ComparePage> = {
               { lead: "A Linux engineer who wants root access and the lowest compute bill:", text: "Pick a Hetzner or DigitalOcean VPS and follow the upstream OpenClaw VPS guide. You trade initial setup and ongoing maintenance for full root control." },
               { lead: "Someone who already runs a Proxmox VE server at home or in a lab:", text: "Connect that Proxmox VE host to a free Hivra account over SSH so OpenClaw runs on your own hardware while you open it from Hivra's dashboard." },
               { lead: "Someone happy to prepay two years for a lower intro rate:", text: "Compare Hostinger's upfront 24-month total and renewal rate against monthly hosting before deciding." },
-              { lead: "Someone who wants to self-host the entire Hivra control plane:", text: "Use the single-operator self-host preview from the repository quickstart; you run the dashboard and database yourself and supply your own compute and model keys." },
+              { lead: "Someone who wants to self-host the entire Hivra control plane:", text: "Use the single-operator self-host stack from the repository quickstart; you run the dashboard and database yourself and supply your own compute and model keys." },
             ],
           },
         ],
@@ -1313,7 +1313,7 @@ export const GENERAL_COMPARISONS: Record<string, ComparePage> = {
       },
       {
         q: "What is the difference between Hivra Cloud, connecting my own server, and self-hosting Hivra?",
-        a: "Hivra Cloud is managed monthly compute run by Hivra. Connecting your own Proxmox VE server runs OpenClaw on your hardware while Hivra still runs the hosted dashboard and database. Self-hosting Hivra is a separate single-operator preview where you run the dashboard and database on your own machine with no Hivra Cloud account.",
+        a: "Hivra Cloud is managed monthly compute run by Hivra. Connecting your own Proxmox VE server runs OpenClaw on your hardware while Hivra still runs the hosted dashboard and database. Self-hosting Hivra is a standalone single-operator stack where you run the dashboard and database on your own machine with no Hivra Cloud account.",
       },
       {
         q: "Is a DIY VPS cheaper than Hivra Cloud for OpenClaw?",
