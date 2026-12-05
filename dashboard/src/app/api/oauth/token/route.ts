@@ -18,7 +18,7 @@ export async function OPTIONS() {
   return new NextResponse(null, { status: 204, headers: CORS });
 }
 
-async function parseOAuthParams(request: Request): Promise<Record<string, string> | null> {
+async function readFormOrJsonFields(request: Request): Promise<Record<string, string> | null> {
   const raw = await readBoundedText(request, 16 * 1024);
   if (!raw.ok) return null;
   const ct = (request.headers.get("content-type") || "").toLowerCase();
@@ -44,7 +44,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "too_many_requests" }, { status: 429, headers: CORS });
   }
 
-  const params = await parseOAuthParams(request);
+  const params = await readFormOrJsonFields(request);
   if (!params) {
     return NextResponse.json({ error: "invalid_request" }, { status: 413, headers: CORS });
   }

@@ -134,7 +134,7 @@ export async function POST(request: NextRequest) {
             source: "mcp/hub",
             via: ctx?.via ?? "mcp",
             mcpCallId: ctx?.mcpCallId ?? mcpCallId,
-            requestId: ctx?.requestId ?? null,
+            requestId: ctx?.requestId ?? undefined,
             actorUserId: record.actorUserId,
             tokenId: record.tokenId,
             tool: record.tool,

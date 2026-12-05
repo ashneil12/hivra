@@ -35,7 +35,7 @@ export function readSchedulerHeartbeat(options: {
     return { status: "missing", lastBeatAt: null, ageSeconds: null };
   }
   try {
-    const parsed = JSON.parse(readFileSync(filePath, "utf8")) as { lastBeatAt?: unknown };
+    const parsed = JSON.parse(readFileSync(/*turbopackIgnore: true*/ filePath, "utf8")) as { lastBeatAt?: unknown };
     if (typeof parsed.lastBeatAt !== "string") {
       return { status: "missing", lastBeatAt: null, ageSeconds: null };
     }

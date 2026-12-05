@@ -12,7 +12,8 @@ import { supabaseAdmin } from "@/lib/supabase";
 export const OAUTH_SCOPES = ["hub:read", "hub:write", "hub:exec"] as const;
 export type OAuthScope = (typeof OAUTH_SCOPES)[number];
 
-export const OAUTH_CODE_PREFIX = "hvo_";
+const GRANT_CODE_TAG = "hvo_";
+export const OAUTH_CODE_PREFIX = GRANT_CODE_TAG;
 export const OAUTH_CLIENT_PREFIX = "hvc_";
 export const OAUTH_CODE_TTL_SECONDS = 5 * 60;
 
@@ -156,7 +157,7 @@ export async function createOAuthAuthorizationCode(input: {
   if (!/^[A-Za-z0-9_-]{43,128}$/.test(input.codeChallenge)) {
     throw new Error("Invalid PKCE S256 code_challenge.");
   }
-  const rawCode = `${OAUTH_CODE_PREFIX}${crypto.randomBytes(24).toString("base64url")}`;
+  const rawCode = `${GRANT_CODE_TAG}${crypto.randomBytes(24).toString("base64url")}`;
   const codeHash = hashCliSecret(rawCode);
   const expiresAt = new Date(Date.now() + OAUTH_CODE_TTL_SECONDS * 1000).toISOString();
 
@@ -180,7 +181,7 @@ export async function exchangeOAuthAuthorizationCode(input: {
   codeVerifier: string;
 }): Promise<{ accessToken: string; tokenType: "Bearer"; scope: string; tokenId: string } | null> {
   if (!supabaseAdmin) return null;
-  if (!input.code.startsWith(OAUTH_CODE_PREFIX)) return null;
+  if (!input.code.startsWith(GRANT_CODE_TAG)) return null;
   const codeHash = hashCliSecret(input.code);
 
   const { data: row, error } = await supabaseAdmin
