@@ -4279,3 +4279,114 @@ test('BYOK handles flagship parameter quirks (claude-opus-4-7, gpt-5.4, o3), blo
   assert.equal(r3.body.error, 'own_key_auth_failed');
   assert.equal(JSON.stringify(r3.body).includes('sk-proj-supersecret'), false);
 });
+
+test('managed-bridge (ChatGPT Codex & Hivra Cloud) streams live SSE deltas, send_bubble events, and bridge errors', async (t) => {
+  const seenBridgeCalls = [];
+  let mode = 'codex_stream';
+  let bubbleRound = 0;
+
+  const { mf, call } = await worker(t, {
+    bindings: {
+      INFERENCE_BRIDGE_URL: 'https://infer.example.test/api/internal/lite-inference',
+    },
+    script: (_host, parsed) => {
+      seenBridgeCalls.push(parsed);
+      if (mode === 'codex_stream') {
+        assert.equal(parsed.stream, true);
+        assert.equal(parsed.provider, 'codex');
+        const sse = [
+          'event: delta',
+          'data: ' + JSON.stringify({ delta: 'Hey there!' }),
+          '',
+          'event: delta',
+          'data: ' + JSON.stringify({ delta: '<<<BUBBLE>>>All wired up.' }),
+          '',
+          'event: done',
+          'data: ' + JSON.stringify({
+            model: 'gpt-6.2-sol',
+            choices: [{ message: { role: 'assistant', content: 'Hey there!<<<BUBBLE>>>All wired up.' } }],
+            billing: { source: 'chatgpt_codex', model: 'gpt-6.2-sol', costMicroUsd: 0 },
+          }),
+          '',
+        ].join('\n');
+        return { rawBody: sse, contentType: 'text/event-stream; charset=utf-8' };
+      }
+      if (mode === 'live_bubble') {
+        bubbleRound += 1;
+        if (bubbleRound === 1) {
+          const sse = [
+            'event: done',
+            'data: ' + JSON.stringify({
+              model: 'deepseek-v4-1-flash',
+              choices: [{
+                message: {
+                  role: 'assistant',
+                  content: null,
+                  tool_calls: [{ id: 'tc_b1', type: 'function', function: { name: 'send_bubble', arguments: JSON.stringify({ text: 'Checking that now...' }) } }],
+                },
+              }],
+              billing: { source: 'starter_allowance', model: 'deepseek-v4-1-flash', costMicroUsd: 50 },
+            }),
+            '',
+          ].join('\n');
+          return { rawBody: sse, contentType: 'text/event-stream; charset=utf-8' };
+        }
+        const sse = [
+          'event: delta',
+          'data: ' + JSON.stringify({ delta: 'Done!' }),
+          '',
+          'event: done',
+          'data: ' + JSON.stringify({
+            model: 'deepseek-v4-1-flash',
+            choices: [{ message: { role: 'assistant', content: 'Done!' } }],
+            billing: { source: 'starter_allowance', model: 'deepseek-v4-1-flash', costMicroUsd: 40 },
+          }),
+          '',
+        ].join('\n');
+        return { rawBody: sse, contentType: 'text/event-stream; charset=utf-8' };
+      }
+      const errSse = [
+        'event: error',
+        'data: ' + JSON.stringify({ status: 401, error: 'codex_reauth_required' }),
+        '',
+      ].join('\n');
+      return { rawBody: errSse, contentType: 'text/event-stream; charset=utf-8' };
+    },
+  });
+
+  const { agentId, sessionId } = await agentWithSession(call);
+  await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, {
+    modelProvider: 'codex',
+    preferredModel: 'gpt-6.2-sol',
+  });
+
+  const msgPath = `/v1/agents/${agentId}/sessions/${sessionId}/messages`;
+  const r1 = await mf.dispatchFetch(`${BASE}${msgPath}`, signed('user_alice', 'POST', msgPath, { content: 'Stream Codex', stream: true }));
+  assert.equal(r1.status, 200);
+  assert.ok((r1.headers.get('content-type') || '').includes('text/event-stream'));
+  const t1 = await r1.text();
+  assert.ok(t1.includes('event: delta\ndata: {"delta":"Hey there!"}'));
+  assert.ok(t1.includes('<<<BUBBLE>>>All wired up.'));
+  assert.ok(t1.includes('event: done'));
+  assert.ok(t1.includes('"bubbles":["Hey there!","All wired up."]'));
+
+  // Mid-turn send_bubble emits live event: bubble before done
+  await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, {
+    modelProvider: 'managed',
+    preferredModel: null,
+  });
+  mode = 'live_bubble';
+  const r2 = await mf.dispatchFetch(`${BASE}${msgPath}`, signed('user_alice', 'POST', msgPath, { content: 'Check it', stream: true }));
+  const t2 = await r2.text();
+  assert.ok(t2.includes('event: bubble'));
+  assert.ok(t2.includes('Checking that now...'));
+  assert.ok(t2.indexOf('event: bubble') < t2.indexOf('event: done'));
+
+  // Bridge SSE error propagates exact status & error code
+  mode = 'codex_expired';
+  const r3 = await mf.dispatchFetch(`${BASE}${msgPath}`, signed('user_alice', 'POST', msgPath, { content: 'Expired test', stream: true }));
+  const t3 = await r3.text();
+  assert.ok(t3.includes('event: error'));
+  assert.ok(t3.includes('"status":401'));
+  assert.ok(t3.includes('"error":"codex_reauth_required"'));
+});

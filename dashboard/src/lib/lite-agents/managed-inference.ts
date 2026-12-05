@@ -11,10 +11,11 @@ import {
 } from "@/lib/venice/cost-estimator";
 import {
   MANAGED_VENICE_CHAT_HOLD_TTL_MS,
+  MANAGED_VENICE_OBSERVED_OUTPUT_CAPTURE_POLICY,
   managedVeniceHoldExpiresAt,
 } from "@/lib/venice/hold-lifecycle";
 import { getVenicePricingMap } from "@/lib/venice/live-pricing";
-import { VENICE_CHAT_COMPLETIONS_URL } from "@/lib/venice/proxy-chat-core";
+import { fetchVeniceChat } from "./venice-chat-stream";
 import {
   runLiteCodexInference,
   type LiteCodexAuthDeps,
@@ -46,7 +47,6 @@ export const LITE_VENICE_DEFAULT_TEMPERATURE = 0.78;
 const MAX_TEMPERATURE = 1.5;
 const MAX_MESSAGES = 96;
 const MAX_TOOLS = 48;
-const UPSTREAM_TIMEOUT_MS = 55_000;
 
 export interface LiteManagedInferenceInput {
   userId: string;
@@ -58,6 +58,8 @@ export interface LiteManagedInferenceInput {
   toolChoice?: unknown;
   maxTokens?: unknown;
   temperature?: unknown;
+  onDelta?: (delta: string) => void;
+  signal?: AbortSignal;
 }
 
 export type LiteManagedInferenceResult =
@@ -259,45 +261,6 @@ function validateToolChoice(raw: unknown): "auto" | "none" | undefined {
   return undefined;
 }
 
-async function fetchVeniceChat(
-  fetchFn: typeof fetch,
-  upstreamKey: string,
-  payload: Record<string, unknown>,
-): Promise<
-  | { ok: true; choices: unknown[]; model: string; usage?: Record<string, unknown> }
-  | { ok: false; status: number }
-> {
-  const response = await fetchFn(VENICE_CHAT_COMPLETIONS_URL, {
-    method: "POST",
-    headers: {
-      authorization: `Bearer ${upstreamKey}`,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
-  });
-  if (!response.ok) {
-    return { ok: false, status: response.status };
-  }
-  const parsed = (await response.json().catch(() => null)) as {
-    model?: unknown;
-    choices?: unknown;
-    usage?: unknown;
-  } | null;
-  if (!parsed || !Array.isArray(parsed.choices) || parsed.choices.length === 0) {
-    return { ok: false, status: 502 };
-  }
-  return {
-    ok: true,
-    choices: parsed.choices,
-    model: typeof parsed.model === "string" && parsed.model.trim() ? parsed.model.trim() : String(payload.model),
-    usage:
-      parsed.usage && typeof parsed.usage === "object" && !Array.isArray(parsed.usage)
-        ? (parsed.usage as Record<string, unknown>)
-        : undefined,
-  };
-}
-
 export async function runLiteManagedInference(
   input: LiteManagedInferenceInput,
   overrides: Partial<LiteManagedInferenceDeps> = {},
@@ -349,6 +312,8 @@ export async function runLiteManagedInference(
         messages,
         tools,
         toolChoice,
+        ...(input.onDelta ? { onDelta: input.onDelta } : {}),
+        ...(input.signal ? { signal: input.signal } : {}),
       },
       {
         fetchFn: deps.fetchFn,
@@ -358,6 +323,9 @@ export async function runLiteManagedInference(
     );
   }
 
+  if (input.signal?.aborted) {
+    return { ok: false, status: 502, body: { error: "managed_reply_failed" } };
+  }
   const now = deps.now();
   const [claim, starterActive, pricingMap] = await Promise.all([
     deps.readStarterClaim(input.userId),
@@ -443,12 +411,30 @@ export async function runLiteManagedInference(
       deps,
       logSource: "lite_managed_inference",
       runUpstream: async () => {
-        const upstream = await fetchVeniceChat(deps.fetchFn, upstreamKey, payload);
+        const upstream = await fetchVeniceChat(deps.fetchFn, upstreamKey, payload, {
+          ...(input.onDelta ? { onDelta: input.onDelta } : {}),
+          ...(input.signal ? { signal: input.signal } : {}),
+        });
         if (!upstream.ok) return { ok: false, upstreamStatus: upstream.status };
+        const observedTokens = upstream.observedOutputTokens ?? 0;
+        const fallbackCost =
+          upstream.aborted || observedTokens > 0
+            ? Math.max(
+                estimate.inputCostMicroUsd,
+                calculateActualChatCost(
+                  {
+                    model,
+                    promptTokens: estimate.inputTokens,
+                    completionTokens: observedTokens,
+                  },
+                  pricingMap,
+                ).actualCostMicroUsd,
+              )
+            : estimate.estimatedCostMicroUsd;
         const actual = computeActualCostMicroUsd(
           model,
           upstream.usage,
-          estimate.estimatedCostMicroUsd,
+          fallbackCost,
           pricingMap,
           input.userId,
         );
@@ -461,6 +447,9 @@ export async function runLiteManagedInference(
     });
 
     if (starterRun.status === "ok") {
+      if (starterRun.value.aborted) {
+        return { ok: false, status: 502, body: { error: "managed_reply_failed" } };
+      }
       return {
         ok: true,
         status: 200,
@@ -528,15 +517,34 @@ export async function runLiteManagedInference(
             ...(input.agentId ? { agentId: input.agentId } : {}),
           },
           runUpstream: async () => {
-            const upstream = await fetchVeniceChat(deps.fetchFn, upstreamKey, payload);
+            const upstream = await fetchVeniceChat(deps.fetchFn, upstreamKey, payload, {
+              ...(input.onDelta ? { onDelta: input.onDelta } : {}),
+              ...(input.signal ? { signal: input.signal } : {}),
+            });
             if (!upstream.ok) return { ok: false, upstreamStatus: upstream.status };
+            const observedTokens = upstream.observedOutputTokens ?? 0;
+            const fallbackCost =
+              upstream.aborted || observedTokens > 0
+                ? Math.max(
+                    estimate.inputCostMicroUsd,
+                    calculateActualChatCost(
+                      {
+                        model,
+                        promptTokens: estimate.inputTokens,
+                        completionTokens: observedTokens,
+                      },
+                      pricingMap,
+                    ).actualCostMicroUsd,
+                  )
+                : estimate.estimatedCostMicroUsd;
             const actual = computeActualCostMicroUsd(
               model,
               upstream.usage,
-              estimate.estimatedCostMicroUsd,
+              fallbackCost,
               pricingMap,
               input.userId,
             );
+            const missingExactUsage = actual.promptTokens === null || actual.completionTokens === null;
             return {
               ok: true,
               value: upstream,
@@ -545,6 +553,15 @@ export async function runLiteManagedInference(
               promptTokens: actual.promptTokens,
               completionTokens: actual.completionTokens,
               modelUsed: upstream.model,
+              ...(missingExactUsage
+                ? {
+                    usageMetadata: {
+                      pricingPolicy: MANAGED_VENICE_OBSERVED_OUTPUT_CAPTURE_POLICY,
+                      observedOutputTokens: observedTokens,
+                      ...(upstream.aborted ? { streamAborted: true } : {}),
+                    },
+                  }
+                : {}),
             };
           },
         };
@@ -552,6 +569,9 @@ export async function runLiteManagedInference(
     });
 
     if (walletRun.status === "ok") {
+      if (walletRun.value.aborted) {
+        return { ok: false, status: 502, body: { error: "managed_reply_failed" } };
+      }
       return {
         ok: true,
         status: 200,

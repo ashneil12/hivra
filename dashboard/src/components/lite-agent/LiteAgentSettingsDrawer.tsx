@@ -477,7 +477,7 @@ export function LiteAgentSettingsDrawer({
                 <div className={styles.switchCopy}>
                   <strong id="lite-instant-replies-label">Send replies all at once</strong>
                   <span id="lite-instant-replies-hint">
-                    Normally {agent.name} splits longer answers into a few short text bubbles with brief pauses, like texting. Turn this on to show the whole answer immediately.
+                    Normally {agent.name} pops in short bubbles as each thought finishes, like texting, and streams longer answers smoothly. Turn this on to stream every word immediately.
                   </span>
                 </div>
                 <button

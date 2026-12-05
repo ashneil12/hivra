@@ -230,6 +230,7 @@ export interface Message {
   actions?: MessageAction[];
   createdAt?: string;
   animate?: boolean;
+  initialVisibleCount?: number;
 }
 
 export type DrawerTab = "agent" | "apps" | "channels" | "checkins" | "credits";
@@ -400,6 +401,191 @@ export async function liteApi<T>(
     throw error;
   }
   return data as T;
+}
+
+function buildLiteApiError(data: Record<string, unknown> | null | undefined): Error & { code?: string; data?: unknown } {
+  const code = typeof data?.error === "string" ? data.error : "unknown";
+  const fallbackMessage =
+    typeof data?.error === "string" && data.error.includes(" ")
+      ? data.error
+      : "Something went wrong. Try again.";
+  const detailMessage =
+    code === "own_key_api_key_invalid" && typeof data?.detail === "string" && data.detail.trim()
+      ? data.detail.trim()
+      : null;
+  const error = new Error(detailMessage ?? ERRORS[code] ?? fallbackMessage) as Error & {
+    code?: string;
+    data?: unknown;
+  };
+  error.code = code;
+  error.data = data ?? {};
+  return error;
+}
+
+export interface LiteSendResponse {
+  reply: Message;
+  allowance: Allowance | null;
+  billing?: {
+    starterAllowance?: { claimed: boolean; remainingMicroUsd: number; remainingDailyMicroUsd?: number };
+    managedVeniceAvailableMicroUsd?: number;
+  };
+}
+
+export async function liteApiStream<T>(
+  path: string,
+  body: Record<string, unknown>,
+  handlers: {
+    onDelta?: (delta: string) => void;
+    onReset?: () => void;
+    onBubble?: (message: Message) => void;
+  },
+  options?: { signal?: AbortSignal },
+): Promise<T> {
+  const response = await fetch(`${API}${path}`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "text/event-stream",
+    },
+    body: JSON.stringify({ ...body, stream: true }),
+    cache: "no-store",
+    ...(options?.signal ? { signal: options.signal } : {}),
+  });
+
+  const contentType = (
+    typeof response.headers?.get === "function" ? (response.headers.get("content-type") ?? "") : ""
+  ).toLowerCase();
+  if (!response.ok || !contentType.includes("text/event-stream") || !response.body) {
+    const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+    if (!response.ok) throw buildLiteApiError(data);
+    return data as T;
+  }
+
+  const reader = response.body.getReader();
+  const decoder = typeof TextDecoder !== "undefined" ? new TextDecoder() : null;
+  let utf8Pending: number[] = [];
+  const decodeChunk = (value: Uint8Array | undefined, stream: boolean): string => {
+    if (decoder) return value ? decoder.decode(value, { stream }) : decoder.decode();
+    const bytes = value ? [...utf8Pending, ...Array.from(value)] : [...utf8Pending];
+    utf8Pending = [];
+    let out = "";
+    let i = 0;
+    while (i < bytes.length) {
+      const b0 = bytes[i];
+      if (b0 < 0x80) {
+        out += String.fromCharCode(b0);
+        i += 1;
+      } else if ((b0 & 0xe0) === 0xc0) {
+        if (i + 1 >= bytes.length) {
+          if (stream) utf8Pending = bytes.slice(i);
+          else out += "\uFFFD";
+          break;
+        }
+        out += String.fromCharCode(((b0 & 0x1f) << 6) | (bytes[i + 1] & 0x3f));
+        i += 2;
+      } else if ((b0 & 0xf0) === 0xe0) {
+        if (i + 2 >= bytes.length) {
+          if (stream) utf8Pending = bytes.slice(i);
+          else out += "\uFFFD";
+          break;
+        }
+        out += String.fromCharCode(((b0 & 0x0f) << 12) | ((bytes[i + 1] & 0x3f) << 6) | (bytes[i + 2] & 0x3f));
+        i += 3;
+      } else if ((b0 & 0xf8) === 0xf0) {
+        if (i + 3 >= bytes.length) {
+          if (stream) utf8Pending = bytes.slice(i);
+          else out += "\uFFFD";
+          break;
+        }
+        const cp =
+          ((b0 & 0x07) << 18) |
+          ((bytes[i + 1] & 0x3f) << 12) |
+          ((bytes[i + 2] & 0x3f) << 6) |
+          (bytes[i + 3] & 0x3f);
+        out += String.fromCodePoint(cp);
+        i += 4;
+      } else {
+        out += "\uFFFD";
+        i += 1;
+      }
+    }
+    return out;
+  };
+  let buffer = "";
+  let currentEvent = "message";
+  let dataLines: string[] = [];
+  let donePayload: T | null = null;
+  let streamError: (Error & { code?: string; data?: unknown }) | null = null;
+
+  const flushEvent = () => {
+    if (dataLines.length === 0) {
+      currentEvent = "message";
+      return;
+    }
+    const raw = dataLines.join("\n").trim();
+    const evt = currentEvent;
+    currentEvent = "message";
+    dataLines = [];
+    if (!raw) return;
+    let parsed: Record<string, unknown>;
+    try {
+      const json = JSON.parse(raw);
+      if (!json || typeof json !== "object" || Array.isArray(json)) return;
+      parsed = json as Record<string, unknown>;
+    } catch {
+      return;
+    }
+
+    if (evt === "delta") {
+      if (typeof parsed.delta === "string" && parsed.delta) {
+        handlers.onDelta?.(parsed.delta);
+      }
+    } else if (evt === "reset") {
+      handlers.onReset?.();
+    } else if (evt === "bubble") {
+      if (parsed.message && typeof parsed.message === "object") {
+        handlers.onBubble?.(parsed.message as Message);
+      }
+    } else if (evt === "done") {
+      donePayload = parsed as T;
+    } else if (evt === "error") {
+      streamError = buildLiteApiError(parsed);
+    }
+  };
+
+  const processLine = (rawLine: string) => {
+    const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+    if (line === "") flushEvent();
+    else if (line.startsWith("event:")) currentEvent = line.slice(6).trim() || "message";
+    else if (line.startsWith("data:")) dataLines.push(line.slice(5).trimStart());
+  };
+
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      buffer += decodeChunk(value, true);
+      let nl = buffer.indexOf("\n");
+      while (nl !== -1) {
+        processLine(buffer.slice(0, nl));
+        buffer = buffer.slice(nl + 1);
+        nl = buffer.indexOf("\n");
+      }
+    }
+    const tail = decodeChunk(undefined, false);
+    if (tail) buffer += tail;
+    if (buffer.length > 0) processLine(buffer);
+    flushEvent();
+  } finally {
+    reader.releaseLock();
+  }
+
+  if (streamError) throw streamError;
+  if (donePayload === null) {
+    throw buildLiteApiError({ error: "managed_reply_failed" });
+  }
+  return donePayload;
 }
 
 export function resolveByokApiError(

@@ -17,7 +17,7 @@ import {
   readOwnerByokVaultKey,
   upsertOwnerByokVaultKey,
 } from "@/lib/lite-agents/byok-providers";
-import { callLiteWorker, liteWorkerConfig } from "@/lib/lite-agents/client";
+import { callLiteWorker, callLiteWorkerStream, liteWorkerConfig } from "@/lib/lite-agents/client";
 import { validateProviderKeyShape } from "@/lib/provider-key-shape";
 import { ensureLiteCloudSandbox } from "@/lib/lite-agents/compute-bridge";
 import { listLiteComputeTargets } from "@/lib/lite-agents/compute-targets";
@@ -226,7 +226,65 @@ async function handle(request: Request, context: Context, method: "GET" | "POST"
     body = { ...(body as Record<string, unknown>), ...watchTierLimits };
   }
 
+  const wantsMessageStream =
+    legacyMessage &&
+    ((request.headers.get("accept") ?? "").toLowerCase().includes("text/event-stream") ||
+      (body !== null &&
+        typeof body === "object" &&
+        !Array.isArray(body) &&
+        (body as Record<string, unknown>).stream === true));
+
   try {
+    if (wantsMessageStream) {
+      const workerRes = await callLiteWorkerStream(
+        config,
+        userId,
+        method,
+        workerPath,
+        body,
+        request.signal,
+      );
+      const contentType = (
+        typeof workerRes.headers?.get === "function" ? (workerRes.headers.get("content-type") ?? "") : ""
+      ).toLowerCase();
+      if (workerRes.ok && contentType.includes("text/event-stream") && workerRes.body) {
+        return new Response(workerRes.body, {
+          status: workerRes.status,
+          headers: {
+            "content-type": "text/event-stream; charset=utf-8",
+            "cache-control": "no-store, no-transform",
+            "x-accel-buffering": "no",
+          },
+        });
+      }
+      let parsed: unknown = null;
+      let jsonOk = true;
+      try {
+        parsed = await workerRes.json();
+      } catch {
+        jsonOk = false;
+        parsed = { error: "bad_worker_response" };
+      }
+      const responseStatus = workerRes.ok && !jsonOk ? 502 : workerRes.status;
+      if (responseStatus >= 500) {
+        log.warn("lite agent worker stream error", {
+          source: "lite_agent_proxy",
+          route: `/api/lite-agents${workerPath.slice(3).replace(/[0-9a-f-]{36}/g, ":id")}`,
+          method,
+          userId,
+          status: responseStatus,
+          failureType:
+            typeof (parsed as { error?: unknown })?.error === "string"
+              ? (parsed as { error: string }).error
+              : "worker_error",
+        });
+      }
+      return NextResponse.json(parsed, {
+        status: responseStatus,
+        headers: { "cache-control": "no-store" },
+      });
+    }
+
     const result = await callLiteWorker(config, userId, method, workerPath, body);
     if (result.status >= 500) {
       log.warn("lite agent worker error", {
@@ -325,6 +383,9 @@ async function handle(request: Request, context: Context, method: "GET" | "POST"
 
     return NextResponse.json(responseBody, { status: result.status, headers: { "cache-control": "no-store" } });
   } catch (error) {
+    if (request.signal.aborted) {
+      return new NextResponse(null, { status: 499 });
+    }
     log.error("lite agent worker unreachable", error, {
       source: "lite_agent_proxy",
       method,

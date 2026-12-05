@@ -2,6 +2,7 @@ import { GET, PATCH, POST } from "../route";
 
 const mockAuth = jest.fn();
 const mockCallLiteWorker = jest.fn();
+const mockCallLiteWorkerStream = jest.fn();
 const mockResolveEntitlement = jest.fn();
 const mockRateLimit = jest.fn();
 const mockReadOwnerByokVaultKey = jest.fn();
@@ -31,6 +32,7 @@ jest.mock("@/lib/lite-agents/byok-providers", () => {
 jest.mock("@/lib/lite-agents/client", () => ({
   liteWorkerConfig: () => ({ url: "https://worker.example.test", secret: "s".repeat(40) }),
   callLiteWorker: (...args: unknown[]) => mockCallLiteWorker(...args),
+  callLiteWorkerStream: (...args: unknown[]) => mockCallLiteWorkerStream(...args),
 }));
 
 jest.mock("@/lib/lite-agents/entitlement", () => ({
@@ -244,5 +246,40 @@ describe("lite-agents proxy route tier limit enforcement", () => {
     const forwarded = mockCallLiteWorker.mock.calls[0][4];
     expect(forwarded.ownKey.saveToVault).toBeUndefined();
     expect(forwarded.ownKey.vaultKeyId).toBe("00000000-0000-4000-8000-000000000077");
+  });
+
+  it("pipes Worker text/event-stream directly through on streaming /messages requests", async () => {
+    mockAuth.mockResolvedValue({ userId: "user_test_1" });
+    mockRateLimit.mockReturnValue(null);
+    mockResolveEntitlement.mockResolvedValue({ allowed: true, tier: "free", maxAgents: 1, dailyCronQuota: 3 });
+
+    const encoder = new TextEncoder();
+    const workerStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('event: delta\ndata: {"delta":"Hi!"}\n\n'));
+        controller.enqueue(encoder.encode('event: done\ndata: {"reply":{"id":1,"role":"assistant","content":"Hi!","bubbles":["Hi!"]}}\n\n'));
+        controller.close();
+      },
+    });
+    mockCallLiteWorkerStream.mockResolvedValue(
+      new Response(workerStream, {
+        status: 200,
+        headers: { "content-type": "text/event-stream; charset=utf-8" },
+      }),
+    );
+
+    const req = new Request("https://canary.hermesos.cloud/api/lite-agents/agents/a1/sessions/s1/messages", {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "text/event-stream" },
+      body: JSON.stringify({ content: "Hello", stream: true }),
+    });
+    const res = await POST(req, { params: Promise.resolve({ path: ["agents", AGENT, "sessions", "s1", "messages"] }) });
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("text/event-stream");
+    expect(res.headers.get("x-accel-buffering")).toBe("no");
+    const body = await res.text();
+    expect(body).toContain('event: delta\ndata: {"delta":"Hi!"}');
+    expect(mockCallLiteWorker).not.toHaveBeenCalled();
   });
 });

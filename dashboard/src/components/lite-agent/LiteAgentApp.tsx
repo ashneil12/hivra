@@ -44,13 +44,14 @@ import {
   ImageLightboxModal,
 } from "./LiteAgentModals";
 import { LiteAgentOnboarding } from "./LiteAgentOnboarding";
+import { computeStreamCommitProps } from "@/lib/lite-agents/bubbles";
 import {
   ActiveTasksBanner,
   AllowanceLine,
   BubbleGroup,
   FirstWinCard,
+  LiveStreamingSection,
   PendingAttachmentsStrip,
-  TypingBubble,
 } from "./LiteAgentMessageActions";
 import { LiteAgentRail } from "./LiteAgentRail";
 import dynamic from "next/dynamic";
@@ -77,6 +78,7 @@ import {
   saveRailPreference,
   type LiteAgentVisualPrefs,
 } from "./bubble-theme";
+import { useLiteAgentStream } from "./useLiteAgentStream";
 import { useLiteAgentTasks } from "./useLiteAgentTasks";
 import { useLiteAgentWatches } from "./useLiteAgentWatches";
 import {
@@ -86,6 +88,7 @@ import {
   type Allowance,
   type DrawerTab,
   type EnsureSandboxResponse,
+  type LiteSendResponse,
   type Me,
   type Message,
   type MessageAttachment,
@@ -149,6 +152,10 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
   const composerEpochRef = useRef(0);
   const draftRef = useRef("");
   const pendingAttachmentsRef = useRef<MessageAttachment[]>([]);
+  const streamCtl = useLiteAgentStream();
+  const { abortStream, abortIfContextChanged } = streamCtl;
+  const prefsRef = useRef(prefs);
+  prefsRef.current = prefs;
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const {
     setTranscriptNode,
@@ -305,10 +312,14 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
 
   useEffect(() => {
     const timer = setTimeout(() => void load(), 0);
-    return () => clearTimeout(timer);
-  }, [load]);
+    return () => {
+      clearTimeout(timer);
+      abortStream(false);
+    };
+  }, [load, abortStream]);
 
   useEffect(() => {
+    abortIfContextChanged(agentId, sessionId);
     if (!agentId || !sessionId) {
       setMessages([]);
       setLoadingMessages(false);
@@ -336,7 +347,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
     return () => {
       cancelled = true;
     };
-  }, [agentId, sessionId, sessionFetchTick, scrollToEnd]);
+  }, [agentId, sessionId, sessionFetchTick, scrollToEnd, abortIfContextChanged]);
 
   useEffect(() => {
     scrollToEnd();
@@ -736,6 +747,8 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
     const attachmentsToSend = canAttach ? (overrideAttachments ?? pendingAttachments) : [];
     if ((!content && attachmentsToSend.length === 0) || sending || !canSend) return null;
     const startAgentId = agent.id;
+    const mySendSeq = streamCtl.nextSendSeq();
+    let turnHadLiveBubble = false;
     setChatError(null);
     setSending(true);
     let target = sessionId;
@@ -774,27 +787,42 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
             content,
             ...(attachmentsToSend.length > 0 ? { attachments: attachmentsToSend } : {}),
           };
-      const result = await liteApi<{
-        reply: Message;
-        allowance: Allowance | null;
-        billing?: {
-          starterAllowance?: { claimed: boolean; remainingMicroUsd: number; remainingDailyMicroUsd?: number };
-          managedVeniceAvailableMicroUsd?: number;
-        };
-      }>("POST", `/agents/${startAgentId}/sessions/${target}/${path}`, payload);
+      const isSameSession = () =>
+        activeContextRef.current.agentId === startAgentId && activeContextRef.current.sessionId === target;
+      const result =
+        path === "messages"
+          ? await streamCtl.streamMessage({
+              agentId: startAgentId,
+              sessionId: target,
+              seq: mySendSeq,
+              payload,
+              isActive: isSameSession,
+              onDeltaScroll: () => scrollToEnd({ instant: true }),
+              onLiveBubble: (liveBubble) => {
+                turnHadLiveBubble = true;
+                setMessages((list) =>
+                  list.some((m) => String(m.id) === String(liveBubble.id)) ? list : [...list, { ...liveBubble, animate: true }],
+                );
+                scrollToEndIfPinned();
+              },
+            })
+          : await liteApi<LiteSendResponse>("POST", `/agents/${startAgentId}/sessions/${target}/${path}`, payload);
       if (managed) managedAttempt.current = null;
       if (result.allowance) setAllowance(result.allowance);
       if (result.billing) handleBilling(result.billing);
-      const stillOnSession =
-        activeContextRef.current.agentId === startAgentId && activeContextRef.current.sessionId === target;
-      if (stillOnSession) {
+      if (isSameSession()) {
         localNewSessionsRef.current.delete(target);
+        const finalCount =
+          result.reply.bubbles && result.reply.bubbles.length > 0 ? result.reply.bubbles.length : 1;
+        const commitProps = computeStreamCommitProps(
+          streamCtl.consumeLiveRaw(),
+          finalCount,
+          prefsRef.current.instantReplies,
+        );
         setMessages((list) => {
           const updated = list.map((m) => (m.id === pendingId ? { ...m, id: `sent-${Date.now()}` } : m));
-          if (updated.some((m) => String(m.id) === String(result.reply.id))) {
-            return updated;
-          }
-          return [...updated, { ...result.reply, animate: true }];
+          if (updated.some((m) => String(m.id) === String(result.reply.id))) return updated;
+          return [...updated, { ...result.reply, ...commitProps }];
         });
       }
       if (activeContextRef.current.agentId === startAgentId) {
@@ -812,6 +840,21 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
       }
       return result.reply;
     } catch (e) {
+      streamCtl.clearIfCurrent(mySendSeq);
+      const stillOnSession =
+        activeContextRef.current.agentId === startAgentId && activeContextRef.current.sessionId === target;
+      const rollbackPending = () => {
+        if (!stillOnSession || turnHadLiveBubble) return;
+        setMessages((list) => list.filter((m) => m.id !== pendingId));
+        if (!draftRef.current) setDraft(content);
+        if (!overrideAttachments && attachmentsToSend.length > 0 && pendingAttachmentsRef.current.length === 0) {
+          setPendingAttachments(attachmentsToSend);
+        }
+      };
+      if (e instanceof Error && e.name === "AbortError") {
+        rollbackPending();
+        return null;
+      }
       const err = e as Error & {
         code?: string;
         data?: {
@@ -819,27 +862,21 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
           starterAllowance?: { claimed: boolean; remainingMicroUsd: number; remainingDailyMicroUsd?: number };
         };
       };
-      const stillOnSession =
-        activeContextRef.current.agentId === startAgentId && activeContextRef.current.sessionId === target;
       if (err.code === "managed_credits_required" || err.code === "managed_request_already_used") {
         managedAttempt.current = null;
       }
       if (err.code === "managed_request_already_used" && target && stillOnSession) {
         const history = await liteApi<{ messages: Message[] }>("GET", `/agents/${startAgentId}/sessions/${target}`).catch(() => null);
         if (history && activeContextRef.current.sessionId === target) setMessages(history.messages);
-      } else if (stillOnSession) {
-        setMessages((list) => list.filter((m) => m.id !== pendingId));
-        if (!draftRef.current) setDraft(content);
-        if (!overrideAttachments && attachmentsToSend.length > 0 && pendingAttachmentsRef.current.length === 0) {
-          setPendingAttachments(attachmentsToSend);
-        }
+      } else {
+        rollbackPending();
       }
       if (err.data?.allowance) setAllowance(err.data.allowance);
       if (err.data?.starterAllowance) handleBilling({ starterAllowance: err.data.starterAllowance });
       if (stillOnSession) setChatError(err.message);
       return null;
     } finally {
-      setSending(false);
+      if (streamCtl.isCurrentSend(mySendSeq)) setSending(false);
     }
   };
 
@@ -1348,7 +1385,13 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
               );
             })}
 
-              {sending && <TypingBubble agentName={agent.name} />}
+              <LiveStreamingSection
+                sending={sending}
+                streamingRaw={streamCtl.streamingRaw}
+                instantReplies={prefs.instantReplies}
+                agentName={agent.name}
+                lastWasAssistant={messages[messages.length - 1]?.role === "assistant"}
+              />
             </div>
           </div>
 
