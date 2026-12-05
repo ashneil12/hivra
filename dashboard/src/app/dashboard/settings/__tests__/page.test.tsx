@@ -257,7 +257,11 @@ describe("SettingsPage", () => {
     render(<SettingsPage />);
 
     // Same unnumbered headings as hosted, minus billing: nothing renumbers.
-    expect(groupHeadings()).toEqual(HOSTED_GROUPS.filter((name) => name !== "Plan and billing"));
+    expect(groupHeadings()).toEqual([
+      ...HOSTED_GROUPS.filter((name) => name !== "Plan and billing" && name !== "Reset this browser"),
+      "Self-host diagnostics",
+      "Reset this browser",
+    ]);
     expect(screen.queryByRole("link", { name: "Billing" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /wallet/i })).not.toBeInTheDocument();
     // The account row keeps a way to sign out (asserted in detail below).

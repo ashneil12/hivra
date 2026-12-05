@@ -50,6 +50,7 @@ const NOT_A_NEW_TOKEN_ACTION: Record<string, string> = {
   "mobile/push-tokens": "A push notification device token, not a crypto token.",
   "agent-network/brain/token": "Exchanges an Ed25519 challenge signature for a short-lived shared-memory gateway bearer token, not a crypto token.",
   "infrastructure/lan-hosts/claim-token": "Issues a short-lived single-use HTTPS pairing credential for a spare-laptop Host Node, not a crypto token.",
+  "oauth/token": "OAuth 2.1 PKCE bearer token exchange for remote MCP clients, not a crypto token.",
 };
 
 function routeDirectories(dir: string = API, found: string[] = []): string[] {

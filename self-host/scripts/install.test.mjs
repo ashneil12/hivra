@@ -79,3 +79,50 @@ test("docker-compose.yml runs one-shot migrate before postgrest and hivra", () =
 test("install.sh passes bash syntax check", () => {
   execFileSync("bash", ["-n", INSTALL_SCRIPT], { stdio: "pipe" });
 });
+
+test("install.sh --check emits read-only key=value host facts without mutating disk", () => {
+  const stdout = execFileSync("bash", [INSTALL_SCRIPT, "--check", "--dir", "/tmp/hivra-check-nonexistent"], {
+    encoding: "utf8",
+  });
+  assert.match(stdout, /^os=.+$/m);
+  assert.match(stdout, /^arch=.+$/m);
+  assert.match(stdout, /^cpus=\d+$/m);
+  assert.match(stdout, /^memory_mb=\d+$/m);
+  assert.match(stdout, /^disk_free_mb=\d+$/m);
+  assert.match(stdout, /^docker=(yes|no)$/m);
+  assert.match(stdout, /^installed=no$/m);
+});
+
+test("hivra-panel help prints Day-2 commands cleanly", () => {
+  const panelCli = path.join(SELF_HOST_DIR, "hivra-panel");
+  const stdout = execFileSync("bash", [panelCli, "help"], { encoding: "utf8" });
+  assert.ok(stdout.includes("hivra-panel backup"));
+  assert.ok(stdout.includes("hivra-panel upgrade"));
+  assert.ok(stdout.includes("hivra-panel setup-code"));
+  assert.ok(stdout.includes("hivra-panel domain"));
+});
+
+test("setup-code.mjs CLI supports ensure, show, verify, and clear with 0600 permissions", async () => {
+  const { mkdtempSync, rmSync, statSync } = await import("node:fs");
+  const os = await import("node:os");
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), "hivra-cli-setup-code-"));
+  const script = path.join(SELF_HOST_DIR, "scripts", "setup-code.mjs");
+  const env = {
+    ...process.env,
+    HIVRA_DATA_DIR: tmpDir,
+    ENCRYPTION_KEY: "hivra-test-key-for-setup-code-cli-64-characters-long-value-1234",
+  };
+  try {
+    const code = execFileSync("node", [script, "ensure"], { encoding: "utf8", env }).trim();
+    assert.match(code, /^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+    assert.equal(statSync(path.join(tmpDir, "install", "setup-code.json")).mode & 0o777, 0o600);
+    const shown = execFileSync("node", [script, "show"], { encoding: "utf8", env }).trim();
+    assert.equal(shown, code);
+    const verified = execFileSync("node", [script, "verify", code], { encoding: "utf8", env }).trim();
+    assert.equal(verified, "valid");
+    execFileSync("node", [script, "clear"], { encoding: "utf8", env });
+    assert.throws(() => execFileSync("node", [script, "show"], { stdio: "pipe", env }));
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

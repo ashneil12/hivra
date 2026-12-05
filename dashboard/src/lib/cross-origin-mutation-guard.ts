@@ -38,7 +38,14 @@ const ALLOWED_FETCH_SITES = new Set(["same-origin", "none"]);
 const EXEMPT_PREFIXES = ["/api/webhooks/"];
 // The CSP report sink is public and cookie-less by design; browsers post
 // violation reports to it on the document's behalf.
-const EXEMPT_PATHS = new Set(["/api/csp/report"]);
+const EXEMPT_PATHS = new Set([
+  "/api/csp/report",
+  "/api/mcp/install",
+  "/api/mcp/hub",
+  "/api/oauth/register",
+  "/api/oauth/token",
+  "/api/oauth/revoke",
+]);
 
 export type CrossOriginMutationRefusal = {
   reason: "fetch_site" | "origin";

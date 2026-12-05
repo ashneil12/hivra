@@ -403,7 +403,11 @@ test('every third-party GitHub Action is pinned to an immutable commit', () => {
     'actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a',
   ], 'the Canary UI explorer workflow only uses reviewed checkout, setup-node, and upload-artifact actions');
   // 56: Dashboard CI splits jest into jest-unit and jest-integration (adding one checkout, one setup-node, and two pinned actions/cache steps for .jest-cache).
-  assert.equal(actionCount, 56, 'review the complete workflow action inventory when it changes');
+  // 57: pr-ready.yml adds one pinned actions/checkout (uses preinstalled gh CLI, no extra action).
+  assert.deepEqual(workflowActionReferences(read('.github/workflows/pr-ready.yml'), 'pr-ready.yml'), [
+    'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
+  ], 'the PR governance workflow only uses the reviewed checkout action');
+  assert.equal(actionCount, 57, 'review the complete workflow action inventory when it changes');
 });
 
 test('workflow action inventory fails closed on alternate uses-key forms', () => {

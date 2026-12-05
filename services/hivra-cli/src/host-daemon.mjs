@@ -6,6 +6,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 
+import { createCapabilityBroker } from "./capability-broker.mjs";
 import { loadOrCreateHostIdentity, stripTrailingSlashes, updateHostIdentity } from "./config.mjs";
 import { HostJobManager } from "./job-manager.mjs";
 import { listListeningServices } from "./local-runtimes.mjs";
@@ -570,6 +571,16 @@ export async function startHostDaemon({
         : { path: String(rawPayload || "").trim() };
       const requestedPath = String(payload?.path || "").trim();
       if (!requestedPath) throw new Error("File path is required.");
+      const broker = createCapabilityBroker({
+        allowedRoots: hostSettings.workspaceRoot ? [hostSettings.workspaceRoot] : [],
+      });
+      const candidatePath = hostSettings.workspaceRoot && !path.isAbsolute(requestedPath)
+        ? path.join(hostSettings.workspaceRoot, requestedPath)
+        : requestedPath;
+      const brokerDecision = broker.checkPath(candidatePath);
+      if (!brokerDecision.allowed) {
+        throw new Error(brokerDecision.reason || "File access denied by host capability policy.");
+      }
       const resolvedPath = assertWithinWorkspace(hostSettings.workspaceRoot || "", requestedPath);
       const st = statSync(resolvedPath);
       if (!st.isFile()) throw new Error("Target path is not a regular file.");
@@ -609,6 +620,16 @@ export async function startHostDaemon({
       const buf = Buffer.from(contentBase64, "base64");
       if (buf.length > MAX_HOST_FILE_BYTES) {
         throw new Error(`File size (${buf.length} bytes) exceeds 256 KB transfer limit.`);
+      }
+      const broker = createCapabilityBroker({
+        allowedRoots: hostSettings.workspaceRoot ? [hostSettings.workspaceRoot] : [],
+      });
+      const candidatePath = hostSettings.workspaceRoot && !path.isAbsolute(requestedPath)
+        ? path.join(hostSettings.workspaceRoot, requestedPath)
+        : requestedPath;
+      const brokerDecision = broker.checkPath(candidatePath);
+      if (!brokerDecision.allowed) {
+        throw new Error(brokerDecision.reason || "File access denied by host capability policy.");
       }
       const resolvedPath = assertWithinWorkspace(hostSettings.workspaceRoot || "", requestedPath);
       mkdirSync(path.dirname(resolvedPath), { recursive: true });
@@ -1182,4 +1203,34 @@ export async function startHostDaemon({
       }
     },
   };
+}
+
+export function parseTelemetryMarkersFromStdout(stdout) {
+  const summary = { summary: null, steps: [], prUrl: null, costUsd: null, errors: [] };
+  let found = false;
+  for (const raw of String(stdout || "").split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line.startsWith("::hivra-")) continue;
+    if (line.startsWith("::hivra-summary::")) {
+      summary.summary = line.slice("::hivra-summary::".length).trim().slice(0, 2000) || null;
+      found = true;
+    } else if (line.startsWith("::hivra-step::")) {
+      const step = line.slice("::hivra-step::".length).trim().slice(0, 300);
+      if (step && summary.steps.length < 100) summary.steps.push(step);
+      found = true;
+    } else if (line.startsWith("::hivra-pr::")) {
+      const url = line.slice("::hivra-pr::".length).trim();
+      if (/^https:\/\//.test(url)) summary.prUrl = url.slice(0, 500);
+      found = true;
+    } else if (line.startsWith("::hivra-cost::")) {
+      const val = Number.parseFloat(line.slice("::hivra-cost::".length).trim());
+      if (Number.isFinite(val) && val >= 0) summary.costUsd = val;
+      found = true;
+    } else if (line.startsWith("::hivra-error::")) {
+      const err = line.slice("::hivra-error::".length).trim().slice(0, 500);
+      if (err && summary.errors.length < 50) summary.errors.push(err);
+      found = true;
+    }
+  }
+  return found ? summary : null;
 }

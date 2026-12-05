@@ -310,6 +310,25 @@ export default function SettingsPage() {
       note: hub.motionNote,
     },
     { id: 'apps', heading: hub.groups.apps, content: <LinkRows items={appRows} /> },
+    ...(selfHosted ? [{
+      id: 'self-host-diagnostics',
+      heading: 'Self-host diagnostics',
+      content: (
+        <div className={styles.panel}>
+          <ControlRow
+            id="support-bundle"
+            icon={Download}
+            title="Support bundle"
+            description="Download a redacted ZIP of panel versions, health checks, and recent logs for troubleshooting."
+          >
+            <a href="/api/self-host/support-bundle" download className={styles.resetButton}>
+              <Download size={14} aria-hidden="true" />
+              Download ZIP
+            </a>
+          </ControlRow>
+        </div>
+      ),
+    }] : []),
     {
       id: 'reset',
       heading: hub.groups.reset,
