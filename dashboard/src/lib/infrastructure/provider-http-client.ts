@@ -1,4 +1,4 @@
-import { createHmac } from "node:crypto";
+import { scryptSync } from "node:crypto";
 import { checkOutboundUrlSafety } from "@/lib/url-safety";
 
 export type ProviderErrorCode =
@@ -41,9 +41,7 @@ export function stripTrailingSlashesLinear(raw: string): string {
 }
 
 export function fingerprintProviderCredential(provider: string, secret: string): string {
-  return createHmac("sha256", `${provider.trim().toLowerCase()}:v1`)
-    .update(secret.trim(), "utf8")
-    .digest("hex");
+  return scryptSync(secret.trim(), `${provider.trim().toLowerCase()}:v1`, 32).toString("hex");
 }
 
 export interface ProviderHttpClientOptions {
