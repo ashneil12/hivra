@@ -178,6 +178,8 @@ export interface ValidateResourcesInput {
    * left out, so the launch may exceed the plan by exactly those instances.
    */
   excludeInstanceIds?: string[];
+  /** Server-side 1:1 replacement allowance for moving an existing Hermes instance without net compute growth. */
+  replaceAllowance?: { cpu: number; ram: number };
   /** Slot-only agents (Aeon): skip the pool + per-agent-cap checks. */
   poolExempt?: boolean;
   /** Per-agent launch/resize floor (CPU cores / GB). Defaults to BASE_FLOOR + browser surcharge. */
@@ -303,7 +305,12 @@ async function validateAgentResourcesForPlan(params: ValidateResourcesInput): Pr
   // from the shared pool, so the remaining-pool and per-agent-cap gates don't
   // apply — only plan access, browser-on-free, and the slot limit do.
   if (!params.poolExempt) {
-    if (params.cpu > remainingCpu || params.ram > remainingRamGb) {
+    const withinReplaceAllowance = Boolean(
+      params.replaceAllowance
+      && params.cpu <= params.replaceAllowance.cpu
+      && params.ram <= params.replaceAllowance.ram,
+    );
+    if (!withinReplaceAllowance && (params.cpu > remainingCpu || params.ram > remainingRamGb)) {
       log.warn("hivra resource gate: request exceeds remaining pool", denialDetail);
       return {
         ok: false,
