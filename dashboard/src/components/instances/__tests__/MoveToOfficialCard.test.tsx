@@ -41,35 +41,29 @@ describe("MoveToOfficialCard", () => {
     expect(screen.queryByTestId("move-card")).toBeNull();
   });
 
-  it("says when the move is planned, with no button", async () => {
+  it("renders nothing when a move is scheduled but not started yet", async () => {
     const at = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
-    const when = new Date(at).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
     const fetchMock = mockFetch(() => get(null, true, null, at));
     await renderCard();
     expect(screen.queryByText("old cards")).toBeNull();
-    expect(screen.getByText(`Moving to the official Hermes on ${when}`)).toBeInTheDocument();
-    expect(screen.getByTestId("move-card")).toHaveAttribute("data-state", "scheduled");
-    expect(screen.getByText(/offline for about 15 minutes/)).toBeInTheDocument();
-    expect(screen.queryByText(/email you the day before/)).toBeNull();
-    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.queryByTestId("move-card")).toBeNull();
+    expect(screen.queryByText(/Moving to the official Hermes/)).toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it("goes back to soon, without promising another email, once the planned time has passed", async () => {
+  it("renders nothing when waiting to move with a past scheduled time", async () => {
     mockFetch(() => get(null, true, null, new Date(Date.now() - 60 * 60 * 1000).toISOString()));
     await renderCard();
-    expect(screen.getByText("Moving to the official Hermes soon")).toBeInTheDocument();
-    expect(screen.getByTestId("move-card")).toHaveAttribute("data-state", "soon");
-    expect(screen.queryByText(/email you the day before/)).toBeNull();
+    expect(screen.queryByText("old cards")).toBeNull();
+    expect(screen.queryByTestId("move-card")).toBeNull();
   });
 
-  it("says it is coming soon and promises an email when not scheduled yet", async () => {
+  it("renders nothing when offered and not scheduled yet", async () => {
     mockFetch(() => get(null));
     await renderCard();
-    expect(screen.getByText("Moving to the official Hermes soon")).toBeInTheDocument();
-    expect(screen.getByTestId("move-card")).toHaveAttribute("data-state", "soon");
-    expect(screen.getByText(/We'll email you the day before\./)).toBeInTheDocument();
-    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.queryByText("old cards")).toBeNull();
+    expect(screen.queryByTestId("move-card")).toBeNull();
+    expect(screen.queryByText(/Moving to the official Hermes/)).toBeNull();
   });
 
   it("ticks steps as the real state advances and shows the message", async () => {
@@ -123,11 +117,11 @@ describe("MoveToOfficialCard", () => {
     expect(screen.getByText(/Your data is safe/)).toBeInTheDocument();
   });
 
-  it("shows the planned move again after an undo", async () => {
+  it("renders nothing after an undo while no new move is running", async () => {
     mockFetch(() => get(mv("undone")));
     await renderCard();
-    expect(screen.getByText("Moving to the official Hermes soon")).toBeInTheDocument();
-    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.queryByTestId("move-card")).toBeNull();
+    expect(screen.queryByText("old cards")).toBeNull();
   });
 
   it("redirects at once when the agent already moved", async () => {
