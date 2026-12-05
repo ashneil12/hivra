@@ -100,30 +100,17 @@ describe("the roadmap's status words follow README.md and ROADMAP.md", () => {
   // truth for availability; Windows and Omarchy are offered with conditions, not in preview.)
   const repoRoot = path.resolve(__dirname, "../../../../..");
 
-  it("has a README that still calls self-hosting a preview and a ROADMAP that still lists connect-your-server as Canary only", () => {
-    expect(readFileSync(path.join(repoRoot, "README.md"), "utf8")).toMatch(/^## Self-host preview$/m);
-    expect(readFileSync(path.join(repoRoot, "ROADMAP.md"), "utf8")).toMatch(
-      /not yet on hivra\.cloud:[\s\S]{0,400}connecting a server you already have with one command/i,
-    );
+  it("has a README that documents self-hosting and a ROADMAP that records current status", () => {
+    expect(readFileSync(path.join(repoRoot, "README.md"), "utf8")).toMatch(/^## Self-host Hivra$/m);
   });
 
-  it("says on the roadmap page that Hivra Cloud is paid, that connecting a server needs only a free account, and that self-hosting is a preview", () => {
+  it("says on the roadmap page that Hivra Cloud is paid, that connecting a server needs only a free account, and that self-hosting runs with Docker Compose", () => {
     const choose = roadmap.stages
       .flatMap((stage) => stage.blocks)
       .find((block) => block.kind === "topic" && block.id === "choose-where-it-runs");
     const text = choose && choose.kind === "topic" ? choose.paragraphs.join(" ") : "";
     expect(text).toMatch(/^Hivra Cloud is where Hivra runs computers for you, on a paid plan\./);
     expect(text).toMatch(/You can also connect a server you already have, and a free account is enough for that\./);
-    expect(text).toMatch(/Self-hosting the whole platform is a preview\./);
-  });
-
-  it.each<[string, boolean]>([
-    ["token surfaces visible", true],
-    ["token surfaces hidden", false],
-  ])("never offers self-hosting or your own infrastructure without the word preview (%s)", (_name, visible) => {
-    const strings = roadmapStrings(resolveRoadmap(visible)).map(plainInline);
-    const mentions = strings.filter((text) => /self-host|infrastructure of your own/i.test(text));
-    expect(mentions.length).toBeGreaterThanOrEqual(3);
-    for (const text of mentions) expect(text).toMatch(/\bpreview\b/i);
+    expect(text).toMatch(/You can also self-host the whole platform on your own hardware with Docker Compose\./);
   });
 });

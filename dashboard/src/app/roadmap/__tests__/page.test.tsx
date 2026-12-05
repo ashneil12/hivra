@@ -115,11 +115,11 @@ describe("/roadmap with the token surfaces visible", () => {
     expect(text).toContain("A feature belongs in the 'available' category only when people can actually use it.");
   });
 
-  it("says Hivra Cloud is paid, that a free account is enough to connect a server you already have, and that self-hosting is a preview", async () => {
+  it("says Hivra Cloud is paid, that a free account is enough to connect a server you already have, and that self-hosting runs with Docker Compose", async () => {
     const { container } = await renderPage();
     const topic = container.querySelector('[data-topic="choose-where-it-runs"]');
     expect(topic?.textContent).toContain(
-      "Hivra Cloud is where Hivra runs computers for you, on a paid plan. You can also connect a server you already have, and a free account is enough for that. Self-hosting the whole platform is a preview. Self-hosting does not require a Hivra account or a token.",
+      "Hivra Cloud is where Hivra runs computers for you, on a paid plan. You can also connect a server you already have, and a free account is enough for that. You can also self-host the whole platform on your own hardware with Docker Compose. Self-hosting does not require a Hivra account or a token.",
     );
     // The topic sits under "Available today", so it does not use the word for the preview it still has.
     expect(topic?.textContent).not.toMatch(/\bavailable\b/i);
@@ -192,6 +192,6 @@ describe("/roadmap with the token surfaces off", () => {
     const { main } = await renderPage();
     expect(main.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent)).toEqual([...STAGE_HEADINGS, ...NOTE_HEADINGS]);
     expect(main.getAllByRole("heading", { level: 3 })).toHaveLength(8);
-    expect(screen.getByText("Hivra Cloud has ordinary subscription pricing. Neither using a card nor trying the self-host preview requires you to participate in a token.")).toBeInTheDocument();
+    expect(screen.getByText("Hivra Cloud has ordinary subscription pricing. Neither using a card nor self-hosting Hivra requires you to participate in a token.")).toBeInTheDocument();
   });
 });

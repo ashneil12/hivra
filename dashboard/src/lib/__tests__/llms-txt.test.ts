@@ -108,7 +108,7 @@ describe("buildLlmsTxt", () => {
     expect(txt).toContain("Hivra-run computers require a paid plan unless you're admitted through gated, capacity-limited token-holder access for supported computers.");
     expect(txt).toContain(`[Agent catalog](${SITE}/agents)`);
     expect(txt).toContain("DeepSeek Harness runs only on Hivra Cloud with a paid plan and a host on provisioner release 2026.11.10.5 or later.");
-    expect(txt).toContain("OpenBot and Nuphos are previews, off by default.");
+    expect(txt).toContain("OpenBot and Nuphos are available on Hivra Cloud");
     expect(txt.split(rule)).toHaveLength(2);
     expect(txt).not.toMatch(/\bneed a paid (?:size|plan)\b/i);
     expect(txt).not.toMatch(/OpenClaw and Agent Zero need/);
@@ -268,7 +268,7 @@ describe("buildLlmsTxt for a viewer the token geo-policy blocks", () => {
     for (const section of llmsTxtSections("dormant", { restricted: true })) {
       expect(txt).toContain(`## ${section.heading}`);
     }
-    expect(txt).toContain("self-host the platform on your own server, with no Hivra account.");
+    expect(txt).toContain("self-host the platform on your own server with Docker Compose, with no Hivra account.");
     expect(txt).not.toMatch(/[–—]/);
     expect(txt.endsWith("\n")).toBe(true);
     expect(txt.endsWith("\n\n")).toBe(false);

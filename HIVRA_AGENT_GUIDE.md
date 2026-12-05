@@ -30,7 +30,7 @@ When a user says *"help me set up Hivra"* or *"what can Hivra do?"*, ask **at mo
 | --- | --- | --- |
 | **Connect their local coding agents + Shared Memory + Agent Mesh** | Install CLI & run unified setup (or 1-click **Install CLI** in Hivra Desktop) | `hivra login && hivra setup --accept-memory-consent` |
 | **Launch an always-on cloud AI agent** (Hermes, Claude Code, Codex, OpenClaw, Agent Zero, Aeon, DeepSeek Harness) | Follow `/setup.md` or open Launch | `https://hivra.cloud/setup.md` or `https://hivra.cloud/dashboard/launch` |
-| **Self-host the Hivra control plane on their own machine / VPS** (single-operator preview, ~350 MB RAM, Docker Compose v2) | Run 1-command Docker installer | `curl -fsSL https://raw.githubusercontent.com/ashneil12/hivra/main/self-host/install.sh \| bash -s -- --yes --json` |
+| **Self-host the Hivra control plane on their own machine / VPS** (single-operator Docker Compose stack, ~350 MB RAM) | Run 1-command Docker installer | `curl -fsSL https://raw.githubusercontent.com/ashneil12/hivra/main/self-host/install.sh \| bash -s -- --yes --json` |
 | **Use their own hardware** (Proxmox VE, Hetzner, Ubuntu server, or spare laptop) | Connect server or enable Host Mode | Proxmox/Hetzner in **Infrastructure**, or `hivra host enable --lid-closed` on a spare laptop |
 | **Bring a cloud or third-party bot** (Grok Bot, Devin, Manus, OpenHands, custom) into their mesh | Generate a ready-to-paste join prompt | `hivra peer invite grok-bot` (or **Copy Join Prompt** in Hivra Desktop) |
 
@@ -55,8 +55,8 @@ Hivra Cloud requires a paid plan (or gated, capacity-limited holder admission wh
 | **Agent Zero** | Available | Hivra Cloud or connected Proxmox VE | Runs in its own isolated computer. |
 | **Aeon** | Available | Hivra Cloud or connected Proxmox VE | Runs in its own isolated computer. |
 | **DeepSeek Harness** | Available (alpha) | Hivra Cloud only (paid plan) | DeepSeek's upstream coding agent (pinned alpha release), runs on Hivra credits or user's Venice key. |
-| **OpenBot (CopilotKit)** | Preview (off by default) | Hivra Cloud only (paid plan) | Requires deployment flag `NEXT_PUBLIC_HIVRA_OPENBOT_AGENT=1` and a CopilotKit Intelligence key. |
-| **Nuphos** | Preview (off by default) | Hivra Cloud only (paid plan) | Requires deployment flag `NEXT_PUBLIC_HIVRA_NUPHOS_AGENT=1`. |
+| **OpenBot (CopilotKit)** | Available | Hivra Cloud only (paid plan) | Official CopilotKit OpenBot image; paste your CopilotKit Intelligence key on first open. |
+| **Nuphos** | Available | Hivra Cloud only (paid plan) | Official Nuphos Claude Code runtime; uses your own Nuphos and Claude sign-ins. |
 
 ### Computers & Desktop Clients
 - **Linux Computers & Linux Sandboxes:** Managed computers on Hivra Cloud, or connected Proxmox VE / Hetzner servers. Note: the one-command Ubuntu connection provides a **Linux Sandbox** only; full agents and Ubuntu Desktop require a Proxmox VE server connected with SSH details.
@@ -275,7 +275,7 @@ Inside the Hivra dashboard and web chat:
 
 ## 12. Self-Hosting, Remote Hub MCP (OAuth 2.1), OpenAPI 3.1 & Security Guardrails
 
-### Self-Host Control Plane (Single-Operator Preview)
+### Self-Host Control Plane (Single-Operator Docker Compose Stack)
 Runs Postgres 17 + PostgREST + Caddy + Hivra Dashboard in ~350 MB RAM with Docker Compose v2 and browser first-run setup (no Hivra or Clerk account required):
 ```bash
 # Dry-run prerequisite check
