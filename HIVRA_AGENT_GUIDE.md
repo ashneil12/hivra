@@ -60,7 +60,7 @@ Hivra Cloud requires a paid plan (or gated, capacity-limited holder admission wh
 
 ### Computers & Desktop Clients
 - **Linux Computers & Linux Sandboxes:** Managed computers on Hivra Cloud, or connected Proxmox VE / Hetzner servers. Note: the one-command Ubuntu connection provides a **Linux Sandbox** only; full agents and Ubuntu Desktop require a Proxmox VE server connected with SSH details.
-- **Conditional Computers:** **Omarchy** is offered as a prepared computer (requires an available prepared slot); **Windows** runs on the user's own connected Proxmox VE host using their own licensed Windows ISO.
+- **Conditional Computers:** **Omarchy** is offered as a prepared computer on Hivra Cloud (paid plan + available slot; verifies an atomic clean-snapshot rollback before every new claim and on Delete); **Windows** runs on the user's own connected Proxmox VE host using their own licensed Windows ISO.
 - **Hivra Desktop Clients:** Native apps for **macOS** (signed/notarized `.dmg`, macOS 14+), **Windows** (x64 NSIS installer), and **Linux** (AppImage & `.deb`) — includes Host Mode, live Agent Mesh roster, Feature Toggles, 1-click **Install CLI** (which also runs unified agent setup automatically), and 1-click **Invite Any Cloud or Custom Agent**.
 
 ---

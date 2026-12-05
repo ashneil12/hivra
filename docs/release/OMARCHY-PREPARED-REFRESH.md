@@ -1,10 +1,14 @@
 # Prepared Omarchy refresh rollout
 
-New prepared claims are paused. An unassigned slot, a deleted claim, and a
-missing binding tag are not evidence of a clean guest. The claim endpoint can
-only return an existing eligible claim to the same operator; it does not
-reserve, start, or rebind a guest. Existing Omarchy reservations can still
-finish their refresh, and refresh is not a reset. Never reuse an existing
+New prepared claims require a verified clean-snapshot rollback on the Proxmox
+host (`hivra-clean-base` by default, or `slot.cleanSnapshot`). Before reserving
+a slot, `preparedCanaryCleanResetScript` takes the VM lock, refuses any slot
+that still carries a `hivra-bind-*` tag, verifies the clean base snapshot exists,
+stops the VM, runs `qm rollback`, verifies `parent: <cleanSnapshot>` in
+`qm config`, starts the VM, waits for QEMU Guest Agent readiness, and emits
+`HIVRA_PREPARED_GUEST_RESET_VERIFIED`. Claim fails closed
+(`prepared_guest_reset_unverified`) if rollback cannot be proven. Existing
+owner opens resume without resetting the guest. Never reuse an existing
 customer's slot as a disposable acceptance fixture.
 
 ## Compatibility and order
@@ -47,10 +51,12 @@ HTTP client.
 
 Deleting a settled prepared claim (Windows or Omarchy, no refresh in flight)
 follows the same rule: under the slot's VM lock Delete removes only that claim's
-binding tag and keeps the prepared VM. The guest remains unavailable for new
-claims until a trusted reset or rebuild can be verified. Delete refuses a VM whose
-identity is not the configured slot or that carries another claim's binding, and
-a retry after the tag is gone succeeds unchanged.
+binding tag, immediately rolls the VM back to its verified clean base snapshot
+when present (verifying `parent: <cleanSnapshot>`), and keeps the prepared VM.
+Before any subsequent claim is admitted, pre-claim reset also verifies a clean
+rollback fail-closed. Delete refuses a VM whose identity is not the configured
+slot or that carries another claim's binding, and a retry after the tag is gone
+succeeds unchanged.
 
 ## Failure and rollback
 
