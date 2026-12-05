@@ -1,0 +1,137 @@
+import { NextResponse, type NextRequest } from "next/server";
+import { auth } from "@clerk/nextjs/server";
+import { evaluateSpendCircuitBreaker } from "@/lib/agents/spend-breaker";
+import { log as logger } from "@/lib/logger";
+import { readBoundedText } from "@/lib/mcp/bounded-body";
+import {
+  isLocalAuthMode,
+  requireLocalJwtSecret,
+  SELF_HOST_SESSION_COOKIE,
+} from "@/lib/self-host/config";
+import { readCookieValue, verifyLocalSessionToken } from "@/lib/self-host/session-token";
+import { supabaseAdmin } from "@/lib/supabase";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+/** @hivra-audit audited event=infrastructure.spend_budget */
+
+const VALID_SCOPE_TYPES = new Set(["user", "agent", "host", "computer"]);
+
+async function resolveUserId(request: NextRequest): Promise<string | null> {
+  if (isLocalAuthMode()) {
+    const cookieToken = readCookieValue(request.headers.get("cookie"), SELF_HOST_SESSION_COOKIE);
+    const claims = await verifyLocalSessionToken({
+      token: cookieToken,
+      secret: requireLocalJwtSecret(),
+    });
+    return claims?.sub ?? null;
+  }
+  const session = await auth();
+  return session.userId ?? null;
+}
+
+export async function GET(request: NextRequest) {
+  const userId = await resolveUserId(request);
+  if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  if (!supabaseAdmin) return NextResponse.json({ error: "Database unavailable." }, { status: 503 });
+
+  const { data, error } = await supabaseAdmin
+    .from("agent_spend_budgets")
+    .select("id, scope_type, scope_id, window_period, max_usd, max_tokens, max_wall_seconds, used_usd, used_tokens, used_wall_seconds, halted_at, updated_at")
+    .eq("user_id", userId)
+    .order("updated_at", { ascending: false })
+    .limit(100);
+  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+
+  const budgets = (data ?? []).map((row) => ({
+    ...row,
+    evaluation: evaluateSpendCircuitBreaker(
+      {
+        maxUsd: row.max_usd !== null ? Number(row.max_usd) : null,
+        maxTokens: row.max_tokens !== null ? Number(row.max_tokens) : null,
+        maxWallSeconds: row.max_wall_seconds !== null ? Number(row.max_wall_seconds) : null,
+      },
+      {
+        usedUsd: Number(row.used_usd ?? 0),
+        usedTokens: Number(row.used_tokens ?? 0),
+        usedWallSeconds: Number(row.used_wall_seconds ?? 0),
+      },
+    ),
+  }));
+
+  return NextResponse.json({ budgets }, { status: 200 });
+}
+
+export async function POST(request: NextRequest) {
+  const userId = await resolveUserId(request);
+  if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  if (!supabaseAdmin) return NextResponse.json({ error: "Database unavailable." }, { status: 503 });
+
+  const raw = await readBoundedText(request, 16_384);
+  if (!raw.ok) return NextResponse.json({ error: raw.error }, { status: raw.status });
+
+  let body: Record<string, unknown>;
+  try {
+    body = JSON.parse(raw.text) as Record<string, unknown>;
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON." }, { status: 400 });
+  }
+
+  const scopeType = typeof body.scopeType === "string" ? body.scopeType.trim() : "user";
+  const scopeId = typeof body.scopeId === "string" && body.scopeId.trim() ? body.scopeId.trim().slice(0, 128) : userId;
+  const windowPeriod = typeof body.windowPeriod === "string" && body.windowPeriod.trim()
+    ? body.windowPeriod.trim().slice(0, 32)
+    : new Date().toISOString().slice(0, 10);
+
+  if (!VALID_SCOPE_TYPES.has(scopeType)) {
+    return NextResponse.json({ error: "scopeType must be user, agent, host, or computer." }, { status: 400 });
+  }
+
+  const optPos = (v: unknown): number | null =>
+    typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null;
+  const nonNeg = (v: unknown): number =>
+    typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0;
+
+  const maxUsd = optPos(body.maxUsd);
+  const maxTokens = optPos(body.maxTokens);
+  const maxWallSeconds = optPos(body.maxWallSeconds);
+  const usedUsd = nonNeg(body.usedUsd);
+  const usedTokens = Math.floor(nonNeg(body.usedTokens));
+  const usedWallSeconds = Math.floor(nonNeg(body.usedWallSeconds));
+
+  const evaluation = evaluateSpendCircuitBreaker(
+    { maxUsd, maxTokens, maxWallSeconds },
+    { usedUsd, usedTokens, usedWallSeconds },
+  );
+
+  const { data, error } = await supabaseAdmin
+    .from("agent_spend_budgets")
+    .upsert(
+      {
+        user_id: userId,
+        scope_type: scopeType,
+        scope_id: scopeId,
+        window_period: windowPeriod,
+        max_usd: maxUsd,
+        max_tokens: maxTokens !== null ? Math.floor(maxTokens) : null,
+        max_wall_seconds: maxWallSeconds !== null ? Math.floor(maxWallSeconds) : null,
+        used_usd: usedUsd,
+        used_tokens: usedTokens,
+        used_wall_seconds: usedWallSeconds,
+        halted_at: evaluation.action === "halt" ? new Date().toISOString() : null,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "user_id,scope_type,scope_id,window_period" },
+    )
+    .select("id, scope_type, scope_id, window_period, max_usd, max_tokens, max_wall_seconds, used_usd, used_tokens, used_wall_seconds, halted_at")
+    .single();
+  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+
+  logger.info("infrastructure.spend_budget.upsert", {
+    source: "infrastructure/spend-budgets",
+    userId,
+    budgetId: data.id,
+    action: evaluation.action,
+  });
+  return NextResponse.json({ budget: data, evaluation }, { status: 200 });
+}

@@ -42,8 +42,10 @@ COPY --from=builder --chown=hivra:hivra /app/dashboard/supabase/migrations ./sup
 COPY --chown=hivra:hivra self-host/postgres/00-supabase-compat.sql /app/self-host/postgres/00-supabase-compat.sql
 COPY --chown=hivra:hivra self-host/scripts/run-migrations.sh /app/self-host/scripts/run-migrations.sh
 COPY --chown=hivra:hivra self-host/scripts/entrypoint.sh /app/self-host/scripts/entrypoint.sh
+COPY --chown=hivra:hivra self-host/scripts/setup-code.mjs /app/self-host/scripts/setup-code.mjs
+COPY --chown=hivra:hivra self-host/scripts/panel-update-worker.mjs /app/self-host/scripts/panel-update-worker.mjs
 
-RUN chmod 755 /app/self-host/scripts/run-migrations.sh /app/self-host/scripts/entrypoint.sh
+RUN chmod 755 /app/self-host/scripts/run-migrations.sh /app/self-host/scripts/entrypoint.sh /app/self-host/scripts/setup-code.mjs /app/self-host/scripts/panel-update-worker.mjs
 
 USER hivra
 EXPOSE 3000
