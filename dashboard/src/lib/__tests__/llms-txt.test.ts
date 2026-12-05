@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { COMPUTER_ROADMAP } from "@/app/ecosystem/ecosystem-content";
 import { CONNECTED_SERVER_ELIGIBILITY, MONEY_BACK_GUARANTEE } from "@/lib/blog/plan-facts";
 import { ECOSYSTEM_STAGES } from "@/lib/ecosystem-map";
@@ -181,6 +183,19 @@ describe("buildLlmsTxt", () => {
   it("uses the glossary: agents and computers, never boxes, runtimes or instances", () => {
     const txt = buildLlmsTxt({ siteUrl: SITE });
     expect(txt).not.toMatch(/\b(box|boxes|runtime|runtimes|instance|instances)\b/i);
+  });
+
+  it("links /agent-guide.md and keeps dashboard/public/agent-guide.md in sync with HIVRA_AGENT_GUIDE.md", () => {
+    const txt = buildLlmsTxt({ siteUrl: SITE });
+    expect(txt).toContain(`[Complete agent handbook](${SITE}/agent-guide.md):`);
+    const publicGuidePath = path.join(process.cwd(), "public", "agent-guide.md");
+    expect(fs.existsSync(publicGuidePath)).toBe(true);
+    const publicGuide = fs.readFileSync(publicGuidePath, "utf8");
+    expect(publicGuide).toContain("# Hivra");
+    const repoGuidePath = path.resolve(process.cwd(), "..", "HIVRA_AGENT_GUIDE.md");
+    if (fs.existsSync(repoGuidePath)) {
+      expect(publicGuide).toBe(fs.readFileSync(repoGuidePath, "utf8"));
+    }
   });
 
   it("ends with a single trailing newline", () => {
