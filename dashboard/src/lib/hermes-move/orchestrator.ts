@@ -69,8 +69,8 @@ export const OLD_KEPT_MS = 7 * 24 * 60 * 60 * 1000;
 
 const LAUNCH_WAIT_MS = 60 * 60_000;
 const PACK_WAIT_MS = 60 * 60_000;
-const UPLOAD_WAIT_MS = 45 * 60_000;
-const UNPACK_WAIT_MS = 45 * 60_000;
+const UPLOAD_WAIT_MS = 90 * 60_000;
+const UNPACK_WAIT_MS = 90 * 60_000;
 const RESTART_WAIT_MS = 15 * 60_000;
 const MAX_STEP_ATTEMPTS = 8;
 const MAX_STATUS_READ_FAILURES = 10;

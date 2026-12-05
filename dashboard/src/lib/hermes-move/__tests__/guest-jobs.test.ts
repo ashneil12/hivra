@@ -99,6 +99,7 @@ describe("secrets and sizes", () => {
     expect(pack).not.toMatch(/-pass pass:/);
     expect(jobBody(s.upload)).toContain('curl -K "$cfg"');
     expect(jobBody(s.unpack)).toContain('curl -K "$D/dl/$name.curl"');
+    expect(jobBody(s.unpack)).toContain('xargs -a "$D/parts.tsv" -n 3 -P 6');
   });
   it("pack pauses the update stack and restart-old lifts it", () => {
     const s = allScripts();

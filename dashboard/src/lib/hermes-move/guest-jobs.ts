@@ -918,7 +918,7 @@ trap '[ "$FINISHED" = 1 ] || { FINISHED=1; cleanup; st failed unexpected "Unpack
 rm -rf "$W"; mkdir -p "$W"; chmod 700 "$W"
 st running checking "Checking the new computer."
 [ -x "$HBIN" ] || fail checking "The official Hermes is not installed on the new computer."
-for c in openssl python3 tar curl; do command -v $c >/dev/null 2>&1 || fail checking "The new computer is missing $c."; done
+for c in openssl python3 tar curl xargs; do command -v $c >/dev/null 2>&1 || fail checking "The new computer is missing $c."; done
 if [ -e /workspace ] || [ -L /workspace ]; then
   [ -L /workspace ] && [ "$(readlink /workspace)" = "$AGENT_HOME/workspace" ] \
     || fail checking "The new computer already has a /workspace folder, so nothing was unpacked."
@@ -932,14 +932,13 @@ ${MOVE_UNPACK_PY}
 PY
 
 N=$(wc -l < "$D/parts.tsv")
-I=0
-while read -r name bytes sha; do
-  I=$((I + 1))
-  st running downloading "Downloading your data: part $I of $N."
-  curl -K "$D/dl/$name.curl" || fail downloading "Downloading part $I of $N failed."
-  [ "$(stat -c %s "$D/dl/$name" 2>/dev/null || echo -1)" = "$bytes" ] || fail downloading "Part $I of $N arrived with the wrong size."
-  [ "$(sha256sum "$D/dl/$name" | awk '{print $1}')" = "$sha" ] || fail downloading "Part $I of $N did not match its checksum."
-done < "$D/parts.tsv"
+st running downloading "Downloading your data ($N parts)."
+xargs -a "$D/parts.tsv" -n 3 -P 6 bash -c '
+  D=$1; name=$2; bytes=$3; sha=$4
+  curl -K "$D/dl/$name.curl" || exit 255
+  [ "$(stat -c %s "$D/dl/$name" 2>/dev/null || echo -1)" = "$bytes" ] || exit 255
+  [ "$(sha256sum "$D/dl/$name" | cut -d" " -f1)" = "$sha" ] || exit 255
+' _ "$D" || fail downloading "Downloading or verifying one of the $N data parts failed."
 
 st running decrypting "Decrypting and unpacking your data."
 (set -o pipefail; while read -r name bytes sha; do cat "$D/dl/$name"; done < "$D/parts.tsv" \
