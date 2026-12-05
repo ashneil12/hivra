@@ -287,10 +287,11 @@ export async function executeWithStarterPreDebit<T>(params: {
   | { status: "unavailable"; hitDailyCap: boolean; starterAllowance: LiteStarterAllowanceSnapshot }
 > {
   const { userId, preDebitMicroUsd, starterSnapshot, now, deps, logSource } = params;
+  const debitedMicroUsd = Math.max(1, Math.trunc(preDebitMicroUsd));
   const dayUtc = now.toISOString().slice(0, 10);
   const preDebit = await deps.consumeStarterAllowance({
     userId,
-    costMicroUsd: Math.max(1, Math.trunc(preDebitMicroUsd)),
+    costMicroUsd: debitedMicroUsd,
     now,
   });
 
@@ -319,7 +320,7 @@ export async function executeWithStarterPreDebit<T>(params: {
     await deps
       .refundStarterAllowance({
         userId,
-        refundMicroUsd: preDebitMicroUsd,
+        refundMicroUsd: debitedMicroUsd,
         dayUtc: preDebit.dayUtc ?? dayUtc,
         now,
       })
@@ -327,7 +328,7 @@ export async function executeWithStarterPreDebit<T>(params: {
         log.error("Failed to refund Starter pre-debit after upstream throw", refundErr, {
           source: logSource,
           userId,
-          preDebitMicroUsd,
+          preDebitMicroUsd: debitedMicroUsd,
         });
       });
     return { status: "upstream_failed" };
@@ -342,7 +343,7 @@ export async function executeWithStarterPreDebit<T>(params: {
     await deps
       .refundStarterAllowance({
         userId,
-        refundMicroUsd: preDebitMicroUsd,
+        refundMicroUsd: debitedMicroUsd,
         dayUtc: preDebit.dayUtc ?? dayUtc,
         now,
       })
@@ -350,19 +351,19 @@ export async function executeWithStarterPreDebit<T>(params: {
         log.error("Failed to refund Starter pre-debit after upstream error", refundErr, {
           source: logSource,
           userId,
-          preDebitMicroUsd,
+          preDebitMicroUsd: debitedMicroUsd,
         });
       });
     return { status: "upstream_failed" };
   }
 
   const actualCost = Math.max(1, Math.trunc(upstream.actualCostMicroUsd));
-  let finalRemaining = preDebit.remainingMicroUsd ?? Math.max(0, starterSnapshot.remainingMicroUsd - preDebitMicroUsd);
+  let finalRemaining = preDebit.remainingMicroUsd ?? Math.max(0, starterSnapshot.remainingMicroUsd - debitedMicroUsd);
   let finalDaily =
-    preDebit.remainingDailyMicroUsd ?? Math.max(0, starterSnapshot.remainingDailyMicroUsd - preDebitMicroUsd);
+    preDebit.remainingDailyMicroUsd ?? Math.max(0, starterSnapshot.remainingDailyMicroUsd - debitedMicroUsd);
 
-  if (actualCost < preDebitMicroUsd) {
-    const refundDelta = preDebitMicroUsd - actualCost;
+  if (actualCost < debitedMicroUsd) {
+    const refundDelta = debitedMicroUsd - actualCost;
     const refunded = await deps
       .refundStarterAllowance({
         userId,
@@ -375,8 +376,8 @@ export async function executeWithStarterPreDebit<T>(params: {
       finalRemaining = refunded.remainingMicroUsd ?? finalRemaining + refundDelta;
       finalDaily = refunded.remainingDailyMicroUsd ?? finalDaily + refundDelta;
     }
-  } else if (actualCost > preDebitMicroUsd) {
-    const extraDelta = actualCost - preDebitMicroUsd;
+  } else if (actualCost > debitedMicroUsd) {
+    const extraDelta = actualCost - debitedMicroUsd;
     const extra = await deps
       .consumeStarterAllowance({ userId, costMicroUsd: extraDelta, now })
       .catch(() => null);
