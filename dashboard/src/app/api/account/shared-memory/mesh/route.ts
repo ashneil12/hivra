@@ -80,6 +80,7 @@ export async function POST(req: NextRequest) {
       return apiError("Forbidden", 403);
     }
     if (!supabaseAdmin) return apiError("Database not configured", 503);
+    const db = supabaseAdmin;
 
     const orgId = await lookupPersonalOrgId(resolved.userId);
     if (!orgId) return apiError("Personal Shared Memory organization is not enabled yet.", 404);
@@ -97,12 +98,12 @@ export async function POST(req: NextRequest) {
       if (!toPeerId || !bodyMd) {
         return apiError("toPeerId and body are required", 400);
       }
-      const peers = await listMeshPresence(supabaseAdmin, orgId);
+      const peers = await listMeshPresence(db, orgId);
       const target = peers.find((p) => p.peerId === toPeerId);
       if (!target) {
         return apiError(`Peer "${toPeerId}" is not online.`, 404);
       }
-      const message = await enqueueMeshMessage(supabaseAdmin, {
+      const message = await enqueueMeshMessage(db, {
         orgId,
         messageId: randomUUID(),
         threadId: randomUUID(),
@@ -124,7 +125,7 @@ export async function POST(req: NextRequest) {
       if (!bodyMd) {
         return apiError("body is required", 400);
       }
-      const peers = await listMeshPresence(supabaseAdmin, orgId);
+      const peers = await listMeshPresence(db, orgId);
       if (peers.length === 0) {
         return apiSuccess({ ok: true, deliveredCount: 0, delivered: [] });
       }
@@ -132,7 +133,7 @@ export async function POST(req: NextRequest) {
       const traceId = randomUUID();
       const delivered = await Promise.all(
         peers.map((target) =>
-          enqueueMeshMessage(supabaseAdmin, {
+          enqueueMeshMessage(db, {
             orgId,
             messageId: randomUUID(),
             threadId,
@@ -156,7 +157,7 @@ export async function POST(req: NextRequest) {
       if (!moveId) {
         return apiError("moveId is required", 400);
       }
-      const move = await updateSessionMoveState(supabaseAdmin, {
+      const move = await updateSessionMoveState(db, {
         orgId,
         moveId,
         state: "rolled_back",

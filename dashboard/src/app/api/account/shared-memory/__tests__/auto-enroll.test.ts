@@ -18,10 +18,17 @@ jest.mock("@/lib/agent-network/brain-store", () => ({
   registerExternalBrainClient: jest.fn(),
 }));
 
+interface MockQueryChain {
+  eq: jest.Mock<MockQueryChain, unknown[]>;
+  maybeSingle: jest.Mock;
+}
 const mockMaybeSingle = jest.fn();
-const mockEq = jest.fn(() => ({ eq: mockEq, maybeSingle: mockMaybeSingle }));
+const mockEq: jest.Mock<MockQueryChain, unknown[]> = jest.fn((): MockQueryChain => ({
+  eq: mockEq,
+  maybeSingle: mockMaybeSingle,
+}));
 const mockSelect = jest.fn(() => ({ eq: mockEq }));
-const mockFrom = jest.fn(() => ({ select: mockSelect }));
+const mockFrom = jest.fn((..._args: unknown[]) => ({ select: mockSelect }));
 
 jest.mock("@/lib/supabase", () => ({
   supabaseAdmin: {

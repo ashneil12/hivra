@@ -20,7 +20,17 @@ const P1 = "00000000-0000-4000-8000-000000000021";
 const P2 = "00000000-0000-4000-8000-000000000022";
 const MSG_ID = "00000000-0000-4000-8000-000000000099";
 
-function makeMockDb({ orgKind = "personal", targetState = "joined", rpcData = null, rpcError = null } = {}) {
+function makeMockDb({
+  orgKind = "personal",
+  targetState = "joined",
+  rpcData = null,
+  rpcError = null,
+}: {
+  orgKind?: string;
+  targetState?: string | null;
+  rpcData?: unknown;
+  rpcError?: unknown;
+} = {}) {
   return {
     from: jest.fn((table: string) => ({
       select: jest.fn(() => ({
