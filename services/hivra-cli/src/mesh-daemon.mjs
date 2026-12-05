@@ -9,7 +9,13 @@ import { scrubSecretsFromText } from "../../hivra-agent-link/src/capture-hook.mj
 import { getAccessToken } from "../../hivra-agent-link/src/gateway-client.mjs";
 import { loadConfig as loadBrainConfig, resolveStateDir as resolveBrainStateDir } from "../../hivra-agent-link/src/key-store.mjs";
 import { normalizeLocation, resolvePeerMatch } from "../../hivra-agent-link/src/peer-roster.mjs";
-import { isFeatureEnabled, stripTrailingSlashes } from "./config.mjs";
+import {
+  isFeatureEnabled,
+  loadPeerAliases,
+  normalizeAliasName,
+  savePeerAliases,
+  stripTrailingSlashes,
+} from "./config.mjs";
 import { readAgentPolicy } from "./session-bridge.mjs";
 
 export const MAX_HOP_DEPTH = 3;
@@ -155,6 +161,10 @@ export class LocalMeshStore {
     this.traceVisited = new Map();
     /** @type {Map<string, number[]>} */
     this.edgeTimestamps = new Map();
+    /** @type {Map<string, string>} */
+    this.aliases = new Map();
+    /** @type {Map<string, Set<string>>} */
+    this.seenSiblingsByPeer = new Map();
     this._lastPruneMs = 0;
   }
 
@@ -165,7 +175,10 @@ export class LocalMeshStore {
     }
     this._lastPruneMs = t;
     for (const [peerId, rec] of this.localPeers.entries()) {
-      if (rec._expiresAtMs <= t) this.localPeers.delete(peerId);
+      if (rec._expiresAtMs <= t) {
+        this.localPeers.delete(peerId);
+        this.seenSiblingsByPeer.delete(peerId);
+      }
     }
     for (const [peerId, rec] of this.cloudPeers.entries()) {
       if (rec._expiresAtMs <= t) this.cloudPeers.delete(peerId);
@@ -252,12 +265,47 @@ export class LocalMeshStore {
     }
   }
 
+  setAliases(aliasObj = {}) {
+    this.aliases.clear();
+    for (const [k, v] of Object.entries(aliasObj || {})) {
+      if (typeof v === "string" && v.trim()) {
+        this.aliases.set(k.toLowerCase(), v.trim());
+      }
+    }
+  }
+
+  getAliasesObject() {
+    return Object.fromEntries(this.aliases.entries());
+  }
+
+  aliasForPeer(peerId) {
+    for (const [alias, targetId] of this.aliases.entries()) {
+      if (targetId === peerId) return alias;
+    }
+    return undefined;
+  }
+
+  computeSiblingDelta(peerId) {
+    this.pruneExpired();
+    const siblings = this.listPeers().filter((p) => p.peer_id !== peerId);
+    const currentIds = new Set(siblings.map((p) => p.peer_id));
+    const prev = this.seenSiblingsByPeer.get(peerId);
+    this.seenSiblingsByPeer.set(peerId, currentIds);
+    if (!prev) {
+      return { joined: [], left: [] };
+    }
+    const joined = siblings.filter((p) => !prev.has(p.peer_id));
+    const left = [...prev].filter((id) => !currentIds.has(id));
+    return { joined, left };
+  }
+
   publicPeer(rec) {
     if (!rec) return null;
     const { _expiresAtMs, ...rest } = rec;
     const inbox = this.inboxes.get(rec.peer_id) || [];
     const unread = inbox.filter((m) => m.status === "queued").length;
-    return { ...rest, unread_count: unread };
+    const alias = this.aliasForPeer(rec.peer_id);
+    return { ...rest, ...(alias ? { alias } : {}), unread_count: unread };
   }
 
   listPeers({ location } = {}) {
@@ -446,6 +494,19 @@ export async function startMeshDaemon({
   cloudSyncIntervalMs = 20_000,
 } = {}) {
   const store = new LocalMeshStore();
+  store.setAliases(loadPeerAliases(cliDir));
+  const sseClients = new Set();
+  function emitMeshEvent(type, payload) {
+    if (sseClients.size === 0) return;
+    const frame = `event: ${type}\ndata: ${JSON.stringify({ type, ts: new Date().toISOString(), ...payload })}\n\n`;
+    for (const client of sseClients) {
+      try {
+        client.res.write(frame);
+      } catch {
+        sseClients.delete(client);
+      }
+    }
+  }
   const isWindows = process.platform === "win32";
   const tcpToken = isWindows ? crypto.randomBytes(32).toString("hex") : null;
   const tcpDiscoveryPath = `${socketPath}.json`;
@@ -729,6 +790,67 @@ export async function startMeshDaemon({
         return;
       }
 
+      if (req.method === "GET" && pathname === "/v1/events") {
+        if (sseClients.size >= 32) {
+          return sendJson(res, 503, { error: "Too many event stream subscribers" });
+        }
+        res.writeHead(200, {
+          "Content-Type": "text/event-stream",
+          "Cache-Control": "no-cache",
+          Connection: "keep-alive",
+        });
+        res.write(`event: ready\ndata: ${JSON.stringify({ ok: true, peers: store.listPeers() })}\n\n`);
+        const keepalive = setInterval(() => {
+          try {
+            res.write(": ping\n\n");
+          } catch {
+            clearInterval(keepalive);
+          }
+        }, 25_000);
+        keepalive.unref?.();
+        const client = { res, keepalive };
+        sseClients.add(client);
+        req.on("close", () => {
+          clearInterval(keepalive);
+          sseClients.delete(client);
+        });
+        return;
+      }
+
+      if (req.method === "GET" && pathname === "/v1/aliases") {
+        return sendJson(res, 200, { ok: true, aliases: store.getAliasesObject() });
+      }
+
+      if (req.method === "POST" && pathname === "/v1/aliases") {
+        const body = await readJsonBody(req);
+        const alias = normalizeAliasName(body.alias);
+        const location = body.location === "local" || body.location === "cloud" ? body.location : undefined;
+        const rawTarget = String(body.peer_id || body.target || "").trim();
+        if (!rawTarget) {
+          return sendJson(res, 400, { error: "peer_id is required" });
+        }
+        const resolved = store.resolvePeer(rawTarget, { location, command: "hivra peer alias set" });
+        if (resolved.status === "ambiguous") {
+          return sendJson(res, 409, { error: resolved.error, code: "ambiguous_peer", candidates: resolved.candidates });
+        }
+        const targetPeerId = resolved.peer?.peer_id || rawTarget;
+        store.aliases.set(alias, targetPeerId);
+        savePeerAliases(store.getAliasesObject(), cliDir);
+        emitMeshEvent("peer_alias", { action: "set", alias, peer_id: targetPeerId });
+        return sendJson(res, 200, { ok: true, alias, peer_id: targetPeerId, aliases: store.getAliasesObject() });
+      }
+
+      if (req.method === "DELETE" && pathname.startsWith("/v1/aliases/")) {
+        const rawAlias = decodeURIComponent(pathname.slice("/v1/aliases/".length));
+        const alias = normalizeAliasName(rawAlias);
+        const removed = store.aliases.delete(alias);
+        if (removed) {
+          savePeerAliases(store.getAliasesObject(), cliDir);
+          emitMeshEvent("peer_alias", { action: "remove", alias });
+        }
+        return sendJson(res, 200, { ok: true, alias, removed, aliases: store.getAliasesObject() });
+      }
+
       if (req.method === "GET" && pathname === "/v1/peers") {
         if (parsedUrl.searchParams.get("refresh") === "1") {
           await syncWithCloudBridge({ force: true }).catch(() => {});
@@ -740,22 +862,36 @@ export async function startMeshDaemon({
       if (req.method === "POST" && pathname === "/v1/presence") {
         const body = await readJsonBody(req);
         const peer = store.upsertPresence(body, { location: "local" });
+        emitMeshEvent("peer_upsert", { peer });
         return sendJson(res, 200, { ok: true, peer });
       }
 
-      // Single 1-RPC fast path for runtime hooks (<1.5ms): upsert presence + read inbox + optional sibling peers
+      // Single 1-RPC fast path for runtime hooks (<1.5ms): upsert presence + read inbox + optional sibling peers/delta
       if (req.method === "POST" && pathname === "/v1/hook-tick") {
         const body = await readJsonBody(req);
-        const peer = store.upsertPresence(body.presence || body, { location: "local" });
+        const incoming = body.presence || body;
+        const prevPeer = store.localPeers.get(incoming?.peer_id || "");
+        const peer = store.upsertPresence(incoming, { location: "local" });
+        if (!prevPeer || prevPeer.state !== peer.state || prevPeer.summary !== peer.summary) {
+          emitMeshEvent("peer_upsert", { peer });
+        }
         const messages = store.readInbox(peer.peer_id, { ack: body.ack !== false });
         if (body.ack !== false && messages.length > 0) scheduleInboxPersist();
         const siblings = body.include_peers
-          ? store.listPeers().filter((p) => p.peer_id !== peer.peer_id).slice(0, 8)
+          ? store.listPeers().filter((p) => p.peer_id !== peer.peer_id).slice(0, 12)
           : [];
+        let delta = { joined: [], left: [] };
+        if (body.include_peers) {
+          store.computeSiblingDelta(peer.peer_id);
+        } else if (body.include_delta) {
+          delta = store.computeSiblingDelta(peer.peer_id);
+        }
         return sendJson(res, 200, {
           ok: true,
           peer,
           siblings,
+          joined_siblings: delta.joined,
+          left_siblings: delta.left,
           messages,
           formatted: messages.map((m) =>
             formatUntrustedPeerEnvelope(m, { fromPeer: store.findPeer(m.from_peer_id) }),
@@ -791,6 +927,7 @@ export async function startMeshDaemon({
             }
           }),
         );
+        emitMeshEvent("broadcast", { from_peer_id: fromPeerId, thread_id: threadId, delivered_count: delivered.length });
         return sendJson(res, 200, { ok: true, thread_id: threadId, delivered, errors });
       }
 
@@ -833,6 +970,13 @@ export async function startMeshDaemon({
         const resolvedTo = target?.peer_id || body.to_peer_id;
         const envelope = store.enqueueMessage({ ...body, to_peer_id: resolvedTo });
         scheduleInboxPersist();
+        emitMeshEvent("message_enqueued", {
+          message_id: envelope.message_id,
+          from_peer_id: envelope.from_peer_id,
+          to_peer_id: envelope.to_peer_id,
+          kind: envelope.kind,
+          location: target?.location || "local",
+        });
         if (target?.location === "cloud") {
           const cloudRes = await forwardMessageToCloud(envelope, target);
           return sendJson(res, 201, { ok: true, routed: "cloud", envelope, cloud: cloudRes });
@@ -971,6 +1115,15 @@ export async function startMeshDaemon({
     if (stopped) return;
     stopped = true;
     if (syncTimer) clearInterval(syncTimer);
+    for (const client of sseClients) {
+      clearInterval(client.keepalive);
+      try {
+        client.res.end();
+      } catch {
+        // Ignore end error.
+      }
+    }
+    sseClients.clear();
     flushInboxSnapshotNow();
     await new Promise((resolve) => server.close(() => resolve()));
     if (isWindows && fs.existsSync(tcpDiscoveryPath)) {

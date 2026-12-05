@@ -47,17 +47,26 @@ import { collectLocalCapabilities, DEFAULT_DAEMON_PORT, DEFAULT_DISCOVERY_PORT, 
 import { startMcpStdio } from "./mcp-server.mjs";
 import { autoEnrollSharedMemory, getSharedMemoryLocalStatus, runMemoryCommand } from "./memory-bridge.mjs";
 import {
+  disableMeshAutostart,
+  enableMeshAutostart,
+  getMeshAutostartStatus,
+} from "./mesh-autostart.mjs";
+import {
   askPeer,
   broadcastPeerMessage,
   deriveLocalPeerId,
   ensureMeshDaemon,
   isMeshDaemonHealthy,
+  listPeerAliases,
   listPeers,
   readPeerInbox,
+  removePeerAlias,
   resolveMeshSocketPath,
   runAgentHook,
   sendPeerMessage,
+  setPeerAlias,
   stopMeshDaemon,
+  streamMeshEvents,
 } from "./mesh-client.mjs";
 import { startMeshDaemon } from "./mesh-daemon.mjs";
 import { listLocalMoveRecords, moveToCloud, moveToLocal, rollbackLocalMove } from "./move-engine.mjs";
@@ -223,9 +232,9 @@ function helpText() {
     "  hivra setup [--no-mcp|--with-mcp] [--no-hooks] [--no-mesh] [--no-memory] [--tier ...] [--accept-memory-consent] [--dry-run] [--json]",
     "  hivra features [list|enable|disable|reset] [feature|all] [--json]         Enable/disable Hivra features",
     "  hivra cli <status|install|uninstall> [--dir <path>] [--dry-run] [--json]  Install/check standalone CLI on PATH",
-    "  hivra mesh <start|stop|restart|status|serve> [--socket <path>] [--json]   Manage local agent mesh daemon",
+    "  hivra mesh <start|stop|restart|status|serve|autostart> [--json]           Manage local agent mesh daemon",
     "  hivra mem <brief|recall|remember|read|forget|list|handoff|claim|status>   Zero-MCP Shared Memory",
-    "  hivra peer <ls|status|send|ask|broadcast|inbox>                           Unified Local + Cloud Agent Mesh",
+    "  hivra peer <ls|status|send|ask|broadcast|inbox|alias|watch>               Unified Local + Cloud Agent Mesh",
     "  hivra move <cloud|local|status|rollback> [--mode transfer|delegate]       Local <-> Cloud Lift-and-Shift",
     "  hivra uninstall [--keep-auth] [--dry-run] [--json]                        Cleanly disable hooks, MCP & mesh",
     "  hivra guide [--json]                  Plain-English summary of everything connected right now",
@@ -730,7 +739,43 @@ export async function runCli(
       return 0;
     }
 
-    throw new Error("Usage: hivra mesh <start|stop|restart|status|serve>");
+    if (action === "autostart") {
+      const subAction = (positionals[2] || "status").toLowerCase();
+      const dryRun = Boolean(flags["dry-run"]);
+      if (subAction === "status") {
+        const res = getMeshAutostartStatus({ homeDir });
+        emit(res, {
+          json,
+          stdout,
+          lines: [
+            `Mesh autostart : ${res.enabled ? "enabled" : "disabled"} (${res.kind})`,
+            `Config file    : ${res.filePath}`,
+          ],
+        });
+        return 0;
+      }
+      if (subAction === "enable") {
+        const res = enableMeshAutostart({ homeDir, dryRun });
+        emit(res, {
+          json,
+          stdout,
+          lines: [`${dryRun ? "DRY RUN" : "ENABLED"} Mesh boot autostart (${res.kind}) -> ${res.filePath}`],
+        });
+        return 0;
+      }
+      if (subAction === "disable") {
+        const res = disableMeshAutostart({ homeDir, dryRun });
+        emit(res, {
+          json,
+          stdout,
+          lines: [`${dryRun ? "DRY RUN" : "DISABLED"} Mesh boot autostart -> ${res.filePath}`],
+        });
+        return 0;
+      }
+      throw new Error("Usage: hivra mesh autostart <status|enable|disable> [--dry-run] [--json]");
+    }
+
+    throw new Error("Usage: hivra mesh <start|stop|restart|status|serve|autostart>");
   }
 
   if (cmd === "peer") {
@@ -930,7 +975,108 @@ export async function runCli(
       return 0;
     }
 
-    throw new Error("Usage: hivra peer <ls|status|send|ask|broadcast|inbox>");
+    if (sub === "alias") {
+      const aliasAction = (positionals[2] || "ls").toLowerCase();
+      if (aliasAction === "ls" || aliasAction === "list") {
+        const aliases = await listPeerAliases({ socketPath });
+        const entries = Object.entries(aliases);
+        emit(
+          { ok: true, count: entries.length, aliases },
+          {
+            json,
+            stdout,
+            lines:
+              entries.length === 0
+                ? ["No peer aliases configured. Set one with: hivra peer alias set <name> <peer_id>"]
+                : entries.map(([name, target]) => `${name.padEnd(16)} -> ${target}`),
+          },
+        );
+        return 0;
+      }
+      if (aliasAction === "set") {
+        const aliasName = positionals[3];
+        const targetPeer = positionals[4];
+        if (!aliasName || !targetPeer) {
+          throw new Error("Usage: hivra peer alias set <alias> <peer_id_or_name> [--local|--cloud]");
+        }
+        try {
+          const res = await setPeerAlias({ alias: aliasName, peerId: targetPeer, location }, { socketPath });
+          emit(res, {
+            json,
+            stdout,
+            lines: [`ALIAS  ${res.alias} -> ${res.peer_id}`],
+          });
+          return 0;
+        } catch (err) {
+          if (err?.code === "ambiguous_peer") {
+            emit(
+              { ok: false, code: "ambiguous_peer", error: err.message, candidates: err.candidates || [] },
+              { json, stdout, lines: err.message.split("\n") },
+            );
+            return 1;
+          }
+          throw err;
+        }
+      }
+      if (aliasAction === "rm" || aliasAction === "remove" || aliasAction === "delete") {
+        const aliasName = positionals[3];
+        if (!aliasName) throw new Error("Usage: hivra peer alias rm <alias>");
+        const res = await removePeerAlias(aliasName, { socketPath });
+        emit(res, {
+          json,
+          stdout,
+          lines: [res.removed ? `REMOVED  alias ${res.alias}` : `Alias "${res.alias}" was not set.`],
+        });
+        return 0;
+      }
+      throw new Error("Usage: hivra peer alias <ls|set|rm> [alias] [peer]");
+    }
+
+    if (sub === "watch") {
+      if (!json) {
+        const initialPeers = await listPeers({ socketPath, location }).catch(() => []);
+        for (const line of formatGroupedPeerRoster(initialPeers)) {
+          stdout.write(`${line}\n`);
+        }
+        stdout.write("\nWatching live agent mesh events (Ctrl+C to stop)...\n");
+      }
+      const controller = new AbortController();
+      const onStop = () => controller.abort();
+      process.once("SIGINT", onStop);
+      process.once("SIGTERM", onStop);
+      try {
+        await streamMeshEvents({
+          socketPath,
+          signal: controller.signal,
+          onEvent: ({ event, data }) => {
+            if (event === "ready") return;
+            if (location && data?.peer?.location && data.peer.location !== location) return;
+            if (location && data?.location && data.location !== location) return;
+            if (json) {
+              stdout.write(`${JSON.stringify({ event, data })}\n`);
+              return;
+            }
+            if (event === "peer_upsert" && data?.peer) {
+              const p = data.peer;
+              const tag = p.location === "cloud" ? "[CLOUD]" : "[LOCAL]";
+              stdout.write(`[PEER] ${tag} ${p.peer_id}${p.alias ? ` (${p.alias})` : ""} · ${p.state}${p.summary ? ` — ${p.summary}` : ""}\n`);
+            } else if (event === "message_enqueued") {
+              stdout.write(`[MSG] ${data.from_peer_id} -> ${data.to_peer_id} (${data.kind})\n`);
+            } else if (event === "broadcast") {
+              stdout.write(`[BROADCAST] ${data.from_peer_id} -> ${data.delivered_count} peer(s)\n`);
+            } else if (event === "peer_alias") {
+              stdout.write(`[ALIAS] ${data.action} ${data.alias}${data.peer_id ? ` -> ${data.peer_id}` : ""}\n`);
+            }
+          },
+        });
+      } finally {
+        process.off("SIGINT", onStop);
+        process.off("SIGTERM", onStop);
+      }
+      return 0;
+    }
+
+    throw new Error("Usage: hivra peer <ls|status|send|ask|broadcast|inbox|alias|watch>");
   }
 
   if (cmd === "move") {

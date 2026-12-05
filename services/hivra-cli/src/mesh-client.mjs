@@ -7,7 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { runCaptureHook } from "../../hivra-agent-link/src/capture-hook.mjs";
-import { formatOnlineAgentsContext } from "../../hivra-agent-link/src/peer-roster.mjs";
+import { formatOnlineAgentsContext, formatPeerLine } from "../../hivra-agent-link/src/peer-roster.mjs";
 import { loadFeatures } from "./config.mjs";
 import { getMemoryBriefSafe, getSharedMemoryLocalStatus } from "./memory-bridge.mjs";
 import {
@@ -431,6 +431,133 @@ export async function readPeerInbox(
   return res.body || { messages: [], formatted: [] };
 }
 
+export async function listPeerAliases({ socketPath = resolveMeshSocketPath(), timeoutMs = 1500 } = {}) {
+  const res = await meshHttpRequest({ socketPath, reqPath: "/v1/aliases", timeoutMs });
+  if (res.status !== 200) {
+    throw new Error(res.body?.error || `Failed to list aliases (HTTP ${res.status})`);
+  }
+  return res.body?.aliases || {};
+}
+
+export async function setPeerAlias(
+  { alias, peerId, location },
+  { socketPath = resolveMeshSocketPath(), timeoutMs = 1500 } = {},
+) {
+  const res = await meshHttpRequest({
+    socketPath,
+    method: "POST",
+    reqPath: "/v1/aliases",
+    body: {
+      alias,
+      peer_id: peerId,
+      ...(location === "local" || location === "cloud" ? { location } : {}),
+    },
+    timeoutMs,
+  });
+  if (res.status < 200 || res.status >= 300) {
+    const err = new Error(res.body?.error || `Failed to set alias (HTTP ${res.status})`);
+    if (res.body?.code) err.code = res.body.code;
+    if (Array.isArray(res.body?.candidates)) err.candidates = res.body.candidates;
+    throw err;
+  }
+  return res.body;
+}
+
+export async function removePeerAlias(alias, { socketPath = resolveMeshSocketPath(), timeoutMs = 1500 } = {}) {
+  const res = await meshHttpRequest({
+    socketPath,
+    method: "DELETE",
+    reqPath: `/v1/aliases/${encodeURIComponent(alias)}`,
+    timeoutMs,
+  });
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(res.body?.error || `Failed to remove alias (HTTP ${res.status})`);
+  }
+  return res.body;
+}
+
+export function streamMeshEvents({
+  socketPath = resolveMeshSocketPath(),
+  onEvent,
+  signal,
+} = {}) {
+  return new Promise((resolve, reject) => {
+    const headers = { Accept: "text/event-stream" };
+    const tcp = process.platform === "win32" || (!fs.existsSync(socketPath) && fs.existsSync(`${socketPath}.json`))
+      ? readTcpDiscovery(socketPath)
+      : null;
+    if (tcp?.token) {
+      headers.Authorization = `Bearer ${tcp.token}`;
+    }
+    const reqOpts = tcp
+      ? { host: tcp.host, port: tcp.port, method: "GET", path: "/v1/events", headers }
+      : { socketPath, method: "GET", path: "/v1/events", headers };
+
+    let settled = false;
+    const finish = (err) => {
+      if (settled) return;
+      settled = true;
+      if (err) reject(err);
+      else resolve();
+    };
+
+    const req = http.request(reqOpts, (res) => {
+      if (res.statusCode !== 200) {
+        req.destroy();
+        finish(new Error(`Mesh event stream failed (HTTP ${res.statusCode})`));
+        return;
+      }
+      let buffer = "";
+      res.setEncoding("utf8");
+      res.on("data", (chunk) => {
+        buffer += chunk;
+        let idx;
+        while ((idx = buffer.indexOf("\n\n")) !== -1) {
+          const block = buffer.slice(0, idx);
+          buffer = buffer.slice(idx + 2);
+          let eventType = "message";
+          const dataLines = [];
+          for (const line of block.split("\n")) {
+            if (line.startsWith(":")) continue;
+            if (line.startsWith("event:")) eventType = line.slice(6).trim();
+            else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+          }
+          if (dataLines.length > 0 && typeof onEvent === "function") {
+            const rawData = dataLines.join("\n");
+            let parsed = rawData;
+            try {
+              parsed = JSON.parse(rawData);
+            } catch {
+              // Keep raw string.
+            }
+            onEvent({ event: eventType, data: parsed });
+          }
+        }
+      });
+      res.on("end", () => finish());
+      res.on("error", () => finish());
+    });
+
+    req.on("error", (err) => {
+      if (signal?.aborted) finish();
+      else finish(err);
+    });
+
+    if (signal) {
+      if (signal.aborted) {
+        req.destroy();
+        finish();
+        return;
+      }
+      signal.addEventListener("abort", () => {
+        req.destroy();
+        finish();
+      }, { once: true });
+    }
+    req.end();
+  });
+}
+
 function readDelegationBanner(homeDir = os.homedir()) {
   try {
     const file = path.join(homeDir, ".hivra", "active-delegation.json");
@@ -530,6 +657,7 @@ export async function runAgentHook({
             presence: presencePayload,
             ack: wantsInbox,
             include_peers: event === "session-start",
+            include_delta: event === "prompt",
           },
           timeoutMs: 120,
         })
@@ -568,6 +696,22 @@ export async function runAgentHook({
         fetchImpl,
         timeoutMs: 2500,
       }).catch(() => {});
+    }
+  }
+
+  if (event === "prompt" && tickRes) {
+    const joined = Array.isArray(tickRes.joined_siblings) ? tickRes.joined_siblings : [];
+    const left = Array.isArray(tickRes.left_siblings) ? tickRes.left_siblings : [];
+    if (joined.length > 0) {
+      contextParts.push(
+        [
+          "[HIVRA PEER JOINED]",
+          ...joined.map((p) => formatPeerLine(p)),
+        ].join("\n"),
+      );
+    }
+    if (left.length > 0) {
+      contextParts.push(left.map((id) => `[HIVRA PEER OFFLINE] ${id}`).join("\n"));
     }
   }
 

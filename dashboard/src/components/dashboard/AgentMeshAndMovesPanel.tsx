@@ -69,7 +69,13 @@ export function AgentMeshAndMovesPanel() {
   });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [actionStatus, setActionStatus] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [activePeerId, setActivePeerId] = useState<string | null>(null);
+  const [peerDraft, setPeerDraft] = useState("");
+  const [broadcastOpen, setBroadcastOpen] = useState(false);
+  const [broadcastDraft, setBroadcastDraft] = useState("");
+  const [submitting, setSubmitting] = useState(false);
 
   const load = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
@@ -107,6 +113,64 @@ export function AgentMeshAndMovesPanel() {
     }
   };
 
+  const postMeshAction = async (payload: Record<string, unknown>, successText: string) => {
+    setSubmitting(true);
+    setError(null);
+    setActionStatus(null);
+    try {
+      const res = await fetch("/api/account/shared-memory/mesh", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const json = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        throw new Error(json.error || `Action failed (${res.status})`);
+      }
+      setActionStatus(successText);
+      await load();
+      return true;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Mesh action failed.");
+      return false;
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleSendPeerMessage = async (toPeerId: string) => {
+    const trimmed = peerDraft.trim();
+    if (!trimmed) return;
+    const ok = await postMeshAction(
+      { action: "send", toPeerId, body: trimmed },
+      `Message sent to ${toPeerId}.`,
+    );
+    if (ok) {
+      setPeerDraft("");
+      setActivePeerId(null);
+    }
+  };
+
+  const handleBroadcast = async () => {
+    const trimmed = broadcastDraft.trim();
+    if (!trimmed) return;
+    const ok = await postMeshAction(
+      { action: "broadcast", body: trimmed },
+      `Broadcast sent to ${data.peers.length} online agent(s).`,
+    );
+    if (ok) {
+      setBroadcastDraft("");
+      setBroadcastOpen(false);
+    }
+  };
+
+  const handleRollbackMove = async (moveId: string) => {
+    await postMeshAction(
+      { action: "rollback_move", moveId },
+      `Marked move ${moveId} as rolled back.`,
+    );
+  };
+
   const localPeers = data.peers.filter((p) => p.location !== "cloud");
   const cloudPeers = data.peers.filter((p) => p.location === "cloud");
 
@@ -120,16 +184,27 @@ export function AgentMeshAndMovesPanel() {
         border: "1px solid var(--border-subtle, rgba(127,127,127,0.25))",
       }}
     >
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
         <div>
           <h3 style={{ margin: 0, fontSize: 16 }}>Local ↔ Cloud Agent Mesh &amp; Session Moves</h3>
           <p style={{ margin: "4px 0 0", fontSize: 13, opacity: 0.8 }}>
             Connect local Claude Code, Claude Desktop, Codex, Cursor, and cloud agents with zero MCP required.
           </p>
         </div>
-        <button type="button" onClick={() => void load()} disabled={loading}>
-          {loading ? "Refreshing…" : "Refresh"}
-        </button>
+        <div style={{ display: "flex", gap: 8 }}>
+          {data.peers.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => setBroadcastOpen((v) => !v)}
+              disabled={submitting}
+            >
+              Broadcast
+            </button>
+          ) : null}
+          <button type="button" onClick={() => void load()} disabled={loading}>
+            {loading ? "Refreshing…" : "Refresh"}
+          </button>
+        </div>
       </div>
 
       <div
@@ -154,9 +229,34 @@ export function AgentMeshAndMovesPanel() {
         </button>
       </div>
 
+      {broadcastOpen ? (
+        <div style={{ marginTop: 12, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          <input
+            type="text"
+            aria-label="Broadcast message"
+            placeholder="Message all online local & cloud agents…"
+            value={broadcastDraft}
+            onChange={(e) => setBroadcastDraft(e.target.value)}
+            style={{ flex: 1, minWidth: 220, padding: "6px 8px", fontSize: 13 }}
+          />
+          <button
+            type="button"
+            disabled={submitting || !broadcastDraft.trim()}
+            onClick={() => void handleBroadcast()}
+          >
+            Send Broadcast
+          </button>
+        </div>
+      ) : null}
+
       {error ? (
         <p role="alert" style={{ marginTop: 12, color: "var(--danger, #e5484d)", fontSize: 13 }}>
           {error}
+        </p>
+      ) : null}
+      {actionStatus ? (
+        <p role="status" style={{ marginTop: 12, fontSize: 13, opacity: 0.85 }}>
+          {actionStatus}
         </p>
       ) : null}
 
@@ -181,6 +281,7 @@ export function AgentMeshAndMovesPanel() {
                   <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, display: "grid", gap: 6 }}>
                     {group.list.map((peer) => {
                       const badge = stateBadgeStyle(peer.state);
+                      const isComposing = activePeerId === peer.peerId;
                       return (
                         <li key={peer.peerId}>
                           <strong>[{peer.location === "cloud" ? "Cloud" : "Local"}]</strong>{" "}
@@ -200,7 +301,37 @@ export function AgentMeshAndMovesPanel() {
                           </span>
                           {peer.repoLabel ? <span> {peer.repoLabel}</span> : null}
                           {peer.gitBranch ? <span> [{peer.gitBranch}]</span> : null}
-                          {peer.summary ? <span>: {peer.summary}</span> : null}
+                          {peer.summary ? <span>: {peer.summary}</span> : null}{" "}
+                          <button
+                            type="button"
+                            style={{ fontSize: 11, padding: "2px 6px", marginLeft: 4 }}
+                            onClick={() => {
+                              setActivePeerId(isComposing ? null : peer.peerId);
+                              setPeerDraft("");
+                            }}
+                          >
+                            {isComposing ? "Cancel" : "Message"}
+                          </button>
+                          {isComposing ? (
+                            <div style={{ marginTop: 6, display: "flex", gap: 6, alignItems: "center" }}>
+                              <input
+                                type="text"
+                                aria-label={`Message ${peer.peerId}`}
+                                placeholder={`Send note to ${peer.peerId}…`}
+                                value={peerDraft}
+                                onChange={(e) => setPeerDraft(e.target.value)}
+                                style={{ flex: 1, padding: "4px 8px", fontSize: 12 }}
+                              />
+                              <button
+                                type="button"
+                                disabled={submitting || !peerDraft.trim()}
+                                onClick={() => void handleSendPeerMessage(peer.peerId)}
+                                style={{ fontSize: 11, padding: "4px 8px" }}
+                              >
+                                Send
+                              </button>
+                            </div>
+                          ) : null}
                         </li>
                       );
                     })}
@@ -234,6 +365,16 @@ export function AgentMeshAndMovesPanel() {
                 <strong>{m.direction === "cloud_to_local" ? "Cloud → Local" : "Local → Cloud"}</strong>{" "}
                 ({m.mode}, {m.runtime}) → <code>{m.targetComputerId}</code> · {m.state}
                 {m.bundlePurgedAt ? " · bundle purged" : ""}
+                {m.state === "active" || m.state === "pending" ? (
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => void handleRollbackMove(m.moveId)}
+                    style={{ fontSize: 11, padding: "2px 6px", marginLeft: 8 }}
+                  >
+                    Rollback
+                  </button>
+                ) : null}
               </li>
             ))}
           </ul>

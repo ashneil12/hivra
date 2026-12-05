@@ -1,7 +1,17 @@
 import readline from "node:readline";
 import { partitionPeersByLocation } from "../../hivra-agent-link/src/peer-roster.mjs";
 import { getSharedMemoryLocalStatus, runMemoryCommand } from "./memory-bridge.mjs";
-import { askPeer, ensureMeshDaemon, isMeshDaemonHealthy, listPeers, resolveMeshSocketPath, sendPeerMessage } from "./mesh-client.mjs";
+import {
+  askPeer,
+  ensureMeshDaemon,
+  isMeshDaemonHealthy,
+  listPeerAliases,
+  listPeers,
+  removePeerAlias,
+  resolveMeshSocketPath,
+  sendPeerMessage,
+  setPeerAlias,
+} from "./mesh-client.mjs";
 import { listLocalMoveRecords, moveToCloud, moveToLocal } from "./move-engine.mjs";
 
 import { detectCodingAgents } from "./agent-installer.mjs";
@@ -667,6 +677,21 @@ export const MCP_TOOLS = [
         location: { type: "string", enum: ["local", "cloud"] },
         wake: { type: "boolean" },
         thread_id: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_peer_alias",
+    description: "List, set, or remove friendly aliases (e.g. 'frontend', 'reviewer', 'gpu-box') for local or cloud peers.",
+    inputSchema: {
+      type: "object",
+      required: ["action"],
+      properties: {
+        action: { type: "string", enum: ["list", "set", "remove"] },
+        alias: { type: "string" },
+        peer_id: { type: "string" },
+        location: { type: "string", enum: ["local", "cloud"] },
       },
       additionalProperties: false,
     },
@@ -1528,6 +1553,38 @@ export async function callHubTool(
           }
           throw err;
         }
+      }
+      case "hivra_peer_alias": {
+        const socketPath = resolveMeshSocketPath();
+        await ensureMeshDaemon({ socketPath });
+        const action = String(args?.action || "list");
+        if (action === "list") {
+          const aliases = await listPeerAliases({ socketPath });
+          return toolResult({ ok: true, aliases });
+        }
+        if (action === "set") {
+          try {
+            const res = await setPeerAlias(
+              {
+                alias: String(args?.alias || ""),
+                peerId: String(args?.peer_id || ""),
+                location: typeof args?.location === "string" ? args.location : undefined,
+              },
+              { socketPath },
+            );
+            return toolResult(res);
+          } catch (err) {
+            if (err?.code === "ambiguous_peer") {
+              return toolResult({ ok: false, code: "ambiguous_peer", error: err.message, candidates: err.candidates || [] }, true);
+            }
+            throw err;
+          }
+        }
+        if (action === "remove") {
+          const res = await removePeerAlias(String(args?.alias || ""), { socketPath });
+          return toolResult(res);
+        }
+        return toolResult({ error: "Invalid action (expected list, set, or remove)" }, true);
       }
       case "hivra_move_status": {
         const moves = listLocalMoveRecords();

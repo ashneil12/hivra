@@ -1069,6 +1069,22 @@ async fn run_hivra_doctor() -> Result<serde_json::Value, String> {
 }
 
 #[tauri::command]
+async fn set_mesh_autostart(enabled: bool) -> Result<serde_json::Value, String> {
+    let args = host_mode::build_mesh_autostart_args(enabled);
+    tauri::async_runtime::spawn_blocking(move || host_mode::run_hivra_cli_json(&args))
+        .await
+        .map_err(|e| format!("Autostart task failed: {e}"))?
+}
+
+#[tauri::command]
+async fn set_peer_alias(alias: String, peer_id: String) -> Result<serde_json::Value, String> {
+    let args = host_mode::build_peer_alias_args(&alias, &peer_id)?;
+    tauri::async_runtime::spawn_blocking(move || host_mode::run_hivra_cli_json(&args))
+        .await
+        .map_err(|e| format!("Alias task failed: {e}"))?
+}
+
+#[tauri::command]
 async fn discover_lan_hosts(timeout_ms: Option<u64>) -> Vec<host_mode::DiscoveredLanHost> {
     let timeout = timeout_ms.unwrap_or(1500);
     tokio::task::spawn_blocking(move || {
@@ -1130,7 +1146,9 @@ pub fn run() {
             get_cli_and_features_status,
             install_hivra_cli,
             set_feature_flag,
-            run_hivra_doctor
+            run_hivra_doctor,
+            set_mesh_autostart,
+            set_peer_alias
         ])
         .setup(move |app| {
             let handle = app.handle().clone();

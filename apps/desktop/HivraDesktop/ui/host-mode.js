@@ -22,6 +22,7 @@ const cliInstallStatusEl = document.getElementById("cli-install-status");
 const doctorResultsEl = document.getElementById("doctor-results");
 const featureToggleStatusEl = document.getElementById("feature-toggle-status");
 const featureCheckboxes = Array.from(document.querySelectorAll("input[data-feature]"));
+const optMeshAutostart = document.getElementById("opt-mesh-autostart");
 
 const connectAllBtn = document.getElementById("connect-all-agents");
 const refreshMeshBtn = document.getElementById("refresh-mesh");
@@ -126,6 +127,9 @@ function renderCliAndFeaturesStatus(info) {
       optIncludeMcp.checked = info.features["mcp-server"];
     }
   }
+  if (optMeshAutostart && typeof info.meshAutostartEnabled === "boolean") {
+    optMeshAutostart.checked = info.meshAutostartEnabled;
+  }
 }
 
 async function refreshCliAndFeatures() {
@@ -188,6 +192,28 @@ runDoctorBtn?.addEventListener("click", async () => {
 
 refreshCliBtn?.addEventListener("click", () => {
   void refreshCliAndFeatures();
+});
+
+optMeshAutostart?.addEventListener("change", async () => {
+  if (!invoke) return;
+  const enabled = Boolean(optMeshAutostart.checked);
+  optMeshAutostart.disabled = true;
+  if (featureToggleStatusEl) {
+    featureToggleStatusEl.textContent = `${enabled ? "Enabling" : "Disabling"} login autostart…`;
+  }
+  try {
+    await invoke("set_mesh_autostart", { enabled });
+    if (featureToggleStatusEl) {
+      featureToggleStatusEl.textContent = `Login autostart ${enabled ? "enabled" : "disabled"}.`;
+    }
+  } catch (err) {
+    optMeshAutostart.checked = !enabled;
+    if (featureToggleStatusEl) {
+      featureToggleStatusEl.textContent = `Could not update autostart: ${err}`;
+    }
+  } finally {
+    optMeshAutostart.disabled = false;
+  }
 });
 
 for (const box of featureCheckboxes) {
@@ -344,9 +370,10 @@ function renderMeshRoster(data) {
       const where = peer.location === "cloud"
         ? (peer.computer_id ? ` · ${peer.computer_id}` : "")
         : (peer.host_label ? ` · ${peer.host_label}` : "");
+      const aliasTag = peer.alias ? ` as "${peer.alias}"` : "";
       const branch = peer.git_branch ? ` [${peer.git_branch}]` : "";
       const summary = peer.summary ? ` — ${peer.summary}` : "";
-      li.textContent = `[${loc}] ${peer.peer_id} (${peer.runtime}${where}) · ${peer.state}${branch}${summary} `;
+      li.textContent = `[${loc}] ${peer.peer_id}${aliasTag} (${peer.runtime}${where}) · ${peer.state}${branch}${summary} `;
     const moveBtn = document.createElement("button");
     moveBtn.textContent = peer.location === "cloud" ? "Pull to Local" : "Move to Cloud";
     moveBtn.style.marginLeft = "8px";
@@ -386,6 +413,22 @@ function renderMeshRoster(data) {
       }
     });
       li.appendChild(msgBtn);
+      const aliasBtn = document.createElement("button");
+      aliasBtn.textContent = peer.alias ? `Alias: ${peer.alias}` : "Alias";
+      aliasBtn.style.marginLeft = "6px";
+      aliasBtn.addEventListener("click", async () => {
+        if (!invoke) return;
+        const name = window.prompt(`Assign a short alias (e.g. frontend, reviewer) to ${peer.peer_id}:`, peer.alias || "");
+        if (!name || !name.trim()) return;
+        try {
+          await invoke("set_peer_alias", { alias: name.trim(), peerId: peer.peer_id });
+          if (agentSetupStatusEl) agentSetupStatusEl.textContent = `Aliased ${peer.peer_id} as "${name.trim()}".`;
+          await refreshMeshRoster();
+        } catch (err) {
+          if (agentSetupStatusEl) agentSetupStatusEl.textContent = `Alias failed: ${err}`;
+        }
+      });
+      li.appendChild(aliasBtn);
       meshRosterEl.appendChild(li);
     }
   }

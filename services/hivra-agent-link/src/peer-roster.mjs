@@ -20,6 +20,7 @@ export function normalizePeerRecord(raw) {
   return {
     ...raw,
     peer_id: peerId,
+    alias: typeof raw.alias === "string" && raw.alias.trim() ? raw.alias.trim().toLowerCase() : undefined,
     principal_id: String(raw.principal_id ?? raw.principalId ?? "local"),
     runtime: String(raw.runtime || "custom").toLowerCase(),
     location,
@@ -54,7 +55,11 @@ export function formatPeerLine(rawPeer, { includePrincipal = false } = {}) {
   const p = normalizePeerRecord(rawPeer);
   if (!p) return "";
   const tag = p.location === "cloud" ? "[CLOUD]" : "[LOCAL]";
-  const segments = [`- ${tag} ${p.peer_id}`, `runtime: ${p.runtime}`];
+  const segments = [
+    `- ${tag} ${p.peer_id}`,
+    ...(p.alias ? [`alias: ${p.alias}`] : []),
+    `runtime: ${p.runtime}`,
+  ];
   if (p.location === "cloud") {
     if (p.computer_id) segments.push(`computer: ${p.computer_id}`);
     else if (p.host_label) segments.push(`host: ${p.host_label}`);
@@ -193,6 +198,20 @@ export function resolvePeerMatch(peers = [], needle = "", { location, command } 
   const exact = pool.find((p) => p.peer_id.toLowerCase() === key);
   if (exact) {
     return { status: "matched", peer: exact, candidates: [exact] };
+  }
+
+  // 1b. Exact alias match
+  const byAlias = pool.filter((p) => p.alias && p.alias.toLowerCase() === key);
+  if (byAlias.length === 1) {
+    return { status: "matched", peer: byAlias[0], candidates: byAlias };
+  }
+  if (byAlias.length > 1) {
+    return {
+      status: "ambiguous",
+      peer: null,
+      candidates: byAlias,
+      error: formatAmbiguousPeerError(needle, byAlias, { location: requestedLocation, command }),
+    };
   }
 
   // 2. Exact runtime, computer_id, or host_label match

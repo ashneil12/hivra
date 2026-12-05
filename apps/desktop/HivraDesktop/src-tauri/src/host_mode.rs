@@ -1887,6 +1887,63 @@ pub fn build_peer_broadcast_args(body: &str) -> Result<Vec<String>, String> {
     ])
 }
 
+pub fn build_mesh_autostart_args(enabled: bool) -> Vec<String> {
+    vec![
+        "mesh".to_string(),
+        "autostart".to_string(),
+        if enabled { "enable".to_string() } else { "disable".to_string() },
+        "--json".to_string(),
+    ]
+}
+
+pub fn build_peer_alias_args(alias: &str, peer_id: &str) -> Result<Vec<String>, String> {
+    let a = alias.trim().to_ascii_lowercase();
+    let p = peer_id.trim();
+    if a.is_empty()
+        || a.len() > 32
+        || a.starts_with('-')
+        || !a.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+    {
+        return Err("Invalid alias (use 1-32 lowercase letters, digits, '-' or '_')".to_string());
+    }
+    if p.is_empty() || p.starts_with('-') || p.len() > 160 {
+        return Err("Invalid peer_id".to_string());
+    }
+    Ok(vec![
+        "peer".to_string(),
+        "alias".to_string(),
+        "set".to_string(),
+        a,
+        p.to_string(),
+        "--json".to_string(),
+    ])
+}
+
+fn is_mesh_autostart_enabled_at(home: &std::path::Path) -> bool {
+    if cfg!(target_os = "macos") {
+        home.join("Library")
+            .join("LaunchAgents")
+            .join("cloud.hivra.mesh.plist")
+            .exists()
+    } else if cfg!(windows) {
+        home.join("AppData")
+            .join("Roaming")
+            .join("Microsoft")
+            .join("Windows")
+            .join("Start Menu")
+            .join("Programs")
+            .join("Startup")
+            .join("hivra-mesh.cmd")
+            .exists()
+    } else {
+        home.join(".config")
+            .join("systemd")
+            .join("user")
+            .join("hivra-mesh.service")
+            .exists()
+    }
+}
+
 fn user_home_dir() -> Option<std::path::PathBuf> {
     std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
@@ -2038,6 +2095,7 @@ pub struct CliInstallStatus {
     pub sessiond_installed: bool,
     pub sessiond_path: Option<String>,
     pub mesh_running: bool,
+    pub mesh_autostart_enabled: bool,
     pub shared_memory_enrolled: bool,
     pub detected_agents: Vec<String>,
     pub features: FeatureFlags,
@@ -2124,6 +2182,10 @@ pub fn detect_cli_install_status() -> CliInstallStatus {
         })
         .unwrap_or(false);
 
+    let mesh_autostart_enabled = home
+        .as_deref()
+        .map(is_mesh_autostart_enabled_at)
+        .unwrap_or(false);
     let shared_memory_enrolled = home
         .as_deref()
         .map(is_shared_memory_enrolled_at)
@@ -2159,6 +2221,7 @@ pub fn detect_cli_install_status() -> CliInstallStatus {
         sessiond_installed: sessiond_bin.is_some(),
         sessiond_path: sessiond_bin,
         mesh_running,
+        mesh_autostart_enabled,
         shared_memory_enrolled,
         detected_agents,
         features,
@@ -2682,5 +2745,25 @@ mod tests {
         );
         assert_eq!(second.features.shared_memory, read_feature_flags_at(&user_home_dir().unwrap_or_else(std::env::temp_dir)).shared_memory);
         invalidate_cli_probe_cache();
+    }
+
+    #[test]
+    fn mesh_autostart_and_alias_arg_builders_validate_inputs() {
+        assert_eq!(
+            build_mesh_autostart_args(true),
+            vec!["mesh", "autostart", "enable", "--json"]
+        );
+        assert_eq!(
+            build_mesh_autostart_args(false),
+            vec!["mesh", "autostart", "disable", "--json"]
+        );
+        let ok_alias = build_peer_alias_args("Reviewer", "cloud:codex:box-1").unwrap();
+        assert_eq!(
+            ok_alias,
+            vec!["peer", "alias", "set", "reviewer", "cloud:codex:box-1", "--json"]
+        );
+        assert!(build_peer_alias_args("--evil", "cloud:codex:box-1").is_err());
+        assert!(build_peer_alias_args("bad alias!", "cloud:codex:box-1").is_err());
+        assert!(build_peer_alias_args("ok", "--evil").is_err());
     }
 }

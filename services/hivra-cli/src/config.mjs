@@ -215,3 +215,55 @@ export function isFeatureEnabled(featureId, cliDir) {
   const id = normalizeFeatureName(featureId);
   return Boolean(loadFeatures(cliDir)[id]);
 }
+
+const RESERVED_ALIASES = new Set(["local", "cloud", "all", "ls", "list", "set", "rm", "remove", "watch", "alias"]);
+
+export function normalizeAliasName(raw) {
+  const cleaned = String(raw || "").trim().toLowerCase();
+  if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(cleaned) || RESERVED_ALIASES.has(cleaned)) {
+    throw new Error(
+      `Invalid alias "${raw}". Use 1-32 lowercase letters, digits, '-' or '_' (avoid reserved words like local/cloud/all).`,
+    );
+  }
+  return cleaned;
+}
+
+export function peerAliasesFilePath(cliDir) {
+  return path.join(resolveCliDir(cliDir), "peer-aliases.json");
+}
+
+export function loadPeerAliases(cliDir) {
+  const stored = readJsonSafe(peerAliasesFilePath(cliDir));
+  const map = stored && typeof stored === "object" && stored.aliases && typeof stored.aliases === "object"
+    ? stored.aliases
+    : {};
+  const out = {};
+  for (const [k, v] of Object.entries(map)) {
+    if (typeof v === "string" && v.trim()) {
+      try {
+        out[normalizeAliasName(k)] = v.trim();
+      } catch {
+        // Skip invalid stored alias.
+      }
+    }
+  }
+  return out;
+}
+
+export function savePeerAliases(aliases, cliDir) {
+  const cleaned = {};
+  if (aliases && typeof aliases === "object") {
+    for (const [k, v] of Object.entries(aliases)) {
+      if (typeof v === "string" && v.trim()) {
+        cleaned[normalizeAliasName(k)] = v.trim();
+      }
+    }
+  }
+  const filePath = peerAliasesFilePath(cliDir);
+  writeJsonSecure(filePath, {
+    version: 1,
+    aliases: cleaned,
+    updatedAt: new Date().toISOString(),
+  });
+  return { filePath, aliases: cleaned };
+}

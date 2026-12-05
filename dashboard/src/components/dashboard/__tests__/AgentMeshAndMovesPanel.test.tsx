@@ -2,7 +2,7 @@
  * @jest-environment jsdom
  */
 import "@testing-library/jest-dom";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import { AgentMeshAndMovesPanel } from "../AgentMeshAndMovesPanel";
 
@@ -84,5 +84,42 @@ describe("AgentMeshAndMovesPanel", () => {
     expect(screen.getAllByText("cloud:hermes:main").length).toBeGreaterThan(0);
     expect(screen.getByText(/Share latest research notes/)).toBeInTheDocument();
     expect(screen.getByText(/bundle purged/)).toBeInTheDocument();
+
+    // Interactive peer message + broadcast + rollback post to /api/account/shared-memory/mesh
+    const msgButtons = screen.getAllByRole("button", { name: /^Message$/i });
+    fireEvent.click(msgButtons[0]);
+    const input = screen.getByLabelText(/Message local:claude-code:hivra/i);
+    fireEvent.change(input, { target: { value: "Check build logs" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Send$/i }));
+    await waitFor(() => {
+      expect(global.fetch).toHaveBeenCalledWith(
+        "/api/account/shared-memory/mesh",
+        expect.objectContaining({
+          method: "POST",
+          body: JSON.stringify({
+            action: "send",
+            toPeerId: "local:claude-code:hivra",
+            body: "Check build logs",
+          }),
+        }),
+      );
+    });
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /^Rollback$/i })).not.toBeDisabled();
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Rollback$/i }));
+    await waitFor(() => {
+      expect(global.fetch).toHaveBeenCalledWith(
+        "/api/account/shared-memory/mesh",
+        expect.objectContaining({
+          method: "POST",
+          body: JSON.stringify({
+            action: "rollback_move",
+            moveId: "00000000-0000-4000-8000-000000000050",
+          }),
+        }),
+      );
+    });
   });
 });

@@ -21,7 +21,13 @@ import {
   reportPresence,
   runAgentHook,
   sendPeerMessage,
+  streamMeshEvents,
 } from "../src/mesh-client.mjs";
+import {
+  disableMeshAutostart,
+  enableMeshAutostart,
+  getMeshAutostartStatus,
+} from "../src/mesh-autostart.mjs";
 import { startMeshDaemon } from "../src/mesh-daemon.mjs";
 import {
   applyCloudBundleLocally,
@@ -1048,6 +1054,136 @@ test("performance, reliability & UX: SWR memory brief cache + offline fallback, 
     assert.equal(typoCode, 1);
     assert.ok(errOut.includes("Did you mean `hivra features`?"));
   } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("Pass 9: mid-session join/leave notices, peer aliases, live SSE /v1/events stream, and cross-platform boot autostart", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-pass9-"));
+  const cliDir = path.join(tmpDir, ".hivra");
+  const socketPath = path.join(tmpDir, "mesh.sock");
+  const daemon = await startMeshDaemon({ socketPath, cliDir, homeDir: tmpDir, enableCloudBridge: false });
+
+  const run = async (args) => {
+    let out = "";
+    let err = "";
+    const code = await runCli(args, {
+      cliDir,
+      homeDir: tmpDir,
+      stdout: { write: (s) => { out += s; } },
+      stderr: { write: (s) => { err += s; } },
+    });
+    return { code, out, err, json: out.trim().startsWith("{") ? JSON.parse(out) : null };
+  };
+
+  try {
+    // 1. Mid-session join/leave delta notices on UserPromptSubmit
+    const s1 = await runAgentHook({
+      runtime: "claude",
+      event: "session-start",
+      stdinPayload: { cwd: tmpDir, session_id: "p9-claude" },
+      cwd: tmpDir,
+      homeDir: tmpDir,
+      cliDir,
+      socketPath,
+    });
+    assert.equal(s1.emitted, true);
+    assert.ok(s1.additionalContext.includes("[HIVRA AGENT]"));
+
+    // Now a new cloud Codex agent joins mid-session!
+    daemon.store.upsertPresence(
+      {
+        peer_id: "cloud:codex:gpu-box-1",
+        runtime: "codex",
+        host_label: "gpu-box-1",
+        computer_id: "gpu-box-1",
+        repo_label: "hivra",
+        git_branch: "canary",
+        state: "working",
+        summary: "Running evals",
+      },
+      { location: "cloud" },
+    );
+
+    const promptAfterJoin = await runAgentHook({
+      runtime: "claude",
+      event: "prompt",
+      stdinPayload: { cwd: tmpDir, session_id: "p9-claude", prompt: "Continue" },
+      cwd: tmpDir,
+      homeDir: tmpDir,
+      cliDir,
+      socketPath,
+    });
+    assert.equal(promptAfterJoin.emitted, true);
+    assert.ok(promptAfterJoin.additionalContext.includes("[HIVRA PEER JOINED]"));
+    assert.ok(promptAfterJoin.additionalContext.includes("[CLOUD] cloud:codex:gpu-box-1"));
+
+    // Next prompt with no new peers should not repeat join notice
+    const promptSteady = await runAgentHook({
+      runtime: "claude",
+      event: "prompt",
+      stdinPayload: { cwd: tmpDir, session_id: "p9-claude", prompt: "Next step" },
+      cwd: tmpDir,
+      homeDir: tmpDir,
+      cliDir,
+      socketPath,
+    });
+    assert.equal(promptSteady.emitted, false);
+
+    // 2. Friendly peer aliases: set -> send by alias -> list -> remove
+    const setAlias = await run(["peer", "alias", "set", "reviewer", "cloud:codex:gpu-box-1", "--socket", socketPath, "--json"]);
+    assert.equal(setAlias.code, 0);
+    assert.equal(setAlias.json.alias, "reviewer");
+    assert.equal(setAlias.json.peer_id, "cloud:codex:gpu-box-1");
+
+    const statusByAlias = await run(["peer", "status", "reviewer", "--socket", socketPath, "--json"]);
+    assert.equal(statusByAlias.code, 0);
+    assert.equal(statusByAlias.json.peer.peer_id, "cloud:codex:gpu-box-1");
+    assert.equal(statusByAlias.json.peer.alias, "reviewer");
+
+    const lsAlias = await run(["peer", "alias", "ls", "--socket", socketPath, "--json"]);
+    assert.equal(lsAlias.code, 0);
+    assert.equal(lsAlias.json.aliases.reviewer, "cloud:codex:gpu-box-1");
+
+    // 3. Live SSE /v1/events stream receives peer_upsert and message_enqueued in real time
+    const receivedEvents = [];
+    const ac = new AbortController();
+    const streamPromise = streamMeshEvents({
+      socketPath,
+      signal: ac.signal,
+      onEvent: (ev) => {
+        receivedEvents.push(ev);
+        if (receivedEvents.some((e) => e.event === "message_enqueued")) {
+          ac.abort();
+        }
+      },
+    });
+    await new Promise((r) => setTimeout(r, 40));
+    await reportPresence({ peer_id: "local:codex:sse-peer", runtime: "codex", state: "working" }, { socketPath });
+    await sendPeerMessage(
+      { fromPeerId: "local:claude-code:sse", toPeerId: "local:codex:sse-peer", body: "SSE ping" },
+      { socketPath },
+    );
+    await streamPromise;
+    assert.ok(receivedEvents.some((e) => e.event === "ready"));
+    assert.ok(receivedEvents.some((e) => e.event === "peer_upsert"));
+    assert.ok(receivedEvents.some((e) => e.event === "message_enqueued"));
+
+    const rmAlias = await run(["peer", "alias", "rm", "reviewer", "--socket", socketPath, "--json"]);
+    assert.equal(rmAlias.code, 0);
+    assert.equal(rmAlias.json.removed, true);
+
+    // 4. Cross-platform OS boot autostart (darwin, linux, win32) in isolated temp dir
+    for (const plat of ["darwin", "linux", "win32"]) {
+      const en = enableMeshAutostart({ homeDir: tmpDir, platform: plat, skipSystemCtl: true });
+      assert.equal(en.ok, true);
+      assert.equal(getMeshAutostartStatus({ homeDir: tmpDir, platform: plat }).enabled, true);
+      const dis = disableMeshAutostart({ homeDir: tmpDir, platform: plat, skipSystemCtl: true });
+      assert.equal(dis.removed, true);
+      assert.equal(getMeshAutostartStatus({ homeDir: tmpDir, platform: plat }).enabled, false);
+    }
+  } finally {
+    await daemon.stop();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
