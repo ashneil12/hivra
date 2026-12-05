@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runDoctor } from "./doctor.mjs";
@@ -144,6 +145,8 @@ const BOOLEAN_FLAGS = new Set([
   "no-memory",
   "keep-auth",
   "with-git",
+  "no-git",
+  "no-autostart",
 ]);
 
 function remoteCommandStartIndex(positionals, flags) {
@@ -608,6 +611,16 @@ export async function runCli(
         ? { dryRun: true, socketPath: meshSocket, healthy: await isMeshDaemonHealthy({ socketPath: meshSocket }) }
         : await ensureMeshDaemon({ socketPath: meshSocket });
 
+    let autostart = { enabled: false, skipped: true };
+    if (enableMesh && !dryRun && !flags["no-autostart"]) {
+      try {
+        const skipSystemCtl = Boolean(process.env.CI || process.env.HIVRA_SKIP_AUTOSTART || path.resolve(homeDir) !== path.resolve(os.homedir()));
+        autostart = enableMeshAutostart({ homeDir, skipSystemCtl });
+      } catch (err) {
+        autostart = { enabled: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    }
+
     const summary = {
       ok: Boolean(agentInstall.ok),
       dryRun,
@@ -616,6 +629,7 @@ export async function runCli(
       agents: agentInstall,
       sharedMemory: memory,
       mesh,
+      autostart,
     };
     emit(summary, {
       json,
@@ -624,7 +638,7 @@ export async function runCli(
         `READY  Hivra unified setup (${dryRun ? "dry-run" : "applied"}, tier: ${agentInstall.tier}, MCP: ${includeMcp ? "enabled" : "off / zero-MCP"})`,
         `Agents : ${agentInstall.installed.map((a) => a.name).join(", ") || "none detected"} (hooks wired: ${agentInstall.hooks?.wired?.length ?? 0})`,
         `Memory : ${memory.ok ? "enrolled & ready" : memory.consentRequired ? "consent required (re-run with --accept-memory-consent)" : memory.reason || memory.error || "not enrolled"}`,
-        `Mesh   : ${mesh.socketPath} (${mesh.started ? "started" : "ready"})`,
+        `Mesh   : ${mesh.socketPath} (${mesh.started ? "started" : "ready"})${autostart?.ok ? ` · boot autostart (${autostart.kind})` : ""}`,
       ],
     });
     return 0;
@@ -853,7 +867,7 @@ export async function runCli(
             cwd: typeof flags.cwd === "string" ? flags.cwd : process.cwd(),
             files: parseAgentList(flags.files) || undefined,
             memorySlugs: parseAgentList(flags.memory) || undefined,
-            withGit: Boolean(flags["with-git"]),
+            withGit: flags["no-git"] ? false : true,
           },
           { socketPath, fetchImpl },
         );
@@ -894,7 +908,7 @@ export async function runCli(
             cwd: typeof flags.cwd === "string" ? flags.cwd : process.cwd(),
             files: parseAgentList(flags.files) || undefined,
             memorySlugs: parseAgentList(flags.memory) || undefined,
-            withGit: Boolean(flags["with-git"]),
+            withGit: flags["no-git"] ? false : true,
           },
           { socketPath, fetchImpl },
         );
@@ -1228,7 +1242,7 @@ export async function runCli(
     if (flags["no-agents"]) return null;
     try {
       const tier = typeof flags.tier === "string" && flags.tier.trim() ? flags.tier.trim() : "workspace-coop";
-      return installHivraForAgents({ homeDir, stateDir, tier });
+      return installHivraForAgents({ homeDir, stateDir, tier, installHooks: true });
     } catch {
       return null;
     }
