@@ -1,11 +1,12 @@
 import { auth } from "@clerk/nextjs/server";
 
 import { apiError, apiSuccess } from "@/lib/api-response";
-import {
-  enforceAuthenticatedRouteRateLimit,
-  RATE_LIMIT_PRESETS,
-} from "@/lib/authenticated-rate-limit";
+import { enforceAuthenticatedRouteRateLimit } from "@/lib/authenticated-rate-limit";
 import { decryptApiKey } from "@/lib/crypto";
+import {
+  consumePlatformKeyDailyQuota,
+  platformKeyQuotaDeniedResponse,
+} from "@/lib/platform-key-quota";
 import { supabaseAdmin } from "@/lib/supabase";
 
 export const dynamic = "force-dynamic";
@@ -48,6 +49,13 @@ const ALLOWED_AUDIO_EXTENSIONS = new Set([
   "webm",
 ]);
 const ROUTE_PATH = "/api/openai/transcriptions";
+const TRANSCRIPTION_RATE_LIMIT = { limit: 6, windowMs: 5 * 60_000 };
+const PLATFORM_TRANSCRIPTION_DAILY_LIMIT = 20;
+
+interface ResolvedTranscriptionApiKey {
+  apiKey: string;
+  source: "user" | "platform";
+}
 
 function getFileExtension(fileName: string): string {
   const extension = fileName.split(".").pop()?.trim().toLowerCase();
@@ -79,10 +87,37 @@ function resolveFallbackOpenAiApiKey(): string | null {
   return apiKey || null;
 }
 
+async function resolveUserVaultOpenAiApiKey(userId: string): Promise<string | null> {
+  if (!supabaseAdmin) {
+    return null;
+  }
+
+  try {
+    const { data, error } = await supabaseAdmin
+      .from("user_api_keys")
+      .select("encrypted_key")
+      .eq("user_id", userId)
+      .eq("provider", "openai")
+      .eq("is_active", true)
+      .order("updated_at", { ascending: false })
+      .limit(1)
+      .maybeSingle<{ encrypted_key: string | null }>();
+
+    if (error || !data?.encrypted_key) {
+      return null;
+    }
+
+    const decrypted = decryptApiKey(data.encrypted_key).trim();
+    return decrypted || null;
+  } catch {
+    return null;
+  }
+}
+
 async function resolveTranscriptionOpenAiApiKey(
   userId: string,
   instanceId: string
-): Promise<string> {
+): Promise<ResolvedTranscriptionApiKey> {
   if (!supabaseAdmin) {
     throw new Error("Database not configured");
   }
@@ -98,13 +133,21 @@ async function resolveTranscriptionOpenAiApiKey(
     throw new Error("Instance not found");
   }
 
-  const fallbackApiKey = resolveFallbackOpenAiApiKey();
-  if (fallbackApiKey) {
-    return fallbackApiKey;
+  if (data.provider === "openai" && data.api_key_encrypted) {
+    const instanceKey = decryptApiKey(data.api_key_encrypted).trim();
+    if (instanceKey) {
+      return { apiKey: instanceKey, source: "user" };
+    }
   }
 
-  if (data.provider === "openai" && data.api_key_encrypted) {
-    return decryptApiKey(data.api_key_encrypted);
+  const vaultApiKey = await resolveUserVaultOpenAiApiKey(userId);
+  if (vaultApiKey) {
+    return { apiKey: vaultApiKey, source: "user" };
+  }
+
+  const fallbackApiKey = resolveFallbackOpenAiApiKey();
+  if (fallbackApiKey) {
+    return { apiKey: fallbackApiKey, source: "platform" };
   }
 
   throw new Error(MISSING_TRANSCRIPTION_API_KEY_ERROR);
@@ -149,7 +192,7 @@ export async function POST(request: Request) {
     const rateLimitError = enforceAuthenticatedRouteRateLimit(request, {
       routeKey: "openai_transcriptions_post",
       userId,
-      ...RATE_LIMIT_PRESETS.uploadWrite,
+      ...TRANSCRIPTION_RATE_LIMIT,
     });
     if (rateLimitError) {
       return rateLimitError;
@@ -188,7 +231,22 @@ export async function POST(request: Request) {
         ? modelValue
         : DEFAULT_TRANSCRIPTION_MODEL;
 
-    const openAiApiKey = await resolveTranscriptionOpenAiApiKey(userId, instanceId);
+    const resolvedKey = await resolveTranscriptionOpenAiApiKey(userId, instanceId);
+    if (resolvedKey.source === "platform") {
+      const quotaResult = await consumePlatformKeyDailyQuota({
+        scope: "openai_transcriptions",
+        route: ROUTE_PATH,
+        userId,
+        dailyLimit: PLATFORM_TRANSCRIPTION_DAILY_LIMIT,
+      });
+      if (!quotaResult.allowed) {
+        return platformKeyQuotaDeniedResponse(
+          quotaResult,
+          "Daily voice transcription limit reached. Configure an OpenAI API key to continue.",
+        );
+      }
+    }
+    const openAiApiKey = resolvedKey.apiKey;
     const upstreamFormData = new FormData();
     upstreamFormData.set("file", fileValue, fileValue.name || "recording.webm");
     upstreamFormData.set("model", model);

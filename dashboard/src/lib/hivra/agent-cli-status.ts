@@ -18,7 +18,7 @@ import {
   isCatalogAppId,
   UNIVERSAL_CATALOG_IDS,
   type UniversalCatalogAppId,
-} from "./catalog-manifests";
+} from "./catalog-manifests/ids";
 
 export const AGENT_CLI_NAMES = ["claude-code", "codex"] as const;
 export type AgentCliName = (typeof AGENT_CLI_NAMES)[number];

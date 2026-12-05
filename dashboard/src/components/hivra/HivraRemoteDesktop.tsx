@@ -1,11 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { LoadingState } from "@/components/ui/LoadingState";
 import { Loader2, Maximize2, Minimize2, Monitor, RefreshCw, Settings2, ShieldCheck } from "lucide-react";
 
 import styles from "./HivraRemoteDesktop.module.css";
 import { useWorkspaceModalLayer } from "@/components/workspace/WorkspaceModalLayerContext";
+import { useInertOutside } from "@/hooks/primitives/use-inert-outside";
+
+export { useInertOutside };
 import { clientLog } from "@/lib/client/logger";
 import { useDocumentEvent, useWindowEvent } from "@/hooks/primitives";
 import {
@@ -313,28 +316,6 @@ function warmHandoffOrigin(origin: string | null | undefined): void {
  * made inert, so the controls it hides leave the tab order and the
  * accessibility tree. Elements that were already inert are left as they were.
  */
-export function useInertOutside(layerRef: RefObject<HTMLElement | null>, active: boolean) {
-  useEffect(() => {
-    const layer = layerRef.current;
-    if (!active || !layer) return;
-    const made: Element[] = [];
-    let branch: Element = layer;
-    while (branch.parentElement) {
-      const parent: HTMLElement = branch.parentElement;
-      for (const element of Array.from(parent.children)) {
-        if (element === branch || element.hasAttribute("inert")) continue;
-        element.setAttribute("inert", "");
-        made.push(element);
-      }
-      if (parent === document.body) break;
-      branch = parent;
-    }
-    return () => {
-      for (const element of made) element.removeAttribute("inert");
-    };
-  }, [active, layerRef]);
-}
-
 export function HivraRemoteDesktop({
   computerId,
   name,

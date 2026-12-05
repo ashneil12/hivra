@@ -24,30 +24,31 @@ export const LanHostCapabilitiesSchema = z
     sunshinePort: z.number().int().min(1).max(65535).optional(),
     screenCaptureAvailable: z.boolean().optional(),
     installedTools: z.array(z.string().trim().min(1).max(40)).max(32).optional(),
+    daemonVersion: z.string().trim().min(1).max(64).optional(),
+    supportedCommands: z.array(z.string().trim().min(1).max(48)).max(64).optional(),
     gpu: z.object({
       vendor: z.string().trim().min(1).max(32),
       name: z.string().trim().min(1).max(120),
       vramGb: z.number().min(0).max(4096).nullable().optional(),
-    }).strict().optional(),
+    }).optional(),
     localLlmRuntimes: z.array(z.object({
       name: z.string().trim().min(1).max(32),
       port: z.number().int().min(1).max(65535),
       models: z.array(z.string().trim().min(1).max(120)).max(25).default([]),
-    }).strict()).max(8).optional(),
+    })).max(8).optional(),
     tailnet: z.object({
       active: z.boolean(),
       ipv4: z.string().trim().max(64).nullable().optional(),
       dnsName: z.string().trim().max(255).nullable().optional(),
       tailnetName: z.string().trim().max(120).nullable().optional(),
-    }).strict().optional(),
+    }).optional(),
     nasMounts: z.array(z.object({
       filesystem: z.string().trim().min(1).max(256),
       mountPoint: z.string().trim().min(1).max(256),
       sizeGb: z.number().min(0).max(1_000_000),
       availGb: z.number().min(0).max(1_000_000),
-    }).strict()).max(16).optional(),
-  })
-  .strict();
+    })).max(16).optional(),
+  });
 
 const RFC1918_SUBNET_24_REGEX = /^(?:10\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)|192\.168\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)|172\.(?:1[6-9]|2\d|3[0-1])\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))\.0\/24$/;
 
@@ -84,11 +85,10 @@ export const LanHostSettingsSchema = z
     machineRole: LanHostSettingsFields.machineRole.default("general"),
     roleTags: LanHostSettingsFields.roleTags.default([]),
     nasMountPoint: LanHostSettingsFields.nasMountPoint.default(""),
-  })
-  .strict();
+  });
 
 // Built from default-free fields so Zod v4 .partial() never injects default values into omitted keys.
-export const LanHostSettingsPatchSchema = z.object(LanHostSettingsFields).partial().strict();
+export const LanHostSettingsPatchSchema = z.object(LanHostSettingsFields).partial();
 
 export type LanHostSettings = z.infer<typeof LanHostSettingsSchema>;
 
@@ -185,7 +185,6 @@ export const LanHostCommandCreateSchema = z
     secretsEnv: z.string().trim().max(40).optional(),
     projectSlug: z.string().trim().toLowerCase().max(48).optional(),
   })
-  .strict()
   .refine(
     (v) => v.kind === "file_write" || v.command.length <= 16_384,
     "Command payload exceeds 16 KB limit (only file_write allows up to 384 KB).",
@@ -198,8 +197,7 @@ export const LanHostCommandResultSchema = z
     stdout: z.string().max(65536).default(""),
     stderr: z.string().max(65536).default(""),
     resultJson: z.record(z.string(), z.unknown()).nullable().optional(),
-  })
-  .strict();
+  });
 
 export interface LanHostCommandSummary {
   id: string;
@@ -229,19 +227,21 @@ export const LanHostRegisterSchema = z
     daemonPort: z.number().int().min(1).max(65535).default(41235),
     sshPort: z.number().int().min(1).max(65535).default(22),
     sshHostFingerprintSha256: z.string().trim().max(128).nullable().optional(),
+    daemonVersion: z.string().trim().min(1).max(64).optional(),
+    supportedCommands: z.array(z.string().trim().min(1).max(48)).max(64).optional(),
     capabilities: LanHostCapabilitiesSchema.default({}),
     settings: LanHostSettingsPatchSchema.optional(),
-  })
-  .strict();
+  });
 
 export const LanHostHeartbeatSchema = z
   .object({
     nodeId: z.string().trim().min(3).max(80),
+    daemonVersion: z.string().trim().min(1).max(64).optional(),
+    supportedCommands: z.array(z.string().trim().min(1).max(48)).max(64).optional(),
     lanAddresses: z.array(z.string().trim().min(7).max(45)).max(16).optional(),
     daemonPort: z.number().int().min(1).max(65535).optional(),
     capabilities: LanHostCapabilitiesSchema.optional(),
-  })
-  .strict();
+  });
 
 export const LanHostPairRequestSchema = z
   .object({
@@ -249,8 +249,7 @@ export const LanHostPairRequestSchema = z
     port: z.number().int().min(1).max(65535).default(41235),
     pairingCode: z.string().trim().min(4).max(32),
     name: z.string().trim().min(1).max(80).optional(),
-  })
-  .strict();
+  });
 
 export type LanHostCapabilities = z.infer<typeof LanHostCapabilitiesSchema>;
 
@@ -670,8 +669,7 @@ export const LanHostClaimTokenCreateSchema = z
   .object({
     name: z.string().trim().min(1).max(120).optional(),
     ttlSeconds: z.number().int().min(60).max(600).default(300),
-  })
-  .strict();
+  });
 
 export function issueHostClaimToken(): string {
   return `hvc_${randomBytes(32).toString("base64url")}`;

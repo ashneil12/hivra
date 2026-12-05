@@ -2,6 +2,7 @@ package api
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/subtle"
 	"encoding/base64"
@@ -58,6 +59,7 @@ type Server struct {
 	httpSrv      *http.Server
 	sockPath     string
 	docs         map[string]MethodDoc
+	sortedDocs   []MethodDoc
 	onStop       func()
 	authToken    string
 	allowedRoots []string
@@ -67,11 +69,18 @@ type Server struct {
 
 func NewServer(mgr *session.Manager, sockPath string, authToken string, onStop func()) *Server {
 	roots := defaultAllowedRoots()
+	docs := buildMethodDocs()
+	sortedDocs := make([]MethodDoc, 0, len(docs))
+	for _, d := range docs {
+		sortedDocs = append(sortedDocs, d)
+	}
+	sort.Slice(sortedDocs, func(i, j int) bool { return sortedDocs[i].Name < sortedDocs[j].Name })
 	s := &Server{
 		mgr:          mgr,
 		mux:          http.NewServeMux(),
 		sockPath:     sockPath,
-		docs:         buildMethodDocs(),
+		docs:         docs,
+		sortedDocs:   sortedDocs,
 		onStop:       onStop,
 		authToken:    authToken,
 		allowedRoots: roots,
@@ -195,12 +204,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
-	list := make([]MethodDoc, 0, len(s.docs))
-	for _, d := range s.docs {
-		list = append(list, d)
-	}
-	sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
-	writeJSON(w, http.StatusOK, CallResponse{OK: true, Result: map[string]any{"methods": list}})
+	writeJSON(w, http.StatusOK, CallResponse{OK: true, Result: map[string]any{"methods": s.sortedDocs}})
 }
 
 func (s *Server) handleDescribe(w http.ResponseWriter, r *http.Request) {
@@ -235,20 +239,32 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, CallResponse{OK: false, Code: "bad_request", Error: err.Error()})
 		return
 	}
-	// Enforce permission tier when configured on daemon or passed via agent caller header.
-	tier := s.enforcedTier
-	if hdrTier := strings.TrimSpace(r.Header.Get("X-Hivra-Agent-Tier")); hdrTier != "" {
-		if parsed, err := agent.ParsePermissionTier(hdrTier); err == nil {
-			tier = parsed
-		}
-	}
-	if tier != "" && !agent.TierAllowsCategory(tier, doc.Category) {
+	if s.enforcedTier != "" && !agent.TierAllowsCategory(s.enforcedTier, doc.Category) {
 		writeJSON(w, http.StatusForbidden, CallResponse{
 			OK:    false,
 			Code:  "permission_denied",
-			Error: fmt.Sprintf("permission tier %q does not allow %s (%s)", tier, doc.Name, doc.Category),
+			Error: fmt.Sprintf("permission tier %q does not allow %s (%s)", s.enforcedTier, doc.Name, doc.Category),
 		})
 		return
+	}
+	if hdrTier := strings.TrimSpace(r.Header.Get("X-Hivra-Agent-Tier")); hdrTier != "" {
+		parsed, err := agent.ParsePermissionTier(hdrTier)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, CallResponse{
+				OK:    false,
+				Code:  "bad_request",
+				Error: err.Error(),
+			})
+			return
+		}
+		if !agent.TierAllowsCategory(parsed, doc.Category) {
+			writeJSON(w, http.StatusForbidden, CallResponse{
+				OK:    false,
+				Code:  "permission_denied",
+				Error: fmt.Sprintf("permission tier %q does not allow %s (%s)", parsed, doc.Name, doc.Category),
+			})
+			return
+		}
 	}
 
 	res, status, code, err := s.dispatch(r.Context(), req.Method, req.Params)
@@ -325,17 +341,11 @@ func (s *Server) dispatch(ctx context.Context, method string, p map[string]any) 
 		}, http.StatusOK, "", nil
 
 	case "session.view":
-		q := strParam(p, "session_id")
-		sess, err := s.mgr.ResolveSession(q)
+		v, err := s.mgr.GetSessionView(strParam(p, "session_id"))
 		if err != nil {
 			return nil, errStatus(err), errCode(err), err
 		}
-		for _, v := range s.mgr.ListSessions() {
-			if v.SessionID == sess.ID {
-				return v, http.StatusOK, "", nil
-			}
-		}
-		return nil, http.StatusNotFound, "not_found", session.ErrNotFound
+		return v, http.StatusOK, "", nil
 
 	case "session.set_label":
 		view, err := s.mgr.RenameSession(strParam(p, "session_id"), strParam(p, "label"))
@@ -350,13 +360,30 @@ func (s *Server) dispatch(ctx context.Context, method string, p map[string]any) 
 		if err != nil {
 			return nil, errStatus(err), errCode(err), err
 		}
-		return map[string]any{
+		result := map[string]any{
 			"session_id": view.SessionID,
 			"window_id":  blk.WindowID,
 			"block_id":   blk.ID,
 			"block_ids":  []string{blk.ID},
 			"revision":   view.Revision,
-		}, http.StatusOK, "", nil
+		}
+		if boolParam(p, "wait", false) {
+			exitCode, werr := blk.WaitContext(ctx)
+			if werr != nil {
+				return nil, http.StatusRequestTimeout, "wait_cancelled", werr
+			}
+			lines := intParam(p, "capture_lines", 200)
+			out := blk.Capture(pty.CaptureOptions{Format: "text", Trim: true, Lines: lines})
+			result["exit_code"] = exitCode
+			if filtered, matched, total, active := applyCaptureGrep(out, p); active {
+				result["output"] = filtered
+				result["matched_lines"] = matched
+				result["total_lines"] = total
+			} else {
+				result["output"] = out
+			}
+		}
+		return result, http.StatusOK, "", nil
 
 	case "block.inspect":
 		_, _, blk, err := s.mgr.ResolveBlock(strParam(p, "session_id"), strParam(p, "block_id"))
@@ -401,6 +428,14 @@ func (s *Server) dispatch(ctx context.Context, method string, p map[string]any) 
 			Unwrap: boolParam(p, "unwrap", false),
 			Lines:  intParam(p, "lines", 0),
 		})
+		if filtered, matched, total, active := applyCaptureGrep(out, p); active {
+			return map[string]any{
+				"block_id":      blk.ID,
+				"content":       filtered,
+				"matched_lines": matched,
+				"total_lines":   total,
+			}, http.StatusOK, "", nil
+		}
 		return map[string]any{"block_id": blk.ID, "content": out}, http.StatusOK, "", nil
 
 	case "block.wait":
@@ -412,7 +447,18 @@ func (s *Server) dispatch(ctx context.Context, method string, p map[string]any) 
 		if err != nil {
 			return nil, http.StatusRequestTimeout, "wait_cancelled", err
 		}
-		return map[string]any{"block_id": blk.ID, "exit_code": code}, http.StatusOK, "", nil
+		res := map[string]any{"block_id": blk.ID, "exit_code": code}
+		if lines := intParam(p, "capture_lines", 0); lines > 0 {
+			out := blk.Capture(pty.CaptureOptions{Format: "text", Trim: true, Lines: lines})
+			if filtered, matched, total, active := applyCaptureGrep(out, p); active {
+				res["output"] = filtered
+				res["matched_lines"] = matched
+				res["total_lines"] = total
+			} else {
+				res["output"] = out
+			}
+		}
+		return res, http.StatusOK, "", nil
 
 	case "block.resize":
 		_, _, blk, err := s.mgr.ResolveBlock(strParam(p, "session_id"), strParam(p, "block_id"))
@@ -467,6 +513,10 @@ func (s *Server) dispatch(ctx context.Context, method string, p map[string]any) 
 
 	case "inbox.list":
 		return map[string]any{"items": s.mgr.Inbox()}, http.StatusOK, "", nil
+
+	case "inbox.clear_done":
+		cleared, blocks := s.mgr.ClearDoneInbox()
+		return map[string]any{"cleared": cleared, "block_ids": blocks}, http.StatusOK, "", nil
 
 	case "forward.open":
 		fwd, err := s.mgr.OpenForward(strParam(p, "session_id"), strParam(p, "block_id"), intParam(p, "port", 0), boolParam(p, "shared", false))
@@ -719,6 +769,29 @@ func (s *Server) handleAttachStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	const maxCoalesceBytes = 64 * 1024
+	var coalesced []byte
+	var frameBuf bytes.Buffer
+
+	writeOutputFrame := func(data []byte) bool {
+		encLen := base64.StdEncoding.EncodedLen(len(data))
+		frameBuf.Reset()
+		frameBuf.Grow(34 + encLen)
+		frameBuf.WriteString(`{"type":"output","data_base64":"`)
+		encStart := frameBuf.Len()
+		frameBuf.Write(make([]byte, encLen))
+		base64.StdEncoding.Encode(frameBuf.Bytes()[encStart:], data)
+		frameBuf.WriteString("\"}\n")
+		if _, err := bw.Write(frameBuf.Bytes()); err != nil {
+			return false
+		}
+		if err := bw.Flush(); err != nil {
+			return false
+		}
+		flusher.Flush()
+		return true
+	}
+
 	for {
 		select {
 		case <-r.Context().Done():
@@ -728,9 +801,26 @@ func (s *Server) handleAttachStream(w http.ResponseWriter, r *http.Request) {
 				_ = writeFrame("exit", map[string]any{"block_id": blk.ID})
 				return
 			}
-			if !writeFrame("output", map[string]any{
-				"data_base64": base64.StdEncoding.EncodeToString(chunk),
-			}) {
+			coalesced = append(coalesced[:0], chunk...)
+			closedDuringDrain := false
+		drainLoop:
+			for len(coalesced) < maxCoalesceBytes {
+				select {
+				case extra, ok := <-ch:
+					if !ok {
+						closedDuringDrain = true
+						break drainLoop
+					}
+					coalesced = append(coalesced, extra...)
+				default:
+					break drainLoop
+				}
+			}
+			if !writeOutputFrame(coalesced) {
+				return
+			}
+			if closedDuringDrain {
+				_ = writeFrame("exit", map[string]any{"block_id": blk.ID})
 				return
 			}
 		}
@@ -765,9 +855,19 @@ func parseSpawnOpts(p map[string]any) session.SpawnOptions {
 		Env:           env,
 		KeepOpen:      boolParam(p, "keep_open", false),
 		Focus:         boolParam(p, "focus", true),
-		Rows:          uint16(intParam(p, "rows", 24)),
-		Cols:          uint16(intParam(p, "cols", 80)),
+		Rows:          clampDimension(intParam(p, "rows", 24), 24),
+		Cols:          clampDimension(intParam(p, "cols", 80), 80),
 	}
+}
+
+func clampDimension(v, def int) uint16 {
+	if v <= 0 {
+		return uint16(def)
+	}
+	if v > 500 {
+		return 500
+	}
+	return uint16(v)
 }
 
 func strParam(p map[string]any, key string) string {
@@ -889,8 +989,14 @@ func buildMethodDocs() map[string]MethodDoc {
 				"interactive": map[string]any{"type": "boolean"}, "env": map[string]any{"type": "array"},
 				"keep_open": map[string]any{"type": "boolean"}, "focus": map[string]any{"type": "boolean"},
 				"rows": map[string]any{"type": "integer"}, "cols": map[string]any{"type": "integer"},
+				"wait": map[string]any{"type": "boolean"}, "capture_lines": map[string]any{"type": "integer"},
+				"grep": map[string]any{"type": "string"}, "context_lines": map[string]any{"type": "integer"},
 			}),
-			OutputSchema: objSchema(map[string]any{"block_id": map[string]any{"type": "string"}, "revision": map[string]any{"type": "integer"}}),
+			OutputSchema: objSchema(map[string]any{
+				"block_id": map[string]any{"type": "string"}, "revision": map[string]any{"type": "integer"},
+				"exit_code": map[string]any{"type": "integer"}, "output": map[string]any{"type": "string"},
+				"matched_lines": map[string]any{"type": "integer"}, "total_lines": map[string]any{"type": "integer"},
+			}),
 			RequestExample: map[string]any{"label": "tests", "split": "below", "command": []string{"npm", "test"}},
 		},
 		{
@@ -914,13 +1020,23 @@ func buildMethodDocs() map[string]MethodDoc {
 				"session_id": map[string]any{"type": "string"}, "block_id": map[string]any{"type": "string"},
 				"format": map[string]any{"type": "string"}, "trim": map[string]any{"type": "boolean"},
 				"unwrap": map[string]any{"type": "boolean"}, "lines": map[string]any{"type": "integer"},
+				"grep": map[string]any{"type": "string"}, "context_lines": map[string]any{"type": "integer"},
 			}),
-			OutputSchema: objSchema(map[string]any{"content": map[string]any{"type": "string"}}),
+			OutputSchema: objSchema(map[string]any{
+				"content": map[string]any{"type": "string"}, "matched_lines": map[string]any{"type": "integer"}, "total_lines": map[string]any{"type": "integer"},
+			}),
 		},
 		{
-			Name: "block.wait", Category: "read", Description: "Block until a terminal block's command exits and return its exit code.",
-			InputSchema: objSchema(map[string]any{"session_id": map[string]any{"type": "string"}, "block_id": map[string]any{"type": "string"}}),
-			OutputSchema: objSchema(map[string]any{"exit_code": map[string]any{"type": "integer"}}),
+			Name: "block.wait", Category: "read", Description: "Block until a terminal block's command exits and return its exit code (and optional captured output).",
+			InputSchema: objSchema(map[string]any{
+				"session_id": map[string]any{"type": "string"}, "block_id": map[string]any{"type": "string"},
+				"capture_lines": map[string]any{"type": "integer"},
+				"grep": map[string]any{"type": "string"}, "context_lines": map[string]any{"type": "integer"},
+			}),
+			OutputSchema: objSchema(map[string]any{
+				"exit_code": map[string]any{"type": "integer"}, "output": map[string]any{"type": "string"},
+				"matched_lines": map[string]any{"type": "integer"}, "total_lines": map[string]any{"type": "integer"},
+			}),
 		},
 		{
 			Name: "block.resize", Category: "block.write", Description: "Resize a block's PTY dimensions or split ratio.",
@@ -950,6 +1066,14 @@ func buildMethodDocs() map[string]MethodDoc {
 		{
 			Name: "inbox.list", Category: "read", Description: "List all blocked, done, and error OSC 7501 records needing attention.",
 			InputSchema: objSchema(map[string]any{}), OutputSchema: objSchema(map[string]any{"items": map[string]any{"type": "array"}}),
+		},
+		{
+			Name: "inbox.clear_done", Category: "block.write", Description: "Clear all finished and failed inbox items across sessions while keeping waiting/blocked items.",
+			InputSchema: objSchema(map[string]any{}),
+			OutputSchema: objSchema(map[string]any{
+				"cleared":   map[string]any{"type": "integer"},
+				"block_ids": map[string]any{"type": "array"},
+			}),
 		},
 		{
 			Name: "forward.open", Category: "forward.open", Description: "Open a local or Hivra preview port forward for a running service.",
@@ -1014,4 +1138,55 @@ func buildMethodDocs() map[string]MethodDoc {
 		out[d.Name] = d
 	}
 	return out
+}
+
+func applyCaptureGrep(out string, p map[string]any) (string, int, int, bool) {
+	needle := strings.TrimSpace(strParam(p, "grep"))
+	if needle == "" {
+		return out, 0, 0, false
+	}
+	ctxLines := intParam(p, "context_lines", 0)
+	if ctxLines < 0 {
+		ctxLines = 0
+	} else if ctxLines > 10 {
+		ctxLines = 10
+	}
+	filtered, matched, total := filterCapturedLines(out, needle, ctxLines)
+	return filtered, matched, total, true
+}
+
+func filterCapturedLines(content, needle string, contextLines int) (string, int, int) {
+	if content == "" {
+		return "", 0, 0
+	}
+	lines := strings.Split(content, "\n")
+	lowerNeedle := strings.ToLower(needle)
+	keep := make([]bool, len(lines))
+	matched := 0
+	for i, line := range lines {
+		if strings.Contains(strings.ToLower(line), lowerNeedle) {
+			matched++
+			start := i - contextLines
+			if start < 0 {
+				start = 0
+			}
+			end := i + contextLines
+			if end >= len(lines) {
+				end = len(lines) - 1
+			}
+			for j := start; j <= end; j++ {
+				keep[j] = true
+			}
+		}
+	}
+	if matched == 0 {
+		return "", 0, len(lines)
+	}
+	var out []string
+	for i, line := range lines {
+		if keep[i] {
+			out = append(out, line)
+		}
+	}
+	return strings.Join(out, "\n"), matched, len(lines)
 }

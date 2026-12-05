@@ -119,8 +119,8 @@ export type BankrWithdrawRejection =
 export interface BankrWithdrawLane {
   /** LOG_CONTEXT (`source` / `route` / `method`) shared by every log line. */
   logContext: BankrWithdrawLogContext;
-  /** Per-route in-memory lock map (separate per lane, keyed `${userId}:${id}`). */
-  inFlight: Map<string, Promise<unknown>>;
+  /** Optional legacy per-route lock map; DB unique index is authoritative. */
+  inFlight?: Map<string, Promise<unknown>>;
   /** Rate-limit bucket key prefix, e.g. `agent-wallet-withdraw`. */
   rateLimitKeyPrefix: string;
   /** failureType prefix, e.g. `agent_wallet_withdraw` → `..._rate_limited`. */
@@ -190,28 +190,9 @@ export function createBankrWithdrawHandler(lane: BankrWithdrawLane) {
         });
       }
 
-      const lockKey = `${userId}:${id}`;
-      if (lane.inFlight.has(lockKey)) {
-        return apiError("A withdraw is already in progress for this agent wallet.", 409, undefined, undefined, {
-          ...LOG_CONTEXT,
-          userId,
-          instanceId: id,
-          failureType: failureType("already_in_flight"),
-        });
-      }
-      const { promise: lockHolder, resolve: releaseLock } = Promise.withResolvers<void>();
-      lane.inFlight.set(lockKey, lockHolder);
-
-      let result: InstanceBankrWithdrawResult;
-      let asset: string = "HERMESOS";
-      try {
-        const body = await readBody(req);
-        asset = body.token ? body.token.symbol.trim().toUpperCase() : body.asset;
-        result = await lane.withdraw({ owner, id, userId, body });
-      } finally {
-        lane.inFlight.delete(lockKey);
-        releaseLock();
-      }
+      const body = await readBody(req);
+      const asset = body.token ? body.token.symbol.trim().toUpperCase() : body.asset;
+      const result = await lane.withdraw({ owner, id, userId, body });
 
       if (result.status === "already_in_flight") {
         return apiError(

@@ -1301,4 +1301,62 @@ describe("runInactivitySweep", () => {
       expect((shutdownProxmoxInstance as jest.Mock).mock.calls.length).toBe(5);
     });
   });
+
+  it("pauses distinct hosts in parallel, bounds per-host concurrency to 2, and isolates failing hosts", async () => {
+    (getProxmoxInfrastructure as jest.Mock).mockImplementation(
+      (config: { infrastructure?: unknown } | null) => config?.infrastructure ?? null
+    );
+    const specs = [
+      { id: "h1_0", node: "fixturenode1", vmid: 401 },
+      { id: "h1_1", node: "fixturenode1", vmid: 402 },
+      { id: "h1_2", node: "fixturenode1", vmid: 403 },
+      { id: "h2_0", node: "fixturenode2", vmid: 404 },
+      { id: "h3_0", node: "fixturenode3", vmid: 405 },
+    ];
+    const rows: CandidateRow[] = specs.map((s) => ({
+      id: s.id,
+      user_id: `u_${s.id}`,
+      resource_tier: "credit_base",
+      proxmox_node: s.node,
+      proxmox_vmid: s.vmid,
+      host_id: null,
+      config: { infrastructure: { ...baseProxmoxInfra, node: s.node, vmid: s.vmid } },
+      last_activity_at: "2026-05-01T12:00:00.000Z",
+      created_at: "2026-04-01T12:00:00.000Z",
+      last_lifecycle_transition_at: "2026-05-01T12:00:00.000Z",
+    }));
+    buildSweepStub({ freeRows: rows, paidRows: [] });
+
+    const activeByHost = new Map<string, number>();
+    const peakByHost = new Map<string, number>();
+    let activeGlobal = 0;
+    let peakGlobal = 0;
+
+    (shutdownProxmoxInstance as jest.Mock).mockImplementation(
+      async (infra: { node?: string; vmid?: number }) => {
+        const host = infra.node ?? "unknown";
+        activeGlobal += 1;
+        peakGlobal = Math.max(peakGlobal, activeGlobal);
+        const cur = (activeByHost.get(host) ?? 0) + 1;
+        activeByHost.set(host, cur);
+        peakByHost.set(host, Math.max(peakByHost.get(host) ?? 0, cur));
+        await new Promise((r) => setTimeout(r, 20));
+        activeByHost.set(host, (activeByHost.get(host) ?? 1) - 1);
+        activeGlobal -= 1;
+        if (infra.vmid === 402) {
+          throw new Error("simulated ssh timeout");
+        }
+        return { ok: true, stdout: "", stderr: "" };
+      }
+    );
+
+    const summary = await runInactivitySweep({
+      now: new Date("2026-05-10T12:00:00.000Z"),
+    });
+
+    expect(summary.swept).toBe(4);
+    expect(summary.failed).toBe(1);
+    expect(peakGlobal).toBeGreaterThanOrEqual(3);
+    expect(peakByHost.get("fixturenode1")).toBeLessThanOrEqual(2);
+  });
 });

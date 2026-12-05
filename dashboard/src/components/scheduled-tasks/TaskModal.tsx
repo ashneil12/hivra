@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { useLatestRef } from '@/hooks/primitives';
 import { Loader2, X } from 'lucide-react';
 import { StyledDropdown } from "@/components/ui/StyledDropdown";
 import { SafePortal } from "@/components/ui/SafePortal";
@@ -137,10 +138,8 @@ const draftKey = (d: TaskDraft) => JSON.stringify([d.name, d.command, d.status, 
 // focus after a short delay and handles its own Escape.
 function TaskDialogFrame({ onClose, closeOnEscape, children }: { onClose: () => void; closeOnEscape: boolean; children: React.ReactNode }) {
   const dialogRef = useRef<HTMLDivElement>(null);
-  const onCloseRef = useRef(onClose);
-  const closeOnEscapeRef = useRef(closeOnEscape);
-  useEffect(() => { onCloseRef.current = onClose; }, [onClose]);
-  useEffect(() => { closeOnEscapeRef.current = closeOnEscape; }, [closeOnEscape]);
+  const onCloseRef = useLatestRef(onClose);
+  const closeOnEscapeRef = useLatestRef(closeOnEscape);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -180,7 +179,7 @@ function TaskDialogFrame({ onClose, closeOnEscape, children }: { onClose: () => 
       document.removeEventListener('keydown', onKeyDown);
       if (opener?.isConnected && opener !== document.body) opener.focus({ preventScroll: true });
     };
-  }, []);
+  }, [closeOnEscapeRef, onCloseRef]);
 
   return (
     <div style={{ position: 'fixed', top: 0, left: 0, right: 0, height: 'var(--workspace-viewport-height, 100dvh)', boxSizing: 'border-box', background: 'var(--overlay-bg)', backdropFilter: 'blur(4px)', zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: OVERLAY_PADDING }}>

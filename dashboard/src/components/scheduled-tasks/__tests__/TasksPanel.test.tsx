@@ -64,7 +64,7 @@ describe("TasksPanel — Free keeps one standing task", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /new task/i }));
 
-    expect(screen.getByTestId("task-modal-open")).toBeInTheDocument();
+    expect(await screen.findByTestId("task-modal-open")).toBeInTheDocument();
     expect(screen.queryByTestId("paywall-open")).not.toBeInTheDocument();
   });
 
@@ -76,7 +76,7 @@ describe("TasksPanel — Free keeps one standing task", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /new task/i }));
 
-    expect(screen.getByTestId("paywall-open")).toHaveTextContent("cron");
+    expect(await screen.findByTestId("paywall-open")).toHaveTextContent("cron");
     expect(screen.queryByTestId("task-modal-open")).not.toBeInTheDocument();
   });
 
@@ -88,7 +88,7 @@ describe("TasksPanel — Free keeps one standing task", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /new task/i }));
 
-    expect(screen.getByTestId("task-modal-open")).toBeInTheDocument();
+    expect(await screen.findByTestId("task-modal-open")).toBeInTheDocument();
     expect(screen.queryByTestId("paywall-open")).not.toBeInTheDocument();
   });
 
@@ -98,7 +98,7 @@ describe("TasksPanel — Free keeps one standing task", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /create your first task/i }));
 
-    expect(screen.getByTestId("task-modal-open")).toBeInTheDocument();
+    expect(await screen.findByTestId("task-modal-open")).toBeInTheDocument();
     expect(screen.queryByTestId("paywall-open")).not.toBeInTheDocument();
   });
 

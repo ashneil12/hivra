@@ -1,5 +1,7 @@
 "use client";
 
+import { resourceInventory } from "@/lib/workspace/resource-inventory";
+
 // Client for the Hivra agents API (server-backed; replaces the localStorage
 // store). Agents are real rows in hivra_agents, provisioned through the
 // Proxmox allocator.
@@ -333,19 +335,12 @@ export async function listAgents(): Promise<HivraAgent[]> {
   return (await listAgentsResult()).agents;
 }
 
-// Error-aware variant: callers that need to distinguish "no agents" from "the
-// request failed" (so they can show a retry instead of the deploy CTA) use this.
-export async function listAgentsResult(): Promise<{ agents: HivraAgent[]; error: string | null }> {
-  try {
-    const r = await fetch("/api/hivra/agents", { cache: "no-store" });
-    const j = await readJson(r);
-    if (!r.ok || !j || j.success !== true) {
-      return { agents: [], error: (j?.error as string) || `Couldn't load your agents (${r.status})` };
-    }
-    return { agents: ((j.data as { agents: HivraAgent[] }).agents) || [], error: null };
-  } catch (e) {
-    return { agents: [], error: (e as Error).message || "Network error reaching the agents API" };
-  }
+// Error-aware variant; joins shared resourceInventory by default to dedupe /api/hivra/agents.
+export async function listAgentsResult(options?: { force?: boolean }): Promise<{ agents: HivraAgent[]; error: string | null }> {
+  await resourceInventory.load("hivra", options);
+  const state = resourceInventory.getSnapshot().hivra;
+  if (state.failed || !state.hasBody) return { agents: [], error: state.error || "Couldn't load your agents" };
+  return { agents: (state.body as { data?: { agents?: HivraAgent[] } }).data?.agents || [], error: null };
 }
 
 export async function stampAgentFirstUsage(id: string): Promise<void> {

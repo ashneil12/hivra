@@ -110,3 +110,43 @@ test('two concurrent client upgrades bearing the same jti cannot both connect', 
   const retry = await mf.dispatchFetch(url, { headers });
   assert.equal(retry.status, 401);
 });
+
+test('revoking an agent generation immediately settles an in-flight exec and clears bridge_busy', async (t) => {
+  const mf = await relay(t);
+  const a1 = await agent(mf, HOST_A, { generation: 1 });
+  const admin = hmacHex(SECRET, 'admin|v1');
+
+  const execPromise = mf.dispatchFetch(`${BASE}/v1/hosts/${HOST_A}/exec`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${admin}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ ticket: 'signed-ticket', request: { cmd: 'echo hi', timeoutSeconds: 60 } }),
+  });
+
+  const execMsg = JSON.parse(await a1.next('exec request'));
+  assert.equal(execMsg.type, 'exec');
+
+  const startedAt = Date.now();
+  const revokeRes = await mf.dispatchFetch(`${BASE}/v1/hosts/${HOST_A}/revoke`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${admin}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ minGeneration: 2 }),
+  });
+  assert.equal(revokeRes.status, 200);
+
+  const execRes = await execPromise;
+  const elapsedMs = Date.now() - startedAt;
+  assert.equal(execRes.status, 504);
+  assert.ok(elapsedMs < 3000, `expected prompt 504 on revoke, took ${elapsedMs}ms`);
+
+  // Reconnect at generation 2 and confirm exec is not stuck with 429 bridge_busy.
+  const a2 = await agent(mf, HOST_A, { generation: 2 });
+  const exec2Promise = mf.dispatchFetch(`${BASE}/v1/hosts/${HOST_A}/exec`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${admin}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ ticket: 'signed-ticket-2', request: { cmd: 'echo ok', timeoutSeconds: 10 } }),
+  });
+  const exec2Msg = JSON.parse(await a2.next('second exec request'));
+  a2.socket.send(JSON.stringify({ type: 'exec_result', id: exec2Msg.id, ok: true, stdout: 'ok' }));
+  const exec2Res = await exec2Promise;
+  assert.equal(exec2Res.status, 200);
+});

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { getAgent } from "@/lib/hivra/agent-api";
 import type { HermesWorkspaceReadiness } from "./useHermesWorkspaceReady";
 
-const POLL_MS = 2500;
+const POLL_MS = 1500;
 const POLL_DEADLINE_MS = 12 * 60 * 1000;
 
 /** Whether a new Hivra agent can answer: its record says running and it has a

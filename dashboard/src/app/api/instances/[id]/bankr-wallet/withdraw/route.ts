@@ -17,8 +17,6 @@ const LOG_CONTEXT = {
   method: "POST",
 };
 
-const inFlightByInstance = new Map<string, Promise<unknown>>();
-
 const USER_CONNECTED_WITHDRAW_MESSAGE =
   "This agent uses your own Bankr account. Move its funds at bankr.bot.";
 
@@ -56,7 +54,6 @@ async function verifyInstanceOwner(instanceId: string, userId: string) {
 
 export const POST = createBankrWithdrawHandler({
   logContext: LOG_CONTEXT,
-  inFlight: inFlightByInstance,
   rateLimitKeyPrefix: "agent-wallet-withdraw",
   failureTypePrefix: "agent_wallet_withdraw",
   walletNoun: "instance",

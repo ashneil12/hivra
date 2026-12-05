@@ -113,7 +113,7 @@ export function ManageLayout({
   );
 }
 
-/** One section. It stays mounted while hidden, keeping its drafts. */
+/** One section. Mounts on first visit, then stays mounted while hidden so drafts survive switching. */
 export function ManagePanel({
   id,
   selected,
@@ -127,12 +127,16 @@ export function ManagePanel({
   children: ReactNode;
 }) {
   const active = id === selected;
+  const [mounted, setMounted] = useState(active);
+  if (active && !mounted) setMounted(true);
   return (
-    <TabPanel idPrefix={MANAGE_ID_PREFIX} id={id} active={active} keepMounted className={styles.panel}>
-      <ManageVisibleContext.Provider value={active}>
-        <h2 className={styles.sectionTitle}>{title ?? MANAGE_SECTION_LABEL[id]}</h2>
-        {children}
-      </ManageVisibleContext.Provider>
+    <TabPanel idPrefix={MANAGE_ID_PREFIX} id={id} active={active} keepMounted={mounted} className={styles.panel}>
+      {mounted ? (
+        <ManageVisibleContext.Provider value={active}>
+          <h2 className={styles.sectionTitle}>{title ?? MANAGE_SECTION_LABEL[id]}</h2>
+          {children}
+        </ManageVisibleContext.Provider>
+      ) : null}
     </TabPanel>
   );
 }

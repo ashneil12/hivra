@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 
 import { GET, POST } from "../route";
+import { resetUpdateReportGuardsForTest } from "../update-report-guards";
 import { decryptApiKey } from "@/lib/crypto";
 import { log } from "@/lib/logger";
 import { reportOpsEvent } from "@/lib/ops-events";
@@ -58,6 +59,7 @@ describe("POST /api/instances/[id]/update-report", () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    resetUpdateReportGuardsForTest();
     lookupError = null;
     // The writes chain .eq()/.is()/.lte()/.not()/.or() in different orders:
     //   release fields: .eq(id).is(deleted_at)[.eq(stamp)][.lte(occurred)]

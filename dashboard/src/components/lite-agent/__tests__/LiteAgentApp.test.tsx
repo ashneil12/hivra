@@ -113,7 +113,7 @@ describe("LiteAgentApp", () => {
     expect(screen.queryByRole("button", { name: /Give it a computer/i })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /^Settings$/i }));
-    expect(screen.getByText("Connected to GBrain")).toBeInTheDocument();
+    expect(await screen.findByText("Connected to GBrain")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /GBrain & memory settings/i })).toHaveAttribute(
       "href",
       "/dashboard/settings/memory",
@@ -1440,5 +1440,1027 @@ describe("LiteAgentApp", () => {
       if (origUtterance === undefined) delete (globalThis as unknown as Record<string, unknown>).SpeechSynthesisUtterance;
       else (globalThis as unknown as Record<string, unknown>).SpeechSynthesisUtterance = origUtterance;
     }
+  });
+
+  it("includes Apps shortcut in the plus menu and 1-click Start beside stopped cloud computers in Channels", async () => {
+    const startRequests: Array<{ url: string; body: unknown }> = [];
+    const stoppedTarget = {
+      id: "vm-1",
+      kind: "cloud_computer",
+      name: "MY_UBUNTU_DESKTOP",
+      label: "Ubuntu desktop",
+      status: "stopped",
+      online: false,
+    };
+    const provisioningTarget = {
+      id: "vm-2",
+      kind: "cloud_computer",
+      name: "BUILDING_BOX",
+      label: "Ubuntu desktop",
+      status: "provisioning",
+      online: false,
+    };
+
+    const agentWithStoppedVm = {
+      id: "agent-vm-1",
+      name: "Pip",
+      avatarUrl: null,
+      vibe: "sharp_friend",
+      persona: "",
+      createdAt: "2026-12-02T00:00:00Z",
+      usesOwnKey: false,
+      ownKeyModel: null,
+      proactiveMode: "on",
+      sharedMemoryConnected: true,
+      sessions: [{ id: "sess-vm-1", title: "New chat", updatedAt: "2026-12-02T00:00:00Z" }],
+      channels: { telegramConnected: false, whatsappConnected: false, discordConnected: false, webhookConnected: false },
+      compute: {
+        canUseCloudSandbox: true,
+        canUseHomeComputer: true,
+        targets: [stoppedTarget, provisioningTarget],
+      },
+      memories: [],
+    };
+
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = (init?.method || "GET").toUpperCase();
+      if (url.endsWith("/api/lite-agents/me")) {
+        return jsonResponse({
+          agents: [{ id: agentWithStoppedVm.id, name: agentWithStoppedVm.name, createdAt: agentWithStoppedVm.createdAt, avatarUrl: null }],
+          allowance: {
+            used: 0,
+            limit: 20,
+            remaining: 20,
+            resetsAt: "2026-12-03T00:00:00Z",
+            starterAllowance: { claimed: true, remainingMicroUsd: 50000, remainingDailyMicroUsd: 50000 },
+            managedVeniceAvailableMicroUsd: 0,
+          },
+          starterAllowance: { claimed: true, remainingMicroUsd: 50000, remainingDailyMicroUsd: 50000 },
+          managedVeniceAvailableMicroUsd: 0,
+          limits: { maxAgents: 5, maxSessions: 256, dailyMessages: 20 },
+          entitlement: {
+            tier: "builder",
+            maxAgents: 5,
+            starterAllowance: { claimed: true, remainingMicroUsd: 50000, remainingDailyMicroUsd: 50000 },
+            managedVeniceAvailableMicroUsd: 0,
+          },
+        });
+      }
+      if (url.includes("/sessions/")) {
+        return jsonResponse({ messages: [] });
+      }
+      if (url.includes("/api/lite-agents/agents/agent-vm-1/tasks")) {
+        return jsonResponse({ tasks: [] });
+      }
+      if (url.includes("/api/lite-agents/agents/agent-vm-1/schedules")) {
+        return jsonResponse({ schedules: [], usedToday: 0, dailyLimit: 20 });
+      }
+      if (url.endsWith("/api/lite-agents/agents/agent-vm-1")) {
+        return jsonResponse({ agent: agentWithStoppedVm });
+      }
+      if (url.includes("/api/composio/")) {
+        return jsonResponse({ configured: false, hasKey: false, keyPreview: null, connectedApps: [], items: [] });
+      }
+      if (url.includes("/api/pwa/push/config")) {
+        return jsonResponse({ success: true, data: { enabled: false, subscribedCount: 0, endpoints: [] } });
+      }
+      if (url.includes("/api/hivra/agents/vm-1/action") && method === "POST") {
+        startRequests.push({ url, body: init?.body ? JSON.parse(String(init.body)) : null });
+        return jsonResponse({ ok: true, status: "starting" });
+      }
+      return jsonResponse({});
+    }) as unknown as typeof fetch;
+
+    render(<LiteAgentApp />);
+    expect(await screen.findByPlaceholderText(/Message Pip/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Attach or quick actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /Apps \(Composio\)/i }));
+    expect(await screen.findByRole("tab", { name: "Apps", selected: true })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Channels" }));
+    const startButtons = await screen.findAllByRole("button", { name: /^Start$/i });
+    expect(startButtons).toHaveLength(1);
+    fireEvent.click(startButtons[0]);
+    await waitFor(() => expect(startRequests.length).toBe(1));
+    expect(startRequests[0].body).toEqual({ action: "start" });
+  });
+
+  it("renders inline suggest_watch card, creates watch in current session, and displays Last checked / Why I pinged / Pause view", async () => {
+    const now = Date.now();
+    const watchList: Array<Record<string, unknown>> = [];
+    const createdBodies: Array<Record<string, unknown>> = [];
+    const patchedBodies: Array<Record<string, unknown>> = [];
+    let checkCount = 0;
+
+    const agentWithStatus = {
+      id: AGENT_ID,
+      name: "Pip",
+      avatarUrl: null,
+      vibe: "sharp_friend",
+      persona: "",
+      createdAt: "2026-12-02T00:00:00Z",
+      usesOwnKey: false,
+      ownKeyModel: null,
+      proactiveMode: "on",
+      proactiveStatus: {
+        lastCheckedAt: now - 15 * 60_000,
+        lastOutcome: "silent",
+        lastOutcomeReason: "Nothing urgent to interrupt you about today.",
+        lastPingedAt: null,
+        lastPingReason: null,
+      },
+      sharedMemoryConnected: false,
+      sessions: [{ id: SESSION_ID, title: "Hermes watch thread", updatedAt: "2026-12-04T10:00:00Z" }],
+      channels: { telegramConnected: false, whatsappConnected: false, discordConnected: false, webhookConnected: false },
+      notes: [],
+    };
+
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = (init?.method || "GET").toUpperCase();
+      if (url === "/api/lite-agents/me") {
+        return jsonResponse({
+          agents: [{ id: AGENT_ID, name: "Pip", createdAt: "2026-12-02T00:00:00Z", avatarUrl: null }],
+          allowance: { day: "2026-12-04", used: 1, limit: 20 },
+          limits: { maxAgents: 1, maxSessions: 256 },
+          modelsConfigured: true,
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}`) {
+        return jsonResponse({ agent: agentWithStatus });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/tasks`) {
+        return jsonResponse({ tasks: [] });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/schedules`) {
+        return jsonResponse({ schedules: [], usedToday: 0, dailyLimit: 3 });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/watches` && method === "GET") {
+        return jsonResponse({
+          watches: watchList,
+          limits: { maxActive: 1, minIntervalMinutes: 1440 },
+          activeCount: watchList.filter((w) => w.enabled).length,
+        });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/watches` && method === "POST") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        createdBodies.push(body);
+        const created = {
+          id: "00000000-0000-4000-8000-000000000099",
+          title: body.title,
+          what: body.what,
+          sourceKind: "github_releases",
+          sourceUrl: "https://github.com/NousResearch/hermes-agent/releases",
+          sourceLabel: "Release notes",
+          compareUrl: "https://github.com/ashneil12/hivra/blob/canary/pin.txt",
+          compareLabel: "Hivra pin",
+          pingCriteria: body.pingCriteria,
+          originSessionId: body.originSessionId ?? null,
+          channel: body.channel ?? "web",
+          intervalMinutes: 1440,
+          enabled: true,
+          nextRunAt: now + 86_400_000,
+          lastCheckedAt: now - 5 * 60_000,
+          lastOutcome: "pinged",
+          lastOutcomeReason: "Hermes v0.9.1 is newer than Hivra pin v0.9.0",
+          lastPingedAt: now - 5 * 60_000,
+          lastPingReason: "Hermes v0.9.1 is newer than Hivra pin v0.9.0",
+          lastPingLinks: [
+            { label: "Release notes", url: "https://github.com/NousResearch/hermes-agent/releases/tag/v0.9.1" },
+            { label: "Hivra pin", url: "https://github.com/ashneil12/hivra/blob/canary/pin.txt" },
+          ],
+          recentChecks: [
+            {
+              checkedAt: now - 5 * 60_000,
+              outcome: "pinged",
+              changed: true,
+              reason: "Hermes v0.9.1 is newer than Hivra pin v0.9.0",
+            },
+          ],
+          createdAt: "2026-12-04T10:00:00Z",
+          updatedAt: "2026-12-04T10:00:00Z",
+        };
+        watchList.splice(0, watchList.length, created);
+        return jsonResponse({ watch: created }, 201);
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/watches/00000000-0000-4000-8000-000000000099/check` && method === "POST") {
+        checkCount += 1;
+        return jsonResponse({ outcome: "unchanged", changed: false, pinged: false, reason: "No change since last check." });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/watches/00000000-0000-4000-8000-000000000099` && method === "PATCH") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        patchedBodies.push(body);
+        if (watchList[0]) watchList[0] = { ...watchList[0], enabled: body.enabled };
+        return jsonResponse({ watch: watchList[0] });
+      }
+      if (url === `/api/lite-agents/agents/${AGENT_ID}/sessions/${SESSION_ID}`) {
+        return jsonResponse({
+          messages: [
+            {
+              id: 1,
+              role: "assistant",
+              content: "Want me to watch Hermes releases and tell you when Hivra needs an update?",
+              bubbles: ["Want me to watch Hermes releases and tell you when Hivra needs an update?"],
+              actions: [
+                {
+                  type: "suggest_watch",
+                  title: "Hermes releases vs Hivra pin",
+                  what: "Watch Hermes releases against Hivra pin",
+                  sourceUrl: "https://github.com/NousResearch/hermes-agent/releases",
+                  sourceLabel: "Release notes",
+                  compareUrl: "https://github.com/ashneil12/hivra/blob/canary/pin.txt",
+                  compareLabel: "Hivra pin",
+                  pingCriteria: "Only ping if Hermes shipped a newer release than Hivra pins",
+                  intervalMinutes: 1440,
+                  reason: "Checks daily and only speaks when Hivra needs an update.",
+                },
+              ],
+            },
+          ],
+        });
+      }
+      if (url.includes("/api/composio/")) {
+        return jsonResponse({ configured: false, hasKey: false, keyPreview: null, connectedApps: [], items: [] });
+      }
+      if (url.includes("/api/pwa/push/config")) {
+        return jsonResponse({ success: true, data: { enabled: false, subscribedCount: 0, endpoints: [] } });
+      }
+      return jsonResponse({});
+    }) as unknown as typeof fetch;
+
+    render(<LiteAgentApp />);
+    expect(await screen.findByText("Hermes releases vs Hivra pin")).toBeInTheDocument();
+    expect(screen.getByText(/Checks daily · only pings on change/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /^Start watching$/i }));
+    await waitFor(() => expect(createdBodies).toHaveLength(1));
+    expect(createdBodies[0].originSessionId).toBe(SESSION_ID);
+
+    const manageBtn = await screen.findByRole("button", { name: /Watching · Manage/i });
+    fireEvent.click(manageBtn);
+
+    expect(await screen.findByText(/Nothing urgent to interrupt you about today\./i)).toBeInTheDocument();
+    expect(screen.getByText("1 / 1 daily")).toBeInTheDocument();
+    expect(screen.getByText(/Why I pinged/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/Hermes v0\.9\.1 is newer than Hivra pin v0\.9\.0/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText(/Check history \(1\)/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Check now: Hermes releases vs Hivra pin/i }));
+    await waitFor(() => expect(checkCount).toBe(1));
+    expect(await screen.findByText(/No change since last check\./i)).toBeInTheDocument();
+
+    const pauseBtn = screen.getByRole("button", { name: /Pause Hermes releases vs Hivra pin/i });
+    await waitFor(() => expect(pauseBtn).not.toBeDisabled());
+    fireEvent.click(pauseBtn);
+    await waitFor(() => expect(patchedBodies).toContainEqual({ enabled: false }));
+  });
+
+  it("shows Paused · Manage for paused suggested watches, blocks unsafe javascript: links, and surfaces watch check errors as alerts", async () => {
+    const pausedWatch = {
+      id: "watch-2",
+      title: "Paused watch",
+      what: "Watch releases",
+      sourceKind: "github_releases",
+      sourceUrl: "https://github.com/NousResearch/hermes-agent/releases",
+      sourceLabel: "Release notes",
+      compareUrl: null,
+      compareLabel: null,
+      pingCriteria: "Ping on change",
+      intervalMinutes: 1440,
+      channel: "web",
+      originSessionId: SESSION_ID,
+      enabled: false,
+      lastCheckedAt: Date.now() - 10 * 60_000,
+      lastOutcome: "pinged",
+      lastOutcomeReason: "Found update",
+      lastPingedAt: Date.now() - 10 * 60_000,
+      lastPingReason: "New release shipped",
+      lastPingLinks: [
+        { label: "Safe link", url: "https://github.com/NousResearch/hermes-agent/releases" },
+        { label: "Bad XSS link", url: "javascript:alert(1)" },
+      ],
+      nextRunAt: Date.now() + 86_400_000,
+      createdAt: Date.now() - 86_400_000,
+      recentChecks: [],
+    };
+
+    const agentFixture = {
+      id: AGENT_ID,
+      name: "Pip",
+      persona: "Helpful personal assistant.",
+      vibe: "default",
+      modelProvider: "managed",
+      preferredModel: "deepseek-v4-1-flash",
+      hasOwnKey: false,
+      webSearch: true,
+      proactiveMode: "on",
+      proactiveStatus: null,
+      sharedMemoryConnected: false,
+      sessions: [{ id: SESSION_ID, title: "Paused watch thread", updatedAt: "2026-12-04T10:00:00Z" }],
+      channels: { telegramConnected: false, whatsappConnected: false, discordConnected: false, webhookConnected: false },
+      notes: [],
+    };
+
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url.endsWith("/api/lite-agents/me")) {
+        return jsonResponse({
+          agents: [{ id: AGENT_ID, name: "Pip", createdAt: "2026-12-02T00:00:00Z", avatarUrl: null }],
+          allowance: { day: "2026-12-04", used: 1, limit: 20 },
+          limits: { maxAgents: 1, maxSessions: 256 },
+          modelsConfigured: true,
+        });
+      }
+      if (url.endsWith("/api/lite-agents/models")) {
+        return jsonResponse({
+          managedDefaultModel: "deepseek-v4-1-flash",
+          managedModels: [{ id: "deepseek-v4-1-flash", label: "DeepSeek V4.1 Flash", recommended: true }],
+          codex: { connected: false, needsReconnect: false, defaultModel: "gpt-5.4", models: [] },
+        });
+      }
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}`)) {
+        return jsonResponse({ agent: agentFixture });
+      }
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}/tasks`)) {
+        return jsonResponse({ tasks: [] });
+      }
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}/schedules`)) {
+        return jsonResponse({ schedules: [], usedToday: 0, dailyLimit: 3 });
+      }
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}/watches`)) {
+        return jsonResponse({ watches: [pausedWatch], limits: { maxActive: 1, minIntervalMinutes: 1440 } });
+      }
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}/watches/watch-2/check`) && method === "POST") {
+        return jsonResponse({
+          outcome: "error",
+          changed: false,
+          pinged: false,
+          reason: "Watch probe failed (HTTP 502).",
+          watch: pausedWatch,
+        });
+      }
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}/sessions/${SESSION_ID}`)) {
+        return jsonResponse({
+          messages: [
+            {
+              id: 1,
+              role: "assistant",
+              content: "Want me to watch Hermes releases?",
+              bubbles: ["Want me to watch Hermes releases?"],
+              actions: [
+                {
+                  type: "suggest_watch",
+                  title: "Paused watch",
+                  what: "Watch releases",
+                  sourceUrl: "https://github.com/NousResearch/hermes-agent/releases",
+                  sourceLabel: "Release notes",
+                  pingCriteria: "Ping on change",
+                  intervalMinutes: 1440,
+                },
+              ],
+            },
+          ],
+        });
+      }
+      if (url.includes("/api/composio/")) {
+        return jsonResponse({ configured: false, hasKey: false, keyPreview: null, connectedApps: [], items: [] });
+      }
+      if (url.includes("/api/pwa/push/config")) {
+        return jsonResponse({ success: true, data: { enabled: false, subscribedCount: 0, endpoints: [] } });
+      }
+      return jsonResponse({});
+    }) as unknown as typeof fetch;
+
+    render(<LiteAgentApp />);
+    const pausedManageBtn = await screen.findByRole("button", { name: /Paused · Manage/i });
+    fireEvent.click(pausedManageBtn);
+
+    expect(await screen.findByRole("link", { name: "Safe link" })).toHaveAttribute(
+      "href",
+      "https://github.com/NousResearch/hermes-agent/releases",
+    );
+    expect(screen.queryByRole("link", { name: "Bad XSS link" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Check now: Paused watch/i }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Watch probe failed (HTTP 502).");
+  });
+
+  it("renders verified desktop screenshot attachments on assistant replies and blocks unsafe non-data URLs", async () => {
+    const fakeJpeg = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q==";
+    const agentFixture = {
+      id: AGENT_ID,
+      name: "Pip",
+      persona: "Helpful personal assistant.",
+      vibe: "default",
+      modelProvider: "managed",
+      preferredModel: "deepseek-v4-1-flash",
+      hasOwnKey: false,
+      webSearch: true,
+      proactiveMode: "on",
+      proactiveStatus: null,
+      sharedMemoryConnected: false,
+      sessions: [{ id: SESSION_ID, title: "Desktop session", updatedAt: "2026-12-04T21:00:00Z" }],
+      channels: { telegramConnected: false, whatsappConnected: false, discordConnected: false, webhookConnected: false },
+      notes: [],
+    };
+    global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.endsWith("/api/lite-agents/me")) {
+        return jsonResponse({
+          agents: [{ id: AGENT_ID, name: "Pip", createdAt: "2026-12-02T00:00:00Z", avatarUrl: null }],
+          allowance: { day: "2026-12-04", used: 1, limit: 20 },
+          limits: { maxAgents: 1, maxSessions: 256 },
+          modelsConfigured: true,
+        });
+      }
+      if (url.endsWith("/api/lite-agents/models")) {
+        return jsonResponse({
+          managedDefaultModel: "deepseek-v4-1-flash",
+          managedModels: [{ id: "deepseek-v4-1-flash", label: "DeepSeek V4.1 Flash", recommended: true }],
+          codex: { connected: false, needsReconnect: false, defaultModel: "gpt-6.2-sol", models: [] },
+        });
+      }
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}`)) return jsonResponse({ agent: agentFixture });
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}/tasks`)) return jsonResponse({ tasks: [] });
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}/schedules`)) return jsonResponse({ schedules: [], usedToday: 0, dailyLimit: 3 });
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}/watches`)) return jsonResponse({ watches: [], limits: { maxActive: 1, minIntervalMinutes: 1440 } });
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}/sessions/${SESSION_ID}`)) {
+        return jsonResponse({
+          messages: [
+            {
+              id: 1,
+              role: "assistant",
+              content: "Clicked Deploy on your cloud desktop.",
+              bubbles: ["Clicked Deploy on your cloud desktop."],
+              attachments: [
+                { kind: "image", name: "screen.jpg", mimeType: "image/jpeg", dataUrl: fakeJpeg, sizeBytes: 120 },
+                { kind: "image", name: "evil.jpg", mimeType: "image/jpeg", dataUrl: "https://evil.example/track.png", sizeBytes: 10 },
+              ],
+            },
+          ],
+        });
+      }
+      if (url.includes("/api/composio/")) return jsonResponse({ configured: false, hasKey: false, keyPreview: null, connectedApps: [], items: [] });
+      if (url.includes("/api/pwa/push/config")) return jsonResponse({ success: true, data: { enabled: false, subscribedCount: 0, endpoints: [] } });
+      return jsonResponse({});
+    }) as unknown as typeof fetch;
+
+    render(<LiteAgentApp />);
+    expect(await screen.findByRole("button", { name: "View screen.jpg" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "View evil.jpg" })).not.toBeInTheDocument();
+  });
+
+  it("supports Allow 10 min home CUA pass, live preview lightbox, 1-click Stop revocation, and collapsed multi-task strip", async () => {
+    const HOME_ID = "22222222-2222-4222-8222-222222222222";
+    const fakeJpeg = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q==";
+    const futureExpiry = new Date(Date.now() + 580_000).toISOString();
+    let granted = false;
+    let revoked = false;
+    const postedBodies: Array<{ url: string; body: unknown }> = [];
+
+    const agentFixture = {
+      id: AGENT_ID,
+      name: "Pip",
+      persona: "Helpful personal assistant.",
+      vibe: "default",
+      modelProvider: "managed",
+      preferredModel: "deepseek-v4-1-flash",
+      hasOwnKey: false,
+      webSearch: true,
+      proactiveMode: "on",
+      proactiveStatus: null,
+      sharedMemoryConnected: false,
+      compute: {
+        canUseHomeComputer: true,
+        canUseCloudSandbox: true,
+        targets: [{ id: HOME_ID, kind: "home_computer", name: "Ash's Mac", online: true, status: "online" }],
+      },
+      sessions: [{ id: SESSION_ID, title: "Desktop workflow", updatedAt: "2026-12-04T21:00:00Z" }],
+      channels: { telegramConnected: false, whatsappConnected: false, discordConnected: false, webhookConnected: false },
+      notes: [],
+    };
+
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = init?.method ?? "GET";
+      if (url.endsWith("/api/lite-agents/me")) {
+        return jsonResponse({
+          agents: [{ id: AGENT_ID, name: "Pip", createdAt: "2026-12-02T00:00:00Z", avatarUrl: null }],
+          allowance: { day: "2026-12-04", used: 1, limit: 20 },
+          limits: { maxAgents: 1, maxSessions: 256 },
+          modelsConfigured: true,
+        });
+      }
+      if (url.endsWith("/api/lite-agents/models")) {
+        return jsonResponse({
+          managedDefaultModel: "deepseek-v4-1-flash",
+          managedModels: [{ id: "deepseek-v4-1-flash", label: "DeepSeek V4.1 Flash", recommended: true }],
+          codex: { connected: false, needsReconnect: false, defaultModel: "gpt-6.2-sol", models: [] },
+        });
+      }
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}`)) return jsonResponse({ agent: agentFixture });
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}/tasks`) && method === "GET") {
+        return jsonResponse({
+          tasks: granted
+            ? [
+                {
+                  id: "task-cua-1",
+                  sessionId: SESSION_ID,
+                  title: "Open Linear inbox",
+                  status: "running",
+                  approvalSummary: null,
+                  progressText: "Opening linear.app · step 2",
+                  previewImageUrl: fakeJpeg,
+                  result: null,
+                },
+                {
+                  id: "task-bg-2",
+                  sessionId: SESSION_ID,
+                  title: "Check GitHub PRs",
+                  status: "running",
+                  approvalSummary: null,
+                  progressText: "Searching PRs · step 1",
+                  previewImageUrl: "https://evil.example/nope.png",
+                  result: null,
+                },
+              ]
+            : [
+                {
+                  id: "task-cua-1",
+                  sessionId: SESSION_ID,
+                  title: "Open Linear inbox",
+                  status: "awaiting_approval",
+                  approvalSummary: "Click (420, 80) on your computer and take a screenshot afterward",
+                  approvalKind: "home_cua",
+                  approvalTargetId: HOME_ID,
+                  progressText: "Open Linear inbox",
+                  previewImageUrl: fakeJpeg,
+                  result: null,
+                },
+              ],
+          cuaGrants:
+            granted && !revoked
+              ? [{ targetId: HOME_ID, sessionId: SESSION_ID, expiresAt: futureExpiry, remainingMs: 580_000 }]
+              : [],
+        });
+      }
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}/tasks/task-cua-1/approve`) && method === "POST") {
+        postedBodies.push({ url, body: init?.body ? JSON.parse(String(init.body)) : null });
+        granted = true;
+        return jsonResponse({
+          task: { id: "task-cua-1", status: "queued" },
+          cuaGrants: [{ targetId: HOME_ID, sessionId: SESSION_ID, expiresAt: futureExpiry, remainingMs: 580_000 }],
+        });
+      }
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}/cua-grants/${HOME_ID}/revoke`) && method === "POST") {
+        postedBodies.push({ url, body: init?.body ? JSON.parse(String(init.body)) : null });
+        revoked = true;
+        return jsonResponse({ revoked: true, tasks: [], cuaGrants: [] });
+      }
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}/schedules`)) return jsonResponse({ schedules: [], usedToday: 0, dailyLimit: 3 });
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}/watches`)) return jsonResponse({ watches: [], limits: { maxActive: 1, minIntervalMinutes: 1440 } });
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}/sessions/${SESSION_ID}`)) return jsonResponse({ messages: [] });
+      if (url.includes("/api/composio/")) return jsonResponse({ configured: false, hasKey: false, keyPreview: null, connectedApps: [], items: [] });
+      if (url.includes("/api/pwa/push/config")) return jsonResponse({ success: true, data: { enabled: false, subscribedCount: 0, endpoints: [] } });
+      return jsonResponse({});
+    }) as unknown as typeof fetch;
+
+    render(<LiteAgentApp />);
+
+    const allow10mBtn = await screen.findByRole("button", { name: /Allow 10 min/i });
+    expect(screen.getByRole("button", { name: /^Once$/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Deny$/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Inspect live desktop preview for Open Linear inbox/i })).toBeInTheDocument();
+
+    fireEvent.click(allow10mBtn);
+
+    expect(await screen.findByText(/Screen control active on/i)).toBeInTheDocument();
+    expect(screen.getByText(/10m left/i)).toBeInTheDocument();
+    expect(screen.getByText("2 tasks running")).toBeInTheDocument();
+    expect(postedBodies[0]).toEqual({
+      url: `/api/lite-agents/agents/${AGENT_ID}/tasks/task-cua-1/approve`,
+      body: { approved: true, grantMode: "session_10m" },
+    });
+
+    const detailsBtn = screen.getByRole("button", { name: /Details/i });
+    expect(detailsBtn).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(detailsBtn);
+    expect(screen.getByText("Check GitHub PRs")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Inspect live desktop preview for Check GitHub PRs/i })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Stop screen control on Ash's Mac/i }));
+    await waitFor(() => expect(screen.queryByText(/Screen control active on/i)).not.toBeInTheDocument());
+    expect(postedBodies[1]?.url).toBe(`/api/lite-agents/agents/${AGENT_ID}/cua-grants/${HOME_ID}/revoke`);
+  });
+  it("verifies and saves Anthropic BYOK with Vault sync, supports keyless model switch, live refresh, and web search toggle", async () => {
+    const VAULT_OPENAI_ID = "00000000-0000-4000-8000-000000000055";
+    const VAULT_ANTH_ID = "00000000-0000-4000-8000-000000000066";
+    const patchedBodies: Array<Record<string, unknown>> = [];
+    let verifySavedCalls = 0;
+
+    let agentState: Record<string, unknown> = {
+      id: AGENT_ID,
+      name: "Pip",
+      persona: "Helpful assistant.",
+      vibe: "default",
+      usesOwnKey: false,
+      ownKeyModel: null,
+      ownKeyProvider: null,
+      ownKeyWire: null,
+      ownKeyBaseUrl: null,
+      ownKeyPreview: null,
+      ownKeyVaultId: null,
+      ownKeyAllowSearch: false,
+      modelProvider: "managed",
+      preferredModel: null,
+      notes: [],
+      sessions: [{ id: SESSION_ID, title: "New chat", updatedAt: "2026-12-05T00:00:00Z" }],
+    };
+
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = (init?.method ?? "GET").toUpperCase();
+
+      if (url.endsWith("/api/lite-agents/me")) {
+        return jsonResponse({
+          agents: [{ id: AGENT_ID, name: "Pip", createdAt: "2026-12-05T00:00:00Z" }],
+          allowance: { day: "2026-12-05", used: 0, limit: 20 },
+          limits: { maxAgents: 1, maxSessions: 256 },
+          modelsConfigured: true,
+        });
+      }
+      if (url.endsWith("/api/lite-agents/models")) {
+        return jsonResponse({
+          managedDefaultModel: "deepseek-v4-1-flash",
+          managedModels: [],
+          codex: { connected: false, defaultModel: "gpt-6.2-sol", models: [], source: "curated" },
+          byok: {
+            presets: [],
+            vaultKeys: [
+              {
+                id: VAULT_OPENAI_ID,
+                providerId: "openai",
+                name: "OpenAI",
+                keyPreview: "sk-p...9911",
+                updatedAt: "2026-12-05T00:00:00Z",
+              },
+            ],
+          },
+        });
+      }
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}`) && method === "GET") {
+        return jsonResponse({ agent: agentState });
+      }
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}`) && method === "PATCH") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        patchedBodies.push(body);
+        const okPatch = body.ownKey as Record<string, unknown> | null | undefined;
+        if (okPatch === null) {
+          agentState = {
+            ...agentState,
+            usesOwnKey: false,
+            ownKeyModel: null,
+            ownKeyProvider: null,
+            ownKeyWire: null,
+            ownKeyPreview: null,
+            ownKeyVaultId: null,
+            ownKeyAllowSearch: false,
+          };
+        } else if (okPatch) {
+          agentState = {
+            ...agentState,
+            usesOwnKey: true,
+            ownKeyProvider: (okPatch.providerId as string | undefined) ?? agentState.ownKeyProvider ?? "anthropic",
+            ownKeyWire: (okPatch.wire as string | undefined) ?? agentState.ownKeyWire ?? "anthropic",
+            ownKeyModel: (okPatch.model as string | undefined) ?? agentState.ownKeyModel ?? "claude-sonnet-4-6",
+            ownKeyPreview: okPatch.apiKey ? "sk-ant-...8877" : (agentState.ownKeyPreview ?? "sk-ant-...8877"),
+            ownKeyVaultId: okPatch.saveToVault ? VAULT_ANTH_ID : (agentState.ownKeyVaultId ?? null),
+            ownKeyAllowSearch:
+              typeof okPatch.allowManagedSearch === "boolean"
+                ? okPatch.allowManagedSearch
+                : Boolean(agentState.ownKeyAllowSearch),
+          };
+        }
+        return jsonResponse({ agent: agentState });
+      }
+      if (url.endsWith("/api/lite-agents/byok/verify") && method === "POST") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        if (body.apiKey === "sk-ant-api03-invalid") {
+          return jsonResponse(
+            { ok: false, code: "own_key_auth_failed", error: "Anthropic rejected this API key." },
+            401,
+          );
+        }
+        return jsonResponse({
+          ok: true,
+          providerId: "anthropic",
+          wire: "anthropic",
+          baseUrl: "https://api.anthropic.com/v1",
+          keyPreview: "sk-ant-...8877",
+          models: [
+            { id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6", badge: "Recommended" },
+            { id: "claude-opus-4-7", label: "Claude Opus 4.7", badge: "Flagship" },
+          ],
+          defaultModel: "claude-sonnet-4-6",
+          source: "live",
+        });
+      }
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}/own-key/verify`) && method === "POST") {
+        verifySavedCalls += 1;
+        return jsonResponse({
+          ok: true,
+          providerId: "anthropic",
+          wire: "anthropic",
+          baseUrl: "https://api.anthropic.com/v1",
+          keyPreview: "sk-ant-...8877",
+          models: [
+            { id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6" },
+            { id: "claude-opus-4-7", label: "Claude Opus 4.7" },
+            { id: "claude-haiku-4-5", label: "Claude Haiku 4.5" },
+          ],
+          source: "live",
+        });
+      }
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}/tasks`)) return jsonResponse({ tasks: [], cuaGrants: [] });
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}/schedules`)) return jsonResponse({ schedules: [], usedToday: 0, dailyLimit: 3 });
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}/watches`)) return jsonResponse({ watches: [], limits: { maxActive: 1, minIntervalMinutes: 1440 } });
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}/sessions/${SESSION_ID}`)) return jsonResponse({ messages: [] });
+      if (url.includes("/api/composio/")) return jsonResponse({ configured: false, hasKey: false, keyPreview: null, connectedApps: [], items: [] });
+      if (url.includes("/api/pwa/push/config")) return jsonResponse({ success: true, data: { enabled: false, subscribedCount: 0, endpoints: [] } });
+      return jsonResponse({});
+    }) as unknown as typeof fetch;
+
+    render(<LiteAgentApp />);
+    const settingsBtn = await screen.findByRole("button", { name: /^Settings$/i });
+    fireEvent.click(settingsBtn);
+    fireEvent.click(await screen.findByRole("tab", { name: /^Credits$/i }));
+    fireEvent.click(await screen.findByRole("tab", { name: /^Own key$/i }));
+
+    // Saved Hivra Vault key chip appears
+    expect(await screen.findByText(/sk-p...9911/i)).toBeInTheDocument();
+
+    // Bad key fails live verification before patching
+    const keyInput = screen.getByLabelText(/^API key$/i);
+    fireEvent.change(keyInput, { target: { value: "sk-ant-api03-invalid" } });
+    fireEvent.click(screen.getByRole("button", { name: /Test & save key/i }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Anthropic rejected this API key/i);
+    expect(patchedBodies).toHaveLength(0);
+
+    // Valid Anthropic key verifies, syncs to Vault, and saves cleanly
+    fireEvent.change(keyInput, { target: { value: "sk-ant-api03-valid8877" } });
+    fireEvent.click(screen.getByRole("button", { name: /Test & save key/i }));
+
+    await waitFor(() => expect(patchedBodies).toHaveLength(1));
+    expect(patchedBodies[0]).toEqual({
+      ownKey: {
+        providerId: "anthropic",
+        wire: "anthropic",
+        baseUrl: "https://api.anthropic.com/v1",
+        model: "claude-sonnet-4-6",
+        apiKey: "sk-ant-api03-valid8877",
+        saveToVault: true,
+      },
+    });
+
+    expect(await screen.findByText("In Vault")).toBeInTheDocument();
+    expect(screen.getByText("Anthropic · Claude Sonnet 4.6 (own key)")).toBeInTheDocument();
+
+    // Switch model WITHOUT re-pasting the API key
+    const activeModelSelect = screen.getByLabelText(/^Model$/i);
+    fireEvent.change(activeModelSelect, { target: { value: "claude-opus-4-7" } });
+    await waitFor(() => expect(patchedBodies).toHaveLength(2));
+    expect(patchedBodies[1]).toEqual({ ownKey: { model: "claude-opus-4-7" } });
+
+    // Opt-in web search toggle
+    fireEvent.click(screen.getByLabelText(/Allow Hivra web search/i));
+    await waitFor(() => expect(patchedBodies).toHaveLength(3));
+    expect(patchedBodies[2]).toEqual({ ownKey: { allowManagedSearch: true } });
+
+    // Live test & refresh models uses saved encrypted key endpoint
+    fireEvent.click(screen.getByRole("button", { name: /Test & refresh models/i }));
+    await waitFor(() => expect(verifySavedCalls).toBe(1));
+  });
+
+  it("activates a saved Hivra Vault key in one click without exposing the raw secret", async () => {
+    const VAULT_OPENAI_ID = "00000000-0000-4000-8000-000000000055";
+    const verifyBodies: Array<Record<string, unknown>> = [];
+    const patchedBodies: Array<Record<string, unknown>> = [];
+
+    let agentState: Record<string, unknown> = {
+      id: AGENT_ID,
+      name: "Pip",
+      persona: "Helpful assistant.",
+      vibe: "default",
+      usesOwnKey: false,
+      ownKeyModel: null,
+      ownKeyProvider: null,
+      modelProvider: "managed",
+      preferredModel: null,
+      notes: [],
+      sessions: [{ id: SESSION_ID, title: "New chat", updatedAt: "2026-12-05T00:00:00Z" }],
+    };
+
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = (init?.method ?? "GET").toUpperCase();
+
+      if (url.endsWith("/api/lite-agents/me")) {
+        return jsonResponse({
+          agents: [{ id: AGENT_ID, name: "Pip", createdAt: "2026-12-05T00:00:00Z" }],
+          allowance: { day: "2026-12-05", used: 0, limit: 20 },
+          limits: { maxAgents: 1, maxSessions: 256 },
+          modelsConfigured: true,
+        });
+      }
+      if (url.endsWith("/api/lite-agents/models")) {
+        return jsonResponse({
+          managedDefaultModel: "deepseek-v4-1-flash",
+          managedModels: [],
+          codex: { connected: false, defaultModel: "gpt-6.2-sol", models: [], source: "curated" },
+          byok: {
+            presets: [],
+            vaultKeys: [
+              {
+                id: VAULT_OPENAI_ID,
+                providerId: "openai",
+                name: "OpenAI",
+                keyPreview: "sk-p...9911",
+                updatedAt: "2026-12-05T00:00:00Z",
+              },
+            ],
+          },
+        });
+      }
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}`) && method === "GET") return jsonResponse({ agent: agentState });
+      if (url.endsWith("/api/lite-agents/byok/verify") && method === "POST") {
+        verifyBodies.push(JSON.parse(String(init?.body ?? "{}")));
+        return jsonResponse({
+          ok: true,
+          providerId: "openai",
+          wire: "openai",
+          baseUrl: "https://api.openai.com/v1",
+          keyPreview: "sk-p...9911",
+          models: [{ id: "gpt-5.4", label: "GPT-5.4" }],
+          defaultModel: "gpt-5.4",
+          source: "live",
+        });
+      }
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}`) && method === "PATCH") {
+        const body = JSON.parse(String(init?.body ?? "{}"));
+        patchedBodies.push(body);
+        agentState = {
+          ...agentState,
+          usesOwnKey: true,
+          ownKeyProvider: "openai",
+          ownKeyWire: "openai",
+          ownKeyModel: "gpt-5.4",
+          ownKeyPreview: "sk-p...9911",
+          ownKeyVaultId: VAULT_OPENAI_ID,
+        };
+        return jsonResponse({ agent: agentState });
+      }
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}/tasks`)) return jsonResponse({ tasks: [], cuaGrants: [] });
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}/schedules`)) return jsonResponse({ schedules: [], usedToday: 0, dailyLimit: 3 });
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}/watches`)) return jsonResponse({ watches: [], limits: { maxActive: 1, minIntervalMinutes: 1440 } });
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}/sessions/${SESSION_ID}`)) return jsonResponse({ messages: [] });
+      if (url.includes("/api/composio/")) return jsonResponse({ configured: false, hasKey: false, keyPreview: null, connectedApps: [], items: [] });
+      if (url.includes("/api/pwa/push/config")) return jsonResponse({ success: true, data: { enabled: false, subscribedCount: 0, endpoints: [] } });
+      return jsonResponse({});
+    }) as unknown as typeof fetch;
+
+    render(<LiteAgentApp />);
+    fireEvent.click(await screen.findByRole("button", { name: /^Settings$/i }));
+    fireEvent.click(await screen.findByRole("tab", { name: /^Credits$/i }));
+    fireEvent.click(await screen.findByRole("tab", { name: /^Own key$/i }));
+
+    fireEvent.click(await screen.findByRole("button", { name: /OpenAI.*sk-p...9911/i }));
+    await waitFor(() => expect(patchedBodies).toHaveLength(1));
+    expect(verifyBodies[0]).toEqual({ vaultKeyId: VAULT_OPENAI_ID });
+    expect(patchedBodies[0]).toEqual({
+      ownKey: { vaultKeyId: VAULT_OPENAI_ID, model: "gpt-5.4" },
+    });
+    expect(await screen.findByText("OpenAI · GPT-5.4 (own key)")).toBeInTheDocument();
+  });
+it("maps raw own-key verify error codes cleanly, handles custom provider + auto model without double-key copy, and preserves search on Change key", async () => {
+    const patchedBodies: Array<Record<string, unknown>> = [];
+    let agentState: Record<string, unknown> = {
+      id: AGENT_ID,
+      name: "Pip",
+      persona: "Helpful assistant.",
+      vibe: "default",
+      usesOwnKey: true,
+      ownKeyModel: "auto",
+      ownKeyProvider: "custom",
+      ownKeyWire: "openai",
+      ownKeyBaseUrl: "https://gateway.example.test/v1",
+      ownKeyPreview: "cust...9999",
+      ownKeyVaultId: null,
+      ownKeyAllowSearch: true,
+      modelProvider: "managed",
+      preferredModel: null,
+      notes: [],
+      sessions: [{ id: SESSION_ID, title: "New chat", updatedAt: "2026-12-05T00:00:00Z" }],
+    };
+
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = (init?.method ?? "GET").toUpperCase();
+
+      if (url.endsWith("/api/lite-agents/me")) {
+        return jsonResponse({
+          agents: [{ id: AGENT_ID, name: "Pip", createdAt: "2026-12-05T00:00:00Z" }],
+          allowance: { day: "2026-12-05", used: 0, limit: 20 },
+          limits: { maxAgents: 1, maxSessions: 256 },
+          modelsConfigured: true,
+        });
+      }
+      if (url.endsWith("/api/lite-agents/models")) {
+        return jsonResponse({
+          managedDefaultModel: "deepseek-v4-1-flash",
+          managedModels: [],
+          codex: { connected: false, defaultModel: "gpt-6.2-sol", models: [], source: "curated" },
+          byok: { presets: [], vaultKeys: [] },
+        });
+      }
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}`) && method === "GET") return jsonResponse({ agent: agentState });
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}/own-key/verify`) && method === "POST") {
+        return jsonResponse({ error: "own_key_auth_failed" }, 401);
+      }
+      if (url.endsWith("/api/lite-agents/byok/verify") && method === "POST") {
+        return jsonResponse({
+          ok: true,
+          providerId: "custom",
+          wire: "openai",
+          baseUrl: "https://gateway.example.test/v1",
+          keyPreview: "cust...1111",
+          models: [{ id: "auto", label: "auto" }],
+          defaultModel: "auto",
+          source: "curated",
+        });
+      }
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}`) && method === "PATCH") {
+        const body = JSON.parse(String(init?.body ?? "{}"));
+        patchedBodies.push(body);
+        if (body.ownKey === null) {
+          agentState = { ...agentState, usesOwnKey: false, ownKeyModel: null, ownKeyProvider: null };
+        }
+        return jsonResponse({ agent: agentState });
+      }
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}/tasks`)) return jsonResponse({ tasks: [], cuaGrants: [] });
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}/schedules`)) return jsonResponse({ schedules: [], usedToday: 0, dailyLimit: 3 });
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}/watches`)) return jsonResponse({ watches: [], limits: { maxActive: 1, minIntervalMinutes: 1440 } });
+      if (url.endsWith(`/api/lite-agents/agents/${AGENT_ID}/sessions/${SESSION_ID}`)) return jsonResponse({ messages: [] });
+      if (url.includes("/api/composio/")) return jsonResponse({ configured: false, hasKey: false, keyPreview: null, connectedApps: [], items: [] });
+      if (url.includes("/api/pwa/push/config")) return jsonResponse({ success: true, data: { enabled: false, subscribedCount: 0, endpoints: [] } });
+      return jsonResponse({});
+    }) as unknown as typeof fetch;
+
+    render(<LiteAgentApp />);
+    // Custom BYOK model literally named "auto" renders "Own key · auto" (never "Auto (DeepSeek...)" or "Own key key")
+    expect(await screen.findByText("Own key · auto")).toBeInTheDocument();
+    expect(screen.queryByText(/Own key key/i)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /^Settings$/i }));
+    fireEvent.click(await screen.findByRole("tab", { name: /^Credits$/i }));
+
+    // Raw snake_case error code maps to human copy (never displays "own_key_auth_failed")
+    fireEvent.click(await screen.findByRole("button", { name: /Test & refresh models/i }));
+    const alertEl = await screen.findByRole("alert");
+    expect(alertEl).toHaveTextContent(/rejected this API key/i);
+    expect(alertEl).not.toHaveTextContent("own_key_auth_failed");
+
+    // Change key seeds custom URL, model, and preserves Allow Hivra web search
+    fireEvent.click(screen.getByRole("button", { name: /^Change key$/i }));
+    const baseUrlInput = screen.getByLabelText(/Provider base URL/i) as HTMLInputElement;
+    expect(baseUrlInput.value).toBe("https://gateway.example.test/v1");
+    expect((screen.getByLabelText(/Allow Hivra web search/i) as HTMLInputElement).checked).toBe(true);
+
+    // Show API key toggle keeps static accessible name + toggles aria-pressed
+    const toggleBtn = screen.getByRole("button", { name: "Show API key" });
+    expect(toggleBtn).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(toggleBtn);
+    expect(toggleBtn).toHaveAttribute("aria-pressed", "true");
+
+    // Client-side http:// URL validation rejects before network
+    fireEvent.change(baseUrlInput, { target: { value: "http://insecure.example.test/v1" } });
+    fireEvent.change(screen.getByLabelText(/^API key$/i), { target: { value: "custom-secret-1111" } });
+    fireEvent.click(screen.getByRole("button", { name: /Test & save key/i }));
+    expect(await screen.findByText("Provider base URL must start with https://.")).toBeInTheDocument();
+    expect(patchedBodies).toHaveLength(0);
+
+    // Fix URL -> submit preserves allowManagedSearch: true
+    fireEvent.change(baseUrlInput, { target: { value: "https://gateway.example.test/v1" } });
+    fireEvent.click(screen.getByRole("button", { name: /Test & save key/i }));
+    await waitFor(() => expect(patchedBodies).toHaveLength(1));
+    expect((patchedBodies[0].ownKey as Record<string, unknown>).allowManagedSearch).toBe(true);
+
+    // Remove key returns to Hivra Cloud
+    fireEvent.click(await screen.findByRole("button", { name: /Remove key/i }));
+    await waitFor(() => expect(patchedBodies).toHaveLength(2));
+    expect(patchedBodies[1]).toEqual({ ownKey: null, modelProvider: "managed", preferredModel: null });
   });
 });

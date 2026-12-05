@@ -61,7 +61,9 @@ export function useModalBehavior(open: boolean, onClose: () => void, containerRe
     window.addEventListener("keydown", onKey);
     return () => {
       window.removeEventListener("keydown", onKey);
-      prevFocus?.focus();
+      if (prevFocus && prevFocus.isConnected) {
+        prevFocus.focus();
+      }
     };
   }, [open, containerRef]);
 }
@@ -182,7 +184,7 @@ export function ComputeSetupModal({
   spinningSandbox: boolean;
   sandboxStatus: { tone: "ok" | "error" | "info"; text: string } | null;
   onSpinSandbox: () => Promise<EnsureSandboxResponse | null>;
-  onStartCloudComputer?: (computerId: string, computerName: string) => Promise<void>;
+  onStartCloudComputer?: (computerId: string, computerName: string) => Promise<unknown>;
   onClose: () => void;
 }) {
   const [startingComputerId, setStartingComputerId] = useState<string | null>(null);

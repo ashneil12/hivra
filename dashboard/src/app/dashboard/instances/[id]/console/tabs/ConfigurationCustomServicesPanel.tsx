@@ -1,6 +1,6 @@
 'use client';
-
 import { useCallback, useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import {
   Check,
   ChevronDown,
@@ -259,8 +259,7 @@ export function ConfigurationCustomServicesPanel({
         setLoadError(null);
       }
       try {
-        const url = `/api/instances/${encodeURIComponent(instanceId)}/custom-services${wantProbe ? '?probe=1' : ''}`;
-        const res = await fetch(url, { cache: 'no-store', signal: options?.signal });
+                const res = await fetch(`/api/instances/${encodeURIComponent(instanceId)}/custom-services${wantProbe ? '?probe=1' : ''}`, { cache: 'no-store', signal: options?.signal });
         const payload = await res.json().catch(() => null);
         if (!res.ok || !payload || payload.success !== true || !payload.data) {
           if (!options?.signal?.aborted) {
@@ -396,7 +395,7 @@ export function ConfigurationCustomServicesPanel({
       setFeedback({
         tone: 'success',
         message: payload.data.supervisorUpgraded
-          ? `${created.name} saved.${starterNote} Your computer is running a one-time ~1 min runtime upgrade to supervise background services across restarts and updates.`
+          ? `${created.name} saved.${starterNote} Your computer is running a one-time ~1 min agent upgrade to supervise background services across restarts and updates.`
           : `${created.name} is live at /services/${created.slug}.${starterNote}`,
       });
       resetAddForm(nextList);
@@ -450,7 +449,7 @@ export function ConfigurationCustomServicesPanel({
       setFeedback({
         tone: 'success',
         message: payload.data.supervisorUpgraded
-          ? `Updated ${updated.name}. Your computer is running a one-time ~1 min runtime upgrade to supervise background services.`
+          ? `Updated ${updated.name}. Your computer is running a one-time ~1 min agent upgrade to supervise background services.`
           : `Updated ${updated.name}. Your existing service token stays valid.`,
       });
     } catch {
@@ -516,7 +515,7 @@ export function ConfigurationCustomServicesPanel({
       setFeedback({
         tone: 'success',
         message: payload.data.supervisorUpgraded
-          ? `${updated.name} enabled. Your computer is running a one-time ~1 min runtime upgrade to supervise background services.`
+          ? `${updated.name} enabled. Your computer is running a one-time ~1 min agent upgrade to supervise background services.`
           : updated.enabled
             ? `${updated.name} enabled.`
             : `${updated.name} paused.`,
@@ -687,8 +686,8 @@ export function ConfigurationCustomServicesPanel({
           at no extra hosting cost. Each service gets its own{' '}
           <strong>service-only bearer token</strong> — it never grants access to your agent
           dashboard or chat. Store SQLite or app data under <code>/workspace</code> (or{' '}
-          <code>$HIVRA_SERVICE_DATA_DIR</code>) and provide a start command so both data and the
-          background process survive restarts and updates.
+          <code>$HIVRA_SERVICE_DATA_DIR</code>) and provide a start command so both data and the background process survive restarts and updates.{' '}
+          <Link href="/dashboard/settings/agents" style={{ textDecoration: 'underline', fontWeight: 600 }}>Connect an external agent →</Link>
         </p>
 
         {loading && (

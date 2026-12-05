@@ -1208,5 +1208,67 @@ describe("GET /api/cron/purge-expired", () => {
         },
       ]);
     });
+
+    it("purges candidates on distinct hosts in parallel with per-item error isolation and deterministic order", async () => {
+      useProxmoxTeardown();
+      const update = makeUpdate();
+      const rows = [
+        {
+          ...proxmoxRow,
+          id: "inst-host-a",
+          name: "Host A",
+          proxmox_node: "fixturenode11",
+          proxmox_vmid: 301,
+        },
+        {
+          ...proxmoxRow,
+          id: "inst-host-b",
+          name: "Host B",
+          proxmox_node: "fixturenode12",
+          proxmox_vmid: 302,
+        },
+        {
+          ...proxmoxRow,
+          id: "inst-host-c",
+          name: "Host C",
+          proxmox_node: "fixturenode13",
+          proxmox_vmid: 303,
+        },
+      ];
+      stageRows(rows, update);
+
+      let inFlight = 0;
+      let maxInFlight = 0;
+      const resolvers: Array<() => void> = [];
+      mockedDeleteProxmoxInstance.mockImplementation(async (_infra, opts) => {
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        await new Promise<void>((resolve) => {
+          resolvers.push(resolve);
+          if (resolvers.length === rows.length) {
+            // Resolve in reverse order to prove output preserves candidate order.
+            for (const fn of [...resolvers].reverse()) fn();
+          }
+        });
+        inFlight -= 1;
+        if (opts?.expectedInstanceId === "inst-host-b") {
+          return { ok: false, error: "ssh failed", stdout: "", stderr: "boom" };
+        }
+        return { ok: true, stdout: "", stderr: "" };
+      });
+
+      const response = await GET(cronRequest());
+      const body = await response.json();
+
+      expect(response.status).toBe(200);
+      expect(maxInFlight).toBeGreaterThanOrEqual(2);
+      expect(body.data.purged).toBe(2);
+      expect(body.data.failed).toBe(1);
+      expect(body.data.results).toEqual([
+        { id: "inst-host-a", name: "Host A", success: true },
+        { id: "inst-host-b", name: "Host B", success: false, error: "Failed to purge instance" },
+        { id: "inst-host-c", name: "Host C", success: true },
+      ]);
+    });
   });
 });

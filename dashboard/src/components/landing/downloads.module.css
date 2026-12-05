@@ -18,6 +18,9 @@
 .downloadButton:disabled { cursor:not-allowed; opacity:1; }
 .downloadButton > span { color:var(--public-muted); font:500 11px/1.5 var(--font-sans); white-space:nowrap; }
 a.downloadButton:hover { border-color:var(--hg-stroke-strong); background:var(--hg-fill-hover); }
+.checksums { margin:12px 0 0; }
+.checksums a { color:var(--public-muted); font:500 11px/1.6 var(--font-sans); text-decoration:underline; text-underline-offset:3px; }
+.checksums a:hover { color:var(--public-text); }
 .section a:focus-visible { outline:2px solid var(--hg-focus); outline-offset:4px; }
 @media (max-width:760px) { .section { grid-template-columns:1fr; gap:37px; padding-block:70px; }.intro :is(h1,h2) { font-size:clamp(35px,8vw,50px); }.downloads { width:100%; max-width:580px; }.platform { padding-block:25px; } }
 @media (prefers-reduced-motion:reduce) { .section * { transition:none!important; } }

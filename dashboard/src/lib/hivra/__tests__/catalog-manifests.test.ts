@@ -13,9 +13,18 @@ import {
   CatalogAppManifestSchema,
   getCatalogAppManifest,
   isCatalogAppId,
+  isCatalogAppLaunchable,
   UNIVERSAL_CATALOG_IDS,
   UNIVERSAL_CATALOG_MANIFESTS,
+  type UniversalCatalogAppId,
 } from "@/lib/hivra/catalog-manifests";
+import {
+  getClientCatalogModelMeta,
+  getClientCatalogSharedMemoryInput,
+  isClientCatalogAppLaunchable,
+} from "@/lib/hivra/catalog-manifests/client-index";
+import { getClientCatalogCapabilityLine } from "@/lib/hivra/catalog-manifests/client-launch-index";
+import { inferCatalogSharedMemoryCompatibility } from "@/lib/agent-network/brain-compatibility";
 import { isUniversalCatalogEnabled } from "@/lib/hivra/universal-catalog-flag";
 import { AGENT_WAKE_PROFILES } from "@/lib/hivra/agent-profiles/profiles";
 import { agentSoftwareSubject, isAgentSoftwareVersion, parseAgentAppReport } from "@/lib/hivra/agent-cli-status";
@@ -54,12 +63,75 @@ describe("universal catalog manifests", () => {
       expect(hostingDisclaimer(fromCatalog!, "self-managed")).toBe(
         catalogAppHostingDisclaimer(manifest, "self-managed"),
       );
+      expect(isClientCatalogAppLaunchable(manifest.id, false)).toBe(
+        isCatalogAppLaunchable(manifest, false),
+      );
+      expect(isClientCatalogAppLaunchable(manifest.id, true)).toBe(
+        isCatalogAppLaunchable(manifest, true),
+      );
+      expect(getClientCatalogModelMeta(manifest.id)).toEqual({
+        name: manifest.name,
+        managedVenice: Boolean(manifest.managedVenice),
+      });
+      expect(inferCatalogSharedMemoryCompatibility(getClientCatalogSharedMemoryInput(manifest.id)!)).toEqual(
+        inferCatalogSharedMemoryCompatibility(manifest),
+      );
+      const id = manifest.id as UniversalCatalogAppId;
+      expect(PROFILE_DETAILS[id]).toEqual({
+        resourceKind: "agent",
+        name: manifest.name,
+        runtimeId: manifest.id,
+        placementRuntimeId: "catalog-app",
+        managedCapacity: "plan",
+        ownServer: true,
+        lane: "hivra-agent",
+        browser: "none",
+        sizing: "pinned",
+        recommended: {
+          cpu: manifest.recommended.cpu,
+          ram: manifest.recommended.ram,
+          maximumCpu: manifest.recommended.cpu,
+          maximumRam: manifest.recommended.ram,
+          source: "recommended",
+        },
+        cpuOptions: manifest.cpuOptions,
+        ramOptions: manifest.ramOptions,
+      });
+      expect(LAUNCH_RESOURCE_POLICY[id]).toEqual({
+        floor: manifest.floor,
+        recommended: {
+          cpu: manifest.recommended.cpu,
+          ram: manifest.recommended.ram,
+          maximumCpu: manifest.recommended.cpu,
+          maximumRam: manifest.recommended.ram,
+        },
+        ...(manifest.candidates
+          ? {
+              candidates: manifest.candidates.map((c) => ({
+                cpu: c.cpu,
+                ram: c.ram,
+                maximumCpu: c.cpu,
+                maximumRam: c.ram,
+              })),
+            }
+          : {}),
+      });
+      expect(LAUNCH_CATALOG[id]).toEqual({
+        jobs: manifest.jobs,
+        keywords: manifest.keywords,
+        talk: manifest.talk,
+        sourceUrl: manifest.sourceUrl,
+        firstTasks: manifest.firstTasks,
+        cover: null,
+      });
+      expect(getClientCatalogCapabilityLine(manifest.id)).toBe(manifest.capabilityLine);
     }
   });
 
   it("validates every registered manifest against CatalogAppManifestSchema", () => {
     for (const manifest of UNIVERSAL_CATALOG_MANIFESTS) {
-      expect(() => CatalogAppManifestSchema.parse(manifest)).not.toThrow();
+      const parsed = CatalogAppManifestSchema.parse(manifest);
+      expect(JSON.stringify(manifest)).toBe(JSON.stringify(parsed));
     }
   });
 
@@ -81,6 +153,13 @@ describe("universal catalog manifests", () => {
     const match = /catalog now holds (\d+) entries/.exec(status);
     expect(match).not.toBeNull();
     expect(Number(match![1])).toBe(UNIVERSAL_CATALOG_MANIFESTS.length);
+
+    const allowlist = JSON.parse(
+      readFileSync(resolve(__dirname, "../catalog-manifests/certification-allowlist.json"), "utf8"),
+    ) as { apps: Record<string, unknown> };
+    const certMatch = /certified launch set contains (\d+) entries/.exec(status);
+    expect(certMatch).not.toBeNull();
+    expect(Number(certMatch![1])).toBe(Object.keys(allowlist.apps).length);
   });
 
   it("covers all four Wave 1 categories with OSI-approved open-source licenses only", () => {

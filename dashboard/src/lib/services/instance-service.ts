@@ -5,7 +5,7 @@ import {
 } from "@/lib/billing/hosted-compute";
 import { clerkClient } from "@clerk/nextjs/server";
 import { z } from "zod";
-import { createHmac, randomBytes } from "crypto";
+import { randomBytes } from "crypto";
 import { redactSensitiveCommandOutput } from "@/lib/command-output-redaction";
 
 // SCRIPTURE_ANCHOR: instance-builder | Psalm 127:1 | Verse: Unless Yahweh builds the house, they labor in vain who build it.
@@ -73,6 +73,7 @@ import {
   SLOT_FREEING_LIFECYCLE_STATES,
   SLOT_FREEING_LIFECYCLE_IN_LIST,
 } from "@/lib/instance-lifecycle";
+import { isLaunchQuotaExceededError } from "@/lib/hivra/resource-gate";
 import { buildStoredInstanceConfig, extractGlobalHermesSettings, getAutoUpdateConfig } from "@/lib/instance-settings";
 import { getPlan } from "@/lib/subscription";
 import { VENICE_BOOST_CPU, VENICE_BOOST_RAM_MB } from "@/lib/services/tier-boost";
@@ -99,8 +100,11 @@ import {
   markBankrSuiteSeeded,
   type InstanceBankrAgentConfig,
 } from "@/lib/billing/bankr-instance-wallets";
-import { createManagedVeniceProxyKey } from "@/lib/venice/proxy-keys";
 import { getManagedVeniceProxyBaseUrl } from "@/lib/venice/managed-endpoints";
+import {
+  mintAndPersistManagedVeniceForInstance,
+  type ManagedVeniceInstanceConfig,
+} from "@/lib/services/instance-managed-venice";
 import {
   isManagedVeniceProxyBaseUrl,
   isRealVeniceByokKey,
@@ -108,9 +112,12 @@ import {
   stripManagedVeniceProxyBaseUrl,
 } from "@/lib/venice/byok-classification";
 import { agentWebApi, type AgentWebApiClient } from "@/lib/agent-web-api";
-import { fetchFirstReachableGatewayResponse } from "@/lib/agent-gateway";
-import { extractHermesSessionToken } from "@/lib/hermes-web";
-import { CURATED_SKILLS } from "@/data/curated-skills";
+import { buildProvisionAgentApiClient } from "@/lib/services/provision-agent-api-client";
+import { getCuratedSkillsByCategory } from "@/lib/hivra/curated-skills-index";
+import {
+  probeProxmoxCandidatesWithFailover,
+  type ProxmoxCandidateProbeOutcome,
+} from "@/lib/services/proxmox-placement-probe";
 import { recordHetznerCreationReceipt } from "@/lib/hetzner/creation-receipt";
 
 const LOG_SOURCE = "instance-service";
@@ -174,119 +181,6 @@ function captureBoxCreatedOnce(args: {
   return true;
 }
 
-function buildSignedAgentHeaders(params: {
-  apiServerKey: string;
-  body?: string;
-  extraHeaders?: Record<string, string>;
-  sessionToken?: string;
-}) {
-  const timestamp = Date.now().toString();
-  const signedPayload = params.body ? `${timestamp}.${params.body}` : timestamp;
-  const signature = createHmac("sha256", params.apiServerKey)
-    .update(signedPayload)
-    .digest("hex");
-
-  return {
-    Accept: "application/json",
-    Connection: "close",
-    ...(params.sessionToken ? { Authorization: `Bearer ${params.sessionToken}` } : {}),
-    ...(params.extraHeaders || {}),
-    "X-Hermes-Timestamp": timestamp,
-    "X-Hermes-Signature": signature,
-  };
-}
-
-async function fetchProvisionSessionToken(params: {
-  baseUrl: string;
-  apiServerKey: string;
-  instanceIpv4?: string | null;
-}) {
-  const htmlHeaders = buildSignedAgentHeaders({
-    apiServerKey: params.apiServerKey,
-    extraHeaders: { Accept: "text/html" },
-  });
-  const { response: htmlResponse } = await fetchFirstReachableGatewayResponse({
-    baseUrl: params.baseUrl,
-    pathname: "/",
-    instanceIpv4: params.instanceIpv4 || undefined,
-    method: "GET",
-    headers: htmlHeaders,
-    timeoutMs: 15_000,
-  });
-
-  if (htmlResponse.ok) {
-    const token = extractHermesSessionToken(await htmlResponse.text());
-    if (token) return token;
-  }
-
-  const { response: jsonResponse } = await fetchFirstReachableGatewayResponse({
-    baseUrl: params.baseUrl,
-    pathname: "/api/auth/session-token",
-    instanceIpv4: params.instanceIpv4 || undefined,
-    method: "GET",
-    headers: buildSignedAgentHeaders({
-      apiServerKey: params.apiServerKey,
-      extraHeaders: { Accept: "application/json" },
-    }),
-    timeoutMs: 15_000,
-  });
-
-  if (!jsonResponse.ok) {
-    throw new Error(`Agent session token request returned ${jsonResponse.status}`);
-  }
-
-  const payload = (await jsonResponse.json().catch(() => null)) as { token?: string } | null;
-  if (!payload?.token?.trim()) {
-    throw new Error("Agent session token not found");
-  }
-
-  return payload.token.trim();
-}
-
-async function buildProvisionAgentApiClient(params: {
-  gatewayUrl: string;
-  apiServerKey: string;
-  instanceIpv4?: string | null;
-}): Promise<AgentWebApiClient> {
-  const baseUrl = `${params.gatewayUrl.replace(/\/$/, "")}/web-api`;
-  const sessionToken = await fetchProvisionSessionToken({
-    baseUrl,
-    apiServerKey: params.apiServerKey,
-    instanceIpv4: params.instanceIpv4,
-  });
-
-  return {
-    baseUrl,
-    async get() {
-      throw new Error("GET is not implemented for the provisioning agent API client");
-    },
-    async put() {
-      throw new Error("PUT is not implemented for the provisioning agent API client");
-    },
-    async del() {
-      throw new Error("DELETE is not implemented for the provisioning agent API client");
-    },
-    async post(path: string, body?: unknown, options?: { timeout?: number }) {
-      const payload = body !== undefined ? JSON.stringify(body) : undefined;
-      const { response } = await fetchFirstReachableGatewayResponse({
-        baseUrl,
-        pathname: path,
-        instanceIpv4: params.instanceIpv4 || undefined,
-        method: "POST",
-        headers: buildSignedAgentHeaders({
-          apiServerKey: params.apiServerKey,
-          body: payload,
-          sessionToken,
-          extraHeaders: { "Content-Type": "application/json" },
-        }),
-        body: payload,
-        timeoutMs: options?.timeout ?? 15_000,
-      });
-      return response;
-    },
-  };
-}
-
 export async function preinstallBankrSuiteForInstance(params: {
   instanceId: string;
   userId: string;
@@ -295,8 +189,8 @@ export async function preinstallBankrSuiteForInstance(params: {
   apiServerKey?: string;
   instanceIpv4?: string | null;
 }) {
-  const bankrSkills = CURATED_SKILLS.filter(
-    (skill) => skill.category === "bankr" && typeof skill.content === "string" && skill.content.trim()
+  const bankrSkills = (await getCuratedSkillsByCategory("bankr")).filter(
+    (skill) => typeof skill.content === "string" && skill.content.trim()
   );
 
   try {
@@ -1531,56 +1425,17 @@ export async function selectAvailableProxmoxProvisionTarget(params: {
       .map((targetId) => normalizeProxmoxCapacityScopeId(targetId))
       .filter((targetId): targetId is string => Boolean(targetId))
   );
-  let lastCapacityError:
-    | { error: ProxmoxTenantCapacityError; targetId: string | null }
-    | null = null;
-  const unconfiguredTargetIds: string[] = [];
-  let lastVmidExhaustion: {
+  type SelectedTarget = {
+    ok: true;
     targetId: string | null;
-    vmidStart: number;
-    vmidEnd: number;
-    occupiedCount: number;
-    maxInstances: number;
-  } | null = null;
-  let lastUnavailable:
-    | {
-        status: number;
-        message: string;
-        error?: Record<string, unknown>;
-      }
-    | null = null;
+    env: NodeJS.ProcessEnv;
+    diskSizeGb: number;
+    provisionerVersion?: string;
+  };
 
-  for (const candidate of candidates) {
-    const normalizedCandidateTargetId = normalizeProxmoxCapacityScopeId(candidate.targetId);
-    if (normalizedCandidateTargetId && excludedTargetIds.has(normalizedCandidateTargetId)) {
-      log.warn("skipping excluded Proxmox provisioning target", {
-        source: LOG_SOURCE,
-        failureType: "proxmox_target_excluded_after_vmid_exhaustion",
-        userId: params.userId,
-        targetId: candidate.targetId,
-      });
-      continue;
-    }
-
-    if (!isProxmoxProvisioningConfigured(candidate.env)) {
-      lastUnavailable = {
-        status: 503,
-        message: candidate.targetId
-          ? `Proxmox deployment target "${candidate.targetId}" is not configured.`
-          : "Proxmox deployment not configured",
-      };
-      if (candidate.targetId && !unconfiguredTargetIds.includes(candidate.targetId)) {
-        unconfiguredTargetIds.push(candidate.targetId);
-      }
-      log.warn("skipping unconfigured Proxmox provisioning target", {
-        source: LOG_SOURCE,
-        failureType: "proxmox_target_not_configured",
-        userId: params.userId,
-        targetId: candidate.targetId,
-      });
-      continue;
-    }
-
+  const probeCandidate = async (
+    candidate: (typeof candidates)[number],
+  ): Promise<ProxmoxCandidateProbeOutcome<SelectedTarget, ProxmoxTenantCapacityError>> => {
     try {
       await assertProxmoxTenantCapacityAvailable({
         supabase: params.supabase,
@@ -1591,7 +1446,6 @@ export async function selectAvailableProxmoxProvisionTarget(params: {
       });
     } catch (err) {
       if (err instanceof ProxmoxTenantCapacityError) {
-        lastCapacityError = { error: err, targetId: candidate.targetId };
         log.warn("skipping full Proxmox provisioning target", {
           source: LOG_SOURCE,
           failureType: "proxmox_target_capacity_reached",
@@ -1600,11 +1454,10 @@ export async function selectAvailableProxmoxProvisionTarget(params: {
           currentInstances: err.currentInstances,
           maxInstances: err.maxInstances,
         });
-        continue;
+        return { kind: "capacity", error: err, targetId: candidate.targetId };
       }
-
       return {
-        ok: false,
+        kind: "fatal",
         status: 500,
         message:
           err instanceof Error
@@ -1642,17 +1495,19 @@ export async function selectAvailableProxmoxProvisionTarget(params: {
             templateError: templateAvailability.error,
           }
         );
-        lastUnavailable = {
-          status: 503,
-          message:
-            "Deployment target is temporarily unavailable while the VM template is being prepared. Please try again shortly.",
-          error: {
-            code: "PROXMOX_TEMPLATE_UNAVAILABLE",
-            templateId: templateAvailability.templateId,
-            reason: templateAvailability.reason,
+        return {
+          kind: "unavailable",
+          unavailable: {
+            status: 503,
+            message:
+              "Deployment target is temporarily unavailable while the VM template is being prepared. Please try again shortly.",
+            error: {
+              code: "PROXMOX_TEMPLATE_UNAVAILABLE",
+              templateId: templateAvailability.templateId,
+              reason: templateAvailability.reason,
+            },
           },
         };
-        continue;
       }
     }
 
@@ -1674,17 +1529,15 @@ export async function selectAvailableProxmoxProvisionTarget(params: {
           vmidEnd: vmidAvailability.vmidEnd,
         }
       );
-      lastUnavailable = {
-        status: 500,
-        message: `Failed to verify Proxmox VMID capacity: ${vmidAvailability.error}`,
+      return {
+        kind: "unavailable",
+        unavailable: {
+          status: 500,
+          message: `Failed to verify Proxmox VMID capacity: ${vmidAvailability.error}`,
+        },
       };
-      continue;
     }
 
-    // GUARD 2: VMID-range utilization. Warns above 80% consumed and fires a
-    // FATAL on exhaustion, so a filling range is visible long before it turns
-    // into "No free Proxmox VMID in range 1300-1349" 500s (2026-06-08). No-op
-    // (and zero DB traffic) while the host is below the warn ratio.
     await reportProxmoxVmidRangeUtilization({
       targetId: vmidAvailability.targetId,
       vmidStart: vmidAvailability.vmidStart,
@@ -1697,13 +1550,6 @@ export async function selectAvailableProxmoxProvisionTarget(params: {
 
     if (vmidAvailability.freeVmids.length === 0) {
       const maxInstances = vmidAvailability.vmidEnd - vmidAvailability.vmidStart + 1;
-      lastVmidExhaustion = {
-        targetId: vmidAvailability.targetId,
-        vmidStart: vmidAvailability.vmidStart,
-        vmidEnd: vmidAvailability.vmidEnd,
-        occupiedCount: vmidAvailability.occupiedVmids.length,
-        maxInstances,
-      };
       log.warn("skipping exhausted Proxmox VMID target", {
         source: LOG_SOURCE,
         failureType: "proxmox_vmid_range_exhausted",
@@ -1715,32 +1561,33 @@ export async function selectAvailableProxmoxProvisionTarget(params: {
         occupiedCount: vmidAvailability.occupiedVmids.length,
         maxInstances,
       });
-      continue;
+      return {
+        kind: "vmid_exhausted",
+        exhaustion: {
+          targetId: vmidAvailability.targetId,
+          vmidStart: vmidAvailability.vmidStart,
+          vmidEnd: vmidAvailability.vmidEnd,
+          occupiedCount: vmidAvailability.occupiedVmids.length,
+          maxInstances,
+        },
+      };
     }
 
-    // GUARD 1: host-registration preflight. A host stays out of placement until
-    // it passes the same gates the Phase-1 provisioner hits ~100s in (Origin CA
-    // cert/key, `caddy validate`, vmbr1). Registry `status='active'` alone is
-    // not evidence a host was ever seeded — that assumption black-holed
-    // onboarding for ~19h on 2026-06-09/10. An inconclusive probe now fails
-    // closed for every candidate: the loop can try another host, while blind
-    // placement can recreate a customer-facing gateway outage.
     const preflight = await guardProxmoxHostPlacementReadiness({
       targetId: candidate.targetId,
       env: candidate.env,
       userId: params.userId,
-      // Never place a tenant on a host whose Caddy readiness could not be
-      // verified. The candidate loop can try another host; provisioning blind
-      // recreates the gateway-unreachable incident on the customer path.
       requireConclusivePass: true,
     });
     if (preflight.skip) {
-      lastUnavailable = {
-        status: preflight.status,
-        message: preflight.message,
-        error: preflight.error,
+      return {
+        kind: "unavailable",
+        unavailable: {
+          status: preflight.status,
+          message: preflight.message,
+          error: preflight.error,
+        },
       };
-      continue;
     }
 
     let provisionerVersion: string | undefined;
@@ -1750,11 +1597,6 @@ export async function selectAvailableProxmoxProvisionTarget(params: {
         env: candidate.env,
       });
       if (!readiness.ok) {
-        lastUnavailable = {
-          status: readiness.status ?? 503,
-          message: readiness.message,
-          error: readiness.error,
-        };
         log.warn("skipping Proxmox provisioning target that failed live readiness", {
           source: LOG_SOURCE,
           failureType: "proxmox_target_readiness_check_failed",
@@ -1763,19 +1605,88 @@ export async function selectAvailableProxmoxProvisionTarget(params: {
           readinessMessage: readiness.message,
           readinessError: readiness.error ?? null,
         });
-        continue;
+        return {
+          kind: "unavailable",
+          unavailable: {
+            status: readiness.status ?? 503,
+            message: readiness.message,
+            error: readiness.error,
+          },
+        };
       }
       provisionerVersion = readiness.provisionerVersion;
     }
 
     return {
-      ok: true,
-      targetId: candidate.targetId,
-      env: candidate.env,
-      diskSizeGb: candidate.diskSizeGb,
-      ...(provisionerVersion ? { provisionerVersion } : {}),
+      kind: "selected",
+      value: {
+        ok: true,
+        targetId: candidate.targetId,
+        env: candidate.env,
+        diskSizeGb: candidate.diskSizeGb,
+        ...(provisionerVersion ? { provisionerVersion } : {}),
+      },
+    };
+  };
+
+  const probeResult = await probeProxmoxCandidatesWithFailover({
+    candidates,
+    classifySync: (candidate) => {
+      const normalizedCandidateTargetId = normalizeProxmoxCapacityScopeId(candidate.targetId);
+      if (normalizedCandidateTargetId && excludedTargetIds.has(normalizedCandidateTargetId)) {
+        return { kind: "excluded" };
+      }
+      if (!isProxmoxProvisioningConfigured(candidate.env)) {
+        return {
+          kind: "unconfigured",
+          targetId: candidate.targetId,
+          unavailable: {
+            status: 503,
+            message: candidate.targetId
+              ? `Proxmox deployment target "${candidate.targetId}" is not configured.`
+              : "Proxmox deployment not configured",
+          },
+        };
+      }
+      return { kind: "eligible" };
+    },
+    onSyncSkipped: (candidate, disposition) => {
+      if (disposition.kind === "excluded") {
+        log.warn("skipping excluded Proxmox provisioning target", {
+          source: LOG_SOURCE,
+          failureType: "proxmox_target_excluded_after_vmid_exhaustion",
+          userId: params.userId,
+          targetId: candidate.targetId,
+        });
+      } else {
+        log.warn("skipping unconfigured Proxmox provisioning target", {
+          source: LOG_SOURCE,
+          failureType: "proxmox_target_not_configured",
+          userId: params.userId,
+          targetId: candidate.targetId,
+        });
+      }
+    },
+    probeEligible: probeCandidate,
+  });
+
+  if (probeResult.kind === "selected") {
+    return probeResult.value;
+  }
+  if (probeResult.kind === "fatal") {
+    return {
+      ok: false,
+      status: probeResult.status,
+      message: probeResult.message,
     };
   }
+
+  const {
+    lastCapacityError,
+    lastVmidExhaustion,
+    lastUnavailable,
+    unconfiguredTargetIds,
+  } = probeResult;
 
   if (lastVmidExhaustion) {
     return {
@@ -3123,64 +3034,11 @@ export class InstanceService {
         }
       );
     }
-    let managedVeniceConfig:
-      | {
-          walletType: "hermesos" | "card";
-          proxyBaseUrl: string;
-          proxyKeyId: string | null;
-          keyPrefix: string;
-          enabledAt: string;
-        }
-      | null = null;
-
+    let managedVeniceConfig: ManagedVeniceInstanceConfig | null = null;
     if (managedVeniceDeploy) {
-      try {
-        const proxyBaseUrl = getManagedVeniceProxyBaseUrl();
-        const proxyKey = await createManagedVeniceProxyKey({
-          userId,
-          name: `${name} managed Venice`,
-          defaultWalletType: managedVeniceDeploy.walletType,
-          // The deploy card submits 'hermesos' unless the card wallet was ALREADY
-          // funded at page load. Let the mint re-resolve the binding against
-          // real balances so a funded card wallet is never left unbound.
-          autoSelectFundedWallet: true,
-        });
-        finalApiKey = proxyKey.plaintextKey;
-        effectiveAgentSettings = {
-          ...agentSettings,
-          customLlmBaseUrl: proxyBaseUrl,
-        };
-        managedVeniceConfig = {
-          // The EFFECTIVE wallet this key bills — not necessarily the requested
-          // one. Recording the request would drift config from billing reality.
-          walletType: proxyKey.defaultWalletType,
-          proxyBaseUrl,
-          proxyKeyId: proxyKey.id,
-          keyPrefix: proxyKey.keyPrefix,
-          enabledAt: new Date().toISOString(),
-        };
-      } catch (err) {
-        log.error("managed Venice proxy key creation failed during instance deploy", err, {
-          source: LOG_SOURCE,
-          failureType: "managed_venice_deploy_proxy_key_failed",
-          userId,
-          provider,
-          walletType: managedVeniceDeploy.walletType,
-        });
-        return {
-          success: false,
-          status: 503,
-          message:
-            "Managed Venice is not ready for deployment. Please try again or choose Bring Your Own Venice API key.",
-        };
-      }
+      effectiveAgentSettings = { ...agentSettings, customLlmBaseUrl: getManagedVeniceProxyBaseUrl() };
     }
-
-    // Clean-slate BYOK ("Managed? = OFF") deploys intentionally arrive with NO
-    // key — the agent boots unconfigured and its native onboarding overlay
-    // collects the provider/key after the box is up. So a missing key is valid
-    // here; only reject it for normal (configured) provider deploys.
-    if (!finalApiKey && !supportsHermesAuthProvider(provider) && !cleanSlateUnconfigured) {
+    if (!finalApiKey && !managedVeniceDeploy && !supportsHermesAuthProvider(provider) && !cleanSlateUnconfigured) {
       return {
         success: false,
         status: 400,
@@ -3273,14 +3131,8 @@ export class InstanceService {
         resolvedModel,
       });
     }
-    const providerDeploymentSecret = resolveProviderDeploymentSecret(
-      provider,
-      finalApiKey
-    );
-    const deployApiKey = resolveDeploymentApiKey(
-      finalApiKey,
-      providerDeploymentSecret
-    );
+    let providerDeploymentSecret = resolveProviderDeploymentSecret(provider, finalApiKey);
+    let deployApiKey = resolveDeploymentApiKey(finalApiKey, providerDeploymentSecret);
 
     if (isCodexProvider && finalApiKey && !providerDeploymentSecret.authBundle) {
       return {
@@ -3315,26 +3167,9 @@ export class InstanceService {
       honcho: honchoConfig,
       agentSettings: effectiveAgentSettings,
     });
-    const effectiveStoredConfig = {
-      ...(managedVeniceConfig
-        ? {
-            ...storedConfig,
-            managedVenice: {
-              enabled: true,
-              ...managedVeniceConfig,
-            },
-          }
-        : cleanSlateUnconfigured
-          ? {
-              // Clean-slate BYOK (deploy-card Managed=OFF): persist the intent so
-              // a redeploy stays clean-slate (instance-orchestrator reads this).
-              // instance.provider stays at its benign default ("openrouter") so
-              // PROVIDER_ID_MAP lookups never throw — it is simply unused here.
-              ...storedConfig,
-              unconfigured: true,
-            }
-          : storedConfig),
-    };
+    const effectiveStoredConfig = cleanSlateUnconfigured
+      ? { ...storedConfig, unconfigured: true }
+      : storedConfig;
 
     const instanceInsertPayload = buildInstanceInsertPayload({
       userId,
@@ -3370,6 +3205,20 @@ export class InstanceService {
           .single();
 
     if (insertError || !instance) {
+      if (isLaunchQuotaExceededError(insertError)) {
+        log.warn("instance insert rejected by database launch quota lock", {
+          source: LOG_SOURCE,
+          failureType: "instance_launch_quota_exceeded",
+          userId,
+          productSurface,
+          instanceLimit: sub.instance_limit,
+        });
+        return {
+          success: false,
+          status: 403,
+          message: `Agent limit reached. Your ${plan.name} plan allows ${sub.instance_limit} agent${sub.instance_limit === 1 ? "" : "s"}. Upgrade your plan or resize existing agents to free up resources.`,
+        };
+      }
       const insertFailure = new Error(
         insertError?.message || "Insert returned no instance row"
       );
@@ -3395,6 +3244,24 @@ export class InstanceService {
         message: "Failed to create instance record",
         error: insertError,
       };
+    }
+    if (managedVeniceDeploy) {
+      const minted = await mintAndPersistManagedVeniceForInstance({
+        instanceId: instance.id,
+        userId,
+        name,
+        provider,
+        walletType: managedVeniceDeploy.walletType,
+        storedConfig,
+        logSource: LOG_SOURCE,
+      });
+      if (!minted.ok) {
+        return { success: false, status: minted.status, message: minted.message };
+      }
+      finalApiKey = minted.plaintextKey;
+      managedVeniceConfig = minted.managedVeniceConfig;
+      providerDeploymentSecret = resolveProviderDeploymentSecret(provider, finalApiKey);
+      deployApiKey = resolveDeploymentApiKey(finalApiKey, providerDeploymentSecret);
     }
 
     // box_created (server-side funnel event): PostHog otherwise only sees the

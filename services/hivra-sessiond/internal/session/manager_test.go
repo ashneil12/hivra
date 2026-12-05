@@ -3,8 +3,10 @@ package session
 import (
 	"encoding/base64"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -79,5 +81,216 @@ func TestSessionLifecycleStatusInboxAndRestore(t *testing.T) {
 	}
 	if err := mgr.CloseForward("3000"); err != nil {
 		t.Fatalf("CloseForward failed: %v", err)
+	}
+}
+
+func TestCloseBlockPreservesActiveWindowOnSplit(t *testing.T) {
+	mgr := NewManager(ManagerConfig{ComputerID: "computer:split-test"})
+	view1, _, err := mgr.CreateSession(SpawnOptions{
+		Label:   "work",
+		Command: []string{"/bin/sh", "-c", "sleep 5"},
+		Shell:   "none",
+	})
+	if err != nil {
+		t.Fatalf("CreateSession failed: %v", err)
+	}
+	view2, blk2a, err := mgr.RunOrSplitBlock(SpawnOptions{
+		SessionTarget: view1.SessionID,
+		WindowLabel:   "win2",
+		Command:       []string{"/bin/sh", "-c", "sleep 5"},
+		Shell:         "none",
+		Focus:         true,
+	})
+	if err != nil {
+		t.Fatalf("RunOrSplitBlock new window failed: %v", err)
+	}
+	win2ID := view2.ActiveWindowID
+	_, blk2b, err := mgr.RunOrSplitBlock(SpawnOptions{
+		SessionTarget: view1.SessionID,
+		AnchorBlock:   blk2a.ID,
+		SplitDir:      "right",
+		Command:       []string{"/bin/sh", "-c", "sleep 5"},
+		Shell:         "none",
+		Focus:         true,
+	})
+	if err != nil {
+		t.Fatalf("RunOrSplitBlock split failed: %v", err)
+	}
+
+	if err := mgr.CloseBlock(view1.SessionID, blk2b.ID); err != nil {
+		t.Fatalf("CloseBlock failed: %v", err)
+	}
+	sessions := mgr.ListSessions()
+	if len(sessions) != 1 {
+		t.Fatalf("expected 1 session, got %d", len(sessions))
+	}
+	if sessions[0].ActiveWindowID != win2ID {
+		t.Fatalf("closing split pane in window 2 switched active window to %s, want %s", sessions[0].ActiveWindowID, win2ID)
+	}
+	_ = mgr.CloseBlock(view1.SessionID, blk2a.ID)
+}
+
+func TestConcurrentMutationsAndSinglePassRunAction(t *testing.T) {
+	mgr := NewManager(ManagerConfig{
+		ComputerID: "computer:race-test",
+		Actions: map[string]CustomAction{
+			"echo": {
+				Name:    "echo",
+				Title:   "Echo",
+				Args:    map[string]string{"a": "string", "b": "string"},
+				Command: []string{"/usr/bin/printf", "%s:%s", "{{a}}", "{{b}}"},
+			},
+		},
+	})
+	view, blk, err := mgr.CreateSession(SpawnOptions{
+		Label:   "race",
+		Command: []string{"/bin/sh", "-c", "sleep 5"},
+		Shell:   "none",
+	})
+	if err != nil {
+		t.Fatalf("CreateSession failed: %v", err)
+	}
+	defer func() { _ = mgr.CloseBlock(view.SessionID, blk.ID) }()
+
+	var wg sync.WaitGroup
+	for i := 0; i < 6; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _ = mgr.RenameSession(view.SessionID, "race-renamed")
+			_, _ = mgr.RenameBlock(view.SessionID, blk.ID, "blk-renamed")
+			_, _ = mgr.ZoomBlock(view.SessionID, blk.ID)
+			_, _ = mgr.ResizeBlock(view.SessionID, blk.ID, 60)
+		}()
+	}
+	wg.Wait()
+
+	for i := 0; i < 20; i++ {
+		out, err := mgr.RunAction("echo", map[string]string{"a": "{{b}}", "b": "SECRET"})
+		if err != nil {
+			t.Fatalf("RunAction failed: %v", err)
+		}
+		if out != "{{b}}:SECRET" {
+			t.Fatalf("expected single-pass output {{b}}:SECRET, got %q", out)
+		}
+	}
+}
+
+func TestManagerDebouncedPersistAndFlush(t *testing.T) {
+	dir := t.TempDir()
+	stateFile := filepath.Join(dir, "state.json")
+	mgr := NewManager(ManagerConfig{StatePath: stateFile})
+
+	view, _, err := mgr.CreateSession(SpawnOptions{
+		Label:   "burst-a",
+		Command: []string{"/bin/sh", "-c", "sleep 0.1"},
+		Shell:   "none",
+	})
+	if err != nil {
+		t.Fatalf("CreateSession failed: %v", err)
+	}
+	_, _ = mgr.RenameSession(view.SessionID, "burst-renamed")
+	mgr.FlushState()
+
+	raw, err := os.ReadFile(stateFile)
+	if err != nil {
+		t.Fatalf("expected flushed state file at %s: %v", stateFile, err)
+	}
+	if !strings.Contains(string(raw), "burst-renamed") {
+		t.Fatalf("expected flushed state to contain burst-renamed, got %s", string(raw))
+	}
+}
+
+func TestManagerClearDoneInboxPreservesBlockedAndWorking(t *testing.T) {
+	mgr := NewManager(ManagerConfig{ComputerID: "computer:clear-done"})
+	subID, ch := mgr.SubscribeEvents()
+	defer mgr.UnsubscribeEvents(subID)
+
+	doneMsg := base64.StdEncoding.EncodeToString([]byte("tests passed"))
+	errMsg := base64.StdEncoding.EncodeToString([]byte("lint failed"))
+	blockedMsg := base64.StdEncoding.EncodeToString([]byte("approve deploy"))
+
+	_, blkDone, err := mgr.CreateSession(SpawnOptions{
+		Label:   "done-sess",
+		Command: []string{"/bin/sh", "-c", "printf '\\033]7501;state=done:app=vitest:msg=" + doneMsg + "\\033\\\\'"},
+		Shell:   "none",
+	})
+	if err != nil {
+		t.Fatalf("CreateSession done failed: %v", err)
+	}
+	_, _ = blkDone.Wait()
+
+	_, blkErr, err := mgr.CreateSession(SpawnOptions{
+		Label:   "err-sess",
+		Command: []string{"/bin/sh", "-c", "printf '\\033]7501;state=error:app=eslint:msg=" + errMsg + "\\033\\\\'"},
+		Shell:   "none",
+	})
+	if err != nil {
+		t.Fatalf("CreateSession err failed: %v", err)
+	}
+	_, _ = blkErr.Wait()
+
+	_, blkBlocked, err := mgr.CreateSession(SpawnOptions{
+		Label:   "blocked-sess",
+		Command: []string{"/bin/sh", "-c", "printf '\\033]7501;state=blocked:kind=permission:app=claude:msg=" + blockedMsg + "\\033\\\\'; sleep 2"},
+		Shell:   "none",
+	})
+	if err != nil {
+		t.Fatalf("CreateSession blocked failed: %v", err)
+	}
+	defer func() { _ = mgr.CloseBlock("", blkBlocked.ID) }()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for len(mgr.Inbox()) < 3 && time.Now().Before(deadline) {
+		time.Sleep(15 * time.Millisecond)
+	}
+	if got := len(mgr.Inbox()); got != 3 {
+		t.Fatalf("expected 3 inbox items before clear, got %d", got)
+	}
+
+	cleared, blocks := mgr.ClearDoneInbox()
+	if cleared != 2 || len(blocks) != 2 {
+		t.Fatalf("expected 2 cleared items across 2 blocks, got cleared=%d blocks=%v", cleared, blocks)
+	}
+
+	remaining := mgr.Inbox()
+	if len(remaining) != 1 || remaining[0].Record.State != osc.StateBlocked || remaining[0].BlockID != blkBlocked.ID {
+		t.Fatalf("expected only blocked item to remain, got %+v", remaining)
+	}
+
+	sawRemoved := false
+	drainDeadline := time.After(300 * time.Millisecond)
+	for !sawRemoved {
+		select {
+		case ev := <-ch:
+			if ev.Type == "terminal.program_status_removed" {
+				sawRemoved = true
+			}
+		case <-drainDeadline:
+			t.Fatalf("expected terminal.program_status_removed event after ClearDoneInbox")
+		}
+	}
+}
+
+func TestManagerGetSessionViewDirectLookup(t *testing.T) {
+	mgr := NewManager(ManagerConfig{ComputerID: "computer:view-direct"})
+	v1, _, err := mgr.CreateSession(SpawnOptions{
+		Label:   "backend",
+		Command: []string{"/bin/sh", "-c", "sleep 0.1"},
+		Shell:   "none",
+	})
+	if err != nil {
+		t.Fatalf("CreateSession failed: %v", err)
+	}
+	gotByID, err := mgr.GetSessionView(v1.SessionID)
+	if err != nil || gotByID.SessionID != v1.SessionID || gotByID.Label != "backend" {
+		t.Fatalf("GetSessionView by ID failed: view=%+v err=%v", gotByID, err)
+	}
+	gotByLabel, err := mgr.GetSessionView("backend")
+	if err != nil || gotByLabel.SessionID != v1.SessionID {
+		t.Fatalf("GetSessionView by label failed: view=%+v err=%v", gotByLabel, err)
+	}
+	if _, err := mgr.GetSessionView("does-not-exist"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expected ErrNotFound for missing session, got %v", err)
 	}
 }

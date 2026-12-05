@@ -18,6 +18,13 @@ interface CommandPalettePromptProps {
   onResolvePrompt: (response: PalettePromptResponse) => void;
 }
 
+function matchesTokens(haystack: string, query: string): boolean {
+  const trimmed = query.trim().toLowerCase();
+  if (!trimmed) return true;
+  const tokens = trimmed.split(/\s+/);
+  return tokens.every((token) => haystack.includes(token));
+}
+
 function CommandPaletteDialog({
   actions,
   activePrompt,
@@ -27,6 +34,38 @@ function CommandPaletteDialog({
 }: Omit<CommandPalettePromptProps, "open">) {
   const [query, setQuery] = useState(activePrompt?.value ?? "");
   const [inputValue, setInputValue] = useState(activePrompt?.value ?? "");
+  const [selectedIndex, setSelectedIndex] = useState(0);
+
+  const filteredActions = useMemo(() => {
+    const q = query.trim();
+    if (!q) return actions;
+    return actions.filter((action) => {
+      const hay = [
+        action.title,
+        action.name,
+        action.description ?? "",
+        action.category ?? "",
+        action.shortcut ?? "",
+        ...(action.keywords ?? []),
+      ]
+        .join(" ")
+        .toLowerCase();
+      return matchesTokens(hay, q);
+    });
+  }, [actions, query]);
+
+  const filteredItems = useMemo(() => {
+    if (!activePrompt?.items) return [];
+    const q = query.trim();
+    if (!q) return activePrompt.items;
+    return activePrompt.items.filter((item) =>
+      matchesTokens(`${item.title} ${item.subtitle ?? ""} ${item.detail ?? ""}`.toLowerCase(), q)
+    );
+  }, [activePrompt, query]);
+
+  const isListMode = activePrompt?.kind !== "input" && activePrompt?.kind !== "confirm";
+  const listLength = activePrompt?.kind === "pick" ? filteredItems.length : filteredActions.length;
+  const clampedIndex = listLength > 0 ? Math.min(selectedIndex, listLength - 1) : -1;
 
   const handleKeyDown = (event: ReactKeyboardEvent) => {
     if (event.key === "Escape") {
@@ -37,34 +76,31 @@ function CommandPaletteDialog({
       } else {
         onClose();
       }
+      return;
+    }
+    if (!isListMode || listLength === 0) return;
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      setSelectedIndex((clampedIndex + 1) % listLength);
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setSelectedIndex((clampedIndex - 1 + listLength) % listLength);
+    } else if (event.key === "Enter" && clampedIndex >= 0) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (activePrompt?.kind === "pick") {
+        const chosen = filteredItems[clampedIndex];
+        if (chosen) {
+          onResolvePrompt({ promptId: activePrompt.promptId, cancelled: false, value: chosen.id });
+        }
+      } else {
+        const chosen = filteredActions[clampedIndex];
+        if (chosen) {
+          onSelectAction(chosen);
+        }
+      }
     }
   };
-
-  const filteredActions = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return actions;
-    return actions.filter((action) => {
-      const hay = [
-        action.title,
-        action.name,
-        action.description ?? "",
-        action.category ?? "",
-        ...(action.keywords ?? []),
-      ]
-        .join(" ")
-        .toLowerCase();
-      return hay.includes(q);
-    });
-  }, [actions, query]);
-
-  const filteredItems = useMemo(() => {
-    if (!activePrompt?.items) return [];
-    const q = query.trim().toLowerCase();
-    if (!q) return activePrompt.items;
-    return activePrompt.items.filter((item) =>
-      `${item.title} ${item.subtitle ?? ""} ${item.detail ?? ""}`.toLowerCase().includes(q)
-    );
-  }, [activePrompt, query]);
 
   return (
     <div
@@ -218,60 +254,92 @@ function CommandPaletteDialog({
               aria-label="Filter commands"
               placeholder={activePrompt?.placeholder ?? "Search actions…"}
               value={query}
-              onChange={(event) => setQuery(event.target.value)}
+              onChange={(event) => {
+                setQuery(event.target.value);
+                setSelectedIndex(0);
+              }}
               style={{ flex: 1, border: "none", outline: "none", background: "transparent", color: "#f8fafc", fontSize: 12 }}
             />
           </div>
           <div style={{ maxHeight: 240, overflowY: "auto", padding: 6, display: "flex", flexDirection: "column", gap: 4 }}>
             {activePrompt?.kind === "pick"
-              ? filteredItems.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => onResolvePrompt({ promptId: activePrompt.promptId, cancelled: false, value: item.id })}
-                    style={{
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                      gap: 8,
-                      textAlign: "left",
-                      padding: "7px 10px",
-                      borderRadius: 6,
-                      border: "none",
-                      background: "rgba(15, 23, 42, 0.55)",
-                      color: "#f8fafc",
-                      cursor: "pointer",
-                    }}
-                  >
-                    <div>
-                      <div style={{ fontSize: 12, fontWeight: 600 }}>{item.title}</div>
-                      {item.subtitle && <div style={{ fontSize: 11, color: "#94a3b8" }}>{item.subtitle}</div>}
-                    </div>
-                    {item.detail && <span style={{ fontSize: 11, color: "#64748b" }}>{item.detail}</span>}
-                  </button>
-                ))
-              : filteredActions.map((action) => (
-                  <button
-                    key={action.name}
-                    type="button"
-                    data-testid={`palette-action-${action.name}`}
-                    onClick={() => onSelectAction(action)}
-                    style={{
-                      display: "flex",
-                      flexDirection: "column",
-                      textAlign: "left",
-                      padding: "7px 10px",
-                      borderRadius: 6,
-                      border: "none",
-                      background: "rgba(15, 23, 42, 0.55)",
-                      color: "#f8fafc",
-                      cursor: "pointer",
-                    }}
-                  >
-                    <div style={{ fontSize: 12, fontWeight: 600 }}>{action.title}</div>
-                    {action.description && <div style={{ fontSize: 11, color: "#94a3b8" }}>{action.description}</div>}
-                  </button>
-                ))}
+              ? filteredItems.map((item, idx) => {
+                  const isSelected = idx === clampedIndex;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      data-selected={isSelected ? "true" : "false"}
+                      onMouseEnter={() => setSelectedIndex(idx)}
+                      onClick={() => onResolvePrompt({ promptId: activePrompt.promptId, cancelled: false, value: item.id })}
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        gap: 8,
+                        textAlign: "left",
+                        padding: "7px 10px",
+                        borderRadius: 6,
+                        border: isSelected ? "1px solid rgba(45, 212, 191, 0.35)" : "1px solid transparent",
+                        background: isSelected ? "rgba(45, 212, 191, 0.14)" : "rgba(15, 23, 42, 0.55)",
+                        color: "#f8fafc",
+                        cursor: "pointer",
+                      }}
+                    >
+                      <div>
+                        <div style={{ fontSize: 12, fontWeight: 600 }}>{item.title}</div>
+                        {item.subtitle && <div style={{ fontSize: 11, color: "#94a3b8" }}>{item.subtitle}</div>}
+                      </div>
+                      {item.detail && <span style={{ fontSize: 11, color: "#64748b" }}>{item.detail}</span>}
+                    </button>
+                  );
+                })
+              : filteredActions.map((action, idx) => {
+                  const isSelected = idx === clampedIndex;
+                  return (
+                    <button
+                      key={action.name}
+                      type="button"
+                      data-testid={`palette-action-${action.name}`}
+                      data-selected={isSelected ? "true" : "false"}
+                      onMouseEnter={() => setSelectedIndex(idx)}
+                      onClick={() => onSelectAction(action)}
+                      style={{
+                        display: "flex",
+                        flexDirection: "column",
+                        textAlign: "left",
+                        padding: "7px 10px",
+                        borderRadius: 6,
+                        border: isSelected ? "1px solid rgba(45, 212, 191, 0.35)" : "1px solid transparent",
+                        background: isSelected ? "rgba(45, 212, 191, 0.14)" : "rgba(15, 23, 42, 0.55)",
+                        color: "#f8fafc",
+                        cursor: "pointer",
+                      }}
+                    >
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, width: "100%" }}>
+                        <span style={{ fontSize: 12, fontWeight: 600 }}>{action.title}</span>
+                        {action.shortcut && (
+                          <kbd
+                            data-testid={`palette-shortcut-${action.name}`}
+                            style={{
+                              fontSize: 10,
+                              fontFamily: '"JetBrains Mono", monospace',
+                              padding: "1px 5px",
+                              borderRadius: 4,
+                              border: "1px solid rgba(148, 163, 184, 0.25)",
+                              background: "rgba(15, 23, 42, 0.85)",
+                              color: "#94a3b8",
+                              flexShrink: 0,
+                            }}
+                          >
+                            {action.shortcut}
+                          </kbd>
+                        )}
+                      </div>
+                      {action.description && <div style={{ fontSize: 11, color: "#94a3b8" }}>{action.description}</div>}
+                    </button>
+                  );
+                })}
           </div>
         </div>
       )}

@@ -52,6 +52,7 @@ function safeJsonParse(text: string) {
 function createSettlingStream(params: {
   upstream: ReadableStream<Uint8Array>;
   verifiedKey: { id: string; userId: string };
+  existingWalletAccountId?: string;
   walletType: ManagedVeniceWalletType;
   referenceId: string;
   model: string;
@@ -77,6 +78,7 @@ function createSettlingStream(params: {
   // plus the output read (stream-settlement.ts).
   const settlement = createManagedVeniceStreamSettlement({
     userId: params.verifiedKey.userId,
+    ...(params.existingWalletAccountId ? { existingWalletAccountId: params.existingWalletAccountId } : {}),
     proxyKeyId: params.verifiedKey.id,
     referenceId: params.referenceId,
     walletType: params.walletType,
@@ -105,8 +107,7 @@ function createSettlingStream(params: {
     const frames = buffer.split(/\r?\n\r?\n/);
     buffer = frames.pop() ?? "";
     for (const frame of frames) {
-      settlement.observeUsage(settlement.meter.observeChatSseFrame(frame));
-      settlement.observeSurchargeFrame(frame);
+      settlement.observeUsage(settlement.meter.observeChatSseFrame(frame, settlement.observeSurchargePayload));
     }
   }
 
@@ -162,8 +163,7 @@ function createSettlingStream(params: {
         buffer += decoder.decode();
         // A usage frame that arrived without its trailing blank line still counts.
         if (buffer) {
-          settlement.observeUsage(settlement.meter.observeChatSseFrame(buffer));
-          settlement.observeSurchargeFrame(buffer);
+          settlement.observeUsage(settlement.meter.observeChatSseFrame(buffer, settlement.observeSurchargePayload));
         }
         buffer = "";
       } catch (error) {
@@ -349,6 +349,7 @@ export async function handleManagedVeniceChat(
     const { stream, settled } = createSettlingStream({
       upstream: upstreamResponse.body,
       verifiedKey,
+      ...existingWallet,
       walletType,
       referenceId,
       model,

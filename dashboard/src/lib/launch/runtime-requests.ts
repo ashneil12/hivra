@@ -10,7 +10,8 @@
 import type { AgentLlmInput, CreateAgentInput } from "@/lib/hivra/agent-api";
 import type { AgentDeploymentDestination } from "@/lib/hivra/agent-placement";
 import type { GitHubDeploySpec } from "@/lib/hivra/github-deploy";
-import { getCatalogAppManifest, type UniversalCatalogAppId } from "@/lib/hivra/catalog-manifests";
+import type { UniversalCatalogAppId } from "@/lib/hivra/catalog-manifests/ids";
+import { getClientCatalogModelMeta } from "@/lib/hivra/catalog-manifests/client-index";
 import { getManagedVeniceProxyBaseUrl } from "@/lib/venice/managed-endpoints";
 import { buildWelcomeAgentSettings } from "@/lib/welcome-deploy";
 
@@ -71,17 +72,17 @@ export function dashboardAgentRequest(input: {
   /** Confirmed BYO GitHub container spec when type === "github-app". */
   githubDeploySpec?: GitHubDeploySpec;
 }): CreateAgentInput {
-  const catalogManifest = getCatalogAppManifest(input.type);
+  const catalogMeta = getClientCatalogModelMeta(input.type);
   const autoVenice = input.type === "openclaw"
     || input.type === "agent-zero"
     || input.type === "openbot"
-    || Boolean(catalogManifest?.managedVenice);
+    || Boolean(catalogMeta?.managedVenice);
   const llm: AgentLlmInput | undefined = input.type === "deepseek-harness" || input.type === "hermes"
     ? input.llm
     : autoVenice && input.credits
       ? { provider: "venice", mode: "managed", walletType: input.credits.walletType }
       : undefined;
-  const allowsManagedVenice = catalogManifest ? catalogManifest.managedVenice : (input.type !== "nuphos" && input.type !== "github-app");
+  const allowsManagedVenice = catalogMeta ? catalogMeta.managedVenice : (input.type !== "nuphos" && input.type !== "github-app");
   return {
     type: input.type,
     name: input.name.trim(),

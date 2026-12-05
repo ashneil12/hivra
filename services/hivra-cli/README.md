@@ -1,39 +1,47 @@
 # `@hivra/cli`
 
-Zero-dependency Node.js (20+ ESM) CLI, isolated spare-laptop Host Mode daemon (Docker agent subnet + workspace jail + async background jobs + local AI/GPU & listening service discovery), UDP LAN auto-discovery, coding-agent MCP auto-installer, `hivra doctor` diagnostics, and 27-tool stdio MCP server for Hivra.
+Zero-dependency Node.js (20+ ESM) CLI for Hivra — Zero-MCP Shared Memory, Unified Local + Cloud Agent Mesh, Local <-> Cloud session lift-and-shift, feature enable/disable toggles, spare-laptop Host Mode daemon, UDP LAN auto-discovery, coding-agent installer, `hivra doctor` diagnostics, and stdio MCP server.
 
 ## Quick start
 
 ```bash
-# 1. Sign in via browser approval (PKCE) and run end-to-end diagnostics
-node services/hivra-cli/bin/hivra.mjs login --url https://hivra.cloud
-node services/hivra-cli/bin/hivra.mjs agents install
-node services/hivra-cli/bin/hivra.mjs doctor
+# 1. Sign in via browser approval (PKCE), install CLI shim on PATH, and connect all local agents
+hivra login --url https://hivra.cloud
+hivra cli install
+hivra setup --accept-memory-consent     # add --no-mcp for pure Zero-MCP mode
+hivra doctor
 
-# 2. Spin up & manage on-demand cloud sandboxes for subagents
-node services/hivra-cli/bin/hivra.mjs computers launch --name subagent-1 --cpu 2 --ram 4
-node services/hivra-cli/bin/hivra.mjs exec --computer subagent-1 "uname -a"
-node services/hivra-cli/bin/hivra.mjs computers delete subagent-1
+# 2. Enable or disable individual features anytime (shared with Hivra Desktop)
+hivra features                          # list all features and live status
+hivra features disable mcp-server       # switch to pure Zero-MCP mode
+hivra features disable peer-wake        # disallow headless peer wake
+hivra features enable agent-mesh        # start local + cloud mesh daemon
 
-# 3. Turn a spare laptop into an isolated lid-closed Hivra Host
-node services/hivra-cli/bin/hivra.mjs host subnet apply --egress internet-no-lan
-node services/hivra-cli/bin/hivra.mjs host enable --lid-closed --isolation docker-subnet --egress internet-no-lan --workspace ~/agent-work
+# 3. Shared Memory, Unified Agent Mesh, and Local <-> Cloud Move
+hivra mem brief
+hivra peer ls
+hivra peer send local:codex:my-app "Please review the auth diff"
+hivra peer broadcast "Rebased main, pull latest"
+hivra move cloud --mode transfer        # or --mode delegate
+hivra move local
 
-# 4. Run commands, transfer files, manage background jobs & discover local AI/dev services
-node services/hivra-cli/bin/hivra.mjs exec "Spare Laptop" "uname -a"
-node services/hivra-cli/bin/hivra.mjs files write "Spare Laptop" ./hello.txt app/hello.txt
-node services/hivra-cli/bin/hivra.mjs jobs start "Spare Laptop" "npm run build"
-node services/hivra-cli/bin/hivra.mjs services "Spare Laptop"
-node services/hivra-cli/bin/hivra.mjs auth keys
+# 4. Manage the local mesh daemon directly
+hivra mesh status
+hivra mesh start | stop | restart
 
-# 5. Run the 27-tool stdio MCP server directly
-node services/hivra-cli/bin/hivra.mjs mcp
+# 5. Cloud sandboxes & spare-laptop Host Mode
+hivra computers launch --name subagent-1 --cpu 2 --ram 4
+hivra exec --computer subagent-1 "uname -a"
+hivra host enable --lid-closed --isolation docker-subnet --egress internet-no-lan --workspace ~/agent-work
+
+# 6. Cleanly remove local agent wiring
+hivra uninstall --keep-auth
 ```
 
-See [`skills/hivra-hub/SKILL.md`](../../skills/hivra-hub/SKILL.md) for the complete 22-tool MCP reference and 1-click desktop app setup.
+See [`skills/hivra-hub/SKILL.md`](../../skills/hivra-hub/SKILL.md) for the full agent skill reference and 1-click desktop app setup.
 
 ## Testing
 
 ```bash
-node --test services/hivra-cli/test/cli.test.mjs
+cd services/hivra-cli && npm test
 ```

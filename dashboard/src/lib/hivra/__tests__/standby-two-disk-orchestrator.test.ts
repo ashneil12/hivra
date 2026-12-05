@@ -107,4 +107,72 @@ describe("standby-two-disk-orchestrator", () => {
     expect(failRes).toMatchObject({ ok: false, rolledBack: true });
     expect(failThenRollback).toHaveBeenCalledTimes(2);
   });
+
+  it("skips destructive rollback on pre-claim wake rejections (stale epoch / already attached)", async () => {
+    const input = {
+      standbyVmid: 210,
+      agentId: "agent-001",
+      runtimeId: "hermes",
+      bindingTag: "hivra-agent-001",
+      fencingEpoch: 4,
+      versionPin: "2026.12.03",
+      baseLayer: BASE_LAYER,
+      tier0DownloadSource: "/var/tmp/cold/tier0.tar.zst",
+      tier0Sha256: SHA,
+    };
+
+    for (const preClaimReason of ["stale_fencing_epoch", "standby_scsi1_already_attached"]) {
+      const runHost = jest.fn().mockResolvedValueOnce({
+        ok: true,
+        stdout: STANDBY_WAKE_RECEIPT_PREFIX + JSON.stringify({
+          ok: false, standbyVmid: 210, agentId: "agent-001", runtimeId: "hermes", fencingEpoch: 4,
+          scsi1Volume: "", tier0Verified: false, runtimeStarted: false,
+          tier1HydrationDispatched: false, ingressSwapped: false, reason: preClaimReason, ms: 12, steps: {},
+        }),
+        stderr: "",
+      });
+      const res = await executeStandbyHotAttachWake(input, {}, { runHostScript: runHost as never });
+      expect(res).toMatchObject({ ok: false, reason: "wake_rejected", rolledBack: false });
+      expect(runHost).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("quarantines standby VM (RETURN_TO_POOL=0) when wake fails after guest QGA start", async () => {
+    const input = {
+      standbyVmid: 211,
+      agentId: "agent-002",
+      runtimeId: "hermes",
+      bindingTag: "hivra-agent-002",
+      fencingEpoch: 5,
+      versionPin: "2026.12.03",
+      baseLayer: BASE_LAYER,
+      tier0DownloadSource: "/var/tmp/cold/tier0.tar.zst",
+      tier0Sha256: SHA,
+    };
+
+    const runHost = jest.fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        stdout: STANDBY_WAKE_RECEIPT_PREFIX + JSON.stringify({
+          ok: false, standbyVmid: 211, agentId: "agent-002", runtimeId: "hermes", fencingEpoch: 5,
+          scsi1Volume: "local-lvm:vm-211-disk-1", tier0Verified: true, runtimeStarted: false,
+          tier1HydrationDispatched: false, ingressSwapped: false, reason: "qga_runtime_start_failed", ms: 4100, steps: {},
+        }),
+        stderr: "",
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        stdout: STANDBY_ROLLBACK_RECEIPT_PREFIX + JSON.stringify({
+          ok: true, standbyVmid: 211, agentId: "agent-002", scsi1Detached: true, scsi1Freed: true,
+          coldArchiveUntouched: true, poolDisposition: "quarantined", reason: "rolled_back", ms: 180, steps: {},
+        }),
+        stderr: "",
+      });
+
+    const res = await executeStandbyHotAttachWake(input, {}, { runHostScript: runHost as never });
+    expect(res).toMatchObject({ ok: false, rolledBack: true });
+    expect(runHost).toHaveBeenCalledTimes(2);
+    const rollbackScript = String(runHost.mock.calls[1][0]);
+    expect(rollbackScript).toContain("RETURN_TO_POOL=0");
+  });
 });

@@ -536,4 +536,70 @@ describe("runCapacityPressureSweep", () => {
       hot: false,
     });
   });
+
+  it("parks across multiple hot hosts in parallel, caps per-host concurrency at 2, preserves parked order, and isolates errors", async () => {
+    process.env.CAPACITY_PRESSURE_DRY_RUN = "false";
+    process.env.CAPACITY_PRESSURE_MAX_PER_HOST = "3";
+    process.env.CAPACITY_PRESSURE_MAX_TOTAL = "10";
+
+    (getProxmoxInfrastructure as jest.Mock).mockImplementation(
+      (config: { infrastructure?: unknown } | null) => config?.infrastructure ?? null
+    );
+    const makeHot = (host: string) =>
+      Array.from({ length: 13 }, (_, i) =>
+        buildInstance(`${host}_inst_${i}`, host, {
+          last_activity_at: daysAgo(30 - i),
+          proxmox_vmid: 500 + i,
+          config: { infrastructure: { ...baseProxmoxInfra, node: host, vmid: 500 + i } },
+        })
+      );
+
+    buildSweepStub({
+      hosts: [buildHost("fixturenode1"), buildHost("fixturenode2"), buildHost("fixturenode3")],
+      instancesByHost: {
+        fixturenode1: makeHot("fixturenode1"),
+        fixturenode2: makeHot("fixturenode2"),
+        fixturenode3: makeHot("fixturenode3"),
+      },
+    });
+
+    const activeByHost = new Map<string, number>();
+    const peakByHost = new Map<string, number>();
+    let activeGlobal = 0;
+    let peakGlobal = 0;
+
+    (shutdownProxmoxInstance as jest.Mock).mockImplementation(
+      async (infra: { node?: string; vmid?: number }) => {
+        const host = infra.node ?? "unknown";
+        activeGlobal += 1;
+        peakGlobal = Math.max(peakGlobal, activeGlobal);
+        const cur = (activeByHost.get(host) ?? 0) + 1;
+        activeByHost.set(host, cur);
+        peakByHost.set(host, Math.max(peakByHost.get(host) ?? 0, cur));
+        await new Promise((r) => setTimeout(r, 20));
+        activeByHost.set(host, (activeByHost.get(host) ?? 1) - 1);
+        activeGlobal -= 1;
+        if (host === "fixturenode2" && infra.vmid === 501) {
+          throw new Error("simulated ssh failure on fixturenode2");
+        }
+        return { ok: true, stdout: "", stderr: "" };
+      }
+    );
+
+    const summary = await runCapacityPressureSweep({ now: NOW });
+
+    expect(summary.hotHosts).toBe(3);
+    expect(summary.parked).toBe(8);
+    expect(summary.failed).toBe(1);
+    expect(peakGlobal).toBeGreaterThanOrEqual(3);
+    for (const peak of peakByHost.values()) {
+      expect(peak).toBeLessThanOrEqual(2);
+    }
+    const node1Report = summary.hosts.find((h) => h.host === "fixturenode1")!;
+    expect(node1Report.parked.map((p) => p.id)).toEqual([
+      "fixturenode1_inst_0",
+      "fixturenode1_inst_1",
+      "fixturenode1_inst_2",
+    ]);
+  });
 });

@@ -7,12 +7,14 @@ import { PROVIDERS as MODEL_PROVIDERS } from "@/lib/models";
 import { CODEX_DEFAULT_MODEL, readCodexAuthenticatedFlag } from '@/lib/codex-oauth';
 import { isCodexAuthProvider } from '@/lib/provider-auth';
 import { copyTextToClipboard } from '@/lib/client/clipboard';
-import { NousPortalOAuthModal } from '@/components/profile/NousPortalOAuthModal';
+import dynamic from 'next/dynamic';
+const NousPortalOAuthModal = dynamic(() => import('@/components/profile/NousPortalOAuthModal').then((m) => m.NousPortalOAuthModal), { ssr: false });
 import { ModalPicker, type ModalPickerOption } from '@/components/ui/ModalPicker';
 import { buildHermesFadeSlideVariants } from '@/components/ui/motion';
 import Link from "next/link";
 import { normalizeSshWarmupMessage } from '@/lib/ssh-warmup';
 import { readHttpsAuthorizationUrl } from '@/lib/safe-http-url';
+import { pollWhenVisible } from '@/lib/poll-when-visible';
 
 interface ApiKey {
   id: string;
@@ -275,7 +277,7 @@ export default function VaultPage() {
       // limit or once the server reports the code expired.
       let statusReadInFlight = false;
       const waitDeadline = Date.now() + CODEX_SIGN_IN_WAIT_MS;
-      codexPollRef.current = setInterval(async () => {
+      codexPollRef.current = setInterval(pollWhenVisible(async () => {
         if (statusReadInFlight || codexFlowIdRef.current !== flowId) return;
         if (Date.now() > waitDeadline) {
           stopCodexPoll();
@@ -326,7 +328,7 @@ export default function VaultPage() {
         } finally {
           statusReadInFlight = false;
         }
-      }, 4000);
+      }), 4000);
     } catch (err: unknown) {
       if (codexFlowIdRef.current !== flowId) return;
       const message = err instanceof Error ? err.message : String(err);
@@ -334,8 +336,6 @@ export default function VaultPage() {
       setCodexStep('error');
     }
   }, [agents, codexAgentId, codexProfileName, codexProfiles, stopCodexPoll]);
-
-
 
   // Agent Assignments mapping agentId -> { vaultKeyId, honchoVaultKeyId, model }
   const [agentAssignments, setAgentAssignments] = useState<Record<string, { vaultKeyId: string, honchoVaultKeyId: string, model: string }>>({});

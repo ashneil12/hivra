@@ -5,6 +5,7 @@ import { AlertCircle, Bell, CheckCircle2, ShieldAlert } from "lucide-react";
 
 import {
   clearBlockAttention,
+  clearCompletedAttention,
   getAttentionInboxSnapshot,
   subscribeAttentionInbox,
   type AttentionInboxItem,
@@ -13,11 +14,12 @@ import {
 interface NeedsAttentionInboxProps {
   instanceId?: string;
   onSelectItem?: (item: AttentionInboxItem) => void;
+  onClearCompleted?: (clearedTabIds: string[]) => void;
 }
 
 const EMPTY_SNAPSHOT: AttentionInboxItem[] = [];
 
-export function NeedsAttentionInbox({ instanceId, onSelectItem }: NeedsAttentionInboxProps) {
+export function NeedsAttentionInbox({ instanceId, onSelectItem, onClearCompleted }: NeedsAttentionInboxProps) {
   const allItems = useSyncExternalStore(
     subscribeAttentionInbox,
     getAttentionInboxSnapshot,
@@ -76,7 +78,7 @@ export function NeedsAttentionInbox({ instanceId, onSelectItem }: NeedsAttention
         <Bell size={12} aria-hidden="true" />
         <span>
           {blockedCount > 0
-            ? `${blockedCount} blocked`
+            ? `${blockedCount} waiting`
             : errorCount > 0
               ? `${errorCount} failed`
               : `${items.length} done`}
@@ -122,8 +124,39 @@ export function NeedsAttentionInbox({ instanceId, onSelectItem }: NeedsAttention
                 color: "#94a3b8",
               }}
             >
-              <span>Program-reported status (OSC 7501)</span>
-              <span>{items.length}</span>
+              <span>Needs your attention</span>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                {items.some((item) => item.summary.state !== "blocked") && (
+                  <button
+                    type="button"
+                    data-testid="attention-clear-done"
+                    onClick={() => {
+                      const cleared = clearCompletedAttention(instanceId);
+                      if (cleared.length > 0) {
+                        onClearCompleted?.(cleared);
+                      }
+                      if (blockedCount === 0) {
+                        setOpen(false);
+                      }
+                    }}
+                    style={{
+                      border: "1px solid rgba(148, 163, 184, 0.24)",
+                      borderRadius: 4,
+                      background: "rgba(30, 41, 59, 0.7)",
+                      color: "#cbd5e1",
+                      fontSize: 10,
+                      padding: "1px 6px",
+                      cursor: "pointer",
+                    }}
+                  >
+                    Clear done
+                  </button>
+                )}
+                <kbd style={{ fontSize: 10, padding: "1px 4px", borderRadius: 4, border: "1px solid rgba(148, 163, 184, 0.25)", color: "#cbd5e1" }}>
+                  ⌘⇧A
+                </kbd>
+                <span>{items.length}</span>
+              </span>
             </div>
 
             {items.map((item) => {

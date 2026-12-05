@@ -59,11 +59,14 @@ function makeOrderedClaimDb(events: string[]) {
   });
   const select = jest.fn(() => ({ single }));
   const insert = jest.fn(() => ({ select }));
-  const eq = jest.fn(async () => {
-    events.push("claim_finalize");
-    return { data: null, error: null };
-  });
-  const update = jest.fn(() => ({ eq }));
+  const update = jest.fn((patch?: Record<string, unknown>) => ({
+    eq: jest.fn(async () => {
+      events.push(
+        patch?.stage === "broadcast_attempted" ? "claim_stage_broadcast" : "claim_finalize"
+      );
+      return { data: null, error: null };
+    }),
+  }));
   return { from: jest.fn(() => ({ insert, update })) } as never;
 }
 
@@ -164,8 +167,8 @@ describe("withdrawForOwner (Hivra lane)", () => {
       amountDisplay: "2500000",
       recipientAddress: "0x1111111111111111111111111111111111111111",
     });
-    // claim must be recorded first, transfer second, finalize last.
-    expect(events).toEqual(["claim_insert", "transfer", "claim_finalize"]);
+    // claim must be recorded first, staged before transfer, and finalized last.
+    expect(events).toEqual(["claim_insert", "claim_stage_broadcast", "transfer", "claim_finalize"]);
     expect(mockSubmitTransfer).toHaveBeenCalledWith({
       apiKey: "bk_hivra_secret",
       tokenAddress: "0x95ccfd2b81a9667b0cc979992632f98fc853eba3",

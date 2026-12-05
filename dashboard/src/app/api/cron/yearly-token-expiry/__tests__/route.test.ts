@@ -189,4 +189,28 @@ describe("expiry emails match what the user actually has", () => {
     expect(mockSend).toHaveBeenCalledWith(expect.objectContaining({ userId: "user_1", transition: "expired" }));
     expect(row(memory, "ys_ended")?.expired_email_sent_at).toEqual(expect.any(String));
   });
+
+  it("dispatches pre-expiry warning emails concurrently while preserving exact counts", async () => {
+    setup([
+      yearlySubscriptionRow({ id: "sub-c1", user_id: "u-c1", status: "active", expires_at: at(2 * DAY_MS) }),
+      yearlySubscriptionRow({ id: "sub-c2", user_id: "u-c2", status: "active", expires_at: at(3 * DAY_MS) }),
+      yearlySubscriptionRow({ id: "sub-c3", user_id: "u-c3", status: "active", expires_at: at(4 * DAY_MS) }),
+    ]);
+
+    let active = 0;
+    let peak = 0;
+    mockSend.mockImplementation(async () => {
+      active += 1;
+      peak = Math.max(peak, active);
+      await new Promise((r) => setTimeout(r, 25));
+      active -= 1;
+      return { sent: true };
+    });
+
+    const response = await runCron();
+    const body = (await response.json()).data;
+
+    expect(peak).toBeGreaterThanOrEqual(2);
+    expect(body.warningEmails).toEqual({ sent: 3, failed: 0 });
+  });
 });

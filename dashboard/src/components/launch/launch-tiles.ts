@@ -24,12 +24,10 @@ import {
 } from "lucide-react";
 
 import { getAgent } from "@/lib/hivra/agent-catalog";
-import {
-  getCatalogAppManifest,
-  isCatalogAppLaunchable,
-  UNIVERSAL_CATALOG_MANIFESTS,
-  type CatalogAppIconKey,
-} from "@/lib/hivra/catalog-manifests";
+import { isCatalogAppId } from "@/lib/hivra/catalog-manifests/ids";
+import { isClientCatalogAppLaunchable } from "@/lib/hivra/catalog-manifests/client-index";
+import { buildClientLaunchTiles } from "@/lib/hivra/catalog-manifests/client-launch-index";
+import type { CatalogAppIconKey } from "@/lib/hivra/catalog-manifests/schema";
 import { HERMES_LAUNCH_PROFILE } from "@/lib/hermes-computer/launch-lane";
 import { PROFILE_DETAILS, type LaunchProfileId } from "@/lib/launch/contracts";
 
@@ -64,12 +62,7 @@ const AGENT_TILES: readonly ChooseTile[] = [
   { id: "nuphos", name: "Nuphos", description: "Claude Code your team chats with from the Nuphos app, on its own computer.", icon: Users },
   { id: "aeon", name: "Aeon", description: "An agent framework that runs its work on your GitHub.", icon: Triangle },
   { id: "deepseek-harness", name: "DeepSeek Harness", description: "DeepSeek's coding agent, in its own interface. Runs on DeepSeek V4.1 Flash.", icon: Waves },
-  ...UNIVERSAL_CATALOG_MANIFESTS.map((manifest) => ({
-    id: manifest.id as LaunchProfileId,
-    name: manifest.name,
-    description: manifest.description,
-    icon: CATALOG_ICON_MAP[manifest.icon],
-  })),
+  ...buildClientLaunchTiles(CATALOG_ICON_MAP),
 ];
 
 export const COMPUTER_TILES: readonly ChooseTile[] = [
@@ -91,9 +84,8 @@ export function offeredAgentTiles({ selfHosted, hermesProfile = HERMES_LAUNCH_PR
   return AGENT_TILES
     .filter(tile => {
       const runtimeId = PROFILE_DETAILS[tile.id].runtimeId;
-      const manifest = getCatalogAppManifest(runtimeId);
-      return manifest
-        ? isCatalogAppLaunchable(manifest, catalogCertifier && !selfHosted)
+      return isCatalogAppId(runtimeId)
+        ? isClientCatalogAppLaunchable(runtimeId, catalogCertifier && !selfHosted)
         : getAgent(runtimeId)?.available === true;
     })
     .filter(tile => (tile.id !== "hermes" && tile.id !== "hermes-computer") || tile.id === hermesProfile)

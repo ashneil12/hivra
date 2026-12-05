@@ -71,3 +71,17 @@ print(res.json())
 - **502 Bad Gateway / `LOCALHOST ONLY`:** Make sure your server binds `0.0.0.0:<port>` (or reads `$HOST` and `$PORT`), not `127.0.0.1`.
 - **Logs:** Click **Check status & logs** in the Custom Services panel, or inspect `~/.hermes/logs/custom-service-<slug>.log`.
 - **Reserved ports:** Ports `6080`, `8642`, `8650–8670`, `8787–8789`, `9090`, `9119`, `9223`, and `9224` are reserved for internal Hermes services. Use `8100`, `3000`, `4000`, etc.
+
+## Option 3: Let your local agent set it up via Hivra MCP
+
+Any MCP-compatible agent on your computer (**Claude Code, Cursor, Codex, Windsurf, Antigravity, OpenCode, or Hermes**) can discover your Hermes computer, create and probe Custom Services, and return your scoped HTTPS URL and token automatically:
+
+1. Open **Settings → Connect External Agents** (`/dashboard/settings/agents`) in Hivra and click **Create Agent Key** (choose the **Standard** preset).
+2. Paste the generated config into your agent — for example in Claude Code:
+   ```bash
+   claude mcp add --transport http hivra https://hivra.cloud/api/cli/mcp \
+     --header "Authorization: Bearer hvu_..."
+   ```
+3. Ask your agent: *"Find my running Pro Hermes computer, create a Python + SQLite custom service at `/services/tasks` on port 8100 with the starter template, verify it is listening, and give me the endpoint URL and auth token."*
+
+You can also use the direct REST endpoints (`/api/cli/instances` and `/api/cli/instances/:id/custom-services`) or `@hivra/cli` (`hivra instances` / `hivra services create --instance <name> ...`). Revoke any agent key at any time from **Settings → Connect External Agents**.

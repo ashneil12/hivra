@@ -64,13 +64,13 @@ export const AI_INFRA_MANIFESTS: readonly CatalogAppManifest[] = [
     jobs: ["research", "automation", "self-hosted"],
     keywords: ["chroma", "vector", "embeddings", "semantic search", "database", "api", "self-hosted", "ai"],
     talk: "In Chroma's REST API on its own computer.",
-    dashboardPath: "/docs/",
     firstTasks: [
       {
         title: "Create a collection",
         prompt: "Use curl against http://localhost:3210 to create a Chroma collection and add documents.",
       },
     ],
+    dashboardPath: "/docs/",
     minPlan: "pro",
     weight: 1,
     floor: { cpu: 0.5, ram: 1 },

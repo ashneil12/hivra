@@ -4,7 +4,12 @@ import { useState } from "react";
 
 import { Monitor } from "lucide-react";
 
-import { ConnectDesktopModal } from "./ConnectDesktopModal";
+import dynamic from "next/dynamic";
+
+const ConnectDesktopModal = dynamic(
+  () => import("./ConnectDesktopModal").then((m) => m.ConnectDesktopModal),
+  { ssr: false },
+);
 
 /**
  * On-brand, self-contained entry point for the Hermes Desktop setup guide.

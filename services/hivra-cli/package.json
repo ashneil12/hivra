@@ -12,6 +12,6 @@
     "hivra": "./bin/hivra.mjs"
   },
   "scripts": {
-    "test": "node --test test/cli.test.mjs"
+    "test": "node --test test/cli.test.mjs test/sync-mesh-move.test.mjs"
   }
 }

@@ -1,8 +1,6 @@
 import { BASE_FLOOR, resizeFloor, UBUNTU_SERVER_FLOOR } from "@/lib/hivra/agent-catalog";
-import {
-  UNIVERSAL_CATALOG_MANIFESTS,
-  type UniversalCatalogAppId,
-} from "@/lib/hivra/catalog-manifests";
+import type { UniversalCatalogAppId } from "@/lib/hivra/catalog-manifests/ids";
+import { buildClientResourcePolicies } from "@/lib/hivra/catalog-manifests/client-index";
 import type { LaunchProfileId } from "./contracts";
 
 export type ResourceEnvelope = {
@@ -130,18 +128,7 @@ export const LAUNCH_RESOURCE_POLICY: Record<LaunchProfileId, LaunchResourcePolic
     floor: { cpu: 1, ram: 2 },
     recommended: pinned(1, 2),
   },
-  ...(Object.fromEntries(
-    UNIVERSAL_CATALOG_MANIFESTS.map((manifest) => [
-      manifest.id,
-      {
-        floor: { ...manifest.floor },
-        recommended: pinned(manifest.recommended.cpu, manifest.recommended.ram),
-        ...(manifest.candidates
-          ? { candidates: manifest.candidates.map((c) => pinned(c.cpu, c.ram)) }
-          : {}),
-      } satisfies LaunchResourcePolicy,
-    ]),
-  ) as unknown as Record<UniversalCatalogAppId, LaunchResourcePolicy>),
+  ...(buildClientResourcePolicies() as Record<UniversalCatalogAppId, LaunchResourcePolicy>),
 };
 
 /** Without their browser, Codex and Claude Code keep the catalog base floor

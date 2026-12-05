@@ -14,7 +14,7 @@ Hivra is building an open, self-hostable cloud-computing layer for AI agents: on
 
 This is the public source repository for Hivra. Hivra-owned source is licensed under Apache-2.0. The initial source release passed an independent export review, secret scanning, and an exact exported-source installation and recovery rehearsal. Separately distributed runtime images and desktop installers require their own release checks.
 
-Contributions target `main`; `canary` selects the revision being tested. Managed production requires a separate explicit promotion. Hosted credentials stay outside this repository. See the [managed release process](docs/release/MANAGED-HOSTING-RELEASES.md).
+Managed-hosting feature and fix pull requests target `canary` (auto-deploying Canary); `main` receives accepted releases promoted explicitly to production. Hosted credentials stay outside this repository. See the [managed release process](docs/release/MANAGED-HOSTING-RELEASES.md).
 
 Today the codebase contains:
 
@@ -22,7 +22,7 @@ Today the codebase contains:
 - hosted Clerk authentication, installation-owned local operator authentication, and Supabase persistence;
 - Hetzner and Proxmox provisioning paths;
 - Hermes instances and Hivra agent computers;
-- agent catalog support for Hermes, Claude Code, Codex, Aeon, OpenClaw, and Agent Zero (what launches today, and where, is in [`docs/STATUS.md`](docs/STATUS.md));
+- agent catalog support for Hermes, Claude Code, Codex, Aeon, OpenClaw, Agent Zero, and DeepSeek Harness, preview toggles for OpenBot and Nuphos, plus the certified universal catalog of open-source agents and apps (what launches today, and where, is in [`docs/STATUS.md`](docs/STATUS.md));
 - lifecycle, recovery, backup, browser, terminal, file, credential, billing, and observability components; and
 - a presentation-level unified agent model over otherwise separate backend lanes.
 
@@ -51,6 +51,12 @@ Run Hivra on your own laptop, home server, or VPS with one command (~300 MB RAM,
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/ashneil12/hivra/main/self-host/install.sh | bash
+```
+
+To build and run directly from a local git checkout (no pre-published container image required):
+
+```bash
+bash self-host/install.sh --from-source
 ```
 
 Open `http://127.0.0.1:3000` to create your local operator account (no Hivra Cloud or Clerk account required). Coding agents such as Claude Code and Codex can follow [`skills/hivra-self-host/SKILL.md`](skills/hivra-self-host/SKILL.md) using `--yes --json`.
@@ -86,7 +92,11 @@ Projects are optional. A user can select an agent and begin a conversation direc
 
 ## Repository layout
 
-- `dashboard/` — Next.js control plane, API routes, Supabase migrations, tests, and deployment configuration.
+- `dashboard/` — Next.js control plane, API routes, Supabase migrations, provisioner scripts, tests, and deployment configuration.
+- `self-host/` — 1-command Docker Compose self-host stack (`install.sh`, Caddy, PostgreSQL 17, PostgREST, and migration bootstrap).
+- `services/` — `@hivra/cli` (PKCE login, Host Mode daemon, stdio MCP server) and Cloudflare Workers (`lite-agent-worker`, `memory-worker`).
+- `apps/` — native desktop clients (`apps/macos/HivraMac` and `apps/desktop/HivraDesktop`).
+- `skills/` — public user and coding-agent skills (`hivra-hub`, `hivra-self-host`).
 - `docs/` — current specifications, architecture, security, operational plans, and historical technical documents.
 - `scripts/` — repository-owned operational and verification scripts.
 - `contracts/` — existing smart-contract workspace; not the target agent-computer API contract layer.

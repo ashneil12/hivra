@@ -1,5 +1,7 @@
 import { execFileSync } from "node:child_process";
+import fs from "node:fs";
 import os from "node:os";
+import path from "node:path";
 
 const DEV_CLI_CANDIDATES = [
   "claude",
@@ -27,15 +29,56 @@ function commandExists(name, execImpl = execFileSync) {
   }
 }
 
-export function detectInstalledTools({ execImpl = execFileSync } = {}) {
+function commandExistsInPath(name, env = process.env, platform = process.platform) {
+  const rawPath = typeof env?.PATH === "string" ? env.PATH : "";
+  if (!rawPath) return false;
+  const dirs = rawPath.split(path.delimiter).filter(Boolean);
+  const exts =
+    platform === "win32"
+      ? String(env?.PATHEXT || ".EXE;.CMD;.BAT;.COM")
+          .split(";")
+          .filter(Boolean)
+      : [""];
+  for (const dir of dirs) {
+    for (const ext of exts) {
+      const candidate = path.join(dir, ext ? `${name}${ext}` : name);
+      try {
+        const stat = fs.statSync(candidate);
+        if (!stat.isFile()) continue;
+        if (platform !== "win32") {
+          fs.accessSync(candidate, fs.constants.X_OK);
+        }
+        return true;
+      } catch {
+        // Not executable in this PATH directory.
+      }
+    }
+  }
+  return false;
+}
+
+export function detectInstalledTools({
+  execImpl = execFileSync,
+  env = process.env,
+  platform = process.platform,
+} = {}) {
+  const useInProcessPath = execImpl === execFileSync;
   const installed = [];
   for (const name of DEV_CLI_CANDIDATES) {
-    if (commandExists(name, execImpl)) installed.push(name);
+    const found = useInProcessPath
+      ? commandExistsInPath(name, env, platform)
+      : commandExists(name, execImpl);
+    if (found) installed.push(name);
   }
   return installed;
 }
 
 export function detectGpuInfo({ platform = process.platform, arch = process.arch, execImpl = execFileSync } = {}) {
+  if (platform === "darwin" && arch === "arm64" && execImpl === execFileSync) {
+    const totalGb = Math.round((os.totalmem() / (1024 ** 3)) * 10) / 10;
+    return { vendor: "apple", name: "Apple Silicon Unified GPU", vramGb: totalGb };
+  }
+
   try {
     const out = execImpl(
       "nvidia-smi",

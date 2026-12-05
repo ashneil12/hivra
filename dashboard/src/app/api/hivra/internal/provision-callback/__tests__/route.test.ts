@@ -176,4 +176,27 @@ describe("POST /api/hivra/internal/provision-callback", () => {
     expect(mockUpdate).not.toHaveBeenCalled();
     expect(mockAdvanceProxmoxProvisionPoll).not.toHaveBeenCalled();
   });
+
+  it("accepts Authorization: Bearer fallback for N-1 provisioner hosts", async () => {
+    const token = issueProvisionCallbackToken({ agentId: "agent-1", operationId: "op-1" })!;
+    mockMaybeSingle.mockResolvedValueOnce({
+      data: {
+        id: "agent-1",
+        status: "provisioning",
+        operation_id: "op-1",
+        operation_kind: "provision",
+        metadata: {},
+      },
+      error: null,
+    });
+    mockUpdateSelectMaybeSingle.mockResolvedValueOnce({ data: { id: "agent-1" }, error: null });
+
+    const req = new NextRequest("https://example.test/api/hivra/internal/provision-callback", {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}` },
+      body: JSON.stringify({ agentId: "agent-1", operationId: "op-1", stage: "vm_booting" }),
+    });
+    const res = await POST(req);
+    expect(res.status).toBe(200);
+  });
 });

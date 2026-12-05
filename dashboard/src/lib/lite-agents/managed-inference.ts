@@ -44,8 +44,8 @@ const DEFAULT_MAX_TOKENS = 1500;
 const HARD_MAX_TOKENS = 4096;
 export const LITE_VENICE_DEFAULT_TEMPERATURE = 0.78;
 const MAX_TEMPERATURE = 1.5;
-const MAX_MESSAGES = 64;
-const MAX_TOOLS = 24;
+const MAX_MESSAGES = 96;
+const MAX_TOOLS = 48;
 const UPSTREAM_TIMEOUT_MS = 55_000;
 
 export interface LiteManagedInferenceInput {

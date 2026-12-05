@@ -164,6 +164,7 @@ jobs:
       - name: Verify the managed gVisor tier handoff
         working-directory: .
         run: |
+          sudo apt-get update -q
           sudo apt-get install -y python3-cryptography
           /usr/bin/python3 -B dashboard/provisioner/gvisor/test_hivra_gvisor_generation.py
           /usr/bin/python3 -B dashboard/provisioner/gvisor/test_hivra_gvisor_tier_handoff.py
@@ -190,15 +191,15 @@ jobs:
       - name: Venice promo SQL and service tests (PGlite)
         run: npm run test:venice-promo
 
-  jest:
-    name: Jest (shard ${{ matrix.shard }}/${{ strategy.job-total }})
+  jest-unit:
+    name: Jest unit (shard ${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       # Report every failing shard, not just the first one.
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON((github.event_name == 'pull_request' && github.base_ref == 'canary') && '[1,2,3,4,5,6,7,8,9,10,11,12]' || '[1,2,3,4,5,6,7,8]') }}
+        shard: [1, 2, 3, 4]
     defaults:
       run:
         working-directory: dashboard
@@ -220,9 +221,61 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Restore Jest transform cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: dashboard/.jest-cache
+          key: jest-unit-${{ runner.os }}-${{ matrix.shard }}-${{ hashFiles('dashboard/jest.config.js', 'dashboard/package-lock.json') }}-${{ github.sha }}
+          restore-keys: |
+            jest-unit-${{ runner.os }}-${{ matrix.shard }}-${{ hashFiles('dashboard/jest.config.js', 'dashboard/package-lock.json') }}-
+            jest-unit-${{ runner.os }}-${{ matrix.shard }}-
+
+      # Pure unit suites need no Chromium, uv Python, restic, or PostgreSQL, so
+      # they run safely with parallel workers on lean runners.
+      - name: Run unit jest shard
+        run: NODE_OPTIONS=--experimental-vm-modules npm run test:unit -- --maxWorkers=2 --forceExit --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+
+  jest-integration:
+    name: Jest integration (shard ${{ matrix.shard }}/${{ strategy.job-total }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      # Report every failing shard, not just the first one.
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    defaults:
+      run:
+        working-directory: dashboard
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Restore Jest transform cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: dashboard/.jest-cache
+          key: jest-integration-${{ runner.os }}-${{ matrix.shard }}-${{ hashFiles('dashboard/jest.config.js', 'dashboard/package-lock.json') }}-${{ github.sha }}
+          restore-keys: |
+            jest-integration-${{ runner.os }}-${{ matrix.shard }}-${{ hashFiles('dashboard/jest.config.js', 'dashboard/package-lock.json') }}-
+            jest-integration-${{ runner.os }}-${{ matrix.shard }}-
+
       # Browser regression suites (recovery-control styles, desktop handoff)
-      # launch headless Chromium; the runner image does not ship Playwright's
-      # pinned build, so install exactly the version in package-lock.json.
+      # launch headless Chromium; install it only in this integration job.
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps --only-shell chromium
 
@@ -263,12 +316,12 @@ jobs:
           "$RESTIC_DIR/restic" version
           echo "$RESTIC_DIR" >> "$GITHUB_PATH"
 
-      # The smoke-contract and hot-path suites are part of every shard's
-      # selection, so they are not run a second time here. Canary PRs use
-      # more shards but run the same suites. Each shard stays serial
-      # (--runInBand): parallel jest workers on the 4-CPU runner made the
-      # PostgreSQL, Python and shell-fixture suites time out or race.
-      - name: Run jest shard
+      # Playwright, uv Python, real restic, and PostgreSQL/PGlite suites run
+      # serially (--runInBand via test:ci) inside each duration-balanced shard
+      # to avoid worker races and timeouts while cutting wall time in half.
+      - name: Run integration-serial jest shard
+        env:
+          HIVRA_JEST_SUITE: integration-serial
         run: NODE_OPTIONS=--experimental-vm-modules npm run test:ci -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
 
   build:
@@ -396,7 +449,7 @@ jobs:
 
   verify-dashboard:
     name: Verify Dashboard
-    needs: [static-checks, jest, build, attach-fixtures]
+    needs: [static-checks, jest-unit, jest-integration, build, attach-fixtures]
     # Always report, so a failed or cancelled job fails this check instead of
     # leaving it skipped.
     if: ${{ always() }}

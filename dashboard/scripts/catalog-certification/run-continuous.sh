@@ -19,6 +19,10 @@ while true; do
       echo "[certify-loop] target certified; next target in ${NEXT_SLEEP}s"
       sleep "$NEXT_SLEEP"
       ;;
+    1)
+      echo "[certify-loop] target failed cleanly; next target in ${NEXT_SLEEP}s"
+      sleep "$NEXT_SLEEP"
+      ;;
     75)
       echo "[certify-loop] no catalog certification due; sleeping ${IDLE_SLEEP}s"
       sleep "$IDLE_SLEEP"

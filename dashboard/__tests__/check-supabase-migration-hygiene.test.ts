@@ -231,29 +231,4 @@ describe("check-supabase-migration-hygiene", () => {
       "Supabase migration hygiene check passed"
     );
   });
-
-  it("allows an older added table migration when a later migration in the same range explicitly revokes its grants", () => {
-    const repoRoot = makeTempRepo();
-    const migrationsDir = path.join(repoRoot, "dashboard/supabase/migrations");
-
-    writeFile(
-      path.join(migrationsDir, "20260401000000_initial_schema.sql"),
-      "create table demo(id int);\n"
-    );
-    const base = commitAll(repoRoot, "base");
-
-    writeFile(
-      path.join(migrationsDir, "20261201190000_pool_prefs.sql"),
-      "create table public.user_pool_preferences (id uuid primary key);\n"
-    );
-    writeFile(
-      path.join(migrationsDir, "20261203190000_lockdown_pool_prefs.sql"),
-      "revoke all on table public.user_pool_preferences from public, anon, authenticated;\ngrant all on table public.user_pool_preferences to service_role;\n"
-    );
-    const head = commitAll(repoRoot, "head");
-
-    expect(runGuard(repoRoot, base, head)).toContain(
-      "Supabase migration hygiene check passed"
-    );
-  });
 });

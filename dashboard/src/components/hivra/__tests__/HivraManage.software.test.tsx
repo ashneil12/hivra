@@ -214,7 +214,7 @@ it("offers Sign in again for a running Codex agent, in place, and closes it when
   const { onChanged } = renderManage();
   const card = screen.getByTestId("manage-sign-in-again");
   fireEvent.click(within(card).getByRole("button", { name: "Sign in again" }));
-  fireEvent.click(within(card).getByRole("button", { name: "login-codex-again" }));
+  fireEvent.click(await within(card).findByRole("button", { name: "login-codex-again" }));
   expect(onChanged).toHaveBeenCalledTimes(1);
   expect(within(card).getByText("Signed in again.")).toBeInTheDocument();
 });
@@ -232,11 +232,11 @@ it("offers no sign-in control for a stopped agent", () => {
   expect(screen.queryByTestId("manage-sign-in-again")).not.toBeInTheDocument();
 });
 
-it("offers Change GitHub token for a running Aeon agent", () => {
+it("offers Change GitHub token for a running Aeon agent", async () => {
   const aeonRow = { ...row, id: "agent-b", type: "aeon" };
   const aeon = { ...(aeonRow as unknown as HivraAgent), manage: manageCapabilitiesFor(aeonRow, { preparedMatch: true }) };
   renderManage({ agent: aeon, def: getAgent("aeon") });
   const card = screen.getByTestId("manage-sign-in-again");
   fireEvent.click(within(card).getByRole("button", { name: "Change GitHub token" }));
-  expect(within(card).getByRole("button", { name: "github-change" })).toBeInTheDocument();
+  expect(await within(card).findByRole("button", { name: "github-change" })).toBeInTheDocument();
 });

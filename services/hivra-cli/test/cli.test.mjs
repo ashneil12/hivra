@@ -1149,8 +1149,13 @@ test("runDoctor, CLI hivra doctor, and 22-tool MCP server (hivra_doctor + hivra_
     };
 
     const listRes = await handleMcpMessage({ jsonrpc: "2.0", id: 1, method: "tools/list" }, { cliDir: dir, fetchImpl });
-    assert.equal(listRes.result.tools.length, 27);
+    assert.equal(listRes.result.tools.length, 46);
+    assert.ok(listRes.result.tools.some((t) => t.name === "hivra_move_cloud"));
+    assert.ok(listRes.result.tools.some((t) => t.name === "hivra_move_local"));
     assert.ok(listRes.result.tools.some((t) => t.name === "hivra_doctor"));
+    assert.ok(listRes.result.tools.some((t) => t.name === "hivra_memory_brief"));
+    assert.ok(listRes.result.tools.some((t) => t.name === "hivra_peer_list"));
+    assert.ok(listRes.result.tools.some((t) => t.name === "hivra_move_status"));
     assert.ok(listRes.result.tools.some((t) => t.name === "hivra_list_host_services"));
 
     const report = await runDoctor({
@@ -1515,5 +1520,710 @@ test("Hardening regressions: parseFlags passthrough, Mutagen remote targets, Tai
   } finally {
     await daemon.stop();
     rmSync(daemonDir, { recursive: true, force: true });
+  }
+});
+
+test("Unified 34-tool MCP server returns automatic instructions, live hivra_guide, and enforces permission tiers over Unix socket", async () => {
+  const { callSessionApi, readAgentPolicy, writeAgentPolicy } = await import("../src/session-bridge.mjs");
+  const homeDir = mkdtempSync(path.join("/tmp", "hivra-uni-"));
+  const sockPath = path.join(homeDir, "sessiond.sock");
+  const server = http.createServer((req, res) => {
+    if (req.url === "/v1/health") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ok: true, version: "1.0.0-hivra" }));
+      return;
+    }
+    if (req.url === "/v1/api/list") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ok: true, result: { methods: ["session.list", "session.run"] } }));
+      return;
+    }
+    const chunks = [];
+    req.on("data", (c) => chunks.push(c));
+    req.on("end", () => {
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      res.writeHead(200, { "content-type": "application/json" });
+      if (body.method === "session.list") {
+        res.end(JSON.stringify({ ok: true, result: { sessions: [{ session_id: "sess_1", label: "dev" }] } }));
+        return;
+      }
+      if (body.method === "inbox.list") {
+        res.end(JSON.stringify({ ok: true, result: { items: [{ block_id: "blk_1", state: "blocked", msg: "Approve?" }] } }));
+        return;
+      }
+      if (body.method === "session.run") {
+        res.end(JSON.stringify({ ok: true, result: { session_id: "sess_1", block_id: "blk_2" } }));
+        return;
+      }
+      if (body.method === "block.capture") {
+        res.end(JSON.stringify({ ok: true, result: { block_id: "blk_2", content: "hello-unified" } }));
+        return;
+      }
+      if (body.method === "block.write" || body.method === "block.send_key") {
+        res.end(JSON.stringify({ ok: true, result: { block_id: "blk_2", bytes: 5 } }));
+        return;
+      }
+      res.end(JSON.stringify({ ok: true, result: { echoed: body.method } }));
+    });
+  });
+
+  await new Promise((resolve) => server.listen(sockPath, resolve));
+  try {
+    const env = { HIVRA_RUNTIME_DIR: homeDir, XDG_CONFIG_HOME: path.join(homeDir, ".config") };
+    const init = await handleMcpMessage({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }, { cliDir: homeDir, homeDir, env });
+    assert.ok(typeof init.result.instructions === "string");
+    assert.match(init.result.instructions, /hivra_guide/);
+    assert.match(init.result.instructions, /plain English/i);
+
+    // Default missing policy is observe (read-only) -> blocks mutations with plain-English message
+    assert.equal(readAgentPolicy({ homeDir, env }).tier, "observe");
+    await assert.rejects(
+      () => callSessionApi("session.run", { command: ["echo", "hi"] }, { homeDir, env, autoStart: false }),
+      /Permission denied.*observe.*hivra setup --tier workspace-coop/,
+    );
+
+    // Upgrade permission tier -> workspace-coop allows terminal execution
+    const written = writeAgentPolicy("workspace-coop", { homeDir, env });
+    assert.equal(written.tier, "workspace-coop");
+    if (process.platform !== "win32") {
+      assert.equal(statSync(written.path).mode & 0o777, 0o600);
+    }
+
+    const guideRes = await handleMcpMessage(
+      { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "hivra_guide", arguments: {} } },
+      { cliDir: homeDir, homeDir, env },
+    );
+    const guideData = JSON.parse(guideRes.result.content[0].text);
+    assert.equal(guideData.permissions.tier, "workspace-coop");
+    assert.equal(guideData.persistentTerminals.running, true);
+    assert.equal(guideData.persistentTerminals.activeSessions, 1);
+    assert.equal(guideData.persistentTerminals.needsAttentionCount, 1);
+
+    const runRes = await handleMcpMessage(
+      { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "hivra_session_run", arguments: { command: "echo hi" } } },
+      { cliDir: homeDir, homeDir, env },
+    );
+    assert.equal(runRes.result.isError, undefined);
+    assert.equal(JSON.parse(runRes.result.content[0].text).block_id, "blk_2");
+
+    const readRes = await handleMcpMessage(
+      { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "hivra_session_read", arguments: { target: "blk_2" } } },
+      { cliDir: homeDir, homeDir, env },
+    );
+    assert.equal(JSON.parse(readRes.result.content[0].text).content, "hello-unified");
+
+    const sendRes = await handleMcpMessage(
+      { jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "hivra_session_send", arguments: { target: "blk_2", text: "y", enter: true } } },
+      { cliDir: homeDir, homeDir, env },
+    );
+    assert.equal(sendRes.result.isError, undefined);
+
+    const inboxRes = await handleMcpMessage(
+      { jsonrpc: "2.0", id: 6, method: "tools/call", params: { name: "hivra_attention_inbox", arguments: {} } },
+      { cliDir: homeDir, homeDir, env },
+    );
+    assert.equal(JSON.parse(inboxRes.result.content[0].text).count, 1);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    rmSync(homeDir, { recursive: true, force: true });
+  }
+});
+
+test("Automatic 10-agent installer cleans legacy hivra-stack, wires hooks safely, and auto-connects on hivra login", async () => {
+  const homeDir = mkdtempSync(path.join(os.tmpdir(), "hivra-agents10-"));
+  const cliDir = path.join(homeDir, ".hivra-state");
+  try {
+    // Seed Claude (with legacy hivra-stack + existing settings), Codex (corrupt hooks.json), Gemini CLI, OpenCode, Pi, Hermes
+    mkdirSync(path.join(homeDir, ".claude"), { recursive: true });
+    writeFileSync(
+      path.join(homeDir, ".claude.json"),
+      JSON.stringify({ mcpServers: { keep: { command: "echo" }, "hivra-stack": { command: "hivra", args: ["mcp", "serve"] } } }),
+    );
+    writeFileSync(path.join(homeDir, ".claude", "settings.json"), JSON.stringify({ model: "opus" }));
+
+    mkdirSync(path.join(homeDir, ".codex"), { recursive: true });
+    writeFileSync(path.join(homeDir, ".codex", "config.toml"), "");
+    writeFileSync(path.join(homeDir, ".codex", "hooks.json"), "{not-valid-json");
+
+    mkdirSync(path.join(homeDir, ".gemini"), { recursive: true });
+    writeFileSync(path.join(homeDir, ".gemini", "settings.json"), JSON.stringify({ theme: "dark" }));
+
+    mkdirSync(path.join(homeDir, ".config", "opencode"), { recursive: true });
+    mkdirSync(path.join(homeDir, ".pi"), { recursive: true });
+    mkdirSync(path.join(homeDir, ".hermes"), { recursive: true });
+
+    // Running hivra login --token automatically connects all detected agents
+    let loginOut = "";
+    const code = await runCli(
+      ["login", "--url", "https://hivra.cloud", "--token", "hvt_test_123456", "--json"],
+      {
+        cliDir,
+        homeDir,
+        stdout: { write: (s) => { loginOut += s; } },
+        stderr: { write: () => {} },
+      },
+    );
+    assert.equal(code, 0);
+    const loginPayload = JSON.parse(loginOut);
+    assert.equal(loginPayload.ok, true);
+    assert.equal(loginPayload.agents.installed.length, 6);
+    assert.equal(loginPayload.agents.tier, "workspace-coop");
+
+    // Legacy hivra-stack removed; single hivra MCP server installed
+    const claudeCfg = JSON.parse(readFileSync(path.join(homeDir, ".claude.json"), "utf8"));
+    assert.ok(claudeCfg.mcpServers.hivra);
+    assert.equal(claudeCfg.mcpServers["hivra-stack"], undefined);
+    assert.ok(claudeCfg.mcpServers.keep);
+
+    // Claude hooks merged without clobbering model; corrupt Codex hooks.json skipped safely without crashing
+    const claudeSettings = JSON.parse(readFileSync(path.join(homeDir, ".claude", "settings.json"), "utf8"));
+    assert.equal(claudeSettings.model, "opus");
+    assert.ok(Array.isArray(claudeSettings.hooks.Notification));
+    assert.equal(readFileSync(path.join(homeDir, ".codex", "hooks.json"), "utf8"), "{not-valid-json");
+    assert.equal(loginPayload.agents.hooks.skipped.length, 1);
+
+    // Gemini CLI, OpenCode, Pi, Hermes all configured
+    const geminiCfg = JSON.parse(readFileSync(path.join(homeDir, ".gemini", "settings.json"), "utf8"));
+    assert.ok(geminiCfg.mcpServers.hivra);
+    const opencodeCfg = JSON.parse(readFileSync(path.join(homeDir, ".config", "opencode", "opencode.json"), "utf8"));
+    assert.equal(opencodeCfg.mcp.hivra.type, "local");
+    assert.ok(existsSync(path.join(homeDir, ".pi", "skills", "hivra-hub", "SKILL.md")));
+    assert.ok(existsSync(path.join(homeDir, ".hermes", "skills", "hivra-hub", "SKILL.md")));
+
+    // hivra hook exits 0 silently even when hivra-session binary is absent
+    const prevPath = process.env.PATH;
+    process.env.PATH = "";
+    let hookExit;
+    try {
+      hookExit = await runCli(["hook", "claude", "working"], {
+        cliDir,
+        homeDir,
+        stdout: { write: () => {} },
+        stderr: { write: () => {} },
+      });
+    } finally {
+      process.env.PATH = prevPath;
+    }
+    assert.equal(hookExit, 0);
+  } finally {
+    rmSync(homeDir, { recursive: true, force: true });
+  }
+});
+
+test("HubClient, MCP tools, and CLI commands manage Hermes instances and Custom Services", async () => {
+  const cliDir = mkdtempSync(path.join(os.tmpdir(), "hivra-custom-svc-"));
+  try {
+    saveCliConfig({ url: "https://hivra.cloud", token: "hvu_" + "a".repeat(64) }, cliDir);
+    const seen = [];
+    const fetchImpl = async (url, init = {}) => {
+      const method = init.method || "GET";
+      const parsed = new URL(String(url));
+      const body = init.body ? JSON.parse(String(init.body)) : null;
+      seen.push({ method, path: parsed.pathname + parsed.search, body });
+
+      if (parsed.pathname === "/api/cli/instances") {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              instances: [
+                {
+                  id: "00000000-0000-4000-8000-000000000001",
+                  name: "Pro Hermes",
+                  status: "running",
+                  gatewayUrl: "https://pro.hermesos.cloud",
+                  customServicesCount: 1,
+                },
+              ],
+              eligibleForCustomServices: true,
+              tier: "pro",
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (parsed.pathname.endsWith("/custom-services") && method === "GET") {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              eligible: true,
+              services: [{ id: "svc-1", slug: "tasks", name: "Task Sync", port: 8100 }],
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (parsed.pathname.endsWith("/custom-services") && method === "POST") {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              service: { id: "svc-2", slug: body.slug, name: body.name, port: body.port },
+              authToken: "hsvc_" + "a".repeat(64),
+              endpointUrl: "https://pro.hermesos.cloud/services/" + body.slug,
+            },
+          }),
+          { status: 201, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (parsed.pathname.includes("/custom-services/") && method === "PATCH") {
+        return new Response(
+          JSON.stringify({ success: true, data: { restarted: Boolean(body.restart) } }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (parsed.pathname.includes("/custom-services/") && method === "DELETE") {
+        return new Response(
+          JSON.stringify({ success: true, data: { deletedId: "svc-2", deletedSlug: "tasks" } }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ error: "not found" }), { status: 404 });
+    };
+
+    const mcpList = await handleMcpMessage(
+      { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "hivra_list_instances", arguments: {} } },
+      { cliDir, fetchImpl },
+    );
+    const instData = JSON.parse(mcpList.result.content[0].text);
+    assert.equal(instData.instances[0].name, "Pro Hermes");
+
+    const mcpCreate = await handleMcpMessage(
+      {
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: {
+          name: "hivra_manage_custom_services",
+          arguments: {
+            action: "create",
+            instance: "Pro Hermes",
+            name: "Task Sync",
+            slug: "tasks",
+            port: 8100,
+            startCommand: "python3 server.py",
+            scaffoldStarter: "python-sqlite",
+          },
+        },
+      },
+      { cliDir, fetchImpl },
+    );
+    const created = JSON.parse(mcpCreate.result.content[0].text);
+    assert.equal(created.endpointUrl, "https://pro.hermesos.cloud/services/tasks");
+
+    let cliOut = "";
+    const exitCode = await runCli(["instances", "--json"], {
+      cliDir,
+      fetchImpl,
+      stdout: { write: (s) => { cliOut += s; } },
+      stderr: { write: () => {} },
+    });
+    assert.equal(exitCode, 0);
+    assert.equal(JSON.parse(cliOut).instances[0].id, "00000000-0000-4000-8000-000000000001");
+
+    let restartOut = "";
+    const restartExit = await runCli(
+      ["services", "restart", "tasks", "--instance", "Pro Hermes", "--json"],
+      {
+        cliDir,
+        fetchImpl,
+        stdout: { write: (s) => { restartOut += s; } },
+        stderr: { write: () => {} },
+      },
+    );
+    assert.equal(restartExit, 0);
+    assert.equal(JSON.parse(restartOut).restarted, true);
+    assert.ok(seen.some((s) => s.method === "PATCH" && s.path.endsWith("/custom-services/tasks")));
+
+    await assert.rejects(
+      () => runCli(["services", "create", "--name", "Tasks", "--slug", "tasks", "--port", "8100"], { cliDir, fetchImpl }),
+      /--instance/,
+    );
+
+    let createVerifyOut = "";
+    const createVerifyExit = await runCli(
+      ["services", "create", "--instance", "Pro Hermes", "--name", "Tasks", "--slug", "tasks", "--port", "8100", "--verify", "--json"],
+      {
+        cliDir,
+        fetchImpl,
+        stdout: { write: (s) => { createVerifyOut += s; } },
+        stderr: { write: () => {} },
+      },
+    );
+    assert.equal(createVerifyExit, 0);
+    assert.ok(seen.some((s) => s.method === "POST" && s.body?.verify === true));
+  } finally {
+    rmSync(cliDir, { recursive: true, force: true });
+  }
+});
+
+test("Rich 1-call hivra_guide, single-RPC hivra_session_run(wait:true), and parallel runDoctor", async () => {
+  const rpcCalls = [];
+  const mockBridge = {
+    readAgentPolicy: () => ({ tier: "workspace-coop", exists: true, path: "/tmp/p.json" }),
+    findCompanionBinary: () => "/usr/local/bin/hivra-sessiond",
+    checkSessionDaemonHealth: async () => ({ running: true }),
+    callSessionApi: async (method, params) => {
+      rpcCalls.push({ method, params });
+      if (method === "session.list") {
+        return { sessions: [{ session_id: "sess_fast", label: "dev", windows: [{ id: "w1" }] }] };
+      }
+      if (method === "inbox.list") {
+        return { items: [{ block_id: "blk_wait", state: "blocked", msg: "Confirm deploy?" }] };
+      }
+      if (method === "session.run" && params.wait) {
+        return { session_id: "sess_fast", block_id: "blk_9", exit_code: 0, output: "fast-single-rpc" };
+      }
+      return {};
+    },
+    listSessionApi: async () => ({ methods: [] }),
+    describeSessionApi: async () => ({}),
+  };
+
+  const dir = mkdtempSync(path.join(os.tmpdir(), "hivra-perf-"));
+  try {
+    const guideRes = await handleMcpMessage(
+      { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "hivra_guide", arguments: {} } },
+      { cliDir: dir, homeDir: dir, sessionBridge: mockBridge },
+    );
+    const guide = JSON.parse(guideRes.result.content[0].text);
+    assert.equal(guide.persistentTerminals.sessions.length, 1);
+    assert.equal(guide.persistentTerminals.sessions[0].label, "dev");
+    assert.equal(guide.persistentTerminals.inbox.length, 1);
+    assert.equal(guide.persistentTerminals.inbox[0].msg, "Confirm deploy?");
+
+    rpcCalls.length = 0;
+    const runRes = await handleMcpMessage(
+      { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "hivra_session_run", arguments: { command: "echo ok", wait: true } } },
+      { cliDir: dir, homeDir: dir, sessionBridge: mockBridge },
+    );
+    const runPayload = JSON.parse(runRes.result.content[0].text);
+    assert.equal(runPayload.exit_code, 0);
+    assert.equal(runPayload.output, "fast-single-rpc");
+    assert.equal(rpcCalls.length, 1);
+    assert.equal(rpcCalls[0].method, "session.run");
+    assert.equal(rpcCalls[0].params.wait, true);
+
+    // Verify runDoctor executes Hub auth + Fleet concurrently
+    saveCliConfig({ url: "https://hub.example", token: "hvt_parallel_test" }, dir);
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const parallelFetch = async (url) => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((r) => setTimeout(r, 25));
+      inFlight -= 1;
+      if (String(url).includes("/api/cli/sessions")) {
+        return new Response(JSON.stringify({ data: { scopes: ["computers:read"], sessions: [{ id: "k1" }] } }), { status: 200 });
+      }
+      if (String(url).includes("/api/cli/computers")) {
+        return new Response(JSON.stringify({ data: { computers: [], lanHosts: [] } }), { status: 200 });
+      }
+      throw new Error("refused");
+    };
+    const report = await runDoctor({
+      cliDir: dir,
+      homeDir: dir,
+      env: {},
+      fetchImpl: parallelFetch,
+      execImpl: () => { throw new Error("no bin"); },
+    });
+    assert.ok(maxInFlight >= 2, `expected parallel probes, saw maxInFlight=${maxInFlight}`);
+    assert.deepEqual(
+      report.checks.map((c) => c.id),
+      ["hub-auth", "fleet", "coding-agents", "agent-subnet", "local-ai", "mesh-sync", "session-daemon", "cli-install", "shared-memory", "agent-mesh-and-hooks"],
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("detectInstalledTools scans PATH in-process without spawning which, and detectGpuInfo fast-paths Apple Silicon", () => {
+  const binDir = mkdtempSync(path.join(os.tmpdir(), "hivra-path-"));
+  try {
+    const fakeNode = path.join(binDir, "node");
+    const fakeGit = path.join(binDir, "git");
+    writeFileSync(fakeNode, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    writeFileSync(fakeGit, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    const found = detectInstalledTools({ env: { PATH: binDir }, platform: "darwin" });
+    assert.deepEqual(found, ["git", "node"]);
+
+    const gpu = detectGpuInfo({ platform: "darwin", arch: "arm64" });
+    assert.equal(gpu?.vendor, "apple");
+    assert.ok(gpu?.vramGb > 0);
+  } finally {
+    rmSync(binDir, { recursive: true, force: true });
+  }
+});
+
+test("hivra_session_manage action='wait' blocks once and returns exit_code + output without polling", async () => {
+  const calls = [];
+  const mockBridge = {
+    readAgentPolicy: () => ({ tier: "workspace-coop", exists: true, path: "/tmp/p.json" }),
+    findCompanionBinary: () => null,
+    checkSessionDaemonHealth: async () => ({ running: true }),
+    callSessionApi: async (method, params) => {
+      calls.push({ method, params });
+      if (method === "block.wait") return { block_id: "blk_7", exit_code: 0 };
+      if (method === "block.capture") return { block_id: "blk_7", content: "build-finished-ok" };
+      return {};
+    },
+    listSessionApi: async () => ({ methods: [] }),
+    describeSessionApi: async () => ({}),
+  };
+  const dir = mkdtempSync(path.join(os.tmpdir(), "hivra-wait-"));
+  try {
+    const res = await handleMcpMessage(
+      { jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "hivra_session_manage", arguments: { action: "wait", target: "blk_7", lines: 80 } } },
+      { cliDir: dir, homeDir: dir, sessionBridge: mockBridge },
+    );
+    const payload = JSON.parse(res.result.content[0].text);
+    assert.equal(payload.exit_code, 0);
+    assert.equal(payload.output, "build-finished-ok");
+    assert.deepEqual(calls.map((c) => c.method), ["block.wait", "block.capture"]);
+    assert.equal(calls[0].params.capture_lines, 80);
+
+    // Single-RPC fast path when daemon returns output directly from block.wait
+    const fastCalls = [];
+    const fastBridge = {
+      ...mockBridge,
+      callSessionApi: async (method, params) => {
+        fastCalls.push({ method, params });
+        return { block_id: "blk_8", exit_code: 0, output: "one-rpc-wait-ok" };
+      },
+    };
+    const fastRes = await handleMcpMessage(
+      { jsonrpc: "2.0", id: 10, method: "tools/call", params: { name: "hivra_session_manage", arguments: { action: "wait", target: "blk_8", lines: 40 } } },
+      { cliDir: dir, homeDir: dir, sessionBridge: fastBridge },
+    );
+    const fastPayload = JSON.parse(fastRes.result.content[0].text);
+    assert.equal(fastPayload.exit_code, 0);
+    assert.equal(fastPayload.output, "one-rpc-wait-ok");
+    assert.deepEqual(fastCalls.map((c) => c.method), ["block.wait"]);
+    assert.equal(fastCalls[0].params.capture_lines, 40);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("session-bridge: resolveSessionSocketPath honors HIVRA_SERVER and observe tier allows block.wait", async () => {
+  const { resolveSessionSocketPath, callSessionApi } = await import("../src/session-bridge.mjs");
+  const sock = resolveSessionSocketPath({
+    homeDir: "/tmp/home-test",
+    env: {
+      HIVRA_SERVER: " /tmp/custom-sessiond.sock ",
+      HIVRA_RUNTIME_DIR: "/tmp/runtime-dir",
+      XDG_RUNTIME_DIR: "/tmp/xdg-dir",
+    },
+  });
+  assert.equal(sock, "/tmp/custom-sessiond.sock");
+
+  await assert.rejects(
+    () =>
+      callSessionApi(
+        "block.wait",
+        { block_id: "block:1" },
+        {
+          socketPath: "/tmp/nonexistent-hivra-sessiond-test.sock",
+          tier: "observe",
+          autoStart: false,
+          timeoutMs: 250,
+        },
+      ),
+    (err) => {
+      assert.doesNotMatch(String(err?.message || ""), /Permission denied/i);
+      return true;
+    },
+  );
+});
+
+test("hivra_session_read grep filtering (with contextLines) and startMcpStdio JSON-RPC batch arrays work", async () => {
+  const { PassThrough } = await import("node:stream");
+  const { startMcpStdio } = await import("../src/mcp-server.mjs");
+
+  const fallbackBridge = {
+    readAgentPolicy: () => ({ tier: "workspace-coop", exists: true, path: "/tmp/p.json" }),
+    findCompanionBinary: () => null,
+    checkSessionDaemonHealth: async () => ({ running: true }),
+    callSessionApi: async () => ({
+      block_id: "blk_log",
+      content: ["line 1 ok", "line 2 context", "line 3 FATAL error here", "line 4 after", "line 5 ok"].join("\n"),
+    }),
+    listSessionApi: async () => ({ methods: [] }),
+    describeSessionApi: async () => ({}),
+  };
+
+  const dir = mkdtempSync(path.join(os.tmpdir(), "hivra-grep-"));
+  try {
+    const res = await handleMcpMessage(
+      {
+        jsonrpc: "2.0",
+        id: 21,
+        method: "tools/call",
+        params: { name: "hivra_session_read", arguments: { target: "blk_log", grep: "fatal", contextLines: 1 } },
+      },
+      { cliDir: dir, homeDir: dir, sessionBridge: fallbackBridge },
+    );
+    const parsed = JSON.parse(res.result.content[0].text);
+    assert.equal(parsed.matched_lines, 1);
+    assert.equal(parsed.total_lines, 5);
+    assert.equal(parsed.content, ["line 2 context", "line 3 FATAL error here", "line 4 after"].join("\n"));
+
+    // Verify JSON-RPC 2.0 batch array executes concurrently in startMcpStdio
+    const input = new PassThrough();
+    const output = new PassThrough();
+    let outBuf = "";
+    output.on("data", (c) => { outBuf += c.toString("utf8"); });
+    const rl = startMcpStdio({ cliDir: dir, input, output });
+    input.write(JSON.stringify([
+      { jsonrpc: "2.0", id: 1, method: "ping" },
+      { jsonrpc: "2.0", id: 2, method: "initialize", params: {} },
+    ]) + "\n");
+    await new Promise((r) => setTimeout(r, 80));
+    rl.close();
+    const batchResp = JSON.parse(outBuf.trim());
+    assert.ok(Array.isArray(batchResp));
+    assert.equal(batchResp.length, 2);
+    assert.equal(batchResp[0].id, 1);
+    assert.equal(batchResp[1].id, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("hivra_session_run, hivra_session_manage(wait/clear_done), and hivra_attention_inbox(clearDone) forward grep and clear_done", async () => {
+  const calls = [];
+  const mockBridge = {
+    readAgentPolicy: () => ({ tier: "workspace-coop", exists: true, path: "/tmp/p.json" }),
+    findCompanionBinary: () => null,
+    checkSessionDaemonHealth: async () => ({ running: true }),
+    callSessionApi: async (method, params) => {
+      calls.push({ method, params });
+      if (method === "session.run") {
+        return {
+          session_id: "sess_1",
+          block_id: "blk_1",
+          exit_code: 0,
+          output: ["ok1", "ctx_a", "FAIL_TEST", "ctx_b", "ok2"].join("\n"),
+        };
+      }
+      if (method === "block.wait") {
+        return {
+          block_id: "blk_2",
+          exit_code: 1,
+          output: ["line1", "WARN_MEM", "line3"].join("\n"),
+        };
+      }
+      if (method === "inbox.clear_done") {
+        return { cleared: 2, block_ids: ["blk_a", "blk_b"] };
+      }
+      if (method === "inbox.list") {
+        return { items: [{ block_id: "blk_wait", record: { state: "blocked" } }] };
+      }
+      return {};
+    },
+    listSessionApi: async () => ({ methods: [] }),
+    describeSessionApi: async () => ({}),
+  };
+
+  const dir = mkdtempSync(path.join(os.tmpdir(), "hivra-w7-"));
+  try {
+    const runRes = await handleMcpMessage(
+      {
+        jsonrpc: "2.0",
+        id: 31,
+        method: "tools/call",
+        params: {
+          name: "hivra_session_run",
+          arguments: { command: "npm test", wait: true, lines: 80, grep: "fail_test", contextLines: 1 },
+        },
+      },
+      { cliDir: dir, homeDir: dir, sessionBridge: mockBridge },
+    );
+    const runParsed = JSON.parse(runRes.result.content[0].text);
+    assert.equal(calls[0].method, "session.run");
+    assert.equal(calls[0].params.capture_lines, 80);
+    assert.equal(calls[0].params.grep, "fail_test");
+    assert.equal(calls[0].params.context_lines, 1);
+    assert.equal(runParsed.matched_lines, 1);
+    assert.equal(runParsed.output, ["ctx_a", "FAIL_TEST", "ctx_b"].join("\n"));
+
+    const waitRes = await handleMcpMessage(
+      {
+        jsonrpc: "2.0",
+        id: 32,
+        method: "tools/call",
+        params: {
+          name: "hivra_session_manage",
+          arguments: { action: "wait", target: "blk_2", lines: 50, grep: "warn_mem" },
+        },
+      },
+      { cliDir: dir, homeDir: dir, sessionBridge: mockBridge },
+    );
+    const waitParsed = JSON.parse(waitRes.result.content[0].text);
+    assert.equal(waitParsed.matched_lines, 1);
+    assert.equal(waitParsed.output, "WARN_MEM");
+
+    const clearManageRes = await handleMcpMessage(
+      {
+        jsonrpc: "2.0",
+        id: 33,
+        method: "tools/call",
+        params: { name: "hivra_session_manage", arguments: { action: "clear_done" } },
+      },
+      { cliDir: dir, homeDir: dir, sessionBridge: mockBridge },
+    );
+    assert.equal(JSON.parse(clearManageRes.result.content[0].text).cleared, 2);
+
+    const inboxClearRes = await handleMcpMessage(
+      {
+        jsonrpc: "2.0",
+        id: 34,
+        method: "tools/call",
+        params: { name: "hivra_attention_inbox", arguments: { clearDone: true } },
+      },
+      { cliDir: dir, homeDir: dir, sessionBridge: mockBridge },
+    );
+    const inboxParsed = JSON.parse(inboxClearRes.result.content[0].text);
+    assert.equal(inboxParsed.cleared, 2);
+    assert.equal(inboxParsed.count, 1);
+    assert.equal(inboxParsed.items[0].block_id, "blk_wait");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("session-bridge calls daemon directly in 1 HTTP round trip without preflight /v1/health", async () => {
+  const http = await import("node:http");
+  const { callSessionApi, listSessionApi, describeSessionApi } = await import("../src/session-bridge.mjs");
+
+  const dir = mkdtempSync(path.join(os.tmpdir(), "hivra-1rtt-"));
+  const socketPath = path.join(dir, "sessiond.sock");
+  const seenPaths = [];
+
+  const server = http.createServer((req, res) => {
+    seenPaths.push(req.url);
+    res.writeHead(200, { "Content-Type": "application/json" });
+    if (req.url === "/v1/api/list") {
+      res.end(JSON.stringify({ ok: true, result: { methods: ["session.list"] } }));
+    } else if (req.url?.startsWith("/v1/api/describe")) {
+      res.end(JSON.stringify({ ok: true, result: { name: "session.list" } }));
+    } else {
+      res.end(JSON.stringify({ ok: true, result: { sessions: [] } }));
+    }
+  });
+
+  await new Promise((resolve) => server.listen(socketPath, resolve));
+  try {
+    await callSessionApi("session.list", {}, { socketPath, homeDir: dir, tier: "workspace-coop" });
+    await listSessionApi({ socketPath, homeDir: dir });
+    await describeSessionApi("session.list", { socketPath, homeDir: dir });
+
+    assert.equal(seenPaths.filter((p) => p === "/v1/health").length, 0);
+    assert.deepEqual(seenPaths, ["/v1/api/call", "/v1/api/list", "/v1/api/describe?method=session.list"]);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    rmSync(dir, { recursive: true, force: true });
   }
 });

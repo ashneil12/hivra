@@ -258,7 +258,7 @@ describe("InfrastructureConnectionsPage", () => {
     render(<InfrastructureConnectionsPage />);
 
     fireEvent.click(await screen.findByRole("button", { name: "Review setup" }));
-    const dialog = screen.getByRole("dialog", { name: "Set up Home Proxmox for agents?" });
+    const dialog = await screen.findByRole("dialog", { name: "Set up Home Proxmox for agents?" });
     expect(within(dialog).getByText(/doesn't create an agent or buy anything/i)).toBeInTheDocument();
     expect(prepareInfrastructureConnection).not.toHaveBeenCalled();
 
@@ -329,7 +329,7 @@ describe("InfrastructureConnectionsPage", () => {
     render(<InfrastructureConnectionsPage />);
 
     fireEvent.click(await screen.findByRole("button", { name: "Review setup" }));
-    const confirmation = screen.getByRole("dialog", { name: "Set up Home Proxmox for agents?" });
+    const confirmation = await screen.findByRole("dialog", { name: "Set up Home Proxmox for agents?" });
     fireEvent.click(within(confirmation).getByRole("button", { name: "Set up Home Proxmox" }));
 
     const failure = await screen.findByRole("alertdialog", { name: "Home Proxmox was not set up." });
@@ -350,7 +350,7 @@ describe("InfrastructureConnectionsPage", () => {
     // The one-line command comes first; SSH details stay one click away.
     const commandFirst = await screen.findByRole("dialog", { name: "Connect a server you already have" });
     fireEvent.click(within(commandFirst).getByRole("button", { name: /Connect with SSH details instead \(advanced\)/ }));
-    expect(screen.getByRole("dialog", { name: "Connect a host" })).toBeInTheDocument();
+    expect(await screen.findByRole("dialog", { name: "Connect a host" })).toBeInTheDocument();
     expect(screen.queryByRole("group", { name: "Setup mode" })).not.toBeInTheDocument();
     expect(screen.getByText("Read-only inspection first")).toBeInTheDocument();
   });

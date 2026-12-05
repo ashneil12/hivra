@@ -38,6 +38,10 @@ export function LiteAgentRail({
   onOpenDrawer,
   onToggleDrawer,
   onOpenComputeModal,
+  onTouchStart,
+  onTouchMove,
+  onTouchEnd,
+  onTouchCancel,
 }: {
   me: Me;
   agent: Agent;
@@ -61,6 +65,10 @@ export function LiteAgentRail({
   onOpenDrawer: (tab: DrawerTab) => void;
   onToggleDrawer: (tab: DrawerTab) => void;
   onOpenComputeModal: () => void;
+  onTouchStart?: (event: React.TouchEvent) => void;
+  onTouchMove?: (event: React.TouchEvent) => void;
+  onTouchEnd?: (event: React.TouchEvent) => void;
+  onTouchCancel?: () => void;
 }) {
   return (
     <aside
@@ -68,7 +76,12 @@ export function LiteAgentRail({
       className={styles.rail}
       data-collapsed={railCollapsed ? "true" : "false"}
       aria-hidden={railCollapsed || undefined}
+      inert={railCollapsed}
       aria-label="Personal agent navigation"
+      onTouchStart={onTouchStart}
+      onTouchMove={onTouchMove}
+      onTouchEnd={onTouchEnd}
+      onTouchCancel={onTouchCancel}
     >
       <button
         type="button"

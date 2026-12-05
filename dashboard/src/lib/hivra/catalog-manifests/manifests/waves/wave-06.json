@@ -370,8 +370,8 @@
         "PGID": "1000",
         "TZ": "Etc/UTC"
       },
-      "proxyMode": "standard",
-      "dropAllCaps": false
+      "dropAllCaps": false,
+      "proxyMode": "standard"
     },
     "seo": {
       "metaTitle": "Radarr Hosting: Self-Hosted Open-Source App",
@@ -471,8 +471,8 @@
         "PGID": "1000",
         "TZ": "Etc/UTC"
       },
-      "proxyMode": "standard",
-      "dropAllCaps": false
+      "dropAllCaps": false,
+      "proxyMode": "standard"
     },
     "seo": {
       "metaTitle": "Sonarr Hosting: Self-Hosted Open-Source App",
@@ -572,8 +572,8 @@
         "PGID": "1000",
         "TZ": "Etc/UTC"
       },
-      "proxyMode": "standard",
-      "dropAllCaps": false
+      "dropAllCaps": false,
+      "proxyMode": "standard"
     },
     "seo": {
       "metaTitle": "Jellyfin Hosting: Self-Hosted Open-Source App",
@@ -676,8 +676,8 @@
       "generatedSecrets": [
         "PASS"
       ],
-      "proxyMode": "standard",
-      "dropAllCaps": false
+      "dropAllCaps": false,
+      "proxyMode": "standard"
     },
     "seo": {
       "metaTitle": "Transmission Hosting: Self-Hosted Open-Source App",
@@ -769,8 +769,8 @@
         "PGID": "1000",
         "TZ": "Etc/UTC"
       },
-      "proxyMode": "standard",
-      "dropAllCaps": false
+      "dropAllCaps": false,
+      "proxyMode": "standard"
     },
     "seo": {
       "metaTitle": "Prowlarr Hosting: Self-Hosted Open-Source App",
@@ -3781,8 +3781,8 @@
         "PGID": "1000",
         "TZ": "Etc/UTC"
       },
-      "proxyMode": "standard",
-      "dropAllCaps": false
+      "dropAllCaps": false,
+      "proxyMode": "standard"
     },
     "seo": {
       "metaTitle": "Bazarr Hosting: Self-Hosted Open-Source App",
@@ -3882,8 +3882,8 @@
         "PGID": "1000",
         "TZ": "Etc/UTC"
       },
-      "proxyMode": "standard",
-      "dropAllCaps": false
+      "dropAllCaps": false,
+      "proxyMode": "standard"
     },
     "seo": {
       "metaTitle": "Sabnzbd Hosting: Self-Hosted Open-Source App",
@@ -3983,8 +3983,8 @@
         "PGID": "1000",
         "TZ": "Etc/UTC"
       },
-      "proxyMode": "standard",
-      "dropAllCaps": false
+      "dropAllCaps": false,
+      "proxyMode": "standard"
     },
     "seo": {
       "metaTitle": "Lidarr Hosting: Self-Hosted Open-Source App",
@@ -4080,8 +4080,8 @@
         "PGID": "1000",
         "TZ": "Etc/UTC"
       },
-      "proxyMode": "standard",
-      "dropAllCaps": false
+      "dropAllCaps": false,
+      "proxyMode": "standard"
     },
     "seo": {
       "metaTitle": "Piwigo Hosting: Self-Hosted Open-Source App",
@@ -4173,8 +4173,8 @@
         "PGID": "1000",
         "TZ": "Etc/UTC"
       },
-      "proxyMode": "standard",
-      "dropAllCaps": false
+      "dropAllCaps": false,
+      "proxyMode": "standard"
     },
     "seo": {
       "metaTitle": "Dokuwiki Hosting: Self-Hosted Open-Source App",
@@ -5288,8 +5288,8 @@
         "PGID": "1000",
         "TZ": "Europe/Paris"
       },
-      "proxyMode": "standard",
-      "dropAllCaps": false
+      "dropAllCaps": false,
+      "proxyMode": "standard"
     },
     "seo": {
       "metaTitle": "Prismarr Hosting: Self-Hosted Open-Source App",

@@ -9,6 +9,12 @@ const mockCreateCliExchangeCode = jest.fn();
 const mockRedeemCliExchangeCode = jest.fn();
 const mockListCliHubTokens = jest.fn();
 const mockRevokeCliHubToken = jest.fn();
+const mockIssueCliHubToken = jest.fn();
+const mockListHermesInstancesForUser = jest.fn();
+const mockListCustomServicesForUser = jest.fn();
+const mockCreateCustomServiceForUser = jest.fn();
+const mockUpdateCustomServiceForUser = jest.fn();
+const mockDeleteCustomServiceForUser = jest.fn();
 const mockListLanHostNodes = jest.fn();
 const mockUpdateLanHostSettings = jest.fn();
 const mockExecuteGvisor = jest.fn();
@@ -39,6 +45,19 @@ jest.mock("@/lib/infrastructure/cli-auth", () => {
     redeemCliExchangeCode: (...args: unknown[]) => mockRedeemCliExchangeCode(...args),
     listCliHubTokens: (...args: unknown[]) => mockListCliHubTokens(...args),
     revokeCliHubToken: (...args: unknown[]) => mockRevokeCliHubToken(...args),
+    issueCliHubToken: (...args: unknown[]) => mockIssueCliHubToken(...args),
+  };
+});
+
+jest.mock("@/lib/services/custom-services-service", () => {
+  const actual = jest.requireActual("@/lib/services/custom-services-service");
+  return {
+    ...actual,
+    listHermesInstancesForUser: (...args: unknown[]) => mockListHermesInstancesForUser(...args),
+    listCustomServicesForUser: (...args: unknown[]) => mockListCustomServicesForUser(...args),
+    createCustomServiceForUser: (...args: unknown[]) => mockCreateCustomServiceForUser(...args),
+    updateCustomServiceForUser: (...args: unknown[]) => mockUpdateCustomServiceForUser(...args),
+    deleteCustomServiceForUser: (...args: unknown[]) => mockDeleteCustomServiceForUser(...args),
   };
 });
 
@@ -79,8 +98,17 @@ jest.mock("@/lib/hivra/launch-agent", () => ({
 import { GET as getComputers, POST as postLaunchComputer } from "../computers/route";
 import { GET as getComputerById, PATCH as patchComputerById, DELETE as deleteComputerById } from "../computers/[id]/route";
 import { POST as postComputerExec } from "../computers/[id]/exec/route";
-import { GET as getSessions } from "../sessions/route";
+import { GET as getSessions, POST as postSession } from "../sessions/route";
 import { DELETE as deleteSession } from "../sessions/[id]/route";
+import { GET as getInstances } from "../instances/route";
+import {
+  GET as getCliCustomServices,
+  POST as postCliCustomService,
+} from "../instances/[id]/custom-services/route";
+import {
+  PATCH as patchCliCustomService,
+  DELETE as deleteCliCustomService,
+} from "../instances/[id]/custom-services/[serviceId]/route";
 import { PATCH as patchLanHost } from "../../infrastructure/lan-hosts/[id]/route";
 import { GvisorComputerError } from "@/lib/hivra/gvisor-computer-service";
 
@@ -327,9 +355,14 @@ describe("/api/cli/* routes", () => {
     expect(inspected.status).toBe(200);
     expect((await inspected.json()).data.observation).toEqual({ running: true });
 
-    // Stop via PATCH and delete via DELETE
+    // Stop via PATCH and delete via DELETE — internal columns must be stripped
     mockResolveHubUserId.mockResolvedValueOnce({ userId: "user_1", authMethod: "cli_token", scopes: ["computers:manage"] });
-    mockMutateGvisor.mockResolvedValueOnce({ status: "stopped" });
+    mockMutateGvisor.mockResolvedValueOnce({
+      id: "00000000-0000-4000-8000-000000000077",
+      status: "stopped",
+      proxmox_host: "internal-node",
+      llm_api_key_encrypted: "enc-secret",
+    });
     const stopped = await patchComputerById(
       new NextRequest("https://hivra.cloud/api/cli/computers/00000000-0000-4000-8000-000000000077", {
         method: "PATCH",
@@ -339,9 +372,16 @@ describe("/api/cli/* routes", () => {
       { params: Promise.resolve({ id: "00000000-0000-4000-8000-000000000077" }) },
     );
     expect(stopped.status).toBe(200);
+    const stoppedBody = await stopped.json();
+    expect(stoppedBody.data.result.proxmox_host).toBeUndefined();
+    expect(stoppedBody.data.result.llm_api_key_encrypted).toBeUndefined();
 
     mockResolveHubUserId.mockResolvedValueOnce({ userId: "user_1", authMethod: "cli_token", scopes: ["computers:manage"] });
-    mockMutateGvisor.mockResolvedValueOnce({ status: "deleted" });
+    mockMutateGvisor.mockResolvedValueOnce({
+      id: "00000000-0000-4000-8000-000000000077",
+      status: "deleted",
+      proxmox_host: "internal-node",
+    });
     const deleted = await deleteComputerById(
       new NextRequest("https://hivra.cloud/api/cli/computers/00000000-0000-4000-8000-000000000077", {
         method: "DELETE",
@@ -428,6 +468,189 @@ describe("/api/cli/* routes", () => {
       { params: Promise.resolve({ id: "00000000-0000-4000-8000-000000000088" }) },
     );
     expect(selfRevoke.status).toBe(200);
+  });
+
+  it("mints personal agent keys only from browser sessions on POST /api/cli/sessions and rejects invalid scopes", async () => {
+    // CLI token cannot mint another CLI token -> 403
+    mockResolveHubUserId.mockResolvedValueOnce({
+      userId: "user_1",
+      authMethod: "cli_token",
+      scopes: ["computers:manage", "hosts:write"],
+    });
+    const cliMintRes = await postSession(
+      new NextRequest("https://hivra.cloud/api/cli/sessions", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: "Bearer hvu_" + "a".repeat(64) },
+        body: JSON.stringify({ label: "Escalated" }),
+      }),
+    );
+    expect(cliMintRes.status).toBe(403);
+
+    // Wildcard scope rejected with 400
+    mockResolveHubUserId.mockResolvedValueOnce({ userId: "user_1", authMethod: "session" });
+    const badScopeRes = await postSession(
+      new NextRequest("https://hivra.cloud/api/cli/sessions", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin: "https://hivra.cloud",
+          "sec-fetch-site": "same-origin",
+        },
+        body: JSON.stringify({ label: "Bad", scopes: ["*"] }),
+      }),
+    );
+    expect(badScopeRes.status).toBe(400);
+
+    // Valid same-origin session mints key and returns mcpUrl
+    mockResolveHubUserId.mockResolvedValueOnce({ userId: "user_1", authMethod: "session" });
+    mockIssueCliHubToken.mockResolvedValueOnce({
+      id: "00000000-0000-4000-8000-000000000055",
+      label: "MacBook Claude",
+      token: "hvu_" + "a".repeat(64),
+      scopes: ["computers:read", "computers:manage"],
+      createdAt: "2026-12-04T00:00:00.000Z",
+    });
+    const createdRes = await postSession(
+      new NextRequest("https://hivra.cloud/api/cli/sessions", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin: "https://hivra.cloud",
+          "sec-fetch-site": "same-origin",
+        },
+        body: JSON.stringify({
+          label: "MacBook Claude",
+          scopes: ["computers:read", "computers:manage"],
+        }),
+      }),
+    );
+    expect(createdRes.status).toBe(201);
+    expect(createdRes.headers.get("cache-control")).toBe("no-store");
+    const createdBody = await createdRes.json();
+    expect(createdBody.data.token).toBe("hvu_" + "a".repeat(64));
+    expect(createdBody.data.mcpUrl).toBe("https://hivra.cloud/api/cli/mcp");
+  });
+
+  it("supports /api/cli/instances and /api/cli/instances/[id]/custom-services CRUD with scope enforcement", async () => {
+    mockResolveHubUserId.mockResolvedValueOnce({
+      userId: "user_1",
+      authMethod: "cli_token",
+      scopes: ["computers:read"],
+    });
+    mockListHermesInstancesForUser.mockResolvedValueOnce({
+      ok: true,
+      data: {
+        instances: [{ id: "inst-1", name: "Pro Hermes", status: "running", customServicesCount: 0 }],
+        eligibleForCustomServices: true,
+        tier: "pro",
+      },
+    });
+    const listInst = await getInstances(new NextRequest("https://hivra.cloud/api/cli/instances"));
+    expect(listInst.status).toBe(200);
+    expect((await listInst.json()).data.instances).toHaveLength(1);
+
+    // Read-only token cannot create a custom service -> 403
+    mockResolveHubUserId.mockResolvedValueOnce({
+      userId: "user_1",
+      authMethod: "cli_token",
+      scopes: ["computers:read"],
+    });
+    const deniedCreate = await postCliCustomService(
+      new NextRequest("https://hivra.cloud/api/cli/instances/inst-1/custom-services", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: "Bearer hvu_" + "a".repeat(64) },
+        body: JSON.stringify({ name: "Tasks", slug: "tasks", port: 8100 }),
+      }),
+      { params: Promise.resolve({ id: "inst-1" }) },
+    );
+    expect(deniedCreate.status).toBe(403);
+
+    // GET custom services with probe=1
+    mockResolveHubUserId.mockResolvedValueOnce({
+      userId: "user_1",
+      authMethod: "cli_token",
+      scopes: ["computers:read"],
+    });
+    mockListCustomServicesForUser.mockResolvedValueOnce({
+      ok: true,
+      data: { eligible: true, services: [] },
+    });
+    const listSvc = await getCliCustomServices(
+      new NextRequest("https://hivra.cloud/api/cli/instances/inst-1/custom-services?probe=1"),
+      { params: Promise.resolve({ id: "inst-1" }) },
+    );
+    expect(listSvc.status).toBe(200);
+    expect(mockListCustomServicesForUser).toHaveBeenCalledWith("user_1", "inst-1", {
+      probe: true,
+      allowNameLookup: true,
+    });
+
+    // POST create with computers:manage
+    mockResolveHubUserId.mockResolvedValueOnce({
+      userId: "user_1",
+      authMethod: "cli_token",
+      scopes: ["computers:manage"],
+    });
+    mockCreateCustomServiceForUser.mockResolvedValueOnce({
+      ok: true,
+      data: {
+        service: { id: "svc-1", slug: "tasks", name: "Tasks", port: 8100 },
+        authToken: "hsvc_" + "a".repeat(64),
+        endpointUrl: "https://pro.hermesos.cloud/services/tasks",
+      },
+    });
+    const createdSvc = await postCliCustomService(
+      new NextRequest("https://hivra.cloud/api/cli/instances/inst-1/custom-services", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: "Bearer hvu_" + "a".repeat(64) },
+        body: JSON.stringify({
+          name: "Tasks",
+          slug: "tasks",
+          port: 8100,
+          scaffoldStarter: "python-sqlite",
+        }),
+      }),
+      { params: Promise.resolve({ id: "inst-1" }) },
+    );
+    expect(createdSvc.status).toBe(201);
+
+    // PATCH restart & DELETE
+    mockResolveHubUserId.mockResolvedValueOnce({
+      userId: "user_1",
+      authMethod: "cli_token",
+      scopes: ["computers:manage"],
+    });
+    mockUpdateCustomServiceForUser.mockResolvedValueOnce({
+      ok: true,
+      data: { restarted: true },
+    });
+    const patchedSvc = await patchCliCustomService(
+      new NextRequest("https://hivra.cloud/api/cli/instances/inst-1/custom-services/tasks", {
+        method: "PATCH",
+        headers: { "content-type": "application/json", authorization: "Bearer hvu_" + "a".repeat(64) },
+        body: JSON.stringify({ restart: true }),
+      }),
+      { params: Promise.resolve({ id: "inst-1", serviceId: "tasks" }) },
+    );
+    expect(patchedSvc.status).toBe(200);
+
+    mockResolveHubUserId.mockResolvedValueOnce({
+      userId: "user_1",
+      authMethod: "cli_token",
+      scopes: ["computers:manage"],
+    });
+    mockDeleteCustomServiceForUser.mockResolvedValueOnce({
+      ok: true,
+      data: { deletedId: "svc-1", deletedSlug: "tasks" },
+    });
+    const deletedSvc = await deleteCliCustomService(
+      new NextRequest("https://hivra.cloud/api/cli/instances/inst-1/custom-services/tasks", {
+        method: "DELETE",
+        headers: { authorization: "Bearer hvu_" + "a".repeat(64) },
+      }),
+      { params: Promise.resolve({ id: "inst-1", serviceId: "tasks" }) },
+    );
+    expect(deletedSvc.status).toBe(200);
   });
 
   it("blocks cli_token from self-unpausing agents or weakening isolation on PATCH /api/infrastructure/lan-hosts/[id]", async () => {

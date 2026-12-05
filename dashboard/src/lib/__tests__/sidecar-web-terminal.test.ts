@@ -646,9 +646,10 @@ processes={
  "104":{"uid":2048,"env":owned,"alive":True,"start":ANCHOR+30},
  "999":{"uid":1024,"env":b"","alive":True,"start":ANCHOR},
 }
-if mode in ("preexisting-unreadable","new-unreadable"):
- # A same-user process whose environment the kernel withholds (non-dumpable).
- processes["105"]={"uid":1024,"env":None,"alive":True,"start":ANCHOR-1 if mode=="preexisting-unreadable" else ANCHOR+1}
+if mode in ("preexisting-unreadable","new-unreadable","same-tick-unreadable","unreadable-stat","malformed-stat"):
+ # A same-user process whose environment the kernel withholds (non-dumpable, e.g. (sd-pam)).
+ start_tick=ANCHOR-1 if mode in ("preexisting-unreadable","unreadable-stat","malformed-stat") else (ANCHOR if mode=="same-tick-unreadable" else ANCHOR+1)
+ processes["105"]={"uid":1024,"env":None,"alive":True,"start":start_tick,"comm":"(sd-pam)" if mode=="preexisting-unreadable" else "fixture"}
 handles={}
 events=[]
 real_exit=sys.exit
@@ -672,7 +673,10 @@ def read_environment(path,mode):
   if pid=="self": pid="999"
   if pid!="999": assert any(name==pid for name,process in handles.values()), "identity must be pinned before reading /proc"
   events.append(["stat",int(pid)])
-  return io.BytesIO(("%s (fixture) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 %d 0 0"%(pid,processes[pid]["start"])).encode())
+  if pid=="105" and os.environ["TEST_MODE"]=="unreadable-stat": raise PermissionError("fixture unreadable stat")
+  if pid=="105" and os.environ["TEST_MODE"]=="malformed-stat": return io.BytesIO(b"105 (broken) S not-enough-fields")
+  comm=processes[pid].get("comm","fixture")
+  return io.BytesIO(("%s (%s) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 %d 0 0"%(pid,comm,processes[pid]["start"])).encode())
  assert any(name==pid for name,process in handles.values()), "identity must be pinned before reading /proc"
  events.append(["read",int(pid)])
  if os.environ["TEST_MODE"]=="unreadable" or processes[pid]["env"] is None: raise PermissionError("fixture unreadable")
@@ -684,7 +688,7 @@ def delivered(fd,signum,*args):
  if not signum: return
  if mode=="reuse" and pid=="101" and process is processes["101"]:
   process["alive"]=False
-  processes["101"]={"uid":1024,"env":b"HIVRA_DESKTOP_TERMINAL_ID=another-session\0","alive":True}
+  processes["101"]={"uid":1024,"env":b"HIVRA_DESKTOP_TERMINAL_ID=another-session\0","alive":True,"start":ANCHOR+50}
   raise ProcessLookupError()
  events.append(["signal",int(pid),int(signum)])
  process["alive"]=False
@@ -739,20 +743,26 @@ describe("actual native process cleanup program", () => {
     expect(value.state.alive).toEqual([101, 102, 103, 104, 999]);
   });
 
-  it("ignores an uninspectable same-user process that predates the terminal preflight", () => {
+  it("ignores an uninspectable same-user process that predates the terminal preflight without opening its environ", () => {
     const value = execute("preexisting-unreadable");
     expect(value.status).toBe(0);
     expect(value.result).toEqual({ clean: true });
     expect(value.state.alive).toEqual([103, 104, 999, 105]);
     expect(value.state.events.filter(([name]: string[]) => name === "signal").map((event: number[]) => event[1])).toEqual([101, 102]);
     expect(value.state.events).toContainEqual(["stat", 105]);
+    expect(value.state.events).not.toContainEqual(["read", 105]);
   });
 
-  it.each(["unreadable", "new-unreadable", "no-pidfd", "root", "stalled-scan"])("fails closed without numeric-kill fallback (%s)", (mode) => {
+  it.each(["unreadable", "new-unreadable", "same-tick-unreadable", "unreadable-stat", "malformed-stat", "no-pidfd", "root", "stalled-scan"])("fails closed without numeric-kill fallback (%s)", (mode) => {
     const value = execute(mode);
     expect(value.status).toBe(1);
     expect(value.result).toEqual({ clean: false, error: "native_terminal_process_check_failed" });
-    expect(value.state.alive).toEqual(mode === "new-unreadable" ? [101, 102, 103, 104, 999, 105] : [101, 102, 103, 104, 999]);
+    const hasExtraProcess = ["new-unreadable", "same-tick-unreadable", "unreadable-stat", "malformed-stat"].includes(mode);
+    expect(value.state.alive).toEqual(hasExtraProcess ? [101, 102, 103, 104, 999, 105] : [101, 102, 103, 104, 999]);
+    if (mode === "new-unreadable" || mode === "same-tick-unreadable") {
+      expect(value.state.events).toContainEqual(["stat", 105]);
+      expect(value.state.events).toContainEqual(["read", 105]);
+    }
   });
 
   const linuxNonRoot = process.platform === "linux" && process.getuid?.() !== 0 ? it : it.skip;

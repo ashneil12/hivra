@@ -34,6 +34,7 @@ export interface DeclarativeTerminalAction {
   title: string;
   description?: string;
   category?: string;
+  shortcut?: string;
   keywords?: string[];
   args?: Record<string, ActionArgType>;
   commandTemplate?: string;
@@ -96,6 +97,7 @@ export const BUILTIN_TERMINAL_ACTIONS: DeclarativeTerminalAction[] = [
     title: "Terminal: New Tab",
     description: "Open another persistent shell tab in this workspace",
     category: "Terminal",
+    shortcut: "Alt+N",
     keywords: ["shell", "window", "open"],
   },
   {
@@ -108,29 +110,54 @@ export const BUILTIN_TERMINAL_ACTIONS: DeclarativeTerminalAction[] = [
   {
     name: "nav_back",
     title: "Navigate: Back to Previous Pane",
-    description: "Jump to the terminal tab you visited before this one (Cmd+[)",
+    description: "Jump to the terminal tab you visited before this one",
     category: "Navigate",
+    shortcut: "⌘[",
     keywords: ["history", "previous"],
   },
   {
     name: "nav_forward",
     title: "Navigate: Forward to Next Pane",
-    description: "Step forward in terminal navigation history (Cmd+])",
+    description: "Step forward in terminal navigation history",
     category: "Navigate",
+    shortcut: "⌘]",
     keywords: ["history", "next"],
   },
   {
+    name: "next_tab",
+    title: "Switch to next terminal tab",
+    description: "Cycle to the next open terminal tab",
+    category: "Navigate",
+    shortcut: "⌘⇧]",
+    keywords: ["tab", "cycle", "next", "switch"],
+  },
+  {
+    name: "jump_next_attention",
+    title: "Jump to next waiting terminal",
+    description: "Switch straight to the next terminal or agent that needs your input",
+    category: "Navigate",
+    shortcut: "⌘⇧A",
+    keywords: ["inbox", "attention", "waiting", "agent", "next"],
+  },
+  {
+    name: "clear_done_attention",
+    title: "Clear finished notifications",
+    description: "Remove completed and failed items from the Needs Attention inbox while keeping waiting ones",
+    category: "Inbox",
+    keywords: ["inbox", "clear", "done", "dismiss", "attention", "notifications"],
+  },
+  {
     name: "copy_agent_setup",
-    title: "Agent Stack: Copy Hivra Setup Command",
-    description: "Copy `hivra agent setup --tier workspace-coop --mcp` so local agents learn the Hivra stack",
+    title: "Connect your AI coding agents",
+    description: "Copy the 1-line setup command so Claude Code, Codex, Cursor, and other agents automatically know Hivra",
     category: "Agents",
-    keywords: ["claude", "codex", "skill", "hook", "mcp"],
+    keywords: ["claude", "codex", "cursor", "skill", "hook", "mcp", "setup"],
   },
   {
     name: "copy_attach_command",
-    title: "BYOT: Copy `hivra attach` Command",
-    description: "Attach from Ghostty, iTerm2, Warp, Kitty, or VS Code into this computer's session",
+    title: "Open in your own terminal",
+    description: "Keep working in Ghostty, iTerm2, Warp, Kitty, or VS Code",
     category: "Terminal",
-    keywords: ["ghostty", "iterm", "rex", "attach"],
+    keywords: ["ghostty", "iterm", "warp", "kitty", "attach"],
   },
 ];

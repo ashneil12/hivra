@@ -6,9 +6,9 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 STATE="$HOME/.local/state/hivra-catalog-certification"
-REPO="$HOME/Projects/Hivra-public-canary"
-CERT_WORKTREE="$HOME/Worktrees/hivra/catalog-certification-runner"
-FIXER_WORKTREE="$HOME/Worktrees/hivra/catalog-fixer"
+REPO="$HOME/Projects/hivra-cloud"
+CERT_WORKTREE="$HOME/Worktrees/hivra-cloud/catalog-certification-runner"
+FIXER_WORKTREE="$HOME/Worktrees/hivra-cloud/catalog-fixer"
 LAUNCH_AGENTS_DIR="$HOME/Library/LaunchAgents"
 PROJECT_ID="${HIVRA_CANARY_VERCEL_PROJECT_ID:-}"
 SCOPE="${HIVRA_VERCEL_SCOPE:-${VERCEL_SCOPE:-}}"
@@ -46,6 +46,9 @@ bin_dir="$STATE/bin"
 mkdir -p "$bin_dir" "$STATE/logs" "$LAUNCH_AGENTS_DIR"
 cp "$SCRIPT_DIR"/*.mjs "$SCRIPT_DIR"/*.sh "$bin_dir/"
 chmod +x "$bin_dir"/*.mjs "$bin_dir"/*.sh
+if git -C "$REPO" rev-parse HEAD >/dev/null 2>&1; then
+  git -C "$REPO" rev-parse HEAD > "$STATE/installed-certifier-git-sha"
+fi
 skill_copy="$STATE/catalog-certification-fixer-SKILL.md"
 cp "$skill_source" "$skill_copy"
 
@@ -73,6 +76,7 @@ env = {
     "FIXER_REPO": os.environ["REPO"],
     "FIXER_WORKTREE": os.environ["FIXER_WORKTREE"],
     "FIXER_STATE": os.environ["STATE"],
+    "FIXER_GH_REPO": "ashneil12/hivra-cloud",
     "FIXER_SKILL_FILE": os.environ["SKILL_COPY"],
 }
 env_xml = "\n".join(f"    <key>{escape(k)}</key><string>{escape(v)}</string>" for k, v in env.items())

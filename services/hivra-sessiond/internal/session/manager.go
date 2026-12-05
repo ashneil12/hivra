@@ -254,11 +254,14 @@ func (b *Block) UnsubscribeOutput(id int) {
 }
 
 func (b *Block) writeScrollbackAndBroadcast(chunk []byte) {
-	cp := make([]byte, len(chunk))
-	copy(cp, chunk)
 	b.streamMu.Lock()
 	defer b.streamMu.Unlock()
-	_, _ = b.scrollback.Write(cp)
+	_, _ = b.scrollback.Write(chunk)
+	if len(b.streams) == 0 {
+		return
+	}
+	cp := make([]byte, len(chunk))
+	copy(cp, chunk)
 	for _, ch := range b.streams {
 		select {
 		case ch <- cp:
@@ -389,8 +392,10 @@ type ManagerConfig struct {
 }
 
 type Manager struct {
-	mu         sync.RWMutex
-	persistMu  sync.Mutex
+	mu           sync.RWMutex
+	persistMu    sync.Mutex
+	persistTimer *time.Timer
+	persistDirty bool
 	cfg        ManagerConfig
 	sessions   []*Session
 	clients    map[string]ClientInfo
@@ -548,6 +553,16 @@ func (m *Manager) ResolveSession(query string) (*Session, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	return m.resolveSessionLocked(query)
+}
+
+func (m *Manager) GetSessionView(query string) (SessionView, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	s, err := m.resolveSessionLocked(query)
+	if err != nil {
+		return SessionView{}, err
+	}
+	return m.sessionViewLocked(s), nil
 }
 
 func (m *Manager) resolveSessionLocked(query string) (*Session, error) {
@@ -759,8 +774,8 @@ func (m *Manager) CreateSession(opts SpawnOptions) (SessionView, *Block, error) 
 
 	m.emit(Event{
 		Type:      "session_created",
-		SessionID: s.ID,
-		Payload:   map[string]any{"session": map[string]any{"session_id": s.ID, "label": s.Label}},
+		SessionID: view.SessionID,
+		Payload:   map[string]any{"session": map[string]any{"session_id": view.SessionID, "label": view.Label}},
 	})
 	m.persistState()
 	return view, blk, nil
@@ -872,13 +887,17 @@ func (m *Manager) RunOrSplitBlock(opts SpawnOptions) (SessionView, *Block, error
 	}
 	s.Revision++
 	m.lastActive = time.Now().UTC()
+	winLabel := targetWin.Label
+	blk.mu.Lock()
+	blkLabel := blk.Label
+	blk.mu.Unlock()
 	view := m.sessionViewLocked(s)
 	m.mu.Unlock()
 
 	if newWindow {
-		m.emit(Event{Type: "window_created", SessionID: s.ID, WindowID: targetWin.ID, Payload: map[string]any{"window_id": targetWin.ID, "label": targetWin.Label}})
+		m.emit(Event{Type: "window_created", SessionID: s.ID, WindowID: targetWin.ID, Payload: map[string]any{"window_id": targetWin.ID, "label": winLabel}})
 	}
-	m.emit(Event{Type: "block_created", SessionID: s.ID, WindowID: targetWin.ID, BlockID: blk.ID, CreatorName: blk.CreatorName, Payload: map[string]any{"block_id": blk.ID, "label": blk.Label}})
+	m.emit(Event{Type: "block_created", SessionID: s.ID, WindowID: targetWin.ID, BlockID: blk.ID, CreatorName: blk.CreatorName, Payload: map[string]any{"block_id": blk.ID, "label": blkLabel}})
 	m.emit(Event{Type: "session_view_changed", SessionID: s.ID, Payload: map[string]any{"revision": view.Revision}})
 	m.persistState()
 	return view, blk, nil
@@ -1002,7 +1021,7 @@ func shellJoin(args []string) string {
 }
 
 func (m *Manager) pumpBlock(b *Block) {
-	buf := make([]byte, 16384)
+	buf := make([]byte, 32768)
 	for {
 		n, err := b.ptyHandle.Master.Read(buf)
 		if n > 0 {
@@ -1094,6 +1113,7 @@ func (m *Manager) handleStreamEvents(b *Block, events []osc.StreamEvent) {
 					CreatorName: b.CreatorName,
 					Payload:     map[string]any{"id": rec.ID, "record": rec, "reason": "report"},
 				})
+				go forwardStatusToMesh(b.SessionID, b.ID, b.Cwd, rec)
 			}
 		case osc.EventOSC7577:
 			rep, authOK, parseOK := osc.ParseAndVerifyResume(ev.Payload, b.resumeToken, now)
@@ -1251,7 +1271,7 @@ func (m *Manager) RenameSession(query, label string) (SessionView, error) {
 	s.Revision++
 	view := m.sessionViewLocked(s)
 	m.mu.Unlock()
-	m.emit(Event{Type: "session_label_changed", SessionID: s.ID, Payload: map[string]any{"label": s.Label}})
+	m.emit(Event{Type: "session_label_changed", SessionID: s.ID, Payload: map[string]any{"label": view.Label}})
 	m.persistState()
 	return view, nil
 }
@@ -1267,9 +1287,10 @@ func (m *Manager) RenameBlock(sessionQuery, blockQuery, label string) (BlockSumm
 	b.Label = strings.TrimSpace(label)
 	b.mu.Unlock()
 	s.Revision++
+	rev := s.Revision
 	sum := b.Summary()
 	m.mu.Unlock()
-	m.emit(Event{Type: "session_view_changed", SessionID: s.ID, Payload: map[string]any{"revision": s.Revision}})
+	m.emit(Event{Type: "session_view_changed", SessionID: s.ID, Payload: map[string]any{"revision": rev}})
 	m.persistState()
 	return sum, nil
 }
@@ -1285,9 +1306,10 @@ func (m *Manager) ZoomBlock(sessionQuery, blockQuery string) (BlockSummary, erro
 	b.Zoomed = !b.Zoomed
 	b.mu.Unlock()
 	s.Revision++
+	rev := s.Revision
 	sum := b.Summary()
 	m.mu.Unlock()
-	m.emit(Event{Type: "session_view_changed", SessionID: s.ID, Payload: map[string]any{"revision": s.Revision}})
+	m.emit(Event{Type: "session_view_changed", SessionID: s.ID, Payload: map[string]any{"revision": rev}})
 	return sum, nil
 }
 
@@ -1305,9 +1327,10 @@ func (m *Manager) ResizeBlock(sessionQuery, blockQuery string, ratio int) (Block
 	b.Ratio = ratio
 	b.mu.Unlock()
 	s.Revision++
+	rev := s.Revision
 	sum := b.Summary()
 	m.mu.Unlock()
-	m.emit(Event{Type: "session_view_changed", SessionID: s.ID, Payload: map[string]any{"revision": s.Revision}})
+	m.emit(Event{Type: "session_view_changed", SessionID: s.ID, Payload: map[string]any{"revision": rev}})
 	return sum, nil
 }
 
@@ -1333,10 +1356,12 @@ func (m *Manager) CloseBlock(sessionQuery, blockQuery string) error {
 			break
 		}
 	}
+	windowRemoved := false
 	if len(w.Blocks) == 0 {
 		for i, cw := range s.Windows {
 			if cw.ID == w.ID {
 				s.Windows = append(s.Windows[:i], s.Windows[i+1:]...)
+				windowRemoved = true
 				break
 			}
 		}
@@ -1352,7 +1377,7 @@ func (m *Manager) CloseBlock(sessionQuery, blockQuery string) error {
 				break
 			}
 		}
-	} else if s.ActiveWindowID == w.ID {
+	} else if windowRemoved && s.ActiveWindowID == w.ID {
 		s.ActiveWindowID = s.Windows[0].ID
 	}
 	s.Revision++
@@ -1398,6 +1423,44 @@ func (m *Manager) Inbox() []InboxItem {
 	return items
 }
 
+func (m *Manager) ClearDoneInbox() (int, []string) {
+	m.mu.RLock()
+	var clearedCount int
+	var clearedBlocks []string
+	var events []Event
+	for _, s := range m.sessions {
+		for _, w := range s.Windows {
+			for _, b := range w.Blocks {
+				b.mu.Lock()
+				removed := b.statusStore.AcknowledgeTerminal()
+				b.mu.Unlock()
+				if len(removed) > 0 {
+					clearedCount += len(removed)
+					clearedBlocks = append(clearedBlocks, b.ID)
+					events = append(events, Event{
+						Type:        "terminal.program_status_removed",
+						SessionID:   b.SessionID,
+						WindowID:    b.WindowID,
+						BlockID:     b.ID,
+						CreatorName: b.CreatorName,
+						Payload:     map[string]any{"ids": removed, "reason": "cleared_done"},
+					})
+				}
+			}
+		}
+	}
+	m.mu.RUnlock()
+
+	sort.Strings(clearedBlocks)
+	for _, ev := range events {
+		m.emit(ev)
+	}
+	if clearedBlocks == nil {
+		clearedBlocks = []string{}
+	}
+	return clearedCount, clearedBlocks
+}
+
 func (m *Manager) OpenForward(sessionID, blockID string, port int, shared bool) (PortForward, error) {
 	if port < 1 || port > 65535 {
 		return PortForward{}, fmt.Errorf("invalid port: %d", port)
@@ -1438,22 +1501,27 @@ func (m *Manager) ListForwards() []PortForward {
 
 func (m *Manager) CloseForward(idOrPort string) error {
 	m.mu.Lock()
-	defer m.mu.Unlock()
+	var closed *PortForward
 	if f, ok := m.forwards[idOrPort]; ok {
 		delete(m.forwards, idOrPort)
-		m.emit(Event{Type: "preview.closed", SessionID: f.SessionID, BlockID: f.BlockID, Payload: map[string]any{"forward_id": f.ForwardID}})
-		return nil
-	}
-	if p, err := strconv.Atoi(idOrPort); err == nil {
+		cp := f
+		closed = &cp
+	} else if p, err := strconv.Atoi(idOrPort); err == nil {
 		for k, f := range m.forwards {
 			if f.LocalPort == p {
 				delete(m.forwards, k)
-				m.emit(Event{Type: "preview.closed", SessionID: f.SessionID, BlockID: f.BlockID, Payload: map[string]any{"forward_id": f.ForwardID}})
-				return nil
+				cp := f
+				closed = &cp
+				break
 			}
 		}
 	}
-	return ErrNotFound
+	m.mu.Unlock()
+	if closed == nil {
+		return ErrNotFound
+	}
+	m.emit(Event{Type: "preview.closed", SessionID: closed.SessionID, BlockID: closed.BlockID, Payload: map[string]any{"forward_id": closed.ForwardID}})
+	return nil
 }
 
 func (m *Manager) RequestPrompt(req PromptRequest) (PromptResponse, error) {
@@ -1566,14 +1634,20 @@ func (m *Manager) RunAction(name string, args map[string]string) (string, error)
 	if strings.Contains(act.Command[0], "{{") {
 		return "", fmt.Errorf("action %q command binary cannot be templated", name)
 	}
+	keys := make([]string, 0, len(args))
+	for k := range args {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	pairs := make([]string, 0, len(keys)*2)
+	for _, k := range keys {
+		pairs = append(pairs, "{{"+k+"}}", args[k])
+	}
+	replacer := strings.NewReplacer(pairs...)
 	expanded := make([]string, len(act.Command))
 	expanded[0] = act.Command[0]
 	for i := 1; i < len(act.Command); i++ {
-		tok := act.Command[i]
-		for k, v := range args {
-			tok = strings.ReplaceAll(tok, "{{"+k+"}}", v)
-		}
-		expanded[i] = tok
+		expanded[i] = replacer.Replace(act.Command[i])
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
@@ -1613,6 +1687,37 @@ func (m *Manager) persistState() {
 	if m.cfg.StatePath == "" {
 		return
 	}
+	m.persistMu.Lock()
+	m.persistDirty = true
+	if m.persistTimer == nil {
+		m.persistTimer = time.AfterFunc(100*time.Millisecond, func() {
+			m.FlushState()
+		})
+	}
+	m.persistMu.Unlock()
+}
+
+// FlushState immediately persists any pending state changes to disk.
+func (m *Manager) FlushState() {
+	if m.cfg.StatePath == "" {
+		return
+	}
+	m.persistMu.Lock()
+	if m.persistTimer != nil {
+		m.persistTimer.Stop()
+		m.persistTimer = nil
+	}
+	if !m.persistDirty {
+		m.persistMu.Unlock()
+		return
+	}
+	m.persistDirty = false
+	m.persistMu.Unlock()
+
+	m.writeStateNow()
+}
+
+func (m *Manager) writeStateNow() {
 	m.mu.RLock()
 	st := persistedState{
 		Version: 1,
@@ -1646,7 +1751,7 @@ func (m *Manager) persistState() {
 	defer m.persistMu.Unlock()
 	dir := filepath.Dir(m.cfg.StatePath)
 	_ = os.MkdirAll(dir, 0o700)
-	data, err := json.MarshalIndent(st, "", "  ")
+	data, err := json.Marshal(st)
 	if err != nil {
 		return
 	}

@@ -65,34 +65,43 @@ export async function GET(req: NextRequest) {
 
     const count = summary.orphans.length;
     const batches = Math.ceil(count / ORPHAN_ALERT_BATCH_SIZE);
-    for (let batch = 0; batch < batches; batch += 1) {
-      const orphans = summary.orphans.slice(
-        batch * ORPHAN_ALERT_BATCH_SIZE,
-        (batch + 1) * ORPHAN_ALERT_BATCH_SIZE,
+    const BATCH_CONCURRENCY = 4;
+    for (let start = 0; start < batches; start += BATCH_CONCURRENCY) {
+      const slice = Array.from(
+        { length: Math.min(BATCH_CONCURRENCY, batches - start) },
+        (_, offset) => start + offset,
       );
-      const batchLabel = batches > 1 ? ` (batch ${batch + 1} of ${batches})` : "";
-      await reportOpsEvent({
-        source: "synthetic.hetzner-orphan-server",
-        severity: "warn",
-        title: `Hetzner hermes-deploy servers with no live row: ${count}${batchLabel}`,
-        message:
-          `detect-hetzner-orphans found ${count} hermes-deploy server(s) that no live instance or host ` +
-          `row points at. Nothing was deleted. Each one bills until it is removed: check it in the ` +
-          `Hetzner console and delete it by hand if it is not an intended server.`,
-        route: ROUTE,
-        metadata: {
-          orphan_count: count,
-          servers_scanned: summary.serversScanned,
-          batch: batch + 1,
-          batches,
-          orphans: orphans.map((orphan) => ({
-            server_id: orphan.serverId,
-            age_hours: orphan.ageHours,
-            reason: orphan.reason,
-            instance_id: orphan.instanceId,
-          })),
-        },
-      });
+      await Promise.all(
+        slice.map((batch) => {
+          const orphans = summary.orphans.slice(
+            batch * ORPHAN_ALERT_BATCH_SIZE,
+            (batch + 1) * ORPHAN_ALERT_BATCH_SIZE,
+          );
+          const batchLabel = batches > 1 ? ` (batch ${batch + 1} of ${batches})` : "";
+          return reportOpsEvent({
+            source: "synthetic.hetzner-orphan-server",
+            severity: "warn",
+            title: `Hetzner hermes-deploy servers with no live row: ${count}${batchLabel}`,
+            message:
+              `detect-hetzner-orphans found ${count} hermes-deploy server(s) that no live instance or host ` +
+              `row points at. Nothing was deleted. Each one bills until it is removed: check it in the ` +
+              `Hetzner console and delete it by hand if it is not an intended server.`,
+            route: ROUTE,
+            metadata: {
+              orphan_count: count,
+              servers_scanned: summary.serversScanned,
+              batch: batch + 1,
+              batches,
+              orphans: orphans.map((orphan) => ({
+                server_id: orphan.serverId,
+                age_hours: orphan.ageHours,
+                reason: orphan.reason,
+                instance_id: orphan.instanceId,
+              })),
+            },
+          });
+        }),
+      );
     }
 
     return apiSuccess(summary);

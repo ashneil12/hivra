@@ -273,6 +273,23 @@ export class ProgramStatusStore {
   }
 }
 
+export function areTabProgramSummariesEqual(
+  a: TabProgramStatusSummary | null,
+  b: TabProgramStatusSummary | null
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.state === b.state &&
+    a.kind === b.kind &&
+    a.app === b.app &&
+    a.title === b.title &&
+    a.msg === b.msg &&
+    a.progress === b.progress &&
+    a.recordId === b.recordId
+  );
+}
+
 export type TerminalOscEvent =
   | { type: "osc7501"; parsed: ParsedOsc7501 }
   | { type: "prompt" }
@@ -289,13 +306,18 @@ export class TerminalOscScanner {
   feed(chunk: string, now: Date = new Date()): TerminalOscEvent[] {
     const events: TerminalOscEvent[] = [];
     for (let i = 0; i < chunk.length; i++) {
+      if (this.state === "normal") {
+        const nextEsc = chunk.indexOf("\x1b", i);
+        if (nextEsc < 0) {
+          return events;
+        }
+        i = nextEsc;
+        this.state = "esc";
+        continue;
+      }
       const ch = chunk[i];
       const code = chunk.charCodeAt(i);
-      if (this.state === "normal") {
-        if (code === 0x1b) {
-          this.state = "esc";
-        }
-      } else if (this.state === "esc") {
+      if (this.state === "esc") {
         if (ch === "]") {
           this.buf = "";
           this.overflow = false;

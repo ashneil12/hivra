@@ -1125,5 +1125,70 @@ describe("runDormantReclaimSweep", () => {
         }
       }
     );
+
+    it("processes distinct hosts in parallel, caps per-host concurrency at 2, and isolates per-instance errors", async () => {
+      process.env.HERMES_DORMANT_RECLAIM_ENABLED = "true";
+      process.env.HERMES_DORMANT_RECLAIM_COMMIT = "true";
+      process.env.HERMES_DORMANT_ARCHIVE_DIR = "/var/lib/vz/dump/hermes-dormant";
+
+      (getProxmoxInfrastructure as jest.Mock).mockImplementation(
+        (config: { infrastructure?: unknown } | null) => config?.infrastructure ?? null
+      );
+      const specs = [
+        { id: "inst_h1_1", node: "fixturenode1", vmid: 701 },
+        { id: "inst_h1_2", node: "fixturenode1", vmid: 702 },
+        { id: "inst_h1_3", node: "fixturenode1", vmid: 703 },
+        { id: "inst_h2_1", node: "fixturenode2", vmid: 704 },
+        { id: "inst_h3_1", node: "fixturenode3", vmid: 705 },
+      ];
+      const rows: Row[] = specs.map((s, idx) => ({
+        ...dormantRow,
+        id: s.id,
+        user_id: `user_${idx}`,
+        subdomain: s.id,
+        proxmox_node: s.node,
+        proxmox_vmid: s.vmid,
+        config: {
+          infrastructure: {
+            provider: "proxmox",
+            node: s.node,
+            vmid: s.vmid,
+          },
+        },
+        last_lifecycle_transition_at: `2026-04-0${idx + 1}T00:00:00.000Z`,
+        updated_at: `2026-04-0${idx + 1}T00:00:00.000Z`,
+      }));
+      installTable(rows, []);
+
+      const activeByHost = new Map<string, number>();
+      const peakByHost = new Map<string, number>();
+      let activeGlobal = 0;
+      let peakGlobal = 0;
+
+      (archiveProxmoxDormantInstance as jest.Mock).mockImplementation(
+        async (infra: { node?: string }, opts: { instanceId: string }) => {
+          const host = infra.node ?? "unknown";
+          activeGlobal += 1;
+          peakGlobal = Math.max(peakGlobal, activeGlobal);
+          const cur = (activeByHost.get(host) ?? 0) + 1;
+          activeByHost.set(host, cur);
+          peakByHost.set(host, Math.max(peakByHost.get(host) ?? 0, cur));
+          await new Promise((r) => setTimeout(r, 20));
+          activeByHost.set(host, (activeByHost.get(host) ?? 1) - 1);
+          activeGlobal -= 1;
+          if (opts.instanceId === "inst_h1_2") {
+            throw new Error("simulated archive ssh failure");
+          }
+          return archiveOk();
+        }
+      );
+
+      const summary = await runDormantReclaimSweep({ now: NOW });
+
+      expect(summary.reclaimed).toBe(4);
+      expect(summary.failed).toBe(1);
+      expect(peakGlobal).toBeGreaterThanOrEqual(3);
+      expect(peakByHost.get("fixturenode1")).toBeLessThanOrEqual(2);
+    });
   });
 });

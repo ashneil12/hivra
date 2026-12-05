@@ -1,18 +1,11 @@
 "use client";
 
 import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "@/components/ui/NavigationLink";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@clerk/nextjs";
-import {
-  AlertTriangle,
-  ArrowLeft,
-  ArrowRight,
-  Check,
-  Cloud,
-  Droplet,
-  Server,
-} from "lucide-react";
+import { AlertTriangle, ArrowLeft, ArrowRight, Check, Cloud, Droplet, Server } from "lucide-react";
 import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
 import { useHitstopPress } from "@/components/ui/tactile";
 import { LaunchedScreen, SentAgo } from "./LaunchedScreen";
@@ -30,7 +23,7 @@ import { useHermesWorkspaceReadiness } from "@/components/dashboard/welcome/useH
 import { useAgentRunningReadiness } from "@/components/dashboard/welcome/useAgentRunningReadiness";
 import { useTokenGeoAccess } from "@/hooks/useTokenGeoAccess";
 import { useOncePerKey } from "@/hooks/primitives";
-import { ManagedVeniceDepositModal } from "@/components/billing/ManagedVeniceDepositModal";
+const ManagedVeniceDepositModal = dynamic(() => import("@/components/billing/ManagedVeniceDepositModal").then((m) => m.ManagedVeniceDepositModal), { ssr: false });
 import type { DeploymentTargetDto, DigitalOceanDeploymentTargetDto } from "@/lib/infrastructure/contracts";
 import { formatDigitalOceanBalance, listManagedSessions } from "@/lib/hivra/managed-session-client";
 import { useDigitalOceanBalance } from "@/components/infrastructure/useDigitalOceanBalance";
@@ -44,11 +37,11 @@ import {
   digitalOceanTargetRuns,
 } from "@/lib/launch/digitalocean-launch";
 import { DigitalOceanLaunchPlan, digitalOceanBalanceProblem } from "./DigitalOceanLaunchPlan";
-import { LaunchCapacitySheet } from "./LaunchCapacitySheet";
+const LaunchCapacitySheet = dynamic(() => import("./LaunchCapacitySheet").then((m) => m.LaunchCapacitySheet), { ssr: false });
 import { AttachEntryLink } from "./AttachEntryLink";
 import { fetchCatalogOrder } from "./catalog-claims-client";
 import { LaunchCatalogPage, LaunchCatalogToolbar } from "./LaunchCatalog";
-import { GitHubDeployPanel } from "./GitHubDeployPanel";
+const GitHubDeployPanel = dynamic(() => import("./GitHubDeployPanel").then((m) => m.GitHubDeployPanel), { ssr: false });
 import { CLAUDE_SANDBOX_TILE, COMPUTER_TILES, offeredAgentTiles, type ChooseTile } from "./launch-tiles";
 import catalogStyles from "./LaunchCatalog.module.css";
 import { agentLaunchWatchRow } from "@/lib/agent-computers/agent-surfaces";
@@ -64,13 +57,15 @@ import {
 import { requestManagedVeniceSummary } from "@/lib/billing/managed-venice-client";
 import { buildInfrastructureSetupHref, isPortableAgentLaunchId, parsePortableLaunchResourceId } from "@/lib/hivra/launch-navigation";
 import { FIRST_RUN_AGENTS, type FirstRunAgent } from "@/lib/hivra/first-run-agents";
-import { getCatalogAppManifest, isCatalogAppLaunchable } from "@/lib/hivra/catalog-manifests";
+import { isCatalogAppId } from "@/lib/hivra/catalog-manifests/ids";
+import { isClientCatalogAppLaunchable } from "@/lib/hivra/catalog-manifests/client-index";
 import {
   describeGitHubRuntimeImages,
   isGithubDeployEnabled,
   parseGitHubRepoUrl,
 } from "@/lib/hivra/github-deploy";
 import { isLocalAuthMode } from "@/lib/self-host/config";
+import { resourceInventory } from "@/lib/workspace/resource-inventory";
 import {
   HERMES_NAME_MAX_LENGTH,
   isLaunchProfileId,
@@ -1035,8 +1030,8 @@ export function LaunchJourney(
     // Read directly: this effect only ever runs on the client.
     const linkedProfile = linkedTemplate?.profileId
       ?? (requestedProfileId === "omarchy" && !preparedCanaryAvailable ? null : requestedProfileId);
-    const linkedManifest = getCatalogAppManifest(linkedProfile);
-    const requestedProfile = linkedManifest && !isCatalogAppLaunchable(linkedManifest, catalogCertifier && !selfHosted)
+    const isLinkedCatalogApp = isCatalogAppId(linkedProfile);
+    const requestedProfile = isLinkedCatalogApp && !isClientCatalogAppLaunchable(linkedProfile, catalogCertifier && !selfHosted)
       ? null : linkedProfile === "hermes" || linkedProfile === "hermes-computer" ? hermesProfile : linkedProfile;
     const freshFromIntent = (): LaunchDraft => {
       const next = createLaunchDraft();
@@ -1136,14 +1131,10 @@ export function LaunchJourney(
 
   useEffect(() => {
     let active = true;
-    // Hermes agents live in their own list; their names count too, so a new
-    // "Hermes 1" is never a second one.
-    const hermesNames = fetch("/api/instances?summary=true", { cache: "no-store", credentials: "same-origin" })
-      .then(response => response.json())
-      .then((body: { data?: unknown }) => Array.isArray(body?.data)
-        ? body.data.map(row => (row as { name?: unknown })?.name).filter((name): name is string => typeof name === "string")
-        : [])
-      .catch(() => [] as string[]);
+    const hermesNames = resourceInventory.load("hermes").then(() => {
+      const data = (resourceInventory.getSnapshot().hermes.body as { data?: unknown } | undefined)?.data;
+      return Array.isArray(data) ? data.map(r => (r as { name?: unknown })?.name).filter((n): n is string => typeof n === "string") : [];
+    });
     void Promise.all([listAgentsResult(), hermesNames]).then(([{ agents }, hermes]) => {
       if (active) setExistingNames([...agents.map(agent => agent.name).filter((name): name is string => typeof name === "string"), ...hermes]);
     });

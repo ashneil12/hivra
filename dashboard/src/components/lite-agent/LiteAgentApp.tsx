@@ -5,9 +5,9 @@ import {
   ArrowUp,
   Bell,
   Brain,
+  ChevronDown,
   Clock,
   Cpu,
-  FileText,
   ImagePlus,
   KeyRound,
   Layers,
@@ -23,6 +23,7 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 
+import { usePolling } from "@/hooks/primitives";
 import { useWindowEvent } from "@/hooks/primitives/useDomEvent";
 import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
 import {
@@ -30,10 +31,8 @@ import {
   useComposioConnectedApps,
   useComposioKey,
 } from "@/lib/composio/use-composio-connect";
-import { splitIntoBubbles } from "@/lib/lite-agents/bubbles";
 import {
   attachmentPayloadSize,
-  formatBytes,
   MAX_ATTACHMENTS_PER_MESSAGE,
   MAX_TOTAL_ATTACHMENTS_CHARS,
   prepareChatAttachment,
@@ -48,16 +47,21 @@ import { LiteAgentOnboarding } from "./LiteAgentOnboarding";
 import {
   ActiveTasksBanner,
   AllowanceLine,
+  BubbleGroup,
   FirstWinCard,
-  mergePolledMessages,
-  MessageActionsBlock,
   PendingAttachmentsStrip,
   TypingBubble,
 } from "./LiteAgentMessageActions";
 import { LiteAgentRail } from "./LiteAgentRail";
-import { LiteAgentSettingsDrawer } from "./LiteAgentSettingsDrawer";
+import dynamic from "next/dynamic";
+const LiteAgentSettingsDrawer = dynamic(() => import("./LiteAgentSettingsDrawer").then((m) => m.LiteAgentSettingsDrawer), { ssr: false });
 import { LiteAgentVoiceCallModal, useVoiceCallController } from "./LiteAgentVoiceCallModal";
-import { LiteBubbleMarkdown } from "./LiteBubbleMarkdown";
+import {
+  useHideMobileBottomNavWhileOpen,
+  useMobileRailAutoCollapse,
+  useSwipeGesture,
+  useTranscriptAutoScroll,
+} from "./useLiteAgentMobile";
 import {
   isSpeechRecognitionSupported,
   startSpeechRecognition,
@@ -66,7 +70,6 @@ import {
 import {
   avatarInitial,
   computeMessageRunMeta,
-  isStructuredBubble,
   loadAgentVisualPrefs,
   loadRailPreference,
   resolveBubbleAccent,
@@ -74,173 +77,25 @@ import {
   saveRailPreference,
   type LiteAgentVisualPrefs,
 } from "./bubble-theme";
+import { useLiteAgentTasks } from "./useLiteAgentTasks";
+import { useLiteAgentWatches } from "./useLiteAgentWatches";
 import {
   STARTER_PROMPTS,
   liteApi,
   type Agent,
   type Allowance,
-  type BackgroundTask,
   type DrawerTab,
   type EnsureSandboxResponse,
   type Me,
   type Message,
   type MessageAttachment,
-  type ScheduleItem,
 } from "./types";
 import styles from "./LiteAgentApp.module.css";
-
-function BubbleGroup({
-  message,
-  agentName,
-  followsSameRole,
-  followedBySameRole,
-  showSender,
-  instantReplies,
-  isLatestAssistant,
-  sending,
-  composioHasKey,
-  connectedAppSlugs,
-  launchingAppSlug,
-  connectedChannels,
-  onQuickReply,
-  onConnectApp,
-  onConnectChannel,
-  onBubbleRevealed,
-  onOpenImage,
-}: {
-  message: Message;
-  agentName: string;
-  followsSameRole: boolean;
-  followedBySameRole: boolean;
-  showSender: boolean;
-  instantReplies: boolean;
-  isLatestAssistant?: boolean;
-  sending?: boolean;
-  composioHasKey?: boolean;
-  connectedAppSlugs?: ReadonlySet<string>;
-  launchingAppSlug?: string | null;
-  connectedChannels?: { telegram: boolean; whatsapp: boolean; discord: boolean };
-  onQuickReply?: (text: string) => void;
-  onConnectApp?: (slug: string, label: string) => void;
-  onConnectChannel?: (channel: "telegram" | "whatsapp" | "discord" | "push") => void;
-  onBubbleRevealed?: () => void;
-  onOpenImage?: (img: { name: string; dataUrl: string }) => void;
-}) {
-  const allBubbles = useMemo(
-    () =>
-      message.role === "assistant"
-        ? message.bubbles && message.bubbles.length > 0
-          ? message.bubbles
-          : splitIntoBubbles(message.content)
-        : [message.content],
-    [message.role, message.bubbles, message.content],
-  );
-
-  const shouldStagger = Boolean(
-    !instantReplies &&
-      message.animate &&
-      message.role === "assistant" &&
-      allBubbles.length > 1 &&
-      !allBubbles.some((b) => isStructuredBubble(b)),
-  );
-
-  const [visibleCount, setVisibleCount] = useState(shouldStagger ? 1 : allBubbles.length);
-
-  useEffect(() => {
-    if (!shouldStagger || visibleCount >= allBubbles.length) return;
-    const nextText = allBubbles[visibleCount] ?? "";
-    const delay = Math.min(520, Math.max(240, nextText.length * 5));
-    const timer = window.setTimeout(() => {
-      setVisibleCount((c) => Math.min(allBubbles.length, c + 1));
-      onBubbleRevealed?.();
-    }, delay);
-    return () => window.clearTimeout(timer);
-  }, [shouldStagger, visibleCount, allBubbles, onBubbleRevealed]);
-
-  const effectiveCount = shouldStagger ? Math.min(visibleCount, allBubbles.length) : allBubbles.length;
-  const shown = allBubbles.slice(0, effectiveCount);
-  const stillTyping = effectiveCount < allBubbles.length;
-  const attachments = message.role === "user" ? message.attachments ?? [] : [];
-
-  return (
-    <div className={styles.turn} data-role={message.role} data-tight={followsSameRole ? "true" : "false"}>
-      {showSender && <small className={styles.sender}>{agentName}</small>}
-      {shown.map((bubble, idx) => {
-        const isLastShown = idx === shown.length - 1;
-        const showTail = isLastShown && !stillTyping && !followedBySameRole;
-        const wide = message.role === "assistant" && isStructuredBubble(bubble);
-        const showAttachments = idx === 0 && attachments.length > 0;
-        return (
-          <article
-            key={`${message.id}-${idx}`}
-            className={styles.bubble}
-            data-role={message.role}
-            data-tail={showTail ? "true" : "false"}
-            data-wide={wide ? "true" : "false"}
-            data-enter={message.animate ? "true" : "false"}
-          >
-            <div className={styles.bubbleContent}>
-              {showAttachments && (
-                <div className={styles.bubbleAttachments}>
-                  {attachments.map((att, attIdx) =>
-                    att.kind === "image" ? (
-                      <button
-                        key={`${att.name}-${attIdx}`}
-                        type="button"
-                        className={styles.bubbleImgBtn}
-                        onClick={() => onOpenImage?.({ name: att.name, dataUrl: att.dataUrl })}
-                        aria-label={`View ${att.name}`}
-                      >
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img src={att.dataUrl} alt={att.name} className={styles.bubbleImgThumb} />
-                      </button>
-                    ) : (
-                      <span key={`${att.name}-${attIdx}`} className={styles.bubbleFileChip}>
-                        <FileText size={13} aria-hidden="true" />
-                        <span className={styles.bubbleFileName}>{att.name}</span>
-                        {att.sizeBytes ? (
-                          <span className={styles.bubbleFileSize}>{formatBytes(att.sizeBytes)}</span>
-                        ) : null}
-                      </span>
-                    ),
-                  )}
-                </div>
-              )}
-              {message.role === "assistant" ? (
-                <LiteBubbleMarkdown text={bubble} />
-              ) : bubble.trim() ? (
-                <span className={styles.bubbleUserText}>{bubble}</span>
-              ) : null}
-            </div>
-          </article>
-        );
-      })}
-      {stillTyping && <TypingBubble agentName={agentName} />}
-      {!stillTyping && message.role === "assistant" && message.actions && message.actions.length > 0 && (
-        <MessageActionsBlock
-          actions={message.actions}
-          isLatestAssistant={isLatestAssistant}
-          sending={sending}
-          composioHasKey={composioHasKey}
-          connectedAppSlugs={connectedAppSlugs}
-          launchingAppSlug={launchingAppSlug}
-          connectedChannels={connectedChannels}
-          onQuickReply={onQuickReply}
-          onConnectApp={onConnectApp}
-          onConnectChannel={onConnectChannel}
-        />
-      )}
-    </div>
-  );
-}
 
 export function LiteAgentApp({ explicitInference = false }: { explicitInference?: boolean }) {
   const [me, setMe] = useState<Me | null>(null);
   const [agent, setAgent] = useState<Agent | null>(null);
   const [allowance, setAllowance] = useState<Allowance | null>(null);
-  const [tasks, setTasks] = useState<BackgroundTask[]>([]);
-  const [schedules, setSchedules] = useState<ScheduleItem[]>([]);
-  const [scheduleUsage, setScheduleUsage] = useState({ usedToday: 0, dailyLimit: 3 });
   const [creating, setCreating] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [drawerTab, setDrawerTab] = useState<DrawerTab | null>(null);
@@ -266,7 +121,6 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
   });
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
-  const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
   const [prefs, setPrefs] = useState<LiteAgentVisualPrefs>({ accent: "blue", instantReplies: false });
 
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
@@ -274,6 +128,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [computeModalOpen, setComputeModalOpen] = useState(false);
   const [spinningSandbox, setSpinningSandbox] = useState(false);
+  const [startingComputerIds, setStartingComputerIds] = useState<ReadonlySet<string>>(() => new Set());
   const [sandboxStatus, setSandboxStatus] = useState<{ tone: "ok" | "error" | "info"; text: string } | null>(null);
   const [limitModalOpen, setLimitModalOpen] = useState(false);
   const [lightboxImage, setLightboxImage] = useState<{ name: string; dataUrl: string } | null>(null);
@@ -289,11 +144,21 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
   const selectSeqRef = useRef(0);
   const mountedRef = useRef(true);
   const activeContextRef = useRef<{ agentId: string | null; sessionId: string | null }>({ agentId: null, sessionId: null });
+  const watchState = useLiteAgentWatches({ mountedRef, activeContextRef, localNewSessionsRef, setMessages, setChatError });
+  const { loadAll: loadCheckins, resetAll: resetCheckins, syncEntitlementTier } = watchState;
   const composerEpochRef = useRef(0);
   const draftRef = useRef("");
   const pendingAttachmentsRef = useRef<MessageAttachment[]>([]);
-  const endRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const {
+    setTranscriptNode,
+    setThreadNode,
+    showJumpToBottom,
+    handleTranscriptScroll,
+    handleUserScrollIntent,
+    scrollToEnd,
+  } = useTranscriptAutoScroll(textareaRef);
+  const isRailOverlayMode = useMobileRailAutoCollapse(() => setRailCollapsed(true));
   const imageInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const headerMenuRef = useRef<HTMLElement>(null);
@@ -304,6 +169,24 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
   const voiceOpenRef = useRef(false);
 
   const agentId = agent?.id ?? null;
+  const {
+    tasks,
+    cuaGrants,
+    busyTaskId,
+    busyGrantTargetId,
+    resetTasks,
+    applyTaskSnapshot,
+    fetchTasksForAgent,
+    actOnTask,
+    revokeCuaGrant,
+  } = useLiteAgentTasks({
+    agentId,
+    mountedRef,
+    activeContextRef,
+    localNewSessionsRef,
+    onSyncMessages: setMessages,
+    onError: setChatError,
+  });
 
   useEffect(() => {
     mountedRef.current = true;
@@ -327,9 +210,9 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
     pendingAttachmentsRef.current = pendingAttachments;
   }, [pendingAttachments]);
 
-  const scrollToEnd = useCallback(() => {
-    endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, []);
+  const scrollToEndIfPinned = useCallback(() => {
+    scrollToEnd();
+  }, [scrollToEnd]);
 
   const syncAgentSummary = useCallback((updated: Agent) => {
     if (!activeContextRef.current.agentId || updated.id === activeContextRef.current.agentId) {
@@ -347,16 +230,6 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
           }
         : prev,
     );
-  }, []);
-
-  const loadSchedules = useCallback(async (id: string) => {
-    try {
-      const data = await liteApi<{ schedules: ScheduleItem[]; usedToday: number; dailyLimit: number }>("GET", `/agents/${id}/schedules`);
-      setSchedules(data.schedules);
-      setScheduleUsage({ usedToday: data.usedToday, dailyLimit: data.dailyLimit });
-    } catch {
-      setSchedules([]);
-    }
   }, []);
 
   const selectAgent = useCallback(
@@ -379,6 +252,8 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
           setDraft("");
           setPendingAttachments([]);
           setInference("");
+          resetTasks();
+          resetCheckins();
         }
         const nextSessionId = full.sessions[0]?.id ?? null;
         activeContextRef.current = { agentId: full.id, sessionId: nextSessionId };
@@ -388,17 +263,19 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
         setPrefs(loadAgentVisualPrefs(full.id));
         setCreating(false);
         const [taskResult] = await Promise.all([
-          liteApi<{ tasks: BackgroundTask[] }>("GET", `/agents/${id}/tasks`).catch(() => ({ tasks: [] as BackgroundTask[] })),
-          loadSchedules(id),
+          fetchTasksForAgent(id),
+          loadCheckins(id),
         ]);
         if (seq !== selectSeqRef.current) return;
-        setTasks(taskResult.tasks);
+        if (taskResult) {
+          applyTaskSnapshot(taskResult.tasks, taskResult.cuaGrants, { checkTransitions: false, targetAgentId: id });
+        }
       } catch (e) {
         if (seq !== selectSeqRef.current) return;
         setChatError((e as Error).message);
       }
     },
-    [loadSchedules],
+    [applyTaskSnapshot, fetchTasksForAgent, loadCheckins, resetCheckins, resetTasks],
   );
 
   const load = useCallback(
@@ -408,6 +285,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
         const data = await liteApi<Me>("GET", "/me");
         setMe(data);
         setAllowance(data.allowance);
+        syncEntitlementTier(data.entitlement);
         const target = (preferredAgentId && data.agents.find((a) => a.id === preferredAgentId)) || data.agents[0];
         if (target) {
           await selectAgent(target.id);
@@ -415,14 +293,14 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
           setAgent(null);
           setSessionId(null);
           setMessages([]);
-          setTasks([]);
-          setSchedules([]);
+          resetTasks();
+          resetCheckins();
         }
       } catch (e) {
         setLoadError((e as Error).message);
       }
     },
-    [selectAgent],
+    [resetCheckins, resetTasks, selectAgent, syncEntitlementTier],
   );
 
   useEffect(() => {
@@ -444,7 +322,10 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
     setLoadingMessages(true);
     liteApi<{ messages: Message[] }>("GET", `/agents/${agentId}/sessions/${sessionId}`)
       .then(({ messages: list }) => {
-        if (!cancelled) setMessages(list);
+        if (!cancelled) {
+          setMessages(list);
+          scrollToEnd({ force: true, instant: true });
+        }
       })
       .catch((e) => {
         if (!cancelled) setChatError((e as Error).message);
@@ -455,11 +336,15 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
     return () => {
       cancelled = true;
     };
-  }, [agentId, sessionId, sessionFetchTick]);
+  }, [agentId, sessionId, sessionFetchTick, scrollToEnd]);
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [messages, sending]);
+    scrollToEnd();
+  }, [messages, sending, scrollToEnd]);
+
+  useEffect(() => {
+    scrollToEnd({ force: true, instant: true });
+  }, [sessionId, scrollToEnd]);
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -536,51 +421,6 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
     [],
   );
 
-  const actOnTask = useCallback(
-    async (taskId: string, action: "approve" | "deny" | "cancel") => {
-      if (!agentId || busyTaskId) return;
-      setBusyTaskId(taskId);
-      setChatError(null);
-      try {
-        if (action === "cancel") {
-          await liteApi("POST", `/agents/${agentId}/tasks/${taskId}/cancel`, {});
-        } else {
-          await liteApi("POST", `/agents/${agentId}/tasks/${taskId}/approve`, { approved: action === "approve" });
-        }
-        const { tasks: list } = await liteApi<{ tasks: BackgroundTask[] }>("GET", `/agents/${agentId}/tasks`);
-        if (activeContextRef.current.agentId === agentId) {
-          setTasks(list);
-          const updated = list.find((t) => t.id === taskId);
-          const currentSession = activeContextRef.current.sessionId;
-          if (
-            updated &&
-            updated.sessionId === currentSession &&
-            (updated.status === "completed" || updated.status === "failed") &&
-            currentSession
-          ) {
-            localNewSessionsRef.current.delete(currentSession);
-            void liteApi<{ messages: Message[] }>("GET", `/agents/${agentId}/sessions/${currentSession}`)
-              .then(({ messages: msgs }) => {
-                if (
-                  mountedRef.current &&
-                  activeContextRef.current.agentId === agentId &&
-                  activeContextRef.current.sessionId === currentSession
-                ) {
-                  setMessages((prev) => mergePolledMessages(prev, msgs));
-                }
-              })
-              .catch(() => {});
-          }
-        }
-      } catch (e) {
-        setChatError((e as Error).message);
-      } finally {
-        setBusyTaskId(null);
-      }
-    },
-    [agentId, busyTaskId],
-  );
-
   const handleSpinSandbox = useCallback(async (): Promise<EnsureSandboxResponse | null> => {
     if (!agent || spinningSandbox) return null;
     setSpinningSandbox(true);
@@ -615,8 +455,16 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
     }
   }, [agent, spinningSandbox, refreshAgent]);
 
+  const startingComputersRef = useRef<Set<string>>(new Set());
+
   const handleStartCloudComputer = useCallback(
-    async (computerId: string, computerName: string) => {
+    async (computerId: string, computerName: string): Promise<{ ok: boolean; message: string }> => {
+      if (startingComputersRef.current.has(computerId)) {
+        return { ok: true, message: `${computerName} is already starting…` };
+      }
+      const startAgentId = activeContextRef.current.agentId;
+      startingComputersRef.current.add(computerId);
+      setStartingComputerIds(new Set(startingComputersRef.current));
       setSandboxStatus({ tone: "info", text: `Starting ${computerName}…` });
       try {
         const res = await fetch(`/api/hivra/agents/${encodeURIComponent(computerId)}/action`, {
@@ -626,23 +474,27 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
           cache: "no-store",
         });
         const data = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+        const stillSameAgent = activeContextRef.current.agentId === startAgentId;
         if (!res.ok) {
-          setSandboxStatus({
-            tone: "error",
-            text: data.error || data.message || `Could not start ${computerName}.`,
-          });
-          return;
+          const message = data.error || data.message || `Could not start ${computerName}.`;
+          if (stillSameAgent) setSandboxStatus({ tone: "error", text: message });
+          return { ok: false, message };
         }
-        setSandboxStatus({
-          tone: "ok",
-          text: `${computerName} is starting up — it usually takes 20–40 seconds to come online.`,
-        });
+        const message = `${computerName} is starting up — it usually takes 20–40 seconds to come online.`;
+        if (stillSameAgent) setSandboxStatus({ tone: "ok", text: message });
         await refreshAgent().catch(() => {});
+        return { ok: true, message };
       } catch (e) {
-        setSandboxStatus({
-          tone: "error",
-          text: (e as Error).message || `Could not reach Hivra to start ${computerName}.`,
-        });
+        const message = (e as Error).message || `Could not reach Hivra to start ${computerName}.`;
+        if (activeContextRef.current.agentId === startAgentId) {
+          setSandboxStatus({ tone: "error", text: message });
+        }
+        return { ok: false, message };
+      } finally {
+        startingComputersRef.current.delete(computerId);
+        if (mountedRef.current) {
+          setStartingComputerIds(new Set(startingComputersRef.current));
+        }
       }
     },
     [refreshAgent],
@@ -687,55 +539,6 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
       setRailCollapsed(true);
     }
   }, []);
-
-  const runningTaskKey = tasks
-    .filter((t) => t.status === "queued" || t.status === "running")
-    .map((t) => t.id)
-    .sort()
-    .join(",");
-
-  useEffect(() => {
-    if (!agentId || !runningTaskKey) return;
-    let pollStopped = false;
-    const runningIds = new Set(runningTaskKey.split(","));
-    const timer = window.setInterval(() => {
-      void liteApi<{ tasks: BackgroundTask[] }>("GET", `/agents/${agentId}/tasks`)
-        .then(({ tasks: next }) => {
-          if (pollStopped || !mountedRef.current || activeContextRef.current.agentId !== agentId) return;
-          setTasks(next);
-          const currentSession = activeContextRef.current.sessionId;
-          const finishedOnSession = Boolean(
-            currentSession &&
-              next.some(
-                (t) =>
-                  runningIds.has(t.id) &&
-                  t.sessionId === currentSession &&
-                  (t.status === "completed" || t.status === "failed"),
-              ),
-          );
-          if (finishedOnSession && currentSession) {
-            localNewSessionsRef.current.delete(currentSession);
-            void liteApi<{ messages: Message[] }>("GET", `/agents/${agentId}/sessions/${currentSession}`)
-              .then(({ messages: list }) => {
-                if (
-                  !mountedRef.current ||
-                  activeContextRef.current.agentId !== agentId ||
-                  activeContextRef.current.sessionId !== currentSession
-                ) {
-                  return;
-                }
-                setMessages((prev) => mergePolledMessages(prev, list));
-              })
-              .catch(() => {});
-          }
-        })
-        .catch(() => {});
-    }, 1500);
-    return () => {
-      pollStopped = true;
-      window.clearInterval(timer);
-    };
-  }, [agentId, runningTaskKey]);
 
   const addFilesToComposer = useCallback(async (files: FileList | File[]) => {
     if (explicitInference) return;
@@ -958,6 +761,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
           createdAt: nowIso,
         },
       ]);
+      scrollToEnd({ force: true });
       setDraft("");
       if (!overrideAttachments) setPendingAttachments([]);
       const path = managed ? "managed-messages" : explicitInference ? "own-key-messages" : "messages";
@@ -984,6 +788,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
       const stillOnSession =
         activeContextRef.current.agentId === startAgentId && activeContextRef.current.sessionId === target;
       if (stillOnSession) {
+        localNewSessionsRef.current.delete(target);
         setMessages((list) => {
           const updated = list.map((m) => (m.id === pendingId ? { ...m, id: `sent-${Date.now()}` } : m));
           if (updated.some((m) => String(m.id) === String(result.reply.id))) {
@@ -994,9 +799,15 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
       }
       if (activeContextRef.current.agentId === startAgentId) {
         await refreshAgent();
-        const nextTasksRes = await liteApi<{ tasks: BackgroundTask[] }>("GET", `/agents/${startAgentId}/tasks`).catch(() => null);
+        const [nextTasksRes] = await Promise.all([
+          fetchTasksForAgent(startAgentId),
+          loadCheckins(startAgentId),
+        ]);
         if (nextTasksRes && activeContextRef.current.agentId === startAgentId) {
-          setTasks(nextTasksRes.tasks);
+          applyTaskSnapshot(nextTasksRes.tasks, nextTasksRes.cuaGrants, {
+            checkTransitions: true,
+            targetAgentId: startAgentId,
+          });
         }
       }
       return result.reply;
@@ -1038,6 +849,49 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
     onOpenChange: (isOpen) => {
       voiceOpenRef.current = isOpen;
     },
+  });
+
+  const hasStartingCloudComputer = Boolean(
+    agent?.compute?.targets?.some(
+      (t) =>
+        t.kind === "cloud_computer" &&
+        !t.online &&
+        (t.status === "provisioning" || t.status === "starting"),
+    ),
+  );
+  usePolling(
+    async () => {
+      await refreshAgent().catch(() => {});
+    },
+    {
+      intervalMs: 4000,
+      enabled: Boolean(agentId && hasStartingCloudComputer),
+      immediate: false,
+      pauseWhenHidden: true,
+    },
+  );
+
+  const anyModalOrDrawerOpen =
+    deleteModalOpen ||
+    computeModalOpen ||
+    limitModalOpen ||
+    Boolean(lightboxImage) ||
+    voiceCall.open ||
+    drawerTab !== null;
+  useHideMobileBottomNavWhileOpen(anyModalOrDrawerOpen);
+
+  const edgeOpenRailSwipe = useSwipeGesture({
+    enabled: isRailOverlayMode && railCollapsed && !anyModalOrDrawerOpen,
+    direction: "right",
+    edgeMaxX: 44,
+    minDistance: 52,
+    onTrigger: () => setRailCollapsed(false),
+  });
+  const closeRailSwipe = useSwipeGesture({
+    enabled: isRailOverlayMode && !railCollapsed,
+    direction: "left",
+    minDistance: 52,
+    onTrigger: () => setRailCollapsed(true),
   });
 
   const runMeta = useMemo(() => computeMessageRunMeta(messages, sending), [messages, sending]);
@@ -1090,8 +944,8 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
           setMessages([]);
           setDraft("");
           setPendingAttachments([]);
-          setTasks([]);
-          setSchedules([]);
+          resetTasks();
+          resetCheckins();
           setAgent(created);
           setSessionId(firstSessionId);
           setSessionFetchTick((t) => t + 1);
@@ -1105,7 +959,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
           void liteApi<{ agent: Agent }>("GET", `/agents/${created.id}`)
             .then(({ agent: enriched }) => syncAgentSummary(enriched))
             .catch(() => {});
-          void loadSchedules(created.id);
+          void loadCheckins(created.id);
         }}
       />
     );
@@ -1113,7 +967,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
 
   const accentSpec = resolveBubbleAccent(prefs.accent);
   const activeTasks = tasks.filter((t) => t.status === "queued" || t.status === "running" || t.status === "awaiting_approval");
-  const enabledSchedulesCount = schedules.filter((s) => s.enabled).length;
+  const enabledSchedulesCount = watchState.enabledCount;
   const connectedChannels = [
     agent.channels?.telegramConnected && "Telegram",
     agent.channels?.whatsappConnected && "WhatsApp",
@@ -1182,6 +1036,10 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
           className={styles.railScrim}
           aria-label="Close sidebar"
           onClick={toggleRail}
+          onTouchStart={closeRailSwipe.onTouchStart}
+          onTouchMove={closeRailSwipe.onTouchMove}
+          onTouchEnd={closeRailSwipe.onTouchEnd}
+          onTouchCancel={closeRailSwipe.onTouchCancel}
         />
       )}
 
@@ -1217,9 +1075,19 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
         onOpenDrawer={openDrawer}
         onToggleDrawer={toggleDrawer}
         onOpenComputeModal={openComputeModal}
+        onTouchStart={closeRailSwipe.onTouchStart}
+        onTouchMove={closeRailSwipe.onTouchMove}
+        onTouchEnd={closeRailSwipe.onTouchEnd}
+        onTouchCancel={closeRailSwipe.onTouchCancel}
       />
 
-      <section className={styles.conversation}>
+      <section
+        className={styles.conversation}
+        onTouchStart={edgeOpenRailSwipe.onTouchStart}
+        onTouchMove={edgeOpenRailSwipe.onTouchMove}
+        onTouchEnd={edgeOpenRailSwipe.onTouchEnd}
+        onTouchCancel={edgeOpenRailSwipe.onTouchCancel}
+      >
         <header className={styles.header}>
           <div className={styles.headerSide}>
             <button
@@ -1371,8 +1239,16 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
           </nav>
         )}
 
-        <div className={styles.transcript} aria-live="polite">
-          <div className={styles.thread}>
+        <div className={styles.transcriptStage}>
+          <div
+            ref={setTranscriptNode}
+            className={styles.transcript}
+            aria-live="polite"
+            onScroll={handleTranscriptScroll}
+            onWheel={handleUserScrollIntent}
+            onTouchStart={handleUserScrollIntent}
+          >
+            <div ref={setThreadNode} className={styles.thread}>
             {messages.length === 0 && !sending && (
               <div className={styles.emptyThread}>
                 <div className={styles.emptyAvatar} aria-hidden="true">
@@ -1464,16 +1340,28 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
                     onConnectChannel={(ch) => {
                       openDrawer(ch === "push" ? "checkins" : "channels");
                     }}
-                    onBubbleRevealed={scrollToEnd}
+                    {...watchState.buildCardProps(agent, sessionId, () => openDrawer("checkins"))}
+                    onBubbleRevealed={scrollToEndIfPinned}
                     onOpenImage={setLightboxImage}
                   />
                 </Fragment>
               );
             })}
 
-            {sending && <TypingBubble agentName={agent.name} />}
-            <div ref={endRef} />
+              {sending && <TypingBubble agentName={agent.name} />}
+            </div>
           </div>
+
+          {showJumpToBottom && (
+            <button
+              type="button"
+              className={styles.jumpBottomBtn}
+              aria-label="Jump to latest messages"
+              onClick={() => scrollToEnd({ force: true })}
+            >
+              <ChevronDown size={18} aria-hidden="true" />
+            </button>
+          )}
         </div>
 
         <div
@@ -1504,9 +1392,16 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
           )}
 
           <ActiveTasksBanner
+            key={agent.id}
             tasks={activeTasks}
+            cuaGrants={cuaGrants}
+            currentSessionId={sessionId}
+            targetNames={Object.fromEntries(allTargets.map((t) => [t.id.toLowerCase(), t.name]))}
             busyTaskId={busyTaskId}
+            busyGrantTargetId={busyGrantTargetId}
             onActOnTask={(taskId, action) => void actOnTask(taskId, action)}
+            onRevokeGrant={(targetId) => void revokeCuaGrant(targetId)}
+            onPreviewImage={(dataUrl, title) => setLightboxImage({ name: `${title} · live screen`, dataUrl })}
           />
 
           <input
@@ -1623,6 +1518,20 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
                         <span>Daily check-ins</span>
                       </span>
                     </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className={styles.menuItem}
+                      onClick={() => {
+                        setHighlightAppSlug(null);
+                        openDrawer("apps");
+                      }}
+                    >
+                      <span className={styles.menuItemLeft}>
+                        <Layers size={15} />
+                        <span>Apps (Composio)</span>
+                      </span>
+                    </button>
                     <button type="button" role="menuitem" className={styles.menuItem} onClick={() => openDrawer("channels")}>
                       <span className={styles.menuItemLeft}>
                         <Send size={15} />
@@ -1682,6 +1591,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
                   }}
                   maxLength={managed ? 1000 : 8000}
                   rows={1}
+                  enterKeyHint="send"
                   placeholder={`Message ${agent.name}...`}
                 />
                 <button
@@ -1713,7 +1623,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
                 </span>
               ) : (
                 <button type="button" className={styles.footTrigger} onClick={() => openDrawer("credits")}>
-                  <AllowanceLine allowance={allowance} ownKey={agent.usesOwnKey} modelProvider={agent.modelProvider} preferredModel={agent.preferredModel} entitlement={me.entitlement} />
+                  <AllowanceLine allowance={allowance} ownKey={agent.usesOwnKey} ownKeyProvider={agent.ownKeyProvider} ownKeyModel={agent.ownKeyModel} modelProvider={agent.modelProvider} preferredModel={agent.preferredModel} entitlement={me.entitlement} />
                 </button>
               )}
 
@@ -1752,15 +1662,13 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
           key={`drawer-${agent.id}`}
           agent={agent}
           entitlement={me.entitlement}
-          schedules={schedules}
-          scheduleUsage={scheduleUsage}
+          checkinsControls={watchState.buildControls(agent.id, sessionId)}
           tab={drawerTab}
           onTabChange={setDrawerTab}
           prefs={prefs}
           onPrefsChange={updatePrefs}
           onChange={syncAgentSummary}
           onRefreshAgent={refreshAgent}
-          onSchedulesChanged={() => loadSchedules(agent.id)}
           onOpenComputeModal={openComputeModal}
           highlightAppSlug={highlightAppSlug}
           onAppsChanged={() => {
@@ -1769,6 +1677,8 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
           }}
           onSpinSandbox={handleSpinSandbox}
           spinningSandbox={spinningSandbox}
+          onStartCloudComputer={handleStartCloudComputer}
+          startingComputerIds={startingComputerIds}
           onRequestDelete={() => {
             setDeleteError(null);
             setDeleteModalOpen(true);

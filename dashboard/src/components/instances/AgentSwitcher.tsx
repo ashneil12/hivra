@@ -7,7 +7,12 @@ import { useRouter } from 'next/navigation';
 import { ChevronDown, ChevronUp, KeyRound, Monitor, ServerCog, X } from 'lucide-react';
 import { clientLog } from '@/lib/client/logger';
 import { listAgents } from '@/lib/hivra/agent-api';
-import { CookieImportModal } from '@/components/instances/CookieImportModal';
+import dynamic from 'next/dynamic';
+
+const CookieImportModal = dynamic(
+  () => import('@/components/instances/CookieImportModal').then((m) => m.CookieImportModal),
+  { ssr: false },
+);
 import { useNativeWorkspace } from '@/components/layout/NativeWorkspaceBridge';
 import styles from './AgentSwitcher.module.css';
 import {

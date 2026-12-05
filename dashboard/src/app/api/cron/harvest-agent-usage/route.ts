@@ -258,6 +258,7 @@ export async function GET(req: NextRequest) {
   // standing goal (first_task was NULL → now set). Surfaced in the summary so
   // the first post-deploy run shows whether boxes actually carry standing goals.
   let goalsCaptured = 0;
+  let capturedFirstUsage = false;
   // Granular skip reasons. Only `skippedNoContainer` is the topology-rot signal
   // the migration introduced; host-unreachable (VM booting/paused) and empty
   // (idle agent) are normal and must not drown it out.
@@ -455,113 +456,108 @@ export async function GET(req: NextRequest) {
     // (conditional UPDATE ... WHERE first_usage_at IS NULL) and fire the
     // server-side capture exactly when this run won the stamp (rows=1).
     // Best-effort: a failed stamp never fails the harvest.
-    const firstUsageDay = days
-      .filter((d) => d.sessions > 0)
-      .map((d) => d.stat_date)
-      .sort()[0];
-    if (firstUsageDay && !instance.first_usage_at) {
-      const { data: stampedRows, error: stampError } = await supabaseAdmin!
-        .from("hermes_instances")
-        .update({ first_usage_at: `${firstUsageDay}T00:00:00.000Z` })
-        .eq("id", instance.id)
-        .is("first_usage_at", null)
-        .select("id");
-
-      if (stampError) {
-        log.warn("failed to stamp first_usage_at", {
-          source: "harvest-agent-usage",
-          route: "/api/cron/harvest-agent-usage",
-          method: "GET",
-          instanceId: instance.id,
-          failureType: "first_usage_stamp_failed",
-        });
-      } else if ((stampedRows?.length ?? 0) === 1 && instance.user_id) {
-        try {
-          posthogClient.capture({
-            distinctId: instance.user_id,
-            event: "agent_first_message_sent",
-            properties: {
-              instance_id: instance.id,
-              lane: "hermes",
-              $insert_id: `agent_first_message_sent_${instance.id}`,
-            },
-          });
-          await posthogClient.flush();
-        } catch (captureErr) {
-          log.warn("failed to capture agent_first_message_sent", {
-            source: "harvest-agent-usage",
-            route: "/api/cron/harvest-agent-usage",
-            method: "GET",
-            instanceId: instance.id,
-            failureType: "first_usage_capture_failed",
-          }, captureErr);
-        }
-      }
-    }
-
-    // last_activity_at bump (Hermes lane): real chat happens INSIDE the box
-    // iframe, which never calls the dashboard proxy routes that
-    // recordInstanceUserActivity() bumps. So an actively-chatting free user
-    // goes DB-silent after their single webui_login and wrongly ages out of the
-    // engaged/digest cohort AND the conversion-funnel `usedPastDay1` stage
-    // (last_activity_at > first_active_at + 1d). Use the harvested session
-    // dates as a second, push-independent activity signal: advance
-    // last_activity_at to the latest day that had sessions — but ONLY when it
-    // is newer than whatever the proxy routes already recorded. The DB-side
-    // .or() guard makes this race-safe (evaluated atomically at write time, so
-    // a concurrent proxy bump to now() is never clobbered) and never moves the
-    // timestamp backwards. Best-effort: a failed bump never fails the harvest.
     const usedDays = days
       .filter((d) => d.sessions > 0)
       .map((d) => d.stat_date)
       .sort();
+    const firstUsageDay = usedDays[0];
     const lastUsageDay = usedDays[usedDays.length - 1];
-    if (lastUsageDay) {
-      const lastUsageTs = `${lastUsageDay}T12:00:00Z`;
-      const { error: activityError } = await supabaseAdmin!
-        .from("hermes_instances")
-        .update({ last_activity_at: lastUsageTs })
-        .eq("id", instance.id)
-        .or(`last_activity_at.is.null,last_activity_at.lt.${lastUsageTs}`);
-      if (activityError) {
-        log.warn("failed to bump last_activity_at from harvest", {
-          source: "harvest-agent-usage",
-          route: "/api/cron/harvest-agent-usage",
-          method: "GET",
-          instanceId: instance.id,
-          failureType: "last_activity_bump_failed",
-        });
-      }
+    const harvestedGoal = parseHarvestedGoal(stdout);
+
+    const postHarvestWrites: Promise<void>[] = [];
+
+    if (firstUsageDay && !instance.first_usage_at) {
+      postHarvestWrites.push(
+        (async () => {
+          const { data: stampedRows, error: stampError } = await supabaseAdmin!
+            .from("hermes_instances")
+            .update({ first_usage_at: `${firstUsageDay}T00:00:00.000Z` })
+            .eq("id", instance.id)
+            .is("first_usage_at", null)
+            .select("id");
+
+          if (stampError) {
+            log.warn("failed to stamp first_usage_at", {
+              source: "harvest-agent-usage",
+              route: "/api/cron/harvest-agent-usage",
+              method: "GET",
+              instanceId: instance.id,
+              failureType: "first_usage_stamp_failed",
+            });
+          } else if ((stampedRows?.length ?? 0) === 1 && instance.user_id) {
+            try {
+              posthogClient.capture({
+                distinctId: instance.user_id,
+                event: "agent_first_message_sent",
+                properties: {
+                  instance_id: instance.id,
+                  lane: "hermes",
+                  $insert_id: `agent_first_message_sent_${instance.id}`,
+                },
+              });
+              capturedFirstUsage = true;
+            } catch (captureErr) {
+              log.warn("failed to capture agent_first_message_sent", {
+                source: "harvest-agent-usage",
+                route: "/api/cron/harvest-agent-usage",
+                method: "GET",
+                instanceId: instance.id,
+                failureType: "first_usage_capture_failed",
+              }, captureErr);
+            }
+          }
+        })()
+      );
     }
 
-    // Goal capture: write the harvested standing-goal text to first_task
-    // write-once (only when it is still NULL, via the .is guard) so we never
-    // clobber a user-entered objective or thrash the column. Populating
-    // first_task makes the box eligible for the auto-seed cron
-    // (seed-standing-tasks gates on .or(goal,first_task)) and gives the day-N
-    // lifecycle emails a real objective to personalize — both have ~no fuel
-    // today because the onboarding form that filled first_task was removed.
-    // Best-effort: a failed write never fails the harvest. The .select() lets us
-    // count only the rows we actually transitioned NULL→set.
-    const harvestedGoal = parseHarvestedGoal(stdout);
+    if (lastUsageDay) {
+      const lastUsageTs = `${lastUsageDay}T12:00:00Z`;
+      postHarvestWrites.push(
+        (async () => {
+          const { error: activityError } = await supabaseAdmin!
+            .from("hermes_instances")
+            .update({ last_activity_at: lastUsageTs })
+            .eq("id", instance.id)
+            .or(`last_activity_at.is.null,last_activity_at.lt.${lastUsageTs}`);
+          if (activityError) {
+            log.warn("failed to bump last_activity_at from harvest", {
+              source: "harvest-agent-usage",
+              route: "/api/cron/harvest-agent-usage",
+              method: "GET",
+              instanceId: instance.id,
+              failureType: "last_activity_bump_failed",
+            });
+          }
+        })()
+      );
+    }
+
     if (harvestedGoal) {
-      const { data: goalRows, error: goalError } = await supabaseAdmin!
-        .from("hermes_instances")
-        .update({ first_task: harvestedGoal })
-        .eq("id", instance.id)
-        .is("first_task", null)
-        .select("id");
-      if (goalError) {
-        log.warn("failed to write harvested goal to first_task", {
-          source: "harvest-agent-usage",
-          route: "/api/cron/harvest-agent-usage",
-          method: "GET",
-          instanceId: instance.id,
-          failureType: "goal_capture_write_failed",
-        });
-      } else if ((goalRows?.length ?? 0) === 1) {
-        goalsCaptured++;
-      }
+      postHarvestWrites.push(
+        (async () => {
+          const { data: goalRows, error: goalError } = await supabaseAdmin!
+            .from("hermes_instances")
+            .update({ first_task: harvestedGoal })
+            .eq("id", instance.id)
+            .is("first_task", null)
+            .select("id");
+          if (goalError) {
+            log.warn("failed to write harvested goal to first_task", {
+              source: "harvest-agent-usage",
+              route: "/api/cron/harvest-agent-usage",
+              method: "GET",
+              instanceId: instance.id,
+              failureType: "goal_capture_write_failed",
+            });
+          } else if ((goalRows?.length ?? 0) === 1) {
+            goalsCaptured++;
+          }
+        })()
+      );
+    }
+
+    if (postHarvestWrites.length > 0) {
+      await Promise.all(postHarvestWrites);
     }
 
     harvested++;
@@ -586,6 +582,18 @@ export async function GET(req: NextRequest) {
     );
   }
   await Promise.all(workers);
+  if (capturedFirstUsage) {
+    try {
+      await posthogClient.flush();
+    } catch (flushErr) {
+      log.warn("failed to flush agent_first_message_sent batch", {
+        source: "harvest-agent-usage",
+        route: "/api/cron/harvest-agent-usage",
+        method: "GET",
+        failureType: "first_usage_flush_failed",
+      }, flushErr);
+    }
+  }
 
   // Refresh today's rollup so the public /stats + admin numbers reflect this
   // harvest immediately (non-fatal — the daily rollup also catches up).
