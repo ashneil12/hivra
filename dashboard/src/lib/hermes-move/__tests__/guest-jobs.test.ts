@@ -114,6 +114,34 @@ describe("secrets and sizes", () => {
     expect(success).not.toContain("resume_updates");
   });
   it("status dir", () => expect(MOVE_STATUS_DIR(MOVE)).toBe(`/var/lib/hivra-move/${MOVE}`));
+  it("pack measures only packable bytes and streams encryption directly into parts", () => {
+    const body = jobBody(allScripts().pack);
+    expect(body).toContain('python3 -I "$D/pack_tool.py" size "$STATE_SRC" "$WS_SRC"');
+    expect(body).toContain('RAW * 2 + 536870912');
+    expect(body).toContain('tar -C "$W" -cf - hermes-home.zip "$WS_NAME"');
+    expect(body).not.toContain('$W/bundle.tar');
+    expect(body).not.toContain('$D/bundle.enc');
+    const dir = mkdtempSync(join(tmpdir(), "gj-size-"));
+    try {
+      const home = join(dir, "home");
+      const ws = join(dir, "ws");
+      mkdirSync(join(home, "cache", "uv"), { recursive: true });
+      mkdirSync(join(home, ".cache", "hf"), { recursive: true });
+      mkdirSync(join(home, "installs"), { recursive: true });
+      mkdirSync(join(ws, "node_modules"), { recursive: true });
+      writeFileSync(join(home, "config.yaml"), "a".repeat(120));
+      writeFileSync(join(home, "cache", "uv", "big.bin"), "x".repeat(50_000));
+      writeFileSync(join(home, ".cache", "hf", "big.bin"), "x".repeat(50_000));
+      writeFileSync(join(home, "installs", "big.bin"), "x".repeat(50_000));
+      writeFileSync(join(ws, "keep.txt"), "b".repeat(80));
+      writeFileSync(join(ws, "node_modules", "big.js"), "x".repeat(50_000));
+      const packPy = join(dir, "pack.py");
+      writeFileSync(packPy, MOVE_PACK_PY);
+      const res = py([packPy, "size", home, ws]);
+      expect(res.status).toBe(0);
+      expect(Number(res.stdout.trim())).toBe(200);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
   it("unpack enables Hermes webapp and updates to the latest release before starting", () => {
     const body = jobBody(allScripts().unpack);
     const webappIdx = body.indexOf("hermes_cfg webapp.enabled true || true");
