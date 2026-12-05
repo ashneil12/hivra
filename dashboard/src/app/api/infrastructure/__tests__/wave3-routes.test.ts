@@ -7,7 +7,7 @@ import { createLocalSessionToken } from "@/lib/self-host/session-token";
 describe("Wave 3/4 live route contracts", () => {
   const prevAuthMode = process.env.HIVRA_AUTH_MODE;
   const prevSecret = process.env.HIVRA_LOCAL_JWT_SECRET;
-  const testSecret = ["wave4", "route", "test", "secret", "0123456789abcdef"].join("-");
+  const testSecret = "wave4-route-local-fixture-value-repeated-aaaa";
 
   beforeEach(() => {
     process.env.HIVRA_AUTH_MODE = "local";

@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { log as logger } from "@/lib/logger";
 import {
   authenticateCliHubToken,
   extractCliHubToken,
@@ -129,22 +130,19 @@ export async function POST(request: NextRequest) {
         },
         onAudit: (record) => {
           const ctx = getAuditContext();
-          // eslint-disable-next-line no-console -- Structured content-free audit event for MCP tool calls.
-          console.info(
-            JSON.stringify({
-              event: "mcp.hub_tool_call",
-              via: ctx?.via ?? "mcp",
-              mcpCallId: ctx?.mcpCallId ?? mcpCallId,
-              requestId: ctx?.requestId ?? null,
-              actorUserId: record.actorUserId,
-              tokenId: record.tokenId,
-              tool: record.tool,
-              allowed: record.allowed,
-              reason: record.reason ?? null,
-              payloadSha256: record.payloadSha256,
-              durationMs: record.durationMs,
-            }),
-          );
+          logger.info("mcp.hub_tool_call", {
+            source: "mcp/hub",
+            via: ctx?.via ?? "mcp",
+            mcpCallId: ctx?.mcpCallId ?? mcpCallId,
+            requestId: ctx?.requestId ?? null,
+            actorUserId: record.actorUserId,
+            tokenId: record.tokenId,
+            tool: record.tool,
+            allowed: record.allowed,
+            reason: record.reason ?? null,
+            payloadSha256: record.payloadSha256,
+            durationMs: record.durationMs,
+          });
         },
     executeTool: async (tool, args) => {
       if (!supabaseAdmin) throw new Error("Database unavailable.");

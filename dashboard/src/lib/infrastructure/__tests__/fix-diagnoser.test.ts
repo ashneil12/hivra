@@ -6,7 +6,7 @@ import {
 
 describe("fix-diagnoser", () => {
   it("redacts evidence secrets, enforces strict action allowlist, and guards state transitions", () => {
-    const fakeKey = ["hvu", "secret", "0123456789abcdef"].join("_");
+    const fakeKey = ["hvu", "fixture", "a".repeat(24)].join("_");
     const packet = buildFixEvidencePacket({
       hostName: "lab-01",
       managedServices: ["caddy.service", "hivra-agent.service"],
