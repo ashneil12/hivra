@@ -3,6 +3,7 @@
 import { Bell, Download, MoreVertical, RefreshCw, Share2, Wifi, WifiOff, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { usePwaAppUpdate } from "@/components/pwa/usePwaAppUpdate";
 import {
   isAndroidMobile,
   isIosDevice,
@@ -50,7 +51,8 @@ export function PwaAppExperience({
   suppressNudge = false,
 }: PwaAppExperienceProps) {
   const [offlineState, setOfflineState] = useState<"online" | "offline" | "reconnected">("online");
-  const [waitingWorker, setWaitingWorker] = useState<ServiceWorker | null>(null);
+  const { hasPendingUpdate, setWaitingWorker, markControllerChanged, applyUpdate } =
+    usePwaAppUpdate();
   const [deferredInstall, setDeferredInstall] = useState<BeforeInstallPromptEventLike | null>(null);
   const [nudgeDismissed, setNudgeDismissed] = useState(true);
   const [cookieBannerVisible, setCookieBannerVisible] = useState(false);
@@ -98,27 +100,47 @@ export function PwaAppExperience({
     };
   }, []);
 
-  // 3. Detect waiting service worker updates so installed PWAs update cleanly.
+
+
+  // 3. Detect waiting or newly activated service worker updates.
   useEffect(() => {
-    if (!("serviceWorker" in navigator)) return;
+    if (!("serviceWorker" in navigator) || !navigator.serviceWorker) return;
     let active = true;
-    void navigator.serviceWorker.getRegistration().then((reg) => {
-      if (!active || !reg) return;
-      if (reg.waiting) setWaitingWorker(reg.waiting);
-      reg.addEventListener("updatefound", () => {
-        const installing = reg.installing;
-        if (!installing) return;
-        installing.addEventListener("statechange", () => {
-          if (installing.state === "installed" && navigator.serviceWorker.controller) {
-            setWaitingWorker(installing);
-          }
+    const sw = navigator.serviceWorker;
+    const hadController = Boolean(sw.controller);
+
+    const onControllerChange = () => {
+      if (!active || !hadController) return;
+      markControllerChanged();
+    };
+
+    if (typeof sw.addEventListener === "function") {
+      sw.addEventListener("controllerchange", onControllerChange);
+    }
+
+    if (typeof sw.getRegistration === "function") {
+      void sw.getRegistration().then((reg) => {
+        if (!active || !reg) return;
+        if (reg.waiting) setWaitingWorker(reg.waiting);
+        reg.addEventListener("updatefound", () => {
+          const installing = reg.installing;
+          if (!installing) return;
+          installing.addEventListener("statechange", () => {
+            if (installing.state === "installed" && sw.controller) {
+              setWaitingWorker(installing);
+            }
+          });
         });
       });
-    });
+    }
+
     return () => {
       active = false;
+      if (typeof sw.removeEventListener === "function") {
+        sw.removeEventListener("controllerchange", onControllerChange);
+      }
     };
-  }, []);
+  }, [markControllerChanged, setWaitingWorker]);
 
   // 4. Platform detection + beforeinstallprompt capture for mobile install nudge.
   useEffect(() => {
@@ -169,10 +191,7 @@ export function PwaAppExperience({
 
   const handleApplyUpdate = () => {
     triggerHaptic("light");
-    if (waitingWorker) {
-      waitingWorker.postMessage({ type: "SKIP_WAITING" });
-    }
-    window.location.reload();
+    applyUpdate();
   };
 
   const handleInstallTap = async () => {
@@ -212,7 +231,7 @@ export function PwaAppExperience({
   return (
     <>
       {/* Floating connectivity or SW update pill */}
-      {(offlineState !== "online" || waitingWorker) && (
+      {(offlineState !== "online" || hasPendingUpdate) && (
         <div
           role="status"
           aria-live="polite"
@@ -235,7 +254,7 @@ export function PwaAppExperience({
                 </>
               )}
             </div>
-          ) : waitingWorker ? (
+          ) : hasPendingUpdate ? (
             <button
               type="button"
               onClick={handleApplyUpdate}
