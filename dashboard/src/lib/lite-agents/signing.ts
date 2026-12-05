@@ -76,6 +76,7 @@ const ALLOWED: Array<[method: string, pattern: RegExp]> = [
   ["POST", new RegExp(`^/v1/agents/${ID}/sessions/${ID}/(?:(?:managed|own-key)-)?messages$`)],
   ["GET", new RegExp(`^/v1/agents/${ID}/tasks$`)],
   ["POST", new RegExp(`^/v1/agents/${ID}/tasks/${ID}/(?:approve|cancel)$`)],
+  ["POST", new RegExp(`^/v1/agents/${ID}/own-key/verify$`)],
   ["POST", new RegExp(`^/v1/agents/${ID}/cua-grants/${ANY_UUID}/revoke$`, "i")],
   ["GET", new RegExp(`^/v1/agents/${ID}/schedules$`)],
   ["POST", new RegExp(`^/v1/agents/${ID}/schedules$`)],

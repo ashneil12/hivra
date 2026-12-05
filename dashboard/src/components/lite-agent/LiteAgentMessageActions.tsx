@@ -6,6 +6,7 @@ import { Check, Eye, FileText, Send, X } from "lucide-react";
 
 import { useManagedTimeout } from "@/hooks/primitives";
 import { splitIntoBubbles } from "@/lib/lite-agents/bubbles";
+import { formatByokProviderLabel, isNamedByokProvider } from "@/lib/lite-agents/byok-presets";
 import { formatBytes } from "./attachments";
 import { LiteBubbleMarkdown } from "./LiteBubbleMarkdown";
 import { isStructuredBubble } from "./bubble-theme";
@@ -422,17 +423,32 @@ export function FirstWinCard({
 export function AllowanceLine({
   allowance,
   ownKey,
+  ownKeyProvider,
+  ownKeyModel,
   modelProvider,
   preferredModel,
   entitlement,
 }: {
   allowance: Allowance | null;
   ownKey: boolean;
+  ownKeyProvider?: string | null;
+  ownKeyModel?: string | null;
   modelProvider?: "managed" | "codex";
   preferredModel?: string | null;
   entitlement?: EntitlementSummary;
 }) {
-  if (ownKey) return <span>Using your own model key</span>;
+  if (ownKey) {
+    const modelLabel = formatFriendlyModelLabel(ownKeyModel, { allowAutoDefault: false });
+    if (isNamedByokProvider(ownKeyProvider)) {
+      const providerLabel = formatByokProviderLabel(ownKeyProvider);
+      return (
+        <span>
+          {modelLabel ? `${providerLabel} · ${modelLabel} (own key)` : `Using your ${providerLabel} key`}
+        </span>
+      );
+    }
+    return <span>{modelLabel ? `Own key · ${modelLabel}` : "Using your own API key"}</span>;
+  }
   if (modelProvider === "codex") {
     return <span>ChatGPT · {formatFriendlyModelLabel(preferredModel || "gpt-6.2-sol")}</span>;
   }

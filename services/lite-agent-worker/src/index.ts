@@ -20,6 +20,26 @@ import { DurableObject } from "cloudflare:workers";
 
 import { BUBBLE_BREAK, sanitizeModelReply, splitIntoBubbles, toTelegramHtml } from "./bubbles";
 import {
+  ByokUpstreamError,
+  callAnthropicMessages,
+  callAnthropicMessagesStream,
+  classifyByokUpstreamError,
+  inspectOwnKeyFromStorage,
+  isSafePublicHttpsUrl,
+  parseOwnKeyInput,
+  parseSafePublicHttpsUrl,
+  readOwnKeyFromStorage,
+  resolveOpenAiChatEndpoint,
+  serializeOwnKeyForStorage,
+  shouldUseOpenAiMaxCompletionTokens,
+  supportsOpenAiTemperature,
+  verifyStoredOwnKey,
+  type ByokProviderId,
+  type ByokWire,
+  type OwnKey,
+  type OwnKeyModelPatch,
+} from "./byok";
+import {
   COMPUTER_USE_TOOLS,
   buildVisionFrameMessage,
   extractScreenFrame,
@@ -93,6 +113,7 @@ export interface Env {
   LITE_AGENT: DurableObjectNamespace<LiteAgent>;
   LITE_ACCOUNT: DurableObjectNamespace<LiteAccount>;
   LITE_AGENT_SECRET?: string;
+  LITE_AGENT_SECRET_LEGACY?: string;
   LITE_MODELS?: string;
   LITE_MAX_AGENTS?: string;
   LITE_MAX_AGENTS_CAP?: string;
@@ -291,6 +312,16 @@ export interface OpenAiModelProvider {
   baseUrl: string;
   model: string;
   apiKey: string;
+  isOwnKey?: boolean;
+}
+
+export interface AnthropicModelProvider {
+  kind: "anthropic";
+  id: string;
+  baseUrl: string;
+  model: string;
+  apiKey: string;
+  isOwnKey?: boolean;
 }
 
 export type LiteModelProviderKind = "managed" | "codex";
@@ -325,7 +356,7 @@ export interface ManagedBridgeProvider {
   preferredModel: string | null;
 }
 
-export type ModelProvider = OpenAiModelProvider | ManagedBridgeProvider;
+export type ModelProvider = OpenAiModelProvider | AnthropicModelProvider | ManagedBridgeProvider;
 
 /** The configured fallback chain, dropping entries whose key secret is missing. */
 export function configuredModels(env: Env): OpenAiModelProvider[] {
@@ -1053,24 +1084,70 @@ async function callModel(
     };
   }
 
+  if (provider.kind === "anthropic") {
+    const result = await callAnthropicMessages({
+      id: provider.id,
+      baseUrl: provider.baseUrl,
+      model: provider.model,
+      apiKey: provider.apiKey,
+      messages,
+      withTools,
+      toolDefs,
+      ...(typeof temperature === "number" && !qa ? { temperature } : {}),
+      maxTokens: effectiveMaxTokens,
+      timeoutMs: MODEL_TIMEOUT_MS,
+      qa,
+    });
+    return {
+      content: result.content,
+      toolCalls: result.toolCalls,
+      model: provider.id,
+      ...(qa
+        ? {
+            receipt: {
+              requestedModel: provider.model,
+              returnedModel: qaModel(result.returnedModel),
+              inputTokens: qaTokens(result.inputTokens),
+              outputTokens: qaTokens(result.outputTokens),
+            },
+          }
+        : {}),
+    };
+  }
+
+  const chatEndpoint = provider.isOwnKey
+    ? resolveOpenAiChatEndpoint(provider.baseUrl)
+    : `${provider.baseUrl}/chat/completions`;
+  const useMaxCompletion = Boolean(provider.isOwnKey && shouldUseOpenAiMaxCompletionTokens(provider.model));
+  const allowTemp =
+    typeof temperature === "number" &&
+    Number.isFinite(temperature) &&
+    !qa &&
+    (!provider.isOwnKey || supportsOpenAiTemperature(provider.model));
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), MODEL_TIMEOUT_MS);
   try {
-    const response = await fetch(`${provider.baseUrl}/chat/completions`, {
+    const response = await fetch(chatEndpoint, {
       method: "POST",
       signal: controller.signal,
-      ...(qa ? { redirect: "manual" } : {}),
+      ...(qa || provider.isOwnKey ? { redirect: "manual" } : {}),
       headers: { "content-type": "application/json", authorization: `Bearer ${provider.apiKey}` },
       body: JSON.stringify({
         model: provider.model,
         messages,
         ...(withTools ? { tools: toolDefs, tool_choice: "auto" } : {}),
-        ...(typeof temperature === "number" && !qa ? { temperature } : {}),
-        max_tokens: effectiveMaxTokens,
+        ...(allowTemp ? { temperature } : {}),
+        ...(useMaxCompletion ? { max_completion_tokens: effectiveMaxTokens } : { max_tokens: effectiveMaxTokens }),
         stream: false,
       }),
     });
-    if (!response.ok) throw new Error(`model ${provider.id} answered ${response.status}`);
+    if (!response.ok) {
+      if (provider.isOwnKey) {
+        const errText = await response.text().catch(() => "");
+        throw classifyByokUpstreamError(provider.id, response.status, errText);
+      }
+      throw new Error(`model ${provider.id} answered ${response.status}`);
+    }
     const body = (await response.json()) as {
       model?: unknown;
       usage?: { prompt_tokens?: unknown; completion_tokens?: unknown };
@@ -1113,25 +1190,58 @@ async function callModelStream(
     return choice;
   }
 
+  if (provider.kind === "anthropic") {
+    const result = await callAnthropicMessagesStream({
+      id: provider.id,
+      baseUrl: provider.baseUrl,
+      model: provider.model,
+      apiKey: provider.apiKey,
+      messages,
+      withTools,
+      toolDefs,
+      ...(typeof temperature === "number" ? { temperature } : {}),
+      maxTokens,
+      timeoutMs: MODEL_TIMEOUT_MS,
+      onDelta,
+      signal,
+    });
+    return { content: result.content, toolCalls: result.toolCalls, model: provider.id };
+  }
+
+  const chatEndpoint = provider.isOwnKey
+    ? resolveOpenAiChatEndpoint(provider.baseUrl)
+    : `${provider.baseUrl}/chat/completions`;
+  const useMaxCompletion = Boolean(provider.isOwnKey && shouldUseOpenAiMaxCompletionTokens(provider.model));
+  const allowTemp =
+    typeof temperature === "number" &&
+    Number.isFinite(temperature) &&
+    (!provider.isOwnKey || supportsOpenAiTemperature(provider.model));
   const controller = new AbortController();
   const onAbort = () => controller.abort();
   if (signal) signal.addEventListener("abort", onAbort, { once: true });
   const timer = setTimeout(() => controller.abort(), MODEL_TIMEOUT_MS);
   try {
-    const response = await fetch(`${provider.baseUrl}/chat/completions`, {
+    const response = await fetch(chatEndpoint, {
       method: "POST",
       signal: controller.signal,
+      ...(provider.isOwnKey ? { redirect: "manual" } : {}),
       headers: { "content-type": "application/json", authorization: `Bearer ${provider.apiKey}` },
       body: JSON.stringify({
         model: provider.model,
         messages,
         ...(withTools ? { tools: toolDefs, tool_choice: "auto" } : {}),
-        ...(typeof temperature === "number" ? { temperature } : {}),
-        max_tokens: maxTokens,
+        ...(allowTemp ? { temperature } : {}),
+        ...(useMaxCompletion ? { max_completion_tokens: maxTokens } : { max_tokens: maxTokens }),
         stream: true,
       }),
     });
-    if (!response.ok) throw new Error(`model ${provider.id} answered ${response.status}`);
+    if (!response.ok) {
+      if (provider.isOwnKey) {
+        const errText = await response.text().catch(() => "");
+        throw classifyByokUpstreamError(provider.id, response.status, errText);
+      }
+      throw new Error(`model ${provider.id} answered ${response.status}`);
+    }
     const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
     if (!contentType.includes("text/event-stream") || !response.body) {
       const body = (await response.json()) as {
@@ -1344,11 +1454,7 @@ export class LiteAccount extends DurableObject<Env> {
 
 // ── LiteAgent ───────────────────────────────────────────────────────────────
 
-export interface OwnKey {
-  baseUrl: string;
-  model: string;
-  apiKey: string;
-}
+export type { ByokProviderId, ByokWire, OwnKey };
 
 export interface TelegramChannelConfig {
   botToken: string;
@@ -1627,6 +1733,12 @@ export interface AgentView {
   createdAt: string;
   usesOwnKey: boolean;
   ownKeyModel: string | null;
+  ownKeyProvider: ByokProviderId | null;
+  ownKeyWire: ByokWire | null;
+  ownKeyBaseUrl: string | null;
+  ownKeyPreview: string | null;
+  ownKeyVaultId: string | null;
+  ownKeyAllowSearch: boolean;
   modelProvider: LiteModelProviderKind;
   preferredModel: string | null;
   proactiveMode: ProactiveMode;
@@ -1883,10 +1995,10 @@ export class LiteAgent extends DurableObject<Env> {
     return ok ? candidate : null;
   }
 
-  view(owner: string, agentId: string, workerOrigin?: string): AgentView {
+  async view(owner: string, agentId: string, workerOrigin?: string): Promise<AgentView> {
     this.assertOwner(owner);
     if (!this.get("agent_id")) this.set("agent_id", agentId);
-    const ownKey = this.ownKey();
+    const ownKey = await this.ownKey();
     const tg = this.telegramConfig();
     const brainBackend = resolveBrainConfig(this.env) ? this.cachedBrainBackend() : null;
     const sharedMemoryBackend: BrainBackend | "memory_worker" | null =
@@ -1906,6 +2018,12 @@ export class LiteAgent extends DurableObject<Env> {
       createdAt: this.get("created_at") ?? "",
       usesOwnKey: ownKey !== null,
       ownKeyModel: ownKey?.model ?? null,
+      ownKeyProvider: ownKey?.providerId ?? null,
+      ownKeyWire: ownKey?.wire ?? null,
+      ownKeyBaseUrl: ownKey?.baseUrl ?? null,
+      ownKeyPreview: ownKey?.keyPreview ?? null,
+      ownKeyVaultId: ownKey?.vaultKeyId ?? null,
+      ownKeyAllowSearch: ownKey?.allowManagedSearch === true,
       modelProvider: normalizeModelProvider(this.get("model_provider")),
       preferredModel: this.get("preferred_model") || null,
       proactiveMode: normalizeProactiveMode(this.get("proactive_mode")),
@@ -1948,7 +2066,7 @@ export class LiteAgent extends DurableObject<Env> {
       avatarUrl?: string | null;
       vibe?: AgentVibe;
       persona?: string;
-      ownKey?: OwnKey | null;
+      ownKey?: OwnKey | OwnKeyModelPatch | null;
       modelProvider?: LiteModelProviderKind;
       preferredModel?: string | null;
       proactiveMode?: ProactiveMode;
@@ -1966,7 +2084,24 @@ export class LiteAgent extends DurableObject<Env> {
     if (patch.vibe !== undefined) this.set("vibe", patch.vibe);
     if (patch.persona !== undefined) this.set("persona", patch.persona);
     const prevProvider = normalizeModelProvider(this.get("model_provider"));
-    if (patch.ownKey !== undefined) this.set("own_key", patch.ownKey ? JSON.stringify(patch.ownKey) : null);
+    if (patch.ownKey !== undefined) {
+      if (patch.ownKey === null) {
+        this.set("own_key", null);
+      } else if ("modelOnly" in patch.ownKey) {
+        const existing = await this.ownKey();
+        if (!existing) throw new HttpError(409, "own_key_required");
+        const updated: OwnKey = {
+          ...existing,
+          ...(patch.ownKey.model !== undefined ? { model: patch.ownKey.model } : {}),
+          ...(patch.ownKey.allowManagedSearch !== undefined
+            ? { allowManagedSearch: patch.ownKey.allowManagedSearch }
+            : {}),
+        };
+        this.set("own_key", await serializeOwnKeyForStorage(updated, this.env.LITE_AGENT_SECRET));
+      } else {
+        this.set("own_key", await serializeOwnKeyForStorage(patch.ownKey, this.env.LITE_AGENT_SECRET));
+      }
+    }
     if (patch.modelProvider !== undefined) {
       this.set("model_provider", patch.modelProvider);
       if (patch.modelProvider !== prevProvider && patch.preferredModel === undefined) {
@@ -2350,7 +2485,10 @@ export class LiteAgent extends DurableObject<Env> {
 
   private resolveProviders(owner: string, ownKey: OwnKey | null): ModelProvider[] {
     if (ownKey) {
-      return [{ kind: "openai", id: "own-key", baseUrl: ownKey.baseUrl, model: ownKey.model, apiKey: ownKey.apiKey }];
+      if (ownKey.wire === "anthropic") {
+        return [{ kind: "anthropic", id: "own-key", baseUrl: ownKey.baseUrl, model: ownKey.model, apiKey: ownKey.apiKey, isOwnKey: true }];
+      }
+      return [{ kind: "openai", id: "own-key", baseUrl: ownKey.baseUrl, model: ownKey.model, apiKey: ownKey.apiKey, isOwnKey: true }];
     }
     const bridge = resolveInferenceConfig(this.env);
     if (bridge) {
@@ -2681,9 +2819,10 @@ export class LiteAgent extends DurableObject<Env> {
     const effectiveAllowCompute = checkpoint ? checkpoint.allowCompute : allowCompute;
 
     const owner = this.get("owner") ?? "";
+    const currentOwnKey = await this.ownKey();
     const hasSearch =
       effectiveAllowSearch &&
-      this.ownKey() === null &&
+      (currentOwnKey === null || currentOwnKey.allowManagedSearch === true) &&
       resolveSearchConfig(this.env) !== null &&
       Boolean(owner);
     const hasCompute =
@@ -3377,7 +3516,7 @@ export class LiteAgent extends DurableObject<Env> {
       this.appendAssistantMessage(task.sessionId, `Cancelled **${task.title}**.`);
       return this.getTaskOrThrow(taskId);
     }
-    const provider = this.resolveProviders(owner, this.ownKey())[0];
+    const provider = this.resolveProviders(owner, await this.ownKey())[0];
     if (!provider) throw new HttpError(503, "no_model_configured");
     if (grantMode === "session_10m" && task.approvalKind === "home_cua" && task.approvalTargetId) {
       this.upsertCuaGrant(task.approvalTargetId, task.sessionId);
@@ -3414,13 +3553,37 @@ export class LiteAgent extends DurableObject<Env> {
     }
   }
 
-  private ownKey(): OwnKey | null {
-    const raw = this.get("own_key");
-    if (!raw) return null;
+  private async ownKey(): Promise<OwnKey | null> {
+    return readOwnKeyFromStorage(this.get("own_key"), this.env.LITE_AGENT_SECRET, this.env.LITE_AGENT_SECRET_LEGACY);
+  }
+
+  private async ownKeyStrict(): Promise<OwnKey | null> {
+    const inspected = await inspectOwnKeyFromStorage(
+      this.get("own_key"),
+      this.env.LITE_AGENT_SECRET,
+      this.env.LITE_AGENT_SECRET_LEGACY,
+    );
+    if (inspected.state === "corrupt") {
+      throw new HttpError(401, "own_key_auth_failed");
+    }
+    return inspected.state === "ok" ? inspected.key : null;
+  }
+
+  async verifySavedOwnKey(owner: string) {
+    this.assertOwner(owner);
+    const saved = await this.ownKeyStrict();
+    if (!saved) throw new HttpError(409, "own_key_required");
     try {
-      return JSON.parse(raw) as OwnKey;
-    } catch {
-      return null;
+      return await verifyStoredOwnKey(saved);
+    } catch (error) {
+      if (error instanceof ByokUpstreamError) {
+        throw new HttpError(
+          error.status,
+          error.code,
+          error.providerMessage ? { detail: error.providerMessage } : undefined,
+        );
+      }
+      throw new HttpError(502, "own_key_verify_failed");
     }
   }
 
@@ -4706,7 +4869,7 @@ export class LiteAgent extends DurableObject<Env> {
     this.assertSession(sessionId);
 
     const managedRequestId = settings.managedRequestId;
-    const ownKey = managedRequestId ? null : this.ownKey();
+    const ownKey = managedRequestId ? null : await this.ownKeyStrict();
     if (settings.requireOwnKey && !ownKey) throw new HttpError(409, "own_key_required");
     const providers: ModelProvider[] = managedRequestId ? [] : this.resolveProviders(owner, ownKey);
     if (!managedRequestId && providers.length === 0) throw new HttpError(503, "no_model_configured");
@@ -4714,7 +4877,8 @@ export class LiteAgent extends DurableObject<Env> {
     const usesManagedBridge = !ownKey && !managedRequestId && providers[0]?.kind === "managed-bridge";
     const enforceDailyLimit = !ownKey && !managedRequestId && (!usesManagedBridge || settings.isWebhook === true);
     const allowWebSearch =
-      !ownKey &&
+      (!ownKey || ownKey.allowManagedSearch === true) &&
+      !settings.requireOwnKey &&
       !managedRequestId &&
       !settings.disableManagedSearch &&
       resolveSearchConfig(this.env) !== null;
@@ -4895,6 +5059,20 @@ export class LiteAgent extends DurableObject<Env> {
         };
       } catch (error) {
         lastError = error;
+        if (error instanceof ByokUpstreamError) {
+          if (!turnState.sideEffectsCommitted) {
+            this.sql.exec(`DELETE FROM messages WHERE id = ?`, userRow.id);
+            if (enforceDailyLimit) await account.refund(day);
+          }
+          if (settings.requireOwnKey) {
+            throw new HttpError(502, "own_key_failed");
+          }
+          throw new HttpError(
+            error.status,
+            error.code,
+            error.providerMessage ? { detail: error.providerMessage } : undefined,
+          );
+        }
         const httpErr = asHttpError(error);
         if (httpErr && (httpErr.status === 400 || httpErr.status === 401 || httpErr.status === 402 || httpErr.status === 429)) {
           if (!turnState.sideEffectsCommitted) {
@@ -5211,7 +5389,7 @@ export class LiteAgent extends DurableObject<Env> {
       if (fleet.allowedGroupIds.length > 0 && !fleet.allowedGroupIds.includes(chatId)) {
         return { ok: true, ignored: true };
       }
-      if (!fromId || !this.ownKey()) {
+      if (!fromId || !(await this.ownKey())) {
         return { ok: true, ignored: true };
       }
       const day = utcDay();
@@ -5697,9 +5875,12 @@ export class LiteAgent extends DurableObject<Env> {
     }
     if (channel === "webhook") {
       const wh = this.webhookConfig();
-      if (wh?.outboundUrl) {
-        await fetch(wh.outboundUrl, {
+      const safeOutbound = wh?.outboundUrl ? parseSafePublicHttpsUrl(wh.outboundUrl) : null;
+      if (wh && safeOutbound) {
+        await fetch(safeOutbound.toString(), {
           method: "POST",
+          redirect: "manual",
+          signal: AbortSignal.timeout(10_000),
           headers: { "content-type": "application/json", "x-hivra-webhook-secret": wh.secret },
           body: JSON.stringify({ event: "schedule_run", title, bubbles, reply: bubbles.join("\n\n") }),
         }).catch(() => {});
@@ -5768,7 +5949,7 @@ export class LiteAgent extends DurableObject<Env> {
     if (this.runningSchedules.has(row.id)) {
       throw new HttpError(409, "check_in_progress");
     }
-    const ownKey = this.ownKey();
+    const ownKey = await this.ownKey();
     const providers = this.resolveProviders(owner, ownKey);
     const provider = providers[0];
     if (!provider) {
@@ -5807,7 +5988,7 @@ export class LiteAgent extends DurableObject<Env> {
         },
       ];
 
-      const allowWebSearch = !ownKey && resolveSearchConfig(this.env) !== null;
+      const allowWebSearch = (!ownKey || ownKey.allowManagedSearch === true) && resolveSearchConfig(this.env) !== null;
       const usedToday = this.recordCronRun(day);
       const turn = await this.converse(owner, provider, history, {
         sessionId,
@@ -6493,7 +6674,7 @@ export class LiteAgent extends DurableObject<Env> {
         return { outcome: "silent", changed: true, pinged: false, reason: limitReason, reply: null, links: probe.links };
       }
 
-      const ownKey = this.ownKey();
+      const ownKey = await this.ownKey();
       const provider = this.resolveProviders(owner, ownKey)[0];
       if (!provider) {
         const noModelReason = "No model configured to evaluate watch change.";
@@ -6772,7 +6953,7 @@ export class LiteAgent extends DurableObject<Env> {
       recordProactiveAudit("silent", "Daily check-in quota reached.");
       return { outcome: "silent", pinged: false, reason: "Daily check-in quota reached.", reply: null };
     }
-    const ownKey = this.ownKey();
+    const ownKey = await this.ownKey();
     const providers = this.resolveProviders(owner, ownKey);
     const provider = providers[0];
     if (!provider) {
@@ -6809,7 +6990,7 @@ export class LiteAgent extends DurableObject<Env> {
         },
       ];
 
-      const allowWebSearch = !ownKey && resolveSearchConfig(this.env) !== null;
+      const allowWebSearch = (!ownKey || ownKey.allowManagedSearch === true) && resolveSearchConfig(this.env) !== null;
       this.recordCronRun(day);
       const turn = await this.converse(owner, provider, history, {
         sessionId,
@@ -6889,7 +7070,7 @@ export class LiteAgent extends DurableObject<Env> {
       )
       .toArray();
     if (dueTasks.length > 0) {
-      const provider = this.resolveProviders(owner, this.ownKey())[0];
+      const provider = this.resolveProviders(owner, await this.ownKey())[0];
       for (const task of dueTasks) {
         if (this.runningTasks.has(task.id)) continue;
         const ckpt = parseTaskCheckpoint(task.state_json);
@@ -7139,14 +7320,10 @@ async function callManagedQa(env: Env, owner: string, requestId: string, content
   };
 }
 
-function parseOwnKey(value: unknown): OwnKey | null {
-  if (value === null) return null;
-  if (!value || typeof value !== "object") throw new HttpError(400, "own_key_invalid");
-  const { baseUrl, model, apiKey } = value as Record<string, unknown>;
-  if (typeof baseUrl !== "string" || !isHttpsUrl(baseUrl)) throw new HttpError(400, "own_key_base_url_invalid");
-  if (typeof model !== "string" || !model.trim() || model.length > 200) throw new HttpError(400, "own_key_model_invalid");
-  if (typeof apiKey !== "string" || !apiKey.trim() || apiKey.length > 500) throw new HttpError(400, "own_key_api_key_invalid");
-  return { baseUrl: trimTrailingSlashes(baseUrl), model: model.trim(), apiKey: apiKey.trim() };
+function parseOwnKey(value: unknown): OwnKey | OwnKeyModelPatch | null {
+  const parsed = parseOwnKeyInput(value);
+  if (!parsed.ok) throw new HttpError(400, parsed.code);
+  return parsed.value;
 }
 
 function parseAvatarUrl(value: unknown): string | null {
@@ -7301,7 +7478,7 @@ function parseWebhookConfig(value: unknown): CustomWebhookConfig | null {
     throw new HttpError(400, "webhook_secret_invalid");
   }
   if (outboundUrl !== undefined && outboundUrl !== null && outboundUrl !== "") {
-    if (typeof outboundUrl !== "string" || !isHttpsUrl(outboundUrl)) {
+    if (typeof outboundUrl !== "string" || !isSafePublicHttpsUrl(outboundUrl)) {
       throw new HttpError(400, "webhook_outbound_url_invalid");
     }
     return { secret: secret.trim(), outboundUrl: outboundUrl.trim() };
@@ -7504,7 +7681,7 @@ async function route(request: Request, env: Env): Promise<Response> {
         avatarUrl?: string | null;
         vibe?: AgentVibe;
         persona?: string;
-        ownKey?: OwnKey | null;
+        ownKey?: OwnKey | OwnKeyModelPatch | null;
         modelProvider?: LiteModelProviderKind;
         preferredModel?: string | null;
         proactiveMode?: ProactiveMode;
@@ -7748,6 +7925,10 @@ async function route(request: Request, env: Env): Promise<Response> {
     }
   }
 
+  if (parts[3] === "own-key" && parts.length === 5 && parts[4] === "verify" && method === "POST") {
+    return json(200, await agent.verifySavedOwnKey(owner));
+  }
+
   if (parts[3] === "cua-grants" && parts.length === 6 && parts[5] === "revoke" && method === "POST") {
     const targetId = parts[4] ?? "";
     if (!ANY_UUID.test(targetId)) throw new HttpError(404, "target_not_found");
@@ -7835,6 +8016,13 @@ async function route(request: Request, env: Env): Promise<Response> {
 /** Errors thrown inside a Durable Object arrive as plain Errors; recover the code. */
 function asHttpError(error: unknown): HttpError | null {
   if (error instanceof HttpError) return error;
+  if (error instanceof ByokUpstreamError) {
+    return new HttpError(
+      error.status,
+      error.code,
+      error.providerMessage ? { detail: error.providerMessage } : undefined,
+    );
+  }
   const message = error instanceof Error ? error.message : "";
   const at = message.indexOf("lite-http:");
   if (at === -1) return null;

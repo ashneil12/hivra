@@ -3949,3 +3949,333 @@ test('Once approval on a multi-step home CUA task runs one step then re-pauses w
   assert.equal(t2Res.body.tasks[0].previewImageUrl, frame1, 'keeps live preview thumbnail while paused');
   assert.equal(t2Res.body.cuaGrants.length, 0);
 });
+test('Anthropic native BYOK sends x-api-key to /messages with streaming, tools, and vision screenshot merge', async (t) => {
+  const CLOUD_ID = '22222222-2222-4222-8222-222222222222';
+  const frameDataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+  let round = 0;
+
+  const { mf, call, calls } = await worker(t, {
+    bindings: {
+      COMPUTE_BRIDGE_URL: 'https://compute.example.test/api/internal/lite-compute',
+      LITE_MODELS: '[]',
+    },
+    script: (host, body, _calls, pathname) => {
+      if (host === 'compute.example.test') {
+        return {
+          body: {
+            ok: true,
+            width: 1280,
+            height: 800,
+            imageDataUrl: frameDataUrl,
+            frameHash: 'anth_frame_1',
+          },
+        };
+      }
+      if (host === 'api.anthropic.com') {
+        assert.equal(pathname, '/v1/messages');
+        assert.equal(body.model, 'claude-sonnet-4-6');
+        assert.ok(typeof body.system === 'string' && body.system.length > 0, 'system prompt extracted to top level');
+        assert.ok(body.messages.every((m) => m.role === 'user' || m.role === 'assistant'), 'no system/tool roles inside Anthropic messages');
+        round += 1;
+        if (round === 1) {
+          assert.ok(Array.isArray(body.tools) && body.tools.some((tool) => tool.name === 'see_screen' && tool.input_schema));
+          return {
+            contentType: 'text/event-stream',
+            rawBody: [
+              'event: content_block_start',
+              'data: ' + JSON.stringify({ type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'toolu_see_1', name: 'see_screen', input: {} } }),
+              '',
+              'event: content_block_delta',
+              'data: ' + JSON.stringify({ type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: JSON.stringify({ targetId: CLOUD_ID, targetKind: 'cloud_computer' }) } }),
+              '',
+              'event: message_delta',
+              'data: ' + JSON.stringify({ type: 'message_delta', delta: { stop_reason: 'tool_use' } }),
+              '',
+              'event: message_stop',
+              'data: {"type":"message_stop"}',
+              '',
+            ].join('\n'),
+          };
+        }
+        // Round 2: verify tool_result AND screenshot image block were merged into a single alternating user turn!
+        const lastMsg = body.messages[body.messages.length - 1];
+        assert.equal(lastMsg.role, 'user');
+        assert.ok(lastMsg.content.some((b) => b.type === 'tool_result' && b.tool_use_id === 'toolu_see_1'));
+        assert.ok(lastMsg.content.some((b) => b.type === 'image' && b.source?.type === 'base64' && b.source?.media_type === 'image/png'));
+        for (let i = 1; i < body.messages.length; i += 1) {
+          assert.notEqual(body.messages[i].role, body.messages[i - 1].role, 'Anthropic messages must strictly alternate roles');
+        }
+        return {
+          contentType: 'text/event-stream',
+          rawBody: [
+            'event: content_block_start',
+            'data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}',
+            '',
+            'event: content_block_delta',
+            'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"I see "}}',
+            '',
+            'event: content_block_delta',
+            'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"your desktop."}}',
+            '',
+            'event: message_delta',
+            'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}',
+            '',
+            'event: message_stop',
+            'data: {"type":"message_stop"}',
+            '',
+          ].join('\n'),
+        };
+      }
+      throw new Error('Unexpected host: ' + host);
+    },
+  });
+
+  const { agentId, sessionId } = await agentWithSession(call);
+  const saved = await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, {
+    ownKey: {
+      providerId: 'anthropic',
+      model: 'claude-sonnet-4-6',
+      apiKey: 'sk-ant-api03-testkey99887766',
+    },
+  });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.body.agent.usesOwnKey, true);
+  assert.equal(saved.body.agent.ownKeyProvider, 'anthropic');
+  assert.equal(saved.body.agent.ownKeyWire, 'anthropic');
+  assert.equal(saved.body.agent.ownKeyModel, 'claude-sonnet-4-6');
+  assert.equal(saved.body.agent.ownKeyPreview, 'sk-ant-...7766');
+  assert.equal('apiKey' in saved.body.agent, false);
+
+  const streamReq = signed('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, {
+    content: 'Look at my screen',
+    stream: true,
+  });
+  const streamRes = await mf.dispatchFetch(`${BASE}/v1/agents/${agentId}/sessions/${sessionId}/messages`, streamReq);
+  assert.equal(streamRes.status, 200);
+  const sseText = await streamRes.text();
+  assert.match(sseText, /"delta":"I see "/);
+  assert.match(sseText, /"delta":"your desktop."/);
+  assert.match(sseText, /event: done/);
+
+  const anthCalls = calls.filter((c) => c.host === 'api.anthropic.com');
+  assert.equal(anthCalls.length, 2);
+  assert.equal(anthCalls[0].headers['x-api-key'], 'sk-ant-api03-testkey99887766');
+  assert.equal(anthCalls[0].headers['anthropic-version'], '2023-06-01');
+  assert.equal(anthCalls[0].auth, null);
+});
+
+test('BYOK keyless model switch preserves encrypted key and opt-in allowManagedSearch enables web_search', async (t) => {
+  let sawModel = null;
+  let searchCalled = false;
+  const { call } = await worker(t, {
+    bindings: {
+      SEARCH_BRIDGE_URL: 'https://search.example.test/api/internal/lite-search',
+      LITE_MODELS: '[]',
+    },
+    script: (host, body) => {
+      if (host === 'search.example.test') {
+        searchCalled = true;
+        return { body: { query: body.query, results: [{ title: 'Result', url: 'https://example.org', snippet: 'Fresh.' }] } };
+      }
+      if (host === 'api.openai.com') {
+        sawModel = body.model;
+        if (!searchCalled && body.tools?.some((tool) => tool.function?.name === 'web_search')) {
+          return {
+            body: {
+              choices: [{
+                message: {
+                  content: null,
+                  tool_calls: [{ id: 's1', type: 'function', function: { name: 'web_search', arguments: JSON.stringify({ query: 'hello' }) } }],
+                },
+              }],
+            },
+          };
+        }
+        return reply(`Answered via ${body.model}`);
+      }
+      throw new Error('Unexpected host: ' + host);
+    },
+  });
+
+  const { agentId, sessionId } = await agentWithSession(call);
+  // Keyless model switch before a key exists returns 409 own_key_required
+  const beforeKey = await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, {
+    ownKey: { model: 'gpt-5.4' },
+  });
+  assert.equal(beforeKey.status, 409);
+  assert.equal(beforeKey.body.error, 'own_key_required');
+
+  const set = await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, {
+    ownKey: { providerId: 'openai', model: 'gpt-5.4-mini', apiKey: 'sk-test-000000000000' },
+  });
+  assert.equal(set.status, 200);
+  assert.equal(set.body.agent.ownKeyAllowSearch, false);
+
+  // Switch model + toggle allowManagedSearch WITHOUT re-sending apiKey
+  const switched = await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, {
+    ownKey: { model: 'gpt-5.4', allowManagedSearch: true },
+  });
+  assert.equal(switched.status, 200);
+  assert.equal(switched.body.agent.ownKeyModel, 'gpt-5.4');
+  assert.equal(switched.body.agent.ownKeyProvider, 'openai');
+  assert.equal(switched.body.agent.ownKeyAllowSearch, true);
+
+  const msg = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, {
+    content: 'Search hello',
+  });
+  assert.equal(msg.status, 200);
+  assert.equal(sawModel, 'gpt-5.4');
+  assert.equal(searchCalled, true);
+});
+
+test('BYOK rejects unsafe SSRF base URLs and surfaces structured provider errors (auth, quota, missing model)', async (t) => {
+  let upstreamStatus = 401;
+  let upstreamBody = { error: { message: 'Invalid API key provided' } };
+  const { call } = await worker(t, {
+    bindings: { LITE_MODELS: '[]' },
+    script: (host) => {
+      if (host === 'api.openai.com') {
+        return { status: upstreamStatus, body: upstreamBody };
+      }
+      throw new Error('Unexpected host: ' + host);
+    },
+  });
+
+  const { agentId, sessionId } = await agentWithSession(call);
+
+  for (const badUrl of [
+    'https://127.0.0.1/v1',
+    'https://169.254.169.254/v1',
+    'https://localhost/v1',
+    'https://[::1]/v1',
+    'https://10.240.0.1/v1',
+    'https://metadata.google.internal/v1',
+    'https://api.openai.com:8443/v1',
+  ]) {
+    const bad = await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, {
+      ownKey: { baseUrl: badUrl, model: 'gpt-5.4', apiKey: 'sk-test-000000000002' },
+    });
+    assert.equal(bad.status, 400, `expected 400 for ${badUrl}`);
+    assert.equal(bad.body.error, 'own_key_base_url_unsafe', `expected own_key_base_url_unsafe for ${badUrl}`);
+  }
+
+  await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, {
+    ownKey: { providerId: 'openai', model: 'gpt-5.4', apiKey: 'sk-test-000000000003' },
+  });
+
+  const authFail = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, { content: 'Hi' });
+  assert.equal(authFail.status, 401);
+  assert.equal(authFail.body.error, 'own_key_auth_failed');
+
+  upstreamStatus = 429;
+  upstreamBody = { error: { message: 'You exceeded your current quota' } };
+  const quotaFail = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, { content: 'Hi' });
+  assert.equal(quotaFail.status, 429);
+  assert.equal(quotaFail.body.error, 'own_key_quota_exceeded');
+
+  upstreamStatus = 404;
+  upstreamBody = { error: { message: 'The model nonexistent does not exist' } };
+  const modelFail = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, { content: 'Hi' });
+  assert.equal(modelFail.status, 400);
+  assert.equal(modelFail.body.error, 'own_key_model_not_found');
+
+  // Strict own-key-messages QA route keeps its bounded 502 own_key_failed contract
+  const qaFail = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/own-key-messages`, { content: 'QA check' });
+  assert.equal(qaFail.status, 502);
+  assert.deepEqual(qaFail.body, { error: 'own_key_failed' });
+});
+
+test('POST /v1/agents/:id/own-key/verify probes saved encrypted key without exposing secret', async (t) => {
+  const { call, calls } = await worker(t, {
+    bindings: { LITE_MODELS: '[]' },
+    script: (host, _body, _calls, pathname) => {
+      if (host === 'api.anthropic.com' && pathname === '/v1/models') {
+        return {
+          body: {
+            data: [
+              { id: 'claude-sonnet-4-6', display_name: 'Claude Sonnet 4.6' },
+              { id: 'claude-opus-4-7', display_name: 'Claude Opus 4.7' },
+            ],
+          },
+        };
+      }
+      throw new Error('Unexpected call: ' + host + pathname);
+    },
+  });
+
+  const { agentId } = await agentWithSession(call);
+  const missing = await call('user_alice', 'POST', `/v1/agents/${agentId}/own-key/verify`, {});
+  assert.equal(missing.status, 409);
+  assert.equal(missing.body.error, 'own_key_required');
+
+  await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, {
+    ownKey: { providerId: 'anthropic', model: 'claude-sonnet-4-6', apiKey: 'sk-ant-api03-liveverify9911' },
+  });
+
+  const verified = await call('user_alice', 'POST', `/v1/agents/${agentId}/own-key/verify`, {});
+  assert.equal(verified.status, 200);
+  assert.equal(verified.body.ok, true);
+  assert.equal(verified.body.source, 'live');
+  assert.equal(verified.body.models.length, 2);
+  assert.equal('apiKey' in verified.body, false);
+  assert.equal(calls.find((c) => c.host === 'api.anthropic.com')?.headers['x-api-key'], 'sk-ant-api03-liveverify9911');
+});
+
+test('BYOK handles flagship parameter quirks (claude-opus-4-7, gpt-5.4, o3), blocks trailing-dot/nip.io SSRF, and scrubs echoed secrets', async (t) => {
+  const seen = [];
+  const { call } = await worker(t, {
+    bindings: { LITE_MODELS: '[]' },
+    script: (host, body) => {
+      seen.push({ host, body });
+      if (host === 'api.anthropic.com') {
+        return { body: { content: [{ type: 'text', text: 'Opus 4.7 reply' }] } };
+      }
+      if (host === 'api.openai.com') {
+        if (body.model === 'bad-secret-model') {
+          return { status: 401, body: { error: { message: 'Invalid key sk-proj-supersecret99887766' } } };
+        }
+        return reply('OpenAI flagship reply');
+      }
+      throw new Error('Unexpected host: ' + host);
+    },
+  });
+
+  const { agentId, sessionId } = await agentWithSession(call);
+
+  // Trailing-dot, wildcard private DNS, query suffix, and sk-ant-oat blocked
+  for (const bad of [
+    { baseUrl: 'https://localhost./v1', model: 'm', apiKey: 'k'.repeat(16) },
+    { baseUrl: 'https://127.0.0.1.nip.io/v1', model: 'm', apiKey: 'k'.repeat(16) },
+    { baseUrl: 'https://api.openai.com/v1?', model: 'm', apiKey: 'k'.repeat(16) },
+    { providerId: 'anthropic', model: 'claude-sonnet-4-6', apiKey: 'sk-ant-oat01-consumer-token' },
+    { model: 'gpt-5.4', wire: 'anthropic' },
+  ]) {
+    const res = await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, { ownKey: bad });
+    assert.equal(res.status, 400, JSON.stringify(bad));
+  }
+
+  // claude-opus-4-7 omits temperature
+  await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, {
+    ownKey: { providerId: 'anthropic', model: 'claude-opus-4-7', apiKey: 'sk-ant-api03-opuskey9911' },
+  });
+  const r1 = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, { content: 'Hi Opus' });
+  assert.equal(r1.status, 200);
+  assert.equal('temperature' in seen[0].body, false);
+
+  // o3 uses max_completion_tokens and omits temperature
+  await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, {
+    ownKey: { providerId: 'openai', model: 'o3', apiKey: 'sk-proj-supersecret99887766' },
+  });
+  const r2 = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, { content: 'Hi o3' });
+  assert.equal(r2.status, 200);
+  assert.equal(typeof seen[1].body.max_completion_tokens, 'number');
+  assert.equal('max_tokens' in seen[1].body, false);
+  assert.equal('temperature' in seen[1].body, false);
+
+  // 401 never echoes the API key in detail
+  await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, { ownKey: { model: 'bad-secret-model' } });
+  const r3 = await call('user_alice', 'POST', `/v1/agents/${agentId}/sessions/${sessionId}/messages`, { content: 'Fail' });
+  assert.equal(r3.status, 401);
+  assert.equal(r3.body.error, 'own_key_auth_failed');
+  assert.equal(JSON.stringify(r3.body).includes('sk-proj-supersecret'), false);
+});

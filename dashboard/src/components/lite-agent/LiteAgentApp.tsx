@@ -1623,7 +1623,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
                 </span>
               ) : (
                 <button type="button" className={styles.footTrigger} onClick={() => openDrawer("credits")}>
-                  <AllowanceLine allowance={allowance} ownKey={agent.usesOwnKey} modelProvider={agent.modelProvider} preferredModel={agent.preferredModel} entitlement={me.entitlement} />
+                  <AllowanceLine allowance={allowance} ownKey={agent.usesOwnKey} ownKeyProvider={agent.ownKeyProvider} ownKeyModel={agent.ownKeyModel} modelProvider={agent.modelProvider} preferredModel={agent.preferredModel} entitlement={me.entitlement} />
                 </button>
               )}
 

@@ -11,6 +11,23 @@ export function validateProviderKeyShape(
   const normalizedProvider = provider.trim().toLowerCase();
   const trimmedKey = key.trim();
 
+  if (normalizedProvider === "anthropic") {
+    if (trimmedKey.startsWith("sk-ant-oat")) {
+      return {
+        failureType: "provider_key_invalid_shape",
+        message: "That looks like a Claude.ai consumer OAuth token, not an Anthropic API key. Create an API key (sk-ant-api...) at console.anthropic.com.",
+        provider: normalizedProvider,
+      };
+    }
+    if (!trimmedKey.startsWith("sk-ant-")) {
+      return {
+        failureType: "provider_key_invalid_shape",
+        message: "Anthropic API keys must start with sk-ant-.",
+        provider: normalizedProvider,
+      };
+    }
+  }
+
   if (normalizedProvider === "openrouter" && !trimmedKey.startsWith("sk-or-")) {
     return {
       failureType: "provider_key_invalid_shape",
