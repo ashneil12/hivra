@@ -87,7 +87,6 @@ function sh(strings: TemplateStringsArray, ...values: unknown[]): string {
  */
 const COMMON_PY = String.raw`#!/usr/bin/env python3
 import json, os, re, sqlite3, sys
-
 # --- upstream hermes_cli/backup.py exclusion rules ---
 EXCLUDED_DIRS = {"hermes-agent", "__pycache__", ".git", "node_modules", "backups", "state-snapshots",
                  "checkpoints", "browser-profiles", "browser-profile", ".venv", "venv", "site-packages",
@@ -103,12 +102,10 @@ EXCLUDED_SUFFIXES = (".pyc", ".pyo", ".db-wal", ".db-shm", ".db-journal")
 EXCLUDED_NAMES = {".backup.lock", "gateway.pid", "cron.pid"}
 EXCLUDED_PREFIXES = ("state.db.pre-update-emergency-", "state.db.retired-wal-")
 
-
 def root_entry(parts):
     if len(parts) >= 3 and parts[0] == "profiles":
         return parts[2]
     return parts[0] if parts else None
-
 
 def in_excluded_root_dir(parts):
     entry = root_entry(parts)
@@ -119,10 +116,8 @@ def in_excluded_root_dir(parts):
         p = p[2:]
     return len(p) >= 2 and p[0] == "cache" and p[1] not in KEPT_CACHE_SUBDIRS
 
-
 def should_exclude_file(name):
     return name in EXCLUDED_NAMES or name.startswith(EXCLUDED_PREFIXES) or name.endswith(EXCLUDED_SUFFIXES)
-
 
 def walk_files(root):
     """Yield (abs_path, rel_posix) for every regular file a backup holds."""
@@ -154,7 +149,6 @@ def walk_files(root):
                 continue
             yield p, "/".join(rel_parts + (f,))
 
-
 def db_count(path, table):
     if not os.path.isfile(path):
         return 0
@@ -169,7 +163,6 @@ def db_count(path, table):
             conn.close()
     except Exception:
         return -1
-
 
 def env_names(path):
     names = []
@@ -188,7 +181,6 @@ def env_names(path):
         pass
     return names
 
-
 def count_skills(home):
     n = 0
     root = os.path.join(home, "skills")
@@ -197,7 +189,6 @@ def count_skills(home):
         if "SKILL.md" in filenames:
             n += 1
     return n
-
 
 def count_cron(home):
     p = os.path.join(home, "cron", "jobs.json")
@@ -215,7 +206,6 @@ def count_cron(home):
         return len(data)
     return 0
 
-
 def count_profiles(home):
     root = os.path.join(home, "profiles")
     try:
@@ -223,13 +213,11 @@ def count_profiles(home):
     except OSError:
         return 0
 
-
 def counts(home):
     db = os.path.join(home, "state.db")
     return {"sessions": db_count(db, "sessions"), "messages": db_count(db, "messages"),
             "skills": count_skills(home), "cronJobs": count_cron(home), "profiles": count_profiles(home),
             "envKeys": sorted(set(env_names(os.path.join(home, ".env"))))}
-
 
 def read_text(path):
     try:
@@ -237,7 +225,6 @@ def read_text(path):
             return fh.read()
     except OSError:
         return ""
-
 
 def model_block(text):
     """provider / base_url / default of the top-level model: block (no YAML library needed)."""
@@ -266,7 +253,6 @@ def model_block(text):
                     out[mm.group(1)] = v
             return out
     return out
-
 
 def has_managed(home):
     needle = "/api/managed-venice"
@@ -305,7 +291,21 @@ def checkpoint_dbs(home):
         except Exception:
             pass
 
-
+def pack_bytes(home, ws):
+    total = 0
+    for p, _ in walk_files(home):
+        try: total += os.lstat(p).st_size
+        except OSError: pass
+    if ws and os.path.isdir(ws):
+        skip = {"node_modules", ".venv", "venv", "__pycache__", ".cache"}
+        for dp, dns, fns in os.walk(ws, followlinks=False):
+            dns[:] = [d for d in dns if d not in skip and not os.path.islink(os.path.join(dp, d))]
+            for f in fns:
+                try:
+                    st = os.lstat(os.path.join(dp, f))
+                    if (st.st_mode & 0o170000) == 0o100000: total += st.st_size
+                except OSError: pass
+    return total
 def make_zip(home, out):
     import zipfile
     checkpoint_dbs(home)
@@ -318,7 +318,6 @@ def make_zip(home, out):
             except OSError:
                 continue
     return n
-
 
 def build_result(counts_path, parts_dir, out):
     import hashlib
@@ -350,6 +349,8 @@ if __name__ == "__main__":
         c = counts(sys.argv[2])
         c["managedModel"] = has_managed(sys.argv[2])
         json.dump(c, open(sys.argv[3], "w"))
+    elif mode == "size":
+        print(pack_bytes(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else ""))
     elif mode == "zip":
         print(make_zip(sys.argv[2], sys.argv[3]))
     elif mode == "result":
@@ -375,7 +376,6 @@ BASE_RE = re.compile(r"^https://[A-Za-z0-9.:/_-]+$")
 MODEL_RE = re.compile(r"^[A-Za-z0-9_.:/-]+$")
 KEY_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 
-
 def env_value(text, key):
     val = ""
     for line in text.splitlines():
@@ -386,7 +386,6 @@ def env_value(text, key):
             val = s.split("=", 1)[1].strip()
     return val.strip("\"'")
 
-
 def write_secret(path, data):
     tmp = path + ".next"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -395,14 +394,12 @@ def write_secret(path, data):
     os.chmod(tmp, 0o600)
     os.replace(tmp, path)
 
-
 def save_wiring(home, out):
     cfg = model_block(read_text(os.path.join(home, "config.yaml")))
     env = read_text(os.path.join(home, ".env"))
     doc = {"provider": cfg.get("provider", ""), "base_url": cfg.get("base_url", ""), "default": cfg.get("default", ""),
            "openai_api_key": env_value(env, "OPENAI_API_KEY"), "openai_base_url": env_value(env, "OPENAI_BASE_URL")}
     write_secret(out, json.dumps(doc))
-
 
 def rewrite_env(path, managed, wiring):
     if not os.path.isfile(path):
@@ -429,13 +426,11 @@ def rewrite_env(path, managed, wiring):
     write_secret(path, "\n".join(out) + ("\n" if out else ""))
     return removed
 
-
 def set_env(path, pairs):
     keep = [ln for ln in read_text(path).splitlines()
             if not any(ln.strip().startswith(k + "=") or ln.strip().startswith("export " + k + "=") for k, _ in pairs)]
     keep += [k + "=" + v for k, v in pairs]
     write_secret(path, "\n".join(keep) + "\n")
-
 
 def rewrite_paths(path):
     if not os.path.isfile(path):
@@ -450,7 +445,6 @@ def rewrite_paths(path):
     os.chmod(tmp, st.st_mode & 0o777)
     os.replace(tmp, path)
     return True
-
 
 def fixup(home, wiring_path, managed):
     homes = [home]
@@ -484,7 +478,6 @@ def fixup(home, wiring_path, managed):
                 set_default = d
     print(json.dumps({"rewritten": rewritten, "removed": sorted(set(removed)), "baseUrl": wiring.get("base_url"),
                       "setDefault": set_default}))
-
 
 def verify(home, expected_path):
     exp = json.load(open(expected_path))
@@ -681,7 +674,7 @@ recover() {
   start_containers
   resume_updates
 }
-cleanup() { rm -rf "$W" "$KEY" "$D/bundle.enc" "$D/counts.json"; }
+cleanup() { rm -rf "$W" "$KEY" "$D/counts.json"; }
 fail() {
   FINISHED=1
   cleanup
@@ -722,11 +715,11 @@ PY
 st running counting "Counting your chats, skills and settings."
 python3 -I "$D/pack_tool.py" counts "$STATE_SRC" "$D/counts.json" || fail counting "Could not read the agent's data, so nothing was moved."
 
-RAW=$(du -sb "$STATE_SRC" "$WS_SRC" 2>/dev/null | awk '{s+=$1} END {print s+0}')
+RAW=$(python3 -I "$D/pack_tool.py" size "$STATE_SRC" "$WS_SRC") || fail counting "Could not measure the agent's data, so nothing was moved."
 CAP=${MOVE_MAX_BYTES}
 if [ "$RAW" -gt "$CAP" ]; then RAW=$CAP; fi
 AVAIL=$(df -B1 --output=avail "$D" | tail -1 | tr -d ' ')
-[ "$AVAIL" -ge $((RAW * 3 + 536870912)) ] || fail checking "The old computer does not have enough free disk space to pack the move, so nothing was moved."
+[ "$AVAIL" -ge $((RAW * 2 + 536870912)) ] || fail checking "The old computer does not have enough free disk space to pack the move, so nothing was moved."
 
 st running stopping "Pausing updates and stopping your agent so its data is consistent."
 pause_updates || fail stopping "Automatic updates on the old computer could not be paused, so nothing was moved. Your agent was started again."
@@ -752,16 +745,12 @@ fi
 TOTAL=$(( $(stat -c %s "$W/hermes-home.zip") + $(stat -c %s "$W/$WS_NAME") ))
 [ "$TOTAL" -le "$CAP" ] || fail archiving "Your agent's data is larger than the 8 GB this move supports, so nothing was moved. Your agent was started again."
 
-st running encrypting "Encrypting your data."
-tar -C "$W" -cf "$W/bundle.tar" hermes-home.zip "$WS_NAME" || fail encrypting "Packing your data failed. Your agent was started again."
-rm -f "$W/hermes-home.zip" "$W/workspace.tar.zst" "$W/workspace.tar.gz"
-openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 -salt -pass "file:$KEY" -in "$W/bundle.tar" -out "$D/bundle.enc" \
+st running encrypting "Encrypting and splitting your data."
+(set -o pipefail; tar -C "$W" -cf - hermes-home.zip "$WS_NAME" \
+  | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 -salt -pass "file:$KEY" \
+  | split -b ${MOVE_PART_BYTES} -d -a 3 - "$D/parts/part-") \
   || fail encrypting "Encrypting your data failed. Your agent was started again."
-rm -f "$W/bundle.tar"
-
-st running splitting "Splitting your data into parts for upload."
-split -b ${MOVE_PART_BYTES} -d -a 3 "$D/bundle.enc" "$D/parts/part-" || fail splitting "Splitting your data failed. Your agent was started again."
-rm -f "$D/bundle.enc"
+rm -f "$W/hermes-home.zip" "$W/workspace.tar.zst" "$W/workspace.tar.gz"
 python3 -I "$D/pack_tool.py" result "$D/counts.json" "$D/parts" "$D/$JOB.result.json" || fail splitting "Checking your packed data failed. Your agent was started again."
 
 FINISHED=1
