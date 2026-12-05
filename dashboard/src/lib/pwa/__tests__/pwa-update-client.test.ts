@@ -1,4 +1,6 @@
 /** @jest-environment jsdom */
+import fs from "fs";
+import path from "path";
 import { isNewerAppBuild, resolveAppBuildId } from "../app-build";
 import {
   clearBuildReloadAttempted,
@@ -26,6 +28,20 @@ describe("app-build helpers", () => {
     expect(isNewerAppBuild("b1", "b1")).toBe(false);
     expect(isNewerAppBuild(null, "b2")).toBe(false);
     expect(isNewerAppBuild("b1", null)).toBe(false);
+  });
+
+  it("reads literal process.env.NEXT_PUBLIC_APP_BUILD_ID for Next.js compile-time inlining", () => {
+    const original = process.env.NEXT_PUBLIC_APP_BUILD_ID;
+    process.env.NEXT_PUBLIC_APP_BUILD_ID = "dpl_inline_test";
+    try {
+      expect(resolveAppBuildId()).toBe("dpl_inline_test");
+    } finally {
+      if (original === undefined) delete process.env.NEXT_PUBLIC_APP_BUILD_ID;
+      else process.env.NEXT_PUBLIC_APP_BUILD_ID = original;
+    }
+
+    const source = fs.readFileSync(path.join(__dirname, "..", "app-build.ts"), "utf8");
+    expect(source).toContain("process.env.NEXT_PUBLIC_APP_BUILD_ID");
   });
 });
 
