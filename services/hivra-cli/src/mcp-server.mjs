@@ -656,6 +656,26 @@ export const MCP_TOOLS = [
     },
   },
   {
+    name: "hivra_memory_backfill",
+    description: "Scan and retrospectively import existing local memories (Claude Code, Codex, Antigravity, gbrain, Cursor, custom Markdown, or recent transcripts) into Hivra Shared Memory with secret scrubbing and deduplication. Defaults to dry_run=true for safe preview.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        sources: {
+          type: "string",
+          description: "Comma-separated sources (all, claude, codex, antigravity, gbrain, cursor, markdown, transcripts).",
+        },
+        include_transcripts: { type: "boolean", description: "Also summarize recent local Claude/Codex transcripts." },
+        custom_path: { type: "string", description: "Optional local Markdown file or folder path to include." },
+        max_pages: { type: "number", description: "Maximum consolidated pages to plan/import (default 150)." },
+        since_days: { type: "number", description: "Lookback window in days for transcripts (default 30)." },
+        dry_run: { type: "boolean", description: "Preview scan without uploading (default true)." },
+        force: { type: "boolean", description: "Re-upload unchanged pages (default false)." },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     name: "hivra_peer_list",
     description: "List all online local and cloud agents in the Hivra Agent Mesh with live state, repo, branch, and summary.",
     inputSchema: {
@@ -1632,6 +1652,23 @@ export async function callHubTool(
             body: String(args?.body || ""),
             mode: args?.mode === "append" ? "append" : "replace",
             pinned: Boolean(args?.pinned),
+          },
+          { fetchImpl },
+        );
+        return toolResult(res, !res.ok);
+      }
+      case "hivra_memory_backfill": {
+        const res = await runMemoryCommand(
+          "backfill",
+          [],
+          {
+            ...(typeof args?.sources === "string" && args.sources.trim() ? { sources: args.sources.trim() } : {}),
+            ...(typeof args?.custom_path === "string" && args.custom_path.trim() ? { path: args.custom_path.trim() } : {}),
+            "include-transcripts": Boolean(args?.include_transcripts),
+            ...(args?.max_pages !== undefined ? { "max-pages": Number(args.max_pages) } : {}),
+            ...(args?.since_days !== undefined ? { "since-days": Number(args.since_days) } : {}),
+            "dry-run": args?.dry_run !== false,
+            force: Boolean(args?.force),
           },
           { fetchImpl },
         );

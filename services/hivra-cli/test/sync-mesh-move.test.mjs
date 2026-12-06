@@ -9,7 +9,8 @@ import { detectCodingAgents, installAgentHooks, installHivraForAgents, uninstall
 import { runCli } from "../src/cli.mjs";
 import { HubClient } from "../src/hub-client.mjs";
 import { MCP_INSTRUCTIONS } from "../src/mcp-server.mjs";
-import { getMemoryBriefSafe, invalidateBriefCache, writeBriefCache } from "../src/memory-bridge.mjs";
+import { getMemoryBriefSafe, invalidateBriefCache, runMemoryCommand, writeBriefCache } from "../src/memory-bridge.mjs";
+import { planLocalMemoryBackfill, runLocalMemoryBackfill } from "../src/memory-backfill.mjs";
 import { ensureAgentKeyPair, saveConfig as saveBrainConfig } from "../../hivra-agent-link/src/key-store.mjs";
 import {
   askPeer,
@@ -1591,4 +1592,152 @@ test("HubClient.autoEnrollSharedMemory uses this.url with Bearer auth and handle
   assert.equal(enrolled.joinNonce, "nonce-test-1");
   assert.equal(calls[1].url, "https://hub.example.test/api/account/shared-memory/clients/auto-enroll");
   assert.equal(calls[1].init.headers.authorization, "Bearer hv_test_token_123");
+});
+
+test("Local memory backfill discovers curated memories, scrubs secrets, deduplicates, supports dry-run and idempotent uploads using content", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-backfill-"));
+  const brainDir = path.join(tmpDir, "brain-link");
+  fs.mkdirSync(brainDir, { recursive: true });
+  const kp = ensureAgentKeyPair(brainDir);
+  saveBrainConfig(brainDir, {
+    gatewayUrl: "https://brain.example.test",
+    orgId: "00000000-0000-4000-8000-000000000011",
+    principalId: "00000000-0000-4000-8000-000000000022",
+    publicKey: kp.publicKey,
+  });
+
+  try {
+    // Seed Claude memory files (including one duplicate across two project dirs + one secret-bearing file)
+    const claudeProjA = path.join(tmpDir, ".claude", "projects", "-Users-dev-Projects-AlphaApp", "memory");
+    const claudeProjB = path.join(tmpDir, ".claude", "projects", "-Users-dev-Projects-AlphaApp-canary", "memory");
+    fs.mkdirSync(claudeProjA, { recursive: true });
+    fs.mkdirSync(claudeProjB, { recursive: true });
+
+    const syntheticToken = ["sk", "live", "secret1234567890abcdef"].join("-");
+    const noteContent = `---\nname: deploy-rules\ndescription: Production deploy invariants\n---\nAlways deploy via Git and verify health before promotion. Token ${syntheticToken} must never leak.`;
+    fs.writeFileSync(path.join(claudeProjA, "deploy-rules.md"), noteContent);
+    fs.writeFileSync(path.join(claudeProjB, "deploy-rules-copy.md"), noteContent);
+    fs.writeFileSync(path.join(claudeProjA, "secrets.md"), "PRIVATE STUFF THAT SHOULD BE SKIPPED BY FILENAME");
+
+    // Seed Codex memory summary
+    const codexMem = path.join(tmpDir, ".codex", "memories");
+    fs.mkdirSync(codexMem, { recursive: true });
+    fs.writeFileSync(path.join(codexMem, "memory_summary.md"), "Prefer concise TypeScript modules with strict types and real integration tests.");
+
+    // Seed Antigravity brain note + ignored .system_generated file
+    const agyBrain = path.join(tmpDir, ".gemini", "antigravity", "brain", "conv-1");
+    fs.mkdirSync(path.join(agyBrain, ".system_generated"), { recursive: true });
+    fs.writeFileSync(path.join(agyBrain, "architecture_notes.md"), "Architecture notes for Hivra control plane and local mesh sync.");
+    fs.writeFileSync(path.join(agyBrain, ".system_generated", "ignored.md"), "Should not be scanned from .system_generated.");
+
+    // Seed gbrain content
+    const gbrainNotes = path.join(tmpDir, ".gbrain", "content", "ws-1", "default", "lessons");
+    fs.mkdirSync(gbrainNotes, { recursive: true });
+    fs.writeFileSync(path.join(gbrainNotes, "lesson-1.md"), "Always test migrations against BIGINT canonical event ids.");
+
+    // Seed a custom Markdown folder
+    const customDocs = path.join(tmpDir, "my-notes");
+    fs.mkdirSync(customDocs, { recursive: true });
+    fs.writeFileSync(path.join(customDocs, "roadmap.md"), "Q4 roadmap: ship local memory backfill in CLI and desktop apps.");
+
+    // Seed a Claude JSONL transcript for opt-in transcript extraction
+    const claudeSessionDir = path.join(tmpDir, ".claude", "projects", "-Users-dev-Projects-AlphaApp");
+    fs.writeFileSync(
+      path.join(claudeSessionDir, "session-1.jsonl"),
+      [
+        JSON.stringify({ type: "user", cwd: "/tmp/AlphaApp", message: { role: "user", content: "Fix the race condition in job queue" } }),
+        JSON.stringify({ type: "assistant", message: { role: "assistant", content: "Added atomic lease fencing and verified with concurrency tests." } }),
+      ].join("\n") + "\n",
+    );
+
+    // 1. Dry-run scan (including transcripts + custom path)
+    const dry = await runLocalMemoryBackfill({
+      homeDir: tmpDir,
+      brainStateDir: brainDir,
+      includeTranscripts: true,
+      customPaths: [customDocs],
+      dryRun: true,
+    });
+    assert.equal(dry.ok, true);
+    assert.equal(dry.dryRun, true);
+    assert.equal(dry.uploaded, 0);
+    assert.ok(dry.plannedPages >= 5, `Expected at least 5 planned pages, got ${dry.plannedPages}`);
+    assert.equal(dry.skippedDuplicate, 1, "Duplicate Claude note across canary dir must be deduplicated");
+    assert.equal(dry.skippedSensitive, 1, "secrets.md must be skipped by sensitive filename filter");
+    assert.ok(dry.pages.some((p) => p.source === "transcripts"), "Transcript summary page must be planned when includeTranscripts=true");
+
+    // Verify secret scrubbing in planned page content
+    const planned = planLocalMemoryBackfill({
+      homeDir: tmpDir,
+      brainStateDir: brainDir,
+      includeTranscripts: true,
+      customPaths: [customDocs],
+    });
+    const claudePage = planned.pages.find((p) => p.source === "claude");
+    assert.ok(claudePage);
+    assert.equal(claudePage.content.includes(syntheticToken), false);
+
+    // 2. Real upload with stub gateway fetchImpl
+    const uploadedCalls = [];
+    const stubFetch = async (url, init) => {
+      const u = String(url);
+      if (u.includes("/brain/challenge")) {
+        return new Response(JSON.stringify({ nonce: "n-bf-1" }), { status: 200 });
+      }
+      if (u.includes("/brain/token")) {
+        return new Response(JSON.stringify({ token: "hvra_brain_v1.a.b", accessToken: "hvra_brain_v1.a.b", expiresIn: 3600 }), { status: 200 });
+      }
+      const rpc = JSON.parse(init.body);
+      uploadedCalls.push(rpc.params);
+      assert.equal(rpc.params.name, "memory_remember");
+      assert.equal(typeof rpc.params.arguments.content, "string");
+      assert.equal(rpc.params.arguments.body_md, undefined, "Must send 'content' (not 'body_md') to memory_remember");
+      return new Response(
+        JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result: { content: [{ type: "text", text: "Saved." }] } }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    };
+
+    const run1 = await runLocalMemoryBackfill({
+      homeDir: tmpDir,
+      brainStateDir: brainDir,
+      includeTranscripts: true,
+      customPaths: [customDocs],
+      dryRun: false,
+      fetchImpl: stubFetch,
+    });
+    assert.equal(run1.ok, true);
+    assert.equal(run1.uploaded, planned.plannedPages);
+    assert.equal(run1.failed, 0);
+    assert.equal(uploadedCalls.length, planned.plannedPages);
+
+    // 3. Re-run without --force skips unchanged pages
+    uploadedCalls.length = 0;
+    const run2 = await runLocalMemoryBackfill({
+      homeDir: tmpDir,
+      brainStateDir: brainDir,
+      includeTranscripts: true,
+      customPaths: [customDocs],
+      dryRun: false,
+      fetchImpl: stubFetch,
+    });
+    assert.equal(run2.ok, true);
+    assert.equal(run2.uploaded, 0);
+    assert.equal(run2.skippedUnchanged, planned.plannedPages);
+    assert.equal(uploadedCalls.length, 0);
+
+    // 4. Verify hivra mem remember also sends 'content' (not 'body_md')
+    const rememberRes = await runMemoryCommand(
+      "remember",
+      ["Test Note"],
+      { slug: "test-note", body: "Durable note body" },
+      { brainStateDir: brainDir, homeDir: tmpDir, fetchImpl: stubFetch },
+    );
+    assert.equal(rememberRes.ok, true);
+    assert.equal(uploadedCalls.length, 1);
+    assert.equal(uploadedCalls[0].arguments.content, "Durable note body");
+    assert.equal(uploadedCalls[0].arguments.body_md, undefined);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

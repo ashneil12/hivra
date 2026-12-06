@@ -1350,6 +1350,46 @@ async fn generate_agent_invite(agent: String, label: Option<String>) -> Result<s
 }
 
 #[tauri::command]
+async fn scan_local_memories(
+    sources: Option<Vec<String>>,
+    include_transcripts: Option<bool>,
+    custom_path: Option<String>,
+    max_pages: Option<u32>,
+) -> Result<serde_json::Value, String> {
+    let src_list = sources.unwrap_or_default();
+    let args = host_mode::build_memory_backfill_args(
+        &src_list,
+        include_transcripts.unwrap_or(false),
+        custom_path.as_deref(),
+        true,
+        max_pages,
+    )?;
+    tauri::async_runtime::spawn_blocking(move || host_mode::run_hivra_cli_json(&args))
+        .await
+        .map_err(|e| format!("Memory scan task failed: {e}"))?
+}
+
+#[tauri::command]
+async fn import_local_memories(
+    sources: Option<Vec<String>>,
+    include_transcripts: Option<bool>,
+    custom_path: Option<String>,
+    max_pages: Option<u32>,
+) -> Result<serde_json::Value, String> {
+    let src_list = sources.unwrap_or_default();
+    let args = host_mode::build_memory_backfill_args(
+        &src_list,
+        include_transcripts.unwrap_or(false),
+        custom_path.as_deref(),
+        false,
+        max_pages,
+    )?;
+    tauri::async_runtime::spawn_blocking(move || host_mode::run_hivra_cli_json(&args))
+        .await
+        .map_err(|e| format!("Memory import task failed: {e}"))?
+}
+
+#[tauri::command]
 async fn discover_lan_hosts(timeout_ms: Option<u64>) -> Vec<host_mode::DiscoveredLanHost> {
     let timeout = timeout_ms.unwrap_or(1500);
     tokio::task::spawn_blocking(move || {
@@ -1416,7 +1456,9 @@ pub fn run() {
             run_hivra_doctor,
             set_mesh_autostart,
             set_peer_alias,
-            generate_agent_invite
+            generate_agent_invite,
+            scan_local_memories,
+            import_local_memories
         ])
         .setup(move |app| {
             let handle = app.handle().clone();

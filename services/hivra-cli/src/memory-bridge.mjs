@@ -5,6 +5,7 @@ import path from "node:path";
 import { scrubSecretsFromText } from "../../hivra-agent-link/src/capture-hook.mjs";
 import { callTool, joinWithNonce } from "../../hivra-agent-link/src/gateway-client.mjs";
 import { loadConfig, resolveStateDir } from "../../hivra-agent-link/src/key-store.mjs";
+import { runLocalMemoryBackfill } from "./memory-backfill.mjs";
 
 export { scrubSecretsFromText, loadConfig as loadBrainLinkConfig, resolveStateDir as resolveBrainStateDir };
 
@@ -203,13 +204,37 @@ export async function runMemoryCommand(
   sub,
   positionals = [],
   flags = {},
-  { brainStateDir, fetchImpl = globalThis.fetch } = {},
+  { brainStateDir, homeDir = os.homedir(), fetchImpl = globalThis.fetch } = {},
 ) {
   const dir = resolveStateDir(brainStateDir || flags["brain-state-dir"]);
   const action = String(sub || "brief").trim().toLowerCase();
 
   if (action === "status") {
     return { ok: true, data: getSharedMemoryLocalStatus({ brainStateDir: dir }) };
+  }
+
+  if (action === "backfill" || action === "import-local" || action === "scan") {
+    const customPaths = [];
+    if (typeof flags.path === "string" && flags.path.trim()) {
+      for (const p of flags.path.split(",").map((s) => s.trim()).filter(Boolean)) {
+        customPaths.push(p);
+      }
+    }
+    for (const pos of positionals) {
+      if (typeof pos === "string" && pos.trim()) customPaths.push(pos.trim());
+    }
+    return runLocalMemoryBackfill({
+      homeDir,
+      brainStateDir: dir,
+      sources: typeof flags.sources === "string" ? flags.sources : undefined,
+      includeTranscripts: Boolean(flags["include-transcripts"]),
+      customPaths,
+      maxPages: flags["max-pages"] !== undefined ? Number(flags["max-pages"]) : undefined,
+      sinceDays: flags["since-days"] !== undefined ? Number(flags["since-days"]) : undefined,
+      dryRun: action === "scan" || Boolean(flags["dry-run"]),
+      force: Boolean(flags.force),
+      fetchImpl,
+    });
   }
 
   const cfg = loadConfig(dir);
@@ -242,7 +267,7 @@ export async function runMemoryCommand(
     toolArgs = {
       title,
       slug,
-      body_md: scrubSecretsFromText(rawBody),
+      content: scrubSecretsFromText(rawBody),
       mode: flags.mode === "append" ? "append" : "replace",
       pinned: Boolean(flags.pinned),
       ...(flags.tags ? { tags: parseCsvFlag(flags.tags) } : {}),
@@ -277,7 +302,7 @@ export async function runMemoryCommand(
     toolArgs = {
       title,
       slug,
-      body_md: scrubSecretsFromText(typeof flags.body === "string" && flags.body ? flags.body : title),
+      content: scrubSecretsFromText(typeof flags.body === "string" && flags.body ? flags.body : title),
       status: typeof flags.status === "string" ? flags.status : "open",
       ...(flags["assigned-to"] ? { assigned_to: String(flags["assigned-to"]) } : {}),
       ...(flags.from ? { from_agent: String(flags.from) } : {}),
@@ -296,7 +321,7 @@ export async function runMemoryCommand(
       ...(flags.note ? { note: scrubSecretsFromText(String(flags.note)) } : {}),
     };
   } else {
-    throw new Error("Usage: hivra mem <brief|recall|remember|read|forget|list|handoff|claim|status>");
+    throw new Error("Usage: hivra mem <brief|recall|remember|read|forget|list|handoff|claim|backfill|scan|status>");
   }
 
   const resp = await callTool({

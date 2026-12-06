@@ -2439,6 +2439,69 @@ pub fn build_agent_invite_args(agent: &str, label: Option<&str>) -> Result<Vec<S
     Ok(args)
 }
 
+const ALLOWED_BACKFILL_SOURCES: &[&str] = &[
+    "all",
+    "claude",
+    "codex",
+    "antigravity",
+    "gbrain",
+    "cursor",
+    "markdown",
+    "transcripts",
+];
+
+pub fn build_memory_backfill_args(
+    sources: &[String],
+    include_transcripts: bool,
+    custom_path: Option<&str>,
+    dry_run: bool,
+    max_pages: Option<u32>,
+) -> Result<Vec<String>, String> {
+    let mut cleaned_sources: Vec<String> = Vec::new();
+    for raw in sources {
+        let s = raw.trim().to_ascii_lowercase();
+        if s.is_empty() {
+            continue;
+        }
+        if !ALLOWED_BACKFILL_SOURCES.contains(&s.as_str()) {
+            return Err(format!("Invalid memory backfill source: {raw}"));
+        }
+        if !cleaned_sources.contains(&s) {
+            cleaned_sources.push(s);
+        }
+    }
+
+    let mut args = vec!["mem".to_string(), "backfill".to_string(), "--json".to_string()];
+    if !cleaned_sources.is_empty() {
+        args.push("--sources".to_string());
+        args.push(cleaned_sources.join(","));
+    }
+    if include_transcripts {
+        args.push("--include-transcripts".to_string());
+    }
+    if let Some(raw_path) = custom_path {
+        let trimmed = raw_path.trim();
+        if !trimmed.is_empty() {
+            if trimmed.starts_with('-') || trimmed.len() > 512 || trimmed.chars().any(|c| c.is_control()) {
+                return Err("Invalid custom folder path".to_string());
+            }
+            args.push("--path".to_string());
+            args.push(trimmed.to_string());
+        }
+    }
+    if let Some(cap) = max_pages {
+        if cap == 0 || cap > 500 {
+            return Err("max_pages must be between 1 and 500".to_string());
+        }
+        args.push("--max-pages".to_string());
+        args.push(cap.to_string());
+    }
+    if dry_run {
+        args.push("--dry-run".to_string());
+    }
+    Ok(args)
+}
+
 fn is_mesh_autostart_enabled_at(home: &std::path::Path) -> bool {
     if cfg!(target_os = "macos") {
         home.join("Library")
@@ -3502,5 +3565,41 @@ mod tests {
         assert!(detected.contains(&"Kiro".to_string()));
         assert!(detected.contains(&"Factory Droid".to_string()));
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn memory_backfill_arg_builder_validates_sources_and_paths() {
+        let args = build_memory_backfill_args(
+            &["claude".to_string(), "codex".to_string()],
+            true,
+            Some("/tmp/my-notes"),
+            true,
+            Some(120),
+        )
+        .unwrap();
+        assert_eq!(
+            args,
+            vec![
+                "mem",
+                "backfill",
+                "--json",
+                "--sources",
+                "claude,codex",
+                "--include-transcripts",
+                "--path",
+                "/tmp/my-notes",
+                "--max-pages",
+                "120",
+                "--dry-run"
+            ]
+        );
+
+        let minimal = build_memory_backfill_args(&[], false, None, false, None).unwrap();
+        assert_eq!(minimal, vec!["mem", "backfill", "--json"]);
+
+        assert!(build_memory_backfill_args(&["--evil".to_string()], false, None, true, None).is_err());
+        assert!(build_memory_backfill_args(&[], false, Some("--flag"), true, None).is_err());
+        assert!(build_memory_backfill_args(&[], false, None, true, Some(0)).is_err());
+        assert!(build_memory_backfill_args(&[], false, None, true, Some(999)).is_err());
     }
 }

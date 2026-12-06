@@ -37,6 +37,13 @@ const inviteAgentPresetEl = document.getElementById("invite-agent-preset");
 const inviteAgentLabelEl = document.getElementById("invite-agent-label");
 const copyAgentInviteBtn = document.getElementById("copy-agent-invite");
 const inviteAgentStatusEl = document.getElementById("invite-agent-status");
+const backfillSourceCheckboxes = Array.from(document.querySelectorAll("input[data-backfill-source]"));
+const optBackfillTranscripts = document.getElementById("opt-backfill-transcripts");
+const backfillCustomPathEl = document.getElementById("backfill-custom-path");
+const scanLocalMemoriesBtn = document.getElementById("scan-local-memories");
+const importLocalMemoriesBtn = document.getElementById("import-local-memories");
+const backfillStatusEl = document.getElementById("backfill-status");
+const backfillResultsEl = document.getElementById("backfill-results");
 
 let toggling = false;
 let scanning = false;
@@ -535,6 +542,77 @@ copyAgentInviteBtn?.addEventListener("click", async () => {
     if (inviteAgentStatusEl) inviteAgentStatusEl.textContent = `Failed to generate invite: ${err}`;
   } finally {
     copyAgentInviteBtn.disabled = false;
+  }
+});
+
+function readBackfillPayload() {
+  const sources = backfillSourceCheckboxes.filter((b) => b.checked).map((b) => b.dataset.backfillSource).filter(Boolean);
+  const includeTranscripts = Boolean(optBackfillTranscripts?.checked);
+  const customPath = backfillCustomPathEl?.value?.trim() || null;
+  if (customPath && !sources.includes("markdown")) sources.push("markdown");
+  return { sources, includeTranscripts, customPath };
+}
+
+function renderBackfillSummary(res, isDryRun) {
+  if (!backfillResultsEl) return;
+  backfillResultsEl.textContent = "";
+  const bySource = res?.bySource && typeof res.bySource === "object" ? Object.entries(res.bySource) : [];
+  if (bySource.length === 0) {
+    backfillResultsEl.hidden = true;
+    return;
+  }
+  backfillResultsEl.hidden = false;
+  const frag = document.createDocumentFragment();
+  for (const [src, info] of bySource) {
+    const li = document.createElement("li");
+    li.textContent = `${src}: ${info?.files ?? 0} file(s) -> ${info?.pages ?? 0} consolidated page(s)`;
+    frag.appendChild(li);
+  }
+  if (!isDryRun && Array.isArray(res?.failures) && res.failures.length > 0) {
+    const li = document.createElement("li");
+    li.textContent = `Failed (${res.failures.length}): ${res.failures.slice(0, 3).map((f) => `${f.slug}: ${f.error}`).join("; ")}`;
+    frag.appendChild(li);
+  }
+  backfillResultsEl.appendChild(frag);
+}
+
+scanLocalMemoriesBtn?.addEventListener("click", async () => {
+  if (!invoke) return;
+  scanLocalMemoriesBtn.disabled = true;
+  if (backfillStatusEl) backfillStatusEl.textContent = "Scanning local memories…";
+  try {
+    const res = await invoke("scan_local_memories", readBackfillPayload());
+    if (backfillStatusEl) {
+      backfillStatusEl.textContent = `Found ${res?.scannedFiles ?? 0} item(s) -> ${res?.plannedPages ?? 0} consolidated page(s) (${res?.pendingUploadPages ?? 0} new/changed, ${res?.skippedDuplicate ?? 0} duplicates, ${res?.skippedSensitive ?? 0} sensitive skipped).`;
+    }
+    renderBackfillSummary(res, true);
+  } catch (err) {
+    if (backfillStatusEl) backfillStatusEl.textContent = `Scan failed: ${err}`;
+  } finally {
+    scanLocalMemoriesBtn.disabled = false;
+  }
+});
+
+importLocalMemoriesBtn?.addEventListener("click", async () => {
+  if (!invoke) return;
+  importLocalMemoriesBtn.disabled = true;
+  if (scanLocalMemoriesBtn) scanLocalMemoriesBtn.disabled = true;
+  if (backfillStatusEl) backfillStatusEl.textContent = "Scrubbing secrets & importing into Shared Memory…";
+  try {
+    const res = await invoke("import_local_memories", readBackfillPayload());
+    if (backfillStatusEl) {
+      if (res?.ok === false && res?.error) {
+        backfillStatusEl.textContent = `Import blocked: ${res.error}`;
+      } else {
+        backfillStatusEl.textContent = `Imported ${res?.uploaded ?? 0} consolidated page(s) (${res?.skippedUnchanged ?? 0} unchanged, ${res?.skippedDuplicate ?? 0} duplicates, ${res?.skippedSensitive ?? 0} sensitive skipped, ${res?.failed ?? 0} failed).`;
+      }
+    }
+    renderBackfillSummary(res, false);
+  } catch (err) {
+    if (backfillStatusEl) backfillStatusEl.textContent = `Import failed: ${err}`;
+  } finally {
+    importLocalMemoriesBtn.disabled = false;
+    if (scanLocalMemoriesBtn) scanLocalMemoriesBtn.disabled = false;
   }
 });
 

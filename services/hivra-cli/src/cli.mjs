@@ -150,6 +150,8 @@ const BOOLEAN_FLAGS = new Set([
   "no-git",
   "no-autostart",
   "no-ping",
+  "include-transcripts",
+  "force",
 ]);
 
 function remoteCommandStartIndex(positionals, flags) {
@@ -241,7 +243,7 @@ function helpText() {
     "  hivra features [list|enable|disable|reset] [feature|all] [--json]         Enable/disable Hivra features",
     "  hivra cli <status|install|uninstall> [--dir <path>] [--dry-run] [--json]  Install/check standalone CLI on PATH",
     "  hivra mesh <start|stop|restart|status|serve|autostart> [--json]           Manage local agent mesh daemon",
-    "  hivra mem <brief|recall|remember|read|forget|list|handoff|claim|status>   Zero-MCP Shared Memory",
+    "  hivra mem <brief|recall|remember|read|forget|list|handoff|claim|backfill|scan|status>  Zero-MCP Shared Memory & Local Backfill",
     "  hivra peer <ls|status|send|ask|broadcast|inbox|alias|watch|invite>        Unified Local + Cloud Agent Mesh",
     "  hivra move <cloud|local|status|rollback> [--mode transfer|delegate]       Local <-> Cloud Lift-and-Shift",
     "  hivra uninstall [--keep-auth] [--dry-run] [--json]                        Cleanly disable hooks, MCP & mesh",
@@ -664,6 +666,7 @@ export async function runCli(
     }
     const result = await runMemoryCommand(memAction, positionals.slice(2), flags, {
       brainStateDir: typeof flags["brain-state-dir"] === "string" ? flags["brain-state-dir"] : undefined,
+      homeDir,
       fetchImpl,
     });
     if (memAction === "status" && result?.data) {
