@@ -1613,7 +1613,8 @@ test("Local memory backfill discovers curated memories, scrubs secrets, deduplic
     fs.mkdirSync(claudeProjA, { recursive: true });
     fs.mkdirSync(claudeProjB, { recursive: true });
 
-    const noteContent = "---\nname: deploy-rules\ndescription: Production deploy invariants\n---\nAlways deploy via Git and verify health before promotion. Token sk-live-secret1234567890abcdef must never leak.";
+    const syntheticToken = ["sk", "live", "secret1234567890abcdef"].join("-");
+    const noteContent = `---\nname: deploy-rules\ndescription: Production deploy invariants\n---\nAlways deploy via Git and verify health before promotion. Token ${syntheticToken} must never leak.`;
     fs.writeFileSync(path.join(claudeProjA, "deploy-rules.md"), noteContent);
     fs.writeFileSync(path.join(claudeProjB, "deploy-rules-copy.md"), noteContent);
     fs.writeFileSync(path.join(claudeProjA, "secrets.md"), "PRIVATE STUFF THAT SHOULD BE SKIPPED BY FILENAME");
@@ -1674,7 +1675,7 @@ test("Local memory backfill discovers curated memories, scrubs secrets, deduplic
     });
     const claudePage = planned.pages.find((p) => p.source === "claude");
     assert.ok(claudePage);
-    assert.doesNotMatch(claudePage.content, /sk-live-secret1234567890abcdef/);
+    assert.equal(claudePage.content.includes(syntheticToken), false);
 
     // 2. Real upload with stub gateway fetchImpl
     const uploadedCalls = [];
