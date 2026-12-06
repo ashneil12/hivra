@@ -60,11 +60,13 @@ import {
   broadcastPeerMessage,
   deriveLocalPeerId,
   ensureMeshDaemon,
+  getPeerMessageReceipt,
   isMeshDaemonHealthy,
   listPeerAliases,
   listPeers,
   readPeerInbox,
   removePeerAlias,
+  replyToPeerMessage,
   resolveMeshSocketPath,
   runAgentHook,
   sendPeerMessage,
@@ -150,6 +152,8 @@ const BOOLEAN_FLAGS = new Set([
   "no-git",
   "no-autostart",
   "no-ping",
+  "mark-read",
+  "peek",
   "include-transcripts",
   "force",
 ]);
@@ -244,7 +248,7 @@ function helpText() {
     "  hivra cli <status|install|uninstall> [--dir <path>] [--dry-run] [--json]  Install/check standalone CLI on PATH",
     "  hivra mesh <start|stop|restart|status|serve|autostart> [--json]           Manage local agent mesh daemon",
     "  hivra mem <brief|recall|remember|read|forget|list|handoff|claim|backfill|scan|status>  Zero-MCP Shared Memory & Local Backfill",
-    "  hivra peer <ls|status|send|ask|broadcast|inbox|alias|watch|invite>        Unified Local + Cloud Agent Mesh",
+    "  hivra peer <ls|status|send|reply|receipt|ask|broadcast|inbox|alias|watch|invite>  Unified Local + Cloud Agent Mesh",
     "  hivra move <cloud|local|status|rollback> [--mode transfer|delegate]       Local <-> Cloud Lift-and-Shift",
     "  hivra uninstall [--keep-auth] [--dry-run] [--json]                        Cleanly disable hooks, MCP & mesh",
     "  hivra guide [--json]                  Plain-English summary of everything connected right now",
@@ -874,6 +878,7 @@ export async function runCli(
             location,
             fromPeerId: typeof flags.from === "string" ? flags.from : deriveLocalPeerId(),
             threadId: typeof flags.thread === "string" ? flags.thread : undefined,
+            inReplyTo: typeof flags["reply-to"] === "string" ? flags["reply-to"] : undefined,
             kind: typeof flags.kind === "string" ? flags.kind : "note",
             cwd: typeof flags.cwd === "string" ? flags.cwd : process.cwd(),
             files: parseAgentList(flags.files) || undefined,
@@ -948,11 +953,60 @@ export async function runCli(
       }
     }
 
+    if (sub === "reply") {
+      const messageId = positionals[2];
+      const body = positionals.slice(3).join(" ").trim();
+      if (!messageId || !body) {
+        throw new Error('Usage: hivra peer reply <message-id> "<reply>" [--from <peer>] [--no-ping] [--files a,b] [--memory slug] [--no-git]');
+      }
+      const res = await replyToPeerMessage(
+        {
+          messageId,
+          body,
+          fromPeerId: typeof flags.from === "string" ? flags.from : undefined,
+          cwd: typeof flags.cwd === "string" ? flags.cwd : process.cwd(),
+          files: parseAgentList(flags.files) || undefined,
+          memorySlugs: parseAgentList(flags.memory) || undefined,
+          withGit: flags["no-git"] ? false : true,
+          ping: flags["no-ping"] ? false : true,
+        },
+        { socketPath, fetchImpl },
+      );
+      const pingTag =
+        Array.isArray(res?.ping?.channels) && res.ping.channels.length > 0
+          ? ` · pinged: ${res.ping.channels.join(", ")}`
+          : "";
+      emit(res, {
+        json,
+        stdout,
+        lines: [`REPLIED  -> ${res.envelope?.to_peer_id} (in_reply_to: ${res.in_reply_to}, thread: ${res.envelope?.thread_id})${pingTag}`],
+      });
+      return 0;
+    }
+
+    if (sub === "receipt") {
+      const messageId = positionals[2];
+      if (!messageId) {
+        throw new Error("Usage: hivra peer receipt <message-id> [--json]");
+      }
+      const res = await getPeerMessageReceipt(messageId, { socketPath });
+      const r = res.receipt || {};
+      emit(res, {
+        json,
+        stdout,
+        lines: [
+          `RECEIPT  ${messageId} · state=${r.state || "unknown"} · queued=${r.queued_at || "-"} · read=${r.read_at || "-"} · replied=${r.replied_at || "-"}${r.replied_by_message_id ? ` (by ${r.replied_by_message_id})` : ""}`,
+        ],
+      });
+      return 0;
+    }
+
     if (sub === "inbox") {
+      const shouldAck = flags.peek ? false : Boolean(flags.ack || flags["mark-read"]);
       const explicitPeer = typeof flags.peer === "string" ? flags.peer : positionals[2] || "";
       if (explicitPeer) {
         const res = await readPeerInbox(explicitPeer, {
-          ack: Boolean(flags.ack),
+          ack: shouldAck,
           includeDelivered: Boolean(flags.all),
           socketPath,
         });
@@ -977,7 +1031,7 @@ export async function runCli(
       }
       const results = await Promise.all(
         [...targetPeerIds].map((pid) =>
-          readPeerInbox(pid, { ack: Boolean(flags.ack), includeDelivered: Boolean(flags.all), socketPath }),
+          readPeerInbox(pid, { ack: shouldAck, includeDelivered: Boolean(flags.all), socketPath }),
         ),
       );
       const messages = results.flatMap((r) => (Array.isArray(r?.messages) ? r.messages : []));
@@ -1161,7 +1215,7 @@ export async function runCli(
       return 0;
     }
 
-    throw new Error("Usage: hivra peer <ls|status|send|ask|broadcast|inbox|alias|watch|invite>");
+    throw new Error("Usage: hivra peer <ls|status|send|reply|receipt|ask|broadcast|inbox|alias|watch|invite>");
   }
 
   if (cmd === "move") {

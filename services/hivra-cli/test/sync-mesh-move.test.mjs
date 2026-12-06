@@ -8,7 +8,7 @@ import test from "node:test";
 import { detectCodingAgents, installAgentHooks, installHivraForAgents, uninstallAgentHooks, uninstallHivraForAgents } from "../src/agent-installer.mjs";
 import { runCli } from "../src/cli.mjs";
 import { HubClient } from "../src/hub-client.mjs";
-import { MCP_INSTRUCTIONS } from "../src/mcp-server.mjs";
+import { handleMcpMessage, MCP_INSTRUCTIONS } from "../src/mcp-server.mjs";
 import { getMemoryBriefSafe, invalidateBriefCache, runMemoryCommand, writeBriefCache } from "../src/memory-bridge.mjs";
 import { planLocalMemoryBackfill, runLocalMemoryBackfill } from "../src/memory-backfill.mjs";
 import { ensureAgentKeyPair, saveConfig as saveBrainConfig } from "../../hivra-agent-link/src/key-store.mjs";
@@ -17,9 +17,11 @@ import {
   broadcastPeerMessage,
   deriveLocalPeerId,
   detectGitBranchSafe,
+  getPeerMessageReceipt,
   listPeers,
   meshHttpRequest,
   readPeerInbox,
+  replyToPeerMessage,
   reportPresence,
   runAgentHook,
   sendPeerMessage,
@@ -1788,6 +1790,189 @@ test("Local mesh resolves persisted aliases and still fires desktop ping when ta
     assert.equal(inboxByAlias.messages.length, 1);
     assert.equal(inboxByAlias.messages[0].body, "Ping while offline");
   } finally {
+    await daemon.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("Mesh preserves durable in_reply_to IDs across reverse-order replies, separate queued/read/replied receipts across restarts, MCP inbox/reply/receipt tools, and Antigravity wake", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-mesh-receipts-"));
+  const socketPath = path.join(tmpDir, "mesh.sock");
+  const cliDir = path.join(tmpDir, "cli");
+  fs.mkdirSync(cliDir, { recursive: true });
+
+  // 1. Verify Antigravity wake command builder and conversation ID peer derivation
+  const agyWakeWithSession = buildPeerWakeCommand(
+    { runtime: "antigravity", session_ref: "conv-test-12345678", repo_root: tmpDir },
+    "Check your inbox",
+  );
+  assert.equal(agyWakeWithSession?.bin, "agy");
+  assert.equal(agyWakeWithSession?.args[0], "--print");
+  assert.equal(agyWakeWithSession?.args[1], "--resume");
+  assert.equal(agyWakeWithSession?.args[2], "conv-test-12345678");
+  assert.match(agyWakeWithSession?.args[3] || "", /Check your inbox/);
+
+  const agyPeerId = deriveLocalPeerId({
+    cwd: "/tmp/SelahBrowser",
+    env: { ANTIGRAVITY_CONVERSATION_ID: "conv-test-12345678" },
+  });
+  assert.equal(agyPeerId, "local:antigravity:selahbrowser:12345678");
+
+  const notifications = [];
+  let daemon = await startMeshDaemon({
+    socketPath,
+    cliDir,
+    enableCloudSync: false,
+    enablePersistence: true,
+    autoNotifyOnSend: true,
+    notifyImpl: ({ targetPeer, envelope }) => {
+      notifications.push({ to: envelope.to_peer_id, kind: envelope.kind, in_reply_to: envelope.in_reply_to, target: targetPeer?.peer_id });
+      return true;
+    },
+  });
+
+  const prevMeshSocket = process.env.HIVRA_MESH_SOCKET;
+  process.env.HIVRA_MESH_SOCKET = socketPath;
+
+  try {
+    // Send two questions on the same thread (MiroPersona -> Selah Browser)
+    const threadId = "thread-cross-project-1";
+    const q1 = await sendPeerMessage(
+      {
+        fromPeerId: "local:codex:miropersona",
+        toPeerId: "local:antigravity:selahbrowser",
+        threadId,
+        body: "Q1: Is the Selah build stale?",
+      },
+      { socketPath },
+    );
+    const q2 = await sendPeerMessage(
+      {
+        fromPeerId: "local:codex:miropersona",
+        toPeerId: "local:antigravity:selahbrowser",
+        threadId,
+        body: "Q2: Does the shortlist keep the real buyer winner?",
+      },
+      { socketPath },
+    );
+
+    // Both start in 'queued' receipt state
+    const r1Queued = await getPeerMessageReceipt(q1.envelope.message_id, { socketPath });
+    assert.equal(r1Queued.receipt.state, "queued");
+    assert.ok(r1Queued.receipt.queued_at);
+    assert.equal(r1Queued.receipt.read_at, null);
+    assert.equal(r1Queued.receipt.replied_at, null);
+
+    // Recipient reads inbox via zero-shell MCP tool hivra_peer_inbox (mark_read defaults to true)
+    const mcpInboxRes = await handleMcpMessage(
+      {
+        jsonrpc: "2.0",
+        id: 10,
+        method: "tools/call",
+        params: {
+          name: "hivra_peer_inbox",
+          arguments: { peer_id: "local:antigravity:selahbrowser" },
+        },
+      },
+      { cliDir },
+    );
+    const inboxPayload = JSON.parse(mcpInboxRes.result.content[0].text);
+    assert.equal(inboxPayload.ok, true);
+    assert.equal(inboxPayload.count, 2);
+    assert.match(inboxPayload.formatted[0], /hivra peer reply/);
+
+    // Both receipts transition cleanly to 'read' (with read_at set, replied_at still null)
+    const r1Read = await getPeerMessageReceipt(q1.envelope.message_id, { socketPath });
+    const r2Read = await getPeerMessageReceipt(q2.envelope.message_id, { socketPath });
+    assert.equal(r1Read.receipt.state, "read");
+    assert.ok(r1Read.receipt.read_at);
+    assert.equal(r1Read.receipt.replied_at, null);
+    assert.equal(r2Read.receipt.state, "read");
+
+    // Answer in REVERSE order (Q2 first, Q1 second) via MCP hivra_peer_reply
+    const mcpReplyQ2 = await handleMcpMessage(
+      {
+        jsonrpc: "2.0",
+        id: 11,
+        method: "tools/call",
+        params: {
+          name: "hivra_peer_reply",
+          arguments: {
+            message_id: q2.envelope.message_id,
+            body: "Yes, buyer winner kept at equal coverage.",
+          },
+        },
+      },
+      { cliDir },
+    );
+    const replyQ2 = JSON.parse(mcpReplyQ2.result.content[0].text);
+    assert.equal(replyQ2.ok, true);
+    assert.equal(replyQ2.in_reply_to, q2.envelope.message_id);
+    assert.equal(replyQ2.envelope.in_reply_to, q2.envelope.message_id);
+    assert.equal(replyQ2.envelope.thread_id, threadId);
+    assert.equal(replyQ2.envelope.to_peer_id, "local:codex:miropersona");
+    assert.equal(replyQ2.original_receipt.state, "replied");
+    assert.equal(replyQ2.original_receipt.replied_by_message_id, replyQ2.envelope.message_id);
+    assert.equal(replyQ2.ping.triggered, true);
+    assert.deepEqual(replyQ2.ping.channels, ["desktop_notify"]);
+
+    // Verify Q1 is still 'read' while Q2 is already 'replied'
+    const r1StillRead = await getPeerMessageReceipt(q1.envelope.message_id, { socketPath });
+    assert.equal(r1StillRead.receipt.state, "read");
+
+    // Reply to Q1 via client helper
+    const replyQ1 = await replyToPeerMessage(
+      {
+        messageId: q1.envelope.message_id,
+        body: "Caught stale build; rebuilt cleanly.",
+      },
+      { socketPath },
+    );
+    assert.equal(replyQ1.in_reply_to, q1.envelope.message_id);
+    assert.equal(replyQ1.original_receipt.state, "replied");
+
+    // Sender checks receipt via MCP hivra_peer_receipt
+    const mcpReceiptQ2 = await handleMcpMessage(
+      {
+        jsonrpc: "2.0",
+        id: 12,
+        method: "tools/call",
+        params: {
+          name: "hivra_peer_receipt",
+          arguments: { message_id: q2.envelope.message_id },
+        },
+      },
+      { cliDir },
+    );
+    const receiptQ2 = JSON.parse(mcpReceiptQ2.result.content[0].text);
+    assert.equal(receiptQ2.receipt.state, "replied");
+    assert.equal(receiptQ2.replies.length, 1);
+    assert.equal(receiptQ2.replies[0].in_reply_to, q2.envelope.message_id);
+    assert.match(receiptQ2.replies[0].body, /buyer winner kept/);
+
+    // Verify sender's inbox preserves exact in_reply_to links even in reverse order
+    const senderInbox = await readPeerInbox("local:codex:miropersona", { socketPath, markRead: false });
+    assert.equal(senderInbox.messages.length, 2);
+    assert.equal(senderInbox.messages[0].in_reply_to, q2.envelope.message_id);
+    assert.equal(senderInbox.messages[1].in_reply_to, q1.envelope.message_id);
+    assert.match(senderInbox.formatted[0], new RegExp(`in_reply_to: ${q2.envelope.message_id}`));
+
+    // Restart mesh daemon and verify queued/read/replied receipts & reply-to links survive restart!
+    await daemon.stop();
+    daemon = await startMeshDaemon({
+      socketPath,
+      cliDir,
+      enableCloudSync: false,
+      enablePersistence: true,
+    });
+    const afterRestartQ2 = await getPeerMessageReceipt(q2.envelope.message_id, { socketPath });
+    assert.equal(afterRestartQ2.receipt.state, "replied");
+    assert.equal(afterRestartQ2.receipt.replied_by_message_id, replyQ2.envelope.message_id);
+    assert.equal(afterRestartQ2.replies.length, 1);
+    assert.equal(afterRestartQ2.replies[0].in_reply_to, q2.envelope.message_id);
+  } finally {
+    if (prevMeshSocket === undefined) delete process.env.HIVRA_MESH_SOCKET;
+    else process.env.HIVRA_MESH_SOCKET = prevMeshSocket;
     await daemon.stop();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

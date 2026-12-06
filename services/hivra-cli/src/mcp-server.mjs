@@ -1,13 +1,18 @@
+import path from "node:path";
 import readline from "node:readline";
 import { partitionPeersByLocation } from "../../hivra-agent-link/src/peer-roster.mjs";
 import { getSharedMemoryLocalStatus, runMemoryCommand } from "./memory-bridge.mjs";
 import {
   askPeer,
+  deriveLocalPeerId,
   ensureMeshDaemon,
+  getPeerMessageReceipt,
   isMeshDaemonHealthy,
   listPeerAliases,
   listPeers,
+  readPeerInbox,
   removePeerAlias,
+  replyToPeerMessage,
   resolveMeshSocketPath,
   sendPeerMessage,
   setPeerAlias,
@@ -43,7 +48,7 @@ export const MCP_INSTRUCTIONS = [
   "",
   "Quick guide (call hivra_guide anytime to see what is connected right now):",
   "- Shared Memory (cloud <-> local, works with or without MCP): hivra_mem_brief, hivra_mem_recall, hivra_mem_remember (CLI: hivra mem brief|recall|remember|handoff|claim).",
-  "- Unified Local + Cloud Agent Mesh (coordinate with Claude Code, Claude Desktop, Codex, Cursor, Grok CLI, Grok Bot, Devin, Kiro, Factory Droid, Hermes, or any custom agent): hivra_peer_list (grouped into [LOCAL] vs [CLOUD]), hivra_peer_send / hivra_peer_ask (auto-attach repo, branch, HEAD commit, modified files, and mentioned workspace files by default with secret filtering; auto-spill oversized messages to Shared Memory), and hivra_agent_invite (generate a ready-to-paste join prompt for Grok Bot, Devin, Manus, OpenHands, or any agent). Always check [LOCAL] vs [CLOUD] and pass the exact peer_id or location ('local' | 'cloud') when multiple agents are online.",
+  "- Unified Local + Cloud Agent Mesh (coordinate with Claude Code, Claude Desktop, Codex, Cursor, Antigravity, Grok CLI, Grok Bot, Devin, Kiro, Factory Droid, Hermes, or any custom agent): hivra_peer_list (grouped into [LOCAL] vs [CLOUD]), hivra_peer_inbox (restricted read-my-inbox tool with zero shell permission needed; marks read receipts automatically), hivra_peer_reply (reply to a specific message_id with durable in_reply_to correlation and replied receipts), hivra_peer_receipt (check queued/read/replied receipts), hivra_peer_send / hivra_peer_ask (auto-attach repo, branch, HEAD commit, modified files, and mentioned workspace files by default with secret filtering; auto-spill oversized messages to Shared Memory), and hivra_agent_invite. Always check [LOCAL] vs [CLOUD] and pass the exact peer_id or location ('local' | 'cloud') when multiple agents are online.",
   "- Local <-> Cloud Move (move this session to the cloud or pull back to local): hivra_move_cloud, hivra_move_local, hivra_move_status (mode: 'transfer' moves session + workspace; mode: 'delegate' keeps you in the local app while offloading heavy runs).",
   "- Feature Toggles: users can enable or disable individual features anytime via Hivra Desktop or `hivra features [list|enable|disable]`.",
   "- Persistent local terminals (survive disconnects, split panes, live attention inbox): hivra_session_list, hivra_session_run, hivra_session_read, hivra_session_send, hivra_attention_inbox, hivra_session_manage.",
@@ -697,6 +702,7 @@ export const MCP_TOOLS = [
         body: { type: "string" },
         location: { type: "string", enum: ["local", "cloud"] },
         thread_id: { type: "string" },
+        in_reply_to: { type: "string", description: "Optional message_id this message is answering (records a durable reply-to link and replied receipt)." },
         files: { type: "array", items: { type: "string" } },
         memory_slugs: { type: "array", items: { type: "string" } },
         with_git: { type: "boolean" },
@@ -736,6 +742,54 @@ export const MCP_TOOLS = [
         label: { type: "string", description: "Friendly display name for this agent" },
         alias: { type: "string", description: "Optional short peer alias to mention in the invite" },
         accept_memory_consent: { type: "boolean" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_peer_inbox",
+    description:
+      "Read this agent's Hivra Mesh inbox directly via MCP (no shell/terminal permission required). Automatically records durable 'read' receipts on queued messages unless mark_read is false.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        peer_id: { type: "string", description: "Optional explicit peer_id or alias to check; defaults to this workspace's local peer IDs." },
+        mark_read: { type: "boolean", description: "Mark fetched queued messages as read (default: true). Set false to peek without updating receipts." },
+        include_read: { type: "boolean", description: "Include already-read and replied messages (default: false)." },
+        cwd: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_peer_reply",
+    description:
+      "Reply to a specific Hivra Mesh message by message_id directly via MCP (no shell permission required). Preserves durable in_reply_to correlation, routes back to the original sender on the same thread, marks the original message as replied, and pings the sender.",
+    inputSchema: {
+      type: "object",
+      required: ["message_id", "body"],
+      properties: {
+        message_id: { type: "string", description: "The exact message_id from hivra_peer_inbox being answered." },
+        body: { type: "string", description: "Your reply text." },
+        from_peer_id: { type: "string", description: "Optional sender peer_id override; defaults to the original recipient peer_id." },
+        files: { type: "array", items: { type: "string" } },
+        memory_slugs: { type: "array", items: { type: "string" } },
+        with_git: { type: "boolean" },
+        no_ping: { type: "boolean", description: "Deliver silently without pinging the original sender." },
+        cwd: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_peer_receipt",
+    description:
+      "Check the durable delivery lifecycle receipt (queued, read, replied, expired) and linked reply messages for a sent Hivra Mesh message_id.",
+    inputSchema: {
+      type: "object",
+      required: ["message_id"],
+      properties: {
+        message_id: { type: "string", description: "The message_id returned by hivra_peer_send, hivra_peer_ask, or hivra_peer_reply." },
       },
       additionalProperties: false,
     },
@@ -1701,6 +1755,7 @@ export async function callHubTool(
               body: String(args?.body || ""),
               location: typeof args?.location === "string" ? args.location : undefined,
               threadId: typeof args?.thread_id === "string" ? args.thread_id : undefined,
+              inReplyTo: typeof args?.in_reply_to === "string" ? args.in_reply_to : undefined,
               files: Array.isArray(args?.files) ? args.files : undefined,
               memorySlugs: Array.isArray(args?.memory_slugs) ? args.memory_slugs : undefined,
               withGit: args?.with_git !== false,
@@ -1769,6 +1824,77 @@ export async function callHubTool(
           enrollment,
         });
         return toolResult(pack);
+      }
+      case "hivra_peer_inbox": {
+        const socketPath = resolveMeshSocketPath();
+        await ensureMeshDaemon({ socketPath });
+        const markRead = args?.mark_read !== false;
+        const includeRead = Boolean(args?.include_read);
+        const explicitPeer = typeof args?.peer_id === "string" ? args.peer_id.trim() : "";
+        if (explicitPeer) {
+          const res = await readPeerInbox(explicitPeer, {
+            markRead,
+            includeRead,
+            socketPath,
+          });
+          const messages = Array.isArray(res?.messages) ? res.messages : [];
+          return toolResult({
+            ok: true,
+            peer_id: res?.peer_id || explicitPeer,
+            checked_peers: [res?.peer_id || explicitPeer],
+            count: messages.length,
+            messages,
+            formatted: Array.isArray(res?.formatted) ? res.formatted : [],
+          });
+        }
+        const cwdResolved = path.resolve(typeof args?.cwd === "string" && args.cwd.trim() ? args.cwd : process.cwd());
+        const defaultPeerId = deriveLocalPeerId({ cwd: cwdResolved });
+        const onlineLocal = await listPeers({ socketPath, location: "local" }).catch(() => []);
+        const targetPeerIds = new Set([defaultPeerId]);
+        for (const p of onlineLocal) {
+          if (p?.repo_root && path.resolve(p.repo_root) === cwdResolved) {
+            targetPeerIds.add(p.peer_id);
+          }
+        }
+        const results = await Promise.all(
+          [...targetPeerIds].map((pid) =>
+            readPeerInbox(pid, { markRead, includeRead, socketPath }),
+          ),
+        );
+        const messages = results.flatMap((r) => (Array.isArray(r?.messages) ? r.messages : []));
+        const formatted = results.flatMap((r) => (Array.isArray(r?.formatted) ? r.formatted : []));
+        return toolResult({
+          ok: true,
+          peer_id: defaultPeerId,
+          checked_peers: [...targetPeerIds],
+          count: messages.length,
+          messages,
+          formatted,
+        });
+      }
+      case "hivra_peer_reply": {
+        const socketPath = resolveMeshSocketPath();
+        await ensureMeshDaemon({ socketPath });
+        const res = await replyToPeerMessage(
+          {
+            messageId: String(args?.message_id || ""),
+            body: String(args?.body || ""),
+            fromPeerId: typeof args?.from_peer_id === "string" && args.from_peer_id.trim() ? args.from_peer_id.trim() : undefined,
+            files: Array.isArray(args?.files) ? args.files : undefined,
+            memorySlugs: Array.isArray(args?.memory_slugs) ? args.memory_slugs : undefined,
+            withGit: args?.with_git !== false,
+            ping: args?.no_ping !== true,
+            cwd: typeof args?.cwd === "string" ? args.cwd : process.cwd(),
+          },
+          { socketPath },
+        );
+        return toolResult(res);
+      }
+      case "hivra_peer_receipt": {
+        const socketPath = resolveMeshSocketPath();
+        await ensureMeshDaemon({ socketPath });
+        const res = await getPeerMessageReceipt(String(args?.message_id || ""), { socketPath });
+        return toolResult(res);
       }
       case "hivra_peer_alias": {
         const socketPath = resolveMeshSocketPath();
