@@ -387,6 +387,12 @@ export class LocalMeshStore {
     return undefined;
   }
 
+  resolveAliasTarget(needle) {
+    const key = String(needle || "").trim().toLowerCase();
+    if (!key) return null;
+    return this.aliases.get(key) || null;
+  }
+
   computeSiblingDelta(peerId) {
     this.pruneExpired();
     const siblings = this.listPeers().filter((p) => p.peer_id !== peerId);
@@ -902,8 +908,7 @@ export async function startMeshDaemon({
   function pingLocalPeerOnMessage(target, envelope, { ping = true, allowWakeAsync = true } = {}) {
     if (
       !ping ||
-      !target ||
-      target.location === "cloud" ||
+      target?.location === "cloud" ||
       envelope.kind === "answer" ||
       Number(envelope.hop_depth || 0) >= MAX_HOP_DEPTH
     ) {
@@ -912,67 +917,74 @@ export async function startMeshDaemon({
 
     const channels = [];
 
-    const safeNotifyUrl = validateLoopbackNotifyUrl(target.notify_url);
-    if (safeNotifyUrl) {
-      channels.push("webhook");
-      Promise.resolve()
-        .then(() =>
-          fetchImpl(safeNotifyUrl, {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ event: "peer_message", peer: store.publicPeer(target), envelope }),
-            signal: AbortSignal.timeout(1500),
-          }),
-        )
-        .catch(() => {});
-    }
+    if (target) {
+      const safeNotifyUrl = validateLoopbackNotifyUrl(target.notify_url);
+      if (safeNotifyUrl) {
+        channels.push("webhook");
+        Promise.resolve()
+          .then(() =>
+            fetchImpl(safeNotifyUrl, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ event: "peer_message", peer: store.publicPeer(target), envelope }),
+              signal: AbortSignal.timeout(1500),
+            }),
+          )
+          .catch(() => {});
+      }
 
-    const canWakeRuntime = Boolean(buildPeerWakeCommand(target, envelope.body));
-    const isPeerWakeableState = target.state === "idle" || target.state === "done";
-    if (
-      allowWakeAsync &&
-      enableAutoWake &&
-      isPeerWakeableState &&
-      canWakeRuntime &&
-      isFeatureEnabled("peer-wake", cliDir) &&
-      !inFlightWakes.has(target.peer_id)
-    ) {
-      channels.push("wake_async");
-      inFlightWakes.add(target.peer_id);
-      runLocalPeerWake(target, envelope, 45_000)
-        .then((wakeRes) => {
-          if (wakeRes?.woken) {
-            store.ackMessage(envelope.message_id, "answered");
-            const answerEnvelope = store.enqueueMessage({
-              from_peer_id: target.peer_id,
-              from_principal_id: target.principal_id,
-              to_peer_id: envelope.from_peer_id,
-              thread_id: envelope.thread_id,
-              kind: "answer",
-              delivery_mode: "inbox",
-              hop_depth: Math.min(MAX_HOP_DEPTH, Number(envelope.hop_depth || 0) + 1),
-              trace_id: crypto.randomUUID(),
-              body: wakeRes.answer,
-            });
-            scheduleInboxPersist();
-            emitMeshEvent("peer_wake_completed", {
-              from_peer_id: target.peer_id,
-              to_peer_id: envelope.from_peer_id,
-              message_id: answerEnvelope.message_id,
-              in_reply_to: envelope.message_id,
-            });
-          }
-        })
-        .catch(() => {})
-        .finally(() => {
-          inFlightWakes.delete(target.peer_id);
-        });
+      const canWakeRuntime = Boolean(buildPeerWakeCommand(target, envelope.body));
+      const isPeerWakeableState = target.state === "idle" || target.state === "done";
+      if (
+        allowWakeAsync &&
+        enableAutoWake &&
+        isPeerWakeableState &&
+        canWakeRuntime &&
+        isFeatureEnabled("peer-wake", cliDir) &&
+        !inFlightWakes.has(target.peer_id)
+      ) {
+        channels.push("wake_async");
+        inFlightWakes.add(target.peer_id);
+        runLocalPeerWake(target, envelope, 45_000)
+          .then((wakeRes) => {
+            if (wakeRes?.woken) {
+              store.ackMessage(envelope.message_id, "answered");
+              const answerEnvelope = store.enqueueMessage({
+                from_peer_id: target.peer_id,
+                from_principal_id: target.principal_id,
+                to_peer_id: envelope.from_peer_id,
+                thread_id: envelope.thread_id,
+                kind: "answer",
+                delivery_mode: "inbox",
+                hop_depth: Math.min(MAX_HOP_DEPTH, Number(envelope.hop_depth || 0) + 1),
+                trace_id: crypto.randomUUID(),
+                body: wakeRes.answer,
+              });
+              scheduleInboxPersist();
+              emitMeshEvent("peer_wake_completed", {
+                from_peer_id: target.peer_id,
+                to_peer_id: envelope.from_peer_id,
+                message_id: answerEnvelope.message_id,
+                in_reply_to: envelope.message_id,
+              });
+            }
+          })
+          .catch(() => {})
+          .finally(() => {
+            inFlightWakes.delete(target.peer_id);
+          });
+      }
     }
 
     if (enableDesktopNotify) {
       const notifyFn = typeof notifyImpl === "function" ? notifyImpl : sendDesktopPingNotification;
+      const notifyTarget =
+        target || {
+          peer_id: envelope.to_peer_id,
+          alias: store.aliasForPeer(envelope.to_peer_id),
+        };
       try {
-        const sent = notifyFn({ targetPeer: target, envelope }, { execImpl, env });
+        const sent = notifyFn({ targetPeer: notifyTarget, envelope }, { execImpl, env });
         if (sent !== false) channels.push("desktop_notify");
       } catch {
         // Best-effort OS notification.
@@ -1167,7 +1179,7 @@ export async function startMeshDaemon({
         const ack = parsedUrl.searchParams.get("ack") === "1" || parsedUrl.searchParams.get("ack") === "true";
         const includeDelivered = parsedUrl.searchParams.get("all") === "1";
         const resolved = store.findPeer(peerId);
-        const key = resolved?.peer_id || peerId;
+        const key = resolved?.peer_id || store.resolveAliasTarget(peerId) || peerId;
         const messages = store.readInbox(key, { ack, includeDelivered });
         if (ack && messages.length > 0) scheduleInboxPersist();
         return sendJson(res, 200, {
@@ -1198,7 +1210,7 @@ export async function startMeshDaemon({
           });
         }
         const target = resolution.peer;
-        const resolvedTo = target?.peer_id || body.to_peer_id;
+        const resolvedTo = target?.peer_id || store.resolveAliasTarget(body.to_peer_id) || body.to_peer_id;
         const envelope = store.enqueueMessage({ ...body, to_peer_id: resolvedTo });
         scheduleInboxPersist();
         const wantPing = body.no_ping !== true && body.ping !== false;
