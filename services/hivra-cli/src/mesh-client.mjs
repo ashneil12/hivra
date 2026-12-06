@@ -246,7 +246,18 @@ export function detectGitBranchSafe(cwd = process.cwd()) {
   return null;
 }
 
-export function deriveLocalPeerId({ runtime = "local-cli", cwd = process.cwd(), sessionRef } = {}) {
+export function deriveLocalPeerId({ runtime, cwd = process.cwd(), sessionRef, env = process.env } = {}) {
+  const effectiveRuntime =
+    runtime ||
+    (env?.ANTIGRAVITY_CONVERSATION_ID || env?.ANTIGRAVITY_LS_ADDRESS ? "antigravity" : "local-cli");
+  const effectiveSessionRef =
+    sessionRef !== undefined
+      ? sessionRef
+      : effectiveRuntime === "antigravity"
+        ? env?.ANTIGRAVITY_CONVERSATION_ID
+        : undefined;
+  runtime = effectiveRuntime;
+  sessionRef = effectiveSessionRef;
   const safeRuntime = String(runtime || "local-cli")
     .toLowerCase()
     .replace(/[^a-z0-9_-]+/g, "-")
@@ -459,6 +470,7 @@ export async function sendPeerMessage(
     fromPeerId = deriveLocalPeerId(),
     location,
     threadId,
+    inReplyTo,
     kind = "note",
     hopDepth,
     traceId,
@@ -485,6 +497,7 @@ export async function sendPeerMessage(
     body: {
       message_id: crypto.randomUUID(),
       thread_id: threadId || crypto.randomUUID(),
+      ...(inReplyTo ? { in_reply_to: inReplyTo } : {}),
       from_peer_id: fromPeerId,
       to_peer_id: toPeerId,
       ...(location === "local" || location === "cloud" ? { location } : {}),
@@ -604,14 +617,88 @@ export async function broadcastPeerMessage(
   return res.body;
 }
 
+export async function replyToPeerMessage(
+  {
+    messageId,
+    body,
+    fromPeerId,
+    artifacts,
+    cwd = process.cwd(),
+    files = [],
+    memorySlugs = [],
+    withGit = true,
+    ping = true,
+  },
+  { socketPath = resolveMeshSocketPath(), timeoutMs = 4000, brainStateDir, fetchImpl } = {},
+) {
+  const cleanId = String(messageId || "").trim();
+  if (!cleanId) throw new Error("messageId is required to reply");
+  const built = buildMessageContextAndArtifacts({ cwd, body, files, memorySlugs, withGit, artifacts });
+  const spilled = await maybeSpillOversizedBody(body, built.artifacts, {
+    brainStateDir,
+    fetchImpl,
+    fromPeerId: fromPeerId || deriveLocalPeerId({ cwd }),
+  });
+  const res = await meshHttpRequest({
+    socketPath,
+    method: "POST",
+    reqPath: `/v1/messages/${encodeURIComponent(cleanId)}/reply`,
+    body: {
+      message_id: crypto.randomUUID(),
+      ...(fromPeerId ? { from_peer_id: fromPeerId } : {}),
+      body: spilled.body,
+      ping: Boolean(ping),
+      no_ping: !ping,
+      context: built.context,
+      artifacts: spilled.artifacts,
+    },
+    timeoutMs,
+  });
+  if (res.status < 200 || res.status >= 300) {
+    const err = new Error(res.body?.error || `Failed to reply to message (HTTP ${res.status})`);
+    if (res.body?.code) err.code = res.body.code;
+    throw err;
+  }
+  return spilled.spilledSlug ? { ...res.body, spilledMemorySlug: spilled.spilledSlug } : res.body;
+}
+
+export async function getPeerMessageReceipt(
+  messageId,
+  { socketPath = resolveMeshSocketPath(), timeoutMs = 1500 } = {},
+) {
+  const cleanId = String(messageId || "").trim();
+  if (!cleanId) throw new Error("messageId is required");
+  const res = await meshHttpRequest({
+    socketPath,
+    method: "GET",
+    reqPath: `/v1/messages/${encodeURIComponent(cleanId)}`,
+    timeoutMs,
+  });
+  if (res.status < 200 || res.status >= 300) {
+    const err = new Error(res.body?.error || `Failed to fetch message receipt (HTTP ${res.status})`);
+    if (res.body?.code) err.code = res.body.code;
+    throw err;
+  }
+  return res.body;
+}
+
 export async function readPeerInbox(
   peerId,
-  { ack = false, includeDelivered = false, socketPath = resolveMeshSocketPath(), timeoutMs = 400 } = {},
+  {
+    ack = false,
+    markRead,
+    includeDelivered = false,
+    includeRead,
+    socketPath = resolveMeshSocketPath(),
+    timeoutMs = 400,
+  } = {},
 ) {
+  const shouldAck = markRead !== undefined ? Boolean(markRead) : Boolean(ack);
+  const shouldIncludeAll = includeRead !== undefined ? Boolean(includeRead) : Boolean(includeDelivered);
   const params = new URLSearchParams({
     peer: peerId,
-    ...(ack ? { ack: "1" } : {}),
-    ...(includeDelivered ? { all: "1" } : {}),
+    ...(shouldAck ? { ack: "1" } : {}),
+    ...(shouldIncludeAll ? { all: "1" } : {}),
   });
   const res = await meshHttpRequest({
     socketPath,
