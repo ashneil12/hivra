@@ -116,6 +116,46 @@
     </section>
 
     <section class="section-block">
+      <h2>Import Existing Local Memories (Backfill)</h2>
+      <p class="note" style="margin: 0 0 10px;">Retrospectively scan existing memories and recent sessions on this computer, scrub secrets locally, deduplicate, and consolidate into Hivra Shared Memory (also available via <code>hivra mem backfill</code>).</p>
+      <div class="toggle-grid" style="margin-bottom: 10px;">
+        <label class="toggle-item">
+          <input type="checkbox" data-backfill-source="claude" checked>
+          <span><strong>Claude Code</strong><small><code>~/.claude/projects/*/memory</code> &amp; <code>CLAUDE.md</code></small></span>
+        </label>
+        <label class="toggle-item">
+          <input type="checkbox" data-backfill-source="codex" checked>
+          <span><strong>Codex</strong><small><code>~/.codex/memories</code> &amp; <code>AGENTS.md</code></small></span>
+        </label>
+        <label class="toggle-item">
+          <input type="checkbox" data-backfill-source="antigravity" checked>
+          <span><strong>Antigravity / Gemini</strong><small>Brain notes &amp; rules</small></span>
+        </label>
+        <label class="toggle-item">
+          <input type="checkbox" data-backfill-source="gbrain" checked>
+          <span><strong>Local gbrain</strong><small><code>~/.gbrain/content</code> notes</small></span>
+        </label>
+        <label class="toggle-item">
+          <input type="checkbox" data-backfill-source="cursor" checked>
+          <span><strong>Cursor Rules</strong><small><code>~/.cursor/rules</code></small></span>
+        </label>
+        <label class="toggle-item">
+          <input type="checkbox" id="opt-backfill-transcripts">
+          <span><strong>Recent Transcripts (30d)</strong><small>Extract compact digests from recent Claude &amp; Codex chats</small></span>
+        </label>
+      </div>
+      <div class="row" style="justify-content: flex-start; flex-wrap: wrap; gap: 6px; margin-bottom: 10px;">
+        <input type="text" id="backfill-custom-path" placeholder="Optional Markdown folder path (e.g. ~/Documents/Notes)" style="min-width: 260px; flex: 1;">
+      </div>
+      <div class="row" style="justify-content: flex-start; flex-wrap: wrap;">
+        <button id="scan-local-memories">Scan This Computer</button>
+        <button class="primary" id="import-local-memories">Import Into Shared Memory</button>
+      </div>
+      <div id="backfill-status" class="note" style="margin-top: 8px;"></div>
+      <ul id="backfill-results" class="highlights" hidden style="margin-top: 8px;"></ul>
+    </section>
+
+    <section class="section-block">
       <h2>Host Mode (Spare-Laptop / LAN Host)</h2>
       <p class="note" style="margin-top: 0;">Keep this computer plugged in, close the lid, and control it from your other Hivra apps.</p>
       <div class="actions" style="margin-top: 12px;">
