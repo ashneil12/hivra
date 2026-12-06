@@ -467,6 +467,7 @@ export async function sendPeerMessage(
     files = [],
     memorySlugs = [],
     withGit = true,
+    ping = true,
   },
   { socketPath = resolveMeshSocketPath(), env = process.env, timeoutMs = 4000, brainStateDir, fetchImpl } = {},
 ) {
@@ -488,7 +489,9 @@ export async function sendPeerMessage(
       to_peer_id: toPeerId,
       ...(location === "local" || location === "cloud" ? { location } : {}),
       kind,
-      delivery_mode: "inbox",
+      delivery_mode: ping ? "wake_async" : "inbox",
+      ping: Boolean(ping),
+      no_ping: !ping,
       hop_depth: currentDepth,
       trace_id: traceId || crypto.randomUUID(),
       body: spilled.body,

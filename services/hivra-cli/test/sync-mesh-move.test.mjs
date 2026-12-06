@@ -29,7 +29,7 @@ import {
   enableMeshAutostart,
   getMeshAutostartStatus,
 } from "../src/mesh-autostart.mjs";
-import { buildPeerWakeCommand, startMeshDaemon } from "../src/mesh-daemon.mjs";
+import { buildPeerWakeCommand, startMeshDaemon, validateLoopbackNotifyUrl } from "../src/mesh-daemon.mjs";
 import {
   applyCloudBundleLocally,
   buildMoveBundle,
@@ -1433,6 +1433,99 @@ test("zero-flag auto-attach (git commit/status + mentioned workspace files, secr
     assert.equal(sB.code, 0);
     assert.equal(sB.json.autostart.skipped, true);
     assert.equal(getMeshAutostartStatus({ homeDir: homeB }).enabled, false);
+  } finally {
+    await daemon.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("Peer messages automatically ping target via webhook, async wake, and desktop notification (and respect --no-ping & SSRF guard)", async () => {
+  assert.equal(validateLoopbackNotifyUrl("http://127.0.0.1:41239/ping"), "http://127.0.0.1:41239/ping");
+  assert.equal(validateLoopbackNotifyUrl("https://evil.example.com/hook"), null);
+  assert.equal(validateLoopbackNotifyUrl("http://169.254.169.254/latest"), null);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-ping-"));
+  const socketPath = path.join(tmpDir, "mesh.sock");
+  const webhookHits = [];
+  const wakeCalls = [];
+  const notifyCalls = [];
+
+  const daemon = await startMeshDaemon({
+    socketPath,
+    cliDir: tmpDir,
+    homeDir: tmpDir,
+    autoWakeOnSend: true,
+    enableCloudBridge: false,
+    enablePersistence: false,
+    fetchImpl: async (url, init) => {
+      webhookHits.push({ url: String(url), body: JSON.parse(init.body) });
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    },
+    execImpl: (bin, args, opts, cb) => {
+      wakeCalls.push({ bin, args });
+      cb(null, "Dot woke up and acknowledged your ping!", "");
+    },
+    notifyImpl: (payload) => {
+      notifyCalls.push(payload);
+      return true;
+    },
+  });
+
+  try {
+    await reportPresence(
+      {
+        peer_id: "local:dot:hivra-cloud",
+        runtime: "dot",
+        session_ref: "thread_dot_1234",
+        notify_url: "http://127.0.0.1:41239/dot-ping",
+        repo_root: tmpDir,
+        state: "idle",
+      },
+      { socketPath },
+    );
+
+    const res = await sendPeerMessage(
+      {
+        toPeerId: "local:dot:hivra-cloud",
+        fromPeerId: "local:antigravity:workspace",
+        body: "Please review PR #1237",
+        withGit: false,
+      },
+      { socketPath },
+    );
+    assert.equal(res.ok, true);
+    assert.equal(res.ping.triggered, true);
+    assert.deepEqual(res.ping.channels, ["webhook", "wake_async", "desktop_notify"]);
+
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(webhookHits.length, 1);
+    assert.equal(webhookHits[0].url, "http://127.0.0.1:41239/dot-ping");
+    assert.equal(wakeCalls.length, 1);
+    assert.equal(wakeCalls[0].bin, "codex");
+    assert.equal(wakeCalls[0].args[0], "exec");
+    assert.equal(wakeCalls[0].args[1], "resume");
+    assert.equal(wakeCalls[0].args[2], "thread_dot_1234");
+    assert.equal(notifyCalls.length, 1);
+
+    const senderInbox = await readPeerInbox("local:antigravity:workspace", { ack: true, socketPath });
+    assert.equal(senderInbox.messages.length, 1);
+    assert.equal(senderInbox.messages[0].kind, "answer");
+    assert.match(senderInbox.messages[0].body, /Dot woke up/);
+
+    const silent = await sendPeerMessage(
+      {
+        toPeerId: "local:dot:hivra-cloud",
+        fromPeerId: "local:antigravity:workspace",
+        body: "Silent note",
+        withGit: false,
+        ping: false,
+      },
+      { socketPath },
+    );
+    assert.equal(silent.ping.triggered, false);
+    assert.equal(silent.ping.mode, "inbox_only");
+    assert.equal(wakeCalls.length, 1);
+    assert.equal(notifyCalls.length, 1);
   } finally {
     await daemon.stop();
     fs.rmSync(tmpDir, { recursive: true, force: true });

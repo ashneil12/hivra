@@ -80,7 +80,7 @@ describe("proxy config", () => {
   it("keeps /api/instances/:id/aeon-gate out of the Clerk proxy matcher", async () => {
     const { config } = await import("@/proxy");
 
-    expect(apiExclusions(config.matcher)).toEqual(["instances/[^/]+/aeon-gate$", "infrastructure/first-boot/enroll$", "infrastructure/server-enrollments/report$", "infrastructure/home-connector/install$", "infrastructure/home-connector/enrol$", "activity/ingest$", "activity/collector/renew$", "agent-link$", "agent-bridge$", "agent-network/brain/mcp$", "hivra/bridge/install$", "hivra/bridge/enrol$", "hivra/ingress/wake-report$", "hivra/ingress/wake-request$", "mcp/install$", "mcp/hub$", "oauth/register$", "oauth/token$", "oauth/revoke$"]);
+    expect(apiExclusions(config.matcher)).toEqual(["instances/[^/]+/aeon-gate$", "infrastructure/first-boot/enroll$", "infrastructure/server-enrollments/report$", "infrastructure/home-connector/install$", "infrastructure/home-connector/enrol$", "activity/ingest$", "activity/collector/renew$", "agent-link$", "agent-bridge$", "agent-network/brain/mcp$", "agent-network/mesh/presence$", "agent-network/mesh/messages$", "agent-network/mesh/messages/[^/]+/ack$", "hivra/bridge/install$", "hivra/bridge/enrol$", "hivra/ingress/wake-report$", "hivra/ingress/wake-request$", "mcp/install$", "mcp/hub$", "oauth/register$", "oauth/token$", "oauth/revoke$"]);
   });
 
   it("routes only the exact brain MCP capability path around Clerk", async () => {
@@ -91,6 +91,26 @@ describe("proxy config", () => {
       "/api/agent-network/brain/mcp-other",
       "/api/account/shared-memory",
       "/api/agent-network/brain/join",
+    ]) {
+      expect(unstable_doesMiddlewareMatch({ config, url })).toBe(true);
+    }
+  });
+
+  it("routes only the exact brain-token mesh presence and message paths around Clerk", async () => {
+    const { config } = await import("@/proxy");
+    const msgId = "11111111-1111-4111-8111-111111111111";
+    for (const url of [
+      "/api/agent-network/mesh/presence",
+      "/api/agent-network/mesh/messages",
+      `/api/agent-network/mesh/messages/${msgId}/ack`,
+    ]) {
+      expect(unstable_doesMiddlewareMatch({ config, url })).toBe(false);
+    }
+    for (const url of [
+      "/api/agent-network/mesh/presence/extra",
+      "/api/agent-network/mesh/messages/extra",
+      `/api/agent-network/mesh/messages/${msgId}/ack/extra`,
+      "/api/account/shared-memory/mesh",
     ]) {
       expect(unstable_doesMiddlewareMatch({ config, url })).toBe(true);
     }

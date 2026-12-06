@@ -149,6 +149,7 @@ const BOOLEAN_FLAGS = new Set([
   "with-git",
   "no-git",
   "no-autostart",
+  "no-ping",
 ]);
 
 function remoteCommandStartIndex(positionals, flags) {
@@ -875,13 +876,18 @@ export async function runCli(
             files: parseAgentList(flags.files) || undefined,
             memorySlugs: parseAgentList(flags.memory) || undefined,
             withGit: flags["no-git"] ? false : true,
+            ping: flags["no-ping"] ? false : true,
           },
           { socketPath, fetchImpl },
         );
+        const pingTag =
+          Array.isArray(res?.ping?.channels) && res.ping.channels.length > 0
+            ? ` · pinged: ${res.ping.channels.join(", ")}`
+            : "";
         emit(res, {
           json,
           stdout,
-          lines: [`SENT  -> [${res.routed === "cloud" ? "CLOUD" : "LOCAL"}] ${res.envelope?.to_peer_id} (thread: ${res.envelope?.thread_id})`],
+          lines: [`SENT  -> [${res.routed === "cloud" ? "CLOUD" : "LOCAL"}] ${res.envelope?.to_peer_id} (thread: ${res.envelope?.thread_id})${pingTag}`],
         });
         return 0;
       } catch (err) {
