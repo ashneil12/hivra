@@ -1685,7 +1685,7 @@ test("Local memory backfill discovers curated memories, scrubs secrets, deduplic
         return new Response(JSON.stringify({ nonce: "n-bf-1" }), { status: 200 });
       }
       if (u.includes("/brain/token")) {
-        return new Response(JSON.stringify({ token: "hvra_brain_v1.bf.tok", accessToken: "hvra_brain_v1.bf.tok", expiresIn: 3600 }), { status: 200 });
+        return new Response(JSON.stringify({ token: "hvra_brain_v1.a.b", accessToken: "hvra_brain_v1.a.b", expiresIn: 3600 }), { status: 200 });
       }
       const rpc = JSON.parse(init.body);
       uploadedCalls.push(rpc.params);
