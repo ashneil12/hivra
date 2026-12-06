@@ -171,6 +171,14 @@ export function buildPeerWakeCommand(peer, prompt, { tier = "workspace-coop" } =
     };
   }
 
+  if (runtime === "dot" && peer?.session_ref && /^[A-Za-z0-9_.:-]{4,120}$/.test(peer.session_ref)) {
+    return {
+      bin: "codex",
+      args: ["exec", "resume", peer.session_ref, safePrompt],
+      cwd: peer?.repo_root || process.cwd(),
+    };
+  }
+
   if (runtime === "grok-cli" || runtime === "grok") {
     return {
       bin: "grok",
@@ -196,6 +204,43 @@ export function buildPeerWakeCommand(peer, prompt, { tier = "workspace-coop" } =
   }
 
   return null;
+}
+
+export function validateLoopbackNotifyUrl(raw) {
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.protocol !== "http:") return null;
+    const host = parsed.hostname.toLowerCase();
+    if (host !== "127.0.0.1" && host !== "localhost" && host !== "::1" && host !== "[::1]") {
+      return null;
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+export function sendDesktopPingNotification(
+  { targetPeer, envelope },
+  { execImpl = execFile, platform = process.platform, env = process.env } = {},
+) {
+  const targetName = stripControlChars(targetPeer?.alias || targetPeer?.peer_id || envelope?.to_peer_id || "agent", 64);
+  const fromName = stripControlChars(envelope?.from_peer_id || "peer", 64);
+  const preview = stripControlChars(scrubSecretsFromText(envelope?.body || ""), 140) || "New mesh message";
+  const title = "Hivra Agent Mesh";
+  const subtitle = `Ping for ${targetName} from ${fromName}`;
+
+  if (platform === "darwin") {
+    const script = 'on run argv\ndisplay notification (item 1 of argv) with title (item 2 of argv) subtitle (item 3 of argv) sound name "Pop"\nend run';
+    execImpl("osascript", ["-e", script, preview, title, subtitle], { timeout: 3000, env }, () => {});
+    return true;
+  }
+  if (platform === "linux") {
+    execImpl("notify-send", [title, `${subtitle}: ${preview}`], { timeout: 3000, env }, () => {});
+    return true;
+  }
+  return false;
 }
 
 export class LocalMeshStore {
@@ -297,6 +342,7 @@ export class LocalMeshStore {
           : undefined,
       git_branch: rawGitBranch ? stripControlChars(rawGitBranch, 120) : undefined,
       session_ref: rawSessionRef ? stripControlChars(rawSessionRef, 120) : undefined,
+      notify_url: validateLoopbackNotifyUrl(input?.notify_url ?? input?.notifyUrl) || undefined,
       state,
       summary: stripControlChars(scrubSecretsFromText(input?.summary || ""), 160),
       capabilities: Array.isArray(input?.capabilities)
@@ -568,6 +614,9 @@ export async function startMeshDaemon({
   env = process.env,
   fetchImpl = globalThis.fetch,
   execImpl = execFile,
+  notifyImpl = null,
+  autoWakeOnSend,
+  autoNotifyOnSend,
   enableCloudBridge = true,
   enablePersistence = true,
   cloudSyncIntervalMs = 20_000,
@@ -575,6 +624,19 @@ export async function startMeshDaemon({
   const store = new LocalMeshStore();
   store.setAliases(loadPeerAliases(cliDir));
   const sseClients = new Set();
+  const inFlightWakes = new Set();
+  const tmpRoot = path.resolve(os.tmpdir());
+  const resolvedSock = typeof socketPath === "string" ? path.resolve(socketPath) : "";
+  const isTempSocket = Boolean(resolvedSock && resolvedSock.startsWith(tmpRoot + path.sep));
+  const enableAutoWake =
+    autoWakeOnSend !== undefined
+      ? Boolean(autoWakeOnSend)
+      : !env?.NODE_TEST_CONTEXT && !isTempSocket;
+  const enableDesktopNotify =
+    autoNotifyOnSend !== undefined
+      ? Boolean(autoNotifyOnSend)
+      : Boolean(notifyImpl) ||
+        (env?.HIVRA_DISABLE_DESKTOP_NOTIFY !== "1" && !env?.CI && !env?.NODE_TEST_CONTEXT && !isTempSocket);
   function emitMeshEvent(type, payload) {
     if (sseClients.size === 0) return;
     const frame = `event: ${type}\ndata: ${JSON.stringify({ type, ts: new Date().toISOString(), ...payload })}\n\n`;
@@ -837,6 +899,93 @@ export async function startMeshDaemon({
     });
   }
 
+  function pingLocalPeerOnMessage(target, envelope, { ping = true, allowWakeAsync = true } = {}) {
+    if (
+      !ping ||
+      !target ||
+      target.location === "cloud" ||
+      envelope.kind === "answer" ||
+      Number(envelope.hop_depth || 0) >= MAX_HOP_DEPTH
+    ) {
+      return { triggered: false, channels: [], mode: "inbox_only" };
+    }
+
+    const channels = [];
+
+    const safeNotifyUrl = validateLoopbackNotifyUrl(target.notify_url);
+    if (safeNotifyUrl) {
+      channels.push("webhook");
+      Promise.resolve()
+        .then(() =>
+          fetchImpl(safeNotifyUrl, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ event: "peer_message", peer: store.publicPeer(target), envelope }),
+            signal: AbortSignal.timeout(1500),
+          }),
+        )
+        .catch(() => {});
+    }
+
+    const canWakeRuntime = Boolean(buildPeerWakeCommand(target, envelope.body));
+    const isPeerWakeableState = target.state === "idle" || target.state === "done";
+    if (
+      allowWakeAsync &&
+      enableAutoWake &&
+      isPeerWakeableState &&
+      canWakeRuntime &&
+      isFeatureEnabled("peer-wake", cliDir) &&
+      !inFlightWakes.has(target.peer_id)
+    ) {
+      channels.push("wake_async");
+      inFlightWakes.add(target.peer_id);
+      runLocalPeerWake(target, envelope, 45_000)
+        .then((wakeRes) => {
+          if (wakeRes?.woken) {
+            store.ackMessage(envelope.message_id, "answered");
+            const answerEnvelope = store.enqueueMessage({
+              from_peer_id: target.peer_id,
+              from_principal_id: target.principal_id,
+              to_peer_id: envelope.from_peer_id,
+              thread_id: envelope.thread_id,
+              kind: "answer",
+              delivery_mode: "inbox",
+              hop_depth: Math.min(MAX_HOP_DEPTH, Number(envelope.hop_depth || 0) + 1),
+              trace_id: crypto.randomUUID(),
+              body: wakeRes.answer,
+            });
+            scheduleInboxPersist();
+            emitMeshEvent("peer_wake_completed", {
+              from_peer_id: target.peer_id,
+              to_peer_id: envelope.from_peer_id,
+              message_id: answerEnvelope.message_id,
+              in_reply_to: envelope.message_id,
+            });
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          inFlightWakes.delete(target.peer_id);
+        });
+    }
+
+    if (enableDesktopNotify) {
+      const notifyFn = typeof notifyImpl === "function" ? notifyImpl : sendDesktopPingNotification;
+      try {
+        const sent = notifyFn({ targetPeer: target, envelope }, { execImpl, env });
+        if (sent !== false) channels.push("desktop_notify");
+      } catch {
+        // Best-effort OS notification.
+      }
+    }
+
+    return {
+      triggered: channels.length > 0,
+      channels,
+      mode: channels[0] || "inbox_only",
+    };
+  }
+
   const server = http.createServer(async (req, res) => {
     try {
       if (tcpToken) {
@@ -997,10 +1146,13 @@ export async function startMeshDaemon({
                 trace_id: traceId,
                 message_id: crypto.randomUUID(),
               });
+              let ping = { triggered: false, channels: [], mode: "inbox_only" };
               if (target.location === "cloud") {
                 await forwardMessageToCloud(env, target);
+              } else {
+                ping = pingLocalPeerOnMessage(target, env, { ping: body.no_ping !== true && body.ping !== false });
               }
-              delivered.push({ peer_id: target.peer_id, location: target.location, message_id: env.message_id });
+              delivered.push({ peer_id: target.peer_id, location: target.location, message_id: env.message_id, ping });
             } catch (e) {
               errors.push({ peer_id: target.peer_id, error: e instanceof Error ? e.message : String(e) });
             }
@@ -1049,18 +1201,25 @@ export async function startMeshDaemon({
         const resolvedTo = target?.peer_id || body.to_peer_id;
         const envelope = store.enqueueMessage({ ...body, to_peer_id: resolvedTo });
         scheduleInboxPersist();
+        const wantPing = body.no_ping !== true && body.ping !== false;
+        const ping =
+          target?.location === "cloud"
+            ? { triggered: false, channels: [], mode: "cloud_relay" }
+            : pingLocalPeerOnMessage(target, envelope, { ping: wantPing });
         emitMeshEvent("message_enqueued", {
           message_id: envelope.message_id,
           from_peer_id: envelope.from_peer_id,
           to_peer_id: envelope.to_peer_id,
           kind: envelope.kind,
           location: target?.location || "local",
+          body_preview: stripControlChars(envelope.body || "", 180),
+          ping,
         });
         if (target?.location === "cloud") {
           const cloudRes = await forwardMessageToCloud(envelope, target);
-          return sendJson(res, 201, { ok: true, routed: "cloud", envelope, cloud: cloudRes });
+          return sendJson(res, 201, { ok: true, routed: "cloud", envelope, cloud: cloudRes, ping });
         }
-        return sendJson(res, 201, { ok: true, routed: "local", envelope });
+        return sendJson(res, 201, { ok: true, routed: "local", envelope, ping });
       }
 
       if (req.method === "POST" && pathname.startsWith("/v1/messages/") && pathname.endsWith("/ack")) {
