@@ -739,14 +739,18 @@ export class HubClient {
   }
 
   async autoEnrollSharedMemory({ label, clientKind = "local_cli", acceptConsent = false } = {}) {
-    const url = `${this.hubUrl}/api/account/shared-memory/clients/auto-enroll`;
+    if (!this.url) throw new Error("No Hivra hub configured. Run `hivra login --url <url>` first.");
+    const url = `${this.url}/api/account/shared-memory/clients/auto-enroll`;
+    const headers = {
+      accept: "application/json",
+      "content-type": "application/json",
+      ...(this.token ? { authorization: `Bearer ${this.token}` } : { origin: this.url }),
+    };
     const response = await this.fetchImpl(url, {
       method: "POST",
-      headers: {
-        ...this.authHeaders(),
-        "Content-Type": "application/json",
-      },
+      headers,
       body: JSON.stringify({ label, clientKind, acceptConsent }),
+      signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
     });
     const text = await response.text();
     let parsed = {};

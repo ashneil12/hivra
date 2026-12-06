@@ -612,4 +612,5 @@ export const LOCAL_MIGRATIONS: readonly LocalMigrationEntry[] = [
   { version: "20261204200000", name: "self_host_panel_updates" },
   { version: "20261204203000", name: "mcp_oauth_clients_and_codes" },
   { version: "20261204220000", name: "wave2_ops_safety_and_fleet" },
+  { version: "20261206015000", name: "fix_register_external_client_event_id_bigint" },
 ];
