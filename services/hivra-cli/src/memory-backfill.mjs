@@ -198,8 +198,34 @@ function walkMarkdownFiles(rootDir, { maxDepth = 4, maxFiles = 1000, skipNames =
   return results;
 }
 
+function readTranscriptSample(filePath) {
+  try {
+    const stat = fs.statSync(filePath);
+    if (!stat.isFile() || stat.size < 200) return null;
+    if (stat.size <= MAX_TRANSCRIPT_FILE_BYTES) {
+      return { text: fs.readFileSync(filePath, "utf8"), mtimeMs: stat.mtimeMs };
+    }
+    const fd = fs.openSync(filePath, "r");
+    try {
+      const headLen = 128 * 1024;
+      const tailLen = 192 * 1024;
+      const headBuf = Buffer.alloc(headLen);
+      const tailBuf = Buffer.alloc(tailLen);
+      const hRead = fs.readSync(fd, headBuf, 0, headLen, 0);
+      const tRead = fs.readSync(fd, tailBuf, 0, tailLen, Math.max(0, stat.size - tailLen));
+      const headStr = headBuf.subarray(0, hRead).toString("utf8");
+      const tailStr = tailBuf.subarray(0, tRead).toString("utf8");
+      return { text: `${headStr}\n${tailStr}`, mtimeMs: stat.mtimeMs };
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return null;
+  }
+}
+
 function extractTranscriptDigest(filePath, runtime) {
-  const file = safeReadTextFile(filePath, MAX_TRANSCRIPT_FILE_BYTES);
+  const file = readTranscriptSample(filePath);
   if (!file) return null;
   const lines = file.text.split("\n");
   const userPrompts = [];
@@ -511,7 +537,8 @@ function collectRawEntries({
     const collectJsonl = (rootDir, runtime, maxDepth) => {
       if (!fs.existsSync(rootDir)) return;
       const stack = [{ dir: rootDir, depth: 0 }];
-      while (stack.length > 0 && candidates.length < 800) {
+      let foundForRuntime = 0;
+      while (stack.length > 0 && foundForRuntime < 5000) {
         const { dir, depth } = stack.pop();
         if (depth > maxDepth) continue;
         let list;
@@ -528,8 +555,9 @@ function collectRawEntries({
           } else if (entry.isFile() && entry.name.endsWith(".jsonl")) {
             try {
               const st = fs.statSync(full);
-              if (st.mtimeMs >= cutoffMs && st.size > 200 && st.size <= MAX_TRANSCRIPT_FILE_BYTES) {
+              if (st.mtimeMs >= cutoffMs && st.size > 200) {
                 candidates.push({ filePath: full, runtime, mtimeMs: st.mtimeMs });
+                foundForRuntime += 1;
               }
             } catch {
               // skip unreadable
@@ -543,7 +571,11 @@ function collectRawEntries({
     collectJsonl(path.join(homeDir, ".codex", "sessions"), "codex", 4);
     candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
 
-    for (const c of candidates.slice(0, MAX_TRANSCRIPT_SESSIONS)) {
+    let extractedCount = 0;
+    let inspectedCount = 0;
+    for (const c of candidates) {
+      if (extractedCount >= MAX_TRANSCRIPT_SESSIONS || inspectedCount >= 200) break;
+      inspectedCount += 1;
       const digest = extractTranscriptDigest(c.filePath, c.runtime);
       if (!digest) continue;
       const scrubbed = scrubSecretsFromText(digest.body);
@@ -553,6 +585,7 @@ function collectRawEntries({
         continue;
       }
       entries.push({ ...digest, body: scrubbed });
+      extractedCount += 1;
     }
   }
 
