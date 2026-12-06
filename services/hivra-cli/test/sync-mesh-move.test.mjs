@@ -7,6 +7,7 @@ import test from "node:test";
 
 import { detectCodingAgents, installAgentHooks, installHivraForAgents, uninstallAgentHooks, uninstallHivraForAgents } from "../src/agent-installer.mjs";
 import { runCli } from "../src/cli.mjs";
+import { HubClient } from "../src/hub-client.mjs";
 import { MCP_INSTRUCTIONS } from "../src/mcp-server.mjs";
 import { getMemoryBriefSafe, invalidateBriefCache, writeBriefCache } from "../src/memory-bridge.mjs";
 import { ensureAgentKeyPair, saveConfig as saveBrainConfig } from "../../hivra-agent-link/src/key-store.mjs";
@@ -1436,4 +1437,65 @@ test("zero-flag auto-attach (git commit/status + mentioned workspace files, secr
     await daemon.stop();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test("HubClient.autoEnrollSharedMemory uses this.url with Bearer auth and handles 200 and 409 consent_required", async () => {
+  const calls = [];
+  const stubFetch = async (url, init) => {
+    calls.push({ url, init });
+    const parsedBody = JSON.parse(init.body);
+    if (!parsedBody.acceptConsent) {
+      return new Response(
+        JSON.stringify({
+          code: "consent_required",
+          consentVersion: "2026-12-01-v1",
+          disclosure: "Confirm shared memory consent.",
+          error: "Shared Memory is not enabled yet.",
+        }),
+        { status: 409, headers: { "content-type": "application/json" } },
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        data: {
+          reused: false,
+          orgId: "org-test-1",
+          principalId: "principal-test-1",
+          joinNonce: "nonce-test-1",
+          gatewayUrl: "https://hub.example.test",
+          clientKind: parsedBody.clientKind,
+          label: parsedBody.label,
+        },
+      }),
+      { status: 201, headers: { "content-type": "application/json" } },
+    );
+  };
+
+  const client = new HubClient({
+    url: "https://hub.example.test/",
+    token: "hv_test_token_123",
+    fetchImpl: stubFetch,
+  });
+
+  const consentResp = await client.autoEnrollSharedMemory({
+    label: "Test Laptop",
+    clientKind: "local_cli",
+    acceptConsent: false,
+  });
+  assert.equal(consentResp.code, "consent_required");
+  assert.equal(calls[0].url, "https://hub.example.test/api/account/shared-memory/clients/auto-enroll");
+  assert.equal(calls[0].init.method, "POST");
+  assert.equal(calls[0].init.headers.authorization, "Bearer hv_test_token_123");
+  assert.equal(calls[0].init.headers["content-type"], "application/json");
+
+  const enrolled = await client.autoEnrollSharedMemory({
+    label: "Test Laptop",
+    clientKind: "local_cli",
+    acceptConsent: true,
+  });
+  assert.equal(enrolled.orgId, "org-test-1");
+  assert.equal(enrolled.principalId, "principal-test-1");
+  assert.equal(enrolled.joinNonce, "nonce-test-1");
+  assert.equal(calls[1].url, "https://hub.example.test/api/account/shared-memory/clients/auto-enroll");
+  assert.equal(calls[1].init.headers.authorization, "Bearer hv_test_token_123");
 });
