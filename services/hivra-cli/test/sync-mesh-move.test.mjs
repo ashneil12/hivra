@@ -1741,3 +1741,54 @@ test("Local memory backfill discovers curated memories, scrubs secrets, deduplic
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("Local mesh resolves persisted aliases and still fires desktop ping when target peer is offline", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-mesh-offline-ping-"));
+  const socketPath = path.join(tmpDir, "mesh.sock");
+  const cliDir = path.join(tmpDir, "cli");
+  fs.mkdirSync(cliDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(cliDir, "peer-aliases.json"),
+    JSON.stringify({ version: 1, aliases: { dot: "local:dot:hivra-cloud" } }),
+  );
+
+  const notifications = [];
+  const daemon = await startMeshDaemon({
+    socketPath,
+    cliDir,
+    enableCloudSync: false,
+    desktopNotify: true,
+    notifyImpl: ({ targetPeer, envelope }) => {
+      notifications.push({ targetPeer, to: envelope.to_peer_id, body: envelope.body });
+      return true;
+    },
+  });
+
+  try {
+    // Dot is NOT currently checked in (offline / TTL expired), yet alias resolves and desktop ping fires
+    const sent = await sendPeerMessage(
+      {
+        fromPeerId: "local:antigravity:hivra",
+        toPeerId: "dot",
+        body: "Ping while offline",
+      },
+      { socketPath },
+    );
+    assert.equal(sent.ok, true);
+    assert.equal(sent.envelope.to_peer_id, "local:dot:hivra-cloud");
+    assert.equal(sent.ping.triggered, true);
+    assert.deepEqual(sent.ping.channels, ["desktop_notify"]);
+    assert.equal(notifications.length, 1);
+    assert.equal(notifications[0].targetPeer.alias, "dot");
+    assert.equal(notifications[0].to, "local:dot:hivra-cloud");
+
+    // Reading inbox by either alias or canonical peer_id finds the queued message
+    const inboxByAlias = await readPeerInbox("dot", { socketPath, ack: false });
+    assert.equal(inboxByAlias.peer_id, "local:dot:hivra-cloud");
+    assert.equal(inboxByAlias.messages.length, 1);
+    assert.equal(inboxByAlias.messages[0].body, "Ping while offline");
+  } finally {
+    await daemon.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
