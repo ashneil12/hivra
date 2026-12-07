@@ -55,6 +55,40 @@ are now in `upstreams.json` as `inspiration`, so the weekly check watches them.
 | muster, Muxflow (MIT) | Watched | Phone alerts when an agent needs you and pasting screenshots into remote sessions. Hivra's Needs-you inbox covers the first; the second is a chat attachment idea. |
 | safeagents (Apache-2.0) | Watched | A tool-call checking proxy owners could install themselves. Not wired in. |
 
+## Check of 2026-12-07
+
+Covers 2 to 7 December. No licence changes: every flagged repository still
+carries the licence recorded in `upstreams.json` (read from each repository's
+licence file). Claude Code, Codex and OpenClaw no longer have a Hivra pin: a
+launch installs the newest release, so for them only breaking changes matter.
+The pins left are the gVisor Claude terminal image (Claude Code 2.1.332) and
+bux.
+
+| Repository | Hivra uses | What moved | Decision |
+| --- | --- | --- | --- |
+| hardbeat920/monocode | ported chat UI | nothing | Upstream main is still at the commit merged on 12 November; nothing to merge into MonoCode Hub. |
+| anthropics/claude-code | newest at launch; gVisor terminal image 2.1.332 | 2.1.337 | Nothing to do for launches. Bump the gVisor terminal image to 2.1.337 with the next provisioner release. 2.1.337 fixes launches stopping when `--allowedTools` or `--tools` holds an old tool name or a bare `*` (a 2.1.333 regression), plus `/plugin install <git address>` and many fixes. No breaking changes. |
+| openai/codex | newest at launch | 0.174.0 | Nothing to bump. `codex exec` now honours configured approvals and declines requests that need interactive approval. Hivra's chat server passes `--sandbox read-only` or `workspace-write` for restricted agents, so re-check a restricted Codex turn on an updated computer. |
+| openclaw/openclaw | newest at launch | 2026.12.4 | Nothing to do. Bundles Codex app-server 0.174.0; Linux reinstalls keep the installed Gateway port; updates from 2026.9.9 finish even with the state database open. Nothing Hivra sets changes. |
+| NousResearch/hermes-agent | latest (installer) | v0.23.6 | Nothing to do: owners get it with `hermes update`. Feishu, QQ Bot, DingTalk and Weixin move to plugins (installed automatically for homes that use them); the ByteRover and RetainDB memory providers are removed. Hivra's Feishu integration writes `FEISHU_APP_ID` and `FEISHU_APP_SECRET`; re-check it on an updated computer. The `RETAINDB_*` names in the runtime env list are now unused by Hermes but harmless. |
+| CopilotKit/openbot | latest image | v1.2.12 | Keep `latest`. Seven additive migrations (no downtime, old server keeps working); stale approval requests now close themselves. Nothing Hivra sets changes. |
+| nuphos/nuphos | latest image | runtime 0.1.95 | Fine as is. Adds the hybrid post-quantum TLS key exchange; no protocol change, rollback safe. |
+| browser-use/bux | f17c1b3 | no new commits since 740a356 | Unchanged: bump the pin to 740a356 with the next provisioner release. |
+| aaronjmars/aeon | newest commit | more commits | Leave (Ash no longer runs Aeon; customers still can). |
+| deepseek-ai/deepseek-harness | 0.1.2-alpha.2 | dsh 0.2.3-alpha.4 | Leave. Still no stable 0.2. |
+| block/buzz, block/buzz-app | desktop 0.5.20 | ongoing work | Leave; the move to buzz-app is still open. |
+| hyprwm/aquamarine | 0.14.0 + Hivra patch | main moved | Keep the patch; rebase still waits on a cursor test. |
+| omacom/omarchy, omarchy-iso | latest | Omarchy 4.6.0 (local models for coding agents, Secure Boot bootloader, new dock and apps) | Nothing for Hivra computers now. A new bootloader is a big change: test a fresh desktop computer before relying on it. |
+| selkies-project/selkies | image digest | main moved | Leave the pinned digest. |
+| LizardByte/Sunshine | latest | pre-release v2026.1206.211850 (Linux portal capture fallback, input fixes) | Leave until a stable release. |
+| coreyhaines31/marketingskills | attribution only | v2.14.47 | Nothing to do; no longer shipped. |
+| BankrBot/skills | copied skill text | not flagged | Hold. Still no root licence. |
+| Inspiration projects | designs only | various (gVisor, Firecracker, substrate, Rakazo, Rowboat, ACP busy) | Nothing to merge. honcho stays AGPL-3.0, ideas only. |
+
+Nothing was taken into the product this week: the only bumps (the gVisor
+Claude terminal image and bux) sit under `dashboard/provisioner/` and wait for
+the next provisioner release.
+
 ## Check of 2026-12-01
 
 Covers 25 November to 1 December. No licence changes: every repository checked
