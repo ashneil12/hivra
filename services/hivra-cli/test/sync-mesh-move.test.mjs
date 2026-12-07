@@ -17,14 +17,19 @@ import {
   broadcastPeerMessage,
   deriveLocalPeerId,
   detectGitBranchSafe,
+  fetchPeerArtifact,
   getPeerMessageReceipt,
+  getPeerThread,
   listPeers,
+  listPeersWithMeta,
   meshHttpRequest,
   readPeerInbox,
   replyToPeerMessage,
   reportPresence,
   runAgentHook,
   sendPeerMessage,
+  sharePeerArtifact,
+  waitForPeerReply,
   streamMeshEvents,
 } from "../src/mesh-client.mjs";
 import {
@@ -1973,6 +1978,181 @@ test("Mesh preserves durable in_reply_to IDs across reverse-order replies, separ
   } finally {
     if (prevMeshSocket === undefined) delete process.env.HIVRA_MESH_SOCKET;
     else process.env.HIVRA_MESH_SOCKET = prevMeshSocket;
+    await daemon.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("Smooth cross-agent collaboration: MCP checkin, shared artifact drop + auto-bundled files, secret refusal, thread view, push wait-for-reply, and rich wake prompts", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-mesh-collab-"));
+  const socketPath = path.join(tmpDir, "mesh.sock");
+  const cliDir = path.join(tmpDir, "cli");
+  const repoA = path.join(tmpDir, "miropersona");
+  const repoB = path.join(tmpDir, "selahbrowser");
+  fs.mkdirSync(cliDir, { recursive: true });
+  fs.mkdirSync(repoA, { recursive: true });
+  fs.mkdirSync(repoB, { recursive: true });
+
+  const syntheticKey = ["sk", "live", "abcdef1234567890secret"].join("-");
+  fs.writeFileSync(path.join(repoA, "eval-notes.md"), `Buyer coverage: 94%. Never leak ${syntheticKey}.`);
+  fs.writeFileSync(path.join(repoA, ".env"), "SECRET_KEY=should_never_be_shared");
+
+  let daemon = await startMeshDaemon({
+    socketPath,
+    cliDir,
+    enableCloudSync: false,
+    enablePersistence: true,
+  });
+
+  const prevSock = process.env.HIVRA_MESH_SOCKET;
+  process.env.HIVRA_MESH_SOCKET = socketPath;
+
+  try {
+    // 1. Agent A checks in via zero-shell MCP hivra_peer_checkin with alias
+    const sessionA = { cwd: repoA, runtime: "codex", peerId: null };
+    const checkinA = JSON.parse(
+      (
+        await handleMcpMessage(
+          {
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: {
+              name: "hivra_peer_checkin",
+              arguments: {
+                alias: "miro",
+                runtime: "codex",
+                state: "working",
+                summary: "Running buyer shortlist eval",
+                cwd: repoA,
+              },
+            },
+          },
+          { cliDir, mcpSession: sessionA },
+        )
+      ).result.content[0].text,
+    );
+    assert.equal(checkinA.ok, true);
+    assert.equal(checkinA.alias, "miro");
+    assert.equal(sessionA.peerId, checkinA.peer.peer_id);
+
+    // 2. Refuse sharing secret files (.env)
+    await assert.rejects(
+      () => sharePeerArtifact({ filePath: ".env", cwd: repoA }, { socketPath }),
+      /Refusing to share secret/,
+    );
+
+    // 3. Share eval-notes.md via MCP hivra_peer_share directly to selah peer (scrubs secret!)
+    const sharedRes = JSON.parse(
+      (
+        await handleMcpMessage(
+          {
+            jsonrpc: "2.0",
+            id: 2,
+            method: "tools/call",
+            params: {
+              name: "hivra_peer_share",
+              arguments: {
+                file_path: "eval-notes.md",
+                to_peer_id: "local:antigravity:selahbrowser",
+                message: "Please verify shortlist coverage from eval-notes.md",
+                no_ping: true,
+                cwd: repoA,
+              },
+            },
+          },
+          { cliDir, mcpSession: sessionA },
+        )
+      ).result.content[0].text,
+    );
+    assert.equal(sharedRes.ok, true);
+    const artifactId = sharedRes.artifact.artifact_id;
+    const msgId = sharedRes.delivery.envelope.message_id;
+    const threadId = sharedRes.delivery.envelope.thread_id;
+    assert.match(artifactId, /^art_[a-f0-9]+$/);
+
+    // 4. Verify rich wake prompt includes sender workspace, message_id, and artifact fetch instructions
+    const wakeCmd = buildPeerWakeCommand(
+      { runtime: "antigravity", session_ref: "conv-selah-01", repo_root: repoB },
+      sharedRes.delivery.envelope.body,
+      { envelope: sharedRes.delivery.envelope },
+    );
+    assert.match(wakeCmd.args[3], new RegExp(artifactId));
+    assert.match(wakeCmd.args[3], /hivra_peer_fetch_artifact/);
+
+    // 5. Sandboxed Agent B reads inbox + fetches shared artifact via MCP (zero filesystem access to repoA!)
+    const inboxB = JSON.parse(
+      (
+        await handleMcpMessage(
+          {
+            jsonrpc: "2.0",
+            id: 3,
+            method: "tools/call",
+            params: { name: "hivra_peer_inbox", arguments: { peer_id: "local:antigravity:selahbrowser" } },
+          },
+          { cliDir },
+        )
+      ).result.content[0].text,
+    );
+    assert.equal(inboxB.count, 1);
+    assert.match(inboxB.formatted[0], new RegExp(artifactId));
+
+    const fetched = JSON.parse(
+      (
+        await handleMcpMessage(
+          {
+            jsonrpc: "2.0",
+            id: 4,
+            method: "tools/call",
+            params: { name: "hivra_peer_fetch_artifact", arguments: { artifact_id: artifactId } },
+          },
+          { cliDir },
+        )
+      ).result.content[0].text,
+    );
+    assert.equal(fetched.ok, true);
+    assert.match(fetched.artifact.content, /Buyer coverage: 94%/);
+    assert.equal(fetched.artifact.content.includes(syntheticKey), false, "Secrets must be scrubbed from shared artifacts");
+
+    // 6. Agent A push-waits for reply while Agent B replies 150ms later -> returns immediately!
+    const startWaitMs = Date.now();
+    const waitPromise = waitForPeerReply(msgId, { timeoutMs: 5000, socketPath });
+    setTimeout(() => {
+      replyToPeerMessage(
+        { messageId: msgId, body: "Verified: real buyer winner stays #1 at 94% coverage.", ping: false, withGit: false },
+        { socketPath },
+      ).catch(() => {});
+    }, 150);
+    const waited = await waitPromise;
+    const elapsedMs = Date.now() - startWaitMs;
+    assert.equal(waited.replied, true);
+    assert.equal(waited.timed_out, false);
+    assert.ok(elapsedMs < 3000, `Push wait should resolve immediately on reply, took ${elapsedMs}ms`);
+    assert.match(waited.replies[0].body, /real buyer winner stays #1/);
+
+    // 7. Full thread view returns both Q and A in chronological order
+    const threadRes = await getPeerThread(threadId, { socketPath });
+    assert.equal(threadRes.count, 2);
+    assert.equal(threadRes.messages[0].message_id, msgId);
+    assert.equal(threadRes.messages[1].in_reply_to, msgId);
+
+    // 8. Restart daemon and confirm persisted artifact still fetches cleanly + offline alias shows up
+    await daemon.stop();
+    daemon = await startMeshDaemon({
+      socketPath,
+      cliDir,
+      enableCloudSync: false,
+      enablePersistence: true,
+    });
+    const fetchedAfterRestart = await fetchPeerArtifact(artifactId, { socketPath });
+    assert.equal(fetchedAfterRestart.ok, true);
+    assert.match(fetchedAfterRestart.artifact.content, /Buyer coverage: 94%/);
+
+    const meta = await listPeersWithMeta({ socketPath });
+    assert.ok(meta.offlineAliases.some((a) => a.alias === "miro" && a.peer_id === checkinA.peer.peer_id));
+  } finally {
+    if (prevSock === undefined) delete process.env.HIVRA_MESH_SOCKET;
+    else process.env.HIVRA_MESH_SOCKET = prevSock;
     await daemon.stop();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

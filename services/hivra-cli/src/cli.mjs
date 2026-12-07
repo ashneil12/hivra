@@ -59,18 +59,25 @@ import {
   askPeer,
   broadcastPeerMessage,
   deriveLocalPeerId,
+  detectGitBranchSafe,
   ensureMeshDaemon,
+  fetchPeerArtifact,
   getPeerMessageReceipt,
+  getPeerThread,
   isMeshDaemonHealthy,
   listPeerAliases,
   listPeers,
+  listPeersWithMeta,
   readPeerInbox,
   removePeerAlias,
   replyToPeerMessage,
+  reportPresence,
   resolveMeshSocketPath,
   runAgentHook,
   sendPeerMessage,
   setPeerAlias,
+  sharePeerArtifact,
+  waitForPeerReply,
   stopMeshDaemon,
   streamMeshEvents,
 } from "./mesh-client.mjs";
@@ -154,6 +161,7 @@ const BOOLEAN_FLAGS = new Set([
   "no-ping",
   "mark-read",
   "peek",
+  "diff",
   "include-transcripts",
   "force",
 ]);
@@ -248,7 +256,7 @@ function helpText() {
     "  hivra cli <status|install|uninstall> [--dir <path>] [--dry-run] [--json]  Install/check standalone CLI on PATH",
     "  hivra mesh <start|stop|restart|status|serve|autostart> [--json]           Manage local agent mesh daemon",
     "  hivra mem <brief|recall|remember|read|forget|list|handoff|claim|backfill|scan|status>  Zero-MCP Shared Memory & Local Backfill",
-    "  hivra peer <ls|status|send|reply|receipt|ask|broadcast|inbox|alias|watch|invite>  Unified Local + Cloud Agent Mesh",
+    "  hivra peer <ls|checkin|status|send|reply|receipt|thread|share|fetch|ask|broadcast|inbox|alias|watch|invite>",
     "  hivra move <cloud|local|status|rollback> [--mode transfer|delegate]       Local <-> Cloud Lift-and-Shift",
     "  hivra uninstall [--keep-auth] [--dry-run] [--json]                        Cleanly disable hooks, MCP & mesh",
     "  hivra guide [--json]                  Plain-English summary of everything connected right now",
@@ -824,8 +832,15 @@ export async function runCli(
     const location = flags.local ? "local" : flags.cloud ? "cloud" : undefined;
 
     if (!sub || sub === "ls" || sub === "list") {
-      const peers = await listPeers({ socketPath, location });
+      const { peers, offlineAliases } = await listPeersWithMeta({ socketPath, location });
       const grouped = partitionPeersByLocation(peers);
+      const rosterLines = formatGroupedPeerRoster(peers);
+      if (offlineAliases.length > 0) {
+        rosterLines.push("Offline aliased peers:");
+        for (const a of offlineAliases) {
+          rosterLines.push(`  - ${a.alias} -> ${a.peer_id} (offline${a.unread_count ? `, ${a.unread_count} unread` : ""})`);
+        }
+      }
       emit(
         {
           count: peers.length,
@@ -834,11 +849,49 @@ export async function runCli(
           localPeers: grouped.localPeers,
           cloudPeers: grouped.cloudPeers,
           peers,
+          offline_aliases: offlineAliases,
         },
         {
           json,
           stdout,
-          lines: formatGroupedPeerRoster(peers),
+          lines: rosterLines,
+        },
+      );
+      return 0;
+    }
+
+    if (sub === "checkin") {
+      const cwdResolved = path.resolve(typeof flags.cwd === "string" ? flags.cwd : process.cwd());
+      const runtime = typeof flags.runtime === "string" && flags.runtime.trim() ? flags.runtime.trim() : undefined;
+      const sessionRef = typeof flags.session === "string" && flags.session.trim() ? flags.session.trim() : undefined;
+      const peerId =
+        (typeof flags.peer === "string" && flags.peer.trim()) ||
+        (positionals[2] && !positionals[2].startsWith("-") ? positionals[2] : "") ||
+        deriveLocalPeerId({ runtime, cwd: cwdResolved, sessionRef });
+      const presenceRes = await reportPresence(
+        {
+          peer_id: peerId,
+          runtime: runtime || "local-cli",
+          repo_root: cwdResolved,
+          repo_label: path.basename(cwdResolved) || "workspace",
+          git_branch: detectGitBranchSafe(cwdResolved) || undefined,
+          state: typeof flags.state === "string" ? flags.state : "idle",
+          summary: typeof flags.summary === "string" ? flags.summary : undefined,
+          session_ref: sessionRef,
+          ttl_seconds: flags.ttl !== undefined ? Number(flags.ttl) : 300,
+        },
+        { socketPath, timeoutMs: 1500 },
+      );
+      let aliasRes = null;
+      if (typeof flags.alias === "string" && flags.alias.trim()) {
+        aliasRes = await setPeerAlias({ alias: flags.alias.trim(), peerId, location: "local" }, { socketPath });
+      }
+      emit(
+        { ok: true, peer: presenceRes?.peer || { peer_id: peerId }, ...(aliasRes ? { alias: aliasRes.alias } : {}) },
+        {
+          json,
+          stdout,
+          lines: [`CHECKED IN  ${peerId}${aliasRes ? ` (alias: ${aliasRes.alias})` : ""}`],
         },
       );
       return 0;
@@ -888,14 +941,25 @@ export async function runCli(
           },
           { socketPath, fetchImpl },
         );
+        let waitRes = null;
+        if (flags.wait !== undefined && res?.envelope?.message_id) {
+          const waitMs = Number(flags.wait) || 30_000;
+          waitRes = await waitForPeerReply(res.envelope.message_id, { timeoutMs: waitMs, socketPath });
+        }
         const pingTag =
           Array.isArray(res?.ping?.channels) && res.ping.channels.length > 0
             ? ` · pinged: ${res.ping.channels.join(", ")}`
             : "";
-        emit(res, {
+        const payload = waitRes ? { ...res, wait: waitRes } : res;
+        emit(payload, {
           json,
           stdout,
-          lines: [`SENT  -> [${res.routed === "cloud" ? "CLOUD" : "LOCAL"}] ${res.envelope?.to_peer_id} (thread: ${res.envelope?.thread_id})${pingTag}`],
+          lines: waitRes?.replied && waitRes.replies?.[0]
+            ? [
+                `SENT  -> [${res.routed === "cloud" ? "CLOUD" : "LOCAL"}] ${res.envelope?.to_peer_id} (message_id: ${res.envelope?.message_id})${pingTag}`,
+                `REPLY from ${waitRes.replies[0].from_peer_id}: ${waitRes.replies[0].body}`,
+              ]
+            : [`SENT  -> [${res.routed === "cloud" ? "CLOUD" : "LOCAL"}] ${res.envelope?.to_peer_id} (message_id: ${res.envelope?.message_id}, thread: ${res.envelope?.thread_id})${pingTag}`],
         });
         return 0;
       } catch (err) {
@@ -987,9 +1051,12 @@ export async function runCli(
     if (sub === "receipt") {
       const messageId = positionals[2];
       if (!messageId) {
-        throw new Error("Usage: hivra peer receipt <message-id> [--json]");
+        throw new Error("Usage: hivra peer receipt <message-id> [--wait <ms>] [--json]");
       }
-      const res = await getPeerMessageReceipt(messageId, { socketPath });
+      const res =
+        flags.wait !== undefined
+          ? await waitForPeerReply(messageId, { timeoutMs: Number(flags.wait) || 30_000, socketPath })
+          : await getPeerMessageReceipt(messageId, { socketPath });
       const r = res.receipt || {};
       emit(res, {
         json,
@@ -997,6 +1064,87 @@ export async function runCli(
         lines: [
           `RECEIPT  ${messageId} · state=${r.state || "unknown"} · queued=${r.queued_at || "-"} · read=${r.read_at || "-"} · replied=${r.replied_at || "-"}${r.replied_by_message_id ? ` (by ${r.replied_by_message_id})` : ""}`,
         ],
+      });
+      return 0;
+    }
+
+    if (sub === "thread") {
+      const threadId = positionals[2];
+      if (!threadId) throw new Error("Usage: hivra peer thread <thread-id> [--json]");
+      const res = await getPeerThread(threadId, { socketPath });
+      emit(res, {
+        json,
+        stdout,
+        lines:
+          res.messages?.length > 0
+            ? res.messages.map(
+                (m) =>
+                  `[${m.created_at}] ${m.from_peer_id} -> ${m.to_peer_id} (${m.receipt?.state || m.status}${m.in_reply_to ? `, reply_to=${m.in_reply_to.slice(0, 8)}` : ""}): ${m.body}`,
+              )
+            : [`No messages found for thread ${threadId}.`],
+      });
+      return 0;
+    }
+
+    if (sub === "share") {
+      const cwdResolved = path.resolve(typeof flags.cwd === "string" ? flags.cwd : process.cwd());
+      const targetArg = positionals[2];
+      const includeGitDiff = Boolean(flags.diff);
+      const isExistingFile = targetArg && fs.existsSync(path.resolve(cwdResolved, targetArg));
+      const fromPeerId = typeof flags.from === "string" ? flags.from : deriveLocalPeerId({ cwd: cwdResolved });
+      const shared = await sharePeerArtifact(
+        {
+          name: typeof flags.name === "string" ? flags.name : undefined,
+          filePath: isExistingFile ? targetArg : undefined,
+          content: !includeGitDiff && !isExistingFile && targetArg ? positionals.slice(2).join(" ") : undefined,
+          includeGitDiff,
+          fromPeerId,
+          threadId: typeof flags.thread === "string" ? flags.thread : undefined,
+          cwd: cwdResolved,
+        },
+        { socketPath },
+      );
+      if (typeof flags.to === "string" && flags.to.trim()) {
+        const art = shared.artifact;
+        const sent = await sendPeerMessage(
+          {
+            fromPeerId,
+            toPeerId: flags.to.trim(),
+            body:
+              typeof flags.message === "string" && flags.message.trim()
+                ? flags.message.trim()
+                : `Shared ${art.kind} "${art.name}" (${art.size_bytes} bytes). Fetch via: hivra peer fetch ${art.artifact_id}`,
+            threadId: typeof flags.thread === "string" ? flags.thread : undefined,
+            artifacts: [{ type: "artifact", value: art.artifact_id, label: art.name }],
+            withGit: false,
+            ping: flags["no-ping"] ? false : true,
+            cwd: cwdResolved,
+          },
+          { socketPath, fetchImpl },
+        );
+        emit({ ok: true, artifact: art, delivery: sent }, {
+          json,
+          stdout,
+          lines: [`SHARED  ${art.artifact_id} (${art.name}, ${art.size_bytes} bytes) -> ${sent.envelope?.to_peer_id}`],
+        });
+        return 0;
+      }
+      emit(shared, {
+        json,
+        stdout,
+        lines: [`SHARED  ${shared.artifact.artifact_id} (${shared.artifact.name}, ${shared.artifact.size_bytes} bytes)`],
+      });
+      return 0;
+    }
+
+    if (sub === "fetch") {
+      const artifactId = positionals[2];
+      if (!artifactId) throw new Error("Usage: hivra peer fetch <artifact-id> [--json]");
+      const res = await fetchPeerArtifact(artifactId, { socketPath });
+      emit(res, {
+        json,
+        stdout,
+        lines: [res.artifact?.content || ""],
       });
       return 0;
     }
@@ -1215,7 +1363,7 @@ export async function runCli(
       return 0;
     }
 
-    throw new Error("Usage: hivra peer <ls|status|send|reply|receipt|ask|broadcast|inbox|alias|watch|invite>");
+    throw new Error("Usage: hivra peer <ls|checkin|status|send|reply|receipt|thread|share|fetch|ask|broadcast|inbox|alias|watch|invite>");
   }
 
   if (cmd === "move") {

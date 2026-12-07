@@ -5,17 +5,24 @@ import { getSharedMemoryLocalStatus, runMemoryCommand } from "./memory-bridge.mj
 import {
   askPeer,
   deriveLocalPeerId,
+  detectGitBranchSafe,
   ensureMeshDaemon,
+  fetchPeerArtifact,
   getPeerMessageReceipt,
+  getPeerThread,
   isMeshDaemonHealthy,
   listPeerAliases,
   listPeers,
+  listPeersWithMeta,
   readPeerInbox,
   removePeerAlias,
   replyToPeerMessage,
+  reportPresence,
   resolveMeshSocketPath,
   sendPeerMessage,
   setPeerAlias,
+  sharePeerArtifact,
+  waitForPeerReply,
 } from "./mesh-client.mjs";
 import { listLocalMoveRecords, moveToCloud, moveToLocal } from "./move-engine.mjs";
 
@@ -48,7 +55,7 @@ export const MCP_INSTRUCTIONS = [
   "",
   "Quick guide (call hivra_guide anytime to see what is connected right now):",
   "- Shared Memory (cloud <-> local, works with or without MCP): hivra_mem_brief, hivra_mem_recall, hivra_mem_remember (CLI: hivra mem brief|recall|remember|handoff|claim).",
-  "- Unified Local + Cloud Agent Mesh (coordinate with Claude Code, Claude Desktop, Codex, Cursor, Antigravity, Grok CLI, Grok Bot, Devin, Kiro, Factory Droid, Hermes, or any custom agent): hivra_peer_list (grouped into [LOCAL] vs [CLOUD]), hivra_peer_inbox (restricted read-my-inbox tool with zero shell permission needed; marks read receipts automatically), hivra_peer_reply (reply to a specific message_id with durable in_reply_to correlation and replied receipts), hivra_peer_receipt (check queued/read/replied receipts), hivra_peer_send / hivra_peer_ask (auto-attach repo, branch, HEAD commit, modified files, and mentioned workspace files by default with secret filtering; auto-spill oversized messages to Shared Memory), and hivra_agent_invite. Always check [LOCAL] vs [CLOUD] and pass the exact peer_id or location ('local' | 'cloud') when multiple agents are online.",
+  "- Unified Local + Cloud Agent Mesh (coordinate with Claude Code, Claude Desktop, Codex, Cursor, Antigravity, Grok CLI, Grok Bot, Devin, Kiro, Factory Droid, Hermes, or any custom agent): hivra_peer_checkin (register/update your identity, alias, summary, and state), hivra_peer_list (grouped into [LOCAL] vs [CLOUD] plus offline aliases with unread counts), hivra_peer_inbox (zero-shell read-my-inbox with automatic read receipts), hivra_peer_reply (durable in_reply_to reply + replied receipt), hivra_peer_thread (full chronological Q&A thread), hivra_peer_receipt (check or wait_for_reply_ms on queued/read/replied receipts), hivra_peer_share / hivra_peer_fetch_artifact (share & fetch files, git diffs, JSON, or snippets across sandboxed repos with secret scrubbing), hivra_peer_send / hivra_peer_ask, and hivra_agent_invite.",
   "- Local <-> Cloud Move (move this session to the cloud or pull back to local): hivra_move_cloud, hivra_move_local, hivra_move_status (mode: 'transfer' moves session + workspace; mode: 'delegate' keeps you in the local app while offloading heavy runs).",
   "- Feature Toggles: users can enable or disable individual features anytime via Hivra Desktop or `hivra features [list|enable|disable]`.",
   "- Persistent local terminals (survive disconnects, split panes, live attention inbox): hivra_session_list, hivra_session_run, hivra_session_read, hivra_session_send, hivra_attention_inbox, hivra_session_manage.",
@@ -707,6 +714,7 @@ export const MCP_TOOLS = [
         memory_slugs: { type: "array", items: { type: "string" } },
         with_git: { type: "boolean" },
         no_ping: { type: "boolean", description: "Queue silently to inbox without pinging/waking the peer." },
+        wait_for_reply_ms: { type: "number", description: "Optional push-wait duration in milliseconds (100..60000) to wait immediately for a reply before returning." },
         cwd: { type: "string" },
       },
       additionalProperties: false,
@@ -784,12 +792,79 @@ export const MCP_TOOLS = [
   {
     name: "hivra_peer_receipt",
     description:
-      "Check the durable delivery lifecycle receipt (queued, read, replied, expired) and linked reply messages for a sent Hivra Mesh message_id.",
+      "Check (or push-wait with wait_for_reply_ms) the durable delivery lifecycle receipt (queued, read, replied, expired) and linked reply messages for a sent Hivra Mesh message_id.",
     inputSchema: {
       type: "object",
       required: ["message_id"],
       properties: {
         message_id: { type: "string", description: "The message_id returned by hivra_peer_send, hivra_peer_ask, or hivra_peer_reply." },
+        wait_for_reply_ms: { type: "number", description: "Optional push-wait timeout in ms (100..60000) to block until a reply arrives." },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_peer_checkin",
+    description:
+      "Check this agent into the local Hivra Agent Mesh via MCP (no shell required) so other agents see your live presence, workspace, summary, and optional friendly alias.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        peer_id: { type: "string", description: "Optional explicit peer_id; defaults to runtime + workspace folder." },
+        alias: { type: "string", description: "Optional short alias to persist (e.g. 'dot', 'miropersona', 'selah')." },
+        runtime: { type: "string", description: "Agent runtime name (e.g. 'antigravity', 'claude-code', 'codex', 'cursor', 'dot')." },
+        state: { type: "string", enum: ["working", "idle", "blocked", "done"] },
+        summary: { type: "string", description: "One-line status of what you are working on." },
+        session_ref: { type: "string", description: "Optional resumable session/conversation ID for headless wake." },
+        ttl_seconds: { type: "number", description: "Presence TTL in seconds (default 300)." },
+        cwd: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_peer_thread",
+    description:
+      "Read the complete chronological conversation for a Hivra Mesh thread_id (both sides' messages, in_reply_to links, shared artifacts, and queued/read/replied receipts).",
+    inputSchema: {
+      type: "object",
+      required: ["thread_id"],
+      properties: {
+        thread_id: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_peer_share",
+    description:
+      "Share a file, git diff, text snippet, or JSON payload into the local Hivra Mesh artifact drop (secret-scrubbed, zero cloud dependency) so sandboxed agents in other repos can fetch it via hivra_peer_fetch_artifact. Optionally delivers a message with the artifact attached in one call.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "Display filename/label (e.g. 'eval-summary.json', 'patch.diff')." },
+        content: { type: "string", description: "Inline UTF-8 text/JSON/diff payload to share (up to 256 KB)." },
+        file_path: { type: "string", description: "Local file path to read and share (up to 240 KB; secret files refused)." },
+        include_git_diff: { type: "boolean", description: "Share the current workspace git diff (unstaged or staged)." },
+        kind: { type: "string", description: "Artifact kind: 'file', 'diff', 'json', 'log', or 'snippet'." },
+        to_peer_id: { type: "string", description: "Optional peer_id or alias to immediately notify with this artifact attached." },
+        message: { type: "string", description: "Optional message body when to_peer_id is provided." },
+        thread_id: { type: "string" },
+        no_ping: { type: "boolean" },
+        cwd: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_peer_fetch_artifact",
+    description:
+      "Fetch the content of a shared Hivra Mesh artifact by artifact_id directly via MCP (allows sandboxed agents to read files, diffs, and JSON shared from another workspace).",
+    inputSchema: {
+      type: "object",
+      required: ["artifact_id"],
+      properties: {
+        artifact_id: { type: "string" },
       },
       additionalProperties: false,
     },
@@ -894,6 +969,7 @@ export async function callHubTool(
     fetchImpl = globalThis.fetch,
     discoverImpl = discoverLanHosts,
     sessionBridge = DEFAULT_SESSION_BRIDGE,
+    mcpSession = null,
   } = {},
 ) {
   const client = new HubClient({ cliDir, fetchImpl });
@@ -1731,7 +1807,7 @@ export async function callHubTool(
       case "hivra_peer_list": {
         const socketPath = resolveMeshSocketPath();
         await ensureMeshDaemon({ socketPath });
-        const peers = await listPeers({
+        const { peers, offlineAliases } = await listPeersWithMeta({
           socketPath,
           location: typeof args?.location === "string" ? args.location : undefined,
         });
@@ -1743,14 +1819,17 @@ export async function callHubTool(
           localPeers: grouped.localPeers,
           cloudPeers: grouped.cloudPeers,
           peers,
+          offline_aliases: offlineAliases,
         });
       }
       case "hivra_peer_send": {
         const socketPath = resolveMeshSocketPath();
         await ensureMeshDaemon({ socketPath });
         try {
+          const senderPeerId = mcpSession?.peerId || deriveLocalPeerId({ cwd: typeof args?.cwd === "string" ? args.cwd : process.cwd() });
           const res = await sendPeerMessage(
             {
+              fromPeerId: senderPeerId,
               toPeerId: String(args?.to_peer_id || ""),
               body: String(args?.body || ""),
               location: typeof args?.location === "string" ? args.location : undefined,
@@ -1764,6 +1843,13 @@ export async function callHubTool(
             },
             { socketPath },
           );
+          if (typeof args?.wait_for_reply_ms === "number" && args.wait_for_reply_ms > 0 && res?.envelope?.message_id) {
+            const waited = await waitForPeerReply(res.envelope.message_id, {
+              timeoutMs: args.wait_for_reply_ms,
+              socketPath,
+            });
+            return toolResult({ ...res, wait: waited });
+          }
           return toolResult(res);
         } catch (err) {
           if (err?.code === "ambiguous_peer") {
@@ -1848,9 +1934,9 @@ export async function callHubTool(
           });
         }
         const cwdResolved = path.resolve(typeof args?.cwd === "string" && args.cwd.trim() ? args.cwd : process.cwd());
-        const defaultPeerId = deriveLocalPeerId({ cwd: cwdResolved });
+        const defaultPeerId = mcpSession?.peerId || deriveLocalPeerId({ cwd: cwdResolved });
         const onlineLocal = await listPeers({ socketPath, location: "local" }).catch(() => []);
-        const targetPeerIds = new Set([defaultPeerId]);
+        const targetPeerIds = new Set([defaultPeerId, deriveLocalPeerId({ cwd: cwdResolved })]);
         for (const p of onlineLocal) {
           if (p?.repo_root && path.resolve(p.repo_root) === cwdResolved) {
             targetPeerIds.add(p.peer_id);
@@ -1893,7 +1979,113 @@ export async function callHubTool(
       case "hivra_peer_receipt": {
         const socketPath = resolveMeshSocketPath();
         await ensureMeshDaemon({ socketPath });
-        const res = await getPeerMessageReceipt(String(args?.message_id || ""), { socketPath });
+        const messageId = String(args?.message_id || "");
+        const res =
+          typeof args?.wait_for_reply_ms === "number" && args.wait_for_reply_ms > 0
+            ? await waitForPeerReply(messageId, { timeoutMs: args.wait_for_reply_ms, socketPath })
+            : await getPeerMessageReceipt(messageId, { socketPath });
+        return toolResult(res);
+      }
+      case "hivra_peer_checkin": {
+        const socketPath = resolveMeshSocketPath();
+        await ensureMeshDaemon({ socketPath });
+        const cwdResolved = path.resolve(typeof args?.cwd === "string" && args.cwd.trim() ? args.cwd : process.cwd());
+        const runtime =
+          (typeof args?.runtime === "string" && args.runtime.trim()) ||
+          mcpSession?.runtime ||
+          (process.env.ANTIGRAVITY_CONVERSATION_ID || process.env.ANTIGRAVITY_LS_ADDRESS ? "antigravity" : "mcp-agent");
+        const sessionRef =
+          (typeof args?.session_ref === "string" && args.session_ref.trim()) ||
+          mcpSession?.sessionRef ||
+          process.env.ANTIGRAVITY_CONVERSATION_ID ||
+          process.env.CLAUDE_SESSION_ID ||
+          process.env.CODEX_THREAD_ID ||
+          undefined;
+        const peerId =
+          (typeof args?.peer_id === "string" && args.peer_id.trim()) ||
+          deriveLocalPeerId({ runtime, cwd: cwdResolved, sessionRef });
+        const presenceRes = await reportPresence(
+          {
+            peer_id: peerId,
+            runtime,
+            repo_root: cwdResolved,
+            repo_label: path.basename(cwdResolved) || "workspace",
+            git_branch: detectGitBranchSafe(cwdResolved) || undefined,
+            state: typeof args?.state === "string" ? args.state : "working",
+            summary: typeof args?.summary === "string" ? args.summary : undefined,
+            session_ref: sessionRef,
+            ttl_seconds: typeof args?.ttl_seconds === "number" ? args.ttl_seconds : 300,
+          },
+          { socketPath, timeoutMs: 1500 },
+        );
+        if (mcpSession) {
+          mcpSession.peerId = peerId;
+          mcpSession.runtime = runtime;
+          mcpSession.cwd = cwdResolved;
+          mcpSession.sessionRef = sessionRef;
+          mcpSession.summary = typeof args?.summary === "string" ? args.summary : mcpSession.summary;
+          mcpSession.state = typeof args?.state === "string" ? args.state : mcpSession.state;
+        }
+        let aliasRes = null;
+        if (typeof args?.alias === "string" && args.alias.trim()) {
+          aliasRes = await setPeerAlias({ alias: args.alias.trim(), peerId, location: "local" }, { socketPath });
+        }
+        return toolResult({
+          ok: true,
+          peer: presenceRes?.peer || { peer_id: peerId, runtime },
+          ...(aliasRes ? { alias: aliasRes.alias } : {}),
+        });
+      }
+      case "hivra_peer_thread": {
+        const socketPath = resolveMeshSocketPath();
+        await ensureMeshDaemon({ socketPath });
+        const res = await getPeerThread(String(args?.thread_id || ""), { socketPath });
+        return toolResult(res);
+      }
+      case "hivra_peer_share": {
+        const socketPath = resolveMeshSocketPath();
+        await ensureMeshDaemon({ socketPath });
+        const cwdResolved = path.resolve(typeof args?.cwd === "string" && args.cwd.trim() ? args.cwd : process.cwd());
+        const fromPeerId = mcpSession?.peerId || deriveLocalPeerId({ cwd: cwdResolved });
+        const shared = await sharePeerArtifact(
+          {
+            name: typeof args?.name === "string" ? args.name : undefined,
+            content: typeof args?.content === "string" ? args.content : undefined,
+            filePath: typeof args?.file_path === "string" ? args.file_path : undefined,
+            includeGitDiff: Boolean(args?.include_git_diff),
+            kind: typeof args?.kind === "string" ? args.kind : undefined,
+            fromPeerId,
+            threadId: typeof args?.thread_id === "string" ? args.thread_id : undefined,
+            cwd: cwdResolved,
+          },
+          { socketPath },
+        );
+        if (typeof args?.to_peer_id === "string" && args.to_peer_id.trim()) {
+          const art = shared.artifact;
+          const sent = await sendPeerMessage(
+            {
+              fromPeerId,
+              toPeerId: args.to_peer_id.trim(),
+              body:
+                typeof args?.message === "string" && args.message.trim()
+                  ? args.message.trim()
+                  : `Shared ${art.kind} "${art.name}" (${art.size_bytes} bytes). Fetch via hivra_peer_fetch_artifact(artifact_id="${art.artifact_id}").`,
+              threadId: typeof args?.thread_id === "string" ? args.thread_id : undefined,
+              artifacts: [{ type: "artifact", value: art.artifact_id, label: art.name }],
+              withGit: false,
+              ping: args?.no_ping !== true,
+              cwd: cwdResolved,
+            },
+            { socketPath },
+          );
+          return toolResult({ ok: true, artifact: art, delivery: sent });
+        }
+        return toolResult(shared);
+      }
+      case "hivra_peer_fetch_artifact": {
+        const socketPath = resolveMeshSocketPath();
+        await ensureMeshDaemon({ socketPath });
+        const res = await fetchPeerArtifact(String(args?.artifact_id || ""), { socketPath });
         return toolResult(res);
       }
       case "hivra_peer_alias": {
@@ -1982,6 +2174,34 @@ export async function handleMcpMessage(msg, deps = {}) {
   }
 
   if (msg.method === "initialize") {
+    if (deps?.mcpSession) {
+      const rawClient = String(msg.params?.clientInfo?.name || "").toLowerCase();
+      const detectedRuntime = rawClient.includes("antigravity")
+        ? "antigravity"
+        : rawClient.includes("claude")
+          ? "claude-code"
+          : rawClient.includes("codex")
+            ? "codex"
+            : rawClient.includes("cursor")
+              ? "cursor"
+              : rawClient.includes("windsurf")
+                ? "windsurf"
+                : rawClient.includes("zed")
+                  ? "zed"
+                  : process.env.ANTIGRAVITY_CONVERSATION_ID || process.env.ANTIGRAVITY_LS_ADDRESS
+                    ? "antigravity"
+                    : rawClient.replace(/[^a-z0-9_-]+/g, "-").slice(0, 24) || "mcp-agent";
+      const sessionRef =
+        process.env.ANTIGRAVITY_CONVERSATION_ID ||
+        process.env.CLAUDE_SESSION_ID ||
+        process.env.CODEX_THREAD_ID ||
+        undefined;
+      const cwd = deps.mcpSession.cwd || process.cwd();
+      deps.mcpSession.runtime = detectedRuntime;
+      deps.mcpSession.sessionRef = sessionRef;
+      deps.mcpSession.peerId = deriveLocalPeerId({ runtime: detectedRuntime, cwd, sessionRef });
+      deps.mcpSession.onInitialized?.();
+    }
     return {
       jsonrpc: "2.0",
       id: msg.id ?? null,
@@ -2028,8 +2248,60 @@ export function startMcpStdio({
   output = process.stdout,
   fetchImpl = globalThis.fetch,
   discoverImpl = discoverLanHosts,
+  autoPresence = !process.env.NODE_TEST_CONTEXT && process.env.HIVRA_MCP_DISABLE_AUTO_PRESENCE !== "1",
 } = {}) {
+  let heartbeatTimer = null;
+  const mcpSession = {
+    cwd: process.cwd(),
+    runtime: null,
+    peerId: null,
+    sessionRef: undefined,
+    state: "idle",
+    summary: undefined,
+    onInitialized: null,
+  };
+
+  const pushPresence = (stateOverride) => {
+    if (!autoPresence || !mcpSession.peerId) return;
+    const socketPath = resolveMeshSocketPath();
+    Promise.resolve()
+      .then(() =>
+        reportPresence(
+          {
+            peer_id: mcpSession.peerId,
+            runtime: mcpSession.runtime || "mcp-agent",
+            repo_root: mcpSession.cwd,
+            repo_label: path.basename(mcpSession.cwd) || "workspace",
+            git_branch: detectGitBranchSafe(mcpSession.cwd) || undefined,
+            state: stateOverride || mcpSession.state || "idle",
+            summary: mcpSession.summary,
+            session_ref: mcpSession.sessionRef,
+            ttl_seconds: 300,
+          },
+          { socketPath, timeoutMs: 400 },
+        ),
+      )
+      .catch(() => {});
+  };
+
+  mcpSession.onInitialized = () => {
+    if (!autoPresence) return;
+    pushPresence("idle");
+    if (!heartbeatTimer) {
+      heartbeatTimer = setInterval(() => pushPresence(), 90_000);
+      heartbeatTimer.unref?.();
+    }
+  };
+
+  const deps = { cliDir, fetchImpl, discoverImpl, mcpSession };
   const rl = readline.createInterface({ input, crlfDelay: Infinity, terminal: false });
+  rl.on("close", () => {
+    if (heartbeatTimer) {
+      clearInterval(heartbeatTimer);
+      heartbeatTimer = null;
+    }
+    pushPresence("offline");
+  });
   rl.on("line", async (line) => {
     const trimmed = line.trim();
     if (!trimmed) return;
@@ -2042,14 +2314,14 @@ export function startMcpStdio({
     }
     if (Array.isArray(parsed)) {
       const batch = (
-        await Promise.all(parsed.map((item) => handleMcpMessage(item, { cliDir, fetchImpl, discoverImpl })))
+        await Promise.all(parsed.map((item) => handleMcpMessage(item, deps)))
       ).filter((item) => item !== null);
       if (batch.length > 0) {
         output.write(`${JSON.stringify(batch)}\n`);
       }
       return;
     }
-    const response = await handleMcpMessage(parsed, { cliDir, fetchImpl, discoverImpl });
+    const response = await handleMcpMessage(parsed, deps);
     if (response !== null) {
       output.write(`${JSON.stringify(response)}\n`);
     }
