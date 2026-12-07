@@ -355,6 +355,11 @@ function helpText() {
     "  hivra computers launch --name <name> [--type linux-terminal] [--cpu 2] [--ram 4] [--target <id>] [--json]",
     "  hivra computers inspect <name-or-id> [--json]",
     "  hivra computers start|stop|resize|delete <name-or-id> [--cpu <n>] [--ram <gb>] [--json]",
+    "  hivra qa init [plan.json] [--env local|cloud_computer|ephemeral_vm] [--url <url>] [--cookie-profile <name>] [--json]",
+    "  hivra qa run [plan.json] [--env local|cloud_computer|ephemeral_vm] [--out <receipt.json>] [--artifacts <dir>] [--sidecar-url <url>] [--hmac-env <VAR>] [--json]",
+    "  hivra qa verify <receipt.json> [--hmac-env <VAR>] [--json]",
+    "  hivra qa cookies <list|import|clear> [profile] [--file <cookies.json|cookies.txt>] [--allow-domains <d1,d2>] [--json]",
+    "  hivra browser <status|goto|screenshot> [url] [--out <shot.png>] [--cookie-profile <name>] [--sidecar-url <url>] [--json]",
     "  hivra mcp",
     "  hivra mcp-config [--client t3-code|claude|codex|cursor|windsurf|antigravity]",
   ].join("\n");
@@ -3218,58 +3223,152 @@ export async function runCli(
 
   if (cmd === "qa") {
     const qaAction = String(sub || "help").trim().toLowerCase();
-    if (qaAction === "init") {
-      const targetPath = path.resolve(positionals[2] || (typeof flags.out === "string" ? flags.out : "hivra-qa.json"));
-      const starter = buildStarterQaPlan({ cwd: process.cwd() });
-      if (!flags["dry-run"]) {
-        fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-        fs.writeFileSync(targetPath, `${JSON.stringify(starter, null, 2)}\n`, "utf8");
+    const resolveRequiredHmacKey = () => {
+      if (flags["hmac-env"] === undefined) return undefined;
+      const varName = typeof flags["hmac-env"] === "string" ? flags["hmac-env"].trim() : "";
+      if (!varName) {
+        throw new Error("--hmac-env requires an environment variable name.");
       }
-      emit(
-        { ok: true, dryRun: Boolean(flags["dry-run"]), path: targetPath, plan: starter },
-        { json, stdout, lines: [`READY  Wrote starter QA plan -> ${targetPath}`, `Run    : hivra qa run ${path.relative(process.cwd(), targetPath) || targetPath}`] },
-      );
-      return 0;
-    }
-    if (qaAction === "run") {
-      const planFile = positionals[2] || (typeof flags.plan === "string" ? flags.plan : "hivra-qa.json");
-      const resolvedPlan = path.resolve(planFile);
-      if (!fs.existsSync(resolvedPlan)) {
+      const val = process.env[varName];
+      if (typeof val !== "string" || val.length === 0) {
+        throw new Error(`HMAC secret environment variable "${varName}" is unset or empty.`);
+      }
+      return val;
+    };
+
+    if (qaAction === "init") {
+      try {
+        const initCwd = typeof flags.cwd === "string" ? path.resolve(flags.cwd) : process.cwd();
+        const rawOut = positionals[2] || (typeof flags.out === "string" ? flags.out : "hivra-qa.json");
+        const targetPath = path.resolve(initCwd, rawOut);
+        const starter = buildStarterQaPlan({
+          cwd: initCwd,
+          env: typeof flags.env === "string" ? flags.env.trim() : "local",
+          targetId: typeof flags.target === "string" ? flags.target.trim() : undefined,
+          url: typeof flags.url === "string" ? flags.url.trim() : undefined,
+          cookieProfile: typeof flags["cookie-profile"] === "string" ? flags["cookie-profile"].trim() : undefined,
+        });
+        if (!flags["dry-run"]) {
+          fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+          fs.writeFileSync(targetPath, `${JSON.stringify(starter, null, 2)}\n`, "utf8");
+        }
+        let relPlan = targetPath;
+        try {
+          relPlan = path.relative(fs.realpathSync(process.cwd()), fs.realpathSync(targetPath)) || path.basename(targetPath);
+        } catch {
+          relPlan = path.relative(process.cwd(), targetPath) || targetPath;
+        }
         emit(
-          { ok: false, error: `QA plan file not found: ${resolvedPlan}. Run 'hivra qa init' to create one.` },
-          { json, stdout, lines: [`ERROR  QA plan file not found: ${resolvedPlan}. Run 'hivra qa init' first.`] },
+          { ok: true, dryRun: Boolean(flags["dry-run"]), path: targetPath, plan: starter },
+          {
+            json,
+            stdout,
+            lines: [
+              `READY  Wrote QA plan -> ${targetPath}`,
+              `  Env      : ${starter.environment.env} (${starter.scenarios.length} scenario${starter.scenarios.length === 1 ? "" : "s"})`,
+              `  Run      : hivra qa run ${relPlan} --out qa-receipt.json`,
+            ],
+          },
         );
+        return 0;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        emit({ ok: false, error: msg }, { json, stdout, lines: [`ERROR  ${msg}`] });
         return 1;
       }
-      const planText = fs.readFileSync(resolvedPlan, "utf8");
-      const hmacEnvName = typeof flags["hmac-env"] === "string" ? flags["hmac-env"].trim() : "";
-      const hmacKey = hmacEnvName ? process.env[hmacEnvName] : undefined;
-      const cfg = loadCliConfig(stateDir);
-      const hubClient = cfg?.url && cfg?.token ? new HubClient({ cliDir: stateDir, fetchImpl }) : null;
-      const res = await runQaPlan({
-        planInput: planText,
-        repoDir: typeof flags.cwd === "string" ? flags.cwd : process.cwd(),
-        receiptOutputPath: typeof flags.out === "string" ? flags.out : undefined,
-        hmacKey,
-        hubClient,
-        recordCheckpoint: Boolean(flags.checkpoint),
-        checkpointGoal: typeof flags.goal === "string" ? flags.goal : "",
-        homeDir,
-        fetchImpl,
-      });
-      const sum = res.receipt?.payload?.summary || {};
+    }
+    if (qaAction === "run") {
+      try {
+        const planFile = positionals[2] || (typeof flags.plan === "string" ? flags.plan : "hivra-qa.json");
+        const resolvedPlan = path.resolve(planFile);
+        if (!fs.existsSync(resolvedPlan)) {
+          emit(
+            { ok: false, error: `QA plan file not found: ${resolvedPlan}. Run 'hivra qa init' to create one.` },
+            { json, stdout, lines: [`ERROR  QA plan file not found: ${resolvedPlan}. Run 'hivra qa init' first.`] },
+          );
+          return 1;
+        }
+        const planText = fs.readFileSync(resolvedPlan, "utf8");
+        const hmacKey = resolveRequiredHmacKey();
+        const cfg = loadCliConfig(stateDir);
+        const hubClient = cfg?.url && cfg?.token ? new HubClient({ cliDir: stateDir, fetchImpl }) : null;
+        const envOverride = {
+          ...(typeof flags.env === "string" && flags.env.trim() ? { env: flags.env.trim() } : {}),
+          ...(typeof flags.target === "string" && flags.target.trim() ? { targetId: flags.target.trim() } : {}),
+          ...(typeof flags["sidecar-url"] === "string" && flags["sidecar-url"].trim()
+            ? { sidecarUrl: flags["sidecar-url"].trim() }
+            : {}),
+        };
+        const res = await runQaPlan({
+          planInput: planText,
+          repoDir: typeof flags.cwd === "string" ? flags.cwd : process.cwd(),
+          artifactDir: typeof flags.artifacts === "string" ? path.resolve(flags.artifacts) : undefined,
+          receiptOutputPath: typeof flags.out === "string" ? flags.out : undefined,
+          hmacKey,
+          hubClient,
+          sidecarToken: typeof flags.token === "string" ? flags.token : undefined,
+          recordCheckpoint: Boolean(flags.checkpoint),
+          checkpointGoal: typeof flags.goal === "string" ? flags.goal : "",
+          homeDir,
+          env: process.env,
+          envOverride: Object.keys(envOverride).length > 0 ? envOverride : null,
+          fetchImpl,
+        });
+      const payload = res.receipt?.payload || {};
+      const sum = payload.summary || {};
+      const scenarios = Array.isArray(payload.scenarios) ? payload.scenarios : [];
+      const firstTarget = scenarios[0]?.targetLabel || (res.blockedEnv ? "blocked" : "unknown");
+      const firstEnv = scenarios[0]?.env || "local";
+      const scenarioLines = [];
+      for (const s of scenarios) {
+        const tag = s.status === "pass" ? "PASS" : s.status === "blocked_env" ? "BLOCKED" : "FAIL";
+        scenarioLines.push(`    [${tag}] ${s.scenarioId} (${s.driver} -> ${s.executedAgainst}, ${s.durationMs}ms) — ${s.detail}`);
+        if (s.evidence?.cookieScope) {
+          const cs = s.evidence.cookieScope;
+          const names = Array.isArray(cs.cookieNames) && cs.cookieNames.length > 0 ? cs.cookieNames.join(", ") : "none";
+          scenarioLines.push(`           Cookies    : profile=${cs.profile} · injected=${cs.injectedCount ?? cs.matchedCount} [${names}]`);
+        }
+        if (Array.isArray(s.evidence?.consoleErrors) && s.evidence.consoleErrors.length > 0) {
+          scenarioLines.push(`           ConsoleErr : ${s.evidence.consoleErrors.length}`);
+          for (const ce of s.evidence.consoleErrors.slice(0, 3)) {
+            scenarioLines.push(`             - ${ce}`);
+          }
+        }
+        if (Array.isArray(s.evidence?.network5xx) && s.evidence.network5xx.length > 0) {
+          scenarioLines.push(`           Network5xx : ${s.evidence.network5xx.length}`);
+          for (const n of s.evidence.network5xx.slice(0, 3)) {
+            scenarioLines.push(`             - ${n.status} ${n.url}`);
+          }
+        }
+        if (Array.isArray(s.artifacts) && s.artifacts.length > 0) {
+          for (const a of s.artifacts) {
+            scenarioLines.push(`           Screenshot : ${a}`);
+          }
+        }
+      }
+      const statusBadge = res.ok ? "PASS   " : res.blockedEnv ? "BLOCKED" : "FAIL   ";
       emit(res, {
         json,
         stdout,
         lines: [
-          `${res.ok ? "PASS" : "FAIL"}   QA run ${res.receipt?.payload?.runId || ""} (${sum.passed ?? 0}/${sum.total ?? 0} passed, ${sum.failed ?? 0} failed, ${sum.blockedEnv ?? 0} blocked)`,
-          `Build  : ${res.receipt?.payload?.build?.headSha?.slice(0, 12) || "unknown"}${res.receipt?.payload?.build?.dirty ? " (dirty)" : " (clean)"}`,
-          `Digest : ${res.receipt?.integrity?.alg}:${res.receipt?.integrity?.digest}`,
-          ...(res.receiptPath ? [`Receipt: ${res.receiptPath}`] : []),
-          ...(res.checkpoint ? [`Checkpt: [VERIFIED] ${res.checkpoint.slug} (${res.checkpoint.path})`] : []),
+          `${statusBadge} QA run ${payload.runId || ""} (${sum.passed ?? 0}/${sum.total ?? 0} passed, ${sum.failed ?? 0} failed, ${sum.blockedEnv ?? 0} blocked) · ${payload.totalDurationMs ?? 0}ms`,
+          `  Env     : ${firstEnv} (${firstTarget})`,
+          `  Build   : ${payload.build?.headSha?.slice(0, 12) || "unknown"}${payload.build?.dirty ? " (dirty)" : " (clean)"}`,
+          `  Parity  : ${payload.targetParity?.checked ? (payload.targetParity.passed ? "PASS" : "FAIL") : "SKIP"}  ${payload.targetParity?.detail || "-"}`,
+          `  Hygiene : ${payload.hygiene?.checked ? (payload.hygiene.passed ? "PASS" : "FAIL") : "SKIP"}  ${payload.hygiene?.detail || "-"}`,
+          `  Scenarios:`,
+          ...scenarioLines,
+          `  Digest  : ${res.receipt?.integrity?.alg}:${res.receipt?.integrity?.digest}`,
+          ...(res.receiptPath ? [`  Receipt : ${res.receiptPath}`] : []),
+          ...(res.checkpoint ? [`  Checkpt : [VERIFIED] ${res.checkpoint.slug} (${res.checkpoint.path})`] : []),
         ],
       });
       return res.ok ? 0 : 1;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        emit({ ok: false, error: msg }, { json, stdout, lines: [`ERROR  ${msg}`] });
+        return 1;
+      }
     }
     if (qaAction === "cookies") {
       const cAction = String(positionals[2] || "list").trim().toLowerCase();
@@ -3284,7 +3383,7 @@ export async function runCli(
               profiles.length === 0
                 ? ["No local QA cookie profiles saved. Import only the domains you need with: hivra qa cookies import <profile> --file cookies.json --allow-domains app.example.com"]
                 : profiles.map(
-                    (p) => `- ${p.profile}: ${p.cookieCount} cookie(s) scoped strictly to [${p.allowDomains.join(", ")}]`,
+                    (p) => `- ${p.profile}: ${p.cookieCount} cookie(s) [${(p.cookieNames || []).join(", ") || "none"}] scoped strictly to [${p.allowDomains.join(", ")}]`,
                   ),
           },
         );
@@ -3306,13 +3405,29 @@ export async function runCli(
           );
           return 1;
         }
-        const res = importScopedQaCookies({ profile, filePath, allowDomains, homeDir });
+        let res;
+        try {
+          res = importScopedQaCookies({ profile, filePath, allowDomains, homeDir });
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          emit({ ok: false, error: msg }, { json, stdout, lines: [`ERROR  ${msg}`] });
+          return 1;
+        }
+        const keptDesc =
+          res.cookieNames.length > 0 ? res.cookieNames.map((c) => `${c.name}@${c.domain}`).join(", ") : "none";
+        const droppedDesc =
+          Array.isArray(res.droppedDomains) && res.droppedDomains.length > 0
+            ? res.droppedDomains.map((d) => `${d.domain} (${d.count})`).join(", ")
+            : "none";
         emit(res, {
           json,
           stdout,
           lines: [
-            `IMPORTED  Profile "${res.profile}": kept ${res.importedCount} cookie(s) for [${res.allowDomains.join(", ")}] (dropped ${res.droppedUnrelatedCount} unrelated cookie(s)).`,
-            `Use in hivra-qa.json: "cookieProfile": "${res.profile}"`,
+            `IMPORTED  Profile "${res.profile}" (mode ${res.fileMode || "0600"}) -> ${res.profilePath}`,
+            `  Allowed domains : ${res.allowDomains.join(", ")}`,
+            `  Kept (${res.importedCount})        : ${keptDesc}`,
+            `  Dropped (${res.droppedUnrelatedCount})     : ${droppedDesc}  [0 raw values saved/printed]`,
+            `  Use in plan     : "cookieProfile": "${res.profile}"`,
           ],
         });
         return 0;
@@ -3344,22 +3459,42 @@ export async function runCli(
         );
         return 1;
       }
-      const parsed = JSON.parse(fs.readFileSync(path.resolve(receiptFile), "utf8"));
-      const hmacEnvName = typeof flags["hmac-env"] === "string" ? flags["hmac-env"].trim() : "";
-      const hmacKey = hmacEnvName ? process.env[hmacEnvName] : undefined;
+      let parsed;
+      try {
+        parsed = JSON.parse(fs.readFileSync(path.resolve(receiptFile), "utf8"));
+      } catch (err) {
+        const reason = `Corrupted or invalid JSON in receipt file: ${err instanceof Error ? err.message : String(err)}`;
+        emit({ valid: false, ok: false, reason }, { json, stdout, lines: [`INVALID  TAMPER DETECTED — ${reason}`] });
+        return 1;
+      }
+      let hmacKey;
+      try {
+        hmacKey = resolveRequiredHmacKey();
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        emit({ valid: false, ok: false, reason: msg }, { json, stdout, lines: [`INVALID  ${msg}`] });
+        return 1;
+      }
       const verdict = verifyQaReceipt(parsed, { hmacKey });
       emit(verdict, {
         json,
         stdout,
         lines: verdict.valid
-          ? [`VALID  Receipt integrity verified (${verdict.alg}) · QA passed=${verdict.passed}`]
-          : [`INVALID  ${verdict.reason}`],
+          ? [
+              `VALID    Signature verified (${verdict.alg}) · QA Verdict: ${verdict.passed ? "PASS" : "FAIL"}`,
+              `  Run ID : ${verdict.runId || "unknown"}`,
+              `  Plan   : ${verdict.planTitle || "unknown"}`,
+              `  Build  : ${verdict.build?.headSha ? `${verdict.build.headSha.slice(0, 12)}${verdict.build.dirty ? " (dirty)" : " (clean)"}` : "unknown"}`,
+              `  Checks : ${verdict.coverage?.summary?.passed ?? 0}/${verdict.coverage?.summary?.total ?? 0} passed`,
+              `  Digest : ${verdict.alg}:${verdict.digest}`,
+            ]
+          : [`INVALID  TAMPER DETECTED — ${verdict.reason}`],
       });
       return verdict.valid && verdict.passed ? 0 : 1;
     }
     emit(
-      { ok: true, usage: "hivra qa <init|run|verify> [plan.json|receipt.json] [--out receipt.json] [--hmac-env VAR]" },
-      { json, stdout, lines: ["Usage: hivra qa <init|run|verify> [plan.json|receipt.json] [--out receipt.json] [--hmac-env VAR]"] },
+      { ok: true, usage: "hivra qa <init|run|verify|cookies> [plan.json|receipt.json] [--env local|cloud_computer|ephemeral_vm] [--out receipt.json] [--hmac-env VAR]" },
+      { json, stdout, lines: ["Usage: hivra qa <init|run|verify|cookies> [plan.json|receipt.json] [--env local|cloud_computer|ephemeral_vm] [--out receipt.json] [--hmac-env VAR]"] },
     );
     return 0;
   }
@@ -3383,34 +3518,43 @@ export async function runCli(
     if (bAction === "goto" || bAction === "screenshot") {
       const url = positionals[2] || (typeof flags.url === "string" ? flags.url : "");
       if (!url) {
-        emit({ ok: false, error: `Usage: hivra browser ${bAction} <url> [--out shot.png] [--sidecar-url URL]` }, { json, stdout });
+        emit({ ok: false, error: `Usage: hivra browser ${bAction} <url> [--out shot.png] [--cookie-profile <name>] [--sidecar-url URL]` }, { json, stdout });
         return 1;
       }
       const steps = [{ action: "goto", url }];
       if (bAction === "screenshot" || flags.out) {
         steps.push({ action: "screenshot", ...(typeof flags.out === "string" ? { outPath: flags.out } : {}) });
       }
-      const res = await runIsolatedBrowser({
-        steps,
-        sidecarUrl: typeof flags["sidecar-url"] === "string" ? flags["sidecar-url"] : undefined,
-        sidecarToken: typeof flags.token === "string" ? flags.token : undefined,
-        fetchImpl,
-      });
-      emit(res, {
-        json,
-        stdout,
-        lines: [
+      try {
+        const res = await runIsolatedBrowser({
+          steps,
+          cookieProfile: typeof flags["cookie-profile"] === "string" ? flags["cookie-profile"] : undefined,
+          homeDir,
+          sidecarUrl: typeof flags["sidecar-url"] === "string" ? flags["sidecar-url"] : undefined,
+          sidecarToken: typeof flags.token === "string" ? flags.token : undefined,
+          fetchImpl,
+        });
+        const lines = [
           `${res.ok ? "OK" : "BLOCKED"}  ${res.title || res.url || url} (${res.backend || "browser"})`,
+          ...(res.reason ? [`  Reason         : ${res.reason}`] : []),
+          `  URL            : ${res.url || url}`,
           `  Console errors : ${res.consoleErrors?.length ?? 0}`,
+          ...(res.consoleErrors || []).slice(0, 5).map((e) => `    - ${e}`),
           `  Network 5xx    : ${res.network5xx?.length ?? 0}`,
+          ...(res.network5xx || []).slice(0, 5).map((n) => `    - ${n.status} ${n.url}`),
           ...(res.screenshotPath ? [`  Screenshot     : ${res.screenshotPath}`] : []),
-        ],
-      });
-      return res.ok ? 0 : 1;
+        ];
+        emit(res, { json, stdout, lines });
+        return res.ok ? 0 : 1;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        emit({ ok: false, error: msg }, { json, stdout, lines: [`ERROR  ${msg}`] });
+        return 1;
+      }
     }
     emit(
-      { ok: true, usage: "hivra browser <status|goto|screenshot> [url] [--out shot.png] [--sidecar-url URL]" },
-      { json, stdout, lines: ["Usage: hivra browser <status|goto|screenshot> [url] [--out shot.png] [--sidecar-url URL]"] },
+      { ok: true, usage: "hivra browser <status|goto|screenshot> [url] [--out shot.png] [--cookie-profile <name>] [--sidecar-url URL]" },
+      { json, stdout, lines: ["Usage: hivra browser <status|goto|screenshot> [url] [--out shot.png] [--cookie-profile <name>] [--sidecar-url URL]"] },
     );
     return 0;
   }
@@ -3565,7 +3709,7 @@ export async function runCli(
     "login", "setup", "features", "cli", "mesh", "mem", "peer", "move", "cua",
     "uninstall", "guide", "doctor", "status", "version", "agents", "host",
     "hosts", "computers", "exec", "files", "jobs", "instances", "services",
-    "sync", "tailnet", "previews", "models", "secrets", "fleet", "auth", "mcp", "help",
+    "sync", "tailnet", "previews", "models", "secrets", "fleet", "auth", "qa", "browser", "mcp", "help",
   ];
   const levenshtein = (a, b) => {
     const m = a.length;

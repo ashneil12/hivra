@@ -6,9 +6,12 @@ import path from "node:path";
 import { targetBoundarySatisfies } from "./plan.mjs";
 
 function stableStringify(value) {
+  if (value === undefined) return "null";
   if (value === null || typeof value !== "object") return JSON.stringify(value);
-  if (Array.isArray(value)) return `[${value.map((v) => stableStringify(v)).join(",")}]`;
-  const keys = Object.keys(value).sort();
+  if (Array.isArray(value)) {
+    return `[${value.map((v) => (v === undefined ? "null" : stableStringify(v))).join(",")}]`;
+  }
+  const keys = Object.keys(value).filter((k) => value[k] !== undefined).sort();
   return `{${keys.map((k) => `${JSON.stringify(k)}:${stableStringify(value[k])}`).join(",")}}`;
 }
 
@@ -48,15 +51,22 @@ export function computeReceiptIntegrity(payload, hmacKey) {
 }
 
 export function evaluateQaReceiptCoverage(payload) {
-  const scenarios = Array.isArray(payload?.scenarios) ? payload.scenarios : [];
+  const rawScenarios = Array.isArray(payload?.scenarios) ? payload.scenarios : [];
   let passed = 0;
   let failed = 0;
   let blockedEnv = 0;
   let requiredFailed = 0;
   let requiredBlockedEnv = 0;
   let boundaryViolations = 0;
+  let malformedScenario = false;
 
-  for (const s of scenarios) {
+  for (const s of rawScenarios) {
+    if (!s || typeof s !== "object" || Array.isArray(s)) {
+      malformedScenario = true;
+      failed += 1;
+      requiredFailed += 1;
+      continue;
+    }
     const boundaryOk = targetBoundarySatisfies(s.executedAgainst, s.requiredBoundary);
     if (!boundaryOk) boundaryViolations += 1;
     if (s.status === "pass" && boundaryOk) {
@@ -70,10 +80,11 @@ export function evaluateQaReceiptCoverage(payload) {
     }
   }
 
-  const parityPassed = payload?.targetParity ? Boolean(payload.targetParity.passed) : true;
-  const hygienePassed = payload?.hygiene ? Boolean(payload.hygiene.passed) : true;
+  const parityPassed = payload?.targetParity ? payload.targetParity.passed === true : true;
+  const hygienePassed = payload?.hygiene ? payload.hygiene.passed === true : true;
   const overallPassed =
-    scenarios.length > 0 &&
+    !malformedScenario &&
+    rawScenarios.length > 0 &&
     requiredFailed === 0 &&
     requiredBlockedEnv === 0 &&
     boundaryViolations === 0 &&
@@ -82,11 +93,12 @@ export function evaluateQaReceiptCoverage(payload) {
 
   return {
     passed: overallPassed,
+    malformedScenario,
     parityPassed,
     hygienePassed,
     boundaryViolations,
     summary: {
-      total: scenarios.length,
+      total: rawScenarios.length,
       passed,
       failed,
       blockedEnv,
@@ -129,15 +141,27 @@ export function buildQaReceipt({
   return { payload, integrity, coverage };
 }
 
+function summaryMatches(actual, expected) {
+  if (!actual || typeof actual !== "object" || Array.isArray(actual)) return false;
+  for (const key of ["total", "passed", "failed", "blockedEnv", "requiredFailed", "requiredBlockedEnv"]) {
+    if (actual[key] !== expected[key]) return false;
+  }
+  return true;
+}
+
 export function verifyQaReceipt(receipt, { hmacKey } = {}) {
-  if (!receipt || typeof receipt !== "object" || !receipt.payload || !receipt.integrity) {
+  if (!receipt || typeof receipt !== "object" || !receipt.payload || typeof receipt.payload !== "object" || !receipt.integrity) {
     return { valid: false, reason: "Malformed receipt: missing payload or integrity block." };
   }
   const { alg, digest } = receipt.integrity;
   if (alg !== "sha256" && alg !== "hmac-sha256") {
     return { valid: false, reason: `Unsupported integrity algorithm "${alg}".` };
   }
-  if (alg === "hmac-sha256" && !hmacKey) {
+  const hasHmacKey = typeof hmacKey === "string" && hmacKey.length > 0;
+  if (hasHmacKey && alg !== "hmac-sha256") {
+    return { valid: false, reason: `Receipt algorithm "${alg}" cannot satisfy required HMAC-SHA256 verification.` };
+  }
+  if (alg === "hmac-sha256" && !hasHmacKey) {
     return { valid: false, reason: "HMAC-signed receipt requires hmacKey for verification." };
   }
   const expected = computeReceiptIntegrity(receipt.payload, alg === "hmac-sha256" ? hmacKey : undefined);
@@ -148,11 +172,24 @@ export function verifyQaReceipt(receipt, { hmacKey } = {}) {
     return { valid: false, reason: "Integrity digest mismatch: receipt payload was modified." };
   }
   const coverage = evaluateQaReceiptCoverage(receipt.payload);
+  if (coverage.malformedScenario) {
+    return { valid: false, reason: "Malformed receipt: scenario list contains invalid entries." };
+  }
+  if (typeof receipt.payload.passed !== "boolean" || receipt.payload.passed !== coverage.passed) {
+    return { valid: false, reason: "Receipt payload verdict contradicts evaluated scenario/coverage results." };
+  }
+  if (receipt.payload.summary && !summaryMatches(receipt.payload.summary, coverage.summary)) {
+    return { valid: false, reason: "Receipt payload summary contradicts evaluated scenario counts." };
+  }
   return {
     valid: true,
     alg,
     digest,
-    passed: coverage.passed && Boolean(receipt.payload.passed),
+    passed: coverage.passed,
+    runId: receipt.payload.runId || null,
+    planTitle: receipt.payload.planTitle || null,
+    timestamp: receipt.payload.timestamp || null,
+    build: receipt.payload.build || null,
     coverage,
   };
 }
@@ -161,5 +198,10 @@ export function writeQaReceiptFile(filePath, receipt) {
   const resolved = path.resolve(filePath);
   fs.mkdirSync(path.dirname(resolved), { recursive: true, mode: 0o700 });
   fs.writeFileSync(resolved, `${JSON.stringify(receipt, null, 2)}\n`, { mode: 0o600 });
+  try {
+    fs.chmodSync(resolved, 0o600);
+  } catch {
+    // ignore
+  }
   return resolved;
 }

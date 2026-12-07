@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import crypto from "node:crypto";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
@@ -12,6 +13,16 @@ export class QaEnvironmentBlockedError extends Error {
     this.env = env;
     this.os = os;
   }
+}
+
+export function unwrapCloudExecResult(res, durationMs = 0) {
+  const r = res && typeof res === "object" && res.result && typeof res.result === "object" ? res.result : res;
+  return {
+    exitCode: Number(r?.exitCode ?? (r?.ok === false ? 1 : 0)),
+    stdout: String(r?.stdout || ""),
+    stderr: String(r?.stderr || ""),
+    durationMs,
+  };
 }
 
 export async function runLocalShellCommand(command, { cwd = process.cwd(), timeoutMs = 30_000, env = process.env, execFileImpl = execFileAsync } = {}) {
@@ -62,6 +73,47 @@ export async function listLocalProcesses({ execFileImpl = execFileAsync } = {}) 
   }
 }
 
+function assertRemoteExecOptsSupported(opts) {
+  if (opts?.cwd && opts.cwd !== "/workspace") {
+    throw new Error(`Remote cloud sandbox exec does not support custom cwd ("${opts.cwd}"). Run 'cd ... && ...' inside the command.`);
+  }
+  if (opts?.env && typeof opts.env === "object" && Object.keys(opts.env).length > 0) {
+    throw new Error("Remote cloud sandbox exec does not forward per-step env objects. Pass non-secret env vars inline in the command.");
+  }
+}
+
+async function deleteComputerWithRetry(hubClient, computerId) {
+  let lastErr = null;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      await hubClient.mutateCloudComputer(computerId, { action: "delete" });
+      return {
+        attempted: true,
+        deleted: true,
+        computerId,
+        detail: `Deleted ephemeral sandbox ${computerId}.`,
+      };
+    } catch (err) {
+      if (err && typeof err === "object" && err.status === 404) {
+        return {
+          attempted: true,
+          deleted: true,
+          computerId,
+          detail: `Ephemeral sandbox ${computerId} already absent (404).`,
+        };
+      }
+      lastErr = err instanceof Error ? err.message : String(err);
+      if (attempt < 2) await sleep(1000);
+    }
+  }
+  return {
+    attempted: true,
+    deleted: false,
+    computerId,
+    detail: `Failed to delete ephemeral sandbox ${computerId}: ${lastErr || "unknown error"}`,
+  };
+}
+
 export async function provisionQaTarget({
   spec,
   repoDir = process.cwd(),
@@ -85,7 +137,7 @@ export async function provisionQaTarget({
           execFileImpl,
         }),
       listProcesses: () => listLocalProcesses({ execFileImpl }),
-      teardown: async () => {},
+      teardown: async () => ({ attempted: false, deleted: true, detail: null }),
     };
   }
 
@@ -108,56 +160,111 @@ export async function provisionQaTarget({
       targetLabel: `cloud:${targetId}`,
       workDir: "/workspace",
       exec: async (command, opts = {}) => {
+        assertRemoteExecOptsSupported(opts);
         const start = Date.now();
         const res = await hubClient.execOnCloudComputer(targetId, {
           command,
           timeoutMs: opts.timeoutMs || 60_000,
         });
-        return {
-          exitCode: Number(res?.exitCode ?? (res?.ok === false ? 1 : 0)),
-          stdout: String(res?.stdout || ""),
-          stderr: String(res?.stderr || ""),
-          durationMs: Date.now() - start,
-        };
+        return unwrapCloudExecResult(res, Date.now() - start);
       },
       listProcesses: async () => [],
-      teardown: async () => {},
+      teardown: async () => ({ attempted: false, deleted: true, detail: null }),
     };
   }
 
   if (env === "ephemeral_vm") {
     const suffix = crypto.randomBytes(4).toString("hex");
     const name = `hivra-qa-${suffix}`;
-    const launched = await hubClient.launchCloudComputer({
-      name,
-      type: spec?.computerType || "linux-terminal",
-      cpu: spec?.cpu || 2,
-      ram: spec?.ram || 4,
-      targetId: spec?.targetId,
-    });
-    const computerId = launched?.id || launched?.computer?.id || name;
+    let launched;
+    try {
+      launched = await hubClient.launchCloudComputer({
+        name,
+        type: spec?.computerType || "linux-terminal",
+        cpu: spec?.cpu || 2,
+        ram: spec?.ram || 4,
+        targetId: spec?.targetId,
+      });
+    } catch (err) {
+      const partialId = err && typeof err === "object" ? err.computerId : null;
+      if (partialId) {
+        await deleteComputerWithRetry(hubClient, partialId).catch(() => {});
+      }
+      throw new QaEnvironmentBlockedError(
+        env,
+        os,
+        err instanceof Error ? err.message : String(err),
+      );
+    }
+
+    const computerId =
+      launched?.computerId ||
+      launched?.agent?.id ||
+      launched?.id ||
+      launched?.computer?.id ||
+      name;
+
+    const cleanup = () => deleteComputerWithRetry(hubClient, computerId);
+
+    try {
+      const initialStatus =
+        launched?.agent?.status ||
+        launched?.status ||
+        (launched?.launch?.state === "reconciling" ? "provisioning" : "running");
+      if (initialStatus !== "running" && typeof hubClient.inspectCloudComputer === "function") {
+        const readyTimeoutMs = Number(spec?.readyTimeoutMs) > 0 ? Number(spec.readyTimeoutMs) : 90_000;
+        const deadline = Date.now() + readyTimeoutMs;
+        let currentStatus = initialStatus;
+        while (currentStatus !== "running" && Date.now() < deadline) {
+          await sleep(1500);
+          let inspected;
+          try {
+            inspected = await hubClient.inspectCloudComputer(computerId);
+          } catch (pollErr) {
+            const st = pollErr && typeof pollErr === "object" ? pollErr.status : undefined;
+            if (st === 404 || st === 401 || st === 403) throw pollErr;
+            continue;
+          }
+          currentStatus = inspected?.computer?.status || inspected?.status || currentStatus;
+          if (currentStatus === "error" || currentStatus === "deleted") {
+            throw new QaEnvironmentBlockedError(
+              env,
+              os,
+              `Ephemeral sandbox ${computerId} entered "${currentStatus}" state before becoming ready.`,
+            );
+          }
+        }
+        if (currentStatus !== "running") {
+          throw new QaEnvironmentBlockedError(
+            env,
+            os,
+            `Ephemeral sandbox ${computerId} did not become ready within ${readyTimeoutMs}ms (status=${currentStatus}).`,
+          );
+        }
+      }
+    } catch (err) {
+      await cleanup().catch(() => {});
+      if (err instanceof QaEnvironmentBlockedError) throw err;
+      throw new QaEnvironmentBlockedError(env, os, err instanceof Error ? err.message : String(err));
+    }
+
     return {
       env: "ephemeral_vm",
       os: "linux",
       targetLabel: `ephemeral:${computerId}`,
+      computerId,
       workDir: "/workspace",
       exec: async (command, opts = {}) => {
+        assertRemoteExecOptsSupported(opts);
         const start = Date.now();
         const res = await hubClient.execOnCloudComputer(computerId, {
           command,
           timeoutMs: opts.timeoutMs || 60_000,
         });
-        return {
-          exitCode: Number(res?.exitCode ?? (res?.ok === false ? 1 : 0)),
-          stdout: String(res?.stdout || ""),
-          stderr: String(res?.stderr || ""),
-          durationMs: Date.now() - start,
-        };
+        return unwrapCloudExecResult(res, Date.now() - start);
       },
       listProcesses: async () => [],
-      teardown: async () => {
-        await hubClient.mutateCloudComputer(computerId, { action: "delete" }).catch(() => {});
-      },
+      teardown: cleanup,
     };
   }
 

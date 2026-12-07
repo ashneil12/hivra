@@ -3262,7 +3262,7 @@ test("Hivra QA Harness & Isolated/Cloud Browsers: multi-surface plans, tamper-ev
       if (req.url === "/goto") {
         const b = JSON.parse(bodyStr || "{}");
         res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({ ok: true, current_url: b.url, title: "Demo Cloud Page" }));
+        res.end(JSON.stringify({ ok: true, current_url: b.url, title: "Demo Cloud Page", console_errors: [], network_5xx: [] }));
         return;
       }
       if (req.url === "/get_text") {
@@ -3478,6 +3478,416 @@ test("Hivra QA Harness & Isolated/Cloud Browsers: multi-surface plans, tamper-ev
     assert.equal(JSON.stringify(listedProfiles).includes("netscape_val"), false);
     assert.equal(clearQaCookieProfile({ profile: "netscape-demo", cookiesDir: cookieDir }).deleted, true);
 
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("Hivra QA Harness hardening: strict cookie scoping, receipt contradiction, sidecar cookies/outPath, CLI diagnostics, and real HubClient ephemeral_vm lifecycle", async () => {
+  const fs = (await import("node:fs")).default;
+  const os = (await import("node:os")).default;
+  const path = (await import("node:path")).default;
+  const http = await import("node:http");
+  const { execFileSync } = await import("node:child_process");
+  const { runCli } = await import("../src/cli.mjs");
+  const { HubClient } = await import("../src/hub-client.mjs");
+  const { saveCliConfig } = await import("../src/config.mjs");
+  const {
+    computeReceiptIntegrity,
+    importScopedQaCookies,
+    runQaPlan,
+    verifyQaReceipt,
+  } = await import("../src/qa/index.mjs");
+  const { runIsolatedBrowser } = await import("../src/browser.mjs");
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-qa-hardening-"));
+  const repoDir = path.join(tmpDir, "repo");
+  const homeDir = path.join(tmpDir, "home");
+  const cliDir = path.join(tmpDir, "cli");
+  fs.mkdirSync(repoDir, { recursive: true });
+  fs.mkdirSync(homeDir, { recursive: true });
+  fs.mkdirSync(cliDir, { recursive: true });
+
+  execFileSync("git", ["init", "-q"], { cwd: repoDir });
+  execFileSync("git", ["config", "user.email", "qa@example.com"], { cwd: repoDir });
+  execFileSync("git", ["config", "user.name", "QA Bot"], { cwd: repoDir });
+  fs.writeFileSync(path.join(repoDir, "app.js"), "console.log('ok');\n");
+  execFileSync("git", ["add", "."], { cwd: repoDir });
+  execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: repoDir });
+  const shortHead = execFileSync("git", ["rev-parse", "--short=12", "HEAD"], { cwd: repoDir, encoding: "utf8" }).trim();
+
+  // 1. Cookie scope widening guard: .com and parent .example.com MUST be dropped when only app.example.com is allowed
+  const cookiesFile = path.join(tmpDir, "mixed-cookies.json");
+  fs.writeFileSync(
+    cookiesFile,
+    JSON.stringify([
+      { name: "app_session", value: "SECRET_APP_TOKEN_987", domain: "app.example.com", sameSite: "lax", httpOnly: true },
+      { name: "sub_pref", value: "SECRET_SUB_VAL_654", domain: "api.app.example.com", hostOnly: false },
+      { name: "parent_leak", value: "SECRET_PARENT_111", domain: ".example.com" },
+      { name: "tld_leak", value: "SECRET_COM_222", domain: ".com" },
+      { name: "bad_url_skip", value: "SKIP_ME", url: "not-a-valid-url" },
+    ]),
+  );
+  const cookiesDir = path.join(homeDir, ".config", "hivra", "qa-cookies");
+  const imp = importScopedQaCookies({
+    profile: "strict-app",
+    filePath: cookiesFile,
+    allowDomains: ["app.example.com"],
+    cookiesDir,
+  });
+  assert.equal(imp.importedCount, 2);
+  assert.equal(imp.droppedUnrelatedCount, 2);
+  assert.deepEqual(imp.droppedDomains, [
+    { domain: "com", count: 1 },
+    { domain: "example.com", count: 1 },
+  ]);
+  assert.equal((fs.statSync(imp.profilePath).mode & 0o777).toString(8), "600");
+  assert.equal(JSON.stringify(imp).includes("SECRET_"), false);
+
+  // 2. Contradictory receipt payload (passed=true despite failed scenario even with matching hash) fails verification
+  const forgedPayload = {
+    version: 1,
+    runId: "qa-forged",
+    planTitle: "Forged",
+    planSha256: "abc",
+    timestamp: new Date().toISOString(),
+    totalDurationMs: 10,
+    build: { headSha: shortHead, treeHash: "abc", dirty: false, dirtyHash: null },
+    targetParity: { checked: true, passed: true, detail: "ok" },
+    hygiene: { checked: true, passed: true, leakedProcesses: [], detail: "ok" },
+    scenarios: [
+      {
+        scenarioId: "s1",
+        status: "fail",
+        required: true,
+        requiredBoundary: "installed_binary",
+        executedAgainst: "installed_binary",
+      },
+    ],
+    passed: true,
+    summary: { total: 1, passed: 0, failed: 1, blockedEnv: 0, requiredFailed: 1, requiredBlockedEnv: 0 },
+  };
+  const forgedReceipt = { payload: forgedPayload, integrity: computeReceiptIntegrity(forgedPayload) };
+  const forgedVerdict = verifyQaReceipt(forgedReceipt);
+  assert.equal(forgedVerdict.valid, false);
+  assert.match(forgedVerdict.reason, /contradicts/i);
+
+  // 3. Real HTTP Hub server + Sidecar server verifying real HubClient ephemeral_vm envelope, readiness polling, HEAD parity, teardown, and sidecar cookies/outPath
+  const liveComputers = new Map();
+  let inspectCalls = 0;
+  let deleteCalls = 0;
+  let sidecarCookiesImported = [];
+  let execFailNext = false;
+  const pngBytes = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ZkAAAAASUVORK5CYII=",
+    "base64",
+  );
+
+  const server = http.createServer((req, res) => {
+    const chunks = [];
+    req.on("data", (c) => chunks.push(c));
+    req.on("end", () => {
+      const bodyStr = Buffer.concat(chunks).toString("utf8");
+      const body = bodyStr ? JSON.parse(bodyStr) : {};
+      const sendJson = (status, data) => {
+        res.writeHead(status, { "content-type": "application/json" });
+        res.end(JSON.stringify(data));
+      };
+
+      if (req.method === "GET" && req.url === "/api/cli/computers") {
+        return sendJson(200, { success: true, data: { computers: Array.from(liveComputers.values()), lanHosts: [] } });
+      }
+      if (req.method === "POST" && req.url === "/api/cli/computers") {
+        const id = "11111111-1111-4111-8111-111111111111";
+        liveComputers.set(id, { id, name: body.name, status: "provisioning", type: body.type, execSupported: true });
+        return sendJson(202, {
+          success: true,
+          data: { computerId: id, launchRequestId: body.launchRequestId, launch: { state: "reconciling", phase: "reconciling" } },
+        });
+      }
+      if (req.method === "GET" && req.url === "/api/cli/computers/11111111-1111-4111-8111-111111111111") {
+        inspectCalls += 1;
+        const comp = liveComputers.get("11111111-1111-4111-8111-111111111111");
+        if (!comp) return sendJson(404, { success: false, error: "Not found" });
+        if (inspectCalls >= 1) comp.status = "running";
+        return sendJson(200, { success: true, data: { computer: comp } });
+      }
+      if (req.method === "POST" && req.url === "/api/cli/computers/11111111-1111-4111-8111-111111111111/exec") {
+        const cmd = body.command || "";
+        if (cmd.includes("rev-parse")) {
+          return sendJson(200, { success: true, data: { result: { exitCode: 0, stdout: `${shortHead}\n`, stderr: "" } } });
+        }
+        if (execFailNext) {
+          return sendJson(200, { success: true, data: { result: { exitCode: 2, stdout: "", stderr: "planted remote failure" } } });
+        }
+        return sendJson(200, { success: true, data: { result: { exitCode: 0, stdout: '{"healthy":true}', stderr: "" } } });
+      }
+      if (req.method === "DELETE" && req.url === "/api/cli/computers/11111111-1111-4111-8111-111111111111") {
+        deleteCalls += 1;
+        liveComputers.delete("11111111-1111-4111-8111-111111111111");
+        return sendJson(200, { success: true, data: { deleted: true } });
+      }
+      if (req.method === "POST" && req.url === "/cookies/import") {
+        sidecarCookiesImported = JSON.parse(body.file || "[]");
+        return sendJson(200, { ok: true, imported: sidecarCookiesImported.length, skipped: 0, domains: ["app.example.com"] });
+      }
+      if (req.method === "POST" && req.url === "/session/start") {
+        return sendJson(200, { ok: true, session_id: "sid-sidecar" });
+      }
+      if (req.method === "POST" && req.url === "/goto") {
+        return sendJson(200, { ok: true, current_url: body.url, title: "Scoped App", console_errors: [], network_5xx: [] });
+      }
+      if (req.method === "POST" && req.url === "/get_text") {
+        return sendJson(200, { ok: true, text: "Authenticated dashboard with SECRET_APP_TOKEN_987 echoed" });
+      }
+      if (req.method === "POST" && req.url === "/screenshot") {
+        return sendJson(200, { ok: true, base64: pngBytes.toString("base64") });
+      }
+      if (req.method === "POST" && req.url === "/session/end") {
+        return sendJson(200, { ok: true });
+      }
+      res.writeHead(404);
+      res.end("not found");
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+  try {
+    saveCliConfig({ url: baseUrl, token: "hvu_test_token_123" }, cliDir);
+    const hubClient = new HubClient({ cliDir });
+
+    const plan = {
+      version: 1,
+      title: "Ephemeral Hub Envelope QA",
+      environment: { env: "ephemeral_vm", os: "linux", readyTimeoutMs: 5000 },
+      preflightParity: { command: "git rev-parse --short=12 HEAD", expectHeadShaPrefix: true },
+      hygiene: { checkOrphanProcesses: true, watchPatterns: ["nonexistent-proc"] },
+      scenarios: [
+        {
+          id: "remote-cli-pass",
+          title: "Unwrap remote exec JSON and exitCode",
+          driver: "cli_daemon",
+          steps: [{ action: "exec", command: "node -v" }],
+          assert: { exitCode: 0, jsonPathEquals: { healthy: true } },
+        },
+        {
+          id: "sidecar-scoped-browser",
+          title: "Sidecar receives only scoped cookies and scrubs echoed secret",
+          driver: "browser",
+          cookieProfile: "strict-app",
+          steps: [
+            { action: "goto", url: "https://app.example.com/home" },
+            { action: "wait", ms: 50 },
+            { action: "screenshot" },
+          ],
+          assert: { visibleTextContains: "Authenticated dashboard" },
+        },
+      ],
+    };
+
+    // Pass run with sidecarUrl override + real HubClient
+    const ephPass = await runQaPlan({
+      planInput: plan,
+      repoDir,
+      hubClient,
+      homeDir,
+      cookiesDir,
+      envOverride: { sidecarUrl: baseUrl },
+      artifactDir: path.join(tmpDir, "shots"),
+    });
+    assert.equal(ephPass.ok, true);
+    assert.equal(ephPass.receipt.payload.targetParity.passed, true);
+    assert.equal(ephPass.receipt.payload.hygiene.ephemeralTeardown.deleted, true);
+    assert.equal(liveComputers.size, 0);
+    assert.equal(deleteCalls, 1);
+    assert.equal(sidecarCookiesImported.length, 1);
+    assert.equal(sidecarCookiesImported[0].name, "app_session");
+    // Raw cookie value MUST NEVER appear in the signed receipt even if page echoed it
+    assert.equal(JSON.stringify(ephPass.receipt).includes("SECRET_APP_TOKEN_987"), false);
+    assert.equal(JSON.stringify(ephPass.receipt).includes("SECRET_PARENT_111"), false);
+
+    // Non-zero exitCode from remote exec MUST fail the scenario and STILL delete ephemeral VM
+    execFailNext = true;
+    const ephFail = await runQaPlan({
+      planInput: {
+        ...plan,
+        scenarios: [plan.scenarios[0]],
+      },
+      repoDir,
+      hubClient,
+    });
+    assert.equal(ephFail.ok, false);
+    assert.match(ephFail.receipt.payload.scenarios[0].detail, /got 2/);
+    assert.equal(liveComputers.size, 0);
+    assert.equal(deleteCalls, 2);
+
+    // Sidecar standalone screenshot honors --out path
+    const customOut = path.join(tmpDir, "custom", "sidecar-shot.png");
+    const sidecarShot = await runIsolatedBrowser({
+      sidecarUrl: baseUrl,
+      steps: [
+        { action: "goto", url: "https://app.example.com/home" },
+        { action: "screenshot", outPath: customOut },
+      ],
+    });
+    assert.equal(sidecarShot.ok, true);
+    assert.equal(sidecarShot.screenshotPath, customOut);
+    assert.equal(fs.existsSync(customOut), true);
+
+    // CLI verify handles corrupted JSON cleanly and CLI help lists qa & browser
+    const corruptFile = path.join(tmpDir, "corrupt-receipt.json");
+    fs.writeFileSync(corruptFile, "{bad json");
+    let outBuf = "";
+    const verifyExit = await runCli(["qa", "verify", corruptFile], {
+      stdout: { write: (s) => { outBuf += s; } },
+      stderr: { write: () => {} },
+      cliDir,
+      homeDir,
+    });
+    assert.equal(verifyExit, 1);
+    assert.match(outBuf, /TAMPER DETECTED/i);
+
+    // 4. HMAC downgrade attack rejected + summary tampering rejected + unset --hmac-env fails closed
+    const validShaReceipt = {
+      payload: { ...forgedPayload, passed: false },
+      integrity: computeReceiptIntegrity({ ...forgedPayload, passed: false }),
+    };
+    const downgrade = verifyQaReceipt(validShaReceipt, { hmacKey: "required-hmac-secret" });
+    assert.equal(downgrade.valid, false);
+    assert.match(downgrade.reason, /hmac/i);
+
+    const summaryTamperedPayload = {
+      ...forgedPayload,
+      passed: false,
+      summary: { total: 1, passed: 1, failed: 0, blockedEnv: 0, requiredFailed: 0, requiredBlockedEnv: 0 },
+    };
+    const summaryTampered = verifyQaReceipt({
+      payload: summaryTamperedPayload,
+      integrity: computeReceiptIntegrity(summaryTamperedPayload),
+    });
+    assert.equal(summaryTampered.valid, false);
+    assert.match(summaryTampered.reason, /summary/i);
+
+    let unsetHmacOut = "";
+    const unsetHmacExit = await runCli(["qa", "verify", corruptFile, "--hmac-env", "HIVRA_NONEXISTENT_HMAC_VAR"], {
+      stdout: { write: (s) => { unsetHmacOut += s; } },
+      stderr: { write: () => {} },
+      cliDir,
+      homeDir,
+    });
+    assert.equal(unsetHmacExit, 1);
+
+    // 5. Reject wildcards/bare TLDs in allowDomains & refuse empty targetUrl cookie loading
+    const { loadScopedQaCookiesForUrl } = await import("../src/qa/index.mjs");
+    assert.throws(() => importScopedQaCookies({
+      profile: "bad-tld",
+      filePath: cookiesFile,
+      allowDomains: ["com"],
+      cookiesDir,
+    }), /bare TLDs are rejected/i);
+    assert.equal(loadScopedQaCookiesForUrl({ profile: "strict-app", targetUrl: "", cookiesDir }).cookies.length, 0);
+
+    // 6. Browser scenario under ephemeral_vm without sidecarUrl is blocked_env (never runs local Chrome as remote)
+    const missingSidecar = await runQaPlan({
+      planInput: {
+        version: 1,
+        title: "Remote browser requires sidecar",
+        environment: { env: "ephemeral_vm", os: "linux" },
+        scenarios: [{ id: "b1", driver: "browser", steps: [{ action: "goto", url: "https://app.example.com" }] }],
+      },
+      repoDir,
+      hubClient,
+    });
+    assert.equal(missingSidecar.ok, false);
+    assert.equal(missingSidecar.blockedEnv, true);
+    assert.equal(missingSidecar.receipt.payload.scenarios[0].status, "blocked_env");
+    assert.equal(deleteCalls, 3);
+    assert.equal(liveComputers.size, 0);
+
+    // 7. Sandbox entering error state (omitted from GET /api/cli/computers active list) STILL gets inspected and deleted via UUID
+    let errDeleted = false;
+    const errSrv = http.createServer((req, res) => {
+      const sendJson = (s, d) => { res.writeHead(s, { "content-type": "application/json" }); res.end(JSON.stringify(d)); };
+      if (req.method === "GET" && req.url === "/api/cli/computers") return sendJson(200, { success: true, data: { computers: [], lanHosts: [] } });
+      if (req.method === "POST" && req.url === "/api/cli/computers") {
+        return sendJson(202, { success: true, data: { computerId: "33333333-3333-4333-8333-333333333333", launch: { state: "reconciling" } } });
+      }
+      if (req.method === "GET" && req.url === "/api/cli/computers/33333333-3333-4333-8333-333333333333") {
+        return sendJson(200, { success: true, data: { computer: { id: "33333333-3333-4333-8333-333333333333", status: "error" } } });
+      }
+      if (req.method === "DELETE" && req.url === "/api/cli/computers/33333333-3333-4333-8333-333333333333") {
+        errDeleted = true;
+        return sendJson(200, { success: true, data: { deleted: true } });
+      }
+      sendJson(404, { success: false, error: "Not found" });
+    });
+    await new Promise((r) => errSrv.listen(0, "127.0.0.1", r));
+    const errCliDir = path.join(tmpDir, "err-cli");
+    saveCliConfig({ url: "http://127.0.0.1:" + errSrv.address().port, token: "hvu_err_test" }, errCliDir);
+    const errHub = new HubClient({ cliDir: errCliDir });
+    const errRun = await runQaPlan({
+      planInput: {
+        version: 1,
+        title: "Error-state sandbox cleanup",
+        environment: { env: "ephemeral_vm", os: "linux", readyTimeoutMs: 4000 },
+        scenarios: [{ id: "s1", driver: "cli_daemon", steps: [{ action: "exec", command: "true" }] }],
+      },
+      repoDir,
+      hubClient: errHub,
+    });
+    await new Promise((r) => errSrv.close(r));
+    assert.equal(errRun.ok, false);
+    assert.equal(errRun.blockedEnv, true);
+    assert.equal(errDeleted, true);
+
+    // 8. Hygiene orphan check tolerates briefly-exiting helpers (<450ms) while still failing persistent orphans
+    let psSample = 0;
+    const settledHyg = await runQaPlan({
+      planInput: {
+        version: 1,
+        title: "Transient helper settle",
+        environment: { env: "local", os: "any" },
+        hygiene: { checkOrphanProcesses: true, watchPatterns: ["chrome"] },
+        scenarios: [{ id: "ok", driver: "cli_daemon", steps: [{ action: "exec", command: "true" }], assert: { exitCode: 0 } }],
+      },
+      repoDir,
+      execFileImpl: async (bin) => {
+        if (bin !== "ps") return { stdout: "", stderr: "" };
+        psSample += 1;
+        if (psSample === 2) return { stdout: "99901 chrome_crashpad_handler --transient\n", stderr: "" };
+        return { stdout: "", stderr: "" };
+      },
+    });
+    assert.equal(settledHyg.ok, true);
+    assert.equal(settledHyg.receipt.payload.hygiene.passed, true);
+
+    let persistSample = 0;
+    const persistedHyg = await runQaPlan({
+      planInput: {
+        version: 1,
+        title: "Persistent orphan still fails",
+        environment: { env: "local", os: "any" },
+        hygiene: { checkOrphanProcesses: true, watchPatterns: ["chrome"] },
+        scenarios: [{ id: "ok", driver: "cli_daemon", steps: [{ action: "exec", command: "true" }], assert: { exitCode: 0 } }],
+      },
+      repoDir,
+      execFileImpl: async (bin) => {
+        if (bin !== "ps") return { stdout: "", stderr: "" };
+        persistSample += 1;
+        if (persistSample >= 2) return { stdout: "99902 /usr/bin/chrome --zombie-leak\n", stderr: "" };
+        return { stdout: "", stderr: "" };
+      },
+    });
+    assert.equal(persistedHyg.ok, false);
+    assert.equal(persistedHyg.receipt.payload.hygiene.passed, false);
+    assert.equal(persistedHyg.receipt.payload.hygiene.leakedProcesses.length, 1);
+
+    let helpBuf = "";
+    await runCli(["--help"], { stdout: { write: (s) => { helpBuf += s; } }, stderr: { write: () => {} }, cliDir, homeDir });
+    assert.match(helpBuf, /hivra qa init/);
+    assert.match(helpBuf, /hivra browser/);
   } finally {
     await new Promise((resolve) => server.close(resolve));
     fs.rmSync(tmpDir, { recursive: true, force: true });
