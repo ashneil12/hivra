@@ -85,7 +85,7 @@
     {
       "path": "deepseek-harness/install-native.py",
       "bytes": 10897,
-      "sha256": "2e1978706dd7176e895f508d2032886e46473e7481d175b213eecc56d721328c"
+      "sha256": "999c9b4aba4cca497c34b97da507396009b9a457fc018f8552fddd535bd45d8c"
     },
     {
       "path": "deepseek-harness/service-owner.py",

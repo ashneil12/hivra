@@ -20,8 +20,8 @@ import tempfile
 RUNTIME = Path("/opt/hivra/deepseek-runtime")
 RECEIPT = ".hivra-native-install.json"
 PINS = {
-    "package.json": "cc5d65475a4d77471478eddbc505a28d74061dedab69e42291b9e6b17a13e961",
-    "package-lock.json": "2bc1796463353e4b41505202e108f7fbc571ded8d5b5dab50e7764fa9f9fea78",
+    "package.json": "1df1a9c762314d13f036c69cedaec1ac934cccb2171affb53f93fb78a57368f3",
+    "package-lock.json": "234a627520aedca5d166b03de1c76a05a07f0bb24f7e232b4348f511301b2fbd",
 }
 HELPER = "node_modules/node-pty/prebuilds/linux-x64/spawn-helper"
 VERSION = "0.1.2-alpha.2"

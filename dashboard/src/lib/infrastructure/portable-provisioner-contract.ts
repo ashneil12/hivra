@@ -151,8 +151,7 @@ export const PORTABLE_HIVRA_COMPATIBLE_PROXMOX_VERSIONS = [
   "2026.12.02.2",
   "2026.12.02.3",
   "2026.12.02.4",
-  "2026.12.03.1",
-  "2026.12.03.2",
+  "2026.12.03.1", "2026.12.03.2",
   PORTABLE_HIVRA_PROVISIONER_VERSION,
 ] as const;
 export function isCompatibleProxmoxProvisionerVersion(version: unknown): version is string {
@@ -388,8 +387,7 @@ const PORTABLE_HIVRA_LINUX_DESKTOP_VERSIONS = [
   "2026.12.02.2",
   "2026.12.02.3",
   "2026.12.02.4",
-  "2026.12.03.1",
-  "2026.12.03.2",
+  "2026.12.03.1", "2026.12.03.2",
   PORTABLE_HIVRA_PROVISIONER_VERSION,
 ] as const;
 
@@ -493,8 +491,7 @@ const PORTABLE_HIVRA_WINDOWS_INSTALLER_VERSIONS = [
   "2026.12.02.2",
   "2026.12.02.3",
   "2026.12.02.4",
-  "2026.12.03.1",
-  "2026.12.03.2",
+  "2026.12.03.1", "2026.12.03.2",
   PORTABLE_HIVRA_PROVISIONER_VERSION,
 ] as const;
 export function provisionerSupportsWindowsInstaller(version: unknown): boolean {
@@ -598,8 +595,7 @@ const PORTABLE_HIVRA_HOST_CAPACITY_ADMISSION_VERSIONS = [
   "2026.12.02.2",
   "2026.12.02.3",
   "2026.12.02.4",
-  "2026.12.03.1",
-  "2026.12.03.2",
+  "2026.12.03.1", "2026.12.03.2",
   PORTABLE_HIVRA_PROVISIONER_VERSION,
 ] as const;
 export function provisionerSupportsHostCapacityAdmission(version: unknown): boolean {
@@ -673,8 +669,7 @@ export const PORTABLE_HIVRA_WAKE_PROXY_VERSIONS = [
   "2026.12.02.2",
   "2026.12.02.3",
   "2026.12.02.4",
-  "2026.12.03.1",
-  "2026.12.03.2",
+  "2026.12.03.1", "2026.12.03.2",
   PORTABLE_HIVRA_PROVISIONER_VERSION,
 ] as const;
 export function provisionerSupportsWakeProxy(version: unknown): boolean {
@@ -745,8 +740,7 @@ export const PORTABLE_HIVRA_HOST_CREDENTIAL_VERSIONS = [
   "2026.12.02.2",
   "2026.12.02.3",
   "2026.12.02.4",
-  "2026.12.03.1",
-  "2026.12.03.2",
+  "2026.12.03.1", "2026.12.03.2",
   PORTABLE_HIVRA_PROVISIONER_VERSION,
 ] as const;
 export function provisionerSupportsHostCredential(version: unknown): boolean {
@@ -817,8 +811,7 @@ export const PORTABLE_HIVRA_WAKE_DOORBELL_VERSIONS = [
   "2026.12.02.2",
   "2026.12.02.3",
   "2026.12.02.4",
-  "2026.12.03.1",
-  "2026.12.03.2",
+  "2026.12.03.1", "2026.12.03.2",
   PORTABLE_HIVRA_PROVISIONER_VERSION,
 ] as const;
 export function provisionerSupportsWakeDoorbell(version: unknown): boolean {
