@@ -2604,11 +2604,16 @@ export async function runCli(
   if (cmd === "exec") {
     const client = new HubClient({ cliDir: stateDir, fetchImpl });
     if (typeof flags.computer === "string" && flags.computer.trim()) {
-      const command = positionals.slice(1).join(" ").trim();
-      if (!command) {
+      const tokens = positionals.slice(1);
+      const command = tokens.join(" ").trim();
+      if (tokens.length === 0 || !command) {
         throw new Error("Usage: hivra exec --computer <cloud-computer-name-or-id> <command...> [--json]");
       }
-      const res = await client.execOnCloudComputer(flags.computer.trim(), { command });
+      const needsArgv = tokens.length > 1 && tokens.some((t) => /[\s'"\\`$()|&;<>!*?{}\[\]\n]/.test(t));
+      const res = await client.execOnCloudComputer(
+        flags.computer.trim(),
+        needsArgv ? { argv: tokens } : { command },
+      );
       if (json) {
         emit(res, { json: true, stdout });
       } else {

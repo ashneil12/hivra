@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { scrubSecretsFromText } from "../../../hivra-agent-link/src/capture-hook.mjs";
+import { expandCwdVariants, remapCwdText } from "./cwd-paths.mjs";
 
 const UUID_EXTRACT_RE = /([0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})/i;
 
@@ -104,7 +105,8 @@ export function findLatestCodexSession({ cwd = process.cwd(), homeDir = os.homed
   if (!fs.existsSync(sessionsRoot)) return null;
 
   const files = walkFiles(sessionsRoot).sort((a, b) => b.mtimeMs - a.mtimeMs);
-  const absLocal = path.resolve(cwd);
+  const cwdVariants = expandCwdVariants(cwd);
+  const variantSet = new Set(cwdVariants);
 
   for (const file of files) {
     const { firstLine, metaCwd, metaId } = parseCodexMeta(file.full, file.name);
@@ -119,9 +121,11 @@ export function findLatestCodexSession({ cwd = process.cwd(), homeDir = os.homed
       }
       continue;
     }
+    let metaVariants = [];
+    if (metaCwd) metaVariants = expandCwdVariants(metaCwd);
     const matchesCwd = metaCwd
-      ? path.resolve(metaCwd) === absLocal
-      : firstLine.includes(`"${absLocal}"`);
+      ? metaVariants.some((v) => variantSet.has(v))
+      : cwdVariants.some((v) => firstLine.includes(`"${v}"`));
     if (matchesCwd) {
       return {
         sessionId: metaId,
@@ -145,10 +149,10 @@ export function packCodexSession({
   if (!found) return null;
 
   const raw = fs.readFileSync(found.filePath, "utf8");
-  const absLocal = path.resolve(cwd);
+  const cwdVariants = expandCwdVariants(cwd);
   const scrubbed = scrubSecretsFromText(raw);
   const redactedCount = scrubbed !== raw ? (scrubbed.match(/\[REDACTED\]/g) || []).length : 0;
-  const remapped = scrubbed.split(absLocal).join(remoteCwd);
+  const remapped = remapCwdText(scrubbed, cwdVariants, remoteCwd);
   const clipped = clipCodexJsonl(remapped, maxBytes);
 
   return {
@@ -180,10 +184,11 @@ export function restoreCodexSession({
     throw new Error("Unsafe Codex session relative path.");
   }
   fs.mkdirSync(path.dirname(outPath), { recursive: true, mode: 0o700 });
-  let remapped = packed.content.split(sourceCwd).join(absTarget);
-  if (sourceWorkspaceCwd && sourceWorkspaceCwd !== sourceCwd) {
-    remapped = remapped.split(sourceWorkspaceCwd).join(absTarget);
-  }
+  const remapped = remapCwdText(
+    packed.content,
+    [sourceCwd, ...(sourceWorkspaceCwd ? expandCwdVariants(sourceWorkspaceCwd) : [])].sort((a, b) => b.length - a.length),
+    absTarget,
+  );
   fs.writeFileSync(outPath, remapped, { encoding: "utf8", mode: 0o600 });
   return {
     sessionId: packed.sessionId,
