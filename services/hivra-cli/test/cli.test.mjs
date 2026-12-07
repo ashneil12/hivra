@@ -1149,7 +1149,10 @@ test("runDoctor, CLI hivra doctor, and 22-tool MCP server (hivra_doctor + hivra_
     };
 
     const listRes = await handleMcpMessage({ jsonrpc: "2.0", id: 1, method: "tools/list" }, { cliDir: dir, fetchImpl });
-    assert.equal(listRes.result.tools.length, 63);
+    assert.equal(listRes.result.tools.length, 66);
+    assert.ok(listRes.result.tools.some((t) => t.name === "hivra_qa_run"));
+    assert.ok(listRes.result.tools.some((t) => t.name === "hivra_qa_verify_receipt"));
+    assert.ok(listRes.result.tools.some((t) => t.name === "hivra_browser_run"));
     assert.ok(listRes.result.tools.some((t) => t.name === "hivra_peer_inbox"));
     assert.ok(listRes.result.tools.some((t) => t.name === "hivra_peer_reply"));
     assert.ok(listRes.result.tools.some((t) => t.name === "hivra_peer_receipt"));
@@ -2804,4 +2807,204 @@ test("Hivra CUA emits native MCP image blocks, supports observeAfter/screenshotA
   assert.equal(meta.screenshotIncludedAsImage, true);
   assert.equal(meta.frameChanged, true);
   assert.equal(meta.after.steering.addedCount, 1);
+});
+
+test("Hivra QA Harness & Isolated/Cloud Browsers: multi-surface plans, tamper-evident receipts, sidecar browser, ephemeral VM teardown, and MCP tools", async () => {
+  const fs = (await import("node:fs")).default;
+  const os = (await import("node:os")).default;
+  const path = (await import("node:path")).default;
+  const http = await import("node:http");
+  const { execFileSync } = await import("node:child_process");
+  const { buildStarterQaPlan, runQaPlan, verifyQaReceipt } = await import("../src/qa/index.mjs");
+  const { getBrowserSuperpowerStatus, runIsolatedBrowser } = await import("../src/browser.mjs");
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-qa-harness-"));
+  const repoDir = path.join(tmpDir, "repo");
+  fs.mkdirSync(repoDir, { recursive: true });
+  execFileSync("git", ["init", "-q"], { cwd: repoDir });
+  execFileSync("git", ["config", "user.email", "qa@example.com"], { cwd: repoDir });
+  execFileSync("git", ["config", "user.name", "QA Bot"], { cwd: repoDir });
+  fs.writeFileSync(path.join(repoDir, "index.txt"), "hello qa\n");
+  execFileSync("git", ["add", "."], { cwd: repoDir });
+  execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: repoDir });
+
+  // Spin up a real local HTTP server acting as both API target and mock Browser Sidecar
+  const server = http.createServer((req, res) => {
+    const chunks = [];
+    req.on("data", (c) => chunks.push(c));
+    req.on("end", () => {
+      const bodyStr = Buffer.concat(chunks).toString("utf8");
+      if (req.url === "/api/health") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ ok: true, service: "demo-app", version: "1.2.3" }));
+        return;
+      }
+      if (req.url === "/session/start") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ ok: true, session_id: "sid-1" }));
+        return;
+      }
+      if (req.url === "/goto") {
+        const b = JSON.parse(bodyStr || "{}");
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ ok: true, current_url: b.url, title: "Demo Cloud Page" }));
+        return;
+      }
+      if (req.url === "/get_text") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ ok: true, text: "Welcome to Hivra Cloud Browser QA" }));
+        return;
+      }
+      if (req.url === "/session/end") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ ok: true }));
+        return;
+      }
+      res.writeHead(404);
+      res.end("not found");
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = server.address().port;
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    const starter = buildStarterQaPlan({ cwd: repoDir });
+    assert.equal(starter.version, 1);
+
+    const fakeCuaBackend = {
+      async see() {
+        return { compactText: "@e1 button 'Deploy Now'" };
+      },
+    };
+
+    const plan = {
+      version: 1,
+      title: "Multi-Surface Real-State QA",
+      environment: { env: "local", os: "any", sidecarUrl: baseUrl },
+      preflightParity: { command: "git rev-parse --short=12 HEAD", expectHeadShaPrefix: true },
+      hygiene: { checkOrphanProcesses: true, watchPatterns: ["nonexistent-orphan-qa-proc"] },
+      scenarios: [
+        {
+          id: "cli-json",
+          title: "CLI JSON output check",
+          driver: "cli_daemon",
+          steps: [{ action: "exec", command: `node -e 'console.log(JSON.stringify({status:"ready",count:3}))'` }],
+          assert: { exitCode: 0, jsonPathEquals: { status: "ready", count: 3 } },
+        },
+        {
+          id: "http-health",
+          title: "Live HTTP health endpoint",
+          driver: "http_api",
+          steps: [{ action: "request", url: `${baseUrl}/api/health` }],
+          assert: { httpStatus: 200, jsonPathEquals: { ok: true, service: "demo-app" } },
+        },
+        {
+          id: "cloud-browser-sidecar",
+          title: "Cloud Browser sidecar verification",
+          driver: "browser",
+          steps: [{ action: "goto", url: `${baseUrl}/app` }],
+          assert: { visibleTextContains: "Hivra Cloud Browser QA", noConsoleErrors: true, noNetwork5xx: true },
+        },
+        {
+          id: "desktop-cua",
+          title: "Desktop CUA observation",
+          driver: "desktop_cua",
+          steps: [{ action: "see", appName: "Hivra" }],
+          assert: { cuaTextContains: "Deploy Now" },
+        },
+      ],
+    };
+
+    const receiptPath = path.join(tmpDir, "qa-receipt.json");
+    const hmacKey = "test-hmac-secret-key";
+    const runRes = await runQaPlan({
+      planInput: plan,
+      repoDir,
+      receiptOutputPath: receiptPath,
+      hmacKey,
+      cuaBackend: fakeCuaBackend,
+    });
+    assert.equal(runRes.ok, true);
+    assert.equal(runRes.coverage.summary.passed, 4);
+    assert.equal(runRes.receipt.integrity.alg, "hmac-sha256");
+    assert.ok(fs.existsSync(receiptPath));
+
+    // Cryptographic verification succeeds untouched and FAILS immediately if tampered
+    const valid = verifyQaReceipt(runRes.receipt, { hmacKey });
+    assert.equal(valid.valid, true);
+    assert.equal(valid.passed, true);
+
+    const tampered = structuredClone(runRes.receipt);
+    tampered.payload.planTitle = "Tampered Title";
+    const invalid = verifyQaReceipt(tampered, { hmacKey });
+    assert.equal(invalid.valid, false);
+    assert.match(invalid.reason, /mismatch/i);
+
+    // Ephemeral VM provisions and ALWAYS tears down even when a scenario fails
+    let launched = false;
+    let deleted = false;
+    const mockHub = {
+      async launchCloudComputer() {
+        launched = true;
+        return { id: "comp-ephemeral-1" };
+      },
+      async execOnCloudComputer() {
+        return { exitCode: 1, stdout: "", stderr: "boom" };
+      },
+      async mutateCloudComputer(id, body) {
+        if (id === "comp-ephemeral-1" && body.action === "delete") deleted = true;
+        return { ok: true };
+      },
+    };
+    const ephRes = await runQaPlan({
+      planInput: {
+        version: 1,
+        title: "Ephemeral cleanup test",
+        environment: { env: "ephemeral_vm", os: "linux" },
+        scenarios: [
+          {
+            id: "failing-step",
+            driver: "cli_daemon",
+            steps: [{ action: "exec", command: "false" }],
+            assert: { exitCode: 0 },
+          },
+        ],
+      },
+      repoDir,
+      hubClient: mockHub,
+    });
+    assert.equal(ephRes.ok, false);
+    assert.equal(launched, true);
+    assert.equal(deleted, true);
+
+    // Standalone isolated browser helper + MCP tools work end-to-end
+    const bStatus = getBrowserSuperpowerStatus({ env: { HIVRA_BROWSER_SIDECAR_URL: baseUrl } });
+    assert.equal(bStatus.preferredMode, "cloud-sidecar");
+    const bRun = await runIsolatedBrowser({
+      sidecarUrl: baseUrl,
+      steps: [{ action: "goto", url: `${baseUrl}/app` }],
+    });
+    assert.equal(bRun.ok, true);
+    assert.ok(bRun.bodyText.includes("Hivra Cloud Browser QA"));
+
+    const mcpQa = await handleMcpMessage(
+      {
+        jsonrpc: "2.0",
+        id: 200,
+        method: "tools/call",
+        params: {
+          name: "hivra_qa_verify_receipt",
+          arguments: { receipt_path: receiptPath, hmac_env: "TEST_QA_HMAC" },
+        },
+      },
+      { cliDir: tmpDir, env: { TEST_QA_HMAC: hmacKey } },
+    );
+    const mcpQaParsed = JSON.parse(mcpQa.result.content[0].text);
+    assert.equal(mcpQaParsed.valid, true);
+    assert.equal(mcpQaParsed.passed, true);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

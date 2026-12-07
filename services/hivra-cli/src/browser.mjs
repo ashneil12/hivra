@@ -1,0 +1,113 @@
+import os from "node:os";
+import path from "node:path";
+
+import { findLocalChromeBinary, runLocalChromeCdpSteps, runSidecarBrowserSteps } from "./qa/browser-cdp.mjs";
+
+export function getBrowserSuperpowerStatus({ env = process.env } = {}) {
+  const localChrome = findLocalChromeBinary();
+  const sidecarUrl = String(env?.HIVRA_BROWSER_SIDECAR_URL || "").trim() || null;
+  return {
+    ok: Boolean(localChrome || sidecarUrl),
+    preferredMode: sidecarUrl ? "cloud-sidecar" : localChrome ? "isolated-local-cdp" : "unavailable",
+    sidecarConfigured: Boolean(sidecarUrl),
+    sidecarUrl,
+    localChromeAvailable: Boolean(localChrome),
+    localChromePath: localChrome,
+    coexistenceNote:
+      "For personal signed-in local browsing, defer to the user's preferred local browser tool (e.g. Aside). Use Hivra Browser for isolated, disposable, cloud-sidecar, or automated QA browser sessions.",
+  };
+}
+
+export async function runIsolatedBrowser({
+  steps = [],
+  sidecarUrl,
+  sidecarToken,
+  identity = "hivra",
+  artifactDir = path.join(os.tmpdir(), "hivra-browser-artifacts"),
+  scenarioId = `browser-${Date.now().toString(36)}`,
+  chromeBinary,
+  timeoutMs = 30_000,
+  env = process.env,
+  fetchImpl = globalThis.fetch,
+} = {}) {
+  if (!Array.isArray(steps) || steps.length === 0) {
+    throw new Error("At least one browser step is required (e.g. { action: 'goto', url: 'https://...' }).");
+  }
+  const effectiveSidecar = String(sidecarUrl || env?.HIVRA_BROWSER_SIDECAR_URL || "").trim();
+  const effectiveToken = String(sidecarToken || env?.HIVRA_BROWSER_SIDECAR_TOKEN || "").trim();
+
+  if (effectiveSidecar) {
+    const res = await runSidecarBrowserSteps({
+      sidecarUrl: effectiveSidecar,
+      sidecarToken: effectiveToken || undefined,
+      identity,
+      steps,
+      artifactDir,
+      scenarioId,
+      fetchImpl,
+    });
+    return { ok: true, ...res };
+  }
+
+  const res = await runLocalChromeCdpSteps({
+    steps,
+    artifactDir,
+    scenarioId,
+    chromeBinary,
+    timeoutMs,
+    fetchImpl,
+  });
+  return { ok: !res.blockedEnv, ...res };
+}
+
+export const QA_AND_BROWSER_MCP_TOOLS = [
+  {
+    name: "hivra_qa_run",
+    description:
+      "Run a real multi-surface Hivra QA plan (cli_daemon, http_api, browser, desktop_cua) locally, on a Hivra Cloud computer, or on an ephemeral Hivra sandbox. Grades only real observed state (exit codes, HTTP responses, DOM/console/network traces, screenshots, orphan-process hygiene) and returns a tamper-evident SHA-256/HMAC QaReceipt.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        plan_path: { type: "string", description: "Path to a hivra-qa.json plan file." },
+        plan: { type: "object", description: "Inline QA plan object (alternative to plan_path)." },
+        repo_dir: { type: "string", description: "Repository directory for git build stamp & local execution (defaults to cwd)." },
+        out_path: { type: "string", description: "Optional path to write the signed QaReceipt JSON file." },
+        hmac_env: { type: "string", description: "Optional env var name holding an HMAC key for hmac-sha256 receipt signing." },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_qa_verify_receipt",
+    description: "Cryptographically verify a Hivra QaReceipt JSON file or object (constant-time digest check + coverage verdict).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        receipt_path: { type: "string", description: "Path to a QaReceipt JSON file." },
+        receipt: { type: "object", description: "Inline QaReceipt object." },
+        hmac_env: { type: "string", description: "Optional env var name holding the HMAC key for hmac-sha256 receipts." },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_browser_run",
+    description:
+      "Run an isolated, automated browser workflow (goto, click_text, click_selector, fill, wait_for, screenshot) via a Hivra Cloud Browser sidecar or isolated headless Chromium CDP, returning URL, title, visible text, console errors, network 5xx, and screenshot path. Respects Aside for personal signed-in local browsing.",
+    inputSchema: {
+      type: "object",
+      required: ["steps"],
+      properties: {
+        steps: {
+          type: "array",
+          items: { type: "object" },
+          description: "Ordered browser steps: goto, click_text, click_selector, fill, wait_for, wait, screenshot.",
+        },
+        sidecar_url: { type: "string", description: "Optional Hivra Browser Sidecar URL (defaults to HIVRA_BROWSER_SIDECAR_URL or local isolated Chrome CDP)." },
+        identity: { type: "string", description: "Persistent sidecar browser profile identity (default 'hivra')." },
+        timeout_ms: { type: "number", description: "Overall timeout in ms (default 30000)." },
+      },
+      additionalProperties: false,
+    },
+  },
+];

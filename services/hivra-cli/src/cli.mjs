@@ -5,6 +5,8 @@ import { fileURLToPath } from "node:url";
 import { runDoctor, writeDoctorSupportBundle } from "./doctor.mjs";
 import { createEgressAllowlistProxy, DEFAULT_AGENT_EGRESS_ALLOWLIST } from "./egress-proxy.mjs";
 import { exportAgentBundle, importAgentBundle } from "./portable-bundle.mjs";
+import { getBrowserSuperpowerStatus, runIsolatedBrowser } from "./browser.mjs";
+import { buildStarterQaPlan, runQaPlan, verifyQaReceipt } from "./qa/index.mjs";
 import { detectTailnetStatus } from "./tailnet.mjs";
 import {
   defaultMcpServerEntry,
@@ -2808,6 +2810,137 @@ export async function runCli(
       process.once("SIGINT", shutdown);
       process.once("SIGTERM", shutdown);
     });
+    return 0;
+  }
+
+  if (cmd === "qa") {
+    const qaAction = String(sub || "help").trim().toLowerCase();
+    if (qaAction === "init") {
+      const targetPath = path.resolve(positionals[2] || (typeof flags.out === "string" ? flags.out : "hivra-qa.json"));
+      const starter = buildStarterQaPlan({ cwd: process.cwd() });
+      if (!flags["dry-run"]) {
+        fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+        fs.writeFileSync(targetPath, `${JSON.stringify(starter, null, 2)}\n`, "utf8");
+      }
+      emit(
+        { ok: true, dryRun: Boolean(flags["dry-run"]), path: targetPath, plan: starter },
+        { json, stdout, lines: [`READY  Wrote starter QA plan -> ${targetPath}`, `Run    : hivra qa run ${path.relative(process.cwd(), targetPath) || targetPath}`] },
+      );
+      return 0;
+    }
+    if (qaAction === "run") {
+      const planFile = positionals[2] || (typeof flags.plan === "string" ? flags.plan : "hivra-qa.json");
+      const resolvedPlan = path.resolve(planFile);
+      if (!fs.existsSync(resolvedPlan)) {
+        emit(
+          { ok: false, error: `QA plan file not found: ${resolvedPlan}. Run 'hivra qa init' to create one.` },
+          { json, stdout, lines: [`ERROR  QA plan file not found: ${resolvedPlan}. Run 'hivra qa init' first.`] },
+        );
+        return 1;
+      }
+      const planText = fs.readFileSync(resolvedPlan, "utf8");
+      const hmacEnvName = typeof flags["hmac-env"] === "string" ? flags["hmac-env"].trim() : "";
+      const hmacKey = hmacEnvName ? process.env[hmacEnvName] : undefined;
+      const cfg = loadCliConfig(stateDir);
+      const hubClient = cfg?.url && cfg?.token ? new HubClient({ cliDir: stateDir, fetchImpl }) : null;
+      const res = await runQaPlan({
+        planInput: planText,
+        repoDir: typeof flags.cwd === "string" ? flags.cwd : process.cwd(),
+        receiptOutputPath: typeof flags.out === "string" ? flags.out : undefined,
+        hmacKey,
+        hubClient,
+        fetchImpl,
+      });
+      const sum = res.receipt?.payload?.summary || {};
+      emit(res, {
+        json,
+        stdout,
+        lines: [
+          `${res.ok ? "PASS" : "FAIL"}   QA run ${res.receipt?.payload?.runId || ""} (${sum.passed ?? 0}/${sum.total ?? 0} passed, ${sum.failed ?? 0} failed, ${sum.blockedEnv ?? 0} blocked)`,
+          `Build  : ${res.receipt?.payload?.build?.headSha?.slice(0, 12) || "unknown"}${res.receipt?.payload?.build?.dirty ? " (dirty)" : " (clean)"}`,
+          `Digest : ${res.receipt?.integrity?.alg}:${res.receipt?.integrity?.digest}`,
+          ...(res.receiptPath ? [`Receipt: ${res.receiptPath}`] : []),
+        ],
+      });
+      return res.ok ? 0 : 1;
+    }
+    if (qaAction === "verify") {
+      const receiptFile = positionals[2] || (typeof flags.receipt === "string" ? flags.receipt : "");
+      if (!receiptFile || !fs.existsSync(path.resolve(receiptFile))) {
+        emit(
+          { ok: false, error: "Usage: hivra qa verify <receipt.json> [--hmac-env VAR]" },
+          { json, stdout, lines: ["Usage: hivra qa verify <receipt.json> [--hmac-env VAR]"] },
+        );
+        return 1;
+      }
+      const parsed = JSON.parse(fs.readFileSync(path.resolve(receiptFile), "utf8"));
+      const hmacEnvName = typeof flags["hmac-env"] === "string" ? flags["hmac-env"].trim() : "";
+      const hmacKey = hmacEnvName ? process.env[hmacEnvName] : undefined;
+      const verdict = verifyQaReceipt(parsed, { hmacKey });
+      emit(verdict, {
+        json,
+        stdout,
+        lines: verdict.valid
+          ? [`VALID  Receipt integrity verified (${verdict.alg}) · QA passed=${verdict.passed}`]
+          : [`INVALID  ${verdict.reason}`],
+      });
+      return verdict.valid && verdict.passed ? 0 : 1;
+    }
+    emit(
+      { ok: true, usage: "hivra qa <init|run|verify> [plan.json|receipt.json] [--out receipt.json] [--hmac-env VAR]" },
+      { json, stdout, lines: ["Usage: hivra qa <init|run|verify> [plan.json|receipt.json] [--out receipt.json] [--hmac-env VAR]"] },
+    );
+    return 0;
+  }
+
+  if (cmd === "browser") {
+    const bAction = String(sub || "status").trim().toLowerCase();
+    if (bAction === "status") {
+      const status = getBrowserSuperpowerStatus({ env: process.env });
+      emit(status, {
+        json,
+        stdout,
+        lines: [
+          `Hivra Isolated/Cloud Browser : ${status.preferredMode}`,
+          `  Cloud Sidecar : ${status.sidecarConfigured ? status.sidecarUrl : "not set (pass --sidecar-url or set HIVRA_BROWSER_SIDECAR_URL)"}`,
+          `  Local Chrome  : ${status.localChromeAvailable ? status.localChromePath : "not found"}`,
+          `  Note          : ${status.coexistenceNote}`,
+        ],
+      });
+      return status.ok ? 0 : 1;
+    }
+    if (bAction === "goto" || bAction === "screenshot") {
+      const url = positionals[2] || (typeof flags.url === "string" ? flags.url : "");
+      if (!url) {
+        emit({ ok: false, error: `Usage: hivra browser ${bAction} <url> [--out shot.png] [--sidecar-url URL]` }, { json, stdout });
+        return 1;
+      }
+      const steps = [{ action: "goto", url }];
+      if (bAction === "screenshot" || flags.out) {
+        steps.push({ action: "screenshot", ...(typeof flags.out === "string" ? { outPath: flags.out } : {}) });
+      }
+      const res = await runIsolatedBrowser({
+        steps,
+        sidecarUrl: typeof flags["sidecar-url"] === "string" ? flags["sidecar-url"] : undefined,
+        sidecarToken: typeof flags.token === "string" ? flags.token : undefined,
+        fetchImpl,
+      });
+      emit(res, {
+        json,
+        stdout,
+        lines: [
+          `${res.ok ? "OK" : "BLOCKED"}  ${res.title || res.url || url} (${res.backend || "browser"})`,
+          `  Console errors : ${res.consoleErrors?.length ?? 0}`,
+          `  Network 5xx    : ${res.network5xx?.length ?? 0}`,
+          ...(res.screenshotPath ? [`  Screenshot     : ${res.screenshotPath}`] : []),
+        ],
+      });
+      return res.ok ? 0 : 1;
+    }
+    emit(
+      { ok: true, usage: "hivra browser <status|goto|screenshot> [url] [--out shot.png] [--sidecar-url URL]" },
+      { json, stdout, lines: ["Usage: hivra browser <status|goto|screenshot> [url] [--out shot.png] [--sidecar-url URL]"] },
+    );
     return 0;
   }
 
