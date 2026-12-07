@@ -604,3 +604,27 @@ test("loadCatalog accepts a relative dashboard directory path", () => {
   assert.ok(catalog.length >= 80);
   assert.ok(catalog.some((entry) => entry.id === "it-tools"));
 });
+
+test("chooseRemediation collapses remediation attempts by runId so stale started rows do not linger past completion", () => {
+  const certRow = {
+    schema: CERTIFICATION_LEDGER_SCHEMA,
+    profileId: "app-one",
+    tile: "App One",
+    passed: false,
+    startedAt: "2026-12-07T10:00:00Z",
+    finishedAt: "2026-12-07T10:05:00Z",
+    failure: { stage: "boot", category: "product", reason: "boom" },
+  };
+  const initial = chooseRemediation({ certificationRows: [certRow], remediationRows: [], now: new Date("2026-12-07T10:06:00Z") });
+  assert.ok(initial?.fingerprint);
+  // After backoff expires (>24h), a completed run with both started and failed rows is eligible again.
+  const picked = chooseRemediation({
+    certificationRows: [certRow],
+    remediationRows: [
+      { runId: "run1", fingerprint: initial.fingerprint, status: "started", startedAt: "2026-12-07T10:10:00Z" },
+      { runId: "run1", fingerprint: initial.fingerprint, status: "failed", finishedAt: "2026-12-07T10:12:00Z" },
+    ],
+    now: new Date("2026-12-08T11:00:00Z"),
+  });
+  assert.equal(picked?.profileId, "app-one");
+});

@@ -76,11 +76,41 @@ function parseWwwAuthenticate(header) {
   return params.realm ? params : null;
 }
 
+function isSafeHttpsRegistryRealm(rawUrl) {
+  let url;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:") return null;
+  const host = url.hostname.toLowerCase();
+  if (
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal") ||
+    /^127\./.test(host) ||
+    /^10\./.test(host) ||
+    /^192\.168\./.test(host) ||
+    /^169\.254\./.test(host) ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+    /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host) ||
+    host === "::1" ||
+    host.startsWith("[") ||
+    host === "0.0.0.0"
+  ) {
+    return null;
+  }
+  return url;
+}
+
 async function fetchRegistryToken(challenge) {
-  const url = new URL(challenge.realm);
+  const url = isSafeHttpsRegistryRealm(challenge.realm);
+  if (!url) return null;
   if (challenge.service) url.searchParams.set("service", challenge.service);
   if (challenge.scope) url.searchParams.set("scope", challenge.scope);
-  const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+  const res = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(10_000) });
   if (!res.ok) return null;
   const data = await res.json();
   return data.token || data.access_token || null;
@@ -154,7 +184,7 @@ export async function auditImageAmd64(imageRepo, imageTag) {
       await blobRes.body?.cancel().catch(() => undefined);
     }
 
-    return { status: "ok", amd64: true, digest, platforms: ["linux/amd64"] };
+    return { status: "config_unavailable", amd64: null, digest, platforms: [] };
   } catch (err) {
     return { status: "network_error", amd64: null, digest: null, error: err instanceof Error ? err.message : String(err) };
   }

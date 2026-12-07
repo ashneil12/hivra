@@ -13,7 +13,7 @@ Open Docker Compose stack for running a dedicated `gbrain` instance backed by `p
 1. Create a `.env` file in `services/gbrain-self-host/`:
 
 ```bash
-cat <<'EOF' > .env
+cat <<EOF > .env
 GBRAIN_PG_DB=gbrain
 GBRAIN_PG_USER=gbrain
 GBRAIN_PG_PASSWORD=$(openssl rand -hex 24)

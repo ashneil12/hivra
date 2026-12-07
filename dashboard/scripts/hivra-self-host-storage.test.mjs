@@ -109,7 +109,7 @@ fs.appendFileSync(${JSON.stringify(journal)}, JSON.stringify(args) + "\\n");
 if (args[0] === "stop") fs.writeFileSync(state, "false");
 else if (args[0] === "start") fs.writeFileSync(state, "true");
 else if (args[2] === "{{.State.Running}}") console.log(fs.readFileSync(state, "utf8"));
-else if (args[2] === "{{.State.Health.Status}}") console.log("healthy");
+else if (args[2].includes(".State.Health.Status")) console.log("healthy");
 else console.log(JSON.stringify(${JSON.stringify(fixture)}));
 `, { mode: 0o700 });
   await assert.rejects(withQuiescedStorage(docker, project, async target => {
@@ -145,7 +145,7 @@ if (args[0] === "stop") {
 } else if (args[2] === "{{.State.Running}}") {
   if (scenario === "inspect-failed") process.exit(1);
   console.log(fs.readFileSync(state, "utf8"));
-} else if (args[2] === "{{.State.Health.Status}}") console.log("healthy");
+} else if (args[2].includes(".State.Health.Status")) console.log("healthy");
 else console.log(JSON.stringify(${JSON.stringify(fixture)}));
 `, { mode: 0o700 });
     let calls = 0;

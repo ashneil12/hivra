@@ -41,7 +41,8 @@ qemu-img convert -f qcow2 -O qcow2 "$SOURCE_IMG" "$STAGE_IMG"
 qemu-img resize "$STAGE_IMG" 8G
 
 echo "[bake] customizing universal base packages and runtimes"
-virt-customize -a "$STAGE_IMG"   --run-command 'export DEBIAN_FRONTEND=noninteractive
+virt-customize -a "$STAGE_IMG"   --run-command 'set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive
 apt-get -o Acquire::Languages=none update -y
 apt-get -o Acquire::Languages=none install -y --no-install-recommends   curl ca-certificates git wget gnupg tmux sudo xz-utils qemu-guest-agent   docker.io docker-compose-v2 python3-pip
 systemctl enable qemu-guest-agent docker
@@ -67,6 +68,10 @@ echo "[bake] set HIVRA_UNIVERSAL_BASE_IMAGE_SHA256=$SHA in dashboard env"
 if [ -n "$TEMPLATE_VMID" ]; then
   command -v qm >/dev/null 2>&1 || { echo "qm is required for --template-vmid" >&2; exit 1; }
   if qm status "$TEMPLATE_VMID" >/dev/null 2>&1; then
+    if ! qm config "$TEMPLATE_VMID" | grep -Eq '^template:[[:space:]]*1$'; then
+      echo "[bake] REFUSING to destroy VMID $TEMPLATE_VMID: it is not a template (template: 1 missing)" >&2
+      exit 1
+    fi
     qm destroy "$TEMPLATE_VMID" --purge >/dev/null
   fi
   qm create "$TEMPLATE_VMID" --name "hivra-universal-base" --memory 2048 --cores 2 --cpu host     --scsihw virtio-scsi-single --serial0 socket --vga serial0 --ostype l26 --agent enabled=1 >/dev/null

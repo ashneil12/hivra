@@ -146,8 +146,11 @@ case "$TIER" in
   *) echo "refusing restic backup for unsupported tier: $TIER" >&2; exit 2 ;;
 esac
 
-# Defense-in-depth: validate instance id shape (the caller also validates).
-if ! [[ "$INSTANCE_ID" =~ ^[0-9a-f-]{36}$ ]]; then
+# Defense-in-depth: validate vmid and strict UUID instance id shape (prevents option injection).
+if ! [[ "$VMID" =~ ^[0-9]+$ ]]; then
+  echo "unsafe vmid: $VMID" >&2; exit 1
+fi
+if ! [[ "$INSTANCE_ID" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
   echo "unsafe instance id: $INSTANCE_ID" >&2; exit 1
 fi
 
@@ -219,18 +222,18 @@ fi
 mkdir -p "$SRC/webui-state" "$SRC/webui-workspace" "$RESTIC_CACHE_DIR"
 
 # Attest the guest's SSH host key (QEMU Guest Agent) before the first rsync or ssh connection.
-trap cleanup_hivra_guest_ssh_identity EXIT
+trap cleanup_hivra_guest_ssh_identity EXIT HUP INT TERM
 attest_guest_ssh_pin 12 || exit 10
-# SSH options as a plain whitespace-delimited string (no value contains a space),
-# safe for both rsync -e and direct ssh invocation.
-SSH_OPTS="${GUEST_SSH_PIN_OPTS[*]} -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
+SSH_OPTS_ARR=("${GUEST_SSH_PIN_OPTS[@]}" -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4)
+printf -v SSH_RSH_CMD '%q ' ssh "${SSH_OPTS_ARR[@]}"
+SSH_RSH_CMD="${SSH_RSH_CMD% }"
 
 # --- rsync the guest volumes into the host mirror. `sudo rsync` on the guest reads
 #     root-owned Docker volume data; retry to ride out transient guest reboots / net blips. ---
 rsync_pull() {
   local remote="$1" dest="$2"; shift 2
   local excludes=("$@")
-  local args=(-rlpt --no-devices --no-specials --no-super --safe-links --chmod=Fugo-s --delete --partial --timeout=180 --rsync-path="sudo rsync" -e "ssh $SSH_OPTS")
+  local args=(-rlpt --no-devices --no-specials --no-super --safe-links --chmod=Fugo-s --delete --partial --timeout=180 --rsync-path="sudo rsync" -e "$SSH_RSH_CMD")
   local e; for e in "${excludes[@]}"; do args+=(--exclude "$e"); done
   local attempt
   for attempt in 1 2 3; do
@@ -249,7 +252,7 @@ rsync_pull() {
 rsync_pull "$WEBUI_STATE_VOL" "$SRC/webui-state" "${WEBUI_STATE_EXCLUDES[@]}" \
   || { echo "RESTIC_BACKUP_ABORT reason=webui_state_rsync_failed" >&2; exit 6; }
 WORKSPACE_OK=1
-if ssh $SSH_OPTS "hermes@$GUEST_IP" "sudo test -d $WORKSPACE_VOL" 2>/dev/null; then
+if ssh "${SSH_OPTS_ARR[@]}" "hermes@$GUEST_IP" "sudo test -d '$WORKSPACE_VOL'" 2>/dev/null; then
   rsync_pull "$WORKSPACE_VOL" "$SRC/webui-workspace" "${WORKSPACE_EXCLUDES[@]}" || WORKSPACE_OK=0
 else
   echo "WORKSPACE_ABSENT vol=$WORKSPACE_VOL"

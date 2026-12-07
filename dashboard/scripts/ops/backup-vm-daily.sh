@@ -35,6 +35,12 @@ if [ -z "$VMID" ] || [ -z "$INSTANCE_ID" ] || [ -z "$TIER" ]; then
   echo "usage: $0 <vmid> <instance-id> <tier> [--apply]" >&2
   exit 1
 fi
+if ! [[ "$VMID" =~ ^[0-9]+$ ]]; then
+  echo "VMID must be numeric: $VMID" >&2; exit 1
+fi
+if ! [[ "$INSTANCE_ID" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
+  echo "INSTANCE_ID must be a lowercase UUID: $INSTANCE_ID" >&2; exit 1
+fi
 
 case "$TIER" in
   operator|fleet|command|ws_cloud_pro|ws_cloud_power|credit_pro|credit_power|paid|pro|power) STORAGE_TIER="paid" ;;
@@ -233,7 +239,7 @@ fi
 PVE_HOST="$(hostname)"
 TS="$(date -u +%Y%m%dT%H%M%SZ)"
 SCRATCH="$(mktemp -d "$SCRATCH_ROOT/hermes-daily-backup-$VMID-XXXX")"
-trap 'rm -rf "$SCRATCH"' EXIT
+trap 'rm -rf "$SCRATCH"' EXIT HUP INT TERM
 
 REMOTE_DIR="daily/$STORAGE_TIER/$INSTANCE_ID"
 REMOTE_ARCHIVE="$REMOTE_DIR/vzdump-qemu-$VMID-$TS.vma.zst"
@@ -275,7 +281,7 @@ if [ "$BACKUP_ENCRYPTION" = "on" ]; then
   printf -v MANIFEST_ENC_FIELDS '\n  "encryption": "age",\n  "plain_sha256": "%s",' "$PLAIN_SHA"
 fi
 
-ssh cold "mkdir -p $REMOTE_DIR daily-meta/$INSTANCE_ID" >/dev/null
+ssh cold "mkdir -p -- '$REMOTE_DIR' 'daily-meta/$INSTANCE_ID'" >/dev/null
 rsync -a --inplace --partial -e ssh "$ARCHIVE" "cold:$REMOTE_ARCHIVE"
 
 MANIFEST="$SCRATCH/manifest-$TS.json"
@@ -329,7 +335,7 @@ if not re.match(r"^daily/paid/[0-9a-f-]{36}/vzdump-qemu-[0-9]+-[0-9]{8}T[0-9]{6}
 print(backup)
 PY
 )"
-    if [ -n "$OLD_BACKUP_PATH" ]; then
+    if [ -n "$OLD_BACKUP_PATH" ] && [[ "$OLD_MANIFEST_NAME" =~ ^[0-9]{8}T[0-9]{6}Z\.json$ ]]; then
       ssh cold "rm -f -- '$OLD_BACKUP_PATH' 'daily-meta/$INSTANCE_ID/$OLD_MANIFEST_NAME'" >/dev/null
       echo "RETENTION_DELETED manifest=daily-meta/$INSTANCE_ID/$OLD_MANIFEST_NAME archive=$OLD_BACKUP_PATH"
     else

@@ -99,3 +99,9 @@ test("the scoped executable rewrites creation and blocks unsafe restart before f
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("rejects global docker flags before subcommand to prevent loopback guard bypass", () => {
+  const scope = { projectId: "hivra-0123456789", network: "hivra-local-0123456789" };
+  assert.throws(() => loopbackDockerArgs(["--context", "default", "run", "alpine"], scope));
+  assert.throws(() => loopbackDockerArgs(["-H", "unix:///var/run/docker.sock", "run", "alpine"], scope));
+});

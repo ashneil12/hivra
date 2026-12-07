@@ -26,6 +26,7 @@ function validateScope({ projectId, network }) {
 
 export function loopbackDockerArgs(args, scope) {
   validateScope(scope);
+  if (args.length > 0 && args[0].startsWith("-")) fail();
   const offset = args[0] === "container" ? 1 : 0;
   const command = args[offset];
   if (command !== "create" && command !== "run") return [...args];
@@ -125,7 +126,27 @@ export async function runLoopbackDocker(args) {
   const nextArgs = loopbackDockerArgs(args, scope);
   const offset = args[0] === "container" ? 1 : 0;
   if (["start", "restart"].includes(args[offset])) {
-    const targets = args.slice(offset + 1);
+    const rawRest = args.slice(offset + 1);
+    const targets = [];
+    const START_VALUE_FLAGS = new Set(["-t", "--time", "-s", "--signal", "--detach-keys"]);
+    const START_BOOL_FLAGS = new Set(["-a", "--attach", "-i", "--interactive"]);
+    let parsingFlags = true;
+    for (let i = 0; i < rawRest.length; i += 1) {
+      const arg = rawRest[i];
+      if (parsingFlags && arg === "--") { parsingFlags = false; continue; }
+      if (parsingFlags && arg.startsWith("-")) {
+        if (START_BOOL_FLAGS.has(arg)) continue;
+        if (START_VALUE_FLAGS.has(arg)) {
+          if (i + 1 >= rawRest.length) fail();
+          i += 1;
+          continue;
+        }
+        if (/^--(?:time|signal|detach-keys)=/.test(arg)) continue;
+        fail();
+      }
+      parsingFlags = false;
+      targets.push(arg);
+    }
     if (!targets.length) fail();
     for (const target of targets) inspectLoopbackContainer(docker, target, scope);
   }

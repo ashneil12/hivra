@@ -132,6 +132,29 @@ def guest_ipv4(main, cloudinit):
                 return None
     return None
 
+DISALLOWED_NETWORKS = tuple(
+    ipaddress.IPv4Network(cidr)
+    for cidr in (
+        "0.0.0.0/8",
+        "10.0.0.0/8",
+        "100.64.0.0/10",
+        "127.0.0.0/8",
+        "169.254.0.0/16",
+        "172.16.0.0/12",
+        "192.0.0.0/24",
+        "192.0.2.0/24",
+        "192.168.0.0/16",
+        "198.18.0.0/15",
+        "198.51.100.0/24",
+        "203.0.113.0/24",
+        "224.0.0.0/4",
+        "240.0.0.0/4",
+    )
+)
+
+def overlaps_disallowed(net):
+    return any(net.overlaps(r) for r in DISALLOWED_NETWORKS)
+
 def entries(values, notes, label):
     nets = set()
     for raw in values[:MAX_ENTRIES]:
@@ -140,7 +163,7 @@ def entries(values, notes, label):
         item = raw.strip().lower().rstrip(".")
         try:
             net = ipaddress.IPv4Network(item, strict=False)
-            if net.is_private or net.is_loopback or net.is_link_local or net.is_multicast or net.is_unspecified:
+            if overlaps_disallowed(net):
                 notes.append(f"{label}: {item} is not a public address; ignored")
                 continue
             nets.add(net)
@@ -156,7 +179,7 @@ def entries(values, notes, label):
                 ip = ipaddress.IPv4Address(addr)
             except ValueError:
                 continue
-            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_unspecified:
+            if overlaps_disallowed(ipaddress.IPv4Network(f"{ip}/32")):
                 continue
             nets.add(ipaddress.IPv4Network(f"{ip}/32"))
             found += 1
@@ -249,8 +272,58 @@ case "$MODE" in
       log "DRIFT: table inet $TABLE_NAME is not loaded but $policies policy file(s) apply"
       exit 1
     fi
-    expected="$(printf '%s\n' "$rendered" | { grep -E '^[[:space:]]+ip saddr ' || true; } | sed -e 's/^[[:space:]]*//' -e 's/ counter / /' | sort)"
-    live="$(printf '%s\n' "$listing" | { grep -E '^[[:space:]]+ip saddr ' || true; } | sed -e 's/^[[:space:]]*//' -e 's/ counter packets [0-9]* bytes [0-9]* / /' | sort)"
+    canonicalize_table() {
+      python3 -c '
+import re, sys
+text = sys.stdin.read()
+lines = []
+cur_set = None
+in_elements = False
+buf = []
+for raw in text.splitlines():
+    s = raw.strip()
+    m_set = re.match(r"^set\s+([A-Za-z0-9_]+)\s+\{", s)
+    if m_set:
+        cur_set = m_set.group(1)
+        in_elements = False
+        buf = []
+        continue
+    if cur_set is not None:
+        if s.startswith("elements = {"):
+            in_elements = True
+            rest = s[len("elements = {"):]
+            if "}" in rest:
+                buf.append(rest.split("}", 1)[0])
+                elems = sorted(e.strip() for e in ",".join(buf).split(",") if e.strip())
+                lines.append(f"set {cur_set} elements = {{ " + ", ".join(elems) + " }")
+                in_elements = False
+                buf = []
+            else:
+                buf.append(rest)
+            continue
+        if in_elements:
+            if "}" in s:
+                buf.append(s.split("}", 1)[0])
+                elems = sorted(e.strip() for e in ",".join(buf).split(",") if e.strip())
+                lines.append(f"set {cur_set} elements = {{ " + ", ".join(elems) + " }")
+                in_elements = False
+                buf = []
+            else:
+                buf.append(s)
+            continue
+        if s == "}":
+            cur_set = None
+            continue
+    if s.startswith("ip saddr "):
+        s = re.sub(r" counter packets [0-9]* bytes [0-9]* ", " ", s)
+        s = s.replace(" counter ", " ")
+        lines.append(s)
+for line in sorted(lines):
+    print(line)
+'
+    }
+    expected="$(printf '%s\n' "$rendered" | canonicalize_table)"
+    live="$(printf '%s\n' "$listing" | canonicalize_table)"
     if [ "$expected" != "$live" ]; then
       log "DRIFT: live rules differ from the policy files"
       diff <(printf '%s\n' "$expected") <(printf '%s\n' "$live") | sed 's/^/  /' || true
