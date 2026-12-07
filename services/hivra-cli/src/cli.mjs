@@ -277,10 +277,13 @@ function helpText() {
     "  hivra features [list|enable|disable|reset] [feature|all] [--json]         Enable/disable Hivra features",
     "  hivra cli <status|install|uninstall> [--dir <path>] [--dry-run] [--json]  Install/check standalone CLI on PATH",
     "  hivra mesh <start|stop|restart|status|serve|autostart> [--json]           Manage local agent mesh daemon",
-    "  hivra mem <brief|recall|remember|read|forget|list|handoff|claim|backfill|scan|status>  Zero-MCP Shared Memory & Local Backfill",
+    "  hivra mem <brief|recall|remember|read|forget|list|checkpoint|mode|gbrain|sync-cloud|handoff|claim|backfill|scan|status>",
+    "  hivra checkpoint <goal> [--verified <check>] [--next <step>] [--json]     Record [VERIFIED] Anti-Delusion Checkpoint",
     "  hivra peer <ls|checkin|status|send|reply|receipt|thread|share|fetch|ask|broadcast|inbox|wakes|channel|sessions|alias|watch|invite>",
     "  hivra move <cloud|local|status|rollback> [--mode transfer|delegate]       Local <-> Cloud Lift-and-Shift",
-  "  hivra cua <setup|windows|see|action|run> [--app <name>] [--json]          Cross-OS Computer Use (macOS/Win/Linux)",
+    "  hivra cua <setup|windows|see|action|run> [--app <name>] [--json]          Cross-OS Computer Use (macOS/Win/Linux)",
+    "  hivra qa <init|run|verify|cookies> [plan.json] [--checkpoint] [--json]    Tamper-Evident Multi-Surface QA Harness",
+    "  hivra browser <status|goto|screenshot> [url] [--json]                     Isolated / Cloud Browser automation",
     "  hivra uninstall [--keep-auth] [--dry-run] [--json]                        Cleanly disable hooks, MCP & mesh",
     "  hivra guide [--json]                  Plain-English summary of everything connected right now",
     "  hivra doctor [--json]                 End-to-end health check",
@@ -1829,14 +1832,33 @@ export async function runCli(
       permissionTier: policy.tier,
       memory: {
         localEnabled: memStatus.localEnabled,
+        effectiveMemoryMode: memStatus.effectiveMemoryMode,
+        externalMemorySystems: memStatus.externalMemorySystems || [],
         localEngine: memStatus.localEngine,
         pageCount: memStatus.local?.pageCount ?? 0,
         verifiedCount: memStatus.local?.verifiedCount ?? 0,
         checkpointCount: memStatus.local?.checkpointCount ?? 0,
         cloudEnrolled: memStatus.cloudEnrolled,
       },
+      qa: {
+        cookieProfileCount: listQaCookieProfiles({ homeDir }).length,
+      },
+      browser: getBrowserSuperpowerStatus({ env: process.env }),
       routing: {
-        preferHivraFor: ["shared-memory", "anti-delusion-checkpoints", "agent-mesh", "persistent-terminals", "cloud-sandboxes", "background-cua"],
+        preferHivraFor: [
+          ...(memStatus.effectiveMemoryMode === "primary" ? ["shared-memory"] : []),
+          "anti-delusion-checkpoints",
+          "agent-mesh",
+          "tamper-evident-qa",
+          "isolated-cloud-browser",
+          "persistent-terminals",
+          "cloud-sandboxes",
+          "background-cua",
+        ],
+        coexistWithUserTools:
+          memStatus.effectiveMemoryMode === "coexist"
+            ? (memStatus.externalMemorySystems || []).map((s) => s.label || s.id)
+            : [],
         deferToUserPreferenceFor: ["personal-signed-in-browser (e.g. Aside)"],
       },
       persistentTerminals: {
@@ -2950,7 +2972,10 @@ export async function runCli(
           hmacKey,
           hubClient,
           sidecarToken: typeof flags.token === "string" ? flags.token : undefined,
+          recordCheckpoint: Boolean(flags.checkpoint),
+          checkpointGoal: typeof flags.goal === "string" ? flags.goal : "",
           homeDir,
+          env: process.env,
           envOverride: Object.keys(envOverride).length > 0 ? envOverride : null,
           fetchImpl,
         });
@@ -3000,6 +3025,7 @@ export async function runCli(
           ...scenarioLines,
           `  Digest  : ${res.receipt?.integrity?.alg}:${res.receipt?.integrity?.digest}`,
           ...(res.receiptPath ? [`  Receipt : ${res.receiptPath}`] : []),
+          ...(res.checkpoint ? [`  Checkpt : [VERIFIED] ${res.checkpoint.slug} (${res.checkpoint.path})`] : []),
         ],
       });
       return res.ok ? 0 : 1;
@@ -3032,11 +3058,15 @@ export async function runCli(
         const profile = positionals[3] || (typeof flags.profile === "string" ? flags.profile : "");
         const filePath = typeof flags.file === "string" ? flags.file : "";
         const rawDomains = typeof flags["allow-domains"] === "string" ? flags["allow-domains"] : typeof flags.domain === "string" ? flags.domain : "";
-        const allowDomains = rawDomains.split(",").map((s) => s.trim()).filter(Boolean);
+        const urlFlag = typeof flags.url === "string" ? flags.url.trim() : "";
+        const allowDomains = [
+          ...rawDomains.split(",").map((s) => s.trim()).filter(Boolean),
+          ...(urlFlag ? [urlFlag] : []),
+        ];
         if (!profile || !filePath || allowDomains.length === 0) {
           emit(
-            { ok: false, error: "Usage: hivra qa cookies import <profile> --file <cookies.json|cookies.txt> --allow-domains <domain1,domain2>" },
-            { json, stdout, lines: ["Usage: hivra qa cookies import <profile> --file <cookies.json|cookies.txt> --allow-domains <domain1,domain2>"] },
+            { ok: false, error: "Usage: hivra qa cookies import <profile> --file <cookies.json|cookies.txt> --allow-domains <domain1,domain2> | --url <https://...>" },
+            { json, stdout, lines: ["Usage: hivra qa cookies import <profile> --file <cookies.json|cookies.txt> --allow-domains <domain1,domain2> | --url <https://...>"] },
           );
           return 1;
         }

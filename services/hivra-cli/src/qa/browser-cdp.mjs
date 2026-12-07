@@ -372,6 +372,21 @@ export async function runLocalChromeCdpSteps({
   const port = await getFreePort();
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-qa-chrome-"));
   let spawnErr = null;
+  const killProcTree = (signal) => {
+    try {
+      if (process.platform !== "win32" && proc.pid) {
+        process.kill(-proc.pid, signal);
+        return;
+      }
+    } catch {
+      // Fall back to direct pid signal when group already exited.
+    }
+    try {
+      proc.kill(signal);
+    } catch {
+      // ignore
+    }
+  };
   const proc = spawn(
     chrome,
     [
@@ -381,16 +396,24 @@ export async function runLocalChromeCdpSteps({
       "--no-default-browser-check",
       "--disable-background-networking",
       "--disable-extensions",
+      "--disable-crash-reporter",
+      "--noerrdialogs",
+      "--disable-component-update",
       `--remote-debugging-port=${port}`,
       `--user-data-dir=${userDataDir}`,
       "about:blank",
     ],
-    { stdio: "ignore" },
+    { stdio: "ignore", detached: process.platform !== "win32" },
   );
   proc.on("error", (err) => {
     spawnErr = err;
   });
 
+  const cleanupOnSignal = () => {
+    killProcTree("SIGKILL");
+  };
+  process.once("SIGTERM", cleanupOnSignal);
+  process.once("SIGINT", cleanupOnSignal);
   let cdp = null;
   const consoleErrors = [];
   const network5xx = [];
@@ -399,7 +422,7 @@ export async function runLocalChromeCdpSteps({
 
   try {
     let wsUrl = null;
-    const deadline = Date.now() + Math.min(timeoutMs, 12_000);
+    const deadline = Date.now() + Math.min(timeoutMs, 15_000);
     while (Date.now() < deadline) {
       if (spawnErr) throw spawnErr;
       if (proc.exitCode !== null) {
@@ -514,7 +537,7 @@ export async function runLocalChromeCdpSteps({
       const action = String(step.action || "").toLowerCase();
       if (action === "goto") {
         const targetUrl = String(step.url || "");
-        const navTimeout = Math.min(step.timeoutMs || 12_000, timeoutMs);
+        const navTimeout = Math.min(step.timeoutMs || 20_000, timeoutMs);
         let resolveNav;
         const loadPromise = new Promise((res) => {
           resolveNav = res;
@@ -629,15 +652,17 @@ export async function runLocalChromeCdpSteps({
     }
     const exitedCleanly = await waitForChildExit(proc, 1200);
     if (!exitedCleanly) {
-      try {
-        proc.kill("SIGKILL");
-      } catch {
-        // ignore
+      killProcTree("SIGTERM");
+      const sigtermDone = await waitForChildExit(proc, 300);
+      if (!sigtermDone) {
+        killProcTree("SIGKILL");
+        await waitForChildExit(proc, 500);
       }
-      await waitForChildExit(proc, 500);
     }
+    process.removeListener("SIGTERM", cleanupOnSignal);
+    process.removeListener("SIGINT", cleanupOnSignal);
     try {
-      fs.rmSync(userDataDir, { recursive: true, force: true });
+      fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
     } catch {
       // ignore
     }

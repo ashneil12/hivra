@@ -183,6 +183,7 @@ async function fetchCloudBriefSafe({
 export async function getMemoryBriefSafe({
   brainStateDir,
   localMemoryDir,
+  cliDir,
   cwd = process.cwd(),
   homeDir = os.homedir(),
   env = process.env,
@@ -191,7 +192,11 @@ export async function getMemoryBriefSafe({
   offlineMaxAgeMs = 24 * 3600_000,
   fetchImpl = globalThis.fetch,
 } = {}) {
-  const dir = resolveStateDir(brainStateDir);
+  const coexistence = resolveEffectiveMemoryMode({ cliDir, homeDir, env });
+  if (coexistence.effectiveMode === "off") {
+    return null;
+  }
+  const dir = resolveScopedBrainDir(brainStateDir, homeDir);
   const resolvedLocal =
     localMemoryDir !== undefined
       ? localMemoryDir

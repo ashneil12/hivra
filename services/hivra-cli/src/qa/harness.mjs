@@ -1,9 +1,11 @@
 import crypto from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
 import os from "node:os";
 import path from "node:path";
 
 import { scrubSecretsFromText } from "../../../hivra-agent-link/src/capture-hook.mjs";
 import { createCuaBackend, runCuaScript } from "../cua/index.mjs";
+import { createVerifiedCheckpoint } from "../local-memory.mjs";
 import { SecretRedactor } from "../redactor.mjs";
 import { runLocalChromeCdpSteps, runSidecarBrowserSteps, scrubBrowserText } from "./browser-cdp.mjs";
 import { collectScopedCookiesForSteps } from "./cookies.mjs";
@@ -390,6 +392,9 @@ export async function runQaPlan({
   chromeBinary,
   sidecarToken,
   cookiesDir,
+  recordCheckpoint = false,
+  checkpointGoal = "",
+  localMemoryDir,
   homeDir = os.homedir(),
   env = process.env,
   envOverride = null,
@@ -581,15 +586,20 @@ export async function runQaPlan({
     // 4. Orphan process hygiene check
     if (plan.hygiene?.checkOrphanProcesses) {
       try {
-        const after = await target.listProcesses();
         const watch = (plan.hygiene.watchPatterns || []).map((w) => w.toLowerCase());
         const allow = (plan.hygiene.allowNewProcesses || []).map((w) => w.toLowerCase());
-        const leaked = after.filter((p) => {
-          if (baselinePids.has(p.pid)) return false;
-          const lower = p.command.toLowerCase();
-          if (allow.some((a) => lower.includes(a))) return false;
-          return watch.length === 0 ? false : watch.some((w) => lower.includes(w));
-        });
+        const findLeaked = (procs) =>
+          procs.filter((p) => {
+            if (baselinePids.has(p.pid)) return false;
+            const lower = p.command.toLowerCase();
+            if (allow.some((a) => lower.includes(a))) return false;
+            return watch.length === 0 ? false : watch.some((w) => lower.includes(w));
+          });
+        let leaked = findLeaked(await target.listProcesses());
+        if (leaked.length > 0) {
+          await sleep(450);
+          leaked = findLeaked(await target.listProcesses());
+        }
         hygiene = {
           checked: true,
           passed: leaked.length === 0,
@@ -644,11 +654,34 @@ export async function runQaPlan({
   const receipt = { payload: built.payload, integrity: built.integrity };
   const savedPath = receiptOutputPath ? writeQaReceiptFile(receiptOutputPath, receipt) : null;
 
+  let checkpoint = null;
+  if (recordCheckpoint && built.coverage.passed) {
+    const passedChecks = scenarioResults
+      .filter((s) => s.status === "pass")
+      .map((s) => `${s.scenarioId} (${s.driver}/${s.executedAgainst}): ${s.detail}`);
+    const created = createVerifiedCheckpoint({
+      cwd: repoDir,
+      goal: checkpointGoal || `QA plan "${plan.title || runId}" verified (${built.payload.summary.passed}/${built.payload.summary.total} passed)`,
+      verifiedChecks: passedChecks,
+      receiptDigest: `${built.integrity.alg}:${built.integrity.digest}`,
+      localMemoryDir,
+      homeDir,
+      env,
+    });
+    checkpoint = {
+      slug: created.page.slug,
+      path: created.page.filePath,
+      receiptDigest: `${built.integrity.alg}:${built.integrity.digest}`,
+      trust: created.page.trust,
+    };
+  }
+
   return {
     ok: built.coverage.passed,
     blockedEnv: built.coverage.summary.requiredBlockedEnv > 0 && built.coverage.summary.requiredFailed === 0,
     receipt,
     coverage: built.coverage,
     receiptPath: savedPath,
+    ...(checkpoint ? { checkpoint } : {}),
   };
 }

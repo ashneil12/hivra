@@ -1149,8 +1149,9 @@ test("runDoctor, CLI hivra doctor, and 22-tool MCP server (hivra_doctor + hivra_
     };
 
     const listRes = await handleMcpMessage({ jsonrpc: "2.0", id: 1, method: "tools/list" }, { cliDir: dir, fetchImpl });
-    assert.equal(listRes.result.tools.length, 69);
+    assert.equal(listRes.result.tools.length, 70);
     assert.ok(listRes.result.tools.some((t) => t.name === "hivra_qa_run"));
+    assert.ok(listRes.result.tools.some((t) => t.name === "hivra_qa_cookies"));
     assert.ok(listRes.result.tools.some((t) => t.name === "hivra_qa_verify_receipt"));
     assert.ok(listRes.result.tools.some((t) => t.name === "hivra_browser_run"));
     assert.ok(listRes.result.tools.some((t) => t.name === "hivra_memory_checkpoint"));
@@ -3430,6 +3431,48 @@ test("Hivra QA Harness hardening: strict cookie scoping, receipt contradiction, 
     assert.equal(errRun.blockedEnv, true);
     assert.equal(errDeleted, true);
 
+    // 8. Hygiene orphan check tolerates briefly-exiting helpers (<450ms) while still failing persistent orphans
+    let psSample = 0;
+    const settledHyg = await runQaPlan({
+      planInput: {
+        version: 1,
+        title: "Transient helper settle",
+        environment: { env: "local", os: "any" },
+        hygiene: { checkOrphanProcesses: true, watchPatterns: ["chrome"] },
+        scenarios: [{ id: "ok", driver: "cli_daemon", steps: [{ action: "exec", command: "true" }], assert: { exitCode: 0 } }],
+      },
+      repoDir,
+      execFileImpl: async (bin) => {
+        if (bin !== "ps") return { stdout: "", stderr: "" };
+        psSample += 1;
+        if (psSample === 2) return { stdout: "99901 chrome_crashpad_handler --transient\n", stderr: "" };
+        return { stdout: "", stderr: "" };
+      },
+    });
+    assert.equal(settledHyg.ok, true);
+    assert.equal(settledHyg.receipt.payload.hygiene.passed, true);
+
+    let persistSample = 0;
+    const persistedHyg = await runQaPlan({
+      planInput: {
+        version: 1,
+        title: "Persistent orphan still fails",
+        environment: { env: "local", os: "any" },
+        hygiene: { checkOrphanProcesses: true, watchPatterns: ["chrome"] },
+        scenarios: [{ id: "ok", driver: "cli_daemon", steps: [{ action: "exec", command: "true" }], assert: { exitCode: 0 } }],
+      },
+      repoDir,
+      execFileImpl: async (bin) => {
+        if (bin !== "ps") return { stdout: "", stderr: "" };
+        persistSample += 1;
+        if (persistSample >= 2) return { stdout: "99902 /usr/bin/chrome --zombie-leak\n", stderr: "" };
+        return { stdout: "", stderr: "" };
+      },
+    });
+    assert.equal(persistedHyg.ok, false);
+    assert.equal(persistedHyg.receipt.payload.hygiene.passed, false);
+    assert.equal(persistedHyg.receipt.payload.hygiene.leakedProcesses.length, 1);
+
     let helpBuf = "";
     await runCli(["--help"], { stdout: { write: (s) => { helpBuf += s; } }, stderr: { write: () => {} }, cliDir, homeDir });
     assert.match(helpBuf, /hivra qa init/);
@@ -3437,5 +3480,110 @@ test("Hivra QA Harness hardening: strict cookie scoping, receipt contradiction, 
   } finally {
     await new Promise((resolve) => server.close(resolve));
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("Polish hardening: --help, hivra qa run --checkpoint, --url cookie alias, hivra_qa_cookies MCP, and synced hivra_guide", async () => {
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), "hivra-polish-qa-"));
+  const cliDir = path.join(tmpDir, "cli");
+  const homeDir = path.join(tmpDir, "home");
+  mkdirSync(cliDir, { recursive: true });
+  mkdirSync(homeDir, { recursive: true });
+
+  try {
+    // 1. CLI --help lists all new superpower commands
+    let helpOut = "";
+    const helpCode = await runCli(["--help"], {
+      cliDir,
+      homeDir,
+      stdout: { write: (s) => { helpOut += String(s); } },
+      stderr: { write: () => {} },
+    });
+    assert.equal(helpCode, 0);
+    assert.match(helpOut, /hivra checkpoint/);
+    assert.match(helpOut, /hivra qa <init\|run\|verify\|cookies>/);
+    assert.match(helpOut, /hivra browser <status\|goto\|screenshot>/);
+    assert.match(helpOut, /gbrain/);
+
+    // 2. hivra qa cookies import supports --url alias and MCP hivra_qa_cookies never exposes values
+    const cookieFile = path.join(tmpDir, "cookies.json");
+    writeFileSync(
+      cookieFile,
+      JSON.stringify([
+        { name: "sid", value: "top_secret_val_999", domain: "app.example.com", path: "/" },
+        { name: "other", value: "drop_me", domain: "bank.example.com", path: "/" },
+      ]),
+      "utf8",
+    );
+    let importOut = "";
+    const impCode = await runCli(
+      ["qa", "cookies", "import", "url-alias", "--file", cookieFile, "--url", "https://app.example.com/settings", "--json"],
+      { cliDir, homeDir, stdout: { write: (s) => { importOut += String(s); } }, stderr: { write: () => {} } },
+    );
+    assert.equal(impCode, 0);
+    const impJson = JSON.parse(importOut);
+    assert.equal(impJson.importedCount, 1);
+    assert.equal(impJson.droppedUnrelatedCount, 1);
+    assert.deepEqual(impJson.allowDomains, ["app.example.com"]);
+
+    const mcpList = await handleMcpMessage(
+      { jsonrpc: "2.0", id: 11, method: "tools/call", params: { name: "hivra_qa_cookies", arguments: { action: "list" } } },
+      { cliDir, homeDir },
+    );
+    const mcpListBody = JSON.parse(mcpList.result.content[0].text);
+    assert.equal(mcpListBody.ok, true);
+    assert.equal(mcpListBody.profiles.length, 1);
+    assert.equal(mcpListBody.profiles[0].profile, "url-alias");
+    assert.equal(JSON.stringify(mcpListBody).includes("top_secret_val_999"), false);
+
+    // 3. hivra qa run --checkpoint writes a [VERIFIED] checkpoint with receipt digest into isolated local memory
+    const planFile = path.join(tmpDir, "qa-checkpoint.json");
+    writeFileSync(
+      planFile,
+      JSON.stringify({
+        version: 1,
+        title: "checkpoint-smoke",
+        environment: { env: "local" },
+        scenarios: [
+          {
+            id: "cli-ok",
+            driver: "cli_daemon",
+            steps: [{ action: "run", command: "node -e \"console.log(JSON.stringify({ ready: true }))\"" }],
+            assert: { exitCode: 0, jsonPathEquals: { ready: true } },
+          },
+        ],
+      }),
+      "utf8",
+    );
+    let qaOut = "";
+    const qaCode = await runCli(["qa", "run", planFile, "--cwd", tmpDir, "--checkpoint", "--json"], {
+      cliDir,
+      homeDir,
+      stdout: { write: (s) => { qaOut += String(s); } },
+      stderr: { write: () => {} },
+    });
+    assert.equal(qaCode, 0);
+    const qaJson = JSON.parse(qaOut);
+    assert.equal(qaJson.ok, true);
+    assert.ok(qaJson.checkpoint?.path);
+    const cpContent = readFileSync(qaJson.checkpoint.path, "utf8");
+    assert.match(cpContent, /\[VERIFIED\]/);
+    assert.ok(cpContent.includes(qaJson.receipt.integrity.digest));
+
+    // 4. hivra_guide MCP tool reflects memory, qa cookie profiles, browser, routing, and accurate hivra_memory_* names
+    const guideRes = await handleMcpMessage(
+      { jsonrpc: "2.0", id: 12, method: "tools/call", params: { name: "hivra_guide", arguments: {} } },
+      { cliDir, homeDir },
+    );
+    const guide = JSON.parse(guideRes.result.content[0].text);
+    assert.equal(guide.memory.localEnabled, true);
+    assert.equal(guide.memory.checkpointCount >= 1, true);
+    assert.equal(guide.qa.cookieProfileCount, 1);
+    assert.ok(guide.browser);
+    assert.ok(Array.isArray(guide.routing.deferToUserPreferenceFor));
+    assert.match(guide.whenToUseWhat.sharedMemory, /hivra_memory_brief/);
+    assert.match(guide.whenToUseWhat.qaHarness, /hivra_qa_run/);
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
   }
 });
