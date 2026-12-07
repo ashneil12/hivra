@@ -617,4 +617,5 @@ export const LOCAL_MIGRATIONS: readonly LocalMigrationEntry[] = [
   { version: "20261204203000", name: "mcp_oauth_clients_and_codes" },
   { version: "20261204220000", name: "wave2_ops_safety_and_fleet" },
   { version: "20261205030000", name: "provider_release_admission_union_2026_12_03_2" },
+  { version: "20261207001500", name: "provider_release_admission_2026_12_07_1" },
 ];
