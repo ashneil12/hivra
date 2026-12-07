@@ -33,10 +33,14 @@ export function normalizePermissionTier(tier) {
   return normalized;
 }
 
-export function resolveAgentPolicyPath({ homeDir = os.homedir(), env = process.env } = {}) {
-  const xdgConfig = typeof env?.XDG_CONFIG_HOME === "string" && env.XDG_CONFIG_HOME.trim()
-    ? env.XDG_CONFIG_HOME.trim()
-    : path.join(homeDir, ".config");
+export function resolveAgentPolicyPath({ homeDir, env = process.env } = {}) {
+  const explicitHome = typeof homeDir === "string" && homeDir.trim() ? homeDir.trim() : null;
+  const effectiveHome = explicitHome || os.homedir();
+  const useAmbientXdg = !(explicitHome && explicitHome !== os.homedir() && env === process.env);
+  const xdgConfig =
+    useAmbientXdg && typeof env?.XDG_CONFIG_HOME === "string" && env.XDG_CONFIG_HOME.trim()
+      ? env.XDG_CONFIG_HOME.trim()
+      : path.join(effectiveHome, ".config");
   return path.join(xdgConfig, "hivra", "agent-policy.json");
 }
 

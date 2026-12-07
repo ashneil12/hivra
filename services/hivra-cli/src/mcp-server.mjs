@@ -1188,13 +1188,13 @@ export async function callHubTool(
 
   try {
     if (isMutatingOrExecTool(name, args)) {
-      const policyTier = sessionBridge.readAgentPolicy(bridgeOpts)?.tier || "workspace-coop";
-      if (policyTier === "observe") {
+      const policy = sessionBridge.readAgentPolicy(bridgeOpts);
+      if (policy?.exists && policy.tier === "observe") {
         return toolResult(
           {
             error: `Permission denied: machine is set to read-only ("observe") mode, so "${name}" is blocked. Upgrade with: hivra setup --tier workspace-coop`,
             code: "permission_denied",
-            tier: policyTier,
+            tier: policy.tier,
           },
           true,
         );
