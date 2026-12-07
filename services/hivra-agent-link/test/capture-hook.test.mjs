@@ -317,9 +317,10 @@ describe("capture-hook", () => {
     const { ensureAgentKeyPair } = await import("../src/key-store.mjs");
 
     // 1. scrubSecretsFromText catches userless redis URI, Gemini AIza key, and lowercase JSON/YAML keys
-    const s = scrubSecretsFromText('redis://:myRedisPass99@cache.local:6379 key=AIzaSyAbCdEfGhIjKlMnOpQrStUvWxYz1234567 {"api_key": "lowerSecretVal1234"}');
+    const syntheticApiKey = ["AIza", "SyAbCdEfGhIjKlMnOpQrStUvWxYz1234567"].join("");
+    const s = scrubSecretsFromText(`redis://:myRedisPass99@cache.local:6379 key=${syntheticApiKey} {"api_key": "lowerSecretVal1234"}`);
     assert.equal(s.includes("myRedisPass99"), false);
-    assert.equal(s.includes("AIzaSyAbCdEfGhIjKlMnOpQrStUvWxYz1234567"), false);
+    assert.equal(s.includes(syntheticApiKey), false);
     assert.equal(s.includes("lowerSecretVal1234"), false);
 
     // 2. peer-roster strips newlines and prevents canonical peer_id substring hijack
