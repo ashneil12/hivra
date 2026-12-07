@@ -102,6 +102,7 @@ test("the page is short: hero, agents, four steps, pricing, questions and one cl
   expect(headings).toEqual([
     "Your agent needs a real machine. It doesn't need yours.",
     "Pick your agent. We give it a computer.",
+    "One toolbox for every agent you run. Local first, cloud when you need it.",
     "From sign-up to a working agent, without managing a server.",
     "Your agent's computer. Your choice of where it runs.",
     "Frequently asked questions",

@@ -12,6 +12,7 @@ import {
   SEPARATE,
   STEPS,
   STICKY,
+  TOOLBOX,
   homepageFaq,
   publicLaunchHref,
 } from "../content";
@@ -41,7 +42,7 @@ function strings(value: unknown): string[] {
 const isLink = (text: string) => text.startsWith("/") || text.startsWith("#") || text.startsWith("https://");
 const isBarePrice = (text: string) => /^\$\d+\.\d{2}$/.test(text);
 
-const VISIBLE_COPY = [HERO, SEPARATE, AGENTS_STAT, AGENTS_SECTION, HOME_AGENTS, COMPUTERS, STEPS, PRICING, HOMEPAGE_FAQ, FAQ_TITLE, CLOSING, STICKY]
+const VISIBLE_COPY = [HERO, SEPARATE, AGENTS_STAT, AGENTS_SECTION, HOME_AGENTS, TOOLBOX, COMPUTERS, STEPS, PRICING, HOMEPAGE_FAQ, FAQ_TITLE, CLOSING, STICKY]
   .flatMap(strings)
   .filter(text => !isLink(text) && !isBarePrice(text));
 

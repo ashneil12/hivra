@@ -531,6 +531,92 @@
 }
 .home [data-home-motion="off"] *, .home [data-home-motion="off"] *::before, .home [data-home-motion="off"] *::after { animation: none !important; transition-duration: 0s !important; }
 
+/* ------------------------------------------------------------ toolbox -- */
+
+.toolbox {
+  max-width: var(--max);
+  margin: 0 auto;
+  padding: clamp(56px, 8vw, 108px) var(--gutter);
+}
+.toolboxGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+.toolboxCard {
+  display: flex;
+  flex-direction: column;
+  padding: 24px 22px;
+  border: 1px solid var(--hg-stroke);
+  border-radius: var(--hg-radius-lg);
+  background: var(--hg-glass);
+  box-shadow: var(--hg-glass-edge);
+  transition: border-color var(--hg-medium) var(--hg-ease), box-shadow var(--hg-medium) var(--hg-ease);
+}
+.toolboxCard:hover {
+  border-color: var(--hg-stroke-strong);
+  box-shadow: var(--hg-glass-edge), var(--hg-shadow-md);
+}
+.toolboxTop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.toolboxTag {
+  font: 600 11px/1.4 var(--sans);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+.toolboxCmd {
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--hg-fill-1);
+  font: 400 12px/1.5 var(--mono);
+  color: var(--text);
+}
+.toolboxCard h3 {
+  margin: 0 0 10px;
+  font: 600 20px/1.2 var(--font-display);
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+.toolboxCard p {
+  margin: 0;
+  font-size: 14.5px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+.toolboxBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px 24px;
+  margin-top: 24px;
+  padding: 16px 20px;
+  border: 1px solid var(--hg-stroke);
+  border-radius: var(--hg-radius-lg);
+  background: var(--hg-fill-1);
+}
+.toolboxInstall {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font: 400 13.5px/1.5 var(--mono);
+  color: var(--text);
+}
+.toolboxLinks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 24px;
+}
+
 /* ------------------------------------------------------------ tablet -- */
 
 @media (max-width: 999px) {
@@ -539,6 +625,7 @@
   .scene { min-height: 0; max-width: 620px; width: 100%; margin: 20px auto 10px; }
   .separateGrid { grid-template-columns: 1fr; }
   .cardGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .toolboxGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cardGrid > :nth-child(n) { grid-column: auto; }
   .faq { grid-template-columns: 1fr; }
   .stepList, .priceGrid { grid-template-columns: 1fr; }
@@ -560,6 +647,7 @@
   .winSpec > span { white-space: nowrap; }
   .flowLaptop, .flowAnywhere { font-size: 12px; padding: 9px 14px; }
   .cardGrid { grid-template-columns: 1fr; }
+  .toolboxGrid { grid-template-columns: 1fr; }
   .card { min-height: 0; }
   .priceGrid { grid-template-columns: 1fr; }
   .priceCard { padding: 26px 22px; }
