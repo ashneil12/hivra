@@ -53,6 +53,7 @@ import {
   readAgentPolicy,
 } from "./session-bridge.mjs";
 import { detectTailnetStatus } from "./tailnet.mjs";
+import { bootstrapHostNode } from "./host-bootstrap.mjs";
 import { HubClient } from "./hub-client.mjs";
 import { collectLocalCapabilities, discoverLanHosts } from "./lan-discovery.mjs";
 import { planPowerPolicy } from "./power-policy.mjs";
@@ -76,7 +77,7 @@ export const MCP_INSTRUCTIONS = [
   "- On-demand cloud sandboxes (isolated Linux containers for tests/builds/subagents): hivra_launch_computer, hivra_exec_on_computer, hivra_computer_lifecycle.",
   "- Local Desktop Computer Use (macOS, Windows, and Linux — pruned @eN accessibility tree, window screenshots, background actions, batched JS runner, with built-in OS-auth & password-manager safety blocks): hivra_cua_setup, hivra_cua_windows, hivra_cua_see, hivra_cua_action, hivra_cua_run (CLI: hivra cua setup|windows|see|action|run).",
   "- Tamper-Evident Multi-Surface QA Harness & Isolated Browsers (real CLI/HTTP/browser/desktop runs, domain-scoped cookie profiles, SHA-256/HMAC receipts, automatic [VERIFIED] checkpointing): hivra_qa_run, hivra_qa_verify_receipt, hivra_qa_cookies, hivra_browser_run (CLI: hivra qa init|run|verify|cookies, hivra browser status|goto|screenshot). Respect Aside for personal signed-in local browsing and coexist with existing memory systems.",
-  "- Paired home / GPU laptops: hivra_list_hosts, hivra_exec_on_host, hivra_start_host_job, hivra_host_jobs, hivra_read_host_file, hivra_write_host_file.",
+  "- Paired home / GPU laptops (Drawer Laptop -> Private AI Cluster): `hivra discover` / `hivra_discover_lan_hosts`, `hivra_pair_lan_host`, `hivra_bootstrap_host` (one-call remote setup: Docker Agent Subnet, Workspace Jail, monotonic safety policy, GPU/Ollama Fleet registration, and sandbox smoke verification), `hivra_list_hosts`, `hivra_exec_on_host`, `hivra_start_host_job`, `hivra_host_jobs`, `hivra_read_host_file`, `hivra_write_host_file`.",
   "- Fleet OS (synced repos, private preview links, pooled models, encrypted secrets, workload dispatch): hivra_manage_project_sync, hivra_manage_preview_links, hivra_fleet_models, hivra_manage_fleet_secrets, hivra_dispatch_fleet_task.",
   "",
   "Rules for working with the user:",
@@ -373,12 +374,38 @@ export const MCP_TOOLS = [
         agentIsolationMode: { type: "string", enum: ["host", "docker-subnet"] },
         agentSubnetCidr: { type: "string", description: "RFC1918 /24 subnet CIDR (e.g. 10.240.42.0/24)." },
         agentEgressPolicy: { type: "string", enum: ["internet-no-lan", "offline", "lan-allowed"] },
-        workspaceRoot: { type: "string", description: "Optional workspace jail directory path (empty string clears)." },
+        workspaceRoot: { type: "string", description: "Optional isolated workspace jail directory path (typically ~/.hivra/workspaces)." },
         maxAgentCpu: { type: "number" },
         maxAgentMemoryGb: { type: "number" },
         machineRole: { type: "string", enum: ["general", "main-hub", "cloud-overflow", "sync-peer", "jump-point", "nas-storage"] },
         roleTags: { type: "array", items: { type: "string" } },
         nasMountPoint: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_bootstrap_host",
+    description:
+      "Remotely configure a freshly enabled spare laptop (optionally pairing by LAN address + pairingCode first): probes GPU/Docker/Ollama/services, creates a non-colliding Docker Agent Subnet + ~/.hivra/workspaces jail, applies hardened monotonic host policy, registers local Ollama/vLLM models in the Fleet Model Gateway for $0 local AI, and verifies isolated execution.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        host: { type: "string", description: "Already-paired host name, nodeId, or UUID." },
+        address: { type: "string", description: "Optional LAN IPv4 address from hivra_discover_lan_hosts to pair before bootstrapping." },
+        pairingCode: { type: "string", description: "Optional single-use LAN pairing code shown on the spare laptop." },
+        port: { type: "number", description: "Optional host daemon TCP port (default 41235)." },
+        name: { type: "string", description: "Optional friendly display name when pairing." },
+        isolationMode: { type: "string", enum: ["docker-subnet", "host"], description: "Target isolation mode (default docker-subnet when Docker is running)." },
+        egressPolicy: { type: "string", enum: ["internet-no-lan", "offline"], description: "Docker agent subnet egress policy (default internet-no-lan)." },
+        workspaceRoot: { type: "string", description: "Optional isolated .hivra/workspaces jail path (defaults to <remoteHome>/.hivra/workspaces)." },
+        machineRole: { type: "string", enum: ["general", "main-hub", "cloud-overflow", "sync-peer", "jump-point", "nas-storage"], description: "Fleet role tag (default cloud-overflow)." },
+        roleTags: { type: "array", items: { type: "string" }, description: "Extra role tags (auto-merges gpu/ollama/docker when detected)." },
+        maxAgentCpu: { type: "number", description: "Optional lower CPU limit (0.5-64; monotonic cli_token only allows tightening)." },
+        maxAgentMemoryGb: { type: "number", description: "Optional lower memory limit in GB (0.5-256; monotonic cli_token only allows tightening)." },
+        registerLocalModels: { type: "boolean", description: "Auto-register detected Ollama/vLLM models into Fleet Model Gateway (default true)." },
+        verify: { type: "boolean", description: "Run post-hardening smoke command inside the isolated environment (default true)." },
+        dryRun: { type: "boolean", description: "Probe and compute the bootstrap plan without mutating the spare laptop." },
       },
       additionalProperties: false,
     },
@@ -1368,6 +1395,56 @@ export async function callHubTool(
         }
         const updated = await client.updateHostSettings(target.id, patch);
         return toolResult(updated);
+      }
+
+      case "hivra_bootstrap_host": {
+        let hostRef = typeof args?.host === "string" ? args.host.trim() : "";
+        const hasPairFields = Boolean(
+          (typeof args?.address === "string" && args.address.trim()) ||
+            (typeof args?.pairingCode === "string" && args.pairingCode.trim()),
+        );
+        if (hostRef && hasPairFields) {
+          return toolResult({ error: "Provide either `host` OR `address` + `pairingCode`, not both." }, true);
+        }
+        let pairedInfo = null;
+        if (!hostRef && typeof args?.address === "string" && args.address.trim() && typeof args?.pairingCode === "string" && args.pairingCode.trim()) {
+          const paired = await client.pairLanHost({
+            address: args.address.trim(),
+            port: Number(args?.port || 41235),
+            pairingCode: args.pairingCode.trim(),
+            ...(typeof args?.name === "string" && args.name.trim() ? { name: args.name.trim() } : {}),
+          });
+          hostRef = paired?.host?.id || paired?.nodeId || "";
+          pairedInfo = {
+            nodeId: paired?.nodeId || null,
+            name: paired?.name || null,
+            hostId: paired?.host?.id || null,
+          };
+        }
+        if (!hostRef) {
+          return toolResult({ error: "Provide `host` (name/nodeId/UUID) OR `address` + `pairingCode`." }, true);
+        }
+        const report = await bootstrapHostNode({
+          client,
+          host: hostRef,
+          ...(typeof args?.egressPolicy === "string" ? { egressPolicy: args.egressPolicy } : {}),
+          ...(typeof args?.isolationMode === "string" ? { isolationMode: args.isolationMode } : {}),
+          ...(typeof args?.workspaceRoot === "string" ? { workspaceRoot: args.workspaceRoot } : {}),
+          ...(typeof args?.machineRole === "string" ? { machineRole: args.machineRole } : {}),
+          ...(Array.isArray(args?.roleTags) ? { roleTags: args.roleTags.map(String) } : {}),
+          ...(args?.maxAgentCpu !== undefined ? { maxAgentCpu: Number(args.maxAgentCpu) } : {}),
+          ...(args?.maxAgentMemoryGb !== undefined ? { maxAgentMemoryGb: Number(args.maxAgentMemoryGb) } : {}),
+          registerLocalModels: args?.registerLocalModels !== false,
+          verify: args?.verify !== false,
+          dryRun: Boolean(args?.dryRun),
+        });
+        return toolResult(
+          {
+            ...(pairedInfo ? { paired: pairedInfo } : {}),
+            ...report,
+          },
+          Boolean(report.verification && !report.verification.skipped && !report.verification.passed),
+        );
       }
 
       case "hivra_doctor": {

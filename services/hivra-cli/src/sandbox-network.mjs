@@ -45,7 +45,27 @@ export function isPrivateSubnetCidr24(cidr) {
   return a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31);
 }
 
-export function subnetCollidesWithAddresses(cidr, addresses = []) {
+export function cidrRangesOverlap(cidrA, cidrB) {
+  const parse = (raw) => {
+    const s = String(raw || "").trim();
+    const slash = s.indexOf("/");
+    if (slash === -1) return null;
+    const octets = parseIpv4Octets(s.slice(0, slash));
+    const prefix = Number.parseInt(s.slice(slash + 1), 10);
+    if (!octets || !Number.isInteger(prefix) || prefix < 0 || prefix > 32) return null;
+    const ipInt = (((octets[0] << 24) >>> 0) | (octets[1] << 16) | (octets[2] << 8) | octets[3]) >>> 0;
+    const mask = prefix === 0 ? 0 : ((0xffffffff << (32 - prefix)) >>> 0);
+    const start = (ipInt & mask) >>> 0;
+    const end = (start | (~mask >>> 0)) >>> 0;
+    return { start, end };
+  };
+  const a = parse(cidrA);
+  const b = parse(cidrB);
+  if (!a || !b) return false;
+  return a.start <= b.end && b.start <= a.end;
+}
+
+export function subnetCollidesWithAddresses(cidr, addresses = [], existingSubnets = []) {
   if (!isPrivateSubnetCidr24(cidr)) return true;
   const [a, b, c] = parseIpv4Octets(cidr.split("/")[0]);
   for (const addr of addresses) {
@@ -54,13 +74,18 @@ export function subnetCollidesWithAddresses(cidr, addresses = []) {
       return true;
     }
   }
+  for (const existingCidr of existingSubnets) {
+    if (cidrRangesOverlap(cidr, existingCidr)) {
+      return true;
+    }
+  }
   return false;
 }
 
-export function pickNonCollidingSubnet(lanAddresses = listLanIpv4Addresses()) {
+export function pickNonCollidingSubnet(lanAddresses = listLanIpv4Addresses(), existingSubnets = []) {
   for (let third = 42; third < 250; third += 1) {
     const candidate = `10.240.${third}.0/24`;
-    if (!subnetCollidesWithAddresses(candidate, lanAddresses)) {
+    if (!subnetCollidesWithAddresses(candidate, lanAddresses, existingSubnets)) {
       return candidate;
     }
   }
@@ -199,10 +224,75 @@ export function inspectAgentSubnet({
   }
 }
 
+export function inspectDockerNetworkSubnets({
+  excludeNetwork = DEFAULT_AGENT_NETWORK_NAME,
+  execImpl = execFileSync,
+} = {}) {
+  try {
+    const rawIds = execImpl("docker", ["network", "ls", "--format", "{{.Name}}"], {
+      encoding: "utf8",
+      timeout: 3_000,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const names = String(rawIds || "")
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter((name) => name && name !== excludeNetwork);
+    if (names.length === 0) return [];
+    const inspected = execImpl(
+      "docker",
+      ["network", "inspect", "--format", "{{json .IPAM.Config}}", ...names],
+      { encoding: "utf8", timeout: 4_000, stdio: ["ignore", "pipe", "pipe"] },
+    );
+    const subnets = [];
+    for (const line of String(inspected || "").split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      try {
+        const cfgs = JSON.parse(trimmed);
+        if (Array.isArray(cfgs)) {
+          for (const cfg of cfgs) {
+            if (typeof cfg?.Subnet === "string" && cfg.Subnet.trim()) {
+              subnets.push(cfg.Subnet.trim());
+            }
+          }
+        }
+      } catch {}
+    }
+    return subnets;
+  } catch {
+    return [];
+  }
+}
+
 export function applyAgentSubnet(options = {}, { execImpl = execFileSync } = {}) {
   const plan = planAgentSubnet(options);
-  const existing = inspectAgentSubnet({ networkName: plan.networkName, execImpl });
+  let existing = inspectAgentSubnet({ networkName: plan.networkName, execImpl });
   const results = [];
+  const wantInternal = plan.egressPolicy === "offline";
+  const needsRecreate =
+    Boolean(existing.exists) &&
+    (Boolean(existing.internal) !== wantInternal ||
+      (existing.subnet && plan.subnetCidr && existing.subnet !== plan.subnetCidr));
+
+  if (needsRecreate) {
+    try {
+      execImpl("docker", ["network", "rm", plan.networkName], {
+        encoding: "utf8",
+        timeout: 10_000,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      results.push({ command: ["docker", "network", "rm", plan.networkName], status: "removed_mismatched" });
+      existing = { ...existing, exists: false };
+    } catch (error) {
+      results.push({
+        command: ["docker", "network", "rm", plan.networkName],
+        status: "failed",
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return { ok: false, plan, results };
+    }
+  }
 
   for (const cmd of plan.commands) {
     if (cmd[0] === "docker" && cmd[1] === "network" && cmd[2] === "create" && existing.exists) {
@@ -245,7 +335,7 @@ export function applyAgentSubnet(options = {}, { execImpl = execFileSync } = {})
   };
 }
 
-function expandLeadingTilde(rawPath) {
+export function expandLeadingTilde(rawPath) {
   const value = String(rawPath || "").trim();
   if (value === "~") return os.homedir();
   if (value.startsWith("~/") || value.startsWith("~\\")) {

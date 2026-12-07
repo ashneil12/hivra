@@ -7,6 +7,11 @@ import { hasCliScope, isDirectCliTokenRequest, resolveHubUserId } from "@/lib/in
 
 import { apiError, apiSuccess } from "@/lib/api-response";
 import {
+  LanHostConcurrencyError,
+  LanHostPolicyViolationError,
+  isSafeAgentWorkspaceJail,
+} from "@/lib/infrastructure/lan-host-policy";
+import {
   LanHostSettingsPatchSchema,
   deleteLanHostNode,
   updateLanHostSettings,
@@ -93,9 +98,7 @@ export async function PATCH(
         p.lanDiscoverable === true ||
         p.agentIsolationMode === "host" ||
         p.agentEgressPolicy === "lan-allowed" ||
-        p.workspaceRoot !== undefined ||
-        p.maxAgentCpu !== undefined ||
-        p.maxAgentMemoryGb !== undefined ||
+        (p.workspaceRoot !== undefined && !isSafeAgentWorkspaceJail(p.workspaceRoot)) ||
         p.nasMountPoint !== undefined;
       if (weakensSecurity) {
         return noStore(
@@ -107,10 +110,18 @@ export async function PATCH(
       }
     }
 
-    const updated = await updateLanHostSettings(userId, id, validated.data);
+    const updated = await updateLanHostSettings(userId, id, validated.data, {
+      enforceCliHardeningOnly: resolved?.authMethod === "cli_token",
+    });
     if (!updated) return noStore(apiError("Host node not found.", 404));
     return noStore(apiSuccess({ host: updated }));
   } catch (error) {
+    if (error instanceof LanHostPolicyViolationError) {
+      return noStore(apiError(error.message, 403));
+    }
+    if (error instanceof LanHostConcurrencyError) {
+      return noStore(apiError(error.message, 409));
+    }
     const message = error instanceof Error ? error.message : "Failed to update host settings.";
     return noStore(apiError(message, 500));
   }

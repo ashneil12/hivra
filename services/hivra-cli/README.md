@@ -29,10 +29,11 @@ hivra move local
 hivra mesh status
 hivra mesh start | stop | restart
 
-# 5. Cloud sandboxes & spare-laptop Host Mode
+# 5. Cloud sandboxes & spare-laptop Host Mode (2-command onboarding + remote bootstrap)
 hivra computers launch --name subagent-1 --cpu 2 --ram 4
 hivra exec --computer subagent-1 "uname -a"
-hivra host enable --lid-closed --isolation docker-subnet --egress internet-no-lan --workspace ~/agent-work
+hivra host up --lid-closed --bg                         # spare laptop: enable Host Mode
+hivra host bootstrap <spare-laptop-name>                 # main laptop: isolate, jail, register AI models & verify
 
 # 6. Cleanly remove local agent wiring
 hivra uninstall --keep-auth

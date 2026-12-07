@@ -654,8 +654,9 @@ describe("/api/cli/* routes", () => {
   });
 
   it("blocks cli_token from self-unpausing agents or weakening isolation on PATCH /api/infrastructure/lan-hosts/[id]", async () => {
+    const { LanHostConcurrencyError, LanHostPolicyViolationError } = jest.requireActual("@/lib/infrastructure/lan-host-policy");
     const hostId = "00000000-0000-4000-8000-000000000091";
-    const weakeningPayloads = [
+    const statelessWeakeningPayloads = [
       { allowAgents: true },
       { allowRemoteCommands: true },
       { allowScreenStream: true },
@@ -663,10 +664,8 @@ describe("/api/cli/* routes", () => {
       { agentIsolationMode: "host" },
       { agentEgressPolicy: "lan-allowed" },
       { workspaceRoot: "/etc" },
-      { maxAgentCpu: 8 },
-      { maxAgentMemoryGb: 16 },
     ];
-    for (const payload of weakeningPayloads) {
+    for (const payload of statelessWeakeningPayloads) {
       mockResolveHubUserId.mockResolvedValueOnce({
         userId: "user_1",
         authMethod: "cli_token",
@@ -682,6 +681,56 @@ describe("/api/cli/* routes", () => {
       );
       expect(res.status).toBe(403);
     }
+
+    for (const statefulWeakening of [{ maxAgentCpu: 8 }, { maxAgentMemoryGb: 16 }]) {
+      mockResolveHubUserId.mockResolvedValueOnce({
+        userId: "user_1",
+        authMethod: "cli_token",
+        scopes: ["hosts:write"],
+      });
+      mockUpdateLanHostSettings.mockRejectedValueOnce(new LanHostPolicyViolationError("Cannot raise host cap."));
+      const res = await patchLanHost(
+        new NextRequest(`https://hivra.cloud/api/infrastructure/lan-hosts/${hostId}`, {
+          method: "PATCH",
+          headers: { "content-type": "application/json", authorization: "Bearer hvu_agent_key" },
+          body: JSON.stringify(statefulWeakening),
+        }),
+        { params: Promise.resolve({ id: hostId }) },
+      );
+      expect(res.status).toBe(403);
+    }
+
+    mockResolveHubUserId.mockResolvedValueOnce({
+      userId: "user_1",
+      authMethod: "cli_token",
+      scopes: ["hosts:write"],
+    });
+    mockUpdateLanHostSettings.mockRejectedValueOnce(new LanHostConcurrencyError());
+    const conflictRes = await patchLanHost(
+      new NextRequest(`https://hivra.cloud/api/infrastructure/lan-hosts/${hostId}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json", authorization: "Bearer hvu_agent_key" },
+        body: JSON.stringify({ agentIsolationMode: "docker-subnet" }),
+      }),
+      { params: Promise.resolve({ id: hostId }) },
+    );
+    expect(conflictRes.status).toBe(409);
+
+    mockResolveHubUserId.mockResolvedValueOnce({
+      userId: "user_1",
+      authMethod: "cli_token",
+      scopes: ["hosts:write"],
+    });
+    mockUpdateLanHostSettings.mockResolvedValueOnce({ id: hostId, settings: { maxAgentCpu: 4 } });
+    const tightenHighCapRes = await patchLanHost(
+      new NextRequest(`https://hivra.cloud/api/infrastructure/lan-hosts/${hostId}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json", authorization: "Bearer hvu_agent_key" },
+        body: JSON.stringify({ maxAgentCpu: 4 }),
+      }),
+      { params: Promise.resolve({ id: hostId }) },
+    );
+    expect(tightenHighCapRes.status).toBe(200);
 
     // Tightening policy (pausing agents) is still allowed for cli_token
     mockResolveHubUserId.mockResolvedValueOnce({
@@ -699,6 +748,50 @@ describe("/api/cli/* routes", () => {
       { params: Promise.resolve({ id: hostId }) },
     );
     expect(pauseRes.status).toBe(200);
+
+    for (const hardeningPayload of [
+      {
+        agentIsolationMode: "docker-subnet",
+        agentEgressPolicy: "internet-no-lan",
+        workspaceRoot: "/home/spare/.hivra/workspaces",
+        maxAgentCpu: 2,
+        maxAgentMemoryGb: 4,
+      },
+      { workspaceRoot: "~/.hivra/workspaces", maxAgentCpu: 1, maxAgentMemoryGb: 2 },
+    ]) {
+      mockResolveHubUserId.mockResolvedValueOnce({
+        userId: "user_1",
+        authMethod: "cli_token",
+        scopes: ["hosts:write"],
+      });
+      mockUpdateLanHostSettings.mockResolvedValueOnce({ id: hostId, settings: hardeningPayload });
+      const hardenRes = await patchLanHost(
+        new NextRequest(`https://hivra.cloud/api/infrastructure/lan-hosts/${hostId}`, {
+          method: "PATCH",
+          headers: { "content-type": "application/json", authorization: "Bearer hvu_agent_key" },
+          body: JSON.stringify(hardeningPayload),
+        }),
+        { params: Promise.resolve({ id: hostId }) },
+      );
+      expect(hardenRes.status).toBe(200);
+    }
+
+    for (const badWorkspace of ["", "/Users/example", "/Users/example/../etc", "/home/spare/.ssh"]) {
+      mockResolveHubUserId.mockResolvedValueOnce({
+        userId: "user_1",
+        authMethod: "cli_token",
+        scopes: ["hosts:write"],
+      });
+      const badRes = await patchLanHost(
+        new NextRequest(`https://hivra.cloud/api/infrastructure/lan-hosts/${hostId}`, {
+          method: "PATCH",
+          headers: { "content-type": "application/json", authorization: "Bearer hvu_agent_key" },
+          body: JSON.stringify({ workspaceRoot: badWorkspace }),
+        }),
+        { params: Promise.resolve({ id: hostId }) },
+      );
+      expect(badRes.status).toBe(403);
+    }
 
     // Dashboard session CAN resume agents
     mockResolveHubUserId.mockResolvedValueOnce({ userId: "user_1", authMethod: "session" });

@@ -6,6 +6,25 @@ import { z } from "zod";
 
 import { isLocalAuthMode } from "@/lib/self-host/config";
 import { supabaseAdmin } from "@/lib/supabase";
+import {
+  assertCliTokenMonotonicHardening,
+  DEFAULT_LAN_HOST_SETTINGS,
+  FAIL_CLOSED_LAN_HOST_SETTINGS,
+  LanHostConcurrencyError,
+  LanHostSettingsPatchSchema,
+  LanHostSettingsSchema,
+  type LanHostSettings,
+  parseStoredLanHostSettings,
+} from "./lan-host-policy";
+
+export {
+  DEFAULT_LAN_HOST_SETTINGS,
+  FAIL_CLOSED_LAN_HOST_SETTINGS,
+  LanHostSettingsPatchSchema,
+  LanHostSettingsSchema,
+  type LanHostSettings,
+  parseStoredLanHostSettings,
+};
 
 const HIVRA_LAN_PROTOCOL = "hivra-lan-v1";
 const HIVRA_MULTICAST_ADDR = "224.0.0.251";
@@ -49,107 +68,6 @@ export const LanHostCapabilitiesSchema = z
       availGb: z.number().min(0).max(1_000_000),
     })).max(16).optional(),
   });
-
-const RFC1918_SUBNET_24_REGEX = /^(?:10\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)|192\.168\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)|172\.(?:1[6-9]|2\d|3[0-1])\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d))\.0\/24$/;
-
-const LanHostSettingsFields = {
-  lidClosedAwake: z.boolean(),
-  allowRemoteCommands: z.boolean(),
-  allowScreenStream: z.boolean(),
-  allowAgents: z.boolean(),
-  lanDiscoverable: z.boolean(),
-  agentIsolationMode: z.enum(["host", "docker-subnet"]),
-  agentSubnetCidr: z.string().regex(RFC1918_SUBNET_24_REGEX, "Use an RFC1918 /24 subnet CIDR like 10.240.42.0/24."),
-  agentEgressPolicy: z.enum(["internet-no-lan", "offline", "lan-allowed"]),
-  workspaceRoot: z.string().max(512).refine((v) => !v.includes("\0"), "Workspace path cannot contain NUL."),
-  maxAgentCpu: z.number().min(0.5).max(64),
-  maxAgentMemoryGb: z.number().min(0.5).max(256),
-  machineRole: z.enum(["general", "main-hub", "cloud-overflow", "sync-peer", "jump-point", "nas-storage"]),
-  roleTags: z.array(z.string().trim().min(1).max(32)).max(12),
-  nasMountPoint: z.string().max(512).refine((v) => !v.includes("\0"), "NAS mount path cannot contain NUL."),
-};
-
-export const LanHostSettingsSchema = z
-  .object({
-    lidClosedAwake: LanHostSettingsFields.lidClosedAwake.default(true),
-    allowRemoteCommands: LanHostSettingsFields.allowRemoteCommands.default(true),
-    allowScreenStream: LanHostSettingsFields.allowScreenStream.default(true),
-    allowAgents: LanHostSettingsFields.allowAgents.default(true),
-    lanDiscoverable: LanHostSettingsFields.lanDiscoverable.default(true),
-    agentIsolationMode: LanHostSettingsFields.agentIsolationMode.default("host"),
-    agentSubnetCidr: LanHostSettingsFields.agentSubnetCidr.default("10.240.42.0/24"),
-    agentEgressPolicy: LanHostSettingsFields.agentEgressPolicy.default("internet-no-lan"),
-    workspaceRoot: LanHostSettingsFields.workspaceRoot.default(""),
-    maxAgentCpu: LanHostSettingsFields.maxAgentCpu.default(2),
-    maxAgentMemoryGb: LanHostSettingsFields.maxAgentMemoryGb.default(4),
-    machineRole: LanHostSettingsFields.machineRole.default("general"),
-    roleTags: LanHostSettingsFields.roleTags.default([]),
-    nasMountPoint: LanHostSettingsFields.nasMountPoint.default(""),
-  });
-
-// Built from default-free fields so Zod v4 .partial() never injects default values into omitted keys.
-export const LanHostSettingsPatchSchema = z.object(LanHostSettingsFields).partial();
-
-export type LanHostSettings = z.infer<typeof LanHostSettingsSchema>;
-
-export const DEFAULT_LAN_HOST_SETTINGS: LanHostSettings = {
-  lidClosedAwake: true,
-  allowRemoteCommands: true,
-  allowScreenStream: true,
-  allowAgents: true,
-  lanDiscoverable: true,
-  agentIsolationMode: "host",
-  agentSubnetCidr: "10.240.42.0/24",
-  agentEgressPolicy: "internet-no-lan",
-  workspaceRoot: "",
-  maxAgentCpu: 2,
-  maxAgentMemoryGb: 4,
-  machineRole: "general",
-  roleTags: [],
-  nasMountPoint: "",
-};
-
-export const FAIL_CLOSED_LAN_HOST_SETTINGS: LanHostSettings = {
-  lidClosedAwake: false,
-  allowRemoteCommands: false,
-  allowScreenStream: false,
-  allowAgents: false,
-  lanDiscoverable: false,
-  agentIsolationMode: "docker-subnet",
-  agentSubnetCidr: "10.240.42.0/24",
-  agentEgressPolicy: "offline",
-  workspaceRoot: "",
-  maxAgentCpu: 2,
-  maxAgentMemoryGb: 4,
-  machineRole: "general",
-  roleTags: [],
-  nasMountPoint: "",
-};
-
-export function parseStoredLanHostSettings(raw: unknown): LanHostSettings {
-  if (raw === null || raw === undefined) {
-    return { ...DEFAULT_LAN_HOST_SETTINGS };
-  }
-  if (typeof raw !== "object" || Array.isArray(raw)) {
-    return { ...FAIL_CLOSED_LAN_HOST_SETTINGS };
-  }
-  const direct = LanHostSettingsSchema.safeParse(raw);
-  if (direct.success) {
-    return direct.data;
-  }
-  // Fail closed for corrupted or unrecognized settings payloads while salvaging valid fields.
-  const record = raw as Record<string, unknown>;
-  const salvaged: Record<string, unknown> = { ...FAIL_CLOSED_LAN_HOST_SETTINGS };
-  for (const [key, schema] of Object.entries(LanHostSettingsFields)) {
-    if (Object.prototype.hasOwnProperty.call(record, key)) {
-      const fieldResult = schema.safeParse(record[key]);
-      if (fieldResult.success) {
-        salvaged[key] = fieldResult.data;
-      }
-    }
-  }
-  return salvaged as LanHostSettings;
-}
 
 export const LanHostCommandKindSchema = z.enum([
   "shell",
@@ -829,6 +747,7 @@ export async function updateLanHostSettings(
   userId: string,
   hostId: string,
   patch: z.infer<typeof LanHostSettingsPatchSchema>,
+  options: { enforceCliHardeningOnly?: boolean } = {},
 ): Promise<LanHostNodeSummary | null> {
   if (!supabaseAdmin) throw new Error("Database unavailable.");
 
@@ -844,24 +763,34 @@ export async function updateLanHostSettings(
   if (!existing) return null;
 
   const currentSettings = parseStoredLanHostSettings(existing.settings);
+  if (options.enforceCliHardeningOnly) {
+    assertCliTokenMonotonicHardening(currentSettings, patch);
+  }
   const nextSettings: LanHostSettings = {
     ...currentSettings,
     ...patch,
   };
 
-  const { data: updated, error: updateError } = await supabaseAdmin
+  let updateQuery = supabaseAdmin
     .from("hivra_host_nodes")
     .update({
       settings: nextSettings,
       updated_at: new Date().toISOString(),
     })
     .eq("id", hostId)
-    .eq("user_id", userId)
-    .select("*")
-    .single();
+    .eq("user_id", userId);
 
-  if (updateError || !updated) {
-    throw new Error(`Failed to save host settings: ${updateError?.message ?? "unknown"}`);
+  if (typeof existing.updated_at === "string" && existing.updated_at.length > 0) {
+    updateQuery = updateQuery.eq("updated_at", existing.updated_at);
+  }
+
+  const { data: updated, error: updateError } = await updateQuery.select("*").maybeSingle();
+
+  if (updateError) {
+    throw new Error(`Failed to save host settings: ${updateError.message}`);
+  }
+  if (!updated) {
+    throw new LanHostConcurrencyError();
   }
   return mapRow(updated as Record<string, unknown>);
 }
