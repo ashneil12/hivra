@@ -36,6 +36,8 @@ describe("the local bridge installer", () => {
     expect(script).toContain("Do not run this with sudo");
     expect(script).toContain("cloud.hivra.bridge");
     expect(script).toContain("systemctl --user");
+    expect(script).toContain("systemctl --user import-environment");
+    expect(script).toContain("HYPRLAND_INSTANCE_SIGNATURE");
     expect(script).toContain('shared="$HOME/Hivra"');
     expect(script).toContain("chmod 700");
     // The config is written 0600 and never echoed; the code is never printed.

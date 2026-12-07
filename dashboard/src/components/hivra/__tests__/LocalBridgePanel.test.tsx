@@ -158,4 +158,32 @@ describe("LocalBridgePanel", () => {
     fireEvent.click(screen.getByRole("button", { name: /Copy/ }));
     await waitFor(() => expect(write).toHaveBeenCalledWith(expect.stringContaining("platform=windows")));
   });
+
+  it("never misclassifies macOS Darwin userAgent as Windows", async () => {
+    const { detectClientSetupOs } = await import("@/components/lite-agent/LiteAgentHomeSetupCard");
+    const origPlatform = Object.getOwnPropertyDescriptor(window.navigator, "platform");
+    const origUa = Object.getOwnPropertyDescriptor(window.navigator, "userAgent");
+    Object.defineProperty(window.navigator, "platform", { value: "", configurable: true });
+    Object.defineProperty(window.navigator, "userAgent", { value: "Mozilla/5.0 (darwin) AppleWebKit/537.36", configurable: true });
+    try {
+      expect(detectClientSetupOs()).toBe("unix");
+    } finally {
+      if (origPlatform) Object.defineProperty(window.navigator, "platform", origPlatform);
+      if (origUa) Object.defineProperty(window.navigator, "userAgent", origUa);
+    }
+  });
+
+  it("auto-selects Windows PowerShell setup command when opened from a Windows browser", async () => {
+    const origPlatform = Object.getOwnPropertyDescriptor(window.navigator, "platform");
+    Object.defineProperty(window.navigator, "platform", { value: "Win32", configurable: true });
+    try {
+      render(<LocalBridgePanel />);
+      fireEvent.click(await screen.findByRole("button", { name: "New settings for Ash's Mac" }));
+      const region = await screen.findByRole("region", { name: "Set up this computer" });
+      expect(region).toHaveTextContent("platform=windows");
+      expect(region).toHaveTextContent(/PowerShell \(not Administrator\)/i);
+    } finally {
+      if (origPlatform) Object.defineProperty(window.navigator, "platform", origPlatform);
+    }
+  });
 });

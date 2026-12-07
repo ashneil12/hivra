@@ -2464,11 +2464,18 @@ test("host-daemon parseTelemetryMarkersFromStdout extracts structured ::hivra-*:
   });
 });
 
-test("host-daemon screen capture helpers prioritize Wayland grim and enable Windows DPI awareness", async () => {
-  const { buildLinuxScreenCaptureCommands, buildWindowsScreenCaptureScript } = await import("../src/host-daemon.mjs");
+test("host-daemon screen capture helpers prioritize piped Wayland grim and warm DPI-aware Windows worker", async () => {
+  const {
+    buildLinuxScreenCaptureCommands,
+    buildWindowsScreenCaptureScript,
+    buildWindowsWarmScreenWorkerScript,
+    parseWindowsWarmScreenLine,
+  } = await import("../src/host-daemon.mjs");
   const wl = buildLinuxScreenCaptureCommands("/tmp/shot.jpg", { WAYLAND_DISPLAY: "wayland-1" });
   assert.equal(wl[0][0], "grim");
+  assert.equal(wl[0][2], true);
   assert.deepEqual(wl.map((entry) => entry[0]), ["grim", "maim", "import", "scrot"]);
+  assert.equal(wl[3][2], false);
   const x11 = buildLinuxScreenCaptureCommands("/tmp/shot.jpg", { DISPLAY: ":0" });
   assert.deepEqual(x11.map((entry) => entry[0]), ["maim", "import", "scrot", "grim"]);
   const winPs = buildWindowsScreenCaptureScript();
@@ -2476,4 +2483,14 @@ test("host-daemon screen capture helpers prioritize Wayland grim and enable Wind
   assert.match(winPs, /SetProcessDPIAware/);
   assert.match(winPs, /1280/);
   assert.match(winPs, /\$env:HIVRA_SCREEN_OUT/);
+  const warmPs = buildWindowsWarmScreenWorkerScript();
+  assert.match(warmPs, /SetProcessDpiAwarenessContext/);
+  assert.match(warmPs, /MemoryStream/);
+  assert.match(warmPs, /QUIT/);
+  assert.deepEqual(parseWindowsWarmScreenLine("12:abcd"), { ok: true, bytes: 12, imageDataUrl: "data:image/jpeg;base64,abcd" });
+  assert.equal(parseWindowsWarmScreenLine("ERR:desktop locked").ok, false);
+  assert.equal(parseWindowsWarmScreenLine("ERR:desktop locked").fatal, false);
+  assert.equal(parseWindowsWarmScreenLine("12:34:56 warning").ok, false);
+  assert.equal(parseWindowsWarmScreenLine("100abc:abcd").ok, false);
+  assert.equal(parseWindowsWarmScreenLine("badline").ok, false);
 });
