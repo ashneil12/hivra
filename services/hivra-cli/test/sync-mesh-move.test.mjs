@@ -1812,10 +1812,12 @@ test("Mesh preserves durable in_reply_to IDs across reverse-order replies, separ
     "Check your inbox",
   );
   assert.equal(agyWakeWithSession?.bin, "agy");
-  assert.equal(agyWakeWithSession?.args[0], "--resume");
-  assert.equal(agyWakeWithSession?.args[1], "conv-test-12345678");
-  assert.equal(agyWakeWithSession?.args[2], "--print");
-  assert.match(agyWakeWithSession?.args[3] || "", /Check your inbox/);
+  assert.equal(agyWakeWithSession?.args[0], "--settings");
+  assert.match(agyWakeWithSession?.args[1] || "", /mcp\(hivra\/hivra_peer_fetch_artifact\)/);
+  assert.equal(agyWakeWithSession?.args[2], "--resume");
+  assert.equal(agyWakeWithSession?.args[3], "conv-test-12345678");
+  assert.equal(agyWakeWithSession?.args[4], "--print");
+  assert.match(agyWakeWithSession?.args[5] || "", /Check your inbox/);
 
   const agyPeerId = deriveLocalPeerId({
     cwd: "/tmp/SelahBrowser",
@@ -2075,10 +2077,15 @@ test("Smooth cross-agent collaboration: MCP checkin, shared artifact drop + auto
     const wakeCmd = buildPeerWakeCommand(
       { runtime: "antigravity", session_ref: "conv-selah-01", repo_root: repoB },
       sharedRes.delivery.envelope.body,
-      { envelope: sharedRes.delivery.envelope },
+      {
+        envelope: sharedRes.delivery.envelope,
+        resolvedArtifacts: [{ artifact_id: artifactId, name: "eval-notes.md", content: "Buyer coverage: 94%." }],
+      },
     );
-    assert.match(wakeCmd.args[3], new RegExp(artifactId));
-    assert.match(wakeCmd.args[3], /hivra_peer_fetch_artifact/);
+    const wakePromptArg = wakeCmd.args[wakeCmd.args.length - 1];
+    assert.match(wakePromptArg, new RegExp(artifactId));
+    assert.match(wakePromptArg, /hivra_peer_fetch_artifact/);
+    assert.match(wakePromptArg, /Buyer coverage: 94%/);
 
     // 5. Sandboxed Agent B reads inbox + fetches shared artifact via MCP (zero filesystem access to repoA!)
     const inboxB = JSON.parse(
