@@ -532,15 +532,34 @@ export class LocalMeshStore {
         ? input.artifact_id
         : `art_${crypto.randomBytes(8).toString("hex")}`;
     const ttlMs = Math.max(60_000, Math.min(Number(input?.ttl_ms) || DEFAULT_ARTIFACT_TTL_MS, 24 * 3_600_000));
+    const fromPeerId = stripControlChars(input?.from_peer_id || "local", 160);
+    const threadId = input?.thread_id ? stripControlChars(input.thread_id, 120) : undefined;
+    const sha256 = crypto.createHash("sha256").update(cleaned, "utf8").digest("hex");
+
+    const existing = this.artifacts.get(artifactId);
+    if (existing && Date.parse(existing.expires_at) > nowMs) {
+      if (
+        existing.sha256 === sha256 &&
+        existing.from_peer_id === fromPeerId &&
+        (existing.thread_id || undefined) === threadId
+      ) {
+        return existing;
+      }
+      throw Object.assign(
+        new Error(`Artifact ID "${artifactId}" already exists with different content or owner.`),
+        { status: 409, code: "artifact_conflict" },
+      );
+    }
+
     const rec = {
       artifact_id: artifactId,
       name: stripControlChars(input?.name || "snippet.txt", 160) || "snippet.txt",
       kind: stripControlChars(input?.kind || "file", 32) || "file",
       mime: stripControlChars(input?.mime || "text/plain", 80) || "text/plain",
-      from_peer_id: stripControlChars(input?.from_peer_id || "local", 160),
-      ...(input?.thread_id ? { thread_id: stripControlChars(input.thread_id, 120) } : {}),
+      from_peer_id: fromPeerId,
+      ...(threadId ? { thread_id: threadId } : {}),
       size_bytes: byteLen,
-      sha256: crypto.createHash("sha256").update(cleaned, "utf8").digest("hex"),
+      sha256,
       created_at: new Date(nowMs).toISOString(),
       expires_at: new Date(nowMs + ttlMs).toISOString(),
       content: cleaned,
@@ -816,7 +835,7 @@ export class LocalMeshStore {
     return matched;
   }
 
-  ackMessage(messageId, status = "read") {
+  ackMessage(messageId, status = "read", { replyMessageId } = {}) {
     const msg = this.messagesById.get(messageId);
     if (!msg) throw Object.assign(new Error("Message not found"), { status: 404 });
     if (!["read", "replied", "delivered", "answered", "rejected"].includes(status)) {
@@ -831,10 +850,19 @@ export class LocalMeshStore {
       }
     } else if (status === "replied" || status === "answered") {
       if (!msg.read_at) msg.read_at = nowIso;
-      msg.replied_at = nowIso;
-      msg.status = status === "answered" ? "replied" : status;
-    } else {
-      msg.status = status;
+      if (!msg.replied_at) msg.replied_at = nowIso;
+      if (typeof replyMessageId === "string" && replyMessageId.trim()) {
+        const cleanReply = stripControlChars(replyMessageId, 120);
+        msg.replied_by_message_id = cleanReply;
+        if (!Array.isArray(msg.reply_message_ids)) msg.reply_message_ids = [];
+        if (!msg.reply_message_ids.includes(cleanReply)) msg.reply_message_ids.push(cleanReply);
+      }
+      msg.status = "replied";
+    } else if (status === "rejected") {
+      // Never allow a late rejection to overwrite an already-replied message.
+      if (!msg.replied_at && msg.status !== "replied" && msg.status !== "answered") {
+        msg.status = "rejected";
+      }
     }
     this.buildReceipt(msg);
     return msg;
