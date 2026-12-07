@@ -87,6 +87,6 @@ describe("POST /api/workspace-cloud/instances instance limit", () => {
     const response = await POST(createRequest());
 
     expect(response.status).toBe(200);
-    expect(mockProvision).toHaveBeenCalledWith({ userId: "user_ws", name: "Ops agent" });
+    expect(mockProvision).toHaveBeenCalledWith({ userId: "user_ws", name: "Ops agent", instanceLimit: 2 });
   });
 });

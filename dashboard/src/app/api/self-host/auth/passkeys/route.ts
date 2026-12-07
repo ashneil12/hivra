@@ -19,6 +19,7 @@ import {
   validateSpkiPublicKey,
   verifyPasskeyAssertion,
 } from "@/lib/self-host/passkeys";
+import { isSecureCookieRequest } from "@/lib/self-host/request-origin";
 import { readCookieValue, verifyLocalSessionToken } from "@/lib/self-host/session-token";
 import { supabaseAdmin } from "@/lib/supabase";
 
