@@ -13,6 +13,7 @@ import { captureLocalTurnNote, createVerifiedCheckpoint, evaluateSessionAntiDelu
 import { getMemoryBriefSafe, getSharedMemoryLocalStatus, runMemoryCommand } from "./memory-bridge.mjs";
 import { isSecretPath } from "./move-engine.mjs";
 import {
+  DEFAULT_WAKE_MAX_DURATION_MS,
   formatUntrustedPeerEnvelope,
   MAX_HOP_DEPTH,
   resolveMeshSocketPath,
@@ -476,7 +477,7 @@ export async function sendPeerMessage(
   {
     toPeerId,
     body,
-    fromPeerId = deriveLocalPeerId(),
+    fromPeerId,
     location,
     threadId,
     inReplyTo,
@@ -489,9 +490,12 @@ export async function sendPeerMessage(
     memorySlugs = [],
     withGit = true,
     ping = true,
+    silenceTimeoutMs,
+    maxDurationMs,
   },
   { socketPath = resolveMeshSocketPath(), env = process.env, timeoutMs = 4000, brainStateDir, fetchImpl } = {},
 ) {
+  const resolvedFromPeerId = fromPeerId || deriveLocalPeerId({ cwd, env });
   const currentDepth =
     hopDepth !== undefined ? Number(hopDepth) : Number(env?.HIVRA_MESH_DEPTH || 0);
   if (currentDepth > MAX_HOP_DEPTH) {
@@ -500,11 +504,11 @@ export async function sendPeerMessage(
   const built = buildMessageContextAndArtifacts({ cwd, body, files, memorySlugs, withGit, artifacts });
   const bundledArtifacts = await maybeBundleFilesAsArtifacts(files, built.artifacts, {
     cwd,
-    fromPeerId,
+    fromPeerId: resolvedFromPeerId,
     threadId,
     socketPath,
   });
-  const spilled = await maybeSpillOversizedBody(body, bundledArtifacts, { brainStateDir, fetchImpl, fromPeerId });
+  const spilled = await maybeSpillOversizedBody(body, bundledArtifacts, { brainStateDir, fetchImpl, fromPeerId: resolvedFromPeerId });
   const res = await meshHttpRequest({
     socketPath,
     method: "POST",
@@ -513,13 +517,15 @@ export async function sendPeerMessage(
       message_id: crypto.randomUUID(),
       thread_id: threadId || crypto.randomUUID(),
       ...(inReplyTo ? { in_reply_to: inReplyTo } : {}),
-      from_peer_id: fromPeerId,
+      from_peer_id: resolvedFromPeerId,
       to_peer_id: toPeerId,
       ...(location === "local" || location === "cloud" ? { location } : {}),
       kind,
       delivery_mode: ping ? "wake_async" : "inbox",
       ping: Boolean(ping),
       no_ping: !ping,
+      ...(silenceTimeoutMs !== undefined ? { silence_timeout_ms: Number(silenceTimeoutMs) } : {}),
+      ...(maxDurationMs !== undefined ? { max_duration_ms: Number(maxDurationMs) } : {}),
       hop_depth: currentDepth,
       trace_id: traceId || crypto.randomUUID(),
       body: spilled.body,
@@ -541,11 +547,13 @@ export async function askPeer(
   {
     toPeerId,
     question,
-    fromPeerId = deriveLocalPeerId(),
+    fromPeerId,
     location,
     threadId,
     wake = false,
-    timeoutMs = 45_000,
+    timeoutMs = 300_000,
+    silenceTimeoutMs,
+    maxDurationMs,
     hopDepth,
     traceId,
     artifacts,
@@ -556,10 +564,18 @@ export async function askPeer(
   },
   { socketPath = resolveMeshSocketPath(), env = process.env, brainStateDir, fetchImpl } = {},
 ) {
+  const resolvedFromPeerId = fromPeerId || deriveLocalPeerId({ cwd, env });
   const currentDepth =
     hopDepth !== undefined ? Number(hopDepth) : Number(env?.HIVRA_MESH_DEPTH || 0);
   const built = buildMessageContextAndArtifacts({ cwd, body: question, files, memorySlugs, withGit, artifacts });
-  const spilled = await maybeSpillOversizedBody(question, built.artifacts, { brainStateDir, fetchImpl, fromPeerId });
+  const spilled = await maybeSpillOversizedBody(question, built.artifacts, { brainStateDir, fetchImpl, fromPeerId: resolvedFromPeerId });
+  const httpBudgetMs = wake
+    ? Math.max(
+        Number(maxDurationMs) || DEFAULT_WAKE_MAX_DURATION_MS,
+        Number(silenceTimeoutMs) || 0,
+        Number(timeoutMs) || 300_000,
+      ) + 10_000
+    : Math.max(Number(timeoutMs) || 10_000, 10_000);
   const res = await meshHttpRequest({
     socketPath,
     method: "POST",
@@ -567,19 +583,21 @@ export async function askPeer(
     body: {
       message_id: crypto.randomUUID(),
       thread_id: threadId || crypto.randomUUID(),
-      from_peer_id: fromPeerId,
+      from_peer_id: resolvedFromPeerId,
       to_peer_id: toPeerId,
       ...(location === "local" || location === "cloud" ? { location } : {}),
       kind: "question",
       wake: Boolean(wake),
       timeout_ms: timeoutMs,
+      ...(silenceTimeoutMs !== undefined ? { silence_timeout_ms: Number(silenceTimeoutMs) } : {}),
+      ...(maxDurationMs !== undefined ? { max_duration_ms: Number(maxDurationMs) } : {}),
       hop_depth: currentDepth,
       trace_id: traceId || crypto.randomUUID(),
       body: spilled.body,
       context: built.context,
       artifacts: spilled.artifacts,
     },
-    timeoutMs: timeoutMs + 5000,
+    timeoutMs: httpBudgetMs,
   });
   if (res.status < 200 || res.status >= 300) {
     const err = new Error(res.body?.error || `Failed to ask peer (HTTP ${res.status})`);
@@ -709,7 +727,7 @@ export async function waitForPeerReply(
 ) {
   const cleanId = String(messageId || "").trim();
   if (!cleanId) throw new Error("messageId is required");
-  const clamped = Math.max(100, Math.min(Number(timeoutMs) || 30_000, 60_000));
+  const clamped = Math.max(100, Math.min(Number(timeoutMs) || 30_000, 300_000));
   const res = await meshHttpRequest({
     socketPath,
     method: "GET",
@@ -944,6 +962,196 @@ export async function removePeerAlias(alias, { socketPath = resolveMeshSocketPat
   });
   if (res.status < 200 || res.status >= 300) {
     throw new Error(res.body?.error || `Failed to remove alias (HTTP ${res.status})`);
+  }
+  return res.body;
+}
+
+export async function listPeerWakes({ peerId, state, socketPath = resolveMeshSocketPath(), timeoutMs = 1500 } = {}) {
+  const params = new URLSearchParams();
+  if (peerId) params.set("peer", peerId);
+  if (state) params.set("state", state);
+  const qs = params.toString() ? `?${params.toString()}` : "";
+  const res = await meshHttpRequest({ socketPath, reqPath: `/v1/wakes${qs}`, timeoutMs });
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(res.body?.error || `Failed to list wakes (HTTP ${res.status})`);
+  }
+  return res.body;
+}
+
+export async function getPeerWake(wakeId, { socketPath = resolveMeshSocketPath(), timeoutMs = 1500 } = {}) {
+  const clean = String(wakeId || "").trim();
+  if (!clean) throw new Error("wakeId is required");
+  const res = await meshHttpRequest({ socketPath, reqPath: `/v1/wakes/${encodeURIComponent(clean)}`, timeoutMs });
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(res.body?.error || `Failed to fetch wake (HTTP ${res.status})`);
+  }
+  return res.body;
+}
+
+export async function cancelPeerWake(wakeId, { reason, socketPath = resolveMeshSocketPath(), timeoutMs = 2000 } = {}) {
+  const clean = String(wakeId || "").trim();
+  if (!clean) throw new Error("wakeId is required");
+  const res = await meshHttpRequest({
+    socketPath,
+    method: "POST",
+    reqPath: `/v1/wakes/${encodeURIComponent(clean)}/cancel`,
+    body: reason ? { reason } : {},
+    timeoutMs,
+  });
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(res.body?.error || `Failed to cancel wake (HTTP ${res.status})`);
+  }
+  return res.body;
+}
+
+export async function setPeerWakeQueuePaused(peerId, paused, { socketPath = resolveMeshSocketPath(), timeoutMs = 1500 } = {}) {
+  const clean = String(peerId || "").trim();
+  if (!clean) throw new Error("peerId is required");
+  const action = paused ? "pause" : "resume";
+  const res = await meshHttpRequest({
+    socketPath,
+    method: "POST",
+    reqPath: `/v1/wakes/peers/${encodeURIComponent(clean)}/${action}`,
+    body: {},
+    timeoutMs,
+  });
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(res.body?.error || `Failed to ${action} peer wake queue (HTTP ${res.status})`);
+  }
+  return res.body;
+}
+
+export async function listMeshChannels({ socketPath = resolveMeshSocketPath(), timeoutMs = 1500 } = {}) {
+  const res = await meshHttpRequest({ socketPath, reqPath: "/v1/channels", timeoutMs });
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(res.body?.error || `Failed to list channels (HTTP ${res.status})`);
+  }
+  return res.body;
+}
+
+export async function upsertMeshChannel(
+  { name, title, instructions, members, leadPeerId, routingMode },
+  { socketPath = resolveMeshSocketPath(), timeoutMs = 2000 } = {},
+) {
+  const res = await meshHttpRequest({
+    socketPath,
+    method: "POST",
+    reqPath: "/v1/channels",
+    body: {
+      name,
+      ...(title !== undefined ? { title } : {}),
+      ...(instructions !== undefined ? { instructions } : {}),
+      ...(Array.isArray(members) ? { members } : {}),
+      ...(leadPeerId !== undefined ? { lead_peer_id: leadPeerId } : {}),
+      ...(routingMode !== undefined ? { routing_mode: routingMode } : {}),
+    },
+    timeoutMs,
+  });
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(res.body?.error || `Failed to create/update channel (HTTP ${res.status})`);
+  }
+  return res.body;
+}
+
+export async function getMeshChannel(name, { limit = 50, socketPath = resolveMeshSocketPath(), timeoutMs = 1500 } = {}) {
+  const clean = String(name || "").trim().replace(/^#+/, "");
+  if (!clean) throw new Error("channel name is required");
+  const res = await meshHttpRequest({
+    socketPath,
+    reqPath: `/v1/channels/${encodeURIComponent(clean)}?limit=${Math.max(1, Math.min(Number(limit) || 50, 200))}`,
+    timeoutMs,
+  });
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(res.body?.error || `Failed to read channel (HTTP ${res.status})`);
+  }
+  return res.body;
+}
+
+export async function updateMeshChannelMembers(
+  name,
+  { add, remove, leadPeerId } = {},
+  { socketPath = resolveMeshSocketPath(), timeoutMs = 2000 } = {},
+) {
+  const clean = String(name || "").trim().replace(/^#+/, "");
+  if (!clean) throw new Error("channel name is required");
+  const res = await meshHttpRequest({
+    socketPath,
+    method: "POST",
+    reqPath: `/v1/channels/${encodeURIComponent(clean)}/members`,
+    body: {
+      ...(Array.isArray(add) ? { add } : {}),
+      ...(Array.isArray(remove) ? { remove } : {}),
+      ...(leadPeerId !== undefined ? { lead_peer_id: leadPeerId } : {}),
+    },
+    timeoutMs,
+  });
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(res.body?.error || `Failed to update channel members (HTTP ${res.status})`);
+  }
+  return res.body;
+}
+
+export async function postMeshChannel(
+  {
+    name,
+    body,
+    fromPeerId,
+    kind = "note",
+    mentions,
+    hopDepth,
+    traceId,
+    files = [],
+    memorySlugs = [],
+    withGit = false,
+    ping = true,
+    silenceTimeoutMs,
+    maxDurationMs,
+    cwd = process.cwd(),
+  },
+  { socketPath = resolveMeshSocketPath(), env = process.env, timeoutMs = 4000, brainStateDir, fetchImpl } = {},
+) {
+  const clean = String(name || "").trim().replace(/^#+/, "");
+  if (!clean) throw new Error("channel name is required");
+  const resolvedFromPeerId = fromPeerId || deriveLocalPeerId({ cwd, env });
+  const currentDepth =
+    hopDepth !== undefined ? Number(hopDepth) : Number(env?.HIVRA_MESH_DEPTH || 0);
+  if (currentDepth > MAX_HOP_DEPTH) {
+    throw new Error(`hop_depth_exceeded: current depth ${currentDepth} exceeds max ${MAX_HOP_DEPTH}`);
+  }
+  const built = buildMessageContextAndArtifacts({ cwd, body, files, memorySlugs, withGit });
+  const bundledArtifacts = await maybeBundleFilesAsArtifacts(files, built.artifacts, {
+    cwd,
+    fromPeerId: resolvedFromPeerId,
+    threadId: `channel:${clean}`,
+    socketPath,
+  });
+  const spilled = await maybeSpillOversizedBody(body, bundledArtifacts, {
+    brainStateDir,
+    fetchImpl,
+    fromPeerId: resolvedFromPeerId,
+  });
+  const res = await meshHttpRequest({
+    socketPath,
+    method: "POST",
+    reqPath: `/v1/channels/${encodeURIComponent(clean)}/post`,
+    body: {
+      from_peer_id: resolvedFromPeerId,
+      body: spilled.body,
+      kind,
+      hop_depth: currentDepth,
+      trace_id: traceId || crypto.randomUUID(),
+      ...(Array.isArray(mentions) ? { mentions } : {}),
+      ping: Boolean(ping),
+      no_ping: !ping,
+      ...(silenceTimeoutMs !== undefined ? { silence_timeout_ms: Number(silenceTimeoutMs) } : {}),
+      ...(maxDurationMs !== undefined ? { max_duration_ms: Number(maxDurationMs) } : {}),
+      context: built.context,
+      artifacts: spilled.artifacts,
+    },
+    timeoutMs,
+  });
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(res.body?.error || `Failed to post to channel (HTTP ${res.status})`);
   }
   return res.body;
 }

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -27,8 +27,16 @@ import {
   replyToPeerMessage,
   reportPresence,
   runAgentHook,
+  cancelPeerWake,
+  getMeshChannel,
+  listMeshChannels,
+  listPeerWakes,
+  postMeshChannel,
   sendPeerMessage,
+  setPeerAlias,
+  setPeerWakeQueuePaused,
   sharePeerArtifact,
+  upsertMeshChannel,
   waitForPeerReply,
   streamMeshEvents,
 } from "../src/mesh-client.mjs";
@@ -37,7 +45,10 @@ import {
   enableMeshAutostart,
   getMeshAutostartStatus,
 } from "../src/mesh-autostart.mjs";
-import { buildPeerWakeCommand, startMeshDaemon, validateLoopbackNotifyUrl } from "../src/mesh-daemon.mjs";
+import { buildPeerWakeCommand, MAX_HOP_DEPTH, startMeshDaemon, validateLoopbackNotifyUrl } from "../src/mesh-daemon.mjs";
+import { discoverLocalSessions, parseAgyConversationsOutput } from "../src/mesh-sessions.mjs";
+import { coalesceWakeHead, isKeepAliveStreamLine, parseRuntimeStreamLine } from "../src/mesh-wake.mjs";
+import { saveFeatures } from "../src/config.mjs";
 import {
   applyCloudBundleLocally,
   buildMoveBundle,
@@ -210,7 +221,7 @@ test("Local Agent Mesh Unix socket: presence, passive hook inbox, secret scrubbi
     const secondInbox = await readPeerInbox("local:claude-code:app", { socketPath });
     assert.equal(secondInbox.messages.length, 0);
 
-    // SM-M3: hop_depth > 3 rejected
+    // SM-M3: hop_depth > MAX_HOP_DEPTH rejected
     await assert.rejects(
       () =>
         sendPeerMessage(
@@ -218,7 +229,7 @@ test("Local Agent Mesh Unix socket: presence, passive hook inbox, secret scrubbi
             fromPeerId: "local:claude-code:app",
             toPeerId: "local:codex:app",
             body: "looping message",
-            hopDepth: 4,
+            hopDepth: MAX_HOP_DEPTH + 1,
           },
           { socketPath },
         ),
@@ -266,14 +277,14 @@ test("Local Agent Mesh Unix socket: presence, passive hook inbox, secret scrubbi
     );
     assert.equal(answerReply.ok, true);
 
-    // Depth-3 wake must NOT spawn a depth-4 child process (Fix 3 regression)
+    // Depth-MAX wake must NOT spawn a child process past MAX_HOP_DEPTH (Fix 3 regression)
     const deepWake = await askPeer(
       {
         fromPeerId: "local:claude-code:app",
         toPeerId: "local:codex:app",
-        question: "depth 3 question",
+        question: "max depth question",
         wake: true,
-        hopDepth: 3,
+        hopDepth: MAX_HOP_DEPTH,
       },
       { socketPath },
     );
@@ -2462,4 +2473,440 @@ test("Local-First Shared Memory (ON by default), Anti-Delusion Checkpoints, Hook
   assert.ok(codexAfter.includes("gbrain hook session-start"), "must preserve user's existing gbrain hook");
 
   fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+test("Durable wake engine: streaming silence timeout resets on real activity, rejects ping-only stalls, and auto-attaches session_ref", async () => {
+  assert.equal(isKeepAliveStreamLine('{"type":"keep_alive"}'), true);
+  assert.equal(isKeepAliveStreamLine('{"type":"stream_event","event":{"type":"ping"}}'), true);
+  assert.equal(isKeepAliveStreamLine('{"type":"result","result":"ok"}'), false);
+
+  const parsedCodex = parseRuntimeStreamLine("codex", '{"type":"thread.started","thread_id":"codex-thr-99"}');
+  assert.equal(parsedCodex.sessionRef, "codex-thr-99");
+  const parsedAgy = parseRuntimeStreamLine("antigravity", '{"event":"result","result":{"conversation_id":"agy-conv-88","status":"SUCCESS","response":"Done"}}');
+  assert.equal(parsedAgy.sessionRef, "agy-conv-88");
+  assert.equal(parsedAgy.finalText, "Done");
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-mesh-silence-"));
+  const socketPath = path.join(tmpDir, "mesh.sock");
+  const cliDir = path.join(tmpDir, "cli");
+  fs.mkdirSync(cliDir, { recursive: true });
+  saveFeatures({ "peer-wake": true }, cliDir);
+
+  let mode = "active_stream";
+  const spawnImpl = (_bin, _args, opts) => {
+    if (mode === "active_stream") {
+      // Emits real streaming JSONL every 180ms for ~900ms (> 550ms silence timeout) -> MUST SUCCEED
+      const script = [
+        'console.log(JSON.stringify({ type: "system", session_id: "sess-auto-attached-01" }));',
+        'let count = 0;',
+        'const iv = setInterval(() => {',
+        '  count += 1;',
+        '  console.log(JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "step " + count }] } }));',
+        '  if (count >= 4) {',
+        '    clearInterval(iv);',
+        '    console.log(JSON.stringify({ type: "result", subtype: "success", result: "DURABLE_STREAM_OK", session_id: "sess-auto-attached-01" }));',
+        '    process.exit(0);',
+        '  }',
+        '}, 180);',
+      ].join("\n");
+      return spawn(process.execPath, ["-e", script], opts);
+    }
+    // Ping-only stalled process -> MUST time out on silence
+    const stallScript = [
+      'setInterval(() => {',
+      '  console.log(JSON.stringify({ type: "stream_event", event: { type: "ping" } }));',
+      '}, 120);',
+    ].join("\n");
+    return spawn(process.execPath, ["-e", stallScript], opts);
+  };
+
+  const daemon = await startMeshDaemon({
+    socketPath,
+    cliDir,
+    enableCloudBridge: false,
+    enablePersistence: false,
+    autoWakeOnSend: true,
+    autoNotifyOnSend: false,
+    spawnImpl,
+    wakePollIntervalMs: 50,
+    wakeKillGraceMs: 200,
+  });
+
+  try {
+    await reportPresence(
+      { peer_id: "local:claude-code:durable", runtime: "claude-code", repo_root: tmpDir, state: "idle" },
+      { socketPath },
+    );
+
+    const res = await askPeer(
+      {
+        fromPeerId: "local:lead:durable",
+        toPeerId: "local:claude-code:durable",
+        question: "Run multi-step check",
+        wake: true,
+        silenceTimeoutMs: 550,
+        maxDurationMs: 5000,
+        withGit: false,
+      },
+      { socketPath },
+    );
+    assert.equal(res.routed, "local_wake");
+    assert.equal(res.answer?.body, "DURABLE_STREAM_OK");
+    assert.equal(res.wake?.session_ref, "sess-auto-attached-01");
+    const updatedPeers = await listPeers({ socketPath });
+    const attached = updatedPeers.find((p) => p.peer_id === "local:claude-code:durable");
+    assert.equal(attached?.session_ref, "sess-auto-attached-01");
+
+    mode = "ping_stall";
+    const stalled = await askPeer(
+      {
+        fromPeerId: "local:lead:durable",
+        toPeerId: "local:claude-code:durable",
+        question: "Hang with pings",
+        wake: true,
+        silenceTimeoutMs: 550,
+        maxDurationMs: 5000,
+        withGit: false,
+      },
+      { socketPath },
+    );
+    assert.equal(stalled.routed, "local_inbox_fallback");
+    assert.equal(stalled.wake?.timedOut, true);
+    assert.equal(stalled.wake?.wake?.state, "timed_out");
+  } finally {
+    await daemon.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("Crash-safe per-peer FIFO wake queue coalesces same-sender follow-ups, supports pause/resume/cancel, and never drops wakes while busy", async () => {
+  const head = coalesceWakeHead([
+    { wake_id: "w1", queued_at_ms: 1000, envelope: { from_peer_id: "a", thread_id: "t1" } },
+    { wake_id: "w2", queued_at_ms: 2000, envelope: { from_peer_id: "a", thread_id: "t1" } },
+    { wake_id: "w3", queued_at_ms: 3000, envelope: { from_peer_id: "b", thread_id: "t2" } },
+  ]);
+  assert.deepEqual(head.map((x) => x.wake_id), ["w1", "w2"]);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-mesh-fifo-"));
+  const socketPath = path.join(tmpDir, "mesh.sock");
+  const cliDir = path.join(tmpDir, "cli");
+  fs.mkdirSync(cliDir, { recursive: true });
+  saveFeatures({ "peer-wake": true }, cliDir);
+
+  let wakeCalls = 0;
+  const seenPrompts = [];
+  const spawnImpl = (_bin, args, opts) => {
+    wakeCalls += 1;
+    const callIdx = wakeCalls;
+    const promptArg = args.find((a) => String(a).includes("[HIVRA PEER QUESTION")) || "";
+    seenPrompts.push(promptArg);
+    const delayMs = callIdx === 1 ? 350 : 60;
+    const script = `setTimeout(() => { console.log(JSON.stringify({ type: "result", subtype: "success", result: "REPLY_${callIdx}" })); process.exit(0); }, ${delayMs});`;
+    return spawn(process.execPath, ["-e", script], opts);
+  };
+
+  const daemon = await startMeshDaemon({
+    socketPath,
+    cliDir,
+    enableCloudBridge: false,
+    enablePersistence: false,
+    autoWakeOnSend: true,
+    autoNotifyOnSend: false,
+    spawnImpl,
+    wakePollIntervalMs: 50,
+    wakeKillGraceMs: 200,
+  });
+
+  try {
+    await reportPresence(
+      { peer_id: "local:claude-code:fifo", runtime: "claude-code", repo_root: tmpDir, state: "idle" },
+      { socketPath },
+    );
+
+    const m1 = await sendPeerMessage(
+      { fromPeerId: "local:lead:fifo", toPeerId: "local:claude-code:fifo", threadId: "thr-fifo", body: "First task", withGit: false },
+      { socketPath },
+    );
+    const m2 = await sendPeerMessage(
+      { fromPeerId: "local:lead:fifo", toPeerId: "local:claude-code:fifo", threadId: "thr-fifo", body: "Second task", withGit: false },
+      { socketPath },
+    );
+    const m3 = await sendPeerMessage(
+      { fromPeerId: "local:lead:fifo", toPeerId: "local:claude-code:fifo", threadId: "thr-fifo", body: "Third task", withGit: false },
+      { socketPath },
+    );
+
+    assert.ok(m1.ping.channels.includes("wake_async"));
+    assert.ok(m2.ping.channels.includes("wake_queued"));
+    assert.ok(m3.ping.channels.includes("wake_queued"));
+
+    const [w1, w2, w3] = await Promise.all([
+      waitForPeerReply(m1.envelope.message_id, { timeoutMs: 4000, socketPath }),
+      waitForPeerReply(m2.envelope.message_id, { timeoutMs: 4000, socketPath }),
+      waitForPeerReply(m3.envelope.message_id, { timeoutMs: 4000, socketPath }),
+    ]);
+    assert.equal(w1.replied, true);
+    assert.equal(w2.replied, true);
+    assert.equal(w3.replied, true);
+    assert.equal(wakeCalls, 2);
+    assert.match(seenPrompts[1], /Second task/);
+    assert.match(seenPrompts[1], /Third task/);
+
+    await setPeerWakeQueuePaused("local:claude-code:fifo", true, { socketPath });
+    const m4 = await sendPeerMessage(
+      { fromPeerId: "local:lead:fifo", toPeerId: "local:claude-code:fifo", body: "Paused task", withGit: false },
+      { socketPath },
+    );
+    assert.equal(m4.ping.wake?.state, "queued");
+    const cancelled = await cancelPeerWake(m4.ping.wake.wake_id, { socketPath });
+    assert.equal(cancelled.cancelled, true);
+    assert.equal(cancelled.wake.state, "cancelled");
+    await setPeerWakeQueuePaused("local:claude-code:fifo", false, { socketPath });
+
+    const wakesList = await listPeerWakes({ peerId: "local:claude-code:fifo", socketPath });
+    assert.ok(wakesList.count >= 3);
+  } finally {
+    await daemon.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("Shared multi-agent channels route @everyone to channel lead first, route @mentions directly, record woken replies, and survive restart", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-mesh-channels-"));
+  const socketPath = path.join(tmpDir, "mesh.sock");
+  const cliDir = path.join(tmpDir, "cli");
+  fs.mkdirSync(cliDir, { recursive: true });
+  saveFeatures({ "peer-wake": true }, cliDir);
+
+  const spawnImpl = (bin, args, opts) => {
+    const promptArg = args.find((a) => String(a).includes("[HIVRA PEER QUESTION")) || "";
+    const isCodex = bin === "codex" || promptArg.includes("verify migrations");
+    const script = isCodex
+      ? 'console.log(JSON.stringify({ type: "thread.started", thread_id: "codex-ch-01" })); console.log(JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "CODEX_MIGRATIONS_GREEN" } })); console.log(JSON.stringify({ type: "turn.completed" }));'
+      : 'console.log(JSON.stringify({ type: "result", subtype: "success", result: "CHIEF_TRIAGED" }));';
+    return spawn(process.execPath, ["-e", script], opts);
+  };
+
+  let daemon = await startMeshDaemon({
+    socketPath,
+    cliDir,
+    enableCloudBridge: false,
+    enablePersistence: true,
+    autoWakeOnSend: true,
+    autoNotifyOnSend: false,
+    spawnImpl,
+    wakePollIntervalMs: 50,
+  });
+
+  try {
+    await reportPresence({ peer_id: "local:claude-code:chief", runtime: "claude-code", repo_root: tmpDir, state: "idle" }, { socketPath });
+    await reportPresence({ peer_id: "local:codex:worker", runtime: "codex", repo_root: tmpDir, state: "idle" }, { socketPath });
+    await reportPresence({ peer_id: "local:antigravity:qa", runtime: "antigravity", repo_root: tmpDir, state: "idle" }, { socketPath });
+    await setPeerAlias({ alias: "chief", peerId: "local:claude-code:chief" }, { socketPath });
+    await setPeerAlias({ alias: "codex", peerId: "local:codex:worker" }, { socketPath });
+
+    const created = await upsertMeshChannel(
+      {
+        name: "release",
+        title: "Release Coordination",
+        members: ["chief", "codex", "local:antigravity:qa"],
+        leadPeerId: "chief",
+        routingMode: "lead_first",
+      },
+      { socketPath },
+    );
+    assert.equal(created.channel.name, "release");
+    assert.equal(created.channel.lead_peer_id, "local:claude-code:chief");
+
+    const everyonePost = await postMeshChannel(
+      { name: "release", fromPeerId: "local:antigravity:qa", body: "@everyone check release readiness" },
+      { socketPath },
+    );
+    assert.equal(everyonePost.routing_reason, "everyone_to_lead");
+    assert.deepEqual(everyonePost.deliveries.map((d) => d.peer_id), ["local:claude-code:chief"]);
+
+    const mentionPost = await postMeshChannel(
+      { name: "release", fromPeerId: "local:claude-code:chief", body: "@codex verify migrations please" },
+      { socketPath },
+    );
+    assert.equal(mentionPost.routing_reason, "explicit_mentions");
+    assert.deepEqual(mentionPost.deliveries.map((d) => d.peer_id), ["local:codex:worker"]);
+
+    const waited = await waitForPeerReply(mentionPost.deliveries[0].message_id, { timeoutMs: 4000, socketPath });
+    assert.equal(waited.replied, true);
+
+    const chAfter = await getMeshChannel("release", { socketPath });
+    assert.ok(chAfter.channel.messages.some((m) => m.body === "CODEX_MIGRATIONS_GREEN"));
+
+    await daemon.stop();
+    daemon = await startMeshDaemon({
+      socketPath,
+      cliDir,
+      enableCloudBridge: false,
+      enablePersistence: true,
+      autoWakeOnSend: false,
+      autoNotifyOnSend: false,
+    });
+    const listAfterRestart = await listMeshChannels({ socketPath });
+    assert.equal(listAfterRestart.count, 1);
+    const chPersisted = await getMeshChannel("release", { socketPath });
+    assert.ok(chPersisted.channel.messages.some((m) => m.body === "CODEX_MIGRATIONS_GREEN"));
+  } finally {
+    await daemon.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("discoverLocalSessions scans Claude Code, Codex, and Antigravity sessions and scrubs secrets", () => {
+  const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-sessions-home-"));
+  try {
+    const fakeKey = ["sk", "ant", "api03", "a".repeat(24)].join("-");
+    const claudeDir = path.join(fakeHome, ".claude", "projects", "-tmp-demo-app");
+    fs.mkdirSync(claudeDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(claudeDir, "sess-claude-01.jsonl"),
+      [
+        JSON.stringify({ type: "session-owner", sessionId: "sess-claude-01", cwd: "/tmp/demo-app" }),
+        JSON.stringify({ type: "user", message: { content: `Fix billing with ${fakeKey}` } }),
+      ].join("\n") + "\n",
+      "utf8",
+    );
+
+    const codexDir = path.join(fakeHome, ".codex", "sessions", "2026", "12", "07");
+    fs.mkdirSync(codexDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(codexDir, "rollout-2026-12-07-codex-02.jsonl"),
+      [
+        JSON.stringify({
+          type: "session_meta",
+          payload: { session_id: "sess-codex-02", cwd: "/tmp/demo-app", base_instructions: "x".repeat(30_000) },
+        }),
+        JSON.stringify({ type: "event_msg", payload: { type: "user_message", message: "Review mesh queue" } }),
+      ].join("\n") + "\n",
+      "utf8",
+    );
+
+    const agySample = [
+      "Saved conversations: 2 (total 2.2 MB)",
+      "",
+      "ID                                    SIZE    MODIFIED          STATUS  TITLE",
+      "conv-agy-old                          1.0 MB  2026-08-01 09:00  idle    Old conversation",
+      "conv-agy-03                           1.2 MB  2026-12-07 13:00  idle    Durable mesh coordination",
+    ].join("\n");
+    const parsedAgy = parseAgyConversationsOutput(agySample);
+    assert.equal(parsedAgy.length, 2);
+    assert.equal(parsedAgy[1].session_id, "conv-agy-03");
+
+    const found = discoverLocalSessions({
+      homeDir: fakeHome,
+      execSyncImpl: () => agySample,
+      limit: 10,
+    });
+    assert.equal(found.length, 4);
+    const agyOnly = discoverLocalSessions({ homeDir: fakeHome, runtime: "antigravity", execSyncImpl: () => agySample, limit: 1 });
+    assert.equal(agyOnly[0]?.session_id, "conv-agy-03", "Antigravity discovery must pick newest conversation first");
+    const claudeEntry = found.find((s) => s.runtime === "claude-code");
+    assert.equal(claudeEntry?.session_id, "sess-claude-01");
+    assert.equal(claudeEntry?.title.includes(fakeKey), false, "Session previews must scrub secrets");
+    const codexEntry = found.find((s) => s.runtime === "codex");
+    assert.equal(codexEntry?.session_id, "sess-codex-02");
+    assert.equal(codexEntry?.title, "Review mesh queue");
+
+    const codexOnly = discoverLocalSessions({ homeDir: fakeHome, runtime: "codex", execSyncImpl: () => "" });
+    assert.equal(codexOnly.length, 1);
+    assert.equal(codexOnly[0].runtime, "codex");
+  } finally {
+    fs.rmSync(fakeHome, { recursive: true, force: true });
+  }
+});
+
+test("Hardening regressions: fail-closed stream errors on exit 0, empty tool-only JSONL, flag-like session_ref rejection, heartbeat preserves session_ref, and channel hop_depth guard", async () => {
+  // 1. Flag-like session_ref (leading '-') must NEVER be passed as a CLI flag
+  const maliciousCmd = buildPeerWakeCommand(
+    { runtime: "codex", session_ref: "--dangerously-bypass-approvals-and-sandbox" },
+    "hi",
+    { streamJson: true },
+  );
+  assert.equal(maliciousCmd.args.includes("resume"), false);
+  assert.equal(maliciousCmd.args.includes("--dangerously-bypass-approvals-and-sandbox"), false);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-mesh-hardening-"));
+  const socketPath = path.join(tmpDir, "mesh.sock");
+  const cliDir = path.join(tmpDir, "cli");
+  fs.mkdirSync(cliDir, { recursive: true });
+  saveFeatures({ "peer-wake": true }, cliDir);
+
+  let wakeMode = "stream_error_exit0";
+  const spawnImpl = (_bin, _args, opts) => {
+    if (wakeMode === "stream_error_exit0") {
+      // Emits Claude is_error:true and exits 0 -> must fail closed (NOT succeed with error text as answer)
+      const script = 'console.log(JSON.stringify({ type: "result", is_error: true, result: "Model quota exhausted" })); process.exit(0);';
+      return spawn(process.execPath, ["-e", script], opts);
+    }
+    // Tool-only structured JSONL with no assistant text and exit 0 -> must NOT leak raw NDJSON as answer
+    const script = 'console.log(JSON.stringify({ type: "thread.started", thread_id: "thr-tool-only" })); console.log(JSON.stringify({ type: "turn.completed" })); process.exit(0);';
+    return spawn(process.execPath, ["-e", script], opts);
+  };
+
+  const daemon = await startMeshDaemon({
+    socketPath,
+    cliDir,
+    enableCloudBridge: false,
+    enablePersistence: false,
+    autoWakeOnSend: true,
+    autoNotifyOnSend: false,
+    spawnImpl,
+    wakePollIntervalMs: 50,
+  });
+
+  try {
+    await reportPresence(
+      { peer_id: "local:claude-code:hard", runtime: "claude-code", repo_root: tmpDir, state: "idle", session_ref: "sess-keep-01" },
+      { socketPath },
+    );
+    // Heartbeat without session_ref must preserve existing session_ref
+    await reportPresence(
+      { peer_id: "local:claude-code:hard", runtime: "claude-code", repo_root: tmpDir, state: "idle" },
+      { socketPath },
+    );
+    const peers = await listPeers({ socketPath });
+    assert.equal(peers.find((p) => p.peer_id === "local:claude-code:hard")?.session_ref, "sess-keep-01");
+
+    // Stream error with exit 0 fails closed
+    const errRes = await askPeer(
+      { fromPeerId: "local:lead:hard", toPeerId: "local:claude-code:hard", question: "test", wake: true, withGit: false },
+      { socketPath },
+    );
+    assert.equal(errRes.routed, "local_inbox_fallback");
+    assert.equal(errRes.wake?.woken, false);
+    assert.match(errRes.wake?.reason || "", /Model quota exhausted/);
+
+    // Tool-only structured NDJSON with no assistant text fails closed (never leaks raw JSON)
+    wakeMode = "tool_only_empty";
+    await reportPresence(
+      { peer_id: "local:codex:hard", runtime: "codex", repo_root: tmpDir, state: "idle" },
+      { socketPath },
+    );
+    const emptyRes = await askPeer(
+      { fromPeerId: "local:lead:hard", toPeerId: "local:codex:hard", question: "test", wake: true, withGit: false },
+      { socketPath },
+    );
+    assert.equal(emptyRes.routed, "local_inbox_fallback");
+    assert.equal(emptyRes.wake?.woken, false);
+    assert.match(emptyRes.wake?.reason || "", /no assistant text/i);
+
+    // Channel post enforces MAX_HOP_DEPTH via HIVRA_MESH_DEPTH
+    await upsertMeshChannel({ name: "guard", members: ["local:codex:hard"] }, { socketPath });
+    await assert.rejects(
+      () =>
+        postMeshChannel(
+          { name: "guard", fromPeerId: "local:lead:hard", body: "@local:codex:hard loop" },
+          { socketPath, env: { HIVRA_MESH_DEPTH: String(MAX_HOP_DEPTH + 1) } },
+        ),
+      /hop_depth_exceeded/,
+    );
+  } finally {
+    await daemon.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
