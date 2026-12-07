@@ -1149,10 +1149,14 @@ test("runDoctor, CLI hivra doctor, and 22-tool MCP server (hivra_doctor + hivra_
     };
 
     const listRes = await handleMcpMessage({ jsonrpc: "2.0", id: 1, method: "tools/list" }, { cliDir: dir, fetchImpl });
-    assert.equal(listRes.result.tools.length, 51);
+    assert.equal(listRes.result.tools.length, 55);
     assert.ok(listRes.result.tools.some((t) => t.name === "hivra_peer_inbox"));
     assert.ok(listRes.result.tools.some((t) => t.name === "hivra_peer_reply"));
     assert.ok(listRes.result.tools.some((t) => t.name === "hivra_peer_receipt"));
+    assert.ok(listRes.result.tools.some((t) => t.name === "hivra_peer_checkin"));
+    assert.ok(listRes.result.tools.some((t) => t.name === "hivra_peer_thread"));
+    assert.ok(listRes.result.tools.some((t) => t.name === "hivra_peer_share"));
+    assert.ok(listRes.result.tools.some((t) => t.name === "hivra_peer_fetch_artifact"));
     assert.ok(listRes.result.tools.some((t) => t.name === "hivra_move_cloud"));
     assert.ok(listRes.result.tools.some((t) => t.name === "hivra_move_local"));
     assert.ok(listRes.result.tools.some((t) => t.name === "hivra_doctor"));

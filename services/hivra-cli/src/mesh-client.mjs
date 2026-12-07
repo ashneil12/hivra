@@ -279,13 +279,21 @@ export function deriveLocalPeerId({ runtime, cwd = process.cwd(), sessionRef, en
   return base;
 }
 
-export async function listPeers({ socketPath = resolveMeshSocketPath(), location, timeoutMs = 1500 } = {}) {
+export async function listPeersWithMeta({ socketPath = resolveMeshSocketPath(), location, timeoutMs = 1500 } = {}) {
   const qs = location ? `?location=${encodeURIComponent(location)}` : "";
   const res = await meshHttpRequest({ socketPath, reqPath: `/v1/peers${qs}`, timeoutMs });
   if (res.status !== 200) {
     throw new Error(res.body?.error || `Failed to list peers (HTTP ${res.status})`);
   }
-  return res.body?.peers || [];
+  return {
+    peers: res.body?.peers || [],
+    offlineAliases: res.body?.offline_aliases || [],
+  };
+}
+
+export async function listPeers({ socketPath = resolveMeshSocketPath(), location, timeoutMs = 1500 } = {}) {
+  const { peers } = await listPeersWithMeta({ socketPath, location, timeoutMs });
+  return peers;
 }
 
 export async function reportPresence(record, { socketPath = resolveMeshSocketPath(), timeoutMs = 400 } = {}) {
@@ -489,7 +497,13 @@ export async function sendPeerMessage(
     throw new Error(`hop_depth_exceeded: current depth ${currentDepth} exceeds max ${MAX_HOP_DEPTH}`);
   }
   const built = buildMessageContextAndArtifacts({ cwd, body, files, memorySlugs, withGit, artifacts });
-  const spilled = await maybeSpillOversizedBody(body, built.artifacts, { brainStateDir, fetchImpl, fromPeerId });
+  const bundledArtifacts = await maybeBundleFilesAsArtifacts(files, built.artifacts, {
+    cwd,
+    fromPeerId,
+    threadId,
+    socketPath,
+  });
+  const spilled = await maybeSpillOversizedBody(body, bundledArtifacts, { brainStateDir, fetchImpl, fromPeerId });
   const res = await meshHttpRequest({
     socketPath,
     method: "POST",
@@ -634,10 +648,16 @@ export async function replyToPeerMessage(
   const cleanId = String(messageId || "").trim();
   if (!cleanId) throw new Error("messageId is required to reply");
   const built = buildMessageContextAndArtifacts({ cwd, body, files, memorySlugs, withGit, artifacts });
-  const spilled = await maybeSpillOversizedBody(body, built.artifacts, {
+  const effectiveFrom = fromPeerId || deriveLocalPeerId({ cwd });
+  const bundledArtifacts = await maybeBundleFilesAsArtifacts(files, built.artifacts, {
+    cwd,
+    fromPeerId: effectiveFrom,
+    socketPath,
+  });
+  const spilled = await maybeSpillOversizedBody(body, bundledArtifacts, {
     brainStateDir,
     fetchImpl,
-    fromPeerId: fromPeerId || deriveLocalPeerId({ cwd }),
+    fromPeerId: effectiveFrom,
   });
   const res = await meshHttpRequest({
     socketPath,
@@ -680,6 +700,177 @@ export async function getPeerMessageReceipt(
     throw err;
   }
   return res.body;
+}
+
+export async function waitForPeerReply(
+  messageId,
+  { timeoutMs = 30_000, socketPath = resolveMeshSocketPath() } = {},
+) {
+  const cleanId = String(messageId || "").trim();
+  if (!cleanId) throw new Error("messageId is required");
+  const clamped = Math.max(100, Math.min(Number(timeoutMs) || 30_000, 60_000));
+  const res = await meshHttpRequest({
+    socketPath,
+    method: "GET",
+    reqPath: `/v1/messages/${encodeURIComponent(cleanId)}/wait?timeout_ms=${clamped}`,
+    timeoutMs: clamped + 3000,
+  });
+  if (res.status < 200 || res.status >= 300) {
+    const err = new Error(res.body?.error || `Failed waiting for reply (HTTP ${res.status})`);
+    if (res.body?.code) err.code = res.body.code;
+    throw err;
+  }
+  return res.body;
+}
+
+export async function getPeerThread(
+  threadId,
+  { socketPath = resolveMeshSocketPath(), timeoutMs = 1500 } = {},
+) {
+  const cleanId = String(threadId || "").trim();
+  if (!cleanId) throw new Error("threadId is required");
+  const res = await meshHttpRequest({
+    socketPath,
+    method: "GET",
+    reqPath: `/v1/threads/${encodeURIComponent(cleanId)}`,
+    timeoutMs,
+  });
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(res.body?.error || `Failed to fetch thread (HTTP ${res.status})`);
+  }
+  return res.body;
+}
+
+export async function sharePeerArtifact(
+  {
+    name,
+    content,
+    filePath,
+    includeGitDiff = false,
+    kind = "file",
+    mime = "text/plain",
+    fromPeerId = deriveLocalPeerId(),
+    threadId,
+    cwd = process.cwd(),
+  },
+  { socketPath = resolveMeshSocketPath(), timeoutMs = 4000 } = {},
+) {
+  let finalContent = typeof content === "string" ? content : "";
+  let finalName = name || "";
+  let finalKind = kind || "file";
+
+  if (!finalContent && filePath) {
+    const abs = path.resolve(cwd || process.cwd(), filePath);
+    const rel = path.relative(path.resolve(cwd || process.cwd()), abs);
+    if (isSecretPath(abs) || isSecretPath(rel)) {
+      throw new Error(`Refusing to share secret/sensitive file: ${filePath}`);
+    }
+    const stat = fs.statSync(abs);
+    if (!stat.isFile()) throw new Error(`Not a regular file: ${filePath}`);
+    if (stat.size > 240 * 1024) {
+      throw new Error(`File exceeds 240 KB local share limit: ${filePath} (${stat.size} bytes)`);
+    }
+    const buf = fs.readFileSync(abs);
+    if (buf.includes(0)) throw new Error(`Binary files are not supported for text artifact sharing: ${filePath}`);
+    finalContent = buf.toString("utf8");
+    finalName = finalName || path.basename(abs);
+    finalKind = "file";
+  } else if (!finalContent && includeGitDiff) {
+    finalContent = execFileSync("git", ["diff", "--no-color"], {
+      cwd: path.resolve(cwd || process.cwd()),
+      encoding: "utf8",
+      timeout: 5000,
+      maxBuffer: 256 * 1024,
+    });
+    if (!finalContent.trim()) {
+      finalContent = execFileSync("git", ["diff", "--cached", "--no-color"], {
+        cwd: path.resolve(cwd || process.cwd()),
+        encoding: "utf8",
+        timeout: 5000,
+        maxBuffer: 256 * 1024,
+      });
+    }
+    if (!finalContent.trim()) throw new Error("No local git diff changes to share.");
+    finalName = finalName || "workspace.diff";
+    finalKind = "diff";
+    mime = "text/x-diff";
+  }
+
+  if (!finalContent.trim()) {
+    throw new Error("Provide content, filePath, or includeGitDiff to share an artifact.");
+  }
+
+  const res = await meshHttpRequest({
+    socketPath,
+    method: "POST",
+    reqPath: "/v1/artifacts",
+    body: {
+      name: finalName || (finalKind === "diff" ? "workspace.diff" : "snippet.txt"),
+      kind: finalKind,
+      mime,
+      from_peer_id: fromPeerId,
+      ...(threadId ? { thread_id: threadId } : {}),
+      content: finalContent,
+    },
+    timeoutMs,
+  });
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(res.body?.error || `Failed to share artifact (HTTP ${res.status})`);
+  }
+  return res.body;
+}
+
+export async function fetchPeerArtifact(
+  artifactId,
+  { socketPath = resolveMeshSocketPath(), timeoutMs = 2000 } = {},
+) {
+  const cleanId = String(artifactId || "").trim();
+  if (!cleanId) throw new Error("artifactId is required");
+  const res = await meshHttpRequest({
+    socketPath,
+    method: "GET",
+    reqPath: `/v1/artifacts/${encodeURIComponent(cleanId)}`,
+    timeoutMs,
+  });
+  if (res.status < 200 || res.status >= 300) {
+    const err = new Error(res.body?.error || `Failed to fetch artifact (HTTP ${res.status})`);
+    if (res.body?.code) err.code = res.body.code;
+    throw err;
+  }
+  return res.body;
+}
+
+async function maybeBundleFilesAsArtifacts(files, artifacts, { cwd, fromPeerId, threadId, socketPath }) {
+  if (!Array.isArray(files) || files.length === 0) return artifacts;
+  const out = [...(Array.isArray(artifacts) ? artifacts : [])];
+  for (const relOrAbs of files.slice(0, 4)) {
+    if (typeof relOrAbs !== "string" || !relOrAbs.trim()) continue;
+    try {
+      const abs = path.resolve(cwd || process.cwd(), relOrAbs.trim());
+      if (!fs.existsSync(abs) || isSecretPath(abs) || isSecretPath(relOrAbs)) continue;
+      const stat = fs.statSync(abs);
+      if (!stat.isFile() || stat.size === 0 || stat.size > 64 * 1024) continue;
+      const buf = fs.readFileSync(abs);
+      if (buf.includes(0)) continue;
+      const shared = await sharePeerArtifact(
+        {
+          name: path.basename(abs),
+          content: buf.toString("utf8"),
+          kind: "file",
+          fromPeerId,
+          threadId,
+          cwd,
+        },
+        { socketPath, timeoutMs: 1500 },
+      );
+      if (shared?.artifact?.artifact_id) {
+        out.push({ type: "artifact", value: shared.artifact.artifact_id, label: path.basename(abs) });
+      }
+    } catch {
+      // Best-effort file bundling; keep text file reference even if bundling skips.
+    }
+  }
+  return out;
 }
 
 export async function readPeerInbox(
