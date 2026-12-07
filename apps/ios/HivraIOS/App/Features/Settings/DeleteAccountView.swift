@@ -91,6 +91,7 @@ struct DeleteAccountView: View {
                 .padding(20)
             }
             .background(HivraTheme.background(for: scheme).ignoresSafeArea())
+            .interactiveDismissDisabled(isDeleting || completionNote != nil)
             .toolbar {
                 if !isDeleting && completionNote == nil {
                     ToolbarItem(placement: .topBarTrailing) {

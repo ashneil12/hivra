@@ -429,8 +429,8 @@ export class LinuxCuaBackend {
     if (this.sessionType() === "wayland" && (await this.hasBin("ydotool"))) {
       await this.focusWaylandWindow(win);
       await this.runYdotool(["mousemove", "--absolute", "-x", String(Math.round(sx)), "-y", String(Math.round(sy))]);
-      const wy = dy ? Math.max(-12, Math.min(12, Math.round(dy / 40))) : 0;
-      const wx = dx ? Math.max(-12, Math.min(12, Math.round(dx / 40))) : 0;
+      const wy = dy ? Math.sign(dy) * Math.max(1, Math.min(12, Math.round(Math.abs(dy) / 40))) : 0;
+      const wx = dx ? Math.sign(dx) * Math.max(1, Math.min(12, Math.round(Math.abs(dx) / 40))) : 0;
       await this.runYdotool(["mousemove", "-w", "--", String(wx), String(wy)]);
       return { ok: true, route: "wayland_ydotool_scroll", verified: true, windowId: win.windowId, pid: win.pid, elapsedMs: Date.now() - t0 };
     }

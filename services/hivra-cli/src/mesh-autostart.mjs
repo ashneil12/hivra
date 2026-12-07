@@ -5,18 +5,51 @@ import path from "node:path";
 
 import { DEFAULT_CLI_ENTRY_PATH } from "./cli-installer.mjs";
 
+function assertSafeServicePath(value, label) {
+  const str = String(value || "");
+  if (!str || /[\r\n\0]/.test(str)) {
+    throw new Error(`Invalid ${label}: must not be empty or contain control characters.`);
+  }
+  return str;
+}
+
+function escapeXml(value) {
+  return String(value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
+function escapeSystemdArg(value) {
+  const str = assertSafeServicePath(value, "systemd path");
+  return `"${str.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/%/g, "%%")}"`;
+}
+
+function assertSafeBatchPath(value, label) {
+  const str = assertSafeServicePath(value, label);
+  if (/[%"^&|<>!]/.test(str)) {
+    throw new Error(`Refused unsafe character in Windows startup ${label}.`);
+  }
+  return str;
+}
+
 export function resolveMeshAutostartConfig({
   homeDir = os.homedir(),
   platform = process.platform,
   nodePath = process.execPath,
   cliEntryPath = DEFAULT_CLI_ENTRY_PATH,
 } = {}) {
-  const entry = path.resolve(cliEntryPath);
-  const logDir = path.join(homeDir, ".local", "state", "hivra");
+  const safeHome = assertSafeServicePath(homeDir, "homeDir");
+  const safeNode = assertSafeServicePath(nodePath, "nodePath");
+  const entry = assertSafeServicePath(path.resolve(cliEntryPath), "cliEntryPath");
+  const logDir = path.join(safeHome, ".local", "state", "hivra");
   const logFile = path.join(logDir, "mesh.log");
 
   if (platform === "darwin") {
-    const filePath = path.join(homeDir, "Library", "LaunchAgents", "cloud.hivra.mesh.plist");
+    const filePath = path.join(safeHome, "Library", "LaunchAgents", "cloud.hivra.mesh.plist");
+    const envPath = `${path.join(safeHome, ".local", "bin")}:/opt/homebrew/bin:/usr/local/bin:${path.dirname(safeNode)}:/usr/bin:/bin:/usr/sbin:/sbin`;
     const content = [
       '<?xml version="1.0" encoding="UTF-8"?>',
       '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
@@ -26,8 +59,8 @@ export function resolveMeshAutostartConfig({
       "  <string>cloud.hivra.mesh</string>",
       "  <key>ProgramArguments</key>",
       "  <array>",
-      `    <string>${nodePath}</string>`,
-      `    <string>${entry}</string>`,
+      `    <string>${escapeXml(safeNode)}</string>`,
+      `    <string>${escapeXml(entry)}</string>`,
       "    <string>mesh</string>",
       "    <string>serve</string>",
       "  </array>",
@@ -38,12 +71,12 @@ export function resolveMeshAutostartConfig({
       "  <key>EnvironmentVariables</key>",
       "  <dict>",
       "    <key>PATH</key>",
-      `    <string>${path.join(homeDir, ".local", "bin")}:/opt/homebrew/bin:/usr/local/bin:${path.dirname(nodePath)}:/usr/bin:/bin:/usr/sbin:/sbin</string>`,
+      `    <string>${escapeXml(envPath)}</string>`,
       "  </dict>",
       "  <key>StandardOutPath</key>",
-      `  <string>${logFile}</string>`,
+      `  <string>${escapeXml(logFile)}</string>`,
       "  <key>StandardErrorPath</key>",
-      `  <string>${logFile}</string>`,
+      `  <string>${escapeXml(logFile)}</string>`,
       "</dict>",
       "</plist>",
       "",
@@ -52,8 +85,10 @@ export function resolveMeshAutostartConfig({
   }
 
   if (platform === "win32") {
+    const winNode = assertSafeBatchPath(safeNode, "nodePath");
+    const winEntry = assertSafeBatchPath(entry, "cliEntryPath");
     const filePath = path.join(
-      homeDir,
+      safeHome,
       "AppData",
       "Roaming",
       "Microsoft",
@@ -63,11 +98,11 @@ export function resolveMeshAutostartConfig({
       "Startup",
       "hivra-mesh.cmd",
     );
-    const content = `@echo off\r\nstart "" /B "${nodePath}" "${entry}" mesh serve\r\n`;
+    const content = `@echo off\r\nstart "" /B "${winNode}" "${winEntry}" mesh serve\r\n`;
     return { kind: "windows-startup", platform, filePath, logDir, content };
   }
 
-  const filePath = path.join(homeDir, ".config", "systemd", "user", "hivra-mesh.service");
+  const filePath = path.join(safeHome, ".config", "systemd", "user", "hivra-mesh.service");
   const content = [
     "[Unit]",
     "Description=Hivra Local Agent Mesh Daemon",
@@ -75,7 +110,7 @@ export function resolveMeshAutostartConfig({
     "",
     "[Service]",
     "Type=simple",
-    `ExecStart="${nodePath}" "${entry}" mesh serve`,
+    `ExecStart=${escapeSystemdArg(safeNode)} ${escapeSystemdArg(entry)} mesh serve`,
     "Restart=on-failure",
     "RestartSec=2",
     "",

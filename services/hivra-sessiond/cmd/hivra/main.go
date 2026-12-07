@@ -689,7 +689,7 @@ func runAttach(cli *cliClient, args []string) int {
 	}
 
 	sc := bufio.NewScanner(resp.Body)
-	sc.Buffer(make([]byte, 64*1024), 8*1024*1024)
+	sc.Buffer(make([]byte, 64*1024), 96*1024*1024)
 	if !sc.Scan() {
 		return exitErr
 	}

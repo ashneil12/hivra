@@ -202,4 +202,30 @@ final class HivraAPIClientTests: XCTestCase {
             XCTFail("Unexpected error type: \(error)")
         }
     }
+
+    func testWave3APathTraversalRejectedAndNonFiniteMetricsSafe() async {
+        let client = makeClient { request in
+            XCTFail("Should never dispatch traversal request: \(request.url?.absoluteString ?? "")")
+            return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data())
+        }
+
+        do {
+            _ = try await client.fetchMobileChatCredentials(instanceID: "../admin")
+            XCTFail("Expected badRequest for path traversal")
+        } catch let error as HivraAPIError {
+            if case .badRequest = error {
+                // expected
+            } else {
+                XCTFail("Expected badRequest, got \(error)")
+            }
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+
+        // Non-finite doubles must never fatal-crash Int(...) conversion
+        XCTAssertEqual(HivraComputerUsage.formatGb(.nan), "0")
+        XCTAssertEqual(HivraComputerUsage.formatGb(.infinity), "0")
+        XCTAssertEqual(HivraComputerUsage.formatUptime(.nan), "< 1m")
+        XCTAssertEqual(HivraComputerUsage.formatUptime(.infinity), "< 1m")
+    }
 }

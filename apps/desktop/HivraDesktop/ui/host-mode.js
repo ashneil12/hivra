@@ -738,12 +738,16 @@ if (invoke) {
   void scanLan();
   void refreshMeshRoster();
 
-  // Auto-refresh live roster every 10s while window is visible so newly opened agents appear automatically.
-  window.setInterval(() => {
-    if (document.visibilityState === "visible") {
-      void refreshMeshRoster();
-    }
-  }, 10_000);
+  // Auto-refresh live roster every 10s while window is visible without piling up overlapping polls.
+  let rosterPollInFlight = false;
+  const pollRosterSafe = () => {
+    if (rosterPollInFlight || document.visibilityState !== "visible") return;
+    rosterPollInFlight = true;
+    void Promise.resolve(refreshMeshRoster()).finally(() => {
+      rosterPollInFlight = false;
+    });
+  };
+  window.setInterval(pollRosterSafe, 10_000);
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") {
       void refreshMeshRoster();

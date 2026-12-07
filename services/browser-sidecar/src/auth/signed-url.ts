@@ -96,7 +96,9 @@ export function verifySignedUrl(opts: {
   }
 
   if (opts.consumeNonce) {
-    const expiresAt = tsNum + effectiveTtl;
+    // Pin nonce retention to server maxTtlMs (never untrusted query ttl) so ?ttl=1 cannot evict nonces early.
+    const retentionTtl = Math.max(effectiveTtl, opts.maxTtlMs ?? NOVNC_TTL_MS);
+    const expiresAt = tsNum + retentionTtl;
     let consumed: boolean;
     try {
       consumed = opts.consumeNonce(`${opts.expectedScope}:${nonce}`, expiresAt);

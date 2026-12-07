@@ -77,12 +77,13 @@ export async function runSessionStartHook({
         await fetchImpl(`${base}/api/agent-network/mesh/presence`, {
           method: "POST",
           headers,
+          signal: AbortSignal.timeout(4000),
           body: JSON.stringify(selfPeer),
         }).catch(() => {});
 
         const [peersRes, inboxRes] = await Promise.all([
-          fetchImpl(`${base}/api/agent-network/mesh/presence`, { headers }).catch(() => null),
-          fetchImpl(`${base}/api/agent-network/mesh/messages`, { headers }).catch(() => null),
+          fetchImpl(`${base}/api/agent-network/mesh/presence`, { headers, signal: AbortSignal.timeout(4000) }).catch(() => null),
+          fetchImpl(`${base}/api/agent-network/mesh/messages?peer=${encodeURIComponent(selfPeerId)}`, { headers, signal: AbortSignal.timeout(4000) }).catch(() => null),
         ]);
 
         let allPeers = [];
@@ -100,7 +101,8 @@ export async function runSessionStartHook({
           const iData = await inboxRes.json().catch(() => ({}));
           const msgs = iData?.messages || iData?.data?.messages || [];
           for (const m of msgs.slice(0, 5)) {
-            const fromId = m.fromPeerId || m.from_peer_id || "";
+            const rawFromId = m.fromPeerId || m.from_peer_id || "";
+            const fromId = String(rawFromId).replace(/[\r\n\x00-\x1f\x7f]+/g, " ").trim().slice(0, 160);
             const sender = allPeers.find((p) => (p.peerId || p.peer_id) === fromId);
             const fromLoc = normalizeLocation(sender?.location, fromId).toUpperCase();
             parts.push(

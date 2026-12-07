@@ -10,7 +10,7 @@ export const RECURSION_GUARD_ENV = "HIVRA_CAPTURE_HOOK_SKIP";
 export const DEFAULT_LOCAL_CLI_TIMEOUT_MS = 25_000;
 const MAX_SUMMARY_CHARS = 240;
 
-const SAFE_MODEL_RE = /^[A-Za-z0-9._:/-]{1,120}$/;
+const SAFE_MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$/;
 
 function sanitizeTag(raw) {
   return String(raw ?? "")
@@ -35,8 +35,10 @@ function defaultWhich(binName) {
     if (!dir) continue;
     const candidate = path.join(dir, binName);
     try {
-      fs.accessSync(candidate, fs.constants.X_OK);
-      return candidate;
+      if (fs.statSync(candidate).isFile()) {
+        fs.accessSync(candidate, fs.constants.X_OK);
+        return candidate;
+      }
     } catch {
       // continue searching PATH
     }
@@ -184,6 +186,7 @@ function defaultExecCli(bin, args, prompt, timeoutMs) {
       },
     );
     if (child.stdin) {
+      child.stdin.on("error", () => {});
       child.stdin.end(prompt);
     }
   });

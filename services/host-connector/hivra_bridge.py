@@ -504,8 +504,15 @@ def fit_reply(reply):
     """Shrink stdout and stderr until the serialized reply fits one relay message."""
     while len(json.dumps(reply).encode()) > MAX_REPLY_BYTES:
         reply["truncated"] = True
-        reply["stdout"] = reply["stdout"][: len(reply["stdout"]) // 2]
-        reply["stderr"] = reply["stderr"][: len(reply["stderr"]) // 2]
+        stdout_val = reply.get("stdout") or ""
+        stderr_val = reply.get("stderr") or ""
+        if not stdout_val and not stderr_val:
+            if isinstance(reply.get("error"), str) and len(reply["error"]) > 256:
+                reply["error"] = reply["error"][: len(reply["error"]) // 2]
+                continue
+            break
+        reply["stdout"] = stdout_val[: len(stdout_val) // 2]
+        reply["stderr"] = stderr_val[: len(stderr_val) // 2]
     return reply
 
 

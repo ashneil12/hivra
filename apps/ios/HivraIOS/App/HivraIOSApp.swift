@@ -4,13 +4,29 @@ import UIKit
 
 @MainActor
 final class HivraAppDelegate: NSObject, UIApplicationDelegate {
-    weak var appState: AppState?
+    private var pendingDeviceToken: Data?
+    weak var appState: AppState? {
+        didSet {
+            guard let appState, let token = pendingDeviceToken else { return }
+            pendingDeviceToken = nil
+            Task { @MainActor in
+                await appState.push.handleRegisteredDeviceToken(
+                    token,
+                    apiClient: appState.apiClient,
+                    environment: appState.environment
+                )
+            }
+        }
+    }
 
     func application(
         _ application: UIApplication,
         didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
     ) {
-        guard let appState else { return }
+        guard let appState else {
+            pendingDeviceToken = deviceToken
+            return
+        }
         Task { @MainActor in
             await appState.push.handleRegisteredDeviceToken(
                 deviceToken,
@@ -58,6 +74,7 @@ private struct RootContainerView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var scenePhase
     @Environment(AppState.self) private var appState
+    @State private var onboardingFlowActive = false
 
     var body: some View {
         Group {
@@ -80,11 +97,15 @@ private struct RootContainerView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(HivraTheme.background(for: scheme).ignoresSafeArea())
-            } else if appState.instances.isEmpty && !appState.powerUserMode {
+            } else if (appState.instances.isEmpty && !appState.powerUserMode) || onboardingFlowActive {
                 OnboardingWizardView(isModal: false) { readyInstance, firstTask in
+                    onboardingFlowActive = false
                     appState.pendingInitialPrompt = firstTask
                     appState.pendingChatDestination = readyInstance
                     appState.selectedTab = .team
+                }
+                .onAppear {
+                    onboardingFlowActive = true
                 }
             } else {
                 MainTabView()

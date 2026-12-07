@@ -185,9 +185,7 @@ public actor HivraAPIClient {
     // MARK: - Chat Credentials (Bare JSON contract: 200 / 202 / 400)
 
     public func fetchMobileChatCredentials(instanceID: String) async throws -> ChatCredentialsResult {
-        guard let encodedID = instanceID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed), !encodedID.isEmpty else {
-            throw HivraAPIError.badRequest("Invalid specialist id.")
-        }
+        let encodedID = try encodedPathSegment(instanceID, label: "specialist")
         let request = try await buildRequest(
             method: "GET",
             path: "/api/instances/\(encodedID)/mobile-chat-credentials"
@@ -223,9 +221,7 @@ public actor HivraAPIClient {
     // MARK: - Instance Lifecycle & Power-User Endpoints
 
     public func performInstanceAction(instanceID: String, action: String) async throws {
-        guard let encodedID = instanceID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed), !encodedID.isEmpty else {
-            throw HivraAPIError.badRequest("Invalid specialist id.")
-        }
+        let encodedID = try encodedPathSegment(instanceID, label: "specialist")
         struct Payload: Encodable {
             let action: String
         }
@@ -455,10 +451,17 @@ public actor HivraAPIClient {
     }
 
     private func encodedPathSegment(_ raw: String, label: String) throws -> String {
-        guard let encoded = raw.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
-              !encoded.isEmpty,
-              !raw.contains(".."),
-              !raw.contains("/") else {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              trimmed != ".",
+              !trimmed.contains(".."),
+              !trimmed.contains("/"),
+              !trimmed.contains("\\"),
+              !trimmed.contains("?"),
+              !trimmed.contains("#"),
+              !trimmed.contains("%"),
+              let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+              !encoded.isEmpty else {
             throw HivraAPIError.badRequest("Invalid \(label) id.")
         }
         return encoded
@@ -554,7 +557,7 @@ public actor HivraAPIClient {
         guard var components = URLComponents(url: environment.baseURL, resolvingAgainstBaseURL: false) else {
             throw HivraAPIError.badRequest("Invalid Hivra base URL.")
         }
-        components.path = path.hasPrefix("/") ? path : "/\(path)"
+        components.percentEncodedPath = path.hasPrefix("/") ? path : "/\(path)"
         if !queryItems.isEmpty {
             components.queryItems = queryItems
         }

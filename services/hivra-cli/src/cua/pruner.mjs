@@ -247,11 +247,19 @@ export function findBestElement(elements, query, opts = {}) {
 }
 
 export function computeSteeringDelta(before, after) {
-  const keyOf = (el) => `${el.role}|${el.title || el.label || el.placeholder || ""}`;
-  const beforeMap = new Map();
-  for (const el of before.elements || []) beforeMap.set(keyOf(el), el);
-  const afterMap = new Map();
-  for (const el of after.elements || []) afterMap.set(keyOf(el), el);
+  const buildIndexedMap = (elements) => {
+    const counts = new Map();
+    const out = new Map();
+    for (const el of elements || []) {
+      const base = `${el.role}|${el.title || el.label || el.placeholder || ""}`;
+      const idx = counts.get(base) || 0;
+      counts.set(base, idx + 1);
+      out.set(idx === 0 ? base : `${base}#${idx}`, el);
+    }
+    return out;
+  };
+  const beforeMap = buildIndexedMap(before.elements);
+  const afterMap = buildIndexedMap(after.elements);
 
   const addedSample = [];
   let addedCount = 0;
@@ -363,8 +371,12 @@ export function sanitizeScreenshotPath(rawPath) {
     throw new Error(`Invalid screenshotPath: "${trimmed}".`);
   }
   const abs = resolve(trimmed);
-  if (existsSync(abs) && lstatSync(abs).isSymbolicLink()) {
-    throw new Error(`screenshotPath "${trimmed}" must not be a symlink.`);
+  try {
+    if (lstatSync(abs).isSymbolicLink()) {
+      throw new Error(`screenshotPath "${trimmed}" must not be a symlink.`);
+    }
+  } catch (err) {
+    if (err?.code !== "ENOENT") throw err;
   }
   const resolvedParent = resolveWithNearestExistingAncestor(dirname(abs));
   const resolvedTarget = join(resolvedParent, basename(abs));

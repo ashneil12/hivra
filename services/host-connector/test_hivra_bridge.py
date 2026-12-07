@@ -471,6 +471,13 @@ class CrossPlatformCuaBridgeTests(BridgeCase):
         self.assertEqual(res_bg["exitCode"], 0)
         self.assertIn("fast", res_bg["stdout"])
 
+    def test_fit_reply_terminates_when_metadata_alone_exceeds_limit(self):
+        oversized = {"id": "x" * (hb.MAX_REPLY_BYTES + 1024), "stdout": "abc", "stderr": "def", "truncated": False}
+        out = hb.fit_reply(oversized)
+        self.assertTrue(out["truncated"])
+        self.assertEqual(out["stdout"], "")
+        self.assertEqual(out["stderr"], "")
+
 
 if __name__ == "__main__":
     unittest.main()

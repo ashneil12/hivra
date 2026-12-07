@@ -19,9 +19,13 @@ final class StoreKitService {
             for await verification in Transaction.updates {
                 guard case .verified(let transaction) = verification else { continue }
                 let jws = verification.jwsRepresentation
-                _ = try? await apiClient.attachAppleIAP(signedTransaction: jws)
-                await transaction.finish()
-                await onEntitlementUpdated()
+                do {
+                    _ = try await apiClient.attachAppleIAP(signedTransaction: jws)
+                    await transaction.finish()
+                    await onEntitlementUpdated()
+                } catch {
+                    self.lastError = error.localizedDescription
+                }
             }
         }
     }

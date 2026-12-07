@@ -32,6 +32,63 @@ const REMOTE_STDIN_PACK_ARGV = [
   '/* bundleBase64 */ const fs=require("fs"),p=JSON.parse(fs.readFileSync(0,"utf8"));eval("("+p.fn+")").apply(null,p.args)',
 ];
 
+const SAFE_MOVE_ID_RE = /^[A-Za-z0-9_-]{4,128}$/;
+
+function assertSafeMoveId(moveId) {
+  const id = String(moveId || "").trim();
+  if (!SAFE_MOVE_ID_RE.test(id)) {
+    throw new Error(`Invalid moveId "${moveId}": expected 4-128 alphanumeric, dash, or underscore characters.`);
+  }
+  return id;
+}
+
+function stripSecretAndSymlinkDiffs(rawDiff, secretPredicate) {
+  if (!rawDiff || !String(rawDiff).trim()) return { cleanDiff: "", excludedSecretPaths: [], hadSymlinkMode: false };
+  const sections = String(rawDiff).split(/(?=^diff --git )/m);
+  const kept = [];
+  const excludedSecretPaths = [];
+  let hadSymlinkMode = false;
+  for (const sec of sections) {
+    if (!sec) continue;
+    const hdr = sec.match(/^diff --git a\/(.+?) b\/(.+)$/m);
+    const aPath = hdr ? hdr[1].trim() : "";
+    const bPath = hdr ? hdr[2].trim() : "";
+    if ((aPath && secretPredicate(aPath)) || (bPath && secretPredicate(bPath))) {
+      const target = bPath || aPath;
+      if (!excludedSecretPaths.includes(target)) excludedSecretPaths.push(target);
+      continue;
+    }
+    if (/^(?:new file |old |new )?mode 120000$/m.test(sec)) {
+      hadSymlinkMode = true;
+      continue;
+    }
+    kept.push(sec);
+  }
+  return { cleanDiff: kept.join(""), excludedSecretPaths, hadSymlinkMode };
+}
+
+function assertSafeTargetWithinRoot(rootDir, relPath) {
+  const realRoot = fs.realpathSync(rootDir);
+  const dest = path.resolve(rootDir, relPath);
+  if (!dest.startsWith(path.resolve(rootDir) + path.sep)) return null;
+  const rel = path.relative(path.resolve(rootDir), dest);
+  if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return null;
+  const parts = rel.split(path.sep).filter(Boolean);
+  let cursor = realRoot;
+  for (const part of parts) {
+    cursor = path.join(cursor, part);
+    try {
+      const st = fs.lstatSync(cursor);
+      if (st.isSymbolicLink()) return null;
+    } catch (err) {
+      if (err?.code !== "ENOENT") return null;
+    }
+  }
+  const canonical = path.join(realRoot, ...parts);
+  if (!canonical.startsWith(realRoot + path.sep)) return null;
+  return canonical;
+}
+
 const SECRET_FILE_PATTERNS = [
   /^\.env$/i,
   /^\.env\..+/i,
@@ -39,9 +96,15 @@ const SECRET_FILE_PATTERNS = [
   /\.key$/i,
   /\.p12$/i,
   /\.pfx$/i,
+  /\.token$/i,
   /^id_(rsa|ed25519|ecdsa|dsa)(\.pub)?$/i,
   /(^|\/)\.ssh(\/|$)/i,
   /(^|\/)\.aws(\/|$)/i,
+  /(^|\/)\.hivra\/(cli|identity)\.json$/i,
+  /(^|\/)\.npmrc$/i,
+  /(^|\/)\.netrc$/i,
+  /(^|\/)\.kube\/config$/i,
+  /(^|\/)\.docker\/config\.json$/i,
   /(^|\/)\.git\/credentials$/i,
   /credentials\.json$/i,
   /service-account.*\.json$/i,
@@ -82,9 +145,15 @@ function gitExec(cwd, args, { allowFail = false } = {}) {
   }
 }
 
-function readSafeScrubbedFile(absPath, maxBytes = MAX_UNTRACKED_FILE_BYTES) {
-  const stat = fs.statSync(absPath);
-  if (!stat.isFile() || stat.size > maxBytes) return null;
+function readSafeScrubbedFile(absPath, maxBytes = MAX_UNTRACKED_FILE_BYTES, rootDir = null) {
+  const lstat = fs.lstatSync(absPath);
+  if (lstat.isSymbolicLink() || !lstat.isFile() || lstat.size > maxBytes) return null;
+  if (rootDir) {
+    const realRoot = fs.realpathSync(rootDir);
+    const realFile = fs.realpathSync(absPath);
+    if (!realFile.startsWith(realRoot + path.sep)) return null;
+    if (isSecretPath(path.relative(realRoot, realFile))) return null;
+  }
   const buf = fs.readFileSync(absPath);
   if (buf.includes(0)) return null;
   const rawText = buf.toString("utf8");
@@ -149,17 +218,21 @@ export function packageWorkspace({ cwd = process.cwd() } = {}) {
     const rawDiff = gitHeadSha
       ? gitExec(absCwd, ["diff", "HEAD"], { allowFail: true })
       : gitExec(absCwd, ["diff", "--cached"], { allowFail: true });
-    diffPatch = scrubSecretsFromText(rawDiff);
-    if (diffPatch !== rawDiff) {
+    const filteredDiff = stripSecretAndSymlinkDiffs(rawDiff, isSecretPath);
+    for (const sPath of filteredDiff.excludedSecretPaths) {
+      if (!excludedSecretPaths.includes(sPath)) excludedSecretPaths.push(sPath);
+    }
+    diffPatch = scrubSecretsFromText(filteredDiff.cleanDiff);
+    if (diffPatch !== filteredDiff.cleanDiff) {
       redactedSecretMatches += (diffPatch.match(/\[REDACTED\]/g) || []).length;
     }
 
     const trackedChanged = [...new Set(
-      [...rawDiff.matchAll(/^\+\+\+ b\/(.+)$/gm)].map((m) => m[1].trim()).filter(Boolean),
+      [...filteredDiff.cleanDiff.matchAll(/^\+\+\+ b\/(.+)$/gm)].map((m) => m[1].trim()).filter(Boolean),
     )];
     for (const f of trackedChanged) {
       if (isSecretPath(f)) {
-        excludedSecretPaths.push(f);
+        if (!excludedSecretPaths.includes(f)) excludedSecretPaths.push(f);
       } else {
         changedFiles.push(f);
       }
@@ -190,7 +263,7 @@ export function packageWorkspace({ cwd = process.cwd() } = {}) {
       if (untrackedFiles.length >= MAX_UNTRACKED_FILES) break;
       const full = path.join(absCwd, rel);
       try {
-        const res = readSafeScrubbedFile(full);
+        const res = readSafeScrubbedFile(full, MAX_UNTRACKED_FILE_BYTES, absCwd);
         if (!res) continue;
         redactedSecretMatches += res.redacted;
         untrackedFiles.push({ path: rel, content: res.cleanText });
@@ -386,8 +459,9 @@ export function unpackMoveBundle(bundleBase64) {
 }
 
 export function saveLocalMoveRecord(record, { homeDir = os.homedir() } = {}) {
+  const safeId = assertSafeMoveId(record?.move_id);
   const dir = resolveMovesDir(homeDir);
-  const filePath = path.join(dir, `${record.move_id}.json`);
+  const filePath = path.join(dir, `${safeId}.json`);
   fs.writeFileSync(filePath, `${JSON.stringify(record, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
   return filePath;
 }
@@ -467,12 +541,27 @@ function _remoteRestoreRunner(rawBase64, rawRemoteCwd) {
     }
   }
 
+  const realRemoteRoot = fs.realpathSync(remoteCwd);
   const safeWriteRelFile = (relPath, content) => {
     if (!relPath || isRemoteSecret(relPath)) return;
     const dest = path.resolve(remoteCwd, relPath);
     if (!dest.startsWith(remoteCwd + path.sep)) return;
-    fs.mkdirSync(path.dirname(dest), { recursive: true });
-    fs.writeFileSync(dest, String(content || ""), "utf8");
+    const rel = path.relative(remoteCwd, dest);
+    if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return;
+    const parts = rel.split(path.sep).filter(Boolean);
+    let cursor = realRemoteRoot;
+    for (const part of parts) {
+      cursor = path.join(cursor, part);
+      try {
+        if (fs.lstatSync(cursor).isSymbolicLink()) return;
+      } catch (e) {
+        if (e && e.code !== "ENOENT") return;
+      }
+    }
+    const safeDest = path.join(realRemoteRoot, ...parts);
+    if (!safeDest.startsWith(realRemoteRoot + path.sep)) return;
+    fs.mkdirSync(path.dirname(safeDest), { recursive: true });
+    fs.writeFileSync(safeDest, String(content || ""), "utf8");
   };
 
   const hasGit = fs.existsSync(path.join(remoteCwd, ".git"));
@@ -497,6 +586,9 @@ function _remoteRestoreRunner(rawBase64, rawRemoteCwd) {
   }
 
   if (data.workspace && data.workspace.diffPatch && data.workspace.diffPatch.trim()) {
+    if (/^(?:new file |old |new )?mode 120000$/m.test(data.workspace.diffPatch)) {
+      throw new Error("Refused applying workspace patch containing symbolic link mode 120000.");
+    }
     const p = path.join(os.tmpdir(), "hivra-cloud-apply-" + Date.now() + ".patch");
     fs.writeFileSync(p, data.workspace.diffPatch, "utf8");
     try {
@@ -607,9 +699,13 @@ function _remotePackRunner(rawCwd, rawRuntime, rawRepoSlug) {
   const scrub = (s) =>
     String(s || "")
       .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, "[REDACTED]")
-      .replace(/\bsk-(?:or-v1-|ant-api\d*-|proj-)?[A-Za-z0-9_-]{16,}\b/g, "[REDACTED]")
-      .replace(/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/g, "[REDACTED]")
-      .replace(/\bAKIA[0-9A-Z]{16}\b/g, "[REDACTED]");
+      .replace(/\bsk-(?:or-v1-|ant-api\d*-|proj-|live-|test-)?[A-Za-z0-9_-]{16,}\b/g, "[REDACTED]")
+      .replace(/\b(?:ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_]{20,}\b/g, "[REDACTED]")
+      .replace(/\b(?:xoxb|xoxp|xoxa|xoxr)-[A-Za-z0-9-]{16,}\b/g, "[REDACTED]")
+      .replace(/\b(?:AIza[0-9A-Za-z_-]{35}|AKIA[0-9A-Z]{16}|npm_[A-Za-z0-9]{20,}|hf_[A-Za-z0-9]{20,}|r8_[A-Za-z0-9]{20,}|gsk_[A-Za-z0-9]{20,}|tvly-[A-Za-z0-9_-]{16,}|hvu_[A-Za-z0-9_-]{16,}|sbp_[A-Za-z0-9]{20,})\b/g, "[REDACTED]")
+      .replace(/\bBearer\s+[A-Za-z0-9._~+/-]{16,}=*/gi, "Bearer [REDACTED]")
+      .replace(/\b([a-z][a-z0-9+.-]*:\/\/)([^:\s/@]*):([^\s/@]+)@/gi, "$1$2:[REDACTED]@")
+      .replace(/\b((?:api[_-]?key|secret|token|password|passwd|private[_-]?key|access[_-]?key|client[_-]?secret)[\t ]*[:=][\t ]*["']?)([^\s"'\x60;]{8,})/gi, "$1[REDACTED]");
   const g = (a) => {
     try {
       return cp.execFileSync("git", a, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
@@ -624,7 +720,19 @@ function _remotePackRunner(rawCwd, rawRuntime, rawRepoSlug) {
     const baseline = logLines.find((line) => line.endsWith(":hivra-move-baseline"));
     if (baseline) diffBase = baseline.split(":")[0];
   }
-  const diffPatch = isGit ? scrub(g(["diff", diffBase])) : "";
+  const rawRemoteDiff = isGit ? g(["diff", diffBase]) : "";
+  const filteredRemoteDiff = rawRemoteDiff
+    ? rawRemoteDiff
+        .split(/(?=^diff --git )/m)
+        .filter((sec) => {
+          const hdr = sec.match(/^diff --git a\/(.+?) b\/(.+)$/m);
+          if (hdr && (isRemoteSecret(hdr[1].trim()) || isRemoteSecret(hdr[2].trim()))) return false;
+          if (/^(?:new file |old |new )?mode 120000$/m.test(sec)) return false;
+          return true;
+        })
+        .join("")
+    : "";
+  const diffPatch = filteredRemoteDiff ? scrub(filteredRemoteDiff) : "";
   const gitHeadSha = isGit ? g(["rev-parse", "HEAD"]).trim() || null : null;
   const gitBranch = isGit ? g(["rev-parse", "--abbrev-ref", "HEAD"]).trim() || null : null;
   const headFiles = [];
@@ -683,9 +791,14 @@ function _remotePackRunner(rawCwd, rawRuntime, rawRepoSlug) {
     if (isRemoteSecret(norm)) continue;
     try {
       const full = path.join(cwd, rel);
-      if (fs.statSync(full).size <= 131072) {
-        const buf = fs.readFileSync(full);
-        if (!buf.includes(0)) untrackedFiles.push({ path: rel, content: scrub(buf.toString("utf8")) });
+      const ls = fs.lstatSync(full);
+      if (!ls.isSymbolicLink() && ls.isFile() && ls.size <= 131072) {
+        const realRoot = fs.realpathSync(cwd);
+        const realFull = fs.realpathSync(full);
+        if (realFull.startsWith(realRoot + path.sep)) {
+          const buf = fs.readFileSync(realFull);
+          if (!buf.includes(0)) untrackedFiles.push({ path: rel, content: scrub(buf.toString("utf8")) });
+        }
       }
     } catch {}
   }
@@ -1412,10 +1525,12 @@ export function applyCloudBundleLocally({
 } = {}) {
   const absCwd = path.resolve(cwd);
   const unpacked = unpackMoveBundle(bundleBase64);
-  const shortId = String(unpacked.moveId || crypto.randomUUID()).slice(0, 8);
-  const originalBranch = gitExec(absCwd, ["rev-parse", "--abbrev-ref", "HEAD"], { allowFail: true }).trim();
-  const originalHead = gitExec(absCwd, ["rev-parse", "HEAD"], { allowFail: true }).trim();
-  const dirtyStatus = gitExec(absCwd, ["status", "--porcelain"], { allowFail: true }).trim();
+  const safeMoveId = unpacked.moveId ? assertSafeMoveId(unpacked.moveId) : crypto.randomUUID();
+  const shortId = safeMoveId.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 8) || crypto.randomBytes(4).toString("hex");
+  const isGitRepo = Boolean(gitExec(absCwd, ["rev-parse", "--is-inside-work-tree"], { allowFail: true }).trim());
+  const originalBranch = isGitRepo ? gitExec(absCwd, ["rev-parse", "--abbrev-ref", "HEAD"], { allowFail: true }).trim() : "";
+  const originalHead = isGitRepo ? gitExec(absCwd, ["rev-parse", "HEAD"], { allowFail: true }).trim() : "";
+  const dirtyStatus = isGitRepo ? gitExec(absCwd, ["status", "--porcelain"], { allowFail: true }).trim() : "";
 
   if (dirtyStatus && applyMode !== "branch") {
     throw new Error(
@@ -1423,25 +1538,58 @@ export function applyCloudBundleLocally({
     );
   }
 
+  const rawPatch = unpacked.workspace?.diffPatch && unpacked.workspace.diffPatch.trim() ? unpacked.workspace.diffPatch : "";
+  if (rawPatch && !isGitRepo) {
+    throw new Error("Cannot apply git diff patch to a non-git local directory.");
+  }
+  if (rawPatch && /^(?:new file |old |new )?mode 120000$/m.test(rawPatch)) {
+    throw new Error("Refused applying cloud bundle patch containing symbolic link mode 120000.");
+  }
+
   let rollbackRef = originalBranch && originalBranch !== "HEAD" ? originalBranch : originalHead;
   let targetBranch = originalBranch;
   let stashCreated = false;
+  const stashLabel = `hivra-move-rollback-${shortId}`;
 
-  if (dirtyStatus) {
-    gitExec(absCwd, ["stash", "push", "-u", "-m", `hivra-move-rollback-${shortId}`]);
+  if (isGitRepo && dirtyStatus) {
+    gitExec(absCwd, ["stash", "push", "-u", "-m", stashLabel]);
     stashCreated = true;
   }
 
-  if (applyMode === "branch") {
+  if (isGitRepo && applyMode === "branch") {
     targetBranch = `hivra/cloud-${shortId}`;
     gitExec(absCwd, ["checkout", "-B", targetBranch]);
   }
 
-  if (unpacked.workspace?.diffPatch && unpacked.workspace.diffPatch.trim()) {
+  const restoreOnFailure = () => {
+    if (!isGitRepo) return;
+    try {
+      gitExec(absCwd, ["reset", "--hard", "HEAD"], { allowFail: true });
+      gitExec(absCwd, ["clean", "-fd"], { allowFail: true });
+      if (rollbackRef && !String(rollbackRef).startsWith("-")) {
+        gitExec(absCwd, ["checkout", rollbackRef], { allowFail: true });
+      }
+      if (stashCreated) {
+        const list = gitExec(absCwd, ["stash", "list"], { allowFail: true });
+        const line = list.split(/\r?\n/).find((l) => l.includes(stashLabel));
+        if (line) {
+          const ref = line.split(":")[0].trim();
+          gitExec(absCwd, ["stash", "pop", ref], { allowFail: true });
+        }
+      }
+    } catch {
+      // Best-effort cleanup on patch failure
+    }
+  };
+
+  if (rawPatch) {
     const tmpPatch = path.join(os.tmpdir(), `hivra-move-${shortId}.patch`);
-    fs.writeFileSync(tmpPatch, unpacked.workspace.diffPatch, "utf8");
+    fs.writeFileSync(tmpPatch, rawPatch, "utf8");
     try {
       gitExec(absCwd, ["apply", "--whitespace=nowarn", tmpPatch]);
+    } catch (applyErr) {
+      restoreOnFailure();
+      throw applyErr;
     } finally {
       try {
         fs.unlinkSync(tmpPatch);
@@ -1454,10 +1602,10 @@ export function applyCloudBundleLocally({
   if (Array.isArray(unpacked.workspace?.untrackedFiles)) {
     for (const file of unpacked.workspace.untrackedFiles) {
       if (!file?.path || isSecretPath(file.path)) continue;
-      const dest = path.resolve(absCwd, file.path);
-      if (!dest.startsWith(absCwd + path.sep)) continue;
-      fs.mkdirSync(path.dirname(dest), { recursive: true });
-      fs.writeFileSync(dest, String(file.content ?? ""), "utf8");
+      const safeDest = assertSafeTargetWithinRoot(absCwd, file.path);
+      if (!safeDest) continue;
+      fs.mkdirSync(path.dirname(safeDest), { recursive: true });
+      fs.writeFileSync(safeDest, String(file.content ?? ""), "utf8");
     }
   }
 
@@ -1482,7 +1630,7 @@ export function applyCloudBundleLocally({
   }
 
   const record = {
-    move_id: unpacked.moveId || crypto.randomUUID(),
+    move_id: safeMoveId,
     direction: "cloud_to_local",
     mode: "transfer",
     runtime: unpacked.runtime || "claude-code",
@@ -1500,12 +1648,16 @@ export function applyCloudBundleLocally({
 }
 
 export function rollbackLocalMove(moveId, { homeDir = os.homedir() } = {}) {
+  const safeId = assertSafeMoveId(moveId);
   const dir = resolveMovesDir(homeDir);
-  const filePath = path.join(dir, `${moveId}.json`);
+  const filePath = path.join(dir, `${safeId}.json`);
   if (!fs.existsSync(filePath)) {
-    throw new Error(`Move record "${moveId}" not found.`);
+    throw new Error(`Move record "${safeId}" not found.`);
   }
   const record = JSON.parse(fs.readFileSync(filePath, "utf8"));
+  if (record.state === "rolled_back") {
+    throw new Error(`Move "${safeId}" has already been rolled back.`);
+  }
   const cwd = record.local_workspace_path;
   if (!cwd || !fs.existsSync(cwd)) {
     throw new Error(`Local workspace "${cwd}" no longer exists.`);
@@ -1581,7 +1733,8 @@ export async function moveToLocal({
     } catch {
       remoteMeta = null;
     }
-    const shouldFetchBundle = !remoteMeta || remoteMeta.hasBundle !== false;
+    const isOutboundOnly = remoteMeta?.direction === "local_to_cloud";
+    const shouldFetchBundle = !isOutboundOnly && (!remoteMeta || remoteMeta.hasBundle !== false);
     if (shouldFetchBundle) {
       try {
         const res = await hubClient.request(

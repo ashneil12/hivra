@@ -17,10 +17,20 @@ export class QaEnvironmentBlockedError extends Error {
 
 export function unwrapCloudExecResult(res, durationMs = 0) {
   const r = res && typeof res === "object" && res.result && typeof res.result === "object" ? res.result : res;
+  if (!r || typeof r !== "object") {
+    return { exitCode: 1, stdout: "", stderr: "Empty or malformed cloud exec result.", durationMs };
+  }
+  const rawCode = r.exitCode;
+  const exitCode =
+    typeof rawCode === "number" && Number.isFinite(rawCode)
+      ? rawCode
+      : r.ok === true
+        ? 0
+        : 1;
   return {
-    exitCode: Number(r?.exitCode ?? (r?.ok === false ? 1 : 0)),
-    stdout: String(r?.stdout || ""),
-    stderr: String(r?.stderr || ""),
+    exitCode,
+    stdout: String(r.stdout || ""),
+    stderr: String(r.stderr || ""),
     durationMs,
   };
 }
@@ -68,8 +78,8 @@ export async function listLocalProcesses({ execFileImpl = execFileAsync } = {}) 
         return Number.isFinite(pid) && command ? { pid, command } : null;
       })
       .filter(Boolean);
-  } catch {
-    return [];
+  } catch (err) {
+    throw new Error(`Failed to enumerate local processes: ${err instanceof Error ? err.message : String(err)}`);
   }
 }
 
@@ -208,9 +218,17 @@ export async function provisionQaTarget({
 
     try {
       const initialStatus =
+        launched?.computer?.status ||
         launched?.agent?.status ||
         launched?.status ||
         (launched?.launch?.state === "reconciling" ? "provisioning" : "running");
+      if (initialStatus === "error" || initialStatus === "deleted") {
+        throw new QaEnvironmentBlockedError(
+          env,
+          os,
+          `Ephemeral sandbox ${computerId} launched in terminal "${initialStatus}" state.`,
+        );
+      }
       if (initialStatus !== "running" && typeof hubClient.inspectCloudComputer === "function") {
         const readyTimeoutMs = Number(spec?.readyTimeoutMs) > 0 ? Number(spec.readyTimeoutMs) : 90_000;
         const deadline = Date.now() + readyTimeoutMs;

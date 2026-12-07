@@ -20,6 +20,7 @@ export class UnixSocketCuaClient {
     this.cachedToken = null;
     this.socket = null;
     this.connectPromise = null;
+    this.connectReject = null;
     this.pending = new Map();
     this.decoder = new StringDecoder("utf8");
     this.readBuf = "";
@@ -65,8 +66,14 @@ export class UnixSocketCuaClient {
       try { this.socket.destroy(); } catch {}
       this.socket = null;
     }
+    const pendingConnectReject = this.connectReject;
+    this.connectReject = null;
     this.connectPromise = null;
+    this.decoder = new StringDecoder("utf8");
     this.readBuf = "";
+    if (pendingConnectReject) {
+      try { pendingConnectReject(err); } catch {}
+    }
   }
 
   ensureConnected() {
@@ -81,15 +88,47 @@ export class UnixSocketCuaClient {
         return;
       }
       const sock = createConnection(this.socketPath);
-      const onError = (err) => {
+      let settled = false;
+      const connectTimeoutMs = Math.min(5_000, Math.max(500, this.defaultTimeoutMs));
+      const connectTimer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
         this.connectPromise = null;
+        this.connectReject = null;
+        try { sock.destroy(); } catch {}
+        reject(new Error(`Timed out connecting to CUA daemon socket at ${this.socketPath} after ${connectTimeoutMs}ms.`));
+      }, connectTimeoutMs);
+      connectTimer.unref();
+      this.connectReject = (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(connectTimer);
+        this.connectPromise = null;
+        this.connectReject = null;
+        try { sock.destroy(); } catch {}
+        reject(err instanceof Error ? err : new Error(String(err)));
+      };
+      const onError = (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(connectTimer);
+        this.connectPromise = null;
+        this.connectReject = null;
         reject(err instanceof Error ? err : new Error(String(err)));
       };
       sock.once("error", onError);
       sock.once("connect", () => {
+        if (settled) {
+          try { sock.destroy(); } catch {}
+          return;
+        }
+        settled = true;
+        clearTimeout(connectTimer);
+        this.connectReject = null;
         sock.off("error", onError);
         this.socket = sock;
         this.connectPromise = null;
+        this.decoder = new StringDecoder("utf8");
         this.readBuf = "";
         sock.on("data", (chunk) => {
           this.readBuf += this.decoder.write(chunk);
@@ -109,7 +148,11 @@ export class UnixSocketCuaClient {
             this.pending.delete(parsed.id);
             clearTimeout(entry.timer);
             if (parsed.ok) entry.resolve(parsed.result);
-            else entry.reject(new Error(parsed.error || `CUA RPC ${entry.method} failed`));
+            else {
+              const errMsg = String(parsed.error || `CUA RPC ${entry.method} failed`);
+              if (/auth|token|unauthorized/i.test(errMsg)) this.cachedToken = null;
+              entry.reject(new Error(errMsg));
+            }
             if (this.pending.size === 0) this.armIdleTimer();
           }
         });
@@ -131,6 +174,7 @@ export class UnixSocketCuaClient {
       const timer = setTimeout(() => {
         if (this.pending.has(id)) {
           this.pending.delete(id);
+          if (this.pending.size === 0) this.armIdleTimer();
           reject(new Error(`CUA RPC "${method}" timed out after ${timeoutMs}ms.`));
         }
       }, timeoutMs);
@@ -152,11 +196,6 @@ export class UnixSocketCuaClient {
   stop() { return this.call("stop"); }
 
   close() {
-    this.clearIdleTimer();
-    if (this.socket) {
-      try { this.socket.end(); this.socket.destroy(); } catch {}
-      this.socket = null;
-    }
-    this.connectPromise = null;
+    this.failAll(new Error("CUA daemon socket client closed."));
   }
 }

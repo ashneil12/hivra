@@ -63,7 +63,7 @@ SQL
   fi
 
   echo "[hivra-migrate] applying ${base}..."
-  if grep -qiE '^\s*(begin|commit)\b|concurrently' "$file"; then
+  if grep -qiE '^\s*(begin(\s+transaction)?|commit(\s+transaction)?)\s*;' "$file" || grep -qiE '\bconcurrently\b' "$file"; then
     psql -v ON_ERROR_STOP=1 --quiet -f "$file"
   else
     psql -v ON_ERROR_STOP=1 --single-transaction --quiet -f "$file"

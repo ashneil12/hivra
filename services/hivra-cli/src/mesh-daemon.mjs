@@ -82,18 +82,20 @@ export function formatUntrustedPeerEnvelope(envelope, { fromPeer } = {}) {
 
   const contextLines = [];
   if (envelope?.context?.repo_root) {
+    const safeRepoRoot = stripControlChars(envelope.context.repo_root, 512);
     contextLines.push(
-      `  - repo: ${envelope.context.repo_root}${gitBranch ? ` (branch: ${gitBranch})` : ""}`,
+      `  - repo: ${safeRepoRoot}${gitBranch ? ` (branch: ${gitBranch})` : ""}`,
     );
   }
   if (Array.isArray(envelope?.artifacts)) {
     for (const art of envelope.artifacts.slice(0, 10)) {
       if (!art) continue;
       if (typeof art === "string") {
-        contextLines.push(`  - ref: ${scrubSecretsFromText(art)}`);
+        const safeArt = stripControlChars(scrubSecretsFromText(art), 400);
+        if (safeArt) contextLines.push(`  - ref: ${safeArt}`);
       } else if (typeof art === "object") {
-        const type = String(art.type || "ref");
-        const val = scrubSecretsFromText(String(art.value || "")).trim();
+        const type = stripControlChars(art.type || "ref", 32) || "ref";
+        const val = stripControlChars(scrubSecretsFromText(String(art.value || "")), 512);
         if (!val) continue;
         if (type === "memory") {
           contextLines.push(`  - memory: ${val} (read with: hivra mem read ${val})`);
@@ -148,6 +150,7 @@ function readJsonBody(req, maxBytes = 64 * 1024) {
 }
 
 function sendJson(res, status, body) {
+  if (!res || res.writableEnded || res.headersSent) return;
   const payload = JSON.stringify(body);
   res.writeHead(status, {
     "Content-Type": "application/json",
@@ -448,7 +451,8 @@ export class LocalMeshStore {
       }
     }
     for (const [msgId, msg] of this.messagesById.entries()) {
-      if (Date.parse(msg.expires_at) <= t) this.messagesById.delete(msgId);
+      const exp = Date.parse(msg.expires_at);
+      if (!Number.isFinite(exp) || exp <= t) this.messagesById.delete(msgId);
     }
     for (const [edge, timestamps] of this.edgeTimestamps.entries()) {
       const recent = timestamps.filter((ts) => t - ts < 3_600_000);
@@ -479,30 +483,38 @@ export class LocalMeshStore {
     const rawComputerId = input?.computer_id ?? input?.computerId;
     const rawRepoRoot = input?.repo_root ?? input?.repoRoot;
     const rawRepoLabel = input?.repo_label ?? input?.repoLabel;
+    const hasGitBranch = input?.git_branch !== undefined || input?.gitBranch !== undefined;
     const rawGitBranch = input?.git_branch ?? input?.gitBranch;
+    const hasNotifyUrl = input?.notify_url !== undefined || input?.notifyUrl !== undefined;
+    const rawNotifyUrl = input?.notify_url ?? input?.notifyUrl;
     const targetMap = location === "cloud" ? this.cloudPeers : this.localPeers;
     const existingPeer = targetMap.get(peerId);
     const incomingSessionRef = input?.session_ref !== undefined ? input.session_ref : input?.sessionRef;
     const rawSessionRef = incomingSessionRef !== undefined ? incomingSessionRef : existingPeer?.session_ref;
     const cleanedSessionRef = rawSessionRef ? stripControlChars(rawSessionRef, 120) : undefined;
     const safeSessionRef = cleanedSessionRef && SAFE_SESSION_REF_RE.test(cleanedSessionRef) ? cleanedSessionRef : undefined;
+    const cleanRepoRoot = rawRepoRoot ? stripControlChars(String(rawRepoRoot), 512) : existingPeer?.repo_root;
     const record = {
       peer_id: peerId,
       principal_id: stripControlChars(rawPrincipalId, 120),
       org_id: rawOrgId ? stripControlChars(rawOrgId, 120) : null,
-      runtime: stripControlChars(input?.runtime || "custom", 64).toLowerCase(),
+      runtime: stripControlChars(input?.runtime || existingPeer?.runtime || "custom", 64).toLowerCase(),
       location: location === "cloud" ? "cloud" : "local",
       host_label: stripControlChars(rawHostLabel, 120),
       computer_id: rawComputerId ? stripControlChars(rawComputerId, 120) : undefined,
-      repo_root: rawRepoRoot ? String(rawRepoRoot).slice(0, 512) : undefined,
+      repo_root: cleanRepoRoot || undefined,
       repo_label: rawRepoLabel
         ? stripControlChars(rawRepoLabel, 160)
-        : rawRepoRoot
-          ? path.basename(String(rawRepoRoot))
+        : cleanRepoRoot
+          ? stripControlChars(path.basename(String(cleanRepoRoot)), 160)
           : undefined,
-      git_branch: rawGitBranch ? stripControlChars(rawGitBranch, 120) : undefined,
+      git_branch: hasGitBranch
+        ? (rawGitBranch ? stripControlChars(rawGitBranch, 120) : undefined)
+        : existingPeer?.git_branch,
       session_ref: safeSessionRef,
-      notify_url: validateLoopbackNotifyUrl(input?.notify_url ?? input?.notifyUrl) || undefined,
+      notify_url: hasNotifyUrl
+        ? (validateLoopbackNotifyUrl(rawNotifyUrl) || undefined)
+        : existingPeer?.notify_url,
       state,
       summary: stripControlChars(scrubSecretsFromText(input?.summary || ""), 160),
       capabilities: Array.isArray(input?.capabilities)
@@ -689,8 +701,24 @@ export class LocalMeshStore {
 
   resolvePeer(needle, { location, command } = {}) {
     this.pruneExpired();
+    const cleanNeedle = String(needle || "").trim();
     const all = [...this.localPeers.values(), ...this.cloudPeers.values()].map((p) => this.publicPeer(p));
-    return resolvePeerMatch(all, needle, { location, command });
+    // Resolve explicit alias first so alias targets cannot be hijacked by substring matches.
+    const aliasTarget = this.resolveAliasTarget(cleanNeedle);
+    if (aliasTarget) {
+      const exactAliasPeer = all.find((p) => p.peer_id === aliasTarget && (!location || p.location === location));
+      if (exactAliasPeer) return { status: "matched", peer: exactAliasPeer, candidates: [exactAliasPeer] };
+      return { status: "none", peer: null, candidates: [], error: `Alias "${cleanNeedle}" target "${aliasTarget}" is not online.` };
+    }
+    // Canonical peer_ids (local:... / cloud:...) require exact match and must never substring-hijack another peer.
+    if (/^(local|cloud):/i.test(cleanNeedle)) {
+      const exact = all.find(
+        (p) => p.peer_id.toLowerCase() === cleanNeedle.toLowerCase() && (!location || p.location === location),
+      );
+      if (exact) return { status: "matched", peer: exact, candidates: [exact] };
+      return { status: "none", peer: null, candidates: [], error: `Peer "${cleanNeedle}" is not online.` };
+    }
+    return resolvePeerMatch(all, cleanNeedle, { location, command });
   }
 
   findPeer(needle, { location } = {}) {
@@ -714,6 +742,13 @@ export class LocalMeshStore {
       });
     }
 
+    const messageId = stripControlChars(input?.message_id || crypto.randomUUID(), 120);
+    if (this.messagesById.has(messageId)) {
+      const existing = this.messagesById.get(messageId);
+      Object.defineProperty(existing, "_duplicate", { value: true, enumerable: false, configurable: true });
+      return existing;
+    }
+
     const kind = VALID_KINDS.has(input?.kind) ? input.kind : "note";
     const traceId = stripControlChars(input?.trace_id || crypto.randomUUID(), 120);
     const visited = this.traceVisited.get(traceId) || new Set();
@@ -728,11 +763,6 @@ export class LocalMeshStore {
     const cleanedBody = scrubSecretsFromText(rawBody).trim();
     if (!cleanedBody || cleanedBody.length > MAX_BODY_CHARS) {
       throw Object.assign(new Error(`body must be 1..${MAX_BODY_CHARS} chars`), { status: 400 });
-    }
-
-    const messageId = stripControlChars(input?.message_id || crypto.randomUUID(), 120);
-    if (this.messagesById.has(messageId)) {
-      return this.messagesById.get(messageId);
     }
 
     // Per-edge hourly rate limit (SM-M3)
@@ -754,18 +784,18 @@ export class LocalMeshStore {
     const rawCtx = input?.context && typeof input.context === "object" ? input.context : null;
     const sanitizedContext = rawCtx
       ? {
-          ...(rawCtx.repo_root ? { repo_root: String(rawCtx.repo_root).slice(0, 512) } : {}),
+          ...(rawCtx.repo_root ? { repo_root: stripControlChars(String(rawCtx.repo_root), 512) } : {}),
           ...(rawCtx.repo_label ? { repo_label: stripControlChars(rawCtx.repo_label, 160) } : {}),
           ...(rawCtx.git_branch ? { git_branch: stripControlChars(rawCtx.git_branch, 120) } : {}),
         }
       : undefined;
     const sanitizedArtifacts = Array.isArray(input?.artifacts)
       ? input.artifacts.slice(0, 10).map((item) => {
-          if (typeof item === "string") return scrubSecretsFromText(item).slice(0, 400);
+          if (typeof item === "string") return stripControlChars(scrubSecretsFromText(item), 400);
           if (item && typeof item === "object") {
             return {
               type: stripControlChars(item.type || "ref", 32),
-              value: scrubSecretsFromText(String(item.value || "")).slice(0, 512),
+              value: stripControlChars(scrubSecretsFromText(String(item.value || "")), 512),
               ...(item.label ? { label: stripControlChars(item.label, 80) } : {}),
             };
           }
@@ -959,24 +989,28 @@ export class LocalMeshStore {
 
   exportUnreadInboxSnapshot() {
     this.pruneExpired({ force: true });
-    const out = [];
+    const queued = [];
+    const history = [];
     for (const list of this.inboxes.values()) {
       for (const msg of list) {
-        if (
-          msg &&
-          (msg.status === "queued" ||
-            msg.status === "read" ||
-            msg.status === "delivered" ||
-            msg.status === "replied" ||
-            msg.status === "answered")
+        if (!msg) continue;
+        if (msg.status === "queued") {
+          this.buildReceipt(msg);
+          queued.push(msg);
+        } else if (
+          msg.status === "read" ||
+          msg.status === "delivered" ||
+          msg.status === "replied" ||
+          msg.status === "answered"
         ) {
           this.buildReceipt(msg);
-          out.push(msg);
-          if (out.length >= 500) return out;
+          history.push(msg);
         }
       }
     }
-    return out;
+    if (queued.length >= 500) return queued.slice(-500);
+    const remaining = 500 - queued.length;
+    return [...queued, ...history.slice(-remaining)];
   }
 
   importInboxSnapshot(envelopes = []) {
@@ -987,7 +1021,8 @@ export class LocalMeshStore {
     for (const msg of envelopes) {
       if (!msg || typeof msg !== "object" || !validStates.has(msg.status)) continue;
       if (!msg.message_id || !msg.to_peer_id || !msg.from_peer_id) continue;
-      if (Date.parse(msg.expires_at) <= nowMs) continue;
+      const expMs = Date.parse(msg.expires_at);
+      if (!Number.isFinite(expMs) || expMs <= nowMs) continue;
       if (this.messagesById.has(msg.message_id)) continue;
       msg.queued_at = msg.queued_at || msg.created_at;
       msg.read_at = msg.read_at || (msg.status !== "queued" ? msg.acked_at || msg.created_at : null);
@@ -1302,7 +1337,7 @@ export class LocalMeshStore {
           routing_mode: ["lead_first", "mentions", "broadcast"].includes(ch.routing_mode) ? ch.routing_mode : "mentions",
           created_at: ch.created_at || new Date(this.now()).toISOString(),
           updated_at: ch.updated_at || new Date(this.now()).toISOString(),
-          messages: Array.isArray(ch.messages) ? ch.messages.slice(-MAX_MESSAGES_PER_CHANNEL) : [],
+          messages: Array.isArray(ch.messages) ? ch.messages.filter((m) => m && typeof m === "object").slice(-MAX_MESSAGES_PER_CHANNEL) : [],
         });
         loaded += 1;
       } catch {
@@ -1397,7 +1432,8 @@ export async function startMeshDaemon({
       const target = path.join(artifactDirPath, `${artifactId}.json`);
       if (!fs.existsSync(target)) return null;
       const parsed = JSON.parse(fs.readFileSync(target, "utf8"));
-      if (!parsed || Date.parse(parsed.expires_at) <= Date.now()) {
+      const artExp = parsed ? Date.parse(parsed.expires_at) : NaN;
+      if (!parsed || !Number.isFinite(artExp) || artExp <= Date.now()) {
         fs.rmSync(target, { force: true });
         return null;
       }
@@ -1507,6 +1543,7 @@ export async function startMeshDaemon({
               fetchImpl(`${base}/api/agent-network/mesh/presence`, {
                 method: "POST",
                 headers,
+                signal: AbortSignal.timeout(10_000),
                 body: JSON.stringify({
                   peer_id: localPeer.peer_id,
                   runtime: localPeer.runtime,
@@ -1522,8 +1559,8 @@ export async function startMeshDaemon({
               }).catch(() => {}),
             ),
           ),
-          fetchImpl(`${base}/api/agent-network/mesh/presence`, { headers }).catch(() => null),
-          fetchImpl(`${base}/api/agent-network/mesh/messages`, { headers }).catch(() => null),
+          fetchImpl(`${base}/api/agent-network/mesh/presence`, { headers, signal: AbortSignal.timeout(10_000) }).catch(() => null),
+          fetchImpl(`${base}/api/agent-network/mesh/messages`, { headers, signal: AbortSignal.timeout(10_000) }).catch(() => null),
         ]);
 
         if (presenceRes?.ok) {
@@ -1539,9 +1576,11 @@ export async function startMeshDaemon({
           for (const msg of messages) {
             try {
               const id = msg.messageId || msg.message_id;
-              store.enqueueMessage({
+              const inReplyTo = msg.inReplyTo || msg.in_reply_to || undefined;
+              const enqueued = store.enqueueMessage({
                 message_id: id,
                 thread_id: msg.threadId || msg.thread_id,
+                ...(inReplyTo ? { in_reply_to: inReplyTo } : {}),
                 from_peer_id: msg.fromPeerId || msg.from_peer_id,
                 from_principal_id: msg.fromPrincipalId || msg.from_principal_id,
                 to_peer_id: msg.toPeerId || msg.to_peer_id,
@@ -1552,18 +1591,19 @@ export async function startMeshDaemon({
                 body: msg.bodyMd || msg.body_md || msg.body || "",
                 artifacts: msg.artifacts || [],
               });
+              if (enqueued?.in_reply_to) notifyReplyWaiters(enqueued.in_reply_to);
               if (id) ackIds.push(id);
             } catch {
               // Ignore duplicate or rejected message.
             }
           }
           if (ackIds.length > 0) {
-            scheduleInboxPersist();
+            flushInboxSnapshotNow();
             await Promise.all(
               ackIds.map((id) =>
                 fetchImpl(
                   `${base}/api/agent-network/mesh/messages/${encodeURIComponent(id)}/ack`,
-                  { method: "POST", headers, body: JSON.stringify({ status: "delivered" }) },
+                  { method: "POST", headers, signal: AbortSignal.timeout(10_000), body: JSON.stringify({ status: "delivered" }) },
                 ).catch(() => {}),
               ),
             );
@@ -1600,6 +1640,7 @@ export async function startMeshDaemon({
     const base = stripTrailingSlashes(cfg.gatewayUrl);
     const res = await fetchImpl(`${base}/api/agent-network/mesh/messages`, {
       method: "POST",
+      signal: AbortSignal.timeout(15_000),
       headers: {
         Authorization: `Bearer ${token}`,
         "Content-Type": "application/json",
@@ -1665,54 +1706,62 @@ export async function startMeshDaemon({
     },
     onWakeCompleted: (job, wakeRes) => {
       const liveTarget = store.localPeers.get(job.peer_id) || job.peer_snapshot || { peer_id: job.peer_id, principal_id: "local" };
-      const answerEnvelope = store.enqueueMessage({
-        from_peer_id: liveTarget.peer_id,
-        from_principal_id: liveTarget.principal_id || "local",
-        to_peer_id: job.envelope.from_peer_id,
-        thread_id: job.envelope.thread_id,
-        in_reply_to: job.envelope.message_id,
-        kind: "answer",
-        delivery_mode: "inbox",
-        hop_depth: Math.min(MAX_HOP_DEPTH, Number(job.envelope.hop_depth || 0) + 1),
-        trace_id: crypto.randomUUID(),
-        body: wakeRes.answer,
-      });
       const allMsgIds = Array.isArray(job.coalesced_message_ids) && job.coalesced_message_ids.length > 0
         ? job.coalesced_message_ids
         : [job.envelope.message_id];
-      for (const mid of allMsgIds) {
-        if (mid && mid !== job.envelope.message_id) {
-          store.recordReplyReceipt(mid, answerEnvelope.message_id, answerEnvelope.created_at);
+      let answerEnvelope = null;
+      try {
+        answerEnvelope = store.enqueueMessage({
+          from_peer_id: liveTarget.peer_id,
+          from_principal_id: liveTarget.principal_id || "local",
+          to_peer_id: job.envelope.from_peer_id,
+          thread_id: job.envelope.thread_id,
+          in_reply_to: job.envelope.message_id,
+          kind: "answer",
+          delivery_mode: "inbox",
+          hop_depth: Math.min(MAX_HOP_DEPTH, Number(job.envelope.hop_depth || 0) + 1),
+          trace_id: job.envelope.trace_id || crypto.randomUUID(),
+          body: wakeRes.answer,
+        });
+        for (const mid of allMsgIds) {
+          if (mid && mid !== job.envelope.message_id) {
+            store.recordReplyReceipt(mid, answerEnvelope.message_id, answerEnvelope.created_at);
+          }
         }
-        if (mid) notifyReplyWaiters(mid);
-      }
-      if (job.channel_name && store.channels.has(job.channel_name)) {
-        try {
-          const chEntry = store.appendChannelMessage(job.channel_name, {
-            from_peer_id: liveTarget.peer_id,
-            body: wakeRes.answer,
-            kind: "answer",
-            in_reply_to: job.envelope.message_id,
-            message_id: answerEnvelope.message_id,
-          });
-          emitMeshEvent("channel_message", { channel_name: job.channel_name, message: chEntry });
-        } catch {
-          // Ignore channel append error if channel was deleted mid-wake.
+        if (job.channel_name && store.channels.has(job.channel_name)) {
+          try {
+            const chEntry = store.appendChannelMessage(job.channel_name, {
+              from_peer_id: liveTarget.peer_id,
+              body: wakeRes.answer,
+              kind: "answer",
+              in_reply_to: job.envelope.message_id,
+              message_id: answerEnvelope.message_id,
+            });
+            emitMeshEvent("channel_message", { channel_name: job.channel_name, message: chEntry });
+          } catch {
+            // Ignore channel append error if channel was deleted mid-wake.
+          }
+        }
+        scheduleInboxPersist();
+        const senderPeer = store.findPeer(job.envelope.from_peer_id);
+        if (senderPeer?.location === "cloud") {
+          forwardMessageToCloud(answerEnvelope, senderPeer).catch(() => {});
+        } else if (senderPeer) {
+          pingLocalPeerOnMessage(senderPeer, answerEnvelope, { ping: true, allowWakeAsync: false });
+        }
+        emitMeshEvent("peer_wake_completed", {
+          wake_id: job.wake_id,
+          from_peer_id: liveTarget.peer_id,
+          to_peer_id: job.envelope.from_peer_id,
+          message_id: answerEnvelope.message_id,
+          in_reply_to: job.envelope.message_id,
+          ...(job.channel_name ? { channel_name: job.channel_name } : {}),
+        });
+      } finally {
+        for (const mid of allMsgIds) {
+          if (mid) notifyReplyWaiters(mid);
         }
       }
-      scheduleInboxPersist();
-      const senderPeer = store.findPeer(job.envelope.from_peer_id);
-      if (senderPeer) {
-        pingLocalPeerOnMessage(senderPeer, answerEnvelope, { ping: true, allowWakeAsync: false });
-      }
-      emitMeshEvent("peer_wake_completed", {
-        wake_id: job.wake_id,
-        from_peer_id: liveTarget.peer_id,
-        to_peer_id: job.envelope.from_peer_id,
-        message_id: answerEnvelope.message_id,
-        in_reply_to: job.envelope.message_id,
-        ...(job.channel_name ? { channel_name: job.channel_name } : {}),
-      });
       return answerEnvelope;
     },
     onStateChange: (eventType, wakeInfo) => {
@@ -1894,10 +1943,13 @@ export async function startMeshDaemon({
         keepalive.unref?.();
         const client = { res, keepalive };
         sseClients.add(client);
-        req.on("close", () => {
+        const cleanupSse = () => {
           clearInterval(keepalive);
           sseClients.delete(client);
-        });
+        };
+        req.on("close", cleanupSse);
+        res.on("close", cleanupSse);
+        res.on("error", cleanupSse);
         return;
       }
 
@@ -2204,6 +2256,7 @@ export async function startMeshDaemon({
             }
           }),
         );
+        if (delivered.length > 0) scheduleInboxPersist();
         emitMeshEvent("broadcast", { from_peer_id: fromPeerId, thread_id: threadId, delivered_count: delivered.length });
         return sendJson(res, 200, { ok: true, thread_id: threadId, delivered, errors });
       }
@@ -2247,6 +2300,9 @@ export async function startMeshDaemon({
         const target = resolution.peer;
         const resolvedTo = target?.peer_id || store.resolveAliasTarget(body.to_peer_id) || body.to_peer_id;
         const envelope = store.enqueueMessage({ ...body, to_peer_id: resolvedTo });
+        if (envelope._duplicate) {
+          return sendJson(res, 200, { ok: true, duplicate: true, routed: target?.location === "cloud" ? "cloud" : "local", envelope });
+        }
         wakeManager.touchPeerActivity(envelope.from_peer_id);
         scheduleInboxPersist();
         if (envelope.in_reply_to) notifyReplyWaiters(envelope.in_reply_to);
@@ -2460,12 +2516,19 @@ export async function startMeshDaemon({
             code: "peer_not_found",
           });
         }
+        if (target.location !== "cloud" && body.wake && !isFeatureEnabled("peer-wake", cliDir)) {
+          return sendJson(res, 403, {
+            error: "peer_wake_disabled: enable with `hivra features enable peer-wake`",
+            code: "peer_wake_disabled",
+          });
+        }
         const envelope = store.enqueueMessage({
           ...body,
           to_peer_id: target.peer_id,
           kind: "question",
           delivery_mode: body.wake ? "wake_sync" : "inbox",
         });
+        scheduleInboxPersist();
 
         if (target.location === "cloud") {
           const cloudRes = await forwardMessageToCloud(envelope, target);
@@ -2473,12 +2536,6 @@ export async function startMeshDaemon({
         }
 
         if (body.wake) {
-          if (!isFeatureEnabled("peer-wake", cliDir)) {
-            return sendJson(res, 403, {
-              error: "peer_wake_disabled: enable with `hivra features enable peer-wake`",
-              code: "peer_wake_disabled",
-            });
-          }
           if (Number(envelope.hop_depth || 0) >= MAX_HOP_DEPTH) {
             return sendJson(res, 200, {
               ok: true,
@@ -2525,10 +2582,12 @@ export async function startMeshDaemon({
 
       return sendJson(res, 404, { error: "Not found" });
     } catch (err) {
-      const status = typeof err?.status === "number" ? err.status : 500;
+      const hasExplicitStatus = typeof err?.status === "number";
+      const status = hasExplicitStatus ? err.status : 500;
+      const safeError = hasExplicitStatus && err instanceof Error ? err.message : "Internal mesh daemon error";
       return sendJson(res, status, {
-        error: err instanceof Error ? err.message : String(err),
-        ...(err?.code ? { code: err.code } : {}),
+        error: safeError,
+        ...(err?.code ? { code: String(err.code) } : {}),
       });
     }
   });
@@ -2544,6 +2603,10 @@ export async function startMeshDaemon({
       server.listen(socketPath, resolve);
     }
   });
+  let ownedSocketIno = null;
+  if (!isWindows) {
+    try { ownedSocketIno = fs.statSync(socketPath).ino; } catch {}
+  }
 
   if (isWindows) {
     const addr = server.address();
@@ -2587,10 +2650,18 @@ export async function startMeshDaemon({
       }
     }
     sseClients.clear();
+    for (const [mid] of replyWaiters.entries()) {
+      notifyReplyWaiters(mid);
+    }
+    replyWaiters.clear();
     // Flush snapshot BEFORE stopping wakes so active non-sync wakes are persisted and re-queued on restart
     flushInboxSnapshotNow();
     wakeManager?.stop();
-    await new Promise((resolve) => server.close(() => resolve()));
+    const closePromise = new Promise((resolve) => server.close(() => resolve()));
+    if (typeof server.closeAllConnections === "function") {
+      try { server.closeAllConnections(); } catch {}
+    }
+    await closePromise;
     if (isWindows && fs.existsSync(tcpDiscoveryPath)) {
       try {
         fs.unlinkSync(tcpDiscoveryPath);
@@ -2599,7 +2670,9 @@ export async function startMeshDaemon({
       }
     } else if (!isWindows && fs.existsSync(socketPath)) {
       try {
-        fs.unlinkSync(socketPath);
+        if (ownedSocketIno === null || fs.statSync(socketPath).ino === ownedSocketIno) {
+          fs.unlinkSync(socketPath);
+        }
       } catch {
         // Ignore cleanup error.
       }

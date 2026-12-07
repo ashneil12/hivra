@@ -74,14 +74,17 @@ func forwardStatusToMesh(sessionID, blockID, cwd string, rec osc.StatusRecord) {
 	if err != nil {
 		return
 	}
-	client := &http.Client{
-		Timeout: 100 * time.Millisecond,
-		Transport: &http.Transport{
-			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				var d net.Dialer
-				return d.DialContext(ctx, "unix", sock)
-			},
+	tr := &http.Transport{
+		DisableKeepAlives: true,
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "unix", sock)
 		},
+	}
+	defer tr.CloseIdleConnections()
+	client := &http.Client{
+		Timeout:   100 * time.Millisecond,
+		Transport: tr,
 	}
 	req, err := http.NewRequest(http.MethodPost, "http://hivra.local/v1/presence", bytes.NewReader(raw))
 	if err != nil {
