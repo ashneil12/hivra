@@ -2502,6 +2502,65 @@ pub fn build_memory_backfill_args(
     Ok(args)
 }
 
+const ALLOWED_GBRAIN_ACTIONS: &[&str] = &["status", "install", "enable", "disable", "sync", "doctor"];
+
+pub fn build_local_gbrain_args(action: &str, postgres: bool, dry_run: bool) -> Result<Vec<String>, String> {
+    let cleaned = action.trim().to_ascii_lowercase();
+    if !ALLOWED_GBRAIN_ACTIONS.contains(&cleaned.as_str()) {
+        return Err(format!("Unsupported local gbrain action: {action}"));
+    }
+    let mut args = vec![
+        "mem".to_string(),
+        "gbrain".to_string(),
+        cleaned.clone(),
+        "--json".to_string(),
+    ];
+    if cleaned == "install" && postgres {
+        args.push("--postgres".to_string());
+    }
+    if cleaned == "install" && dry_run {
+        args.push("--dry-run".to_string());
+    }
+    Ok(args)
+}
+
+pub fn build_checkpoint_args(goal: Option<&str>, verified: Option<&str>) -> Result<Vec<String>, String> {
+    let mut args = vec!["checkpoint".to_string()];
+    if let Some(raw_goal) = goal {
+        let trimmed = raw_goal.trim();
+        if !trimmed.is_empty() {
+            if trimmed.starts_with('-') || trimmed.len() > 400 || trimmed.chars().any(|c| c.is_control()) {
+                return Err("Invalid checkpoint goal".to_string());
+            }
+            args.push(trimmed.to_string());
+        }
+    }
+    if let Some(raw_verified) = verified {
+        let trimmed = raw_verified.trim();
+        if !trimmed.is_empty() {
+            if trimmed.len() > 600 || trimmed.chars().any(|c| c.is_control()) {
+                return Err("Invalid verified check summary".to_string());
+            }
+            args.push("--verified".to_string());
+            args.push(trimmed.to_string());
+        }
+    }
+    args.push("--json".to_string());
+    Ok(args)
+}
+
+pub fn build_cloud_memory_sync_args(already_enrolled: bool) -> Vec<String> {
+    if already_enrolled {
+        vec!["mem".to_string(), "sync-cloud".to_string(), "--json".to_string()]
+    } else {
+        vec![
+            "setup".to_string(),
+            "--accept-memory-consent".to_string(),
+            "--json".to_string(),
+        ]
+    }
+}
+
 fn is_mesh_autostart_enabled_at(home: &std::path::Path) -> bool {
     if cfg!(target_os = "macos") {
         home.join("Library")
@@ -3601,5 +3660,34 @@ mod tests {
         assert!(build_memory_backfill_args(&[], false, Some("--flag"), true, None).is_err());
         assert!(build_memory_backfill_args(&[], false, None, true, Some(0)).is_err());
         assert!(build_memory_backfill_args(&[], false, None, true, Some(999)).is_err());
+    }
+
+    #[test]
+    fn local_gbrain_and_checkpoint_arg_builders_validate_inputs() {
+        assert_eq!(
+            build_local_gbrain_args("install", false, false).unwrap(),
+            vec!["mem", "gbrain", "install", "--json"]
+        );
+        assert_eq!(
+            build_local_gbrain_args("install", true, true).unwrap(),
+            vec!["mem", "gbrain", "install", "--json", "--postgres", "--dry-run"]
+        );
+        assert!(build_local_gbrain_args("rm-rf", false, false).is_err());
+
+        assert_eq!(
+            build_checkpoint_args(Some("Ship Wave 1"), Some("68/68 passed")).unwrap(),
+            vec!["checkpoint", "Ship Wave 1", "--verified", "68/68 passed", "--json"]
+        );
+        assert!(build_checkpoint_args(Some("--flag-inject"), None).is_err());
+        assert!(build_checkpoint_args(Some("bad\nline"), None).is_err());
+
+        assert_eq!(
+            build_cloud_memory_sync_args(false),
+            vec!["setup", "--accept-memory-consent", "--json"]
+        );
+        assert_eq!(
+            build_cloud_memory_sync_args(true),
+            vec!["mem", "sync-cloud", "--json"]
+        );
     }
 }

@@ -603,6 +603,8 @@ export async function moveToCloud({
   }
 
   // Always publish Shared Memory handoff fallback (best-effort)
+  const effectiveBrainDir =
+    brainStateDir || (homeDir ? path.join(homeDir, ".config", "hivra", "brain-link") : undefined);
   await runMemoryCommand(
     "handoff",
     [built.handoff.title],
@@ -612,7 +614,7 @@ export async function moveToCloud({
       status: "open",
       from: built.runtime,
     },
-    { brainStateDir },
+    { brainStateDir: effectiveBrainDir, homeDir },
   ).catch(() => {});
 
   const resumeCmd =

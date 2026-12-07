@@ -5,9 +5,36 @@ import path from "node:path";
 import { scrubSecretsFromText } from "../../hivra-agent-link/src/capture-hook.mjs";
 import { callTool, joinWithNonce } from "../../hivra-agent-link/src/gateway-client.mjs";
 import { loadConfig, resolveStateDir } from "../../hivra-agent-link/src/key-store.mjs";
+import {
+  detectLocalGbrain,
+  installLocalGbrain,
+  loadMemoryEngineConfig,
+  queryLocalGbrain,
+  resolveEffectiveMemoryMode,
+  runLocalGbrainDoctor,
+  setLocalMemoryEngine,
+  setLocalMemoryMode,
+  syncLocalMemoryToGbrain,
+} from "./local-gbrain.mjs";
+import {
+  buildLocalMemoryBrief,
+  createVerifiedCheckpoint,
+  forgetLocalMemory,
+  getLocalMemoryStats,
+  listLocalMemoryPages,
+  readLocalMemoryPage,
+  recallLocalMemory,
+  rememberLocalMemory,
+  resolveLocalMemoryDir,
+} from "./local-memory.mjs";
 import { runLocalMemoryBackfill } from "./memory-backfill.mjs";
 
-export { scrubSecretsFromText, loadConfig as loadBrainLinkConfig, resolveStateDir as resolveBrainStateDir };
+export {
+  scrubSecretsFromText,
+  loadConfig as loadBrainLinkConfig,
+  resolveStateDir as resolveBrainStateDir,
+  resolveLocalMemoryDir,
+};
 
 function extractTextFromMcpResponse(resp) {
   if (resp?.error) {
@@ -26,19 +53,43 @@ function extractTextFromMcpResponse(resp) {
   return { text, isError: Boolean(result.isError) };
 }
 
-export function getSharedMemoryLocalStatus({ brainStateDir } = {}) {
-  const dir = resolveStateDir(brainStateDir);
-  const cfg = loadConfig(dir);
-  if (!cfg) {
-    return { enrolled: false, stateDir: dir, config: null };
+function resolveScopedBrainDir(brainStateDir, homeDir) {
+  if (brainStateDir) return resolveStateDir(brainStateDir);
+  if (homeDir && path.resolve(homeDir) !== path.resolve(os.homedir())) {
+    return path.join(homeDir, ".config", "hivra", "brain-link");
   }
+  return resolveStateDir();
+}
+
+export function getSharedMemoryLocalStatus({
+  brainStateDir,
+  localMemoryDir,
+  cliDir,
+  homeDir = os.homedir(),
+  env = process.env,
+} = {}) {
+  const dir = resolveScopedBrainDir(brainStateDir, homeDir);
+  const cfg = loadConfig(dir);
+  const localStats = getLocalMemoryStats({ localMemoryDir, homeDir, env });
+  const engineCfg = loadMemoryEngineConfig(cliDir);
+  const coexistence = resolveEffectiveMemoryMode({ cliDir, homeDir });
   return {
-    enrolled: true,
+    enrolled: Boolean(cfg),
+    cloudEnrolled: Boolean(cfg),
+    localEnabled: coexistence.effectiveMode !== "off",
+    memoryMode: coexistence.configuredMode,
+    effectiveMemoryMode: coexistence.effectiveMode,
+    externalMemorySystems: coexistence.externalSystems,
+    localEngine: engineCfg.localEngine,
+    gbrainMode: engineCfg.gbrainMode,
+    gbrainManaged: engineCfg.managedByHivra,
+    local: localStats,
     stateDir: dir,
-    gatewayUrl: cfg.gatewayUrl,
-    orgId: cfg.orgId,
-    principalId: cfg.principalId,
-    joinedAt: cfg.joinedAt || null,
+    config: cfg || null,
+    gatewayUrl: cfg?.gatewayUrl || null,
+    orgId: cfg?.orgId || null,
+    principalId: cfg?.principalId || null,
+    joinedAt: cfg?.joinedAt || null,
   };
 }
 
@@ -89,14 +140,13 @@ export function invalidateBriefCache(brainStateDir) {
   }
 }
 
-export async function getMemoryBriefSafe({
-  brainStateDir,
+async function fetchCloudBriefSafe({
+  dir,
   timeoutMs = 1500,
   freshTtlMs = 90_000,
   offlineMaxAgeMs = 24 * 3600_000,
   fetchImpl = globalThis.fetch,
-} = {}) {
-  const dir = resolveStateDir(brainStateDir);
+}) {
   const cfg = loadConfig(dir);
   if (!cfg) return null;
 
@@ -130,12 +180,138 @@ export async function getMemoryBriefSafe({
   return null;
 }
 
+export async function getMemoryBriefSafe({
+  brainStateDir,
+  localMemoryDir,
+  cwd = process.cwd(),
+  homeDir = os.homedir(),
+  env = process.env,
+  timeoutMs = 1500,
+  freshTtlMs = 90_000,
+  offlineMaxAgeMs = 24 * 3600_000,
+  fetchImpl = globalThis.fetch,
+} = {}) {
+  const dir = resolveStateDir(brainStateDir);
+  const resolvedLocal =
+    localMemoryDir !== undefined
+      ? localMemoryDir
+      : brainStateDir && !env?.HIVRA_LOCAL_MEMORY_DIR
+        ? path.join(dir, "local-memory")
+        : undefined;
+
+  const [localBrief, cloudBrief] = await Promise.all([
+    Promise.resolve(buildLocalMemoryBrief({ cwd, localMemoryDir: resolvedLocal, homeDir, env })),
+    fetchCloudBriefSafe({ dir, timeoutMs, freshTtlMs, offlineMaxAgeMs, fetchImpl }),
+  ]);
+
+  if (localBrief && cloudBrief) {
+    return `${localBrief}\n\n${cloudBrief}`;
+  }
+  return localBrief || cloudBrief || null;
+}
+
+export async function syncLocalMemoryToCloud({
+  brainStateDir,
+  localMemoryDir,
+  homeDir = os.homedir(),
+  env = process.env,
+  fetchImpl = globalThis.fetch,
+} = {}) {
+  const dir = resolveStateDir(brainStateDir);
+  const cfg = loadConfig(dir);
+  if (!cfg) {
+    return {
+      ok: false,
+      cloudEnrolled: false,
+      error: "Cloud Shared Memory is not enabled yet. Enable it with 1 click in Hivra Desktop or run `hivra setup --accept-memory-consent`.",
+    };
+  }
+
+  const resolvedLocal = resolveLocalMemoryDir(localMemoryDir, { homeDir, env });
+  const pages = listLocalMemoryPages({ limit: 200, localMemoryDir: resolvedLocal, homeDir, env });
+  const syncStatePath = path.join(resolvedLocal, "cloud-sync-state.json");
+  let syncedHashes = {};
+  if (fs.existsSync(syncStatePath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(syncStatePath, "utf8"));
+      if (parsed?.hashes && typeof parsed.hashes === "object") syncedHashes = parsed.hashes;
+    } catch {
+      syncedHashes = {};
+    }
+  }
+
+  let uploaded = 0;
+  let skipped = 0;
+  const failures = [];
+
+  for (const meta of pages) {
+    if (syncedHashes[meta.slug] === meta.contentSha256) {
+      skipped += 1;
+      continue;
+    }
+    const page = readLocalMemoryPage({ slug: meta.slug, localMemoryDir: resolvedLocal, homeDir, env });
+    if (!page) continue;
+    try {
+      const resp = await callTool({
+        stateDir: dir,
+        name: "memory_remember",
+        arguments: {
+          title: page.title,
+          slug: page.slug,
+          content: scrubSecretsFromText(page.content),
+          mode: "replace",
+          pinned: Boolean(page.pinned),
+          tags: Array.isArray(page.tags) ? page.tags : [],
+        },
+        fetchImpl,
+        timeoutMs: 8000,
+      });
+      const extracted = extractTextFromMcpResponse(resp);
+      if (extracted.isError) {
+        failures.push({ slug: page.slug, error: extracted.text });
+      } else {
+        syncedHashes[page.slug] = page.contentSha256;
+        uploaded += 1;
+      }
+    } catch (err) {
+      failures.push({ slug: page.slug, error: err instanceof Error ? err.message : String(err) });
+    }
+  }
+
+  try {
+    fs.mkdirSync(resolvedLocal, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(
+      syncStatePath,
+      `${JSON.stringify({ version: 1, updatedAt: new Date().toISOString(), hashes: syncedHashes }, null, 2)}\n`,
+      { mode: 0o600 },
+    );
+  } catch {
+    // Non-fatal.
+  }
+  if (uploaded > 0) invalidateBriefCache(dir);
+
+  return {
+    ok: failures.length === 0,
+    cloudEnrolled: true,
+    totalLocalPages: pages.length,
+    uploaded,
+    skipped,
+    failed: failures.length,
+    failures,
+    text: `Cloud sync complete: ${uploaded} uploaded, ${skipped} unchanged, ${failures.length} failed (encrypted Hivra Cloud).`,
+  };
+}
+
 export async function autoEnrollSharedMemory({
   hubClient,
   brainStateDir,
+  localMemoryDir,
+  homeDir = os.homedir(),
+  env = process.env,
   label = `${os.hostname()} (hivra)`,
   clientKind = "local_cli",
   acceptConsent = false,
+  syncLocal = true,
   fetchImpl = globalThis.fetch,
 } = {}) {
   const dir = resolveStateDir(brainStateDir);
@@ -178,6 +354,17 @@ export async function autoEnrollSharedMemory({
     briefVerified = false;
   }
 
+  let localSync = null;
+  if (syncLocal) {
+    localSync = await syncLocalMemoryToCloud({
+      brainStateDir: dir,
+      localMemoryDir,
+      homeDir,
+      env,
+      fetchImpl,
+    }).catch(() => null);
+  }
+
   return {
     ok: true,
     reused: Boolean(enrollment.reused),
@@ -188,6 +375,7 @@ export async function autoEnrollSharedMemory({
     clientKind: enrollment.clientKind,
     stateDir: dir,
     briefVerified,
+    localSync,
     joined,
   };
 }
@@ -200,17 +388,214 @@ function parseCsvFlag(raw) {
     .filter(Boolean);
 }
 
+function parseListFlag(raw) {
+  if (Array.isArray(raw)) return raw.map(String).filter(Boolean);
+  if (typeof raw !== "string" || !raw.trim()) return [];
+  return raw
+    .split(/[;\n]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function formatRecallHits(hits, gbrainBlock = null) {
+  const lines = [];
+  if (hits.length > 0) {
+    lines.push(`Found ${hits.length} local memory match(es):`);
+    for (const h of hits) {
+      const badge = h.trust === "verified" ? "[VERIFIED]" : "[NOTE]";
+      lines.push(`- ${badge} **${h.title}** (\`${h.slug}\`)${h.headSha ? ` @ ${h.headSha}` : ""}: ${h.snippet}`);
+    }
+  }
+  if (gbrainBlock?.text) {
+    lines.push("", "[Managed Local gbrain Matches]", gbrainBlock.text);
+  }
+  if (lines.length === 0) {
+    return "No matching memories found.";
+  }
+  return lines.join("\n");
+}
+
 export async function runMemoryCommand(
   sub,
   positionals = [],
   flags = {},
-  { brainStateDir, homeDir = os.homedir(), fetchImpl = globalThis.fetch } = {},
+  {
+    brainStateDir,
+    localMemoryDir,
+    cliDir,
+    cwd = process.cwd(),
+    homeDir = os.homedir(),
+    env = process.env,
+    fetchImpl = globalThis.fetch,
+    whichImpl,
+    execFileImpl,
+  } = {},
 ) {
-  const dir = resolveStateDir(brainStateDir || flags["brain-state-dir"]);
+  const dir = resolveScopedBrainDir(brainStateDir || flags["brain-state-dir"], homeDir);
+  const resolvedLocal = resolveLocalMemoryDir(
+    localMemoryDir || flags["local-memory-dir"] || (brainStateDir && !env?.HIVRA_LOCAL_MEMORY_DIR ? path.join(dir, "local-memory") : undefined),
+    { homeDir, env },
+  );
   const action = String(sub || "brief").trim().toLowerCase();
 
+  if (action === "mode") {
+    const targetMode = positionals[0];
+    if (!targetMode) {
+      const resolved = resolveEffectiveMemoryMode({ cliDir, homeDir });
+      return {
+        ok: true,
+        data: resolved,
+        text: `Memory mode: ${resolved.effectiveMode} (configured: ${resolved.configuredMode})${resolved.externalSystems.length > 0 ? ` · detected external: ${resolved.externalSystems.map((s) => s.label).join(", ")}` : ""}`,
+      };
+    }
+    const res = setLocalMemoryMode({ mode: targetMode, cliDir, homeDir });
+    return {
+      ...res,
+      text: res.ok
+        ? `Memory mode set to ${res.configuredMode} (effective: ${res.effectiveMode}).`
+        : res.error,
+    };
+  }
+
   if (action === "status") {
-    return { ok: true, data: getSharedMemoryLocalStatus({ brainStateDir: dir }) };
+    const base = getSharedMemoryLocalStatus({ brainStateDir: dir, localMemoryDir: resolvedLocal, cliDir, homeDir, env });
+    const gbrain = await detectLocalGbrain({ cliDir, homeDir, env, whichImpl, execFileImpl }).catch(() => null);
+    const data = { ...base, gbrain };
+    const extLabels = (base.externalMemorySystems || []).map((s) => `${s.label} (${s.sources.join(", ")})`);
+    const text = [
+      `Local Shared Memory : ${base.localEnabled ? "ON" : "OFF"} (${base.local.pageCount} page(s), ${base.local.verifiedCount} verified, ${base.local.checkpointCount} checkpoint(s))`,
+      `Coexistence Mode    : ${base.effectiveMemoryMode} (configured: ${base.memoryMode})${extLabels.length > 0 ? ` — respecting existing: ${extLabels.join("; ")}` : " — no conflicting memory system detected"}`,
+      `Local Storage Dir   : ${base.local.localDir}`,
+      `Local Engine        : ${base.localEngine === "gbrain" ? "Managed Local gbrain" : "Built-in Local Brain (gbrain-compatible Markdown)"}`,
+      `Local gbrain        : ${gbrain?.installed ? `installed (${gbrain.version || "detected"}, ${gbrain.active ? "ACTIVE" : "standby"})` : "not installed (run `hivra mem gbrain install` for 1-click setup)"}`,
+      `Encrypted Cloud Sync: ${base.cloudEnrolled ? `ON (${base.gatewayUrl})` : "OFF (Free encrypted sync available — 1 click in Hivra Desktop or `hivra setup --accept-memory-consent`)"}`,
+    ].join("\n");
+    return { ok: true, data, text };
+  }
+
+  if (action === "gbrain") {
+    const gAction = String(positionals[0] || "status").trim().toLowerCase();
+    if (gAction === "status") {
+      const status = await detectLocalGbrain({ cliDir, homeDir, env, whichImpl, execFileImpl });
+      return {
+        ok: true,
+        data: status,
+        text: status.installed
+          ? `Local gbrain: installed (${status.version || "ready"}) · engine=${status.active ? "ACTIVE" : "standby"} · dir=${status.brainDir}`
+          : "Local gbrain: not installed. Run `hivra mem gbrain install` (uses embedded PGLite, no Docker required).",
+      };
+    }
+    if (gAction === "install") {
+      const res = await installLocalGbrain({
+        mode: flags.postgres || flags["prefer-postgres"] ? "postgres" : "pglite",
+        allowDocker: Boolean(flags["allow-docker"]),
+        brainDir: typeof flags.dir === "string" ? flags.dir : undefined,
+        dryRun: Boolean(flags["dry-run"]),
+        cliDir,
+        localMemoryDir: resolvedLocal,
+        homeDir,
+        env,
+        whichImpl,
+        execFileImpl,
+      });
+      return {
+        ...res,
+        text: res.ok
+          ? res.dryRun
+            ? `DRY RUN  Would set up managed local gbrain (${res.mode}) in ${res.brainDir}`
+            : `Managed local gbrain is ready (${res.mode}) in ${res.brainDir} and set as your active local engine.`
+          : res.error,
+      };
+    }
+    if (gAction === "enable") {
+      const res = await setLocalMemoryEngine({ engine: "gbrain", cliDir, homeDir, env, whichImpl, execFileImpl });
+      return {
+        ...res,
+        text: res.ok ? "Switched local memory engine to managed local gbrain." : res.error,
+      };
+    }
+    if (gAction === "disable") {
+      const res = await setLocalMemoryEngine({ engine: "local", cliDir, homeDir, env, whichImpl, execFileImpl });
+      return {
+        ...res,
+        text: "Switched local memory engine back to built-in Local Brain (all pages preserved).",
+      };
+    }
+    if (gAction === "sync") {
+      const res = await syncLocalMemoryToGbrain({ cliDir, localMemoryDir: resolvedLocal, homeDir, env, whichImpl, execFileImpl });
+      return { ...res, text: res.ok ? (res.message || "Synced local Markdown pages into managed local gbrain.") : res.error };
+    }
+    if (gAction === "doctor") {
+      const res = await runLocalGbrainDoctor({ cliDir, homeDir, env, whichImpl, execFileImpl });
+      return { ...res, text: res.ok ? "Managed local gbrain health check passed." : (res.error || "gbrain doctor reported issues.") };
+    }
+    throw new Error("Usage: hivra mem gbrain <status|install|enable|disable|sync|doctor> [--postgres] [--allow-docker] [--dry-run]");
+  }
+
+  if (action === "sync-cloud") {
+    return syncLocalMemoryToCloud({ brainStateDir: dir, localMemoryDir: resolvedLocal, homeDir, env, fetchImpl });
+  }
+
+  if (action === "checkpoint") {
+    const goal = positionals.join(" ").trim() || (typeof flags.goal === "string" ? flags.goal.trim() : "");
+    const verifiedChecks = parseListFlag(flags.verified);
+    const constraints = parseListFlag(flags.constraint || flags.constraints);
+    const nextSteps = parseListFlag(flags.next);
+    const receiptDigest = typeof flags.receipt === "string" ? flags.receipt.trim() : "";
+    const { page, git } = createVerifiedCheckpoint({
+      cwd,
+      goal,
+      constraints,
+      verifiedChecks,
+      nextSteps,
+      receiptDigest,
+      localMemoryDir: resolvedLocal,
+      homeDir,
+      env,
+    });
+
+    // Mirror to Cloud Brain if enrolled (best-effort, never blocks local checkpoint)
+    let cloudMirrored = false;
+    if (loadConfig(dir)) {
+      try {
+        const resp = await callTool({
+          stateDir: dir,
+          name: "memory_remember",
+          arguments: {
+            title: page.title,
+            slug: page.slug,
+            content: page.content,
+            mode: "replace",
+            pinned: true,
+            tags: page.tags,
+          },
+          fetchImpl,
+          timeoutMs: 5000,
+        });
+        cloudMirrored = !extractTextFromMcpResponse(resp).isError;
+        if (cloudMirrored) invalidateBriefCache(dir);
+      } catch {
+        cloudMirrored = false;
+      }
+    }
+
+    const engineCfg = loadMemoryEngineConfig(cliDir);
+    if (engineCfg.localEngine === "gbrain") {
+      await syncLocalMemoryToGbrain({ cliDir, localMemoryDir: resolvedLocal, homeDir, env, whichImpl, execFileImpl }).catch(() => {});
+    }
+
+    return {
+      ok: true,
+      page,
+      git,
+      cloudMirrored,
+      text: [
+        `VERIFIED CHECKPOINT SAVED: ${page.slug}`,
+        git ? `Git state : ${git.headSha} (${git.branch}, ${git.dirty ? `${git.dirtyCount} changed` : "clean"}, dirty_hash=${git.dirtyHash})` : "Git state : non-git workspace",
+        cloudMirrored ? "Cloud sync: mirrored to encrypted Hivra Cloud" : "Cloud sync: local only (1-click Cloud Sync available anytime)",
+        "Fresh chats in this repo will now auto-load this verified ground truth on SessionStart.",
+      ].join("\n"),
+    };
   }
 
   if (action === "backfill" || action === "import-local" || action === "scan") {
@@ -226,6 +611,7 @@ export async function runMemoryCommand(
     return runLocalMemoryBackfill({
       homeDir,
       brainStateDir: dir,
+      localMemoryDir: resolvedLocal,
       sources: typeof flags.sources === "string" ? flags.sources : undefined,
       includeTranscripts: Boolean(flags["include-transcripts"]),
       customPaths,
@@ -238,110 +624,333 @@ export async function runMemoryCommand(
   }
 
   const cfg = loadConfig(dir);
-  if (!cfg) {
+  const engineCfg = loadMemoryEngineConfig(cliDir);
+
+  if (action === "brief") {
+    const localBrief = buildLocalMemoryBrief({
+      cwd,
+      limit: flags.limit !== undefined ? Number(flags.limit) : 10,
+      localMemoryDir: resolvedLocal,
+      homeDir,
+      env,
+    });
+    if (!cfg) {
+      return {
+        ok: true,
+        source: "local",
+        text:
+          localBrief ||
+          "Local Shared Memory is ON and ready (0 pages yet). Save a fact with `hivra mem remember` or snapshot verified state with `hivra checkpoint`.",
+      };
+    }
+    const resp = await callTool({
+      stateDir: dir,
+      name: "memory_brief",
+      arguments: flags.limit !== undefined ? { limit: Number(flags.limit) } : {},
+      fetchImpl,
+    });
+    const extracted = extractTextFromMcpResponse(resp);
+    if (!extracted.isError && extracted.text.trim()) {
+      writeBriefCache(dir, extracted.text.trim());
+    }
+    const combined = [localBrief, !extracted.isError ? extracted.text.trim() : null].filter(Boolean).join("\n\n");
     return {
-      ok: false,
-      error: "Shared Memory is not enrolled on this machine yet. Run `hivra setup --accept-memory-consent` first.",
+      ok: Boolean(combined) || !extracted.isError,
+      tool: "memory_brief",
+      text: combined || extracted.text,
+      raw: resp,
     };
   }
 
-  let toolName = null;
-  let toolArgs = {};
-
-  if (action === "brief") {
-    toolName = "memory_brief";
-    if (flags.limit !== undefined) toolArgs.limit = Number(flags.limit);
-  } else if (action === "recall") {
+  if (action === "recall") {
     const query = positionals.join(" ").trim();
     if (!query) throw new Error("Usage: hivra mem recall <query> [--limit N]");
-    toolName = "memory_recall";
-    toolArgs = { query, ...(flags.limit !== undefined ? { limit: Number(flags.limit) } : {}) };
-  } else if (action === "remember") {
+    const limit = flags.limit !== undefined ? Number(flags.limit) : 8;
+    const localHits = recallLocalMemory({ query, limit, localMemoryDir: resolvedLocal, homeDir, env });
+    const gbrainRes =
+      engineCfg.localEngine === "gbrain"
+        ? await queryLocalGbrain({ query, limit, cliDir, homeDir, env, whichImpl, execFileImpl }).catch(() => null)
+        : null;
+    if (!cfg) {
+      return {
+        ok: true,
+        source: gbrainRes ? "local+gbrain" : "local",
+        matches: localHits,
+        text: formatRecallHits(localHits, gbrainRes),
+      };
+    }
+    const resp = await callTool({
+      stateDir: dir,
+      name: "memory_recall",
+      arguments: { query, limit },
+      fetchImpl,
+    });
+    const extracted = extractTextFromMcpResponse(resp);
+    const localText = localHits.length > 0 || gbrainRes ? formatRecallHits(localHits, gbrainRes) : "";
+    const mergedText = [localText, !extracted.isError ? extracted.text.trim() : ""].filter(Boolean).join("\n\n");
+    return {
+      ok: Boolean(mergedText) || !extracted.isError,
+      tool: "memory_recall",
+      matches: localHits,
+      text: mergedText || extracted.text,
+      raw: resp,
+    };
+  }
+
+  if (action === "remember") {
     const title = positionals.join(" ").trim();
     const slug = typeof flags.slug === "string" ? flags.slug.trim() : "";
     const rawBody = typeof flags.body === "string" ? flags.body : "";
     if (!title || !slug || !rawBody) {
-      throw new Error("Usage: hivra mem remember <title> --slug <slug> --body <markdown> [--mode replace|append] [--pinned]");
+      throw new Error("Usage: hivra mem remember <title> --slug <slug> --body <markdown> [--mode replace|append] [--pinned] [--verified]");
     }
-    toolName = "memory_remember";
-    toolArgs = {
+    const cleanBody = scrubSecretsFromText(rawBody);
+    const mode = flags.mode === "append" ? "append" : "replace";
+    const pinned = Boolean(flags.pinned);
+    const tags = flags.tags ? parseCsvFlag(flags.tags) : [];
+    const trust = flags.verified ? "verified" : "note";
+    const localPage = rememberLocalMemory({
       title,
       slug,
-      content: scrubSecretsFromText(rawBody),
-      mode: flags.mode === "append" ? "append" : "replace",
-      pinned: Boolean(flags.pinned),
-      ...(flags.tags ? { tags: parseCsvFlag(flags.tags) } : {}),
-      ...(flags.source ? { source: String(flags.source) } : {}),
-      ...(flags["expected-revision"] !== undefined ? { expected_revision: Number(flags["expected-revision"]) } : {}),
+      content: cleanBody,
+      mode,
+      pinned,
+      tags,
+      source: flags.source ? String(flags.source) : "org",
+      trust,
+      expectedRevision: flags["expected-revision"] !== undefined ? Number(flags["expected-revision"]) : undefined,
+      localMemoryDir: resolvedLocal,
+      homeDir,
+      env,
+    });
+
+    if (engineCfg.localEngine === "gbrain") {
+      await syncLocalMemoryToGbrain({ cliDir, localMemoryDir: resolvedLocal, homeDir, env, whichImpl, execFileImpl }).catch(() => {});
+    }
+
+    if (!cfg) {
+      return {
+        ok: true,
+        source: "local",
+        page: localPage,
+        text: `Saved local memory [${localPage.trust.toUpperCase()}] "${localPage.title}" (${localPage.slug}, rev ${localPage.revision}).`,
+      };
+    }
+
+    const resp = await callTool({
+      stateDir: dir,
+      name: "memory_remember",
+      arguments: {
+        title,
+        slug: localPage.slug,
+        content: cleanBody,
+        mode,
+        pinned,
+        ...(tags.length > 0 ? { tags } : {}),
+        ...(flags.source ? { source: String(flags.source) } : {}),
+        ...(flags["expected-revision"] !== undefined ? { expected_revision: Number(flags["expected-revision"]) } : {}),
+      },
+      fetchImpl,
+    });
+    const extracted = extractTextFromMcpResponse(resp);
+    if (!extracted.isError) invalidateBriefCache(dir);
+    return {
+      ok: !extracted.isError,
+      tool: "memory_remember",
+      page: localPage,
+      text: extracted.text,
+      raw: resp,
     };
-  } else if (action === "read") {
+  }
+
+  if (action === "read") {
     const slug = (positionals[0] || flags.slug || "").trim();
     if (!slug) throw new Error("Usage: hivra mem read <slug>");
-    toolName = "memory_read";
-    toolArgs = { slug, ...(flags.source ? { source: String(flags.source) } : {}) };
-  } else if (action === "forget") {
+    const localPage = readLocalMemoryPage({ slug, localMemoryDir: resolvedLocal, homeDir, env });
+    if (localPage && !cfg) {
+      return {
+        ok: true,
+        source: "local",
+        page: localPage,
+        text: `# ${localPage.title} [${localPage.trust.toUpperCase()}] (rev ${localPage.revision})\n\n${localPage.content}`,
+      };
+    }
+    if (!cfg) {
+      return { ok: false, error: `Local memory page "${slug}" not found.` };
+    }
+    const resp = await callTool({
+      stateDir: dir,
+      name: "memory_read",
+      arguments: { slug, ...(flags.source ? { source: String(flags.source) } : {}) },
+      fetchImpl,
+    });
+    const extracted = extractTextFromMcpResponse(resp);
+    if (extracted.isError && localPage) {
+      return {
+        ok: true,
+        source: "local",
+        page: localPage,
+        text: `# ${localPage.title} [${localPage.trust.toUpperCase()}] (rev ${localPage.revision})\n\n${localPage.content}`,
+      };
+    }
+    return { ok: !extracted.isError, tool: "memory_read", text: extracted.text, raw: resp };
+  }
+
+  if (action === "forget") {
     const slug = (positionals[0] || flags.slug || "").trim();
     if (!slug) throw new Error("Usage: hivra mem forget <slug> [--reason <text>]");
-    toolName = "memory_forget";
-    toolArgs = { slug, ...(flags.reason ? { reason: String(flags.reason) } : {}) };
-  } else if (action === "list") {
-    toolName = "memory_list";
-    toolArgs = {
-      ...(flags.tag ? { tag: String(flags.tag) } : {}),
-      ...(flags.source ? { source: String(flags.source) } : {}),
-      ...(flags.pinned ? { pinned: true } : {}),
-      ...(flags.limit !== undefined ? { limit: Number(flags.limit) } : {}),
-    };
-  } else if (action === "handoff") {
+    const localRes = forgetLocalMemory({ slug, localMemoryDir: resolvedLocal, homeDir, env });
+    if (!cfg) {
+      return {
+        ok: true,
+        source: "local",
+        ...localRes,
+        text: localRes.deleted ? `Removed local memory "${localRes.slug}".` : `Local memory "${localRes.slug}" was not present.`,
+      };
+    }
+    const resp = await callTool({
+      stateDir: dir,
+      name: "memory_forget",
+      arguments: { slug, ...(flags.reason ? { reason: String(flags.reason) } : {}) },
+      fetchImpl,
+    });
+    const extracted = extractTextFromMcpResponse(resp);
+    if (!extracted.isError) invalidateBriefCache(dir);
+    return { ok: !extracted.isError, tool: "memory_forget", text: extracted.text, raw: resp };
+  }
+
+  if (action === "list") {
+    const localPages = listLocalMemoryPages({
+      tag: flags.tag ? String(flags.tag) : undefined,
+      source: flags.source ? String(flags.source) : undefined,
+      pinned: Boolean(flags.pinned),
+      trust: flags.verified ? "verified" : undefined,
+      limit: flags.limit !== undefined ? Number(flags.limit) : 50,
+      localMemoryDir: resolvedLocal,
+      homeDir,
+      env,
+    });
+    if (!cfg) {
+      const text =
+        localPages.length === 0
+          ? "No local memory pages yet."
+          : localPages
+              .map((p) => `- [${p.trust === "verified" ? "VERIFIED" : "NOTE"}]${p.pinned ? " [PINNED]" : ""} ${p.slug} — ${p.title}`)
+              .join("\n");
+      return { ok: true, source: "local", pages: localPages, text };
+    }
+    const resp = await callTool({
+      stateDir: dir,
+      name: "memory_list",
+      arguments: {
+        ...(flags.tag ? { tag: String(flags.tag) } : {}),
+        ...(flags.source ? { source: String(flags.source) } : {}),
+        ...(flags.pinned ? { pinned: true } : {}),
+        ...(flags.limit !== undefined ? { limit: Number(flags.limit) } : {}),
+      },
+      fetchImpl,
+    });
+    const extracted = extractTextFromMcpResponse(resp);
+    return { ok: !extracted.isError, tool: "memory_list", localPages, text: extracted.text, raw: resp };
+  }
+
+  if (action === "handoff") {
     const title = positionals.join(" ").trim();
     const slug = typeof flags.slug === "string" ? flags.slug.trim() : "";
     if (!title || !slug) {
       throw new Error("Usage: hivra mem handoff <title> --slug <slug> [--status open|in_progress|blocked|done] [--assigned-to <peer>] [--body <markdown>]");
     }
-    toolName = "memory_handoff";
-    toolArgs = {
+    const body = scrubSecretsFromText(typeof flags.body === "string" && flags.body ? flags.body : title);
+    const statusVal = typeof flags.status === "string" ? flags.status : "open";
+    const localPage = rememberLocalMemory({
       title,
       slug,
-      content: scrubSecretsFromText(typeof flags.body === "string" && flags.body ? flags.body : title),
-      status: typeof flags.status === "string" ? flags.status : "open",
-      ...(flags["assigned-to"] ? { assigned_to: String(flags["assigned-to"]) } : {}),
-      ...(flags.from ? { from_agent: String(flags.from) } : {}),
-    };
-  } else if (action === "claim") {
-    const slug = (positionals[0] || flags.slug || "").trim();
-    const expected = flags["expected-revision"] !== undefined ? Number(flags["expected-revision"]) : undefined;
-    if (!slug || expected === undefined || !Number.isFinite(expected)) {
-      throw new Error("Usage: hivra mem claim <slug> --expected-revision <n> [--status in_progress|done|blocked] [--note <text>]");
+      content: `Status: ${statusVal}${flags["assigned-to"] ? ` · Assigned: ${flags["assigned-to"]}` : ""}\n\n${body}`,
+      mode: "replace",
+      pinned: true,
+      source: "handoff",
+      trust: "note",
+      tags: ["handoff", statusVal],
+      localMemoryDir: resolvedLocal,
+      homeDir,
+      env,
+    });
+    if (!cfg) {
+      return {
+        ok: true,
+        source: "local",
+        page: localPage,
+        text: `Created local handoff "${localPage.title}" (${localPage.slug}, rev ${localPage.revision}).`,
+      };
     }
-    toolName = "memory_claim";
-    toolArgs = {
-      slug,
-      expected_revision: expected,
-      status: typeof flags.status === "string" ? flags.status : "in_progress",
-      ...(flags.note ? { note: scrubSecretsFromText(String(flags.note)) } : {}),
-    };
-  } else {
-    throw new Error("Usage: hivra mem <brief|recall|remember|read|forget|list|handoff|claim|backfill|scan|status>");
+    const resp = await callTool({
+      stateDir: dir,
+      name: "memory_handoff",
+      arguments: {
+        title,
+        slug: localPage.slug,
+        content: body,
+        status: statusVal,
+        ...(flags["assigned-to"] ? { assigned_to: String(flags["assigned-to"]) } : {}),
+        ...(flags.from ? { from_agent: String(flags.from) } : {}),
+      },
+      fetchImpl,
+    });
+    const extracted = extractTextFromMcpResponse(resp);
+    if (!extracted.isError) invalidateBriefCache(dir);
+    return { ok: !extracted.isError, tool: "memory_handoff", page: localPage, text: extracted.text, raw: resp };
   }
 
-  const resp = await callTool({
-    stateDir: dir,
-    name: toolName,
-    arguments: toolArgs,
-    fetchImpl,
-  });
-  const extracted = extractTextFromMcpResponse(resp);
-  if (!extracted.isError) {
-    if (action === "brief" && extracted.text.trim()) {
-      writeBriefCache(dir, extracted.text.trim());
-    } else if (action === "remember" || action === "forget" || action === "handoff" || action === "claim") {
-      invalidateBriefCache(dir);
+  if (action === "claim") {
+    const slug = (positionals[0] || flags.slug || "").trim();
+    const expected = flags["expected-revision"] !== undefined ? Number(flags["expected-revision"]) : undefined;
+    if (!slug) {
+      throw new Error("Usage: hivra mem claim <slug> [--expected-revision <n>] [--status in_progress|done|blocked] [--note <text>]");
     }
+    if (!cfg) {
+      const existing = readLocalMemoryPage({ slug, localMemoryDir: resolvedLocal, homeDir, env });
+      if (!existing) return { ok: false, error: `Local handoff "${slug}" not found.` };
+      const note = flags.note ? scrubSecretsFromText(String(flags.note)) : "Claimed locally";
+      const statusVal = typeof flags.status === "string" ? flags.status : "in_progress";
+      const updated = rememberLocalMemory({
+        title: existing.title,
+        slug: existing.slug,
+        content: `Claimed (${statusVal}): ${note}`,
+        mode: "append",
+        source: "handoff",
+        tags: ["handoff", "claimed", statusVal],
+        expectedRevision: Number.isFinite(expected) ? expected : existing.revision,
+        localMemoryDir: resolvedLocal,
+        homeDir,
+        env,
+      });
+      return {
+        ok: true,
+        source: "local",
+        page: updated,
+        text: `Claimed local handoff "${updated.slug}" (rev ${updated.revision}, status=${statusVal}).`,
+      };
+    }
+    if (expected === undefined || !Number.isFinite(expected)) {
+      throw new Error("Usage: hivra mem claim <slug> --expected-revision <n> [--status in_progress|done|blocked] [--note <text>]");
+    }
+    const resp = await callTool({
+      stateDir: dir,
+      name: "memory_claim",
+      arguments: {
+        slug,
+        expected_revision: expected,
+        status: typeof flags.status === "string" ? flags.status : "in_progress",
+        ...(flags.note ? { note: scrubSecretsFromText(String(flags.note)) } : {}),
+      },
+      fetchImpl,
+    });
+    const extracted = extractTextFromMcpResponse(resp);
+    if (!extracted.isError) invalidateBriefCache(dir);
+    return { ok: !extracted.isError, tool: "memory_claim", text: extracted.text, raw: resp };
   }
-  return {
-    ok: !extracted.isError,
-    tool: toolName,
-    text: extracted.text,
-    raw: resp,
-  };
+
+  throw new Error(
+    "Usage: hivra mem <brief|recall|remember|read|forget|list|handoff|claim|checkpoint|sync-cloud|gbrain|backfill|scan|status>",
+  );
 }

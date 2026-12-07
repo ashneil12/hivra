@@ -6,6 +6,7 @@ import path from "node:path";
 import { scrubSecretsFromText } from "../../hivra-agent-link/src/capture-hook.mjs";
 import { callTool } from "../../hivra-agent-link/src/gateway-client.mjs";
 import { loadConfig, resolveStateDir } from "../../hivra-agent-link/src/key-store.mjs";
+import { rememberLocalMemory, resolveLocalMemoryDir } from "./local-memory.mjs";
 import { invalidateBriefCache } from "./memory-bridge.mjs";
 
 export const BACKFILL_SOURCES = [
@@ -774,6 +775,7 @@ export function planLocalMemoryBackfill({
 export async function runLocalMemoryBackfill({
   homeDir = os.homedir(),
   brainStateDir,
+  localMemoryDir,
   sources,
   includeTranscripts = false,
   customPaths = [],
@@ -825,18 +827,56 @@ export async function runLocalMemoryBackfill({
         `DRY RUN  Scanned ${plan.scannedFiles} local item(s) across ${plan.selectedSources.join(", ")}`,
         `Planned  : ${plan.plannedPages} consolidated page(s) (${plan.pendingUploadPages} new/changed, ${plan.skippedUnchanged} unchanged, ${plan.skippedDuplicate} duplicate, ${plan.skippedSensitiveFiles} sensitive skipped)`,
         enrolled
-          ? "Ready    : Re-run without --dry-run to import into Hivra Shared Memory."
-          : "Notice   : Shared Memory is not enrolled yet. Run `hivra setup --accept-memory-consent` first.",
+          ? "Ready    : Re-run without --dry-run to import into Local + Cloud Shared Memory."
+          : "Ready    : Re-run without --dry-run to import into Local Shared Memory (enable 1-click Cloud Sync anytime).",
       ].join("\n"),
     };
   }
 
+  const resolvedLocalDir = resolveLocalMemoryDir(localMemoryDir, { homeDir });
   if (!enrolled) {
+    const state = loadBackfillState(dir);
+    let importedLocal = 0;
+    const failures = [];
+    for (const page of plan.toUpload) {
+      try {
+        rememberLocalMemory({
+          title: page.title,
+          slug: page.slug,
+          content: page.content,
+          mode: "replace",
+          source: "org",
+          trust: "note",
+          tags: page.tags,
+          localMemoryDir: resolvedLocalDir,
+          homeDir,
+        });
+        state.uploadedHashes[page.slug] = page.contentHash;
+        importedLocal += 1;
+      } catch (err) {
+        failures.push({ slug: page.slug, error: err instanceof Error ? err.message : String(err) });
+      }
+    }
+    saveBackfillState(dir, state);
     return {
-      ok: false,
+      ok: failures.length === 0,
       dryRun: false,
       enrolled: false,
-      error: "Shared Memory is not enrolled on this machine yet. Run `hivra setup --accept-memory-consent` first.",
+      destination: "local",
+      sources: plan.selectedSources,
+      scannedFiles: plan.scannedFiles,
+      dedupedFiles: plan.dedupedFiles,
+      plannedPages: plan.plannedPages,
+      pendingUploadPages: plan.pendingUploadPages,
+      uploaded: importedLocal,
+      skippedUnchanged: plan.skippedUnchanged,
+      skippedDuplicate: plan.skippedDuplicate,
+      skippedSensitive: plan.skippedSensitiveFiles,
+      failed: failures.length,
+      failures,
+      bySource: plan.bySource,
+      pages: previewPages,
+      text: `Imported ${importedLocal} page(s) into Local Shared Memory (${plan.skippedUnchanged} unchanged, ${plan.skippedDuplicate} duplicate, ${plan.skippedSensitiveFiles} sensitive skipped).`,
     };
   }
 

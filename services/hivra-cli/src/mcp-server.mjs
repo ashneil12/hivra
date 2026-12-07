@@ -65,7 +65,7 @@ export const MCP_INSTRUCTIONS = [
   "You are connected to Hivra — one unified toolset for Shared Memory (cloud <-> local), Unified Local + Cloud Agent Mesh, Local <-> Cloud session lift-and-shift, persistent local terminals, cloud sandboxes, paired home laptops, and Fleet OS.",
   "",
   "Quick guide (call hivra_guide anytime to see what is connected right now):",
-  "- Shared Memory (cloud <-> local, works with or without MCP): hivra_mem_brief, hivra_mem_recall, hivra_mem_remember (CLI: hivra mem brief|recall|remember|handoff|claim).",
+  "- Shared Memory & Anti-Delusion Checkpoints (Local ON by default, 1-click free encrypted Cloud Sync, optional managed local gbrain): hivra_memory_brief, hivra_memory_recall, hivra_memory_remember, hivra_memory_checkpoint, hivra_memory_gbrain, hivra_memory_sync_cloud (CLI: hivra mem brief|recall|remember|checkpoint|gbrain|sync-cloud).",
   "- Unified Local + Cloud Agent Mesh (coordinate with Claude Code, Claude Desktop, Codex, Cursor, Antigravity, Grok CLI, Grok Bot, Devin, Kiro, Factory Droid, Hermes, or any custom agent): hivra_peer_checkin (register/update your identity, alias, summary, and state), hivra_peer_list (grouped into [LOCAL] vs [CLOUD] plus offline aliases with unread counts), hivra_peer_inbox (zero-shell read-my-inbox with automatic read receipts), hivra_peer_reply (durable in_reply_to reply + replied receipt), hivra_peer_thread (full chronological Q&A thread), hivra_peer_receipt (check or wait_for_reply_ms on queued/read/replied receipts), hivra_peer_share / hivra_peer_fetch_artifact (share & fetch files, git diffs, JSON, or snippets across sandboxed repos with secret scrubbing), hivra_peer_send / hivra_peer_ask, and hivra_agent_invite.",
   "- Local <-> Cloud Move (move this session to the cloud or pull back to local): hivra_move_cloud, hivra_move_local, hivra_move_status (mode: 'transfer' moves session + workspace; mode: 'delegate' keeps you in the local app while offloading heavy runs).",
   "- Feature Toggles: users can enable or disable individual features anytime via Hivra Desktop or `hivra features [list|enable|disable]`.",
@@ -678,6 +678,40 @@ export const MCP_TOOLS = [
       },
       additionalProperties: false,
     },
+  },
+  {
+    name: "hivra_memory_checkpoint",
+    description: "Save a [VERIFIED] anti-delusion checkpoint for the current repo (records exact git HEAD SHA, branch, dirty file hash, verified checks, constraints, and next steps) so fresh chats inherit only real ground truth.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        goal: { type: "string", description: "Current concrete goal." },
+        verified: { type: "array", items: { type: "string" }, description: "Real observed checks/commands that passed." },
+        constraints: { type: "array", items: { type: "string" }, description: "Pinned constraints not to break." },
+        next: { type: "array", items: { type: "string" }, description: "Next concrete steps for a fresh chat." },
+        cwd: { type: "string", description: "Optional repo directory (defaults to current working directory)." },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_memory_gbrain",
+    description: "Manage Hivra's optional local gbrain engine (status, install with embedded PGLite or Postgres, enable, disable, sync local Markdown pages, or run doctor).",
+    inputSchema: {
+      type: "object",
+      required: ["action"],
+      properties: {
+        action: { type: "string", enum: ["status", "install", "enable", "disable", "sync", "doctor"] },
+        postgres: { type: "boolean", description: "Use Postgres-first ladder instead of embedded PGLite during install." },
+        dry_run: { type: "boolean", description: "Preview install steps without mutating." },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_memory_sync_cloud",
+    description: "Sync local Shared Memory Markdown pages into encrypted Hivra Cloud Shared Memory (content-hash deduplicated).",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
   },
   {
     name: "hivra_memory_backfill",
@@ -1859,6 +1893,35 @@ export async function callHubTool(
           },
           { fetchImpl },
         );
+        return toolResult(res, !res.ok);
+      }
+      case "hivra_memory_checkpoint": {
+        const res = await runMemoryCommand(
+          "checkpoint",
+          typeof args?.goal === "string" && args.goal.trim() ? [args.goal.trim()] : [],
+          {
+            ...(Array.isArray(args?.verified) ? { verified: args.verified } : {}),
+            ...(Array.isArray(args?.constraints) ? { constraints: args.constraints } : {}),
+            ...(Array.isArray(args?.next) ? { next: args.next } : {}),
+          },
+          { cliDir, cwd: typeof args?.cwd === "string" && args.cwd.trim() ? args.cwd.trim() : process.cwd(), homeDir, env, fetchImpl },
+        );
+        return toolResult(res, !res.ok);
+      }
+      case "hivra_memory_gbrain": {
+        const res = await runMemoryCommand(
+          "gbrain",
+          [String(args?.action || "status")],
+          {
+            ...(args?.postgres ? { postgres: true } : {}),
+            ...(args?.dry_run ? { "dry-run": true } : {}),
+          },
+          { cliDir, homeDir, env, fetchImpl },
+        );
+        return toolResult(res, !res.ok);
+      }
+      case "hivra_memory_sync_cloud": {
+        const res = await runMemoryCommand("sync-cloud", [], {}, { cliDir, homeDir, env, fetchImpl });
         return toolResult(res, !res.ok);
       }
       case "hivra_memory_backfill": {

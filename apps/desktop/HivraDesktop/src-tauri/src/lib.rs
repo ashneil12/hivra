@@ -1350,6 +1350,49 @@ async fn generate_agent_invite(agent: String, label: Option<String>) -> Result<s
 }
 
 #[tauri::command]
+async fn get_memory_engine_status() -> Result<serde_json::Value, String> {
+    let args = vec!["mem".to_string(), "status".to_string(), "--json".to_string()];
+    tauri::async_runtime::spawn_blocking(move || host_mode::run_hivra_cli_json(&args))
+        .await
+        .map_err(|e| format!("Memory status task failed: {e}"))?
+}
+
+#[tauri::command]
+async fn enable_cloud_memory_sync(already_enrolled: Option<bool>) -> Result<serde_json::Value, String> {
+    let args = host_mode::build_cloud_memory_sync_args(already_enrolled.unwrap_or(false));
+    tauri::async_runtime::spawn_blocking(move || host_mode::run_hivra_cli_json(&args))
+        .await
+        .map_err(|e| format!("Cloud memory sync task failed: {e}"))?
+}
+
+#[tauri::command]
+async fn manage_local_gbrain(
+    action: String,
+    postgres: Option<bool>,
+    dry_run: Option<bool>,
+) -> Result<serde_json::Value, String> {
+    let args = host_mode::build_local_gbrain_args(
+        &action,
+        postgres.unwrap_or(false),
+        dry_run.unwrap_or(false),
+    )?;
+    tauri::async_runtime::spawn_blocking(move || host_mode::run_hivra_cli_json(&args))
+        .await
+        .map_err(|e| format!("Local gbrain task failed: {e}"))?
+}
+
+#[tauri::command]
+async fn create_memory_checkpoint(
+    goal: Option<String>,
+    verified: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let args = host_mode::build_checkpoint_args(goal.as_deref(), verified.as_deref())?;
+    tauri::async_runtime::spawn_blocking(move || host_mode::run_hivra_cli_json(&args))
+        .await
+        .map_err(|e| format!("Checkpoint task failed: {e}"))?
+}
+
+#[tauri::command]
 async fn scan_local_memories(
     sources: Option<Vec<String>>,
     include_transcripts: Option<bool>,
@@ -1457,6 +1500,10 @@ pub fn run() {
             set_mesh_autostart,
             set_peer_alias,
             generate_agent_invite,
+            get_memory_engine_status,
+            enable_cloud_memory_sync,
+            manage_local_gbrain,
+            create_memory_checkpoint,
             scan_local_memories,
             import_local_memories
         ])
