@@ -58,6 +58,11 @@ export async function fetchVerificationCode(
     auth: { user: config.IMAP_USER, pass: config.IMAP_PASS },
     logger: false, // do not let imapflow write its own debug logs (could include creds in URIs)
   });
+  if (typeof client.on === "function") {
+    client.on("error", () => {
+      // Prevent async IMAP socket drops from crashing the sidecar with an unhandled EventEmitter error.
+    });
+  }
 
   try {
     await client.connect();
@@ -99,7 +104,10 @@ async function scanOnce(
     // Pass 1: envelopes only. Bodies are the expensive part of every poll, so
     // they are downloaded below for matching messages only.
     const matches: { uid: number; subject: string }[] = [];
+    const minEpochMs = since.getTime() - 60_000;
     for await (const msg of client.fetch({ since }, { envelope: true, uid: true })) {
+      const envDate = msg.envelope?.date ? new Date(msg.envelope.date).getTime() : NaN;
+      if (Number.isFinite(envDate) && envDate < minEpochMs) continue;
       const subject = msg.envelope?.subject ?? "";
       if (subjectMatches(subject)) matches.push({ uid: msg.uid, subject });
     }

@@ -260,4 +260,17 @@ describe("gbrain-runner supervisor & HTTP server", () => {
     await dedicated.shutdownAll();
     assert.equal(dedicated.listStatus().length, 0);
   });
+
+  it("Wave 3B: fails fast on missing binary instead of waiting full startupTimeoutMs", async () => {
+    const t0 = Date.now();
+    const badSup = createGbrainSupervisor({
+      gbrainBin: "/nonexistent/hivra-missing-gbrain-bin",
+      dataRoot,
+      startupTimeoutMs: 10_000,
+      healthPollIntervalMs: 25,
+    });
+    await assert.rejects(() => badSup.ensureRunning("org_44444444"), /failed to spawn|ENOENT/i);
+    assert.ok(Date.now() - t0 < 2_000, "spawn ENOENT must fail fast");
+    await badSup.shutdownAll();
+  });
 });

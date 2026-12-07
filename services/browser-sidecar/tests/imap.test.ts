@@ -238,4 +238,34 @@ describe("fetchVerificationCode — newest code and body fetch", () => {
       /IMAP_INVALID_SUBJECT_PATTERN/,
     );
   });
+
+  it("attaches an error listener when ImapFlow exposes EventEmitter.on", async () => {
+    const registered: string[] = [];
+    vi.doMock("imapflow", () => {
+      class FakeImapFlow {
+        on(event: string) {
+          registered.push(event);
+        }
+        async connect() {}
+        async logout() {}
+        async getMailboxLock() {
+          return { release: () => undefined };
+        }
+        async *fetch() {
+          yield { envelope: { subject: "Your verification code is 444555" }, uid: 1 };
+        }
+      }
+      return { ImapFlow: FakeImapFlow };
+    });
+    const { fetchVerificationCode } = await import("../src/imap/client.js");
+    const config = fakeConfig({
+      IMAP_HOST: "imap.example.com",
+      IMAP_USER: "u",
+      IMAP_PASS: "p",
+    }) as Config;
+    const logger = silentLogger() as unknown as Logger;
+    const code = await fetchVerificationCode(config, logger, {});
+    expect(code).toBe("444555");
+    expect(registered).toContain("error");
+  });
 });

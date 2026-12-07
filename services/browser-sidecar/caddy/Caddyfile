@@ -12,6 +12,7 @@
 	forward_auth localhost:8789 {
 		uri /internal/verify-novnc-url
 	}
+	uri strip_prefix /browser-sidecar/novnc
 	reverse_proxy localhost:6080
 }
 
