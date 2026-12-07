@@ -12,20 +12,40 @@ export function resolveQaCookiesDir({ cookiesDir, homeDir = os.homedir(), env = 
   return path.resolve(raw);
 }
 
+function safeUrlHostname(rawUrl) {
+  try {
+    return new URL(String(rawUrl)).hostname.toLowerCase().replace(/^\[/, "").replace(/\]$/, "");
+  } catch {
+    return "";
+  }
+}
+
 export function normalizeDomainEntry(raw) {
   let d = String(raw || "").trim().toLowerCase();
   if (!d) return "";
   if (d.includes("://")) {
-    try {
-      d = new URL(d).hostname.toLowerCase();
-    } catch {
-      return "";
-    }
+    d = safeUrlHostname(d);
+  } else if (d.startsWith("[")) {
+    const bracketHost = safeUrlHostname(`http://${d}`);
+    if (bracketHost) d = bracketHost;
+  } else if (d.includes(":")) {
+    const hostPort = safeUrlHostname(`http://${d}`);
+    if (hostPort) d = hostPort;
   }
+  while (d.startsWith("*.")) d = d.slice(2);
   while (d.startsWith(".")) d = d.slice(1);
   while (d.endsWith(".")) d = d.slice(0, -1);
-  if (!d || d.includes("/") || d.includes(" ") || d.includes("..")) return "";
+  if (!d || d.includes("*") || d.includes("/") || d.includes(" ") || d.includes("..")) return "";
   return d;
+}
+
+function isAllowedScopeDomain(normalized) {
+  if (!normalized) return false;
+  if (normalized === "localhost" || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(normalized) || normalized.includes(":")) {
+    return true;
+  }
+  // Reject bare single-label TLDs like "com" or "org" that would widen scope across unrelated domains.
+  return normalized.includes(".");
 }
 
 export function domainMatchesAllowed(cookieDomain, allowedDomains) {
@@ -33,30 +53,44 @@ export function domainMatchesAllowed(cookieDomain, allowedDomains) {
   if (!cd) return false;
   for (const rawAllowed of allowedDomains || []) {
     const allowed = normalizeDomainEntry(rawAllowed);
-    if (!allowed) continue;
-    if (cd === allowed || cd.endsWith(`.${allowed}`) || allowed.endsWith(`.${cd}`)) {
+    if (!isAllowedScopeDomain(allowed)) continue;
+    if (cd === allowed || cd.endsWith(`.${allowed}`)) {
       return true;
     }
   }
   return false;
 }
 
-export function cookieMatchesHostname(cookieDomain, hostname) {
+export function cookieMatchesHostname(cookieOrDomain, hostname) {
   const host = normalizeDomainEntry(hostname);
-  const cd = normalizeDomainEntry(cookieDomain);
+  const rawDomain = typeof cookieOrDomain === "object" && cookieOrDomain !== null ? cookieOrDomain.domain : cookieOrDomain;
+  const hostOnly = typeof cookieOrDomain === "object" && cookieOrDomain !== null ? cookieOrDomain.hostOnly === true : false;
+  const cd = normalizeDomainEntry(rawDomain);
   if (!host || !cd) return false;
   if (host === cd) return true;
-  if (String(cookieDomain || "").trim().startsWith(".")) {
-    return host.endsWith(`.${cd}`);
-  }
+  if (hostOnly && !String(rawDomain || "").trim().startsWith(".")) return false;
   return host.endsWith(`.${cd}`);
+}
+
+function normalizeSameSite(raw) {
+  if (typeof raw !== "string") return undefined;
+  const v = raw.trim().toLowerCase();
+  if (v === "strict") return "Strict";
+  if (v === "lax") return "Lax";
+  if (v === "none" || v === "no_restriction") return "None";
+  return undefined;
+}
+
+function normalizeExpires(raw) {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return undefined;
+  return n > 1e12 ? Math.floor(n / 1000) : n;
 }
 
 export function parseCookieFileText(rawText) {
   const text = String(rawText || "").trim();
   if (!text) return [];
 
-  // 1. JSON array (Cookie-Editor / EditThisCookie / Playwright storageState)
   if (text.startsWith("[") || text.startsWith("{")) {
     try {
       const parsed = JSON.parse(text);
@@ -66,33 +100,41 @@ export function parseCookieFileText(rawText) {
           ? parsed.cookies
           : [];
       return list
-        .filter((c) => c && typeof c === "object" && typeof c.name === "string" && typeof c.value === "string")
-        .map((c) => ({
-          name: String(c.name).trim(),
-          value: String(c.value),
-          domain: String(c.domain || (c.url ? new URL(c.url).hostname : "")).trim(),
-          path: typeof c.path === "string" && c.path.trim() ? c.path.trim() : "/",
-          secure: Boolean(c.secure),
-          httpOnly: Boolean(c.httpOnly),
-          sameSite: typeof c.sameSite === "string" ? c.sameSite : undefined,
-          expires: Number.isFinite(Number(c.expirationDate ?? c.expires))
-            ? Number(c.expirationDate ?? c.expires)
-            : undefined,
-        }))
-        .filter((c) => c.name && c.domain);
+        .map((c) => {
+          if (!c || typeof c !== "object") return null;
+          const name = c.name ?? c.Name;
+          const value = c.value ?? c.Value;
+          if (typeof name !== "string" || value === undefined || value === null) return null;
+          const domainRaw = c.domain ?? c.Domain ?? c.host ?? (c.url ? safeUrlHostname(c.url) : "");
+          const domain = String(domainRaw || "").trim();
+          if (!name.trim() || !domain) return null;
+          const sameSite = normalizeSameSite(c.sameSite ?? c.SameSite);
+          const expires = normalizeExpires(c.expirationDate ?? c.expires ?? c.expiry);
+          return {
+            name: name.trim(),
+            value: String(value),
+            domain,
+            path: typeof c.path === "string" && c.path.trim() ? c.path.trim() : "/",
+            secure: Boolean(c.secure ?? c.Secure),
+            httpOnly: Boolean(c.httpOnly ?? c.HttpOnly),
+            ...(typeof c.hostOnly === "boolean" ? { hostOnly: c.hostOnly } : {}),
+            ...(sameSite ? { sameSite } : {}),
+            ...(expires !== undefined ? { expires } : {}),
+          };
+        })
+        .filter(Boolean);
     } catch {
       // Fall through to Netscape format.
     }
   }
 
-  // 2. Netscape cookies.txt (tab-separated 7 columns)
   const out = [];
   for (const rawLine of text.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line) continue;
     let effective = line;
     let httpOnly = false;
-    if (effective.startsWith("#HttpOnly_")) {
+    if (/^#HttpOnly_/i.test(effective)) {
       httpOnly = true;
       effective = effective.slice("#HttpOnly_".length);
     } else if (effective.startsWith("#")) {
@@ -100,18 +142,21 @@ export function parseCookieFileText(rawText) {
     }
     const cols = effective.split("\t");
     if (cols.length < 7) continue;
-    const [domain, _flag, cookiePath, secureStr, expStr, name, ...rest] = cols;
+    const [rawDomain, includeSubdomains, cookiePath, secureStr, expStr, rawName, ...rest] = cols;
+    const domain = String(rawDomain || "").trim();
+    const name = String(rawName || "").trim();
     const value = rest.join("\t");
     if (!domain || !name) continue;
-    const expNum = Number(expStr);
+    const expires = normalizeExpires(expStr);
     out.push({
-      name: name.trim(),
+      name,
       value,
-      domain: domain.trim(),
+      domain,
       path: cookiePath?.trim() || "/",
       secure: String(secureStr || "").toUpperCase() === "TRUE",
       httpOnly,
-      expires: Number.isFinite(expNum) && expNum > 0 ? expNum : undefined,
+      ...(String(includeSubdomains || "").toUpperCase() === "FALSE" ? { hostOnly: true } : {}),
+      ...(expires !== undefined ? { expires } : {}),
     });
   }
   return out;
@@ -145,11 +190,15 @@ export function importScopedQaCookies({
 } = {}) {
   const safeProfile = validateProfileName(profile);
   const domains = Array.from(
-    new Set((Array.isArray(allowDomains) ? allowDomains : [allowDomains]).map(normalizeDomainEntry).filter(Boolean)),
+    new Set(
+      (Array.isArray(allowDomains) ? allowDomains : [allowDomains])
+        .map(normalizeDomainEntry)
+        .filter(isAllowedScopeDomain),
+    ),
   );
   if (domains.length === 0) {
     throw new Error(
-      "At least one allowed domain is required (--allow-domains example.com). Hivra never imports unrelated cookies.",
+      "At least one specific allowed domain is required (--allow-domains app.example.com or 127.0.0.1). Wildcards and bare TLDs are rejected.",
     );
   }
 
@@ -157,17 +206,30 @@ export function importScopedQaCookies({
   const parsed = parseCookieFileText(content);
   const kept = [];
   let dropped = 0;
+  const droppedCounts = new Map();
 
   for (const c of parsed) {
     if (domainMatchesAllowed(c.domain, domains)) {
       kept.push(c);
     } else {
       dropped += 1;
+      const d = normalizeDomainEntry(c.domain) || String(c.domain || "unknown");
+      droppedCounts.set(d, (droppedCounts.get(d) || 0) + 1);
     }
   }
 
+  const droppedDomains = Array.from(droppedCounts.entries())
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([domain, count]) => ({ domain, count }));
+
   const target = profileFilePath(safeProfile, { cookiesDir, homeDir, env });
-  fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
+  const dir = path.dirname(target);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  try {
+    fs.chmodSync(dir, 0o700);
+  } catch {
+    // ignore on platforms without POSIX chmod
+  }
   const record = {
     version: 1,
     profile: safeProfile,
@@ -183,6 +245,11 @@ export function importScopedQaCookies({
     // ignore
   }
   fs.renameSync(tmp, target);
+  try {
+    fs.chmodSync(target, 0o600);
+  } catch {
+    // ignore
+  }
 
   return {
     ok: true,
@@ -191,8 +258,10 @@ export function importScopedQaCookies({
     totalParsed: parsed.length,
     importedCount: kept.length,
     droppedUnrelatedCount: dropped,
+    droppedDomains,
     cookieNames: kept.map((c) => ({ name: c.name, domain: c.domain })),
     profilePath: target,
+    fileMode: "0600",
   };
 }
 
@@ -211,19 +280,50 @@ export function loadScopedQaCookiesForUrl({
   const allowDomains = Array.isArray(parsed?.allowDomains) ? parsed.allowDomains : [];
   const allCookies = Array.isArray(parsed?.cookies) ? parsed.cookies : [];
   if (!targetUrl) {
-    return { profile, allowDomains, cookies: allCookies };
+    return { profile, allowDomains, cookies: [] };
   }
   let hostname = "";
   try {
-    hostname = new URL(targetUrl).hostname.toLowerCase();
+    hostname = new URL(targetUrl).hostname.toLowerCase().replace(/^\[/, "").replace(/\]$/, "");
   } catch {
     return { profile, allowDomains, cookies: [] };
   }
   if (!domainMatchesAllowed(hostname, allowDomains)) {
     return { profile, allowDomains, cookies: [] };
   }
-  const matched = allCookies.filter((c) => cookieMatchesHostname(c.domain, hostname));
+  const matched = allCookies.filter((c) => domainMatchesAllowed(c.domain, allowDomains) && cookieMatchesHostname(c, hostname));
   return { profile, allowDomains, cookies: matched };
+}
+
+export function collectScopedCookiesForSteps({ profile, steps, cookiesDir, homeDir = os.homedir(), env = process.env }) {
+  const gotoUrls = (steps || [])
+    .filter((s) => String(s?.action || "").toLowerCase() === "goto" && s?.url)
+    .map((s) => String(s.url));
+  const seen = new Set();
+  const cookies = [];
+  let allowDomains = [];
+  if (gotoUrls.length === 0) {
+    // Still verify profile exists and expose allowDomains, while returning zero cookies without a goto URL.
+    const meta = loadScopedQaCookiesForUrl({ profile, targetUrl: "", cookiesDir, homeDir, env });
+    return { profile, allowDomains: meta.allowDomains, cookies: [] };
+  }
+  for (const targetUrl of gotoUrls) {
+    const loaded = loadScopedQaCookiesForUrl({
+      profile,
+      targetUrl,
+      cookiesDir,
+      homeDir,
+      env,
+    });
+    allowDomains = loaded.allowDomains;
+    for (const c of loaded.cookies) {
+      const key = `${c.name}|${c.domain}|${c.path || "/"}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      cookies.push(c);
+    }
+  }
+  return { profile, allowDomains, cookies };
 }
 
 export function listQaCookieProfiles({ cookiesDir, homeDir = os.homedir(), env = process.env } = {}) {

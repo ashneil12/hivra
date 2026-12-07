@@ -1,15 +1,21 @@
 import crypto from "node:crypto";
-import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
 import { scrubSecretsFromText } from "../../../hivra-agent-link/src/capture-hook.mjs";
 import { createCuaBackend, runCuaScript } from "../cua/index.mjs";
-import { runLocalChromeCdpSteps, runSidecarBrowserSteps } from "./browser-cdp.mjs";
-import { loadScopedQaCookiesForUrl } from "./cookies.mjs";
+import { SecretRedactor } from "../redactor.mjs";
+import { runLocalChromeCdpSteps, runSidecarBrowserSteps, scrubBrowserText } from "./browser-cdp.mjs";
+import { collectScopedCookiesForSteps } from "./cookies.mjs";
 import { defaultBoundaryForDriver, validateQaPlan } from "./plan.mjs";
 import { buildQaReceipt, captureBuildStamp, writeQaReceiptFile } from "./receipt.mjs";
 import { provisionQaTarget, QaEnvironmentBlockedError } from "./target-env.mjs";
+
+const sharedRedactor = new SecretRedactor();
+
+function scrubText(input) {
+  return scrubSecretsFromText(sharedRedactor.redactText(String(input ?? "")));
+}
 
 function getJsonPath(root, dottedPath) {
   const segments = String(dottedPath || "").split(".").filter(Boolean);
@@ -52,11 +58,11 @@ async function runCliScenario({ scenario, target }) {
       timeoutMs: step.timeoutMs || scenario.timeoutMs,
       env: step.env,
     });
-    commands.push({ command: scrubSecretsFromText(cmd), exitCode: lastExec.exitCode, durationMs: lastExec.durationMs });
+    commands.push({ command: scrubText(cmd), exitCode: lastExec.exitCode, durationMs: lastExec.durationMs });
   }
 
-  const stdoutClean = scrubSecretsFromText(lastExec.stdout);
-  const stderrClean = scrubSecretsFromText(lastExec.stderr);
+  const stdoutClean = scrubText(lastExec.stdout);
+  const stderrClean = scrubText(lastExec.stderr);
   const a = scenario.assert || {};
   const failures = [];
 
@@ -107,23 +113,32 @@ async function runHttpScenario({ scenario, fetchImpl }) {
   let lastStatus = 0;
   let lastBody = "";
   let lastUrl = "";
+  const seen5xx = [];
   for (const step of scenario.steps) {
     const url = String(step.url || "").trim();
     if (!url) throw new Error(`http_api step in "${scenario.id}" requires 'url'.`);
-    lastUrl = url;
+    lastUrl = scrubText(url);
+    const stepTimeout = Math.max(1000, Number(step.timeoutMs || scenario.timeoutMs || 30_000));
     const res = await fetchImpl(url, {
       method: String(step.method || "GET").toUpperCase(),
       headers: step.headers || {},
       ...(step.body !== undefined ? { body: typeof step.body === "string" ? step.body : JSON.stringify(step.body) } : {}),
+      signal: AbortSignal.timeout(stepTimeout),
     });
     lastStatus = res.status;
-    lastBody = scrubSecretsFromText(await res.text());
+    lastBody = scrubText(await res.text());
+    if (lastStatus >= 500) {
+      seen5xx.push({ url: lastUrl, status: lastStatus });
+    }
   }
 
   const a = scenario.assert || {};
   const failures = [];
   if (a.httpStatus !== undefined && lastStatus !== Number(a.httpStatus)) {
     failures.push(`expected HTTP ${a.httpStatus}, got ${lastStatus}`);
+  }
+  if (a.noNetwork5xx && seen5xx.length > 0) {
+    failures.push(`HTTP 5xx response(s): ${seen5xx.map((s) => `${s.status} ${s.url}`).slice(0, 3).join(", ")}`);
   }
   if (a.bodyContains) {
     const needles = Array.isArray(a.bodyContains) ? a.bodyContains : [a.bodyContains];
@@ -164,26 +179,48 @@ async function runHttpScenario({ scenario, fetchImpl }) {
   };
 }
 
-async function runBrowserDriverScenario({ scenario, plan, artifactDir, sidecarToken, chromeBinary, cookiesDir, homeDir, fetchImpl }) {
-  const sidecarUrl = plan.environment?.sidecarUrl || process.env.HIVRA_BROWSER_SIDECAR_URL || "";
+async function runBrowserDriverScenario({ scenario, plan, target, runId, artifactDir, sidecarToken, chromeBinary, cookiesDir, homeDir, env, fetchImpl }) {
+  const sidecarUrl = plan.environment?.sidecarUrl || env?.HIVRA_BROWSER_SIDECAR_URL || "";
+  if ((target.env === "ephemeral_vm" || target.env === "cloud_computer") && !sidecarUrl) {
+    return {
+      status: "blocked_env",
+      detail: `Browser scenarios under "${target.env}" require a Hivra Browser Sidecar URL (--sidecar-url or HIVRA_BROWSER_SIDECAR_URL); refusing to run local Chrome and stamp it "${target.env}".`,
+      executedAgainst: "browser_ui",
+      evidence: {},
+      artifacts: [],
+    };
+  }
+
   let scopedCookies = [];
+  let cookieScope = null;
   if (scenario.cookieProfile) {
-    const firstGoto = (scenario.steps || []).find((s) => String(s?.action || "").toLowerCase() === "goto" && s?.url);
-    const loaded = loadScopedQaCookiesForUrl({
+    const loaded = collectScopedCookiesForSteps({
       profile: scenario.cookieProfile,
-      targetUrl: firstGoto?.url || "",
+      steps: scenario.steps,
       cookiesDir,
       homeDir,
+      env,
     });
     scopedCookies = loaded.cookies;
+    cookieScope = {
+      profile: scenario.cookieProfile,
+      allowDomains: loaded.allowDomains,
+      matchedCount: scopedCookies.length,
+      cookieNames: scopedCookies.map((c) => `${c.name}@${c.domain}`),
+    };
   }
+
+  const sidecarIdentity = scenario.identity || `qa-${runId}-${scenario.id}`.replace(/[^a-z0-9_-]+/gi, "-").slice(0, 64);
   const outcome = sidecarUrl
     ? await runSidecarBrowserSteps({
         sidecarUrl,
-        sidecarToken: sidecarToken || process.env.HIVRA_BROWSER_SIDECAR_TOKEN || "",
+        sidecarToken: sidecarToken || env?.HIVRA_BROWSER_SIDECAR_TOKEN || "",
+        identity: sidecarIdentity,
+        cookies: scopedCookies,
         steps: scenario.steps,
         artifactDir,
         scenarioId: scenario.id,
+        timeoutMs: scenario.timeoutMs,
         fetchImpl,
       })
     : await runLocalChromeCdpSteps({
@@ -208,11 +245,22 @@ async function runBrowserDriverScenario({ scenario, plan, artifactDir, sidecarTo
 
   const a = scenario.assert || {};
   const failures = [];
-  if (a.noConsoleErrors && outcome.consoleErrors.length > 0) {
-    failures.push(`console errors: ${outcome.consoleErrors.slice(0, 3).join(" | ")}`);
+  if (cookieScope && cookieScope.matchedCount > 0 && Number(outcome.cookiesInjected ?? 0) === 0) {
+    failures.push(`scoped cookie injection failed: matched ${cookieScope.matchedCount} cookie(s) for profile "${cookieScope.profile}" but 0 were accepted by browser`);
   }
-  if (a.noNetwork5xx && outcome.network5xx.length > 0) {
-    failures.push(`network 5xx: ${outcome.network5xx.map((n) => `${n.status} ${n.url}`).slice(0, 3).join(" | ")}`);
+  if (a.noConsoleErrors) {
+    if (outcome.consoleTelemetryCaptured === false) {
+      failures.push("browser backend did not report console error telemetry (cannot verify noConsoleErrors)");
+    } else if (outcome.consoleErrors.length > 0) {
+      failures.push(`console errors: ${outcome.consoleErrors.slice(0, 3).join(" | ")}`);
+    }
+  }
+  if (a.noNetwork5xx) {
+    if (outcome.networkTelemetryCaptured === false) {
+      failures.push("browser backend did not report network 5xx telemetry (cannot verify noNetwork5xx)");
+    } else if (outcome.network5xx.length > 0) {
+      failures.push(`network 5xx: ${outcome.network5xx.map((n) => `${n.status} ${n.url}`).slice(0, 3).join(" | ")}`);
+    }
   }
   if (a.visibleTextContains) {
     const needles = Array.isArray(a.visibleTextContains) ? a.visibleTextContains : [a.visibleTextContains];
@@ -221,23 +269,38 @@ async function runBrowserDriverScenario({ scenario, plan, artifactDir, sidecarTo
     }
   }
 
+  const scrubbedUrl = scrubBrowserText(outcome.url, scopedCookies);
   return {
     status: failures.length === 0 ? "pass" : "fail",
-    detail: failures.length === 0 ? `Browser verified (${outcome.backend}) on ${outcome.url}` : failures.join("; "),
+    detail: failures.length === 0 ? `Browser verified (${outcome.backend}) on ${scrubbedUrl}` : failures.join("; "),
     executedAgainst: "browser_ui",
     evidence: {
       backend: outcome.backend,
-      url: outcome.url,
+      url: scrubbedUrl,
       title: outcome.title,
       consoleErrorCount: outcome.consoleErrors.length,
       network5xxCount: outcome.network5xx.length,
+      consoleTelemetryCaptured: outcome.consoleTelemetryCaptured !== false,
+      networkTelemetryCaptured: outcome.networkTelemetryCaptured !== false,
+      ...(outcome.consoleErrors.length > 0 ? { consoleErrors: outcome.consoleErrors.slice(0, 10) } : {}),
+      ...(outcome.network5xx.length > 0 ? { network5xx: outcome.network5xx.slice(0, 10) } : {}),
+      ...(cookieScope ? { cookieScope: { ...cookieScope, injectedCount: Number(outcome.cookiesInjected ?? scopedCookies.length) } } : {}),
       bodyExcerpt: outcome.bodyText.slice(0, 1000),
     },
     artifacts: outcome.screenshotPath ? [outcome.screenshotPath] : [],
   };
 }
 
-async function runDesktopCuaScenario({ scenario, cuaBackend }) {
+async function runDesktopCuaScenario({ scenario, target, cuaBackend }) {
+  if ((target.env === "ephemeral_vm" || target.env === "cloud_computer") && !cuaBackend) {
+    return {
+      status: "blocked_env",
+      detail: `Desktop CUA cannot target remote headless sandbox "${target.env}" without an explicit remote CUA backend.`,
+      executedAgainst: "desktop_app",
+      evidence: {},
+      artifacts: [],
+    };
+  }
   let backend = cuaBackend;
   if (!backend) {
     try {
@@ -264,13 +327,13 @@ async function runDesktopCuaScenario({ scenario, cuaBackend }) {
         },
         timeoutMs: step.timeoutMs || scenario.timeoutMs,
       });
-      logs.push(scrubSecretsFromText(JSON.stringify(res)).slice(0, 1000));
+      logs.push(scrubText(JSON.stringify(res)).slice(0, 1000));
     } else if (step.action === "see") {
       const snap = await backend.see({
         appName: step.appName,
         titleContains: step.titleContains,
       });
-      logs.push(scrubSecretsFromText(snap?.compactText || "").slice(0, 1000));
+      logs.push(scrubText(snap?.compactText || "").slice(0, 1000));
     }
   }
   const combined = logs.join("\n");
@@ -291,6 +354,31 @@ async function runDesktopCuaScenario({ scenario, cuaBackend }) {
   };
 }
 
+function applyEnvironmentOverrides(rawPlanInput, envOverride) {
+  if (!envOverride || typeof envOverride !== "object") return rawPlanInput;
+  const parsed = typeof rawPlanInput === "string" ? JSON.parse(rawPlanInput) : structuredClone(rawPlanInput);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return parsed;
+  const currentEnv = parsed.environment && typeof parsed.environment === "object" ? parsed.environment : {};
+  const nextEnv = { ...currentEnv };
+  if (typeof envOverride.env === "string" && envOverride.env.trim()) {
+    const overridden = envOverride.env.trim();
+    if (overridden !== nextEnv.env && overridden === "ephemeral_vm" && !envOverride.targetId) {
+      delete nextEnv.targetId;
+    }
+    nextEnv.env = overridden;
+    if (overridden === "ephemeral_vm" || overridden === "cloud_computer") {
+      nextEnv.os = "linux";
+    }
+  }
+  if (typeof envOverride.targetId === "string" && envOverride.targetId.trim()) {
+    nextEnv.targetId = envOverride.targetId.trim();
+  }
+  if (typeof envOverride.sidecarUrl === "string" && envOverride.sidecarUrl.trim()) {
+    nextEnv.sidecarUrl = envOverride.sidecarUrl.trim();
+  }
+  return { ...parsed, environment: nextEnv };
+}
+
 export async function runQaPlan({
   planInput,
   repoDir = process.cwd(),
@@ -303,12 +391,15 @@ export async function runQaPlan({
   sidecarToken,
   cookiesDir,
   homeDir = os.homedir(),
+  env = process.env,
+  envOverride = null,
   fetchImpl = globalThis.fetch,
   execFileImpl,
 } = {}) {
   const startedAt = Date.now();
   const runId = `qa-${Date.now().toString(36)}-${crypto.randomBytes(3).toString("hex")}`;
-  const { plan, planSha256 } = validateQaPlan(planInput);
+  const effectiveInput = applyEnvironmentOverrides(planInput, envOverride);
+  const { plan, planSha256 } = validateQaPlan(effectiveInput);
   const build = captureBuildStamp(repoDir);
   const effectiveArtifactDir = artifactDir || path.join(os.tmpdir(), `hivra-qa-artifacts-${runId}`);
 
@@ -316,7 +407,7 @@ export async function runQaPlan({
   try {
     target = await provisionQaTarget({ spec: plan.environment, repoDir, hubClient, execFileImpl });
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
+    const msg = scrubText(err instanceof Error ? err.message : String(err));
     const blockedScenarios = plan.scenarios.map((s) => ({
       scenarioId: s.id,
       title: s.title,
@@ -358,36 +449,64 @@ export async function runQaPlan({
   let targetParity = { checked: false, passed: true, detail: "No preflight parity configured." };
   let hygiene = { checked: false, passed: true, leakedProcesses: [], detail: "No orphan-process check configured." };
   const scenarioResults = [];
+  let teardownResult = null;
 
   try {
     // 1. Preflight target parity check
     if (plan.preflightParity?.command) {
-      const pRes = await target.exec(plan.preflightParity.command, {
-        timeoutMs: plan.preflightParity.timeoutMs || 10_000,
-      });
-      const observed = scrubSecretsFromText(pRes.stdout).trim();
-      let ok = pRes.exitCode === 0;
-      if (ok && plan.preflightParity.expectContains && !observed.includes(plan.preflightParity.expectContains)) {
-        ok = false;
+      try {
+        const pRes = await target.exec(plan.preflightParity.command, {
+          timeoutMs: plan.preflightParity.timeoutMs || 10_000,
+        });
+        const observed = scrubText(pRes.stdout).trim();
+        let ok = pRes.exitCode === 0;
+        let failReason = "";
+        if (ok && plan.preflightParity.expectContains && !observed.includes(plan.preflightParity.expectContains)) {
+          ok = false;
+          failReason = `missing expected "${plan.preflightParity.expectContains}"`;
+        }
+        if (ok && plan.preflightParity.expectHeadShaPrefix) {
+          if (build.headSha === "non-git") {
+            ok = false;
+            failReason = "local repoDir is not a git repository (cannot verify HEAD SHA parity)";
+          } else {
+            const shortSha = build.headSha.slice(0, 7);
+            if (!observed.includes(shortSha)) {
+              ok = false;
+              failReason = `expected HEAD prefix ${shortSha}`;
+            }
+          }
+        }
+        const errHint = pRes.exitCode !== 0 && pRes.stderr ? ` (stderr: ${scrubText(pRes.stderr).trim().slice(0, 120)})` : "";
+        targetParity = {
+          checked: true,
+          passed: ok,
+          command: plan.preflightParity.command,
+          observed: observed.slice(0, 200),
+          detail: ok
+            ? `Target parity verified (${observed.slice(0, 80)}).`
+            : `Target parity mismatch: observed "${observed.slice(0, 120)}"${failReason ? ` (${failReason})` : ""}${errHint}.`,
+        };
+      } catch (parityErr) {
+        targetParity = {
+          checked: true,
+          passed: false,
+          command: plan.preflightParity.command,
+          observed: "",
+          detail: `Target parity command failed: ${scrubText(parityErr instanceof Error ? parityErr.message : String(parityErr))}`,
+        };
       }
-      if (ok && plan.preflightParity.expectHeadShaPrefix && build.headSha !== "non-git") {
-        const shortSha = build.headSha.slice(0, 7);
-        if (!observed.includes(shortSha)) ok = false;
-      }
-      targetParity = {
-        checked: true,
-        passed: ok,
-        command: plan.preflightParity.command,
-        observed: observed.slice(0, 200),
-        detail: ok ? `Target parity verified (${observed.slice(0, 80)}).` : `Target parity mismatch: observed "${observed.slice(0, 120)}".`,
-      };
     }
 
     // 2. Baseline processes for orphan-process hygiene check
     const baselinePids = new Set();
     if (plan.hygiene?.checkOrphanProcesses) {
-      const before = await target.listProcesses();
-      for (const p of before) baselinePids.add(p.pid);
+      try {
+        const before = await target.listProcesses();
+        for (const p of before) baselinePids.add(p.pid);
+      } catch {
+        // Handled in post-run hygiene check below.
+      }
     }
 
     // 3. Execute scenarios across real surface drivers
@@ -403,15 +522,18 @@ export async function runQaPlan({
           res = await runBrowserDriverScenario({
             scenario,
             plan,
+            target,
+            runId,
             artifactDir: effectiveArtifactDir,
             sidecarToken,
             chromeBinary,
             cookiesDir,
             homeDir,
+            env,
             fetchImpl,
           });
         } else if (scenario.driver === "desktop_cua") {
-          res = await runDesktopCuaScenario({ scenario, cuaBackend });
+          res = await runDesktopCuaScenario({ scenario, target, cuaBackend });
         } else {
           res = {
             status: "fail",
@@ -424,12 +546,19 @@ export async function runQaPlan({
       } catch (err) {
         res = {
           status: "fail",
-          detail: scrubSecretsFromText(err instanceof Error ? err.message : String(err)),
+          detail: scrubText(err instanceof Error ? err.message : String(err)),
           executedAgainst: scenario.boundary,
           evidence: {},
           artifacts: [],
         };
       }
+
+      const executionEnv =
+        scenario.driver === "browser" && res.evidence?.backend === "hivra-browser-sidecar"
+          ? "cloud_sidecar"
+          : scenario.driver === "http_api" && target.env !== "local"
+            ? "runner_http"
+            : target.env;
 
       scenarioResults.push({
         scenarioId: scenario.id,
@@ -439,9 +568,9 @@ export async function runQaPlan({
         driver: scenario.driver,
         requiredBoundary: scenario.boundary,
         executedAgainst: res.executedAgainst || scenario.boundary,
-        env: target.env,
-        os: target.os,
-        targetLabel: target.targetLabel,
+        env: executionEnv,
+        os: executionEnv === target.env ? target.os : "any",
+        targetLabel: executionEnv === target.env ? target.targetLabel : `${executionEnv}:${scenario.id}`,
         durationMs: Date.now() - sStart,
         detail: res.detail,
         evidence: res.evidence || {},
@@ -451,27 +580,53 @@ export async function runQaPlan({
 
     // 4. Orphan process hygiene check
     if (plan.hygiene?.checkOrphanProcesses) {
-      const after = await target.listProcesses();
-      const watch = (plan.hygiene.watchPatterns || []).map((w) => w.toLowerCase());
-      const allow = (plan.hygiene.allowNewProcesses || []).map((w) => w.toLowerCase());
-      const leaked = after.filter((p) => {
-        if (baselinePids.has(p.pid)) return false;
-        const lower = p.command.toLowerCase();
-        if (allow.some((a) => lower.includes(a))) return false;
-        return watch.length === 0 ? false : watch.some((w) => lower.includes(w));
-      });
-      hygiene = {
-        checked: true,
-        passed: leaked.length === 0,
-        leakedProcesses: leaked.slice(0, 20),
-        detail:
-          leaked.length === 0
-            ? "No orphan processes leaked."
-            : `Detected ${leaked.length} leaked process(es): ${leaked.map((l) => l.pid).join(", ")}.`,
-      };
+      try {
+        const after = await target.listProcesses();
+        const watch = (plan.hygiene.watchPatterns || []).map((w) => w.toLowerCase());
+        const allow = (plan.hygiene.allowNewProcesses || []).map((w) => w.toLowerCase());
+        const leaked = after.filter((p) => {
+          if (baselinePids.has(p.pid)) return false;
+          const lower = p.command.toLowerCase();
+          if (allow.some((a) => lower.includes(a))) return false;
+          return watch.length === 0 ? false : watch.some((w) => lower.includes(w));
+        });
+        hygiene = {
+          checked: true,
+          passed: leaked.length === 0,
+          leakedProcesses: leaked.slice(0, 20),
+          detail:
+            leaked.length === 0
+              ? "No orphan processes leaked."
+              : `Detected ${leaked.length} leaked process(es): ${leaked.map((l) => l.pid).join(", ")}.`,
+        };
+      } catch (hygErr) {
+        hygiene = {
+          checked: true,
+          passed: false,
+          leakedProcesses: [],
+          detail: `Orphan process check failed: ${scrubText(hygErr instanceof Error ? hygErr.message : String(hygErr))}`,
+        };
+      }
     }
   } finally {
-    await target.teardown().catch(() => {});
+    teardownResult = await target.teardown().catch((err) => ({
+      attempted: target.env === "ephemeral_vm",
+      deleted: false,
+      detail: scrubText(err instanceof Error ? err.message : String(err)),
+    }));
+  }
+
+  if (target.env === "ephemeral_vm" && teardownResult?.attempted) {
+    const cleaned = Boolean(teardownResult.deleted);
+    hygiene = {
+      ...hygiene,
+      checked: true,
+      passed: hygiene.passed && cleaned,
+      ephemeralTeardown: teardownResult,
+      detail: cleaned
+        ? `${hygiene.detail} ${teardownResult.detail}`.trim()
+        : `Ephemeral VM cleanup failed: ${teardownResult.detail}`,
+    };
   }
 
   const built = buildQaReceipt({
@@ -491,6 +646,7 @@ export async function runQaPlan({
 
   return {
     ok: built.coverage.passed,
+    blockedEnv: built.coverage.summary.requiredBlockedEnv > 0 && built.coverage.summary.requiredFailed === 0,
     receipt,
     coverage: built.coverage,
     receiptPath: savedPath,

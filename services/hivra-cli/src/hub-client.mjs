@@ -232,6 +232,8 @@ export class HubClient {
     if (!response.ok) {
       const err = new Error(parsed?.error || `Hub request ${method} ${pathname} failed (${response.status}).`);
       err.status = response.status;
+      err.code = parsed?.code ?? parsed?.data?.code ?? null;
+      err.computerId = parsed?.computerId ?? parsed?.data?.computerId ?? null;
       throw err;
     }
     return parsed;
@@ -371,6 +373,10 @@ export class HubClient {
   }
 
   async resolveCloudComputer(nameOrId) {
+    const key = String(nameOrId || "").trim();
+    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(key)) {
+      return { id: key };
+    }
     const computers = await this.listComputers();
     const needle = String(nameOrId || "").trim().toLowerCase();
     const match = (computers || []).find(

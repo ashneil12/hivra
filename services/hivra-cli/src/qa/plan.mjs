@@ -13,6 +13,8 @@ export const QA_TARGET_BOUNDARIES = [
   "desktop_app",
 ];
 
+const SCENARIO_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
+
 const BOUNDARY_RANK = {
   unit_integration: 1,
   installed_binary: 2,
@@ -21,6 +23,12 @@ const BOUNDARY_RANK = {
   desktop_app: 3,
   canary: 4,
 };
+
+function parsePositiveNumber(raw) {
+  if (raw === undefined || raw === null || raw === "" || typeof raw === "boolean") return undefined;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? n : undefined;
+}
 
 export function targetBoundarySatisfies(executedAgainst, requiredBoundary) {
   if (!requiredBoundary || executedAgainst === requiredBoundary) return true;
@@ -66,8 +74,11 @@ export function validateQaPlan(rawPlan) {
       throw new Error(`Scenario at index ${idx} must be an object.`);
     }
     const id = String(raw.id || `scenario-${idx + 1}`).trim();
-    if (!id || seenIds.has(id)) {
-      throw new Error(`Duplicate or empty scenario id "${id}".`);
+    if (!id || !SCENARIO_ID_RE.test(id)) {
+      throw new Error(`Invalid scenario id "${id}". Use 1-64 alphanumeric, '.', '_', or '-' characters.`);
+    }
+    if (seenIds.has(id)) {
+      throw new Error(`Duplicate scenario id "${id}".`);
     }
     seenIds.add(id);
 
@@ -84,6 +95,7 @@ export function validateQaPlan(rawPlan) {
     if (steps.length === 0) {
       throw new Error(`Scenario "${id}" must contain at least one step.`);
     }
+    const timeoutVal = parsePositiveNumber(raw.timeoutMs);
     return {
       id,
       title: sTitle,
@@ -92,11 +104,33 @@ export function validateQaPlan(rawPlan) {
       driver,
       boundary: requiredBoundary,
       ...(typeof raw.cookieProfile === "string" && raw.cookieProfile.trim() ? { cookieProfile: raw.cookieProfile.trim() } : {}),
+      ...(typeof raw.identity === "string" && raw.identity.trim() ? { identity: raw.identity.trim() } : {}),
       steps,
       assert: raw.assert && typeof raw.assert === "object" ? raw.assert : {},
-      timeoutMs: Number.isFinite(Number(raw.timeoutMs)) ? Math.max(1000, Number(raw.timeoutMs)) : 30_000,
+      timeoutMs: timeoutVal !== undefined ? Math.max(1000, timeoutVal) : 30_000,
     };
   });
+
+  let preflightParity;
+  if (parsed.preflightParity && typeof parsed.preflightParity === "object") {
+    const command = String(parsed.preflightParity.command || "").trim();
+    if (!command) {
+      throw new Error("preflightParity requires a non-empty 'command'.");
+    }
+    const pTimeout = parsePositiveNumber(parsed.preflightParity.timeoutMs);
+    preflightParity = {
+      command,
+      ...(typeof parsed.preflightParity.expectContains === "string"
+        ? { expectContains: parsed.preflightParity.expectContains }
+        : {}),
+      expectHeadShaPrefix: Boolean(parsed.preflightParity.expectHeadShaPrefix),
+      timeoutMs: pTimeout !== undefined ? pTimeout : 10_000,
+    };
+  }
+
+  const cpuVal = parsePositiveNumber(envSpec.cpu);
+  const ramVal = parsePositiveNumber(envSpec.ram);
+  const readyTimeoutVal = parsePositiveNumber(envSpec.readyTimeoutMs);
 
   const normalized = {
     version: 1,
@@ -106,24 +140,12 @@ export function validateQaPlan(rawPlan) {
       os,
       ...(typeof envSpec.targetId === "string" && envSpec.targetId.trim() ? { targetId: envSpec.targetId.trim() } : {}),
       ...(typeof envSpec.computerType === "string" && envSpec.computerType.trim() ? { computerType: envSpec.computerType.trim() } : {}),
-      ...(Number.isFinite(Number(envSpec.cpu)) ? { cpu: Number(envSpec.cpu) } : {}),
-      ...(Number.isFinite(Number(envSpec.ram)) ? { ram: Number(envSpec.ram) } : {}),
+      ...(cpuVal !== undefined ? { cpu: cpuVal } : {}),
+      ...(ramVal !== undefined ? { ram: ramVal } : {}),
+      ...(readyTimeoutVal !== undefined ? { readyTimeoutMs: readyTimeoutVal } : {}),
       ...(typeof envSpec.sidecarUrl === "string" && envSpec.sidecarUrl.trim() ? { sidecarUrl: envSpec.sidecarUrl.trim() } : {}),
     },
-    ...(parsed.preflightParity && typeof parsed.preflightParity === "object"
-      ? {
-          preflightParity: {
-            command: String(parsed.preflightParity.command || "").trim(),
-            ...(typeof parsed.preflightParity.expectContains === "string"
-              ? { expectContains: parsed.preflightParity.expectContains }
-              : {}),
-            expectHeadShaPrefix: Boolean(parsed.preflightParity.expectHeadShaPrefix),
-            timeoutMs: Number.isFinite(Number(parsed.preflightParity.timeoutMs))
-              ? Number(parsed.preflightParity.timeoutMs)
-              : 10_000,
-          },
-        }
-      : {}),
+    ...(preflightParity ? { preflightParity } : {}),
     ...(parsed.hygiene && typeof parsed.hygiene === "object"
       ? {
           hygiene: {
@@ -145,37 +167,84 @@ export function validateQaPlan(rawPlan) {
   return { plan: normalized, planSha256 };
 }
 
-export function buildStarterQaPlan({ cwd = process.cwd(), repoName } = {}) {
+export function buildStarterQaPlan({ cwd = process.cwd(), repoName, env = "local", targetId, url, cookieProfile } = {}) {
+  const cleanEnv = String(env || "local").trim();
+  if (!QA_TARGET_ENVS.includes(cleanEnv)) {
+    throw new Error(`Invalid QA environment "${env}". Expected one of: ${QA_TARGET_ENVS.join(", ")}.`);
+  }
   const name = repoName || path.basename(path.resolve(cwd)) || "project";
+  const scenarios = [
+    cleanEnv === "local"
+      ? {
+          id: "repo-health-cli",
+          title: "Verify working tree and test runner command",
+          driver: "cli_daemon",
+          boundary: "installed_binary",
+          required: true,
+          steps: [{ action: "exec", command: "git status --short" }],
+          assert: { exitCode: 0 },
+        }
+      : {
+          id: "sandbox-health-cli",
+          title: "Verify remote Linux sandbox environment",
+          driver: "cli_daemon",
+          boundary: "installed_binary",
+          required: true,
+          steps: [{ action: "exec", command: "uname -s && test -d /workspace" }],
+          assert: { exitCode: 0, stdoutContains: "Linux" },
+        },
+  ];
+
+  if (typeof url === "string" && url.trim()) {
+    const cleanUrl = url.trim();
+    scenarios.push(
+      {
+        id: "live-http-check",
+        title: `Verify HTTP 200 on ${cleanUrl}`,
+        driver: "http_api",
+        boundary: "live_service",
+        required: true,
+        steps: [{ action: "request", url: cleanUrl }],
+        assert: { httpStatus: 200, noNetwork5xx: true },
+      },
+      {
+        id: "browser-ui-check",
+        title: `Verify browser UI, console errors, and 5xx on ${cleanUrl}`,
+        driver: "browser",
+        boundary: "browser_ui",
+        required: true,
+        ...(typeof cookieProfile === "string" && cookieProfile.trim() ? { cookieProfile: cookieProfile.trim() } : {}),
+        steps: [
+          { action: "goto", url: cleanUrl },
+          { action: "screenshot" },
+        ],
+        assert: { noConsoleErrors: true, noNetwork5xx: true },
+      },
+    );
+  }
+
   return {
     version: 1,
     title: `${name} Real-State QA Plan`,
     environment: {
-      env: "local",
-      os: "any",
+      env: cleanEnv,
+      os: cleanEnv === "local" ? "any" : "linux",
+      ...(typeof targetId === "string" && targetId.trim() ? { targetId: targetId.trim() } : {}),
     },
-    preflightParity: {
-      command: "git rev-parse --short=12 HEAD",
-      expectHeadShaPrefix: true,
-    },
+    preflightParity:
+      cleanEnv === "local"
+        ? {
+            command: "git rev-parse --short=12 HEAD",
+            expectHeadShaPrefix: true,
+          }
+        : {
+            command: "uname -s",
+            expectContains: "Linux",
+          },
     hygiene: {
       checkOrphanProcesses: true,
       watchPatterns: ["chromium", "chrome", "playwright"],
     },
-    scenarios: [
-      {
-        id: "repo-health-cli",
-        title: "Verify working tree and test runner command",
-        driver: "cli_daemon",
-        boundary: "installed_binary",
-        required: true,
-        steps: [
-          { action: "exec", command: "git status --short" },
-        ],
-        assert: {
-          exitCode: 0,
-        },
-      },
-    ],
+    scenarios,
   };
 }

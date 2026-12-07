@@ -2412,39 +2412,63 @@ export async function callHubTool(
             ? fs.readFileSync(path.resolve(args.plan_path.trim()), "utf8")
             : null;
         if (!planInput) return toolResult({ error: "Provide either plan or plan_path." }, true);
-        const hmacKey =
-          typeof args?.hmac_env === "string" && args.hmac_env.trim() ? env?.[args.hmac_env.trim()] : undefined;
+        let hmacKey;
+        if (typeof args?.hmac_env === "string") {
+          const varName = args.hmac_env.trim();
+          if (!varName || typeof env?.[varName] !== "string" || env[varName].length === 0) {
+            return toolResult({ error: `HMAC secret env var "${varName || "(empty)"}" is unset or empty.` }, true);
+          }
+          hmacKey = env[varName];
+        }
         const cfg = loadCliConfig(cliDir);
         const hubClient = cfg?.url && cfg?.token ? new HubClient({ cliDir, fetchImpl }) : null;
         const res = await runQaPlan({
           planInput,
           repoDir: typeof args?.repo_dir === "string" && args.repo_dir.trim() ? args.repo_dir.trim() : process.cwd(),
+          artifactDir: typeof args?.artifact_dir === "string" && args.artifact_dir.trim() ? args.artifact_dir.trim() : undefined,
           receiptOutputPath: typeof args?.out_path === "string" && args.out_path.trim() ? args.out_path.trim() : undefined,
           hmacKey,
           hubClient,
           cuaBackend: cuaBackend || undefined,
+          homeDir,
+          env,
+          envOverride: typeof args?.env_override === "string" && args.env_override.trim() ? { env: args.env_override.trim() } : null,
           fetchImpl,
         });
         return toolResult(res, !res.ok);
       }
       case "hivra_qa_verify_receipt": {
-        const receiptObj = args?.receipt
-          ? args.receipt
-          : typeof args?.receipt_path === "string" && args.receipt_path.trim()
-            ? JSON.parse(fs.readFileSync(path.resolve(args.receipt_path.trim()), "utf8"))
-            : null;
+        let receiptObj = args?.receipt || null;
+        if (!receiptObj && typeof args?.receipt_path === "string" && args.receipt_path.trim()) {
+          try {
+            receiptObj = JSON.parse(fs.readFileSync(path.resolve(args.receipt_path.trim()), "utf8"));
+          } catch (parseErr) {
+            return toolResult(
+              { valid: false, reason: `Malformed receipt JSON: ${parseErr instanceof Error ? parseErr.message : String(parseErr)}` },
+              true,
+            );
+          }
+        }
         if (!receiptObj) return toolResult({ error: "Provide either receipt or receipt_path." }, true);
-        const hmacKey =
-          typeof args?.hmac_env === "string" && args.hmac_env.trim() ? env?.[args.hmac_env.trim()] : undefined;
+        let hmacKey;
+        if (typeof args?.hmac_env === "string") {
+          const varName = args.hmac_env.trim();
+          if (!varName || typeof env?.[varName] !== "string" || env[varName].length === 0) {
+            return toolResult({ valid: false, reason: `HMAC secret env var "${varName || "(empty)"}" is unset or empty.` }, true);
+          }
+          hmacKey = env[varName];
+        }
         const verdict = verifyQaReceipt(receiptObj, { hmacKey });
         return toolResult(verdict, !verdict.valid);
       }
       case "hivra_browser_run": {
         const res = await runIsolatedBrowser({
           steps: Array.isArray(args?.steps) ? args.steps : [],
+          cookieProfile: typeof args?.cookie_profile === "string" ? args.cookie_profile : undefined,
           sidecarUrl: typeof args?.sidecar_url === "string" ? args.sidecar_url : undefined,
           identity: typeof args?.identity === "string" ? args.identity : "hivra",
           timeoutMs: typeof args?.timeout_ms === "number" ? args.timeout_ms : 30_000,
+          homeDir,
           env,
           fetchImpl,
         });

@@ -1,7 +1,9 @@
+import crypto from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 
 import { findLocalChromeBinary, runLocalChromeCdpSteps, runSidecarBrowserSteps } from "./qa/browser-cdp.mjs";
+import { collectScopedCookiesForSteps } from "./qa/cookies.mjs";
 
 export function getBrowserSuperpowerStatus({ env = process.env } = {}) {
   const localChrome = findLocalChromeBinary();
@@ -20,11 +22,15 @@ export function getBrowserSuperpowerStatus({ env = process.env } = {}) {
 
 export async function runIsolatedBrowser({
   steps = [],
+  cookies = [],
+  cookieProfile,
+  cookiesDir,
+  homeDir = os.homedir(),
   sidecarUrl,
   sidecarToken,
   identity = "hivra",
   artifactDir = path.join(os.tmpdir(), "hivra-browser-artifacts"),
-  scenarioId = `browser-${Date.now().toString(36)}`,
+  scenarioId = `browser-${Date.now().toString(36)}-${crypto.randomBytes(2).toString("hex")}`,
   chromeBinary,
   timeoutMs = 30_000,
   env = process.env,
@@ -33,6 +39,25 @@ export async function runIsolatedBrowser({
   if (!Array.isArray(steps) || steps.length === 0) {
     throw new Error("At least one browser step is required (e.g. { action: 'goto', url: 'https://...' }).");
   }
+  let effectiveCookies = Array.isArray(cookies) ? [...cookies] : [];
+  if (cookieProfile && typeof cookieProfile === "string" && cookieProfile.trim()) {
+    const loaded = collectScopedCookiesForSteps({
+      profile: cookieProfile.trim(),
+      steps,
+      cookiesDir,
+      homeDir,
+      env,
+    });
+    const seen = new Set(effectiveCookies.map((c) => `${c.name}|${c.domain}|${c.path || "/"}`));
+    for (const c of loaded.cookies) {
+      const key = `${c.name}|${c.domain}|${c.path || "/"}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        effectiveCookies.push(c);
+      }
+    }
+  }
+
   const effectiveSidecar = String(sidecarUrl || env?.HIVRA_BROWSER_SIDECAR_URL || "").trim();
   const effectiveToken = String(sidecarToken || env?.HIVRA_BROWSER_SIDECAR_TOKEN || "").trim();
 
@@ -41,9 +66,11 @@ export async function runIsolatedBrowser({
       sidecarUrl: effectiveSidecar,
       sidecarToken: effectiveToken || undefined,
       identity,
+      cookies: effectiveCookies,
       steps,
       artifactDir,
       scenarioId,
+      timeoutMs,
       fetchImpl,
     });
     return { ok: true, ...res };
@@ -51,6 +78,7 @@ export async function runIsolatedBrowser({
 
   const res = await runLocalChromeCdpSteps({
     steps,
+    cookies: effectiveCookies,
     artifactDir,
     scenarioId,
     chromeBinary,
@@ -72,6 +100,8 @@ export const QA_AND_BROWSER_MCP_TOOLS = [
         plan: { type: "object", description: "Inline QA plan object (alternative to plan_path)." },
         repo_dir: { type: "string", description: "Repository directory for git build stamp & local execution (defaults to cwd)." },
         out_path: { type: "string", description: "Optional path to write the signed QaReceipt JSON file." },
+        artifact_dir: { type: "string", description: "Optional directory to store browser screenshot artifacts." },
+        env_override: { type: "string", enum: ["local", "cloud_computer", "ephemeral_vm"], description: "Optional target environment override." },
         hmac_env: { type: "string", description: "Optional env var name holding an HMAC key for hmac-sha256 receipt signing." },
       },
       additionalProperties: false,
@@ -103,6 +133,7 @@ export const QA_AND_BROWSER_MCP_TOOLS = [
           items: { type: "object" },
           description: "Ordered browser steps: goto, click_text, click_selector, fill, wait_for, wait, screenshot.",
         },
+        cookie_profile: { type: "string", description: "Optional domain-scoped QA cookie profile imported via 'hivra qa cookies import'." },
         sidecar_url: { type: "string", description: "Optional Hivra Browser Sidecar URL (defaults to HIVRA_BROWSER_SIDECAR_URL or local isolated Chrome CDP)." },
         identity: { type: "string", description: "Persistent sidecar browser profile identity (default 'hivra')." },
         timeout_ms: { type: "number", description: "Overall timeout in ms (default 30000)." },
