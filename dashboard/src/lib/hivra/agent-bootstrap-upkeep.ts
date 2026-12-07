@@ -1,0 +1,293 @@
+import "server-only";
+
+import { trimTrailingSlashes } from "@/lib/string-utils";
+import { getAccountMemory } from "@/lib/account-memory";
+import {
+  brainLinkRuntimeForType,
+  isSharedMemoryCompatibleType,
+} from "@/lib/agent-network/brain-compatibility";
+import {
+  getOrgBrainConfig,
+  issueBrainNonce,
+  recordBrainEnrollment,
+} from "@/lib/agent-network/brain-store";
+import { beginJoin } from "@/lib/agent-network/store";
+import { decryptApiKey } from "@/lib/crypto";
+import { seedAgentBox } from "@/lib/hivra/agent-bootstrap";
+import { logHivraAgentEvent } from "@/lib/hivra/agent-events";
+import { type HivraAgentExecutionContext } from "@/lib/hivra/agent-execution-context";
+import { buildBoxLlmPayload, readStoredLlmConfig, type BoxLlmPayload } from "@/lib/hivra/agent-llm";
+import { bankrSkillsDirForType, seedBankrSkillsOntoBox } from "@/lib/hivra/bankr-skills-seed";
+import { seedBrainLinkOntoBox } from "@/lib/hivra/brain-link-seed";
+import { installCuratedSkillsOnBox } from "@/lib/hivra/skill-install";
+import { coerceSkillIds } from "@/lib/hivra/template-skills";
+import { log } from "@/lib/logger";
+import { supabaseAdmin } from "@/lib/supabase";
+
+export async function maybeSeedBootstrap(
+  agent: Record<string, unknown>,
+  userId: string,
+  authority: HivraAgentExecutionContext,
+): Promise<boolean> {
+  if (!supabaseAdmin) return false;
+  if (agent.status !== "running" || agent.bootstrapped_at || !agent.ip) return false;
+  let llm: BoxLlmPayload | null = null;
+  const llmConfig = readStoredLlmConfig(agent.llm_config);
+  if (llmConfig && typeof agent.llm_api_key_encrypted === "string" && agent.llm_api_key_encrypted) {
+    try {
+      llm = buildBoxLlmPayload(llmConfig, decryptApiKey(agent.llm_api_key_encrypted));
+    } catch (e) {
+      log.warn("hivra bootstrap could not decrypt llm key; seeding without llm config", {
+        source: "hivra/agents/[id]",
+        failureType: "hivra_agent_llm_key_decrypt_failed",
+        userId,
+        agentId: String(agent.id),
+        errorMessage: e instanceof Error ? e.message : String(e),
+      });
+    }
+  }
+
+  let sharedMemoryLinkEnabled = false;
+  let sharedMemoryOrgId: string | null = null;
+  let sharedMemoryIdentityId: string | null = null;
+  const agentType = (agent.type as string | null) ?? null;
+  const brainRuntime = brainLinkRuntimeForType(agentType);
+  const checkSharedMemory = Boolean(supabaseAdmin && isSharedMemoryCompatibleType(agentType));
+  const [sharedMemory, personalOrgRes, mappingRes] = await Promise.all([
+    getAccountMemory(userId),
+    checkSharedMemory
+      ? Promise.resolve(
+          supabaseAdmin
+            .from("hivra_orgs")
+            .select("id")
+            .eq("kind", "personal")
+            .eq("personal_owner_user_id", userId)
+            .maybeSingle(),
+        ).catch(() => ({ data: null }))
+      : Promise.resolve({ data: null }),
+    checkSharedMemory
+      ? Promise.resolve(
+          supabaseAdmin
+            .from("hivra_canonical_source_mappings")
+            .select("agent_identity_id")
+            .eq("user_id", userId)
+            .eq("source_kind", "hivra")
+            .eq("source_id", String(agent.id))
+            .maybeSingle(),
+        ).catch(() => ({ data: null }))
+      : Promise.resolve({ data: null }),
+  ]);
+  if (checkSharedMemory && personalOrgRes?.data?.id) {
+    try {
+      const orgId = String(personalOrgRes.data.id);
+      const identityId = mappingRes?.data?.agent_identity_id
+        ? String(mappingRes.data.agent_identity_id)
+        : null;
+      const [brainConfig, enrollmentRes] = await Promise.all([
+        getOrgBrainConfig(supabaseAdmin, orgId),
+        identityId
+          ? supabaseAdmin
+              .from("hivra_brain_enrollments")
+              .select("opted_out, status")
+              .eq("agent_identity_id", identityId)
+              .eq("org_id", orgId)
+              .maybeSingle()
+          : Promise.resolve({ data: null }),
+      ]);
+      if (
+        brainConfig?.sharedMemoryOptedInAt &&
+        !brainConfig.sharedMemoryOptedOutAt &&
+        brainConfig.autoJoinPersonalDefault
+      ) {
+        const enrollment = enrollmentRes?.data;
+        const optedOutOrRevoked =
+          enrollment?.opted_out === true ||
+          enrollment?.status === "opted_out" ||
+          enrollment?.status === "revoked";
+        if (!optedOutOrRevoked) {
+          sharedMemoryLinkEnabled = true;
+          sharedMemoryOrgId = orgId;
+          sharedMemoryIdentityId = identityId;
+        }
+      }
+    } catch (err) {
+      log.warn("shared memory helper failed during agent bootstrap", {
+        source: "hivra/agent-bootstrap-upkeep",
+        userId,
+        agentId: String(agent.id),
+        errorMessage: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+  const res = await seedAgentBox(
+    {
+      id: String(agent.id),
+      name: (agent.name as string | null) ?? null,
+      type: agentType,
+      ip: (agent.ip as string | null) ?? null,
+      vmid: (agent.vmid as number | null) ?? null,
+      goal: (agent.goal as string | null) ?? null,
+      context: (agent.context as string | null) ?? null,
+      personality: (agent.personality as string | null) ?? null,
+      emoji: (agent.emoji as string | null) ?? null,
+      soulPromptId: (agent.soul_prompt_id as string | null) ?? null,
+      llm,
+      sharedMemory,
+      ...(sharedMemoryLinkEnabled ? { sharedMemoryLinkEnabled: true } : {}),
+    },
+    authority,
+  );
+  if (!res.ok) return false;
+
+  if (sharedMemoryLinkEnabled && brainRuntime && sharedMemoryOrgId && sharedMemoryIdentityId) {
+    try {
+      const principalId = await beginJoin(supabaseAdmin, {
+        orgId: sharedMemoryOrgId,
+        agentIdentityId: sharedMemoryIdentityId,
+        ownerUserId: userId,
+        actorUserId: userId,
+      });
+      const { nonce } = await issueBrainNonce(supabaseAdmin, {
+        orgId: sharedMemoryOrgId,
+        principalId,
+        purpose: "join",
+        ttlSeconds: 900,
+      });
+      const gatewayUrl = trimTrailingSlashes(
+        process.env.NEXT_PUBLIC_APP_URL?.trim() || "https://hivra.cloud",
+      );
+      const linkRes = await seedBrainLinkOntoBox(
+        {
+          ip: (agent.ip as string | null) ?? null,
+          vmid: (agent.vmid as number | null) ?? null,
+        },
+        {
+          runtime: brainRuntime,
+          gatewayUrl,
+          orgId: sharedMemoryOrgId,
+          principalId,
+          joinNonce: nonce,
+        },
+        authority,
+      );
+      if (linkRes.ok) {
+        await recordBrainEnrollment(supabaseAdmin, {
+          agentIdentityId: sharedMemoryIdentityId,
+          orgId: sharedMemoryOrgId,
+          userId,
+          principalId,
+          optedOut: false,
+          status: "enrolled",
+          linkSeeded: true,
+        });
+        log.info("hivra shared memory link seeded on box", {
+          source: "hivra/agents/[id]",
+          userId,
+          agentId: agent.id as string,
+          agentType: agentType ?? null,
+          runtime: brainRuntime,
+        });
+      }
+    } catch (err) {
+      log.warn("shared memory helper failed during agent bootstrap", {
+        source: "hivra/agent-bootstrap-upkeep",
+        userId,
+        agentId: String(agent.id),
+        errorMessage: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+  await supabaseAdmin
+    .from("hivra_agents")
+    .update({ bootstrapped_at: new Date().toISOString() })
+    .eq("id", agent.id as string);
+  await logHivraAgentEvent({ userId, event: "bootstrapped", agentId: agent.id as string, agentType: agent.type as string });
+  return true;
+}
+
+export async function maybeSeedBankrSkills(
+  agent: Record<string, unknown>,
+  userId: string,
+  authority: HivraAgentExecutionContext,
+): Promise<boolean> {
+  if (!supabaseAdmin) return false;
+  if (agent.status !== "running" || agent.bankr_skills_seeded_at || !agent.ip) return false;
+  if (!bankrSkillsDirForType(agent.type as string | null)) return false;
+  const res = await seedBankrSkillsOntoBox(
+    {
+      id: String(agent.id),
+      type: (agent.type as string | null) ?? null,
+      ip: (agent.ip as string | null) ?? null,
+      vmid: (agent.vmid as number | null) ?? null,
+    },
+    authority,
+  );
+  if (!res.ok) return false;
+  await supabaseAdmin
+    .from("hivra_agents")
+    .update({ bankr_skills_seeded_at: new Date().toISOString() })
+    .eq("id", agent.id as string);
+  await logHivraAgentEvent({
+    userId,
+    event: "bankr_skills_seeded",
+    agentId: agent.id as string,
+    agentType: agent.type as string,
+    detail: { count: res.count },
+  });
+  return true;
+}
+
+export async function maybeSeedTemplateSkills(
+  agent: Record<string, unknown>,
+  userId: string,
+  authority: HivraAgentExecutionContext,
+): Promise<boolean> {
+  if (!supabaseAdmin) return false;
+  if (agent.status !== "running" || agent.template_skills_seeded_at || !agent.ip) return false;
+  if (!bankrSkillsDirForType(agent.type as string | null)) return false;
+  const skillIds = coerceSkillIds(agent.template_skills);
+  if (skillIds.length === 0) return false;
+  const res = await installCuratedSkillsOnBox(
+    {
+      id: String(agent.id),
+      type: (agent.type as string | null) ?? null,
+      ip: (agent.ip as string | null) ?? null,
+      vmid: (agent.vmid as number | null) ?? null,
+    },
+    skillIds,
+    authority,
+  );
+  if (!res.ok) return false;
+  await supabaseAdmin
+    .from("hivra_agents")
+    .update({ template_skills_seeded_at: new Date().toISOString() })
+    .eq("id", agent.id as string);
+  await logHivraAgentEvent({
+    userId,
+    event: "template_skills_seeded",
+    agentId: agent.id as string,
+    agentType: agent.type as string,
+    detail: { count: res.installed.length, installed: res.installed, skipped: res.skipped },
+  });
+  return true;
+}
+
+export async function runAgentBootstrapUpkeep(
+  agent: Record<string, unknown>,
+  userId: string,
+  getExecCtx: () => Promise<HivraAgentExecutionContext>,
+): Promise<boolean> {
+  if (agent.status !== "running" || !agent.ip) return false;
+  const needsBootstrap = !agent.bootstrapped_at && agent.type !== "linux-desktop";
+  const needsSkills = !agent.bankr_skills_seeded_at;
+  const needsTemplateSkills = !agent.template_skills_seeded_at && coerceSkillIds(agent.template_skills).length > 0;
+  if (!needsBootstrap && !needsSkills && !needsTemplateSkills) return false;
+
+  const execCtx = await getExecCtx();
+  const results = await Promise.all([
+    needsBootstrap ? maybeSeedBootstrap(agent, userId, execCtx) : false,
+    needsSkills ? maybeSeedBankrSkills(agent, userId, execCtx) : false,
+    needsTemplateSkills ? maybeSeedTemplateSkills(agent, userId, execCtx) : false,
+  ]);
+  return results.some(Boolean);
+}

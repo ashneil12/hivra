@@ -50,7 +50,7 @@ user = owner()
 if user is None:
     done(status="refused", reason="no_user")
 env = {"HOME": user.pw_dir, "USER": user.pw_name, "LOGNAME": user.pw_name, "SHELL": "/bin/bash",
-       "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8", "TERM": "dumb"}
+       "PATH": user.pw_dir + "/.local/bin:" + user.pw_dir + "/.npm-global/bin:" + user.pw_dir + "/.bun/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8", "TERM": "dumb"}
 # A desktop session the user is signed in to, so GUI tools reach its screen.
 runtime = "/run/user/%d" % user.pw_uid
 if os.path.isdir(runtime):

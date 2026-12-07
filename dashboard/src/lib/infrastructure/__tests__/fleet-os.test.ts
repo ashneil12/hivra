@@ -347,4 +347,78 @@ describe("Fleet OS service", () => {
       ),
     ).rejects.toThrow(/computers:exec/i);
   });
+
+  it("validates XOR hostId vs computerId on preview schemas and proxies cloud computer previews while laptop is offline", async () => {
+    const {
+      FleetPreviewCreateSchema,
+      FleetPreviewUpdateSchema,
+      proxyFleetPreviewRequest,
+    } = await import("../fleet-os");
+    const hostUuid = "00000000-0000-4000-8000-000000000310";
+    const compUuid = "00000000-0000-4000-8000-000000000401";
+    expect(() =>
+      FleetPreviewCreateSchema.parse({ label: "Both", slug: "both-test", targetPort: 3000, hostId: hostUuid, computerId: compUuid }),
+    ).toThrow(/not both/i);
+    expect(() =>
+      FleetPreviewCreateSchema.parse({ label: "Neither", slug: "neither-test", targetPort: 3000 }),
+    ).toThrow(/hostId or computerId/i);
+    expect(FleetPreviewCreateSchema.parse({ label: "Cloud", slug: "cloud-app", targetPort: 3000, computerId: compUuid }).computerId).toBe(compUuid);
+    expect(() => FleetPreviewUpdateSchema.parse({ hostId: hostUuid, computerId: compUuid })).toThrow(/both/i);
+
+    mockFrom
+      .mockReturnValueOnce(
+        makeChain({
+          data: {
+            id: "00000000-0000-4000-8000-000000000501",
+            user_id: "user_1",
+            host_id: null,
+            computer_id: compUuid,
+            target_port: 3000,
+            enabled: true,
+          },
+          error: null,
+        }),
+      )
+      .mockReturnValueOnce(
+        makeChain({
+          data: {
+            id: compUuid,
+            user_id: "user_1",
+            status: "running",
+            computer_substrate: "gvisor",
+            gvisor_sandbox_id: "sbx-401",
+          },
+          error: null,
+        }),
+      )
+      .mockReturnValueOnce(makeChain({ data: null, error: null }));
+
+    mockExecuteGvisor.mockResolvedValueOnce({
+      exitCode: 0,
+      stdout: JSON.stringify({
+        statusCode: 200,
+        contentType: "text/html; charset=utf-8",
+        bodyBase64: Buffer.from("<h1>Cloud Live</h1>", "utf8").toString("base64"),
+        truncated: false,
+      }),
+      stderr: "",
+    });
+
+    const proxied = await proxyFleetPreviewRequest("user_1", "00000000-0000-4000-8000-000000000501", {
+      method: "GET",
+      path: "/",
+    });
+    expect(proxied?.statusCode).toBe(200);
+    expect(proxied?.contentType).toContain("text/html");
+    expect(proxied?.body.toString("utf8")).toBe("<h1>Cloud Live</h1>");
+
+    const parsedCloudPatch = FleetPreviewUpdateSchema.parse({
+      computerId: compUuid,
+      label: "Updated Cloud",
+      targetPort: 4000,
+      enabled: true,
+    });
+    expect(parsedCloudPatch.computerId).toBe(compUuid);
+    expect(parsedCloudPatch.targetPort).toBe(4000);
+  });
 });

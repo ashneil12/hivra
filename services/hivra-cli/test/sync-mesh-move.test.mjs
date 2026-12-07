@@ -3018,3 +3018,223 @@ test("runAgentHook respects hivra mem mode off (no brief injection, no local tur
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("Demo 1 harden: exact Claude dotfolder encoding, large-line-1 Codex meta, stdin/chunked move, /workspace fallback, 410 recovery, and preview link", async () => {
+  const { findLatestCodexSession, packCodexSession, restoreCodexSession } = await import("../src/session-adapters/codex.mjs");
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-demo1-harden-"));
+  const repoDir = path.join(tmpDir, "dot.repo");
+  const homeDir = path.join(tmpDir, "home");
+  fs.mkdirSync(repoDir, { recursive: true });
+  fs.mkdirSync(homeDir, { recursive: true });
+
+  try {
+    // 1. Exact Claude dotfolder encoding preserves consecutive hyphens (matches real Claude Code ~/.claude/projects)
+    assert.equal(encodeClaudeProjectDir("/home/dev/.gemini/app"), "-home-dev--gemini-app");
+
+    // 2. Codex > 8 KB first-line session_meta extraction + UUID + YYYY/MM/DD subdir preservation
+    const codexDir = path.join(homeDir, ".codex", "sessions", "2026", "12", "07");
+    fs.mkdirSync(codexDir, { recursive: true });
+    const codexUuid = "019a282c-b197-7361-9961-112233445566";
+    const metaLine = JSON.stringify({
+      type: "session_meta",
+      payload: { id: codexUuid, cwd: path.resolve(repoDir), padding: "p".repeat(8192) },
+    });
+    const turnLine = JSON.stringify({ type: "message", text: "Continue task with sk-ant-api03-verysecretvalue12345" });
+    fs.writeFileSync(path.join(codexDir, "rollout-2026-12-07T00-00-00-abc.jsonl"), metaLine + "\n" + turnLine + "\n", "utf8");
+    const foundCodex = findLatestCodexSession({ cwd: repoDir, homeDir });
+    assert.equal(foundCodex?.sessionId, codexUuid);
+    const packedCodex = packCodexSession({ cwd: repoDir, homeDir, remoteCwd: "/workspace" });
+    assert.equal(packedCodex?.content.includes("sk-ant-api03-"), false);
+    const restoredCodex = restoreCodexSession({
+      packed: packedCodex,
+      targetCwd: path.join(tmpDir, "local-reapply"),
+      homeDir: path.join(tmpDir, "home2"),
+    });
+    assert.ok(restoredCodex.filePath.includes(path.join("2026", "12", "07")));
+
+    // 3. Git repo with committed HEAD file + local diff + dirty stash round-trip + fail-closed + --launch polling + preview URL
+    git(repoDir, ["init", "-b", "main"]);
+    git(repoDir, ["config", "user.email", "demo@hivra.example"]);
+    git(repoDir, ["config", "user.name", "Hivra Demo"]);
+    fs.writeFileSync(path.join(repoDir, "server.js"), "console.log('v1');\n", "utf8");
+    git(repoDir, ["add", "server.js"]);
+    git(repoDir, ["commit", "-m", "initial commit"]);
+    fs.writeFileSync(path.join(repoDir, "server.js"), "console.log('v2-in-progress');\n", "utf8");
+
+    const claudeDir = path.join(homeDir, ".claude", "projects", encodeClaudeProjectDir(path.resolve(repoDir)));
+    fs.mkdirSync(claudeDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(claudeDir, "sess-demo-1.jsonl"),
+      JSON.stringify({ cwd: path.resolve(repoDir), message: "Implement /health" }) + "\n",
+      "utf8",
+    );
+
+    // Fail closed when no running cloud computer exists and autoLaunch is false
+    const emptyHub = {
+      baseUrl: "https://canary.hermesos.cloud",
+      async listComputers() { return []; },
+    };
+    await assert.rejects(
+      () => moveToCloud({ hubClient: emptyHub, cwd: repoDir, homeDir, autoLaunch: false }),
+      /--launch/i,
+    );
+
+    // Simulate --launch polling provisioning -> running + stdin >16KB transfer + preview creation
+    const largeFiller = "a".repeat(20_000);
+    fs.writeFileSync(path.join(repoDir, "notes.txt"), largeFiller + "\n", "utf8");
+    let pollCount = 0;
+    const execCalls = [];
+    const launchedComputerId = "00000000-0000-4000-8000-000000000881";
+    const remoteTempWorkspace = path.join(tmpDir, "cloud-home-bux", "projects", "dot.repo");
+    const mockLaunchHub = {
+      baseUrl: "https://canary.hermesos.cloud",
+      async listComputers() { return []; },
+      async launchCloudComputer(payload) {
+        assert.equal(payload.type, "claude-code");
+        assert.equal(payload.cpu, 1);
+        assert.equal(payload.ram, 2);
+        return { agent: { id: launchedComputerId, status: "provisioning" } };
+      },
+      async inspectCloudComputer(id) {
+        assert.equal(id, launchedComputerId);
+        pollCount += 1;
+        return {
+          computer: {
+            id,
+            status: pollCount >= 2 ? "running" : "provisioning",
+            substrate: "proxmox-kvm",
+            execSupported: pollCount >= 2,
+            dashboardPath: "/dashboard/agent/" + id,
+          },
+        };
+      },
+      async resolveCloudComputer(id) {
+        return { id, status: "running", substrate: "proxmox-kvm", execSupported: true };
+      },
+      async createSessionMove(payload) {
+        return { moveId: payload.move_id, state: "preparing" };
+      },
+      async execOnCloudComputer(id, req) {
+        execCalls.push({ id, ...req });
+        if (req.stdin) {
+          return { result: { stdout: JSON.stringify({ restored: true, remoteCwd: remoteTempWorkspace, sessionId: "sess-demo-1" }) } };
+        }
+        return { result: { stdout: "HIVRA_CLOUD_SURFACES_OK\n" } };
+      },
+      async listFleetPreviews() { return []; },
+      async createFleetPreview(body) {
+        assert.equal(body.computerId, launchedComputerId);
+        assert.equal(body.targetPort, 3000);
+        return { id: "prev-1", proxyPath: "/api/infrastructure/fleet/previews/prev-1/proxy" };
+      },
+      async updateSessionMove() { return { state: "active" }; },
+    };
+
+    const moved = await moveToCloud({
+      hubClient: mockLaunchHub,
+      cwd: repoDir,
+      homeDir,
+      autoLaunch: true,
+      port: 3000,
+      devCmd: "node server.js",
+      prompt: "Continue task",
+    });
+    assert.equal(moved.ok, true);
+    assert.equal(moved.operation.target_computer_id, launchedComputerId);
+    assert.equal(moved.operation.remote_workspace_path, remoteTempWorkspace);
+    assert.equal(moved.preview?.previewUrl, "https://canary.hermesos.cloud/api/infrastructure/fleet/previews/prev-1/proxy");
+    assert.equal(moved.dashboardUrl, "https://canary.hermesos.cloud/dashboard/agent/" + launchedComputerId + "?tab=terminal");
+    assert.ok(execCalls[0].stdin && execCalls[0].stdin.length > 100);
+    assert.ok(execCalls.some((c) => Array.isArray(c.argv) && c.argv[0] === "/bin/bash" && c.argv[2].includes("tmux -L hivra-agent")));
+
+    // Test real restore runner baseline commit + patch into fresh target
+    const bundle = buildMoveBundle({ cwd: repoDir, homeDir, remoteCwd: path.join(tmpDir, "fresh-cloud-ws") });
+    const freshScript = buildRemoteRestoreNodeScript("", path.join(tmpDir, "fresh-cloud-ws"));
+    const restoredStdout = execFileSync(process.execPath, ["-e", freshScript], {
+      input: bundle.bundleBase64,
+      env: { ...process.env, HOME: homeDir },
+      encoding: "utf8",
+    }).trim();
+    assert.equal(JSON.parse(restoredStdout).restored, true);
+    assert.ok(fs.readFileSync(path.join(tmpDir, "fresh-cloud-ws", "server.js"), "utf8").includes("v2-in-progress"));
+    assert.equal(fs.existsSync(path.join(tmpDir, "fresh-cloud-ws", ".git")), true);
+
+    // 4. Test moveToLocal graceful handling when move bundle is already purged (hasBundle=false / 410)
+    const cloudEdited = buildMoveBundle({ cwd: path.join(tmpDir, "fresh-cloud-ws"), homeDir, direction: "cloud_to_local" });
+    const purgedHub = {
+      async request(url) {
+        if (url.includes("includeBundle=1")) {
+          const e = new Error("Already purged");
+          e.status = 410;
+          throw e;
+        }
+        return {
+          move: {
+            moveId: moved.operation.move_id,
+            targetComputerId: launchedComputerId,
+            runtime: "claude-code",
+            hasBundle: false,
+            manifest: { remote_cwd: remoteTempWorkspace },
+          },
+        };
+      },
+      async execOnCloudComputer() {
+        return { result: { stdout: JSON.stringify({ ok: true, bundleBase64: cloudEdited.bundleBase64 }) } };
+      },
+      async updateSessionMove() { return { state: "active" }; },
+    };
+    const pulled = await moveToLocal({ hubClient: purgedHub, moveId: moved.operation.move_id, cwd: repoDir, homeDir });
+    assert.equal(pulled.ok, true);
+    assert.ok(pulled.operation.applied_branch.startsWith("hivra/cloud-"));
+
+    // 5. Fail closed when remote exec exits non-zero (must NOT purge bundle), validate --port, and pass HubClient.url
+    let purgedOnFailure = false;
+    const failRestoreHub = {
+      url: "https://canary.hermesos.cloud",
+      async listComputers() {
+        return [{ id: launchedComputerId, type: "claude-code", status: "running", substrate: "proxmox-kvm", execSupported: true }];
+      },
+      async resolveCloudComputer(id) {
+        return { id, status: "running", substrate: "proxmox-kvm", execSupported: true };
+      },
+      async createSessionMove(payload) {
+        return { moveId: payload.move_id, state: "preparing" };
+      },
+      async execOnCloudComputer() {
+        return { result: { exitCode: 1, stdout: "", stderr: "disk full" } };
+      },
+      async updateSessionMove(_id, payload) {
+        if (payload?.purge_bundle) purgedOnFailure = true;
+        return { state: payload?.state || "failed" };
+      },
+    };
+    await assert.rejects(
+      () => moveToCloud({ hubClient: failRestoreHub, computerId: launchedComputerId, cwd: repoDir, homeDir }),
+      /disk full|failed with exitCode 1/i,
+    );
+    assert.equal(purgedOnFailure, false);
+
+    await assert.rejects(
+      () => moveToCloud({ hubClient: mockLaunchHub, computerId: launchedComputerId, cwd: repoDir, homeDir, port: "abc" }),
+      /Invalid preview port/i,
+    );
+
+    // HubClient.url (not baseUrl) produces full previewUrl & dashboardUrl
+    const urlPropHub = {
+      ...mockLaunchHub,
+      url: "https://canary.hermesos.cloud",
+      baseUrl: undefined,
+    };
+    const movedWithUrl = await moveToCloud({
+      hubClient: urlPropHub,
+      cwd: repoDir,
+      homeDir,
+      autoLaunch: true,
+      port: 3000,
+    });
+    assert.equal(movedWithUrl.preview?.previewUrl, "https://canary.hermesos.cloud/api/infrastructure/fleet/previews/prev-1/proxy");
+    assert.equal(movedWithUrl.dashboardUrl, "https://canary.hermesos.cloud/dashboard/agent/" + launchedComputerId + "?tab=terminal");
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

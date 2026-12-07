@@ -178,6 +178,7 @@ const BOOLEAN_FLAGS = new Set([
   "no-memory",
   "keep-auth",
   "with-git",
+  "no-start-session",
   "no-git",
   "no-autostart",
   "no-ping",
@@ -1647,6 +1648,13 @@ export async function runCli(
         summary: typeof flags.summary === "string" ? flags.summary : "",
         dryRun: Boolean(flags["dry-run"]),
         autoLaunch: Boolean(flags.launch),
+        cpu: flags.cpu !== undefined ? Number(flags.cpu) : 1,
+        ram: flags.ram !== undefined ? Number(flags.ram) : 2,
+        prompt: typeof flags.prompt === "string" ? flags.prompt : "",
+        port: flags.port !== undefined ? Number(flags.port) : undefined,
+        devCmd: typeof flags["dev-cmd"] === "string" ? flags["dev-cmd"] : "",
+        previewSlug: typeof flags["preview-slug"] === "string" ? flags["preview-slug"] : "",
+        noStartSession: Boolean(flags["no-start-session"]),
         brainStateDir: typeof flags["brain-state-dir"] === "string" ? flags["brain-state-dir"] : undefined,
       });
       emit(res, {
@@ -1654,12 +1662,15 @@ export async function runCli(
         stdout,
         lines: res.dryRun
           ? [
-              `DRY RUN  Move to cloud (${res.mode}) — runtime: ${res.manifest.runtime}, strategy: ${res.manifest.session_strategy}`,
-              `Excluded secret files: ${res.manifest.excluded_secret_paths.length} | Redacted secrets: ${res.manifest.redacted_secret_matches}`,
+              "DRY RUN  Move to cloud (" + res.mode + ") — runtime: " + res.manifest.runtime + ", strategy: " + res.manifest.session_strategy,
+              "Excluded secret files: " + res.manifest.excluded_secret_paths.length + " | Redacted secrets: " + res.manifest.redacted_secret_matches,
             ]
           : [
-              `READY  Move ${res.operation.move_id} (${res.operation.mode}) -> ${res.operation.target_computer_id}`,
-              ...(res.operation.resume_command ? [`Resume: ${res.operation.resume_command}`] : []),
+              "READY  Move " + res.operation.move_id + " (" + res.operation.mode + ") -> " + res.operation.target_computer_id,
+              ...(res.operation.remote_workspace_path ? ["Workspace: " + res.operation.remote_workspace_path] : []),
+              ...(res.dashboardUrl ? ["Open anywhere: " + res.dashboardUrl] : []),
+              ...(res.preview?.previewUrl ? ["Private Preview: " + res.preview.previewUrl] : []),
+              ...(res.operation.resume_command ? ["Resume: " + res.operation.resume_command] : []),
             ],
       });
       return 0;
@@ -1670,14 +1681,24 @@ export async function runCli(
         hubClient,
         moveId: typeof flags["move-id"] === "string" ? flags["move-id"] : positionals[2] || null,
         computerId: typeof flags.computer === "string" ? flags.computer : null,
-        remoteCwd: typeof flags["remote-cwd"] === "string" ? flags["remote-cwd"] : "/workspace",
-        runtime: typeof flags.runtime === "string" ? flags.runtime : "claude-code",
+        remoteCwd: typeof flags["remote-cwd"] === "string" ? flags["remote-cwd"] : null,
+        runtime: typeof flags.runtime === "string" ? flags.runtime : null,
         mode: flags.mode === "delegate" ? "delegate" : "transfer",
         cwd: typeof flags.cwd === "string" ? flags.cwd : process.cwd(),
         homeDir,
         applyMode: typeof flags.apply === "string" ? flags.apply : "branch",
       });
-      emit(res, { json, stdout });
+      emit(res, {
+        json,
+        stdout,
+        lines: res.operation?.applied_branch
+          ? [
+              "READY  Pulled cloud changes onto branch " + res.operation.applied_branch + " (rollback ref: " + (res.operation.rollback_ref || "none") + ")",
+              ...(res.operation.resume_command ? ["Resume: " + res.operation.resume_command] : []),
+              "Undo anytime: hivra move rollback " + res.operation.move_id,
+            ]
+          : undefined,
+      });
       return 0;
     }
 
@@ -2571,16 +2592,30 @@ export async function runCli(
       return 0;
     }
     if (sub === "create") {
-      const hostName = typeof flags.host === "string" ? flags.host : positionals[2];
-      const port = Number(flags.port ?? positionals[3]);
-      const slug = typeof flags.slug === "string" ? flags.slug : `app-${port}`;
-      const label = typeof flags.label === "string" ? flags.label : slug;
-      if (!hostName || !Number.isInteger(port) || port < 1 || port > 65535) {
-        throw new Error("Usage: hivra previews create --host <host> --port <port> [--slug <slug>] [--label <name>]");
+      const computerFlag = typeof flags.computer === "string" ? flags.computer.trim() : null;
+      const hostFlag = typeof flags.host === "string" ? flags.host.trim() : null;
+      if (computerFlag && hostFlag) {
+        throw new Error("Pass either --host or --computer (not both).");
       }
-      const host = await client.resolveHostId(hostName);
+      const computerName = computerFlag;
+      const hostName = computerName ? null : (hostFlag || positionals[2]);
+      const positionalPort = computerFlag || hostFlag ? positionals[2] : positionals[3];
+      const port = Number(flags.port ?? positionalPort);
+      const slug = typeof flags.slug === "string" ? flags.slug : "app-" + port;
+      const label = typeof flags.label === "string" ? flags.label : slug;
+      if ((!hostName && !computerName) || !Number.isInteger(port) || port < 1 || port > 65535) {
+        throw new Error("Usage: hivra previews create (--host <host> | --computer <computer>) --port <port> [--slug <slug>] [--label <name>]");
+      }
+      let targetPayload;
+      if (computerName) {
+        const comp = await client.resolveCloudComputer(computerName);
+        targetPayload = { computerId: comp.id };
+      } else {
+        const host = await client.resolveHostId(hostName);
+        targetPayload = { hostId: host.id };
+      }
       const preview = await client.createFleetPreview({
-        hostId: host.id,
+        ...targetPayload,
         label,
         slug,
         targetPort: port,
@@ -2788,10 +2823,12 @@ export async function runCli(
     }
     if (sub === "launch" || sub === "create") {
       const name = typeof flags.name === "string" ? flags.name.trim() : positionals[2] || "";
-      if (!name) throw new Error("Usage: hivra computers launch --name <name> [--type linux-terminal] [--cpu 2] [--ram 4] [--target <id>]");
+      if (!name) throw new Error("Usage: hivra computers launch --name <name> [--type linux-terminal] [--profile ubuntu-desktop|ubuntu-server] [--cpu 2] [--ram 4] [--target <id>]");
       const res = await client.launchCloudComputer({
         name,
         type: typeof flags.type === "string" ? flags.type : "linux-terminal",
+        computerProfile: typeof flags.profile === "string" ? flags.profile : undefined,
+        browser: flags["no-browser"] ? false : undefined,
         cpu: flags.cpu !== undefined ? Number(flags.cpu) : 2,
         ram: flags.ram !== undefined ? Number(flags.ram) : 4,
         targetId: typeof flags.target === "string" ? flags.target : undefined,

@@ -205,9 +205,11 @@ export const MCP_TOOLS = [
         name: { type: "string", description: "Friendly name for the sandbox/computer (1-60 chars)." },
         type: {
           type: "string",
-          enum: ["linux-terminal", "claude-code", "codex", "hermes", "openclaw", "agent-zero", "aeon"],
+          enum: ["linux-terminal", "linux-desktop", "claude-code", "codex", "hermes", "openclaw", "agent-zero", "aeon"],
           description: "Computer or agent type (default: linux-terminal gVisor sandbox).",
         },
+        computerProfile: { type: "string", enum: ["ubuntu-desktop", "ubuntu-server"] },
+        browser: { type: "boolean" },
         cpu: { type: "number", description: "vCPU count (0.5-32, default 2)." },
         ram: { type: "number", description: "RAM in GB (1-128, default 4)." },
         targetId: { type: "string", description: "Optional self-managed gVisor target UUID." },
@@ -436,6 +438,7 @@ export const MCP_TOOLS = [
       properties: {
         action: { type: "string", enum: ["tailnet_status", "list", "create", "delete"] },
         host: { type: "string" },
+        computer: { type: "string" },
         label: { type: "string" },
         slug: { type: "string" },
         targetPort: { type: "number" },
@@ -1010,6 +1013,16 @@ export const MCP_TOOLS = [
         cwd: { type: "string" },
         auto_launch: { type: "boolean" },
         dry_run: { type: "boolean" },
+        runtime: { type: "string" },
+        remote_cwd: { type: "string" },
+        session_id: { type: "string" },
+        cpu: { type: "number" },
+        ram: { type: "number" },
+        port: { type: "number" },
+        dev_cmd: { type: "string" },
+        preview_slug: { type: "string" },
+        prompt: { type: "string" },
+        no_start_session: { type: "boolean" },
       },
       additionalProperties: false,
     },
@@ -1022,6 +1035,8 @@ export const MCP_TOOLS = [
       properties: {
         computer_id: { type: "string" },
         move_id: { type: "string" },
+        remote_cwd: { type: "string" },
+        runtime: { type: "string" },
         mode: { type: "string", enum: ["transfer", "delegate"] },
         cwd: { type: "string" },
       },
@@ -1230,6 +1245,8 @@ export async function callHubTool(
           ram: typeof args?.ram === "number" ? args.ram : 4,
           targetId: typeof args?.targetId === "string" ? args.targetId : undefined,
           launchRequestId: typeof args?.launchRequestId === "string" ? args.launchRequestId : undefined,
+          computerProfile: typeof args?.computerProfile === "string" ? args.computerProfile : undefined,
+          browser: typeof args?.browser === "boolean" ? args.browser : undefined,
         });
         return toolResult(res);
       }
@@ -1415,9 +1432,16 @@ export async function callHubTool(
         if (action === "tailnet_status") return toolResult(detectTailnetStatus());
         if (action === "list") return toolResult({ previews: await client.listFleetPreviews() });
         if (action === "create") {
-          const host = await client.resolveHostId(String(args?.host || ""));
+          let target;
+          if (args?.computer) {
+            const comp = await client.resolveCloudComputer(String(args.computer));
+            target = { computerId: comp.id };
+          } else {
+            const host = await client.resolveHostId(String(args?.host || ""));
+            target = { hostId: host.id };
+          }
           return toolResult(await client.createFleetPreview({
-            hostId: host.id,
+            ...target,
             label: String(args?.label || args?.slug || "Preview"),
             slug: String(args?.slug || ""),
             targetPort: Number(args?.targetPort),
@@ -2423,9 +2447,19 @@ export async function callHubTool(
           hubClient: client,
           computerId: typeof args?.computer_id === "string" ? args.computer_id : "auto",
           mode: args?.mode === "delegate" ? "delegate" : "transfer",
+          runtime: typeof args?.runtime === "string" ? args.runtime : "auto",
           cwd: typeof args?.cwd === "string" ? args.cwd : process.cwd(),
+          remoteCwd: typeof args?.remote_cwd === "string" ? args.remote_cwd : "/workspace",
+          sessionId: typeof args?.session_id === "string" ? args.session_id : undefined,
           autoLaunch: Boolean(args?.auto_launch),
           dryRun: Boolean(args?.dry_run),
+          cpu: args?.cpu !== undefined ? Number(args.cpu) : 1,
+          ram: args?.ram !== undefined ? Number(args.ram) : 2,
+          port: args?.port !== undefined ? Number(args.port) : undefined,
+          devCmd: typeof args?.dev_cmd === "string" ? args.dev_cmd : "",
+          previewSlug: typeof args?.preview_slug === "string" ? args.preview_slug : "",
+          prompt: typeof args?.prompt === "string" ? args.prompt : "",
+          noStartSession: Boolean(args?.no_start_session),
         });
         return toolResult(res);
       }
@@ -2435,6 +2469,8 @@ export async function callHubTool(
           hubClient: client,
           computerId: typeof args?.computer_id === "string" ? args.computer_id : null,
           moveId: typeof args?.move_id === "string" ? args.move_id : null,
+          remoteCwd: typeof args?.remote_cwd === "string" ? args.remote_cwd : null,
+          runtime: typeof args?.runtime === "string" ? args.runtime : null,
           mode: args?.mode === "delegate" ? "delegate" : "transfer",
           cwd: typeof args?.cwd === "string" ? args.cwd : process.cwd(),
         });

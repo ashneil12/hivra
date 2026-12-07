@@ -4,13 +4,17 @@ import { z } from "zod";
 import { decryptSecret, encryptSecret } from "@/lib/crypto";
 
 import {
-  cancelQueuedLanHostCommand,
-  getLanHostCommandById,
   listLanHostNodes,
   queueLanHostCommand,
   type LanHostCommandSummary,
   type LanHostNodeSummary,
 } from "@/lib/infrastructure/lan-hosts";
+import {
+  assertOwnedHostIds,
+  FleetHttpError,
+  isUniqueConstraintViolation,
+  waitForHostCommandResult,
+} from "@/lib/infrastructure/fleet-shared";
 import { supabaseAdmin } from "@/lib/supabase";
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -28,80 +32,21 @@ export function isValidUuid(id: string): boolean {
   return UUID_REGEX.test(id);
 }
 
-export class FleetHttpError extends Error {
-  readonly statusCode: number;
-  constructor(statusCode: number, message: string) {
-    super(message);
-    this.name = "FleetHttpError";
-    this.statusCode = statusCode;
-  }
-}
-
 export function formatSecretPreview(value: string): string {
   const trimmed = String(value || "");
-  if (trimmed.length < 16) {
-    return "••••";
-  }
+  if (trimmed.length < 16) return "••••";
   return `••••${trimmed.slice(-4)}`;
 }
 
 export function isValidRemotePeerTarget(target: string): boolean {
-  if (!target || target.startsWith("-") || /[\0\r\n\s]/.test(target)) {
-    return false;
-  }
-  if (/^(?:ssh|docker):\/\/[A-Za-z0-9._@:-]+\/.+/.test(target)) {
-    return true;
-  }
-  if (/^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+:.+/.test(target)) {
-    return true;
-  }
+  if (!target || target.startsWith("-") || /[\0\r\n\s]/.test(target)) return false;
+  if (/^(?:ssh|docker):\/\/[A-Za-z0-9._@:-]+\/.+/.test(target)) return true;
+  if (/^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+:.+/.test(target)) return true;
   // Hostname:path (host >= 2 chars so Windows drive letters like C:\ are never treated as remote peers).
-  if (/^[A-Za-z0-9][A-Za-z0-9._-]+:.+/.test(target)) {
-    return true;
-  }
+  if (/^[A-Za-z0-9][A-Za-z0-9._-]+:.+/.test(target)) return true;
   return false;
 }
 
-export function isSafeHttpProxyPath(rawPath: string): boolean {
-  if (!rawPath || !rawPath.startsWith("/") || rawPath.length > 2048) {
-    return false;
-  }
-  for (let i = 0; i < rawPath.length; i += 1) {
-    const code = rawPath.charCodeAt(i);
-    if (code <= 0x20 || code >= 0x7f) {
-      return false;
-    }
-  }
-  return true;
-}
-
-async function assertOwnedHostIds(userId: string, hostIds: Array<string | null | undefined>): Promise<void> {
-  if (!supabaseAdmin) throw new Error("Database unavailable.");
-  const uniqueIds = Array.from(new Set(hostIds.filter((id): id is string => typeof id === "string" && id.length > 0)));
-  if (uniqueIds.length === 0) return;
-
-  const { data, error } = await supabaseAdmin
-    .from("hivra_host_nodes")
-    .select("id")
-    .eq("user_id", userId)
-    .neq("status", "revoked")
-    .in("id", uniqueIds);
-
-  if (error) {
-    throw new Error(`Failed to verify host ownership: ${error.message}`);
-  }
-  const foundIds = new Set((data ?? []).map((row) => String((row as { id: unknown }).id)));
-  for (const id of uniqueIds) {
-    if (!foundIds.has(id)) {
-      throw new FleetHttpError(404, "Referenced host node not found.");
-    }
-  }
-}
-
-function isUniqueConstraintViolation(error: { code?: string; message?: string } | null | undefined): boolean {
-  if (!error) return false;
-  return error.code === "23505" || String(error.message || "").toLowerCase().includes("duplicate key");
-}
 
 // ============================================================================
 // Pillar 1: Shared Projects (Mutagen Sync across fleet computers)
@@ -317,185 +262,17 @@ export async function triggerFleetProjectAction(
 // ============================================================================
 // Pillar 2: Tailnet Awareness & Authenticated Private Preview Links
 // ============================================================================
-
-export const FleetPreviewCreateSchema = z
-  .object({
-    hostId: z.string().uuid(),
-    label: z.string().trim().min(1).max(80),
-    slug: z.string().trim().toLowerCase().regex(SLUG_REGEX, "Slug must be 2–47 lowercase letters, digits, or hyphens."),
-    targetPort: z.number().int().min(1).max(65535),
-    accessMode: z.enum(["owner-only", "tailnet-direct"]).default("owner-only"),
-  })
-  .strict();
-
-export interface FleetPreviewSummary {
-  id: string;
-  hostId: string;
-  label: string;
-  slug: string;
-  targetPort: number;
-  accessMode: "owner-only" | "tailnet-direct";
-  enabled: boolean;
-  proxyPath: string;
-  tailnetDirectUrl: string | null;
-  lastAccessedAt: string | null;
-  createdAt: string;
-}
-
-function mapPreviewRow(row: Record<string, unknown>, hostMap?: Map<string, LanHostNodeSummary>): FleetPreviewSummary {
-  const id = String(row.id);
-  const hostId = String(row.host_id);
-  const targetPort = Number(row.target_port);
-  const host = hostMap?.get(hostId);
-  const tailnet = host?.capabilities?.tailnet;
-  const tailnetHost = tailnet?.active ? (tailnet.dnsName || tailnet.ipv4 || null) : null;
-  return {
-    id,
-    hostId,
-    label: String(row.label),
-    slug: String(row.slug),
-    targetPort,
-    accessMode: String(row.access_mode || "owner-only") === "tailnet-direct" ? "tailnet-direct" : "owner-only",
-    enabled: row.enabled !== false,
-    proxyPath: `/api/infrastructure/fleet/previews/${id}/proxy`,
-    tailnetDirectUrl: tailnetHost ? `http://${tailnetHost}:${targetPort}` : null,
-    lastAccessedAt: row.last_accessed_at ? String(row.last_accessed_at) : null,
-    createdAt: String(row.created_at),
-  };
-}
-
-export async function listFleetPreviewLinks(userId: string): Promise<FleetPreviewSummary[]> {
-  if (!supabaseAdmin) throw new Error("Database unavailable.");
-  const [res, hosts] = await Promise.all([
-    supabaseAdmin.from("hivra_fleet_preview_links").select("*").eq("user_id", userId).order("created_at", { ascending: false }).limit(50),
-    listLanHostNodes(userId).catch(() => [] as LanHostNodeSummary[]),
-  ]);
-  if (res.error) throw new Error(`Failed to list preview links: ${res.error.message}`);
-  const hostMap = new Map(hosts.map((h) => [h.id, h]));
-  return (res.data ?? []).map((r) => mapPreviewRow(r as Record<string, unknown>, hostMap));
-}
-
-export async function createFleetPreviewLink(
-  userId: string,
-  input: z.infer<typeof FleetPreviewCreateSchema>,
-): Promise<FleetPreviewSummary> {
-  if (!supabaseAdmin) throw new Error("Database unavailable.");
-  await assertOwnedHostIds(userId, [input.hostId]);
-  const { data, error } = await supabaseAdmin
-    .from("hivra_fleet_preview_links")
-    .insert({
-      user_id: userId,
-      host_id: input.hostId,
-      label: input.label,
-      slug: input.slug,
-      target_port: input.targetPort,
-      access_mode: input.accessMode,
-      enabled: true,
-    })
-    .select("*")
-    .single();
-  if (error || !data) {
-    if (isUniqueConstraintViolation(error)) {
-      throw new FleetHttpError(409, "A preview link with this slug already exists.");
-    }
-    throw new Error(`Failed to create preview link: ${error?.message ?? "unknown"}`);
-  }
-  return mapPreviewRow(data as Record<string, unknown>);
-}
-
-export async function deleteFleetPreviewLink(userId: string, previewId: string): Promise<boolean> {
-  if (!supabaseAdmin) throw new Error("Database unavailable.");
-  const { data, error } = await supabaseAdmin
-    .from("hivra_fleet_preview_links")
-    .delete()
-    .eq("id", previewId)
-    .eq("user_id", userId)
-    .select("id")
-    .maybeSingle();
-  if (error) throw new Error(`Failed to delete preview link: ${error.message}`);
-  return Boolean(data?.id);
-}
-
-async function waitForHostCommandResult(
-  userId: string,
-  hostId: string,
-  commandId: string,
-  waitMs = 12_000,
-): Promise<LanHostCommandSummary | null> {
-  const deadline = Date.now() + waitMs;
-  while (Date.now() < deadline) {
-    const found = await getLanHostCommandById(userId, hostId, commandId);
-    if (found && ["completed", "failed", "timed_out", "cancelled"].includes(found.status)) {
-      return found;
-    }
-    await new Promise((r) => setTimeout(r, 350));
-  }
-  await cancelQueuedLanHostCommand(userId, hostId, commandId).catch(() => undefined);
-  return null;
-}
-
-export async function proxyFleetPreviewRequest(
-  userId: string,
-  previewId: string,
-  req: { method: "GET" | "HEAD" | "POST"; path: string; headers?: Record<string, string>; bodyBase64?: string },
-  options: { isAgentCaller?: boolean } = {},
-): Promise<{ statusCode: number; contentType: string; body: Buffer } | null> {
-  if (!supabaseAdmin) throw new Error("Database unavailable.");
-  const { data: row, error } = await supabaseAdmin
-    .from("hivra_fleet_preview_links")
-    .select("*")
-    .eq("id", previewId)
-    .eq("user_id", userId)
-    .maybeSingle();
-  if (error) throw new Error(`Failed to load preview link: ${error.message}`);
-  if (!row || row.enabled === false) return null;
-
-  if (!isSafeHttpProxyPath(req.path)) {
-    throw new FleetHttpError(400, "Invalid preview request path.");
-  }
-  const queued = await queueLanHostCommand(
-    userId,
-    String(row.host_id),
-    {
-      kind: "http_proxy",
-      command: JSON.stringify({
-        port: Number(row.target_port),
-        method: req.method,
-        path: req.path,
-        headers: req.headers ?? {},
-        ...(req.bodyBase64 ? { bodyBase64: req.bodyBase64 } : {}),
-      }),
-      timeoutSeconds: 15,
-    },
-    options,
-  );
-
-  const done = await waitForHostCommandResult(userId, String(row.host_id), queued.id, 13_000);
-  if (!done) {
-    throw new FleetHttpError(504, "Host preview timed out waiting for the paired laptop to respond.");
-  }
-  if (done.status !== "completed" || !done.resultJson) {
-    throw new FleetHttpError(502, done.stderr || "Host preview request failed.");
-  }
-
-  try {
-    await supabaseAdmin
-      .from("hivra_fleet_preview_links")
-      .update({ last_accessed_at: new Date().toISOString() })
-      .eq("id", previewId)
-      .eq("user_id", userId);
-  } catch {
-    // Best-effort telemetry update.
-  }
-
-  const rawCode = typeof done.resultJson.statusCode === "number" ? Math.trunc(done.resultJson.statusCode) : 200;
-  const statusCode = rawCode >= 200 && rawCode <= 599 ? rawCode : 502;
-  return {
-    statusCode,
-    contentType: typeof done.resultJson.contentType === "string" ? done.resultJson.contentType : "application/octet-stream",
-    body: Buffer.from(String(done.resultJson.bodyBase64 || ""), "base64"),
-  };
-}
+export { FleetHttpError, isSafeHttpProxyPath } from "@/lib/infrastructure/fleet-shared";
+export {
+  FleetPreviewCreateSchema,
+  FleetPreviewUpdateSchema,
+  type FleetPreviewSummary,
+  listFleetPreviewLinks,
+  createFleetPreviewLink,
+  updateFleetPreviewLink,
+  deleteFleetPreviewLink,
+  proxyFleetPreviewRequest,
+} from "./fleet-previews";
 
 // ============================================================================
 // Pillar 3: Fleet Model & Subscription Gateway (Multi-Account Failover)

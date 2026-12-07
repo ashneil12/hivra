@@ -373,25 +373,29 @@ export class HubClient {
   async resolveCloudComputer(nameOrId) {
     const computers = await this.listComputers();
     const needle = String(nameOrId || "").trim().toLowerCase();
-    const match = (computers || []).find(
-      (c) =>
-        String(c.id).toLowerCase() === needle ||
-        String(c.name || "").toLowerCase() === needle,
-    );
-    if (!match) {
-      throw new Error(`No Hivra Cloud computer matching "${nameOrId}". Run \`hivra computers list\`. `);
+    const byId = (computers || []).find((c) => String(c.id).toLowerCase() === needle);
+    if (byId) return byId;
+    const byName = (computers || []).filter((c) => String(c.name || "").trim().toLowerCase() === needle);
+    if (byName.length === 1) return byName[0];
+    if (byName.length > 1) {
+      const ids = byName.map((c) => `${c.id} (${c.status || "unknown"})`).join(", ");
+      throw new Error(`Multiple Hivra Cloud computers match "${nameOrId}": ${ids}. Specify the computer ID.`);
     }
-    return match;
+    throw new Error(`No Hivra Cloud computer matching "${nameOrId}". Run \`hivra computers list\`. `);
   }
 
-  async launchCloudComputer({ name, type = "linux-terminal", cpu = 2, ram = 4, targetId, launchRequestId, timeoutMs = 180_000 } = {}) {
+  async launchCloudComputer({ name, type = "linux-terminal", computerProfile, browser, cpu = 2, ram = 4, targetId, launchRequestId, timeoutMs = 180_000 } = {}) {
+    const supportsRequestId = type === "linux-terminal" || type === "codex" || type === "linux-desktop";
+    const effectiveRequestId = launchRequestId || (supportsRequestId ? crypto.randomUUID() : undefined);
     const body = {
       name,
       type,
       cpu: Number(cpu),
       ram: Number(ram),
+      ...(computerProfile ? { computerProfile } : {}),
+      ...(browser !== undefined ? { browser: Boolean(browser) } : {}),
       ...(targetId ? { targetId } : {}),
-      launchRequestId: launchRequestId || crypto.randomUUID(),
+      ...(effectiveRequestId ? { launchRequestId: effectiveRequestId } : {}),
     };
     const res = await this.request("/api/cli/computers", {
       method: "POST",
@@ -402,8 +406,9 @@ export class HubClient {
   }
 
   async inspectCloudComputer(nameOrId) {
-    const computer = await this.resolveCloudComputer(nameOrId);
-    const res = await this.request(`/api/cli/computers/${encodeURIComponent(computer.id)}`);
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(nameOrId || "").trim());
+    const id = isUuid ? String(nameOrId).trim() : (await this.resolveCloudComputer(nameOrId)).id;
+    const res = await this.request(`/api/cli/computers/${encodeURIComponent(id)}`);
     return res?.data ?? res;
   }
 
@@ -428,9 +433,15 @@ export class HubClient {
     return { computer, result: res?.data?.result ?? res?.result ?? res };
   }
 
-  async execOnCloudComputer(nameOrId, { argv, command, timeoutMs = 120_000 } = {}) {
-    const computer = await this.resolveCloudComputer(nameOrId);
-    const body = Array.isArray(argv) && argv.length > 0 ? { argv } : { command: String(command || "") };
+  async execOnCloudComputer(nameOrId, { argv, command, stdin, stdinBase64, timeoutSeconds, timeoutMs = 180_000 } = {}) {
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(nameOrId || "").trim());
+    const computer = isUuid ? { id: String(nameOrId).trim() } : await this.resolveCloudComputer(nameOrId);
+    const body = {
+      ...(Array.isArray(argv) && argv.length > 0 ? { argv } : { command: String(command || "") }),
+      ...(typeof stdin === "string" ? { stdin } : {}),
+      ...(typeof stdinBase64 === "string" ? { stdinBase64 } : {}),
+      ...(typeof timeoutSeconds === "number" ? { timeoutSeconds: Math.trunc(timeoutSeconds) } : {}),
+    };
     const res = await this.request(`/api/cli/computers/${encodeURIComponent(computer.id)}/exec`, {
       method: "POST",
       body,
@@ -618,6 +629,10 @@ export class HubClient {
   }
   async createFleetPreview(body) {
     const res = await this.request("/api/infrastructure/fleet/previews", { method: "POST", body });
+    return res?.data?.preview ?? res;
+  }
+  async updateFleetPreview(previewId, body) {
+    const res = await this.request(`/api/infrastructure/fleet/previews/${encodeURIComponent(previewId)}`, { method: "PATCH", body });
     return res?.data?.preview ?? res;
   }
   async deleteFleetPreview(previewId) {
