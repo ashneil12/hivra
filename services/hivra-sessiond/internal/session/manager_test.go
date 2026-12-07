@@ -294,3 +294,54 @@ func TestManagerGetSessionViewDirectLookup(t *testing.T) {
 		t.Fatalf("expected ErrNotFound for missing session, got %v", err)
 	}
 }
+
+func TestSpawnBlockShellAllowlistEnvGuardAndActionSafety(t *testing.T) {
+	mgr := NewManager(ManagerConfig{ComputerID: "computer:sec-test"})
+
+	if _, _, err := mgr.CreateSession(SpawnOptions{Label: "bad-shell", Shell: "/tmp/not-a-shell"}); err == nil {
+		t.Fatal("expected unsupported shell to be rejected")
+	}
+	if _, _, err := mgr.CreateSession(SpawnOptions{
+		Label:   "bad-env",
+		Command: []string{"/bin/echo", "ok"},
+		Shell:   "none",
+		Env:     []string{"LD_PRELOAD=/tmp/evil.so"},
+	}); err == nil {
+		t.Fatal("expected LD_PRELOAD override to be rejected")
+	}
+	if _, _, err := mgr.CreateSession(SpawnOptions{
+		Label:   "bad-nul",
+		Command: []string{"/bin/echo", "a\x00b"},
+		Shell:   "none",
+	}); err == nil {
+		t.Fatal("expected NUL byte in command args to be rejected")
+	}
+
+	if err := mgr.RegisterAction(CustomAction{
+		Name:    "unsafe_shell",
+		Title:   "Unsafe Shell Action",
+		Args:    map[string]string{"msg": "string"},
+		Command: []string{"/bin/sh", "-c", "echo {{msg}}"},
+	}); err == nil {
+		t.Fatal("expected shell interpreter action with templated args to be rejected")
+	}
+
+	if err := mgr.RegisterAction(CustomAction{
+		Name:    "safe_echo",
+		Title:   "Safe Echo",
+		Args:    map[string]string{"msg": "string"},
+		Command: []string{"/bin/echo", "{{msg}}"},
+	}); err != nil {
+		t.Fatalf("expected non-shell action registration to succeed: %v", err)
+	}
+	out, err := mgr.RunAction("safe_echo", map[string]string{"msg": "hello; id"})
+	if err != nil {
+		t.Fatalf("RunAction safe_echo failed: %v", err)
+	}
+	if strings.TrimSpace(out) != "hello; id" {
+		t.Fatalf("expected literal unexpanded arg output, got %q", out)
+	}
+	if _, err := mgr.RunAction("safe_echo", map[string]string{"msg": "bad\x00arg"}); err == nil {
+		t.Fatal("expected NUL byte in action arg to be rejected")
+	}
+}

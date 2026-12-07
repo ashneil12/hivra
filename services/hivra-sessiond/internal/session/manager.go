@@ -918,21 +918,25 @@ func (m *Manager) spawnBlock(sessID, winID string, opts SpawnOptions) (*Block, e
 		cwd = os.Getenv("HOME")
 	}
 
-	shellPath := opts.Shell
-	if shellPath == "" {
-		shellPath = os.Getenv("SHELL")
-		if shellPath == "" {
-			shellPath = "/bin/sh"
-		}
+	shellPath, err := resolveAllowedShell(opts.Shell)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateCommandArgv(opts.Command); err != nil {
+		return nil, err
 	}
 
 	var cmd *exec.Cmd
 	if len(opts.Command) == 0 {
+		if shellPath == "none" {
+			return nil, errors.New("command is required when shell is \"none\"")
+		}
 		cmd = exec.Command(shellPath, "-l")
-	} else if shellPath == "none" {
-		cmd = exec.Command(opts.Command[0], opts.Command[1:]...)
-	} else if opts.Interactive {
-		cmd = exec.Command(shellPath, "-lic", shellJoin(opts.Command))
+	} else if opts.Interactive && shellPath != "none" {
+		argv := make([]string, 0, len(opts.Command)+3)
+		argv = append(argv, "-lic", "exec \"$@\"", "--")
+		argv = append(argv, opts.Command...)
+		cmd = exec.Command(shellPath, argv...)
 	} else {
 		cmd = exec.Command(opts.Command[0], opts.Command[1:]...)
 	}
@@ -956,10 +960,22 @@ func (m *Manager) spawnBlock(sessID, winID string, opts SpawnOptions) (*Block, e
 		"HIVRA_RESUME_TOKEN="+token,
 	)
 	for _, kv := range opts.Env {
-		if strings.Contains(kv, "=") {
+		if strings.ContainsRune(kv, 0) {
+			return nil, errors.New("invalid NUL byte in env entry")
+		}
+		key := kv
+		hasVal := false
+		if k, _, ok := strings.Cut(kv, "="); ok {
+			key = k
+			hasVal = true
+		}
+		if isBlockedEnvKey(key) {
+			return nil, fmt.Errorf("environment variable %q cannot be overridden", key)
+		}
+		if hasVal {
 			env = append(env, kv)
-		} else if v, ok := os.LookupEnv(kv); ok {
-			env = append(env, kv+"="+v)
+		} else if v, ok := os.LookupEnv(key); ok {
+			env = append(env, key+"="+v)
 		}
 	}
 	cmd.Env = env
@@ -1012,12 +1028,93 @@ func (m *Manager) spawnBlock(sessID, winID string, opts SpawnOptions) (*Block, e
 	return b, nil
 }
 
-func shellJoin(args []string) string {
-	out := make([]string, len(args))
-	for i, a := range args {
-		out[i] = "'" + strings.ReplaceAll(a, "'", "'\\''") + "'"
+func resolveAllowedShell(requested string) (string, error) {
+	trimmed := strings.TrimSpace(requested)
+	if trimmed == "" {
+		if envShell, ok := canonicalAllowedShell(strings.TrimSpace(os.Getenv("SHELL"))); ok {
+			return envShell, nil
+		}
+		return "/bin/sh", nil
 	}
-	return strings.Join(out, " ")
+	if trimmed == "none" {
+		return "none", nil
+	}
+	if canonical, ok := canonicalAllowedShell(trimmed); ok {
+		return canonical, nil
+	}
+	return "", fmt.Errorf("unsupported shell %q", trimmed)
+}
+
+func canonicalAllowedShell(candidate string) (string, bool) {
+	switch candidate {
+	case "/bin/sh", "sh":
+		return "/bin/sh", true
+	case "/bin/bash", "bash":
+		return "/bin/bash", true
+	case "/usr/bin/bash":
+		return "/usr/bin/bash", true
+	case "/bin/zsh", "zsh":
+		return "/bin/zsh", true
+	case "/usr/bin/zsh":
+		return "/usr/bin/zsh", true
+	case "/bin/dash", "dash":
+		return "/bin/dash", true
+	case "/usr/bin/dash":
+		return "/usr/bin/dash", true
+	case "/usr/bin/fish", "fish":
+		return "/usr/bin/fish", true
+	case "/opt/homebrew/bin/zsh":
+		return "/opt/homebrew/bin/zsh", true
+	case "/opt/homebrew/bin/bash":
+		return "/opt/homebrew/bin/bash", true
+	case "/opt/homebrew/bin/fish":
+		return "/opt/homebrew/bin/fish", true
+	case "/usr/local/bin/zsh":
+		return "/usr/local/bin/zsh", true
+	case "/usr/local/bin/bash":
+		return "/usr/local/bin/bash", true
+	case "/usr/local/bin/fish":
+		return "/usr/local/bin/fish", true
+	default:
+		return "", false
+	}
+}
+
+func validateCommandArgv(argv []string) error {
+	if len(argv) == 0 {
+		return nil
+	}
+	if strings.TrimSpace(argv[0]) == "" {
+		return errors.New("command executable cannot be empty")
+	}
+	for _, arg := range argv {
+		if strings.ContainsRune(arg, 0) {
+			return errors.New("command arguments cannot contain NUL bytes")
+		}
+	}
+	return nil
+}
+
+func isBlockedEnvKey(key string) bool {
+	switch strings.ToUpper(strings.TrimSpace(key)) {
+	case "", "HIVRA_SESSIOND_TOKEN", "LISTEN_FDS", "LISTEN_PID",
+		"LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT",
+		"DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH", "DYLD_FRAMEWORK_PATH",
+		"BASH_ENV", "ENV", "PROMPT_COMMAND", "IFS", "ZDOTDIR":
+		return true
+	default:
+		return false
+	}
+}
+
+func isShellInterpreter(bin string) bool {
+	base := strings.ToLower(strings.TrimSuffix(filepath.Base(strings.TrimSpace(bin)), ".exe"))
+	switch base {
+	case "sh", "bash", "zsh", "dash", "ash", "ksh", "mksh", "csh", "tcsh", "fish", "cmd", "powershell", "pwsh":
+		return true
+	default:
+		return false
+	}
 }
 
 func (m *Manager) pumpBlock(b *Block) {
@@ -1592,8 +1689,17 @@ func (m *Manager) AnswerPrompt(resp PromptResponse) error {
 }
 
 func (m *Manager) RegisterAction(act CustomAction) error {
-	if act.Name == "" || strings.Contains(act.Name, ".") || len(act.Command) == 0 {
+	if act.Name == "" || strings.Contains(act.Name, ".") || len(act.Command) == 0 || strings.TrimSpace(act.Command[0]) == "" {
 		return errors.New("invalid action: name (without dots) and command required")
+	}
+	if err := validateCommandArgv(act.Command); err != nil {
+		return err
+	}
+	if strings.Contains(act.Command[0], "{{") {
+		return fmt.Errorf("action %q command binary cannot be templated", act.Name)
+	}
+	if len(act.Args) > 0 && isShellInterpreter(act.Command[0]) {
+		return fmt.Errorf("action %q cannot use shell interpreter %q with templated arguments", act.Name, act.Command[0])
 	}
 	m.mu.Lock()
 	m.actions[act.Name] = act
@@ -1631,11 +1737,18 @@ func (m *Manager) RunAction(name string, args map[string]string) (string, error)
 			}
 		}
 	}
-	if strings.Contains(act.Command[0], "{{") {
-		return "", fmt.Errorf("action %q command binary cannot be templated", name)
+	bin := strings.TrimSpace(act.Command[0])
+	if bin == "" || strings.ContainsRune(bin, 0) || strings.Contains(bin, "{{") {
+		return "", fmt.Errorf("action %q command binary is invalid", name)
+	}
+	if len(act.Args) > 0 && isShellInterpreter(bin) {
+		return "", fmt.Errorf("action %q cannot use shell interpreter %q with templated arguments", name, bin)
 	}
 	keys := make([]string, 0, len(args))
-	for k := range args {
+	for k, v := range args {
+		if strings.ContainsRune(v, 0) {
+			return "", fmt.Errorf("argument %q contains invalid NUL byte", k)
+		}
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
@@ -1644,14 +1757,13 @@ func (m *Manager) RunAction(name string, args map[string]string) (string, error)
 		pairs = append(pairs, "{{"+k+"}}", args[k])
 	}
 	replacer := strings.NewReplacer(pairs...)
-	expanded := make([]string, len(act.Command))
-	expanded[0] = act.Command[0]
+	cmdArgs := make([]string, 0, len(act.Command)-1)
 	for i := 1; i < len(act.Command); i++ {
-		expanded[i] = replacer.Replace(act.Command[i])
+		cmdArgs = append(cmdArgs, replacer.Replace(act.Command[i]))
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, expanded[0], expanded[1:]...)
+	cmd := exec.CommandContext(ctx, bin, cmdArgs...)
 	out, err := cmd.CombinedOutput()
 	if len(out) > 1024*1024 {
 		out = out[:1024*1024]

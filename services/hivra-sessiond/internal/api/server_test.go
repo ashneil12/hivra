@@ -395,3 +395,68 @@ func TestFilteredRunWaitClearDoneAndCoalescedAttachStream(t *testing.T) {
 		t.Fatalf("session.view mismatch: got %+v", viewRes)
 	}
 }
+
+func TestConfinedFileReadWriteAndSymlinkEscapeBlocked(t *testing.T) {
+	tmp, err := os.MkdirTemp("/tmp", "hs-files-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(tmp)
+	sock := filepath.Join(tmp, "s.sock")
+	mgr := session.NewManager(session.ManagerConfig{ComputerID: "computer:file-test", SocketPath: sock})
+	srv := NewServer(mgr, sock, "", nil)
+	srv.allowedRoots = []string{tmp}
+
+	go func() { _ = srv.ServeUnix() }()
+	defer func() { _ = srv.Shutdown(context.Background()) }()
+
+	client := &http.Client{
+		Transport: &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, "unix", sock)
+			},
+		},
+	}
+	for i := 0; i < 30; i++ {
+		if resp, err := client.Get("http://hivra/v1/health"); err == nil && resp.StatusCode == 200 {
+			resp.Body.Close()
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	post := func(method string, params map[string]any) (int, CallResponse) {
+		t.Helper()
+		body, _ := json.Marshal(CallRequest{Method: method, Params: params})
+		resp, err := client.Post("http://hivra/v1/api/call", "application/json", bytes.NewReader(body))
+		if err != nil {
+			t.Fatalf("post %s failed: %v", method, err)
+		}
+		defer resp.Body.Close()
+		var cr CallResponse
+		_ = json.NewDecoder(resp.Body).Decode(&cr)
+		return resp.StatusCode, cr
+	}
+
+	nested := filepath.Join(tmp, "sub", "dir", "hello.txt")
+	payload := base64.StdEncoding.EncodeToString([]byte("confined-ok"))
+	if status, cr := post("file.write", map[string]any{"path": nested, "content_base64": payload}); status != http.StatusOK || !cr.OK {
+		t.Fatalf("expected confined file.write to succeed, got status=%d cr=%+v", status, cr)
+	}
+	if status, cr := post("file.read", map[string]any{"path": nested}); status != http.StatusOK || !cr.OK {
+		t.Fatalf("expected confined file.read to succeed, got status=%d cr=%+v", status, cr)
+	} else if got, _ := base64.StdEncoding.DecodeString(cr.Result.(map[string]any)["content_base64"].(string)); string(got) != "confined-ok" {
+		t.Fatalf("unexpected file.read content: %q", string(got))
+	}
+
+	escapeLink := filepath.Join(tmp, "escape-etc")
+	if err := os.Symlink("/etc/passwd", escapeLink); err != nil {
+		t.Fatal(err)
+	}
+	if status, _ := post("file.read", map[string]any{"path": escapeLink}); status != http.StatusForbidden {
+		t.Fatalf("expected 403 for symlink escape on file.read, got %d", status)
+	}
+	if status, _ := post("file.write", map[string]any{"path": filepath.Join(tmp, "..", "outside.txt"), "content_base64": payload}); status != http.StatusForbidden {
+		t.Fatalf("expected 403 for parent traversal on file.write, got %d", status)
+	}
+}

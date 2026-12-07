@@ -573,11 +573,17 @@ func (s *Server) dispatch(ctx context.Context, method string, p map[string]any) 
 		return map[string]any{"output": out}, http.StatusOK, "", nil
 
 	case "file.read":
-		target, err := s.confineFilePath(strParam(p, "path"), false)
+		root, rel, target, err := s.openConfinedRoot(strParam(p, "path"), false)
 		if err != nil {
 			return nil, http.StatusForbidden, "permission_denied", err
 		}
-		st, err := os.Stat(target)
+		defer root.Close()
+		f, err := root.Open(rel)
+		if err != nil {
+			return nil, http.StatusBadRequest, "file_error", err
+		}
+		defer f.Close()
+		st, err := f.Stat()
 		if err != nil {
 			return nil, http.StatusBadRequest, "file_error", err
 		}
@@ -588,12 +594,7 @@ func (s *Server) dispatch(ctx context.Context, method string, p map[string]any) 
 		if st.Size() > maxBytes {
 			return nil, http.StatusRequestEntityTooLarge, "file_too_large", fmt.Errorf("file exceeds %d MiB limit", MaxFileTransferMB)
 		}
-		f, err := os.Open(target)
-		if err != nil {
-			return nil, http.StatusBadRequest, "file_error", err
-		}
 		data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
-		_ = f.Close()
 		if err != nil {
 			return nil, http.StatusBadRequest, "file_error", err
 		}
@@ -603,10 +604,11 @@ func (s *Server) dispatch(ctx context.Context, method string, p map[string]any) 
 		return map[string]any{"path": target, "bytes": len(data), "content_base64": base64.StdEncoding.EncodeToString(data)}, http.StatusOK, "", nil
 
 	case "file.write":
-		target, err := s.confineFilePath(strParam(p, "path"), true)
+		root, rel, target, err := s.openConfinedRoot(strParam(p, "path"), true)
 		if err != nil {
 			return nil, http.StatusForbidden, "permission_denied", err
 		}
+		defer root.Close()
 		rawB64 := strParam(p, "content_base64")
 		data, err := base64.StdEncoding.DecodeString(rawB64)
 		if err != nil {
@@ -615,10 +617,20 @@ func (s *Server) dispatch(ctx context.Context, method string, p map[string]any) 
 		if len(data) > MaxFileTransferMB*1024*1024 {
 			return nil, http.StatusRequestEntityTooLarge, "file_too_large", fmt.Errorf("payload exceeds %d MiB limit", MaxFileTransferMB)
 		}
-		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+		if dir := filepath.Dir(rel); dir != "." && dir != "" {
+			if err := mkdirAllInRoot(root, dir, 0o700); err != nil {
+				return nil, http.StatusInternalServerError, "file_error", err
+			}
+		}
+		f, err := root.OpenFile(rel, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+		if err != nil {
 			return nil, http.StatusInternalServerError, "file_error", err
 		}
-		if err := os.WriteFile(target, data, 0o600); err != nil {
+		if _, err := f.Write(data); err != nil {
+			_ = f.Close()
+			return nil, http.StatusInternalServerError, "file_error", err
+		}
+		if err := f.Close(); err != nil {
 			return nil, http.StatusInternalServerError, "file_error", err
 		}
 		return map[string]any{"path": target, "bytes": len(data)}, http.StatusOK, "", nil
@@ -627,21 +639,20 @@ func (s *Server) dispatch(ctx context.Context, method string, p map[string]any) 
 	return nil, http.StatusNotFound, "method_not_found", fmt.Errorf("method %q not implemented", method)
 }
 
-func (s *Server) confineFilePath(raw string, forWrite bool) (string, error) {
+func (s *Server) openConfinedRoot(raw string, forWrite bool) (*os.Root, string, string, error) {
 	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" || !filepath.IsAbs(trimmed) {
-		return "", errors.New("path must be a non-empty absolute path")
+	if trimmed == "" || strings.ContainsRune(trimmed, 0) || !filepath.IsAbs(trimmed) {
+		return nil, "", "", errors.New("path must be a non-empty absolute path")
 	}
 	clean := filepath.Clean(trimmed)
 	var resolved string
 	if !forWrite {
 		r, err := filepath.EvalSymlinks(clean)
 		if err != nil {
-			return "", err
+			return nil, "", "", err
 		}
 		resolved = r
 	} else {
-		// Resolve deepest existing ancestor to defeat symlink traversal on writes.
 		cur := clean
 		var tail []string
 		for {
@@ -651,22 +662,60 @@ func (s *Server) confineFilePath(raw string, forWrite bool) (string, error) {
 			}
 			parent := filepath.Dir(cur)
 			if parent == cur {
-				return "", errors.New("cannot resolve parent directory")
+				return nil, "", "", errors.New("cannot resolve parent directory")
 			}
 			tail = append([]string{filepath.Base(cur)}, tail...)
 			cur = parent
 		}
 	}
-	for _, root := range s.allowedRoots {
-		realRoot, err := filepath.EvalSymlinks(root)
+	for _, allowed := range s.allowedRoots {
+		realRoot, err := filepath.EvalSymlinks(allowed)
 		if err != nil {
-			realRoot = filepath.Clean(root)
+			realRoot = filepath.Clean(allowed)
 		}
-		if resolved == realRoot || strings.HasPrefix(resolved, realRoot+string(filepath.Separator)) {
-			return resolved, nil
+		if resolved == realRoot || !strings.HasPrefix(resolved, realRoot+string(filepath.Separator)) {
+			continue
+		}
+		rel, err := filepath.Rel(realRoot, resolved)
+		if err != nil || rel == "." || !filepath.IsLocal(rel) {
+			continue
+		}
+		root, err := os.OpenRoot(realRoot)
+		if err != nil {
+			return nil, "", "", err
+		}
+		return root, rel, filepath.Join(realRoot, rel), nil
+	}
+	return nil, "", "", fmt.Errorf("path %q is outside allowed workspace roots", clean)
+}
+
+func mkdirAllInRoot(root *os.Root, relDir string, perm os.FileMode) error {
+	cleanDir := filepath.Clean(relDir)
+	if cleanDir == "." || cleanDir == "" {
+		return nil
+	}
+	if !filepath.IsLocal(cleanDir) {
+		return errors.New("directory path must stay inside root")
+	}
+	parts := strings.Split(cleanDir, string(filepath.Separator))
+	cur := ""
+	for _, part := range parts {
+		if part == "" || part == "." {
+			continue
+		}
+		if cur == "" {
+			cur = part
+		} else {
+			cur = filepath.Join(cur, part)
+		}
+		if err := root.Mkdir(cur, perm); err != nil && !errors.Is(err, os.ErrExist) {
+			if st, statErr := root.Stat(cur); statErr == nil && st.IsDir() {
+				continue
+			}
+			return err
 		}
 	}
-	return "", fmt.Errorf("path %q is outside allowed workspace roots", clean)
+	return nil
 }
 
 func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {

@@ -1,12 +1,12 @@
 # syntax=docker/dockerfile:1.7
 
-FROM node:22-alpine AS deps
+FROM node:22-alpine@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694 AS deps
 WORKDIR /app/dashboard
 COPY dashboard/package.json dashboard/package-lock.json ./
 COPY dashboard/scripts/patch-ssh2-pq-kex.cjs ./scripts/patch-ssh2-pq-kex.cjs
 RUN npm ci
 
-FROM node:22-alpine AS builder
+FROM node:22-alpine@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694 AS builder
 WORKDIR /app
 COPY --from=deps /app/dashboard/node_modules ./dashboard/node_modules
 COPY dashboard ./dashboard
@@ -18,7 +18,7 @@ ENV HIVRA_AUTH_MODE=local \
     NODE_OPTIONS="--max-old-space-size=4096"
 RUN npm run build -- --webpack && ls -la .next/standalone
 
-FROM node:22-alpine AS runner
+FROM node:22-alpine@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694 AS runner
 RUN apk add --no-cache bash curl openssh-client postgresql17-client \
  && addgroup -S hivra \
  && adduser -S -G hivra hivra \
