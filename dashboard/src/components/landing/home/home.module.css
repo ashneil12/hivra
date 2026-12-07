@@ -538,6 +538,15 @@
   margin: 0 auto;
   padding: clamp(56px, 8vw, 108px) var(--gutter);
 }
+.toolbox .sectionHead {
+  max-width: 980px;
+}
+.toolbox .sectionTitle {
+  text-wrap: balance;
+}
+.toolbox .sectionIntro {
+  max-width: 64ch;
+}
 .toolboxGrid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
