@@ -1656,7 +1656,7 @@ export async function runCli(
         `  Account    : ${cfg.url && cfg.token ? `signed in (${cfg.url})` : "not signed in yet (run: hivra login)"}`,
         `  Agents     : ${connectedNames.length > 0 ? connectedNames.join(", ") : "none connected yet (run: hivra setup)"}`,
         `  Permission : ${policy.tier} (change anytime with: hivra setup --tier observe|workspace-coop|fleet-operator)`,
-        `  Memory     : Local ON (${memStatus.local?.pageCount ?? 0} page(s), ${memStatus.local?.checkpointCount ?? 0} verified checkpoint(s), engine=${memStatus.localEngine}) · Cloud Sync: ${memStatus.cloudEnrolled ? "ON (encrypted)" : "OFF (1-click free sync available)"}`,
+        `  Memory     : Local ${memStatus.localEnabled ? "ON" : "OFF"} (mode=${memStatus.effectiveMemoryMode || "primary"}, ${memStatus.local?.pageCount ?? 0} page(s), ${memStatus.local?.checkpointCount ?? 0} verified checkpoint(s), engine=${memStatus.localEngine}) · Cloud Sync: ${memStatus.cloudEnrolled ? "ON (encrypted)" : "OFF (1-click free sync available)"}`,
         `  Anti-Rot   : Run 'hivra checkpoint "<goal>" --verified "<check>"' before starting a fresh chat`,
         `  Local Brain: Optional managed gbrain via 'hivra mem gbrain install' (embedded PGLite, no Docker required)`,
         `  Terminals  : ${terminalSummary} — run 'hivra attach' or 'hivra inbox'`,

@@ -10,8 +10,10 @@ import {
   installLocalGbrain,
   loadMemoryEngineConfig,
   queryLocalGbrain,
+  resolveEffectiveMemoryMode,
   runLocalGbrainDoctor,
   setLocalMemoryEngine,
+  setLocalMemoryMode,
   syncLocalMemoryToGbrain,
 } from "./local-gbrain.mjs";
 import {
@@ -51,6 +53,14 @@ function extractTextFromMcpResponse(resp) {
   return { text, isError: Boolean(result.isError) };
 }
 
+function resolveScopedBrainDir(brainStateDir, homeDir) {
+  if (brainStateDir) return resolveStateDir(brainStateDir);
+  if (homeDir && path.resolve(homeDir) !== path.resolve(os.homedir())) {
+    return path.join(homeDir, ".config", "hivra", "brain-link");
+  }
+  return resolveStateDir();
+}
+
 export function getSharedMemoryLocalStatus({
   brainStateDir,
   localMemoryDir,
@@ -58,14 +68,18 @@ export function getSharedMemoryLocalStatus({
   homeDir = os.homedir(),
   env = process.env,
 } = {}) {
-  const dir = resolveStateDir(brainStateDir);
+  const dir = resolveScopedBrainDir(brainStateDir, homeDir);
   const cfg = loadConfig(dir);
   const localStats = getLocalMemoryStats({ localMemoryDir, homeDir, env });
   const engineCfg = loadMemoryEngineConfig(cliDir);
+  const coexistence = resolveEffectiveMemoryMode({ cliDir, homeDir });
   return {
     enrolled: Boolean(cfg),
     cloudEnrolled: Boolean(cfg),
-    localEnabled: true,
+    localEnabled: coexistence.effectiveMode !== "off",
+    memoryMode: coexistence.configuredMode,
+    effectiveMemoryMode: coexistence.effectiveMode,
+    externalMemorySystems: coexistence.externalSystems,
     localEngine: engineCfg.localEngine,
     gbrainMode: engineCfg.gbrainMode,
     gbrainManaged: engineCfg.managedByHivra,
@@ -417,19 +431,40 @@ export async function runMemoryCommand(
     execFileImpl,
   } = {},
 ) {
-  const dir = resolveStateDir(brainStateDir || flags["brain-state-dir"]);
+  const dir = resolveScopedBrainDir(brainStateDir || flags["brain-state-dir"], homeDir);
   const resolvedLocal = resolveLocalMemoryDir(
     localMemoryDir || flags["local-memory-dir"] || (brainStateDir && !env?.HIVRA_LOCAL_MEMORY_DIR ? path.join(dir, "local-memory") : undefined),
     { homeDir, env },
   );
   const action = String(sub || "brief").trim().toLowerCase();
 
+  if (action === "mode") {
+    const targetMode = positionals[0];
+    if (!targetMode) {
+      const resolved = resolveEffectiveMemoryMode({ cliDir, homeDir });
+      return {
+        ok: true,
+        data: resolved,
+        text: `Memory mode: ${resolved.effectiveMode} (configured: ${resolved.configuredMode})${resolved.externalSystems.length > 0 ? ` · detected external: ${resolved.externalSystems.map((s) => s.label).join(", ")}` : ""}`,
+      };
+    }
+    const res = setLocalMemoryMode({ mode: targetMode, cliDir, homeDir });
+    return {
+      ...res,
+      text: res.ok
+        ? `Memory mode set to ${res.configuredMode} (effective: ${res.effectiveMode}).`
+        : res.error,
+    };
+  }
+
   if (action === "status") {
     const base = getSharedMemoryLocalStatus({ brainStateDir: dir, localMemoryDir: resolvedLocal, cliDir, homeDir, env });
     const gbrain = await detectLocalGbrain({ cliDir, homeDir, env, whichImpl, execFileImpl }).catch(() => null);
     const data = { ...base, gbrain };
+    const extLabels = (base.externalMemorySystems || []).map((s) => `${s.label} (${s.sources.join(", ")})`);
     const text = [
-      `Local Shared Memory : ON (${base.local.pageCount} page(s), ${base.local.verifiedCount} verified, ${base.local.checkpointCount} checkpoint(s))`,
+      `Local Shared Memory : ${base.localEnabled ? "ON" : "OFF"} (${base.local.pageCount} page(s), ${base.local.verifiedCount} verified, ${base.local.checkpointCount} checkpoint(s))`,
+      `Coexistence Mode    : ${base.effectiveMemoryMode} (configured: ${base.memoryMode})${extLabels.length > 0 ? ` — respecting existing: ${extLabels.join("; ")}` : " — no conflicting memory system detected"}`,
       `Local Storage Dir   : ${base.local.localDir}`,
       `Local Engine        : ${base.localEngine === "gbrain" ? "Managed Local gbrain" : "Built-in Local Brain (gbrain-compatible Markdown)"}`,
       `Local gbrain        : ${gbrain?.installed ? `installed (${gbrain.version || "detected"}, ${gbrain.active ? "ACTIVE" : "standby"})` : "not installed (run `hivra mem gbrain install` for 1-click setup)"}`,

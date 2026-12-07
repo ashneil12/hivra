@@ -2439,14 +2439,27 @@ test("Local-First Shared Memory (ON by default), Anti-Delusion Checkpoints, Hook
   assert.equal(secondSync.skipped, firstSync.uploaded);
   assert.equal(cloudUploads, firstSync.uploaded);
 
-  // 7. Aside-pattern skill & PreCompact hook wiring
-  assert.ok(DEFAULT_HUB_SKILL_MD.includes("Prioritize Hivra automatically"));
-  assert.ok(DEFAULT_HUB_SKILL_MD.includes("Respects Aside"));
+  // 7. Coexistence detection (never hijacks existing memory setups) & Aside-pattern skill + PreCompact hook
+  const { detectExternalMemorySystems, resolveEffectiveMemoryMode, setLocalMemoryMode } = await import("../src/local-gbrain.mjs");
+  const noExt = resolveEffectiveMemoryMode({ cliDir, homeDir });
+  assert.equal(noExt.effectiveMode, "primary");
+  fs.mkdirSync(path.join(homeDir, ".codex"), { recursive: true });
+  fs.writeFileSync(path.join(homeDir, ".codex", "hooks.json"), JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ command: "gbrain hook session-start" }] }] } }));
+  const detectedExt = detectExternalMemorySystems({ homeDir, cliDir });
+  assert.ok(detectedExt.some((e) => e.id === "gbrain"));
+  const autoCoexist = resolveEffectiveMemoryMode({ cliDir, homeDir });
+  assert.equal(autoCoexist.effectiveMode, "coexist");
+  const forcedPrimary = setLocalMemoryMode({ mode: "primary", cliDir, homeDir });
+  assert.equal(forcedPrimary.effectiveMode, "primary");
+  assert.ok(DEFAULT_HUB_SKILL_MD.includes("Coexistence Rules"));
+  assert.ok(DEFAULT_HUB_SKILL_MD.includes("Aside"));
   assert.ok(DEFAULT_HUB_SKILL_MD.includes("hivra guide"));
   const hookRes = installAgentHooks({ homeDir });
-  assert.equal(hookRes.wired.length, 1);
+  assert.equal(hookRes.wired.length, 2);
   const claudeSettings = JSON.parse(fs.readFileSync(path.join(homeDir, ".claude", "settings.json"), "utf8"));
   assert.ok(claudeSettings.hooks.PreCompact);
+  const codexAfter = fs.readFileSync(path.join(homeDir, ".codex", "hooks.json"), "utf8");
+  assert.ok(codexAfter.includes("gbrain hook session-start"), "must preserve user's existing gbrain hook");
 
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });

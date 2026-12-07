@@ -19,6 +19,7 @@ export function loadMemoryEngineConfig(cliDir) {
   const file = memoryEngineConfigPath(cliDir);
   const defaults = {
     localEngine: "local",
+    memoryMode: "auto",
     gbrainMode: "pglite",
     gbrainDir: null,
     managedByHivra: false,
@@ -32,6 +33,7 @@ export function loadMemoryEngineConfig(cliDir) {
       ...defaults,
       ...(parsed && typeof parsed === "object" ? parsed : {}),
       localEngine: parsed?.localEngine === "gbrain" ? "gbrain" : "local",
+      memoryMode: ["auto", "primary", "coexist", "off"].includes(parsed?.memoryMode) ? parsed.memoryMode : "auto",
       gbrainMode: parsed?.gbrainMode === "postgres" ? "postgres" : "pglite",
     };
   } catch {
@@ -399,4 +401,71 @@ export async function setLocalMemoryEngine({
   }
   const cfg = saveMemoryEngineConfig({ localEngine: normalized }, cliDir);
   return { ok: true, config: cfg };
+}
+
+const EXTERNAL_MEMORY_PATTERNS = [
+  { id: "gbrain", label: "Standalone gbrain", pattern: /\bgbrain\b/i },
+  { id: "memtrace", label: "Memtrace", pattern: /\bmemtrace\b/i },
+  { id: "mem0", label: "Mem0", pattern: /\bmem0\b|openmemory/i },
+  { id: "zep", label: "Zep", pattern: /\bzep[_-]?memory\b|\bgraphiti\b/i },
+  { id: "basic-memory", label: "Basic Memory", pattern: /\bbasic[-_]memory\b/i },
+  { id: "mcp-memory", label: "Custom Memory MCP", pattern: /"memory"\s*:\s*\{|mcp-memory|server-memory/i },
+];
+
+export function detectExternalMemorySystems({ homeDir = os.homedir(), cliDir } = {}) {
+  const cfg = loadMemoryEngineConfig(cliDir);
+  const candidates = [
+    { source: "claude-hooks", file: path.join(homeDir, ".claude", "settings.json") },
+    { source: "claude-mcp", file: path.join(homeDir, ".claude.json") },
+    { source: "codex-hooks", file: path.join(homeDir, ".codex", "hooks.json") },
+    { source: "codex-config", file: path.join(homeDir, ".codex", "config.toml") },
+    { source: "cursor-mcp", file: path.join(homeDir, ".cursor", "mcp.json") },
+    { source: "antigravity-mcp", file: path.join(homeDir, ".gemini", "antigravity", "mcp_config.json") },
+  ];
+  const found = new Map();
+  for (const c of candidates) {
+    if (!fs.existsSync(c.file)) continue;
+    let raw = "";
+    try {
+      raw = fs.readFileSync(c.file, "utf8");
+    } catch {
+      continue;
+    }
+    for (const rule of EXTERNAL_MEMORY_PATTERNS) {
+      if (rule.id === "gbrain" && cfg.managedByHivra && cfg.localEngine === "gbrain") continue;
+      if (rule.pattern.test(raw)) {
+        const entry = found.get(rule.id) || { id: rule.id, label: rule.label, sources: [] };
+        if (!entry.sources.includes(c.source)) entry.sources.push(c.source);
+        found.set(rule.id, entry);
+      }
+    }
+  }
+  return Array.from(found.values());
+}
+
+export function resolveEffectiveMemoryMode({ cliDir, homeDir = os.homedir() } = {}) {
+  const cfg = loadMemoryEngineConfig(cliDir);
+  const externalSystems = detectExternalMemorySystems({ homeDir, cliDir });
+  const configuredMode = cfg.memoryMode || "auto";
+  const effectiveMode =
+    configuredMode === "auto"
+      ? externalSystems.length > 0
+        ? "coexist"
+        : "primary"
+      : configuredMode;
+  return {
+    configuredMode,
+    effectiveMode,
+    externalSystems,
+  };
+}
+
+export function setLocalMemoryMode({ mode, cliDir, homeDir = os.homedir() } = {}) {
+  const normalized = String(mode || "").trim().toLowerCase();
+  if (!["auto", "primary", "coexist", "off"].includes(normalized)) {
+    return { ok: false, error: 'Usage: hivra mem mode <auto|primary|coexist|off>' };
+  }
+  const config = saveMemoryEngineConfig({ memoryMode: normalized }, cliDir);
+  const resolved = resolveEffectiveMemoryMode({ cliDir, homeDir });
+  return { ok: true, config, ...resolved };
 }
