@@ -1164,9 +1164,16 @@ async function main() {
       .sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
     const containerSandboxDigest = createHash("sha256").update(JSON.stringify(containerSandboxRows)).digest("hex");
     await db.exec(containerSandbox);
+    const crossSpawnFix = migration("20261207001500_provider_release_admission_2026_12_07_1.sql");
+    const crossSpawnFixRelease = require("../provisioner-releases/2026.12.07.1.json");
+    const crossSpawnFixRows = crossSpawnFixRelease.files.map(({ path, sha256, bytes }) => [path, sha256, bytes,
+      path.endsWith(".sh") || ["hivra-browser-apply", "hivra-guest-ssh-known-hosts", "hivra-network-preflight", "hivra-tg-apply"].includes(path) ? 0o700 : 0o600])
+      .sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
+    const crossSpawnFixDigest = createHash("sha256").update(JSON.stringify(crossSpawnFixRows)).digest("hex");
+    await db.exec(crossSpawnFix);
     const admittedPreparedRuntime = await admissionDefinitions();
     admittedPreparedRuntime.forEach((definition, index) => {
-      for (const [version, digest] of [[guestBootRelease.version, guestBootDigest], [hermesStandbyRelease.version, hermesStandbyDigest], [preparedRuntimeRelease.version, preparedRuntimeDigest], [standbyDescriptionRelease.version, standbyDescriptionDigest], [elapsedPhasesRelease.version, elapsedPhasesDigest], [memoryOvercommitRelease.version, memoryOvercommitDigest], [memoryQaCloneRelease.version, memoryQaCloneDigest], [singleRequestIngressRelease.version, singleRequestIngressDigest], [hermesReconnectRelease.version, hermesReconnectDigest], [stockQgaRelease.version, stockQgaDigest], [perfRuntimeRelease.version, perfRuntimeDigest], [launchSpeedRelease.version, launchSpeedDigest], [harnessCveFixRelease.version, harnessCveFixDigest], [provisionerTurboRelease.version, provisionerTurboDigest], [callbackHeaderRelease.version, callbackHeaderDigest], [catalogPortRangeRelease.version, catalogPortRangeDigest], [authHardeningRelease.version, authHardeningDigest], [auditHardeningRelease.version, auditHardeningDigest], [containerSandboxRelease.version, containerSandboxDigest]]) {
+      for (const [version, digest] of [[guestBootRelease.version, guestBootDigest], [hermesStandbyRelease.version, hermesStandbyDigest], [preparedRuntimeRelease.version, preparedRuntimeDigest], [standbyDescriptionRelease.version, standbyDescriptionDigest], [elapsedPhasesRelease.version, elapsedPhasesDigest], [memoryOvercommitRelease.version, memoryOvercommitDigest], [memoryQaCloneRelease.version, memoryQaCloneDigest], [singleRequestIngressRelease.version, singleRequestIngressDigest], [hermesReconnectRelease.version, hermesReconnectDigest], [stockQgaRelease.version, stockQgaDigest], [perfRuntimeRelease.version, perfRuntimeDigest], [launchSpeedRelease.version, launchSpeedDigest], [harnessCveFixRelease.version, harnessCveFixDigest], [provisionerTurboRelease.version, provisionerTurboDigest], [callbackHeaderRelease.version, callbackHeaderDigest], [catalogPortRangeRelease.version, catalogPortRangeDigest], [authHardeningRelease.version, authHardeningDigest], [auditHardeningRelease.version, auditHardeningDigest], [containerSandboxRelease.version, containerSandboxDigest], [crossSpawnFixRelease.version, crossSpawnFixDigest]]) {
         assert.equal(occurrences(definition, `'${version}'`), 1);
         if (admissionFunctions[index].includes("identity_valid")) {
           assert.equal(occurrences(definition, `'bundleSha256'='${digest}' and p_identity->'bundle'->>'provisionerVersion'='${version}'`), 1);
