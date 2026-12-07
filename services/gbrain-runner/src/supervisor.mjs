@@ -127,9 +127,16 @@ export function createGbrainSupervisor(options = {}) {
 
   let closed = false;
 
-  async function waitForHealth(port, child, deadlineMs) {
+  async function waitForHealth(port, child, deadlineMs, getSpawnErr = () => null) {
     const url = `http://127.0.0.1:${port}/health`;
     while (Date.now() < deadlineMs) {
+      const sErr = getSpawnErr();
+      if (sErr) {
+        throw new RunnerHttpError(
+          `gbrain worker failed to spawn: ${sErr instanceof Error ? sErr.message : String(sErr)}`,
+          503
+        );
+      }
       if (child.exitCode !== null || child.signalCode !== null) {
         throw new RunnerHttpError(
           `gbrain worker exited early (code=${child.exitCode}, signal=${child.signalCode})`,
@@ -177,6 +184,7 @@ export function createGbrainSupervisor(options = {}) {
       GBRAIN_DISABLE_UPDATE_CHECK: "1",
       NO_UPDATE_NOTIFIER: "1",
     };
+    delete childEnv.HIVRA_GBRAIN_RUNNER_SECRET;
     if (databaseUrl) {
       childEnv.GBRAIN_DATABASE_URL = databaseUrl;
     }
@@ -195,6 +203,9 @@ export function createGbrainSupervisor(options = {}) {
       env: childEnv,
       stdio: ["ignore", "pipe", "pipe"],
     });
+    // Drain stdout/stderr pipes so workers never deadlock once the 64 KiB OS pipe buffer fills.
+    child.stdout?.resume();
+    child.stderr?.resume();
 
     let spawnErr = null;
     child.once("error", (err) => {
@@ -210,6 +221,7 @@ export function createGbrainSupervisor(options = {}) {
       lastActivityAt: Date.now(),
       wakeMs: 0,
       sleeping: false,
+      inFlight: 0,
     };
 
     child.once("exit", () => {
@@ -220,7 +232,7 @@ export function createGbrainSupervisor(options = {}) {
     });
 
     try {
-      await waitForHealth(port, child, wakeStart + startupTimeoutMs);
+      await waitForHealth(port, child, wakeStart + startupTimeoutMs, () => spawnErr);
       if (spawnErr) {
         throw spawnErr;
       }
@@ -281,16 +293,22 @@ export function createGbrainSupervisor(options = {}) {
     const payload =
       typeof rpcBody === "string" ? rpcBody : JSON.stringify(rpcBody ?? {});
 
-    const res = await fetch(`http://127.0.0.1:${worker.port}/mcp`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${worker.token}`,
-      },
-      body: payload,
-    });
-
-    worker.lastActivityAt = Date.now();
+    worker.inFlight = (worker.inFlight || 0) + 1;
+    let res;
+    try {
+      res = await fetch(`http://127.0.0.1:${worker.port}/mcp`, {
+        method: "POST",
+        signal: AbortSignal.timeout(60_000),
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${worker.token}`,
+        },
+        body: payload,
+      });
+    } finally {
+      worker.inFlight = Math.max(0, (worker.inFlight || 1) - 1);
+      worker.lastActivityAt = Date.now();
+    }
 
     const contentType = res.headers.get("content-type") || "";
     const text = await res.text();
@@ -344,7 +362,7 @@ export function createGbrainSupervisor(options = {}) {
   const reaperTimer = setInterval(() => {
     const now = Date.now();
     for (const [orgId, worker] of workers.entries()) {
-      if (!worker.sleeping && now - worker.lastActivityAt >= idleTimeoutMs) {
+      if (!worker.sleeping && (worker.inFlight || 0) === 0 && now - worker.lastActivityAt >= idleTimeoutMs) {
         void sleepOrg(orgId).catch(() => {});
       }
     }

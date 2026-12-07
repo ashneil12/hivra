@@ -297,8 +297,8 @@ func (b *Block) WriteInput(data []byte) error {
 
 func (b *Block) Resize(rows, cols uint16) error {
 	b.mu.Lock()
+	defer b.mu.Unlock()
 	h := b.ptyHandle
-	b.mu.Unlock()
 	if h == nil || h.Master == nil {
 		return nil
 	}

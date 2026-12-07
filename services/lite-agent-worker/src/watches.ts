@@ -385,6 +385,15 @@ async function safeWatchFetch(
       redirect: "manual",
       signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
     });
+    const etag = response.headers.get("etag");
+    const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
+    if (response.status === 304) {
+      await response.body?.cancel().catch(() => {});
+      if (!sentEtag) {
+        throw new Error("watch_unsolicited_304");
+      }
+      return { status: 304, etag: etag ?? options.etag ?? null, contentType, text: "", finalUrl: currentUrl };
+    }
     if (response.status >= 300 && response.status < 400) {
       const location = response.headers.get("location");
       await response.body?.cancel().catch(() => {});
@@ -398,15 +407,7 @@ async function safeWatchFetch(
       currentUrl = nextUrl;
       continue;
     }
-    const etag = response.headers.get("etag");
-    const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
-    if (response.status === 304) {
-      await response.body?.cancel().catch(() => {});
-      if (!sentEtag) {
-        throw new Error("watch_unsolicited_304");
-      }
-      return { status: 304, etag: etag ?? options.etag ?? null, contentType, text: "", finalUrl: currentUrl };
-    }
+
     const text = await readBoundedText(response, options.maxBytes ?? MAX_PROBE_BYTES);
     return { status: response.status, etag, contentType, text, finalUrl: currentUrl };
   }

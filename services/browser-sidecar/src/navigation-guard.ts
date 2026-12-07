@@ -52,21 +52,24 @@ function embeddedMappedIpv4(host: string): string | null {
 }
 
 function isLoopbackOrUnspecified(host: string): boolean {
-  if (host === "localhost") return true;
+  if (host === "localhost" || host.endsWith(".localhost")) return true;
   if (host === "127.0.0.1" || host.startsWith("127.")) return true;
-  if (host === "::1") return true;
-  if (host === "0.0.0.0" || host === "::") return true;
+  if (host === "::1" || host === "0:0:0:0:0:0:0:1") return true;
+  if (host === "0.0.0.0" || host === "::" || host === "0:0:0:0:0:0:0:0") return true;
   return false;
 }
 
-// 169.254.0.0/16 — link-local. The cloud metadata IP (169.254.169.254) lives
-// here, and link-local is never a legitimate navigation target.
+// 169.254.0.0/16, fe80::/10 (IPv6 link-local), and fd00:ec2::254 (AWS IPv6 IMDS).
 function isLinkLocal(host: string): boolean {
-  return /^169\.254\./.test(host);
+  if (/^169\.254\./.test(host)) return true;
+  if (/^fe[89ab][0-9a-f]:/i.test(host)) return true;
+  if (host === "fd00:ec2::254") return true;
+  return false;
 }
 
 export function isBlockedNavigationHost(hostname: string): boolean {
-  const lower = stripBrackets(hostname.toLowerCase().trim());
+  let lower = stripBrackets(hostname.toLowerCase().trim());
+  while (lower.endsWith(".")) lower = lower.slice(0, -1);
   if (!lower) return true;
   // Resolve IPv4-mapped IPv6 so the v4 loopback/link-local rules apply to
   // `::ffff:127.0.0.1`, `::ffff:169.254.169.254`, etc.

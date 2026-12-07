@@ -596,7 +596,10 @@ function streamToBox(
       }
     }
   };
-  const drainAfterDisconnect = async () => {
+  let drainPromise: Promise<void> | null = null;
+  const drainAfterDisconnect = (): Promise<void> => {
+    if (drainPromise) return drainPromise;
+    drainPromise = (async () => {
     const stop = setTimeout(() => void reader.cancel().catch(() => undefined), DRAIN_AFTER_DISCONNECT_MS);
     try {
       await reading.catch(() => undefined);
@@ -618,6 +621,8 @@ function streamToBox(
       }
     }
     await finish("client_cancelled");
+    })();
+    return drainPromise;
   };
 
   const toClient = new ReadableStream<Uint8Array>({

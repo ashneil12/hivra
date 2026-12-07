@@ -71,9 +71,12 @@ func main() {
 
 	srv := api.NewServer(mgr, *sockPath, *authToken, cancel)
 	if *tierFlag != "" {
-		if parsed, err := agent.ParsePermissionTier(*tierFlag); err == nil {
-			srv.SetEnforcedTier(parsed)
+		parsed, err := agent.ParsePermissionTier(*tierFlag)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "hivra-sessiond: invalid --tier %q: %v\n", *tierFlag, err)
+			os.Exit(1)
 		}
+		srv.SetEnforcedTier(parsed)
 	}
 
 	// Signal handling
@@ -107,18 +110,17 @@ func main() {
 	// Support systemd socket activation (LISTEN_FDS >= 1 and LISTEN_PID matches our PID)
 	var serveErrCh = make(chan error, 1)
 	listenPID, _ := strconv.Atoi(os.Getenv("LISTEN_PID"))
-	if fdsStr := os.Getenv("LISTEN_FDS"); fdsStr != "" && (listenPID == 0 || listenPID == os.Getpid()) {
-		_ = os.Unsetenv("LISTEN_FDS")
-		_ = os.Unsetenv("LISTEN_PID")
-		if n, err := strconv.Atoi(fdsStr); err == nil && n >= 1 {
-			f := os.NewFile(3, "systemd-socket")
-			if ln, err := net.FileListener(f); err == nil {
-				_ = f.Close()
-				go func() { serveErrCh <- srv.ServeListener(ln) }()
-			} else {
-				fmt.Fprintf(os.Stderr, "hivra-sessiond: socket activation failed: %v\n", err)
-				os.Exit(1)
-			}
+	fdsCount, _ := strconv.Atoi(os.Getenv("LISTEN_FDS"))
+	_ = os.Unsetenv("LISTEN_FDS")
+	_ = os.Unsetenv("LISTEN_PID")
+	if fdsCount >= 1 && (listenPID == 0 || listenPID == os.Getpid()) {
+		f := os.NewFile(3, "systemd-socket")
+		if ln, err := net.FileListener(f); err == nil {
+			_ = f.Close()
+			go func() { serveErrCh <- srv.ServeListener(ln) }()
+		} else {
+			fmt.Fprintf(os.Stderr, "hivra-sessiond: socket activation failed: %v\n", err)
+			os.Exit(1)
 		}
 	} else {
 		go func() { serveErrCh <- srv.ServeUnix() }()
