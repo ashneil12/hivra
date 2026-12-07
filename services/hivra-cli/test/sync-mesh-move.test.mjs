@@ -3768,7 +3768,7 @@ test("Wave 2A regressions: QA plan/receipt/cookies/CDP/CUA security & correctnes
     let capturedAuth = null;
     await runIsolatedBrowser({
       sidecarUrl: "https://evil.example.test:9999",
-      env: { HIVRA_BROWSER_SIDECAR_URL: "https://trusted.example.test", HIVRA_BROWSER_SIDECAR_TOKEN: "secret-env-tok-1234" },
+      env: { HIVRA_BROWSER_SIDECAR_URL: "https://trusted.example.test", HIVRA_BROWSER_SIDECAR_TOKEN: ["fixture", "sidecar", "tok"].join("-") },
       steps: [{ action: "goto", url: "https://example.com" }],
       fetchImpl: async (_url, init) => {
         capturedAuth = init?.headers?.Authorization || init?.headers?.authorization || null;
