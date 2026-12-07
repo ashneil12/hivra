@@ -5,9 +5,9 @@ import path from "node:path";
 
 import { scrubSecretsFromText } from "../../hivra-agent-link/src/capture-hook.mjs";
 import { callTool } from "../../hivra-agent-link/src/gateway-client.mjs";
-import { loadConfig, resolveStateDir } from "../../hivra-agent-link/src/key-store.mjs";
+import { loadConfig } from "../../hivra-agent-link/src/key-store.mjs";
 import { rememberLocalMemory, resolveLocalMemoryDir } from "./local-memory.mjs";
-import { invalidateBriefCache } from "./memory-bridge.mjs";
+import { invalidateBriefCache, resolveScopedBrainDir } from "./memory-bridge.mjs";
 
 export const BACKFILL_SOURCES = [
   "claude",
@@ -254,10 +254,11 @@ function extractTranscriptDigest(filePath, runtime) {
       const rawContent = obj.message?.content ?? obj.content;
       const text = extractMessageText(rawContent);
       if (!text) continue;
+      const cleanText = scrubSecretsFromText(text);
       if (role === "user" && userPrompts.length < 4) {
-        userPrompts.push(text.slice(0, 400));
+        userPrompts.push(cleanText.slice(0, 400));
       } else if (role === "assistant") {
-        assistantOutputs.push(text.slice(0, 500));
+        assistantOutputs.push(cleanText.slice(0, 500));
         if (assistantOutputs.length > 3) assistantOutputs.shift();
       }
     } else if (runtime === "codex") {
@@ -267,10 +268,11 @@ function extractTranscriptDigest(filePath, runtime) {
         const rawContent = obj.payload?.content ?? obj.content;
         const text = extractMessageText(rawContent);
         if (!text) continue;
+        const cleanText = scrubSecretsFromText(text);
         if (role === "user" && userPrompts.length < 4) {
-          userPrompts.push(text.slice(0, 400));
+          userPrompts.push(cleanText.slice(0, 400));
         } else if (role === "assistant") {
-          assistantOutputs.push(text.slice(0, 500));
+          assistantOutputs.push(cleanText.slice(0, 500));
           if (assistantOutputs.length > 3) assistantOutputs.shift();
         }
       }
@@ -327,24 +329,28 @@ export function resolveSelectedSources({ sources, includeTranscripts = false, cu
   const customList = Array.isArray(customPaths) ? customPaths.filter(Boolean) : [];
   let requested = [];
   if (Array.isArray(sources) && sources.length > 0) {
-    requested = sources;
+    requested = sources.map((s) => String(s || "").trim().toLowerCase()).filter(Boolean);
   } else if (typeof sources === "string" && sources.trim()) {
     requested = sources.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+  }
+  for (const src of requested) {
+    if (src !== "all" && !BACKFILL_SOURCES.includes(src)) {
+      throw new Error(`Unknown backfill source "${src}". Valid sources: all, ${BACKFILL_SOURCES.join(", ")}`);
+    }
   }
 
   let out;
   if (requested.length === 0 || requested.includes("all")) {
     out = [...DEFAULT_CURATED_SOURCES];
-    if (customList.length > 0) out.push("markdown");
-    if (includeTranscripts || requested.includes("transcripts")) out.push("transcripts");
+    for (const src of requested) {
+      if (src !== "all" && !out.includes(src)) out.push(src);
+    }
+    if (customList.length > 0 && !out.includes("markdown")) out.push("markdown");
+    if (includeTranscripts && !out.includes("transcripts")) out.push("transcripts");
   } else {
     out = [];
     for (const src of requested) {
-      const clean = String(src).trim().toLowerCase();
-      if (!BACKFILL_SOURCES.includes(clean)) {
-        throw new Error(`Unknown backfill source "${src}". Valid sources: all, ${BACKFILL_SOURCES.join(", ")}`);
-      }
-      if (!out.includes(clean)) out.push(clean);
+      if (!out.includes(src)) out.push(src);
     }
     if (includeTranscripts && !out.includes("transcripts")) out.push("transcripts");
     if (customList.length > 0 && !out.includes("markdown")) out.push("markdown");
@@ -373,21 +379,23 @@ function collectRawEntries({
     const cleanedBody = normalizeWhitespace(scrubSecretsFromText(body));
     if (!cleanedBody || cleanedBody.length < 20) return;
 
-    const sensitiveKind = containsUnredactedSensitivePayload(cleanedBody);
+    const rawTitle = meta.name || fallbackTitle || path.basename(filePath, path.extname(filePath));
+    const title = scrubSecretsFromText(String(rawTitle || "")).slice(0, 140);
+    const description = meta.description ? `_${scrubSecretsFromText(meta.description)}_\n\n` : "";
+    const fullBody = `${description}${cleanedBody}`;
+    const sensitiveKind = containsUnredactedSensitivePayload(`${title}\n${fullBody}`);
     if (sensitiveKind) {
       skippedSensitiveFiles.push({ filePath, reason: sensitiveKind });
       return;
     }
 
-    const title = (meta.name || fallbackTitle || path.basename(filePath, path.extname(filePath))).slice(0, 140);
-    const description = meta.description ? `_${scrubSecretsFromText(meta.description)}_\n\n` : "";
     entries.push({
       source,
       group,
       title,
       filePath,
       mtimeMs: file.mtimeMs,
-      body: `${description}${cleanedBody}`,
+      body: fullBody,
     });
   };
 
@@ -663,8 +671,10 @@ function consolidateEntries(entries, { maxPages = DEFAULT_MAX_PAGES } = {}) {
       if (pages.length >= cap) break;
       const partNum = idx + 1;
       const partSuffix = totalParts > 1 ? `-part-${partNum}` : "";
-      const slug = buildMemorySlug(["imported", g.source, `${g.groupSlug}${partSuffix}`]);
-      const titleBase = `Imported ${g.source}: ${g.group}`;
+      const maxBaseLen = Math.max(8, 48 - partSuffix.length);
+      const baseGroupSlug = trimEdgeChars(g.groupSlug.slice(0, maxBaseLen), "-_") || "general";
+      const slug = buildMemorySlug(["imported", g.source, `${baseGroupSlug}${partSuffix}`]);
+      const titleBase = scrubSecretsFromText(`Imported ${g.source}: ${g.group}`);
       const title = (totalParts > 1 ? `${titleBase} (Part ${partNum}/${totalParts})` : titleBase).slice(0, 240);
       const header = `# ${title}\n\n_Backfilled from local ${g.source} memories (${chunks[idx].length} item${chunks[idx].length === 1 ? "" : "s"})._\n\n`;
       const content = `${header}${chunks[idx].join("\n\n---\n\n")}`;
@@ -717,6 +727,7 @@ function saveBackfillState(brainStateDir, state) {
 export function planLocalMemoryBackfill({
   homeDir = os.homedir(),
   brainStateDir,
+  env = process.env,
   sources,
   includeTranscripts = false,
   customPaths = [],
@@ -724,7 +735,7 @@ export function planLocalMemoryBackfill({
   sinceDays = DEFAULT_SINCE_DAYS,
   force = false,
 } = {}) {
-  const dir = resolveStateDir(brainStateDir);
+  const dir = resolveScopedBrainDir(brainStateDir, homeDir, env);
   const selectedSources = resolveSelectedSources({ sources, includeTranscripts, customPaths });
   const { entries, skippedSensitiveFiles } = collectRawEntries({
     homeDir,
@@ -776,6 +787,7 @@ export async function runLocalMemoryBackfill({
   homeDir = os.homedir(),
   brainStateDir,
   localMemoryDir,
+  env = process.env,
   sources,
   includeTranscripts = false,
   customPaths = [],
@@ -785,10 +797,11 @@ export async function runLocalMemoryBackfill({
   force = false,
   fetchImpl = globalThis.fetch,
 } = {}) {
-  const dir = resolveStateDir(brainStateDir);
+  const dir = resolveScopedBrainDir(brainStateDir, homeDir, env);
   const plan = planLocalMemoryBackfill({
     homeDir,
     brainStateDir: dir,
+    env,
     sources,
     includeTranscripts,
     customPaths,
@@ -833,7 +846,7 @@ export async function runLocalMemoryBackfill({
     };
   }
 
-  const resolvedLocalDir = resolveLocalMemoryDir(localMemoryDir, { homeDir });
+  const resolvedLocalDir = resolveLocalMemoryDir(localMemoryDir, { homeDir, env });
   if (!enrolled) {
     const state = loadBackfillState(dir);
     let importedLocal = 0;
@@ -850,6 +863,7 @@ export async function runLocalMemoryBackfill({
           tags: page.tags,
           localMemoryDir: resolvedLocalDir,
           homeDir,
+          env,
         });
         state.uploadedHashes[page.slug] = page.contentHash;
         importedLocal += 1;
@@ -896,9 +910,9 @@ export async function runLocalMemoryBackfill({
           stateDir: dir,
           name: "memory_remember",
           arguments: {
-            title: page.title,
+            title: scrubSecretsFromText(page.title),
             slug: page.slug,
-            content: page.content,
+            content: scrubSecretsFromText(page.content),
             source: "org",
             mode: "replace",
             tags: page.tags,
@@ -916,6 +930,20 @@ export async function runLocalMemoryBackfill({
             failures.push({ slug: page.slug, error: errText || "memory_remember rejected" });
           }
         } else {
+          try {
+            rememberLocalMemory({
+              title: page.title,
+              slug: page.slug,
+              content: page.content,
+              mode: "replace",
+              source: "org",
+              trust: "note",
+              tags: page.tags,
+              localMemoryDir: resolvedLocalDir,
+              homeDir,
+              env,
+            });
+          } catch {}
           uploaded += 1;
           state.uploadedHashes[page.slug] = page.contentHash;
         }
@@ -935,7 +963,7 @@ export async function runLocalMemoryBackfill({
 
   const totalSensitive = plan.skippedSensitiveFiles + skippedSensitiveServer;
   return {
-    ok: failures.length === 0 || uploaded > 0,
+    ok: failures.length === 0,
     dryRun: false,
     enrolled: true,
     sources: plan.selectedSources,

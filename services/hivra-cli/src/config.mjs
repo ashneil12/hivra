@@ -1,10 +1,12 @@
 import { generateKeyPairSync, randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
 export function resolveCliDir(overrideDir) {
-  const configured = overrideDir || process.env.HIVRA_CLI_DIR;
+  const candidate = typeof overrideDir === "string" && overrideDir.trim() ? overrideDir.trim() : "";
+  const envCandidate = typeof process.env.HIVRA_CLI_DIR === "string" && process.env.HIVRA_CLI_DIR.trim() ? process.env.HIVRA_CLI_DIR.trim() : "";
+  const configured = candidate || envCandidate;
   return configured ? path.resolve(configured) : path.join(os.homedir(), ".hivra");
 }
 
@@ -20,16 +22,25 @@ function readJsonSafe(filePath) {
 function writeJsonSecure(filePath, data) {
   const dir = path.dirname(filePath);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const tmp = `${filePath}.tmp.${process.pid}.${Date.now()}`;
-  writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`, { mode: 0o600 });
-  chmodSync(tmp, 0o600);
-  renameSync(tmp, filePath);
-  chmodSync(filePath, 0o600);
+  const tmp = `${filePath}.tmp.${process.pid}.${Date.now()}.${randomBytes(3).toString("hex")}`;
+  try {
+    writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`, { mode: 0o600 });
+    try { chmodSync(tmp, 0o600); } catch {}
+    renameSync(tmp, filePath);
+    try { chmodSync(filePath, 0o600); } catch {}
+  } catch (err) {
+    try { rmSync(tmp, { force: true }); } catch {}
+    throw err;
+  }
 }
 
 export function loadCliConfig(cliDir) {
   const filePath = path.join(resolveCliDir(cliDir), "cli.json");
-  return readJsonSafe(filePath) || { url: null, token: null, email: null };
+  const parsed = readJsonSafe(filePath);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { url: null, token: null, email: null };
+  }
+  return parsed;
 }
 
 export function stripTrailingSlashes(value) {
@@ -44,7 +55,7 @@ export function stripTrailingSlashes(value) {
 export function saveCliConfig(config, cliDir) {
   const filePath = path.join(resolveCliDir(cliDir), "cli.json");
   const normalized = {
-    url: typeof config.url === "string" ? stripTrailingSlashes(config.url) : null,
+    url: typeof config.url === "string" && stripTrailingSlashes(config.url) ? stripTrailingSlashes(config.url) : null,
     token: typeof config.token === "string" && config.token.trim() ? config.token.trim() : null,
     email: typeof config.email === "string" && config.email.trim() ? config.email.trim().toLowerCase() : null,
     updatedAt: new Date().toISOString(),

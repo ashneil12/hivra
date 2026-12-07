@@ -425,7 +425,9 @@ function removeOpencodeMcpConfig(configPath, { dryRun = false } = {}) {
   const raw = fs.readFileSync(configPath, "utf8").trim();
   if (!raw) return { configPath, removed: false };
   const parsed = JSON.parse(raw);
-  if (!parsed?.mcp || !Object.prototype.hasOwnProperty.call(parsed.mcp, "hivra")) {
+  const hasHivra = parsed?.mcp && Object.prototype.hasOwnProperty.call(parsed.mcp, "hivra");
+  const hasLegacy = parsed?.mcp && Object.prototype.hasOwnProperty.call(parsed.mcp, "hivra-stack");
+  if (!hasHivra && !hasLegacy) {
     return { configPath, removed: false };
   }
   delete parsed.mcp.hivra;
@@ -449,14 +451,46 @@ function formatCodexTomlBlock(serverEntry) {
   ].join("\n");
 }
 
+function parseTomlHeaderName(line) {
+  const trimmed = String(line || "").trim();
+  if (!trimmed.startsWith("[")) return null;
+  const isArray = trimmed.startsWith("[[");
+  const openLen = isArray ? 2 : 1;
+  let inQuote = null;
+  let escaped = false;
+  for (let i = openLen; i < trimmed.length; i += 1) {
+    const ch = trimmed[i];
+    if (inQuote) {
+      if (escaped) { escaped = false; continue; }
+      if (ch === "\\" && inQuote === "\"") { escaped = true; continue; }
+      if (ch === inQuote) inQuote = null;
+      continue;
+    }
+    if (ch === "\"" || ch === "'") { inQuote = ch; continue; }
+    if (ch === "]") {
+      if (isArray) {
+        if (trimmed[i + 1] !== "]") return null;
+        const rest = trimmed.slice(i + 2).trim();
+        if (rest && !rest.startsWith("#")) return null;
+        return trimmed.slice(2, i).trim();
+      }
+      const rest = trimmed.slice(i + 1).trim();
+      if (rest && !rest.startsWith("#")) return null;
+      return trimmed.slice(1, i).trim();
+    }
+  }
+  return null;
+}
+
 function stripTomlSection(text, sectionHeader) {
+  const targetName = sectionHeader.replace(/^\[+/, "").replace(/\]+$/, "").trim();
   const lines = text.split(/\r?\n/);
   const kept = [];
   let skipping = false;
   for (const line of lines) {
-    const trimmed = line.trim();
-    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
-      skipping = trimmed === sectionHeader;
+    const headerName = parseTomlHeaderName(line);
+    if (headerName !== null) {
+      skipping = headerName === targetName || headerName.startsWith(`${targetName}.`);
     }
     if (!skipping) kept.push(line);
   }
@@ -481,10 +515,14 @@ function upsertCodexTomlConfig(configPath, serverEntry, { dryRun = false } = {})
 function removeCodexTomlConfig(configPath, { dryRun = false } = {}) {
   if (!fs.existsSync(configPath)) return { configPath, removed: false };
   const existing = fs.readFileSync(configPath, "utf8");
-  if (!/^\[mcp_servers\.hivra\]\s*$/m.test(existing)) {
+  const hasTarget = existing.split(/\r?\n/).some((line) => {
+    const h = parseTomlHeaderName(line);
+    return h === "mcp_servers.hivra" || h === "mcp_servers.hivra-stack" || (h && (h.startsWith("mcp_servers.hivra.") || h.startsWith("mcp_servers.hivra-stack.")));
+  });
+  if (!hasTarget) {
     return { configPath, removed: false };
   }
-  const stripped = stripTomlSection(existing, "[mcp_servers.hivra]");
+  const stripped = stripTomlSection(stripTomlSection(existing, "[mcp_servers.hivra]"), "[mcp_servers.hivra-stack]");
   if (!dryRun) {
     fs.writeFileSync(configPath, stripped ? `${stripped}\n` : "", "utf8");
   }
@@ -629,21 +667,23 @@ function findCodexBin(env = process.env, homeDir = os.homedir()) {
     "/opt/homebrew/bin",
     "/usr/local/bin",
   ];
+  const names = process.platform === "win32" ? ["codex.exe", "codex.cmd", "codex"] : ["codex"];
   for (const dir of pathDirs) {
-    const candidate = path.join(dir, "codex");
-    try {
-      fs.accessSync(candidate, fs.constants.X_OK);
-      return candidate;
-    } catch {
+    for (const n of names) {
+      const candidate = path.join(dir, n);
+      try {
+        const st = fs.statSync(candidate);
+        if (!st.isFile()) continue;
+        if (process.platform !== "win32") fs.accessSync(candidate, fs.constants.X_OK);
+        return candidate;
+      } catch {}
     }
   }
   return null;
 }
 
 function matchTomlSectionHeader(line) {
-  const trimmed = line.trim();
-  const m = trimmed.match(/^\[([^\[\]]+)\](?:\s*(?:#.*)?)?$/);
-  return m ? m[1].trim() : null;
+  return parseTomlHeaderName(line);
 }
 
 function ensureCodexHooksFeatureInToml(tomlText) {
@@ -710,11 +750,12 @@ function stripHivraCodexHookTrustSections(tomlText, hooksPath, extraKeys = []) {
           matchesKey = true;
         }
       }
-      if (skipNextSection || matchesKey) {
+      if ((skipNextSection && section.startsWith("hooks.state.")) || matchesKey) {
         skipNextSection = false;
         skippingManagedSection = true;
         continue;
       }
+      skipNextSection = false;
       skippingManagedSection = false;
     }
     if (skippingManagedSection) continue;
@@ -914,13 +955,24 @@ export function installAgentHooks({ homeDir = os.homedir(), dryRun = false, env 
   return { wired, skipped };
 }
 
+function isAnyHivraHookCmd(cmd) {
+  if (typeof cmd !== "string") return false;
+  const trimmed = cmd.trim();
+  return (
+    trimmed.startsWith("hivra hook ") ||
+    trimmed.includes("/hivra hook ") ||
+    trimmed === "hivra agent context --compact" ||
+    trimmed.endsWith("/hivra agent context --compact")
+  );
+}
+
 function isHivraHookEntry(entry) {
   if (!entry || typeof entry !== "object") return false;
-  if (typeof entry.command === "string" && entry.command.trim().startsWith("hivra hook ")) {
+  if (isAnyHivraHookCmd(entry.command)) {
     return true;
   }
   if (Array.isArray(entry.hooks) && entry.hooks.length > 0) {
-    return entry.hooks.every((h) => h && typeof h.command === "string" && h.command.trim().startsWith("hivra hook "));
+    return entry.hooks.every((h) => h && isAnyHivraHookCmd(h.command));
   }
   return false;
 }
@@ -957,7 +1009,7 @@ function removeHookEvents(filePath, { dryRun = false } = {}) {
       }
       if (entry && typeof entry === "object" && Array.isArray(entry.hooks)) {
         const filteredSub = entry.hooks.filter(
-          (h) => !(h && typeof h.command === "string" && h.command.trim().startsWith("hivra hook ")),
+          (h) => !(h && isAnyHivraHookCmd(h.command)),
         );
         if (filteredSub.length !== entry.hooks.length) {
           removed += entry.hooks.length - filteredSub.length;
@@ -1211,33 +1263,45 @@ export function uninstallHivraForAgents({
     ? detected.filter((a) => requestedIds.has(a.id))
     : detected;
 
+  const isFullUninstall = !requestedIds || requestedIds.has("all");
+  const universalSkillPath = path.resolve(homeDir, ".agents", "skills", "hivra-hub", "SKILL.md");
   const removed = [];
+  const errors = [];
   for (const agent of targets) {
-    let res = { configPath: agent.configPath, removed: false };
-    if (agent.format === "toml-codex") {
-      res = removeCodexTomlConfig(agent.configPath, { dryRun });
-    } else if (agent.format === "json-opencode-mcp") {
-      res = removeOpencodeMcpConfig(agent.configPath, { dryRun });
-    } else if (agent.format === "skill-only") {
-      if (agent.detected && fs.existsSync(agent.configPath)) {
-        if (!dryRun) fs.rmSync(agent.configPath, { force: true });
-        res = { configPath: agent.configPath, removed: true };
+    try {
+      let res = { configPath: agent.configPath, removed: false };
+      if (agent.format === "toml-codex") {
+        res = removeCodexTomlConfig(agent.configPath, { dryRun });
+      } else if (agent.format === "json-opencode-mcp") {
+        res = removeOpencodeMcpConfig(agent.configPath, { dryRun });
+      } else if (agent.format === "skill-only") {
+        const isSharedUniversal = path.resolve(agent.configPath) === universalSkillPath;
+        if (agent.detected && fs.existsSync(agent.configPath) && (!isSharedUniversal || isFullUninstall)) {
+          if (!dryRun) fs.rmSync(agent.configPath, { force: true });
+          res = { configPath: agent.configPath, removed: true };
+        }
+      } else {
+        res = removeJsonMcpConfig(agent.configPath, { dryRun });
       }
-    } else {
-      res = removeJsonMcpConfig(agent.configPath, { dryRun });
-    }
-    if (res.removed) {
-      removed.push({ id: agent.id, name: agent.name, configPath: agent.configPath });
+      if (res.removed) {
+        removed.push({ id: agent.id, name: agent.name, configPath: agent.configPath });
+      }
+    } catch (err) {
+      errors.push({ id: agent.id, configPath: agent.configPath, error: err instanceof Error ? err.message : String(err) });
     }
   }
 
   if (customConfigPath) {
     const resolvedCustom = path.resolve(customConfigPath);
-    const res = removeJsonMcpConfig(resolvedCustom, { dryRun });
-    if (res.removed) {
-      removed.push({ id: "custom", name: "Custom MCP config", configPath: resolvedCustom });
+    try {
+      const res = removeJsonMcpConfig(resolvedCustom, { dryRun });
+      if (res.removed) {
+        removed.push({ id: "custom", name: "Custom MCP config", configPath: resolvedCustom });
+      }
+    } catch (err) {
+      errors.push({ id: "custom", configPath: resolvedCustom, error: err instanceof Error ? err.message : String(err) });
     }
   }
 
-  return { ok: true, dryRun, removed };
+  return { ok: errors.length === 0, dryRun, removed, ...(errors.length > 0 ? { errors } : {}) };
 }

@@ -555,7 +555,13 @@ export const MCP_TOOLS = [
     name: "hivra_guide",
     description:
       "Get a live, plain-English overview of everything connected in Hivra right now: Hub sign-in, active permission tier, connected coding agents, persistent local terminals, attention inbox, and which tool to use for each task.",
-    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    inputSchema: {
+      type: "object",
+      properties: {
+        cwd: { type: "string", description: "Optional repository directory for active checkpoint status." },
+      },
+      additionalProperties: false,
+    },
   },
   {
     name: "hivra_session_list",
@@ -1144,7 +1150,65 @@ export async function callHubTool(
   const client = new HubClient({ cliDir, fetchImpl });
   const bridgeOpts = { homeDir, env };
 
+  const isMutatingOrExecTool = (toolName, toolArgs) => {
+    const alwaysMutating = new Set([
+      "hivra_pair_lan_host",
+      "hivra_exec_on_host",
+      "hivra_write_host_file",
+      "hivra_start_host_job",
+      "hivra_launch_computer",
+      "hivra_computer_lifecycle",
+      "hivra_exec_on_computer",
+      "hivra_update_host_policy",
+      "hivra_bootstrap_host",
+      "hivra_connect_hetzner",
+      "hivra_move_cloud",
+      "hivra_move_local",
+      "hivra_qa_run",
+      "hivra_cua_action",
+      "hivra_cua_run",
+      "hivra_memory_remember",
+      "hivra_memory_sync_cloud",
+      "hivra_memory_backfill",
+    ]);
+    if (alwaysMutating.has(toolName)) return true;
+    const act = String(toolArgs?.action || "").trim().toLowerCase();
+    if (toolName === "hivra_host_jobs") return act === "kill";
+    if (toolName === "hivra_list_cli_keys") return Boolean(typeof toolArgs?.revokeId === "string" && toolArgs.revokeId.trim());
+    if (toolName === "hivra_manage_custom_services") return !["list", "probe", ""].includes(act);
+    if (toolName === "hivra_manage_project_sync") return !["list", "status", ""].includes(act);
+    if (toolName === "hivra_manage_preview_links") return !["list", "tailnet_status", ""].includes(act);
+    if (toolName === "hivra_manage_fleet_secrets") return act === "delete" || act === "set";
+    if (toolName === "hivra_dispatch_fleet_task") return !["list_services", "check_service"].includes(act);
+    if (toolName === "hivra_memory_gbrain") return ["install", "enable", "disable", "sync"].includes(act);
+    if (toolName === "hivra_qa_cookies") return act === "import" || act === "clear";
+    if (toolName === "hivra_peer_ask") return Boolean(toolArgs?.wake);
+    return false;
+  };
+
   try {
+    if (isMutatingOrExecTool(name, args)) {
+      const policyTier = sessionBridge.readAgentPolicy(bridgeOpts)?.tier || "workspace-coop";
+      if (policyTier === "observe") {
+        return toolResult(
+          {
+            error: `Permission denied: machine is set to read-only ("observe") mode, so "${name}" is blocked. Upgrade with: hivra setup --tier workspace-coop`,
+            code: "permission_denied",
+            tier: policyTier,
+          },
+          true,
+        );
+      }
+    }
+    if (typeof name === "string" && name.startsWith("hivra_peer_") && !isFeatureEnabled("agent-mesh", cliDir)) {
+      return toolResult(
+        {
+          error: "Hivra Agent Mesh is disabled. Re-enable with `hivra features enable agent-mesh`.",
+          disabled: "agent-mesh",
+        },
+        true,
+      );
+    }
     switch (name) {
       case "hivra_status": {
         const cfg = loadCliConfig(cliDir);
@@ -1326,27 +1390,30 @@ export async function callHubTool(
       }
 
       case "hivra_write_host_file": {
+        if (typeof args?.content !== "string" && typeof args?.contentBase64 !== "string") {
+          return toolResult({ error: "Provide either content (string) or contentBase64 (string)." }, true);
+        }
         const b64 = typeof args?.contentBase64 === "string"
           ? args.contentBase64
-          : Buffer.from(String(args?.content ?? ""), "utf8").toString("base64");
+          : Buffer.from(args.content, "utf8").toString("base64");
         const res = await client.writeHostFile(String(args?.host || ""), String(args?.path || ""), b64);
         return toolResult(res, res.command?.status === "failed");
       }
 
       case "hivra_start_host_job": {
-        const env = {};
+        const jobEnv = {};
         if (Array.isArray(args?.envVarNames)) {
           for (const rawName of args.envVarNames) {
-            const name = String(rawName || "").trim();
-            if (/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(name) && process.env[name] !== undefined) {
-              env[name] = process.env[name];
+            const varName = String(rawName || "").trim();
+            if (/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(varName) && env?.[varName] !== undefined) {
+              jobEnv[varName] = env[varName];
             }
           }
         }
         const res = await client.startHostJob(String(args?.host || ""), {
           command: String(args?.command || ""),
           cwd: typeof args?.cwd === "string" ? args.cwd : undefined,
-          env,
+          env: jobEnv,
           secretsEnv: typeof args?.secretsEnv === "string" ? args.secretsEnv : undefined,
           projectSlug: typeof args?.projectSlug === "string" ? args.projectSlug : undefined,
         });
@@ -1361,13 +1428,17 @@ export async function callHubTool(
           return toolResult(res, res.command?.status === "failed");
         }
         if (action === "logs") {
-          const res = await client.getHostJobLogs(host, String(args?.jobId || ""), {
+          const jobId = String(args?.jobId || "").trim();
+          if (!jobId) return toolResult({ error: "jobId is required for action=logs." }, true);
+          const res = await client.getHostJobLogs(host, jobId, {
             tailLines: typeof args?.tailLines === "number" ? args.tailLines : 200,
           });
           return toolResult(res, res.command?.status === "failed");
         }
         if (action === "kill") {
-          const res = await client.killHostJob(host, String(args?.jobId || ""));
+          const jobId = String(args?.jobId || "").trim();
+          if (!jobId) return toolResult({ error: "jobId is required for action=kill." }, true);
+          const res = await client.killHostJob(host, jobId);
           return toolResult(res, res.command?.status === "failed");
         }
         return toolResult({ error: "Action must be list, logs, or kill." }, true);
@@ -1531,15 +1602,23 @@ export async function callHubTool(
             const host = await client.resolveHostId(String(args?.host || ""));
             target = { hostId: host.id };
           }
+          const targetPort = Number(args?.targetPort);
+          if (!Number.isInteger(targetPort) || targetPort < 1 || targetPort > 65535) {
+            return toolResult({ error: "targetPort must be an integer between 1 and 65535." }, true);
+          }
           return toolResult(await client.createFleetPreview({
             ...target,
             label: String(args?.label || args?.slug || "Preview"),
             slug: String(args?.slug || ""),
-            targetPort: Number(args?.targetPort),
+            targetPort,
             accessMode: String(args?.accessMode || "owner-only"),
           }));
         }
-        if (action === "delete") return toolResult(await client.deleteFleetPreview(String(args?.previewId || "")));
+        if (action === "delete") {
+          const previewId = String(args?.previewId || "").trim();
+          if (!previewId) return toolResult({ error: "previewId is required for action=delete." }, true);
+          return toolResult(await client.deleteFleetPreview(previewId));
+        }
         return toolResult({ error: `Unsupported preview action: ${action}` }, true);
       }
 
@@ -1567,15 +1646,27 @@ export async function callHubTool(
       case "hivra_manage_fleet_secrets": {
         const action = String(args?.action || "list");
         if (action === "list") return toolResult({ secrets: await client.listFleetSecrets() });
-        if (action === "delete") return toolResult(await client.deleteFleetSecret(String(args?.secretId || "")));
+        if (action === "delete") {
+          const secretId = String(args?.secretId || "").trim();
+          if (!secretId) return toolResult({ error: "secretId is required for action=delete." }, true);
+          return toolResult(await client.deleteFleetSecret(secretId));
+        }
         return toolResult({ error: `Unsupported secret action: ${action}` }, true);
       }
 
       case "hivra_dispatch_fleet_task": {
         const action = String(args?.action || "dispatch");
         if (action === "list_services") return toolResult({ services: await client.listFleetServices() });
-        if (action === "check_service") return toolResult(await client.checkFleetServiceHealth(String(args?.serviceId || "")));
-        if (action === "delete_service") return toolResult(await client.deleteFleetService(String(args?.serviceId || "")));
+        if (action === "check_service") {
+          const serviceId = String(args?.serviceId || "").trim();
+          if (!serviceId) return toolResult({ error: "serviceId is required for action=check_service." }, true);
+          return toolResult(await client.checkFleetServiceHealth(serviceId));
+        }
+        if (action === "delete_service") {
+          const serviceId = String(args?.serviceId || "").trim();
+          if (!serviceId) return toolResult({ error: "serviceId is required for action=delete_service." }, true);
+          return toolResult(await client.deleteFleetService(serviceId));
+        }
         if (action === "pin_service") {
           const host = await client.resolveHostId(String(args?.host || ""));
           return toolResult(await client.createFleetService({
@@ -1587,6 +1678,9 @@ export async function callHubTool(
             ...(typeof args?.shareUri === "string" && args.shareUri.trim() ? { shareUri: args.shareUri.trim() } : {}),
             ...(typeof args?.mountPoint === "string" && args.mountPoint.trim() ? { mountPoint: args.mountPoint.trim() } : {}),
           }));
+        }
+        if (action !== "dispatch") {
+          return toolResult({ error: `Unsupported fleet task action: ${action}` }, true);
         }
         return toolResult(await client.dispatchFleetWorkload({
           command: String(args?.command || ""),
@@ -1605,7 +1699,7 @@ export async function callHubTool(
         if (!/^[A-Z_][A-Z0-9_]*$/.test(envVar)) {
           return toolResult({ error: "tokenEnvVar must be a valid uppercase environment variable name." }, true);
         }
-        const apiToken = process.env[envVar]?.trim();
+        const apiToken = env?.[envVar]?.trim();
         if (!apiToken) {
           return toolResult({ error: `Environment variable ${envVar} is not set.` }, true);
         }
@@ -2142,7 +2236,7 @@ export async function callHubTool(
         return toolResult(res, !res.ok);
       }
       case "hivra_peer_list": {
-        const socketPath = resolveMeshSocketPath();
+        const socketPath = resolveMeshSocketPath({ homeDir, env });
         await ensureMeshDaemon({ socketPath });
         const { peers, offlineAliases } = await listPeersWithMeta({
           socketPath,
@@ -2160,7 +2254,7 @@ export async function callHubTool(
         });
       }
       case "hivra_peer_send": {
-        const socketPath = resolveMeshSocketPath();
+        const socketPath = resolveMeshSocketPath({ homeDir, env });
         await ensureMeshDaemon({ socketPath });
         try {
           const senderPeerId = mcpSession?.peerId || deriveLocalPeerId({ cwd: typeof args?.cwd === "string" ? args.cwd : process.cwd() });
@@ -2198,7 +2292,7 @@ export async function callHubTool(
         }
       }
       case "hivra_peer_ask": {
-        const socketPath = resolveMeshSocketPath();
+        const socketPath = resolveMeshSocketPath({ homeDir, env });
         await ensureMeshDaemon({ socketPath });
         try {
           const askCwd = typeof args?.cwd === "string" ? args.cwd : process.cwd();
@@ -2232,12 +2326,11 @@ export async function callHubTool(
         const agentArg = typeof args?.agent === "string" && args.agent.trim() ? args.agent.trim() : "custom";
         const label = typeof args?.label === "string" && args.label.trim() ? args.label.trim() : undefined;
         const alias = typeof args?.alias === "string" && args.alias.trim() ? args.alias.trim() : undefined;
-        const cfg = loadCliConfig();
+        const cfg = loadCliConfig(cliDir);
         let enrollment = null;
         if (cfg?.token && cfg?.url) {
           try {
-            const hub = new HubClient({ baseUrl: cfg.url, token: cfg.token });
-            enrollment = await hub.autoEnrollSharedMemory({
+            enrollment = await client.autoEnrollSharedMemory({
               label: label || `${agentArg} (via Hivra invite)`,
               clientKind: "custom_app",
               acceptConsent: Boolean(args?.accept_memory_consent),
@@ -2256,7 +2349,7 @@ export async function callHubTool(
         return toolResult(pack);
       }
       case "hivra_peer_inbox": {
-        const socketPath = resolveMeshSocketPath();
+        const socketPath = resolveMeshSocketPath({ homeDir, env });
         await ensureMeshDaemon({ socketPath });
         const markRead = args?.mark_read !== false;
         const includeRead = Boolean(args?.include_read);
@@ -2303,7 +2396,7 @@ export async function callHubTool(
         });
       }
       case "hivra_peer_reply": {
-        const socketPath = resolveMeshSocketPath();
+        const socketPath = resolveMeshSocketPath({ homeDir, env });
         await ensureMeshDaemon({ socketPath });
         const res = await replyToPeerMessage(
           {
@@ -2321,7 +2414,7 @@ export async function callHubTool(
         return toolResult(res);
       }
       case "hivra_peer_receipt": {
-        const socketPath = resolveMeshSocketPath();
+        const socketPath = resolveMeshSocketPath({ homeDir, env });
         await ensureMeshDaemon({ socketPath });
         const messageId = String(args?.message_id || "");
         const res =
@@ -2331,7 +2424,7 @@ export async function callHubTool(
         return toolResult(res);
       }
       case "hivra_peer_checkin": {
-        const socketPath = resolveMeshSocketPath();
+        const socketPath = resolveMeshSocketPath({ homeDir, env });
         await ensureMeshDaemon({ socketPath });
         const cwdResolved = path.resolve(typeof args?.cwd === "string" && args.cwd.trim() ? args.cwd : process.cwd());
         const runtime =
@@ -2381,13 +2474,13 @@ export async function callHubTool(
         });
       }
       case "hivra_peer_thread": {
-        const socketPath = resolveMeshSocketPath();
+        const socketPath = resolveMeshSocketPath({ homeDir, env });
         await ensureMeshDaemon({ socketPath });
         const res = await getPeerThread(String(args?.thread_id || ""), { socketPath });
         return toolResult(res);
       }
       case "hivra_peer_share": {
-        const socketPath = resolveMeshSocketPath();
+        const socketPath = resolveMeshSocketPath({ homeDir, env });
         await ensureMeshDaemon({ socketPath });
         const cwdResolved = path.resolve(typeof args?.cwd === "string" && args.cwd.trim() ? args.cwd : process.cwd());
         const fromPeerId = mcpSession?.peerId || deriveLocalPeerId({ cwd: cwdResolved });
@@ -2427,13 +2520,13 @@ export async function callHubTool(
         return toolResult(shared);
       }
       case "hivra_peer_fetch_artifact": {
-        const socketPath = resolveMeshSocketPath();
+        const socketPath = resolveMeshSocketPath({ homeDir, env });
         await ensureMeshDaemon({ socketPath });
         const res = await fetchPeerArtifact(String(args?.artifact_id || ""), { socketPath });
         return toolResult(res);
       }
       case "hivra_peer_alias": {
-        const socketPath = resolveMeshSocketPath();
+        const socketPath = resolveMeshSocketPath({ homeDir, env });
         await ensureMeshDaemon({ socketPath });
         const action = String(args?.action || "list");
         if (action === "list") {
@@ -2465,7 +2558,7 @@ export async function callHubTool(
         return toolResult({ error: "Invalid action (expected list, set, or remove)" }, true);
       }
       case "hivra_peer_wakes": {
-        const socketPath = resolveMeshSocketPath();
+        const socketPath = resolveMeshSocketPath({ homeDir, env });
         await ensureMeshDaemon({ socketPath });
         const action = String(args?.action || "list");
         if (action === "list") {
@@ -2495,7 +2588,7 @@ export async function callHubTool(
         return toolResult({ error: `Unsupported hivra_peer_wakes action: ${action}` }, true);
       }
       case "hivra_peer_channel": {
-        const socketPath = resolveMeshSocketPath();
+        const socketPath = resolveMeshSocketPath({ homeDir, env });
         await ensureMeshDaemon({ socketPath });
         const action = String(args?.action || "list");
         const cwdResolved = path.resolve(typeof args?.cwd === "string" && args.cwd.trim() ? args.cwd : process.cwd());
@@ -2791,8 +2884,11 @@ export async function handleMcpMessage(msg, deps = {}) {
 
   if (msg.method === "tools/call") {
     const toolName = msg.params?.name;
-    const toolArgs = msg.params?.arguments ?? {};
-    const result = await callHubTool(toolName, toolArgs, deps);
+    const rawArgs = msg.params?.arguments;
+    if (typeof toolName !== "string" || !toolName.trim() || (rawArgs !== undefined && (typeof rawArgs !== "object" || rawArgs === null || Array.isArray(rawArgs)))) {
+      return isNotification ? null : { jsonrpc: "2.0", id: msg.id, error: { code: -32602, message: "Invalid params: name must be a string and arguments must be an object." } };
+    }
+    const result = await callHubTool(toolName, rawArgs ?? {}, deps);
     return isNotification ? null : { jsonrpc: "2.0", id: msg.id, result };
   }
 
@@ -2806,6 +2902,8 @@ export async function handleMcpMessage(msg, deps = {}) {
 
 export function startMcpStdio({
   cliDir,
+  homeDir,
+  env = process.env,
   input = process.stdin,
   output = process.stdout,
   fetchImpl = globalThis.fetch,
@@ -2825,7 +2923,7 @@ export function startMcpStdio({
 
   const pushPresence = (stateOverride) => {
     if (!autoPresence || !mcpSession.peerId) return;
-    const socketPath = resolveMeshSocketPath();
+    const socketPath = resolveMeshSocketPath({ homeDir, env });
     Promise.resolve()
       .then(() =>
         reportPresence(
@@ -2855,9 +2953,16 @@ export function startMcpStdio({
     }
   };
 
-  const deps = { cliDir, fetchImpl, discoverImpl, mcpSession };
+  const deps = { cliDir, homeDir, env, fetchImpl, discoverImpl, mcpSession };
   const rl = readline.createInterface({ input, crlfDelay: Infinity, terminal: false });
   const inFlight = new Set();
+  const safeWrite = (payload) => {
+    if (output.destroyed || output.writableEnded) return;
+    try { output.write(`${JSON.stringify(payload)}\n`); } catch {}
+  };
+  if (typeof output.on === "function") {
+    output.on("error", () => { try { rl.close(); } catch {} });
+  }
   rl.on("close", () => {
     if (heartbeatTimer) {
       clearInterval(heartbeatTimer);
@@ -2875,26 +2980,30 @@ export function startMcpStdio({
     try {
       parsed = JSON.parse(trimmed);
     } catch {
-      output.write(`${JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } })}\n`);
+      safeWrite({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } });
       return;
     }
     const task = (async () => {
       if (Array.isArray(parsed)) {
+        if (parsed.length === 0) {
+          safeWrite({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } });
+          return;
+        }
         const batch = (
           await Promise.all(parsed.map((item) => handleMcpMessage(item, deps)))
         ).filter((item) => item !== null);
         if (batch.length > 0) {
-          output.write(`${JSON.stringify(batch)}\n`);
+          safeWrite(batch);
         }
         return;
       }
       const response = await handleMcpMessage(parsed, deps);
       if (response !== null) {
-        output.write(`${JSON.stringify(response)}\n`);
+        safeWrite(response);
       }
     })();
     inFlight.add(task);
-    void task.finally(() => inFlight.delete(task));
+    void task.catch(() => {}).finally(() => inFlight.delete(task));
   });
   return rl;
 }

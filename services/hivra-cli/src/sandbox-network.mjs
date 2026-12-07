@@ -362,24 +362,43 @@ export function assertWithinWorkspace(workspaceRoot, candidatePath = "") {
     ? path.resolve(targetInput)
     : path.resolve(realRoot, targetInput);
 
-  // Check existing ancestor with realpathSync to defeat symlink escapes and handle symlinked OS temp roots.
-  let probe = resolved;
-  while (!fs.existsSync(probe)) {
-    const parent = path.dirname(probe);
-    if (parent === probe) break;
-    probe = parent;
-  }
-  const realProbe = fs.existsSync(probe) ? fs.realpathSync(probe) : probe;
-  const relToRoot = path.relative(realRoot, realProbe);
-  if (relToRoot.startsWith("..") || path.isAbsolute(relToRoot)) {
-    throw new Error(`Path "${candidatePath}" escapes configured workspace root "${realRoot}".`);
-  }
-  const canonicalTarget = path.join(realProbe, path.relative(probe, resolved));
-  const finalRel = path.relative(realRoot, canonicalTarget);
-  if (finalRel.startsWith("..") || path.isAbsolute(finalRel)) {
-    throw new Error(`Path "${candidatePath}" escapes configured workspace root "${realRoot}".`);
-  }
-  return canonicalTarget;
+  // Walk components checking lstatSync so live and dangling symlinks cannot escape realRoot.
+  const checkResolvedPath = (absPath, depth = 0) => {
+    if (depth > 16) {
+      throw new Error(`Too many symbolic links resolving "${candidatePath}".`);
+    }
+    let probe = absPath;
+    while (true) {
+      try {
+        const st = fs.lstatSync(probe);
+        if (st.isSymbolicLink()) {
+          const linkTarget = fs.readlinkSync(probe);
+          const nextAbs = path.resolve(path.dirname(probe), linkTarget);
+          const tail = path.relative(probe, absPath);
+          return checkResolvedPath(tail ? path.resolve(nextAbs, tail) : nextAbs, depth + 1);
+        }
+        const realProbe = fs.realpathSync(probe);
+        const relToRoot = path.relative(realRoot, realProbe);
+        if (relToRoot.startsWith("..") || path.isAbsolute(relToRoot)) {
+          throw new Error(`Path "${candidatePath}" escapes configured workspace root "${realRoot}".`);
+        }
+        const canonicalTarget = path.join(realProbe, path.relative(probe, absPath));
+        const finalRel = path.relative(realRoot, canonicalTarget);
+        if (finalRel.startsWith("..") || path.isAbsolute(finalRel)) {
+          throw new Error(`Path "${candidatePath}" escapes configured workspace root "${realRoot}".`);
+        }
+        return canonicalTarget;
+      } catch (err) {
+        if (err?.code !== "ENOENT") throw err;
+        const parent = path.dirname(probe);
+        if (parent === probe) {
+          throw new Error(`Path "${candidatePath}" escapes configured workspace root "${realRoot}".`);
+        }
+        probe = parent;
+      }
+    }
+  };
+  return checkResolvedPath(resolved, 0);
 }
 
 export function writeEphemeralEnvFile(envVars = {}, dir = "/tmp") {
@@ -404,7 +423,7 @@ export function scrubSensitiveHostEnv(baseEnv = process.env, extraEnv = {}) {
     clean[k] = String(v);
   }
   for (const [k, v] of Object.entries(extraEnv || {})) {
-    if (/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(k) && typeof v === "string") {
+    if (/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(k) && typeof v === "string" && !v.includes("\0")) {
       clean[k] = v;
     }
   }

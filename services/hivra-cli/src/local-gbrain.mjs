@@ -74,12 +74,29 @@ function defaultWhich(binName, { homeDir = os.homedir(), env = process.env } = {
   for (const dir of pathDirs) {
     if (seen.has(dir)) continue;
     seen.add(dir);
-    const candidate = path.join(dir, binName);
-    try {
-      fs.accessSync(candidate, fs.constants.X_OK);
-      return candidate;
-    } catch {
-      // Keep scanning.
+    const names =
+      process.platform === "win32" && !path.extname(binName)
+        ? [
+            ...String(env?.PATHEXT || ".EXE;.CMD;.BAT;.COM")
+              .split(";")
+              .map((ext) => ext.trim())
+              .filter(Boolean)
+              .map((ext) => `${binName}${ext.toLowerCase()}`),
+            binName,
+          ]
+        : [binName];
+    for (const name of names) {
+      const candidate = path.join(dir, name);
+      try {
+        const st = fs.statSync(candidate);
+        if (!st.isFile()) continue;
+        if (process.platform !== "win32") {
+          fs.accessSync(candidate, fs.constants.X_OK);
+        }
+        return candidate;
+      } catch {
+        // Keep scanning.
+      }
     }
   }
   return null;
@@ -132,9 +149,18 @@ export function mirrorLocalPagesForGbrain(pagesDir, mirrorDir) {
       continue;
     }
     const targetPath = path.join(mirrorDir, `${safeSlug}.md`);
-    fs.mkdirSync(path.dirname(targetPath), { recursive: true, mode: 0o700 });
-    fs.writeFileSync(targetPath, raw, { mode: 0o600 });
-    count += 1;
+    try {
+      fs.mkdirSync(path.dirname(targetPath), { recursive: true, mode: 0o700 });
+      fs.writeFileSync(targetPath, raw, { mode: 0o600 });
+      count += 1;
+    } catch {
+      // Fallback flat filename on file/directory slug collision (e.g. "a" vs "a.md/b").
+      try {
+        const flatPath = path.join(mirrorDir, `${safeSlug.replace(/\//g, "--")}.md`);
+        fs.writeFileSync(flatPath, raw, { mode: 0o600 });
+        count += 1;
+      } catch {}
+    }
   }
   return { count, mirrorDir };
 }
@@ -309,14 +335,19 @@ export async function installLocalGbrain({
   const pagesDir = path.join(localDir, "pages");
   let syncedPages = false;
   if (!dryRun && binPath && fs.existsSync(pagesDir) && fs.readdirSync(pagesDir).some((f) => f.endsWith(".md"))) {
-    const mirrorDir = path.join(localDir, ".gbrain-mirror");
-    mirrorLocalPagesForGbrain(pagesDir, mirrorDir);
-    const importRes = await runBin(binPath, ["import", mirrorDir, "--no-embed", "--allow-noncanonical-root"], {
-      env: { ...env, GBRAIN_DIR: targetDir },
-      homeDir: gHome,
-      timeoutMs: 45_000,
-      execFileImpl,
-    });
+    const mirrorDir = path.join(localDir, `.gbrain-mirror-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`);
+    let importRes;
+    try {
+      mirrorLocalPagesForGbrain(pagesDir, mirrorDir);
+      importRes = await runBin(binPath, ["import", mirrorDir, "--no-embed", "--allow-noncanonical-root"], {
+        env: { ...env, GBRAIN_DIR: targetDir },
+        homeDir: gHome,
+        timeoutMs: 45_000,
+        execFileImpl,
+      });
+    } finally {
+      try { fs.rmSync(mirrorDir, { recursive: true, force: true }); } catch {}
+    }
     syncedPages = importRes.ok;
     steps.push({ step: "import_local_pages", pagesDir: mirrorDir, ok: importRes.ok });
     if (!importRes.ok) {
@@ -374,16 +405,21 @@ export async function syncLocalMemoryToGbrain({
   if (!fs.existsSync(pagesDir) || !fs.readdirSync(pagesDir).some((f) => f.endsWith(".md"))) {
     return { ok: true, synced: false, message: "No local Markdown pages to sync yet." };
   }
-  const mirrorDir = path.join(localDir, ".gbrain-mirror");
-  mirrorLocalPagesForGbrain(pagesDir, mirrorDir);
+  const mirrorDir = path.join(localDir, `.gbrain-mirror-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`);
   const effectiveCliDir = resolveEffectiveCliDir({ cliDir, homeDir, env });
   const gHome = resolveGbrainProcessHome(status.brainDir, homeDir);
-  const res = await runBin(status.binPath, ["import", mirrorDir, "--no-embed", "--allow-noncanonical-root"], {
-    env: { ...env, GBRAIN_DIR: status.brainDir },
-    homeDir: gHome,
-    timeoutMs: 45_000,
-    execFileImpl,
-  });
+  let res;
+  try {
+    mirrorLocalPagesForGbrain(pagesDir, mirrorDir);
+    res = await runBin(status.binPath, ["import", mirrorDir, "--no-embed", "--allow-noncanonical-root"], {
+      env: { ...env, GBRAIN_DIR: status.brainDir },
+      homeDir: gHome,
+      timeoutMs: 45_000,
+      execFileImpl,
+    });
+  } finally {
+    try { fs.rmSync(mirrorDir, { recursive: true, force: true }); } catch {}
+  }
   if (!res.ok) {
     return { ok: false, error: `gbrain import failed: ${res.stderr || res.stdout}`.trim() };
   }
@@ -400,10 +436,15 @@ export async function queryLocalGbrain({
   whichImpl,
   execFileImpl = execFileAsync,
 } = {}) {
+  const trimmedQuery = String(query || "").trim();
+  if (!trimmedQuery) return null;
   const status = await detectLocalGbrain({ cliDir, homeDir, env, whichImpl, execFileImpl });
   if (!status.installed || !status.binPath) return null;
   const gHome = resolveGbrainProcessHome(status.brainDir, homeDir);
-  const res = await runBin(status.binPath, ["search", String(query || "").trim(), "--limit", String(Math.max(1, Math.min(25, Number(limit) || 8))), "--json"], {
+  const safeLimit = Math.max(1, Math.min(25, Number.isFinite(Number(limit)) ? Math.floor(Number(limit)) : 8));
+  const safeQuery = trimmedQuery.startsWith("-") ? trimmedQuery.replace(/^-+/, "").trim() : trimmedQuery;
+  if (!safeQuery) return null;
+  const res = await runBin(status.binPath, ["search", "--limit", String(safeLimit), "--json", "--", safeQuery], {
     env: { ...env, GBRAIN_DIR: status.brainDir },
     homeDir: gHome,
     timeoutMs: 6000,
@@ -423,7 +464,7 @@ export async function queryLocalGbrain({
   }
   return {
     engine: "gbrain",
-    text: res.stdout.trim().split(/\r?\n/).slice(0, Math.max(8, Number(limit) * 4)).join("\n"),
+    text: res.stdout.trim().split(/\r?\n/).slice(0, Math.max(8, safeLimit * 4)).join("\n"),
   };
 }
 
@@ -504,6 +545,41 @@ export function detectExternalMemorySystems({ homeDir = os.homedir(), cliDir, en
   if (!(cfg.managedByHivra && cfg.localEngine === "gbrain" && managedSharesUserGbrain) && fs.existsSync(userGbrainCfg)) {
     found.set("gbrain", { id: "gbrain", label: "Standalone gbrain", sources: ["gbrain-home"] });
   }
+  const extractRelevantConfigSurface = (filePath, raw) => {
+    if (filePath.endsWith(".toml")) {
+      return raw
+        .split(/\r?\n/)
+        .map((line) => line.replace(/#.*$/, ""))
+        .join("\n");
+    }
+    if (filePath.endsWith(".json")) {
+      try {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          const relevant = {};
+          if (parsed.mcpServers && typeof parsed.mcpServers === "object") {
+            const filteredServers = {};
+            for (const [k, v] of Object.entries(parsed.mcpServers)) {
+              if (k === "hivra" || k === "hivra-stack") continue;
+              if (v && typeof v === "object" && v.disabled === true) continue;
+              filteredServers[k] = v;
+            }
+            relevant.mcpServers = filteredServers;
+          }
+          if (parsed.hooks && typeof parsed.hooks === "object") {
+            relevant.hooks = parsed.hooks;
+          }
+          if (Object.keys(relevant).length > 0) {
+            return JSON.stringify(relevant);
+          }
+          return "";
+        }
+      } catch {
+        // Fall back to raw text if file is non-JSON / JSONC.
+      }
+    }
+    return raw;
+  };
   for (const c of candidates) {
     if (!fs.existsSync(c.file)) continue;
     let raw = "";
@@ -512,9 +588,11 @@ export function detectExternalMemorySystems({ homeDir = os.homedir(), cliDir, en
     } catch {
       continue;
     }
+    const surface = extractRelevantConfigSurface(c.file, raw).replace(/hivra\s+mem\s+gbrain\b/gi, "");
+    if (!surface) continue;
     for (const rule of EXTERNAL_MEMORY_PATTERNS) {
       if (rule.id === "gbrain" && cfg.managedByHivra && cfg.localEngine === "gbrain" && managedSharesUserGbrain) continue;
-      if (rule.pattern.test(raw)) {
+      if (rule.pattern.test(surface)) {
         const entry = found.get(rule.id) || { id: rule.id, label: rule.label, sources: [] };
         if (!entry.sources.includes(c.source)) entry.sources.push(c.source);
         found.set(rule.id, entry);

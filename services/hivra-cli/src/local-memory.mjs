@@ -104,7 +104,21 @@ export function sanitizeMemorySlug(rawSlug) {
   if (parts.length === 0 || parts.some((p) => p === "." || p === "..")) {
     throw new Error(`Invalid memory slug "${rawSlug}".`);
   }
-  return trimEdgeChar(parts.join("/").slice(0, 120), "/");
+  const sliced = trimEdgeChar(parts.join("/").slice(0, 120), "/");
+  const finalParts = sliced.split("/").filter((p) => p && p !== "." && p !== "..");
+  if (finalParts.length === 0) {
+    throw new Error(`Invalid memory slug "${rawSlug}".`);
+  }
+  return finalParts.join("/");
+}
+
+export function deriveRepoSlug(rawName) {
+  const cleaned = String(rawName || "").replace(/\.\./g, "-").replace(/[\\/]+/g, "-");
+  try {
+    return sanitizeMemorySlug(cleaned);
+  } catch {
+    return `workspace-${sha256Hex(String(rawName || "workspace")).slice(0, 8)}`;
+  }
 }
 
 function slugToFilename(slug) {
@@ -167,16 +181,21 @@ export function serializeGbrainMarkdownPage(meta, body) {
 }
 
 export function parseGbrainMarkdownPage(rawMarkdown) {
-  const text = String(rawMarkdown || "");
+  const text = String(rawMarkdown || "").replace(/\r\n/g, "\n");
   if (!text.startsWith("---\n")) {
     return { meta: {}, body: text.trim() };
   }
-  const endIdx = text.indexOf("\n---\n", 4);
+  let endIdx = text.indexOf("\n---\n", 4);
+  let bodyStart = endIdx + 5;
+  if (endIdx < 0 && text.endsWith("\n---")) {
+    endIdx = text.length - 4;
+    bodyStart = text.length;
+  }
   if (endIdx < 0) {
     return { meta: {}, body: text.trim() };
   }
   const header = text.slice(4, endIdx);
-  const body = text.slice(endIdx + 5).trim();
+  const body = text.slice(bodyStart).trim();
   const meta = {};
   for (const line of header.split("\n")) {
     const colon = line.indexOf(":");
@@ -244,12 +263,44 @@ function rebuildIndexFromDisk(baseDir) {
   return index;
 }
 
+function withLocalMemoryLock(baseDir, fn) {
+  ensureDirSecure(baseDir);
+  const lockDir = path.join(baseDir, ".lock");
+  let acquired = false;
+  const deadline = Date.now() + 2000;
+  while (!acquired) {
+    try {
+      fs.mkdirSync(lockDir, { mode: 0o700 });
+      acquired = true;
+    } catch (err) {
+      if (err?.code !== "EEXIST") break;
+      try {
+        const st = fs.statSync(lockDir);
+        if (Date.now() - st.mtimeMs > 10_000) {
+          fs.rmSync(lockDir, { recursive: true, force: true });
+          continue;
+        }
+      } catch {}
+      if (Date.now() >= deadline) break;
+      const waitUntil = Date.now() + 10;
+      while (Date.now() < waitUntil) { /* short spin */ }
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    if (acquired) {
+      try { fs.rmSync(lockDir, { recursive: true, force: true }); } catch {}
+    }
+  }
+}
+
 function loadIndex(baseDir) {
   const idxPath = indexFilePath(baseDir);
   if (fs.existsSync(idxPath)) {
     try {
       const parsed = JSON.parse(fs.readFileSync(idxPath, "utf8"));
-      if (parsed && typeof parsed === "object" && parsed.pages && typeof parsed.pages === "object") {
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && parsed.pages && typeof parsed.pages === "object" && !Array.isArray(parsed.pages)) {
         return parsed;
       }
     } catch {
@@ -294,7 +345,7 @@ export function resolveGitRepoIdentity(cwd) {
       resolved,
       topLevel,
       repoName,
-      repoSlug: sanitizeMemorySlug(repoName),
+      repoSlug: deriveRepoSlug(repoName),
     };
   } catch {
     return null;
@@ -407,7 +458,7 @@ export function inspectGitWorkspace(cwd) {
     }
 
     const repoName = path.basename(topLevel);
-    const repoSlug = sanitizeMemorySlug(repoName);
+    const repoSlug = deriveRepoSlug(repoName);
     return {
       topLevel,
       repoName,
@@ -482,70 +533,84 @@ export function rememberLocalMemory({
     throw new Error("Both title and body are required to save a local memory page.");
   }
 
-  const existing = readLocalMemoryPage({ slug: safeSlug, localMemoryDir: dir, homeDir, env });
-  if (expectedRevision !== undefined && existing && existing.revision !== Number(expectedRevision)) {
-    throw new Error(`Revision conflict on "${safeSlug}": expected ${expectedRevision}, found ${existing.revision}.`);
-  }
+  return withLocalMemoryLock(dir, () => {
+    const existing = readLocalMemoryPage({ slug: safeSlug, localMemoryDir: dir, homeDir, env });
+    if (expectedRevision !== undefined) {
+      const expNum = Number(expectedRevision);
+      if (!Number.isFinite(expNum) || expNum < 0) {
+        throw new Error(`Invalid expectedRevision "${expectedRevision}" on "${safeSlug}".`);
+      }
+      const actualRev = existing ? existing.revision : 0;
+      if (actualRev !== expNum) {
+        throw new Error(`Revision conflict on "${safeSlug}": expected ${expNum}, found ${actualRev}.`);
+      }
+    }
 
-  const now = new Date().toISOString();
-  const nextBody =
-    mode === "append" && existing?.content
-      ? `${existing.content}\n\n${cleanBody}`.slice(0, MAX_PAGE_BYTES)
-      : cleanBody;
-  const nextTags = sanitizeTags([...(existing?.tags || []), ...(tags || [])]);
-  const isAppend = mode === "append" && Boolean(existing);
-  const nextMeta = {
-    slug: safeSlug,
-    title: cleanTitle,
-    source: String(source || existing?.source || "org").trim() || "org",
-    trust: trust === "verified" ? "verified" : "note",
-    pinned: Boolean(pinned || (isAppend && existing?.pinned)),
-    tags: nextTags,
-    revision: existing ? existing.revision + 1 : 1,
-    createdAt: existing?.createdAt || now,
-    updatedAt: now,
-    contentSha256: sha256Hex(nextBody),
-    repo: evidence?.repo ?? (isAppend ? existing?.repo : null) ?? null,
-    branch: evidence?.branch ?? (isAppend ? existing?.branch : null) ?? null,
-    headSha: evidence?.headSha ?? (isAppend ? existing?.headSha : null) ?? null,
-    dirtyHash: evidence?.dirtyHash ?? (isAppend ? existing?.dirtyHash : null) ?? null,
-    receiptDigest: evidence?.receiptDigest ?? (isAppend ? existing?.receiptDigest : null) ?? null,
-  };
+    const now = new Date().toISOString();
+    const isAppend = mode === "append" && Boolean(existing);
+    let nextBody = cleanBody;
+    if (isAppend && existing?.content) {
+      const combined = `${existing.content}\n\n${cleanBody}`;
+      nextBody = combined.length > MAX_PAGE_BYTES ? combined.slice(combined.length - MAX_PAGE_BYTES) : combined;
+    }
+    const nextTags = sanitizeTags(isAppend ? [...(existing?.tags || []), ...(tags || [])] : (tags || []));
+    const rawReceipt = evidence?.receiptDigest ?? (isAppend ? existing?.receiptDigest : null) ?? null;
+    const cleanReceipt = typeof rawReceipt === "string" && rawReceipt.trim() ? scrubSecretsFromText(rawReceipt.trim()) : null;
+    const nextMeta = {
+      slug: safeSlug,
+      title: cleanTitle,
+      source: String(source || existing?.source || "org").trim() || "org",
+      trust: trust === "verified" ? "verified" : "note",
+      pinned: Boolean(pinned || (isAppend && existing?.pinned)),
+      tags: nextTags,
+      revision: existing ? existing.revision + 1 : 1,
+      createdAt: existing?.createdAt || now,
+      updatedAt: now,
+      contentSha256: sha256Hex(nextBody),
+      repo: evidence?.repo ?? (isAppend ? existing?.repo : null) ?? null,
+      branch: evidence?.branch ?? (isAppend ? existing?.branch : null) ?? null,
+      headSha: evidence?.headSha ?? (isAppend ? existing?.headSha : null) ?? null,
+      dirtyHash: evidence?.dirtyHash ?? (isAppend ? existing?.dirtyHash : null) ?? null,
+      receiptDigest: cleanReceipt,
+    };
 
-  const markdown = serializeGbrainMarkdownPage(nextMeta, nextBody);
-  const fileName = slugToFilename(safeSlug);
-  const filePath = path.join(pagesDirPath(dir), fileName);
-  writeFileAtomic(filePath, markdown);
+    const markdown = serializeGbrainMarkdownPage(nextMeta, nextBody);
+    const fileName = slugToFilename(safeSlug);
+    const filePath = path.join(pagesDirPath(dir), fileName);
+    writeFileAtomic(filePath, markdown);
 
-  const index = loadIndex(dir);
-  index.pages[safeSlug] = {
-    ...nextMeta,
-    file: fileName,
-    excerpt: nextBody.slice(0, 260),
-  };
-  saveIndex(dir, index);
+    const index = loadIndex(dir);
+    index.pages[safeSlug] = {
+      ...nextMeta,
+      file: fileName,
+      excerpt: nextBody.slice(0, 260),
+    };
+    saveIndex(dir, index);
 
-  return {
-    ...nextMeta,
-    content: nextBody,
-    filePath,
-  };
+    return {
+      ...nextMeta,
+      content: nextBody,
+      filePath,
+    };
+  });
 }
 
 export function forgetLocalMemory({ slug, localMemoryDir, homeDir = os.homedir(), env = process.env } = {}) {
   const dir = resolveLocalMemoryDir(localMemoryDir, { homeDir, env });
   const safeSlug = sanitizeMemorySlug(slug);
-  const filePath = path.join(pagesDirPath(dir), slugToFilename(safeSlug));
-  const existed = fs.existsSync(filePath);
-  if (existed) {
-    fs.unlinkSync(filePath);
-  }
-  const index = loadIndex(dir);
-  if (index.pages[safeSlug]) {
-    delete index.pages[safeSlug];
-    saveIndex(dir, index);
-  }
-  return { deleted: existed, slug: safeSlug };
+  return withLocalMemoryLock(dir, () => {
+    const filePath = path.join(pagesDirPath(dir), slugToFilename(safeSlug));
+    const existed = fs.existsSync(filePath);
+    if (existed) {
+      try { fs.unlinkSync(filePath); } catch {}
+    }
+    const index = loadIndex(dir);
+    if (index.pages[safeSlug]) {
+      delete index.pages[safeSlug];
+      saveIndex(dir, index);
+    }
+    return { deleted: existed, slug: safeSlug };
+  });
 }
 
 export function listLocalMemoryPages({
@@ -601,11 +666,16 @@ export function recallLocalMemory({
   if (!q) return [];
   const terms = tokenizeQuery(q);
   const qLower = q.toLowerCase();
-  const candidates = listLocalMemoryPages({ trust, limit: 200, localMemoryDir: dir, homeDir, env });
+  const candidates = listLocalMemoryPages({ trust, limit: 5000, localMemoryDir: dir, homeDir, env });
   const scored = [];
 
   for (const meta of candidates) {
-    const page = readLocalMemoryPage({ slug: meta.slug, localMemoryDir: dir, homeDir, env });
+    let page = null;
+    try {
+      page = readLocalMemoryPage({ slug: meta.slug, localMemoryDir: dir, homeDir, env });
+    } catch {
+      continue;
+    }
     if (!page) continue;
     const titleLower = page.title.toLowerCase();
     const slugLower = page.slug.toLowerCase();
@@ -667,7 +737,7 @@ export function createVerifiedCheckpoint({
 } = {}) {
   const dir = resolveLocalMemoryDir(localMemoryDir, { homeDir, env });
   const git = inspectGitWorkspace(cwd);
-  const repoSlug = git?.repoSlug || sanitizeMemorySlug(path.basename(path.resolve(cwd || ".")) || "workspace");
+  const repoSlug = git?.repoSlug || deriveRepoSlug(path.basename(path.resolve(cwd || ".")) || "workspace");
   const repoName = git?.repoName || path.basename(path.resolve(cwd || ".")) || "workspace";
   const slug = `checkpoint/${repoSlug}`;
 
@@ -749,18 +819,26 @@ export function createVerifiedCheckpoint({
       if (fs.existsSync(shDir)) {
         for (const name of fs.readdirSync(shDir)) {
           if (!name.endsWith(".json")) continue;
-          const filePath = path.join(shDir, name);
-          const sess = JSON.parse(fs.readFileSync(filePath, "utf8"));
-          if (sess && sess.repoSlug === repoSlug) {
-            sess.turnsSinceCheckpoint = 0;
-            sess.editsByFile = {};
-            sess.commandsByHash = {};
-            sess.lastCheckpointSha = git?.headSha || null;
-            sess.lastCheckpointDirtyHash = git?.dirtyHash || null;
-            writeFileAtomic(filePath, `${JSON.stringify(sess, null, 2)}\n`);
+          try {
+            const filePath = path.join(shDir, name);
+            const st = fs.statSync(filePath);
+            if (!st.isFile()) continue;
+            const sess = JSON.parse(fs.readFileSync(filePath, "utf8"));
+            if (sess && sess.repoSlug === repoSlug) {
+              sess.turnsSinceCheckpoint = 0;
+              sess.editsByFile = {};
+              sess.commandsByHash = {};
+              sess.lastCheckpointSha = git?.headSha || null;
+              sess.lastCheckpointDirtyHash = git?.dirtyHash || null;
+              writeFileAtomic(filePath, `${JSON.stringify(sess, null, 2)}\n`);
+            }
+          } catch {
+            // Skip corrupt session-health file and continue resetting others.
           }
         }
       }
+    } catch {}
+    try {
       const hFile = sessionHealthFilePath(dir);
       if (fs.existsSync(hFile)) {
         const state = JSON.parse(fs.readFileSync(hFile, "utf8"));
@@ -777,8 +855,7 @@ export function createVerifiedCheckpoint({
           writeFileAtomic(hFile, `${JSON.stringify(state, null, 2)}\n`);
         }
       }
-    } catch {
-    }
+    } catch {}
   }
 
   return { page, git };
@@ -793,7 +870,7 @@ export function createPreCompactSnapshotNote({
 } = {}) {
   const dir = resolveLocalMemoryDir(localMemoryDir, { homeDir, env });
   const git = inspectGitWorkspace(cwd);
-  const repoSlug = git?.repoSlug || sanitizeMemorySlug(path.basename(path.resolve(cwd || ".")) || "workspace");
+  const repoSlug = git?.repoSlug || deriveRepoSlug(path.basename(path.resolve(cwd || ".")) || "workspace");
   const repoName = git?.repoName || path.basename(path.resolve(cwd || ".")) || "workspace";
   const existingCp = readLocalMemoryPage({ slug: `checkpoint/${repoSlug}`, localMemoryDir: dir, homeDir, env });
   const cpStatus = existingCp
@@ -842,7 +919,7 @@ export function inspectActiveRepoCheckpoint({
 } = {}) {
   const dir = resolveLocalMemoryDir(localMemoryDir, { homeDir, env });
   const git = inspectGitWorkspace(cwd);
-  const fallbackSlug = sanitizeMemorySlug(path.basename(path.resolve(cwd || ".")) || "workspace");
+  const fallbackSlug = deriveRepoSlug(path.basename(path.resolve(cwd || ".")) || "workspace");
   const repoSlug = git?.repoSlug || fallbackSlug;
   const repoName = git?.repoName || path.basename(path.resolve(cwd || ".")) || "workspace";
   const cpSlug = `checkpoint/${repoSlug}`;
@@ -1022,7 +1099,8 @@ function readLastAssistantFromTranscript(transcriptPath) {
       try {
         const entry = JSON.parse(lines[i]);
         if (!isAssistantTurn(entry)) continue;
-        return extractAssistantText(entry);
+        const text = extractAssistantText(entry);
+        if (text) return text;
       } catch {
       }
     }
@@ -1101,7 +1179,7 @@ export function captureLocalTurnNote({
   }
 
   const git = inspectGitWorkspace(cwd);
-  const repoSlug = git?.repoSlug || sanitizeMemorySlug(path.basename(path.resolve(cwd || ".")) || "workspace");
+  const repoSlug = git?.repoSlug || deriveRepoSlug(path.basename(path.resolve(cwd || ".")) || "workspace");
   const dateTag = new Date().toISOString().slice(0, 10);
   const slug = isMistake ? `lessons/${repoSlug}` : `decisions/${repoSlug}`;
   const cleanSummary = scrubSecretsFromText(combined.replace(/\s+/g, " ").trim()).slice(0, 420);
@@ -1191,7 +1269,7 @@ export function evaluateSessionAntiDelusion({
 
   const git = claimDetected ? inspectGitWorkspace(cwd) : null;
   const identity = git || resolveGitRepoIdentity(cwd);
-  const repoSlug = identity?.repoSlug || sanitizeMemorySlug(path.basename(path.resolve(cwd || ".")) || "workspace");
+  const repoSlug = identity?.repoSlug || deriveRepoSlug(path.basename(path.resolve(cwd || ".")) || "workspace");
 
   const sess = loadPerSessionHealth(dir, key) || {
     repoSlug,

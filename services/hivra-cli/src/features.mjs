@@ -19,6 +19,7 @@ import {
   normalizeFeatureName,
   saveFeatures,
 } from "./config.mjs";
+import { resolveEffectiveCliDir } from "./hook-utils.mjs";
 import { HubClient } from "./hub-client.mjs";
 import { loadMemoryEngineConfig, setLocalMemoryMode } from "./local-gbrain.mjs";
 import { autoEnrollSharedMemory, getSharedMemoryLocalStatus } from "./memory-bridge.mjs";
@@ -49,10 +50,11 @@ export async function inspectFeaturesStatus({
   socketPath = resolveMeshSocketPath({ homeDir, env }),
   brainStateDir,
 } = {}) {
-  const flags = loadFeatures(cliDir);
+  const effectiveCliDir = resolveEffectiveCliDir({ cliDir, homeDir, env });
+  const flags = loadFeatures(effectiveCliDir);
   const [meshRunning, memStatus, agents, hooks, policy] = await Promise.all([
     isMeshDaemonHealthy({ socketPath, timeoutMs: 250 }),
-    Promise.resolve(getSharedMemoryLocalStatus({ brainStateDir, cliDir, homeDir, env })),
+    Promise.resolve(getSharedMemoryLocalStatus({ brainStateDir, cliDir: effectiveCliDir, homeDir, env })),
     Promise.resolve(detectCodingAgents({ homeDir, platform, env })),
     Promise.resolve(inspectAgentHooks({ homeDir })),
     Promise.resolve(readAgentPolicy({ homeDir, env })),
@@ -86,7 +88,7 @@ export async function inspectFeaturesStatus({
   };
 
   return {
-    filePath: featuresFilePath(cliDir),
+    filePath: featuresFilePath(effectiveCliDir),
     policyTier: policy.tier,
     features: FEATURE_CATALOG.map((meta) => ({
       ...meta,
@@ -112,14 +114,10 @@ export async function applyFeatureToggle(
     fetchImpl = globalThis.fetch,
   } = {},
 ) {
+  const effectiveCliDir = resolveEffectiveCliDir({ cliDir, homeDir, env });
   const featureId = normalizeFeatureName(featureInput);
   const nextEnabled = Boolean(enabled);
-  const previous = isFeatureEnabled(featureId, cliDir);
-
-  let saved = null;
-  if (!dryRun) {
-    saved = saveFeatures({ [featureId]: nextEnabled }, cliDir);
-  }
+  const previous = isFeatureEnabled(featureId, effectiveCliDir);
 
   let effect = null;
   if (featureId === "agent-hooks") {
@@ -132,10 +130,10 @@ export async function applyFeatureToggle(
           homeDir,
           platform,
           env,
-          stateDir: cliDir,
+          stateDir: effectiveCliDir,
           tier,
           includeMcp: true,
-          installHooks: isFeatureEnabled("agent-hooks", cliDir),
+          installHooks: isFeatureEnabled("agent-hooks", effectiveCliDir),
           dryRun,
         })
       : uninstallHivraForAgents({ homeDir, platform, env, dryRun });
@@ -151,19 +149,19 @@ export async function applyFeatureToggle(
     if (!nextEnabled) {
       effect = { skippedHooks: true, cliBlocked: true };
     } else if (dryRun) {
-      effect = { dryRun: true, enrolled: getSharedMemoryLocalStatus({ brainStateDir, cliDir, homeDir, env }).enrolled };
+      effect = { dryRun: true, enrolled: getSharedMemoryLocalStatus({ brainStateDir, cliDir: effectiveCliDir, homeDir, env }).enrolled };
     } else {
-      if (loadMemoryEngineConfig(cliDir).memoryMode === "off") {
-        setLocalMemoryMode({ mode: "auto", cliDir, homeDir, env });
+      if (loadMemoryEngineConfig(effectiveCliDir).memoryMode === "off") {
+        setLocalMemoryMode({ mode: "auto", cliDir: effectiveCliDir, homeDir, env });
       }
-      const currentMem = getSharedMemoryLocalStatus({ brainStateDir, cliDir, homeDir, env });
+      const currentMem = getSharedMemoryLocalStatus({ brainStateDir, cliDir: effectiveCliDir, homeDir, env });
       if (currentMem.enrolled) {
         effect = { enrolled: true, reused: true };
       } else {
-        const cfg = loadCliConfig(cliDir);
+        const cfg = loadCliConfig(effectiveCliDir);
         if (cfg?.token && cfg?.url) {
           try {
-            const client = new HubClient({ cliDir, fetchImpl });
+            const client = new HubClient({ cliDir: effectiveCliDir, fetchImpl });
             effect = await autoEnrollSharedMemory({
               hubClient: client,
               brainStateDir,
@@ -185,13 +183,18 @@ export async function applyFeatureToggle(
     effect = { applied: true, feature: featureId, enabled: nextEnabled };
   }
 
+  let saved = null;
+  if (!dryRun) {
+    saved = saveFeatures({ [featureId]: nextEnabled }, effectiveCliDir);
+  }
+
   return {
     ok: true,
     feature: featureId,
     previous,
     enabled: nextEnabled,
     dryRun,
-    filePath: saved?.filePath || featuresFilePath(cliDir),
+    filePath: saved?.filePath || featuresFilePath(effectiveCliDir),
     effect,
   };
 }

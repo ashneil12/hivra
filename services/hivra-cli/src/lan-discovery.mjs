@@ -158,7 +158,7 @@ export function parseLanPacket(rawBuffer) {
       typeof parsed.nodeId === "string" &&
       typeof parsed.name === "string" &&
       typeof parsed.hostname === "string" &&
-      typeof parsed.daemonPort === "number"
+      Number.isInteger(parsed.daemonPort) && parsed.daemonPort >= 1 && parsed.daemonPort <= 65535
     ) {
       return parsed;
     }
@@ -197,7 +197,7 @@ export function discoverLanHosts({
     socket.on("message", (msg, rinfo) => {
       const packet = parseLanPacket(msg);
       if (!packet || packet.type !== "host-beacon") return;
-      if (packet.nonce && packet.nonce !== nonce) return;
+      if (packet.nonce !== nonce) return;
       const address =
         Array.isArray(packet.lanAddresses) && packet.lanAddresses.length > 0 && rinfo.address === "127.0.0.1"
           ? rinfo.address

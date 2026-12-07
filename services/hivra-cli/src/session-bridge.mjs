@@ -114,11 +114,12 @@ export function findCompanionBinary(name, { homeDir = os.homedir(), env = proces
   }
 
   const pathDirs = pathKey ? pathKey.split(path.delimiter).filter(Boolean) : [];
-  const candidates = [
-    path.join(homeDir, ".local", "bin", name),
-    path.join(homeDir, ".hivra", "bin", name),
-    ...pathDirs.map((dir) => path.join(dir, name)),
-  ];
+  const binNames = process.platform === "win32" && !path.extname(name) ? [`${name}.exe`, `${name}.cmd`, name] : [name];
+  const searchDirs = [path.join(homeDir, ".local", "bin"), path.join(homeDir, ".hivra", "bin"), ...pathDirs];
+  const candidates = [];
+  for (const dir of searchDirs) {
+    for (const bn of binNames) candidates.push(path.join(dir, bn));
+  }
   const seen = new Set();
   let found = null;
   for (const candidate of candidates) {
@@ -144,9 +145,19 @@ function unixHttpRequest({ socketPath, method = "GET", reqPath, body = null, tok
     if (token) {
       headers.Authorization = `Bearer ${token}`;
     }
+    const MAX_RESP_BYTES = 16 * 1024 * 1024;
     const req = http.request({ socketPath, method, path: reqPath, headers }, (res) => {
       const chunks = [];
-      res.on("data", (chunk) => chunks.push(chunk));
+      let totalBytes = 0;
+      res.on("error", reject);
+      res.on("data", (chunk) => {
+        totalBytes += chunk.length;
+        if (totalBytes > MAX_RESP_BYTES) {
+          req.destroy(new Error("Terminal daemon response exceeded maximum allowed size."));
+          return;
+        }
+        chunks.push(chunk);
+      });
       res.on("end", () => {
         const raw = Buffer.concat(chunks).toString("utf8");
         let parsed = null;
@@ -231,12 +242,17 @@ export async function ensureSessionDaemon({
       env: { ...env },
     },
   );
+  let spawnError = null;
+  child.once("error", (err) => { spawnError = err; });
   child.unref();
 
   const pollSteps = [15, 25, 40, 60, 80];
   let stepIdx = 0;
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
+    if (spawnError) {
+      throw new Error(`Failed to spawn hivra-sessiond: ${spawnError.message}`);
+    }
     const delay = pollSteps[Math.min(stepIdx, pollSteps.length - 1)];
     stepIdx += 1;
     await new Promise((r) => setTimeout(r, delay));
@@ -252,7 +268,7 @@ function assertMethodPermitted(method, { homeDir = os.homedir(), env = process.e
   if (READ_ONLY_METHODS.has(method)) {
     return;
   }
-  const activeTier = tier || readAgentPolicy({ homeDir, env }).tier;
+  const activeTier = tier ? normalizePermissionTier(tier) : readAgentPolicy({ homeDir, env }).tier;
   if (activeTier === "observe") {
     throw new Error(
       `Permission denied: this machine is currently set to read-only ("observe") mode for coding agents, so "${method}" is blocked. Ask the user for permission to upgrade by running: hivra setup --tier workspace-coop`,
