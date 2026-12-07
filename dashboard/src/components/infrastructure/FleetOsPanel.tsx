@@ -32,7 +32,9 @@ interface FleetProject {
 
 interface FleetPreview {
   id: string;
-  hostId: string;
+  hostId: string | null;
+  computerId?: string | null;
+  targetName?: string | null;
   label: string;
   slug: string;
   targetPort: number;
@@ -87,6 +89,7 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
 
   const [projects, setProjects] = useState<FleetProject[]>([]);
   const [previews, setPreviews] = useState<FleetPreview[]>([]);
+  const [cloudComputers, setCloudComputers] = useState<Array<{ id: string; name: string; status: string }>>([]);
   const [models, setModels] = useState<FleetModelAccount[]>([]);
   const [secrets, setSecrets] = useState<FleetSecret[]>([]);
   const [services, setServices] = useState<FleetService[]>([]);
@@ -148,7 +151,16 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
       const body = (await res.json().catch(() => ({}))) as { data?: Record<string, unknown>; error?: string };
       if (!res.ok) throw new Error(body.error || "Failed to load Fleet OS data.");
       if (targetTab === "projects") setProjects((body.data?.projects as FleetProject[]) ?? []);
-      if (targetTab === "previews") setPreviews((body.data?.previews as FleetPreview[]) ?? []);
+      if (targetTab === "previews") {
+        setPreviews((body.data?.previews as FleetPreview[]) ?? []);
+        fetch("/api/cli/computers", { cache: "no-store" })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((compBody) => {
+            const list = (compBody as { data?: { computers?: Array<{ id: string; name: string; status: string; execSupported?: boolean }> } } | null)?.data?.computers;
+            if (Array.isArray(list)) setCloudComputers(list.filter((c) => c.execSupported !== false && c.status !== "deleted"));
+          })
+          .catch(() => {});
+      }
       if (targetTab === "models") setModels((body.data?.accounts as FleetModelAccount[]) ?? []);
       if (targetTab === "secrets") setSecrets((body.data?.secrets as FleetSecret[]) ?? []);
       if (targetTab === "services") setServices((body.data?.services as FleetService[]) ?? []);
@@ -259,13 +271,21 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
     }
   }
 
+  const previewTargetOptions = [
+    ...hosts.map((h) => ({ value: `host:${h.id}`, label: h.name })),
+    ...cloudComputers.map((c) => ({ value: `computer:${c.id}`, label: `${c.name} (Cloud · ${c.status})` })),
+  ];
+  const resolvedPreviewTarget = previewTargetOptions.some((o) => o.value === prevHostId)
+    ? prevHostId
+    : previewTargetOptions[0]?.value ?? "";
+
   async function createPreview(e: React.FormEvent) {
     e.preventDefault();
-    const hostId = resolveHostId(prevHostId);
-    if (!hostId || !prevLabel.trim() || !prevSlug.trim()) {
-      setErrorMsg("Enter a preview label, slug, and select a host.");
+    if (!resolvedPreviewTarget || !prevLabel.trim() || !prevSlug.trim()) {
+      setErrorMsg("Enter a preview label, slug, and select a host or cloud computer.");
       return;
     }
+    const [targetKind, targetId] = resolvedPreviewTarget.split(":");
     setBusy(true);
     setErrorMsg(null);
     setSuccessMsg(null);
@@ -274,7 +294,7 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          hostId,
+          ...(targetKind === "computer" ? { computerId: targetId } : { hostId: targetId }),
           label: prevLabel.trim(),
           slug: prevSlug.trim().toLowerCase(),
           targetPort: Number.parseInt(prevPort, 10) || 3000,
@@ -557,11 +577,11 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
               <form onSubmit={createPreview} style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                 <input placeholder="Preview label (e.g. Ras Cloud)" value={prevLabel} onChange={(e) => setPrevLabel(e.target.value)} style={{ padding: "5px 8px", fontSize: 12 }} />
                 <input placeholder="slug (e.g. ras-cloud)" value={prevSlug} onChange={(e) => setPrevSlug(e.target.value)} style={{ padding: "5px 8px", fontSize: 12, fontFamily: "monospace" }} />
-                <select aria-label="Preview host" value={resolveHostId(prevHostId)} onChange={(e) => setPrevHostId(e.target.value)} style={{ padding: "5px 8px", fontSize: 12 }}>
-                  {hosts.map((h) => <option key={h.id} value={h.id}>{h.name}</option>)}
+                <select aria-label="Preview host" value={resolvedPreviewTarget} onChange={(e) => setPrevHostId(e.target.value)} style={{ padding: "5px 8px", fontSize: 12 }}>
+                  {previewTargetOptions.map((opt) => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
                 </select>
                 <input type="number" aria-label="Preview port" value={prevPort} onChange={(e) => setPrevPort(e.target.value)} style={{ width: 84, padding: "5px 8px", fontSize: 12, fontFamily: "monospace" }} />
-                <button type="submit" disabled={busy || hosts.length === 0} style={{ padding: "5px 12px", fontSize: 12, fontWeight: 600, cursor: "pointer", border: "1px solid currentColor", background: "transparent" }}>
+                <button type="submit" disabled={busy || previewTargetOptions.length === 0} style={{ padding: "5px 12px", fontSize: 12, fontWeight: 600, cursor: "pointer", border: "1px solid currentColor", background: "transparent" }}>
                   Create Private Preview
                 </button>
               </form>
@@ -571,7 +591,7 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
                 previews.map((pr) => (
                   <div key={pr.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, padding: "8px 10px", border: "1px solid var(--etched-border, rgba(0,0,0,0.12))", flexWrap: "wrap" }}>
                     <div>
-                      <strong>{pr.label}</strong> (<code>:{pr.targetPort}</code> on {hostNameById.get(pr.hostId) ?? pr.hostId})
+                      <strong>{pr.label}</strong> (<code>:{pr.targetPort}</code> on {pr.targetName ?? (pr.hostId ? (hostNameById.get(pr.hostId) ?? pr.hostId) : pr.computerId ?? "cloud")})
                       {pr.tailnetDirectUrl ? <> · Tailnet: <code>{pr.tailnetDirectUrl}</code></> : null}
                     </div>
                     <div style={{ display: "flex", gap: 6, alignItems: "center" }}>

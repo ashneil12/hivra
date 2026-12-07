@@ -10,6 +10,7 @@ import { apiError, apiSuccess } from "@/lib/api-response";
 import { enforceAuthenticatedRouteRateLimit } from "@/lib/authenticated-rate-limit";
 import { supabaseAdmin } from "@/lib/supabase";
 import { isActiveComputeStatus } from "@/lib/hivra/resource-gate";
+import { supportsCloudComputerExecRow } from "@/lib/hivra/cloud-computer-exec";
 import { launchHivraAgentForUser } from "@/lib/hivra/launch-agent";
 import {
   hasCliScope,
@@ -26,7 +27,18 @@ import {
 
 const LaunchComputerSchema = z.object({
   name: z.string().trim().min(1).max(60),
-  type: z.enum(["linux-terminal", "claude-code", "codex", "hermes", "openclaw", "agent-zero", "aeon"]).default("linux-terminal"),
+  type: z.enum([
+    "linux-terminal",
+    "linux-desktop",
+    "claude-code",
+    "codex",
+    "hermes",
+    "openclaw",
+    "agent-zero",
+    "aeon",
+  ]).default("linux-terminal"),
+  computerProfile: z.enum(["ubuntu-desktop", "ubuntu-server"]).optional(),
+  browser: z.boolean().optional(),
   cpu: z.number().min(0.5).max(32).default(2),
   ram: z.number().int().min(1).max(128).default(4),
   targetId: z.string().uuid().optional(),
@@ -50,7 +62,7 @@ export async function GET(request: NextRequest) {
     const [{ data: agentRows, error: agentError }, lanHosts] = await Promise.all([
       supabaseAdmin
         .from("hivra_agents")
-        .select("id, name, status, type, computer_substrate, deployment_mode, gvisor_sandbox_id, cpu, ram, created_at")
+        .select("id, name, status, type, computer_substrate, deployment_mode, gvisor_sandbox_id, vmid, infrastructure_binding_token_enforced, computer_profile, cpu, ram, bootstrapped_at, created_at")
         .eq("user_id", resolved.userId)
         .neq("status", "deleted")
         .order("created_at", { ascending: false })
@@ -66,18 +78,21 @@ export async function GET(request: NextRequest) {
       .filter((row) => isActiveComputeStatus((row as { status?: unknown }).status))
       .map((row) => {
         const record = row as Record<string, unknown>;
+        const id = String(record.id);
         const substrate = typeof record.computer_substrate === "string" ? record.computer_substrate : null;
-        const execSupported = Boolean(record.gvisor_sandbox_id) || substrate === "gvisor";
         return {
-          id: String(record.id),
-          name: String(record.name || record.id),
+          id,
+          name: String(record.name || id),
           status: String(record.status || "unknown"),
           type: typeof record.type === "string" ? record.type : null,
+          computerProfile: typeof record.computer_profile === "string" ? record.computer_profile : null,
           substrate,
           deploymentMode: typeof record.deployment_mode === "string" ? record.deployment_mode : null,
           cpu: typeof record.cpu === "number" ? record.cpu : null,
           ram: typeof record.ram === "number" ? record.ram : null,
-          execSupported,
+          execSupported: supportsCloudComputerExecRow(record),
+          bootstrapped: Boolean(record.bootstrapped_at),
+          dashboardPath: `/dashboard/agent/${id}`,
           createdAt: typeof record.created_at === "string" ? record.created_at : null,
         };
       });
@@ -123,7 +138,6 @@ export async function POST(request: NextRequest) {
       return noStore(apiError(parsed?.error.issues[0]?.message || "Invalid computer launch parameters.", 400));
     }
 
-    const launchRequestId = parsed.data.launchRequestId ?? crypto.randomUUID();
     const resolvedDeployment = await resolveCliDeploymentDestination(
       resolved.userId,
       parsed.data.targetId,
@@ -138,13 +152,24 @@ export async function POST(request: NextRequest) {
       name: parsed.data.name,
       cpu: parsed.data.cpu,
       ram: parsed.data.ram,
-      launchRequestId,
       deployment,
     };
+    const supportsLaunchRequestId =
+      parsed.data.type === "linux-terminal" ||
+      parsed.data.type === "codex" ||
+      parsed.data.type === "linux-desktop";
+    if (supportsLaunchRequestId) {
+      launchBody.launchRequestId = parsed.data.launchRequestId ?? crypto.randomUUID();
+    }
     if (parsed.data.type === "linux-terminal") {
       launchBody.computerProfile = "linux-terminal";
       launchBody.maximumCpu = parsed.data.cpu;
       launchBody.maximumRam = parsed.data.ram;
+    } else if (parsed.data.type === "linux-desktop" && parsed.data.computerProfile) {
+      launchBody.computerProfile = parsed.data.computerProfile;
+    }
+    if (parsed.data.browser !== undefined) {
+      launchBody.browser = parsed.data.browser;
     }
 
     const response = await launchHivraAgentForUser(resolved.userId, launchBody);

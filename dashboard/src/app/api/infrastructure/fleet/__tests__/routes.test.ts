@@ -5,6 +5,7 @@ const mockListProjects = jest.fn();
 const mockCreateProject = jest.fn();
 const mockListPreviews = jest.fn();
 const mockCreatePreview = jest.fn();
+const mockUpdatePreview = jest.fn();
 const mockProxyPreview = jest.fn();
 const mockListModels = jest.fn();
 const mockListGatewayModels = jest.fn();
@@ -30,6 +31,7 @@ jest.mock("@/lib/infrastructure/fleet-os", () => {
     createFleetProject: (...args: unknown[]) => mockCreateProject(...args),
     listFleetPreviewLinks: (...args: unknown[]) => mockListPreviews(...args),
     createFleetPreviewLink: (...args: unknown[]) => mockCreatePreview(...args),
+    updateFleetPreviewLink: (...args: unknown[]) => mockUpdatePreview(...args),
     proxyFleetPreviewRequest: (...args: unknown[]) => mockProxyPreview(...args),
     listFleetModelAccounts: (...args: unknown[]) => mockListModels(...args),
     listFleetGatewayModels: (...args: unknown[]) => mockListGatewayModels(...args),
@@ -43,6 +45,7 @@ jest.mock("@/lib/infrastructure/fleet-os", () => {
 
 import { GET as getProjects, POST as postProject } from "../projects/route";
 import { GET as getPreviews } from "../previews/route";
+import { PATCH as patchPreview } from "../previews/[id]/route";
 import { GET as getPreviewProxy, HEAD as headPreviewProxy, POST as postPreviewProxy } from "../previews/[id]/proxy/route";
 import { POST as postCompletions } from "../models/completions/route";
 import { POST as postV1ChatCompletions } from "../models/v1/chat/completions/route";
@@ -246,5 +249,19 @@ describe("/api/infrastructure/fleet/* routes", () => {
       { params: Promise.resolve({ id: pid }) },
     );
     expect(postRes.status).toBe(201);
+
+    mockResolveHubUserId.mockResolvedValueOnce({ userId: "u1", authMethod: "cli_token", scopes: ["fleet:write"] });
+    const compId = "00000000-0000-4000-8000-000000000401";
+    mockUpdatePreview.mockResolvedValueOnce({ id: pid, hostId: null, computerId: compId, targetPort: 3000 });
+    const patchRes = await patchPreview(
+      new NextRequest(`https://hivra.cloud/api/infrastructure/fleet/previews/${pid}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json", authorization: "Bearer hvu_test" },
+        body: JSON.stringify({ computerId: compId, targetPort: 3000 }),
+      }),
+      { params: Promise.resolve({ id: pid }) },
+    );
+    expect(patchRes.status).toBe(200);
+    expect(mockUpdatePreview).toHaveBeenCalledWith("u1", pid, { computerId: compId, targetPort: 3000 });
   });
 });
