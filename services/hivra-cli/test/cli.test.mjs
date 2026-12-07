@@ -2676,3 +2676,132 @@ test("Hivra cross-platform CUA covers macOS, Windows warm worker, Linux X11/Wayl
   assert.equal(mcpPayload.platform, "darwin");
   assert.equal(mcpPayload.windows.length, 1);
 });
+
+
+test("Hivra CUA emits native MCP image blocks, supports observeAfter/screenshotAfter, warm Linux worker, and Windows modern-UI hints", async () => {
+  const {
+    LinuxCuaBackend,
+    WindowsCuaBackend,
+    detectImageMimeType,
+    formatCuaMcpContent,
+    handleCuaTool,
+  } = await import("../src/cua/index.mjs");
+  const { buildLinuxWarmWorkerScript, parseLinuxWarmWorkerLine } = await import("../src/cua/linux.mjs");
+  const { isModernWindowsUiApp } = await import("../src/cua/windows.mjs");
+
+  // 1. Native MCP image block formatting
+  assert.equal(detectImageMimeType("iVBORw0KGgo="), "image/png");
+  assert.equal(detectImageMimeType("/9j/4AAQ"), "image/jpeg");
+  const blocks = formatCuaMcpContent({ ok: true, screenshotBase64: "iVBORw0KGgo=" });
+  assert.equal(blocks.length, 2);
+  assert.equal(blocks[1].type, "image");
+  assert.equal(blocks[1].mimeType, "image/png");
+  assert.equal(JSON.parse(blocks[0].text).screenshotBase64, undefined);
+  assert.equal(JSON.parse(blocks[0].text).screenshotIncludedAsImage, true);
+
+  // 2. Windows Chromium/Electron hint
+  assert.equal(isModernWindowsUiApp("Code", "code.exe"), true);
+  assert.equal(isModernWindowsUiApp("notepad", "notepad.exe"), false);
+  const winModern = new WindowsCuaBackend({
+    transport: {
+      async call(payload) {
+        if (payload.op === "windows") {
+          return {
+            windows: [
+              { windowId: 9001, pid: 3333, bundleId: "chrome.exe", appName: "chrome", title: "Docs", x: 0, y: 0, width: 1000, height: 700, isOnScreen: true, zIndex: 0, isActiveApp: true },
+            ],
+          };
+        }
+        return { ok: true, route: "win32_postmessage_click" };
+      },
+      stop() {},
+    },
+  });
+  const clickRes = await winModern.click({ windowId: 9001 }, { x: 100, y: 100, delivery: "background" });
+  assert.ok(clickRes.message?.includes("delivery='foreground'"));
+
+  // 3. Warm Linux AT-SPI2 + Pillow worker
+  assert.ok(buildLinuxWarmWorkerScript().includes("HAS_ATSPI"));
+  assert.deepEqual(parseLinuxWarmWorkerLine('{"ready":true,"hasAtspi":true,"hasPil":true}'), { ready: true, hasAtspi: true, hasPil: true });
+  const warmOps = [];
+  let warmStopped = false;
+  const linWarm = new LinuxCuaBackend({
+    env: { XDG_SESSION_TYPE: "x11", DISPLAY: ":0" },
+    runner: async (cmd, args) => {
+      if (cmd === "which") return { stdout: "/usr/bin/" + args[0], stderr: "" };
+      if (cmd === "python3" && args[1] === "import pyatspi") return { stdout: "", stderr: "" };
+      if (cmd === "wmctrl") return { stdout: "0x02a00004  0 4321  100  80  1024  720  app.App devbox Settings\n", stderr: "" };
+      if (cmd === "xdotool" && args[0] === "getactivewindow") return { stdout: String(0x02a00004), stderr: "" };
+      if (cmd === "maim") return { stdout: "RAW", stderr: "" };
+      return { stdout: "", stderr: "" };
+    },
+    warmTransport: {
+      async call(payload) {
+        warmOps.push(payload.op);
+        if (payload.op === "walk") {
+          return { ok: true, nodes: [{ role: "push button", title: "Apply", actions: ["click"], nativeId: "0.2", frame: { x: 120, y: 120, width: 80, height: 30 } }] };
+        }
+        if (payload.op === "resize") return { ok: true, w: 320, h: 200, b64: "/9j/4AAQ" };
+        return { ok: true };
+      },
+      stop() { warmStopped = true; },
+    },
+  });
+  const snap = await linWarm.see({ windowId: 0x02a00004 }, { screenshot: true, screenshotBase64: true, maxWidth: 320 });
+  assert.equal(snap.screenshotBase64, "/9j/4AAQ");
+  const act = await linWarm.click({ windowId: 0x02a00004 }, { ref: "@e1" });
+  assert.equal(act.route, "atspi_do_action");
+  assert.deepEqual(warmOps, ["walk", "resize", "action"]);
+  await linWarm.stop();
+  assert.equal(warmStopped, true);
+
+  // 4. MCP handleMcpMessage emits native image block for hivra_cua_action(observeAfter+screenshotAfter) & filters windows
+  let seeSeq = 0;
+  const mockBackend = {
+    platform: "darwin",
+    async health() { return { ok: true, accessibilityGranted: true, screenRecordingGranted: true }; },
+    async ensureReady() { return { ok: true, platform: "darwin", ready: true, daemonRunning: true }; },
+    async windows() {
+      return [
+        { windowId: 1, pid: 10, bundleId: "com.apple.finder", appName: "Finder", title: "Home", bounds: { x: 0, y: 0, width: 800, height: 600 }, isOnScreen: true, zIndex: 1, isActiveApp: false },
+        { windowId: 2, pid: 20, bundleId: "com.apple.Notes", appName: "Notes", title: "Sprint", bounds: { x: 0, y: 0, width: 800, height: 600 }, isOnScreen: true, zIndex: 2, isActiveApp: true },
+      ];
+    },
+    async see() {
+      seeSeq++;
+      return {
+        window: { windowId: 2, pid: 20, bundleId: "com.apple.Notes", appName: "Notes", title: "Sprint", bounds: { x: 0, y: 0, width: 800, height: 600 }, isOnScreen: true, zIndex: 2, isActiveApp: true },
+        generation: seeSeq,
+        elements: [{ ref: "@e1", role: "button", title: seeSeq > 1 ? "Saved" : "Save", frame: { x: 10, y: 10, width: 80, height: 30 }, enabled: true, focused: false, clickable: true, actions: ["AXPress"], depth: 1 }],
+        rawNodeCount: 1,
+        prunedNodeCount: 1,
+        compactText: seeSeq > 1 ? '@e1 button "Saved"' : '@e1 button "Save"',
+        axAvailable: true,
+        screenshotBase64: seeSeq > 1 ? "iVBORw0KGgoAAAANSUhEUg==" : "/9j/4AAQSkZJRg==",
+        warnings: [],
+      };
+    },
+    async click() { return { ok: true, route: "macos_ax_press", verified: true, elapsedMs: 2 }; },
+  };
+
+  const filteredWins = await handleCuaTool("hivra_cua_windows", { appName: "Notes" }, { backend: mockBackend });
+  assert.equal(filteredWins.windows.length, 1);
+  assert.equal(filteredWins.windows[0].appName, "Notes");
+
+  const mcpAct = await handleMcpMessage(
+    {
+      jsonrpc: "2.0",
+      id: 77,
+      method: "tools/call",
+      params: { name: "hivra_cua_action", arguments: { action: "click", windowId: 2, x: 50, y: 25, observeAfter: true, screenshotAfter: true } },
+    },
+    { cuaBackend: mockBackend },
+  );
+  assert.equal(mcpAct.result.content.length, 2);
+  assert.equal(mcpAct.result.content[1].type, "image");
+  assert.equal(mcpAct.result.content[1].mimeType, "image/png");
+  const meta = JSON.parse(mcpAct.result.content[0].text);
+  assert.equal(meta.screenshotIncludedAsImage, true);
+  assert.equal(meta.frameChanged, true);
+  assert.equal(meta.after.steering.addedCount, 1);
+});

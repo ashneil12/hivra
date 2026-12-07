@@ -9,7 +9,10 @@ import {
   runLinuxAtspiSetText,
   walkLinuxAtspiTree,
 } from "./linux-helpers.mjs";
+import { PersistentLinuxPythonTransport } from "./linux-warm-worker.mjs";
 import { pruneAXNodes, resolveWindowSelector } from "./pruner.mjs";
+
+export { buildLinuxWarmWorkerScript, parseLinuxWarmWorkerLine } from "./linux-warm-worker.mjs";
 
 export { linuxEvdevKeycode, normalizeLinuxKeyCombo, parseSwayTreeOutput, parseWmctrlOutput } from "./linux-helpers.mjs";
 
@@ -38,6 +41,7 @@ export class LinuxCuaBackend {
     this.pyAtspiCache = null;
     this.windowCache = null;
     this.waylandWindowMeta = new Map();
+    this.warm = opts.warmTransport ?? (!opts.runner ? new PersistentLinuxPythonTransport(this.env) : null);
   }
 
   sessionType() {
@@ -205,7 +209,7 @@ export class LinuxCuaBackend {
     let rawNodes = [];
     const warnings = [];
     if (await this.hasPyAtspi()) {
-      try { rawNodes = await walkLinuxAtspiTree(this.run, win.pid); }
+      try { rawNodes = await walkLinuxAtspiTree(this.run, win.pid, this.warm); }
       catch { warnings.push("AT-SPI2 tree unavailable; install python3-pyatspi for semantic element refs."); }
     } else {
       warnings.push("AT-SPI2 tree unavailable; install python3-pyatspi for semantic element refs.");
@@ -223,6 +227,7 @@ export class LinuxCuaBackend {
           isDefaultRunner: this.isDefaultRunner,
           hasMaim: this.sessionType() === "x11" ? await this.hasBin("maim") : false,
           run: this.run,
+          warm: this.warm,
           runBinary: (c, a, t) => this.runBinary(c, a, t),
           screenshotPath: opts.screenshotPath,
           wantBase64: Boolean(opts.screenshotBase64 || (opts.screenshot && !opts.screenshotPath)),
@@ -291,7 +296,7 @@ export class LinuxCuaBackend {
     const modifiers = (opts.modifiers ?? []).map((m) => normalizeLinuxKeyCombo(m)).filter(Boolean);
 
     if (nativeId && opts.delivery !== "foreground" && !opts.forcePointer && btn === "left" && count === 1 && modifiers.length === 0) {
-      if ((await this.hasPyAtspi()) && (await runLinuxAtspiAction(this.run, win.pid, nativeId))) {
+      if ((await this.hasPyAtspi()) && (await runLinuxAtspiAction(this.run, win.pid, nativeId, this.warm))) {
         return { ok: true, route: "atspi_do_action", verified: true, point: { x: sx, y: sy }, windowId: win.windowId, pid: win.pid, elapsedMs: Date.now() - t0 };
       }
     }
@@ -339,7 +344,7 @@ export class LinuxCuaBackend {
     if (opts.ref && opts.delivery !== "foreground") {
       const norm = opts.ref.startsWith("@") ? opts.ref : `@${opts.ref}`;
       const nativeId = sharedLinuxElementCache.get(win.windowId)?.nativeIds.get(norm) ?? "";
-      if (nativeId && (await this.hasPyAtspi()) && (await runLinuxAtspiSetText(this.run, win.pid, nativeId, text, Boolean(opts.clearFirst)))) {
+      if (nativeId && (await this.hasPyAtspi()) && (await runLinuxAtspiSetText(this.run, win.pid, nativeId, text, Boolean(opts.clearFirst), this.warm))) {
         return { ok: true, route: "atspi_editable_text", verified: true, windowId: win.windowId, pid: win.pid, elapsedMs: Date.now() - t0 };
       }
     }
@@ -481,6 +486,7 @@ export class LinuxCuaBackend {
 
   async stop() {
     this.windowCache = null;
+    this.warm?.stop();
     return { ok: true, stopped: true };
   }
 }

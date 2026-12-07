@@ -1,7 +1,8 @@
+import { createHash } from "node:crypto";
 import { LinuxCuaBackend } from "./linux.mjs";
 import { MacOSCuaBackend } from "./macos.mjs";
 import { enforceCuaWindowSafety } from "./policy.mjs";
-import { findBestElement, resolveWindowSelector } from "./pruner.mjs";
+import { computeSteeringDelta, findBestElement, resolveWindowSelector } from "./pruner.mjs";
 import { runCuaScript } from "./repl.mjs";
 import { WindowsCuaBackend } from "./windows.mjs";
 
@@ -69,6 +70,8 @@ export const CUA_MCP_TOOLS = [
       type: "object",
       properties: {
         includeOffscreen: { type: "boolean", description: "Include offscreen/minimized windows (default true)." },
+        appName: { type: "string", description: "Optional case-insensitive app name filter." },
+        titleContains: { type: "string", description: "Optional case-insensitive window title filter." },
       },
       additionalProperties: false,
     },
@@ -129,6 +132,10 @@ export const CUA_MCP_TOOLS = [
         toY: { type: "number" },
         delivery: { type: "string", enum: ["background", "foreground"] },
         forcePointer: { type: "boolean" },
+        observeAfter: { type: "boolean", description: "Capture updated AX state and steering delta in the same turn after acting." },
+        screenshotAfter: { type: "boolean", description: "Include a post-action window screenshot (emitted as a native MCP image block)." },
+        maxWidth: { type: "number", description: "Optional max screenshot width when screenshotAfter is true." },
+        maxHeight: { type: "number", description: "Optional max screenshot height when screenshotAfter is true." },
       },
       additionalProperties: false,
     },
@@ -171,10 +178,24 @@ export async function handleCuaTool(name, args = {}, deps = {}) {
     case "hivra_cua_windows": {
       const setup = await backend.ensureReady({ requireScreenRecording: false });
       const includeOffscreen = typeof args.includeOffscreen === "boolean" ? args.includeOffscreen : true;
-      const [health, windows] = await Promise.all([
+      const [health, rawWindows] = await Promise.all([
         backend.health(),
         backend.windows(includeOffscreen).catch(() => []),
       ]);
+      let windows = [...rawWindows];
+      if (typeof args.appName === "string" && args.appName.trim()) {
+        const q = args.appName.trim().toLowerCase();
+        windows = windows.filter((w) => String(w.appName || "").toLowerCase().includes(q) || String(w.bundleId || "").toLowerCase().includes(q));
+      }
+      if (typeof args.titleContains === "string" && args.titleContains.trim()) {
+        const q = args.titleContains.trim().toLowerCase();
+        windows = windows.filter((w) => String(w.title || "").toLowerCase().includes(q));
+      }
+      windows.sort((a, b) => {
+        if (Boolean(a.isActiveApp) !== Boolean(b.isActiveApp)) return a.isActiveApp ? -1 : 1;
+        if (Boolean(a.isOnScreen) !== Boolean(b.isOnScreen)) return a.isOnScreen ? -1 : 1;
+        return (a.zIndex ?? 0) - (b.zIndex ?? 0);
+      });
       return {
         setup,
         health,
@@ -189,18 +210,22 @@ export async function handleCuaTool(name, args = {}, deps = {}) {
       const wins = await backend.windows(true);
       const targetWin = resolveWindowSelector(wins, selector);
       enforceCuaWindowSafety(targetWin, env);
-      return await backend.see(
+      const snap = await backend.see(
         { windowId: targetWin.windowId },
         {
           screenshot: Boolean(args.screenshot),
           screenshotPath: typeof args.screenshotPath === "string" && args.screenshotPath.trim() ? args.screenshotPath.trim() : undefined,
-          screenshotBase64: Boolean(args.screenshotBase64),
+          screenshotBase64: Boolean(args.screenshotBase64 || (args.screenshot && !args.screenshotPath)),
           maxElements: typeof args.maxElements === "number" ? args.maxElements : undefined,
           includeStaticText: typeof args.includeStaticText === "boolean" ? args.includeStaticText : undefined,
           maxWidth: typeof args.maxWidth === "number" ? args.maxWidth : undefined,
           maxHeight: typeof args.maxHeight === "number" ? args.maxHeight : undefined,
         },
       );
+      const frameHash = snap.screenshotBase64
+        ? createHash("sha256").update(snap.screenshotBase64).digest("hex").slice(0, 16)
+        : undefined;
+      return frameHash ? { ...snap, frameHash } : snap;
     }
 
     case "hivra_cua_action": {
@@ -216,6 +241,17 @@ export async function handleCuaTool(name, args = {}, deps = {}) {
       const modifiers = Array.isArray(args.modifiers) ? args.modifiers.map(String) : undefined;
       const winSel = { windowId: targetWin.windowId };
 
+      const wantObserve = Boolean(args.observeAfter || args.screenshotAfter);
+      const wantShotAfter = Boolean(args.screenshotAfter);
+      const beforeSnap = wantObserve
+        ? await backend.see(winSel, {
+            screenshot: wantShotAfter,
+            screenshotBase64: wantShotAfter,
+            maxWidth: typeof args.maxWidth === "number" ? args.maxWidth : undefined,
+            maxHeight: typeof args.maxHeight === "number" ? args.maxHeight : undefined,
+          }).catch(() => null)
+        : null;
+      const runAction = async () => {
       if (action === "click_text") {
         const query = String(args.query ?? args.text ?? "").trim();
         if (!query) throw new Error("query is required for action='click_text'.");
@@ -280,6 +316,34 @@ export async function handleCuaTool(name, args = {}, deps = {}) {
         return await backend.drag(winSel, { fromX, fromY, toX, toY, windowRelative: Boolean(args.windowRelative), delivery });
       }
       throw new Error(`Unsupported hivra_cua_action action: "${action}".`);
+      };
+      const actionRes = await runAction();
+      if (!wantObserve || !actionRes || typeof actionRes !== "object") return actionRes;
+      try {
+        const afterSnap = await backend.see(winSel, {
+          screenshot: wantShotAfter,
+          screenshotBase64: wantShotAfter,
+          maxWidth: typeof args.maxWidth === "number" ? args.maxWidth : undefined,
+          maxHeight: typeof args.maxHeight === "number" ? args.maxHeight : undefined,
+        });
+        const beforeHash = beforeSnap?.screenshotBase64 ? createHash("sha256").update(beforeSnap.screenshotBase64).digest("hex").slice(0, 16) : null;
+        const afterHash = afterSnap.screenshotBase64 ? createHash("sha256").update(afterSnap.screenshotBase64).digest("hex").slice(0, 16) : null;
+        const steering = beforeSnap ? computeSteeringDelta(beforeSnap, afterSnap) : null;
+        return {
+          ...actionRes,
+          ...(afterSnap.screenshotBase64 ? { screenshotBase64: afterSnap.screenshotBase64 } : {}),
+          ...(afterHash ? { frameHash: afterHash } : {}),
+          ...(beforeHash && afterHash ? { frameChanged: beforeHash !== afterHash } : {}),
+          after: {
+            window: afterSnap.window,
+            prunedNodeCount: afterSnap.prunedNodeCount,
+            compactText: afterSnap.compactText,
+            steering,
+          },
+        };
+      } catch {
+        return actionRes;
+      }
     }
 
     case "hivra_cua_run": {
@@ -301,4 +365,33 @@ export async function handleCuaTool(name, args = {}, deps = {}) {
     default:
       throw new Error(`Unknown Hivra CUA tool: ${name}`);
   }
+}
+
+export function detectImageMimeType(base64Data) {
+  if (base64Data.startsWith("iVBOR")) return "image/png";
+  if (base64Data.startsWith("R0lGO")) return "image/gif";
+  if (base64Data.startsWith("UklGR")) return "image/webp";
+  return "image/jpeg";
+}
+
+export function formatCuaMcpContent(data) {
+  if (data && typeof data === "object" && !Array.isArray(data)) {
+    if (typeof data.screenshotBase64 === "string" && data.screenshotBase64.length > 0) {
+      const b64 = data.screenshotBase64;
+      const mimeType = detectImageMimeType(b64);
+      const { screenshotBase64: _stripped, ...rest } = data;
+      return [
+        {
+          type: "text",
+          text: JSON.stringify(
+            { ...rest, screenshotIncludedAsImage: true, screenshotMimeType: mimeType, screenshotBase64Bytes: b64.length },
+            null,
+            2,
+          ),
+        },
+        { type: "image", data: b64, mimeType },
+      ];
+    }
+  }
+  return [{ type: "text", text: JSON.stringify(data, null, 2) }];
 }

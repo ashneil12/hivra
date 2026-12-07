@@ -160,6 +160,8 @@ const BOOLEAN_FLAGS = new Set([
   "force-pointer",
   "require-screen",
   "onscreen-only",
+  "observe-after",
+  "screenshot-after",
   "no-mesh",
   "no-memory",
   "keep-auth",
@@ -2616,7 +2618,11 @@ export async function runCli(
       toolArgs = { requireScreenRecording: Boolean(flags["require-screen"] || flags.screenshot) };
     } else if (sub === "windows" || sub === "ls") {
       toolName = "hivra_cua_windows";
-      toolArgs = { includeOffscreen: flags["onscreen-only"] !== true };
+      toolArgs = {
+        includeOffscreen: flags["onscreen-only"] !== true,
+        appName: selArgs.appName,
+        titleContains: selArgs.titleContains,
+      };
     } else if (sub === "see") {
       toolName = "hivra_cua_see";
       toolArgs = {
@@ -2650,6 +2656,10 @@ export async function runCli(
         toY: numFlag("to-y"),
         delivery: flags.delivery === "foreground" ? "foreground" : "background",
         forcePointer: Boolean(flags["force-pointer"]),
+        observeAfter: Boolean(flags["observe-after"]),
+        screenshotAfter: Boolean(flags["screenshot-after"]),
+        maxWidth: numFlag("max-width"),
+        maxHeight: numFlag("max-height"),
       };
     } else if (sub === "run") {
       toolName = "hivra_cua_run";

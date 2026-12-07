@@ -107,6 +107,12 @@ const ref = $.CGWindowListCopyWindowInfo(opts, 0);
 const arr = ObjC.deepUnwrap(ObjC.castRefToObject(ref)) || [];
 const fg = $.NSWorkspace.sharedWorkspace.frontmostApplication;
 const fgPid = fg ? Number(fg.processIdentifier) : -1;
+const NOISE_APPS = {
+  "WindowManager": 1, "CursorUIViewService": 1, "AutoFill": 1,
+  "TextInputMenuAgent": 1, "TextInputSwitcher": 1, "Dock": 1,
+  "ControlCenter": 1, "NotificationCenter": 1, "Spotlight": 1,
+  "Wallpaper": 1, "universalAccessAuthWarn": 1,
+};
 const bundleCache = {};
 const out = [];
 let z = 0;
@@ -114,6 +120,10 @@ for (let i = 0; i < arr.length; i++) {
   const w = arr[i];
   const layer = Number(w.kCGWindowLayer || 0);
   if (layer !== 0) continue;
+  const appName = String(w.kCGWindowOwnerName || "Unknown");
+  const title = String(w.kCGWindowName || "");
+  if (NOISE_APPS[appName]) continue;
+  if (appName === "Open and Save Panel Service" && !title) continue;
   const b = w.kCGWindowBounds || {};
   const width = Number(b.Width || 0);
   const height = Number(b.Height || 0);
@@ -131,10 +141,10 @@ for (let i = 0; i < arr.length; i++) {
     windowId: Number(w.kCGWindowNumber || 0),
     pid,
     bundleId,
-    appName: String(w.kCGWindowOwnerName || "Unknown"),
-    title: String(w.kCGWindowName || ""),
+    appName,
+    title,
     bounds: { x: Math.round(Number(b.X || 0)), y: Math.round(Number(b.Y || 0)), width: Math.round(width), height: Math.round(height) },
-    isOnScreen: Boolean(w.kCGWindowIsOnscreen !== undefined ? w.kCGWindowIsOnscreen : true),
+    isOnScreen: Boolean(w.kCGWindowIsOnscreen),
     layer: 0,
     zIndex: z++,
     isActiveApp: pid === fgPid,

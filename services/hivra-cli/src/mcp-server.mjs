@@ -24,7 +24,7 @@ import {
   sharePeerArtifact,
   waitForPeerReply,
 } from "./mesh-client.mjs";
-import { CUA_MCP_TOOLS, handleCuaTool } from "./cua/index.mjs";
+import { CUA_MCP_TOOLS, formatCuaMcpContent, handleCuaTool } from "./cua/index.mjs";
 import { listLocalMoveRecords, moveToCloud, moveToLocal } from "./move-engine.mjs";
 
 import { detectCodingAgents } from "./agent-installer.mjs";
@@ -2157,7 +2157,7 @@ export async function callHubTool(
       case "hivra_cua_action":
       case "hivra_cua_run": {
         const res = await handleCuaTool(name, args || {}, { backend: cuaBackend || undefined, env });
-        return toolResult(res);
+        return { content: formatCuaMcpContent(res) };
       }
       default:
         return toolResult({ error: `Unknown tool: ${name}` }, true);
