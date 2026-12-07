@@ -55,12 +55,12 @@ export const HERO = {
   titleWord: "AI agent",
   titleTail: "a computer of its own.",
   subhead:
-    "Run Claude Code, Codex, Hermes and OpenClaw on isolated cloud computers instead of your daily laptop. Keep your files separate, open your agent from any browser, and run on Hivra Cloud or your own server.",
+    "Close your laptop and let Claude Code, Codex, Hermes and OpenClaw keep working on isolated cloud computers instead of your daily machine. Keep your files separate, verify real browser and test runs, and run on Hivra Cloud or your own server.",
   primary: "Launch an agent",
   secondary: "See how Hivra works",
   secondaryHref: "#how",
   /** Three short trust points under the buttons, in this order (one icon each in Hero.tsx). */
-  proof: ["Isolated cloud computer per agent", "Bring your own AI key or login", "Hivra Cloud or your own server"],
+  proof: ["Isolated cloud computer per agent", "Verified browser and test receipts", "Hivra Cloud or your own server"],
 } as const;
 
 /** Straight under the hero: why the agent gets a computer of its own. */
@@ -198,13 +198,15 @@ export interface ToolboxCapability {
   body: string;
 }
 
-/** Superpowers toolbox: what Hivra adds to both local and cloud agents. Anchor #toolbox. */
+/** Built-in capabilities on every Hivra computer and local-first CLI. Anchor #toolbox. */
 export const TOOLBOX = {
-  title: "One toolbox for every agent you run.",
+  title: "Built into every Hivra computer.",
   titleTail: "Local first, cloud when you need it.",
   intro:
-    "Connect Claude Code, Codex, Cursor, Windsurf, Antigravity or Hermes in one setup. Useful local tools turn on out of the box and coexist cleanly with what you already have installed.",
-  installCommand: "hivra login && hivra setup",
+    "Everything a bare server does not give you: shared memory across chats, verified browser and test proof, and dedicated cloud computers when you close your laptop. Local tools work offline with no account required.",
+  installCommand: "hivra setup",
+  installNote: "Local memory and QA run offline with no account. Run hivra login only when launching cloud computers.",
+  moreSummary: "Under the hood: more built-in tools (agent mesh, desktop automation, local knowledge graph)",
   guideLabel: "Read the agent handbook",
   guideHref: "/agent-guide.md",
   sandboxesLabel: "Explore Linux sandboxes",
@@ -213,44 +215,46 @@ export const TOOLBOX = {
     {
       id: "compute",
       tag: "On demand",
-      title: "Cloud VMs and sandboxes",
+      title: "Cloud computers and sandboxes",
       command: "hivra computers launch",
-      body: "Spin up dedicated Linux computers and gVisor sandboxes on Hivra Cloud, your own Proxmox server or a paired spare laptop.",
+      body: "Spin up isolated Linux computers and gVisor sandboxes on Hivra Cloud, your own Proxmox server or a paired spare laptop.",
     },
     {
       id: "memory",
       tag: "Local first",
-      title: "Shared memory and managed gbrain",
-      command: "hivra mem status",
-      body: "Local shared memory works offline by default across your coding agents, with optional managed local gbrain and optional encrypted cloud sync. Automatically coexists with existing memory tools.",
+      title: "Shared memory and verified handoffs",
+      command: "hivra checkpoint",
+      body: "Keep shared memory offline across Claude Code, Codex and Cursor, and record verified git state and check output before starting a fresh chat.",
     },
     {
-      id: "checkpoints",
-      tag: "Ground truth",
-      title: "Anti-delusion checkpoints",
-      command: "hivra checkpoint",
-      body: "Record verified git state, observed checks and next steps before starting a fresh chat so new sessions inherit real facts instead of drift.",
+      id: "qa",
+      tag: "Real proof",
+      title: "Real browser and test proof",
+      command: "hivra qa run",
+      body: "Catch agents claiming tests passed without running them. Grade real CLI, HTTP and isolated browser runs with SHA-256 receipts.",
     },
+  ] as readonly ToolboxCapability[],
+  moreItems: [
     {
       id: "mesh",
       tag: "Local and cloud",
-      title: "Unified agent mesh",
+      title: "Local and cloud agent mesh",
       command: "hivra peer ls",
       body: "Discover active agents across your laptop and cloud computers, exchange context with secrets scrubbed and wake idle peers on demand.",
     },
     {
       id: "cua",
-      tag: "Desktop CUA",
-      title: "Cross-platform computer use",
+      tag: "Desktop control",
+      title: "Cross-platform desktop automation",
       command: "hivra cua see",
       body: "Inspect pruned accessibility trees and run batched local desktop workflows with built-in blocks for OS auth dialogs and password managers.",
     },
     {
-      id: "qa",
-      tag: "Signed receipts",
-      title: "QA harness and isolated browsers",
-      command: "hivra qa run",
-      body: "Grade real CLI, HTTP, desktop and isolated browser runs with domain-scoped cookie import and tamper-evident SHA-256 or HMAC receipts.",
+      id: "gbrain",
+      tag: "Optional",
+      title: "Managed local knowledge graph",
+      command: "hivra mem status",
+      body: "Turn on optional local knowledge-graph indexing and optional encrypted cloud sync while coexisting with memory tools you already use.",
     },
   ] as readonly ToolboxCapability[],
 } as const;

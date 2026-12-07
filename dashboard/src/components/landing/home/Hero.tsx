@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArrowRight, Cloud, Download, KeyRound, Monitor } from "lucide-react";
+import { ArrowRight, Cloud, Download, Monitor, ShieldCheck } from "lucide-react";
 import AgentsDeployedStat from "@/components/landing/AgentsDeployedStat";
 import type { HeroDesktopDownload } from "@/lib/desktop/detect-platform";
 import type { AgentsDeployedSnapshot } from "./agents-deployed-format";
@@ -10,7 +10,7 @@ import { glossify } from "@/components/gloss/glossify";
 
 // One icon per HERO.proof line, in the same order. A missing entry renders the
 // homepage as a 500 once it sits inside HomeMotion (the element is undefined).
-const PROOF_ICONS = [Monitor, KeyRound, Cloud];
+const PROOF_ICONS = [Monitor, ShieldCheck, Cloud];
 
 /**
  * The first screen. The headline, subhead and call to action are plain server

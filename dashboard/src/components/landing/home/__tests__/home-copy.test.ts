@@ -60,7 +60,8 @@ describe("homepage copy", () => {
 
   it("leads with the agent's own computer", () => {
     expect(`${HERO.titleLead} ${HERO.titleWord} ${HERO.titleTail}`).toBe("Give your AI agent a computer of its own.");
-    expect(HERO.proof).toEqual(["Isolated cloud computer per agent", "Bring your own AI key or login", "Hivra Cloud or your own server"]);
+    expect(HERO.proof).toEqual(["Isolated cloud computer per agent", "Verified browser and test receipts", "Hivra Cloud or your own server"]);
+    expect(TOOLBOX.installCommand).toBe("hivra setup");
     expect(HERO.secondaryHref).toBe("#how");
     expect(`${SEPARATE.title} ${SEPARATE.titleTail}`).toBe("Your agent needs a real machine. It doesn't need yours.");
   });
