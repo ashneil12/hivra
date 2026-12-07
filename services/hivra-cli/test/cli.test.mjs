@@ -2813,6 +2813,416 @@ test("Hivra CUA emits native MCP image blocks, supports observeAfter/screenshotA
   assert.equal(meta.after.steering.addedCount, 1);
 });
 
+test("Hivra Background CUA v2 hardening: zero-focus-steal macOS Swift/JXA contracts, safety blocks, self-healing type, CLI ergonomics, and desktop_cua QA harness", async () => {
+  const { PassThrough } = await import("node:stream");
+  const {
+    LinuxCuaBackend,
+    MacOSCuaBackend,
+    enforceCuaWindowSafety,
+    handleCuaTool,
+    isSensitiveBlockedWindow,
+    pruneAXNodes,
+    runCuaScript,
+    sanitizeScreenshotPath,
+  } = await import("../src/cua/index.mjs");
+  const { buildMacOSWarmSwiftSource } = await import("../src/cua/macos-warm-swift.mjs");
+  const { parseMacOSWarmWorkerLine } = await import("../src/cua/macos-warm-transport.mjs");
+  const { buildWindowsWarmWorkerScript } = await import("../src/cua/windows.mjs");
+  const { WarmTransportUnavailableError } = await import("../src/cua/warm-transport.mjs");
+  const { runQaPlan, validateQaPlan } = await import("../src/qa/index.mjs");
+
+  assert.equal(isSensitiveBlockedWindow({ bundleId: "com.apple.AuthenticationServices.Helper", appName: "AuthenticationServicesHelper" }), true);
+  assert.equal(isSensitiveBlockedWindow({ bundleId: "com.apple.loginwindow", appName: "loginwindow" }), true);
+  assert.equal(isSensitiveBlockedWindow({ appName: "Passwords" }), true);
+  assert.equal(isSensitiveBlockedWindow({ bundleId: "com.agilebits.onepassword7", appName: "1Password 7" }), true);
+  assert.equal(isSensitiveBlockedWindow({ appName: "1\u200bPassword" }), true);
+  assert.equal(isSensitiveBlockedWindow({ appName: "Proton Pass" }), true);
+  assert.equal(isSensitiveBlockedWindow({ bundleId: "LockApp.exe", appName: "LockApp" }), true);
+  assert.equal(isSensitiveBlockedWindow({ appName: "gcr-prompter" }), true);
+  assert.equal(isSensitiveBlockedWindow({ bundleId: "org.gnome.seahorse", appName: "Passwords and Keys" }), true);
+  assert.equal(isSensitiveBlockedWindow({ bundleId: "org.kde.kwalletmanager5", appName: "KWalletManager" }), true);
+  assert.equal(isSensitiveBlockedWindow({ appName: "\u200eSecretBank" }, { HIVRA_CUA_BLOCKED_APPS: "SecretBank" }), true);
+  assert.throws(
+    () => enforceCuaWindowSafety({ appName: "AuthenticationServicesHelper" }),
+    /Blocked by Hivra CUA safety policy/,
+  );
+
+  let windowsCalled = false;
+  const guardBackend = {
+    platform: "darwin",
+    async windows() {
+      windowsCalled = true;
+      return [{ windowId: 1, pid: 10, bundleId: "com.apple.TextEdit", appName: "TextEdit", title: "Draft.txt", bounds: { x: 0, y: 0, width: 600, height: 400 }, isOnScreen: true, zIndex: 0 }];
+    },
+  };
+  await assert.rejects(
+    () => handleCuaTool("hivra_cua_see", { appName: "1Password" }, { backend: guardBackend }),
+    /Blocked by Hivra CUA safety policy/,
+  );
+  assert.equal(windowsCalled, false);
+  const blockedRun = await runCuaScript({ client: guardBackend, target: { appName: "loginwindow" }, code: "await cua.see();" });
+  assert.equal(blockedRun.ok, false);
+  assert.match(blockedRun.error, /Blocked by Hivra CUA safety policy/);
+  assert.equal(windowsCalled, false);
+
+  const tagRes = await handleCuaTool(
+    "hivra_cua_windows",
+    {},
+    {
+      backend: {
+        platform: "darwin",
+        async ensureReady() { return { ok: true, ready: true }; },
+        async health() { return { ok: true }; },
+        async windows() {
+          return [
+            { windowId: 1, pid: 10, bundleId: "com.apple.loginwindow", appName: "loginwindow", title: "Sensitive Login Title", bounds: { x: 0, y: 0, width: 500, height: 500 }, isOnScreen: false, zIndex: 1 },
+            { windowId: 2, pid: 20, bundleId: "com.apple.TextEdit", appName: "TextEdit", title: "Note.txt", bounds: { x: 0, y: 0, width: 600, height: 400 }, isOnScreen: true, zIndex: 0 },
+          ];
+        },
+      },
+    },
+  );
+  const redactedLogin = tagRes.windows.find((w) => w.appName === "loginwindow");
+  assert.equal(redactedLogin?.safetyBlocked, true);
+  assert.equal(redactedLogin?.title, "");
+  assert.equal(tagRes.windows.find((w) => w.appName === "TextEdit")?.safetyBlocked, undefined);
+
+  const pruned = pruneAXNodes(
+    [
+      { role: "AXScrollBar", label: "scroll bar", value: "0.5", frame: { x: 10, y: 10, width: 15, height: 200 } },
+      { role: "AXDisclosureTriangle", title: "Details", actions: ["AXPress"], frame: { x: 20, y: 30, width: 20, height: 20 } },
+      { role: "AXSecureTextField", title: "Token", frame: { x: 20, y: 60, width: 200, height: 24 } },
+      { role: "AXStepper", title: "Zoom", actions: ["AXIncrement"], frame: { x: 20, y: 90, width: 24, height: 24 } },
+    ],
+    { x: 0, y: 0, width: 400, height: 400 },
+  );
+  assert.deepEqual(pruned.elements.map((e) => e.role), ["disclosure", "textbox", "spinbutton"]);
+  if (process.platform !== "win32") {
+    assert.ok(sanitizeScreenshotPath("/tmp/hivra-cua-unit-shot.png").endsWith("hivra-cua-unit-shot.png"));
+  }
+
+  const swiftSrc = buildMacOSWarmSwiftSource();
+  assert.ok(swiftSrc.includes("_AXUIElementGetWindow"));
+  assert.ok(swiftSrc.includes("postToPid"));
+  assert.ok(swiftSrc.includes("CGPreflightScreenCaptureAccess"));
+  assert.ok(swiftSrc.includes("onScreenCgWids"));
+  assert.ok(swiftSrc.includes("Int32(clamping:"));
+  assert.ok(swiftSrc.includes("FileHandle.nullDevice"));
+  assert.ok(swiftSrc.includes("#available(macOS 14.0"));
+  assert.ok(swiftSrc.includes("AXSecureTextField"));
+  assert.ok(swiftSrc.includes("windowCacheOrder"));
+  assert.deepEqual(parseMacOSWarmWorkerLine('{"ready":true,"pid":42}'), { ready: true, pid: 42 });
+
+  // WarmTransportUnavailableError falls back to JXA, whereas operational worker errors do not replay mutating clicks via JXA
+  let warmFallbackJxaClicks = 0;
+  const unavailableWarmBackend = new MacOSCuaBackend({
+    warmTransport: {
+      async call() { throw new WarmTransportUnavailableError("swiftc missing"); },
+      async stop() {},
+    },
+    runner: async (_cmd, args, _t, extraEnv) => {
+      const script = args[args.length - 1] || "";
+      if (script.includes("CGWindowListCopyWindowInfo")) {
+        return { stdout: JSON.stringify([{ windowId: 301, pid: 700, bundleId: "com.apple.TextEdit", appName: "TextEdit", title: "Notes.txt", bounds: { x: 100, y: 100, width: 600, height: 400 }, isOnScreen: true, layer: 0, zIndex: 0, isActiveApp: false }]), stderr: "" };
+      }
+      if (extraEnv?.HIVRA_CUA_PAYLOAD) {
+        warmFallbackJxaClicks += 1;
+        return { stdout: JSON.stringify({ ok: true, route: "macos_cgevent_pid_click" }), stderr: "" };
+      }
+      return { stdout: "", stderr: "" };
+    },
+  });
+  const warmFallbackRes = await unavailableWarmBackend.click({ appName: "TextEdit" }, { x: 120, y: 120 });
+  assert.equal(warmFallbackRes.ok, true);
+  assert.equal(warmFallbackJxaClicks, 1);
+
+  let opErrJxaClicks = 0;
+  const opErrorWarmBackend = new MacOSCuaBackend({
+    warmTransport: {
+      async call(payload) {
+        if (payload.op === "windows") {
+          return { windows: [{ windowId: 301, pid: 700, bundleId: "com.apple.TextEdit", appName: "TextEdit", title: "Notes.txt", bounds: { x: 100, y: 100, width: 600, height: 400 }, isOnScreen: true, layer: 0, zIndex: 0, isActiveApp: false }] };
+        }
+        throw new Error("macOS CUA worker timed out after 12000ms");
+      },
+      async stop() {},
+    },
+    runner: async (_cmd, _args, _t, extraEnv) => {
+      if (extraEnv?.HIVRA_CUA_PAYLOAD) opErrJxaClicks += 1;
+      return { stdout: JSON.stringify({ ok: true, route: "macos_cgevent_pid_click" }), stderr: "" };
+    },
+  });
+  await assert.rejects(() => opErrorWarmBackend.click({ appName: "TextEdit" }, { x: 120, y: 120 }), /timed out/);
+  assert.equal(opErrJxaClicks, 0);
+
+  const jxaPayloads = [];
+  const jxaScripts = [];
+  const jxaBackend = new MacOSCuaBackend({
+    runner: async (_cmd, args, _t, extraEnv) => {
+      const script = args[args.length - 1] || "";
+      jxaScripts.push(script);
+      if (script.includes("AXIsProcessTrusted")) {
+        return { stdout: JSON.stringify({ ok: true, accessibilityGranted: true, screenRecordingGranted: false }), stderr: "" };
+      }
+      if (script.includes("CGWindowListCopyWindowInfo")) {
+        return {
+          stdout: JSON.stringify([
+            { windowId: 301, pid: 700, bundleId: "com.apple.TextEdit", appName: "TextEdit", title: "Notes.txt", bounds: { x: 100, y: 100, width: 600, height: 400 }, isOnScreen: true, layer: 0, zIndex: 0, isActiveApp: false },
+          ]),
+          stderr: "",
+        };
+      }
+      if (script.includes("HIVRA_TARGET_PID")) {
+        return {
+          stdout: JSON.stringify([
+            { role: "AXTextArea", title: null, label: "First Text View", value: "abc", enabled: true, focused: true, actions: ["AXShowMenu"], depth: 2, nativeId: "0.0", frame: { x: 110, y: 140, width: 580, height: 320 } },
+          ]),
+          stderr: "",
+        };
+      }
+      if (extraEnv?.HIVRA_CUA_PAYLOAD) {
+        const p = JSON.parse(extraEnv.HIVRA_CUA_PAYLOAD);
+        jxaPayloads.push(p);
+        return { stdout: JSON.stringify({ ok: true, route: p.op === "key" ? "macos_cgevent_pid_key" : "macos_cgevent_pid_scroll" }), stderr: "" };
+      }
+      return { stdout: "", stderr: "" };
+    },
+  });
+  const jxaSetup = await jxaBackend.ensureReady({ requireScreenRecording: true });
+  assert.equal(jxaSetup.ready, false);
+  assert.equal(jxaSetup.permissions.screenRecordingGranted, false);
+  const jxaSee = await jxaBackend.see({ appName: "TextEdit" });
+  assert.equal(jxaSee.elements[0].enabled, true);
+  assert.ok(jxaScripts.some((s) => s.includes("el.enabled() !== false")));
+  const keyRes = await jxaBackend.key({ appName: "TextEdit" }, { combo: "return" });
+  assert.equal(keyRes.route, "macos_cgevent_pid_key");
+  assert.equal(jxaPayloads.at(-1).delivery, "background");
+  await jxaBackend.scroll({ appName: "TextEdit" }, { deltaY: -80 });
+  assert.equal(jxaPayloads.at(-1).delivery, "background");
+  assert.ok(jxaScripts.some((s) => s.includes('Ref("uint16")') && !s.includes('Ref("unsigned short"')));
+
+  let replSeeCount = 0;
+  let typeAttempts = 0;
+  const replClient = {
+    async windows() {
+      return [{ windowId: 55, pid: 55, bundleId: "com.apple.TextEdit", appName: "TextEdit", title: "Doc", bounds: { x: 0, y: 0, width: 600, height: 400 }, isOnScreen: true, zIndex: 0 }];
+    },
+    async see() {
+      replSeeCount += 1;
+      const ref = replSeeCount === 1 ? "@e1" : "@e2";
+      return {
+        window: { windowId: 55, pid: 55, bundleId: "com.apple.TextEdit", appName: "TextEdit", title: "Doc", bounds: { x: 0, y: 0, width: 600, height: 400 }, isOnScreen: true, zIndex: 0 },
+        elements: [{ ref, role: "textarea", title: null, label: "First Text View", value: "", frame: { x: 10, y: 40, width: 500, height: 300 }, enabled: true, focused: true, clickable: true, actions: [] }],
+        rawNodeCount: 4,
+        prunedNodeCount: 1,
+        compactText: `${ref} textarea "First Text View"`,
+      };
+    },
+    async type(_sel, opts) {
+      typeAttempts += 1;
+      if (opts.ref === "@e1") throw new Error("Element @e1 not found in cache for window 55. Run see() first.");
+      return { ok: true, route: "macos_ax_value" };
+    },
+  };
+  const healedType = await runCuaScript({
+    client: replClient,
+    target: { appName: "TextEdit" },
+    code: `
+      const hit = cua.find("text entry view");
+      if (!hit) throw new Error("multi-token find failed");
+      await cua.fill(hit.ref, "healed text", { clearFirst: false });
+      return hit.ref;
+    `,
+  });
+  assert.equal(healedType.ok, true, healedType.error);
+  assert.equal(healedType.result, "@e1");
+  assert.equal(typeAttempts, 2);
+  assert.ok(healedType.steps.some((s) => s.detail.includes("@e1->@e2 (healed)")));
+
+  const linuxCalls = [];
+  const linuxKeyBackend = new LinuxCuaBackend({
+    env: { XDG_SESSION_TYPE: "wayland", WAYLAND_DISPLAY: "wayland-0" },
+    runner: async (cmd, args) => {
+      linuxCalls.push([cmd, ...args]);
+      if (cmd === "which") return { stdout: "/usr/bin/" + args[0], stderr: "" };
+      if (cmd === "swaymsg") {
+        return { stdout: JSON.stringify({ nodes: [{ id: 9, pid: 99, app_id: "gedit", name: "Edit", focused: true, visible: true, rect: { x: 0, y: 0, width: 800, height: 600 } }] }), stderr: "" };
+      }
+      return { stdout: "", stderr: "" };
+    },
+  });
+  await linuxKeyBackend.key({ windowId: 9 }, { combo: "ctrl+c" });
+  const wtypeKeyCall = linuxCalls.find((c) => c[0] === "wtype");
+  assert.deepEqual(wtypeKeyCall, ["wtype", "-M", "ctrl", "c", "-m", "ctrl"]);
+  assert.ok(buildWindowsWarmWorkerScript().includes("$cur.HelpText"));
+
+  const recordedCliCalls = [];
+  let readinessOverride = null;
+  const cliMockBackend = {
+    platform: "darwin",
+    async ensureReady() {
+      return readinessOverride || { ok: true, ready: true, platform: "darwin" };
+    },
+    async windows() {
+      return [{ windowId: 88, pid: 88, bundleId: "com.apple.TextEdit", appName: "TextEdit", title: "Draft", bounds: { x: 0, y: 0, width: 600, height: 400 }, isOnScreen: true, zIndex: 0 }];
+    },
+    async see(_sel, opts) {
+      recordedCliCalls.push({ op: "see", opts });
+      return {
+        window: { windowId: 88, pid: 88, bundleId: "com.apple.TextEdit", appName: "TextEdit", title: "Draft", bounds: { x: 0, y: 0, width: 600, height: 400 }, isOnScreen: true, zIndex: 0 },
+        elements: [{ ref: "@e1", role: "textarea", label: "Editor", value: "", frame: { x: 10, y: 40, width: 400, height: 200 }, enabled: true, focused: true, clickable: true, actions: [] }],
+        rawNodeCount: 2,
+        prunedNodeCount: 1,
+        compactText: '@e1 textarea "Editor"',
+        ...(opts?.screenshotBase64 ? { screenshotBase64: "SECRET_BASE64_SHOULD_NOT_BE_LOGGED" } : {}),
+      };
+    },
+    async type(_sel, opts) {
+      recordedCliCalls.push({ op: "type", opts });
+      return { ok: true, route: "macos_ax_value" };
+    },
+    async click(_sel, opts) {
+      recordedCliCalls.push({ op: "click", opts });
+      return { ok: true, route: "macos_cgevent_pid_click" };
+    },
+  };
+  const outBuf1 = new PassThrough();
+  let cliText1 = "";
+  outBuf1.on("data", (c) => { cliText1 += c.toString("utf8"); });
+  const fillExit = await runCli(
+    ["cua", "action", "fill", "--app", "TextEdit", "--query", "Editor", "--text", "replaced"],
+    { stdout: outBuf1, cuaBackend: cliMockBackend },
+  );
+  assert.equal(fillExit, 0);
+  const firstTypeCall = recordedCliCalls.find((c) => c.op === "type");
+  assert.equal(firstTypeCall.opts.clearFirst, true);
+  assert.equal(JSON.parse(cliText1).route, "macos_ax_value");
+
+  await runCli(
+    ["cua", "see", "--app", "TextEdit", "--include-static-text=false"],
+    { stdout: new PassThrough(), cuaBackend: cliMockBackend },
+  );
+  assert.equal(recordedCliCalls.filter((c) => c.op === "see").at(-1).opts.includeStaticText, false);
+
+  await runCli(
+    ["cua", "action", "--app", "TextEdit", "--action", "fill", "Editor", "hi"],
+    { stdout: new PassThrough(), cuaBackend: cliMockBackend },
+  );
+  assert.equal(recordedCliCalls.filter((c) => c.op === "type").at(-1).opts.text, "hi");
+  assert.equal(recordedCliCalls.filter((c) => c.op === "type").at(-1).opts.clearFirst, true);
+
+  await runCli(
+    ["cua", "action", "type", "--app", "TextEdit", "--no-clear", "appended"],
+    { stdout: new PassThrough(), cuaBackend: cliMockBackend },
+  );
+  assert.equal(recordedCliCalls.filter((c) => c.op === "type").at(-1).opts.text, "appended");
+  assert.equal(recordedCliCalls.filter((c) => c.op === "type").at(-1).opts.clearFirst, false);
+
+  await runCli(
+    ["cua", "action", "click", "--app", "TextEdit", "--x", "50", "--y", "50", "--modifiers", "cmd,shift"],
+    { stdout: new PassThrough(), cuaBackend: cliMockBackend },
+  );
+  assert.deepEqual(recordedCliCalls.filter((c) => c.op === "click").at(-1).opts.modifiers, ["cmd", "shift"]);
+
+  await runCli(
+    ["cua", "action", "click", "--app", "TextEdit", "--x"],
+    { stdout: new PassThrough(), cuaBackend: cliMockBackend },
+  );
+  assert.equal(recordedCliCalls.filter((c) => c.op === "click").at(-1).opts.x, undefined);
+
+  const failRunExit = await runCli(
+    ["cua", "run", "--app", "TextEdit", "--code", "throw new Error('boom')"],
+    { stdout: new PassThrough(), cuaBackend: cliMockBackend },
+  );
+  assert.equal(failRunExit, 1);
+
+  const { plan: validatedPlan } = validateQaPlan({
+    version: 1,
+    title: "Scenario target preservation check",
+    scenarios: [
+      {
+        id: "preserve-fields",
+        driver: "desktop_cua",
+        windowId: 88,
+        pid: 88,
+        bundleId: "com.apple.TextEdit",
+        appName: "TextEdit",
+        titleContains: "Draft",
+        delivery: "background",
+        steps: [{ action: "see" }],
+      },
+    ],
+  });
+  assert.equal(validatedPlan.scenarios[0].windowId, 88);
+  assert.equal(validatedPlan.scenarios[0].pid, 88);
+  assert.equal(validatedPlan.scenarios[0].bundleId, "com.apple.TextEdit");
+  assert.equal(validatedPlan.scenarios[0].appName, "TextEdit");
+  assert.equal(validatedPlan.scenarios[0].titleContains, "Draft");
+  assert.equal(validatedPlan.scenarios[0].delivery, "background");
+
+  const qaScriptPlan = {
+    version: 1,
+    title: "Desktop CUA QA Script Check",
+    environment: { env: "local", os: "any" },
+    scenarios: [
+      {
+        id: "cua-script-pass",
+        driver: "desktop_cua",
+        steps: [
+          {
+            action: "see",
+            appName: "TextEdit",
+            screenshotBase64: true,
+          },
+          {
+            action: "script",
+            appName: "TextEdit",
+            code: "await cua.fill('Editor', 'qa-verified'); return 'qa-verified';",
+          },
+        ],
+        assert: { cuaTextContains: "qa-verified", cuaTextNotContains: "BOOM" },
+      },
+      {
+        id: "cua-script-fail",
+        driver: "desktop_cua",
+        steps: [
+          { action: "script", appName: "TextEdit", code: "throw new Error('intentional-cua-failure');" },
+        ],
+      },
+      {
+        id: "cua-safety-block",
+        driver: "desktop_cua",
+        appName: "CustomApp",
+        steps: [{ action: "see" }],
+      },
+    ],
+  };
+  const qaRes = await runQaPlan({
+    planInput: qaScriptPlan,
+    cuaBackend: cliMockBackend,
+    env: { HIVRA_CUA_BLOCKED_APPS: "CustomApp" },
+  });
+  assert.equal(qaRes.ok, false);
+  assert.equal(qaRes.receipt.payload.scenarios[0].status, "pass");
+  assert.equal(JSON.stringify(qaRes.receipt).includes("SECRET_BASE64_SHOULD_NOT_BE_LOGGED"), false);
+  assert.equal(qaRes.receipt.payload.scenarios[1].status, "fail");
+  assert.match(qaRes.receipt.payload.scenarios[1].detail, /intentional-cua-failure/);
+  assert.equal(qaRes.receipt.payload.scenarios[2].status, "fail");
+  assert.match(qaRes.receipt.payload.scenarios[2].detail, /Blocked by Hivra CUA safety policy/);
+
+  readinessOverride = { ok: false, ready: false, platform: "darwin", nextStep: "Grant Accessibility permission" };
+  const blockedEnvQa = await runQaPlan({
+    planInput: {
+      version: 1,
+      title: "Blocked Env Check",
+      scenarios: [{ id: "needs-ax", driver: "desktop_cua", steps: [{ action: "see", appName: "TextEdit" }] }],
+    },
+    cuaBackend: cliMockBackend,
+  });
+  assert.equal(blockedEnvQa.ok, false);
+  assert.equal(blockedEnvQa.receipt.payload.scenarios[0].status, "blocked_env");
+});
+
 test("Hivra QA Harness & Isolated/Cloud Browsers: multi-surface plans, tamper-evident receipts, sidecar browser, ephemeral VM teardown, and MCP tools", async () => {
   const fs = (await import("node:fs")).default;
   const os = (await import("node:os")).default;

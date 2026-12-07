@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { scrubSecretsFromText } from "../../../hivra-agent-link/src/capture-hook.mjs";
-import { createCuaBackend, runCuaScript } from "../cua/index.mjs";
+import { createCuaBackend, enforceCuaWindowSafety, handleCuaTool, runCuaScript } from "../cua/index.mjs";
 import { createVerifiedCheckpoint } from "../local-memory.mjs";
 import { runLocalChromeCdpSteps, runSidecarBrowserSteps } from "./browser-cdp.mjs";
 import { loadScopedQaCookiesForUrl } from "./cookies.mjs";
@@ -246,11 +246,32 @@ async function runBrowserDriverScenario({ scenario, plan, artifactDir, sidecarTo
   };
 }
 
-async function runDesktopCuaScenario({ scenario, cuaBackend }) {
+const DESKTOP_CUA_DIRECT_ACTIONS = new Set([
+  "click", "double_click", "right_click", "click_text", "fill", "type", "key", "scroll", "drag", "stop",
+]);
+
+function extractDesktopCuaSelector(step = {}, scenario = {}) {
+  const sel = {};
+  const winId = step.windowId ?? scenario.windowId;
+  const pid = step.pid ?? scenario.pid;
+  const bundleId = step.bundleId ?? scenario.bundleId;
+  const appName = step.appName ?? scenario.appName;
+  const titleContains = step.titleContains ?? scenario.titleContains;
+  if (typeof winId === "number" && Number.isFinite(winId)) sel.windowId = winId;
+  if (typeof pid === "number" && Number.isFinite(pid)) sel.pid = pid;
+  if (typeof bundleId === "string" && bundleId.trim()) sel.bundleId = bundleId.trim();
+  if (typeof appName === "string" && appName.trim()) sel.appName = appName.trim();
+  if (typeof titleContains === "string" && titleContains.trim()) sel.titleContains = titleContains.trim();
+  return sel;
+}
+
+async function runDesktopCuaScenario({ scenario, cuaBackend, env = process.env }) {
   let backend = cuaBackend;
+  let ownedBackend = false;
   if (!backend) {
     try {
       backend = createCuaBackend();
+      ownedBackend = true;
     } catch (err) {
       return {
         status: "blocked_env",
@@ -261,43 +282,117 @@ async function runDesktopCuaScenario({ scenario, cuaBackend }) {
       };
     }
   }
-  const logs = [];
-  for (const step of scenario.steps) {
-    if (step.action === "script" && typeof step.code === "string") {
-      const res = await runCuaScript({
-        backend,
-        code: step.code,
-        selector: {
-          ...(step.appName ? { appName: step.appName } : {}),
-          ...(step.titleContains ? { titleContains: step.titleContains } : {}),
-        },
-        timeoutMs: step.timeoutMs || scenario.timeoutMs,
-      });
-      logs.push(scrubSecretsFromText(JSON.stringify(res)).slice(0, 1000));
-    } else if (step.action === "see") {
-      const snap = await backend.see({
-        appName: step.appName,
-        titleContains: step.titleContains,
-      });
-      logs.push(scrubSecretsFromText(snap?.compactText || "").slice(0, 1000));
+
+  try {
+    if (typeof backend.ensureReady === "function") {
+      const readiness = await backend.ensureReady({ requireScreenRecording: false }).catch(() => null);
+      if (readiness && readiness.ready === false) {
+        return {
+          status: "blocked_env",
+          detail: readiness.nextStep || "Desktop CUA runtime is not ready.",
+          executedAgainst: "desktop_app",
+          evidence: { permissions: readiness.permissions, missingTools: readiness.missingTools },
+          artifacts: [],
+        };
+      }
+    }
+
+    const logs = [];
+    const artifacts = [];
+    const failures = [];
+
+    for (const step of scenario.steps) {
+      const sel = extractDesktopCuaSelector(step, scenario);
+      enforceCuaWindowSafety(sel, env);
+      const act = String(step.action || "").trim().toLowerCase();
+      const delivery = step.delivery === "foreground" || (step.delivery !== "background" && scenario.delivery === "foreground") ? "foreground" : "background";
+
+      if (act === "script") {
+        if (typeof step.code !== "string" || !step.code.trim()) {
+          throw new Error(`desktop_cua script step in "${scenario.id}" requires 'code'.`);
+        }
+        const res = await runCuaScript({
+          client: backend,
+          target: Object.keys(sel).length > 0 ? sel : undefined,
+          code: step.code,
+          delivery,
+          timeoutMs: step.timeoutMs || scenario.timeoutMs,
+          maxSteps: step.maxSteps,
+          proofScreenshotPath: step.proofScreenshotPath,
+          env,
+        });
+        if (res.proofScreenshotPath) artifacts.push(res.proofScreenshotPath);
+        if (!res.ok) failures.push(res.error || "desktop CUA script failed");
+        logs.push(scrubSecretsFromText(JSON.stringify(res)).slice(0, 1200));
+      } else if (act === "see") {
+        const snap = typeof backend.windows === "function"
+          ? await handleCuaTool(
+              "hivra_cua_see",
+              {
+                ...sel,
+                screenshot: Boolean(step.screenshot || step.screenshotPath || step.screenshotBase64),
+                screenshotPath: step.screenshotPath,
+                screenshotBase64: Boolean(step.screenshotBase64),
+                maxElements: step.maxElements,
+                includeStaticText: step.includeStaticText,
+              },
+              { backend, env },
+            )
+          : await backend.see(sel, {
+              screenshot: Boolean(step.screenshot || step.screenshotPath || step.screenshotBase64),
+              screenshotPath: step.screenshotPath,
+            });
+        if (snap?.window) enforceCuaWindowSafety(snap.window, env);
+        if (snap?.screenshotPath) artifacts.push(snap.screenshotPath);
+        logs.push(scrubSecretsFromText(snap?.compactText || "").slice(0, 1200));
+      } else if (act === "action" || DESKTOP_CUA_DIRECT_ACTIONS.has(act)) {
+        const actionName = act === "action" ? String(step.cuaAction || step.op || "").trim().toLowerCase() : act;
+        const res = await handleCuaTool(
+          "hivra_cua_action",
+          {
+            ...step,
+            ...sel,
+            action: actionName,
+            delivery,
+          },
+          { backend, env },
+        );
+        if (res && res.ok === false) failures.push(res.error || `desktop CUA action "${actionName}" failed`);
+        const loggedRes = res && typeof res === "object" && "screenshotBase64" in res
+          ? { ...res, screenshotBase64: "[omitted]" }
+          : res;
+        logs.push(scrubSecretsFromText(JSON.stringify(loggedRes)).slice(0, 1200));
+      } else {
+        throw new Error(`Unsupported desktop_cua step action "${step.action}" in "${scenario.id}".`);
+      }
+    }
+
+    const combined = logs.join("\n");
+    const a = scenario.assert || {};
+    if (a.cuaTextContains) {
+      const needles = Array.isArray(a.cuaTextContains) ? a.cuaTextContains : [a.cuaTextContains];
+      for (const n of needles) {
+        if (!combined.includes(String(n))) failures.push(`desktop CUA output missing "${n}"`);
+      }
+    }
+    if (a.cuaTextNotContains) {
+      const needles = Array.isArray(a.cuaTextNotContains) ? a.cuaTextNotContains : [a.cuaTextNotContains];
+      for (const n of needles) {
+        if (combined.includes(String(n))) failures.push(`desktop CUA output unexpectedly contained "${n}"`);
+      }
+    }
+    return {
+      status: failures.length === 0 ? "pass" : "fail",
+      detail: failures.length === 0 ? "Desktop CUA scenario passed." : failures.join("; "),
+      executedAgainst: "desktop_app",
+      evidence: { outputExcerpt: combined.slice(0, 1200) },
+      artifacts,
+    };
+  } finally {
+    if (ownedBackend && typeof backend?.stop === "function") {
+      await backend.stop().catch(() => {});
     }
   }
-  const combined = logs.join("\n");
-  const a = scenario.assert || {};
-  const failures = [];
-  if (a.cuaTextContains) {
-    const needles = Array.isArray(a.cuaTextContains) ? a.cuaTextContains : [a.cuaTextContains];
-    for (const n of needles) {
-      if (!combined.includes(String(n))) failures.push(`desktop CUA output missing "${n}"`);
-    }
-  }
-  return {
-    status: failures.length === 0 ? "pass" : "fail",
-    detail: failures.length === 0 ? "Desktop CUA scenario passed." : failures.join("; "),
-    executedAgainst: "desktop_app",
-    evidence: { outputExcerpt: combined.slice(0, 1200) },
-    artifacts: [],
-  };
 }
 
 export async function runQaPlan({
@@ -424,7 +519,7 @@ export async function runQaPlan({
             fetchImpl,
           });
         } else if (scenario.driver === "desktop_cua") {
-          res = await runDesktopCuaScenario({ scenario, cuaBackend });
+          res = await runDesktopCuaScenario({ scenario, cuaBackend, env });
         } else {
           res = {
             status: "fail",

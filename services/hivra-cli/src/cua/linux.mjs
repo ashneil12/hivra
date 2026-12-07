@@ -396,7 +396,7 @@ export class LinuxCuaBackend {
         const main = segs.pop() ?? "";
         const wArgs = [];
         for (const mod of segs) wArgs.push("-M", mod === "super" ? "logo" : mod);
-        if (main.length === 1) wArgs.push("--", main);
+        if (main.length === 1 && !main.startsWith("-")) wArgs.push(main);
         else wArgs.push("-k", main);
         for (const mod of [...segs].reverse()) wArgs.push("-m", mod === "super" ? "logo" : mod);
         await this.run("wtype", wArgs, 10_000);

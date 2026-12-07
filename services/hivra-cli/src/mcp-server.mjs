@@ -36,7 +36,7 @@ import {
 } from "./mesh-client.mjs";
 import fs from "node:fs";
 import { getBrowserSuperpowerStatus, QA_AND_BROWSER_MCP_TOOLS, runIsolatedBrowser } from "./browser.mjs";
-import { CUA_MCP_TOOLS, formatCuaMcpContent, handleCuaTool } from "./cua/index.mjs";
+import { CUA_MCP_TOOLS, formatCuaMcpContent, handleCuaTool, stopAllCuaBackends } from "./cua/index.mjs";
 import { clearQaCookieProfile, importScopedQaCookies, listQaCookieProfiles, runQaPlan, verifyQaReceipt } from "./qa/index.mjs";
 import { listLocalMoveRecords, moveToCloud, moveToLocal } from "./move-engine.mjs";
 
@@ -2446,7 +2446,7 @@ export async function callHubTool(
       case "hivra_cua_action":
       case "hivra_cua_run": {
         const res = await handleCuaTool(name, args || {}, { backend: cuaBackend || undefined, env });
-        return { content: formatCuaMcpContent(res) };
+        return { content: formatCuaMcpContent(res), ...(res?.ok === false ? { isError: true } : {}) };
       }
       case "hivra_qa_run": {
         const planInput = args?.plan
@@ -2672,14 +2672,18 @@ export function startMcpStdio({
 
   const deps = { cliDir, fetchImpl, discoverImpl, mcpSession };
   const rl = readline.createInterface({ input, crlfDelay: Infinity, terminal: false });
+  const inFlight = new Set();
   rl.on("close", () => {
     if (heartbeatTimer) {
       clearInterval(heartbeatTimer);
       heartbeatTimer = null;
     }
     pushPresence("offline");
+    void Promise.allSettled([...inFlight]).finally(() => {
+      void stopAllCuaBackends().catch(() => {});
+    });
   });
-  rl.on("line", async (line) => {
+  rl.on("line", (line) => {
     const trimmed = line.trim();
     if (!trimmed) return;
     let parsed;
@@ -2689,19 +2693,23 @@ export function startMcpStdio({
       output.write(`${JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } })}\n`);
       return;
     }
-    if (Array.isArray(parsed)) {
-      const batch = (
-        await Promise.all(parsed.map((item) => handleMcpMessage(item, deps)))
-      ).filter((item) => item !== null);
-      if (batch.length > 0) {
-        output.write(`${JSON.stringify(batch)}\n`);
+    const task = (async () => {
+      if (Array.isArray(parsed)) {
+        const batch = (
+          await Promise.all(parsed.map((item) => handleMcpMessage(item, deps)))
+        ).filter((item) => item !== null);
+        if (batch.length > 0) {
+          output.write(`${JSON.stringify(batch)}\n`);
+        }
+        return;
       }
-      return;
-    }
-    const response = await handleMcpMessage(parsed, deps);
-    if (response !== null) {
-      output.write(`${JSON.stringify(response)}\n`);
-    }
+      const response = await handleMcpMessage(parsed, deps);
+      if (response !== null) {
+        output.write(`${JSON.stringify(response)}\n`);
+      }
+    })();
+    inFlight.add(task);
+    void task.finally(() => inFlight.delete(task));
   });
   return rl;
 }
