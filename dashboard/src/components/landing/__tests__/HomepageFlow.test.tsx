@@ -44,7 +44,7 @@ test("the first screen says what it is and asks once", async () => {
   expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Give your AI agent a computer of its own.");
   // Chrome drops a lone whitespace text node from the heading's accessible name ("yourAI"); keep the space inside the lead text.
   expect(document.getElementById("home-title")?.firstChild?.textContent).toBe("Give your ");
-  expect(screen.getByText((_, element) => element?.tagName === "P" && /^Run Claude Code, Codex, Hermes and OpenClaw on isolated cloud computers instead of your daily laptop\./.test(element.textContent ?? ""))).toBeInTheDocument();
+  expect(screen.getByText((_, element) => element?.tagName === "P" && /^Close your laptop and let Claude Code, Codex, Hermes and OpenClaw keep working on isolated cloud computers instead of your daily machine\./.test(element.textContent ?? ""))).toBeInTheDocument();
   expect(document.getElementById("hero-primary-cta")).toHaveAttribute("href", publicLaunchHref(AGENT_LAUNCH_HREF, false));
   const hero = within(document.querySelector("#home-title")?.closest("section") as HTMLElement);
   expect(hero.getByRole("link", { name: "See how Hivra works" })).toHaveAttribute("href", "#how");
@@ -102,7 +102,7 @@ test("the page is short: hero, agents, four steps, pricing, questions and one cl
   expect(headings).toEqual([
     "Your agent needs a real machine. It doesn't need yours.",
     "Pick your agent. We give it a computer.",
-    "One toolbox for every agent you run. Local first, cloud when you need it.",
+    "Built into every Hivra computer. Local first, cloud when you need it.",
     "From sign-up to a working agent, without managing a server.",
     "Your agent's computer. Your choice of where it runs.",
     "Frequently asked questions",

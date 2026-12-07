@@ -612,12 +612,53 @@
   border-radius: var(--hg-radius-lg);
   background: var(--hg-fill-1);
 }
+.toolboxMore {
+  margin-top: 16px;
+  border: 1px solid var(--hg-stroke);
+  border-radius: var(--hg-radius-lg);
+  background: var(--hg-fill-1);
+  padding: 14px 18px;
+}
+.toolboxMoreSummary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+  list-style: none;
+  font: 500 14px/1.45 var(--sans);
+  color: var(--muted);
+}
+.toolboxMoreSummary::-webkit-details-marker {
+  display: none;
+}
+.toolboxMoreSummary:hover {
+  color: var(--text);
+}
+.toolboxMore[open] .toolboxMoreSummary {
+  margin-bottom: 16px;
+  color: var(--text);
+}
+.toolboxMore[open] .toolboxMoreSummary svg {
+  transform: rotate(180deg);
+}
+.toolboxInstallGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
 .toolboxInstall {
   display: inline-flex;
   align-items: center;
   gap: 10px;
   font: 400 13.5px/1.5 var(--mono);
   color: var(--text);
+}
+.toolboxInstallNote {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--muted);
 }
 .toolboxLinks {
   display: flex;

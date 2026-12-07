@@ -22,7 +22,7 @@ test("the hero copy and call to action ship visible, before any script runs", ()
   expect(readable(copy)).toContain("Give your");
   expect(copy).toContain("Launch an agent");
   expect(copy).toContain("See how Hivra works");
-  expect(readable(copy)).toContain("Run Claude Code, Codex, Hermes and OpenClaw on isolated cloud computers instead of your daily laptop.");
+  expect(readable(copy)).toContain("Close your laptop and let Claude Code, Codex, Hermes and OpenClaw keep working on isolated cloud computers instead of your daily machine.");
   // Only the illustration may start hidden and animate in; the words never do.
   expect(copy.length).toBeGreaterThan(0);
   expect(copy).not.toMatch(HIDDEN);
@@ -101,13 +101,17 @@ test("the four steps ship complete and visible in server HTML with conversion CT
   expect(markup).not.toMatch(HIDDEN);
 });
 
-test("the superpowers toolbox renders all six capabilities complete and visible in server HTML", () => {
+test("the built-in capabilities section renders three primary cards and three under-the-hood details cards in server HTML", () => {
   const markup = renderToStaticMarkup(<Toolbox />);
   expect(markup.match(/<article\b/g)).toHaveLength(6);
+  expect(markup.match(/<details\b/g)).toHaveLength(1);
   const text = readable(markup);
   expect(text).toContain(TOOLBOX.title);
   expect(text).toContain(TOOLBOX.installCommand);
-  for (const item of TOOLBOX.items) {
+  expect(TOOLBOX.installCommand).toBe("hivra setup");
+  expect(text).toContain(TOOLBOX.installNote);
+  expect(text).toContain(TOOLBOX.moreSummary);
+  for (const item of [...TOOLBOX.items, ...TOOLBOX.moreItems]) {
     expect(text).toContain(item.title);
     expect(text).toContain(item.command);
     expect(text).toContain(item.body);
