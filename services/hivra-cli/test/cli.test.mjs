@@ -626,6 +626,20 @@ test("MCP hivra_exec_on_computer and CLI hivra exec --computer call /api/cli/com
     });
     assert.equal(exitCode, 0);
     assert.match(cliOut, /CLOUD_EXEC_OK/);
+    assert.deepEqual(execBodies[1], { command: "echo CLOUD_EXEC_OK" });
+
+    // Multi-word quoted args preserve exact argv tokens instead of stripping quotes via join(" ")
+    const quotedCode = await runCli(
+      ["exec", "--computer", "dev-box", "--", "python3", "-c", "print('ok (1)')"],
+      {
+        cliDir: dir,
+        fetchImpl,
+        stdout: { write: () => {} },
+        stderr: { write: () => {} },
+      },
+    );
+    assert.equal(quotedCode, 0);
+    assert.deepEqual(execBodies[2], { argv: ["python3", "-c", "print('ok (1)')"] });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

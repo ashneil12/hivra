@@ -3234,6 +3234,23 @@ test("Demo 1 harden: exact Claude dotfolder encoding, large-line-1 Codex meta, s
     });
     assert.equal(movedWithUrl.preview?.previewUrl, "https://canary.hermesos.cloud/api/infrastructure/fleet/previews/prev-1/proxy");
     assert.equal(movedWithUrl.dashboardUrl, "https://canary.hermesos.cloud/dashboard/agent/" + launchedComputerId + "?tab=terminal");
+
+    // 6. Symlinked workspace paths pack and remap both resolved and canonical realpath variants
+    const { packClaudeSession } = await import("../src/session-adapters/claude-code.mjs");
+    const symlinkRepo = path.join(tmpDir, "sym-link-repo");
+    fs.symlinkSync(repoDir, symlinkRepo);
+    const symClaudeDir = path.join(homeDir, ".claude", "projects", encodeClaudeProjectDir(path.resolve(repoDir)));
+    fs.mkdirSync(symClaudeDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(symClaudeDir, "sess-sym-1.jsonl"),
+      JSON.stringify({ cwd: fs.realpathSync(repoDir), aliasCwd: path.resolve(symlinkRepo), message: "Via symlink" }) + "\n",
+      "utf8",
+    );
+    const symPacked = packClaudeSession({ cwd: symlinkRepo, remoteCwd: "/workspace", homeDir, sessionId: "sess-sym-1" });
+    assert.equal(symPacked?.sessionId, "sess-sym-1");
+    assert.equal(symPacked?.jsonl.includes(path.resolve(symlinkRepo)), false);
+    assert.equal(symPacked?.jsonl.includes(fs.realpathSync(repoDir)), false);
+    assert.equal(symPacked?.jsonl.includes("/workspace"), true);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

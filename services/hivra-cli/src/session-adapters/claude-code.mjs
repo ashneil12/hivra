@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { scrubSecretsFromText } from "../../../hivra-agent-link/src/capture-hook.mjs";
+import { expandCwdVariants, remapCwdText } from "./cwd-paths.mjs";
 
 /**
  * Matches Claude Code's exact project-directory naming (~/.claude/projects/<encoded>),
@@ -64,11 +65,15 @@ export function findLatestClaudeSession({ cwd = process.cwd(), homeDir = os.home
   const projectsRoot = path.join(homeDir, ".claude", "projects");
   if (!fs.existsSync(projectsRoot)) return null;
 
-  const absCwd = path.resolve(cwd);
-  const candidateDirs = [
-    path.join(projectsRoot, encodeClaudeProjectDir(absCwd)),
-    path.join(projectsRoot, encodeLegacyCollapsedClaudeProjectDir(absCwd)),
-  ];
+  const cwdVariants = expandCwdVariants(cwd);
+  const absCwd = cwdVariants[0] || path.resolve(cwd);
+  const candidateDirs = [];
+  for (const variant of cwdVariants) {
+    candidateDirs.push(
+      path.join(projectsRoot, encodeClaudeProjectDir(variant)),
+      path.join(projectsRoot, encodeLegacyCollapsedClaudeProjectDir(variant)),
+    );
+  }
   if (!fs.existsSync(candidateDirs[0]) && !fs.existsSync(candidateDirs[1])) {
     try {
       const entries = fs.readdirSync(projectsRoot, { withFileTypes: true });
@@ -107,13 +112,13 @@ export function packClaudeSession({
   if (!found) return null;
 
   const raw = fs.readFileSync(found.filePath, "utf8");
-  const absLocal = path.resolve(cwd);
+  const cwdVariants = expandCwdVariants(cwd);
   let redactedCount = 0;
   const scrubbed = scrubSecretsFromText(raw);
   if (scrubbed !== raw) {
     redactedCount = (scrubbed.match(/\[REDACTED\]/g) || []).length;
   }
-  const remapped = scrubbed.split(absLocal).join(remoteCwd);
+  const remapped = remapCwdText(scrubbed, cwdVariants, remoteCwd);
   const clipped = clipJsonlTailByBytes(remapped, maxBytes);
 
   return {
@@ -141,10 +146,11 @@ export function restoreClaudeSession({
   const encoded = encodeClaudeProjectDir(absTarget);
   const targetDir = path.join(homeDir, ".claude", "projects", encoded);
   fs.mkdirSync(targetDir, { recursive: true, mode: 0o700 });
-  let remapped = packed.jsonl.split(sourceCwd).join(absTarget);
-  if (sourceWorkspaceCwd && sourceWorkspaceCwd !== sourceCwd) {
-    remapped = remapped.split(sourceWorkspaceCwd).join(absTarget);
-  }
+  const remapped = remapCwdText(
+    packed.jsonl,
+    [sourceCwd, ...(sourceWorkspaceCwd ? expandCwdVariants(sourceWorkspaceCwd) : [])].sort((a, b) => b.length - a.length),
+    absTarget,
+  );
   const outPath = path.join(targetDir, `${packed.sessionId}.jsonl`);
   fs.writeFileSync(outPath, remapped, { encoding: "utf8", mode: 0o600 });
   return {
