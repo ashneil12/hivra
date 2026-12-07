@@ -2460,3 +2460,17 @@ test("host-daemon parseTelemetryMarkersFromStdout extracts structured ::hivra-*:
     errors: [],
   });
 });
+
+test("host-daemon screen capture helpers prioritize Wayland grim and enable Windows DPI awareness", async () => {
+  const { buildLinuxScreenCaptureCommands, buildWindowsScreenCaptureScript } = await import("../src/host-daemon.mjs");
+  const wl = buildLinuxScreenCaptureCommands("/tmp/shot.jpg", { WAYLAND_DISPLAY: "wayland-1" });
+  assert.equal(wl[0][0], "grim");
+  assert.deepEqual(wl.map((entry) => entry[0]), ["grim", "maim", "import", "scrot"]);
+  const x11 = buildLinuxScreenCaptureCommands("/tmp/shot.jpg", { DISPLAY: ":0" });
+  assert.deepEqual(x11.map((entry) => entry[0]), ["maim", "import", "scrot", "grim"]);
+  const winPs = buildWindowsScreenCaptureScript();
+  assert.match(winPs, /SetProcessDpiAwarenessContext/);
+  assert.match(winPs, /SetProcessDPIAware/);
+  assert.match(winPs, /1280/);
+  assert.match(winPs, /\$env:HIVRA_SCREEN_OUT/);
+});

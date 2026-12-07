@@ -95,7 +95,7 @@ export async function POST(req: NextRequest) {
       resyncKits(userId, req);
       // No secrets here: the owner gets one command that carries a one-time code. The computer
       // swaps the code for its settings once (POST /api/hivra/bridge/enrol).
-      return noStore(apiSuccess({ computer: { id: enrolled.value.computer.id, name: enrolled.value.computer.label }, command: enrolled.value.command, expiresAt: enrolled.value.expiresAt }));
+      return noStore(apiSuccess({ computer: { id: enrolled.value.computer.id, name: enrolled.value.computer.label }, command: enrolled.value.command, windowsCommand: enrolled.value.windowsCommand, expiresAt: enrolled.value.expiresAt }));
     }
     if (body.action === "revoke") {
       const revoked = await revokeComputer(userId, body.computerId);

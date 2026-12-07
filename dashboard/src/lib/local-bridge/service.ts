@@ -180,6 +180,10 @@ export function bridgeInstallCommand(origin: string, code: string): string {
   return `curl -fsSL ${origin}/api/hivra/bridge/install | bash -s -- ${code}`;
 }
 
+export function bridgeWindowsInstallCommand(origin: string, code: string): string {
+  return `powershell -NoProfile -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((Invoke-RestMethod '${origin}/api/hivra/bridge/install?platform=windows'))) '${code}'"`;
+}
+
 /**
  * Sets a computer up (or sets it up again) and returns the one command to paste on it. The
  * secrets never leave the server here: the command carries a one-time code (stored only as a
@@ -204,7 +208,7 @@ export async function enrollComputer(userId: string, label: string, computerId?:
   const code = `hvb_${randomBytes(24).toString("base64url")}`;
   const expiresAt = new Date(now + ENROL_CODE_TTL_MS).toISOString();
   await store.setEnrolCode(userId, computer.id, codeHash(code), expiresAt);
-  return { ok: true as const, value: { computer, command: bridgeInstallCommand(origin, code), expiresAt } };
+  return { ok: true as const, value: { computer, command: bridgeInstallCommand(origin, code), windowsCommand: bridgeWindowsInstallCommand(origin, code), expiresAt } };
 }
 
 /** The computer swaps its one-time code for its settings, once. Nothing else is returned or logged. */

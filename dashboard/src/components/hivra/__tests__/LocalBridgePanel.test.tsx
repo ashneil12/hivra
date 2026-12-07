@@ -32,7 +32,7 @@ beforeEach(() => {
     const reply = (code: number, body: unknown) => ({ status: code, ok: code >= 200 && code < 300, json: async () => body }) as Response;
     if (init?.method === "POST") {
       const body = JSON.parse(String(init.body));
-      if (body.action === "enroll") return reply(200, { success: true, data: { computer: { id: MAC, name: "Ash's Mac" }, command: "curl -fsSL https://canary.example.test/api/hivra/bridge/install | bash -s -- hvb_" + "x".repeat(32), expiresAt: "2999-01-01T00:15:00Z" } });
+      if (body.action === "enroll") return reply(200, { success: true, data: { computer: { id: MAC, name: "Ash's Mac" }, command: "curl -fsSL https://canary.example.test/api/hivra/bridge/install | bash -s -- hvb_" + "x".repeat(32), windowsCommand: "powershell -NoProfile -ExecutionPolicy Bypass -Command \"& ([scriptblock]::Create((Invoke-RestMethod 'https://canary.example.test/api/hivra/bridge/install?platform=windows'))) 'hvb_" + "x".repeat(32) + "'\"", expiresAt: "2999-01-01T00:15:00Z" } });
       return reply(200, { success: true, data: {} });
     }
     return status === 404 ? reply(404, {}) : reply(200, { success: true, data: view });
@@ -146,10 +146,16 @@ describe("LocalBridgePanel", () => {
     expect(screen.queryByRole("region", { name: "Set up this computer" })).toBeNull();
   });
 
-  it("New settings for a computer gives a fresh command the same way", async () => {
+  it("New settings for a computer gives a fresh command the same way and supports switching to Windows PowerShell", async () => {
+    const write = jest.fn(async () => undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: write }, configurable: true });
     render(<LocalBridgePanel />);
     fireEvent.click(await screen.findByRole("button", { name: "New settings for Ash's Mac" }));
-    expect(await screen.findByRole("region", { name: "Set up this computer" })).toBeInTheDocument();
+    const region = await screen.findByRole("region", { name: "Set up this computer" });
     expect(posted()).toContainEqual({ action: "enroll", computerId: MAC });
+    fireEvent.click(screen.getByRole("button", { name: "Windows (PowerShell)" }));
+    expect(region).toHaveTextContent("platform=windows");
+    fireEvent.click(screen.getByRole("button", { name: /Copy/ }));
+    await waitFor(() => expect(write).toHaveBeenCalledWith(expect.stringContaining("platform=windows")));
   });
 });

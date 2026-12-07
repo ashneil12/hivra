@@ -46,6 +46,16 @@ describe("GET /api/hivra/bridge/install", () => {
     expect(text).toContain("origin='https://canary.example.test'");
   });
 
+  it("serves the Windows PowerShell installer when platform=windows", async () => {
+    const response = await install(new NextRequest("https://canary.example.test/api/hivra/bridge/install?platform=windows"));
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toContain("text/plain");
+    expect(response.headers.get("cache-control")).toContain("no-store");
+    const text = await response.text();
+    expect(text).toContain("$Origin = 'https://canary.example.test'");
+    expect(text).toContain("HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+  });
+
   it("is rate limited and refuses HEAD", async () => {
     jest.mocked(enrollIpLimit).mockReturnValue(new Response("", { status: 429 }));
     expect((await install(installRequest())).status).toBe(429);

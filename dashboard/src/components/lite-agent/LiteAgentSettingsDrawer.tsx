@@ -24,6 +24,7 @@ import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
 import { copyTextToClipboard } from "@/lib/client/clipboard";
 import { useWebPushNotifications } from "@/lib/pwa/web-push-client";
 import { normalizeAgentVibe, type AgentVibe } from "@/lib/lite-agents/vibes";
+import { LiteAgentHomeSetupCard } from "./LiteAgentHomeSetupCard";
 import { LiteAgentCheckinsPanel } from "./LiteAgentCheckinsPanel";
 import { useIsDrawerOverlayMode, useSwipeGesture } from "./useLiteAgentMobile";
 import { LiteAgentComposioCard } from "./LiteAgentComposioCard";
@@ -156,6 +157,7 @@ export function LiteAgentSettingsDrawer({
   const [whOutbound, setWhOutbound] = useState("");
   const [computerLabel, setComputerLabel] = useState("My computer");
   const [installCommand, setInstallCommand] = useState<string | null>(null);
+  const [windowsInstallCommand, setWindowsInstallCommand] = useState<string | null>(null);
   const [copiedCommand, setCopiedCommand] = useState(false);
   const isDrawerOverlayMode = useIsDrawerOverlayMode();
   const drawerSwipe = useSwipeGesture({
@@ -296,13 +298,18 @@ export function LiteAgentSettingsDrawer({
       });
       const payload = (await res.json().catch(() => ({}))) as {
         success?: boolean;
-        data?: { command?: string };
+        data?: { command?: string; windowsCommand?: string };
         error?: string;
       };
       if (!res.ok || !payload.success || !payload.data?.command) {
         throw new Error(payload.error || "Could not create setup command.");
       }
       setInstallCommand(payload.data.command);
+      setWindowsInstallCommand(
+        typeof payload.data.windowsCommand === "string" && payload.data.windowsCommand
+          ? payload.data.windowsCommand
+          : null,
+      );
     }, "Paste the command below on your computer to connect it.");
 
   const homeComputers = (agent.compute?.targets ?? []).filter((t) => t.kind === "home_computer");
@@ -733,21 +740,17 @@ export function LiteAgentSettingsDrawer({
                     Connect my computer
                   </button>
                   {installCommand && (
-                    <div className={styles.detailSection}>
-                      <code className={styles.codeBox}>{installCommand}</code>
-                      <button
-                        type="button"
-                        className={styles.secondaryPill}
-                        onClick={() => {
-                          void copyTextToClipboard(installCommand).then((ok) => {
-                            setCopiedCommand(ok);
-                            if (ok) window.setTimeout(() => setCopiedCommand(false), 2000);
-                          });
-                        }}
-                      >
-                        {copiedCommand ? "Copied" : "Copy setup command"}
-                      </button>
-                    </div>
+                    <LiteAgentHomeSetupCard
+                      unixCommand={installCommand}
+                      windowsCommand={windowsInstallCommand}
+                      copiedCommand={copiedCommand}
+                      onCopy={(cmd) => {
+                        void copyTextToClipboard(cmd).then((ok) => {
+                          setCopiedCommand(ok);
+                          if (ok) window.setTimeout(() => setCopiedCommand(false), 2000);
+                        });
+                      }}
+                    />
                   )}
                 </div>
               )}

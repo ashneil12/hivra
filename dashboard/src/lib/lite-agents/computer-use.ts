@@ -19,6 +19,7 @@ import { loadComputer } from "@/lib/local-bridge/store";
 import { shellQuoteArg, UUID_PATTERN } from "./compute-bridge";
 import {
   buildGuestPythonArgv,
+  CUA_LINUX_PROGRAM_PY,
   CUA_PROGRAM_PY,
   DATA_IMAGE_PATTERN,
   GVISOR_MAX_RAW_IMAGE_BYTES,
@@ -256,7 +257,7 @@ export async function captureLiteComputerScreen(input: {
     agentId: input.agentId,
     targetKind,
     targetId: input.targetId,
-    script: CUA_PROGRAM_PY,
+    script: targetKind === "home_computer" ? CUA_PROGRAM_PY : CUA_LINUX_PROGRAM_PY,
     payload: { mode: "capture", maxWidth, maxBytes, ...(region ? { region } : {}) },
     ownerApproved: input.ownerApproved,
   });
@@ -322,7 +323,7 @@ export async function performLiteDesktopAction(input: {
     agentId: input.agentId,
     targetKind,
     targetId: input.targetId,
-    script: CUA_PROGRAM_PY,
+    script: targetKind === "home_computer" ? CUA_PROGRAM_PY : CUA_LINUX_PROGRAM_PY,
     payload: {
       mode: "act",
       steps,
