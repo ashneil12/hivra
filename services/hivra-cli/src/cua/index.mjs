@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { LinuxCuaBackend } from "./linux.mjs";
 import { MacOSCuaBackend } from "./macos.mjs";
-import { enforceCuaWindowSafety } from "./policy.mjs";
+import { enforceCuaWindowSafety, isSensitiveBlockedWindow } from "./policy.mjs";
 import { computeSteeringDelta, findBestElement, resolveWindowSelector } from "./pruner.mjs";
 import { runCuaScript } from "./repl.mjs";
 import { WindowsCuaBackend } from "./windows.mjs";
@@ -39,6 +39,15 @@ export function createCuaBackend(platformOverride) {
   else throw new Error(`Unsupported platform for Hivra Computer Use: ${plat}`);
   backendPool.set(plat, backend);
   return backend;
+}
+
+export async function stopAllCuaBackends() {
+  const stops = [];
+  for (const backend of backendPool.values()) {
+    if (typeof backend?.stop === "function") stops.push(backend.stop().catch(() => {}));
+  }
+  backendPool.clear();
+  await Promise.all(stops);
 }
 
 export function extractCuaSelector(args = {}) {
@@ -191,6 +200,9 @@ export async function handleCuaTool(name, args = {}, deps = {}) {
         const q = args.titleContains.trim().toLowerCase();
         windows = windows.filter((w) => String(w.title || "").toLowerCase().includes(q));
       }
+      windows = windows.map((w) =>
+        isSensitiveBlockedWindow(w, env) ? { ...w, title: "", safetyBlocked: true } : w,
+      );
       windows.sort((a, b) => {
         if (Boolean(a.isActiveApp) !== Boolean(b.isActiveApp)) return a.isActiveApp ? -1 : 1;
         if (Boolean(a.isOnScreen) !== Boolean(b.isOnScreen)) return a.isOnScreen ? -1 : 1;
@@ -207,6 +219,7 @@ export async function handleCuaTool(name, args = {}, deps = {}) {
 
     case "hivra_cua_see": {
       const selector = extractCuaSelector(args);
+      enforceCuaWindowSafety(selector, env);
       const wins = await backend.windows(true);
       const targetWin = resolveWindowSelector(wins, selector);
       enforceCuaWindowSafety(targetWin, env);
@@ -233,6 +246,7 @@ export async function handleCuaTool(name, args = {}, deps = {}) {
       if (action === "stop") return await backend.stop();
 
       const selector = extractCuaSelector(args);
+      enforceCuaWindowSafety(selector, env);
       const wins = await backend.windows(true);
       const targetWin = resolveWindowSelector(wins, selector);
       enforceCuaWindowSafety(targetWin, env);
@@ -253,7 +267,12 @@ export async function handleCuaTool(name, args = {}, deps = {}) {
         : null;
       const runAction = async () => {
       if (action === "click_text") {
+        const explicitRef = typeof args.ref === "string" && /^@e\d+$/i.test(args.ref.trim()) ? args.ref.trim() : "";
         const query = String(args.query ?? args.text ?? "").trim();
+        const refTarget = explicitRef || (/^@e\d+$/i.test(query) ? query : "");
+        if (refTarget) {
+          return await backend.click(winSel, { ref: refTarget, button: "left", count: 1, modifiers, delivery, forcePointer: Boolean(args.forcePointer) });
+        }
         if (!query) throw new Error("query is required for action='click_text'.");
         const snap = await backend.see(winSel);
         const hit = findBestElement(snap.elements, query, { role: typeof args.role === "string" ? args.role : undefined, onlyClickable: true });
@@ -261,7 +280,12 @@ export async function handleCuaTool(name, args = {}, deps = {}) {
         return await backend.click(winSel, { ref: hit.ref, button: "left", count: 1, modifiers, delivery, forcePointer: Boolean(args.forcePointer) });
       }
       if (action === "fill") {
+        const explicitRef = typeof args.ref === "string" && /^@e\d+$/i.test(args.ref.trim()) ? args.ref.trim() : "";
         const query = String(args.query ?? "").trim();
+        const refTarget = explicitRef || (/^@e\d+$/i.test(query) ? query : "");
+        if (refTarget) {
+          return await backend.type(winSel, { ref: refTarget, text: String(args.text ?? ""), clearFirst: args.clearFirst !== false, delivery });
+        }
         if (!query) throw new Error("query is required for action='fill'.");
         const snap = await backend.see(winSel);
         const hit = findBestElement(snap.elements.filter((e) => INPUT_ROLES.has(e.role)), query, {});

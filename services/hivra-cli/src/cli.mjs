@@ -94,7 +94,7 @@ import {
   streamMeshEvents,
 } from "./mesh-client.mjs";
 import { startMeshDaemon } from "./mesh-daemon.mjs";
-import { handleCuaTool } from "./cua/index.mjs";
+import { handleCuaTool, stopAllCuaBackends } from "./cua/index.mjs";
 import { listLocalMoveRecords, moveToCloud, moveToLocal, rollbackLocalMove } from "./move-engine.mjs";
 import { planPowerPolicy, restorePowerPolicy } from "./power-policy.mjs";
 import {
@@ -169,6 +169,9 @@ const BOOLEAN_FLAGS = new Set([
   "base64",
   "window-relative",
   "clear-first",
+  "no-clear",
+  "no-static-text",
+  "include-static-text",
   "force-pointer",
   "require-screen",
   "onscreen-only",
@@ -357,7 +360,7 @@ function parseAgentList(flagValue) {
 
 export async function runCli(
   argv,
-  { stdout = process.stdout, stderr = process.stderr, cliDir, homeDir, fetchImpl = globalThis.fetch } = {},
+  { stdout = process.stdout, stderr = process.stderr, cliDir, homeDir, fetchImpl = globalThis.fetch, cuaBackend } = {},
 ) {
   const { positionals, flags } = parseFlags(argv);
   const json = Boolean(flags.json);
@@ -3226,7 +3229,23 @@ export async function runCli(
 
   if (cmd === "cua") {
     const sub = positionals[1] || "setup";
-    const numFlag = (k) => (flags[k] !== undefined && Number.isFinite(Number(flags[k])) ? Number(flags[k]) : undefined);
+    const numFlag = (k) => {
+      const raw = flags[k];
+      if (typeof raw === "number") return Number.isFinite(raw) ? raw : undefined;
+      if (typeof raw !== "string") return undefined;
+      const trimmed = raw.trim();
+      if (!trimmed) return undefined;
+      const n = Number(trimmed);
+      return Number.isFinite(n) ? n : undefined;
+    };
+    const parseBoolFlag = (val) => {
+      if (val === undefined) return undefined;
+      if (typeof val === "boolean") return val;
+      const norm = String(val).trim().toLowerCase();
+      if (norm === "false" || norm === "0" || norm === "no") return false;
+      if (norm === "true" || norm === "1" || norm === "yes" || norm === "") return true;
+      return Boolean(val);
+    };
     const selArgs = {
       windowId: numFlag("window-id") ?? numFlag("windowId"),
       pid: numFlag("pid"),
@@ -3254,23 +3273,55 @@ export async function runCli(
         screenshotPath: typeof flags["screenshot-path"] === "string" ? flags["screenshot-path"] : undefined,
         screenshotBase64: Boolean(flags.base64),
         maxElements: numFlag("max-elements"),
+        includeStaticText:
+          flags["no-static-text"] !== undefined
+            ? !parseBoolFlag(flags["no-static-text"])
+            : parseBoolFlag(flags["include-static-text"]),
         maxWidth: numFlag("max-width"),
         maxHeight: numFlag("max-height"),
       };
     } else if (sub === "action") {
       toolName = "hivra_cua_action";
+      const act = typeof flags.action === "string" ? flags.action : positionals[2];
+      const posBase = typeof flags.action === "string" ? 2 : 3;
+      const normAct = String(act || "").trim().toLowerCase();
+      const modifiers =
+        typeof flags.modifiers === "string" && flags.modifiers.trim()
+          ? flags.modifiers.split(",").map((s) => s.trim()).filter(Boolean)
+          : undefined;
+      let clearFirst;
+      if (flags["no-clear"] !== undefined) clearFirst = !parseBoolFlag(flags["no-clear"]);
+      else if (flags["clear-first"] !== undefined) clearFirst = parseBoolFlag(flags["clear-first"]);
       toolArgs = {
         ...selArgs,
-        action: typeof flags.action === "string" ? flags.action : positionals[2],
+        action: act,
         ref: typeof flags.ref === "string" ? flags.ref : undefined,
-        query: typeof flags.query === "string" ? flags.query : undefined,
+        query:
+          typeof flags.query === "string"
+            ? flags.query
+            : (normAct === "click_text" || normAct === "fill") && positionals[posBase]
+              ? positionals[posBase]
+              : undefined,
         role: typeof flags.role === "string" ? flags.role : undefined,
         x: numFlag("x"),
         y: numFlag("y"),
         windowRelative: Boolean(flags["window-relative"]),
-        text: typeof flags.text === "string" ? flags.text : undefined,
-        clearFirst: Boolean(flags["clear-first"]),
-        combo: typeof flags.combo === "string" ? flags.combo : undefined,
+        text:
+          typeof flags.text === "string"
+            ? flags.text
+            : normAct === "type" && positionals[posBase]
+              ? positionals[posBase]
+              : normAct === "fill" && positionals[posBase + 1]
+                ? positionals[posBase + 1]
+                : undefined,
+        ...(clearFirst !== undefined ? { clearFirst } : {}),
+        combo:
+          typeof flags.combo === "string"
+            ? flags.combo
+            : normAct === "key" && positionals[posBase]
+              ? positionals[posBase]
+              : undefined,
+        ...(modifiers ? { modifiers } : {}),
         deltaY: numFlag("delta-y"),
         deltaX: numFlag("delta-x"),
         fromX: numFlag("from-x"),
@@ -3297,9 +3348,13 @@ export async function runCli(
     } else {
       throw new Error("Usage: hivra cua <setup|windows|see|action|run> [--app <name>] [--json]");
     }
-    const res = await handleCuaTool(toolName, toolArgs);
-    emit(res, { json: true, stdout });
-    return 0;
+    try {
+      const res = await handleCuaTool(toolName, toolArgs, { backend: cuaBackend || undefined });
+      emit(res, { json: true, stdout });
+      return res && res.ok === false ? 1 : 0;
+    } finally {
+      if (!cuaBackend) await stopAllCuaBackends().catch(() => {});
+    }
   }
 
   if (cmd === "mcp") {

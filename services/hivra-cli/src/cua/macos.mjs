@@ -4,6 +4,8 @@ import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
+import { PersistentMacOSSwiftTransport } from "./macos-warm-transport.mjs";
+import { WarmTransportUnavailableError } from "./warm-transport.mjs";
 import { pruneAXNodes, resolveWindowSelector, sanitizeScreenshotPath } from "./pruner.mjs";
 import { UnixSocketCuaClient } from "./socket-client.mjs";
 
@@ -91,7 +93,13 @@ const JXA_HEALTH_SCRIPT = `
 ObjC.import("CoreGraphics");
 ObjC.import("ApplicationServices");
 const ax = Boolean($.AXIsProcessTrusted());
-const scr = typeof $.CGPreflightScreenCaptureAccess === "function" ? Boolean($.CGPreflightScreenCaptureAccess()) : true;
+let scr = false;
+try {
+  if (typeof $.CGPreflightScreenCaptureAccess !== "function") {
+    ObjC.bindFunction("CGPreflightScreenCaptureAccess", ["bool", []]);
+  }
+  scr = Boolean($.CGPreflightScreenCaptureAccess());
+} catch (e) { scr = false; }
 JSON.stringify({ ok: ax || scr, accessibilityGranted: ax, screenRecordingGranted: scr });
 `;
 
@@ -125,8 +133,15 @@ for (let i = 0; i < arr.length; i++) {
   if (NOISE_APPS[appName]) continue;
   if (appName === "Open and Save Panel Service" && !title) continue;
   const b = w.kCGWindowBounds || {};
+  const bx = Number(b.X || 0);
+  const by = Number(b.Y || 0);
   const width = Number(b.Width || 0);
   const height = Number(b.Height || 0);
+  const isOnScreen = Boolean(w.kCGWindowIsOnscreen);
+  const mem = Number(w.kCGWindowMemoryUsage || 0);
+  if (!isOnScreen && !title && Math.round(bx) === 0 && Math.round(by) === 482 && Math.round(width) === 500 && Math.round(height) === 500 && mem <= 4096) {
+    continue;
+  }
   if (width < 40 || height < 40) continue;
   const pid = Number(w.kCGWindowOwnerPID || 0);
   let bundleId = bundleCache[pid];
@@ -143,8 +158,8 @@ for (let i = 0; i < arr.length; i++) {
     bundleId,
     appName,
     title,
-    bounds: { x: Math.round(Number(b.X || 0)), y: Math.round(Number(b.Y || 0)), width: Math.round(width), height: Math.round(height) },
-    isOnScreen: Boolean(w.kCGWindowIsOnscreen),
+    bounds: { x: Math.round(bx), y: Math.round(by), width: Math.round(width), height: Math.round(height) },
+    isOnScreen,
     layer: 0,
     zIndex: z++,
     isActiveApp: pid === fgPid,
@@ -158,6 +173,7 @@ ObjC.import("Foundation");
 const env = $.NSProcessInfo.processInfo.environment;
 const targetPid = Number(ObjC.unwrap(env.objectForKey("HIVRA_TARGET_PID")) || "0");
 const targetTitle = String(ObjC.unwrap(env.objectForKey("HIVRA_TARGET_TITLE")) || "");
+const GENERIC_DESC = { "button": 1, "text": 1, "image": 1, "group": 1, "scroll bar": 1, "toolbar": 1, "tab group": 1 };
 const se = Application("System Events");
 const procs = se.applicationProcesses.whose({ unixId: targetPid })();
 const nodes = [];
@@ -172,7 +188,7 @@ if (procs && procs.length > 0) {
   } catch (e) {}
   if (win) {
     const queue = [{ el: win, depth: 0, path: "0" }];
-    while (queue.length > 0 && nodes.length < 400) {
+    while (queue.length > 0 && nodes.length < 600) {
       const item = queue.shift();
       const el = item.el;
       try {
@@ -183,9 +199,24 @@ if (procs && procs.length > 0) {
           let title = null, desc = null, val = null, enabled = true, focused = false, acts = [];
           try { title = el.title(); } catch (e) {}
           if (!title) { try { title = el.name(); } catch (e) {} }
-          try { desc = el.description(); } catch (e) {}
+          try {
+            const rawDesc = el.description();
+            if (rawDesc && !GENERIC_DESC[String(rawDesc).toLowerCase()]) desc = String(rawDesc);
+          } catch (e) {}
+          if (!title && !desc) {
+            try {
+              const ident = el.attributes.byName("AXIdentifier").value();
+              if (ident && String(ident).length <= 64) desc = String(ident);
+            } catch (e) {}
+          }
+          if (!title && !desc) {
+            try {
+              const h = el.help();
+              if (h) desc = String(h);
+            } catch (e) {}
+          }
           try { const v = el.value(); if (v !== null && v !== undefined && typeof v !== "object") val = String(v); } catch (e) {}
-          try { enabled = Boolean(el.enabled()); } catch (e) {}
+          try { enabled = el.enabled() !== false; } catch (e) {}
           try { focused = Boolean(el.focused()); } catch (e) {}
           try { acts = el.actions().map((a) => String(a.name())); } catch (e) {}
           nodes.push({
@@ -201,9 +232,9 @@ if (procs && procs.length > 0) {
             frame: { x: Number(pos[0]), y: Number(pos[1]), width: Number(sz[0]), height: Number(sz[1]) },
           });
         }
-        if (item.depth < 8) {
+        if (item.depth < 12) {
           const kids = el.uiElements();
-          for (let i = 0; i < kids.length && nodes.length + queue.length < 600; i++) {
+          for (let i = 0; i < kids.length && nodes.length + queue.length < 900; i++) {
             queue.push({ el: kids[i], depth: item.depth + 1, path: item.path + "." + i });
           }
         }
@@ -236,7 +267,11 @@ function resolveAxEl(pid, title, pathStr) {
   if (!procs || !procs.length) return null;
   const wins = procs[0].windows();
   if (!wins || !wins.length) return null;
-  const win = wins.find((w) => { try { return title && String(w.name() || "") === title; } catch (e) { return false; } }) || wins[0];
+  let win = wins[0];
+  if (title) {
+    win = wins.find((w) => { try { return String(w.name() || "") === title; } catch (e) { return false; } }) || null;
+  }
+  if (!win) return null;
   const parts = String(pathStr || "").split(".").slice(1).map(Number);
   let cur = win;
   for (let i = 0; i < parts.length; i++) {
@@ -247,45 +282,67 @@ function resolveAxEl(pid, title, pathStr) {
   return cur;
 }
 
+function postEv(ev, pid, fg) {
+  if (fg) $.CGEventPost($.kCGHIDEventTap, ev);
+  else $.CGEventPostToPid(pid, ev);
+}
+
 const op = payload.op;
+const fg = payload.delivery === "foreground" || Boolean(payload.forcePointer);
 let route = "macos_cgevent";
 
 if (op === "click") {
   let done = false;
-  if (payload.delivery !== "foreground" && !payload.forcePointer && payload.nativeId && payload.button === "left" && payload.count === 1 && !payload.flags) {
+  if (!fg && payload.nativeId && payload.button === "left" && payload.count === 1 && !payload.flags) {
     try {
       const el = resolveAxEl(payload.pid, payload.title, payload.nativeId);
       if (el) {
-        el.actions.byName("AXPress").perform();
-        route = "macos_ax_press";
-        done = true;
+        const acts = el.actions().map((a) => String(a.name()));
+        if (acts.indexOf("AXPress") !== -1) {
+          el.actions.byName("AXPress").perform();
+          route = "macos_ax_press";
+          done = true;
+        } else if (acts.indexOf("AXConfirm") !== -1) {
+          el.actions.byName("AXConfirm").perform();
+          route = "macos_ax_confirm";
+          done = true;
+        } else if (acts.indexOf("AXPick") !== -1) {
+          el.actions.byName("AXPick").perform();
+          route = "macos_ax_pick";
+          done = true;
+        }
       }
     } catch (e) {}
   }
   if (!done) {
-    if (payload.delivery === "foreground" || payload.forcePointer) activatePid(payload.pid);
+    if (fg) activatePid(payload.pid);
     const pt = $.CGPointMake(payload.x, payload.y);
     const btn = payload.button === "right" ? $.kCGMouseButtonRight : (payload.button === "middle" ? $.kCGMouseButtonCenter : $.kCGMouseButtonLeft);
     const dnType = payload.button === "right" ? $.kCGEventRightMouseDown : (payload.button === "middle" ? $.kCGEventOtherMouseDown : $.kCGEventLeftMouseDown);
     const upType = payload.button === "right" ? $.kCGEventRightMouseUp : (payload.button === "middle" ? $.kCGEventOtherMouseUp : $.kCGEventLeftMouseUp);
-    const mv = $.CGEventCreateMouseEvent(null, $.kCGEventMouseMoved, pt, btn);
-    $.CGEventPost($.kCGHIDEventTap, mv);
+    if (fg) {
+      postEv($.CGEventCreateMouseEvent(null, $.kCGEventMouseMoved, pt, btn), payload.pid, true);
+    }
     for (let c = 1; c <= Math.max(1, payload.count || 1); c++) {
       const dn = $.CGEventCreateMouseEvent(null, dnType, pt, btn);
       const up = $.CGEventCreateMouseEvent(null, upType, pt, btn);
       if (payload.flags) { $.CGEventSetFlags(dn, payload.flags); $.CGEventSetFlags(up, payload.flags); }
       $.CGEventSetIntegerValueField(dn, $.kCGMouseEventClickState, c);
       $.CGEventSetIntegerValueField(up, $.kCGMouseEventClickState, c);
-      $.CGEventPost($.kCGHIDEventTap, dn);
+      if (!fg && payload.windowId) {
+        $.CGEventSetIntegerValueField(dn, $.kCGMouseEventWindowUnderMousePointer, payload.windowId);
+        $.CGEventSetIntegerValueField(up, $.kCGMouseEventWindowUnderMousePointer, payload.windowId);
+      }
+      postEv(dn, payload.pid, fg);
       delay(0.015);
-      $.CGEventPost($.kCGHIDEventTap, up);
+      postEv(up, payload.pid, fg);
       if (c < (payload.count || 1)) delay(0.03);
     }
-    route = "macos_cgevent_click";
+    route = fg ? "macos_cgevent_click" : "macos_cgevent_pid_click";
   }
 } else if (op === "type") {
   let done = false;
-  if (payload.delivery !== "foreground" && payload.nativeId) {
+  if (!fg && payload.nativeId) {
     try {
       const el = resolveAxEl(payload.pid, payload.title, payload.nativeId);
       if (el) {
@@ -297,14 +354,15 @@ if (op === "click") {
     } catch (e) {}
   }
   if (!done) {
-    activatePid(payload.pid);
+    if (fg) activatePid(payload.pid);
     if (payload.clickFirst) {
       const pt = $.CGPointMake(payload.x, payload.y);
+      if (fg) postEv($.CGEventCreateMouseEvent(null, $.kCGEventMouseMoved, pt, $.kCGMouseButtonLeft), payload.pid, true);
       const dn = $.CGEventCreateMouseEvent(null, $.kCGEventLeftMouseDown, pt, $.kCGMouseButtonLeft);
       const up = $.CGEventCreateMouseEvent(null, $.kCGEventLeftMouseUp, pt, $.kCGMouseButtonLeft);
-      $.CGEventPost($.kCGHIDEventTap, dn);
+      postEv(dn, payload.pid, fg);
       delay(0.015);
-      $.CGEventPost($.kCGHIDEventTap, up);
+      postEv(up, payload.pid, fg);
       delay(0.03);
     }
     if (payload.clearFirst) {
@@ -312,13 +370,13 @@ if (op === "click") {
       $.CGEventSetFlags(aDn, 0x100000);
       const aUp = $.CGEventCreateKeyboardEvent(null, 0, false);
       $.CGEventSetFlags(aUp, 0x100000);
-      $.CGEventPost($.kCGHIDEventTap, aDn);
-      $.CGEventPost($.kCGHIDEventTap, aUp);
+      postEv(aDn, payload.pid, fg);
+      postEv(aUp, payload.pid, fg);
       delay(0.02);
       const bsDn = $.CGEventCreateKeyboardEvent(null, 51, true);
       const bsUp = $.CGEventCreateKeyboardEvent(null, 51, false);
-      $.CGEventPost($.kCGHIDEventTap, bsDn);
-      $.CGEventPost($.kCGHIDEventTap, bsUp);
+      postEv(bsDn, payload.pid, fg);
+      postEv(bsUp, payload.pid, fg);
       delay(0.02);
     }
     const text = String(payload.text || "");
@@ -326,66 +384,67 @@ if (op === "click") {
       const ch = text[i];
       if (ch === "\\r") continue;
       if (ch === "\\n") {
-        $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateKeyboardEvent(null, 36, true));
-        $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateKeyboardEvent(null, 36, false));
+        postEv($.CGEventCreateKeyboardEvent(null, 36, true), payload.pid, fg);
+        postEv($.CGEventCreateKeyboardEvent(null, 36, false), payload.pid, fg);
       } else if (ch === "\\t") {
-        $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateKeyboardEvent(null, 48, true));
-        $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateKeyboardEvent(null, 48, false));
+        postEv($.CGEventCreateKeyboardEvent(null, 48, true), payload.pid, fg);
+        postEv($.CGEventCreateKeyboardEvent(null, 48, false), payload.pid, fg);
       } else {
         const code = text.charCodeAt(i);
-        const buf = Ref("unsigned short", [code]);
+        const buf = Ref("uint16");
+        buf[0] = code;
         const dn = $.CGEventCreateKeyboardEvent(null, 0, true);
         $.CGEventKeyboardSetUnicodeString(dn, 1, buf);
         const up = $.CGEventCreateKeyboardEvent(null, 0, false);
         $.CGEventKeyboardSetUnicodeString(up, 1, buf);
-        $.CGEventPost($.kCGHIDEventTap, dn);
-        $.CGEventPost($.kCGHIDEventTap, up);
+        postEv(dn, payload.pid, fg);
+        postEv(up, payload.pid, fg);
       }
       delay(0.004);
     }
-    route = "macos_cgevent_unicode";
+    route = fg ? "macos_cgevent_unicode" : "macos_cgevent_pid_unicode";
   }
 } else if (op === "key") {
-  activatePid(payload.pid);
+  if (fg) activatePid(payload.pid);
   const dn = $.CGEventCreateKeyboardEvent(null, payload.keyCode, true);
   const up = $.CGEventCreateKeyboardEvent(null, payload.keyCode, false);
   if (payload.flags) { $.CGEventSetFlags(dn, payload.flags); $.CGEventSetFlags(up, payload.flags); }
-  $.CGEventPost($.kCGHIDEventTap, dn);
+  postEv(dn, payload.pid, fg);
   delay(0.015);
-  $.CGEventPost($.kCGHIDEventTap, up);
-  route = "macos_cgevent_key";
+  postEv(up, payload.pid, fg);
+  route = fg ? "macos_cgevent_key" : "macos_cgevent_pid_key";
 } else if (op === "scroll") {
+  if (fg) activatePid(payload.pid);
   const pt = $.CGPointMake(payload.x, payload.y);
-  $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, $.kCGEventMouseMoved, pt, $.kCGMouseButtonLeft));
+  if (fg) postEv($.CGEventCreateMouseEvent(null, $.kCGEventMouseMoved, pt, $.kCGMouseButtonLeft), payload.pid, true);
   const ev = $.CGEventCreateScrollWheelEvent(null, $.kCGScrollEventUnitPixel, 2, payload.deltaY || 0, payload.deltaX || 0);
-  $.CGEventPost($.kCGHIDEventTap, ev);
-  route = "macos_cgevent_scroll";
+  $.CGEventSetLocation(ev, pt);
+  postEv(ev, payload.pid, fg);
+  route = fg ? "macos_cgevent_scroll" : "macos_cgevent_pid_scroll";
 } else if (op === "drag") {
-  activatePid(payload.pid);
+  if (fg) activatePid(payload.pid);
   const p1 = $.CGPointMake(payload.fromX, payload.fromY);
-  $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, $.kCGEventMouseMoved, p1, $.kCGMouseButtonLeft));
-  $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, $.kCGEventLeftMouseDown, p1, $.kCGMouseButtonLeft));
+  if (fg) postEv($.CGEventCreateMouseEvent(null, $.kCGEventMouseMoved, p1, $.kCGMouseButtonLeft), payload.pid, true);
+  postEv($.CGEventCreateMouseEvent(null, $.kCGEventLeftMouseDown, p1, $.kCGMouseButtonLeft), payload.pid, fg);
   for (let i = 1; i <= 8; i++) {
     const cx = payload.fromX + ((payload.toX - payload.fromX) * i) / 8;
     const cy = payload.fromY + ((payload.toY - payload.fromY) * i) / 8;
-    $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, $.kCGEventLeftMouseDragged, $.CGPointMake(cx, cy), $.kCGMouseButtonLeft));
+    postEv($.CGEventCreateMouseEvent(null, $.kCGEventLeftMouseDragged, $.CGPointMake(cx, cy), $.kCGMouseButtonLeft), payload.pid, fg);
     delay(0.01);
   }
   const p2 = $.CGPointMake(payload.toX, payload.toY);
-  $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, $.kCGEventLeftMouseUp, p2, $.kCGMouseButtonLeft));
-  route = "macos_cgevent_drag";
+  postEv($.CGEventCreateMouseEvent(null, $.kCGEventLeftMouseUp, p2, $.kCGMouseButtonLeft), payload.pid, fg);
+  route = fg ? "macos_cgevent_drag" : "macos_cgevent_pid_drag";
 }
 
 JSON.stringify({ ok: true, route });
 `;
 
 /**
- * Two-tier macOS Computer Use driver for @hivra/cli:
- * - Tier 1: Auto-connects to a running local native CUA Unix socket daemon when available
- *   (zero-focus-steal ScreenCaptureKit + SkyLight + AX).
- * - Tier 2: Zero-install standalone macOS driver built on JXA (CoreGraphics, AppKit,
- *   ApplicationServices, System Events AX tree + AXPress/AXValue + CGEvent) and native
- *   window-level screencapture + sips. Works out-of-the-box for any agent installing Hivra.
+ * Three-tier macOS Computer Use driver for @hivra/cli:
+ * - Tier 1: Auto-connects to a running local native CUA Unix socket daemon when available.
+ * - Tier 2: Warm compiled Swift AXUIElement + CGEventPostToPid worker (sub-50ms, zero focus steal).
+ * - Tier 3: Zero-install standalone JXA fallback when `swiftc` is unavailable or `runner` is injected.
  */
 export class MacOSCuaBackend {
   constructor(opts = {}) {
@@ -394,6 +453,7 @@ export class MacOSCuaBackend {
     this.env = opts.env ?? process.env;
     this.socketClient = opts.socketClient ?? null;
     this.disableSocketDiscovery = Boolean(opts.runner);
+    this.warm = opts.warmTransport ?? (!opts.runner ? new PersistentMacOSSwiftTransport(this.env) : null);
     this.windowCache = null;
   }
 
@@ -413,6 +473,16 @@ export class MacOSCuaBackend {
     }
   }
 
+  async callWarm(payload, timeoutMs = 15_000) {
+    if (!this.warm) return null;
+    try {
+      return await this.warm.call(payload, timeoutMs);
+    } catch (err) {
+      if (err instanceof WarmTransportUnavailableError) return null;
+      throw err;
+    }
+  }
+
   async runJxa(script, timeoutMs = 15_000, extraEnv) {
     const { stdout } = await this.run("osascript", ["-l", "JavaScript", "-e", script], timeoutMs, extraEnv);
     return stdout.trim();
@@ -427,6 +497,20 @@ export class MacOSCuaBackend {
         this.socketClient?.close();
         this.socketClient = null;
       }
+    }
+    const warmHealth = await this.callWarm({ op: "health" }, 35_000);
+    if (warmHealth) {
+      return {
+        ok: Boolean(warmHealth.ok),
+        accessibilityGranted: Boolean(warmHealth.accessibilityGranted),
+        screenRecordingGranted: Boolean(warmHealth.screenRecordingGranted),
+        skyLightAvailable: false,
+        focusWithoutRaiseAvailable: Boolean(warmHealth.accessibilityGranted),
+        socketPath: "darwin://warm-ax-cgevent",
+        overlayVisible: false,
+        pid: warmHealth.pid || process.pid,
+        bundleId: "cloud.hivra.cli.darwin",
+      };
     }
     try {
       const raw = await this.runJxa(JXA_HEALTH_SCRIPT, 8_000);
@@ -491,6 +575,18 @@ export class MacOSCuaBackend {
   async windows(includeOffscreen = true) {
     const daemon = await this.getDaemonClient();
     if (daemon) return await daemon.windows(includeOffscreen);
+    const warmWins = await this.callWarm(
+      {
+        op: "windows",
+        includeOffscreen,
+        customBlocked: String(this.env?.HIVRA_CUA_BLOCKED_APPS || ""),
+      },
+      35_000,
+    );
+    if (warmWins && Array.isArray(warmWins.windows)) {
+      this.windowCache = { at: Date.now(), includeOffscreen, list: warmWins.windows };
+      return warmWins.windows;
+    }
     const raw = await this.runJxa(JXA_WINDOWS_SCRIPT, 10_000, { HIVRA_INC_OFF: includeOffscreen ? "1" : "0" });
     const list = raw ? JSON.parse(raw) : [];
     this.windowCache = { at: Date.now(), includeOffscreen, list };
@@ -513,52 +609,110 @@ export class MacOSCuaBackend {
     const win = await this.resolveWin(selector);
     const warnings = [];
     let rawNodes = [];
-    try {
-      const raw = await this.runJxa(JXA_AX_WALK_SCRIPT, 12_000, {
-        HIVRA_TARGET_PID: String(win.pid),
-        HIVRA_TARGET_TITLE: win.title || "",
-      });
-      rawNodes = raw ? JSON.parse(raw) : [];
-    } catch (err) {
-      warnings.push(`macOS AX tree unavailable (grant Accessibility permission): ${err instanceof Error ? err.message : String(err)}`);
-    }
-
     let screenshotPath = null;
     let screenshotBase64 = null;
     let screenshotWidth = null;
     let screenshotHeight = null;
     const wantScreenshot = Boolean(opts.screenshot || opts.screenshotPath || opts.screenshotBase64);
-    if (wantScreenshot) {
-      const safePath = opts.screenshotPath ? sanitizeScreenshotPath(opts.screenshotPath) : "";
-      const usePng = Boolean(safePath && safePath.toLowerCase().endsWith(".png"));
-      const tmpOut = safePath || join(tmpdir(), `hivra-cua-${win.windowId}-${randomBytes(6).toString("hex")}.${usePng ? "png" : "jpg"}`);
-      mkdirSync(dirname(tmpOut), { recursive: true });
+    const safePath = opts.screenshotPath ? sanitizeScreenshotPath(opts.screenshotPath) : "";
+    const wantBase64 = Boolean(opts.screenshotBase64 || (opts.screenshot && !safePath));
+
+    const warmSee = await this.callWarm(
+      {
+        op: "see",
+        pid: win.pid,
+        windowId: win.windowId,
+        title: win.title || "",
+        isOnScreen: Boolean(win.isOnScreen),
+        bx: win.bounds.x,
+        by: win.bounds.y,
+        bw: win.bounds.width,
+        bh: win.bounds.height,
+        wantScreenshot,
+        wantBase64,
+        screenshotPath: safePath,
+        maxWidth: Math.max(0, Math.round(opts.maxWidth || 0)),
+        maxHeight: Math.max(0, Math.round(opts.maxHeight || 0)),
+      },
+      25_000,
+    );
+
+    if (warmSee && Array.isArray(warmSee.nodes)) {
+      rawNodes = warmSee.nodes;
+      screenshotPath = warmSee.screenshotPath ?? null;
+      screenshotBase64 = warmSee.screenshotBase64 ?? null;
+      screenshotWidth = warmSee.screenshotWidth ?? null;
+      screenshotHeight = warmSee.screenshotHeight ?? null;
+      if (Array.isArray(warmSee.warnings)) warnings.push(...warmSee.warnings);
+    } else {
       try {
-        try {
-          await this.run("screencapture", ["-x", "-o", "-l", String(win.windowId), "-t", usePng ? "png" : "jpg", tmpOut], 10_000);
-        } catch (winCapErr) {
-          if (win.isOnScreen && win.bounds.width > 0 && win.bounds.height > 0) {
-            const rect = `${Math.round(win.bounds.x)},${Math.round(win.bounds.y)},${Math.round(win.bounds.width)},${Math.round(win.bounds.height)}`;
-            await this.run("screencapture", ["-x", "-R", rect, "-t", usePng ? "png" : "jpg", tmpOut], 10_000);
-          } else {
-            throw winCapErr;
-          }
-        }
-        const maxDim = Math.max(opts.maxWidth || 0, opts.maxHeight || 0);
-        if (maxDim > 0) {
-          try { await this.run("sips", ["-Z", String(maxDim), tmpOut], 8_000); } catch {}
-        }
-        screenshotWidth = win.bounds.width;
-        screenshotHeight = win.bounds.height;
-        if (opts.screenshotBase64 || (opts.screenshot && !safePath)) {
-          screenshotBase64 = readFileSync(tmpOut).toString("base64");
-        }
-        if (safePath) screenshotPath = safePath;
+        const raw = await this.runJxa(JXA_AX_WALK_SCRIPT, 12_000, {
+          HIVRA_TARGET_PID: String(win.pid),
+          HIVRA_TARGET_TITLE: win.title || "",
+        });
+        rawNodes = raw ? JSON.parse(raw) : [];
       } catch (err) {
-        warnings.push(`Window screenshot failed (check Screen Recording permission): ${err instanceof Error ? err.message : String(err)}`);
-      } finally {
-        if (!safePath && existsSync(tmpOut)) {
-          try { rmSync(tmpOut, { force: true }); } catch {}
+        warnings.push(`macOS AX tree unavailable (grant Accessibility permission): ${err instanceof Error ? err.message : String(err)}`);
+      }
+
+      if (wantScreenshot) {
+        const usePng = Boolean(safePath && safePath.toLowerCase().endsWith(".png"));
+        const tmpOut = safePath || join(tmpdir(), `hivra-cua-${win.windowId}-${randomBytes(6).toString("hex")}.${usePng ? "png" : "jpg"}`);
+        mkdirSync(dirname(tmpOut), { recursive: true });
+        try {
+          try {
+            await this.run("screencapture", ["-x", "-o", "-l", String(win.windowId), "-t", usePng ? "png" : "jpg", tmpOut], 10_000);
+          } catch (winCapErr) {
+            if (win.isOnScreen && win.bounds.width > 0 && win.bounds.height > 0) {
+              const rect = `${Math.round(win.bounds.x)},${Math.round(win.bounds.y)},${Math.round(win.bounds.width)},${Math.round(win.bounds.height)}`;
+              await this.run("screencapture", ["-x", "-R", rect, "-t", usePng ? "png" : "jpg", tmpOut], 10_000);
+            } else {
+              throw winCapErr;
+            }
+          }
+          let actualW = null;
+          let actualH = null;
+          const readDims = async () => {
+            try {
+              const { stdout } = await this.run("sips", ["-g", "pixelWidth", "-g", "pixelHeight", tmpOut], 5_000);
+              const mw = /pixelWidth:\s*(\d+)/i.exec(stdout);
+              const mh = /pixelHeight:\s*(\d+)/i.exec(stdout);
+              if (mw && mh) {
+                actualW = Number(mw[1]);
+                actualH = Number(mh[1]);
+              }
+            } catch {}
+          };
+          const maxW = Math.max(0, Math.round(opts.maxWidth || 0));
+          const maxH = Math.max(0, Math.round(opts.maxHeight || 0));
+          await readDims();
+          if (maxW > 0 || maxH > 0) {
+            const curW = actualW || win.bounds.width;
+            const curH = actualH || win.bounds.height;
+            if (curW > 0 && curH > 0) {
+              const scale = Math.min(maxW > 0 ? maxW / curW : 1, maxH > 0 ? maxH / curH : 1, 1);
+              if (scale < 1) {
+                const targetW = Math.max(1, Math.round(curW * scale));
+                const targetH = Math.max(1, Math.round(curH * scale));
+                try {
+                  await this.run("sips", ["-z", String(targetH), String(targetW), tmpOut], 8_000);
+                  await readDims();
+                } catch {}
+              }
+            }
+          }
+          screenshotWidth = actualW || win.bounds.width;
+          screenshotHeight = actualH || win.bounds.height;
+          if (wantBase64) {
+            screenshotBase64 = readFileSync(tmpOut).toString("base64");
+          }
+          if (safePath) screenshotPath = safePath;
+        } catch (err) {
+          warnings.push(`Window screenshot failed (check Screen Recording permission): ${err instanceof Error ? err.message : String(err)}`);
+        } finally {
+          if (!safePath && existsSync(tmpOut)) {
+            try { rmSync(tmpOut, { force: true }); } catch {}
+          }
         }
       }
     }
@@ -618,25 +772,26 @@ export class MacOSCuaBackend {
       const f = MAC_MOD_FLAGS[String(m).trim().toLowerCase()];
       if (f) flags |= f;
     }
-    const raw = await this.runJxa(JXA_CGEVENT_SCRIPT, 12_000, {
-      HIVRA_CUA_PAYLOAD: JSON.stringify({
-        op: "click",
-        pid: win.pid,
-        title: win.title,
-        x: Math.round(x),
-        y: Math.round(y),
-        button: opts.button ?? "left",
-        count: Math.max(opts.count ?? 1, 1),
-        flags,
-        delivery: opts.delivery ?? "background",
-        forcePointer: Boolean(opts.forcePointer),
-        nativeId,
-      }),
-    });
-    const parsed = JSON.parse(raw || "{}");
+    const payload = {
+      op: "click",
+      windowId: win.windowId,
+      pid: win.pid,
+      title: win.title,
+      x: Math.round(x),
+      y: Math.round(y),
+      button: opts.button ?? "left",
+      count: Math.max(opts.count ?? 1, 1),
+      flags,
+      delivery: opts.delivery ?? "background",
+      forcePointer: Boolean(opts.forcePointer),
+      nativeId,
+    };
+    const warmRes = await this.callWarm(payload, 12_000);
+    const parsed = warmRes ?? JSON.parse((await this.runJxa(JXA_CGEVENT_SCRIPT, 12_000, { HIVRA_CUA_PAYLOAD: JSON.stringify(payload) })) || "{}");
+    if (parsed && parsed.ok === false) throw new Error(parsed.error || "macOS CUA click failed");
     return {
       ok: true,
-      route: parsed.route || "macos_cgevent_click",
+      route: parsed.route || "macos_cgevent_pid_click",
       verified: true,
       point: { x, y },
       windowId: win.windowId,
@@ -664,24 +819,25 @@ export class MacOSCuaBackend {
       nativeId = cached?.nativeIds.get(norm) ?? "";
       clickFirst = true;
     }
-    const raw = await this.runJxa(JXA_CGEVENT_SCRIPT, 20_000, {
-      HIVRA_CUA_PAYLOAD: JSON.stringify({
-        op: "type",
-        pid: win.pid,
-        title: win.title,
-        text: String(opts.text ?? ""),
-        clearFirst: Boolean(opts.clearFirst),
-        delivery: opts.delivery ?? "background",
-        nativeId,
-        clickFirst,
-        x: Math.round(x),
-        y: Math.round(y),
-      }),
-    });
-    const parsed = JSON.parse(raw || "{}");
+    const payload = {
+      op: "type",
+      windowId: win.windowId,
+      pid: win.pid,
+      title: win.title,
+      text: String(opts.text ?? ""),
+      clearFirst: Boolean(opts.clearFirst),
+      delivery: opts.delivery ?? "background",
+      nativeId,
+      clickFirst,
+      x: Math.round(x),
+      y: Math.round(y),
+    };
+    const warmRes = await this.callWarm(payload, 20_000);
+    const parsed = warmRes ?? JSON.parse((await this.runJxa(JXA_CGEVENT_SCRIPT, 20_000, { HIVRA_CUA_PAYLOAD: JSON.stringify(payload) })) || "{}");
+    if (parsed && parsed.ok === false) throw new Error(parsed.error || "macOS CUA type failed");
     return {
       ok: true,
-      route: parsed.route || "macos_cgevent_unicode",
+      route: parsed.route || "macos_cgevent_pid_unicode",
       verified: true,
       windowId: win.windowId,
       pid: win.pid,
@@ -695,11 +851,24 @@ export class MacOSCuaBackend {
     const t0 = Date.now();
     const win = await this.resolveWin(selector);
     const { keyCode, flags } = parseMacKeyCombo(opts.combo, opts.modifiers);
-    const raw = await this.runJxa(JXA_CGEVENT_SCRIPT, 10_000, {
-      HIVRA_CUA_PAYLOAD: JSON.stringify({ op: "key", pid: win.pid, keyCode, flags }),
-    });
-    const parsed = JSON.parse(raw || "{}");
-    return { ok: true, route: parsed.route || "macos_cgevent_key", verified: true, windowId: win.windowId, pid: win.pid, elapsedMs: Date.now() - t0 };
+    const payload = {
+      op: "key",
+      windowId: win.windowId,
+      pid: win.pid,
+      keyCode,
+      flags,
+      delivery: opts.delivery ?? "background",
+    };
+    const warmRes = await this.callWarm(payload, 10_000);
+    const parsed = warmRes ?? JSON.parse((await this.runJxa(JXA_CGEVENT_SCRIPT, 10_000, { HIVRA_CUA_PAYLOAD: JSON.stringify(payload) })) || "{}");
+    return {
+      ok: true,
+      route: parsed.route || "macos_cgevent_pid_key",
+      verified: true,
+      windowId: win.windowId,
+      pid: win.pid,
+      elapsedMs: Date.now() - t0,
+    };
   }
 
   async scroll(selector, opts = {}) {
@@ -713,18 +882,27 @@ export class MacOSCuaBackend {
       x = win.bounds.x + opts.x;
       y = win.bounds.y + opts.y;
     }
-    const raw = await this.runJxa(JXA_CGEVENT_SCRIPT, 10_000, {
-      HIVRA_CUA_PAYLOAD: JSON.stringify({
-        op: "scroll",
-        pid: win.pid,
-        x: Math.round(x),
-        y: Math.round(y),
-        deltaY: Math.round(opts.deltaY || 0),
-        deltaX: Math.round(opts.deltaX || 0),
-      }),
-    });
-    const parsed = JSON.parse(raw || "{}");
-    return { ok: true, route: parsed.route || "macos_cgevent_scroll", verified: true, windowId: win.windowId, pid: win.pid, elapsedMs: Date.now() - t0 };
+    const payload = {
+      op: "scroll",
+      windowId: win.windowId,
+      pid: win.pid,
+      title: win.title,
+      x: Math.round(x),
+      y: Math.round(y),
+      deltaY: Math.round(opts.deltaY || 0),
+      deltaX: Math.round(opts.deltaX || 0),
+      delivery: opts.delivery ?? "background",
+    };
+    const warmRes = await this.callWarm(payload, 10_000);
+    const parsed = warmRes ?? JSON.parse((await this.runJxa(JXA_CGEVENT_SCRIPT, 10_000, { HIVRA_CUA_PAYLOAD: JSON.stringify(payload) })) || "{}");
+    return {
+      ok: true,
+      route: parsed.route || "macos_cgevent_pid_scroll",
+      verified: true,
+      windowId: win.windowId,
+      pid: win.pid,
+      elapsedMs: Date.now() - t0,
+    };
   }
 
   async drag(selector, opts = {}) {
@@ -736,20 +914,21 @@ export class MacOSCuaBackend {
     const fromY = opts.windowRelative ? win.bounds.y + opts.fromY : opts.fromY;
     const toX = opts.windowRelative ? win.bounds.x + opts.toX : opts.toX;
     const toY = opts.windowRelative ? win.bounds.y + opts.toY : opts.toY;
-    const raw = await this.runJxa(JXA_CGEVENT_SCRIPT, 12_000, {
-      HIVRA_CUA_PAYLOAD: JSON.stringify({
-        op: "drag",
-        pid: win.pid,
-        fromX: Math.round(fromX),
-        fromY: Math.round(fromY),
-        toX: Math.round(toX),
-        toY: Math.round(toY),
-      }),
-    });
-    const parsed = JSON.parse(raw || "{}");
+    const payload = {
+      op: "drag",
+      windowId: win.windowId,
+      pid: win.pid,
+      fromX: Math.round(fromX),
+      fromY: Math.round(fromY),
+      toX: Math.round(toX),
+      toY: Math.round(toY),
+      delivery: opts.delivery ?? "background",
+    };
+    const warmRes = await this.callWarm(payload, 12_000);
+    const parsed = warmRes ?? JSON.parse((await this.runJxa(JXA_CGEVENT_SCRIPT, 12_000, { HIVRA_CUA_PAYLOAD: JSON.stringify(payload) })) || "{}");
     return {
       ok: true,
-      route: parsed.route || "macos_cgevent_drag",
+      route: parsed.route || "macos_cgevent_pid_drag",
       verified: true,
       point: { x: toX, y: toY },
       windowId: win.windowId,
@@ -767,6 +946,7 @@ export class MacOSCuaBackend {
 
   async stop() {
     this.windowCache = null;
+    this.warm?.stop();
     if (this.socketClient) {
       try { await this.socketClient.stop(); } catch {}
       this.socketClient.close();

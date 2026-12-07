@@ -1,194 +1,27 @@
-import { spawn } from "node:child_process";
 import { buildWindowsWarmWorkerScript } from "./windows-warm-script.mjs";
-
-const WARM_WORKER_IDLE_TTL_MS = 120_000;
-const WARM_WORKER_MAX_BUF_CHARS = 32 * 1024 * 1024;
+import { parseJsonLineWorkerMessage, PersistentJsonLineTransport } from "./warm-transport.mjs";
 
 export function parseWindowsWarmWorkerLine(line) {
-  const trimmed = String(line || "").trim();
-  if (!trimmed || !trimmed.startsWith("{")) return null;
-  try {
-    const parsed = JSON.parse(trimmed);
-    if (parsed.ready === true) return { ready: true };
-    const id = typeof parsed.id === "number" && Number.isFinite(parsed.id) ? parsed.id : NaN;
-    if (Number.isNaN(id)) return null;
-    if (parsed.ok === true) {
-      return { id, ok: true, result: parsed.result && typeof parsed.result === "object" ? parsed.result : {} };
-    }
-    return {
-      id,
-      ok: false,
-      error: typeof parsed.error === "string" && parsed.error.trim() ? parsed.error.trim() : "Windows CUA worker failed",
-    };
-  } catch {
-    return null;
-  }
+  return parseJsonLineWorkerMessage(line);
 }
 
-export class PersistentWindowsPowerShellTransport {
+export class PersistentWindowsPowerShellTransport extends PersistentJsonLineTransport {
   constructor() {
-    this.child = null;
-    this.readyPromise = null;
-    this.queue = Promise.resolve();
-    this.idleTimer = null;
-    this.nextId = 1;
-    this.buf = "";
-    this.activePending = null;
-  }
-
-  clearIdleTimer() {
-    if (this.idleTimer) {
-      clearTimeout(this.idleTimer);
-      this.idleTimer = null;
-    }
-  }
-
-  armIdleTimer() {
-    this.clearIdleTimer();
-    this.idleTimer = setTimeout(() => this.stop(), WARM_WORKER_IDLE_TTL_MS);
-    this.idleTimer.unref();
-  }
-
-  ensureStarted(timeoutMs) {
-    if (this.child && !this.child.killed && this.child.exitCode === null && this.readyPromise) {
-      return this.readyPromise;
-    }
-    this.stop();
-    const encoded = Buffer.from(buildWindowsWarmWorkerScript(), "utf16le").toString("base64");
-    const child = spawn(
-      "powershell.exe",
-      ["-NoProfile", "-NonInteractive", "-STA", "-EncodedCommand", encoded],
-      { stdio: ["pipe", "pipe", "pipe"], windowsHide: true },
-    );
-    this.child = child;
-    this.buf = "";
-    child.stdin.on("error", () => {});
-
-    let resolveReady;
-    let rejectReady;
-    let settledReady = false;
-    this.readyPromise = new Promise((res, rej) => {
-      resolveReady = res;
-      rejectReady = rej;
+    super({
+      label: "Windows CUA worker",
+      idleTtlMs: 120_000,
+      startupTimeoutMs: 15_000,
+      maxBufChars: 32 * 1024 * 1024,
+      parseLine: parseWindowsWarmWorkerLine,
+      resolveLaunch: async () => {
+        const encoded = Buffer.from(buildWindowsWarmWorkerScript(), "utf16le").toString("base64");
+        return {
+          command: "powershell.exe",
+          args: ["-NoProfile", "-NonInteractive", "-STA", "-EncodedCommand", encoded],
+          options: { windowsHide: true },
+        };
+      },
     });
-
-    const startupTimer = setTimeout(() => {
-      if (!settledReady) {
-        settledReady = true;
-        this.stop();
-        rejectReady(new Error("Timed out starting Windows CUA warm PowerShell worker."));
-      }
-    }, Math.max(timeoutMs, 15_000));
-    startupTimer.unref();
-
-    const failAll = (err) => {
-      clearTimeout(startupTimer);
-      if (!settledReady) {
-        settledReady = true;
-        rejectReady(err);
-      }
-      if (this.activePending) {
-        const p = this.activePending;
-        this.activePending = null;
-        clearTimeout(p.timer);
-        p.reject(err);
-      }
-      this.child = null;
-      this.readyPromise = null;
-      this.clearIdleTimer();
-    };
-
-    child.stdout.on("data", (chunk) => {
-      this.buf += chunk.toString("utf8");
-      if (this.buf.length > WARM_WORKER_MAX_BUF_CHARS) {
-        failAll(new Error("Windows CUA worker stdout exceeded buffer limit."));
-        try { child.kill(); } catch {}
-        return;
-      }
-      let nl = -1;
-      while ((nl = this.buf.indexOf("\n")) !== -1) {
-        const line = this.buf.slice(0, nl);
-        this.buf = this.buf.slice(nl + 1);
-        const parsed = parseWindowsWarmWorkerLine(line);
-        if (!parsed) continue;
-        if ("ready" in parsed) {
-          if (!settledReady) {
-            settledReady = true;
-            clearTimeout(startupTimer);
-            resolveReady();
-          }
-          continue;
-        }
-        if (this.activePending && this.activePending.id === parsed.id) {
-          const p = this.activePending;
-          this.activePending = null;
-          clearTimeout(p.timer);
-          if (parsed.ok) p.resolve(parsed.result);
-          else p.reject(new Error(parsed.error));
-        }
-      }
-    });
-
-    let stderrTail = "";
-    child.stderr.on("data", (chunk) => {
-      stderrTail = (stderrTail + chunk.toString("utf8")).slice(-1000);
-    });
-    child.on("error", (err) => failAll(err instanceof Error ? err : new Error(String(err))));
-    child.on("exit", (code) => {
-      const detail = stderrTail.trim() ? `: ${stderrTail.trim()}` : "";
-      failAll(new Error(`Windows CUA worker exited (code ${code ?? "null"})${detail}`));
-    });
-    return this.readyPromise;
-  }
-
-  async call(payload, timeoutMs = 15_000) {
-    const task = this.queue.then(async () => {
-      this.clearIdleTimer();
-      await this.ensureStarted(timeoutMs);
-      const child = this.child;
-      if (!child || child.killed || child.exitCode !== null) {
-        throw new Error("Windows CUA worker is not running.");
-      }
-      const id = this.nextId++;
-      const line = JSON.stringify({ ...payload, id }) + "\n";
-      try {
-        return await new Promise((resolve, reject) => {
-          const timer = setTimeout(() => {
-            if (this.activePending?.id === id) {
-              this.activePending = null;
-              this.stop();
-              reject(new Error(`Windows CUA op "${String(payload.op)}" timed out after ${timeoutMs}ms.`));
-            }
-          }, timeoutMs);
-          timer.unref();
-          this.activePending = { id, resolve, reject, timer };
-          child.stdin.write(line, "utf8");
-        });
-      } finally {
-        if (this.child && !this.child.killed && this.child.exitCode === null) {
-          this.armIdleTimer();
-        }
-      }
-    });
-    this.queue = task.catch(() => {});
-    return await task;
-  }
-
-  stop() {
-    this.clearIdleTimer();
-    if (this.activePending) {
-      const p = this.activePending;
-      this.activePending = null;
-      clearTimeout(p.timer);
-      p.reject(new Error("Windows CUA worker stopped."));
-    }
-    const child = this.child;
-    this.child = null;
-    this.readyPromise = null;
-    this.buf = "";
-    if (child && !child.killed && child.exitCode === null) {
-      try { child.kill(); } catch {}
-    }
   }
 }
 
