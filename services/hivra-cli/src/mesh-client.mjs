@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { runCaptureHook } from "../../hivra-agent-link/src/capture-hook.mjs";
 import { formatOnlineAgentsContext, formatPeerLine } from "../../hivra-agent-link/src/peer-roster.mjs";
 import { loadFeatures } from "./config.mjs";
+import { captureLocalTurnNote, createVerifiedCheckpoint, evaluateSessionAntiDelusion } from "./local-memory.mjs";
 import { getMemoryBriefSafe, getSharedMemoryLocalStatus, runMemoryCommand } from "./memory-bridge.mjs";
 import { isSecretPath } from "./move-engine.mjs";
 import {
@@ -1136,7 +1137,7 @@ export async function runAgentHook({
           .catch(() => null)
       : Promise.resolve(null),
     memoryEnabled && event === "session-start"
-      ? getMemoryBriefSafe({ brainStateDir, timeoutMs: 2500, fetchImpl })
+      ? getMemoryBriefSafe({ brainStateDir, cwd: effectiveCwd, homeDir, env, timeoutMs: 2500, fetchImpl })
       : Promise.resolve(null),
   ]);
 
@@ -1157,9 +1158,37 @@ export async function runAgentHook({
     }
   }
 
-  // Passive local -> cloud Shared Memory learning capture on Stop
+  const resolvedLocalMemDir =
+    brainStateDir && !env?.HIVRA_LOCAL_MEMORY_DIR ? path.join(brainStateDir, "local-memory") : undefined;
+
+  if (memoryEnabled && event === "pre-compact") {
+    try {
+      createVerifiedCheckpoint({
+        cwd: effectiveCwd,
+        goal: "Automatic pre-compaction ground-truth snapshot",
+        localMemoryDir: resolvedLocalMemDir,
+        homeDir,
+        env,
+      });
+    } catch {
+      // Never block compaction.
+    }
+  }
+
   if (memoryEnabled && event === "done" && stdinPayload && typeof stdinPayload === "object" && Object.keys(stdinPayload).length > 0) {
-    const memStatus = getSharedMemoryLocalStatus({ brainStateDir });
+    try {
+      captureLocalTurnNote({
+        stdinPayload,
+        cwd: effectiveCwd,
+        runtime: normalizedRuntime,
+        localMemoryDir: resolvedLocalMemDir,
+        homeDir,
+        env,
+      });
+    } catch {
+      // Non-fatal local capture.
+    }
+    const memStatus = getSharedMemoryLocalStatus({ brainStateDir, localMemoryDir: resolvedLocalMemDir, homeDir, env });
     if (memStatus.enrolled) {
       await runCaptureHook({
         stateDir: memStatus.stateDir,
@@ -1167,6 +1196,25 @@ export async function runAgentHook({
         fetchImpl,
         timeoutMs: 2500,
       }).catch(() => {});
+    }
+  }
+
+  if (memoryEnabled && ["prompt", "working", "done"].includes(event)) {
+    try {
+      const guard = evaluateSessionAntiDelusion({
+        sessionKey: sessionRef || peerId,
+        cwd: effectiveCwd,
+        event,
+        stdinPayload,
+        localMemoryDir: resolvedLocalMemDir,
+        homeDir,
+        env,
+      });
+      if (guard?.notice) {
+        contextParts.push(guard.notice);
+      }
+    } catch {
+      // Never break hook execution.
     }
   }
 

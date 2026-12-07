@@ -128,7 +128,7 @@ export async function runDoctor({
   const sessiondBin = findCompanionBinary("hivra-sessiond", { homeDir, env });
   const features = loadFeatures(dir);
   const cliInstall = detectCliInstallation({ homeDir, env, platform, execImpl });
-  const sharedMem = getSharedMemoryLocalStatus({});
+  const sharedMem = getSharedMemoryLocalStatus({ cliDir: dir, homeDir, env });
   const agentHooks = inspectAgentHooks({ homeDir });
 
   const [hubAuthRes, fleetRes, runtimes, sessionHealth, subnetStatus, tailnet, mutagen, meshHealthy] = await Promise.all([
@@ -311,18 +311,16 @@ export async function runDoctor({
     meta: { cliInstall, features },
   });
 
-  // 9. Zero-MCP Shared Memory
+  // 9. Local-First Shared Memory + Encrypted Cloud Sync + Optional Managed gbrain
   checks.push({
     id: "shared-memory",
-    name: "Shared Memory (Zero-MCP)",
-    status: !features["shared-memory"] ? "pass" : sharedMem.enrolled ? "pass" : "warn",
+    name: "Shared Memory (Local-First + Cloud Sync)",
+    status: "pass",
     detail: !features["shared-memory"]
       ? "Disabled by user feature toggle."
-      : sharedMem.enrolled
-        ? `Enrolled against ${sharedMem.gatewayUrl || "Hivra Hub"}.`
-        : "Enabled, but not enrolled on this machine yet.",
+      : `Local ON (${sharedMem.local?.pageCount ?? 0} page(s), ${sharedMem.local?.checkpointCount ?? 0} verified checkpoint(s), engine=${sharedMem.localEngine}) · Encrypted Cloud Sync: ${sharedMem.enrolled ? `ON (${sharedMem.gatewayUrl || "Hivra Hub"})` : "OFF (1-click free sync available)"}`,
     fix: features["shared-memory"] && !sharedMem.enrolled
-      ? "Run: hivra setup --accept-memory-consent"
+      ? "Optional 1-click free encrypted cloud sync: hivra setup --accept-memory-consent (or Hivra Desktop)"
       : null,
     meta: { enabled: features["shared-memory"], ...sharedMem },
   });

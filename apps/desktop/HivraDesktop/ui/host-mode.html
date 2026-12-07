@@ -13,6 +13,30 @@
     <p class="lede">Install the Hivra CLI in one click, enable or disable features anytime, coordinate local and cloud agents, or turn this machine into a Hivra Host.</p>
 
     <section class="section-block" style="margin-top: 12px; padding-top: 12px;">
+      <h2>Shared Memory &amp; Anti-Delusion Guard</h2>
+      <p class="note" style="margin-top: 0;"><strong>Local Shared Memory is ON by default</strong> across all your coding agents (automatic recall on session start, passive capture on stop, and verified git checkpoints). Turn on <strong>Free Encrypted Cloud Sync</strong> anytime with one click, or switch to a Hivra-managed local <code>gbrain</code>.</p>
+      <div id="memory-status-pills" class="status-pills">
+        <span class="pill">Checking Local Memory &amp; gbrain…</span>
+      </div>
+      <div class="row" style="justify-content: flex-start; flex-wrap: wrap; gap: 6px; margin-top: 8px;">
+        <button class="primary" id="enable-cloud-memory">Enable Encrypted Cloud Sync (Free · Only You)</button>
+        <button id="save-memory-checkpoint">Save Verified Checkpoint</button>
+        <button id="refresh-memory-status">Refresh</button>
+      </div>
+      <div style="margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--hg-stroke);">
+        <div style="font-size: 13px; font-weight: 600; margin-bottom: 4px;">Local Memory Engine (Managed by Hivra)</div>
+        <p class="note" style="margin: 0 0 8px;">Built-in Local Brain works offline with zero setup. Prefer <code>gbrain</code> locally? Install and manage it in one click (uses embedded PGLite — no Docker needed).</p>
+        <div class="row" style="justify-content: flex-start; flex-wrap: wrap; gap: 6px;">
+          <button id="install-local-gbrain">Install Local gbrain (PGLite)</button>
+          <button id="enable-local-gbrain" hidden>Use Local gbrain</button>
+          <button id="disable-local-gbrain" hidden>Switch Back to Built-in Local Brain</button>
+          <button id="doctor-local-gbrain" hidden>gbrain Doctor</button>
+        </div>
+      </div>
+      <div id="memory-engine-status" class="note" style="margin-top: 8px;"></div>
+    </section>
+
+    <section class="section-block" style="margin-top: 12px; padding-top: 12px;">
       <h2>Hivra CLI &amp; Local Toolkit</h2>
       <p class="note" style="margin-top: 0;">Everything here also works directly from your terminal via <code>hivra</code> (for users who prefer CLI-only workflows).</p>
       <div id="cli-status-pills" class="status-pills">
