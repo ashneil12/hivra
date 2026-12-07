@@ -114,7 +114,7 @@ export function startMcpStdio({
         id: null,
         error: { code: -32700, message: "Parse error" },
       };
-      output.write(JSON.stringify(errResp) + "\n");
+      try { output.write(JSON.stringify(errResp) + "\n"); } catch {}
       return;
     }
 
@@ -125,7 +125,7 @@ export function startMcpStdio({
         timeoutMs,
       });
       if (response !== null && response !== undefined) {
-        output.write(JSON.stringify(response) + "\n");
+        try { output.write(JSON.stringify(response) + "\n"); } catch {}
       }
     } catch (err) {
       const errResp = {
@@ -136,12 +136,12 @@ export function startMcpStdio({
           message: err instanceof Error ? err.message : String(err),
         },
       };
-      output.write(JSON.stringify(errResp) + "\n");
+      try { output.write(JSON.stringify(errResp) + "\n"); } catch {}
     }
   };
 
   rl.on("line", (line) => {
-    queue = queue.then(() => processLine(line));
+    queue = queue.then(() => processLine(line)).catch(() => {});
   });
 
   return new Promise((resolve) => {

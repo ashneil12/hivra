@@ -1,8 +1,30 @@
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { buildWindowsWarmWorkerScript } from "./windows-warm-script.mjs";
 import { parseJsonLineWorkerMessage, PersistentJsonLineTransport } from "./warm-transport.mjs";
 
 export function parseWindowsWarmWorkerLine(line) {
   return parseJsonLineWorkerMessage(line);
+}
+
+export function ensureWindowsWarmWorkerScriptFile({ cacheDir } = {}) {
+  const script = buildWindowsWarmWorkerScript();
+  const hash = createHash("sha256").update(script, "utf8").digest("hex").slice(0, 16);
+  const dir = cacheDir || path.join(os.homedir(), ".hivra", "cua", "cache");
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const scriptPath = path.join(dir, `windows-cua-worker-${hash}.ps1`);
+  try {
+    const st = fs.lstatSync(scriptPath);
+    if (st.isSymbolicLink()) throw new Error(`Refused symlink Windows CUA worker script: ${scriptPath}`);
+  } catch (err) {
+    if (err?.code !== "ENOENT") throw err;
+    const tmp = `${scriptPath}.tmp.${process.pid}.${Date.now()}`;
+    fs.writeFileSync(tmp, script, { encoding: "utf8", mode: 0o600 });
+    fs.renameSync(tmp, scriptPath);
+  }
+  return scriptPath;
 }
 
 export class PersistentWindowsPowerShellTransport extends PersistentJsonLineTransport {
@@ -14,10 +36,10 @@ export class PersistentWindowsPowerShellTransport extends PersistentJsonLineTran
       maxBufChars: 32 * 1024 * 1024,
       parseLine: parseWindowsWarmWorkerLine,
       resolveLaunch: async () => {
-        const encoded = Buffer.from(buildWindowsWarmWorkerScript(), "utf16le").toString("base64");
+        const scriptPath = ensureWindowsWarmWorkerScriptFile();
         return {
           command: "powershell.exe",
-          args: ["-NoProfile", "-NonInteractive", "-STA", "-EncodedCommand", encoded],
+          args: ["-NoProfile", "-NonInteractive", "-STA", "-ExecutionPolicy", "Bypass", "-File", scriptPath],
           options: { windowsHide: true },
         };
       },
@@ -52,14 +74,26 @@ export function parseWindowsModifierVks(modifiers) {
   return out;
 }
 
+function splitKeyComboTokens(raw) {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) return [];
+  if (trimmed === "+") return ["+"];
+  const hasTrailingPlus = trimmed.endsWith("++");
+  const head = hasTrailingPlus ? trimmed.slice(0, -1) : trimmed;
+  const parts = head.split("+").map((p) => p.trim().toLowerCase()).filter(Boolean);
+  if (hasTrailingPlus) parts.push("+");
+  return parts;
+}
+
 export function windowsVirtualKey(combo) {
-  const key = String(combo || "").split("+").pop()?.trim().toLowerCase() ?? "";
+  const tokens = splitKeyComboTokens(combo);
+  const key = tokens[tokens.length - 1] ?? "";
   const map = {
     return: 0x0d, enter: 0x0d, tab: 0x09, escape: 0x1b, esc: 0x1b,
     space: 0x20, backspace: 0x08, delete: 0x2e, del: 0x2e, insert: 0x2d,
     left: 0x25, up: 0x26, right: 0x27, down: 0x28,
     home: 0x24, end: 0x23, pageup: 0x21, page_up: 0x21, pagedown: 0x22, page_down: 0x22,
-    "-": 0xbd, minus: 0xbd, "=": 0xbb, equal: 0xbb, plus: 0xbb,
+    "-": 0xbd, minus: 0xbd, "=": 0xbb, equal: 0xbb, "+": 0xbb, plus: 0xbb,
     "[": 0xdb, "]": 0xdd, "\\": 0xdc, ";": 0xba, "'": 0xde, ",": 0xbc, ".": 0xbe, "/": 0xbf, "`": 0xc0,
   };
   if (map[key]) return map[key];
@@ -70,15 +104,14 @@ export function windowsVirtualKey(combo) {
 }
 
 export function parseWindowsKeyCombo(combo, extraModifiers) {
-  const parts = String(combo || "").split("+").map((p) => p.trim().toLowerCase()).filter(Boolean);
+  const parts = splitKeyComboTokens(combo);
   const modVks = parseWindowsModifierVks(extraModifiers);
-  let mainKey = String(combo || "").trim().toLowerCase();
+  let mainKey = parts[parts.length - 1] ?? "";
   if (parts.length > 1) {
     for (let i = 0; i < parts.length - 1; i++) {
       const mv = WIN_MOD_MAP[parts[i]];
       if (mv && !modVks.includes(mv)) modVks.push(mv);
     }
-    mainKey = parts[parts.length - 1] ?? "";
   }
   return { vk: windowsVirtualKey(mainKey), modVks };
 }

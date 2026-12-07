@@ -15,14 +15,14 @@ export const QA_TARGET_BOUNDARIES = [
 
 const SCENARIO_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
 
-const BOUNDARY_RANK = {
+const SERVICE_BOUNDARY_RANK = {
   unit_integration: 1,
   installed_binary: 2,
   live_service: 3,
-  browser_ui: 3,
-  desktop_app: 3,
   canary: 4,
 };
+
+const VALID_BOUNDARIES = new Set(QA_TARGET_BOUNDARIES);
 
 function parsePositiveNumber(raw) {
   if (raw === undefined || raw === null || raw === "" || typeof raw === "boolean") return undefined;
@@ -31,11 +31,12 @@ function parsePositiveNumber(raw) {
 }
 
 export function targetBoundarySatisfies(executedAgainst, requiredBoundary) {
-  if (!requiredBoundary || executedAgainst === requiredBoundary) return true;
-  if (requiredBoundary === "browser_ui" || requiredBoundary === "desktop_app") {
-    return executedAgainst === requiredBoundary;
-  }
-  return (BOUNDARY_RANK[executedAgainst] || 0) >= (BOUNDARY_RANK[requiredBoundary] || 0);
+  if (!requiredBoundary || !executedAgainst) return false;
+  if (!VALID_BOUNDARIES.has(requiredBoundary) || !VALID_BOUNDARIES.has(executedAgainst)) return false;
+  if (executedAgainst === requiredBoundary) return true;
+  if (requiredBoundary === "browser_ui" || requiredBoundary === "desktop_app") return false;
+  if (executedAgainst === "browser_ui" || executedAgainst === "desktop_app") return false;
+  return (SERVICE_BOUNDARY_RANK[executedAgainst] || 0) >= (SERVICE_BOUNDARY_RANK[requiredBoundary] || 0);
 }
 
 export function defaultBoundaryForDriver(driver) {
@@ -94,6 +95,11 @@ export function validateQaPlan(rawPlan) {
     const steps = Array.isArray(raw.steps) ? raw.steps : [];
     if (steps.length === 0) {
       throw new Error(`Scenario "${id}" must contain at least one step.`);
+    }
+    for (let sIdx = 0; sIdx < steps.length; sIdx += 1) {
+      if (!steps[sIdx] || typeof steps[sIdx] !== "object" || Array.isArray(steps[sIdx])) {
+        throw new Error(`Scenario "${id}" step ${sIdx} must be a JSON object.`);
+      }
     }
     const timeoutVal = parsePositiveNumber(raw.timeoutMs);
     return {
@@ -168,7 +174,16 @@ export function validateQaPlan(rawPlan) {
     scenarios,
   };
 
-  const canonical = JSON.stringify(normalized);
+  const stableSort = (v) => {
+    if (v === null || typeof v !== "object") return v;
+    if (Array.isArray(v)) return v.map(stableSort);
+    const out = {};
+    for (const k of Object.keys(v).sort()) {
+      if (v[k] !== undefined) out[k] = stableSort(v[k]);
+    }
+    return out;
+  };
+  const canonical = JSON.stringify(stableSort(normalized));
   const planSha256 = createHash("sha256").update(canonical, "utf8").digest("hex");
   return { plan: normalized, planSha256 };
 }

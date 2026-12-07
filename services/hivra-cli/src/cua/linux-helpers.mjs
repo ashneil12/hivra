@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
-import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { sanitizeScreenshotPath } from "./pruner.mjs";
 
@@ -50,7 +51,11 @@ def walk(acc, depth, path):
         })
     except Exception:
         pass
-    for i in range(acc.childCount):
+    try:
+        child_count = acc.childCount
+    except Exception:
+        return
+    for i in range(child_count):
         if len(nodes) >= 1500: break
         try: walk(acc.getChildAtIndex(i), depth + 1, path + [i])
         except Exception: pass
@@ -121,7 +126,8 @@ sys.exit(0)
 export const LINUX_PIL_RESIZE_PY = `
 import base64, io, json, sys
 from PIL import Image
-raw = base64.b64decode(sys.argv[1])
+b64_in = sys.stdin.read().strip() if sys.argv[1] == "-" else sys.argv[1]
+raw = base64.b64decode(b64_in)
 max_w = int(sys.argv[2]); max_h = int(sys.argv[3]); use_png = sys.argv[4] == "1"
 im = Image.open(io.BytesIO(raw))
 w, h = im.size
@@ -227,8 +233,13 @@ export function normalizeLinuxKeyCombo(combo) {
     up: "Up", down: "Down", left: "Left", right: "Right",
     "-": "minus", minus: "minus", "=": "equal", equal: "equal", "+": "plus", plus: "plus", "/": "slash", ".": "period", ",": "comma",
   };
-  return String(combo || "")
-    .split("+")
+  const trimmed = String(combo || "").trim();
+  if (!trimmed) return "";
+  const hasTrailingPlus = trimmed !== "+" && trimmed.endsWith("++");
+  const rawParts = trimmed === "+"
+    ? ["+"]
+    : [...(hasTrailingPlus ? trimmed.slice(0, -1) : trimmed).split("+"), ...(hasTrailingPlus ? ["+"] : [])];
+  return rawParts
     .map((p) => {
       const k = p.trim().toLowerCase();
       if (map[k]) return map[k];
@@ -340,6 +351,17 @@ export async function listLinuxWindows({ session, run }) {
     const { stdout } = await run("wmctrl", ["-lpG"], 5_000);
     list = parseWmctrlOutput(stdout);
   }
+  for (const w of list) {
+    if (w.pid > 0 && w.appName === `pid-${w.pid}`) {
+      try {
+        const comm = readFileSync(`/proc/${w.pid}/comm`, "utf8").trim();
+        if (comm) {
+          w.appName = comm;
+          w.bundleId = comm.toLowerCase();
+        }
+      } catch {}
+    }
+  }
   try {
     const { stdout } = await run("xdotool", ["getactivewindow"], 2_000);
     const activeId = Number.parseInt(stdout.trim(), 10);
@@ -361,7 +383,11 @@ export async function captureLinuxWindowImage(params) {
 
   let imgBuf = null;
   if (session === "wayland") {
-    const geom = `${win.bounds.x},${win.bounds.y} ${Math.max(1, win.bounds.width)}x${Math.max(1, win.bounds.height)}`;
+    const gx = Math.max(0, Math.round(win.bounds.x));
+    const gy = Math.max(0, Math.round(win.bounds.y));
+    const gw = Math.max(1, Math.round(win.bounds.width - Math.max(0, -win.bounds.x)));
+    const gh = Math.max(1, Math.round(win.bounds.height - Math.max(0, -win.bounds.y)));
+    const geom = `${gx},${gy} ${gw}x${gh}`;
     const args = usePng ? ["-g", geom, "-t", "png", "-"] : ["-g", geom, "-t", "jpeg", "-q", "72", "-"];
     imgBuf = await runBinary("grim", args, 10_000);
   } else if (hasMaim) {
@@ -393,18 +419,37 @@ export async function captureLinuxWindowImage(params) {
         if (wRes.ok && wRes.b64) resized = wRes;
       }
       if (!resized && isDefaultRunner) {
-        const { stdout } = await run(
-          "python3",
-          [
-            "-c",
-            LINUX_PIL_RESIZE_PY,
-            imgBuf.toString("base64"),
-            String(Math.max(0, Math.round(params.maxWidth ?? 0))),
-            String(Math.max(0, Math.round(params.maxHeight ?? 0))),
-            usePng ? "1" : "0",
-          ],
-          8_000,
-        );
+        const stdout = await new Promise((resolve, reject) => {
+          const child = spawn(
+            "python3",
+            [
+              "-c",
+              LINUX_PIL_RESIZE_PY,
+              "-",
+              String(Math.max(0, Math.round(params.maxWidth ?? 0))),
+              String(Math.max(0, Math.round(params.maxHeight ?? 0))),
+              usePng ? "1" : "0",
+            ],
+            { stdio: ["pipe", "pipe", "pipe"] },
+          );
+          let out = "";
+          let err = "";
+          const timer = setTimeout(() => {
+            try { child.kill("SIGKILL"); } catch {}
+            reject(new Error("python3 PIL resize timed out"));
+          }, 8_000);
+          timer.unref();
+          child.stdout.on("data", (d) => { out += d.toString("utf8"); });
+          child.stderr.on("data", (d) => { err += d.toString("utf8"); });
+          child.on("error", (e) => { clearTimeout(timer); reject(e); });
+          child.on("close", (code) => {
+            clearTimeout(timer);
+            if (code === 0) resolve(out);
+            else reject(new Error(err || `python3 PIL resize exited ${code}`));
+          });
+          child.stdin.on("error", () => {});
+          child.stdin.end(imgBuf.toString("base64"));
+        });
         resized = JSON.parse(stdout);
       }
       if (resized?.b64) {

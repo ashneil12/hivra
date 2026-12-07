@@ -30,7 +30,7 @@ let SENSITIVE_EXACT: Set<String> = [
 let SENSITIVE_SUBSTRINGS: [String] = [
   "1password", "bitwarden", "keepass", "dashlane", "lastpass",
   "proton pass", "proton-pass", "nordpass", "enpass", "roboform",
-  "keeperpasswordmanager", "securityagent", "coreautha",
+  "keeperpasswordmanager", "keeper password manager", "securityagent", "coreautha",
   "authenticationservices", "authorizationhost", "localauthentication",
   "keychain access", "credentialuibroker", "loginwindow", "screensaver",
   "universalaccessauthwarn",
@@ -188,6 +188,7 @@ func isClickableRole(_ role: String, _ actions: [String]) -> Bool {
 
 func resolveTargetAxWindow(pid: Int, windowId: Int, title: String) -> AXUIElement? {
   let axApp = AXUIElementCreateApplication(pid_t(pid))
+  AXUIElementSetMessagingTimeout(axApp, 1.5)
   let wins = (axAttr(axApp, kAXWindowsAttribute) as? [AXUIElement]) ?? []
   if windowId > 0 {
     return wins.first(where: { axWindowId($0) == windowId })
@@ -210,6 +211,7 @@ func listWindowsOp(includeOffscreen: Bool, extraBlockedTokens: [String]) -> [[St
     let bundleId = app.bundleIdentifier ?? ""
     if isSensitiveApp(appName: appName, bundleId: bundleId, extraTokens: extraBlockedTokens) { continue }
     let axApp = AXUIElementCreateApplication(pid_t(pid))
+  AXUIElementSetMessagingTimeout(axApp, 1.5)
     AXUIElementSetMessagingTimeout(axApp, 0.25)
     guard let wins = axAttr(axApp, kAXWindowsAttribute) as? [AXUIElement], !wins.isEmpty else { continue }
     for w in wins {
@@ -357,6 +359,7 @@ func imagePixelSize(_ filePath: String) -> (width: Int, height: Int)? {
 func walkAxTree(pid: Int, windowId: Int, title: String) -> [[String: Any]] {
   guard let win = resolveTargetAxWindow(pid: pid, windowId: windowId, title: title) else { return [] }
   let axApp = AXUIElementCreateApplication(pid_t(pid))
+  AXUIElementSetMessagingTimeout(axApp, 1.5)
   let initialKids = (axAttr(win, kAXChildrenAttribute) as? [AXUIElement]) ?? []
   if initialKids.count <= 2 {
     _ = AXUIElementSetAttributeValue(axApp, "AXManualAccessibility" as CFString, kCFBooleanTrue)

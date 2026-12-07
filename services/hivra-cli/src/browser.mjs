@@ -58,14 +58,33 @@ export async function runIsolatedBrowser({
     }
   }
 
-  const effectiveSidecar = String(sidecarUrl || env?.HIVRA_BROWSER_SIDECAR_URL || "").trim();
-  const effectiveToken = String(sidecarToken || env?.HIVRA_BROWSER_SIDECAR_TOKEN || "").trim();
+  const envSidecar = String(env?.HIVRA_BROWSER_SIDECAR_URL || "").trim();
+  const effectiveSidecar = String(sidecarUrl || envSidecar || "").trim();
+  let effectiveToken = String(sidecarToken || "").trim();
+  if (!effectiveToken && effectiveSidecar && envSidecar && env?.HIVRA_BROWSER_SIDECAR_TOKEN) {
+    try {
+      if (new URL(effectiveSidecar).origin === new URL(envSidecar).origin) {
+        effectiveToken = String(env.HIVRA_BROWSER_SIDECAR_TOKEN).trim();
+      }
+    } catch {}
+  }
+  const rawIdentity = identity === "hivra" && effectiveCookies.length > 0
+    ? `hivra-scoped-${Date.now().toString(36)}-${crypto.randomBytes(3).toString("hex")}`
+    : String(identity || "hivra").trim();
+  if (!/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(rawIdentity)) {
+    throw new Error(`Invalid browser identity "${identity}".`);
+  }
 
   if (effectiveSidecar) {
+    let parsedSidecar;
+    try { parsedSidecar = new URL(effectiveSidecar); } catch { throw new Error(`Invalid sidecarUrl: ${effectiveSidecar}`); }
+    if (parsedSidecar.protocol !== "http:" && parsedSidecar.protocol !== "https:") {
+      throw new Error(`Unsupported sidecarUrl protocol: ${parsedSidecar.protocol}`);
+    }
     const res = await runSidecarBrowserSteps({
       sidecarUrl: effectiveSidecar,
       sidecarToken: effectiveToken || undefined,
-      identity,
+      identity: rawIdentity,
       cookies: effectiveCookies,
       steps,
       artifactDir,

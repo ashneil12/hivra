@@ -85,9 +85,56 @@ export function scrubBrowserText(text, cookies = [], redactor = null) {
   return scrubSecretsFromText(effectiveRedactor.redactText(String(text ?? "")));
 }
 
+function assertSafeOutPath(targetPath, allowedRoots) {
+  const resolved = path.resolve(targetPath);
+  try {
+    if (fs.lstatSync(resolved).isSymbolicLink()) {
+      throw new Error(`Refused writing screenshot to symbolic link: ${targetPath}`);
+    }
+  } catch (err) {
+    if (err?.code !== "ENOENT") throw err;
+  }
+  let probe = path.dirname(resolved);
+  const tail = [path.basename(resolved)];
+  while (!fs.existsSync(probe)) {
+    const parent = path.dirname(probe);
+    if (parent === probe) break;
+    tail.unshift(path.basename(probe));
+    probe = parent;
+  }
+  const realBase = fs.existsSync(probe) ? fs.realpathSync(probe) : probe;
+  const canonical = path.join(realBase, ...tail);
+  const ok = allowedRoots.some((root) => {
+    if (!root) return false;
+    const realRoot = fs.existsSync(root) ? fs.realpathSync(root) : path.resolve(root);
+    const rel = path.relative(realRoot, canonical);
+    return rel && !rel.startsWith("..") && !path.isAbsolute(rel);
+  });
+  if (!ok) {
+    throw new Error(`Screenshot outPath "${targetPath}" must reside within the artifact directory, system temp directory, or ~/.hivra/screenshots.`);
+  }
+  // Preserve caller's resolved path when only a system prefix (e.g. macOS /var -> /private/var) differs,
+  // while still verifying every existing ancestor resolves inside an allowed root.
+  const sameResolvedTarget = (() => {
+    try {
+      const realResolvedBase = fs.existsSync(probe) ? fs.realpathSync(probe) : probe;
+      return path.join(realResolvedBase, ...tail) === canonical;
+    } catch {
+      return false;
+    }
+  })();
+  return sameResolvedTarget ? resolved : canonical;
+}
+
 function safeArtifactPath(artifactDir, scenarioId, explicitOutPath) {
   if (explicitOutPath) {
-    const resolved = path.resolve(explicitOutPath);
+    const roots = [
+      artifactDir ? path.resolve(artifactDir) : null,
+      os.tmpdir(),
+      ...(process.platform !== "win32" && fs.existsSync("/tmp") ? ["/tmp"] : []),
+      path.join(os.homedir(), ".hivra", "screenshots"),
+    ].filter(Boolean);
+    const resolved = assertSafeOutPath(explicitOutPath, roots);
     fs.mkdirSync(path.dirname(resolved), { recursive: true });
     return resolved;
   }
@@ -136,7 +183,8 @@ function buildCdpCookiePayload(c) {
     ...(hasExpires ? { expires: expiresNum } : {}),
   };
 
-  if (isHostPrefix || (c.hostOnly === true && !String(c.domain).trim().startsWith("."))) {
+  const isHostOnly = isHostPrefix || c.hostOnly === true || (c.hostOnly === undefined && !String(c.domain).trim().startsWith("."));
+  if (isHostOnly) {
     const scheme = secure ? "https" : "http";
     const hostFormatted = cleanHost.includes(":") ? `[${cleanHost}]` : cleanHost;
     return {
@@ -156,8 +204,14 @@ async function connectCdp(wsUrl, onEvent) {
   }
   const ws = new globalThis.WebSocket(wsUrl);
   await new Promise((resolveOpen, rejectOpen) => {
-    ws.addEventListener("open", () => resolveOpen(), { once: true });
-    ws.addEventListener("error", () => rejectOpen(new Error("CDP WebSocket failed to connect.")), { once: true });
+    const openTimer = setTimeout(() => {
+      try { ws.close(); } catch {}
+      rejectOpen(new Error("CDP WebSocket handshake timed out."));
+    }, 10_000);
+    openTimer.unref?.();
+    ws.addEventListener("open", () => { clearTimeout(openTimer); resolveOpen(); }, { once: true });
+    ws.addEventListener("error", () => { clearTimeout(openTimer); rejectOpen(new Error("CDP WebSocket failed to connect.")); }, { once: true });
+    ws.addEventListener("close", () => { clearTimeout(openTimer); rejectOpen(new Error("CDP WebSocket closed during handshake.")); }, { once: true });
   });
 
   let nextId = 0;
@@ -200,6 +254,7 @@ async function connectCdp(wsUrl, onEvent) {
           pending.delete(id);
           reject(new Error(`CDP call "${method}" timed out after ${timeoutMs}ms.`));
         }, timeoutMs);
+        timer.unref?.();
         pending.set(id, {
           resolve: (val) => {
             clearTimeout(timer);
@@ -210,7 +265,13 @@ async function connectCdp(wsUrl, onEvent) {
             reject(err);
           },
         });
-        ws.send(JSON.stringify({ id, method, params }));
+        try {
+          ws.send(JSON.stringify({ id, method, params }));
+        } catch (sendErr) {
+          clearTimeout(timer);
+          pending.delete(id);
+          reject(sendErr);
+        }
       });
     },
     close() {
@@ -524,17 +585,21 @@ export async function runLocalChromeCdpSteps({
       const win = await cdp.send("Runtime.evaluate", { expression: "window" });
       const objectId = win?.result?.objectId;
       if (!objectId) throw new Error("Unable to acquire page window reference.");
-      const r = await cdp.send("Runtime.callFunctionOn", {
-        objectId,
-        functionDeclaration,
-        arguments: args.map((value) => ({ value })),
-        awaitPromise: true,
-        returnByValue: true,
-      });
-      if (r?.exceptionDetails) {
-        throw new Error(scrub(r.exceptionDetails.text || "Page function error"));
+      try {
+        const r = await cdp.send("Runtime.callFunctionOn", {
+          objectId,
+          functionDeclaration,
+          arguments: args.map((value) => ({ value })),
+          awaitPromise: true,
+          returnByValue: true,
+        });
+        if (r?.exceptionDetails) {
+          throw new Error(scrub(r.exceptionDetails.text || "Page function error"));
+        }
+        return r?.result?.value;
+      } finally {
+        void cdp.send("Runtime.releaseObject", { objectId }, 1500).catch(() => {});
       }
-      return r?.result?.value;
     };
 
     let screenshotPath = null;
@@ -599,15 +664,17 @@ export async function runLocalChromeCdpSteps({
         );
         if (!ok) throw new Error(scrub(`Selector not found for click: ${step.selector}`));
       } else if (action === "click_text") {
+        const wantText = String(step.text || "").trim().toLowerCase();
+        if (!wantText) throw new Error("click_text step requires non-empty text.");
         const nth = Number.isInteger(Number(step.nth)) ? Number(step.nth) : 0;
         const ok = await callPageFn(
           'function(want, nth) { const els = Array.from(document.querySelectorAll(\'a,button,[role="button"],input[type="submit"],input[type="button"],label\')).filter((el) => (el.innerText || el.textContent || el.value || "").trim().toLowerCase().includes(want)); const hit = els[nth]; if (!hit) return false; hit.click(); return true; }',
-          [String(step.text || "").toLowerCase(), Math.max(0, nth)],
+          [wantText, Math.max(0, nth)],
         );
         if (!ok) throw new Error(scrub(`Element with text not found: ${step.text}`));
       } else if (action === "fill") {
         const ok = await callPageFn(
-          'function(sel, val) { const el = document.querySelector(sel); if (!el) return false; el.focus(); el.value = val; el.dispatchEvent(new Event("input", { bubbles: true })); el.dispatchEvent(new Event("change", { bubbles: true })); return true; }',
+          'function(sel, val) { const el = document.querySelector(sel); if (!el) return false; el.focus(); const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : el.tagName === "SELECT" ? HTMLSelectElement.prototype : HTMLInputElement.prototype; const desc = Object.getOwnPropertyDescriptor(proto, "value"); if (desc && typeof desc.set === "function") { desc.set.call(el, val); } else { el.value = val; } el.dispatchEvent(new Event("input", { bubbles: true })); el.dispatchEvent(new Event("change", { bubbles: true })); return true; }',
           [String(step.selector || ""), String(step.value ?? step.text ?? "")],
         );
         if (!ok) throw new Error(scrub(`Selector not found for fill: ${step.selector}`));
@@ -618,7 +685,7 @@ export async function runLocalChromeCdpSteps({
         );
         bodyTextOverride = scrub(String(txt || ""));
       } else if (action === "screenshot") {
-        const shot = await cdp.send("Page.captureScreenshot", { format: "png" });
+        const shot = await cdp.send("Page.captureScreenshot", { format: "png", ...(step.fullPage ? { captureBeyondViewport: true } : {}) });
         if (shot?.data) {
           screenshotPath = safeArtifactPath(artifactDir, scenarioId, step.outPath);
           if (screenshotPath) {

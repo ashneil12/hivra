@@ -139,19 +139,25 @@ export function restoreClaudeSession({
   sourceWorkspaceCwd = null,
   homeDir = os.homedir(),
 } = {}) {
-  if (!packed?.sessionId || typeof packed.jsonl !== "string") {
+  if (!packed?.sessionId || typeof packed.sessionId !== "string" || typeof packed.jsonl !== "string") {
     throw new Error("Invalid packed Claude Code session.");
+  }
+  if (!/^[A-Za-z0-9._-]{1,128}$/.test(packed.sessionId) || packed.sessionId === "." || packed.sessionId === ".." || packed.sessionId.includes("..")) {
+    throw new Error(`Invalid Claude Code sessionId: "${packed.sessionId}".`);
   }
   const absTarget = path.resolve(targetCwd);
   const encoded = encodeClaudeProjectDir(absTarget);
-  const targetDir = path.join(homeDir, ".claude", "projects", encoded);
+  const targetDir = path.resolve(homeDir, ".claude", "projects", encoded);
   fs.mkdirSync(targetDir, { recursive: true, mode: 0o700 });
   const remapped = remapCwdText(
     packed.jsonl,
     [sourceCwd, ...(sourceWorkspaceCwd ? expandCwdVariants(sourceWorkspaceCwd) : [])].sort((a, b) => b.length - a.length),
     absTarget,
   );
-  const outPath = path.join(targetDir, `${packed.sessionId}.jsonl`);
+  const outPath = path.resolve(targetDir, `${packed.sessionId}.jsonl`);
+  if (!outPath.startsWith(targetDir + path.sep)) {
+    throw new Error(`Refused Claude session restore outside target directory: "${packed.sessionId}".`);
+  }
   fs.writeFileSync(outPath, remapped, { encoding: "utf8", mode: 0o600 });
   return {
     sessionId: packed.sessionId,
