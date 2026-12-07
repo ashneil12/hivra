@@ -36,6 +36,36 @@ import {
 } from "./sandbox-network.mjs";
 
 const MAX_PAIR_FAILURES = 5;
+
+export function buildLinuxScreenCaptureCommands(tmpPath, env = process.env) {
+  const isWayland = Boolean(env?.WAYLAND_DISPLAY) || String(env?.XDG_SESSION_TYPE || "").toLowerCase() === "wayland";
+  const wayland = [["grim", ["-t", "jpeg", "-q", "70", tmpPath]]];
+  const x11 = [
+    ["maim", ["-f", "jpg", "-m", "7", tmpPath]],
+    ["import", ["-window", "root", "-quality", "70", tmpPath]],
+    ["scrot", ["-q", "70", tmpPath]],
+  ];
+  return isWayland ? [...wayland, ...x11] : [...x11, ...wayland];
+}
+
+export function buildWindowsScreenCaptureScript() {
+  return [
+    "Add-Type -AssemblyName System.Windows.Forms,System.Drawing;",
+    "try { Add-Type -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool SetProcessDpiAwarenessContext(IntPtr v); [DllImport(\"user32.dll\")] public static extern bool SetProcessDPIAware();' -Name HivraDpi -Namespace HivraWin -PassThru | Out-Null; if (-not [HivraWin.HivraDpi]::SetProcessDpiAwarenessContext([IntPtr](-4))) { [void][HivraWin.HivraDpi]::SetProcessDPIAware() } } catch {};",
+    "$b=[System.Windows.Forms.SystemInformation]::VirtualScreen;",
+    "$raw=New-Object System.Drawing.Bitmap $b.Width,$b.Height;",
+    "$g=[System.Drawing.Graphics]::FromImage($raw);",
+    "$g.CopyFromScreen($b.Left,$b.Top,0,0,$raw.Size);",
+    "$g.Dispose();",
+    "$out=$raw;",
+    "if($b.Width -gt 1280){ $nw=1280; $nh=[Math]::Max(1,[int][Math]::Round($b.Height * (1280.0 / $b.Width))); $scaled=New-Object System.Drawing.Bitmap $nw,$nh; $sg=[System.Drawing.Graphics]::FromImage($scaled); $sg.InterpolationMode=[System.Drawing.Drawing2D.InterpolationMode]::Bilinear; $sg.DrawImage($raw,0,0,$nw,$nh); $sg.Dispose(); $raw.Dispose(); $out=$scaled; }",
+    "$enc=[System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object {$_.MimeType -eq 'image/jpeg'};",
+    "$ep=New-Object System.Drawing.Imaging.EncoderParameters 1;",
+    "$ep.Param[0]=New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality, 70L);",
+    "$out.Save($env:HIVRA_SCREEN_OUT,$enc,$ep);",
+    "$out.Dispose();",
+  ].join(" ");
+}
 const PAIR_LOCKOUT_MS = 5 * 60 * 1000;
 const DEFAULT_HEARTBEAT_INTERVAL_MS = 30_000;
 
@@ -670,6 +700,10 @@ export async function startHostDaemon({
         try {
           const data = readFileSync(tmpPath);
           rmSync(tmpPath, { force: true });
+          if (data.length === 0) {
+            resolve({ status: "failed", exitCode: 1, stdout: "", stderr: "Screen capture produced an empty image." });
+            return;
+          }
           resolve({
             status: "completed",
             exitCode: 0,
@@ -691,14 +725,31 @@ export async function startHostDaemon({
           execFile("/usr/bin/sips", ["-Z", "1280", "-s", "formatOptions", "60", tmpPath], { timeout: 10_000 }, () => finish(null));
         });
       } else if (process.platform === "win32") {
-        const safePsPath = tmpPath.replaceAll("'", "''");
-        const ps = `Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.SystemInformation]::VirtualScreen; $bmp=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g=[System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Left,$b.Top,0,0,$bmp.Size); $bmp.Save('${safePsPath}',[System.Drawing.Imaging.ImageFormat]::Jpeg); $g.Dispose(); $bmp.Dispose();`;
-        execFile("powershell", ["-NoProfile", "-Command", ps], { timeout: 15_000 }, (err) => finish(err));
+        const ps = buildWindowsScreenCaptureScript();
+        execFile(
+          "powershell",
+          ["-NoProfile", "-NonInteractive", "-Command", ps],
+          { timeout: 15_000, windowsHide: true, env: { ...process.env, HIVRA_SCREEN_OUT: tmpPath } },
+          (err) => finish(err),
+        );
       } else {
-        execFile("scrot", [tmpPath], { timeout: 15_000 }, (err) => {
-          if (!err) return finish(null);
-          execFile("grim", ["-t", "jpeg", tmpPath], { timeout: 15_000 }, (err2) => finish(err2));
-        });
+        const candidates = buildLinuxScreenCaptureCommands(tmpPath, process.env);
+        const tryNext = (index, lastErr) => {
+          if (index >= candidates.length) {
+            return finish(lastErr || new Error("No supported Linux screenshot tool found (install grim, maim, import, or scrot)."));
+          }
+          try { rmSync(tmpPath, { force: true }); } catch {}
+          const [bin, args] = candidates[index];
+          execFile(bin, args, { timeout: 15_000 }, (err) => {
+            if (!err) {
+              try {
+                if (statSync(tmpPath).size > 0) return finish(null);
+              } catch {}
+            }
+            tryNext(index + 1, err || new Error(`${bin} produced no screenshot output.`));
+          });
+        };
+        tryNext(0, null);
       }
     });
   }

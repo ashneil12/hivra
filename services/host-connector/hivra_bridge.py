@@ -51,9 +51,27 @@ MAX_ARG_LENGTH = 4096
 MAX_REPLY_BYTES = 900 * 1024  # the relay's socket messages top out at 1 MiB
 DEFAULT_CONFIG = os.path.join("~", ".config", "hivra-bridge", "config.json")
 LOG_NAME = "log.jsonl"
-SECRET_FOLDERS = (".ssh", ".gnupg", os.path.join("Library", "Keychains"))
+SECRET_FOLDERS = (
+    ".ssh",
+    ".gnupg",
+    os.path.join("Library", "Keychains"),
+    os.path.join("AppData", "Roaming", "gnupg"),
+    os.path.join("AppData", "Local", "Microsoft", "Credentials"),
+    os.path.join("AppData", "Roaming", "Microsoft", "Protect"),
+)
 DRAIN_GRACE_SECONDS = 0.3
-CHILD_ENV_KEYS =("PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "SHELL")
+CHILD_ENV_KEYS = (
+    "PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "SHELL",
+    "DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR",
+    "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP", "DBUS_SESSION_BUS_ADDRESS",
+    "HYPRLAND_INSTANCE_SIGNATURE", "SWAYSOCK", "YDOTOOL_SOCKET",
+)
+WINDOWS_CHILD_ENV_KEYS = frozenset((
+    "PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC",
+    "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA",
+    "TEMP", "TMP", "PROGRAMFILES", "PROGRAMFILES(X86)",
+    "COMMONPROGRAMFILES", "SESSIONNAME", "USERNAME", "USERDOMAIN",
+))
 
 
 class BridgeError(Exception):
@@ -95,11 +113,11 @@ def load_bridge_config(path):
             raise hc.ConnectorError("allowed folder is not an existing absolute folder: %s" % folder)
         real = os.path.realpath(folder)
         home = os.path.realpath(os.path.expanduser("~"))
-        if real == os.path.sep or home == real or home.startswith(real.rstrip(os.path.sep) + os.path.sep):
+        if os.path.dirname(real) == real or _path_within(home, real):
             raise hc.ConnectorError("your home folder, or a folder that contains it, cannot be allowed; list the folders you mean")
         for secret in SECRET_FOLDERS:
             blocked = os.path.realpath(os.path.join(home, secret))
-            if real == blocked or real.startswith(blocked + os.path.sep):
+            if _path_within(real, blocked) or _path_within(blocked, real):
                 raise hc.ConnectorError("%s cannot be allowed" % os.path.join("~", secret))
         allowed.append(real)
     base.update({
@@ -161,7 +179,7 @@ def resolve_cwd(config, cwd):
         raise BridgeError("cwd_not_allowed", "cwd must be an absolute path inside an allowed folder.")
     real = os.path.realpath(expanded)  # follows symlinks, so a link cannot lead out
     for folder in config["allowedFolders"]:
-        if real == folder or real.startswith(folder.rstrip(os.path.sep) + os.path.sep):
+        if _path_within(real, folder):
             if not os.path.isdir(real):
                 raise BridgeError("cwd_not_allowed", "That folder does not exist.")
             return real
@@ -229,8 +247,37 @@ class TicketVerifier:
 # --- running one command ----------------------------------------------------
 
 
-def child_env():
-    return {key: os.environ[key] for key in CHILD_ENV_KEYS if key in os.environ}
+def _path_within(path, root):
+    p = os.path.normcase(path)
+    r = os.path.normcase(root).rstrip(os.path.sep + (os.path.altsep or ""))
+    return p == r or p.startswith(r + os.path.sep)
+
+
+def child_env(environ=None, is_windows=None):
+    source = os.environ if environ is None else environ
+    win = (os.name == "nt") if is_windows is None else bool(is_windows)
+    if win:
+        return {key: value for key, value in source.items() if key.upper() in WINDOWS_CHILD_ENV_KEYS}
+    return {key: source[key] for key in CHILD_ENV_KEYS if key in source}
+
+
+def resolve_exec_argv(argv, is_windows=None, executable=None, exists=os.path.exists):
+    """Map bare python3 to the bridge's own verified Python binary on Windows after ticket verification.
+
+    Never searches CWD (prevents Windows CWD binary hijacking) and prefers sibling python.exe
+    when the bridge itself runs under pythonw.exe so child stdout/stderr pipes work reliably.
+    """
+    exec_argv = list(argv)
+    win = (os.name == "nt") if is_windows is None else bool(is_windows)
+    if win and exec_argv and exec_argv[0].lower() in ("python3", "python3.exe"):
+        target = executable or sys.executable
+        if target and target.lower().endswith("pythonw.exe"):
+            sibling = target[:-len("pythonw.exe")] + "python.exe"
+            if callable(exists) and exists(sibling):
+                target = sibling
+        if target:
+            exec_argv[0] = target
+    return exec_argv
 
 
 def limit_child(timeout_seconds):
@@ -245,29 +292,106 @@ def limit_child(timeout_seconds):
     return apply
 
 
+def _run_command_threaded(process, request, started, deadline, cap):
+    """Windows-safe pipe draining using bounded daemon threads (select does not work on Win32 pipes)."""
+    chunks = {"out": [], "err": []}
+    state = {"used": 0, "truncated": False}
+    lock = threading.Lock()
+
+    def drain(stream, key):
+        try:
+            while True:
+                data = stream.read(65536)
+                if not data:
+                    return
+                with lock:
+                    room = cap - state["used"]
+                    if len(data) > room:
+                        state["truncated"] = True
+                        data = data[: max(room, 0)]
+                    state["used"] += len(data)
+                    if data:
+                        chunks[key].append(data)
+        except (OSError, ValueError):
+            return
+
+    reader_pairs = [
+        (process.stdout, threading.Thread(target=drain, args=(process.stdout, "out"), daemon=True)),
+        (process.stderr, threading.Thread(target=drain, args=(process.stderr, "err"), daemon=True)),
+    ]
+    for _, reader in reader_pairs:
+        reader.start()
+
+    timed_out = False
+    try:
+        process.wait(timeout=max(0.01, deadline - time.monotonic()))
+    except subprocess.TimeoutExpired:
+        timed_out = True
+    kill_group(process)
+    if process.returncode is None:
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+    grace_end = time.monotonic() + DRAIN_GRACE_SECONDS
+    for stream, reader in reader_pairs:
+        reader.join(max(0.0, grace_end - time.monotonic()))
+        if not reader.is_alive():
+            try:
+                stream.close()
+            except OSError:
+                pass
+    with lock:
+        stdout = b"".join(chunks["out"]).decode("utf-8", errors="replace")
+        stderr = b"".join(chunks["err"]).decode("utf-8", errors="replace")
+        truncated = state["truncated"]
+    code = process.returncode
+    if timed_out:
+        stderr += "\nhivra-bridge: stopped after %d seconds\n" % request["timeoutSeconds"]
+        code = 124
+    elif code is not None and code < 0:
+        code = 128 + (-code)
+    return {
+        "stdout": stdout, "stderr": stderr, "exitCode": code, "truncated": truncated,
+        "durationMs": int((time.monotonic() - started) * 1000),
+    }
+
+
 def run_command(request, cwd, on_start=None):
     """Run argv without a shell and no stdin. Returns the reply fields for the request.
 
     The whole call, including draining output, stays inside the request's wall
-    clock. Output is read from the raw pipes by this thread with select, so a
-    child that left a background process holding a pipe cannot block it, and the
-    whole process group is killed as soon as the main process ends.
+    clock. On POSIX, output is read with select so a background child holding a
+    pipe cannot block; on Windows, bounded daemon reader threads drain pipes and
+    taskkill terminates the child process tree.
     """
     started = time.monotonic()
     deadline = started + request["timeoutSeconds"]
     cap = request["maxOutputBytes"]
-    try:
-        process = subprocess.Popen(
-            request["argv"], cwd=cwd, env=child_env(), shell=False,
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            start_new_session=True, close_fds=True, preexec_fn=limit_child(request["timeoutSeconds"]) if os.name == "posix" else None,
+    exec_argv = resolve_exec_argv(request["argv"])
+    popen_kwargs = {
+        "cwd": cwd, "env": child_env(), "shell": False,
+        "stdin": subprocess.DEVNULL, "stdout": subprocess.PIPE, "stderr": subprocess.PIPE,
+        "close_fds": True,
+    }
+    if os.name == "posix":
+        popen_kwargs["start_new_session"] = True
+        popen_kwargs["preexec_fn"] = limit_child(request["timeoutSeconds"])
+    else:
+        popen_kwargs["creationflags"] = (
+            getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+            | getattr(subprocess, "CREATE_NO_WINDOW", 0)
         )
+    try:
+        process = subprocess.Popen(exec_argv, **popen_kwargs)
     except FileNotFoundError:
         return {"stdout": "", "stderr": "command not found: %s\n" % request["argv"][0], "exitCode": 127, "truncated": False, "durationMs": 0}
     except OSError as error:
         return {"stdout": "", "stderr": "could not start: %s\n" % error, "exitCode": 126, "truncated": False, "durationMs": 0}
     if on_start:
         on_start(process)
+    if os.name != "posix":
+        return _run_command_threaded(process, request, started, deadline, cap)
     names = {process.stdout.fileno(): "out", process.stderr.fileno(): "err"}
     for fd in names:
         os.set_blocking(fd, False)
@@ -357,6 +481,16 @@ def run_command(request, cwd, on_start=None):
 
 
 def kill_group(process):
+    if os.name == "nt":
+        try:
+            subprocess.run(
+                ["taskkill", "/T", "/F", "/PID", str(process.pid)],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                timeout=5, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            return
+        except (OSError, subprocess.SubprocessError):
+            pass
     try:
         os.killpg(process.pid, signal.SIGKILL)
     except (OSError, AttributeError):

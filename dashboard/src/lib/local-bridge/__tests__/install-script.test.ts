@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { BRIDGE_FILES, BridgeScriptError, renderBridgeInstaller } from "../install-script";
+import { BRIDGE_FILES, BridgeScriptError, renderBridgeInstaller, renderBridgeWindowsInstaller } from "../install-script";
 
 const ORIGIN = "https://canary.example.test";
 
@@ -71,5 +71,20 @@ describe("the local bridge installer", () => {
 
   it("serves nothing when a file is missing", async () => {
     await expect(renderBridgeInstaller(ORIGIN, async () => { throw new Error("missing"); })).rejects.toBeInstanceOf(BridgeScriptError);
+  });
+
+  it("renders a Windows PowerShell installer with embedded bridge files, ACL lockdown, and no secrets", async () => {
+    const script = await renderBridgeWindowsInstaller(ORIGIN);
+    expect(script).not.toContain("@@");
+    expect(script).toContain(`$Origin = '${ORIGIN}'`);
+    expect(script).toContain("^hvb_[A-Za-z0-9_-]{32}$");
+    expect(script).toContain("Do not run this as Administrator");
+    expect(script).toContain("icacls");
+    expect(script).toContain("HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+    expect(script).toContain("$pyWrite | & $Python -I -");
+    expect(script).toContain("-ArgumentList $argStr");
+    for (const name of BRIDGE_FILES) expect(script).toContain(`'${name}'`);
+    expect(script).not.toMatch(/hvb_[A-Za-z0-9_-]{32}(?![A-Za-z0-9_-])/);
+    expect(script).not.toMatch(/bridgeKey"\s*:\s*"[0-9a-f]{64}"/);
   });
 });

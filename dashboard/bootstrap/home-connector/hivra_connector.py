@@ -44,8 +44,13 @@ class ConnectorError(Exception):
 
 
 def log(message):
-    sys.stderr.write("hivra-connector: %s\n" % message)
-    sys.stderr.flush()
+    if sys.stderr is None:
+        return
+    try:
+        sys.stderr.write("hivra-connector: %s\n" % message)
+        sys.stderr.flush()
+    except OSError:
+        pass
 
 
 # --- configuration --------------------------------------------------------

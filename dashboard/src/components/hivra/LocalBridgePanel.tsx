@@ -31,7 +31,7 @@ export type BridgeView = {
   allowances: { agentId: string; computerId: string; expiresAt: string }[];
 };
 export type Load = { state: "loading" } | { state: "not_offered" } | { state: "unavailable"; message: string } | { state: "ready"; view: BridgeView };
-type Enrolled = { computerName: string; command: string; expiresAt: string | null };
+type Enrolled = { computerName: string; command: string; windowsCommand?: string; expiresAt: string | null };
 
 const API = "/api/hivra/bridge";
 
@@ -130,6 +130,7 @@ export function LocalBridgePanel({ enabled = true }: { enabled?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [enrolled, setEnrolled] = useState<Enrolled | null>(null);
+  const [setupOs, setSetupOs] = useState<"unix" | "windows">("unix");
   const [label, setLabel] = useState("");
   const [outputs, setOutputs] = useState<Record<string, BridgeResult | null>>({});
 
@@ -193,8 +194,14 @@ export function LocalBridgePanel({ enabled = true }: { enabled?: boolean }) {
   async function enroll(computerId?: string) {
     const result = await act(computerId ? { action: "enroll", computerId } : { action: "enroll", label: label.trim() || "My computer" });
     if (result.ok) {
-      const data = result.data as { computer?: { name?: string }; command?: string; expiresAt?: string };
-      setEnrolled({ computerName: data.computer?.name ?? "your computer", command: data.command ?? "", expiresAt: data.expiresAt ?? null });
+      const data = result.data as { computer?: { name?: string }; command?: string; windowsCommand?: string; expiresAt?: string };
+      setSetupOs("unix");
+      setEnrolled({
+        computerName: data.computer?.name ?? "your computer",
+        command: data.command ?? "",
+        ...(typeof data.windowsCommand === "string" && data.windowsCommand ? { windowsCommand: data.windowsCommand } : {}),
+        expiresAt: data.expiresAt ?? null,
+      });
       setLabel("");
     }
   }
@@ -241,14 +248,18 @@ export function LocalBridgePanel({ enabled = true }: { enabled?: boolean }) {
 
       {enrolled && enrolled.command ? <div className={styles.contract} role="region" aria-label="Set up this computer">
         <p className={styles.body}>To set up <strong>{escapeUnusual(enrolled.computerName)}</strong>, open a terminal on that computer and paste this one command.</p>
-        <pre className={styles.note} style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", margin: 0 }}>{enrolled.command}</pre>
+        {enrolled.windowsCommand ? <div className={styles.actions} role="group" aria-label="Setup platform">
+          <button type="button" className={setupOs === "unix" ? styles.primary : styles.button} onClick={() => setSetupOs("unix")}>macOS / Linux</button>
+          <button type="button" className={setupOs === "windows" ? styles.primary : styles.button} onClick={() => setSetupOs("windows")}>Windows (PowerShell)</button>
+        </div> : null}
+        <pre className={styles.note} style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", margin: 0 }}>{setupOs === "windows" && enrolled.windowsCommand ? enrolled.windowsCommand : enrolled.command}</pre>
         <div className={styles.actions}>
-          <CopyButton text={enrolled.command} />
+          <CopyButton text={setupOs === "windows" && enrolled.windowsCommand ? enrolled.windowsCommand : enrolled.command} />
           <button type="button" className={styles.button} onClick={() => setEnrolled(null)}>Done</button>
         </div>
         <p className={styles.note}>
-          It installs the bridge for your own account only (do not run it with sudo), makes a shared folder called Hivra that commands start in,
-          and starts the bridge when you log in. It works on a Mac or on Linux with Python 3. The code works once and expires in 15 minutes{enrolled.expiresAt ? `, at ${new Date(enrolled.expiresAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : ""}.
+          It installs the bridge for your own account only (do not run it with sudo or as Administrator), makes a shared folder called Hivra that commands start in,
+          and starts the bridge when you log in. It works on macOS, Linux, or Windows with Python 3. The code works once and expires in 15 minutes{enrolled.expiresAt ? `, at ${new Date(enrolled.expiresAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : ""}.
         </p>
       </div> : null}
 

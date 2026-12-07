@@ -1,6 +1,6 @@
 import { deflateSync } from "node:zlib";
-import { CUA_PROGRAM_PY, CUA_CAPTURE_PY, CUA_ACTION_PY } from "./computer-use-guest-py";
-export { CUA_PROGRAM_PY, CUA_CAPTURE_PY, CUA_ACTION_PY };
+import { CUA_LINUX_PROGRAM_PY, CUA_PROGRAM_PY, CUA_CAPTURE_PY, CUA_ACTION_PY } from "./computer-use-guest-py";
+export { CUA_LINUX_PROGRAM_PY, CUA_PROGRAM_PY, CUA_CAPTURE_PY, CUA_ACTION_PY };
 
 export type ComputerUseTargetKind = "cloud_computer" | "gvisor_sandbox" | "home_computer";
 
@@ -379,17 +379,50 @@ function sliceUtf8Chunks(text: string, maxBytes: number): string[] {
   return chunks;
 }
 
+const B85_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz!#$%&()*+-;<=>?@^_`{|}~";
+
+export function encodePythonB85(buf: Buffer): string {
+  let out = "";
+  const full = buf.length - (buf.length % 4);
+  for (let i = 0; i < full; i += 4) {
+    let v = buf.readUInt32BE(i);
+    const c4 = v % 85;
+    v = Math.floor(v / 85);
+    const c3 = v % 85;
+    v = Math.floor(v / 85);
+    const c2 = v % 85;
+    v = Math.floor(v / 85);
+    const c1 = v % 85;
+    v = Math.floor(v / 85);
+    out += B85_ALPHABET[v] + B85_ALPHABET[c1] + B85_ALPHABET[c2] + B85_ALPHABET[c3] + B85_ALPHABET[c4];
+  }
+  const rem = buf.length - full;
+  if (rem > 0) {
+    const pad = Buffer.alloc(4);
+    buf.copy(pad, 0, full);
+    let v = pad.readUInt32BE(0);
+    const chars = new Array<string>(5);
+    for (let k = 4; k >= 0; k -= 1) {
+      chars[k] = B85_ALPHABET[v % 85];
+      v = Math.floor(v / 85);
+    }
+    out += chars.slice(0, rem + 1).join("");
+  }
+  return out;
+}
+
 export function buildGuestPythonArgv(script: string, payload: Record<string, unknown>): string[] {
   const payloadJson = JSON.stringify(payload);
   const chunkBytes = 3400;
-  const compressedB64 = deflateSync(Buffer.from(script, "utf8"), { level: 9 }).toString("base64");
-  const scriptChunks = sliceUtf8Chunks(compressedB64, chunkBytes);
-  const payloadChunks = sliceUtf8Chunks(payloadJson, chunkBytes);
+  const compressedScript = encodePythonB85(deflateSync(Buffer.from(script, "utf8"), { level: 9 }));
+  const compressedPayload = encodePythonB85(deflateSync(Buffer.from(payloadJson, "utf8"), { level: 9 }));
+  const scriptChunks = sliceUtf8Chunks(compressedScript, chunkBytes);
+  const payloadChunks = sliceUtf8Chunks(compressedPayload, chunkBytes);
   const nScript = scriptChunks.length;
   return [
     "python3",
     "-c",
-    `import base64,sys,zlib;n=${nScript};c=zlib.decompress(base64.b64decode("".join(sys.argv[1:1+n]))).decode();p="".join(sys.argv[1+n:]);sys.argv=[sys.argv[0],p];exec(c)`,
+    `import base64,sys,zlib;d=lambda s:zlib.decompress(base64.b85decode(s)).decode();n=${nScript};c=d("".join(sys.argv[1:1+n]));p=d("".join(sys.argv[1+n:]));sys.argv=[sys.argv[0],p];exec(c)`,
     ...scriptChunks,
     ...payloadChunks,
   ];
