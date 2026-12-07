@@ -317,6 +317,23 @@ export async function runLocalChromeCdpSteps({
       return r?.result?.value;
     };
 
+    const callPageFn = async (functionDeclaration, args = []) => {
+      const win = await cdp.send("Runtime.evaluate", { expression: "window" });
+      const objectId = win?.result?.objectId;
+      if (!objectId) throw new Error("Unable to acquire page window reference.");
+      const r = await cdp.send("Runtime.callFunctionOn", {
+        objectId,
+        functionDeclaration,
+        arguments: args.map((value) => ({ value })),
+        awaitPromise: true,
+        returnByValue: true,
+      });
+      if (r?.exceptionDetails) {
+        throw new Error(r.exceptionDetails.text || "Page function error");
+      }
+      return r?.result?.value;
+    };
+
     let screenshotPath = null;
     for (const step of steps) {
       const action = String(step.action || "").toLowerCase();
@@ -332,42 +349,36 @@ export async function runLocalChromeCdpSteps({
       } else if (action === "wait") {
         await sleep(Math.min(10_000, Math.max(50, Number(step.ms || step.timeoutMs || 250))));
       } else if (action === "wait_for") {
-        const sel = JSON.stringify(String(step.selector || ""));
+        const selector = String(step.selector || "");
         const waitDeadline = Date.now() + Math.min(step.timeoutMs || 8000, timeoutMs);
         let found = false;
         while (Date.now() < waitDeadline) {
-          found = Boolean(await evalJs(`Boolean(document.querySelector(${sel}))`).catch(() => false));
+          found = Boolean(
+            await callPageFn("function(sel) { return Boolean(document.querySelector(sel)); }", [selector]).catch(
+              () => false,
+            ),
+          );
           if (found) break;
           await sleep(120);
         }
         if (!found) throw new Error(`wait_for timed out waiting for selector ${step.selector}`);
       } else if (action === "click" || action === "click_selector") {
-        const sel = JSON.stringify(String(step.selector || ""));
-        const ok = await evalJs(`(() => { const el = document.querySelector(${sel}); if (!el) return false; el.click(); return true; })()`);
+        const ok = await callPageFn(
+          "function(sel) { const el = document.querySelector(sel); if (!el) return false; el.click(); return true; }",
+          [String(step.selector || "")],
+        );
         if (!ok) throw new Error(`Selector not found for click: ${step.selector}`);
       } else if (action === "click_text") {
-        const txt = JSON.stringify(String(step.text || "").toLowerCase());
-        const ok = await evalJs(`(() => {
-          const want = ${txt};
-          const els = Array.from(document.querySelectorAll('a,button,[role="button"],input[type="submit"],label'));
-          const hit = els.find((el) => (el.innerText || el.textContent || el.value || '').trim().toLowerCase().includes(want));
-          if (!hit) return false;
-          hit.click();
-          return true;
-        })()`);
+        const ok = await callPageFn(
+          'function(want) { const els = Array.from(document.querySelectorAll(\'a,button,[role="button"],input[type="submit"],label\')); const hit = els.find((el) => (el.innerText || el.textContent || el.value || "").trim().toLowerCase().includes(want)); if (!hit) return false; hit.click(); return true; }',
+          [String(step.text || "").toLowerCase()],
+        );
         if (!ok) throw new Error(`Element with text not found: ${step.text}`);
       } else if (action === "fill") {
-        const sel = JSON.stringify(String(step.selector || ""));
-        const val = JSON.stringify(String(step.value ?? step.text ?? ""));
-        const ok = await evalJs(`(() => {
-          const el = document.querySelector(${sel});
-          if (!el) return false;
-          el.focus();
-          el.value = ${val};
-          el.dispatchEvent(new Event('input', { bubbles: true }));
-          el.dispatchEvent(new Event('change', { bubbles: true }));
-          return true;
-        })()`);
+        const ok = await callPageFn(
+          'function(sel, val) { const el = document.querySelector(sel); if (!el) return false; el.focus(); el.value = val; el.dispatchEvent(new Event("input", { bubbles: true })); el.dispatchEvent(new Event("change", { bubbles: true })); return true; }',
+          [String(step.selector || ""), String(step.value ?? step.text ?? "")],
+        );
         if (!ok) throw new Error(`Selector not found for fill: ${step.selector}`);
       } else if (action === "screenshot") {
         const shot = await cdp.send("Page.captureScreenshot", { format: "png" });
