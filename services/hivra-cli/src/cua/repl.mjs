@@ -1,5 +1,5 @@
 import { Worker } from "node:worker_threads";
-import { enforceCuaWindowSafety } from "./policy.mjs";
+import { enforceCuaWindowSafety, isSensitiveBlockedWindow } from "./policy.mjs";
 import { computeSteeringDelta, findBestElement, resolveWindowSelector } from "./pruner.mjs";
 
 const WORKER_SOURCE = `
@@ -36,8 +36,7 @@ const context = vm.createContext(Object.create(null), {
   codeGeneration: { strings: false, wasm: false },
 });
 
-const bootstrap = vm.compileFunction(
-  \`
+const WORKER_BOOTSTRAP_HEAD = \`
   const _stringify = JSON.stringify;
   const _parse = JSON.parse;
   const _Promise = Promise;
@@ -78,29 +77,13 @@ const bootstrap = vm.compileFunction(
     };
   }
   cua.lastSnapshot = () => lastSnap;
+  const findBestElement = \`;
+
+const WORKER_BOOTSTRAP_TAIL = \`;
   cua.find = (query, opts = {}) => {
     const snap = opts && opts.snapshot ? opts.snapshot : lastSnap;
     const elements = snap && Array.isArray(snap.elements) ? snap.elements : [];
-    const q = _String(query || "").trim().toLowerCase();
-    if (!q) return null;
-    const roleFilter = opts && opts.role ? _String(opts.role).toLowerCase() : "";
-    const onlyClickable = Boolean(opts && opts.onlyClickable);
-    let best = null;
-    let bestScore = 0;
-    for (const el of elements) {
-      if (el.enabled === false) continue;
-      if (roleFilter && _String(el.role || "").toLowerCase() !== roleFilter) continue;
-      if (onlyClickable && !el.clickable) continue;
-      const fields = [el.title, el.label, el.value, el.placeholder].filter((v) => typeof v === "string" && v.trim()).map((v) => v.trim().toLowerCase());
-      let score = 0;
-      for (const f of fields) {
-        if (f === q) score = Math.max(score, 100);
-        else if (f.startsWith(q)) score = Math.max(score, 80);
-        else if (f.includes(q)) score = Math.max(score, 60);
-      }
-      if (score > bestScore) { bestScore = score; best = el; }
-    }
-    return best;
+    return findBestElement(elements, query, opts);
   };
   cua.waitFor = async (matcher, opts = {}) => {
     if (typeof matcher === "string") return await callHost("waitFor", [matcher, opts]);
@@ -131,7 +114,10 @@ const bootstrap = vm.compileFunction(
   globalThis.mac = cua;
   globalThis.log = log;
   globalThis.console = { log, warn: log, error: log };
-  \`,
+  \`;
+
+const bootstrap = vm.compileFunction(
+  WORKER_BOOTSTRAP_HEAD + workerData.findBestElementSource + WORKER_BOOTSTRAP_TAIL,
   ["__hostCall", "__hostLog", "__methodNames", "__initialSnapshotJson"],
   { parsingContext: context },
 );
@@ -158,7 +144,7 @@ async function runSandboxedWorker({ code, timeoutMs, methodNames, initialSnapsho
   return await new Promise((resolve, reject) => {
     const worker = new Worker(WORKER_SOURCE, {
       eval: true,
-      workerData: { code, timeoutMs, methodNames, initialSnapshotJson },
+      workerData: { code, timeoutMs, methodNames, initialSnapshotJson, findBestElementSource: findBestElement.toString() },
       resourceLimits: { maxOldGenerationSizeMb: 128, maxYoungGenerationSizeMb: 32, codeRangeSizeMb: 32, stackSizeMb: 4 },
     });
     let rpcChain = Promise.resolve();
@@ -244,6 +230,13 @@ export async function runCuaScript(input) {
   let lastSnapshot = null;
   let cachedWindows = null;
   let timedOut = false;
+  const refHistory = new Map();
+
+  const rememberSnapshotRefs = (snap) => {
+    for (const el of snap?.elements || []) {
+      if (el?.ref) refHistory.set(el.ref, el);
+    }
+  };
 
   const isStaleRefError = (err) => /not found in cache|stale|invalid element/i.test(err instanceof Error ? err.message : String(err));
   const ensureBudget = () => {
@@ -264,6 +257,7 @@ export async function runCuaScript(input) {
     return sel;
   };
   const resolveAndCheckWindow = async (sel) => {
+    enforceCuaWindowSafety(sel, env);
     const now = Date.now();
     const list = cachedWindows && now - cachedWindows.at < 1500
       ? cachedWindows.list
@@ -277,8 +271,11 @@ export async function runCuaScript(input) {
     async windows(includeOffscreen = true) {
       ensureBudget();
       const t0 = Date.now();
-      const list = await input.client.windows(includeOffscreen);
-      cachedWindows = { at: Date.now(), list };
+      const rawList = await input.client.windows(includeOffscreen);
+      cachedWindows = { at: Date.now(), list: rawList };
+      const list = rawList.map((w) =>
+        isSensitiveBlockedWindow(w, env) ? { ...w, title: "", safetyBlocked: true } : w,
+      );
       recordStep("windows", `${list.length} windows`, t0);
       return list;
     },
@@ -322,6 +319,7 @@ export async function runCuaScript(input) {
         initialSnapshotAt = Date.now();
       }
       lastSnapshot = snap;
+      rememberSnapshotRefs(snap);
       recordStep("see", `${snap.window.appName} (${snap.prunedNodeCount}/${snap.rawNodeCount} AX)`, t0);
       return snap;
     },
@@ -337,8 +335,8 @@ export async function runCuaScript(input) {
         recordStep("click", typeof target === "string" ? target : `(${target.x},${target.y})`, t0, res.route);
         return res;
       } catch (err) {
-        if (typeof target === "string" && isStaleRefError(err) && lastSnapshot) {
-          const prevEl = lastSnapshot.elements.find((e) => e.ref === target);
+        if (typeof target === "string" && isStaleRefError(err)) {
+          const prevEl = lastSnapshot?.elements.find((e) => e.ref === target) || refHistory.get(target);
           const query = prevEl?.title || prevEl?.label || prevEl?.placeholder || prevEl?.value;
           if (query) {
             const refreshed = await api.see({ fresh: true });
@@ -362,9 +360,28 @@ export async function runCuaScript(input) {
       const isRefFirst = maybeText !== undefined;
       const ref = isRefFirst ? refOrText : undefined;
       const text = isRefFirst ? maybeText : refOrText;
-      const res = await input.client.type({ windowId: win.windowId }, { text, ref, clearFirst: opts.clearFirst, delivery: opts.delivery ?? defaultDelivery });
-      recordStep("type", ref ? `${ref} (${text.length} chars)` : `${text.length} chars`, t0, res.route);
-      return res;
+      const params = { text, ref, clearFirst: opts.clearFirst, delivery: opts.delivery ?? defaultDelivery };
+      try {
+        const res = await input.client.type({ windowId: win.windowId }, params);
+        recordStep("type", ref ? `${ref} (${text.length} chars)` : `${text.length} chars`, t0, res.route);
+        return res;
+      } catch (err) {
+        if (ref && isStaleRefError(err)) {
+          const prevEl = lastSnapshot?.elements.find((e) => e.ref === ref) || refHistory.get(ref);
+          const query = prevEl?.title || prevEl?.label || prevEl?.placeholder || prevEl?.value;
+          if (query) {
+            const inputRoles = new Set(["textbox", "searchbox", "textarea", "combobox"]);
+            const refreshed = await api.see({ fresh: true });
+            const relocated = findBestElement(refreshed.elements.filter((e) => inputRoles.has(e.role)), query, {});
+            if (relocated) {
+              const retryRes = await input.client.type({ windowId: refreshed.window.windowId }, { ...params, ref: relocated.ref });
+              recordStep("type", `${ref}->${relocated.ref} (healed)`, t0, retryRes.route);
+              return retryRes;
+            }
+          }
+        }
+        throw err;
+      }
     },
     async key(combo, opts = {}) {
       ensureBudget();
@@ -394,6 +411,9 @@ export async function runCuaScript(input) {
       return res;
     },
     async clickText(query, opts = {}) {
+      if (typeof query === "string" && /^@e\d+$/i.test(query.trim())) {
+        return await api.click(query.trim(), opts);
+      }
       let snap = lastSnapshot ?? (await api.see());
       let hit = findBestElement(snap.elements, query, { role: opts.role, onlyClickable: true });
       if (!hit) {
@@ -404,6 +424,9 @@ export async function runCuaScript(input) {
       return await api.click(hit.ref, { button: opts.button, count: opts.count, delivery: opts.delivery, forcePointer: opts.forcePointer });
     },
     async fill(query, text, opts = {}) {
+      if (typeof query === "string" && /^@e\d+$/i.test(query.trim())) {
+        return await api.type(query.trim(), text, { clearFirst: opts.clearFirst ?? true, delivery: opts.delivery });
+      }
       let snap = lastSnapshot ?? (await api.see());
       const inputRoles = new Set(["textbox", "searchbox", "textarea", "combobox"]);
       let hit = findBestElement(snap.elements.filter((e) => inputRoles.has(e.role)), query, {});
@@ -480,6 +503,7 @@ export async function runCuaScript(input) {
       initialSnapshot = preSnap;
       initialSnapshotAt = Date.now();
       lastSnapshot = preSnap;
+      rememberSnapshotRefs(preSnap);
     }
 
     const result = await runSandboxedWorker({

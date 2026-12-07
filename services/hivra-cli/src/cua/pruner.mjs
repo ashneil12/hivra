@@ -13,6 +13,8 @@ const EDITABLE_ROLES = new Set(["textbox", "searchbox", "textarea", "combobox"])
 const CONTAINER_ROLES = new Set([
   "group", "pane", "panel", "scrollarea", "splitgroup", "filler", "frame",
   "window", "document", "list", "table", "outline", "unknown", "generic",
+  "scrollbar", "toolbar", "tabgroup", "menubar", "splitter", "separator",
+  "growarea", "layoutarea", "layoutitem", "valueindicator",
 ]);
 
 const TEXT_ROLES = new Set(["text", "heading", "image", "label"]);
@@ -41,6 +43,7 @@ export function normalizePlatformRole(rawRole) {
     case "edit":
     case "textfield":
     case "text field":
+    case "securetextfield":
     case "entry":
     case "password text":
       return "textbox";
@@ -70,8 +73,16 @@ export function normalizePlatformRole(rawRole) {
       return "menuitem";
     case "slider":
       return "slider";
+    case "disclosuretriangle":
+    case "disclosure triangle":
+      return "disclosure";
+    case "incrementor":
+    case "stepper":
+    case "spinbutton":
+      return "spinbutton";
     case "tab":
     case "tabitem":
+    case "radiotab":
     case "page tab":
       return "tab";
     case "statictext":
@@ -86,6 +97,7 @@ export function normalizePlatformRole(rawRole) {
     case "dataitem":
     case "row":
     case "tablerow":
+    case "outlinerow":
       return "row";
     case "cell":
     case "tablecell":
@@ -228,7 +240,7 @@ export function findBestElement(elements, query, opts = {}) {
     }
     if (score === 0) continue;
     if (el.clickable) score += 8;
-    if (el.enabled !== false) score += 5;
+    score += 5;
     if (!best || score > best.score) best = { el, score };
   }
   return best ? best.el : null;
@@ -359,6 +371,7 @@ export function sanitizeScreenshotPath(rawPath) {
   const fold = (p) => (process.platform === "win32" ? p.toLowerCase() : p);
   const allowedRoots = [
     resolveWithNearestExistingAncestor(tmpdir()),
+    ...(process.platform !== "win32" && existsSync("/tmp") ? [resolveWithNearestExistingAncestor("/tmp")] : []),
     resolveWithNearestExistingAncestor(resolve(homedir(), ".hivra", "screenshots")),
   ].map((r) => {
     const f = fold(r);

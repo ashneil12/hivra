@@ -446,10 +446,15 @@ while ($true) {
                 if ($el.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$ip)) { $acts += "Select" }
                 if ($el.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$ip)) { $acts += "SetValue" }
               } catch {}
-              $rid = ($el.GetRuntimeId() -join ".")
+              $rid = ""
+              try { $rid = ($el.GetRuntimeId() -join ".") } catch {}
+              $elTitle = $cur.Name
+              if ([string]::IsNullOrWhiteSpace($elTitle) -and -not [string]::IsNullOrWhiteSpace($cur.HelpText)) {
+                $elTitle = $cur.HelpText
+              }
               [void]$nodes.Add(@{
                 role = $cur.ControlType.ProgrammaticName
-                title = $cur.Name
+                title = $elTitle
                 value = $val
                 enabled = $cur.IsEnabled
                 focused = $cur.HasKeyboardFocus
