@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -42,6 +43,7 @@ import {
   applyFeatureToggle,
   inspectFeaturesStatus,
 } from "./features.mjs";
+import { bootstrapHostNode, formatGpuLabel } from "./host-bootstrap.mjs";
 import { startHostDaemon } from "./host-daemon.mjs";
 import {
   exchangeOneTimeCode,
@@ -49,7 +51,14 @@ import {
   loginSelfHost,
   loginWithBrowser,
 } from "./hub-client.mjs";
-import { collectLocalCapabilities, DEFAULT_DAEMON_PORT, DEFAULT_DISCOVERY_PORT, discoverLanHosts } from "./lan-discovery.mjs";
+import {
+  collectLocalCapabilities,
+  collectLocalCapabilitiesAsync,
+  DEFAULT_DAEMON_PORT,
+  DEFAULT_DISCOVERY_PORT,
+  discoverLanHosts,
+  listLanIpv4Addresses,
+} from "./lan-discovery.mjs";
 import { startMcpStdio } from "./mcp-server.mjs";
 import { autoEnrollSharedMemory, getSharedMemoryLocalStatus, runMemoryCommand } from "./memory-bridge.mjs";
 import {
@@ -186,6 +195,10 @@ const BOOLEAN_FLAGS = new Set([
   "diff",
   "include-transcripts",
   "force",
+  "bg",
+  "no-verify",
+  "no-models",
+  "no-auto-claim",
 ]);
 
 function remoteCommandStartIndex(positionals, flags) {
@@ -308,8 +321,10 @@ function helpText() {
     "  hivra import <bundle.zip> [--dir <target-dir>] [--json]",
     "  hivra egress-proxy [--port <port>] [--allow <csv-domains>] [--connect-ports <csv>] [--json]",
     "  hivra discover [--timeout <ms>] [--json]",
-    "  hivra host enable [--name <name>] [--lid-closed] [--hub <url> --claim-token <hvc_...>] [--dry-run] [--json]   (alias: hivra join)",
-    "  hivra host disable [--restore-power] [--dry-run] [--json]",
+    "  hivra host up [--name <name>] [--lid-closed] [--bg] [--hub <url> --claim-token <hvc_...>] [--dry-run] [--json]   (aliases: host enable, join)",
+    "  hivra host down [--restore-power] [--dry-run] [--json]   (alias: host disable)",
+    "  hivra host bootstrap <host-name-or-id> [--egress internet-no-lan|offline] [--isolation docker-subnet|host] [--workspace <path>] [--cpu <n>] [--ram <gb>] [--tags <a,b>] [--no-verify] [--dry-run] [--json]",
+    "  hivra host bootstrap --address <lan-ip> --code <CODE> [--name <name>] [flags] [--json]",
     "  hivra host status [--json]",
     "  hivra host subnet <plan|apply|status> [--cidr 10.240.42.0/24] [--egress internet-no-lan|offline|lan-allowed] [--json]",
     "  hivra hosts list [--json]",
@@ -356,7 +371,7 @@ export async function runCli(
 ) {
   const { positionals, flags } = parseFlags(argv);
   const json = Boolean(flags.json);
-  const stateDir = typeof flags["state-dir"] === "string" ? flags["state-dir"] : cliDir;
+  const stateDir = resolveCliDir(typeof flags["state-dir"] === "string" ? flags["state-dir"] : cliDir);
   const cmd = positionals[0];
   const sub = positionals[1];
 
@@ -2087,7 +2102,37 @@ export async function runCli(
     return 0;
   }
 
-  if (cmd === "join" || (cmd === "host" && sub === "enable")) {
+  const probeLocalHostDaemon = async (identity) => {
+    const pidFile = path.join(stateDir, "host-daemon.pid");
+    let pidMeta = null;
+    if (fs.existsSync(pidFile)) {
+      try {
+        pidMeta = JSON.parse(fs.readFileSync(pidFile, "utf8"));
+      } catch {
+        pidMeta = null;
+      }
+    }
+    const probePort = Number(pidMeta?.daemonPort || flags["daemon-port"] || DEFAULT_DAEMON_PORT);
+    let liveHealth = null;
+    let running = false;
+    try {
+      const res = await fetchImpl(`http://127.0.0.1:${probePort}/v1/health`, {
+        signal: AbortSignal.timeout(900),
+      });
+      if (res.ok) {
+        liveHealth = await res.json();
+        if (liveHealth?.ok && liveHealth?.nodeId === identity.nodeId) {
+          running = true;
+        }
+      }
+    } catch {
+    }
+    const pidNum = Number(pidMeta?.pid);
+    const verifiedPid = running && Number.isInteger(pidNum) && pidNum > 1 ? pidNum : null;
+    return { pidFile, pidMeta, probePort, liveHealth, running, pid: verifiedPid };
+  };
+
+  if (cmd === "join" || (cmd === "host" && (sub === "enable" || sub === "up"))) {
     const lidClosed = flags["lid-closed"] !== "false";
     const dryRun = Boolean(flags["dry-run"]);
     const powerPlan = planPowerPolicy({ lidClosed, keepAwake: true });
@@ -2105,11 +2150,147 @@ export async function runCli(
       return 0;
     }
 
-    const hubUrl = typeof flags.hub === "string" ? flags.hub.trim() : (process.env.HIVRA_HUB_URL || "").trim();
-    const claimToken =
+    if (flags.bg && process.env.HIVRA_HOST_BG_CHILD !== "1") {
+      const identity = loadOrCreateHostIdentity({
+        cliDir: stateDir,
+        name: typeof flags.name === "string" ? flags.name : undefined,
+      });
+      const existingStatus = await probeLocalHostDaemon(identity);
+      if (existingStatus.running) {
+        throw new Error(
+          `Host Mode daemon is already running on "${identity.name}" (pid ${existingStatus.pid ?? "?"}, port ${existingStatus.probePort}). Stop it first with: hivra host down`,
+        );
+      }
+
+      fs.mkdirSync(stateDir, { recursive: true });
+      const logPath = path.join(stateDir, "host-daemon.log");
+      const readyFile = path.join(stateDir, `host-daemon.ready.${process.pid}.${Date.now()}.json`);
+      const binPath = path.resolve(fileURLToPath(new URL("../bin/hivra.mjs", import.meta.url)));
+      const childArgs = ["host", "up", "--state-dir", stateDir];
+      if (!lidClosed) childArgs.push("--lid-closed=false");
+      if (flags["no-power"]) childArgs.push("--no-power");
+      if (flags["no-commands"]) childArgs.push("--no-commands");
+      if (flags["no-screen"]) childArgs.push("--no-screen");
+      if (flags["no-auto-claim"]) childArgs.push("--no-auto-claim");
+      if (flags.lan === "false") childArgs.push("--lan=false");
+      for (const key of ["name", "discovery-port", "daemon-port", "hub", "claim-token", "isolation", "subnet", "egress", "workspace"]) {
+        if (typeof flags[key] === "string" && flags[key]) {
+          childArgs.push(`--${key}`, flags[key]);
+        }
+      }
+
+      const logFd = fs.openSync(logPath, "a", 0o600);
+      let childExitedCode = null;
+      const child = spawn(process.execPath, [binPath, ...childArgs], {
+        detached: true,
+        stdio: ["ignore", logFd, logFd],
+        env: {
+          ...process.env,
+          HIVRA_HOST_BG_CHILD: "1",
+          HIVRA_HOST_READY_FILE: readyFile,
+          ...(homeDir ? { HOME: homeDir } : {}),
+          ...(stateDir ? { HIVRA_CLI_DIR: stateDir } : {}),
+        },
+      });
+      child.once("exit", (code) => {
+        childExitedCode = typeof code === "number" ? code : 1;
+      });
+      child.unref();
+      fs.closeSync(logFd);
+
+      let readyPayload = null;
+      const deadline = Date.now() + 25_000;
+      while (Date.now() < deadline) {
+        if (fs.existsSync(readyFile)) {
+          readyPayload = JSON.parse(fs.readFileSync(readyFile, "utf8"));
+          break;
+        }
+        if (childExitedCode !== null) {
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 80));
+      }
+      fs.rmSync(readyFile, { force: true });
+      if (!readyPayload) {
+        if (childExitedCode === null && child.pid) {
+          try {
+            process.kill(child.pid, "SIGTERM");
+          } catch {}
+        }
+        const tail = fs.existsSync(logPath) ? fs.readFileSync(logPath, "utf8").slice(-800).trim() : "";
+        throw new Error(
+          `Background host daemon failed to start.${tail ? `\n${tail}` : ""}`,
+        );
+      }
+
+      const lanIps = Array.isArray(readyPayload.lanAddresses) && readyPayload.lanAddresses.length > 0
+        ? readyPayload.lanAddresses
+        : ["127.0.0.1"];
+      const gpuText = formatGpuLabel(readyPayload.capabilities?.gpu);
+      const aiRuntimes = Array.isArray(readyPayload.capabilities?.localLlmRuntimes)
+        ? readyPayload.capabilities.localLlmRuntimes
+        : [];
+      const aiText = aiRuntimes.length > 0
+        ? aiRuntimes.map((r) => `${r.name}(${(r.models || []).length})`).join(", ")
+        : "none detected";
+      emit(
+        { ...readyPayload, background: true, pid: child.pid, logPath },
+        {
+          json,
+          stdout,
+          lines: [
+            `READY  Hivra Host Mode active in background (pid ${child.pid}) on "${readyPayload.name}" (${readyPayload.nodeId})`,
+            `Pairing code : ${readyPayload.pairingCode}`,
+            `LAN endpoint : ${lanIps[0]}:${readyPayload.daemonPort}  (udp/${readyPayload.discoveryPort} beacon)`,
+            `Hardware     : ${readyPayload.capabilities?.cpuCores ?? "?"} cores · ${readyPayload.capabilities?.memoryGb ?? "?"} GB RAM · Docker=${readyPayload.capabilities?.dockerAvailable ? "ready" : "off"} · ${gpuText} · Local AI: ${aiText}`,
+            `Power policy : ${readyPayload.powerApplied ? readyPayload.powerMode : "unchanged"}`,
+            ...(readyPayload.initialClaimResult
+              ? [`Paired hub   : ${readyPayload.initialClaimResult.hubUrl} (outbound HTTPS heartbeats active)`]
+              : []),
+            `Main agent   : "Discover and bootstrap my spare laptop on the LAN (code ${readyPayload.pairingCode})"`,
+            `Logs         : ${logPath}  (stop with: hivra host down)`,
+          ],
+        },
+      );
+      return 0;
+    }
+
+    let hubUrl = typeof flags.hub === "string" ? flags.hub.trim() : (process.env.HIVRA_HUB_URL || "").trim();
+    let claimToken =
       typeof flags["claim-token"] === "string"
         ? flags["claim-token"].trim()
         : (process.env.HIVRA_CLAIM_TOKEN || "").trim();
+    if (!hubUrl && !claimToken && !flags["no-auto-claim"]) {
+      const existingIdentity = loadOrCreateHostIdentity({
+        cliDir: stateDir,
+        name: typeof flags.name === "string" ? flags.name : undefined,
+      });
+      const cfg = loadCliConfig(stateDir);
+      const hubMismatch =
+        Boolean(cfg?.url) &&
+        stripTrailingSlashes(existingIdentity.pairedHubUrl || "") !== stripTrailingSlashes(cfg.url);
+      if ((!existingIdentity.heartbeatToken || hubMismatch) && cfg?.token && cfg?.url) {
+        try {
+          const client = new HubClient({ cliDir: stateDir, fetchImpl });
+          const issued = await client.createClaimToken({ name: existingIdentity.name });
+          if (issued?.claimToken) {
+            hubUrl = issued.hubUrl || cfg.url;
+            claimToken = issued.claimToken;
+          }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          if (!/unauthorized|401/i.test(msg) && !json && !process.env.HIVRA_HOST_READY_FILE) {
+            stderr.write(`WARN: Hub auto-claim skipped (${msg}); continuing with LAN pairing.\n`);
+          }
+        }
+      }
+    }
+
+    try {
+      await applyFeatureToggle("host-mode", true, { homeDir, cliDir: stateDir });
+    } catch {
+    }
+
     const daemon = await startHostDaemon({
       cliDir: stateDir,
       name: typeof flags.name === "string" ? flags.name : undefined,
@@ -2127,33 +2308,54 @@ export async function runCli(
       ...(typeof flags.workspace === "string" ? { workspaceRoot: flags.workspace } : {}),
       hubUrl,
       claimToken,
+      fetchImpl,
     });
 
-    emit(
-      {
-        running: true,
-        nodeId: daemon.nodeId,
-        name: daemon.name,
-        pairingCode: daemon.getPairingCode(),
-        discoveryPort: daemon.discoveryPort,
-        daemonPort: daemon.daemonPort,
-        capabilities: daemon.capabilities,
-      },
-      {
+    const lanAddresses = listLanIpv4Addresses();
+    const readyData = {
+      running: true,
+      nodeId: daemon.nodeId,
+      name: daemon.name,
+      pairingCode: daemon.getPairingCode(),
+      discoveryPort: daemon.discoveryPort,
+      daemonPort: daemon.daemonPort,
+      lanAddresses,
+      initialClaimResult: daemon.initialClaimResult,
+      powerApplied: Boolean(daemon.powerResult.applied),
+      powerMode: daemon.powerResult.plan?.mode || null,
+      capabilities: daemon.capabilities,
+    };
+
+    if (process.env.HIVRA_HOST_READY_FILE) {
+      const readyPath = process.env.HIVRA_HOST_READY_FILE;
+      const tmpReadyPath = `${readyPath}.tmp`;
+      fs.writeFileSync(tmpReadyPath, JSON.stringify(readyData), { mode: 0o600 });
+      fs.renameSync(tmpReadyPath, readyPath);
+    } else {
+      const lanPrimary = lanAddresses[0] || "127.0.0.1";
+      const aiRuntimes = Array.isArray(daemon.capabilities?.localLlmRuntimes)
+        ? daemon.capabilities.localLlmRuntimes
+        : [];
+      const aiText = aiRuntimes.length > 0
+        ? aiRuntimes.map((r) => `${r.name}(${(r.models || []).length})`).join(", ")
+        : "none detected";
+      emit(readyData, {
         json,
         stdout,
         lines: [
           `READY  Hivra Host Mode active on "${daemon.name}" (${daemon.nodeId})`,
           `Pairing code : ${daemon.getPairingCode()}`,
-          `LAN beacon   : udp/${daemon.discoveryPort}  |  Pair HTTP: tcp/${daemon.daemonPort}`,
+          `LAN endpoint : ${lanPrimary}:${daemon.daemonPort}  |  UDP beacon: udp/${daemon.discoveryPort}`,
+          `Hardware     : ${daemon.capabilities?.cpuCores ?? "?"} cores · ${daemon.capabilities?.memoryGb ?? "?"} GB RAM · Docker=${daemon.capabilities?.dockerAvailable ? "ready" : "off"} · ${formatGpuLabel(daemon.capabilities?.gpu)} · Local AI: ${aiText}`,
           `Power policy : ${daemon.powerResult.applied ? daemon.powerResult.plan?.mode : "unchanged"}`,
           ...(daemon.initialClaimResult
             ? [`Paired hub   : ${daemon.initialClaimResult.hubUrl} (outbound HTTPS heartbeats active)`]
             : []),
+          `Main agent   : "Discover and bootstrap my spare laptop on the LAN (code ${daemon.getPairingCode()})"`,
           "Keep this laptop plugged in — you can close the lid. Press Ctrl-C to stop.",
         ],
-      },
-    );
+      });
+    }
 
     await new Promise((resolve) => {
       const shutdown = async () => {
@@ -2166,13 +2368,129 @@ export async function runCli(
     return 0;
   }
 
-  if (cmd === "host" && sub === "disable") {
-    const restored = restorePowerPolicy({ cliDir: stateDir, dryRun: Boolean(flags["dry-run"]) });
-    emit({ ok: true, ...restored }, {
+  if (cmd === "host" && (sub === "disable" || sub === "down")) {
+    const dryRun = Boolean(flags["dry-run"]);
+    const identity = loadOrCreateHostIdentity({ cliDir: stateDir });
+    let daemonStopped = false;
+    let stoppedPid = null;
+    if (!dryRun) {
+      const status = await probeLocalHostDaemon(identity);
+      if (status.running && status.pid && status.pid !== process.pid) {
+        try {
+          process.kill(status.pid, "SIGTERM");
+          stoppedPid = status.pid;
+          const deadline = Date.now() + 5000;
+          let exited = false;
+          while (Date.now() < deadline) {
+            try {
+              process.kill(status.pid, 0);
+              await new Promise((r) => setTimeout(r, 80));
+            } catch {
+              exited = true;
+              break;
+            }
+          }
+          if (!exited) {
+            throw new Error(`Timed out waiting for Hivra host daemon pid ${status.pid} to exit.`);
+          }
+          daemonStopped = true;
+          fs.rmSync(status.pidFile, { force: true });
+        } catch (err) {
+          if (err instanceof Error && err.message.startsWith("Timed out")) {
+            throw err;
+          }
+        }
+      } else if (!status.running && fs.existsSync(status.pidFile)) {
+        fs.rmSync(status.pidFile, { force: true });
+      }
+    }
+    const restored = restorePowerPolicy({ cliDir: stateDir, dryRun });
+    if (!dryRun) {
+      try {
+        await applyFeatureToggle("host-mode", false, { homeDir, cliDir: stateDir });
+      } catch {
+      }
+    }
+    emit({ ok: true, daemonStopped, stoppedPid, ...restored }, {
       json,
       stdout,
-      lines: [restored.dryRun ? "DRY RUN  Would restore power settings." : "READY  Host Mode power settings restored."],
+      lines: [
+        restored.dryRun
+          ? "DRY RUN  Would stop Host Mode daemon and restore power settings."
+          : `READY  Host Mode disabled${daemonStopped ? ` (stopped daemon pid ${stoppedPid})` : ""} and power settings restored.`,
+      ],
     });
+    return 0;
+  }
+
+  if (cmd === "host" && sub === "bootstrap") {
+    let hostTarget = positionals[2] || (typeof flags.host === "string" ? flags.host.trim() : "");
+    const lanAddress = typeof flags.address === "string" ? flags.address.trim() : "";
+    const pairingCode = typeof flags.code === "string" ? flags.code.trim() : "";
+    if (hostTarget && (lanAddress || pairingCode)) {
+      throw new Error("Provide either <host-name-or-id> OR --address <lan-ip> --code <CODE>, not both.");
+    }
+    const client = new HubClient({ cliDir: stateDir, fetchImpl });
+    if (!hostTarget && lanAddress && pairingCode) {
+      const paired = await client.pairLanHost({
+        address: lanAddress,
+        port: Number(flags.port || DEFAULT_DAEMON_PORT),
+        pairingCode,
+        ...(typeof flags.name === "string" && flags.name.trim() ? { name: flags.name.trim() } : {}),
+      });
+      hostTarget = paired?.host?.id || paired?.nodeId || "";
+    }
+    if (!hostTarget) {
+      throw new Error(
+        "Usage: hivra host bootstrap <host-name-or-id> [--egress internet-no-lan|offline] [--isolation docker-subnet|host] [--workspace <path>] [--cpu <n>] [--ram <gb>] [--tags <a,b>] [--no-verify] [--dry-run] [--json]",
+      );
+    }
+    const extraTags = parseAgentList(flags.tags);
+    const report = await bootstrapHostNode({
+      client,
+      host: hostTarget,
+      ...(typeof flags.egress === "string" ? { egressPolicy: flags.egress } : {}),
+      ...(typeof flags.isolation === "string" ? { isolationMode: flags.isolation } : {}),
+      ...(typeof flags.workspace === "string" ? { workspaceRoot: flags.workspace } : {}),
+      ...(typeof flags.role === "string" ? { machineRole: flags.role } : {}),
+      ...(extraTags ? { roleTags: extraTags } : {}),
+      ...(typeof flags.cpu === "string" ? { maxAgentCpu: Number(flags.cpu) } : {}),
+      ...(typeof flags.ram === "string" ? { maxAgentMemoryGb: Number(flags.ram) } : {}),
+      registerLocalModels: flags["no-models"] !== true,
+      verify: flags["no-verify"] !== true,
+      dryRun: Boolean(flags["dry-run"]),
+    });
+    const hostName = report.host?.name || hostTarget;
+    const isolationSummary = report.dryRun ? report.plan : report.isolation;
+    emit(report, {
+      json,
+      stdout,
+      lines: report.dryRun
+        ? [
+            `DRY RUN  Bootstrap plan for "${hostName}"`,
+            `Isolation  : ${report.plan.isolationMode} (${report.plan.subnetCidr}, egress=${report.plan.egressPolicy})`,
+            `Jail       : ${report.plan.workspaceRoot}`,
+            `GPU        : ${formatGpuLabel(report.plan.gpu)}`,
+            `Ollama     : ${(report.plan.ollamaModels || []).join(", ") || "none"}`,
+            ...report.warnings.map((w) => `WARN       : ${w}`),
+          ]
+        : [
+            `READY  Bootstrapped spare host "${hostName}"`,
+            `Isolation  : ${isolationSummary.mode} (${isolationSummary.subnetCidr}, egress=${isolationSummary.egressPolicy})`,
+            `Jail       : ${isolationSummary.workspaceRoot}`,
+            `Hardware   : ${report.hardware.cpuCores ?? "?"} cores · ${report.hardware.memoryGb ?? "?"} GB RAM · Docker=${report.hardware.dockerAvailable ? "ready" : "off"} · ${formatGpuLabel(report.hardware.gpu)}`,
+            `Local AI   : Ollama=[${(report.localAi.ollamaModels || []).join(", ") || "none"}] · Fleet registered=${(report.localAi.registeredFleetModels || []).length}`,
+            ...(report.verification && !report.verification.skipped
+              ? [
+                  `Verify     : ${report.verification.passed ? "PASS" : "FAIL"}${report.verification.insideContainerWorkspace ? " (running inside isolated /workspace container)" : ""}`,
+                ]
+              : []),
+            ...report.warnings.map((w) => `WARN       : ${w}`),
+          ],
+    });
+    if (report.verification && !report.verification.skipped && !report.verification.passed) {
+      return 1;
+    }
     return 0;
   }
 
@@ -2201,8 +2519,22 @@ export async function runCli(
 
   if (cmd === "host" && sub === "status") {
     const identity = loadOrCreateHostIdentity({ cliDir: stateDir });
-    const capabilities = collectLocalCapabilities();
-    emit({ nodeId: identity.nodeId, name: identity.name, pairedHubUrl: identity.pairedHubUrl, capabilities }, { json, stdout });
+    const capabilities = await collectLocalCapabilitiesAsync().catch(() => collectLocalCapabilities());
+    const subnet = inspectAgentSubnet();
+    const daemonStatus = await probeLocalHostDaemon(identity);
+    emit(
+      {
+        nodeId: identity.nodeId,
+        name: identity.name,
+        running: daemonStatus.running,
+        pid: daemonStatus.pid,
+        pairedHubUrl: daemonStatus.liveHealth?.pairedHubUrl || identity.pairedHubUrl || null,
+        subnet,
+        liveHealth: daemonStatus.liveHealth,
+        capabilities,
+      },
+      { json, stdout },
+    );
     return 0;
   }
 

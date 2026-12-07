@@ -1149,7 +1149,8 @@ test("runDoctor, CLI hivra doctor, and 22-tool MCP server (hivra_doctor + hivra_
     };
 
     const listRes = await handleMcpMessage({ jsonrpc: "2.0", id: 1, method: "tools/list" }, { cliDir: dir, fetchImpl });
-    assert.equal(listRes.result.tools.length, 70);
+    assert.equal(listRes.result.tools.length, 71);
+    assert.ok(listRes.result.tools.some((t) => t.name === "hivra_bootstrap_host"));
     assert.ok(listRes.result.tools.some((t) => t.name === "hivra_qa_run"));
     assert.ok(listRes.result.tools.some((t) => t.name === "hivra_qa_cookies"));
     assert.ok(listRes.result.tools.some((t) => t.name === "hivra_qa_verify_receipt"));
@@ -3175,5 +3176,478 @@ test("Polish hardening: --help, hivra qa run --checkpoint, --url cookie alias, h
     assert.match(guide.whenToUseWhat.qaHarness, /hivra_qa_run/);
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("Host daemon /v1/pair supports Canary hub endpoints, exposes sanitized settings in /v1/health, and auto-prepares docker-subnet", async () => {
+  const { startHostDaemon: startDaemon } = await import("../src/host-daemon.mjs");
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const osMod = await import("node:os");
+  const pathMod = await import("node:path");
+  const dir = mkdtempSync(pathMod.join(osMod.tmpdir(), "hivra-canary-pair-"));
+  const claimBodies = [];
+  let appliedSubnetArgs = null;
+  let pollCounter = 0;
+
+  const fetchImpl = async (url, init = {}) => {
+    const target = String(url);
+    if (target === "https://canary.hermesos.cloud/api/infrastructure/lan-hosts/claim") {
+      claimBodies.push({ url: target, body: JSON.parse(init.body) });
+      return new Response(
+        JSON.stringify({
+          success: true,
+          data: {
+            heartbeatToken: "hvh_canary_secret",
+            host: { id: "host-canary-1", name: "Drawer-ThinkPad" },
+          },
+        }),
+        { status: 201, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (target.endsWith("/api/infrastructure/lan-hosts/poll")) {
+      pollCounter += 1;
+      if (pollCounter === 1) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              settings: {
+                agentIsolationMode: "docker-subnet",
+                agentSubnetCidr: "10.240.99.0/24",
+                agentEgressPolicy: "offline",
+                workspaceRoot: "~/.hivra/workspaces",
+              },
+              command: {
+                id: "cmd-sub-1",
+                kind: "job_start",
+                command: JSON.stringify({ command: "echo hi" }),
+              },
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ success: true, data: { command: null } }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    return new Response(JSON.stringify({ success: true }), { status: 200 });
+  };
+
+  const daemon = await startDaemon({
+    cliDir: dir,
+    name: "Drawer-ThinkPad",
+    discoveryPort: 0,
+    daemonPort: 0,
+    bindHost: "127.0.0.1",
+    applyPower: false,
+    pollIntervalMs: 30,
+    fetchImpl,
+    autoEnsureDockerNetwork: true,
+    inspectSubnetImpl: () => ({ exists: false, internal: false }),
+    applySubnetImpl: (args) => {
+      appliedSubnetArgs = args;
+      return { ok: true, networkName: args.networkName };
+    },
+  });
+
+  try {
+    const code = daemon.getPairingCode();
+    const healthRes = await fetch(`http://127.0.0.1:${daemon.daemonPort}/v1/health`);
+    assert.equal(healthRes.status, 200);
+    const health = await healthRes.json();
+    assert.equal(health.ok, true);
+    assert.equal(health.settings.agentIsolationMode, "host");
+
+    const pairRes = await fetch(`http://127.0.0.1:${daemon.daemonPort}/v1/pair`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        pairingCode: code,
+        hubUrl: "https://canary.hermesos.cloud",
+        claimToken: "hvc_canary_pair_1",
+      }),
+    });
+    assert.equal(pairRes.status, 200);
+    const pairJson = await pairRes.json();
+    assert.equal(pairJson.paired, true);
+    assert.equal(pairJson.host.id, "host-canary-1");
+    assert.equal(claimBodies.length, 1);
+
+    const replayRes = await fetch(`http://127.0.0.1:${daemon.daemonPort}/v1/pair`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        pairingCode: code,
+        hubUrl: "https://canary.hermesos.cloud",
+        claimToken: "hvc_canary_pair_2",
+      }),
+    });
+    assert.equal(replayRes.status, 401);
+
+    const deadline = Date.now() + 2500;
+    while (!appliedSubnetArgs && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    assert.ok(appliedSubnetArgs);
+    assert.equal(appliedSubnetArgs.networkName, "hivra-agent-net");
+    assert.equal(appliedSubnetArgs.subnetCidr, "10.240.99.0/24");
+    assert.equal(appliedSubnetArgs.egressPolicy, "offline");
+  } finally {
+    await daemon.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("sandbox-network recreates mismatched hivra-agent-net, checks non-/24 CIDR overlaps, and daemon fails closed + guards /v1/health", async () => {
+  const { applyAgentSubnet, cidrRangesOverlap, pickNonCollidingSubnet } = await import("../src/sandbox-network.mjs");
+  const { startHostDaemon: startDaemon } = await import("../src/host-daemon.mjs");
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const osMod = await import("node:os");
+  const pathMod = await import("node:path");
+
+  assert.equal(cidrRangesOverlap("10.240.0.0/16", "10.240.42.0/24"), true);
+  assert.equal(cidrRangesOverlap("10.240.42.0/25", "10.240.42.0/24"), true);
+  assert.equal(cidrRangesOverlap("10.240.42.0/24", "10.240.43.0/24"), false);
+  assert.equal(pickNonCollidingSubnet([], ["10.240.42.0/24", "10.240.43.0/25"]), "10.240.44.0/24");
+
+  const execCalls = [];
+  const execImpl = (cmd, args) => {
+    execCalls.push([cmd, ...args]);
+    if (cmd === "docker" && args[0] === "network" && args[1] === "inspect") {
+      return JSON.stringify({ Id: "net123", Internal: true, IPAM: { Config: [{ Subnet: "10.240.42.0/24" }] } });
+    }
+    return "";
+  };
+  const recreated = applyAgentSubnet(
+    { networkName: "hivra-agent-net", subnetCidr: "10.240.42.0/24", egressPolicy: "internet-no-lan", platform: "darwin", lanAddresses: [] },
+    { execImpl },
+  );
+  assert.equal(recreated.ok, true);
+  assert.ok(execCalls.some((c) => c[0] === "docker" && c[1] === "network" && c[2] === "rm"));
+  assert.ok(execCalls.some((c) => c[0] === "docker" && c[1] === "network" && c[2] === "create"));
+
+  const dir = mkdtempSync(pathMod.join(osMod.tmpdir(), "hivra-fail-closed-"));
+  const postedResults = [];
+  let delivered = false;
+  const daemon = await startDaemon({
+    cliDir: dir,
+    name: "Fail-Closed-Host",
+    discoveryPort: 0,
+    daemonPort: 0,
+    bindHost: "127.0.0.1",
+    applyPower: false,
+    pollIntervalMs: 30,
+    agentIsolationMode: "docker-subnet",
+    autoEnsureDockerNetwork: true,
+    inspectSubnetImpl: () => ({ exists: false, internal: false, dockerAvailable: false }),
+    applySubnetImpl: () => ({ ok: false, results: [{ status: "failed", error: "Docker daemon is stopped." }] }),
+    hubUrl: "http://127.0.0.1:3000",
+    claimToken: "hvc_fc_claim",
+    fetchImpl: async (url, init = {}) => {
+      const target = String(url);
+      if (target.endsWith("/claim")) {
+        return new Response(JSON.stringify({ success: true, data: { heartbeatToken: "hvh_fc" } }), { status: 201 });
+      }
+      if (target.endsWith("/poll")) {
+        if (!delivered) {
+          delivered = true;
+          return new Response(
+            JSON.stringify({
+              success: true,
+              data: { command: { id: "cmd-fc-1", kind: "shell", command: "echo SHOULD_NOT_RUN" } },
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({ success: true, data: { command: null } }), { status: 200 });
+      }
+      if (target.includes("/commands/") && target.endsWith("/result")) {
+        postedResults.push(JSON.parse(init.body));
+      }
+      return new Response(JSON.stringify({ success: true }), { status: 200 });
+    },
+  });
+
+  try {
+    const deadline = Date.now() + 2500;
+    while (postedResults.length < 1 && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    assert.equal(postedResults.length, 1);
+    assert.equal(postedResults[0].status, "failed");
+    assert.match(postedResults[0].stderr, /Docker daemon is stopped/);
+  } finally {
+    await daemon.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("hivra_bootstrap_host and hivra host bootstrap use hostRuntime probe, stay idempotent in docker-subnet, and handle Windows verify", async () => {
+  const { chooseRemoteNonCollidingSubnet, formatGpuLabel } = await import("../src/host-bootstrap.mjs");
+  const { mkdtempSync, rmSync, mkdirSync, writeFileSync } = await import("node:fs");
+  const osMod = await import("node:os");
+  const pathMod = await import("node:path");
+
+  assert.equal(formatGpuLabel({ vendor: "apple", name: "Apple Silicon Unified GPU", vramGb: 24 }), "Apple Silicon Unified GPU (24 GB)");
+  assert.equal(chooseRemoteNonCollidingSubnet({ existingSubnets: ["172.16.0.0/16", "10.240.42.0/25"], lanAddresses: ["192.168.1.42"] }), "10.240.43.0/24");
+
+  const dir = mkdtempSync(pathMod.join(osMod.tmpdir(), "hivra-bootstrap-test-"));
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    pathMod.join(dir, "cli.json"),
+    JSON.stringify({ url: "https://canary.hermesos.cloud", token: "hvu_test_boot" }),
+  );
+
+  let hostRecord = {
+    id: "00000000-0000-4000-8000-000000000501",
+    nodeId: "spare-node-1",
+    name: "Drawer-Ubuntu",
+    hostname: "drawer-ubuntu",
+    platform: "linux",
+    arch: "x64",
+    lanAddresses: ["192.168.1.42"],
+    status: "online",
+    capabilities: { cpuCores: 8, memoryGb: 16 },
+    settings: {
+      agentIsolationMode: "host",
+      agentSubnetCidr: "10.240.42.0/24",
+      agentEgressPolicy: "internet-no-lan",
+      workspaceRoot: "",
+      maxAgentCpu: 2,
+      maxAgentMemoryGb: 4,
+      roleTags: [],
+    },
+  };
+  const patchPayloads = [];
+  let fleetAccounts = [];
+  const fleetCreates = [];
+  const fleetDeletes = [];
+  const verifyCommandsSent = [];
+  const commands = new Map();
+  let cmdSeq = 0;
+
+  const fetchImpl = async (url, init = {}) => {
+    const target = String(url);
+    const method = (init.method || "GET").toUpperCase();
+    if (target.endsWith("/api/infrastructure/lan-hosts") && method === "GET") {
+      return new Response(JSON.stringify({ success: true, data: { hosts: [hostRecord] } }), { status: 200 });
+    }
+    if (target.endsWith("/api/infrastructure/lan-hosts/00000000-0000-4000-8000-000000000501/commands") && method === "POST") {
+      const body = JSON.parse(init.body);
+      cmdSeq += 1;
+      const id = `00000000-0000-4000-8000-00000000060${cmdSeq}`;
+      let cmdRecord;
+      if (body.kind === "service_list") {
+        cmdRecord = {
+          id,
+          kind: "service_list",
+          status: "completed",
+          exitCode: 0,
+          stdout: ":11434 Ollama",
+          stderr: "",
+          resultJson: {
+            services: [{ port: 11434, label: "Ollama" }],
+            hostRuntime: {
+              homeDir: "/home/spare",
+              platform: hostRecord.platform,
+              defaultWorkspaceRoot: "/home/spare/.hivra/workspaces",
+              dockerAvailable: true,
+              existingDockerSubnets: ["172.16.0.0/16", "10.240.42.0/24"],
+              gpu: { vendor: "nvidia", name: "NVIDIA GeForce RTX 3060", vramGb: 12 },
+              localLlmRuntimes: [
+                {
+                  name: "ollama",
+                  models: patchPayloads.length === 0 ? ["qwen2.5-coder:7b"] : ["qwen2.5-coder:7b", "llama3.2:3b"],
+                },
+              ],
+              tailnet: { active: true, ipv4: "100.100.10.5" },
+            },
+          },
+        };
+      } else {
+        verifyCommandsSent.push(body.command);
+        cmdRecord = {
+          id,
+          kind: "shell",
+          status: "completed",
+          exitCode: 0,
+          stdout: "HIVRA_BOOTSTRAP_OK\n/workspace\n",
+          stderr: "",
+        };
+      }
+      commands.set(id, cmdRecord);
+      return new Response(JSON.stringify({ success: true, data: { command: cmdRecord } }), { status: 201 });
+    }
+    if (target.includes("/api/infrastructure/lan-hosts/00000000-0000-4000-8000-000000000501/commands") && method === "GET") {
+      const parsedUrl = new URL(target);
+      const cmdId = parsedUrl.searchParams.get("commandId");
+      if (cmdId && commands.has(cmdId)) {
+        return new Response(JSON.stringify({ success: true, data: { command: commands.get(cmdId) } }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ success: true, data: { commands: Array.from(commands.values()) } }), { status: 200 });
+    }
+    if (target.endsWith("/api/infrastructure/lan-hosts/00000000-0000-4000-8000-000000000501") && method === "PATCH") {
+      const patch = JSON.parse(init.body);
+      patchPayloads.push(patch);
+      hostRecord = { ...hostRecord, settings: { ...hostRecord.settings, ...patch } };
+      return new Response(JSON.stringify({ success: true, data: { host: hostRecord } }), { status: 200 });
+    }
+    if (target.endsWith("/api/infrastructure/fleet/models") && method === "GET") {
+      return new Response(JSON.stringify({ success: true, data: { accounts: fleetAccounts } }), { status: 200 });
+    }
+    if (target.endsWith("/api/infrastructure/fleet/models") && method === "POST") {
+      const body = JSON.parse(init.body);
+      const created = { id: `fma-${fleetCreates.length + 1}`, ...body };
+      fleetCreates.push(created);
+      fleetAccounts.push(created);
+      return new Response(JSON.stringify({ success: true, data: { account: created } }), { status: 201 });
+    }
+    if (target.includes("/api/infrastructure/fleet/models/") && method === "DELETE") {
+      const delId = target.split("/").pop();
+      fleetDeletes.push(delId);
+      fleetAccounts = fleetAccounts.filter((a) => a.id !== delId);
+      return new Response(JSON.stringify({ success: true }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ success: false, error: `Unhandled ${method} ${target}` }), { status: 404 });
+  };
+
+  try {
+    const mcpRes = await handleMcpMessage(
+      {
+        jsonrpc: "2.0",
+        id: 77,
+        method: "tools/call",
+        params: {
+          name: "hivra_bootstrap_host",
+          arguments: { host: "Drawer-Ubuntu" },
+        },
+      },
+      { cliDir: dir, fetchImpl },
+    );
+    const body = JSON.parse(mcpRes.result.content[0].text);
+    assert.equal(Boolean(mcpRes.result.isError), false);
+    assert.equal(body.ok, true);
+    assert.equal(body.isolation.mode, "docker-subnet");
+    assert.equal(body.isolation.subnetCidr, "10.240.43.0/24");
+    assert.equal(body.isolation.workspaceRoot, "/home/spare/.hivra/workspaces");
+    assert.equal(body.hardware.tailnetIp, "100.100.10.5");
+    assert.equal(body.hardware.gpu.label, "NVIDIA GeForce RTX 3060 (12 GB)");
+    assert.equal(body.verification.passed, true);
+    assert.equal(body.verification.insideContainerWorkspace, true);
+    assert.equal(patchPayloads[0].workspaceRoot, "/home/spare/.hivra/workspaces");
+    assert.deepEqual(fleetCreates[0].models, ["qwen2.5-coder:7b"]);
+
+    // Second run when host is ALREADY in docker-subnet must succeed cleanly and update pulled models
+    hostRecord = { ...hostRecord, platform: "windows" };
+    let out = "";
+    const cliExit = await runCli(["host", "bootstrap", "Drawer-Ubuntu", "--json"], {
+      cliDir: dir,
+      fetchImpl,
+      stdout: { write: (s) => { out += s; } },
+      stderr: { write: () => {} },
+    });
+    assert.equal(cliExit, 0);
+    const cliReport = JSON.parse(out);
+    assert.equal(cliReport.ok, true);
+    assert.equal(cliReport.isolation.subnetCidr, "10.240.43.0/24");
+    assert.equal(fleetDeletes.length, 1);
+    assert.deepEqual(cliReport.localAi.registeredFleetModels[0].models, ["qwen2.5-coder:7b", "llama3.2:3b"]);
+    assert.equal(verifyCommandsSent[1], "echo HIVRA_BOOTSTRAP_OK && pwd");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Real subprocess lifecycle: hivra host up --bg -> double-start guard -> hivra host status -> hivra host down", async () => {
+  const { mkdtempSync, rmSync, existsSync } = await import("node:fs");
+  const osMod = await import("node:os");
+  const pathMod = await import("node:path");
+  const net = await import("node:net");
+
+  const freePort = await new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.once("error", reject);
+    srv.listen(0, "127.0.0.1", () => {
+      const port = srv.address().port;
+      srv.close(() => resolve(port));
+    });
+  });
+
+  const dir = mkdtempSync(pathMod.join(osMod.tmpdir(), "hivra-host-bg-"));
+  try {
+    let upOut = "";
+    const upCode = await runCli(
+      [
+        "host",
+        "up",
+        "--bg",
+        "--name",
+        "Bg-Spare-Laptop",
+        "--daemon-port",
+        String(freePort),
+        "--discovery-port",
+        "0",
+        "--no-power",
+        "--no-auto-claim",
+        "--json",
+      ],
+      {
+        cliDir: dir,
+        stdout: { write: (s) => { upOut += s; } },
+        stderr: { write: () => {} },
+      },
+    );
+    assert.equal(upCode, 0);
+    const upJson = JSON.parse(upOut);
+    assert.equal(upJson.running, true);
+    assert.equal(upJson.background, true);
+    assert.equal(typeof upJson.pid, "number");
+    assert.ok(upJson.pairingCode && upJson.pairingCode.length >= 4);
+    assert.ok(existsSync(pathMod.join(dir, "host-daemon.pid")));
+
+    await assert.rejects(
+      () =>
+        runCli(["host", "up", "--bg", "--name", "Bg-Spare-Laptop", "--daemon-port", String(freePort)], {
+          cliDir: dir,
+          stdout: { write: () => {} },
+          stderr: { write: () => {} },
+        }),
+      /already running/i,
+    );
+
+    let statusOut = "";
+    const statusCode = await runCli(["host", "status", "--json"], {
+      cliDir: dir,
+      stdout: { write: (s) => { statusOut += s; } },
+      stderr: { write: () => {} },
+    });
+    assert.equal(statusCode, 0);
+    const statusJson = JSON.parse(statusOut);
+    assert.equal(statusJson.running, true);
+    assert.equal(statusJson.liveHealth.ok, true);
+    assert.equal(typeof statusJson.liveHealth.settings, "object");
+
+    let downOut = "";
+    const downCode = await runCli(["host", "down", "--json"], {
+      cliDir: dir,
+      stdout: { write: (s) => { downOut += s; } },
+      stderr: { write: () => {} },
+    });
+    assert.equal(downCode, 0);
+    const downJson = JSON.parse(downOut);
+    assert.equal(downJson.ok, true);
+    assert.equal(downJson.daemonStopped, true);
+    assert.equal(existsSync(pathMod.join(dir, "host-daemon.pid")), false);
+  } finally {
+    try {
+      await runCli(["host", "down", "--json"], {
+        cliDir: dir,
+        stdout: { write: () => {} },
+        stderr: { write: () => {} },
+      });
+    } catch {}
+    rmSync(dir, { recursive: true, force: true });
   }
 });

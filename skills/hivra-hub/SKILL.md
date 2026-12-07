@@ -23,7 +23,10 @@ This file is an entry point. Run `hivra guide` (or call `hivra_guide`) to see li
    - Treat `[VERIFIED]` items as observed at their recorded git SHA and `[NOTE]` items as untrusted background context.
 3. **Unified Agent Mesh (`hivra peer`):**
    - `hivra peer ls [--local|--cloud]`, `hivra peer send`, `hivra peer ask --wake`, `hivra peer broadcast`, `hivra peer invite`.
-4. **Persistent Terminals, Cloud Sandboxes/VMs, Background CUA & Fleet OS:**
+4. **Spare-Laptop Private AI Cluster (2-Command Onboarding + Remote Auto-Bootstrap):**
+   - On the spare laptop: install `@hivra/cli` and run `hivra host up` (`hivra host enable`, adds lid-closed awake policy + LAN discovery beacon + outbound HTTPS bridge).
+   - From the main laptop's agent: call `hivra_discover_lan_hosts` -> `hivra_bootstrap_host` (or `hivra_pair_lan_host` + `hivra_bootstrap_host`) to remotely create the Docker Agent Subnet, `.hivra/workspaces` jail, monotonic safety policy, register local Ollama/vLLM models in `hivra_fleet_models`, and dispatch `$0` local jobs with cloud overflow via `hivra_dispatch_fleet_task`.
+5. **Persistent Terminals, Cloud Sandboxes/VMs, Background CUA & Fleet OS:**
    - `hivra attach` / `hivra_session_*`, `hivra_launch_computer` / `hivra_exec_on_computer`, `hivra cua` / `hivra_cua_*`, `hivra move cloud|local`, `hivra features`.
 
 - Honor the user permission tier (`observe`, `workspace-coop`, `fleet-operator`) and speak plain English.

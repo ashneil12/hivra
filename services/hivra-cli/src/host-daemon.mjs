@@ -1,13 +1,13 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import dgram from "node:dgram";
-import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 
 import { createCapabilityBroker } from "./capability-broker.mjs";
-import { loadOrCreateHostIdentity, stripTrailingSlashes, updateHostIdentity } from "./config.mjs";
+import { loadOrCreateHostIdentity, resolveCliDir, stripTrailingSlashes, updateHostIdentity } from "./config.mjs";
 import { HostJobManager } from "./job-manager.mjs";
 import { listListeningServices } from "./local-runtimes.mjs";
 import { listMountedNasShares, planNasMount } from "./nas-storage.mjs";
@@ -27,10 +27,15 @@ import {
 } from "./lan-discovery.mjs";
 import { applyPowerPolicy, restorePowerPolicy } from "./power-policy.mjs";
 import {
+  applyAgentSubnet,
   assertWithinWorkspace,
   buildIsolatedDockerExecArgs,
   DEFAULT_AGENT_NETWORK_NAME,
   DEFAULT_AGENT_SUBNET_CIDR,
+  expandLeadingTilde,
+  inspectAgentSubnet,
+  inspectDockerNetworkSubnets,
+  pickNonCollidingSubnet,
   scrubSensitiveHostEnv,
   writeEphemeralEnvFile,
 } from "./sandbox-network.mjs";
@@ -153,6 +158,14 @@ const ALLOWED_LAN_PAIR_CLAIM_ENDPOINTS = Object.freeze({
     origin: "https://www.hivra.cloud",
     claimUrl: "https://www.hivra.cloud/api/infrastructure/lan-hosts/claim",
   },
+  "https://canary.hermesos.cloud": {
+    origin: "https://canary.hermesos.cloud",
+    claimUrl: "https://canary.hermesos.cloud/api/infrastructure/lan-hosts/claim",
+  },
+  "https://canary.hivra.cloud": {
+    origin: "https://canary.hivra.cloud",
+    claimUrl: "https://canary.hivra.cloud/api/infrastructure/lan-hosts/claim",
+  },
   "http://127.0.0.1:3000": {
     origin: "http://127.0.0.1:3000",
     claimUrl: "http://127.0.0.1:3000/api/infrastructure/lan-hosts/claim",
@@ -162,6 +175,13 @@ const ALLOWED_LAN_PAIR_CLAIM_ENDPOINTS = Object.freeze({
     claimUrl: "http://localhost:3000/api/infrastructure/lan-hosts/claim",
   },
 });
+
+export const resolveHostWorkspaceRoot = expandLeadingTilde;
+
+function isLoopbackRemote(remoteAddress) {
+  const addr = String(remoteAddress || "").trim();
+  return addr === "127.0.0.1" || addr === "::1" || addr === "::ffff:127.0.0.1";
+}
 
 function resolvePrivateLanOrigin(parsed) {
   const portNum = parsed.port ? Number.parseInt(parsed.port, 10) : parsed.protocol === "https:" ? 443 : 80;
@@ -230,6 +250,10 @@ export async function startHostDaemon({
   hubUrl: initialHubUrl = "",
   claimToken: initialClaimToken = "",
   fetchImpl = globalThis.fetch,
+  probeCapabilitiesOnStart = !process.env.NODE_TEST_CONTEXT,
+  autoEnsureDockerNetwork = !process.env.NODE_TEST_CONTEXT,
+  inspectSubnetImpl = inspectAgentSubnet,
+  applySubnetImpl = applyAgentSubnet,
 } = {}) {
   let identity = loadOrCreateHostIdentity({ cliDir, name });
   let pairingCode = generatePairingCode();
@@ -238,13 +262,14 @@ export async function startHostDaemon({
   let heartbeatTimer = null;
   let pollTimer = null;
   let pollingBusy = false;
+  const resolvedLocalWsRoot = resolveHostWorkspaceRoot(workspaceRoot);
   const localCeilings = {
     allowRemoteCommands: Boolean(allowRemoteCommands),
     allowScreenStream: Boolean(allowScreenStream),
     lanDiscoverable: Boolean(lanDiscoverable),
     agentIsolationMode: agentIsolationMode === "docker-subnet" ? "docker-subnet" : "host",
     agentEgressPolicy: agentEgressPolicy === "offline" ? "offline" : agentEgressPolicy,
-    workspaceRoot: typeof workspaceRoot === "string" ? workspaceRoot.trim() : "",
+    workspaceRoot: resolvedLocalWsRoot,
   };
   let hostSettings = {
     lidClosedAwake: lidClosed,
@@ -261,7 +286,13 @@ export async function startHostDaemon({
   };
 
   function applyRemoteHostSettings(remote) {
-    const merged = { ...hostSettings, ...remote };
+    const merged = {
+      ...hostSettings,
+      ...remote,
+      ...(typeof remote?.workspaceRoot === "string"
+        ? { workspaceRoot: resolveHostWorkspaceRoot(remote.workspaceRoot) }
+        : {}),
+    };
     if (!localCeilings.allowRemoteCommands) merged.allowRemoteCommands = false;
     if (!localCeilings.allowScreenStream) merged.allowScreenStream = false;
     if (!localCeilings.lanDiscoverable) merged.lanDiscoverable = false;
@@ -284,6 +315,44 @@ export async function startHostDaemon({
       }
     }
     hostSettings = merged;
+  }
+
+  function ensureDockerIsolationReady(wsRoot) {
+    const hivraHomeDir = path.join(os.homedir(), ".hivra");
+    if (!existsSync(hivraHomeDir)) {
+      mkdirSync(hivraHomeDir, { recursive: true, mode: 0o700 });
+    }
+    const defaultRoot = path.join(hivraHomeDir, "workspaces");
+    const effectiveRoot = wsRoot || defaultRoot;
+    mkdirSync(effectiveRoot, { recursive: true });
+    const normalizedRoot = effectiveRoot.replaceAll("\\", "/");
+    if (
+      process.platform !== "win32" &&
+      (normalizedRoot.endsWith("/.hivra/workspaces") || normalizedRoot.includes("/.hivra/workspaces/"))
+    ) {
+      try {
+        chmodSync(effectiveRoot, 0o1777);
+      } catch {
+      }
+    }
+    if (autoEnsureDockerNetwork && hostSettings.agentIsolationMode === "docker-subnet") {
+      const targetSubnet = hostSettings.agentSubnetCidr || pickNonCollidingSubnet();
+      const targetEgress = hostSettings.agentEgressPolicy || "internet-no-lan";
+      const applied = applySubnetImpl({
+        networkName: DEFAULT_AGENT_NETWORK_NAME,
+        subnetCidr: targetSubnet,
+        egressPolicy: targetEgress,
+      });
+      if (applied && applied.ok === false) {
+        const failedStep = Array.isArray(applied.results)
+          ? applied.results.find((r) => r?.status === "failed")
+          : null;
+        throw new Error(
+          failedStep?.error || `Failed to initialize ${DEFAULT_AGENT_NETWORK_NAME} Docker isolation.`,
+        );
+      }
+    }
+    return effectiveRoot;
   }
 
   const powerResult = applyPower
@@ -358,12 +427,13 @@ export async function startHostDaemon({
       let containerName = null;
       let isDetachedGroup = false;
       try {
-        const wsRoot = typeof hostSettings.workspaceRoot === "string" ? hostSettings.workspaceRoot.trim() : "";
+        const wsRoot = resolveHostWorkspaceRoot(hostSettings.workspaceRoot);
         if (hostSettings.agentIsolationMode === "docker-subnet") {
+          const dockerWsRoot = ensureDockerIsolationReady(wsRoot);
           containerName = `hivra-cmd-${randomUUID().slice(0, 12)}`;
           tempEnvFile = writeEphemeralEnvFile(mergedEnv, os.tmpdir());
           const dockerArgs = buildIsolatedDockerExecArgs({
-            workspaceRoot: wsRoot || path.join(os.homedir(), ".hivra", "workspaces"),
+            workspaceRoot: dockerWsRoot,
             cwd,
             command,
             networkName: DEFAULT_AGENT_NETWORK_NAME,
@@ -645,17 +715,18 @@ export async function startHostDaemon({
         : { path: String(rawPayload || "").trim() };
       const requestedPath = String(payload?.path || "").trim();
       if (!requestedPath) throw new Error("File path is required.");
+      const wsRoot = resolveHostWorkspaceRoot(hostSettings.workspaceRoot);
       const broker = createCapabilityBroker({
-        allowedRoots: hostSettings.workspaceRoot ? [hostSettings.workspaceRoot] : [],
+        allowedRoots: wsRoot ? [wsRoot] : [],
       });
-      const candidatePath = hostSettings.workspaceRoot && !path.isAbsolute(requestedPath)
-        ? path.join(hostSettings.workspaceRoot, requestedPath)
+      const candidatePath = wsRoot && !path.isAbsolute(requestedPath)
+        ? path.join(wsRoot, requestedPath)
         : requestedPath;
       const brokerDecision = broker.checkPath(candidatePath);
       if (!brokerDecision.allowed) {
         throw new Error(brokerDecision.reason || "File access denied by host capability policy.");
       }
-      const resolvedPath = assertWithinWorkspace(hostSettings.workspaceRoot || "", requestedPath);
+      const resolvedPath = assertWithinWorkspace(wsRoot || "", requestedPath);
       const st = statSync(resolvedPath);
       if (!st.isFile()) throw new Error("Target path is not a regular file.");
       if (st.size > MAX_HOST_FILE_BYTES) {
@@ -695,17 +766,18 @@ export async function startHostDaemon({
       if (buf.length > MAX_HOST_FILE_BYTES) {
         throw new Error(`File size (${buf.length} bytes) exceeds 256 KB transfer limit.`);
       }
+      const wsRoot = resolveHostWorkspaceRoot(hostSettings.workspaceRoot);
       const broker = createCapabilityBroker({
-        allowedRoots: hostSettings.workspaceRoot ? [hostSettings.workspaceRoot] : [],
+        allowedRoots: wsRoot ? [wsRoot] : [],
       });
-      const candidatePath = hostSettings.workspaceRoot && !path.isAbsolute(requestedPath)
-        ? path.join(hostSettings.workspaceRoot, requestedPath)
+      const candidatePath = wsRoot && !path.isAbsolute(requestedPath)
+        ? path.join(wsRoot, requestedPath)
         : requestedPath;
       const brokerDecision = broker.checkPath(candidatePath);
       if (!brokerDecision.allowed) {
         throw new Error(brokerDecision.reason || "File access denied by host capability policy.");
       }
-      const resolvedPath = assertWithinWorkspace(hostSettings.workspaceRoot || "", requestedPath);
+      const resolvedPath = assertWithinWorkspace(wsRoot || "", requestedPath);
       mkdirSync(path.dirname(resolvedPath), { recursive: true });
       const tmpTarget = `${resolvedPath}.hivra-tmp-${randomUUID()}`;
       writeFileSync(tmpTarget, buf);
@@ -998,11 +1070,16 @@ export async function startHostDaemon({
               const payload = typeof cmd.command === "string" && cmd.command.trim().startsWith("{")
                 ? JSON.parse(cmd.command)
                 : { command: String(cmd.command || "") };
+              const resolvedWsRoot = resolveHostWorkspaceRoot(hostSettings.workspaceRoot);
+              const effectiveHostSettings =
+                hostSettings.agentIsolationMode === "docker-subnet"
+                  ? { ...hostSettings, workspaceRoot: ensureDockerIsolationReady(resolvedWsRoot) }
+                  : { ...hostSettings, workspaceRoot: resolvedWsRoot };
               const job = jobManager.start({
                 command: String(payload?.command || ""),
                 cwd: typeof payload?.cwd === "string" ? payload.cwd : (typeof cmd.cwd === "string" ? cmd.cwd : undefined),
                 envVars: payload?.env && typeof payload.env === "object" ? payload.env : {},
-                hostSettings,
+                hostSettings: effectiveHostSettings,
               });
               result = { status: "completed", exitCode: 0, stdout: `Started ${job.id} (pid=${job.pid ?? "?"})`, stderr: "", resultJson: { job } };
             } catch (err) {
@@ -1039,13 +1116,30 @@ export async function startHostDaemon({
           if (!hostSettings.allowRemoteCommands) {
             result = { status: "failed", exitCode: 1, stdout: "", stderr: "Remote service discovery disabled in host settings." };
           } else {
+            await refreshCapabilitiesAsync({ reuseBase: true });
             const services = listListeningServices();
+            const agentSubnet = inspectSubnetImpl({ networkName: DEFAULT_AGENT_NETWORK_NAME });
+            const dockerAvailable = Boolean(agentSubnet?.dockerAvailable ?? capabilities.dockerAvailable);
+            const existingDockerSubnets = dockerAvailable ? inspectDockerNetworkSubnets() : [];
             result = {
               status: "completed",
               exitCode: 0,
               stdout: services.map((s) => `:${s.port} ${s.label || s.process || "service"}`).join("\n"),
               stderr: "",
-              resultJson: { services },
+              resultJson: {
+                services,
+                hostRuntime: {
+                  homeDir: os.homedir(),
+                  platform: normalizePlatform(process.platform),
+                  defaultWorkspaceRoot: path.join(os.homedir(), ".hivra", "workspaces"),
+                  dockerAvailable,
+                  agentSubnet,
+                  existingDockerSubnets,
+                  gpu: capabilities.gpu || null,
+                  localLlmRuntimes: Array.isArray(capabilities.localLlmRuntimes) ? capabilities.localLlmRuntimes : [],
+                  tailnet: capabilities.tailnet || null,
+                },
+              },
             };
           }
         } else if (cmd.kind === "http_proxy") {
@@ -1062,7 +1156,7 @@ export async function startHostDaemon({
               const payload = JSON.parse(String(cmd.command || "{}"));
               const syncRes = applyProjectSync({
                 ...payload,
-                workspaceRoot: typeof hostSettings.workspaceRoot === "string" ? hostSettings.workspaceRoot.trim() : "",
+                workspaceRoot: resolveHostWorkspaceRoot(hostSettings.workspaceRoot),
               });
               result = {
                 status: syncRes.ok ? "completed" : "failed",
@@ -1188,6 +1282,7 @@ export async function startHostDaemon({
     try {
 
     if (req.method === "GET" && req.url === "/v1/health") {
+      const localCaller = isLoopbackRemote(req.socket?.remoteAddress);
       return json(200, {
         ok: true,
         nodeId: identity.nodeId,
@@ -1196,8 +1291,25 @@ export async function startHostDaemon({
         platform: normalizePlatform(process.platform),
         arch: process.arch,
         paired: Boolean(identity.pairedHubUrl && identity.heartbeatToken),
+        isolated: hostSettings.agentIsolationMode === "docker-subnet",
         pairingHint: maskPairingCode(pairingCode),
         capabilities,
+        ...(localCaller
+          ? {
+              pairedHubUrl: identity.pairedHubUrl || null,
+              settings: {
+                lidClosedAwake: hostSettings.lidClosedAwake,
+                allowRemoteCommands: hostSettings.allowRemoteCommands,
+                allowScreenStream: hostSettings.allowScreenStream,
+                allowAgents: hostSettings.allowAgents,
+                lanDiscoverable: hostSettings.lanDiscoverable,
+                agentIsolationMode: hostSettings.agentIsolationMode,
+                agentSubnetCidr: hostSettings.agentSubnetCidr,
+                agentEgressPolicy: hostSettings.agentEgressPolicy,
+                workspaceRoot: hostSettings.workspaceRoot || "",
+              },
+            }
+          : {}),
       });
     }
 
@@ -1393,16 +1505,47 @@ export async function startHostDaemon({
     return finalizeClaimResponse(res, safeHub);
   }
 
+  if (probeCapabilitiesOnStart) {
+    await Promise.race([
+      refreshCapabilitiesAsync({ reuseBase: true }),
+      new Promise((resolve) => setTimeout(resolve, 1500)),
+    ]);
+  }
+
   let initialClaimResult = null;
   if (initialHubUrl && initialClaimToken) {
     initialClaimResult = await claimFromStartupArgs(initialHubUrl, initialClaimToken);
   }
 
+  const resolvedCliDir = resolveCliDir(cliDir);
+  const pidFilePath = path.join(resolvedCliDir, "host-daemon.pid");
+  if (pidFilePath) {
+    try {
+      mkdirSync(path.dirname(pidFilePath), { recursive: true });
+      writeFileSync(
+        pidFilePath,
+        JSON.stringify({
+          pid: process.pid,
+          nodeId: identity.nodeId,
+          name: identity.name,
+          daemonPort: actualDaemonPort,
+          discoveryPort: actualDiscoveryPort,
+          pairedHubUrl: identity.pairedHubUrl || null,
+          startedAt: new Date().toISOString(),
+        }),
+        { mode: 0o600 },
+      );
+    } catch {
+    }
+  }
+
   scheduleHeartbeats();
-  const initialProbeTimer = setTimeout(() => {
-    void refreshCapabilitiesAsync({ reuseBase: true });
-  }, 25);
-  initialProbeTimer.unref?.();
+  if (!probeCapabilitiesOnStart) {
+    const initialProbeTimer = setTimeout(() => {
+      void refreshCapabilitiesAsync({ reuseBase: true });
+    }, 25);
+    initialProbeTimer.unref?.();
+  }
 
   return {
     nodeId: identity.nodeId,
@@ -1431,6 +1574,12 @@ export async function startHostDaemon({
         httpServer.closeIdleConnections?.();
         httpServer.closeAllConnections?.();
       });
+      if (pidFilePath) {
+        try {
+          rmSync(pidFilePath, { force: true });
+        } catch {
+        }
+      }
       if (powerResult.child && !powerResult.child.killed) {
         try {
           powerResult.child.kill("SIGTERM");
