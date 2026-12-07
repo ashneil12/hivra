@@ -6,7 +6,7 @@ import { runDoctor, writeDoctorSupportBundle } from "./doctor.mjs";
 import { createEgressAllowlistProxy, DEFAULT_AGENT_EGRESS_ALLOWLIST } from "./egress-proxy.mjs";
 import { exportAgentBundle, importAgentBundle } from "./portable-bundle.mjs";
 import { getBrowserSuperpowerStatus, runIsolatedBrowser } from "./browser.mjs";
-import { buildStarterQaPlan, runQaPlan, verifyQaReceipt } from "./qa/index.mjs";
+import { buildStarterQaPlan, clearQaCookieProfile, importScopedQaCookies, listQaCookieProfiles, runQaPlan, verifyQaReceipt } from "./qa/index.mjs";
 import { detectTailnetStatus } from "./tailnet.mjs";
 import {
   defaultMcpServerEntry,
@@ -2864,6 +2864,66 @@ export async function runCli(
       });
       return res.ok ? 0 : 1;
     }
+    if (qaAction === "cookies") {
+      const cAction = String(positionals[2] || "list").trim().toLowerCase();
+      if (cAction === "list") {
+        const profiles = listQaCookieProfiles({ homeDir });
+        emit(
+          { ok: true, profiles },
+          {
+            json,
+            stdout,
+            lines:
+              profiles.length === 0
+                ? ["No local QA cookie profiles saved. Import only the domains you need with: hivra qa cookies import <profile> --file cookies.json --allow-domains app.example.com"]
+                : profiles.map(
+                    (p) => `- ${p.profile}: ${p.cookieCount} cookie(s) scoped strictly to [${p.allowDomains.join(", ")}]`,
+                  ),
+          },
+        );
+        return 0;
+      }
+      if (cAction === "import") {
+        const profile = positionals[3] || (typeof flags.profile === "string" ? flags.profile : "");
+        const filePath = typeof flags.file === "string" ? flags.file : "";
+        const rawDomains = typeof flags["allow-domains"] === "string" ? flags["allow-domains"] : typeof flags.domain === "string" ? flags.domain : "";
+        const allowDomains = rawDomains.split(",").map((s) => s.trim()).filter(Boolean);
+        if (!profile || !filePath || allowDomains.length === 0) {
+          emit(
+            { ok: false, error: "Usage: hivra qa cookies import <profile> --file <cookies.json|cookies.txt> --allow-domains <domain1,domain2>" },
+            { json, stdout, lines: ["Usage: hivra qa cookies import <profile> --file <cookies.json|cookies.txt> --allow-domains <domain1,domain2>"] },
+          );
+          return 1;
+        }
+        const res = importScopedQaCookies({ profile, filePath, allowDomains, homeDir });
+        emit(res, {
+          json,
+          stdout,
+          lines: [
+            `IMPORTED  Profile "${res.profile}": kept ${res.importedCount} cookie(s) for [${res.allowDomains.join(", ")}] (dropped ${res.droppedUnrelatedCount} unrelated cookie(s)).`,
+            `Use in hivra-qa.json: "cookieProfile": "${res.profile}"`,
+          ],
+        });
+        return 0;
+      }
+      if (cAction === "clear" || cAction === "delete") {
+        const profile = positionals[3] || (typeof flags.profile === "string" ? flags.profile : "");
+        if (!profile) {
+          emit({ ok: false, error: "Usage: hivra qa cookies clear <profile>" }, { json, stdout });
+          return 1;
+        }
+        const res = clearQaCookieProfile({ profile, homeDir });
+        emit(res, {
+          json,
+          stdout,
+          lines: [res.deleted ? `CLEARED  Removed local QA cookie profile "${profile}".` : `Profile "${profile}" not found.`],
+        });
+        return 0;
+      }
+      emit({ ok: true, usage: "hivra qa cookies <list|import|clear>" }, { json, stdout });
+      return 0;
+    }
+
     if (qaAction === "verify") {
       const receiptFile = positionals[2] || (typeof flags.receipt === "string" ? flags.receipt : "");
       if (!receiptFile || !fs.existsSync(path.resolve(receiptFile))) {

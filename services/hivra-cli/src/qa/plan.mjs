@@ -91,6 +91,7 @@ export function validateQaPlan(rawPlan) {
       category: String(raw.category || "happy_path").trim(),
       driver,
       boundary: requiredBoundary,
+      ...(typeof raw.cookieProfile === "string" && raw.cookieProfile.trim() ? { cookieProfile: raw.cookieProfile.trim() } : {}),
       steps,
       assert: raw.assert && typeof raw.assert === "object" ? raw.assert : {},
       timeoutMs: Number.isFinite(Number(raw.timeoutMs)) ? Math.max(1000, Number(raw.timeoutMs)) : 30_000,

@@ -202,6 +202,7 @@ export async function runSidecarBrowserSteps({
 
 export async function runLocalChromeCdpSteps({
   steps = [],
+  cookies = [],
   artifactDir,
   scenarioId = "browser",
   chromeBinary,
@@ -286,6 +287,23 @@ export async function runLocalChromeCdpSteps({
     await cdp.send("Page.enable");
     await cdp.send("Runtime.enable");
     await cdp.send("Network.enable");
+
+    // Inject ONLY explicitly domain-scoped cookies requested for this run (never echoed in output)
+    if (Array.isArray(cookies) && cookies.length > 0) {
+      for (const c of cookies) {
+        if (!c?.name || c?.value === undefined || !c?.domain) continue;
+        await cdp.send("Network.setCookie", {
+          name: String(c.name),
+          value: String(c.value),
+          domain: String(c.domain),
+          path: String(c.path || "/"),
+          secure: Boolean(c.secure),
+          httpOnly: Boolean(c.httpOnly),
+          ...(c.sameSite && ["Strict", "Lax", "None"].includes(c.sameSite) ? { sameSite: c.sameSite } : {}),
+          ...(Number.isFinite(Number(c.expires)) ? { expires: Number(c.expires) } : {}),
+        }).catch(() => {});
+      }
+    }
 
     const evalJs = async (expression) => {
       const r = await cdp.send("Runtime.evaluate", {

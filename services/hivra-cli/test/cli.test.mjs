@@ -3003,6 +3003,66 @@ test("Hivra QA Harness & Isolated/Cloud Browsers: multi-surface plans, tamper-ev
     const mcpQaParsed = JSON.parse(mcpQa.result.content[0].text);
     assert.equal(mcpQaParsed.valid, true);
     assert.equal(mcpQaParsed.passed, true);
+
+    // Domain-scoped cookie import: drops unrelated cookies, never leaks values, injects only matching domain
+    const {
+      clearQaCookieProfile,
+      importScopedQaCookies,
+      listQaCookieProfiles,
+      loadScopedQaCookiesForUrl,
+    } = await import("../src/qa/index.mjs");
+    const cookieDir = path.join(tmpDir, "qa-cookies");
+    const mixedCookiesJson = JSON.stringify([
+      { name: "session_id", value: "tok_demo_123", domain: "127.0.0.1", path: "/", httpOnly: true },
+      { name: "gmail_auth", value: "personal_gmail_secret", domain: ".google.com", path: "/", secure: true },
+      { name: "bank_sid", value: "personal_bank_secret", domain: "mybank.example", path: "/", secure: true },
+    ]);
+    const imported = importScopedQaCookies({
+      profile: "local-demo",
+      rawText: mixedCookiesJson,
+      allowDomains: ["127.0.0.1"],
+      cookiesDir: cookieDir,
+    });
+    assert.equal(imported.importedCount, 1);
+    assert.equal(imported.droppedUnrelatedCount, 2);
+    assert.equal(JSON.stringify(imported).includes("tok_demo_123"), false);
+    assert.equal(JSON.stringify(imported).includes("personal_gmail_secret"), false);
+
+    // Netscape cookies.txt format also parses and drops unrelated domains
+    const netscapeTxt = [
+      "# Netscape HTTP Cookie File",
+      "#HttpOnly_.app.example.com\tTRUE\t/\tTRUE\t1999999999\tapp_sess\tnetscape_val",
+      ".other-site.com\tTRUE\t/\tTRUE\t1999999999\tother_sess\tshould_drop",
+    ].join("\n");
+    const netRes = importScopedQaCookies({
+      profile: "netscape-demo",
+      rawText: netscapeTxt,
+      allowDomains: ["app.example.com"],
+      cookiesDir: cookieDir,
+    });
+    assert.equal(netRes.importedCount, 1);
+    assert.equal(netRes.droppedUnrelatedCount, 1);
+
+    const matchedUrl = loadScopedQaCookiesForUrl({
+      profile: "netscape-demo",
+      targetUrl: "https://sub.app.example.com/dashboard",
+      cookiesDir: cookieDir,
+    });
+    assert.equal(matchedUrl.cookies.length, 1);
+    assert.equal(matchedUrl.cookies[0].httpOnly, true);
+
+    const wrongOrigin = loadScopedQaCookiesForUrl({
+      profile: "netscape-demo",
+      targetUrl: "https://evil.example/phish",
+      cookiesDir: cookieDir,
+    });
+    assert.equal(wrongOrigin.cookies.length, 0);
+
+    const listedProfiles = listQaCookieProfiles({ cookiesDir: cookieDir });
+    assert.equal(listedProfiles.length, 2);
+    assert.equal(JSON.stringify(listedProfiles).includes("netscape_val"), false);
+    assert.equal(clearQaCookieProfile({ profile: "netscape-demo", cookiesDir: cookieDir }).deleted, true);
+
   } finally {
     await new Promise((resolve) => server.close(resolve));
     fs.rmSync(tmpDir, { recursive: true, force: true });

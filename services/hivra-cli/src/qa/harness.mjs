@@ -6,6 +6,7 @@ import path from "node:path";
 import { scrubSecretsFromText } from "../../../hivra-agent-link/src/capture-hook.mjs";
 import { createCuaBackend, runCuaScript } from "../cua/index.mjs";
 import { runLocalChromeCdpSteps, runSidecarBrowserSteps } from "./browser-cdp.mjs";
+import { loadScopedQaCookiesForUrl } from "./cookies.mjs";
 import { defaultBoundaryForDriver, validateQaPlan } from "./plan.mjs";
 import { buildQaReceipt, captureBuildStamp, writeQaReceiptFile } from "./receipt.mjs";
 import { provisionQaTarget, QaEnvironmentBlockedError } from "./target-env.mjs";
@@ -163,8 +164,19 @@ async function runHttpScenario({ scenario, fetchImpl }) {
   };
 }
 
-async function runBrowserDriverScenario({ scenario, plan, artifactDir, sidecarToken, chromeBinary, fetchImpl }) {
+async function runBrowserDriverScenario({ scenario, plan, artifactDir, sidecarToken, chromeBinary, cookiesDir, homeDir, fetchImpl }) {
   const sidecarUrl = plan.environment?.sidecarUrl || process.env.HIVRA_BROWSER_SIDECAR_URL || "";
+  let scopedCookies = [];
+  if (scenario.cookieProfile) {
+    const firstGoto = (scenario.steps || []).find((s) => String(s?.action || "").toLowerCase() === "goto" && s?.url);
+    const loaded = loadScopedQaCookiesForUrl({
+      profile: scenario.cookieProfile,
+      targetUrl: firstGoto?.url || "",
+      cookiesDir,
+      homeDir,
+    });
+    scopedCookies = loaded.cookies;
+  }
   const outcome = sidecarUrl
     ? await runSidecarBrowserSteps({
         sidecarUrl,
@@ -176,6 +188,7 @@ async function runBrowserDriverScenario({ scenario, plan, artifactDir, sidecarTo
       })
     : await runLocalChromeCdpSteps({
         steps: scenario.steps,
+        cookies: scopedCookies,
         artifactDir,
         scenarioId: scenario.id,
         chromeBinary,
@@ -288,6 +301,8 @@ export async function runQaPlan({
   cuaBackend = null,
   chromeBinary,
   sidecarToken,
+  cookiesDir,
+  homeDir = os.homedir(),
   fetchImpl = globalThis.fetch,
   execFileImpl,
 } = {}) {
@@ -391,6 +406,8 @@ export async function runQaPlan({
             artifactDir: effectiveArtifactDir,
             sidecarToken,
             chromeBinary,
+            cookiesDir,
+            homeDir,
             fetchImpl,
           });
         } else if (scenario.driver === "desktop_cua") {
