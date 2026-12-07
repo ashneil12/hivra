@@ -2164,3 +2164,58 @@ test("Smooth cross-agent collaboration: MCP checkin, shared artifact drop + auto
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("LocalMeshStore enforces idempotent artifact writes (409 on conflict) and monotonic replied receipts against late rejected acks", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-mesh-swarm-fixes-"));
+  const socketPath = path.join(tmpDir, "mesh.sock");
+  const cliDir = path.join(tmpDir, "cli");
+  fs.mkdirSync(cliDir, { recursive: true });
+  const daemon = await startMeshDaemon({ socketPath, cliDir, enableCloudSync: false });
+  try {
+    // 1. Idempotent artifact write with same id/owner/thread/hash succeeds; conflicting overwrite returns 409
+    const first = await meshHttpRequest({
+      socketPath,
+      method: "POST",
+      reqPath: "/v1/artifacts",
+      body: { artifact_id: "art_idemp_01", name: "a.txt", from_peer_id: "local:a:repo", thread_id: "t1", content: "v1" },
+    });
+    assert.equal(first.status, 201);
+    const dupSame = await meshHttpRequest({
+      socketPath,
+      method: "POST",
+      reqPath: "/v1/artifacts",
+      body: { artifact_id: "art_idemp_01", name: "a.txt", from_peer_id: "local:a:repo", thread_id: "t1", content: "v1" },
+    });
+    assert.equal(dupSame.status, 201);
+    assert.equal(dupSame.body.artifact.sha256, first.body.artifact.sha256);
+
+    const dupConflict = await meshHttpRequest({
+      socketPath,
+      method: "POST",
+      reqPath: "/v1/artifacts",
+      body: { artifact_id: "art_idemp_01", name: "a.txt", from_peer_id: "local:a:repo", thread_id: "t1", content: "v2-tampered" },
+    });
+    assert.equal(dupConflict.status, 409);
+
+    // 2. Late rejected ack cannot overwrite an already-replied message
+    const sent = await sendPeerMessage(
+      { fromPeerId: "local:a:repo", toPeerId: "local:b:repo", body: "Need answer", withGit: false, ping: false },
+      { socketPath },
+    );
+    await replyToPeerMessage(
+      { messageId: sent.envelope.message_id, body: "Done", withGit: false, ping: false },
+      { socketPath },
+    );
+    const lateReject = await meshHttpRequest({
+      socketPath,
+      method: "POST",
+      reqPath: `/v1/messages/${sent.envelope.message_id}/ack`,
+      body: { status: "rejected" },
+    });
+    assert.equal(lateReject.status, 200);
+    assert.equal(lateReject.body.receipt.state, "replied");
+  } finally {
+    await daemon.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
