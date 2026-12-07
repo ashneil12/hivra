@@ -116,3 +116,5 @@ Release `2026.12.02.4` hardens guest direct sign-in password hashing to salted `
 Release `2026.12.03.1` blocks all `*.env` secret files in `hivra-chat/guarded-files.cjs` and passes non-image Codex attachments via the prompt preamble instead of `-i` in `hivra-chat/server.js`.
 
 Release `2026.12.03.2` adds bounded `userns` seccomp profile and `shmSizeMb` support to `hivra-catalog-app.py` for containerized Electron/Chromium sandboxes, and narrows catalog-app `/api/login` gateway reservations in `hivra-chat/server.js` to exact `/api/login/status` and `/api/login/complete` so catalog apps own `/api/login/*` endpoints.
+
+Release `2026.12.07.1` seals the `cross-spawn` `7.1.2` dependency security override in `deepseek-harness/package.json` and compacted `deepseek-harness/package-lock.json` (clearing `GHSA-w3gc-668g-rf8f` / `CVE-2026-137197` while keeping the bundle under the 2 MiB guest delivery cap). The host wake proxy, admission helper, and other guest runtime assets are unchanged.

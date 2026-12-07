@@ -14,7 +14,7 @@
     "@modelcontextprotocol/sdk": "1.32.0",
     "body-parser": "2.4.0",
     "compression": "1.8.2",
-    "cross-spawn": "7.1.0",
+    "cross-spawn": "7.1.2",
     "fast-uri": "3.1.9",
     "hono": "4.13.16",
     "ip-address": "10.7.4",
