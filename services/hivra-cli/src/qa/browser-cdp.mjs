@@ -26,6 +26,25 @@ export function findLocalChromeBinary(candidates = CHROME_CANDIDATES) {
   return null;
 }
 
+export function buildLocalChromeArgs({ port, userDataDir }) {
+  return [
+    "--headless=new",
+    "--disable-gpu",
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--disable-background-networking",
+    "--disable-extensions",
+    "--disable-crash-reporter",
+    "--noerrdialogs",
+    "--disable-component-update",
+    "--use-mock-keychain",
+    "--password-store=basic",
+    `--remote-debugging-port=${port}`,
+    `--user-data-dir=${userDataDir}`,
+    "about:blank",
+  ];
+}
+
 function getFreePort() {
   return new Promise((resolve, reject) => {
     const srv = net.createServer();
@@ -389,20 +408,7 @@ export async function runLocalChromeCdpSteps({
   };
   const proc = spawn(
     chrome,
-    [
-      "--headless=new",
-      "--disable-gpu",
-      "--no-first-run",
-      "--no-default-browser-check",
-      "--disable-background-networking",
-      "--disable-extensions",
-      "--disable-crash-reporter",
-      "--noerrdialogs",
-      "--disable-component-update",
-      `--remote-debugging-port=${port}`,
-      `--user-data-dir=${userDataDir}`,
-      "about:blank",
-    ],
+    buildLocalChromeArgs({ port, userDataDir }),
     { stdio: "ignore", detached: process.platform !== "win32" },
   );
   proc.on("error", (err) => {

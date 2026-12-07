@@ -4471,3 +4471,17 @@ test("Real subprocess lifecycle: hivra host up --bg -> double-start guard -> hiv
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("buildLocalChromeArgs disables OS keychain prompts for isolated headless CDP runs", async () => {
+  const { buildLocalChromeArgs } = await import("../src/qa/index.mjs");
+  const args = buildLocalChromeArgs({ port: 43210, userDataDir: "/tmp/hivra-qa-chrome-test" });
+  assert.ok(args.includes("--headless=new"));
+  assert.ok(args.includes("--disable-crash-reporter"));
+  assert.ok(args.includes("--noerrdialogs"));
+  assert.ok(args.includes("--disable-component-update"));
+  assert.ok(args.includes("--use-mock-keychain"));
+  assert.ok(args.includes("--password-store=basic"));
+  assert.ok(args.includes("--remote-debugging-port=43210"));
+  assert.ok(args.includes("--user-data-dir=/tmp/hivra-qa-chrome-test"));
+  assert.equal(args[args.length - 1], "about:blank");
+});
