@@ -58,9 +58,11 @@ export async function fetchVerificationCode(
     auth: { user: config.IMAP_USER, pass: config.IMAP_PASS },
     logger: false, // do not let imapflow write its own debug logs (could include creds in URIs)
   });
-  client.on("error", () => {
-    // Prevent async IMAP socket drops from crashing the sidecar with an unhandled EventEmitter error.
-  });
+  if (typeof client.on === "function") {
+    client.on("error", () => {
+      // Prevent async IMAP socket drops from crashing the sidecar with an unhandled EventEmitter error.
+    });
+  }
 
   try {
     await client.connect();
