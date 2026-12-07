@@ -1595,13 +1595,15 @@ export async function startMeshDaemon({
         if (initial.receipt.state === "replied" || initial.replies.length > 0) {
           return sendJson(res, 200, { ok: true, replied: true, timed_out: false, ...initial });
         }
-        const waitMs = Math.max(100, Math.min(Number(parsedUrl.searchParams.get("timeout_ms")) || 30_000, 60_000));
+        const rawWait = Number.parseInt(parsedUrl.searchParams.get("timeout_ms") || "", 10);
+        const clampedWaitMs = Number.isFinite(rawWait) ? Math.max(100, Math.min(rawWait, 60_000)) : 30_000;
+        const deadlineMs = Date.now() + clampedWaitMs;
         await new Promise((resolve) => {
           let done = false;
           const finish = () => {
             if (done) return;
             done = true;
-            clearTimeout(timer);
+            clearInterval(ticker);
             const set = replyWaiters.get(messageId);
             if (set) {
               set.delete(finish);
@@ -1609,8 +1611,10 @@ export async function startMeshDaemon({
             }
             resolve();
           };
-          const timer = setTimeout(finish, waitMs);
-          timer.unref?.();
+          const ticker = setInterval(() => {
+            if (Date.now() >= deadlineMs) finish();
+          }, 100);
+          ticker.unref?.();
           let set = replyWaiters.get(messageId);
           if (!set) {
             set = new Set();
