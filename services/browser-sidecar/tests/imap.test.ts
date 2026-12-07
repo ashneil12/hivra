@@ -252,7 +252,7 @@ describe("fetchVerificationCode — newest code and body fetch", () => {
           return { release: () => undefined };
         }
         async *fetch() {
-          yield { envelope: { subject: "Your code is 444555" }, uid: 1 };
+          yield { envelope: { subject: "Your verification code is 444555" }, uid: 1 };
         }
       }
       return { ImapFlow: FakeImapFlow };
