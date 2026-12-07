@@ -190,6 +190,71 @@ export const HOME_AGENTS: HomeAgent[] = [
   },
 ];
 
+export interface ToolboxCapability {
+  id: string;
+  tag: string;
+  title: string;
+  command: string;
+  body: string;
+}
+
+/** Superpowers toolbox: what Hivra adds to both local and cloud agents. Anchor #toolbox. */
+export const TOOLBOX = {
+  title: "One toolbox for every agent you run.",
+  titleTail: "Local first, cloud when you need it.",
+  intro:
+    "Connect Claude Code, Codex, Cursor, Windsurf, Antigravity or Hermes in one setup. Useful local tools turn on out of the box and coexist cleanly with what you already have installed.",
+  installCommand: "hivra login && hivra setup",
+  guideLabel: "Read the agent handbook",
+  guideHref: "/agent-guide.md",
+  sandboxesLabel: "Explore Linux sandboxes",
+  sandboxesHref: "/sandboxes",
+  items: [
+    {
+      id: "compute",
+      tag: "On demand",
+      title: "Cloud VMs and sandboxes",
+      command: "hivra computers launch",
+      body: "Spin up dedicated Linux computers and gVisor sandboxes on Hivra Cloud, your own Proxmox server or a paired spare laptop.",
+    },
+    {
+      id: "memory",
+      tag: "Local first",
+      title: "Shared memory and managed gbrain",
+      command: "hivra mem status",
+      body: "Local shared memory works offline by default across your coding agents, with optional managed local gbrain and optional encrypted cloud sync. Automatically coexists with existing memory tools.",
+    },
+    {
+      id: "checkpoints",
+      tag: "Ground truth",
+      title: "Anti-delusion checkpoints",
+      command: "hivra checkpoint",
+      body: "Record verified git state, observed checks and next steps before starting a fresh chat so new sessions inherit real facts instead of drift.",
+    },
+    {
+      id: "mesh",
+      tag: "Local and cloud",
+      title: "Unified agent mesh",
+      command: "hivra peer ls",
+      body: "Discover active agents across your laptop and cloud computers, exchange context with secrets scrubbed and wake idle peers on demand.",
+    },
+    {
+      id: "cua",
+      tag: "Desktop CUA",
+      title: "Cross-platform computer use",
+      command: "hivra cua see",
+      body: "Inspect pruned accessibility trees and run batched local desktop workflows with built-in blocks for OS auth dialogs and password managers.",
+    },
+    {
+      id: "qa",
+      tag: "Signed receipts",
+      title: "QA harness and isolated browsers",
+      command: "hivra qa run",
+      body: "Grade real CLI, HTTP, desktop and isolated browser runs with domain-scoped cookie import and tamper-evident SHA-256 or HMAC receipts.",
+    },
+  ] as readonly ToolboxCapability[],
+} as const;
+
 /** One line under the agents for people who only want a computer. Anchor #computers. */
 export const COMPUTERS = {
   lead: "Just need a computer?",

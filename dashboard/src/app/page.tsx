@@ -19,6 +19,7 @@ import DownloadsSection from "@/components/landing/DownloadsSection";
 import { HomeMotion } from "@/components/landing/home/motion";
 import Hero from "@/components/landing/home/Hero";
 import Agents from "@/components/landing/home/Agents";
+import Toolbox from "@/components/landing/home/Toolbox";
 import Separate from "@/components/landing/home/Separate";
 import Steps from "@/components/landing/home/Steps";
 import Pricing from "@/components/landing/home/Pricing";
@@ -224,6 +225,7 @@ export default async function LandingPage(_props: { searchParams?: Promise<{ lan
           <Hero agentsDeployed={agentsDeployed} desktopDownload={heroDesktopDownload} isSignedIn={isSignedIn} />
           <Separate />
           <Agents isSignedIn={isSignedIn} />
+          <Toolbox />
           <Steps isSignedIn={isSignedIn} />
           <Pricing />
           {hasDesktopDownloads ? <DownloadsSection downloads={downloads} detectedPlatform={detectedPlatform} /> : null}

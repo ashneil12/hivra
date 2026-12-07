@@ -5,8 +5,9 @@ import Separate from "../Separate";
 import Pricing from "../Pricing";
 import Faq from "../Faq";
 import Steps from "../Steps";
+import Toolbox from "../Toolbox";
 import { HomeMotion } from "../motion";
-import { HOMEPAGE_FAQ, PRICING, SEPARATE, STEPS, homepageFaq } from "../content";
+import { HOMEPAGE_FAQ, PRICING, SEPARATE, STEPS, TOOLBOX, homepageFaq } from "../content";
 import { findBannedClaims } from "@/lib/tools/copy-rules";
 
 /** What a reader sees: tags removed, entities decoded. */
@@ -98,6 +99,23 @@ test("the four steps ship complete and visible in server HTML with conversion CT
   expect(markup).toContain("Launch an agent");
   expect(markup).toContain('href="#pricing"');
   expect(markup).not.toMatch(HIDDEN);
+});
+
+test("the superpowers toolbox renders all six capabilities complete and visible in server HTML", () => {
+  const markup = renderToStaticMarkup(<Toolbox />);
+  expect(markup.match(/<article\b/g)).toHaveLength(6);
+  const text = readable(markup);
+  expect(text).toContain(TOOLBOX.title);
+  expect(text).toContain(TOOLBOX.installCommand);
+  for (const item of TOOLBOX.items) {
+    expect(text).toContain(item.title);
+    expect(text).toContain(item.command);
+    expect(text).toContain(item.body);
+  }
+  expect(markup).toContain('href="/sandboxes"');
+  expect(markup).toContain('href="/agent-guide.md"');
+  expect(markup).not.toMatch(HIDDEN);
+  expect(findBannedClaims(text)).toEqual([]);
 });
 
 test("every hero proof point has an icon, under the same motion wrapper the page uses", () => {
