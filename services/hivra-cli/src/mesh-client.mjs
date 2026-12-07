@@ -9,9 +9,19 @@ import { fileURLToPath } from "node:url";
 import { runCaptureHook } from "../../hivra-agent-link/src/capture-hook.mjs";
 import { formatOnlineAgentsContext, formatPeerLine } from "../../hivra-agent-link/src/peer-roster.mjs";
 import { loadFeatures } from "./config.mjs";
+import { parseHookCliArgs, readHookStdinFast, resolveEffectiveCliDir } from "./hook-utils.mjs";
 import { resolveEffectiveMemoryMode } from "./local-gbrain.mjs";
-import { captureLocalTurnNote, createVerifiedCheckpoint, evaluateSessionAntiDelusion } from "./local-memory.mjs";
-import { getMemoryBriefSafe, getSharedMemoryLocalStatus, runMemoryCommand } from "./memory-bridge.mjs";
+import {
+  captureLocalTurnNote,
+  createPreCompactSnapshotNote,
+  evaluateSessionAntiDelusion,
+} from "./local-memory.mjs";
+import {
+  getMemoryBriefSafe,
+  getSharedMemoryLocalStatus,
+  readBriefCache,
+  runMemoryCommand,
+} from "./memory-bridge.mjs";
 import { isSecretPath } from "./move-engine.mjs";
 import {
   DEFAULT_WAKE_MAX_DURATION_MS,
@@ -1252,6 +1262,47 @@ function readDelegationBanner(homeDir = os.homedir()) {
   }
 }
 
+function formatHookOutputForRuntime({ runtime, event, combinedContext, blocking = false, stopHookActive = false, cursorLoopCount = 0 }) {
+  if (!combinedContext) return null;
+  if (event === "pre-compact") return null;
+  if (event === "done") {
+    if (stopHookActive || (runtime === "cursor" && cursorLoopCount > 0)) {
+      return null;
+    }
+    if (runtime === "cursor") {
+      return blocking ? { followup_message: combinedContext } : null;
+    }
+    return blocking ? { decision: "block", reason: combinedContext } : { systemMessage: combinedContext };
+  }
+  if (runtime === "cursor") {
+    return { additional_context: combinedContext };
+  }
+  const hookEventName =
+    event === "session-start"
+      ? "SessionStart"
+      : event === "prompt"
+        ? "UserPromptSubmit"
+        : "PreToolUse";
+  return {
+    hookSpecificOutput: {
+      hookEventName,
+      additionalContext: combinedContext,
+    },
+  };
+}
+
+function spawnDetachedHookHelper(args, { env = process.env, extraEnv = {} } = {}) {
+  try {
+    const child = spawn(process.execPath, [CLI_BIN_PATH, ...args], {
+      detached: true,
+      stdio: "ignore",
+      env: { ...env, ...extraEnv },
+    });
+    child.unref();
+  } catch {
+  }
+}
+
 export async function runAgentHook({
   runtime = "claude",
   event = "working",
@@ -1262,7 +1313,9 @@ export async function runAgentHook({
   env = process.env,
   socketPath = resolveMeshSocketPath({ homeDir, env }),
   brainStateDir,
+  localMemoryDir,
   fetchImpl = globalThis.fetch,
+  fastHookMode = false,
 } = {}) {
   if (env?.HIVRA_CAPTURE_HOOK_SKIP === "1") {
     return { emitted: false, additionalContext: null };
@@ -1271,15 +1324,21 @@ export async function runAgentHook({
   if (!features["agent-hooks"]) {
     return { emitted: false, disabled: "agent-hooks", additionalContext: null };
   }
+  const resolvedLocalMemDir =
+    localMemoryDir ||
+    (brainStateDir && !env?.HIVRA_LOCAL_MEMORY_DIR ? path.join(brainStateDir, "local-memory") : undefined);
 
   const normalizedRuntime = runtime === "claude" ? "claude-code" : String(runtime || "custom").toLowerCase();
   const effectiveCwd = typeof stdinPayload?.cwd === "string" && stdinPayload.cwd.trim() ? stdinPayload.cwd.trim() : cwd;
-  const sessionRef =
-    typeof stdinPayload?.session_id === "string" && stdinPayload.session_id.trim()
-      ? stdinPayload.session_id.trim()
-      : undefined;
+  const rawSessionRef =
+    stdinPayload?.session_id ?? stdinPayload?.thread_id ?? stdinPayload?.["thread-id"] ?? stdinPayload?.conversation_id;
+  const sessionRef = typeof rawSessionRef === "string" && rawSessionRef.trim() ? rawSessionRef.trim() : undefined;
   const peerId = deriveLocalPeerId({ runtime: normalizedRuntime, cwd: effectiveCwd, sessionRef });
-  const gitBranch = detectGitBranchSafe(effectiveCwd);
+  const isHotFastEvent = event === "working" || event === "prompt";
+  const effectiveCliDir = resolveEffectiveCliDir({ cliDir, homeDir, env });
+  const stopHookActive = Boolean(stdinPayload?.stop_hook_active === true || stdinPayload?.stop_hook_active === "true");
+  const cursorLoopCount = Number(stdinPayload?.loop_count || 0);
+  const stopSuppressed = event === "done" && (stopHookActive || (normalizedRuntime === "cursor" && cursorLoopCount > 0));
 
   const stateMap = {
     "session-start": "idle",
@@ -1297,19 +1356,54 @@ export async function runAgentHook({
       : `${normalizedRuntime} (${event})`;
 
   const meshEnabled = Boolean(features["agent-mesh"]);
-  const effectiveMemory = resolveEffectiveMemoryMode({ cliDir, homeDir, env });
-  const memoryEnabled = Boolean(features["shared-memory"]) && effectiveMemory.effectiveMode !== "off";
+  const coexistence = resolveEffectiveMemoryMode({ cliDir: effectiveCliDir, homeDir, env });
+  const memoryEnabled = Boolean(features["shared-memory"]) && coexistence.effectiveMode !== "off";
   const moveEnabled = Boolean(features["cloud-move"]);
   const wakeEnabled = Boolean(features["peer-wake"]);
 
-  // Auto-start local mesh on session-start if laptop rebooted (skip when disabled)
+  if (event === "capture-cloud-bg") {
+    const stdinFile = env?.HIVRA_CAPTURE_STDIN_FILE || "";
+    let rawBg = env?.HIVRA_CAPTURE_STDIN || "";
+    if (!rawBg && stdinFile && fs.existsSync(stdinFile)) {
+      try {
+        rawBg = fs.readFileSync(stdinFile, "utf8");
+      } catch {
+        rawBg = "";
+      } finally {
+        try { fs.rmSync(stdinFile, { force: true }); } catch {}
+      }
+    }
+    if (!rawBg) return { emitted: false };
+    const memStatus = getSharedMemoryLocalStatus({ brainStateDir, localMemoryDir: resolvedLocalMemDir, cliDir: effectiveCliDir, homeDir, env });
+    if (memStatus.enrolled) {
+      await runCaptureHook({
+        stateDir: memStatus.stateDir,
+        cliDir: effectiveCliDir,
+        stdinText: rawBg,
+        fetchImpl,
+        timeoutMs: 3000,
+      }).catch(() => {});
+    }
+    return { emitted: false };
+  }
+
+  let meshSocketExists = meshEnabled && (fs.existsSync(socketPath) || fs.existsSync(`${socketPath}.json`));
   if (meshEnabled && event === "session-start" && env?.HIVRA_MESH_NO_AUTOSTART !== "1") {
-    if (!(await isMeshDaemonHealthy({ socketPath, timeoutMs: 80 }))) {
+    if (fastHookMode) {
+      if (!meshSocketExists) {
+        spawnDetachedHookHelper(
+          ["mesh", "start", "--socket", socketPath, ...(cliDir ? ["--state-dir", cliDir] : [])],
+          { env: { ...env, HOME: homeDir } },
+        );
+      }
+    } else if (!(await isMeshDaemonHealthy({ socketPath, timeoutMs: 80 }))) {
       await ensureMeshDaemon({ socketPath, env, waitMs: 300 }).catch(() => {});
+      meshSocketExists = fs.existsSync(socketPath) || fs.existsSync(`${socketPath}.json`);
     }
   }
 
-  const wantsInbox = meshEnabled && ["session-start", "prompt", "working", "done"].includes(event);
+  const wantsInbox = meshEnabled && !stopSuppressed && ["session-start", "prompt", "working", "done"].includes(event);
+  const gitBranch = meshSocketExists && !isHotFastEvent ? detectGitBranchSafe(effectiveCwd) : null;
   const capabilities = [
     ...(memoryEnabled ? ["memory"] : []),
     ...(meshEnabled ? ["mesh_inbox"] : []),
@@ -1331,7 +1425,7 @@ export async function runAgentHook({
 
   // Single 1-RPC /v1/hook-tick (presence + inbox + sibling peers) in parallel with memory_brief on session-start
   const [tickRes, brief] = await Promise.all([
-    meshEnabled
+    meshSocketExists
       ? meshHttpRequest({
           socketPath,
           method: "POST",
@@ -1348,9 +1442,41 @@ export async function runAgentHook({
           .catch(() => null)
       : Promise.resolve(null),
     memoryEnabled && event === "session-start"
-      ? getMemoryBriefSafe({ brainStateDir, cliDir, cwd: effectiveCwd, homeDir, env, timeoutMs: 2500, fetchImpl })
+      ? getMemoryBriefSafe({
+          brainStateDir,
+          localMemoryDir: resolvedLocalMemDir,
+          cliDir,
+          cwd: effectiveCwd,
+          homeDir,
+          env,
+          allowStaleCache: fastHookMode,
+          timeoutMs: fastHookMode ? 900 : 2500,
+          fetchImpl,
+        })
       : Promise.resolve(null),
   ]);
+
+  if (fastHookMode && memoryEnabled && event === "session-start") {
+    try {
+      const memStatus = getSharedMemoryLocalStatus({ brainStateDir, localMemoryDir: resolvedLocalMemDir, cliDir, homeDir, env });
+      if (memStatus.enrolled) {
+        const cached = readBriefCache(memStatus.stateDir);
+        if (!cached || Date.now() - cached.cachedAtMs >= 90_000) {
+          spawnDetachedHookHelper(
+            [
+              "mem",
+              "brief",
+              "--refresh-cache-only",
+              ...(cliDir ? ["--state-dir", cliDir] : []),
+              ...(brainStateDir ? ["--brain-state-dir", brainStateDir] : []),
+            ],
+            { env: { ...env, HOME: homeDir } },
+          );
+        }
+      }
+    } catch {
+    }
+  }
 
   const contextParts = [];
   if (brief) contextParts.push(brief);
@@ -1369,14 +1495,10 @@ export async function runAgentHook({
     }
   }
 
-  const resolvedLocalMemDir =
-    brainStateDir && !env?.HIVRA_LOCAL_MEMORY_DIR ? path.join(brainStateDir, "local-memory") : undefined;
-
   if (memoryEnabled && event === "pre-compact") {
     try {
-      createVerifiedCheckpoint({
+      createPreCompactSnapshotNote({
         cwd: effectiveCwd,
-        goal: "Automatic pre-compaction ground-truth snapshot",
         localMemoryDir: resolvedLocalMemDir,
         homeDir,
         env,
@@ -1386,7 +1508,7 @@ export async function runAgentHook({
     }
   }
 
-  if (memoryEnabled && event === "done" && stdinPayload && typeof stdinPayload === "object" && Object.keys(stdinPayload).length > 0) {
+  if (memoryEnabled && event === "done" && !stopHookActive && stdinPayload && typeof stdinPayload === "object" && Object.keys(stdinPayload).length > 0) {
     try {
       captureLocalTurnNote({
         stdinPayload,
@@ -1399,18 +1521,45 @@ export async function runAgentHook({
     } catch {
       // Non-fatal local capture.
     }
-    const memStatus = getSharedMemoryLocalStatus({ brainStateDir, cliDir, localMemoryDir: resolvedLocalMemDir, homeDir, env });
+    const memStatus = getSharedMemoryLocalStatus({ brainStateDir, localMemoryDir: resolvedLocalMemDir, cliDir: effectiveCliDir, homeDir, env });
     if (memStatus.enrolled) {
-      await runCaptureHook({
-        stateDir: memStatus.stateDir,
-        stdinText: JSON.stringify(stdinPayload),
-        fetchImpl,
-        timeoutMs: 2500,
-      }).catch(() => {});
+      const payloadJson = JSON.stringify(stdinPayload);
+      if (fastHookMode) {
+        let captureFile = "";
+        try {
+          const tmpDir = path.join(memStatus.stateDir, "tmp");
+          fs.mkdirSync(tmpDir, { recursive: true, mode: 0o700 });
+          captureFile = path.join(tmpDir, `cap-${process.pid}-${crypto.randomBytes(4).toString("hex")}.json`);
+          fs.writeFileSync(captureFile, payloadJson, { mode: 0o600 });
+        } catch {
+          captureFile = "";
+        }
+        if (captureFile) {
+          spawnDetachedHookHelper(
+            [
+              "hook",
+              normalizedRuntime,
+              "capture-cloud-bg",
+              ...(cliDir ? ["--state-dir", cliDir] : []),
+              ...(brainStateDir ? ["--brain-state-dir", brainStateDir] : []),
+            ],
+            { env: { ...env, HOME: homeDir }, extraEnv: { HIVRA_CAPTURE_STDIN_FILE: captureFile } },
+          );
+        }
+      } else {
+        await runCaptureHook({
+          stateDir: memStatus.stateDir,
+          cliDir: effectiveCliDir,
+          stdinText: payloadJson,
+          fetchImpl,
+          timeoutMs: 2500,
+        }).catch(() => {});
+      }
     }
   }
 
-  if (memoryEnabled && ["prompt", "working", "done"].includes(event)) {
+  let blockingReason = false;
+  if (memoryEnabled && ["prompt", "working", "done"].includes(event) && !(event === "done" && stopHookActive)) {
     try {
       const guard = evaluateSessionAntiDelusion({
         sessionKey: sessionRef || peerId,
@@ -1423,6 +1572,9 @@ export async function runAgentHook({
       });
       if (guard?.notice) {
         contextParts.push(guard.notice);
+      }
+      if (guard?.blocking) {
+        blockingReason = true;
       }
     } catch {
       // Never break hook execution.
@@ -1445,32 +1597,66 @@ export async function runAgentHook({
     }
   }
 
-  if (wantsInbox && Array.isArray(tickRes?.formatted) && tickRes.formatted.length > 0) {
+  const hasInboxMessages = wantsInbox && Array.isArray(tickRes?.formatted) && tickRes.formatted.length > 0;
+  if (hasInboxMessages) {
     contextParts.push(tickRes.formatted.join("\n\n"));
+    if (event === "done") blockingReason = true;
   }
 
   if (contextParts.length === 0) {
-    return { emitted: false, peerId, additionalContext: null };
+    return { emitted: false, peerId, blocking: false, additionalContext: null };
   }
 
-  const hookEventName =
-    event === "session-start"
-      ? "SessionStart"
-      : event === "prompt"
-        ? "UserPromptSubmit"
-        : event === "done"
-          ? "Stop"
-          : "PreToolUse";
+  const combinedContext = contextParts.join("\n\n");
+  const hookOutput = formatHookOutputForRuntime({
+    runtime: normalizedRuntime,
+    event,
+    combinedContext,
+    blocking: blockingReason,
+    stopHookActive,
+    cursorLoopCount,
+  });
+  if (!hookOutput) {
+    return { emitted: false, peerId, blocking: false, additionalContext: null };
+  }
 
   return {
     emitted: true,
     peerId,
-    additionalContext: contextParts.join("\n\n"),
-    hookOutput: {
-      hookSpecificOutput: {
-        hookEventName,
-        additionalContext: contextParts.join("\n\n"),
-      },
-    },
+    blocking: blockingReason && !stopHookActive,
+    additionalContext: combinedContext,
+    hookOutput,
   };
+}
+
+export async function runHookCli(
+  argv,
+  { stdout = process.stdout, homeDir = os.homedir(), env = process.env, fetchImpl = globalThis.fetch, stdinPayload: preloadedStdin } = {},
+) {
+  const { positionals, flags } = parseHookCliArgs(argv);
+  const runtime = positionals[1] || "claude";
+  const event = positionals[2] || "working";
+  const stdinPayload =
+    preloadedStdin && typeof preloadedStdin === "object"
+      ? preloadedStdin
+      : flags["stdin-json"]
+        ? await readHookStdinFast()
+        : {};
+  const result = await runAgentHook({
+    runtime,
+    event,
+    stdinPayload,
+    cwd: typeof flags.cwd === "string" ? flags.cwd : process.cwd(),
+    homeDir,
+    cliDir: typeof flags["state-dir"] === "string" ? flags["state-dir"] : undefined,
+    env,
+    socketPath: typeof flags.socket === "string" ? flags.socket : resolveMeshSocketPath({ homeDir, env }),
+    brainStateDir: typeof flags["brain-state-dir"] === "string" ? flags["brain-state-dir"] : undefined,
+    fetchImpl,
+    fastHookMode: true,
+  });
+  if (result?.emitted && result.hookOutput) {
+    stdout.write(`${JSON.stringify(result.hookOutput)}\n`);
+  }
+  return 0;
 }

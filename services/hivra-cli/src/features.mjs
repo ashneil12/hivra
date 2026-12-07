@@ -20,6 +20,7 @@ import {
   saveFeatures,
 } from "./config.mjs";
 import { HubClient } from "./hub-client.mjs";
+import { loadMemoryEngineConfig, setLocalMemoryMode } from "./local-gbrain.mjs";
 import { autoEnrollSharedMemory, getSharedMemoryLocalStatus } from "./memory-bridge.mjs";
 import {
   ensureMeshDaemon,
@@ -51,7 +52,7 @@ export async function inspectFeaturesStatus({
   const flags = loadFeatures(cliDir);
   const [meshRunning, memStatus, agents, hooks, policy] = await Promise.all([
     isMeshDaemonHealthy({ socketPath, timeoutMs: 250 }),
-    Promise.resolve(getSharedMemoryLocalStatus({ brainStateDir })),
+    Promise.resolve(getSharedMemoryLocalStatus({ brainStateDir, cliDir, homeDir, env })),
     Promise.resolve(detectCodingAgents({ homeDir, platform, env })),
     Promise.resolve(inspectAgentHooks({ homeDir })),
     Promise.resolve(readAgentPolicy({ homeDir, env })),
@@ -63,9 +64,11 @@ export async function inspectFeaturesStatus({
   const liveStatusById = {
     "shared-memory": !flags["shared-memory"]
       ? "disabled"
-      : memStatus.enrolled
-        ? "enrolled"
-        : "not enrolled",
+      : !memStatus.localEnabled
+        ? `mode off${memStatus.enrolled ? " (cloud enrolled)" : ""}`
+        : memStatus.enrolled
+          ? "local ON (cloud encrypted)"
+          : "local ON (cloud opt-in)",
     "agent-mesh": !flags["agent-mesh"]
       ? "disabled"
       : meshRunning
@@ -121,7 +124,7 @@ export async function applyFeatureToggle(
   let effect = null;
   if (featureId === "agent-hooks") {
     effect = nextEnabled
-      ? installAgentHooks({ homeDir, dryRun })
+      ? installAgentHooks({ homeDir, dryRun, env })
       : uninstallAgentHooks({ homeDir, dryRun });
   } else if (featureId === "mcp-server") {
     effect = nextEnabled
@@ -148,9 +151,12 @@ export async function applyFeatureToggle(
     if (!nextEnabled) {
       effect = { skippedHooks: true, cliBlocked: true };
     } else if (dryRun) {
-      effect = { dryRun: true, enrolled: getSharedMemoryLocalStatus({ brainStateDir }).enrolled };
+      effect = { dryRun: true, enrolled: getSharedMemoryLocalStatus({ brainStateDir, cliDir, homeDir, env }).enrolled };
     } else {
-      const currentMem = getSharedMemoryLocalStatus({ brainStateDir });
+      if (loadMemoryEngineConfig(cliDir).memoryMode === "off") {
+        setLocalMemoryMode({ mode: "auto", cliDir, homeDir, env });
+      }
+      const currentMem = getSharedMemoryLocalStatus({ brainStateDir, cliDir, homeDir, env });
       if (currentMem.enrolled) {
         effect = { enrolled: true, reused: true };
       } else {
@@ -163,6 +169,8 @@ export async function applyFeatureToggle(
               brainStateDir,
               clientKind: "local_cli",
               acceptConsent: Boolean(acceptMemoryConsent),
+              homeDir,
+              env,
               fetchImpl,
             });
           } catch (err) {

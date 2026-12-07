@@ -254,4 +254,60 @@ describe("capture-hook", () => {
       fs.rmSync(home, { recursive: true, force: true });
     }
   });
+
+  it("redacts Hivra tokens, URL credentials/query secrets, auth headers, env secrets, and PEM headers", () => {
+    const stripeSecret = ["rk", "live", "abcdef1234567890"].join("_");
+    const sample = [
+      "user_tok=hvu_1234567890abcdef",
+      "daemon_tok=hvd_1234567890abcdef",
+      "exec_tok=hvx_1234567890abcdef",
+      "org_tok=hvo_1234567890abcdef",
+      "claim_tok=hvc_1234567890abcdef",
+      "node_tok=hvn_1234567890abcdef",
+      "otlp=hvra_otlp_v1_abcdef1234567890",
+      "webhook=whsec_abcdef1234567890",
+      "gitlab=glpat-abcdef1234567890",
+      `stripe=${stripeSecret}`,
+      "url=https://admin:supersecretpass@db.example.com/v1?token=secretQueryTok12&api_key=secretApiKey34",
+      "Authorization: Bearer top.secret.jwtpayload",
+      "Cookie: session=supersecretcookieval",
+      "DATABASE_PASSWORD=myTopSecretDbPassword1",
+      'QUOTED_DB_PASSWORD="myQuotedSecretPassword2"',
+      "SINGLE_QUOTED_API_KEY='mySingleQuotedKey34'",
+      "GITHUB_TOKEN=ghcustom_token_12345678",
+      'SESSION_SECRET="mySessionSecret999"',
+      "DB_PASS=hunter22secret",
+      "frag=https://app.example.com/cb#access_token=fragSecret999",
+      "-----BEGIN OPENSSH PRIVATE KEY-----\nAAAAb3BlbnNzaC1rZXktdjE=",
+    ].join("\n");
+    const scrubbed = scrubSecretsFromText(sample);
+    for (const secret of [
+      "hvu_1234567890abcdef",
+      "hvd_1234567890abcdef",
+      "hvx_1234567890abcdef",
+      "hvo_1234567890abcdef",
+      "hvc_1234567890abcdef",
+      "hvn_1234567890abcdef",
+      "hvra_otlp_v1_abcdef1234567890",
+      "whsec_abcdef1234567890",
+      "glpat-abcdef1234567890",
+      stripeSecret,
+      "supersecretpass",
+      "secretQueryTok12",
+      "secretApiKey34",
+      "top.secret.jwtpayload",
+      "supersecretcookieval",
+      "myTopSecretDbPassword1",
+      "myQuotedSecretPassword2",
+      "mySingleQuotedKey34",
+      "ghcustom_token_12345678",
+      "mySessionSecret999",
+      "hunter22secret",
+      "fragSecret999",
+      "AAAAb3BlbnNzaC1rZXktdjE=",
+    ]) {
+      assert.equal(scrubbed.includes(secret), false, `expected secret to be redacted: ${secret}`);
+    }
+    assert.ok(scrubbed.includes("[REDACTED]"));
+  });
 });

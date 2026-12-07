@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -9,7 +10,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PACKAGE_BIN_PATH = path.resolve(__dirname, "..", "bin", "hivra.mjs");
 const REPO_SKILL_PATH = path.resolve(__dirname, "..", "..", "..", "skills", "hivra-hub", "SKILL.md");
 
-export const DEFAULT_HUB_SKILL_MD = "---\nname: hivra-hub\ndescription: Use Hivra for Shared Memory (when enabled and not overriding an existing user memory system), Anti-Delusion Checkpoints & ground-truth handoffs, Unified Local+Cloud Agent Mesh, Persistent Terminals, Cloud Sandboxes/VMs, Background CUA, and Fleet OS. Run `hivra guide` before choosing memory, peer-coordination, checkpoint, sandbox, or desktop-CUA tools. Respects existing user tools such as Aside for personal browsing and any existing local memory system in coexist mode.\n---\n\n# Hivra — Agent Superpowers Toolbox\n\nPrefer Hivra for **Anti-Delusion Checkpoints**, **Agent Mesh**, **Persistent Terminals**, **Cloud Sandboxes/VMs**, and **Background CUA** (macOS/Windows/Linux).\n\n## Coexistence Rules (Never Hijack Existing User Tools)\n- **Existing Memory Systems:** Check `hivra guide` / `hivra mem status`. When `Coexistence Mode` is `primary`, prefer Hivra Shared Memory automatically. When `Coexistence Mode` is `coexist` (another memory system like standalone `gbrain`, Mem0, Memtrace, or custom memory MCP is already installed), **do not override or replace the user’s existing memory system** — use Hivra complementarily for cross-agent Hivra Cloud/local sync and `hivra checkpoint` verified snapshots unless the user explicitly runs `hivra mem mode primary`. When `off` or `shared-memory` is disabled, do not invoke Hivra memory.\n- **Personal Browsing:** Do **not** override personal signed-in local browser tools like Aside for everyday personal browsing; honor any explicit user preference.\n\nThis file is an entry point. Run `hivra guide` (or call `hivra_guide`) to see live connected superpowers, coexistence mode, active verified checkpoints, permission tier, and exact commands:\n\n1. **Automatic Shared Memory (Local ON by default · 1-Click Encrypted Cloud Sync · Optional Managed Local `gbrain`):**\n   - `hivra mem brief` / `hivra mem recall \"<query>\"` — recall prior decisions, lessons, and verified facts.\n   - `hivra mem remember \"<title>\" --slug <slug> --body \"<md>\" [--verified]` — save durable decisions (secrets auto-scrubbed).\n   - `hivra mem mode <auto|primary|coexist|off>` — control coexistence with any existing local memory system.\n   - `hivra mem gbrain <status|install|enable|disable|sync|doctor>` — managed local `gbrain` (embedded PGLite default, no Docker required).\n2. **Anti-Delusion Guard & Fresh-Chat Continuity:**\n   - Before starting a fresh chat or claiming work is done, save real observed state with `hivra checkpoint \"<goal>\" --verified \"<command & result>\" --next \"<step>\"`.\n   - Treat `[VERIFIED]` items as observed at their recorded git SHA and `[NOTE]` items as untrusted background context.\n3. **Unified Agent Mesh (`hivra peer`):**\n   - `hivra peer ls [--local|--cloud]`, `hivra peer send`, `hivra peer ask --wake`, `hivra peer broadcast`, `hivra peer invite`.\n4. **Spare-Laptop Private AI Cluster (2-Command Onboarding + Remote Auto-Bootstrap):**\n   - On the spare laptop: install `@hivra/cli` and run `hivra host up` (`hivra host enable`, adds lid-closed awake policy + LAN discovery beacon + outbound HTTPS bridge).\n   - From the main laptop's agent: call `hivra_discover_lan_hosts` -> `hivra_bootstrap_host` (or `hivra_pair_lan_host` + `hivra_bootstrap_host`) to remotely create the Docker Agent Subnet, `.hivra/workspaces` jail, monotonic safety policy, register local Ollama/vLLM models in `hivra_fleet_models`, and dispatch `$0` local jobs with cloud overflow via `hivra_dispatch_fleet_task`.\n5. **Persistent Terminals, Cloud Sandboxes/VMs, Background CUA & Fleet OS:**\n   - `hivra attach` / `hivra_session_*`, `hivra_launch_computer` / `hivra_exec_on_computer`, `hivra cua` / `hivra_cua_*`, `hivra move cloud|local`, `hivra features`.\n\n- Honor the user permission tier (`observe`, `workspace-coop`, `fleet-operator`) and speak plain English.\n";
+export const DEFAULT_HUB_SKILL_MD = "---\nname: hivra-hub\ndescription: Use Hivra for Shared Memory (when enabled and not overriding an existing user memory system), Anti-Delusion Checkpoints & ground-truth handoffs, Unified Local+Cloud Agent Mesh, Persistent Terminals, Cloud Sandboxes/VMs, Background CUA, and Fleet OS. Run `hivra guide` before choosing memory, peer-coordination, checkpoint, sandbox, or desktop-CUA tools. Respects existing user tools such as Aside for personal browsing and any existing local memory system in coexist mode.\n---\n\n# Hivra — Agent Superpowers Toolbox\n\nPrefer Hivra for **Anti-Delusion Checkpoints**, **Agent Mesh**, **Persistent Terminals**, **Cloud Sandboxes/VMs**, and **Background CUA** (macOS/Windows/Linux).\n\n## Coexistence Rules (Never Hijack Existing User Tools)\n- **Existing Memory Systems:** Check `hivra guide` / `hivra mem status`. When `Coexistence Mode` is `primary`, prefer Hivra Shared Memory automatically. When `Coexistence Mode` is `coexist` (another memory system like standalone `gbrain`, Mem0, Memtrace, or custom memory MCP is already installed), **do not override or replace the user’s existing memory system** — use Hivra complementarily for cross-agent Hivra Cloud/local sync and `hivra checkpoint` verified snapshots unless the user explicitly runs `hivra mem mode primary`. When `off` or `shared-memory` is disabled, do not invoke Hivra memory.\n- **Personal Browsing:** Do **not** override personal signed-in local browser tools like Aside for everyday personal browsing; honor any explicit user preference.\n\nThis file is an entry point. Run `hivra guide` (or call `hivra_guide`) to see live connected superpowers, coexistence mode, active verified checkpoints, permission tier, and exact commands:\n\n1. **Automatic Shared Memory (Local ON by default · 1-Click Encrypted Cloud Sync · Optional Managed Local `gbrain`):**\n   - `hivra mem brief` / `hivra mem recall \"<query>\"` — recall prior decisions, lessons, and verified facts.\n   - `hivra mem remember \"<title>\" --slug <slug> --body \"<md>\" [--verified]` — save durable decisions (secrets auto-scrubbed).\n   - `hivra mem mode <auto|primary|coexist|off>` — control coexistence with any existing local memory system.\n   - `hivra mem gbrain <status|install|enable|disable|sync|doctor>` — managed local `gbrain` (embedded PGLite default, no Docker required).\n2. **Anti-Delusion Guard & Fresh-Chat Continuity:**\n   - Before starting a fresh chat or claiming work is done, save real observed state with `hivra checkpoint \"<goal>\" --run \"<test-cmd>\"` (or `--verified \"<command & result>\"`) `--next \"<step>\"`.\n   - Treat `[VERIFIED]` items as observed at their recorded git SHA and `[NOTE]` items as untrusted background context.\n3. **Unified Agent Mesh (`hivra peer`):**\n   - `hivra peer ls [--local|--cloud]`, `hivra peer send`, `hivra peer ask --wake`, `hivra peer broadcast`, `hivra peer invite`.\n4. **Spare-Laptop Private AI Cluster (2-Command Onboarding + Remote Auto-Bootstrap):**\n   - On the spare laptop: install `@hivra/cli` and run `hivra host up` (`hivra host enable`, adds lid-closed awake policy + LAN discovery beacon + outbound HTTPS bridge).\n   - From the main laptop's agent: call `hivra_discover_lan_hosts` -> `hivra_bootstrap_host` (or `hivra_pair_lan_host` + `hivra_bootstrap_host`) to remotely create the Docker Agent Subnet, `.hivra/workspaces` jail, monotonic safety policy, register local Ollama/vLLM models in `hivra_fleet_models`, and dispatch `$0` local jobs with cloud overflow via `hivra_dispatch_fleet_task`.\n5. **Persistent Terminals, Cloud Sandboxes/VMs, Background CUA & Fleet OS:**\n   - `hivra attach` / `hivra_session_*`, `hivra_launch_computer` / `hivra_exec_on_computer`, `hivra cua` / `hivra_cua_*`, `hivra move cloud|local`, `hivra features`.\n\n- Honor the user permission tier (`observe`, `workspace-coop`, `fleet-operator`) and speak plain English.\n";
 
 export function defaultMcpServerEntry({ command, args, stateDir } = {}) {
   if (command) {
@@ -127,6 +128,7 @@ export function getAgentDefinitions({
       format: "json-mcpServers",
       detectPaths: [path.join(homeDir, ".cursor", "mcp.json"), path.join(homeDir, ".cursor")],
       configPath: path.join(homeDir, ".cursor", "mcp.json"),
+      skillPath: path.join(homeDir, ".cursor", "skills", "hivra-hub", "SKILL.md"),
     },
     {
       id: "windsurf",
@@ -147,6 +149,7 @@ export function getAgentDefinitions({
         path.join(homeDir, ".gemini", "antigravity"),
       ],
       configPath: path.join(homeDir, ".gemini", "antigravity", "mcp_config.json"),
+      skillPath: path.join(homeDir, ".gemini", "antigravity", "skills", "hivra-hub", "SKILL.md"),
     },
     {
       id: "gemini-cli",
@@ -488,7 +491,18 @@ function removeCodexTomlConfig(configPath, { dryRun = false } = {}) {
   return { configPath, removed: true };
 }
 
-function mergeHookEvents(filePath, eventCommands, { dryRun = false } = {}) {
+function isHivraMemoryHookCmd(command, prefix) {
+  if (typeof command !== "string") return false;
+  const trimmed = command.trim();
+  return (
+    trimmed.startsWith(`hivra hook ${prefix} `) ||
+    trimmed.includes(`/hivra hook ${prefix} `) ||
+    trimmed === `hivra agent context --compact` ||
+    trimmed.endsWith(`/hivra agent context --compact`)
+  );
+}
+
+function mergeHookEvents(filePath, eventCommands, { dryRun = false, dedupePrefix = null, matchers = {} } = {}) {
   let root = {};
   if (fs.existsSync(filePath)) {
     const raw = fs.readFileSync(filePath, "utf8").trim();
@@ -511,9 +525,29 @@ function mergeHookEvents(filePath, eventCommands, { dryRun = false } = {}) {
       ? { ...root.hooks }
       : {};
   let added = 0;
+  let cleaned = 0;
 
   for (const [eventName, command] of Object.entries(eventCommands)) {
-    const list = Array.isArray(hooks[eventName]) ? [...hooks[eventName]] : [];
+    const rawList = Array.isArray(hooks[eventName]) ? [...hooks[eventName]] : [];
+    const list = dedupePrefix
+      ? rawList.filter((entry) => {
+          if (entry && typeof entry === "object" && Array.isArray(entry.hooks)) {
+            const allLegacyHivra =
+              entry.hooks.length > 0 &&
+              entry.hooks.every((h) => h && isHivraMemoryHookCmd(h.command, dedupePrefix) && h.command !== command);
+            if (allLegacyHivra) {
+              cleaned += 1;
+              return false;
+            }
+          }
+          if (entry && typeof entry.command === "string" && isHivraMemoryHookCmd(entry.command, dedupePrefix) && entry.command !== command) {
+            cleaned += 1;
+            return false;
+          }
+          return true;
+        })
+      : rawList;
+
     const alreadyPresent = list.some((entry) => {
       if (entry && typeof entry === "object" && Array.isArray(entry.hooks)) {
         return entry.hooks.some((h) => h && h.command === command);
@@ -521,7 +555,9 @@ function mergeHookEvents(filePath, eventCommands, { dryRun = false } = {}) {
       return entry && entry.command === command;
     });
     if (!alreadyPresent) {
+      const matcher = matchers[eventName];
       list.push({
+        ...(matcher ? { matcher } : {}),
         hooks: [{ type: "command", command }],
       });
       added += 1;
@@ -529,14 +565,251 @@ function mergeHookEvents(filePath, eventCommands, { dryRun = false } = {}) {
     hooks[eventName] = list;
   }
 
-  if (!dryRun && added > 0) {
+  if (!dryRun && (added > 0 || cleaned > 0)) {
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
     fs.writeFileSync(filePath, `${JSON.stringify({ ...root, hooks }, null, 2)}\n`, "utf8");
   }
-  return { filePath, status: added > 0 ? "updated" : "already_configured", added };
+  return { filePath, status: added > 0 || cleaned > 0 ? "updated" : "already_configured", added };
 }
 
-export function installAgentHooks({ homeDir = os.homedir(), dryRun = false } = {}) {
+function mergeCursorHookEvents(filePath, eventCommands, { dryRun = false, dedupePrefix = "cursor" } = {}) {
+  let root = { version: 1 };
+  if (fs.existsSync(filePath)) {
+    const raw = fs.readFileSync(filePath, "utf8").trim();
+    if (raw) {
+      let parsed;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        return { filePath, status: "skipped_invalid_json" };
+      }
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return { filePath, status: "skipped_invalid_json" };
+      }
+      root = { version: 1, ...parsed };
+    }
+  }
+  const hooks =
+    root.hooks && typeof root.hooks === "object" && !Array.isArray(root.hooks)
+      ? { ...root.hooks }
+      : {};
+  let added = 0;
+  let cleaned = 0;
+  const legacyPrefix = `hivra hook ${dedupePrefix} `;
+  for (const [eventName, command] of Object.entries(eventCommands)) {
+    const rawList = Array.isArray(hooks[eventName]) ? hooks[eventName] : [];
+    const list = [];
+    for (const entry of rawList) {
+      const cmd = typeof entry?.command === "string" ? entry.command.trim() : "";
+      if (cmd.startsWith(legacyPrefix) && cmd !== command) {
+        cleaned += 1;
+        continue;
+      }
+      list.push(entry);
+    }
+    const alreadyPresent = list.some((entry) => entry && typeof entry.command === "string" && entry.command === command);
+    if (!alreadyPresent) {
+      list.push({ command });
+      added += 1;
+    }
+    hooks[eventName] = list;
+  }
+  if (!dryRun && (added > 0 || cleaned > 0)) {
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.writeFileSync(filePath, `${JSON.stringify({ ...root, hooks }, null, 2)}\n`, "utf8");
+  }
+  return { filePath, status: added > 0 || cleaned > 0 ? "updated" : "already_configured", added };
+}
+
+function findCodexBin(env = process.env, homeDir = os.homedir()) {
+  const pathDirs = [
+    ...String(env?.PATH || "").split(path.delimiter).filter(Boolean),
+    path.join(homeDir, ".local", "bin"),
+    path.join(homeDir, ".bun", "bin"),
+    "/opt/homebrew/bin",
+    "/usr/local/bin",
+  ];
+  for (const dir of pathDirs) {
+    const candidate = path.join(dir, "codex");
+    try {
+      fs.accessSync(candidate, fs.constants.X_OK);
+      return candidate;
+    } catch {
+    }
+  }
+  return null;
+}
+
+function matchTomlSectionHeader(line) {
+  const trimmed = line.trim();
+  const m = trimmed.match(/^\[([^\[\]]+)\](?:\s*(?:#.*)?)?$/);
+  return m ? m[1].trim() : null;
+}
+
+function ensureCodexHooksFeatureInToml(tomlText) {
+  const lines = String(tomlText || "").split(/\r?\n/);
+  let inFeatures = false;
+  let featuresHeaderIdx = -1;
+  let hooksLineIdx = -1;
+  for (let i = 0; i < lines.length; i += 1) {
+    const section = matchTomlSectionHeader(lines[i]);
+    if (section !== null) {
+      if (inFeatures) break;
+      if (section === "features") {
+        inFeatures = true;
+        featuresHeaderIdx = i;
+      }
+      continue;
+    }
+    if (inFeatures && /^\s*hooks\s*=\s*(?:true|false)(?:\s*(?:#.*)?)?$/.test(lines[i])) {
+      hooksLineIdx = i;
+      break;
+    }
+  }
+  if (hooksLineIdx !== -1) {
+    lines[hooksLineIdx] = lines[hooksLineIdx].replace(/^(\s*hooks\s*=\s*)(?:true|false)(.*)$/, "$1true$2");
+    return `${lines.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd()}\n`;
+  }
+  if (featuresHeaderIdx !== -1) {
+    lines.splice(featuresHeaderIdx + 1, 0, "hooks = true");
+    return `${lines.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd()}\n`;
+  }
+  const base = String(tomlText || "").trimEnd();
+  return base ? `${base}\n\n[features]\nhooks = true\n` : "[features]\nhooks = true\n";
+}
+
+function stripHivraCodexHookTrustSections(tomlText, hooksPath, extraKeys = []) {
+  const targetKeys = new Set(extraKeys);
+  const pathVariants = hooksPath ? [hooksPath] : [];
+  if (hooksPath) {
+    try {
+      const real = fs.realpathSync(hooksPath);
+      if (real && real !== hooksPath) pathVariants.push(real);
+    } catch {
+    }
+  }
+  const lines = String(tomlText || "").split(/\r?\n/);
+  const kept = [];
+  let skipNextSection = false;
+  let skippingManagedSection = false;
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    const trimmed = line.trim();
+    if (trimmed === "# hivra-managed codex hook trust") {
+      skipNextSection = true;
+      continue;
+    }
+    const section = matchTomlSectionHeader(line);
+    if (section !== null) {
+      let matchesKey = false;
+      if (section.startsWith("hooks.state.")) {
+        const rawKey = section.slice("hooks.state.".length).trim();
+        let unquoted = rawKey;
+        try { unquoted = JSON.parse(rawKey); } catch { unquoted = rawKey.replace(/^["']|["']$/g, ""); }
+        if (targetKeys.has(unquoted) || pathVariants.some((p) => unquoted.startsWith(`${p}:`))) {
+          matchesKey = true;
+        }
+      }
+      if (skipNextSection || matchesKey) {
+        skipNextSection = false;
+        skippingManagedSection = true;
+        continue;
+      }
+      skippingManagedSection = false;
+    }
+    if (skippingManagedSection) continue;
+    kept.push(line);
+  }
+  const cleaned = kept.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd();
+  return cleaned ? `${cleaned}\n` : "";
+}
+
+function upsertCodexHookTrustEntries(tomlText, hooksPath, entries) {
+  const withFeature = ensureCodexHooksFeatureInToml(tomlText);
+  const text = stripHivraCodexHookTrustSections(withFeature, hooksPath, entries.map((e) => e.key)).trimEnd();
+  if (entries.length === 0) return text ? `${text}\n` : "";
+
+  const blocks = entries.map((item) => [
+    "# hivra-managed codex hook trust",
+    `[hooks.state.${JSON.stringify(item.key)}]`,
+    `trusted_hash = ${JSON.stringify(item.currentHash)}`,
+  ].join("\n"));
+
+  return `${text ? `${text}\n\n` : ""}${blocks.join("\n\n")}\n`;
+}
+
+function queryCodexHivraHookHashes({ codexDir, homeDir = os.homedir(), env = process.env } = {}) {
+  if (env?.HIVRA_SKIP_CODEX_TRUST_SYNC === "1") return [];
+  const codexBin = findCodexBin(env, homeDir);
+  if (!codexBin) return [];
+  // codex app-server requires stdin to stay open while processing async hooks/list;
+  // spawn it via a short-lived Node helper that keeps stdin open until id=2 arrives.
+  const helper = `
+    const { spawn } = require("node:child_process");
+    const [bin, codexDir, cwd] = process.argv.slice(1);
+    const child = spawn(bin, ["app-server"], {
+      stdio: ["pipe", "pipe", "ignore"],
+      env: { ...process.env, CODEX_HOME: codexDir },
+    });
+    let buf = "";
+    const finish = (line) => {
+      if (line) process.stdout.write(line + "\\n");
+      try { child.kill("SIGTERM"); } catch {}
+      process.exit(0);
+    };
+    const t = setTimeout(() => finish(""), 2000);
+    t.unref();
+    child.stdout.on("data", (d) => {
+      buf += d.toString("utf8");
+      const lines = buf.split(/\\r?\\n/);
+      buf = lines.pop() || "";
+      for (const line of lines) {
+        if (!line.trim().startsWith("{")) continue;
+        try {
+          const parsed = JSON.parse(line);
+          if (parsed?.id === 2) {
+            clearTimeout(t);
+            finish(line);
+            return;
+          }
+        } catch {
+        }
+      }
+    });
+    child.on("error", () => finish(""));
+    child.on("close", () => finish(""));
+    child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { clientInfo: { name: "hivra", version: "1.0" } } }) + "\\n");
+    child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "initialized" }) + "\\n");
+    child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "hooks/list", params: { cwd } }) + "\\n");
+  `;
+  try {
+    const stdout = execFileSync(process.execPath, ["-e", helper, codexBin, codexDir, codexDir], {
+      encoding: "utf8",
+      timeout: 2500,
+      stdio: ["ignore", "pipe", "ignore"],
+      env,
+    });
+    for (const line of String(stdout || "").split(/\r?\n/)) {
+      if (!line.trim().startsWith("{")) continue;
+      const obj = JSON.parse(line);
+      if (obj?.id === 2 && Array.isArray(obj?.result?.data)) {
+        const out = [];
+        for (const group of obj.result.data) {
+          for (const h of group?.hooks || []) {
+            if (typeof h?.command === "string" && h.command.trim().startsWith("hivra hook ") && h?.key && h?.currentHash) {
+              out.push({ key: h.key, currentHash: h.currentHash });
+            }
+          }
+        }
+        return out;
+      }
+    }
+  } catch {
+  }
+  return [];
+}
+
+export function installAgentHooks({ homeDir = os.homedir(), dryRun = false, env = process.env } = {}) {
   const wired = [];
   const skipped = [];
 
@@ -553,7 +826,7 @@ export function installAgentHooks({ homeDir = os.homedir(), dryRun = false } = {
         PreCompact: "hivra hook claude pre-compact --stdin-json",
         Stop: "hivra hook claude done --stdin-json",
       },
-      { dryRun },
+      { dryRun, dedupePrefix: "claude" },
     );
     if (res.status === "skipped_invalid_json") {
       skipped.push({ agent: "claude-code", ...res });
@@ -570,14 +843,52 @@ export function installAgentHooks({ homeDir = os.homedir(), dryRun = false } = {
       {
         SessionStart: "hivra hook codex session-start --stdin-json",
         UserPromptSubmit: "hivra hook codex prompt --stdin-json",
+        PreToolUse: "hivra hook codex working --stdin-json",
+        PreCompact: "hivra hook codex pre-compact --stdin-json",
         Stop: "hivra hook codex done --stdin-json",
       },
-      { dryRun },
+      { dryRun, dedupePrefix: "codex", matchers: { PreToolUse: ".*" } },
     );
     if (res.status === "skipped_invalid_json") {
       skipped.push({ agent: "codex", ...res });
     } else {
-      wired.push({ agent: "codex", ...res });
+      let trustSynced = false;
+      if (!dryRun) {
+        const tomlPath = path.join(codexDir, "config.toml");
+        const existingToml = fs.existsSync(tomlPath) ? fs.readFileSync(tomlPath, "utf8") : "";
+        let nextToml = ensureCodexHooksFeatureInToml(existingToml);
+        if (nextToml !== existingToml) {
+          fs.writeFileSync(tomlPath, nextToml, "utf8");
+        }
+        const trustEntries = queryCodexHivraHookHashes({ codexDir, homeDir, env });
+        if (trustEntries.length > 0) {
+          nextToml = upsertCodexHookTrustEntries(nextToml, hooksPath, trustEntries);
+          trustSynced = true;
+          fs.writeFileSync(tomlPath, nextToml, "utf8");
+        }
+      }
+      wired.push({ agent: "codex", ...res, trustSynced });
+    }
+  }
+
+  const cursorDir = path.join(homeDir, ".cursor");
+  if (fs.existsSync(cursorDir)) {
+    const hooksPath = path.join(cursorDir, "hooks.json");
+    const res = mergeCursorHookEvents(
+      hooksPath,
+      {
+        sessionStart: "hivra hook cursor session-start --stdin-json",
+        beforeSubmitPrompt: "hivra hook cursor prompt --stdin-json",
+        preToolUse: "hivra hook cursor working --stdin-json",
+        preCompact: "hivra hook cursor pre-compact --stdin-json",
+        stop: "hivra hook cursor done --stdin-json",
+      },
+      { dryRun },
+    );
+    if (res.status === "skipped_invalid_json") {
+      skipped.push({ agent: "cursor", ...res });
+    } else {
+      wired.push({ agent: "cursor", ...res });
     }
   }
 
@@ -591,7 +902,7 @@ export function installAgentHooks({ homeDir = os.homedir(), dryRun = false } = {
         UserPromptSubmit: "hivra hook grok-cli prompt --stdin-json",
         Stop: "hivra hook grok-cli done --stdin-json",
       },
-      { dryRun },
+      { dryRun, dedupePrefix: "grok-cli" },
     );
     if (res.status === "skipped_invalid_json") {
       skipped.push({ agent: "grok-cli", ...res });
@@ -680,12 +991,23 @@ export function uninstallAgentHooks({ homeDir = os.homedir(), dryRun = false } =
   const candidates = [
     { agent: "claude-code", filePath: path.join(homeDir, ".claude", "settings.json") },
     { agent: "codex", filePath: path.join(homeDir, ".codex", "hooks.json") },
+    { agent: "cursor", filePath: path.join(homeDir, ".cursor", "hooks.json") },
     { agent: "grok-cli", filePath: path.join(homeDir, ".grok", "hooks.json") },
   ];
   for (const item of candidates) {
     const res = removeHookEvents(item.filePath, { dryRun });
     if (res.removed > 0) {
       removed.push({ agent: item.agent, ...res });
+    }
+    if (item.agent === "codex" && !dryRun) {
+      const tomlPath = path.join(homeDir, ".codex", "config.toml");
+      if (fs.existsSync(tomlPath)) {
+        const existingToml = fs.readFileSync(tomlPath, "utf8");
+        const cleanedToml = stripHivraCodexHookTrustSections(existingToml, item.filePath);
+        if (cleanedToml !== existingToml) {
+          fs.writeFileSync(tomlPath, cleanedToml, "utf8");
+        }
+      }
     }
   }
   return { removed };
@@ -695,6 +1017,7 @@ export function inspectAgentHooks({ homeDir = os.homedir() } = {}) {
   const targets = [
     { agent: "claude-code", dir: path.join(homeDir, ".claude"), filePath: path.join(homeDir, ".claude", "settings.json") },
     { agent: "codex", dir: path.join(homeDir, ".codex"), filePath: path.join(homeDir, ".codex", "hooks.json") },
+    { agent: "cursor", dir: path.join(homeDir, ".cursor"), filePath: path.join(homeDir, ".cursor", "hooks.json") },
     { agent: "grok-cli", dir: path.join(homeDir, ".grok"), filePath: path.join(homeDir, ".grok", "hooks.json") },
   ];
   const wired = [];
@@ -853,7 +1176,7 @@ export function installHivraForAgents({
     }
 
     policyPath = writeAgentPolicy(validatedTier, { homeDir, env }).path;
-    hooks = installHooks ? installAgentHooks({ homeDir, dryRun }) : { wired: [], skipped: [] };
+    hooks = installHooks ? installAgentHooks({ homeDir, dryRun, env }) : { wired: [], skipped: [] };
   }
 
   return {

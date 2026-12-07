@@ -694,10 +694,15 @@ enableCloudMemoryBtn?.addEventListener("click", async () => {
 
 saveCheckpointBtn?.addEventListener("click", async () => {
   if (!invoke) return;
+  const observed = window.prompt("What check/test output did you actually observe? (Required for [VERIFIED] checkpoint)", "");
+  if (!observed || !observed.trim()) {
+    if (memoryEngineStatusEl) memoryEngineStatusEl.textContent = "Checkpoint cancelled — observed check required.";
+    return;
+  }
   saveCheckpointBtn.disabled = true;
   if (memoryEngineStatusEl) memoryEngineStatusEl.textContent = "Saving verified ground-truth checkpoint…";
   try {
-    const res = await invoke("create_memory_checkpoint", { goal: "Desktop verified checkpoint", verified: null });
+    const res = await invoke("create_memory_checkpoint", { goal: "Desktop verified checkpoint", verified: observed.trim() });
     if (memoryEngineStatusEl) memoryEngineStatusEl.textContent = res?.text || "Verified checkpoint saved.";
     await refreshMemoryStatus();
   } catch (err) {

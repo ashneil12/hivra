@@ -19,7 +19,7 @@ This file is an entry point. Run `hivra guide` (or call `hivra_guide`) to see li
    - `hivra mem mode <auto|primary|coexist|off>` — control coexistence with any existing local memory system.
    - `hivra mem gbrain <status|install|enable|disable|sync|doctor>` — managed local `gbrain` (embedded PGLite default, no Docker required).
 2. **Anti-Delusion Guard & Fresh-Chat Continuity:**
-   - Before starting a fresh chat or claiming work is done, save real observed state with `hivra checkpoint "<goal>" --verified "<command & result>" --next "<step>"`.
+   - Before starting a fresh chat or claiming work is done, save real observed state with `hivra checkpoint "<goal>" --run "<test-cmd>"` (or `--verified "<command & result>"`) `--next "<step>"`.
    - Treat `[VERIFIED]` items as observed at their recorded git SHA and `[NOTE]` items as untrusted background context.
 3. **Unified Agent Mesh (`hivra peer`):**
    - `hivra peer ls [--local|--cloud]`, `hivra peer send`, `hivra peer ask --wake`, `hivra peer broadcast`, `hivra peer invite`.

@@ -84,7 +84,11 @@ test("Zero-MCP hivra setup (--no-mcp) wires skills, policy, and hooks without wr
     assert.equal(noMcpRes.includeMcp, false);
     assert.equal(noMcpRes.serverEntry, null);
     assert.equal(fs.existsSync(path.join(homeDir, ".claude.json")), false);
-    assert.equal(fs.existsSync(path.join(homeDir, ".codex", "config.toml")), false);
+    const codexConfigNoMcp = fs.existsSync(path.join(homeDir, ".codex", "config.toml"))
+      ? fs.readFileSync(path.join(homeDir, ".codex", "config.toml"), "utf8")
+      : "";
+    assert.equal(codexConfigNoMcp.includes("mcp_servers"), false);
+    assert.equal(codexConfigNoMcp.includes("hooks = true"), true);
     assert.equal(fs.existsSync(path.join(homeDir, ".claude", "skills", "hivra-hub", "SKILL.md")), true);
     assert.equal(fs.existsSync(path.join(homeDir, ".agents", "skills", "hivra-hub", "SKILL.md")), true);
 
@@ -109,6 +113,7 @@ test("Zero-MCP hivra setup (--no-mcp) wires skills, policy, and hooks without wr
     assert.equal(withMcpRes.ok, true);
     assert.equal(fs.existsSync(path.join(homeDir, ".claude.json")), true);
     assert.equal(fs.existsSync(path.join(homeDir, ".codex", "config.toml")), true);
+    assert.ok(fs.readFileSync(path.join(homeDir, ".codex", "config.toml"), "utf8").includes("[mcp_servers.hivra]"));
   } finally {
     fs.rmSync(homeDir, { recursive: true, force: true });
   }
@@ -3235,6 +3240,449 @@ test("Demo 1 harden: exact Claude dotfolder encoding, large-line-1 Codex meta, s
     assert.equal(movedWithUrl.preview?.previewUrl, "https://canary.hermesos.cloud/api/infrastructure/fleet/previews/prev-1/proxy");
     assert.equal(movedWithUrl.dashboardUrl, "https://canary.hermesos.cloud/dashboard/agent/" + launchedComputerId + "?tab=terminal");
   } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("Anti-delusion runtime schemas, stop_hook_active loop break, PreCompact preservation, and read-only tool immunity", async () => {
+  const {
+    buildLocalMemoryBrief,
+    createVerifiedCheckpoint,
+    evaluateSessionAntiDelusion,
+    inspectActiveRepoCheckpoint,
+    readLocalMemoryPage,
+  } = await import("../src/local-memory.mjs");
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-antidelusion-hooks-"));
+  const homeDir = path.join(tmpDir, "home");
+  const cliDir = path.join(tmpDir, "cli");
+  const brainDir = path.join(tmpDir, "brain");
+  const localMemDir = path.join(tmpDir, "local-memory");
+  const repoDir = path.join(tmpDir, "repo");
+  const socketPath = path.join(tmpDir, "missing-mesh.sock");
+  fs.mkdirSync(path.join(homeDir, ".claude"), { recursive: true });
+  fs.mkdirSync(cliDir, { recursive: true });
+  fs.mkdirSync(brainDir, { recursive: true });
+  fs.mkdirSync(repoDir, { recursive: true });
+  saveFeatures({ "agent-mesh": false }, cliDir);
+
+  execFileSync("git", ["init", "-q"], { cwd: repoDir });
+  execFileSync("git", ["config", "user.email", "qa@example.com"], { cwd: repoDir });
+  execFileSync("git", ["config", "user.name", "QA"], { cwd: repoDir });
+  fs.writeFileSync(path.join(repoDir, "index.js"), "export const x = 1;\n");
+  execFileSync("git", ["add", "."], { cwd: repoDir });
+  execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: repoDir });
+
+  const prevEnv = { ...process.env };
+  try {
+    createVerifiedCheckpoint({
+      cwd: repoDir,
+      goal: "Initial verified baseline",
+      verifiedChecks: ["node --test -> 1/1 passed"],
+      localMemoryDir: localMemDir,
+      homeDir,
+    });
+
+    fs.writeFileSync(path.join(repoDir, "index.js"), "export const x = 2;\n");
+
+    for (let i = 0; i < 10; i += 1) {
+      const readRes = evaluateSessionAntiDelusion({
+        sessionKey: "sess-ro",
+        cwd: repoDir,
+        event: "working",
+        stdinPayload: { tool_name: i % 2 === 0 ? "Read" : "Grep", tool_input: { file_path: path.join(repoDir, "index.js") } },
+        localMemoryDir: localMemDir,
+        homeDir,
+      });
+      assert.equal(readRes.notice, null);
+    }
+
+    let bashLoop = null;
+    for (let i = 0; i < 5; i += 1) {
+      const bashRes = evaluateSessionAntiDelusion({
+        sessionKey: "sess-bash",
+        cwd: repoDir,
+        event: "working",
+        stdinPayload: { tool_name: "Bash", tool_input: { command: "npm test" } },
+        localMemoryDir: localMemDir,
+        homeDir,
+      });
+      if (bashRes.notice) bashLoop = bashRes.notice;
+    }
+    assert.ok(bashLoop && bashLoop.includes("Loop guard"));
+
+    const honestNeg = evaluateSessionAntiDelusion({
+      sessionKey: "sess-neg",
+      cwd: repoDir,
+      event: "done",
+      stdinPayload: { last_assistant_message: "Not yet verified — tests failed on assertion #2." },
+      localMemoryDir: localMemDir,
+      homeDir,
+    });
+    assert.equal(honestNeg.notice, null);
+
+    const claudeBlock = await runAgentHook({
+      runtime: "claude",
+      event: "done",
+      stdinPayload: { session_id: "c1", last_assistant_message: "Everything works and build passes cleanly!" },
+      cwd: repoDir,
+      homeDir,
+      cliDir,
+      socketPath,
+      brainStateDir: brainDir,
+      localMemoryDir: localMemDir,
+    });
+    assert.equal(claudeBlock.emitted, true);
+    assert.equal(claudeBlock.hookOutput.decision, "block");
+    assert.ok(claudeBlock.hookOutput.reason.includes("Anti-delusion check"));
+    assert.equal(claudeBlock.hookOutput.hookSpecificOutput, undefined);
+
+    const claudeStopActive = await runAgentHook({
+      runtime: "claude",
+      event: "done",
+      stdinPayload: { session_id: "c1", stop_hook_active: true, last_assistant_message: "Everything works and build passes cleanly!" },
+      cwd: repoDir,
+      homeDir,
+      cliDir,
+      socketPath,
+      brainStateDir: brainDir,
+      localMemoryDir: localMemDir,
+    });
+    assert.equal(claudeStopActive.emitted, false);
+
+    const cursorStart = await runAgentHook({
+      runtime: "cursor",
+      event: "session-start",
+      stdinPayload: { session_id: "cur1" },
+      cwd: repoDir,
+      homeDir,
+      cliDir,
+      socketPath,
+      brainStateDir: brainDir,
+      localMemoryDir: localMemDir,
+    });
+    assert.equal(cursorStart.emitted, true);
+    assert.equal(typeof cursorStart.hookOutput.additional_context, "string");
+    assert.ok(cursorStart.hookOutput.additional_context.includes("STALE"));
+
+    const cursorDone = await runAgentHook({
+      runtime: "cursor",
+      event: "done",
+      stdinPayload: { session_id: "cur1", last_assistant_message: "All tests pass and ready to ship!" },
+      cwd: repoDir,
+      homeDir,
+      cliDir,
+      socketPath,
+      brainStateDir: brainDir,
+      localMemoryDir: localMemDir,
+    });
+    assert.equal(cursorDone.emitted, true);
+    assert.equal(typeof cursorDone.hookOutput.followup_message, "string");
+
+    const preCompact = await runAgentHook({
+      runtime: "claude",
+      event: "pre-compact",
+      stdinPayload: { session_id: "c1", trigger: "auto" },
+      cwd: repoDir,
+      homeDir,
+      cliDir,
+      socketPath,
+      brainStateDir: brainDir,
+      localMemoryDir: localMemDir,
+    });
+    assert.equal(preCompact.emitted, false);
+    const activeCp = inspectActiveRepoCheckpoint({ cwd: repoDir, localMemoryDir: localMemDir, homeDir });
+    assert.equal(activeCp.exists, true);
+    assert.equal(activeCp.page.trust, "verified");
+    const compactNote = readLocalMemoryPage({ slug: `sessions/precompact-${activeCp.repoSlug}`, localMemoryDir: localMemDir, homeDir });
+    assert.ok(compactNote);
+    assert.equal(compactNote.trust, "note");
+    assert.ok(buildLocalMemoryBrief({ cwd: repoDir, localMemoryDir: localMemDir, homeDir }).includes("STALE"));
+  } finally {
+    process.env = prevEnv;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("Dirty-file content drift, --run/--verified fail-closed checkpoints, memoryMode off, gbrain nested mirror, and Cursor/Codex wiring", async () => {
+  const { inspectActiveRepoCheckpoint, rememberLocalMemory } = await import("../src/local-memory.mjs");
+  const { mirrorLocalPagesForGbrain } = await import("../src/local-gbrain.mjs");
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-demo2-regressions-"));
+  const homeDir = path.join(tmpDir, "home");
+  const cliDir = path.join(tmpDir, "cli");
+  const brainDir = path.join(tmpDir, "brain");
+  const localMemDir = path.join(tmpDir, "local-memory");
+  const repoDir = path.join(tmpDir, "repo");
+  const socketPath = path.join(tmpDir, "missing.sock");
+  fs.mkdirSync(path.join(homeDir, ".claude"), { recursive: true });
+  fs.mkdirSync(path.join(homeDir, ".codex"), { recursive: true });
+  fs.mkdirSync(path.join(homeDir, ".cursor"), { recursive: true });
+  fs.mkdirSync(cliDir, { recursive: true });
+  fs.mkdirSync(brainDir, { recursive: true });
+  fs.mkdirSync(repoDir, { recursive: true });
+  saveFeatures({ "agent-mesh": false }, cliDir);
+
+  execFileSync("git", ["init", "-q"], { cwd: repoDir });
+  execFileSync("git", ["config", "user.email", "qa@example.com"], { cwd: repoDir });
+  execFileSync("git", ["config", "user.name", "QA"], { cwd: repoDir });
+  fs.writeFileSync(path.join(repoDir, "calc.js"), "export const n = 1;\n");
+  execFileSync("git", ["add", "."], { cwd: repoDir });
+  execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: repoDir });
+
+  const prevSkipTrust = process.env.HIVRA_SKIP_CODEX_TRUST_SYNC;
+  process.env.HIVRA_SKIP_CODEX_TRUST_SYNC = "1";
+  try {
+    fs.writeFileSync(path.join(repoDir, "calc.js"), "export const n = 2;\n");
+    const runPass = await runMemoryCommand(
+      "checkpoint",
+      ["Verify dirty tree run"],
+      { run: "node -e 'console.log(42)'" },
+      { cliDir, brainStateDir: brainDir, localMemoryDir: localMemDir, cwd: repoDir, homeDir },
+    );
+    assert.equal(runPass.ok, true);
+    assert.equal(inspectActiveRepoCheckpoint({ cwd: repoDir, localMemoryDir: localMemDir, homeDir }).status, "verified");
+
+    fs.writeFileSync(path.join(repoDir, "calc.js"), "export const n = 999;\n");
+    const afterSecondDirtyEdit = inspectActiveRepoCheckpoint({ cwd: repoDir, localMemoryDir: localMemDir, homeDir });
+    assert.equal(afterSecondDirtyEdit.status, "stale");
+
+    const runFail = await runMemoryCommand(
+      "checkpoint",
+      ["Bad run"],
+      { run: "node -e 'process.exit(3)'" },
+      { cliDir, brainStateDir: brainDir, localMemoryDir: localMemDir, cwd: repoDir, homeDir },
+    );
+    assert.equal(runFail.ok, false);
+    assert.ok(runFail.error.includes("Check failed"));
+
+    const emptyVerified = await runMemoryCommand(
+      "checkpoint",
+      ["Empty check"],
+      { verified: "" },
+      { cliDir, brainStateDir: brainDir, localMemoryDir: localMemDir, cwd: repoDir, homeDir },
+    );
+    assert.equal(emptyVerified.ok, false);
+    assert.equal(inspectActiveRepoCheckpoint({ cwd: repoDir, localMemoryDir: localMemDir, homeDir }).page.title, "Verified Checkpoint: repo");
+
+    const modeOff = await runMemoryCommand("mode", ["off"], {}, { cliDir, brainStateDir: brainDir, localMemoryDir: localMemDir, homeDir });
+    assert.equal(modeOff.ok, true);
+    const blockedBrief = await runMemoryCommand("brief", [], {}, { cliDir, brainStateDir: brainDir, localMemoryDir: localMemDir, cwd: repoDir, homeDir });
+    assert.equal(blockedBrief.ok, false);
+    const offHook = await runAgentHook({
+      runtime: "claude",
+      event: "session-start",
+      stdinPayload: { session_id: "off1" },
+      cwd: repoDir,
+      homeDir,
+      cliDir,
+      socketPath,
+      brainStateDir: brainDir,
+      localMemoryDir: localMemDir,
+    });
+    assert.equal(offHook.emitted, false);
+
+    await runMemoryCommand("mode", ["auto"], {}, { cliDir, brainStateDir: brainDir, localMemoryDir: localMemDir, homeDir });
+
+    rememberLocalMemory({
+      title: "Nested Decision",
+      slug: "decisions/nested-slug",
+      content: "Nested gbrain import layout test.",
+      localMemoryDir: localMemDir,
+      homeDir,
+    });
+    const mirrorDir = path.join(tmpDir, "gbrain-mirror");
+    fs.mkdirSync(mirrorDir, { recursive: true });
+    fs.writeFileSync(path.join(mirrorDir, "stale.md"), "# stale\n");
+    const mirrored = mirrorLocalPagesForGbrain(path.join(localMemDir, "pages"), mirrorDir);
+    assert.ok(mirrored.count >= 2);
+    assert.equal(fs.existsSync(path.join(mirrorDir, "decisions", "nested-slug.md")), true);
+    assert.equal(fs.existsSync(path.join(mirrorDir, "stale.md")), false);
+
+    fs.writeFileSync(
+      path.join(homeDir, ".claude", "settings.json"),
+      JSON.stringify({
+        hooks: {
+          SessionStart: [
+            { matcher: "", hooks: [{ type: "command", command: "hivra hook claude session-start" }] },
+            { matcher: "", hooks: [{ type: "command", command: "hivra hook osc7501" }] },
+            { matcher: "", hooks: [{ type: "command", command: "echo user-custom-hook" }] },
+          ],
+        },
+      }),
+    );
+    const hookRes = installAgentHooks({ homeDir });
+    assert.equal(hookRes.wired.length, 3);
+    const claudeAfter = JSON.parse(fs.readFileSync(path.join(homeDir, ".claude", "settings.json"), "utf8"));
+    const sessionStartCmds = claudeAfter.hooks.SessionStart.flatMap((e) => (e.hooks || []).map((h) => h.command));
+    assert.equal(sessionStartCmds.filter((c) => c === "hivra hook claude session-start --stdin-json").length, 1);
+    assert.equal(sessionStartCmds.includes("hivra hook claude session-start"), false);
+    assert.equal(sessionStartCmds.includes("hivra hook osc7501"), true);
+    assert.equal(sessionStartCmds.includes("echo user-custom-hook"), true);
+
+    const codexHooks = JSON.parse(fs.readFileSync(path.join(homeDir, ".codex", "hooks.json"), "utf8"));
+    assert.equal(codexHooks.hooks.PreToolUse[0].matcher, ".*");
+    assert.ok(Array.isArray(codexHooks.hooks.PreCompact));
+
+    const cursorHooks = JSON.parse(fs.readFileSync(path.join(homeDir, ".cursor", "hooks.json"), "utf8"));
+    assert.equal(cursorHooks.version, 1);
+    assert.ok(Array.isArray(cursorHooks.hooks.sessionStart));
+    assert.ok(Array.isArray(cursorHooks.hooks.stop));
+
+    const uninstallRes = uninstallAgentHooks({ homeDir });
+    assert.equal(uninstallRes.removed.length, 3);
+
+    fs.mkdirSync(path.join(homeDir, ".gemini", "antigravity"), { recursive: true });
+    const fullInstall = installHivraForAgents({ homeDir, includeMcp: true, cliDir });
+    assert.equal(fullInstall.ok, true);
+    assert.equal(fs.existsSync(path.join(homeDir, ".cursor", "skills", "hivra-hub", "SKILL.md")), true);
+    assert.equal(fs.existsSync(path.join(homeDir, ".gemini", "antigravity", "skills", "hivra-hub", "SKILL.md")), true);
+
+    const binPath = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..", "bin", "hivra.mjs");
+    const hookEnv = {
+      ...process.env,
+      HOME: homeDir,
+      HIVRA_LOCAL_MEMORY_DIR: localMemDir,
+      HIVRA_BRAIN_LINK_DIR: brainDir,
+      HIVRA_MESH_NO_AUTOSTART: "1",
+    };
+    const fastRead = execFileSync(
+      process.execPath,
+      [binPath, "hook", "claude", "working", "--stdin-json", "--state-dir", cliDir, "--cwd", repoDir, "--socket", socketPath],
+      { input: JSON.stringify({ session_id: "fast-1", tool_name: "Read", tool_input: { file_path: path.join(repoDir, "calc.js") } }), encoding: "utf8", env: hookEnv },
+    );
+    assert.equal(fastRead.trim(), "");
+
+    const fastStopBlock = execFileSync(
+      process.execPath,
+      [binPath, "hook", "claude", "done", "--stdin-json", "--state-dir", cliDir, "--cwd", repoDir, "--socket", socketPath],
+      { input: JSON.stringify({ session_id: "fast-1", last_assistant_message: "All tests pass and build succeeds!" }), encoding: "utf8", env: hookEnv },
+    );
+    const stopParsed = JSON.parse(fastStopBlock);
+    assert.equal(stopParsed.decision, "block");
+
+    const fastStopActive = execFileSync(
+      process.execPath,
+      [binPath, "hook", "claude", "done", "--stdin-json", "--state-dir", cliDir, "--cwd", repoDir, "--socket", socketPath],
+      { input: JSON.stringify({ session_id: "fast-1", stop_hook_active: true, last_assistant_message: "All tests pass!" }), encoding: "utf8", env: hookEnv },
+    );
+    assert.equal(fastStopActive.trim(), "");
+
+    const mcpCpRes = await handleMcpMessage(
+      {
+        jsonrpc: "2.0",
+        id: 77,
+        method: "tools/call",
+        params: {
+          name: "hivra_memory_checkpoint",
+          arguments: { goal: "MCP run verification", run: ["node -e 'process.exit(0)'"], cwd: repoDir },
+        },
+      },
+      { cliDir, homeDir, env: hookEnv },
+    );
+    assert.notEqual(mcpCpRes.result.isError, true);
+    assert.equal(JSON.parse(mcpCpRes.result.content[0].text).ok, true);
+    const guideRes = await handleMcpMessage(
+      { jsonrpc: "2.0", id: 78, method: "tools/call", params: { name: "hivra_guide", arguments: {} } },
+      { cliDir, homeDir, env: hookEnv },
+    );
+    const guideParsed = JSON.parse(guideRes.result.content[0].text);
+    assert.equal(guideParsed.sharedMemory.localEnabled, true);
+
+    const { evaluateSessionAntiDelusion } = await import("../src/local-memory.mjs");
+    fs.writeFileSync(path.join(repoDir, "calc.js"), "export const n = 1000;\n");
+    const bypassAttempt = evaluateSessionAntiDelusion({
+      sessionKey: "bypass-1",
+      cwd: repoDir,
+      event: "done",
+      stdinPayload: { last_assistant_message: "Earlier tests failed on auth. Fixed it — all tests pass and ready to ship!" },
+      localMemoryDir: localMemDir,
+      homeDir,
+    });
+    assert.equal(bypassAttempt.blocking, true);
+
+    let cpOut = "";
+    const cpCode = await runCli(
+      ["checkpoint", "Compound run", "--cwd", repoDir, "--run", "node -e 'const a = 1; console.log(a)'", "--run", "node -e 'console.log(2)'", "--json"],
+      { cliDir, homeDir, stdout: { write: (s) => { cpOut += String(s); } }, stderr: { write: () => {} } },
+    );
+    assert.equal(cpCode, 0);
+    const cpParsed = JSON.parse(cpOut);
+    assert.equal(cpParsed.page.trust, "verified");
+    assert.ok(cpParsed.page.content.includes("(1)") && cpParsed.page.content.includes("(2)"));
+
+    fs.writeFileSync(socketPath, "stale");
+    saveFeatures({ "agent-hooks": true, "agent-mesh": false }, cliDir);
+    const staleMeshRead = execFileSync(
+      process.execPath,
+      [binPath, "hook", "claude", "working", "--stdin-json", "--state-dir", cliDir, "--cwd", repoDir, "--socket", socketPath],
+      { input: JSON.stringify({ session_id: "fast-2", tool_name: "Read" }), encoding: "utf8", env: hookEnv },
+    );
+    assert.equal(staleMeshRead.trim(), "");
+
+    saveFeatures({ "agent-hooks": false }, cliDir);
+    const disabledStop = execFileSync(
+      process.execPath,
+      [binPath, "hook", "claude", "done", "--stdin-json", "--state-dir", cliDir, "--cwd", repoDir, "--socket", socketPath],
+      { input: JSON.stringify({ session_id: "fast-2", last_assistant_message: "All tests pass!" }), encoding: "utf8", env: hookEnv },
+    );
+    assert.equal(disabledStop.trim(), "");
+
+    const { resolveManagedGbrainDir, detectExternalMemorySystems } = await import("../src/local-gbrain.mjs");
+    fs.mkdirSync(path.join(homeDir, ".gbrain"), { recursive: true });
+    fs.writeFileSync(path.join(homeDir, ".gbrain", "config.json"), "{}");
+    const managedDir = resolveManagedGbrainDir({ cliDir, homeDir });
+    assert.equal(managedDir, path.join(cliDir, "gbrain"));
+    assert.ok(detectExternalMemorySystems({ homeDir, cliDir }).some((s) => s.id === "gbrain"));
+
+    const fakeCodexKey = `${path.join(homeDir, ".codex", "hooks.json")}:stop:0:0`;
+    fs.writeFileSync(
+      path.join(homeDir, ".codex", "config.toml"),
+      `model_reasoning = [\n  "fast"\n]\n\n[hooks.state."other"]\ntrusted_hash = "keep"\n\n[hooks.state.${JSON.stringify(fakeCodexKey)}]\ntrusted_hash = "drop"\n`,
+    );
+    uninstallAgentHooks({ homeDir });
+    const cleanedToml = fs.readFileSync(path.join(homeDir, ".codex", "config.toml"), "utf8");
+    assert.equal(cleanedToml.includes("hooks = true"), false);
+    assert.equal(cleanedToml.includes("trusted_hash = \"drop\""), false);
+    assert.equal(cleanedToml.includes("trusted_hash = \"keep\""), true);
+    assert.equal(cleanedToml.includes('"fast"'), true);
+
+    saveFeatures({ "shared-memory": true }, cliDir);
+    installHivraForAgents({ homeDir, includeMcp: false, tier: "observe", cliDir });
+    const observeBlock = await handleMcpMessage(
+      { jsonrpc: "2.0", id: 79, method: "tools/call", params: { name: "hivra_memory_checkpoint", arguments: { goal: "Should block", run: ["echo hi"], cwd: repoDir } } },
+      { cliDir, homeDir, env: hookEnv },
+    );
+    assert.equal(observeBlock.result.isError, true);
+
+    saveFeatures({ "shared-memory": false }, cliDir);
+    const mcpMemDisabled = await handleMcpMessage(
+      { jsonrpc: "2.0", id: 80, method: "tools/call", params: { name: "hivra_memory_brief", arguments: {} } },
+      { cliDir, homeDir, env: hookEnv },
+    );
+    assert.equal(mcpMemDisabled.result.isError, true);
+
+    saveFeatures({ "shared-memory": true }, cliDir);
+    const kp = ensureAgentKeyPair(brainDir);
+    saveBrainConfig(brainDir, { gatewayUrl: "https://hub.example.test", orgId: "o1", principalId: "p1", publicKey: kp.publicKeySpkiBase64url || "test-pub-key" });
+    const { rememberLocalMemory: remLocal } = await import("../src/local-memory.mjs");
+    remLocal({ title: "Cloud Forget Err", slug: "qa/err-test", content: "body", localMemoryDir: localMemDir, homeDir });
+    const errForget = await runMemoryCommand(
+      "forget",
+      ["qa/err-test"],
+      {},
+      {
+        cliDir,
+        brainStateDir: brainDir,
+        localMemoryDir: localMemDir,
+        homeDir,
+        fetchImpl: async () => new Response(JSON.stringify({ error: "db outage" }), { status: 500, headers: { "content-type": "application/json" } }),
+      },
+    );
+    assert.equal(errForget.ok, false);
+  } finally {
+    if (prevSkipTrust === undefined) delete process.env.HIVRA_SKIP_CODEX_TRUST_SYNC;
+    else process.env.HIVRA_SKIP_CODEX_TRUST_SYNC = prevSkipTrust;
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
