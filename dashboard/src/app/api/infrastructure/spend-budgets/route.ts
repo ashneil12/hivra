@@ -41,7 +41,14 @@ export async function GET(request: NextRequest) {
     .eq("user_id", userId)
     .order("updated_at", { ascending: false })
     .limit(100);
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) {
+    logger.warn("infrastructure.spend_budget.list_failed", {
+      source: "infrastructure/spend-budgets",
+      userId,
+      code: error.code,
+    });
+    return NextResponse.json({ error: "Failed to load spend budgets." }, { status: 500 });
+  }
 
   const budgets = (data ?? []).map((row) => ({
     ...row,
@@ -72,7 +79,11 @@ export async function POST(request: NextRequest) {
 
   let body: Record<string, unknown>;
   try {
-    body = JSON.parse(raw.text) as Record<string, unknown>;
+    const parsed = JSON.parse(raw.text);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return NextResponse.json({ error: "Request body must be a JSON object." }, { status: 400 });
+    }
+    body = parsed as Record<string, unknown>;
   } catch {
     return NextResponse.json({ error: "Invalid JSON." }, { status: 400 });
   }
@@ -125,7 +136,14 @@ export async function POST(request: NextRequest) {
     )
     .select("id, scope_type, scope_id, window_period, max_usd, max_tokens, max_wall_seconds, used_usd, used_tokens, used_wall_seconds, halted_at")
     .single();
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) {
+    logger.warn("infrastructure.spend_budget.upsert_failed", {
+      source: "infrastructure/spend-budgets",
+      userId,
+      code: error.code,
+    });
+    return NextResponse.json({ error: "Failed to save spend budget." }, { status: 500 });
+  }
 
   logger.info("infrastructure.spend_budget.upsert", {
     source: "infrastructure/spend-budgets",

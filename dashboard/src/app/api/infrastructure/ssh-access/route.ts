@@ -69,7 +69,11 @@ export async function POST(request: NextRequest) {
 
   let body: { hostNodeId?: unknown; loginUser?: unknown; publicKey?: unknown; ttlHours?: unknown };
   try {
-    body = JSON.parse(raw.text) as typeof body;
+    const parsed = JSON.parse(raw.text);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return NextResponse.json({ error: "Request body must be a JSON object." }, { status: 400 });
+    }
+    body = parsed as typeof body;
   } catch {
     return NextResponse.json({ error: "Invalid JSON." }, { status: 400 });
   }

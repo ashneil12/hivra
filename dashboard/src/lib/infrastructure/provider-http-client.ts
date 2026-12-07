@@ -1,4 +1,5 @@
 import { scryptSync } from "node:crypto";
+import { ssrfSafeFetch } from "@/lib/ssrf-safe-fetch";
 import { checkOutboundUrlSafety } from "@/lib/url-safety";
 
 export type ProviderErrorCode =
@@ -98,7 +99,12 @@ export class ProviderHttpClient {
     this.headers = { ...options.headers };
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.maxAttempts = options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
-    this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
+    this.fetchImpl =
+      options.fetchImpl ??
+      (options.allowPrivateNetwork === true
+        ? globalThis.fetch
+        : ((input, init) =>
+            ssrfSafeFetch(typeof input === "string" ? input : input.toString(), init)));
     this.sleepImpl = options.sleepImpl ?? defaultSleep;
   }
 

@@ -8,6 +8,8 @@ import { hasCliScope, isDirectCliTokenRequest, resolveHubUserId } from "@/lib/in
 import { apiError, apiSuccess } from "@/lib/api-response";
 import { enforceAuthenticatedRouteRateLimit } from "@/lib/authenticated-rate-limit";
 import { isValidUuid, resolveSecretsForHostExecution } from "@/lib/infrastructure/fleet-os";
+import { classifyCommandRisk } from "@/lib/security/command-risk";
+import { supabaseAdmin } from "@/lib/supabase";
 import {
   LanHostCommandCreateSchema,
   getLanHostCommandById,
@@ -98,8 +100,61 @@ export async function POST(
     if ((kind === "job_start" || kind === "job_status" || kind === "job_logs" || kind === "job_kill") && !hasCliScope(resolved, "hosts:jobs")) {
       return noStore(apiError("Token lacks hosts:jobs scope.", 403));
     }
+    if ((kind === "shell" || kind === "job_start") && !hasCliScope(resolved, "computers:exec")) {
+      return noStore(apiError("Token lacks computers:exec scope.", 403));
+    }
 
     let commandPayload = validated.data.command;
+
+    if (resolved?.authMethod === "cli_token" && (kind === "shell" || kind === "job_start")) {
+      let commandForRisk = commandPayload;
+      if (kind === "job_start" && commandPayload.trim().startsWith("{")) {
+        try {
+          const parsedForRisk = JSON.parse(commandPayload) as { command?: unknown };
+          if (typeof parsedForRisk?.command === "string") {
+            commandForRisk = parsedForRisk.command;
+          }
+        } catch {
+          // Leave raw commandPayload for risk classification; JSON validation happens below if needed.
+        }
+      }
+      const risk = classifyCommandRisk(commandForRisk);
+      if (risk.requiresApproval) {
+        if (!supabaseAdmin) {
+          return noStore(apiError("Database not configured.", 503));
+        }
+        const { data: held, error: holdErr } = await supabaseAdmin
+          .from("host_command_approvals")
+          .insert({
+            user_id: userId,
+            host_node_id: id,
+            command: commandForRisk,
+            cwd: validated.data.cwd ?? null,
+            risk_level: risk.level,
+            risk_reasons: risk.reasons,
+            state: "held",
+            mcp_call_id: null,
+            via: "cli_rest",
+          })
+          .select("id, risk_level, state, created_at")
+          .single();
+        if (holdErr || !held) {
+          return noStore(apiError("Failed to hold risky command for approval.", 500));
+        }
+        return noStore(
+          apiSuccess(
+            {
+              status: "held_for_approval",
+              approvalId: held.id,
+              riskLevel: risk.level,
+              requiresConsoleUnlock: risk.requiresConsoleUnlock,
+              reasons: risk.reasons,
+            },
+            202,
+          ),
+        );
+      }
+    }
     if (validated.data.secretsEnv) {
       if (!hasCliScope(resolved, "secrets:write")) {
         return noStore(apiError("Token lacks secrets:write scope.", 403));

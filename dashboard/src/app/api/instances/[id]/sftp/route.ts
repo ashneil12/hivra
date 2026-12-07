@@ -312,8 +312,17 @@ export async function POST(
     }
 
     const { id: instanceId } = await params;
-    const raw = await request.json();
-    const body = SftpSchema.parse(raw);
+    let raw: unknown;
+    try {
+      raw = await request.json();
+    } catch {
+      return apiError("Invalid JSON body.", 400);
+    }
+    const parsedBody = SftpSchema.safeParse(raw);
+    if (!parsedBody.success) {
+      return apiError(parsedBody.error.issues[0]?.message || "Invalid SFTP request payload.", 400);
+    }
+    const body = parsedBody.data;
     
     const normalizedPath = normalizeSftpPath(body.path);
     if (!normalizedPath) {
