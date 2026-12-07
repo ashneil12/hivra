@@ -88,8 +88,15 @@ export function isReservedOrPrivateAddress(host) {
       const v4 = `${h[6] >> 8}.${h[6] & 0xff}.${h[7] >> 8}.${h[7] & 0xff}`;
       if (isReservedIpv4(v4)) return true;
     }
+    if (h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0 && h[4] === 0xffff && h[5] === 0) {
+      const v4 = `${h[6] >> 8}.${h[6] & 0xff}.${h[7] >> 8}.${h[7] & 0xff}`;
+      if (isReservedIpv4(v4)) return true; // IPv4-translated ::ffff:0:0/96
+    }
+    if (h[0] === 0x2002) return true; // 6to4 2002::/16
+    if (h[0] === 0x0100 && h[1] === 0 && h[2] === 0 && h[3] === 0) return true; // discard 100::/64
     if ((h[0] & 0xfe00) === 0xfc00) return true; // ULA fc00::/7
     if ((h[0] & 0xffc0) === 0xfe80) return true; // link-local fe80::/10
+    if ((h[0] & 0xffc0) === 0xfec0) return true; // deprecated site-local fec0::/10
     if ((h[0] & 0xff00) === 0xff00) return true; // multicast ff00::/8
     return false;
   }
@@ -122,11 +129,13 @@ function parseConnectTarget(rawTarget) {
 export function createEgressAllowlistProxy({
   allowedDomains = DEFAULT_AGENT_EGRESS_ALLOWLIST,
   allowedConnectPorts = [443],
+  allowedHttpPorts = [80],
   allowLoopbackForTests = false,
   socketTimeoutMs = 30_000,
   onEvent = null,
 } = {}) {
   const allowedPortSet = new Set(allowedConnectPorts);
+  const allowedHttpPortSet = new Set(allowedHttpPorts);
 
   const checkTarget = (host) => {
     if (!allowLoopbackForTests && isReservedOrPrivateAddress(host)) {
@@ -155,6 +164,10 @@ export function createEgressAllowlistProxy({
           }
         }
       }
+      if (list.length === 0) {
+        callback(new Error(`DNS lookup returned no addresses for ${hostname}`), "", 4);
+        return;
+      }
       if (typeof options === "object" && options && options.all) {
         callback(null, list);
       } else {
@@ -179,9 +192,17 @@ export function createEgressAllowlistProxy({
       return;
     }
 
-    const decision = checkTarget(targetUrl.hostname);
+    const targetPort = targetUrl.port === "" ? 80 : Number(targetUrl.port);
+    const portAllowed =
+      Number.isInteger(targetPort) &&
+      targetPort >= 1 &&
+      targetPort <= 65535 &&
+      (allowLoopbackForTests || allowedHttpPortSet.has(targetPort));
+    const decision = !portAllowed
+      ? { allowed: false, reason: "port_not_allowed" }
+      : checkTarget(targetUrl.hostname);
     if (onEvent) {
-      onEvent({ method: req.method, host: targetUrl.hostname, port: Number(targetUrl.port || 80), ...decision });
+      onEvent({ method: req.method, host: targetUrl.hostname, port: targetPort, ...decision });
     }
     if (!decision.allowed) {
       res.writeHead(403, { "Content-Type": "text/plain" });
@@ -189,13 +210,27 @@ export function createEgressAllowlistProxy({
       return;
     }
 
+    const hopByHop = new Set([
+      "proxy-authorization",
+      "proxy-connection",
+      "connection",
+      "keep-alive",
+      "te",
+      "trailers",
+      "upgrade",
+    ]);
+    const forwardHeaders = { host: targetUrl.host };
+    for (const [k, v] of Object.entries(req.headers || {})) {
+      if (!hopByHop.has(k.toLowerCase())) forwardHeaders[k] = v;
+    }
+
     const upstream = http.request(
       {
         hostname: targetUrl.hostname,
-        port: Number(targetUrl.port || 80),
+        port: targetPort,
         path: `${targetUrl.pathname}${targetUrl.search}`,
         method: req.method,
-        headers: { ...req.headers, host: targetUrl.host },
+        headers: forwardHeaders,
         lookup: safeLookup,
         timeout: socketTimeoutMs,
       },
@@ -227,6 +262,8 @@ export function createEgressAllowlistProxy({
   server.headersTimeout = Math.min(10_000, socketTimeoutMs);
 
   server.on("connect", (req, clientSocket, head) => {
+    let upstream = null;
+    clientSocket.on("error", () => { if (upstream) upstream.destroy(); });
     const parsed = parseConnectTarget(req.url);
     if (!parsed) {
       clientSocket.write("HTTP/1.1 400 Bad Request\r\n\r\n");
@@ -246,7 +283,7 @@ export function createEgressAllowlistProxy({
       return;
     }
 
-    const upstream = net.connect({ host, port, lookup: safeLookup }, () => {
+    upstream = net.connect({ host, port, lookup: safeLookup }, () => {
       if (clientSocket.destroyed) {
         upstream.destroy();
         return;
@@ -267,7 +304,6 @@ export function createEgressAllowlistProxy({
     });
     upstream.on("error", () => clientSocket.destroy());
     upstream.on("close", () => clientSocket.destroy());
-    clientSocket.on("error", () => upstream.destroy());
     clientSocket.on("close", () => upstream.destroy());
   });
 

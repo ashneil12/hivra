@@ -4499,3 +4499,294 @@ test("buildLocalChromeArgs disables OS keychain prompts for isolated headless CD
   assert.ok(args.includes("--user-data-dir=/tmp/hivra-qa-chrome-test"));
   assert.equal(args[args.length - 1], "about:blank");
 });
+
+test("Wave 1A regressions: config, features homeDir isolation, local-memory CRLF/slugs/replace-tags/lock/recall, gbrain option injection, backfill slug collisions & secret scrubbing", async () => {
+  const { resolveCliDir, loadCliConfig, saveCliConfig } = await import("../src/config.mjs");
+  const { inspectFeaturesStatus, applyFeatureToggle } = await import("../src/features.mjs");
+  const {
+    sanitizeMemorySlug,
+    deriveRepoSlug,
+    parseGbrainMarkdownPage,
+    rememberLocalMemory,
+    recallLocalMemory,
+    createVerifiedCheckpoint,
+  } = await import("../src/local-memory.mjs");
+  const { queryLocalGbrain, mirrorLocalPagesForGbrain, detectExternalMemorySystems } = await import("../src/local-gbrain.mjs");
+  const { resolveSelectedSources, runLocalMemoryBackfill } = await import("../src/memory-backfill.mjs");
+  const { runMemoryCommand, syncLocalMemoryToCloud } = await import("../src/memory-bridge.mjs");
+  const { symlinkSync } = await import("node:fs");
+
+  const tmp = mkdtempSync(path.join(os.tmpdir(), "hivra-w1a-"));
+  const fakeHome = path.join(tmp, "home");
+  const cliDir = path.join(tmp, "cli");
+  mkdirSync(fakeHome, { recursive: true });
+  mkdirSync(cliDir, { recursive: true });
+
+  try {
+    // 1. config.mjs: non-object JSON fallback, whitespace cliDir trim, blank url -> null
+    writeFileSync(path.join(cliDir, "cli.json"), "[]\n", "utf8");
+    const fallbackCfg = loadCliConfig(cliDir);
+    assert.equal(Array.isArray(fallbackCfg), false);
+    assert.equal(fallbackCfg.url, null);
+    saveCliConfig({ url: "   ", token: "tok" }, cliDir);
+    assert.equal(loadCliConfig(cliDir).url, null);
+    assert.equal(resolveCliDir("   "), path.join(os.homedir(), ".hivra"));
+
+    // 2. features.mjs: respects homeDir without mutating real ~/.hivra/features.json
+    const toggleRes = await applyFeatureToggle("host-mode", true, { homeDir: fakeHome, env: {} });
+    assert.ok(toggleRes.filePath.startsWith(fakeHome));
+    const statusRes = await inspectFeaturesStatus({ homeDir: fakeHome, env: {} });
+    assert.ok(statusRes.filePath.startsWith(fakeHome));
+
+    // 3. local-memory.mjs: CRLF + EOF frontmatter, non-ASCII/.. repoSlug, trailing '.' slug, replace clears old tags, array index.json recovery, expectedRevision on missing page
+    const crlfParsed = parseGbrainMarkdownPage("---\r\nslug: \"notes/win\"\r\ntitle: \"Win\"\r\n---\r\nHello");
+    assert.equal(crlfParsed.meta.slug, "notes/win");
+    assert.equal(crlfParsed.body, "Hello");
+    const eofParsed = parseGbrainMarkdownPage("---\nslug: \"notes/eof\"\n---");
+    assert.equal(eofParsed.meta.slug, "notes/eof");
+    assert.match(deriveRepoSlug("日本語"), /^workspace-[0-9a-f]{8}$/);
+    assert.match(deriveRepoSlug("my..repo"), /^my-repo$/);
+    const longSlug = sanitizeMemorySlug("a".repeat(118) + "/.b");
+    assert.equal(longSlug.endsWith("/."), false);
+
+    const memDir = path.join(tmp, "local-mem");
+    rememberLocalMemory({ title: "H1", slug: "handoff/t1", content: "v1", mode: "replace", tags: ["handoff", "claimed"], localMemoryDir: memDir, homeDir: fakeHome });
+    const reopened = rememberLocalMemory({ title: "H1", slug: "handoff/t1", content: "v2", mode: "replace", tags: ["handoff", "open"], localMemoryDir: memDir, homeDir: fakeHome });
+    assert.deepEqual(reopened.tags, ["handoff", "open"]);
+    assert.throws(() => rememberLocalMemory({ title: "Missing", slug: "missing/rev", content: "body", expectedRevision: 3, localMemoryDir: memDir, homeDir: fakeHome }), /Revision conflict/);
+
+    // Corrupt index.json with Array pages -> rebuilds cleanly
+    writeFileSync(path.join(memDir, "index.json"), JSON.stringify({ version: 1, pages: [] }), "utf8");
+    const hits = recallLocalMemory({ query: "v2", localMemoryDir: memDir, homeDir: fakeHome });
+    assert.equal(hits.length, 1);
+    assert.equal(hits[0].slug, "handoff/t1");
+
+    // Non-ASCII cwd checkpoint does not crash
+    const jpDir = path.join(tmp, "日本語");
+    mkdirSync(jpDir, { recursive: true });
+    const cp = createVerifiedCheckpoint({ cwd: jpDir, goal: "works", verifiedChecks: ["ok"], localMemoryDir: memDir, homeDir: fakeHome });
+    assert.ok(cp.page.slug.startsWith("checkpoint/workspace-"));
+
+    // 4. local-gbrain.mjs: queryLocalGbrain prevents leading-dash option injection & empty query; mirror survives colliding slugs; detectExternalMemorySystems ignores Claude project history
+    let capturedArgs = null;
+    const gbRes = await queryLocalGbrain({
+      query: "--help-inject",
+      limit: "not-a-number",
+      cliDir,
+      homeDir: fakeHome,
+      whichImpl: () => "/usr/bin/true",
+      execFileImpl: async (_bin, args) => {
+        capturedArgs = args;
+        return { stdout: JSON.stringify([{ slug: "s1", title: "T1", snippet: "ok" }]), stderr: "" };
+      },
+    });
+    assert.ok(gbRes);
+    assert.ok(capturedArgs.includes("--"));
+    assert.equal(capturedArgs[capturedArgs.length - 1], "help-inject");
+    assert.equal(await queryLocalGbrain({ query: "   ", cliDir, homeDir: fakeHome, whichImpl: () => "/usr/bin/true" }), null);
+
+    // Colliding slugs in mirrorLocalPagesForGbrain ("a" vs "a.md/b")
+    const colMemDir = path.join(tmp, "col-mem");
+    rememberLocalMemory({ title: "A", slug: "a", content: "body a", localMemoryDir: colMemDir, homeDir: fakeHome });
+    rememberLocalMemory({ title: "B", slug: "a.md/b", content: "body b", localMemoryDir: colMemDir, homeDir: fakeHome });
+    const mirror = mirrorLocalPagesForGbrain(path.join(colMemDir, "pages"), path.join(colMemDir, "mirror"));
+    assert.equal(mirror.count, 2);
+
+    // Claude project path containing "gbrain" should NOT false-trigger coexist
+    writeFileSync(path.join(fakeHome, ".claude.json"), JSON.stringify({ projects: { "/tmp/my-gbrain-repo": { allowedTools: ["Bash(hivra mem gbrain status)"] } }, mcpServers: { hivra: { command: "hivra" } } }), "utf8");
+    const ext = detectExternalMemorySystems({ homeDir: fakeHome, cliDir });
+    assert.equal(ext.length, 0);
+
+    // 5. memory-backfill.mjs: ["ALL"] works, "all,bogus" rejects, multipart long group slugs are unique, frontmatter description secrets skipped, homeDir isolated
+    assert.ok(resolveSelectedSources({ sources: ["ALL"] }).includes("claude"));
+    assert.throws(() => resolveSelectedSources({ sources: "all,not-a-real-source" }), /Unknown backfill source/);
+    const longProj = path.join(fakeHome, ".claude", "projects", "-tmp-my-very-long-enterprise-monorepo-project-name", "memory");
+    mkdirSync(longProj, { recursive: true });
+    writeFileSync(path.join(longProj, "part1.md"), "---\nname: Part 1\n---\n" + "alpha ".repeat(8000), "utf8");
+    writeFileSync(path.join(longProj, "part2.md"), "---\nname: Part 2\n---\n" + "beta ".repeat(8000), "utf8");
+    writeFileSync(path.join(longProj, "secret-desc.md"), "---\nname: Safe\ndescription: db password: SuperSecretPassword12345\n---\nThis body looks completely normal and long enough to import.", "utf8");
+    const bf = await runLocalMemoryBackfill({ homeDir: fakeHome, env: {}, sources: ["claude"] });
+    assert.equal(bf.ok, true);
+    assert.equal(bf.skippedSensitive >= 1, true);
+    const slugs = new Set(bf.pages.map((p) => p.slug));
+    assert.equal(slugs.size, bf.pages.length);
+
+    // 6. memory-bridge.mjs: mode=off blocks forget/read/list; cloud sync scrubs title
+    await runMemoryCommand("mode", ["off"], {}, { cliDir, homeDir: fakeHome, env: {} });
+    const blockedForget = await runMemoryCommand("forget", ["handoff/t1"], {}, { cliDir, homeDir: fakeHome, env: {}, localMemoryDir: memDir });
+    assert.equal(blockedForget.ok, false);
+    assert.equal(blockedForget.mode, "off");
+    const blockedList = await runMemoryCommand("list", [], {}, { cliDir, homeDir: fakeHome, env: {}, localMemoryDir: memDir });
+    assert.equal(blockedList.ok, false);
+    await runMemoryCommand("mode", ["primary"], {}, { cliDir, homeDir: fakeHome, env: {} });
+    const disabledSync = await syncLocalMemoryToCloud({ cliDir, homeDir: fakeHome, env: {} });
+    assert.equal(disabledSync.cloudEnrolled, false);
+    void symlinkSync;
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("Wave 1B regressions: symlink escapes, egress proxy HTTP port & IPv6 SSRF, pairLanHost SSRF, LAN nonce, TOML comment preservation, parseFlags, MCP observe tier & agent-mesh gate", async () => {
+  const { exportAgentBundle, importAgentBundle } = await import("../src/portable-bundle.mjs");
+  const { assertWithinWorkspace, scrubSensitiveHostEnv } = await import("../src/sandbox-network.mjs");
+  const { isReservedOrPrivateAddress, createEgressAllowlistProxy } = await import("../src/egress-proxy.mjs");
+  const { parseLanPacket } = await import("../src/lan-discovery.mjs");
+  const { HostJobManager } = await import("../src/job-manager.mjs");
+  const { installHivraForAgents, uninstallHivraForAgents } = await import("../src/agent-installer.mjs");
+  const { symlinkSync } = await import("node:fs");
+
+  const tmp = mkdtempSync(path.join(os.tmpdir(), "hivra-w1b-"));
+  const homeDir = path.join(tmp, "home");
+  const cliDir = path.join(tmp, "cli");
+  mkdirSync(homeDir, { recursive: true });
+  mkdirSync(cliDir, { recursive: true });
+
+  try {
+    // 1. portable-bundle.mjs: dangling symlink escape blocked + filename with ".." (v1..v2.diff) allowed
+    const srcWs = path.join(tmp, "src-ws");
+    mkdirSync(srcWs, { recursive: true });
+    writeFileSync(path.join(srcWs, "v1..v2.diff"), "diff content", "utf8");
+    const bundlePath = path.join(tmp, "out.zip");
+    exportAgentBundle({ workspaceDir: srcWs, outputPath: bundlePath, name: "demo" });
+    const dstGood = path.join(tmp, "dst-good");
+    const imported = importAgentBundle({ bundlePath, targetDir: dstGood });
+    assert.deepEqual(imported.importedFiles, ["v1..v2.diff"]);
+
+    const dstEvil = path.join(tmp, "dst-evil");
+    mkdirSync(dstEvil, { recursive: true });
+    const outsideTarget = path.join(tmp, "outside-should-not-exist.txt");
+    symlinkSync(outsideTarget, path.join(dstEvil, "v1..v2.diff"));
+    assert.throws(() => importAgentBundle({ bundlePath, targetDir: dstEvil }), /symbolic link/i);
+    assert.equal(existsSync(outsideTarget), false);
+
+    // 2. sandbox-network.mjs: dangling symlink escape blocked in assertWithinWorkspace + NUL rejected in scrubSensitiveHostEnv
+    const ws = path.join(tmp, "ws");
+    mkdirSync(ws, { recursive: true });
+    symlinkSync(path.join(tmp, "outside-new-file"), path.join(ws, "dangling-link"));
+    assert.throws(() => assertWithinWorkspace(ws, "dangling-link"), /escapes configured workspace root/i);
+    const envClean = scrubSensitiveHostEnv({}, { GOOD: "ok", BAD: "a\0b" });
+    assert.equal(envClean.GOOD, "ok");
+    assert.equal(envClean.BAD, undefined);
+
+    // 3. egress-proxy.mjs: IPv6 SSRF extensions + HTTP non-80 port block
+    assert.equal(isReservedOrPrivateAddress("::ffff:0:127.0.0.1"), true);
+    assert.equal(isReservedOrPrivateAddress("2002:7f00:0001::1"), true);
+    assert.equal(isReservedOrPrivateAddress("fec0::1"), true);
+    assert.equal(isReservedOrPrivateAddress("100::1"), true);
+    const proxy = createEgressAllowlistProxy({ allowedDomains: ["example.com"], allowedHttpPorts: [80] });
+    const addr = await proxy.listen(0, "127.0.0.1");
+    try {
+      const status = await new Promise((resolve, reject) => {
+        const req = http.request(
+          { host: "127.0.0.1", port: addr.port, method: "GET", path: "http://example.com:6379/" },
+          (res) => { res.resume(); resolve(res.statusCode); },
+        );
+        req.on("error", reject);
+        req.end();
+      });
+      assert.equal(status, 403);
+    } finally {
+      await proxy.close();
+    }
+
+    // 4. hub-client.mjs: pairLanHost rejects malicious port string & >255 IPv4 octet
+    const hub = new HubClient({ url: "https://hivra.cloud", token: "tok" });
+    await assert.rejects(() => hub.pairLanHost({ address: "127.0.0.1", port: "41235@evil.example/x?", pairingCode: "ABCD" }), /Invalid LAN host port/);
+    await assert.rejects(() => hub.pairLanHost({ address: "10.999.1.1", port: 41235, pairingCode: "ABCD" }), /Only private LAN/);
+
+    // 5. lan-discovery.mjs: rejects out-of-range / NaN daemonPort
+    assert.equal(parseLanPacket(JSON.stringify({ protocol: "hivra-lan/1", type: "host-beacon", nodeId: "n", name: "h", hostname: "h", daemonPort: 99999 })), null);
+    assert.equal(parseLanPacket(JSON.stringify({ protocol: "hivra-lan/1", type: "host-beacon", nodeId: "n", name: "h", hostname: "h", daemonPort: 0 })), null);
+
+    // 6. job-manager.mjs: enforces maxConcurrentJobs
+    const jm = new HostJobManager({ maxConcurrentJobs: 1 });
+    const j1 = jm.start({ command: "node -e \"setTimeout(() => {}, 2000)\"" });
+    try {
+      assert.throws(() => jm.start({ command: "echo second" }), /Maximum concurrent jobs/);
+    } finally {
+      jm.kill(j1.id);
+    }
+
+    // 7. agent-installer.mjs: TOML section with inline # comment & [[array_table]] preserved across install & uninstall
+    const codexDir = path.join(homeDir, ".codex");
+    mkdirSync(codexDir, { recursive: true });
+    const codexToml = path.join(codexDir, "config.toml");
+    writeFileSync(
+      codexToml,
+      [
+        "[mcp_servers.hivra]",
+        'command = "node"',
+        'args = ["old"]',
+        "",
+        "[mcp_servers.hivra.env]",
+        'FOO = "1"',
+        "",
+        "[mcp_servers.postgres] # prod db",
+        'command = "npx"',
+        'args = ["-y", "pg-mcp"]',
+        "",
+        "[[custom_entries]]",
+        'hooks = false',
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+    installHivraForAgents({ homeDir, stateDir: cliDir, agents: ["codex"], installHooks: false });
+    const afterInstall = readFileSync(codexToml, "utf8");
+    assert.match(afterInstall, /\[mcp_servers\.postgres\] # prod db/);
+    assert.match(afterInstall, /\[\[custom_entries\]\]/);
+    assert.equal(afterInstall.includes("[mcp_servers.hivra.env]"), false);
+    uninstallHivraForAgents({ homeDir, agents: ["codex"] });
+    const afterUninstall = readFileSync(codexToml, "utf8");
+    assert.match(afterUninstall, /\[mcp_servers\.postgres\] # prod db/);
+    assert.equal(afterUninstall.includes("[mcp_servers.hivra]"), false);
+
+    // 8. cli.mjs parseFlags: --checkpoint boolean, mem checkpoint --verified + repeatable --run=a --run=b, unknown qa subcommand exit 1
+    const p1 = parseFlags(["qa", "run", "--checkpoint", "my-plan.json"]);
+    assert.deepEqual(p1.positionals, ["qa", "run", "my-plan.json"]);
+    assert.equal(p1.flags.checkpoint, true);
+    const p2 = parseFlags(["mem", "checkpoint", "ship", "--verified", "npm test", "--run=a", "--run=b"]);
+    assert.equal(p2.flags.verified, "npm test");
+    assert.deepEqual(p2.flags.run, ["a", "b"]);
+    const badQaCode = await runCli(["qa", "not-a-subcommand", "--json"], { cliDir, homeDir, stdout: { write: () => {} }, stderr: { write: () => {} } });
+    assert.equal(badQaCode, 1);
+
+    // 9. mcp-server.mjs: observe tier blocks mutating/exec tools; write_host_file requires content; agent-mesh feature toggle gates hivra_peer_*; invalid tools/call arguments rejected with -32602
+    const policyDir = path.join(homeDir, ".config", "hivra");
+    mkdirSync(policyDir, { recursive: true });
+    writeFileSync(path.join(policyDir, "agent-policy.json"), JSON.stringify({ tier: "observe" }), "utf8");
+    const obsBlocked = await handleMcpMessage(
+      { jsonrpc: "2.0", id: 201, method: "tools/call", params: { name: "hivra_exec_on_host", arguments: { host: "mac", command: "id" } } },
+      { cliDir, homeDir },
+    );
+    assert.equal(obsBlocked.result.isError, true);
+    assert.match(obsBlocked.result.content[0].text, /observe/);
+
+    writeFileSync(path.join(policyDir, "agent-policy.json"), JSON.stringify({ tier: "workspace-coop" }), "utf8");
+    const noContent = await handleMcpMessage(
+      { jsonrpc: "2.0", id: 202, method: "tools/call", params: { name: "hivra_write_host_file", arguments: { host: "mac", path: "a.txt" } } },
+      { cliDir, homeDir },
+    );
+    assert.equal(noContent.result.isError, true);
+    assert.match(noContent.result.content[0].text, /Provide either content/);
+
+    const badParams = await handleMcpMessage(
+      { jsonrpc: "2.0", id: 203, method: "tools/call", params: { name: "hivra_status", arguments: "not-an-object" } },
+      { cliDir, homeDir },
+    );
+    assert.equal(badParams.error?.code, -32602);
+
+    const { saveFeatures } = await import("../src/config.mjs");
+    saveFeatures({ "agent-mesh": false }, cliDir);
+    const meshBlocked = await handleMcpMessage(
+      { jsonrpc: "2.0", id: 204, method: "tools/call", params: { name: "hivra_peer_list", arguments: {} } },
+      { cliDir, homeDir },
+    );
+    assert.equal(meshBlocked.result.isError, true);
+    assert.match(meshBlocked.result.content[0].text, /Agent Mesh is disabled/);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+

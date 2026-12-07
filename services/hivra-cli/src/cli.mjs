@@ -208,6 +208,7 @@ const BOOLEAN_FLAGS = new Set([
   "prefer-postgres",
   "allow-docker",
   "refresh-cache-only",
+  "checkpoint",
 ]);
 const REPEATABLE_STRING_FLAGS = new Set(["verified", "run", "constraint", "constraints", "next"]);
 
@@ -255,16 +256,24 @@ export function parseFlags(argv) {
     if (token.startsWith("--")) {
       const body = token.slice(2);
       const eqIdx = body.indexOf("=");
+      const isMemNonCheckpoint = positionals[0] === "mem" && positionals[1] !== "checkpoint";
       if (eqIdx !== -1) {
         const key = body.slice(0, eqIdx);
-        flags[key] = body.slice(eqIdx + 1);
+        const val = body.slice(eqIdx + 1);
+        if (REPEATABLE_STRING_FLAGS.has(key) && !isMemNonCheckpoint) {
+          if (Array.isArray(flags[key])) flags[key].push(val);
+          else if (typeof flags[key] === "string") flags[key] = [flags[key], val];
+          else flags[key] = val;
+        } else {
+          flags[key] = val;
+        }
       } else {
         const key = body;
         const next = argv[i + 1];
-        const isContextualBoolean = key === "verified" && positionals[0] === "mem";
+        const isContextualBoolean = key === "verified" && isMemNonCheckpoint;
         if (BOOLEAN_FLAGS.has(key) || isContextualBoolean || next === undefined || next.startsWith("--")) {
           flags[key] = true;
-        } else if (REPEATABLE_STRING_FLAGS.has(key) && positionals[0] !== "mem") {
+        } else if (REPEATABLE_STRING_FLAGS.has(key) && !isMemNonCheckpoint) {
           if (Array.isArray(flags[key])) flags[key].push(next);
           else if (typeof flags[key] === "string") flags[key] = [flags[key], next];
           else flags[key] = next;
@@ -396,6 +405,10 @@ export async function runCli(
   const cmd = positionals[0];
   const sub = positionals[1];
 
+  if (argv.length > 0 && SESSION_PASSTHROUGH_COMMANDS.has(argv[0])) {
+    return runSessionCliPassthrough(argv, { homeDir, stderr });
+  }
+
   if (cmd === "version" || flags.version) {
     emit({ version: CLI_VERSION, node: process.version }, { json, stdout, lines: [`hivra v${CLI_VERSION}`] });
     return 0;
@@ -404,10 +417,6 @@ export async function runCli(
   if (!cmd || cmd === "help" || flags.help) {
     stdout.write(`${helpText()}\n`);
     return 0;
-  }
-
-  if (SESSION_PASSTHROUGH_COMMANDS.has(cmd)) {
-    return runSessionCliPassthrough(argv, { homeDir, stderr });
   }
 
   if (cmd === "features") {
@@ -686,7 +695,7 @@ export async function runCli(
         `Mesh   : ${mesh.socketPath} (${mesh.started ? "started" : "ready"})${autostart?.ok ? ` · boot autostart (${autostart.kind})` : ""}`,
       ],
     });
-    return 0;
+    return summary.ok ? 0 : 1;
   }
 
   if (cmd === "checkpoint") {
@@ -1396,7 +1405,7 @@ export async function runCli(
       let enrollment = null;
       if (cfg?.token && cfg?.url) {
         try {
-          const hub = new HubClient({ baseUrl: cfg.url, token: cfg.token, fetchImpl });
+          const hub = new HubClient({ url: cfg.url, token: cfg.token, cliDir: stateDir, fetchImpl });
           enrollment = await hub.autoEnrollSharedMemory({
             label: label || `${agentArg} (via Hivra invite)`,
             clientKind: "custom_app",
@@ -1999,7 +2008,7 @@ export async function runCli(
       let enrollment = null;
       if (cfg?.token && cfg?.url) {
         try {
-          const hub = new HubClient({ baseUrl: cfg.url, token: cfg.token, fetchImpl });
+          const hub = new HubClient({ url: cfg.url, token: cfg.token, cliDir: stateDir, fetchImpl });
           enrollment = await hub.autoEnrollSharedMemory({
             label: label || `${agentArg} (via Hivra invite)`,
             clientKind: "custom_app",
@@ -2201,7 +2210,7 @@ export async function runCli(
       if (flags["no-screen"]) childArgs.push("--no-screen");
       if (flags["no-auto-claim"]) childArgs.push("--no-auto-claim");
       if (flags.lan === "false") childArgs.push("--lan=false");
-      for (const key of ["name", "discovery-port", "daemon-port", "hub", "claim-token", "isolation", "subnet", "egress", "workspace"]) {
+      for (const key of ["name", "discovery-port", "daemon-port", "hub", "isolation", "subnet", "egress", "workspace"]) {
         if (typeof flags[key] === "string" && flags[key]) {
           childArgs.push(`--${key}`, flags[key]);
         }
@@ -2216,10 +2225,12 @@ export async function runCli(
           ...process.env,
           HIVRA_HOST_BG_CHILD: "1",
           HIVRA_HOST_READY_FILE: readyFile,
+          ...(typeof flags["claim-token"] === "string" && flags["claim-token"] ? { HIVRA_CLAIM_TOKEN: flags["claim-token"] } : {}),
           ...(homeDir ? { HOME: homeDir } : {}),
           ...(stateDir ? { HIVRA_CLI_DIR: stateDir } : {}),
         },
       });
+      child.once("error", () => { childExitedCode = 1; });
       child.once("exit", (code) => {
         childExitedCode = typeof code === "number" ? code : 1;
       });
@@ -2228,17 +2239,20 @@ export async function runCli(
 
       let readyPayload = null;
       const deadline = Date.now() + 25_000;
-      while (Date.now() < deadline) {
-        if (fs.existsSync(readyFile)) {
-          readyPayload = JSON.parse(fs.readFileSync(readyFile, "utf8"));
-          break;
+      try {
+        while (Date.now() < deadline) {
+          if (fs.existsSync(readyFile)) {
+            readyPayload = JSON.parse(fs.readFileSync(readyFile, "utf8"));
+            break;
+          }
+          if (childExitedCode !== null) {
+            break;
+          }
+          await new Promise((r) => setTimeout(r, 80));
         }
-        if (childExitedCode !== null) {
-          break;
-        }
-        await new Promise((r) => setTimeout(r, 80));
+      } finally {
+        fs.rmSync(readyFile, { force: true });
       }
-      fs.rmSync(readyFile, { force: true });
       if (!readyPayload) {
         if (childExitedCode === null && child.pid) {
           try {
@@ -2424,7 +2438,7 @@ export async function runCli(
           daemonStopped = true;
           fs.rmSync(status.pidFile, { force: true });
         } catch (err) {
-          if (err instanceof Error && err.message.startsWith("Timed out")) {
+          if (err?.code !== "ESRCH") {
             throw err;
           }
         }
@@ -3231,14 +3245,22 @@ export async function runCli(
 
   if (cmd === "egress-proxy") {
     const port = flags.port !== undefined ? Number(flags.port) : 8118;
+    if (!Number.isInteger(port) || port < 0 || port > 65535) {
+      throw new Error(`Invalid --port "${flags.port}" (expected integer 0..65535).`);
+    }
     const allowedDomains =
       typeof flags.allow === "string" && flags.allow.trim()
         ? flags.allow.split(",").map((s) => s.trim()).filter(Boolean)
         : DEFAULT_AGENT_EGRESS_ALLOWLIST;
-    const allowedConnectPorts =
-      typeof flags["connect-ports"] === "string" && flags["connect-ports"].trim()
-        ? flags["connect-ports"].split(",").map((s) => Number(s.trim())).filter((n) => Number.isInteger(n) && n >= 1 && n <= 65535)
-        : [443];
+    let allowedConnectPorts = [443];
+    if (typeof flags["connect-ports"] === "string" && flags["connect-ports"].trim()) {
+      const rawPorts = flags["connect-ports"].split(",").map((s) => s.trim()).filter(Boolean);
+      const parsedPorts = rawPorts.map((s) => Number(s));
+      if (parsedPorts.length === 0 || parsedPorts.some((n) => !Number.isInteger(n) || n < 1 || n > 65535)) {
+        throw new Error(`Invalid --connect-ports "${flags["connect-ports"]}" (expected CSV of integers 1..65535).`);
+      }
+      allowedConnectPorts = parsedPorts;
+    }
     const proxy = createEgressAllowlistProxy({
       allowedDomains,
       allowedConnectPorts,
@@ -3487,8 +3509,9 @@ export async function runCli(
         });
         return 0;
       }
-      emit({ ok: true, usage: "hivra qa cookies <list|import|clear>" }, { json, stdout });
-      return 0;
+      const isHelp = cAction === "help";
+      emit({ ok: isHelp, ...(isHelp ? {} : { error: `Unknown qa cookies action: ${cAction}` }), usage: "hivra qa cookies <list|import|clear>" }, { json, stdout });
+      return isHelp ? 0 : 1;
     }
 
     if (qaAction === "verify") {
@@ -3533,11 +3556,12 @@ export async function runCli(
       });
       return verdict.valid && verdict.passed ? 0 : 1;
     }
+    const isQaHelp = qaAction === "help";
     emit(
-      { ok: true, usage: "hivra qa <init|run|verify|cookies> [plan.json|receipt.json] [--env local|cloud_computer|ephemeral_vm] [--out receipt.json] [--hmac-env VAR]" },
+      { ok: isQaHelp, ...(isQaHelp ? {} : { error: `Unknown qa action: ${qaAction}` }), usage: "hivra qa <init|run|verify|cookies> [plan.json|receipt.json] [--env local|cloud_computer|ephemeral_vm] [--out receipt.json] [--hmac-env VAR]" },
       { json, stdout, lines: ["Usage: hivra qa <init|run|verify|cookies> [plan.json|receipt.json] [--env local|cloud_computer|ephemeral_vm] [--out receipt.json] [--hmac-env VAR]"] },
     );
-    return 0;
+    return isQaHelp ? 0 : 1;
   }
 
   if (cmd === "browser") {
@@ -3593,11 +3617,12 @@ export async function runCli(
         return 1;
       }
     }
+    const isBrowserHelp = bAction === "help";
     emit(
-      { ok: true, usage: "hivra browser <status|goto|screenshot> [url] [--out shot.png] [--cookie-profile <name>] [--sidecar-url URL]" },
+      { ok: isBrowserHelp, ...(isBrowserHelp ? {} : { error: `Unknown browser action: ${bAction}` }), usage: "hivra browser <status|goto|screenshot> [url] [--out shot.png] [--cookie-profile <name>] [--sidecar-url URL]" },
       { json, stdout, lines: ["Usage: hivra browser <status|goto|screenshot> [url] [--out shot.png] [--cookie-profile <name>] [--sidecar-url URL]"] },
     );
-    return 0;
+    return isBrowserHelp ? 0 : 1;
   }
 
   if (cmd === "cua") {
@@ -3731,23 +3756,24 @@ export async function runCli(
   }
 
   if (cmd === "mcp") {
-    startMcpStdio({ cliDir: stateDir, fetchImpl });
+    startMcpStdio({ cliDir: stateDir, homeDir, fetchImpl });
     return 0;
   }
 
   if (cmd === "mcp-config") {
     const clientName = typeof flags.client === "string" ? flags.client : "t3-code";
     const entry = defaultMcpServerEntry({ stateDir });
+    const escToml = (s) => String(s).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
     const snippet =
       clientName === "codex"
-        ? `[mcp_servers.hivra]\ncommand = "${entry.command}"\nargs = [${entry.args.map((a) => `"${a}"`).join(", ")}]\n`
+        ? `[mcp_servers.hivra]\ncommand = "${escToml(entry.command)}"\nargs = [${entry.args.map((a) => `"${escToml(a)}"`).join(", ")}]\n`
         : `${JSON.stringify({ mcpServers: { hivra: entry } }, null, 2)}\n`;
     stdout.write(snippet);
     return 0;
   }
 
   const knownCommands = [
-    "login", "setup", "features", "cli", "mesh", "mem", "checkpoint", "peer", "move", "cua",
+    "login", "setup", "features", "cli", "mesh", "mem", "checkpoint", "peer", "move", "cua", "qa", "browser",
     "uninstall", "guide", "doctor", "status", "version", "agents", "host",
     "hosts", "computers", "exec", "files", "jobs", "instances", "services",
     "sync", "tailnet", "previews", "models", "secrets", "fleet", "auth", "qa", "browser", "mcp", "help",

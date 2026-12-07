@@ -129,10 +129,22 @@ function readJsonBody(req, maxBytes = 16_384) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let total = 0;
+    let settled = false;
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
+    const succeed = (val) => {
+      if (settled) return;
+      settled = true;
+      resolve(val);
+    };
     req.on("data", (chunk) => {
+      if (settled) return;
       total += chunk.length;
       if (total > maxBytes) {
-        reject(new Error("Payload too large"));
+        fail(new Error("Payload too large"));
         req.destroy();
         return;
       }
@@ -140,12 +152,16 @@ function readJsonBody(req, maxBytes = 16_384) {
     });
     req.on("end", () => {
       try {
-        resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+        succeed(JSON.parse(Buffer.concat(chunks).toString("utf8")));
       } catch {
-        reject(new Error("Invalid JSON"));
+        fail(new Error("Invalid JSON"));
       }
     });
-    req.on("error", reject);
+    req.on("aborted", () => fail(new Error("Request aborted")));
+    req.on("close", () => {
+      if (!req.complete) fail(new Error("Connection closed before request completed"));
+    });
+    req.on("error", fail);
   });
 }
 
@@ -299,8 +315,11 @@ export async function startHostDaemon({
     if (localCeilings.agentIsolationMode === "docker-subnet") {
       merged.agentIsolationMode = "docker-subnet";
     }
-    if (localCeilings.agentEgressPolicy === "offline") {
-      merged.agentEgressPolicy = "offline";
+    const egressRank = { "lan-allowed": 0, "internet-no-lan": 1, offline: 2 };
+    const ceilingRank = egressRank[localCeilings.agentEgressPolicy] ?? 1;
+    const candidateRank = egressRank[merged.agentEgressPolicy] ?? -1;
+    if (candidateRank < ceilingRank) {
+      merged.agentEgressPolicy = localCeilings.agentEgressPolicy;
     }
     if (localCeilings.workspaceRoot) {
       const candidateRoot = typeof merged.workspaceRoot === "string" ? merged.workspaceRoot.trim() : "";
@@ -397,6 +416,7 @@ export async function startHostDaemon({
           daemonPort: actualDaemonPort,
           capabilities,
         }),
+        signal: AbortSignal.timeout(10_000),
       });
       return { sent: response.ok, status: response.status };
     } catch {
@@ -780,8 +800,13 @@ export async function startHostDaemon({
       const resolvedPath = assertWithinWorkspace(wsRoot || "", requestedPath);
       mkdirSync(path.dirname(resolvedPath), { recursive: true });
       const tmpTarget = `${resolvedPath}.hivra-tmp-${randomUUID()}`;
-      writeFileSync(tmpTarget, buf);
-      renameSync(tmpTarget, resolvedPath);
+      try {
+        writeFileSync(tmpTarget, buf);
+        renameSync(tmpTarget, resolvedPath);
+      } catch (writeErr) {
+        try { rmSync(tmpTarget, { force: true }); } catch {}
+        throw writeErr;
+      }
       const sha256 = createHash("sha256").update(buf).digest("hex");
       return {
         status: "completed",
@@ -1218,7 +1243,7 @@ export async function startHostDaemon({
             stdout: "",
             stderr: "",
             resultJson: {
-              screenCaptureAvailable: true,
+              screenCaptureAvailable: Boolean(hostSettings.allowScreenStream),
               lanAddresses: listLanIpv4Addresses(),
             },
           };
@@ -1341,9 +1366,6 @@ export async function startHostDaemon({
       const claimToken = typeof body?.claimToken === "string" ? body.claimToken.trim() : "";
       const heartbeatToken = typeof body?.heartbeatToken === "string" ? body.heartbeatToken.trim() : "";
 
-      // Rotate pairing code immediately so each code is single-use.
-      pairingCode = generatePairingCode();
-
       let claimedHost = null;
       if (rawHubUrl && claimToken) {
         const staticEndpoint = Object.hasOwn(ALLOWED_LAN_PAIR_CLAIM_ENDPOINTS, rawHubUrl)
@@ -1373,6 +1395,8 @@ export async function startHostDaemon({
         scheduleHeartbeats();
         void sendHeartbeat();
       }
+      // Rotate pairing code after validation succeeds so each successful pair consumes the code.
+      pairingCode = generatePairingCode();
 
       return json(200, {
         paired: true,
@@ -1396,15 +1420,16 @@ export async function startHostDaemon({
     }
   });
 
+  let actualDaemonPort = daemonPort;
   await new Promise((resolve, reject) => {
     httpServer.once("error", reject);
     httpServer.listen(daemonPort, bindHost, () => {
       httpServer.off("error", reject);
+      httpServer.on("error", () => {});
+      actualDaemonPort = httpServer.address().port;
       resolve();
     });
   });
-
-  const actualDaemonPort = httpServer.address().port;
 
   const udpSocket = dgram.createSocket({ type: "udp4", reuseAddr: true });
   udpSocket.on("message", (msg, rinfo) => {
@@ -1429,18 +1454,25 @@ export async function startHostDaemon({
     }
   });
 
-  await new Promise((resolve, reject) => {
-    udpSocket.once("error", reject);
-    udpSocket.bind(discoveryPort, () => {
-      udpSocket.off("error", reject);
-      try {
-        udpSocket.addMembership(HIVRA_MULTICAST_ADDR);
-      } catch {
-        // Multicast membership optional on loopback-only interfaces.
-      }
-      resolve();
+  try {
+    await new Promise((resolve, reject) => {
+      udpSocket.once("error", reject);
+      udpSocket.bind(discoveryPort, () => {
+        udpSocket.off("error", reject);
+        udpSocket.on("error", () => {});
+        try {
+          udpSocket.addMembership(HIVRA_MULTICAST_ADDR);
+        } catch {
+          // Multicast membership optional on loopback-only interfaces.
+        }
+        resolve();
+      });
     });
-  });
+  } catch (udpErr) {
+    try { udpSocket.close(); } catch {}
+    try { httpServer.close(); } catch {}
+    throw udpErr;
+  }
 
   const actualDiscoveryPort = udpSocket.address().port;
 

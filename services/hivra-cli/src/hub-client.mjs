@@ -15,17 +15,20 @@ function extractSessionToken(response) {
 
 function tryOpenBrowserUrl(url) {
   try {
+    const raw = String(url || "").trim();
+    if (!raw || /[\r\n\0]/.test(raw)) return false;
+    const parsed = new URL(raw);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+    const safeUrl = parsed.toString();
+    let child;
     if (process.platform === "darwin") {
-      const child = spawn("open", [url], { stdio: "ignore", detached: true });
-      child.unref();
-      return true;
+      child = spawn("open", [safeUrl], { stdio: "ignore", detached: true });
+    } else if (process.platform === "win32") {
+      child = spawn("rundll32.exe", ["url.dll,FileProtocolHandler", safeUrl], { stdio: "ignore", detached: true, shell: false });
+    } else {
+      child = spawn("xdg-open", [safeUrl], { stdio: "ignore", detached: true });
     }
-    if (process.platform === "win32") {
-      const child = spawn("cmd", ["/c", "start", "", url], { stdio: "ignore", detached: true });
-      child.unref();
-      return true;
-    }
-    const child = spawn("xdg-open", [url], { stdio: "ignore", detached: true });
+    child.on("error", () => {});
     child.unref();
     return true;
   } catch {
@@ -296,13 +299,20 @@ export class HubClient {
 
   async pairLanHost({ address, port = 41235, pairingCode, name }) {
     const cleanAddr = String(address || "").trim();
+    const octets = cleanAddr.split(".").map((o) => (/^\d{1,3}$/.test(o) ? Number(o) : -1));
+    const validIpv4 = octets.length === 4 && octets.every((n) => n >= 0 && n <= 255);
     const isPrivateLan =
-      cleanAddr === "127.0.0.1" ||
-      /^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(cleanAddr) ||
-      /^192\.168\.\d{1,3}\.\d{1,3}$/.test(cleanAddr) ||
-      /^172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}$/.test(cleanAddr);
+      validIpv4 &&
+      (cleanAddr === "127.0.0.1" ||
+        octets[0] === 10 ||
+        (octets[0] === 192 && octets[1] === 168) ||
+        (octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31));
     if (!isPrivateLan) {
       throw new Error("Only private LAN IPv4 addresses or 127.0.0.1 can be paired over LAN.");
+    }
+    const portNum = Number(port);
+    if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
+      throw new Error("Invalid LAN host port (expected integer 1..65535).");
     }
 
     const issued = await this.createClaimToken({ name });
@@ -310,7 +320,7 @@ export class HubClient {
       throw new Error("Hub did not return a host claim token.");
     }
 
-    const daemonRes = await this.fetchImpl(`http://${cleanAddr}:${port}/v1/pair`, {
+    const daemonRes = await this.fetchImpl(`http://${cleanAddr}:${portNum}/v1/pair`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({

@@ -104,8 +104,9 @@ function readZipEntriesBounded(buf) {
   let offset = 0;
   let totalUncompressed = 0;
 
+  const seenNames = new Set();
   while (offset + 30 <= buf.length && buf.readUInt32LE(offset) === 0x04034b50) {
-    if (entries.length >= MAX_BUNDLE_ENTRIES) {
+    if (entries.length >= MAX_BUNDLE_ENTRIES + 1) {
       throw new Error(`Bundle exceeds maximum allowed entry count (${MAX_BUNDLE_ENTRIES}).`);
     }
     const flags = buf.readUInt16LE(offset + 6);
@@ -129,6 +130,10 @@ function readZipEntriesBounded(buf) {
     }
 
     const name = buf.subarray(offset + 30, offset + 30 + nameLen).toString("utf8");
+    if (seenNames.has(name)) {
+      throw new Error(`Duplicate ZIP entry detected: ${name}`);
+    }
+    seenNames.add(name);
     const raw = buf.subarray(dataStart, dataStart + compSize);
     const content = compression === 8
       ? inflateRawSync(raw, { maxOutputLength: MAX_SINGLE_FILE_BYTES })
@@ -137,9 +142,11 @@ function readZipEntriesBounded(buf) {
     if (content.length > MAX_SINGLE_FILE_BYTES) {
       throw new Error("Decompressed ZIP entry exceeds single-file size limit.");
     }
-    totalUncompressed += content.length;
-    if (totalUncompressed > MAX_TOTAL_BYTES) {
-      throw new Error("Bundle exceeds maximum total uncompressed size limit.");
+    if (name !== "manifest.json") {
+      totalUncompressed += content.length;
+      if (totalUncompressed > MAX_TOTAL_BYTES) {
+        throw new Error("Bundle exceeds maximum total uncompressed size limit.");
+      }
     }
 
     entries.push({ name, content });
@@ -149,19 +156,22 @@ function readZipEntriesBounded(buf) {
 }
 
 function assertDestinationWithinRealRoot(realRoot, destPath) {
-  let cursor = path.dirname(destPath);
-  while (!existsSync(cursor)) {
-    const parent = path.dirname(cursor);
-    if (parent === cursor) break;
-    cursor = parent;
-  }
-  const realParent = existsSync(cursor) ? realpathSync(cursor) : cursor;
-  const relParent = path.relative(realRoot, realParent);
-  if (relParent.startsWith("..") || path.isAbsolute(relParent)) {
+  const rel = path.relative(realRoot, destPath);
+  if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) {
     throw new Error(`Symlink escape detected for destination: ${destPath}`);
   }
-  if (existsSync(destPath) && lstatSync(destPath).isSymbolicLink()) {
-    throw new Error(`Refused writing over symbolic link: ${destPath}`);
+  let current = realRoot;
+  for (const part of rel.split(path.sep).filter(Boolean)) {
+    current = path.join(current, part);
+    try {
+      const st = lstatSync(current);
+      if (st.isSymbolicLink()) {
+        throw new Error(`Refused writing through or over symbolic link: ${current}`);
+      }
+    } catch (err) {
+      if (err?.code === "ENOENT") continue;
+      throw err;
+    }
   }
 }
 
@@ -193,7 +203,15 @@ export function importAgentBundle({ bundlePath, targetDir } = {}) {
   for (const entry of entries) {
     if (!entry.name.startsWith("workspace/")) continue;
     const rel = entry.name.slice("workspace/".length);
-    if (!rel || rel.startsWith("/") || rel.includes("..") || rel.includes("\\") || rel.includes("\0")) {
+    const relSegs = rel.split("/");
+    if (
+      !rel ||
+      rel.startsWith("/") ||
+      rel.endsWith("/") ||
+      rel.includes("\\") ||
+      rel.includes("\0") ||
+      relSegs.some((seg) => !seg || seg === "." || seg === "..")
+    ) {
       throw new Error(`Refused unsafe path in bundle: ${entry.name}`);
     }
     if (isSensitiveRelPath(rel)) {

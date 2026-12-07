@@ -14,16 +14,19 @@ import {
 
 const MAX_LOG_BYTES = 256 * 1024;
 const MAX_JOBS_RETAINED = 50;
+const DEFAULT_MAX_CONCURRENT_JOBS = 32;
 
 function appendRing(current, chunk, maxBytes = MAX_LOG_BYTES) {
   const next = current + chunk;
-  if (next.length <= maxBytes) return { text: next, truncated: false };
-  return { text: next.slice(next.length - maxBytes), truncated: true };
+  const buf = Buffer.from(next, "utf8");
+  if (buf.length <= maxBytes) return { text: next, truncated: false };
+  return { text: buf.subarray(buf.length - maxBytes).toString("utf8"), truncated: true };
 }
 
 export class HostJobManager {
-  constructor() {
+  constructor({ maxConcurrentJobs = DEFAULT_MAX_CONCURRENT_JOBS } = {}) {
     this.jobs = new Map();
+    this.maxConcurrentJobs = maxConcurrentJobs;
   }
 
   _pruneOld() {
@@ -40,6 +43,13 @@ export class HostJobManager {
   start({ command, cwd, envVars = {}, hostSettings = {} }) {
     const cleanCmd = String(command || "").trim();
     if (!cleanCmd) throw new Error("Job command cannot be empty.");
+    let runningCount = 0;
+    for (const j of this.jobs.values()) {
+      if (j.status === "running") runningCount += 1;
+    }
+    if (runningCount >= this.maxConcurrentJobs) {
+      throw new Error(`Maximum concurrent jobs (${this.maxConcurrentJobs}) reached; kill or wait for existing jobs to finish.`);
+    }
 
     const id = `job-${randomUUID().slice(0, 12)}`;
     const workspaceRoot = typeof hostSettings.workspaceRoot === "string" ? hostSettings.workspaceRoot.trim() : "";
@@ -50,6 +60,8 @@ export class HostJobManager {
     let containerName = null;
 
     if (hostSettings.agentIsolationMode === "docker-subnet") {
+      const effectiveWsRoot = workspaceRoot || path.join(os.homedir(), ".hivra", "workspaces");
+      spawnCwd = cwd ? assertWithinWorkspace(effectiveWsRoot, cwd) : effectiveWsRoot;
       containerName = `hivra-${id}`;
       tempEnvFile = writeEphemeralEnvFile(envVars, os.tmpdir());
       try {
