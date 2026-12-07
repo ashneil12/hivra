@@ -60,6 +60,7 @@ import {
   listLanIpv4Addresses,
 } from "./lan-discovery.mjs";
 import { startMcpStdio } from "./mcp-server.mjs";
+import { inspectActiveRepoCheckpoint } from "./local-memory.mjs";
 import { autoEnrollSharedMemory, getSharedMemoryLocalStatus, runMemoryCommand } from "./memory-bridge.mjs";
 import {
   disableMeshAutostart,
@@ -203,7 +204,12 @@ const BOOLEAN_FLAGS = new Set([
   "no-verify",
   "no-models",
   "no-auto-claim",
+  "postgres",
+  "prefer-postgres",
+  "allow-docker",
+  "refresh-cache-only",
 ]);
+const REPEATABLE_STRING_FLAGS = new Set(["verified", "run", "constraint", "constraints", "next"]);
 
 function remoteCommandStartIndex(positionals, flags) {
   const cmd = positionals[0];
@@ -255,8 +261,14 @@ export function parseFlags(argv) {
       } else {
         const key = body;
         const next = argv[i + 1];
-        if (BOOLEAN_FLAGS.has(key) || next === undefined || next.startsWith("--")) {
+        const isContextualBoolean = key === "verified" && positionals[0] === "mem";
+        if (BOOLEAN_FLAGS.has(key) || isContextualBoolean || next === undefined || next.startsWith("--")) {
           flags[key] = true;
+        } else if (REPEATABLE_STRING_FLAGS.has(key) && positionals[0] !== "mem") {
+          if (Array.isArray(flags[key])) flags[key].push(next);
+          else if (typeof flags[key] === "string") flags[key] = [flags[key], next];
+          else flags[key] = next;
+          i += 1;
         } else {
           flags[key] = next;
           i += 1;
@@ -295,7 +307,7 @@ function helpText() {
     "  hivra cli <status|install|uninstall> [--dir <path>] [--dry-run] [--json]  Install/check standalone CLI on PATH",
     "  hivra mesh <start|stop|restart|status|serve|autostart> [--json]           Manage local agent mesh daemon",
     "  hivra mem <brief|recall|remember|read|forget|list|checkpoint|mode|gbrain|sync-cloud|handoff|claim|backfill|scan|status>",
-    "  hivra checkpoint <goal> [--verified <check>] [--next <step>] [--json]     Record [VERIFIED] Anti-Delusion Checkpoint",
+    "  hivra checkpoint \"<goal>\" (--verified \"<check>\" | --run \"<cmd>\") [--constraint \"...\"] [--next \"...\"] [--json]",
     "  hivra peer <ls|checkin|status|send|reply|receipt|thread|share|fetch|ask|broadcast|inbox|wakes|channel|sessions|alias|watch|invite>",
     "  hivra move <cloud|local|status|rollback> [--mode transfer|delegate]       Local <-> Cloud Lift-and-Shift",
     "  hivra cua <setup|windows|see|action|run> [--app <name>] [--json]          Cross-OS Computer Use (macOS/Win/Linux)",
@@ -570,54 +582,14 @@ export async function runCli(
 
   if (cmd === "hook") {
     const runtime = sub || "claude";
-    const event = positionals[2] || "working";
-    let stdinPayload = {};
-    if (flags["stdin-json"] && !process.stdin.isTTY) {
-      stdinPayload = await new Promise((resolve) => {
-        const chunks = [];
-        let settled = false;
-        const finish = () => {
-          if (settled) return;
-          settled = true;
-          clearTimeout(timer);
-          process.stdin.off("data", onData);
-          process.stdin.off("end", onEnd);
-          process.stdin.off("error", onEnd);
-          process.stdin.pause();
-          const raw = Buffer.concat(chunks).toString("utf8").trim();
-          try {
-            resolve(raw ? JSON.parse(raw) : {});
-          } catch {
-            resolve({});
-          }
-        };
-        const onData = (chunk) => {
-          chunks.push(chunk);
-          if (Buffer.concat(chunks).length > 512 * 1024) finish();
-        };
-        const onEnd = () => finish();
-        const timer = setTimeout(finish, 30);
-        process.stdin.on("data", onData);
-        process.stdin.once("end", onEnd);
-        process.stdin.once("error", onEnd);
-        process.stdin.resume();
-      });
+    if (runtime === "osc7501" || runtime === "osc7577") {
+      return runSessionCliPassthrough(argv, { homeDir, stderr });
     }
-    const result = await runAgentHook({
-      runtime,
-      event,
-      stdinPayload,
-      cwd: typeof flags.cwd === "string" ? flags.cwd : process.cwd(),
-      homeDir,
-      cliDir: stateDir,
-      socketPath: typeof flags.socket === "string" ? flags.socket : resolveMeshSocketPath({ homeDir }),
-      brainStateDir: typeof flags["brain-state-dir"] === "string" ? flags["brain-state-dir"] : undefined,
-      fetchImpl,
-    });
-    if (result?.emitted && result.hookOutput) {
-      stdout.write(`${JSON.stringify(result.hookOutput)}\n`);
-    }
-    return 0;
+    const { runHookCli } = await import("./mesh-client.mjs");
+    return runHookCli(
+      ["hook", runtime, positionals[2] || "working", ...(flags["stdin-json"] ? ["--stdin-json"] : []), ...(typeof flags.cwd === "string" ? ["--cwd", flags.cwd] : []), "--state-dir", stateDir, ...(typeof flags.socket === "string" ? ["--socket", flags.socket] : []), ...(typeof flags["brain-state-dir"] === "string" ? ["--brain-state-dir", flags["brain-state-dir"]] : [])],
+      { stdout, homeDir, env: process.env, fetchImpl },
+    );
   }
 
   if (cmd === "setup") {
@@ -667,13 +639,14 @@ export async function runCli(
           label: typeof flags.label === "string" ? flags.label : undefined,
           clientKind: "local_cli",
           acceptConsent: Boolean(flags["accept-memory-consent"]),
+          homeDir,
           fetchImpl,
         });
       } catch (err) {
         memory = { ok: false, error: err instanceof Error ? err.message : String(err) };
       }
     } else if (dryRun) {
-      memory = { ok: true, dryRun: true, enrolled: getSharedMemoryLocalStatus().enrolled };
+      memory = { ok: true, dryRun: true, enrolled: getSharedMemoryLocalStatus({ cliDir: stateDir, homeDir }).enrolled };
     }
 
     const meshSocket = typeof flags.socket === "string" ? flags.socket : resolveMeshSocketPath({ homeDir });
@@ -763,6 +736,9 @@ export async function runCli(
     });
     if (memAction === "status" && result?.data) {
       result.data.featureEnabled = memEnabled;
+      if (!memEnabled && typeof result.text === "string") {
+        result.text = `Feature Toggle      : DISABLED (run \`hivra features enable shared-memory\` to re-enable)\n${result.text}`;
+      }
     }
     if (json) {
       emit(result, { json: true, stdout });
@@ -1845,6 +1821,11 @@ export async function runCli(
     const policy = readAgentPolicy({ homeDir });
     const agents = detectCodingAgents({ homeDir });
     const memStatus = getSharedMemoryLocalStatus({ cliDir: stateDir, homeDir, env: process.env });
+    const activeCheckpoint = inspectActiveRepoCheckpoint({
+      cwd: typeof flags.cwd === "string" ? flags.cwd : process.cwd(),
+      homeDir,
+      env: process.env,
+    });
     const daemonInstalled = Boolean(findCompanionBinary("hivra-sessiond", { homeDir }));
     const daemonHealth = await checkSessionDaemonHealth({ homeDir });
     let sessions = [];
@@ -1874,9 +1855,20 @@ export async function runCli(
         effectiveMemoryMode: memStatus.effectiveMemoryMode,
         externalMemorySystems: memStatus.externalMemorySystems || [],
         localEngine: memStatus.localEngine,
+        mode: memStatus.memoryMode,
+        effectiveMode: memStatus.effectiveMemoryMode,
+        coexistingWith: (memStatus.externalMemorySystems || []).map((s) => s.label),
         pageCount: memStatus.local?.pageCount ?? 0,
         verifiedCount: memStatus.local?.verifiedCount ?? 0,
         checkpointCount: memStatus.local?.checkpointCount ?? 0,
+        activeCheckpoint: activeCheckpoint.exists
+          ? {
+              slug: activeCheckpoint.slug,
+              status: activeCheckpoint.status,
+              statusLabel: activeCheckpoint.statusLabel,
+              headSha: activeCheckpoint.page?.headSha || null,
+            }
+          : null,
         cloudEnrolled: memStatus.cloudEnrolled,
       },
       qa: {
@@ -1934,8 +1926,9 @@ export async function runCli(
         `  Account    : ${cfg.url && cfg.token ? `signed in (${cfg.url})` : "not signed in yet (run: hivra login)"}`,
         `  Agents     : ${connectedNames.length > 0 ? connectedNames.join(", ") : "none connected yet (run: hivra setup)"}`,
         `  Permission : ${policy.tier} (change anytime with: hivra setup --tier observe|workspace-coop|fleet-operator)`,
-        `  Memory     : Local ${memStatus.localEnabled ? "ON" : "OFF"} (mode=${memStatus.effectiveMemoryMode || "primary"}, ${memStatus.local?.pageCount ?? 0} page(s), ${memStatus.local?.checkpointCount ?? 0} verified checkpoint(s), engine=${memStatus.localEngine}) · Cloud Sync: ${memStatus.cloudEnrolled ? "ON (encrypted)" : "OFF (1-click free sync available)"}`,
-        `  Anti-Rot   : Run 'hivra checkpoint "<goal>" --verified "<check>"' before starting a fresh chat`,
+        `  Memory     : Local ${memStatus.localEnabled ? "ON" : "OFF"} (mode=${memStatus.effectiveMemoryMode || "primary"}${(memStatus.externalMemorySystems || []).length > 0 ? `, respecting ${memStatus.externalMemorySystems.map((s) => s.label).join(", ")}` : ""}, ${memStatus.local?.pageCount ?? 0} page(s), ${memStatus.local?.checkpointCount ?? 0} verified checkpoint(s), engine=${memStatus.localEngine}) · Cloud Sync: ${memStatus.cloudEnrolled ? "ON (encrypted)" : "OFF (1-click free sync available)"}`,
+        `  Checkpoint : ${activeCheckpoint.exists ? `${activeCheckpoint.repoName} -> ${activeCheckpoint.statusLabel}` : `none for ${activeCheckpoint.repoName} yet (save before switching chats: hivra checkpoint "<goal>" --run "<test-cmd>")`}`,
+        `  Anti-Rot   : Run 'hivra checkpoint "<goal>" --run "<test-cmd>"' or '--verified "<check>"' before starting a fresh chat`,
         `  Local Brain: Optional managed gbrain via 'hivra mem gbrain install' (embedded PGLite, no Docker required)`,
         `  Terminals  : ${terminalSummary} — run 'hivra attach' or 'hivra inbox'`,
         ...extraLines,
@@ -2071,6 +2064,8 @@ export async function runCli(
     const features = loadFeatures(stateDir);
     const sharedMemory = getSharedMemoryLocalStatus({
       brainStateDir: typeof flags["brain-state-dir"] === "string" ? flags["brain-state-dir"] : undefined,
+      cliDir: stateDir,
+      homeDir,
     });
     const meshSocket = typeof flags.socket === "string" ? flags.socket : resolveMeshSocketPath({ homeDir });
     const meshRunning = await isMeshDaemonHealthy({ socketPath: meshSocket, timeoutMs: 120 }).catch(() => false);
@@ -2088,8 +2083,12 @@ export async function runCli(
       features,
       sharedMemory: {
         enabled: Boolean(features["shared-memory"]),
+        localEnabled: Boolean(sharedMemory.localEnabled),
+        effectiveMode: sharedMemory.effectiveMemoryMode,
         enrolled: Boolean(sharedMemory.enrolled),
         gatewayUrl: sharedMemory.gatewayUrl || null,
+        pageCount: sharedMemory.local?.pageCount ?? 0,
+        checkpointCount: sharedMemory.local?.checkpointCount ?? 0,
       },
       agentMesh: {
         enabled: Boolean(features["agent-mesh"]),
@@ -2105,7 +2104,7 @@ export async function runCli(
         `Hub      : ${cfg.url || "(not logged in)"} (${health?.status || "unconfigured"})`,
         `Host node: ${identity.name} [${identity.nodeId}]`,
         `Paired   : ${identity.pairedHubUrl || "not paired"}`,
-        `Memory   : ${!features["shared-memory"] ? "disabled" : sharedMemory.enrolled ? "enrolled" : "not enrolled"}`,
+        `Memory   : ${!features["shared-memory"] ? "disabled" : `local ${sharedMemory.localEnabled ? "ON" : "OFF"} (${sharedMemory.effectiveMemoryMode}) · cloud ${sharedMemory.enrolled ? "encrypted ON" : "off (opt-in)"}`}`,
         `Mesh     : ${!features["agent-mesh"] ? "disabled" : meshRunning ? `running (${meshGrouped.localCount} local, ${meshGrouped.cloudCount} cloud)` : "stopped (starts on demand)"}`,
         `Features : ${enabledFeatureCount}/${Object.keys(features).length} enabled (run 'hivra features' to manage)`,
       ],
@@ -3743,7 +3742,7 @@ export async function runCli(
   }
 
   const knownCommands = [
-    "login", "setup", "features", "cli", "mesh", "mem", "peer", "move", "cua",
+    "login", "setup", "features", "cli", "mesh", "mem", "checkpoint", "peer", "move", "cua",
     "uninstall", "guide", "doctor", "status", "version", "agents", "host",
     "hosts", "computers", "exec", "files", "jobs", "instances", "services",
     "sync", "tailnet", "previews", "models", "secrets", "fleet", "auth", "qa", "browser", "mcp", "help",

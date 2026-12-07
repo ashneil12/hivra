@@ -5,7 +5,8 @@ import path from "node:path";
 import { promisify } from "node:util";
 
 import { resolveCliDir } from "./config.mjs";
-import { resolveLocalMemoryDir } from "./local-memory.mjs";
+import { resolveEffectiveCliDir } from "./hook-utils.mjs";
+import { parseGbrainMarkdownPage, resolveLocalMemoryDir, sanitizeMemorySlug } from "./local-memory.mjs";
 
 const execFileAsync = promisify(execFile);
 
@@ -84,17 +85,19 @@ function defaultWhich(binName, { homeDir = os.homedir(), env = process.env } = {
   return null;
 }
 
-async function runBin(bin, args, { env = process.env, cwd, timeoutMs = 15_000, execFileImpl = execFileAsync } = {}) {
+async function runBin(bin, args, { env = process.env, homeDir, cwd, timeoutMs = 15_000, execFileImpl = execFileAsync } = {}) {
   try {
+    const scopedEnv = {
+      ...env,
+      ...(homeDir ? { HOME: homeDir } : {}),
+      GBRAIN_DISABLE_UPDATE_CHECK: "1",
+      NO_UPDATE_NOTIFIER: "1",
+    };
     const res = await execFileImpl(bin, args, {
       cwd,
       timeout: timeoutMs,
       maxBuffer: 8 * 1024 * 1024,
-      env: {
-        ...env,
-        GBRAIN_DISABLE_UPDATE_CHECK: "1",
-        NO_UPDATE_NOTIFIER: "1",
-      },
+      env: scopedEnv,
     });
     return {
       ok: true,
@@ -112,13 +115,60 @@ async function runBin(bin, args, { env = process.env, cwd, timeoutMs = 15_000, e
   }
 }
 
-export function resolveManagedGbrainDir({ brainDir, cliDir, homeDir = os.homedir() } = {}) {
+export function mirrorLocalPagesForGbrain(pagesDir, mirrorDir) {
+  if (!fs.existsSync(pagesDir)) return { count: 0, mirrorDir };
+  fs.rmSync(mirrorDir, { recursive: true, force: true });
+  fs.mkdirSync(mirrorDir, { recursive: true, mode: 0o700 });
+  let count = 0;
+  for (const entry of fs.readdirSync(pagesDir, { withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.endsWith(".md")) continue;
+    const raw = fs.readFileSync(path.join(pagesDir, entry.name), "utf8");
+    const parsed = parseGbrainMarkdownPage(raw);
+    const derived = entry.name.slice(0, -3).replace(/--/g, "/");
+    let safeSlug;
+    try {
+      safeSlug = sanitizeMemorySlug(parsed.meta.slug || derived);
+    } catch {
+      continue;
+    }
+    const targetPath = path.join(mirrorDir, `${safeSlug}.md`);
+    fs.mkdirSync(path.dirname(targetPath), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(targetPath, raw, { mode: 0o600 });
+    count += 1;
+  }
+  return { count, mirrorDir };
+}
+
+function parseJsonSafe(rawText) {
+  const text = String(rawText || "").trim();
+  if (!text) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+export function resolveManagedGbrainDir({ brainDir, cliDir, homeDir = os.homedir(), env = process.env } = {}) {
   if (typeof brainDir === "string" && brainDir.trim()) return path.resolve(brainDir.trim());
-  const saved = loadMemoryEngineConfig(cliDir);
+  const effectiveCliDir = resolveEffectiveCliDir({ cliDir, homeDir, env });
+  const saved = loadMemoryEngineConfig(effectiveCliDir);
   if (saved.gbrainDir) return path.resolve(saved.gbrainDir);
-  const existingUserGbrain = path.join(homeDir, ".gbrain");
-  if (fs.existsSync(existingUserGbrain)) return existingUserGbrain;
-  return path.join(resolveCliDir(cliDir), "gbrain");
+  return path.join(resolveCliDir(effectiveCliDir), "gbrain");
+}
+
+function isGbrainDirInitialized(dir) {
+  if (!dir || !fs.existsSync(dir)) return false;
+  return (
+    fs.existsSync(path.join(dir, ".gbrain", "config.json")) ||
+    fs.existsSync(path.join(dir, "config.json")) ||
+    fs.existsSync(path.join(dir, "brain.pglite"))
+  );
+}
+
+function resolveGbrainProcessHome(brainDir, homeDir) {
+  const userGbrainDir = path.join(homeDir || os.homedir(), ".gbrain");
+  return path.resolve(brainDir) === path.resolve(userGbrainDir) ? homeDir : brainDir;
 }
 
 export async function detectLocalGbrain({
@@ -128,11 +178,12 @@ export async function detectLocalGbrain({
   whichImpl,
   execFileImpl = execFileAsync,
 } = {}) {
+  const effectiveCliDir = resolveEffectiveCliDir({ cliDir, homeDir, env });
   const resolveBin = whichImpl || ((name) => defaultWhich(name, { homeDir, env }));
   const binPath = resolveBin("gbrain");
-  const engineCfg = loadMemoryEngineConfig(cliDir);
-  const brainDir = resolveManagedGbrainDir({ cliDir, homeDir });
-  const initialized = fs.existsSync(brainDir) && fs.readdirSync(brainDir).length > 0;
+  const engineCfg = loadMemoryEngineConfig(effectiveCliDir);
+  const brainDir = resolveManagedGbrainDir({ cliDir: effectiveCliDir, homeDir, env });
+  const initialized = isGbrainDirInitialized(brainDir);
 
   if (!binPath) {
     return {
@@ -148,19 +199,13 @@ export async function detectLocalGbrain({
     };
   }
 
+  const gHome = resolveGbrainProcessHome(brainDir, homeDir);
   const [verRes, engRes] = await Promise.all([
-    runBin(binPath, ["--version"], { env, timeoutMs: 3000, execFileImpl }),
-    runBin(binPath, ["engine", "status", "--json"], { env, timeoutMs: 4000, execFileImpl }),
+    runBin(binPath, ["--version"], { env, homeDir: gHome, timeoutMs: 3000, execFileImpl }),
+    runBin(binPath, ["engine", "status", "--json"], { env: { ...env, GBRAIN_DIR: brainDir }, homeDir: gHome, timeoutMs: 4000, execFileImpl }),
   ]);
 
-  let engineStatus = null;
-  if (engRes.ok && engRes.stdout.trim()) {
-    try {
-      engineStatus = JSON.parse(engRes.stdout.trim());
-    } catch {
-      engineStatus = { raw: engRes.stdout.trim() };
-    }
-  }
+  const engineStatus = engRes.ok ? parseJsonSafe(engRes.stdout) || (engRes.stdout.trim() ? { raw: engRes.stdout.trim() } : null) : null;
 
   return {
     installed: true,
@@ -187,9 +232,11 @@ export async function installLocalGbrain({
   whichImpl,
   execFileImpl = execFileAsync,
 } = {}) {
+  const effectiveCliDir = resolveEffectiveCliDir({ cliDir, homeDir, env });
   const resolveBin = whichImpl || ((name) => defaultWhich(name, { homeDir, env }));
   const normalizedMode = mode === "postgres" ? "postgres" : "pglite";
-  const targetDir = resolveManagedGbrainDir({ brainDir, cliDir, homeDir });
+  const targetDir = resolveManagedGbrainDir({ brainDir, cliDir: effectiveCliDir, homeDir, env });
+  const gHome = resolveGbrainProcessHome(targetDir, homeDir);
   const steps = [];
 
   let binPath = resolveBin("gbrain");
@@ -211,7 +258,7 @@ export async function installLocalGbrain({
 
     steps.push({ step: "install_binary", command: installer.label, dryRun });
     if (!dryRun) {
-      const installRes = await runBin(installer.bin, installer.args, { env, timeoutMs: 120_000, execFileImpl });
+      const installRes = await runBin(installer.bin, installer.args, { env, homeDir, timeoutMs: 120_000, execFileImpl });
       if (!installRes.ok) {
         return {
           ok: false,
@@ -234,16 +281,17 @@ export async function installLocalGbrain({
 
   const initArgs =
     normalizedMode === "postgres"
-      ? ["init", "--prefer-postgres", ...(allowDocker ? ["--allow-docker"] : [])]
-      : ["init", "--pglite"];
+      ? ["init", "--prefer-postgres", ...(allowDocker ? ["--allow-docker"] : []), "--non-interactive", "--db-only"]
+      : ["init", "--pglite", "--non-interactive", "--db-only", "--path", path.join(targetDir, "brain.pglite")];
 
-  const alreadyInitialized = fs.existsSync(targetDir) && fs.readdirSync(targetDir).length > 0;
+  const alreadyInitialized = isGbrainDirInitialized(targetDir);
   steps.push({ step: "init_brain", args: initArgs, brainDir: targetDir, skipped: alreadyInitialized, dryRun });
 
   if (!dryRun && !alreadyInitialized && binPath) {
     fs.mkdirSync(targetDir, { recursive: true, mode: 0o700 });
     const initRes = await runBin(binPath, initArgs, {
       env: { ...env, GBRAIN_DIR: targetDir },
+      homeDir: gHome,
       cwd: targetDir,
       timeoutMs: 60_000,
       execFileImpl,
@@ -261,13 +309,23 @@ export async function installLocalGbrain({
   const pagesDir = path.join(localDir, "pages");
   let syncedPages = false;
   if (!dryRun && binPath && fs.existsSync(pagesDir) && fs.readdirSync(pagesDir).some((f) => f.endsWith(".md"))) {
-    const importRes = await runBin(binPath, ["import", pagesDir, "--no-embed"], {
+    const mirrorDir = path.join(localDir, ".gbrain-mirror");
+    mirrorLocalPagesForGbrain(pagesDir, mirrorDir);
+    const importRes = await runBin(binPath, ["import", mirrorDir, "--no-embed", "--allow-noncanonical-root"], {
       env: { ...env, GBRAIN_DIR: targetDir },
+      homeDir: gHome,
       timeoutMs: 45_000,
       execFileImpl,
     });
     syncedPages = importRes.ok;
-    steps.push({ step: "import_local_pages", pagesDir, ok: importRes.ok });
+    steps.push({ step: "import_local_pages", pagesDir: mirrorDir, ok: importRes.ok });
+    if (!importRes.ok) {
+      return {
+        ok: false,
+        error: `gbrain initialized, but importing local pages failed: ${importRes.stderr || importRes.stdout}`.trim(),
+        steps,
+      };
+    }
   }
 
   if (!dryRun) {
@@ -280,13 +338,13 @@ export async function installLocalGbrain({
         installedAt: new Date().toISOString(),
         ...(syncedPages ? { lastSyncAt: new Date().toISOString() } : {}),
       },
-      cliDir,
+      effectiveCliDir,
     );
   }
 
   const status = dryRun
     ? { installed: Boolean(binPath), binPath, brainDir: targetDir, active: false, preferredMode: normalizedMode }
-    : await detectLocalGbrain({ cliDir, homeDir, env, whichImpl, execFileImpl });
+    : await detectLocalGbrain({ cliDir: effectiveCliDir, homeDir, env, whichImpl, execFileImpl });
 
   return {
     ok: true,
@@ -316,15 +374,20 @@ export async function syncLocalMemoryToGbrain({
   if (!fs.existsSync(pagesDir) || !fs.readdirSync(pagesDir).some((f) => f.endsWith(".md"))) {
     return { ok: true, synced: false, message: "No local Markdown pages to sync yet." };
   }
-  const res = await runBin(status.binPath, ["import", pagesDir, "--no-embed"], {
+  const mirrorDir = path.join(localDir, ".gbrain-mirror");
+  mirrorLocalPagesForGbrain(pagesDir, mirrorDir);
+  const effectiveCliDir = resolveEffectiveCliDir({ cliDir, homeDir, env });
+  const gHome = resolveGbrainProcessHome(status.brainDir, homeDir);
+  const res = await runBin(status.binPath, ["import", mirrorDir, "--no-embed", "--allow-noncanonical-root"], {
     env: { ...env, GBRAIN_DIR: status.brainDir },
+    homeDir: gHome,
     timeoutMs: 45_000,
     execFileImpl,
   });
   if (!res.ok) {
     return { ok: false, error: `gbrain import failed: ${res.stderr || res.stdout}`.trim() };
   }
-  saveMemoryEngineConfig({ lastSyncAt: new Date().toISOString() }, cliDir);
+  saveMemoryEngineConfig({ lastSyncAt: new Date().toISOString() }, effectiveCliDir);
   return { ok: true, synced: true, output: res.stdout.trim() };
 }
 
@@ -339,12 +402,25 @@ export async function queryLocalGbrain({
 } = {}) {
   const status = await detectLocalGbrain({ cliDir, homeDir, env, whichImpl, execFileImpl });
   if (!status.installed || !status.binPath) return null;
-  const res = await runBin(status.binPath, ["search", String(query || "").trim()], {
+  const gHome = resolveGbrainProcessHome(status.brainDir, homeDir);
+  const res = await runBin(status.binPath, ["search", String(query || "").trim(), "--limit", String(Math.max(1, Math.min(25, Number(limit) || 8))), "--json"], {
     env: { ...env, GBRAIN_DIR: status.brainDir },
+    homeDir: gHome,
     timeoutMs: 6000,
     execFileImpl,
   });
   if (!res.ok || !res.stdout.trim()) return null;
+  const parsed = parseJsonSafe(res.stdout);
+  if (Array.isArray(parsed)) {
+    if (parsed.length === 0) return null;
+    const formatted = parsed.slice(0, Math.max(1, Number(limit) || 8)).map((hit) => {
+      const slug = hit.slug || "unknown";
+      const title = hit.title || slug;
+      const snippet = String(hit.chunk_text || hit.snippet || "").replace(/\s+/g, " ").trim().slice(0, 220);
+      return `- **${title}** (\`${slug}\`): ${snippet}`;
+    });
+    return { engine: "gbrain", hits: parsed, text: formatted.join("\n") };
+  }
   return {
     engine: "gbrain",
     text: res.stdout.trim().split(/\r?\n/).slice(0, Math.max(8, Number(limit) * 4)).join("\n"),
@@ -362,17 +438,14 @@ export async function runLocalGbrainDoctor({
   if (!status.installed || !status.binPath) {
     return { ok: false, installed: false, error: "gbrain is not installed. Run `hivra mem gbrain install` to set it up." };
   }
+  const gHome = resolveGbrainProcessHome(status.brainDir, homeDir);
   const res = await runBin(status.binPath, ["doctor", "--json", "--fast"], {
     env: { ...env, GBRAIN_DIR: status.brainDir },
+    homeDir: gHome,
     timeoutMs: 12_000,
     execFileImpl,
   });
-  let parsed = null;
-  try {
-    parsed = res.stdout.trim() ? JSON.parse(res.stdout.trim()) : null;
-  } catch {
-    parsed = null;
-  }
+  const parsed = parseJsonSafe(res.stdout);
   return {
     ok: res.ok,
     installed: true,
@@ -389,9 +462,10 @@ export async function setLocalMemoryEngine({
   whichImpl,
   execFileImpl = execFileAsync,
 } = {}) {
+  const effectiveCliDir = resolveEffectiveCliDir({ cliDir, homeDir, env });
   const normalized = engine === "gbrain" ? "gbrain" : "local";
   if (normalized === "gbrain") {
-    const status = await detectLocalGbrain({ cliDir, homeDir, env, whichImpl, execFileImpl });
+    const status = await detectLocalGbrain({ cliDir: effectiveCliDir, homeDir, env, whichImpl, execFileImpl });
     if (!status.installed) {
       return {
         ok: false,
@@ -399,7 +473,7 @@ export async function setLocalMemoryEngine({
       };
     }
   }
-  const cfg = saveMemoryEngineConfig({ localEngine: normalized }, cliDir);
+  const cfg = saveMemoryEngineConfig({ localEngine: normalized }, effectiveCliDir);
   return { ok: true, config: cfg };
 }
 
@@ -409,20 +483,27 @@ const EXTERNAL_MEMORY_PATTERNS = [
   { id: "mem0", label: "Mem0", pattern: /\bmem0\b|openmemory/i },
   { id: "zep", label: "Zep", pattern: /\bzep[_-]?memory\b|\bgraphiti\b/i },
   { id: "basic-memory", label: "Basic Memory", pattern: /\bbasic[-_]memory\b/i },
-  { id: "mcp-memory", label: "Custom Memory MCP", pattern: /"memory"\s*:\s*\{|mcp-memory|server-memory/i },
+  { id: "mcp-memory", label: "Custom Memory MCP", pattern: /"memory"\s*:\s*\{|\[\s*mcp_servers\.memory\b|mcp-memory|server-memory/i },
 ];
 
-export function detectExternalMemorySystems({ homeDir = os.homedir(), cliDir } = {}) {
-  const cfg = loadMemoryEngineConfig(cliDir);
+export function detectExternalMemorySystems({ homeDir = os.homedir(), cliDir, env = process.env } = {}) {
+  const effectiveCliDir = resolveEffectiveCliDir({ cliDir, homeDir, env });
+  const cfg = loadMemoryEngineConfig(effectiveCliDir);
+  const userGbrainCfg = path.join(homeDir, ".gbrain", "config.json");
+  const managedSharesUserGbrain = cfg.gbrainDir && path.resolve(cfg.gbrainDir) === path.resolve(path.join(homeDir, ".gbrain"));
   const candidates = [
     { source: "claude-hooks", file: path.join(homeDir, ".claude", "settings.json") },
     { source: "claude-mcp", file: path.join(homeDir, ".claude.json") },
     { source: "codex-hooks", file: path.join(homeDir, ".codex", "hooks.json") },
     { source: "codex-config", file: path.join(homeDir, ".codex", "config.toml") },
+    { source: "cursor-hooks", file: path.join(homeDir, ".cursor", "hooks.json") },
     { source: "cursor-mcp", file: path.join(homeDir, ".cursor", "mcp.json") },
     { source: "antigravity-mcp", file: path.join(homeDir, ".gemini", "antigravity", "mcp_config.json") },
   ];
   const found = new Map();
+  if (!(cfg.managedByHivra && cfg.localEngine === "gbrain" && managedSharesUserGbrain) && fs.existsSync(userGbrainCfg)) {
+    found.set("gbrain", { id: "gbrain", label: "Standalone gbrain", sources: ["gbrain-home"] });
+  }
   for (const c of candidates) {
     if (!fs.existsSync(c.file)) continue;
     let raw = "";
@@ -432,7 +513,7 @@ export function detectExternalMemorySystems({ homeDir = os.homedir(), cliDir } =
       continue;
     }
     for (const rule of EXTERNAL_MEMORY_PATTERNS) {
-      if (rule.id === "gbrain" && cfg.managedByHivra && cfg.localEngine === "gbrain") continue;
+      if (rule.id === "gbrain" && cfg.managedByHivra && cfg.localEngine === "gbrain" && managedSharesUserGbrain) continue;
       if (rule.pattern.test(raw)) {
         const entry = found.get(rule.id) || { id: rule.id, label: rule.label, sources: [] };
         if (!entry.sources.includes(c.source)) entry.sources.push(c.source);
@@ -443,9 +524,10 @@ export function detectExternalMemorySystems({ homeDir = os.homedir(), cliDir } =
   return Array.from(found.values());
 }
 
-export function resolveEffectiveMemoryMode({ cliDir, homeDir = os.homedir() } = {}) {
-  const cfg = loadMemoryEngineConfig(cliDir);
-  const externalSystems = detectExternalMemorySystems({ homeDir, cliDir });
+export function resolveEffectiveMemoryMode({ cliDir, homeDir = os.homedir(), env = process.env } = {}) {
+  const effectiveCliDir = resolveEffectiveCliDir({ cliDir, homeDir, env });
+  const cfg = loadMemoryEngineConfig(effectiveCliDir);
+  const externalSystems = detectExternalMemorySystems({ homeDir, cliDir: effectiveCliDir, env });
   const configuredMode = cfg.memoryMode || "auto";
   const effectiveMode =
     configuredMode === "auto"
@@ -460,12 +542,13 @@ export function resolveEffectiveMemoryMode({ cliDir, homeDir = os.homedir() } = 
   };
 }
 
-export function setLocalMemoryMode({ mode, cliDir, homeDir = os.homedir() } = {}) {
+export function setLocalMemoryMode({ mode, cliDir, homeDir = os.homedir(), env = process.env } = {}) {
   const normalized = String(mode || "").trim().toLowerCase();
   if (!["auto", "primary", "coexist", "off"].includes(normalized)) {
     return { ok: false, error: 'Usage: hivra mem mode <auto|primary|coexist|off>' };
   }
-  const config = saveMemoryEngineConfig({ memoryMode: normalized }, cliDir);
-  const resolved = resolveEffectiveMemoryMode({ cliDir, homeDir });
+  const effectiveCliDir = resolveEffectiveCliDir({ cliDir, homeDir, env });
+  const config = saveMemoryEngineConfig({ memoryMode: normalized }, effectiveCliDir);
+  const resolved = resolveEffectiveMemoryMode({ cliDir: effectiveCliDir, homeDir, env });
   return { ok: true, config, ...resolved };
 }

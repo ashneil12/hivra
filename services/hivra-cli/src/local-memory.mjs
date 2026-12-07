@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { scrubSecretsFromText } from "../../hivra-agent-link/src/capture-hook.mjs";
+import { READ_ONLY_TOOL_NAMES } from "./hook-utils.mjs";
 
 const INDEX_FILENAME = "index.json";
 const SESSION_HEALTH_FILENAME = "session-health.json";
@@ -16,9 +17,35 @@ const TRIVIAL_NOISE_RE =
 const MISTAKE_SIGNAL_RE =
   /\b(mistake|regression|rollback|reverted|fixed bug|postmortem|failed test|tests? failed|wrong approach|actually,? don't|stop doing|never do|root cause)\b/i;
 const DECISION_SIGNAL_RE =
-  /\b(decided|decision|architecture|canonical|invariant|always use|prefer|switching to|migrated to|trade-?off|constraint)\b/i;
+  /\b(decided to|key decision|architecture decision|canonical|invariant|always use|switched to|migrated to|trade-?off)\b/i;
 const UNVERIFIED_CLAIM_RE =
-  /\b(all tests pass|tests? passed|verified live|fixed and verified|confirmed working|everything works|fully verified|shipped and verified)\b/i;
+  /\b(all tests pass|tests pass|tests are passing|tests are green|all tests are green|tests? passed|passing now|all checks pass|checks? passed|build passes|build succeeded|verified live|verified end-to-end|verified the fix|fixed and verified|bug is fixed|bug is now fixed|issue is fixed|the fix works|confirmed working|everything works|everything is working|fully verified|shipped and verified|ready to ship)\b/i;
+const NEGATED_CLAIM_RE =
+  /\b(not (?:yet )?(?:verified|fixed|passing|working)|unverified|haven't (?:verified|run|tested)|have not (?:verified|run|tested)|didn't (?:verify|run|test)|did not (?:verify|run|test)|cannot (?:verify|confirm|say)|can't (?:verify|confirm|say)|tests? failed|test failed|is failing|are failing|still failing)\b/i;
+const EDIT_TOOL_NAMES = new Set([
+  "edit",
+  "multiedit",
+  "write",
+  "notebookedit",
+  "apply_patch",
+  "replace_file_content",
+  "multi_replace_file_content",
+  "write_to_file",
+  "edit_file",
+]);
+const SHELL_TOOL_NAMES = new Set(["bash", "exec_command", "shell", "run_command"]);
+
+function hasUnverifiedCompletionClaim(response) {
+  const text = String(response || "").trim();
+  if (!text || !UNVERIFIED_CLAIM_RE.test(text)) return false;
+  const clauses = text.split(/(?<=[.!?\n;])\s+|\n+/).map((c) => c.trim()).filter(Boolean);
+  for (const clause of clauses) {
+    if (UNVERIFIED_CLAIM_RE.test(clause) && !NEGATED_CLAIM_RE.test(clause)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 function trimEdgeChar(str, ch) {
   let start = 0;
@@ -74,10 +101,10 @@ export function sanitizeMemorySlug(rawSlug) {
       ),
     )
     .filter(Boolean);
-  if (parts.length === 0) {
+  if (parts.length === 0 || parts.some((p) => p === "." || p === "..")) {
     throw new Error(`Invalid memory slug "${rawSlug}".`);
   }
-  return parts.join("/").slice(0, 120);
+  return trimEdgeChar(parts.join("/").slice(0, 120), "/");
 }
 
 function slugToFilename(slug) {
@@ -237,22 +264,148 @@ function saveIndex(baseDir, index) {
   writeFileAtomic(indexFilePath(baseDir), `${JSON.stringify(index, null, 2)}\n`);
 }
 
-export function inspectGitWorkspace(cwd) {
+export function findGitRootFast(cwd) {
+  if (!cwd || typeof cwd !== "string") return null;
+  try {
+    let dir = path.resolve(cwd);
+    if (!fs.existsSync(dir)) return null;
+    while (true) {
+      if (fs.existsSync(path.join(dir, ".git"))) {
+        return dir;
+      }
+      const parent = path.dirname(dir);
+      if (parent === dir) return null;
+      dir = parent;
+    }
+  } catch {
+    return null;
+  }
+}
+
+export function resolveGitRepoIdentity(cwd) {
   if (!cwd || typeof cwd !== "string") return null;
   try {
     const resolved = path.resolve(cwd);
     if (!fs.existsSync(resolved)) return null;
+    const topLevel = findGitRootFast(resolved);
+    if (!topLevel) return null;
+    const repoName = path.basename(topLevel);
+    return {
+      resolved,
+      topLevel,
+      repoName,
+      repoSlug: sanitizeMemorySlug(repoName),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function inspectGitWorkspace(cwd) {
+  const identity = resolveGitRepoIdentity(cwd);
+  if (!identity) return null;
+  const { resolved, topLevel: fastRoot } = identity;
+  try {
     const opts = { cwd: resolved, encoding: "utf8", timeout: 1500, stdio: ["ignore", "pipe", "ignore"] };
-    const topLevel = execFileSync("git", ["rev-parse", "--show-toplevel"], opts).trim();
-    const headSha = execFileSync("git", ["rev-parse", "--short=12", "HEAD"], opts).trim();
-    const branch = execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], opts).trim();
-    const porcelain = execFileSync("git", ["status", "--porcelain=v1"], opts);
-    const dirtyLines = porcelain
-      .split(/\r?\n/)
-      .map((l) => l.trimEnd())
-      .filter(Boolean);
-    const dirtyFiles = dirtyLines.map((l) => l.slice(3).trim()).filter(Boolean);
-    const dirtyHash = sha256Hex(dirtyLines.join("\n")).slice(0, 16);
+    let topLevel = fastRoot;
+    let headSha = "unborn";
+    try {
+      const revOut = execFileSync("git", ["rev-parse", "--show-toplevel", "--short=12", "HEAD"], opts)
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean);
+      topLevel = revOut[0] || fastRoot;
+      headSha = revOut[1] || "unborn";
+    } catch {
+      topLevel = execFileSync("git", ["rev-parse", "--show-toplevel"], opts).trim() || fastRoot;
+    }
+    const porcelainBuf = execFileSync("git", ["status", "--porcelain=v1", "-z", "-b", "-uall"], {
+      cwd: resolved,
+      timeout: 1500,
+      maxBuffer: 4 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    const rawRecords = porcelainBuf.toString("utf8").split("\0").filter(Boolean);
+    const headerLine = rawRecords[0]?.startsWith("## ") ? rawRecords.shift() : "";
+    let branch = "HEAD";
+    if (headerLine) {
+      const rawHeader = headerLine.slice(3).trim();
+      if (rawHeader.startsWith("HEAD (no branch)")) {
+        branch = "HEAD";
+      } else {
+        branch =
+          rawHeader
+            .replace(/^(?:No commits yet on |Initial commit on )/, "")
+            .split("...")[0]
+            .replace(/\s+\[[^\]]+\]$/, "")
+            .trim() || "HEAD";
+      }
+    }
+    const dirtyEntries = [];
+    for (let i = 0; i < rawRecords.length; i += 1) {
+      const rec = rawRecords[i];
+      const code = rec.slice(0, 2);
+      const rel = rec.slice(3);
+      if (rel) dirtyEntries.push({ code, rel });
+      if ((code[0] === "R" || code[0] === "C" || code[1] === "R" || code[1] === "C") && i + 1 < rawRecords.length) {
+        i += 1;
+      }
+    }
+    const dirtyFiles = dirtyEntries.map((e) => e.rel);
+
+    let dirtyHash;
+    if (dirtyEntries.length === 0) {
+      dirtyHash = sha256Hex("CLEAN").slice(0, 16);
+    } else {
+      const hash = crypto.createHash("sha256");
+      for (const e of dirtyEntries) hash.update(`${e.code}:${e.rel}\0`);
+      const diffOpts = { cwd: topLevel, timeout: 1500, maxBuffer: 4 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] };
+      let diffOk = false;
+      try {
+        const diffBuf = execFileSync("git", ["diff", "--binary", ...(headSha === "unborn" ? [] : ["HEAD"])], diffOpts);
+        hash.update("\0DIFF\0");
+        hash.update(diffBuf);
+        if (headSha === "unborn") {
+          const cachedBuf = execFileSync("git", ["diff", "--cached", "--binary"], diffOpts);
+          hash.update("\0CACHED\0");
+          hash.update(cachedBuf);
+        }
+        diffOk = true;
+      } catch {
+        diffOk = false;
+      }
+      let readBudget = 5 * 1024 * 1024;
+      for (const entry of dirtyEntries) {
+        if (entry.code !== "??" && diffOk) continue;
+        const full = path.join(topLevel, entry.rel);
+        try {
+          const st = fs.statSync(full);
+          if (st.isFile()) {
+            hash.update(`\0FILE:${entry.code}:${entry.rel}:${st.size}:${st.mtimeMs}:`);
+            if (readBudget > 0) {
+              const take = Math.min(st.size, 65536, readBudget);
+              if (take > 0) {
+                const fd = fs.openSync(full, "r");
+                try {
+                  const buf = Buffer.allocUnsafe(take);
+                  const n = fs.readSync(fd, buf, 0, take, 0);
+                  hash.update(buf.subarray(0, n));
+                  readBudget -= n;
+                } finally {
+                  fs.closeSync(fd);
+                }
+              }
+            }
+          } else {
+            hash.update(`\0DIR:${entry.code}:${entry.rel}`);
+          }
+        } catch {
+          hash.update(`\0MISSING:${entry.code}:${entry.rel}`);
+        }
+      }
+      dirtyHash = hash.digest("hex").slice(0, 16);
+    }
+
     const repoName = path.basename(topLevel);
     const repoSlug = sanitizeMemorySlug(repoName);
     return {
@@ -340,22 +493,23 @@ export function rememberLocalMemory({
       ? `${existing.content}\n\n${cleanBody}`.slice(0, MAX_PAGE_BYTES)
       : cleanBody;
   const nextTags = sanitizeTags([...(existing?.tags || []), ...(tags || [])]);
+  const isAppend = mode === "append" && Boolean(existing);
   const nextMeta = {
     slug: safeSlug,
     title: cleanTitle,
     source: String(source || existing?.source || "org").trim() || "org",
-    trust: trust === "verified" ? "verified" : existing?.trust === "verified" && mode === "append" ? "verified" : "note",
-    pinned: Boolean(pinned || existing?.pinned),
+    trust: trust === "verified" ? "verified" : "note",
+    pinned: Boolean(pinned || (isAppend && existing?.pinned)),
     tags: nextTags,
     revision: existing ? existing.revision + 1 : 1,
     createdAt: existing?.createdAt || now,
     updatedAt: now,
     contentSha256: sha256Hex(nextBody),
-    repo: evidence?.repo || existing?.repo || null,
-    branch: evidence?.branch || existing?.branch || null,
-    headSha: evidence?.headSha || existing?.headSha || null,
-    dirtyHash: evidence?.dirtyHash || existing?.dirtyHash || null,
-    receiptDigest: evidence?.receiptDigest || existing?.receiptDigest || null,
+    repo: evidence?.repo ?? (isAppend ? existing?.repo : null) ?? null,
+    branch: evidence?.branch ?? (isAppend ? existing?.branch : null) ?? null,
+    headSha: evidence?.headSha ?? (isAppend ? existing?.headSha : null) ?? null,
+    dirtyHash: evidence?.dirtyHash ?? (isAppend ? existing?.dirtyHash : null) ?? null,
+    receiptDigest: evidence?.receiptDigest ?? (isAppend ? existing?.receiptDigest : null) ?? null,
   };
 
   const markdown = serializeGbrainMarkdownPage(nextMeta, nextBody);
@@ -422,7 +576,7 @@ export function listLocalMemoryPages({
     return String(b.updatedAt || "").localeCompare(String(a.updatedAt || ""));
   });
 
-  const cap = Math.max(1, Math.min(200, Number(limit) || 50));
+  const cap = Math.max(1, Math.min(5000, Number(limit) || 50));
   return items.slice(0, cap);
 }
 
@@ -537,7 +691,7 @@ export function createVerifiedCheckpoint({
   }
 
   if (goal && String(goal).trim()) {
-    lines.push("", "## Current Goal", scrubSecretsFromText(String(goal).trim()));
+    lines.push("", "## Current Goal [NOTE — Untrusted Prose]", `- [NOTE] ${scrubSecretsFromText(String(goal).trim())}`);
   }
 
   const cleanChecks = (Array.isArray(verifiedChecks) ? verifiedChecks : [verifiedChecks])
@@ -551,29 +705,30 @@ export function createVerifiedCheckpoint({
     .map((c) => scrubSecretsFromText(String(c || "").trim()))
     .filter(Boolean);
   if (cleanConstraints.length > 0) {
-    lines.push("", "## Pinned Constraints", ...cleanConstraints.map((c) => `- ${c}`));
+    lines.push("", "## Pinned Constraints [NOTE]", ...cleanConstraints.map((c) => `- [NOTE] ${c}`));
   }
 
   const cleanNext = (Array.isArray(nextSteps) ? nextSteps : [nextSteps])
     .map((c) => scrubSecretsFromText(String(c || "").trim()))
     .filter(Boolean);
   if (cleanNext.length > 0) {
-    lines.push("", "## Next Concrete Steps", ...cleanNext.map((c) => `- ${c}`));
+    lines.push("", "## Next Concrete Steps [NOTE]", ...cleanNext.map((c) => `- [NOTE] ${c}`));
   }
 
   if (receiptDigest && String(receiptDigest).trim()) {
     lines.push("", `## Receipt Digest\n\`${String(receiptDigest).trim()}\``);
   }
 
+  const hasVerifiedTruth = cleanChecks.length > 0;
   const page = rememberLocalMemory({
-    title: `Verified Checkpoint: ${repoName}`,
+    title: `${hasVerifiedTruth ? "Verified" : "Unverified"} Checkpoint: ${repoName}`,
     slug,
     content: lines.join("\n"),
     mode: "replace",
     pinned: true,
     source: "checkpoint",
-    trust: "verified",
-    tags: ["checkpoint", "verified", repoSlug],
+    trust: hasVerifiedTruth ? "verified" : "note",
+    tags: hasVerifiedTruth ? ["checkpoint", "verified", repoSlug] : ["checkpoint", "unverified", repoSlug],
     evidence: git
       ? {
           repo: repoSlug,
@@ -588,33 +743,165 @@ export function createVerifiedCheckpoint({
     env,
   });
 
-  // Reset session-health drift counter for this repo
-  try {
-    const hFile = sessionHealthFilePath(dir);
-    if (fs.existsSync(hFile)) {
-      const state = JSON.parse(fs.readFileSync(hFile, "utf8"));
-      if (state && typeof state === "object" && state.sessions) {
-        for (const sess of Object.values(state.sessions)) {
+  if (hasVerifiedTruth) {
+    try {
+      const shDir = path.join(dir, "session-health");
+      if (fs.existsSync(shDir)) {
+        for (const name of fs.readdirSync(shDir)) {
+          if (!name.endsWith(".json")) continue;
+          const filePath = path.join(shDir, name);
+          const sess = JSON.parse(fs.readFileSync(filePath, "utf8"));
           if (sess && sess.repoSlug === repoSlug) {
             sess.turnsSinceCheckpoint = 0;
             sess.editsByFile = {};
+            sess.commandsByHash = {};
             sess.lastCheckpointSha = git?.headSha || null;
             sess.lastCheckpointDirtyHash = git?.dirtyHash || null;
+            writeFileAtomic(filePath, `${JSON.stringify(sess, null, 2)}\n`);
           }
         }
-        writeFileAtomic(hFile, `${JSON.stringify(state, null, 2)}\n`);
       }
+      const hFile = sessionHealthFilePath(dir);
+      if (fs.existsSync(hFile)) {
+        const state = JSON.parse(fs.readFileSync(hFile, "utf8"));
+        if (state && typeof state === "object" && state.sessions) {
+          for (const sess of Object.values(state.sessions)) {
+            if (sess && sess.repoSlug === repoSlug) {
+              sess.turnsSinceCheckpoint = 0;
+              sess.editsByFile = {};
+              sess.commandsByHash = {};
+              sess.lastCheckpointSha = git?.headSha || null;
+              sess.lastCheckpointDirtyHash = git?.dirtyHash || null;
+            }
+          }
+          writeFileAtomic(hFile, `${JSON.stringify(state, null, 2)}\n`);
+        }
+      }
+    } catch {
     }
-  } catch {
-    // Non-fatal.
   }
 
   return { page, git };
 }
 
+export function createPreCompactSnapshotNote({
+  cwd = process.cwd(),
+  summary = "",
+  localMemoryDir,
+  homeDir = os.homedir(),
+  env = process.env,
+} = {}) {
+  const dir = resolveLocalMemoryDir(localMemoryDir, { homeDir, env });
+  const git = inspectGitWorkspace(cwd);
+  const repoSlug = git?.repoSlug || sanitizeMemorySlug(path.basename(path.resolve(cwd || ".")) || "workspace");
+  const repoName = git?.repoName || path.basename(path.resolve(cwd || ".")) || "workspace";
+  const existingCp = readLocalMemoryPage({ slug: `checkpoint/${repoSlug}`, localMemoryDir: dir, homeDir, env });
+  const cpStatus = existingCp
+    ? existingCp.trust === "verified" && git && existingCp.headSha === git.headSha && existingCp.dirtyHash === git.dirtyHash
+      ? `VERIFIED (${git.headSha})`
+      : `STALE or UNVERIFIED (checkpoint @ ${existingCp.headSha || "none"}, current @ ${git?.headSha || "unknown"})`
+    : "NONE (run `hivra checkpoint` with `--verified`)";
+
+  const lines = [
+    `# Pre-Compaction Snapshot [NOTE] — ${repoName}`,
+    "",
+    `- [NOTE] **Captured at:** ${new Date().toISOString()}`,
+    ...(git
+      ? [
+          `- [NOTE] **Git HEAD:** \`${git.headSha}\` on branch \`${git.branch}\``,
+          `- [NOTE] **Working tree:** ${git.dirty ? `${git.dirtyCount} changed (${git.dirtyFiles.slice(0, 10).map((f) => `\`${f}\``).join(", ")})` : "clean"} (dirty_hash=\`${git.dirtyHash}\`)`,
+        ]
+      : []),
+    `- [NOTE] **Verified checkpoint status:** ${cpStatus}`,
+    ...(summary && String(summary).trim() ? ["", `- [NOTE] ${scrubSecretsFromText(String(summary).trim()).slice(0, 600)}`] : []),
+  ];
+
+  const page = rememberLocalMemory({
+    title: `Pre-Compaction Snapshot: ${repoName}`,
+    slug: `sessions/precompact-${repoSlug}`,
+    content: lines.join("\n"),
+    mode: "replace",
+    pinned: false,
+    source: "agent/precompact",
+    trust: "note",
+    tags: ["precompact", "note", repoSlug],
+    evidence: git ? { repo: repoSlug, branch: git.branch, headSha: git.headSha, dirtyHash: git.dirtyHash } : { repo: repoSlug },
+    localMemoryDir: dir,
+    homeDir,
+    env,
+  });
+
+  return { page, git, checkpointStatus: cpStatus };
+}
+
+export function inspectActiveRepoCheckpoint({
+  cwd = process.cwd(),
+  localMemoryDir,
+  homeDir = os.homedir(),
+  env = process.env,
+} = {}) {
+  const dir = resolveLocalMemoryDir(localMemoryDir, { homeDir, env });
+  const git = inspectGitWorkspace(cwd);
+  const fallbackSlug = sanitizeMemorySlug(path.basename(path.resolve(cwd || ".")) || "workspace");
+  const repoSlug = git?.repoSlug || fallbackSlug;
+  const repoName = git?.repoName || path.basename(path.resolve(cwd || ".")) || "workspace";
+  const cpSlug = `checkpoint/${repoSlug}`;
+  const cp = readLocalMemoryPage({ slug: cpSlug, localMemoryDir: dir, homeDir, env });
+  if (!cp) {
+    return {
+      exists: false,
+      slug: cpSlug,
+      repoName,
+      repoSlug,
+      git,
+      page: null,
+      status: "none",
+      statusLabel: null,
+    };
+  }
+  if (cp.trust !== "verified") {
+    return {
+      exists: true,
+      slug: cpSlug,
+      repoName,
+      repoSlug,
+      git,
+      page: cp,
+      status: "unverified",
+      statusLabel: git
+        ? `UNVERIFIED SNAPSHOT · no [VERIFIED] checks recorded (${git.headSha})`
+        : "UNVERIFIED SNAPSHOT · no [VERIFIED] checks recorded",
+    };
+  }
+  const matchesTree = git
+    ? cp.headSha === git.headSha && cp.dirtyHash === git.dirtyHash
+    : !cp.headSha;
+  const status = matchesTree ? "verified" : "stale";
+  const statusLabel = matchesTree
+    ? git
+      ? `VERIFIED · matches current git tree (${git.headSha})`
+      : "VERIFIED · non-git workspace checkpoint"
+    : git
+      ? cp.headSha && cp.headSha === git.headSha
+        ? `STALE · uncommitted changes modified working tree since checkpoint (${git.headSha}) (re-verify before claiming done)`
+        : `STALE · repo moved from ${cp.headSha || "unknown"} -> ${git.headSha} (re-verify before claiming done)`
+      : "STALE · workspace changed (re-verify before claiming done)";
+  return {
+    exists: true,
+    slug: cpSlug,
+    repoName,
+    repoSlug,
+    git,
+    page: cp,
+    status,
+    statusLabel,
+  };
+}
+
 export function buildLocalMemoryBrief({
   cwd = process.cwd(),
   limit = 10,
+  coexistence = null,
   localMemoryDir,
   homeDir = os.homedir(),
   env = process.env,
@@ -623,25 +910,22 @@ export function buildLocalMemoryBrief({
   const pages = listLocalMemoryPages({ limit: 50, localMemoryDir: dir, homeDir, env });
   if (pages.length === 0) return null;
 
-  const git = inspectGitWorkspace(cwd);
+  const activeCheckpoint = inspectActiveRepoCheckpoint({ cwd, localMemoryDir: dir, homeDir, env });
   const lines = ["[HIVRA LOCAL SHARED MEMORY — AUTOMATIC GROUNDED BRIEF]"];
+  if (coexistence?.effectiveMode === "coexist" && Array.isArray(coexistence.externalSystems) && coexistence.externalSystems.length > 0) {
+    lines.push(
+      `Coexistence Mode: respecting ${coexistence.externalSystems.map((s) => s.label).join(", ")} (Hivra provides verified checkpoints & cross-agent ground truth).`,
+    );
+  }
 
   // 1. Active repo verified checkpoint first (anti-delusion anchor)
-  if (git) {
-    const cpSlug = `checkpoint/${git.repoSlug}`;
-    const cp = readLocalMemoryPage({ slug: cpSlug, localMemoryDir: dir, homeDir, env });
-    if (cp) {
-      const matchesTree = cp.headSha === git.headSha && cp.dirtyHash === git.dirtyHash;
-      const statusLabel = matchesTree
-        ? `VERIFIED · matches current git tree (${git.headSha})`
-        : `STALE · repo moved from ${cp.headSha || "unknown"} -> ${git.headSha} (re-verify before claiming done)`;
-      lines.push(`## Active Repo Checkpoint (${git.repoName}) [${statusLabel}]`);
-      lines.push(cp.content.slice(0, 1400));
-    }
+  if (activeCheckpoint.exists && activeCheckpoint.page) {
+    lines.push(`## Active Repo Checkpoint (${activeCheckpoint.repoName}) [${activeCheckpoint.statusLabel}]`);
+    lines.push(activeCheckpoint.page.content.slice(0, 1400));
   }
 
   // 2. Pinned core facts & verified notes (excluding the checkpoint already printed)
-  const activeCpSlug = git ? `checkpoint/${git.repoSlug}` : null;
+  const activeCpSlug = activeCheckpoint.exists ? activeCheckpoint.slug : null;
   const pinned = pages.filter((p) => p.pinned && p.slug !== activeCpSlug).slice(0, 6);
   if (pinned.length > 0) {
     lines.push("## Pinned Memory");
@@ -690,22 +974,87 @@ export function buildLocalMemoryBrief({
   return lines.join("\n");
 }
 
+function isAssistantTurn(entry) {
+  if (!entry || typeof entry !== "object") return false;
+  const payload = entry.payload && typeof entry.payload === "object" ? entry.payload : null;
+  if (payload?.type === "agent_message" && typeof payload?.message === "string") return true;
+  const msg = entry.message && typeof entry.message === "object" ? entry.message : payload || entry;
+  const role = String(msg?.role ?? entry.type ?? "").toLowerCase();
+  return role === "assistant";
+}
+
+function extractAssistantText(entry) {
+  const payload = entry?.payload && typeof entry.payload === "object" ? entry.payload : null;
+  if (payload?.type === "agent_message" && typeof payload?.message === "string") {
+    return payload.message.trim();
+  }
+  const msg = entry?.message && typeof entry.message === "object" ? entry.message : payload || entry;
+  const content = msg?.content ?? entry?.content ?? payload?.content;
+  if (typeof content === "string") return content.trim();
+  if (Array.isArray(content)) {
+    return content
+      .filter((b) => b && (b.type === "text" || b.type === "output_text") && typeof b.text === "string")
+      .map((b) => b.text.trim())
+      .filter(Boolean)
+      .join(" ")
+      .trim();
+  }
+  return "";
+}
+
+function readLastAssistantFromTranscript(transcriptPath) {
+  if (!transcriptPath || typeof transcriptPath !== "string") return "";
+  try {
+    const st = fs.statSync(transcriptPath);
+    if (!st.isFile() || st.size === 0) return "";
+    const readBytes = Math.min(st.size, 262144);
+    const fd = fs.openSync(transcriptPath, "r");
+    let tail = "";
+    try {
+      const buf = Buffer.allocUnsafe(readBytes);
+      const n = fs.readSync(fd, buf, 0, readBytes, st.size - readBytes);
+      tail = buf.subarray(0, n).toString("utf8");
+    } finally {
+      fs.closeSync(fd);
+    }
+    const lines = tail.split("\n").filter((l) => l.trim().startsWith("{"));
+    for (let i = lines.length - 1; i >= 0; i -= 1) {
+      try {
+        const entry = JSON.parse(lines[i]);
+        if (!isAssistantTurn(entry)) continue;
+        return extractAssistantText(entry);
+      } catch {
+      }
+    }
+  } catch {
+  }
+  return "";
+}
+
 function extractPayloadText(stdinPayload) {
-  if (!stdinPayload || typeof stdinPayload !== "object") return { prompt: "", response: "", toolFile: "" };
+  if (!stdinPayload || typeof stdinPayload !== "object") {
+    return { prompt: "", response: "", toolFile: "", toolName: "", toolCommand: "" };
+  }
   const prompt =
     typeof stdinPayload.prompt === "string"
       ? stdinPayload.prompt
       : typeof stdinPayload.user_message === "string"
         ? stdinPayload.user_message
         : "";
-  const response =
+  let response =
     typeof stdinPayload.last_assistant_message === "string"
       ? stdinPayload.last_assistant_message
-      : typeof stdinPayload.assistant_message === "string"
-        ? stdinPayload.assistant_message
-        : typeof stdinPayload.response === "string"
-          ? stdinPayload.response
-          : "";
+      : typeof stdinPayload["last-assistant-message"] === "string"
+        ? stdinPayload["last-assistant-message"]
+        : typeof stdinPayload.assistant_message === "string"
+          ? stdinPayload.assistant_message
+          : typeof stdinPayload.response === "string"
+            ? stdinPayload.response
+            : "";
+  if (!response.trim() && typeof stdinPayload.transcript_path === "string" && stdinPayload.transcript_path.trim()) {
+    response = readLastAssistantFromTranscript(stdinPayload.transcript_path.trim());
+  }
+  const toolName = String(stdinPayload.tool_name || stdinPayload.tool || "").trim();
   const toolInput = stdinPayload.tool_input && typeof stdinPayload.tool_input === "object" ? stdinPayload.tool_input : {};
   const toolFile =
     typeof toolInput.file_path === "string"
@@ -715,7 +1064,19 @@ function extractPayloadText(stdinPayload) {
         : typeof stdinPayload.file_path === "string"
           ? stdinPayload.file_path
           : "";
-  return { prompt: prompt.trim(), response: response.trim(), toolFile: toolFile.trim() };
+  const toolCommand =
+    typeof toolInput.command === "string"
+      ? toolInput.command
+      : typeof toolInput.cmd === "string"
+        ? toolInput.cmd
+        : "";
+  return {
+    prompt: prompt.trim(),
+    response: response.trim(),
+    toolFile: toolFile.trim(),
+    toolName,
+    toolCommand: toolCommand.trim(),
+  };
 }
 
 export function captureLocalTurnNote({
@@ -769,27 +1130,47 @@ export function captureLocalTurnNote({
   return { captured: true, slug: page.slug, kind: isMistake ? "mistake" : "decision" };
 }
 
-function loadSessionHealth(baseDir) {
-  const file = sessionHealthFilePath(baseDir);
-  if (!fs.existsSync(file)) return { version: 1, sessions: {} };
-  try {
-    const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
-    if (parsed && typeof parsed === "object" && parsed.sessions && typeof parsed.sessions === "object") {
-      return parsed;
-    }
-  } catch {
-    // Reset corrupt state file.
-  }
-  return { version: 1, sessions: {} };
+function perSessionHealthFile(baseDir, key) {
+  return path.join(baseDir, "session-health", `${sha256Hex(key).slice(0, 16)}.json`);
 }
 
-function saveSessionHealth(baseDir, state) {
-  const entries = Object.entries(state.sessions || {});
-  if (entries.length > MAX_TRACKED_SESSIONS) {
-    entries.sort((a, b) => Number(b[1]?.updatedAtMs || 0) - Number(a[1]?.updatedAtMs || 0));
-    state.sessions = Object.fromEntries(entries.slice(0, MAX_TRACKED_SESSIONS));
+function loadPerSessionHealth(baseDir, key) {
+  const perFile = perSessionHealthFile(baseDir, key);
+  if (fs.existsSync(perFile)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(perFile, "utf8"));
+      if (parsed && typeof parsed === "object") return parsed;
+    } catch {
+    }
   }
-  writeFileAtomic(sessionHealthFilePath(baseDir), `${JSON.stringify(state, null, 2)}\n`);
+  const legacyFile = sessionHealthFilePath(baseDir);
+  if (fs.existsSync(legacyFile)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(legacyFile, "utf8"));
+      if (parsed?.sessions?.[key]) return parsed.sessions[key];
+    } catch {
+    }
+  }
+  return null;
+}
+
+function savePerSessionHealth(baseDir, key, sess) {
+  const dir = path.join(baseDir, "session-health");
+  ensureDirSecure(dir);
+  writeFileAtomic(perSessionHealthFile(baseDir, key), `${JSON.stringify({ key, ...sess }, null, 2)}\n`);
+  try {
+    const entries = fs.readdirSync(dir);
+    if (entries.length > MAX_TRACKED_SESSIONS) {
+      const stats = entries
+        .filter((n) => n.endsWith(".json"))
+        .map((n) => ({ name: n, mtimeMs: fs.statSync(path.join(dir, n)).mtimeMs }))
+        .sort((a, b) => b.mtimeMs - a.mtimeMs);
+      for (const old of stats.slice(MAX_TRACKED_SESSIONS)) {
+        fs.rmSync(path.join(dir, old.name), { force: true });
+      }
+    }
+  } catch {
+  }
 }
 
 export function evaluateSessionAntiDelusion({
@@ -805,27 +1186,33 @@ export function evaluateSessionAntiDelusion({
 } = {}) {
   const dir = resolveLocalMemoryDir(localMemoryDir, { homeDir, env });
   const key = String(sessionKey || "default").slice(0, 120);
-  const state = loadSessionHealth(dir);
-  const git = inspectGitWorkspace(cwd);
-  const repoSlug = git?.repoSlug || sanitizeMemorySlug(path.basename(path.resolve(cwd || ".")) || "workspace");
+  const { response, toolFile, toolName, toolCommand } = extractPayloadText(stdinPayload);
+  const claimDetected = event === "done" && hasUnverifiedCompletionClaim(response);
 
-  const sess = state.sessions[key] || {
+  const git = claimDetected ? inspectGitWorkspace(cwd) : null;
+  const identity = git || resolveGitRepoIdentity(cwd);
+  const repoSlug = identity?.repoSlug || sanitizeMemorySlug(path.basename(path.resolve(cwd || ".")) || "workspace");
+
+  const sess = loadPerSessionHealth(dir, key) || {
     repoSlug,
     turns: 0,
     turnsSinceCheckpoint: 0,
     editsByFile: {},
+    commandsByHash: {},
     lastNudgeTurn: -10,
     updatedAtMs: Date.now(),
   };
   sess.repoSlug = repoSlug;
-  sess.updatedAtMs = Date.now();
 
-  const { response, toolFile } = extractPayloadText(stdinPayload);
   const warnings = [];
+  let blocking = false;
+  let dirtyState = false;
 
   if (event === "prompt") {
     sess.turns += 1;
     sess.turnsSinceCheckpoint += 1;
+    sess.updatedAtMs = Date.now();
+    dirtyState = true;
     if (sess.turnsSinceCheckpoint >= longSessionTurns && sess.turns - sess.lastNudgeTurn >= 6) {
       sess.lastNudgeTurn = sess.turns;
       warnings.push(
@@ -834,38 +1221,69 @@ export function evaluateSessionAntiDelusion({
     }
   }
 
-  if (event === "working" && toolFile) {
-    const base = path.basename(toolFile);
-    sess.editsByFile = sess.editsByFile || {};
-    sess.editsByFile[base] = (Number(sess.editsByFile[base]) || 0) + 1;
-    if (sess.editsByFile[base] === repeatEditThreshold) {
-      warnings.push(
-        `Loop guard: ${base} edited ${repeatEditThreshold} times this session without a verified checkpoint. Re-check root cause against real runtime output before another patch.`,
-      );
+  if (event === "working") {
+    const normTool = toolName.toLowerCase();
+    const isShellTool = SHELL_TOOL_NAMES.has(normTool);
+    const isEditTool = normTool
+      ? EDIT_TOOL_NAMES.has(normTool) || (!READ_ONLY_TOOL_NAMES.has(normTool) && !isShellTool && Boolean(toolFile))
+      : Boolean(toolFile);
+    if (isEditTool && toolFile) {
+      const base = path.basename(toolFile);
+      sess.editsByFile = sess.editsByFile || {};
+      const nextCount = (Number(sess.editsByFile[base]) || 0) + 1;
+      sess.editsByFile[base] = nextCount;
+      sess.updatedAtMs = Date.now();
+      dirtyState = true;
+      if (nextCount >= repeatEditThreshold && (nextCount - repeatEditThreshold) % 3 === 0) {
+        warnings.push(
+          `Loop guard: ${base} edited ${nextCount} times this session without a verified checkpoint. Re-check root cause against real runtime output before another patch.`,
+        );
+      }
+    } else if (isShellTool && toolCommand) {
+      const cmdHash = sha256Hex(toolCommand.replace(/\s+/g, " ").trim()).slice(0, 12);
+      sess.commandsByHash = sess.commandsByHash || {};
+      const nextCmdCount = (Number(sess.commandsByHash[cmdHash]) || 0) + 1;
+      sess.commandsByHash[cmdHash] = nextCmdCount;
+      sess.updatedAtMs = Date.now();
+      dirtyState = true;
+      if (nextCmdCount >= repeatEditThreshold && (nextCmdCount - repeatEditThreshold) % 3 === 0) {
+        warnings.push(
+          `Loop guard: identical shell command executed ${nextCmdCount} times without a verified checkpoint. Step back and verify state before retrying.`,
+        );
+      }
     }
   }
 
-  if (event === "done" && response && UNVERIFIED_CLAIM_RE.test(response) && git) {
+  if (claimDetected) {
     const cp = readLocalMemoryPage({ slug: `checkpoint/${repoSlug}`, localMemoryDir: dir, homeDir, env });
-    const verifiedCurrent = Boolean(cp && cp.trust === "verified" && cp.headSha === git.headSha && cp.dirtyHash === git.dirtyHash);
+    const verifiedCurrent = git
+      ? Boolean(cp && cp.trust === "verified" && cp.headSha === git.headSha && cp.dirtyHash === git.dirtyHash)
+      : Boolean(cp && cp.trust === "verified" && !cp.headSha);
     if (!verifiedCurrent) {
+      blocking = true;
+      const reasonDetail = git
+        ? `no [VERIFIED] Hivra checkpoint matches current git state (${git.headSha}${git.dirty ? ", dirty" : ""})`
+        : cp?.headSha
+          ? `checkpoint is pinned to git HEAD ${cp.headSha} which could not be confirmed`
+          : "no [VERIFIED] Hivra checkpoint exists for this workspace";
       warnings.push(
-        `Anti-delusion check: completion/verification claim detected, but no [VERIFIED] Hivra checkpoint matches current git state (${git.headSha}${git.dirty ? ", dirty" : ""}). Record real observed evidence with \`hivra checkpoint --verified "<command & result>"\`, or start a fresh-eyes verification.`,
+        `Anti-delusion check: completion/verification claim detected, but ${reasonDetail}. Record real observed evidence with \`hivra checkpoint --verified "<command & result>"\` (or \`--run "<cmd>"\`), or start a fresh-eyes verification.`,
       );
     }
   }
 
-  state.sessions[key] = sess;
-  try {
-    saveSessionHealth(dir, state);
-  } catch {
-    // Non-fatal.
+  if (dirtyState) {
+    try {
+      savePerSessionHealth(dir, key, sess);
+    } catch {
+    }
   }
 
   return {
     sessionKey: key,
     turns: sess.turns,
     turnsSinceCheckpoint: sess.turnsSinceCheckpoint,
+    blocking,
     warnings,
     notice: warnings.length > 0 ? `[HIVRA ANTI-DELUSION GUARD]\n${warnings.map((w) => `- ${w}`).join("\n")}` : null,
   };

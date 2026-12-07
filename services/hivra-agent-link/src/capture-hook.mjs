@@ -18,17 +18,23 @@ const TRIVIAL_NOISE_RE = /^(ok|okay|k|thanks|thank you|thx|done|yes|no|sure|got 
 const MISTAKE_SIGNAL_RE = /\b(mistake|regression|rollback|reverted|fixed bug|postmortem|failed test|tests? failed|wrong approach|actually,? don't|stop doing|never do)\b/i;
 
 const SECRET_PATTERNS = [
-  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
-  /\bhvra_brain_v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g,
-  /\bsk-(?:or-v1-|ant-api\d*-|proj-)?[A-Za-z0-9_-]{16,}\b/g,
-  /\bsk_(?:live|test)_[A-Za-z0-9]{16,}\b/g,
-  /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/g,
-  /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g,
-  /\bAKIA[0-9A-Z]{16}\b/g,
-  /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g,
-  /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g,
-  /(Bearer\s+)[A-Za-z0-9._~+/=-]{12,}/gi,
-  /\b((?:postgres|postgresql|mysql|mongodb|redis)s?:\/\/[^\s:@/]+:)[^\s@/]+(@)/gi,
+  { re: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/g, rep: "[REDACTED]" },
+  { re: /\bhvra_(?:brain|otlp)_v1[._][A-Za-z0-9_.-]{8,}\b/g, rep: "[REDACTED]" },
+  { re: /\b(?:hvu|hvd|hvx|hvo|hvc|hvn)_[A-Za-z0-9_-]{8,}\b/g, rep: "[REDACTED]" },
+  { re: /\bsk-(?:or-v1-|ant-api\d*-|proj-|svcacct-|admin-)?[A-Za-z0-9_-]{16,}\b/g, rep: "[REDACTED]" },
+  { re: /\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}\b/g, rep: "[REDACTED]" },
+  { re: /\b(?:whsec_|glpat-)[A-Za-z0-9_-]{12,}\b/g, rep: "[REDACTED]" },
+  { re: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/g, rep: "[REDACTED]" },
+  { re: /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g, rep: "[REDACTED]" },
+  { re: /\b(?:AKIA|ASIA|AIDA|AROA|AIPA|ANPA|ANVA)[0-9A-Z]{16}\b/g, rep: "[REDACTED]" },
+  { re: /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g, rep: "[REDACTED]" },
+  { re: /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, rep: "[REDACTED]" },
+  { re: /("(?:Proxy-)?Authorization"\s*:\s*")([^"\r\n]+)(")/gi, rep: "$1[REDACTED]$3" },
+  { re: /\b((?:Proxy-)?Authorization|Set-Cookie|Cookie)(\s*[:=]\s*)[^\r\n]+/gi, rep: "$1$2[REDACTED]" },
+  { re: /(Bearer\s+|Basic\s+)[A-Za-z0-9._~+/=-]{8,}/gi, rep: "$1[REDACTED]" },
+  { re: /\b([a-z][a-z0-9+.-]{1,15}:\/\/[^\s:@/]+:)[^\s@/]+(@)/gi, rep: "$1[REDACTED]$2" },
+  { re: /([?&#](?:token|code|api_?key|secret|password|access_token|refresh_token)=)([^&#\s"']+)/gi, rep: "$1[REDACTED]" },
+  { re: /\b([A-Z0-9_]*(?:API_KEY|SECRET_KEY|ACCESS_KEY|PRIVATE_KEY|PASSWORD|PASSWD|AUTH_TOKEN|TOKEN|SECRET|PASS|PWD)=)(["']?)([^\s"'\r\n]{8,})\2/g, rep: "$1$2[REDACTED]$2" },
 ];
 
 /**
@@ -37,14 +43,8 @@ const SECRET_PATTERNS = [
  */
 export function scrubSecretsFromText(input) {
   let out = String(input ?? "");
-  for (const re of SECRET_PATTERNS) {
-    if (re.source.startsWith("(Bearer")) {
-      out = out.replace(re, "$1[REDACTED]");
-    } else if (re.source.includes("postgres")) {
-      out = out.replace(re, "$1[REDACTED]$2");
-    } else {
-      out = out.replace(re, "[REDACTED]");
-    }
+  for (const { re, rep } of SECRET_PATTERNS) {
+    out = out.replace(re, rep);
   }
   return out;
 }
@@ -189,6 +189,25 @@ function readBoundedStdin() {
   }
 }
 
+function isCaptureDisabledByCliConfig(cliDir) {
+  if (!cliDir) return false;
+  try {
+    const fPath = path.join(cliDir, "features.json");
+    if (fs.existsSync(fPath)) {
+      const parsed = JSON.parse(fs.readFileSync(fPath, "utf8"));
+      const map = parsed?.features && typeof parsed.features === "object" ? parsed.features : parsed;
+      if (map?.["shared-memory"] === false || map?.["agent-hooks"] === false) return true;
+    }
+    const ePath = path.join(cliDir, "memory-engine.json");
+    if (fs.existsSync(ePath)) {
+      const eng = JSON.parse(fs.readFileSync(ePath, "utf8"));
+      if (eng?.memoryMode === "off") return true;
+    }
+  } catch {
+  }
+  return false;
+}
+
 /**
  * Deterministic harness-driven episode capture for Claude Code (Stop, PreCompact,
  * SessionEnd) and Codex (notify). Never throws or blocks CLI execution.
@@ -196,6 +215,7 @@ function readBoundedStdin() {
 export async function runCaptureHook({
   event = "turn-stop",
   stateDir,
+  cliDir,
   stdinText,
   payloadArg,
   timeoutMs = DEFAULT_CAPTURE_HOOK_TIMEOUT_MS,
@@ -203,7 +223,7 @@ export async function runCaptureHook({
   spawnWorkerImpl = spawnDetachedSummarizeWorker,
 } = {}) {
   try {
-    if (process.env[RECURSION_GUARD_ENV] === "1") {
+    if (process.env[RECURSION_GUARD_ENV] === "1" || isCaptureDisabledByCliConfig(cliDir)) {
       return { ok: true, captured: false, reason: "recursion_guard" };
     }
     const dir = resolveStateDir(stateDir);

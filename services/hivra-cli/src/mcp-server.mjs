@@ -1,6 +1,7 @@
 import path from "node:path";
 import readline from "node:readline";
 import { partitionPeersByLocation } from "../../hivra-agent-link/src/peer-roster.mjs";
+import { inspectActiveRepoCheckpoint } from "./local-memory.mjs";
 import { getSharedMemoryLocalStatus, runMemoryCommand } from "./memory-bridge.mjs";
 import { discoverLocalSessions } from "./mesh-sessions.mjs";
 import {
@@ -42,7 +43,7 @@ import { listLocalMoveRecords, moveToCloud, moveToLocal } from "./move-engine.mj
 
 import { detectCodingAgents } from "./agent-installer.mjs";
 import { buildUniversalAgentJoinPack } from "./agent-invite.mjs";
-import { loadCliConfig, loadFeatures, loadOrCreateHostIdentity } from "./config.mjs";
+import { isFeatureEnabled, loadCliConfig, loadFeatures, loadOrCreateHostIdentity } from "./config.mjs";
 import { runDoctor } from "./doctor.mjs";
 import {
   callSessionApi,
@@ -682,7 +683,11 @@ export const MCP_TOOLS = [
   {
     name: "hivra_memory_brief",
     description: "Read the compact Shared Memory wake-up index (pinned core facts, active handoffs, connected apps, recent pages).",
-    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    inputSchema: {
+      type: "object",
+      properties: { cwd: { type: "string", description: "Optional repo directory for active checkpoint status." } },
+      additionalProperties: false,
+    },
   },
   {
     name: "hivra_memory_recall",
@@ -709,6 +714,9 @@ export const MCP_TOOLS = [
         body: { type: "string" },
         mode: { type: "string", enum: ["replace", "append"] },
         pinned: { type: "boolean" },
+        verified: { type: "boolean", description: "Mark page as [VERIFIED] ground truth (default: [NOTE])." },
+        tags: { type: "array", items: { type: "string" } },
+        source: { type: "string" },
       },
       additionalProperties: false,
     },
@@ -721,6 +729,7 @@ export const MCP_TOOLS = [
       properties: {
         goal: { type: "string", description: "Current concrete goal." },
         verified: { type: "array", items: { type: "string" }, description: "Real observed checks/commands that passed." },
+        run: { type: "array", items: { type: "string" }, description: "Commands to execute locally and record real exit status/output as [VERIFIED]." },
         constraints: { type: "array", items: { type: "string" }, description: "Pinned constraints not to break." },
         next: { type: "array", items: { type: "string" }, description: "Next concrete steps for a fresh chat." },
         cwd: { type: "string", description: "Optional repo directory (defaults to current working directory)." },
@@ -737,6 +746,7 @@ export const MCP_TOOLS = [
       properties: {
         action: { type: "string", enum: ["status", "install", "enable", "disable", "sync", "doctor"] },
         postgres: { type: "boolean", description: "Use Postgres-first ladder instead of embedded PGLite during install." },
+        allow_docker: { type: "boolean", description: "Allow provisioning local Postgres via Docker during install." },
         dry_run: { type: "boolean", description: "Preview install steps without mutating." },
       },
       additionalProperties: false,
@@ -745,7 +755,11 @@ export const MCP_TOOLS = [
   {
     name: "hivra_memory_sync_cloud",
     description: "Sync local Shared Memory Markdown pages into encrypted Hivra Cloud Shared Memory (content-hash deduplicated).",
-    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    inputSchema: {
+      type: "object",
+      properties: { dry_run: { type: "boolean", description: "Preview pending uploads without mutating cloud state." } },
+      additionalProperties: false,
+    },
   },
   {
     name: "hivra_memory_backfill",
@@ -1650,7 +1664,15 @@ export async function callHubTool(
             inbox: inbox.slice(0, 10),
             humanAttachCommand: "hivra attach",
           },
-          sharedMemory: memStatus,
+          sharedMemory: (() => {
+            const cp = inspectActiveRepoCheckpoint({ cwd: typeof args?.cwd === "string" && args.cwd.trim() ? args.cwd.trim() : process.cwd(), homeDir, env });
+            return {
+              ...memStatus,
+              activeCheckpoint: cp.exists
+                ? { slug: cp.slug, status: cp.status, statusLabel: cp.statusLabel, headSha: cp.page?.headSha || null }
+                : null,
+            };
+          })(),
           memory: {
             localEnabled: memStatus.localEnabled,
             effectiveMemoryMode: memStatus.effectiveMemoryMode,
@@ -2017,19 +2039,29 @@ export async function callHubTool(
       }
 
       case "hivra_memory_brief": {
-        const res = await runMemoryCommand("brief", [], {}, { fetchImpl });
+        if (!isFeatureEnabled("shared-memory", cliDir)) {
+          return toolResult({ ok: false, disabled: "shared-memory", error: 'Feature "shared-memory" is disabled. Ask user to run: hivra features enable shared-memory' }, true);
+        }
+        const cwdArg = typeof args?.cwd === "string" && args.cwd.trim() ? args.cwd.trim() : process.cwd();
+        const res = await runMemoryCommand("brief", [], {}, { cliDir, cwd: cwdArg, homeDir, env, fetchImpl });
         return toolResult(res, !res.ok);
       }
       case "hivra_memory_recall": {
+        if (!isFeatureEnabled("shared-memory", cliDir)) {
+          return toolResult({ ok: false, disabled: "shared-memory", error: 'Feature "shared-memory" is disabled.' }, true);
+        }
         const res = await runMemoryCommand(
           "recall",
           [String(args?.query || "")],
           { ...(args?.limit !== undefined ? { limit: args.limit } : {}) },
-          { fetchImpl },
+          { cliDir, homeDir, env, fetchImpl },
         );
         return toolResult(res, !res.ok);
       }
       case "hivra_memory_remember": {
+        if (!isFeatureEnabled("shared-memory", cliDir)) {
+          return toolResult({ ok: false, disabled: "shared-memory", error: 'Feature "shared-memory" is disabled.' }, true);
+        }
         const res = await runMemoryCommand(
           "remember",
           [String(args?.title || "")],
@@ -2038,17 +2070,27 @@ export async function callHubTool(
             body: String(args?.body || ""),
             mode: args?.mode === "append" ? "append" : "replace",
             pinned: Boolean(args?.pinned),
+            ...(args?.verified ? { verified: true } : {}),
+            ...(Array.isArray(args?.tags) && args.tags.length > 0 ? { tags: args.tags.join(",") } : {}),
+            ...(typeof args?.source === "string" && args.source.trim() ? { source: args.source.trim() } : {}),
           },
-          { fetchImpl },
+          { cliDir, homeDir, env, fetchImpl },
         );
         return toolResult(res, !res.ok);
       }
       case "hivra_memory_checkpoint": {
+        if (!isFeatureEnabled("shared-memory", cliDir)) {
+          return toolResult({ ok: false, disabled: "shared-memory", error: 'Feature "shared-memory" is disabled.' }, true);
+        }
+        if (Array.isArray(args?.run) && args.run.length > 0 && sessionBridge.readAgentPolicy(bridgeOpts).tier === "observe") {
+          return toolResult({ ok: false, error: 'Running local shell commands via checkpoint "run" requires permission tier "workspace-coop" or "fleet-operator" (currently "observe").' }, true);
+        }
         const res = await runMemoryCommand(
           "checkpoint",
           typeof args?.goal === "string" && args.goal.trim() ? [args.goal.trim()] : [],
           {
             ...(Array.isArray(args?.verified) ? { verified: args.verified } : {}),
+            ...(Array.isArray(args?.run) ? { run: args.run } : {}),
             ...(Array.isArray(args?.constraints) ? { constraints: args.constraints } : {}),
             ...(Array.isArray(args?.next) ? { next: args.next } : {}),
           },
@@ -2057,11 +2099,15 @@ export async function callHubTool(
         return toolResult(res, !res.ok);
       }
       case "hivra_memory_gbrain": {
+        if (!isFeatureEnabled("shared-memory", cliDir)) {
+          return toolResult({ ok: false, disabled: "shared-memory", error: 'Feature "shared-memory" is disabled.' }, true);
+        }
         const res = await runMemoryCommand(
           "gbrain",
           [String(args?.action || "status")],
           {
             ...(args?.postgres ? { postgres: true } : {}),
+            ...(args?.allow_docker ? { "allow-docker": true } : {}),
             ...(args?.dry_run ? { "dry-run": true } : {}),
           },
           { cliDir, homeDir, env, fetchImpl },
@@ -2069,10 +2115,16 @@ export async function callHubTool(
         return toolResult(res, !res.ok);
       }
       case "hivra_memory_sync_cloud": {
-        const res = await runMemoryCommand("sync-cloud", [], {}, { cliDir, homeDir, env, fetchImpl });
+        if (!isFeatureEnabled("shared-memory", cliDir)) {
+          return toolResult({ ok: false, disabled: "shared-memory", error: 'Feature "shared-memory" is disabled.' }, true);
+        }
+        const res = await runMemoryCommand("sync-cloud", [], { ...(args?.dry_run ? { "dry-run": true } : {}) }, { cliDir, homeDir, env, fetchImpl });
         return toolResult(res, !res.ok);
       }
       case "hivra_memory_backfill": {
+        if (!isFeatureEnabled("shared-memory", cliDir)) {
+          return toolResult({ ok: false, disabled: "shared-memory", error: 'Feature "shared-memory" is disabled.' }, true);
+        }
         const res = await runMemoryCommand(
           "backfill",
           [],
@@ -2085,7 +2137,7 @@ export async function callHubTool(
             "dry-run": args?.dry_run !== false,
             force: Boolean(args?.force),
           },
-          { fetchImpl },
+          { cliDir, homeDir, env, fetchImpl },
         );
         return toolResult(res, !res.ok);
       }

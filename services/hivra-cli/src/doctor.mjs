@@ -318,7 +318,7 @@ export async function runDoctor({
     status: "pass",
     detail: !features["shared-memory"]
       ? "Disabled by user feature toggle."
-      : `Local ON (${sharedMem.local?.pageCount ?? 0} page(s), ${sharedMem.local?.checkpointCount ?? 0} verified checkpoint(s), engine=${sharedMem.localEngine}) · Encrypted Cloud Sync: ${sharedMem.enrolled ? `ON (${sharedMem.gatewayUrl || "Hivra Hub"})` : "OFF (1-click free sync available)"}`,
+      : `Local ${sharedMem.localEnabled ? "ON" : "OFF (mode=off)"} (${sharedMem.local?.pageCount ?? 0} page(s), ${sharedMem.local?.checkpointCount ?? 0} verified checkpoint(s), engine=${sharedMem.localEngine}) · Encrypted Cloud Sync: ${sharedMem.enrolled ? `ON (${sharedMem.gatewayUrl || "Hivra Hub"})` : "OFF (1-click free sync available)"}`,
     fix: features["shared-memory"] && !sharedMem.enrolled
       ? "Optional 1-click free encrypted cloud sync: hivra setup --accept-memory-consent (or Hivra Desktop)"
       : null,
