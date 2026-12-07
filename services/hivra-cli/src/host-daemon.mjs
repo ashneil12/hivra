@@ -39,11 +39,11 @@ const MAX_PAIR_FAILURES = 5;
 
 export function buildLinuxScreenCaptureCommands(tmpPath, env = process.env) {
   const isWayland = Boolean(env?.WAYLAND_DISPLAY) || String(env?.XDG_SESSION_TYPE || "").toLowerCase() === "wayland";
-  const wayland = [["grim", ["-t", "jpeg", "-q", "70", tmpPath]]];
+  const wayland = [["grim", ["-t", "jpeg", "-q", "70", "-"], true]];
   const x11 = [
-    ["maim", ["-f", "jpg", "-m", "7", tmpPath]],
-    ["import", ["-window", "root", "-quality", "70", tmpPath]],
-    ["scrot", ["-q", "70", tmpPath]],
+    ["maim", ["-f", "jpg", "-m", "7"], true],
+    ["import", ["-window", "root", "-quality", "70", "jpeg:-"], true],
+    ["scrot", ["-q", "70", tmpPath], false],
   ];
   return isWayland ? [...wayland, ...x11] : [...x11, ...wayland];
 }
@@ -65,6 +65,50 @@ export function buildWindowsScreenCaptureScript() {
     "$out.Save($env:HIVRA_SCREEN_OUT,$enc,$ep);",
     "$out.Dispose();",
   ].join(" ");
+}
+
+export function buildWindowsWarmScreenWorkerScript() {
+  return [
+    "Add-Type -AssemblyName System.Windows.Forms,System.Drawing;",
+    "try { Add-Type -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool SetProcessDpiAwarenessContext(IntPtr v); [DllImport(\"user32.dll\")] public static extern bool SetProcessDPIAware();' -Name HivraDpi -Namespace HivraWin -PassThru | Out-Null; if (-not [HivraWin.HivraDpi]::SetProcessDpiAwarenessContext([IntPtr](-4))) { [void][HivraWin.HivraDpi]::SetProcessDPIAware() } } catch {};",
+    "$enc=[System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object {$_.MimeType -eq 'image/jpeg'};",
+    "$ep=New-Object System.Drawing.Imaging.EncoderParameters 1;",
+    "$ep.Param[0]=New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality, 70L);",
+    "$ms=New-Object System.IO.MemoryStream;",
+    "while(($line=[Console]::In.ReadLine()) -ne $null){",
+    "if($line -eq 'QUIT'){break}",
+    "$raw=$null;$g=$null;$out=$null;$sg=$null;",
+    "try{",
+    "$b=[System.Windows.Forms.SystemInformation]::VirtualScreen;",
+    "$raw=New-Object System.Drawing.Bitmap $b.Width,$b.Height;",
+    "$g=[System.Drawing.Graphics]::FromImage($raw);$g.CopyFromScreen($b.Left,$b.Top,0,0,$raw.Size);",
+    "$out=$raw;if($b.Width -gt 1280){$nw=1280;$nh=[Math]::Max(1,[int][Math]::Round($b.Height*(1280.0/$b.Width)));$out=New-Object System.Drawing.Bitmap $nw,$nh;$sg=[System.Drawing.Graphics]::FromImage($out);$sg.InterpolationMode=[System.Drawing.Drawing2D.InterpolationMode]::Bilinear;$sg.DrawImage($raw,0,0,$nw,$nh)}",
+    "$ms.SetLength(0);$out.Save($ms,$enc,$ep);$arr=$ms.ToArray();",
+    '[Console]::Out.WriteLine("$($arr.Length):$([Convert]::ToBase64String($arr))");[Console]::Out.Flush()',
+    '}catch{$msg=($_.Exception.Message -replace "[\r\n]+"," ");[Console]::Out.WriteLine("ERR:$msg");[Console]::Out.Flush()}finally{if($sg){$sg.Dispose()};if($g){$g.Dispose()};if($out -and ($out -ne $raw)){$out.Dispose()};if($raw){$raw.Dispose()}}',
+    "}",
+    "$ms.Dispose();",
+  ].join(" ");
+}
+
+export function parseWindowsWarmScreenLine(line) {
+  const trimmed = String(line || "").trim();
+  if (!trimmed) return { ok: false, error: "Empty response from Windows screen worker.", fatal: true };
+  if (trimmed.startsWith("ERR:")) {
+    return { ok: false, error: trimmed.slice(4).trim() || "Windows screen capture failed.", fatal: false };
+  }
+  const sep = trimmed.indexOf(":");
+  if (sep <= 0) return { ok: false, error: "Malformed response from Windows screen worker.", fatal: true };
+  const lenStr = trimmed.slice(0, sep);
+  const b64 = trimmed.slice(sep + 1).trim();
+  if (!/^\d+$/.test(lenStr) || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64)) {
+    return { ok: false, error: "Malformed image payload from Windows screen worker.", fatal: true };
+  }
+  const bytes = Number.parseInt(lenStr, 10);
+  if (!Number.isFinite(bytes) || bytes <= 0) {
+    return { ok: false, error: "Empty image from Windows screen worker.", fatal: true };
+  }
+  return { ok: true, bytes, imageDataUrl: `data:image/jpeg;base64,${b64}` };
 }
 const PAIR_LOCKOUT_MS = 5 * 60 * 1000;
 const DEFAULT_HEARTBEAT_INTERVAL_MS = 30_000;
@@ -688,8 +732,133 @@ export async function startHostDaemon({
     }
   }
 
+  let warmWinScreenWorker = null;
+  let warmWinIdleTimer = null;
+  let warmWinQueue = Promise.resolve();
+  let cachedLinuxCaptureBin = null;
+
+  function stopWarmWindowsScreenWorker() {
+    if (warmWinIdleTimer) {
+      clearTimeout(warmWinIdleTimer);
+      warmWinIdleTimer = null;
+    }
+    if (!warmWinScreenWorker) return;
+    const worker = warmWinScreenWorker;
+    warmWinScreenWorker = null;
+    const pending = worker.pending;
+    worker.pending = null;
+    if (pending) pending.onFail(new Error("Windows screen worker stopped."));
+    try {
+      if (worker.child.stdin && !worker.child.stdin.destroyed) {
+        worker.child.stdin.end("QUIT\n");
+      }
+    } catch {}
+    try { worker.child.kill(); } catch {}
+  }
+
+  function resetWarmWindowsIdleTimer() {
+    if (warmWinIdleTimer) clearTimeout(warmWinIdleTimer);
+    warmWinIdleTimer = setTimeout(stopWarmWindowsScreenWorker, 120_000);
+    warmWinIdleTimer.unref?.();
+  }
+
+  function captureWindowsWarmOnce() {
+    return new Promise((resolve, reject) => {
+      if (warmWinIdleTimer) {
+        clearTimeout(warmWinIdleTimer);
+        warmWinIdleTimer = null;
+      }
+      if (!warmWinScreenWorker || warmWinScreenWorker.child.killed || warmWinScreenWorker.child.exitCode !== null) {
+        stopWarmWindowsScreenWorker();
+        const child = spawn(
+          "powershell",
+          ["-NoProfile", "-NonInteractive", "-NoLogo", "-Command", buildWindowsWarmScreenWorkerScript()],
+          { stdio: ["pipe", "pipe", "ignore"], windowsHide: true },
+        );
+        child.stdin?.on("error", () => {});
+        const state = { child, buf: "", pending: null };
+        child.stdout.setEncoding("utf8");
+        child.stdout.on("data", (chunk) => {
+          state.buf += chunk;
+          let nl;
+          while ((nl = state.buf.indexOf("\n")) !== -1) {
+            const line = state.buf.slice(0, nl);
+            state.buf = state.buf.slice(nl + 1);
+            const pending = state.pending;
+            state.pending = null;
+            if (pending) pending.onLine(line);
+          }
+        });
+        const onDrop = () => {
+          const pending = state.pending;
+          state.pending = null;
+          if (warmWinScreenWorker === state) warmWinScreenWorker = null;
+          if (pending) pending.onFail(new Error("Windows screen worker exited."));
+        };
+        child.once("exit", onDrop);
+        child.once("error", onDrop);
+        warmWinScreenWorker = state;
+      }
+      const worker = warmWinScreenWorker;
+      const timer = setTimeout(() => {
+        if (worker.pending) {
+          worker.pending = null;
+          stopWarmWindowsScreenWorker();
+          reject(new Error("Windows screen worker timed out."));
+        }
+      }, 10_000);
+      worker.pending = {
+        onLine: (line) => {
+          clearTimeout(timer);
+          const parsed = parseWindowsWarmScreenLine(line);
+          if (!parsed.ok) {
+            if (parsed.fatal) stopWarmWindowsScreenWorker();
+            else resetWarmWindowsIdleTimer();
+            return reject(new Error(parsed.error));
+          }
+          resetWarmWindowsIdleTimer();
+          resolve(parsed);
+        },
+        onFail: (err) => {
+          clearTimeout(timer);
+          reject(err);
+        },
+      };
+      try {
+        worker.child.stdin.write("SNAP\n");
+      } catch (err) {
+        clearTimeout(timer);
+        worker.pending = null;
+        stopWarmWindowsScreenWorker();
+        reject(err);
+      }
+    });
+  }
+
+  function captureWindowsWarm() {
+    const next = warmWinQueue.catch(() => {}).then(captureWindowsWarmOnce);
+    warmWinQueue = next;
+    return next;
+  }
+
   function captureScreenJpeg() {
     return new Promise((resolve) => {
+      const completeBuffer = (data) => {
+        if (!data || data.length === 0) {
+          resolve({ status: "failed", exitCode: 1, stdout: "", stderr: "Screen capture produced an empty image." });
+          return;
+        }
+        resolve({
+          status: "completed",
+          exitCode: 0,
+          stdout: "",
+          stderr: "",
+          resultJson: {
+            imageDataUrl: `data:image/jpeg;base64,${data.toString("base64")}`,
+            bytes: data.length,
+          },
+        });
+      };
       const tmpPath = path.join(os.tmpdir(), `hivra-screen-${randomUUID()}.jpg`);
       const finish = (err) => {
         if (err) {
@@ -700,20 +869,7 @@ export async function startHostDaemon({
         try {
           const data = readFileSync(tmpPath);
           rmSync(tmpPath, { force: true });
-          if (data.length === 0) {
-            resolve({ status: "failed", exitCode: 1, stdout: "", stderr: "Screen capture produced an empty image." });
-            return;
-          }
-          resolve({
-            status: "completed",
-            exitCode: 0,
-            stdout: "",
-            stderr: "",
-            resultJson: {
-              imageDataUrl: `data:image/jpeg;base64,${data.toString("base64")}`,
-              bytes: data.length,
-            },
-          });
+          completeBuffer(data);
         } catch (readErr) {
           resolve({ status: "failed", exitCode: 1, stdout: "", stderr: readErr.message });
         }
@@ -725,25 +881,57 @@ export async function startHostDaemon({
           execFile("/usr/bin/sips", ["-Z", "1280", "-s", "formatOptions", "60", tmpPath], { timeout: 10_000 }, () => finish(null));
         });
       } else if (process.platform === "win32") {
-        const ps = buildWindowsScreenCaptureScript();
-        execFile(
-          "powershell",
-          ["-NoProfile", "-NonInteractive", "-Command", ps],
-          { timeout: 15_000, windowsHide: true, env: { ...process.env, HIVRA_SCREEN_OUT: tmpPath } },
-          (err) => finish(err),
-        );
+        captureWindowsWarm()
+          .then((res) => {
+            resolve({
+              status: "completed",
+              exitCode: 0,
+              stdout: "",
+              stderr: "",
+              resultJson: { imageDataUrl: res.imageDataUrl, bytes: res.bytes },
+            });
+          })
+          .catch(() => {
+            const ps = buildWindowsScreenCaptureScript();
+            execFile(
+              "powershell",
+              ["-NoProfile", "-NonInteractive", "-Command", ps],
+              { timeout: 15_000, windowsHide: true, env: { ...process.env, HIVRA_SCREEN_OUT: tmpPath } },
+              (err) => finish(err),
+            );
+          });
       } else {
-        const candidates = buildLinuxScreenCaptureCommands(tmpPath, process.env);
+        const baseCandidates = buildLinuxScreenCaptureCommands(tmpPath, process.env);
+        const candidates = cachedLinuxCaptureBin
+          ? [
+              ...baseCandidates.filter(([bin]) => bin === cachedLinuxCaptureBin),
+              ...baseCandidates.filter(([bin]) => bin !== cachedLinuxCaptureBin),
+            ]
+          : baseCandidates;
         const tryNext = (index, lastErr) => {
           if (index >= candidates.length) {
+            cachedLinuxCaptureBin = null;
             return finish(lastErr || new Error("No supported Linux screenshot tool found (install grim, maim, import, or scrot)."));
           }
+          const [bin, args, piped] = candidates[index];
+          if (piped) {
+            execFile(bin, args, { timeout: 15_000, encoding: "buffer", maxBuffer: 8 * 1024 * 1024 }, (err, stdout) => {
+              if (!err && Buffer.isBuffer(stdout) && stdout.length > 0) {
+                cachedLinuxCaptureBin = bin;
+                return completeBuffer(stdout);
+              }
+              tryNext(index + 1, err || new Error(`${bin} produced no screenshot output.`));
+            });
+            return;
+          }
           try { rmSync(tmpPath, { force: true }); } catch {}
-          const [bin, args] = candidates[index];
           execFile(bin, args, { timeout: 15_000 }, (err) => {
             if (!err) {
               try {
-                if (statSync(tmpPath).size > 0) return finish(null);
+                if (statSync(tmpPath).size > 0) {
+                  cachedLinuxCaptureBin = bin;
+                  return finish(null);
+                }
               } catch {}
             }
             tryNext(index + 1, err || new Error(`${bin} produced no screenshot output.`));
@@ -1229,6 +1417,7 @@ export async function startHostDaemon({
     pollOnce,
     async stop({ restorePower = false } = {}) {
       stopped = true;
+      stopWarmWindowsScreenWorker();
       jobManager.stopAll();
       if (heartbeatTimer) clearInterval(heartbeatTimer);
       if (pollTimer) clearInterval(pollTimer);

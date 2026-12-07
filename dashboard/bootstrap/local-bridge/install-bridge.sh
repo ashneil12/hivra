@@ -132,8 +132,11 @@ RestartPreventExitStatus=3
 WantedBy=default.target
 UNIT
   if systemctl --user show-environment >/dev/null 2>&1; then
+    systemctl --user import-environment DISPLAY XAUTHORITY WAYLAND_DISPLAY XDG_RUNTIME_DIR XDG_SESSION_TYPE XDG_CURRENT_DESKTOP DBUS_SESSION_BUS_ADDRESS HYPRLAND_INSTANCE_SIGNATURE SWAYSOCK YDOTOOL_SOCKET >/dev/null 2>&1 || true
     systemctl --user daemon-reload
-    if systemctl --user enable --now hivra-bridge.service >/dev/null 2>&1; then started=yes; fi
+    if systemctl --user enable hivra-bridge.service >/dev/null 2>&1 && systemctl --user restart hivra-bridge.service >/dev/null 2>&1; then
+      started=yes
+    fi
   fi
   stop_hint="systemctl --user disable --now hivra-bridge.service"
 fi
@@ -153,4 +156,31 @@ echo "  $config"
 echo "(your whole home folder is not allowed), then restart the bridge."
 echo
 if [ "$started" = yes ]; then echo "To stop it: $stop_hint"; else echo "To stop it: press Ctrl-C in the terminal running it."; fi
+if [ "$os" = linux ]; then
+  missing_gui=""
+  if [ -n "${WAYLAND_DISPLAY:-}" ] || [ "${XDG_SESSION_TYPE:-}" = "wayland" ]; then
+    command -v grim >/dev/null 2>&1 || missing_gui="$missing_gui grim"
+    if ! command -v ydotool >/dev/null 2>&1 && ! command -v dotool >/dev/null 2>&1; then
+      missing_gui="$missing_gui ydotool"
+    fi
+    command -v wtype >/dev/null 2>&1 || missing_gui="$missing_gui wtype"
+  elif [ -n "${DISPLAY:-}" ]; then
+    if ! command -v maim >/dev/null 2>&1 && ! command -v import >/dev/null 2>&1 && ! command -v scrot >/dev/null 2>&1; then
+      missing_gui="$missing_gui maim"
+    fi
+    command -v xdotool >/dev/null 2>&1 || missing_gui="$missing_gui xdotool"
+  fi
+  missing_gui="${missing_gui# }"
+  if [ -n "$missing_gui" ]; then
+    echo
+    echo "Optional — for visual desktop viewing & control, install: $missing_gui"
+    if command -v apt-get >/dev/null 2>&1; then
+      echo "  sudo apt-get install -y $missing_gui"
+    elif command -v dnf >/dev/null 2>&1; then
+      echo "  sudo dnf install -y $missing_gui"
+    elif command -v pacman >/dev/null 2>&1; then
+      echo "  sudo pacman -S --needed $missing_gui"
+    fi
+  fi
+fi
 echo "Pressing Revoke in Hivra also turns it off. Nothing runs here until you approve it in Hivra."

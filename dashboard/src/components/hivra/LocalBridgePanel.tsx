@@ -12,6 +12,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Check, Copy, Laptop, Loader2, RefreshCw } from "lucide-react";
 
+import { detectClientSetupOs } from "@/components/lite-agent/LiteAgentHomeSetupCard";
 import styles from "./ComputerAgentsPanel.module.css";
 
 /** While a request waits for you, read again this often. */
@@ -195,7 +196,7 @@ export function LocalBridgePanel({ enabled = true }: { enabled?: boolean }) {
     const result = await act(computerId ? { action: "enroll", computerId } : { action: "enroll", label: label.trim() || "My computer" });
     if (result.ok) {
       const data = result.data as { computer?: { name?: string }; command?: string; windowsCommand?: string; expiresAt?: string };
-      setSetupOs("unix");
+      setSetupOs(typeof data.windowsCommand === "string" && data.windowsCommand ? detectClientSetupOs() : "unix");
       setEnrolled({
         computerName: data.computer?.name ?? "your computer",
         command: data.command ?? "",
@@ -247,7 +248,7 @@ export function LocalBridgePanel({ enabled = true }: { enabled?: boolean }) {
       </div>
 
       {enrolled && enrolled.command ? <div className={styles.contract} role="region" aria-label="Set up this computer">
-        <p className={styles.body}>To set up <strong>{escapeUnusual(enrolled.computerName)}</strong>, open a terminal on that computer and paste this one command.</p>
+        <p className={styles.body}>To set up <strong>{escapeUnusual(enrolled.computerName)}</strong>, open {setupOs === "windows" && enrolled.windowsCommand ? "PowerShell (not Administrator)" : "a terminal (not sudo)"} on that computer and paste this one command.</p>
         {enrolled.windowsCommand ? <div className={styles.actions} role="group" aria-label="Setup platform">
           <button type="button" className={setupOs === "unix" ? styles.primary : styles.button} onClick={() => setSetupOs("unix")}>macOS / Linux</button>
           <button type="button" className={setupOs === "windows" ? styles.primary : styles.button} onClick={() => setSetupOs("windows")}>Windows (PowerShell)</button>

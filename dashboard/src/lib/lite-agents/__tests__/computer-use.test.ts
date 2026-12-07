@@ -238,7 +238,7 @@ describe("lite-agents visual computer-use program", () => {
       "assert ns['wl_front_app'](wl_env) == 'Chromium'",
       "ns['run_wl'](wl_env, 1280, 720, 1280, 720, {'type': 'double_click', 'x': 300, 'y': 200})",
       "assert (['hyprctl', 'dispatch', 'movecursor', '300', '200'], None) in calls",
-      "assert (['ydotool', 'click', '--repeat', '2', '--next-delay', '60', '0xC0'], None) in calls",
+      "assert (['ydotool', 'click', '--repeat', '2', '--next-delay', '55', '0xC0'], None) in calls",
       "ns['run_wl'](wl_env, 1280, 720, 1280, 720, {'type': 'key', 'keys': 'super+Page_Up'})",
       "assert (['wtype', '-M', 'logo', '-k', 'Prior', '-m', 'logo'], None) in calls",
       "ns['run_wl'](wl_env, 1280, 720, 1280, 720, {'type': 'scroll', 'x': 100, 'y': 100, 'direction': 'down', 'amount': 4})",
@@ -261,6 +261,17 @@ describe("lite-agents visual computer-use program", () => {
       "ns['run_x11']({'DISPLAY': ':0'}, 1920, 1080, 1920, 1080, {'type': 'type', 'text': 'a\\tb\\nc'})",
       "assert (['xdotool', 'key', '--clearmodifiers', 'Tab'], None) in calls",
       "assert (['xdotool', 'key', '--clearmodifiers', 'Return'], None) in calls",
+      // Verify ydotoold socket failure returns actionable systemctl hint
+      "failed = []",
+      "ns['fail'] = lambda e, h='': (_ for _ in ()).throw(RuntimeError(e + '|' + h))",
+      "ns['W'] = lambda b: b if b == 'ydotool' else None",
+      "ns['det_x11'] = lambda e, u: (None, None)",
+      "ns['S'] = types.SimpleNamespace(run=lambda *a, **kw: types.SimpleNamespace(returncode=1, stdout='', stderr='ydotool: failed to connect to ydotoold socket'))",
+      "try:",
+      "    ns['run_wl']({'WAYLAND_DISPLAY': 'wayland-1'}, 1280, 720, 1280, 720, {'type': 'click', 'x': 10, 'y': 10})",
+      "    raise AssertionError('expected fail')",
+      "except RuntimeError as ex:",
+      "    assert 'systemctl --user enable --now ydotool' in str(ex), str(ex)",
       "print('OK')",
     ].join("\n");
     const out = execFileSync("python3", ["-c", harness, CUA_PROGRAM_PY], { encoding: "utf8" });
