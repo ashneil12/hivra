@@ -2,6 +2,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { findLocalChromeBinary, runLocalChromeCdpSteps, runSidecarBrowserSteps } from "./qa/browser-cdp.mjs";
+import { loadScopedQaCookiesForUrl } from "./qa/cookies.mjs";
 
 export function getBrowserSuperpowerStatus({ env = process.env } = {}) {
   const localChrome = findLocalChromeBinary();
@@ -25,6 +26,9 @@ export async function runIsolatedBrowser({
   identity = "hivra",
   artifactDir = path.join(os.tmpdir(), "hivra-browser-artifacts"),
   scenarioId = `browser-${Date.now().toString(36)}`,
+  cookieProfile,
+  cookiesDir,
+  homeDir = os.homedir(),
   chromeBinary,
   timeoutMs = 30_000,
   env = process.env,
@@ -49,8 +53,20 @@ export async function runIsolatedBrowser({
     return { ok: true, ...res };
   }
 
+  let scopedCookies = [];
+  if (cookieProfile) {
+    const firstGoto = steps.find((s) => String(s?.action || "").toLowerCase() === "goto" && s?.url);
+    const loaded = loadScopedQaCookiesForUrl({
+      profile: cookieProfile,
+      targetUrl: firstGoto?.url || "",
+      cookiesDir,
+      homeDir,
+    });
+    scopedCookies = loaded.cookies;
+  }
   const res = await runLocalChromeCdpSteps({
     steps,
+    cookies: scopedCookies,
     artifactDir,
     scenarioId,
     chromeBinary,
@@ -73,6 +89,28 @@ export const QA_AND_BROWSER_MCP_TOOLS = [
         repo_dir: { type: "string", description: "Repository directory for git build stamp & local execution (defaults to cwd)." },
         out_path: { type: "string", description: "Optional path to write the signed QaReceipt JSON file." },
         hmac_env: { type: "string", description: "Optional env var name holding an HMAC key for hmac-sha256 receipt signing." },
+        record_checkpoint: { type: "boolean", description: "When true and QA passes, automatically writes a [VERIFIED] checkpoint with the receipt digest to Local Shared Memory." },
+        checkpoint_goal: { type: "string", description: "Optional goal summary attached to the recorded [VERIFIED] checkpoint." },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_qa_cookies",
+    description:
+      "Manage strictly domain-scoped local QA cookie profiles (list, import, clear). Never exposes raw cookie values; drops unrelated domains at import time and only sends cookies matching the exact target hostname.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: { type: "string", enum: ["list", "import", "clear"], description: "Operation to perform (default: list)." },
+        profile: { type: "string", description: "Cookie profile name (required for import/clear)." },
+        file_path: { type: "string", description: "Path to exported cookies.json or Netscape cookies.txt file (required for import)." },
+        allow_domains: {
+          type: "array",
+          items: { type: "string" },
+          description: "Exact domain(s) or URL(s) allowed to be imported (required for import unless url is provided).",
+        },
+        url: { type: "string", description: "Convenience target URL whose hostname is added to allow_domains." },
       },
       additionalProperties: false,
     },
@@ -105,6 +143,7 @@ export const QA_AND_BROWSER_MCP_TOOLS = [
         },
         sidecar_url: { type: "string", description: "Optional Hivra Browser Sidecar URL (defaults to HIVRA_BROWSER_SIDECAR_URL or local isolated Chrome CDP)." },
         identity: { type: "string", description: "Persistent sidecar browser profile identity (default 'hivra')." },
+        cookie_profile: { type: "string", description: "Optional local domain-scoped QA cookie profile name (only injected on matching target hostnames)." },
         timeout_ms: { type: "number", description: "Overall timeout in ms (default 30000)." },
       },
       additionalProperties: false,

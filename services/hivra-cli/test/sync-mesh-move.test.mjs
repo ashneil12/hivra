@@ -2971,3 +2971,50 @@ test("Oversized >1MB single NDJSON line mid-stream does not block parsing the fi
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("runAgentHook respects hivra mem mode off (no brief injection, no local turn capture, no pre-compact checkpoint)", async () => {
+  const { setLocalMemoryMode } = await import("../src/local-gbrain.mjs");
+  const { createVerifiedCheckpoint, getLocalMemoryStats } = await import("../src/local-memory.mjs");
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-mem-off-hook-"));
+  const cliDir = path.join(tmpDir, "cli");
+  const homeDir = path.join(tmpDir, "home");
+  const brainDir = path.join(tmpDir, "brain");
+  fs.mkdirSync(cliDir, { recursive: true });
+  fs.mkdirSync(homeDir, { recursive: true });
+  fs.mkdirSync(brainDir, { recursive: true });
+  const localMemDir = path.join(brainDir, "local-memory");
+
+  try {
+    createVerifiedCheckpoint({ cwd: tmpDir, goal: "Seeded check", localMemoryDir: localMemDir, homeDir });
+    const beforeStats = getLocalMemoryStats({ localMemoryDir: localMemDir, homeDir });
+    assert.equal(beforeStats.pageCount, 1);
+
+    setLocalMemoryMode({ mode: "off", cliDir, homeDir });
+
+    const startRes = await runAgentHook({
+      runtime: "claude",
+      event: "session-start",
+      cwd: tmpDir,
+      homeDir,
+      cliDir,
+      brainStateDir: brainDir,
+      env: { ...process.env, HIVRA_MESH_NO_AUTOSTART: "1" },
+    });
+    assert.equal(String(startRes.additionalContext || "").includes("Seeded check"), false);
+
+    await runAgentHook({
+      runtime: "claude",
+      event: "done",
+      cwd: tmpDir,
+      homeDir,
+      cliDir,
+      brainStateDir: brainDir,
+      stdinPayload: { last_assistant_message: "Should not be captured when mode is off" },
+      env: { ...process.env, HIVRA_MESH_NO_AUTOSTART: "1" },
+    });
+    const afterStats = getLocalMemoryStats({ localMemoryDir: localMemDir, homeDir });
+    assert.equal(afterStats.pageCount, 1);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

@@ -408,13 +408,31 @@ export async function runLocalChromeCdpSteps({
     };
   } finally {
     if (cdp) cdp.close();
+    const waitExit =
+      proc.exitCode === null
+        ? new Promise((resolve) => {
+            const done = () => resolve();
+            proc.once("exit", done);
+            proc.once("close", done);
+            setTimeout(done, 400).unref?.();
+          })
+        : Promise.resolve();
     try {
-      proc.kill("SIGKILL");
+      proc.kill("SIGTERM");
     } catch {
       // ignore
     }
+    await Promise.race([waitExit, sleep(120)]);
+    if (proc.exitCode === null) {
+      try {
+        proc.kill("SIGKILL");
+      } catch {
+        // ignore
+      }
+      await waitExit;
+    }
     try {
-      fs.rmSync(userDataDir, { recursive: true, force: true });
+      fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
     } catch {
       // ignore
     }

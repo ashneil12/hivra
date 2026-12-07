@@ -5,6 +5,7 @@ import path from "node:path";
 
 import { scrubSecretsFromText } from "../../../hivra-agent-link/src/capture-hook.mjs";
 import { createCuaBackend, runCuaScript } from "../cua/index.mjs";
+import { createVerifiedCheckpoint } from "../local-memory.mjs";
 import { runLocalChromeCdpSteps, runSidecarBrowserSteps } from "./browser-cdp.mjs";
 import { loadScopedQaCookiesForUrl } from "./cookies.mjs";
 import { defaultBoundaryForDriver, validateQaPlan } from "./plan.mjs";
@@ -167,15 +168,21 @@ async function runHttpScenario({ scenario, fetchImpl }) {
 async function runBrowserDriverScenario({ scenario, plan, artifactDir, sidecarToken, chromeBinary, cookiesDir, homeDir, fetchImpl }) {
   const sidecarUrl = plan.environment?.sidecarUrl || process.env.HIVRA_BROWSER_SIDECAR_URL || "";
   let scopedCookies = [];
+  let cookieWarning = null;
   if (scenario.cookieProfile) {
-    const firstGoto = (scenario.steps || []).find((s) => String(s?.action || "").toLowerCase() === "goto" && s?.url);
-    const loaded = loadScopedQaCookiesForUrl({
-      profile: scenario.cookieProfile,
-      targetUrl: firstGoto?.url || "",
-      cookiesDir,
-      homeDir,
-    });
-    scopedCookies = loaded.cookies;
+    if (sidecarUrl) {
+      cookieWarning =
+        "Local cookieProfile is ignored when running against a remote sidecarUrl; use sidecar identity auth or run local Chrome CDP.";
+    } else {
+      const firstGoto = (scenario.steps || []).find((s) => String(s?.action || "").toLowerCase() === "goto" && s?.url);
+      const loaded = loadScopedQaCookiesForUrl({
+        profile: scenario.cookieProfile,
+        targetUrl: firstGoto?.url || "",
+        cookiesDir,
+        homeDir,
+      });
+      scopedCookies = loaded.cookies;
+    }
   }
   const outcome = sidecarUrl
     ? await runSidecarBrowserSteps({
@@ -231,6 +238,8 @@ async function runBrowserDriverScenario({ scenario, plan, artifactDir, sidecarTo
       title: outcome.title,
       consoleErrorCount: outcome.consoleErrors.length,
       network5xxCount: outcome.network5xx.length,
+      ...(scenario.cookieProfile ? { cookieProfile: scenario.cookieProfile, scopedCookiesLoaded: scopedCookies.length } : {}),
+      ...(cookieWarning ? { cookieWarning } : {}),
       bodyExcerpt: outcome.bodyText.slice(0, 1000),
     },
     artifacts: outcome.screenshotPath ? [outcome.screenshotPath] : [],
@@ -302,7 +311,11 @@ export async function runQaPlan({
   chromeBinary,
   sidecarToken,
   cookiesDir,
+  recordCheckpoint = false,
+  checkpointGoal = "",
+  localMemoryDir,
   homeDir = os.homedir(),
+  env = process.env,
   fetchImpl = globalThis.fetch,
   execFileImpl,
 } = {}) {
@@ -489,10 +502,33 @@ export async function runQaPlan({
   const receipt = { payload: built.payload, integrity: built.integrity };
   const savedPath = receiptOutputPath ? writeQaReceiptFile(receiptOutputPath, receipt) : null;
 
+  let checkpoint = null;
+  if (recordCheckpoint && built.coverage.passed) {
+    const passedChecks = scenarioResults
+      .filter((s) => s.status === "pass")
+      .map((s) => `${s.scenarioId} (${s.driver}/${s.executedAgainst}): ${s.detail}`);
+    const created = createVerifiedCheckpoint({
+      cwd: repoDir,
+      goal: checkpointGoal || `QA plan "${plan.title || runId}" verified (${built.payload.summary.passed}/${built.payload.summary.total} passed)`,
+      verifiedChecks: passedChecks,
+      receiptDigest: `${built.integrity.alg}:${built.integrity.digest}`,
+      localMemoryDir,
+      homeDir,
+      env,
+    });
+    checkpoint = {
+      slug: created.page.slug,
+      path: created.page.filePath,
+      receiptDigest: `${built.integrity.alg}:${built.integrity.digest}`,
+      trust: created.page.trust,
+    };
+  }
+
   return {
     ok: built.coverage.passed,
     receipt,
     coverage: built.coverage,
     receiptPath: savedPath,
+    ...(checkpoint ? { checkpoint } : {}),
   };
 }

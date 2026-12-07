@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { runCaptureHook } from "../../hivra-agent-link/src/capture-hook.mjs";
 import { formatOnlineAgentsContext, formatPeerLine } from "../../hivra-agent-link/src/peer-roster.mjs";
 import { loadFeatures } from "./config.mjs";
+import { resolveEffectiveMemoryMode } from "./local-gbrain.mjs";
 import { captureLocalTurnNote, createVerifiedCheckpoint, evaluateSessionAntiDelusion } from "./local-memory.mjs";
 import { getMemoryBriefSafe, getSharedMemoryLocalStatus, runMemoryCommand } from "./memory-bridge.mjs";
 import { isSecretPath } from "./move-engine.mjs";
@@ -1296,7 +1297,8 @@ export async function runAgentHook({
       : `${normalizedRuntime} (${event})`;
 
   const meshEnabled = Boolean(features["agent-mesh"]);
-  const memoryEnabled = Boolean(features["shared-memory"]);
+  const effectiveMemory = resolveEffectiveMemoryMode({ cliDir, homeDir, env });
+  const memoryEnabled = Boolean(features["shared-memory"]) && effectiveMemory.effectiveMode !== "off";
   const moveEnabled = Boolean(features["cloud-move"]);
   const wakeEnabled = Boolean(features["peer-wake"]);
 
@@ -1346,7 +1348,7 @@ export async function runAgentHook({
           .catch(() => null)
       : Promise.resolve(null),
     memoryEnabled && event === "session-start"
-      ? getMemoryBriefSafe({ brainStateDir, cwd: effectiveCwd, homeDir, env, timeoutMs: 2500, fetchImpl })
+      ? getMemoryBriefSafe({ brainStateDir, cliDir, cwd: effectiveCwd, homeDir, env, timeoutMs: 2500, fetchImpl })
       : Promise.resolve(null),
   ]);
 
@@ -1397,7 +1399,7 @@ export async function runAgentHook({
     } catch {
       // Non-fatal local capture.
     }
-    const memStatus = getSharedMemoryLocalStatus({ brainStateDir, localMemoryDir: resolvedLocalMemDir, homeDir, env });
+    const memStatus = getSharedMemoryLocalStatus({ brainStateDir, cliDir, localMemoryDir: resolvedLocalMemDir, homeDir, env });
     if (memStatus.enrolled) {
       await runCaptureHook({
         stateDir: memStatus.stateDir,

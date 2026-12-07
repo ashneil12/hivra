@@ -35,9 +35,9 @@ import {
   waitForPeerReply,
 } from "./mesh-client.mjs";
 import fs from "node:fs";
-import { QA_AND_BROWSER_MCP_TOOLS, runIsolatedBrowser } from "./browser.mjs";
+import { getBrowserSuperpowerStatus, QA_AND_BROWSER_MCP_TOOLS, runIsolatedBrowser } from "./browser.mjs";
 import { CUA_MCP_TOOLS, formatCuaMcpContent, handleCuaTool } from "./cua/index.mjs";
-import { runQaPlan, verifyQaReceipt } from "./qa/index.mjs";
+import { clearQaCookieProfile, importScopedQaCookies, listQaCookieProfiles, runQaPlan, verifyQaReceipt } from "./qa/index.mjs";
 import { listLocalMoveRecords, moveToCloud, moveToLocal } from "./move-engine.mjs";
 
 import { detectCodingAgents } from "./agent-installer.mjs";
@@ -75,6 +75,7 @@ export const MCP_INSTRUCTIONS = [
   "- Persistent local terminals (survive disconnects, split panes, live attention inbox): hivra_session_list, hivra_session_run, hivra_session_read, hivra_session_send, hivra_attention_inbox, hivra_session_manage.",
   "- On-demand cloud sandboxes (isolated Linux containers for tests/builds/subagents): hivra_launch_computer, hivra_exec_on_computer, hivra_computer_lifecycle.",
   "- Local Desktop Computer Use (macOS, Windows, and Linux — pruned @eN accessibility tree, window screenshots, background actions, batched JS runner, with built-in OS-auth & password-manager safety blocks): hivra_cua_setup, hivra_cua_windows, hivra_cua_see, hivra_cua_action, hivra_cua_run (CLI: hivra cua setup|windows|see|action|run).",
+  "- Tamper-Evident Multi-Surface QA Harness & Isolated Browsers (real CLI/HTTP/browser/desktop runs, domain-scoped cookie profiles, SHA-256/HMAC receipts, automatic [VERIFIED] checkpointing): hivra_qa_run, hivra_qa_verify_receipt, hivra_qa_cookies, hivra_browser_run (CLI: hivra qa init|run|verify|cookies, hivra browser status|goto|screenshot). Respect Aside for personal signed-in local browsing and coexist with existing memory systems.",
   "- Paired home / GPU laptops: hivra_list_hosts, hivra_exec_on_host, hivra_start_host_job, hivra_host_jobs, hivra_read_host_file, hivra_write_host_file.",
   "- Fleet OS (synced repos, private preview links, pooled models, encrypted secrets, workload dispatch): hivra_manage_project_sync, hivra_manage_preview_links, hivra_fleet_models, hivra_manage_fleet_secrets, hivra_dispatch_fleet_task.",
   "",
@@ -1520,9 +1521,12 @@ export async function callHubTool(
             // Keep guide responsive even if daemon is restarting.
           }
         }
+        const memStatus = getSharedMemoryLocalStatus({ cliDir, homeDir, env });
+        const browserStatus = getBrowserSuperpowerStatus({ env });
+        const cookieProfiles = listQaCookieProfiles({ homeDir });
         return toolResult({
           summary:
-            "Hivra gives you one unified set of tools for persistent local terminals, cloud sandboxes, paired home laptops, and Fleet OS.",
+            "Hivra gives you one unified toolbox for local-first Shared Memory, Anti-Delusion Checkpoints, Unified Agent Mesh, Tamper-Evident QA, Isolated Browsers, Desktop CUA, persistent local terminals, cloud sandboxes, paired home laptops, and Fleet OS.",
           hub: {
             signedIn: Boolean(cfg.url && cfg.token),
             url: cfg.url || null,
@@ -1545,7 +1549,43 @@ export async function callHubTool(
             inbox: inbox.slice(0, 10),
             humanAttachCommand: "hivra attach",
           },
-          sharedMemory: getSharedMemoryLocalStatus(),
+          sharedMemory: memStatus,
+          memory: {
+            localEnabled: memStatus.localEnabled,
+            effectiveMemoryMode: memStatus.effectiveMemoryMode,
+            externalMemorySystems: memStatus.externalMemorySystems || [],
+            localEngine: memStatus.localEngine,
+            pageCount: memStatus.local?.pageCount ?? 0,
+            verifiedCount: memStatus.local?.verifiedCount ?? 0,
+            checkpointCount: memStatus.local?.checkpointCount ?? 0,
+            cloudEnrolled: memStatus.cloudEnrolled,
+          },
+          qa: {
+            cookieProfileCount: cookieProfiles.length,
+            cookieProfiles: cookieProfiles.map((p) => ({
+              profile: p.profile,
+              cookieCount: p.cookieCount,
+              allowDomains: p.allowDomains,
+            })),
+          },
+          browser: browserStatus,
+          routing: {
+            preferHivraFor: [
+              ...(memStatus.effectiveMemoryMode === "primary" ? ["shared-memory"] : []),
+              "anti-delusion-checkpoints",
+              "agent-mesh",
+              "tamper-evident-qa",
+              "isolated-cloud-browser",
+              "persistent-terminals",
+              "cloud-sandboxes",
+              "background-cua",
+            ],
+            coexistWithUserTools:
+              memStatus.effectiveMemoryMode === "coexist"
+                ? (memStatus.externalMemorySystems || []).map((s) => s.label || s.id)
+                : [],
+            deferToUserPreferenceFor: ["personal-signed-in-browser (e.g. Aside)"],
+          },
           features: loadFeatures(cliDir),
           agentMesh: await (async () => {
             const socketPath = resolveMeshSocketPath({ homeDir, env });
@@ -1581,7 +1621,10 @@ export async function callHubTool(
             connected: agents.filter((a) => a.configured).map((a) => a.name),
           },
           whenToUseWhat: {
-            sharedMemory: "hivra_mem_brief / hivra_mem_recall / hivra_mem_remember (CLI: hivra mem)",
+            sharedMemory: "hivra_memory_brief / hivra_memory_recall / hivra_memory_remember / hivra_memory_checkpoint / hivra_memory_gbrain / hivra_memory_sync_cloud (CLI: hivra mem)",
+            qaHarness: "hivra_qa_run / hivra_qa_verify_receipt / hivra_qa_cookies (CLI: hivra qa init|run|verify|cookies)",
+            isolatedBrowser: "hivra_browser_run (CLI: hivra browser status|goto|screenshot — defer to Aside for personal signed-in browsing)",
+            desktopCua: "hivra_cua_setup / hivra_cua_windows / hivra_cua_see / hivra_cua_action / hivra_cua_run (CLI: hivra cua)",
             agentMesh: "hivra_peer_list / hivra_peer_send / hivra_peer_ask (distinguish [LOCAL] vs [CLOUD] with exact peer_id or location)",
             cloudMove: "hivra_move_cloud / hivra_move_local / hivra_move_status (transfer or delegate mode)",
             featureToggles: "hivra features [list|enable|disable]",
@@ -2423,9 +2466,38 @@ export async function callHubTool(
           hmacKey,
           hubClient,
           cuaBackend: cuaBackend || undefined,
+          recordCheckpoint: Boolean(args?.record_checkpoint),
+          checkpointGoal: typeof args?.checkpoint_goal === "string" ? args.checkpoint_goal : "",
+          homeDir,
+          env,
           fetchImpl,
         });
         return toolResult(res, !res.ok);
+      }
+      case "hivra_qa_cookies": {
+        const action = String(args?.action || "list").trim().toLowerCase();
+        if (action === "list") {
+          return toolResult({ ok: true, profiles: listQaCookieProfiles({ homeDir }) });
+        }
+        if (action === "import") {
+          const profile = typeof args?.profile === "string" ? args.profile.trim() : "";
+          const filePath = typeof args?.file_path === "string" ? args.file_path.trim() : "";
+          const domains = [
+            ...(Array.isArray(args?.allow_domains) ? args.allow_domains : []),
+            ...(typeof args?.url === "string" && args.url.trim() ? [args.url.trim()] : []),
+          ].filter(Boolean);
+          if (!profile || !filePath || domains.length === 0) {
+            return toolResult({ error: "Provide profile, file_path, and allow_domains (or url) for action='import'." }, true);
+          }
+          const imported = importScopedQaCookies({ profile, filePath, allowDomains: domains, homeDir });
+          return toolResult(imported);
+        }
+        if (action === "clear") {
+          const profile = typeof args?.profile === "string" ? args.profile.trim() : "";
+          if (!profile) return toolResult({ error: "Provide profile for action='clear'." }, true);
+          return toolResult(clearQaCookieProfile({ profile, homeDir }));
+        }
+        return toolResult({ error: "Unsupported action: " + action + ". Expected list, import, or clear." }, true);
       }
       case "hivra_qa_verify_receipt": {
         const receiptObj = args?.receipt
@@ -2444,6 +2516,8 @@ export async function callHubTool(
           steps: Array.isArray(args?.steps) ? args.steps : [],
           sidecarUrl: typeof args?.sidecar_url === "string" ? args.sidecar_url : undefined,
           identity: typeof args?.identity === "string" ? args.identity : "hivra",
+          cookieProfile: typeof args?.cookie_profile === "string" && args.cookie_profile.trim() ? args.cookie_profile.trim() : undefined,
+          homeDir,
           timeoutMs: typeof args?.timeout_ms === "number" ? args.timeout_ms : 30_000,
           env,
           fetchImpl,
