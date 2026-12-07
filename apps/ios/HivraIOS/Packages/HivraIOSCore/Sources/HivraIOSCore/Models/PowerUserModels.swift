@@ -248,9 +248,15 @@ public struct HivraComputerUsage: Codable, Sendable, Hashable {
         return nil
     }
 
+    private static func safeNonNegativeInt(_ value: Double) -> Int {
+        guard value.isFinite else { return 0 }
+        let clamped = min(max(0.0, value), Double(Int.max / 2))
+        return Int(clamped)
+    }
+
     public var formattedAge: String? {
-        guard let age = ageSeconds else { return nil }
-        let s = max(0, Int(age))
+        guard let age = ageSeconds, age.isFinite else { return nil }
+        let s = Self.safeNonNegativeInt(age)
         if s < 5 { return "just now" }
         if s < 60 { return "\(s)s ago" }
         if s < 3600 { return "\(s / 60)m ago" }
@@ -259,14 +265,15 @@ public struct HivraComputerUsage: Codable, Sendable, Hashable {
     }
 
     public static func formatGb(_ bytes: Double) -> String {
-        let gib = bytes / 1_073_741_824.0
-        if gib >= 100 { return String(Int(gib.rounded())) }
+        guard bytes.isFinite else { return "0" }
+        let gib = max(0.0, bytes / 1_073_741_824.0)
+        if gib >= 100 { return String(safeNonNegativeInt(gib.rounded())) }
         let tenths = (gib * 10).rounded() / 10
-        return tenths.truncatingRemainder(dividingBy: 1) == 0 ? String(Int(tenths)) : String(format: "%.1f", tenths)
+        return tenths.truncatingRemainder(dividingBy: 1) == 0 ? String(safeNonNegativeInt(tenths)) : String(format: "%.1f", tenths)
     }
 
     public static func formatUptime(_ seconds: Double) -> String {
-        let total = max(0, Int(seconds))
+        let total = safeNonNegativeInt(seconds)
         let days = total / 86_400
         let hours = (total % 86_400) / 3_600
         let minutes = (total % 3_600) / 60

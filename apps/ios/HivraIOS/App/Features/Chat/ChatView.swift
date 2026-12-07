@@ -217,6 +217,8 @@ final class ChatViewModel {
         case .sessionReady(_, let restored, let isBusy):
             self.messages = restored
             self.isStreaming = isBusy
+            self.activeApproval = nil
+            self.activeClarify = nil
             if !didSendInitialPrompt, let initialPrompt, !initialPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, restored.isEmpty {
                 didSendInitialPrompt = true
                 await sendMessage(initialPrompt)

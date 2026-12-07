@@ -59,6 +59,7 @@ final class AppState {
     var pendingChatDestination: AgentInstanceSummary?
     var pendingInitialPrompt: String?
     var showLaunchWizardSheet = false
+    private var pendingDeepLink: HivraDeepLink?
 
     init() {
         #if DEBUG
@@ -92,6 +93,10 @@ final class AppState {
         await push.refreshAuthorizationStatus()
         if auth.isSignedIn {
             await onSignedIn()
+            if let deferred = pendingDeepLink {
+                pendingDeepLink = nil
+                handleDeepLink(deferred)
+            }
         }
     }
 
@@ -185,10 +190,18 @@ final class AppState {
         billing = nil
         hasLoadedInitialData = false
         pendingChatDestination = nil
+        pendingInitialPrompt = nil
+        pendingDeepLink = nil
+        showLaunchWizardSheet = false
+        lastError = nil
         selectedTab = .team
     }
 
     func handleDeepLink(_ link: HivraDeepLink) {
+        guard auth.isLoaded && auth.isSignedIn else {
+            pendingDeepLink = link
+            return
+        }
         switch link {
         case .chat(let instanceID), .approval(let instanceID):
             selectedTab = .team

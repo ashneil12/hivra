@@ -332,6 +332,12 @@ public actor HivraGatewaySocket {
         self.session = session
     }
 
+    deinit {
+        heartbeatTask?.cancel()
+        receiveTask?.cancel()
+        webSocketTask?.cancel(with: .goingAway, reason: nil)
+    }
+
     public func setRawFrameObserver(_ observer: (@Sendable (String) -> Void)?) {
         self.rawFrameObserver = observer
     }
@@ -530,9 +536,15 @@ public actor HivraGatewaySocket {
                 @unknown default:
                     continue
                 }
+                guard self.webSocketTask === task else { break }
                 await handleIncoming(text: text)
             } catch {
-                if !isClosed {
+                if !isClosed && self.webSocketTask === task {
+                    let disconnectErr = HivraAPIError.network(error.localizedDescription)
+                    for (_, pending) in pendingRequests {
+                        pending.resume(throwing: disconnectErr)
+                    }
+                    pendingRequests.removeAll()
                     continuation?.yield(.disconnected(error.localizedDescription))
                 }
                 break
@@ -591,6 +603,7 @@ public actor HivraGatewaySocket {
                    let offset = payload["offset"]?.intValue {
                     let key = GatewayFrameCodec.DeduplicationKey(turnID: turnID, segment: segment, offset: offset)
                     if seenDeltaKeys.contains(key) { return }
+                    if seenDeltaKeys.count >= 4096 { seenDeltaKeys.removeAll(keepingCapacity: true) }
                     seenDeltaKeys.insert(key)
                 }
                 continuation?.yield(.messageDelta(text: delta))
@@ -610,6 +623,7 @@ public actor HivraGatewaySocket {
 
             case "message.complete":
                 sawModernReasoningDelta = false
+                seenDeltaKeys.removeAll(keepingCapacity: true)
                 let text = payload["text"]?.stringValue
                 let reasoning = payload["reasoning"]?.stringValue
                 let warning = payload["warning"]?.stringValue

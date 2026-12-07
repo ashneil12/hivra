@@ -66,7 +66,7 @@ set_env() {
   [[ "$value" != *$'\n'* && "$value" != *$'\r'* ]] || return 1
   tmp=".env.tmp.$$"
   if grep -qE "^${key}=" .env 2>/dev/null; then
-    awk -v k="$key" -v v="$value" 'BEGIN{FS=OFS="="} $1==k{$0=k"="v} {print}' .env > "$tmp"
+    HIVRA_ENV_KEY="$key" HIVRA_ENV_VAL="$value" awk 'BEGIN{FS=OFS="="; k=ENVIRON["HIVRA_ENV_KEY"]; v=ENVIRON["HIVRA_ENV_VAL"]} $1==k{$0=k"="v} {print}' .env > "$tmp"
   else
     cp .env "$tmp"
     printf '%s=%s\n' "$key" "$value" >> "$tmp"
@@ -126,7 +126,11 @@ restore() {
   fi
   compose stop hivra postgrest
   compose up -d postgres
-  compose exec -T postgres sh -c 'pg_restore -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-hivra}" --clean --if-exists --no-owner' < "$source/database.dump"
+  local restore_rc=0
+  compose exec -T postgres sh -c 'pg_restore -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-hivra}" --clean --if-exists --no-owner --no-privileges' < "$source/database.dump" || restore_rc=$?
+  if [ "$restore_rc" -gt 1 ]; then
+    fail "Database restore failed (pg_restore exit $restore_rc)."
+  fi
   compose run --rm --no-deps -T --entrypoint sh hivra -c 'tar xzf - -C /data' < "$source/data.tar.gz"
   compose up -d
   wait_healthy || fail "Restored stack failed health check."
@@ -139,6 +143,9 @@ schedule() {
   sched="$(backup_schedule)"
   [ -n "$sched" ] || sched="17 3 * 14"
   read -r minute hour weekday keep <<< "$sched"
+  if ! [[ "$minute" =~ ^([0-5]?[0-9])$ ]] || ! [[ "$hour" =~ ^([01]?[0-9]|2[0-3])$ ]] || ! [[ "$weekday" =~ ^(\*|[0-6])$ ]] || ! [[ "$keep" =~ ^[1-9][0-9]{0,2}$ ]]; then
+    minute="17"; hour="3"; weekday="*"; keep="14"
+  fi
   cat > "$CRON.new" <<EOF
 HIVRA_DIR=$DIR
 HIVRA_BACKUP_KEEP=$keep
@@ -154,18 +161,29 @@ EOF
 }
 
 upgrade() {
-  local version="${1:-}" current img_base
+  local version="${1:-}" current img_base target_img prev_panel_ver
   current="$(current_image)"
+  prev_panel_ver="$(grep -E '^HIVRA_PANEL_VERSION=' .env 2>/dev/null | head -n 1 | cut -d= -f2- || true)"
+  target_img="$current"
   if [ -n "$version" ]; then
     [[ "$version" =~ ^[0-9A-Za-z._-]{1,64}$ ]] || { printf 'hivra-panel: Invalid version tag: %s\n' "$version" >&2; return 1; }
     img_base="$(image_repo_without_tag "$current")"
-    set_env HIVRA_IMAGE "${img_base}:${version}" || return 1
-    set_env HIVRA_PANEL_VERSION "$version" || return 1
+    target_img="${img_base}:${version}"
   fi
   say "Backing up before upgrade..."
   backup quiet || return 1
+  if [ -n "$version" ]; then
+    set_env HIVRA_IMAGE "$target_img" || return 1
+    set_env HIVRA_PANEL_VERSION "$version" || return 1
+  fi
   say "Pulling $(current_image)..."
-  compose pull || return 1
+  if ! compose pull; then
+    if [ -n "$version" ]; then
+      set_env HIVRA_IMAGE "$current" || true
+      [ -n "$prev_panel_ver" ] && set_env HIVRA_PANEL_VERSION "$prev_panel_ver" || true
+    fi
+    return 1
+  fi
   compose up -d --remove-orphans || return 1
   wait_healthy || return 1
   schedule || true
@@ -178,7 +196,7 @@ updater() {
     exec 9>"$DIR/.updater.lock"
     flock -n 9 || return 0
   fi
-  compose exec -T hivra node -e 'const fs=require("node:fs");fs.mkdirSync("/var/lib/hivra",{recursive:true});fs.writeFileSync("/var/lib/hivra/scheduler-heartbeat.json.tmp",JSON.stringify({lastBeatAt:new Date().toISOString()}));fs.renameSync("/var/lib/hivra/scheduler-heartbeat.json.tmp","/var/lib/hivra/scheduler-heartbeat.json");' >/dev/null 2>&1 || true
+  compose exec -T hivra node -e 'const fs=require("node:fs"),p=require("node:path");const d=process.env.HIVRA_SELF_HOST_STATE_DIR||"/data/state";fs.mkdirSync(d,{recursive:true});const f=p.join(d,"scheduler-heartbeat.json");fs.writeFileSync(f+".tmp",JSON.stringify({lastBeatAt:new Date().toISOString()}));fs.renameSync(f+".tmp",f);' >/dev/null 2>&1 || true
   claim="$(compose exec -T hivra node /app/self-host/scripts/panel-update-worker.mjs claim 2>/dev/null | tr -d '\r' | tail -n 1 || true)"
   if [ -z "$claim" ]; then
     return 0
@@ -186,6 +204,8 @@ updater() {
   id="${claim%% *}"
   version="${claim#* }"
   previous="$(current_image)"
+  local prev_ver
+  prev_ver="$(grep -E '^HIVRA_PANEL_VERSION=' .env 2>/dev/null | head -n 1 | cut -d= -f2- || true)"
   set +e
   ( set -euo pipefail; upgrade "$version" )
   rc=$?
@@ -194,6 +214,7 @@ updater() {
     compose exec -T hivra node /app/self-host/scripts/panel-update-worker.mjs finish "$id" succeeded || true
   else
     set_env HIVRA_IMAGE "$previous" || true
+    [ -n "$prev_ver" ] && set_env HIVRA_PANEL_VERSION "$prev_ver" || true
     compose up -d --remove-orphans >/dev/null 2>&1 || true
     wait_healthy >/dev/null 2>&1 || true
     compose exec -T hivra node /app/self-host/scripts/panel-update-worker.mjs finish "$id" failed "Upgrade failed; reverted to $previous." || true

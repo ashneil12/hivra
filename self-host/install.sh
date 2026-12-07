@@ -17,7 +17,6 @@ HIVRA_AUTO_HTTPS=0
 HIVRA_LOCAL=0
 HIVRA_CHECK=0
 HIVRA_DIR_EXPLICIT=0
-HIVRA_PORT_EXPLICIT=0
 HIVRA_FROM_SOURCE=0
 HIVRA_DRY_RUN=0
 HIVRA_YES=0
@@ -55,9 +54,13 @@ say() {
   fi
 }
 
+json_escape() {
+  printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/	/\\t/g' | tr '\r\n' '  '
+}
+
 die() {
   if [ "$HIVRA_JSON" -eq 1 ]; then
-    printf '{"ok":false,"error":"%s"}\n' "$(printf '%s' "$*" | sed 's/"/\\"/g')"
+    printf '{"ok":false,"error":"%s"}\n' "$(json_escape "$*")"
   else
     printf 'Error: %s\n' "$*" >&2
   fi
@@ -222,6 +225,7 @@ if [ "$HIVRA_AUTO_HTTPS" -eq 1 ] && [ -z "$HIVRA_DOMAIN" ] && [ "$HIVRA_LOCAL" -
   DETECTED_IP="$(curl -4 -fsS --max-time 5 https://api.ipify.org 2>/dev/null || true)"
   if [[ "$DETECTED_IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
     HIVRA_DOMAIN="$(printf '%s' "$DETECTED_IP" | tr '.' '-').sslip.io"
+    HIVRA_DOMAIN_EXPLICIT=1
     APP_URL="https://${HIVRA_DOMAIN}"
   else
     die "Could not detect public IPv4 for --auto-https. Pass --domain <fqdn> instead."
@@ -231,10 +235,10 @@ fi
 if [ "$HIVRA_DRY_RUN" -eq 1 ]; then
   if [ "$HIVRA_JSON" -eq 1 ]; then
     printf '{"ok":true,"dryRun":true,"installDir":"%s","appUrl":"%s","port":%s,"domain":%s,"fromSource":%s,"docker":%s,"dockerCompose":%s,"secretRuntime":"%s"}\n' \
-      "$HIVRA_DIR" \
-      "$APP_URL" \
+      "$(json_escape "$HIVRA_DIR")" \
+      "$(json_escape "$APP_URL")" \
       "$HIVRA_PORT" \
-      "$([ -n "$HIVRA_DOMAIN" ] && printf '"%s"' "$HIVRA_DOMAIN" || printf 'null')" \
+      "$([ -n "$HIVRA_DOMAIN" ] && printf '"%s"' "$(json_escape "$HIVRA_DOMAIN")" || printf 'null')" \
       "$([ "$HIVRA_FROM_SOURCE" -eq 1 ] && printf 'true' || printf 'false')" \
       "$([ "$DOCKER_AVAILABLE" -eq 1 ] && printf 'true' || printf 'false')" \
       "$([ "$COMPOSE_AVAILABLE" -eq 1 ] && printf 'true' || printf 'false')" \
@@ -265,14 +269,16 @@ else
   mkdir -p "$WORK_DIR"
   chmod 700 "$WORK_DIR"
   if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/docker-compose.yml" ] && [ -f "$SCRIPT_DIR/Caddyfile" ]; then
-    cp "$SCRIPT_DIR/docker-compose.yml" "$WORK_DIR/docker-compose.yml"
-    cp "$SCRIPT_DIR/Caddyfile" "$WORK_DIR/Caddyfile"
-    cp "$SCRIPT_DIR/docker-compose.https.yml" "$WORK_DIR/docker-compose.https.yml"
-    [ -f "$SCRIPT_DIR/docker-compose.tunnel.yml" ] && cp "$SCRIPT_DIR/docker-compose.tunnel.yml" "$WORK_DIR/docker-compose.tunnel.yml"
-    if [ -f "$SCRIPT_DIR/hivra-panel" ]; then
-      cp "$SCRIPT_DIR/hivra-panel" "$WORK_DIR/hivra-panel"
-      chmod 755 "$WORK_DIR/hivra-panel"
+    if [ "$(cd "$SCRIPT_DIR" && pwd)" != "$(cd "$WORK_DIR" && pwd)" ]; then
+      cp "$SCRIPT_DIR/docker-compose.yml" "$WORK_DIR/docker-compose.yml"
+      cp "$SCRIPT_DIR/Caddyfile" "$WORK_DIR/Caddyfile"
+      cp "$SCRIPT_DIR/docker-compose.https.yml" "$WORK_DIR/docker-compose.https.yml"
+      [ -f "$SCRIPT_DIR/docker-compose.tunnel.yml" ] && cp "$SCRIPT_DIR/docker-compose.tunnel.yml" "$WORK_DIR/docker-compose.tunnel.yml"
+      if [ -f "$SCRIPT_DIR/hivra-panel" ]; then
+        cp "$SCRIPT_DIR/hivra-panel" "$WORK_DIR/hivra-panel"
+      fi
     fi
+    [ -f "$WORK_DIR/hivra-panel" ] && chmod 755 "$WORK_DIR/hivra-panel"
   else
     command -v curl >/dev/null 2>&1 || die "curl is required to download self-host compose files."
     say "Downloading Hivra self-host compose configuration into $WORK_DIR..."

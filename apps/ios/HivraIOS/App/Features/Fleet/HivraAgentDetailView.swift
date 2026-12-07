@@ -498,7 +498,7 @@ struct HivraAgentDetailView: View {
                     }
                     Spacer()
                     Button("Install") {
-                        toolEnvDraft = Dictionary(uniqueKeysWithValues: tool.envKeys.map { ($0, "") })
+                        toolEnvDraft = Dictionary(tool.envKeys.map { ($0, "") }, uniquingKeysWith: { first, _ in first })
                         installingTool = tool
                     }
                     .font(.system(size: 12, weight: .semibold))
