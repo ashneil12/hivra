@@ -2,18 +2,25 @@ import path from "node:path";
 import readline from "node:readline";
 import { partitionPeersByLocation } from "../../hivra-agent-link/src/peer-roster.mjs";
 import { getSharedMemoryLocalStatus, runMemoryCommand } from "./memory-bridge.mjs";
+import { discoverLocalSessions } from "./mesh-sessions.mjs";
 import {
   askPeer,
+  cancelPeerWake,
   deriveLocalPeerId,
   detectGitBranchSafe,
   ensureMeshDaemon,
   fetchPeerArtifact,
+  getMeshChannel,
   getPeerMessageReceipt,
   getPeerThread,
+  getPeerWake,
   isMeshDaemonHealthy,
+  listMeshChannels,
   listPeerAliases,
   listPeers,
   listPeersWithMeta,
+  listPeerWakes,
+  postMeshChannel,
   readPeerInbox,
   removePeerAlias,
   replyToPeerMessage,
@@ -21,7 +28,10 @@ import {
   resolveMeshSocketPath,
   sendPeerMessage,
   setPeerAlias,
+  setPeerWakeQueuePaused,
   sharePeerArtifact,
+  updateMeshChannelMembers,
+  upsertMeshChannel,
   waitForPeerReply,
 } from "./mesh-client.mjs";
 import { CUA_MCP_TOOLS, formatCuaMcpContent, handleCuaTool } from "./cua/index.mjs";
@@ -716,7 +726,9 @@ export const MCP_TOOLS = [
         memory_slugs: { type: "array", items: { type: "string" } },
         with_git: { type: "boolean" },
         no_ping: { type: "boolean", description: "Queue silently to inbox without pinging/waking the peer." },
-        wait_for_reply_ms: { type: "number", description: "Optional push-wait duration in milliseconds (100..60000) to wait immediately for a reply before returning." },
+        silence_timeout_ms: { type: "number", description: "Inactivity/silence wake timeout in ms (default 300000 = 5 min; resets on streaming output or mesh activity)." },
+        max_duration_ms: { type: "number", description: "Hard wall-clock ceiling for durable wakes in ms (default 1800000 = 30 min, max 3600000)." },
+        wait_for_reply_ms: { type: "number", description: "Optional push-wait duration in milliseconds (100..300000) to wait immediately for a reply before returning." },
         cwd: { type: "string" },
       },
       additionalProperties: false,
@@ -733,6 +745,8 @@ export const MCP_TOOLS = [
         question: { type: "string" },
         location: { type: "string", enum: ["local", "cloud"] },
         wake: { type: "boolean" },
+        silence_timeout_ms: { type: "number", description: "Inactivity/silence wake timeout in ms (default 300000 = 5 min)." },
+        max_duration_ms: { type: "number", description: "Hard wall-clock ceiling in ms (default 1800000 = 30 min)." },
         thread_id: { type: "string" },
         files: { type: "array", items: { type: "string" } },
         memory_slugs: { type: "array", items: { type: "string" } },
@@ -800,7 +814,7 @@ export const MCP_TOOLS = [
       required: ["message_id"],
       properties: {
         message_id: { type: "string", description: "The message_id returned by hivra_peer_send, hivra_peer_ask, or hivra_peer_reply." },
-        wait_for_reply_ms: { type: "number", description: "Optional push-wait timeout in ms (100..60000) to block until a reply arrives." },
+        wait_for_reply_ms: { type: "number", description: "Optional push-wait timeout in ms (100..300000) to block until a reply arrives." },
       },
       additionalProperties: false,
     },
@@ -882,6 +896,62 @@ export const MCP_TOOLS = [
         alias: { type: "string" },
         peer_id: { type: "string" },
         location: { type: "string", enum: ["local", "cloud"] },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_peer_wakes",
+    description: "Inspect and control durable per-peer FIFO wake queues and running headless wakes (list active/queued/recent wakes with live elapsed & silence timers, check one wake, cancel a stuck wake, or pause/resume a peer's queue).",
+    inputSchema: {
+      type: "object",
+      required: ["action"],
+      properties: {
+        action: { type: "string", enum: ["list", "status", "cancel", "pause", "resume"] },
+        wake_id: { type: "string", description: "Wake ID for action='status' or 'cancel'." },
+        peer_id: { type: "string", description: "Peer ID or alias to filter ('list') or target ('pause'/'resume')." },
+        state: { type: "string", enum: ["queued", "running", "completed", "failed", "timed_out", "cancelled", "coalesced"] },
+        reason: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_peer_channel",
+    description: "Shared multi-agent coordination channels (#channel) with persistent transcript, @mention routing, and Chief/Lead-first routing so @everyone wakes the coordinator instead of fanning out to every idle agent.",
+    inputSchema: {
+      type: "object",
+      required: ["action"],
+      properties: {
+        action: { type: "string", enum: ["list", "create", "read", "post", "join", "leave"] },
+        name: { type: "string", description: "Channel name (e.g. 'release', 'qa', 'swarm')." },
+        title: { type: "string" },
+        instructions: { type: "string" },
+        members: { type: "array", items: { type: "string" } },
+        lead_peer_id: { type: "string", description: "Optional coordinator/chief peer_id or alias for lead_first routing." },
+        routing_mode: { type: "string", enum: ["lead_first", "mentions", "broadcast"] },
+        peer_id: { type: "string", description: "Member peer_id or alias for join/leave." },
+        body: { type: "string", description: "Message text for action='post' (supports @alias mentions)." },
+        mentions: { type: "array", items: { type: "string" } },
+        files: { type: "array", items: { type: "string" } },
+        no_ping: { type: "boolean" },
+        silence_timeout_ms: { type: "number" },
+        max_duration_ms: { type: "number" },
+        limit: { type: "number" },
+        cwd: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_peer_sessions",
+    description: "Discover existing resumable local conversations from Claude Code (~/.claude/projects), Codex (~/.codex/sessions), and Antigravity (agy conversations list) so you can continue an existing conversation on the Hivra Mesh via hivra_peer_checkin(session_ref=...).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        runtime: { type: "string", enum: ["all", "claude-code", "codex", "antigravity"] },
+        cwd: { type: "string", description: "Optional workspace path filter." },
+        limit: { type: "number", description: "Maximum sessions to return (default 20, max 100)." },
       },
       additionalProperties: false,
     },
@@ -1843,6 +1913,8 @@ export async function callHubTool(
               memorySlugs: Array.isArray(args?.memory_slugs) ? args.memory_slugs : undefined,
               withGit: args?.with_git !== false,
               ping: args?.no_ping !== true,
+              silenceTimeoutMs: typeof args?.silence_timeout_ms === "number" ? args.silence_timeout_ms : undefined,
+              maxDurationMs: typeof args?.max_duration_ms === "number" ? args.max_duration_ms : undefined,
               cwd: typeof args?.cwd === "string" ? args.cwd : process.cwd(),
             },
             { socketPath },
@@ -1866,12 +1938,17 @@ export async function callHubTool(
         const socketPath = resolveMeshSocketPath();
         await ensureMeshDaemon({ socketPath });
         try {
+          const askCwd = typeof args?.cwd === "string" ? args.cwd : process.cwd();
+          const senderPeerId = mcpSession?.peerId || deriveLocalPeerId({ cwd: askCwd });
           const res = await askPeer(
             {
+              fromPeerId: senderPeerId,
               toPeerId: String(args?.to_peer_id || ""),
               question: String(args?.question || ""),
               location: typeof args?.location === "string" ? args.location : undefined,
               wake: Boolean(args?.wake),
+              silenceTimeoutMs: typeof args?.silence_timeout_ms === "number" ? args.silence_timeout_ms : undefined,
+              maxDurationMs: typeof args?.max_duration_ms === "number" ? args.max_duration_ms : undefined,
               threadId: typeof args?.thread_id === "string" ? args.thread_id : undefined,
               files: Array.isArray(args?.files) ? args.files : undefined,
               memorySlugs: Array.isArray(args?.memory_slugs) ? args.memory_slugs : undefined,
@@ -2123,6 +2200,108 @@ export async function callHubTool(
           return toolResult(res);
         }
         return toolResult({ error: "Invalid action (expected list, set, or remove)" }, true);
+      }
+      case "hivra_peer_wakes": {
+        const socketPath = resolveMeshSocketPath();
+        await ensureMeshDaemon({ socketPath });
+        const action = String(args?.action || "list");
+        if (action === "list") {
+          const res = await listPeerWakes({
+            peerId: typeof args?.peer_id === "string" ? args.peer_id : undefined,
+            state: typeof args?.state === "string" ? args.state : undefined,
+            socketPath,
+          });
+          return toolResult(res);
+        }
+        if (action === "status") {
+          return toolResult(await getPeerWake(String(args?.wake_id || ""), { socketPath }));
+        }
+        if (action === "cancel") {
+          return toolResult(
+            await cancelPeerWake(String(args?.wake_id || ""), {
+              reason: typeof args?.reason === "string" ? args.reason : undefined,
+              socketPath,
+            }),
+          );
+        }
+        if (action === "pause" || action === "resume") {
+          return toolResult(
+            await setPeerWakeQueuePaused(String(args?.peer_id || ""), action === "pause", { socketPath }),
+          );
+        }
+        return toolResult({ error: `Unsupported hivra_peer_wakes action: ${action}` }, true);
+      }
+      case "hivra_peer_channel": {
+        const socketPath = resolveMeshSocketPath();
+        await ensureMeshDaemon({ socketPath });
+        const action = String(args?.action || "list");
+        const cwdResolved = path.resolve(typeof args?.cwd === "string" && args.cwd.trim() ? args.cwd : process.cwd());
+        const selfPeerId = mcpSession?.peerId || deriveLocalPeerId({ cwd: cwdResolved });
+        if (action === "list") {
+          return toolResult(await listMeshChannels({ socketPath }));
+        }
+        if (action === "create") {
+          return toolResult(
+            await upsertMeshChannel(
+              {
+                name: String(args?.name || ""),
+                title: typeof args?.title === "string" ? args.title : undefined,
+                instructions: typeof args?.instructions === "string" ? args.instructions : undefined,
+                members: Array.isArray(args?.members) ? args.members : undefined,
+                leadPeerId: typeof args?.lead_peer_id === "string" ? args.lead_peer_id : undefined,
+                routingMode: typeof args?.routing_mode === "string" ? args.routing_mode : undefined,
+              },
+              { socketPath },
+            ),
+          );
+        }
+        if (action === "read") {
+          return toolResult(
+            await getMeshChannel(String(args?.name || ""), {
+              limit: typeof args?.limit === "number" ? args.limit : 50,
+              socketPath,
+            }),
+          );
+        }
+        if (action === "join" || action === "leave") {
+          const targetPeer = typeof args?.peer_id === "string" && args.peer_id.trim() ? args.peer_id.trim() : selfPeerId;
+          return toolResult(
+            await updateMeshChannelMembers(
+              String(args?.name || ""),
+              action === "join" ? { add: [targetPeer] } : { remove: [targetPeer] },
+              { socketPath },
+            ),
+          );
+        }
+        if (action === "post") {
+          return toolResult(
+            await postMeshChannel(
+              {
+                name: String(args?.name || ""),
+                body: String(args?.body || ""),
+                fromPeerId: selfPeerId,
+                mentions: Array.isArray(args?.mentions) ? args.mentions : undefined,
+                files: Array.isArray(args?.files) ? args.files : undefined,
+                ping: args?.no_ping !== true,
+                silenceTimeoutMs: typeof args?.silence_timeout_ms === "number" ? args.silence_timeout_ms : undefined,
+                maxDurationMs: typeof args?.max_duration_ms === "number" ? args.max_duration_ms : undefined,
+                cwd: cwdResolved,
+              },
+              { socketPath },
+            ),
+          );
+        }
+        return toolResult({ error: `Unsupported hivra_peer_channel action: ${action}` }, true);
+      }
+      case "hivra_peer_sessions": {
+        const sessions = discoverLocalSessions({
+          runtime: typeof args?.runtime === "string" ? args.runtime : "all",
+          cwd: typeof args?.cwd === "string" ? args.cwd : null,
+          limit: typeof args?.limit === "number" ? args.limit : 20,
+          ...(homeDir ? { homeDir } : {}),
+          ...(env ? { env } : {}),
+        });
+        return toolResult({ ok: true, count: sessions.length, sessions });
       }
       case "hivra_move_status": {
         const moves = listLocalMoveRecords();
