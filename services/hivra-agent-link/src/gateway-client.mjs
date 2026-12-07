@@ -22,10 +22,17 @@ export function clearTokenCache(stateDir) {
   }
 }
 
+function stripTrailingSlashes(url) {
+  let out = String(url || "").trim();
+  while (out.endsWith("/")) out = out.slice(0, -1);
+  return out;
+}
+
 async function fetchWithTimeout(fetchImpl, url, init, timeoutMs) {
   const controller = new AbortController();
   const ms = typeof timeoutMs === "number" && timeoutMs > 0 ? timeoutMs : DEFAULT_TIMEOUT_MS;
   const timer = setTimeout(() => controller.abort(new Error(`request timed out after ${ms}ms`)), ms);
+  timer.unref?.();
   try {
     return await fetchImpl(url, { ...init, signal: controller.signal });
   } finally {
@@ -77,7 +84,7 @@ export async function joinWithNonce({
   if (!gatewayUrl || !orgId || !principalId || !nonce) {
     throw new Error("joinWithNonce requires gatewayUrl, orgId, principalId, and nonce");
   }
-  const baseUrl = String(gatewayUrl).replace(/\/+$/, "");
+  const baseUrl = stripTrailingSlashes(gatewayUrl);
   const { publicKey } = ensureAgentKeyPair(stateDir);
   const signature = signProof(stateDir, {
     context: JOIN_PROOF_CONTEXT,
@@ -234,7 +241,12 @@ export async function callMcp({
     ? rpcRequest.id
     : null;
   const dir = resolveStateDir(stateDir);
-  const cfg = loadConfig(dir);
+  let cfg = null;
+  try {
+    cfg = loadConfig(dir);
+  } catch (err) {
+    return buildUnavailableJsonRpc(reqId, `corrupt config: ${err instanceof Error ? err.message : String(err)}`);
+  }
   if (!cfg) {
     return buildUnavailableJsonRpc(reqId, "not configured");
   }
@@ -260,6 +272,7 @@ export async function callMcp({
     let res = await sendWithToken(token);
 
     if (res.status === 401) {
+      try { await res.body?.cancel?.(); } catch {}
       clearTokenCache(dir);
       token = await getAccessToken({
         stateDir: dir,

@@ -27,14 +27,16 @@ const SECRET_PATTERNS = [
   { re: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/g, rep: "[REDACTED]" },
   { re: /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g, rep: "[REDACTED]" },
   { re: /\b(?:AKIA|ASIA|AIDA|AROA|AIPA|ANPA|ANVA)[0-9A-Z]{16}\b/g, rep: "[REDACTED]" },
+  { re: /\bAIza[0-9A-Za-z_-]{35}\b/g, rep: "[REDACTED]" },
+  { re: /\b(?:npm|hf|sbp)_[A-Za-z0-9]{20,}\b/g, rep: "[REDACTED]" },
   { re: /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g, rep: "[REDACTED]" },
   { re: /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, rep: "[REDACTED]" },
   { re: /("(?:Proxy-)?Authorization"\s*:\s*")([^"\r\n]+)(")/gi, rep: "$1[REDACTED]$3" },
   { re: /\b((?:Proxy-)?Authorization|Set-Cookie|Cookie)(\s*[:=]\s*)[^\r\n]+/gi, rep: "$1$2[REDACTED]" },
   { re: /(Bearer\s+|Basic\s+)[A-Za-z0-9._~+/=-]{8,}/gi, rep: "$1[REDACTED]" },
-  { re: /\b([a-z][a-z0-9+.-]{1,15}:\/\/[^\s:@/]+:)[^\s@/]+(@)/gi, rep: "$1[REDACTED]$2" },
+  { re: /\b([a-z][a-z0-9+.-]{1,15}:\/\/[^\s:@/]*:)[^\s@/]+(@)/gi, rep: "$1[REDACTED]$2" },
   { re: /([?&#](?:token|code|api_?key|secret|password|access_token|refresh_token)=)([^&#\s"']+)/gi, rep: "$1[REDACTED]" },
-  { re: /\b([A-Z0-9_]*(?:API_KEY|SECRET_KEY|ACCESS_KEY|PRIVATE_KEY|PASSWORD|PASSWD|AUTH_TOKEN|TOKEN|SECRET|PASS|PWD)=)(["']?)([^\s"'\r\n]{8,})\2/g, rep: "$1$2[REDACTED]$2" },
+  { re: /\b([A-Za-z0-9_]*(?:api_?key|secret_?key|access_?key|private_?key|password|passwd|auth_?token|token|secret|pass|pwd)["']?[\t ]*[:=][\t ]*)(["']?)([^\s"'\r\n,;]{8,})\2/gi, rep: "$1$2[REDACTED]$2" },
 ];
 
 /**
@@ -123,7 +125,7 @@ function readTranscriptDelta(transcriptPath, fromLineOffset = 0) {
     return null;
   }
   const lines = raw.split("\n").filter((l) => l.trim().length > 0);
-  const start = Math.max(0, Math.min(fromLineOffset, lines.length));
+  const start = fromLineOffset > lines.length ? 0 : Math.max(0, fromLineOffset);
   const slice = lines.slice(start);
   if (slice.length === 0) {
     return { totalLines: lines.length, userTexts: [], assistantTexts: [], tools: [] };
@@ -181,9 +183,23 @@ function readTranscriptDelta(transcriptPath, fromLineOffset = 0) {
 function readBoundedStdin() {
   if (process.stdin.isTTY) return "";
   try {
-    const buf = fs.readFileSync(0);
-    if (!buf || buf.length === 0) return "";
-    return buf.subarray(0, MAX_STDIN_BYTES).toString("utf8").trim();
+    const chunk = Buffer.allocUnsafe(4096);
+    const parts = [];
+    let total = 0;
+    while (total < MAX_STDIN_BYTES) {
+      let bytesRead = 0;
+      try {
+        bytesRead = fs.readSync(0, chunk, 0, Math.min(chunk.length, MAX_STDIN_BYTES - total), null);
+      } catch (err) {
+        if (err?.code === "EAGAIN") continue;
+        break;
+      }
+      if (bytesRead <= 0) break;
+      parts.push(Buffer.from(chunk.subarray(0, bytesRead)));
+      total += bytesRead;
+    }
+    if (total === 0) return "";
+    return Buffer.concat(parts, total).toString("utf8").trim();
   } catch {
     return "";
   }
@@ -425,16 +441,21 @@ function installClaudeHooks(homeDir, linkBinPath, op) {
     const filtered = existing.filter((entry) => {
       if (!entry || !Array.isArray(entry.hooks)) return true;
       return !entry.hooks.some(
-        (h) => h && typeof h.command === "string" && h.command.includes(spec.subcommand),
+        (h) =>
+          h &&
+          typeof h.command === "string" &&
+          h.command.includes(spec.subcommand) &&
+          (h.command.includes("hivra") || h.command.includes(linkBinPath)),
       );
     });
     if (op === "install") {
+      const quotedBin = /\s/.test(linkBinPath) ? `"${linkBinPath.replace(/"/g, '\\"')}"` : linkBinPath;
       filtered.push({
         matcher: "",
         hooks: [
           {
             type: "command",
-            command: `${linkBinPath} ${spec.subcommand}`,
+            command: `${quotedBin} ${spec.subcommand}`,
             timeout: spec.timeout,
           },
         ],

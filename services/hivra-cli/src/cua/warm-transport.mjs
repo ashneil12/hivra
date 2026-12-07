@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { StringDecoder } from "node:string_decoder";
 
 export class WarmTransportUnavailableError extends Error {
   constructor(message) {
@@ -98,10 +99,14 @@ export class PersistentJsonLineTransport {
     let resolveReady;
     let rejectReady;
     let settledReady = false;
+    const decoder = new StringDecoder("utf8");
     this.readyPromise = new Promise((res, rej) => {
       resolveReady = res;
       rejectReady = rej;
     });
+    this._rejectCurrentReady = (err) => {
+      if (!settledReady) { settledReady = true; rejectReady(err); }
+    };
 
     const startupTimer = setTimeout(() => {
       if (this.child !== child) return;
@@ -140,7 +145,7 @@ export class PersistentJsonLineTransport {
 
     child.stdout.on("data", (chunk) => {
       if (this.child !== child) return;
-      this.buf += chunk.toString("utf8");
+      this.buf += decoder.write(chunk);
       if (this.buf.length > this.maxBufChars) {
         failForChild(new Error(`${this.label} stdout exceeded buffer limit.`));
         try { child.kill(); } catch {}
@@ -228,12 +233,23 @@ export class PersistentJsonLineTransport {
       clearTimeout(p.timer);
       p.reject(new Error(`${this.label} stopped.`));
     }
+    if (this._rejectCurrentReady) {
+      const rej = this._rejectCurrentReady;
+      this._rejectCurrentReady = null;
+      rej(new Error(`${this.label} stopped.`));
+    }
     const child = this.child;
     this.child = null;
     this.readyPromise = null;
     this.buf = "";
-    if (child && !child.killed && child.exitCode === null) {
-      try { child.kill(); } catch {}
+    if (child && child.exitCode === null && child.signalCode === null) {
+      try { child.kill("SIGTERM"); } catch {}
+      const killTimer = setTimeout(() => {
+        if (child.exitCode === null && child.signalCode === null) {
+          try { child.kill("SIGKILL"); } catch {}
+        }
+      }, 1000);
+      killTimer.unref?.();
     }
   }
 }

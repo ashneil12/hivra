@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 
@@ -39,13 +40,24 @@ export function normalizeDomainEntry(raw) {
   return d;
 }
 
+const MULTI_PART_PUBLIC_SUFFIXES = new Set([
+  "co.uk", "org.uk", "ac.uk", "gov.uk", "com.au", "net.au", "org.au",
+  "co.jp", "ne.jp", "or.jp", "com.br", "com.mx", "co.nz", "co.in",
+  "vercel.app", "netlify.app", "github.io", "pages.dev", "workers.dev", "herokuapp.com",
+]);
+
+function isIpOrLocalhost(normalized) {
+  return normalized === "localhost" || net.isIP(normalized) !== 0;
+}
+
 function isAllowedScopeDomain(normalized) {
   if (!normalized) return false;
-  if (normalized === "localhost" || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(normalized) || normalized.includes(":")) {
-    return true;
-  }
-  // Reject bare single-label TLDs like "com" or "org" that would widen scope across unrelated domains.
-  return normalized.includes(".");
+  if (isIpOrLocalhost(normalized)) return true;
+  if (normalized.includes(":")) return false;
+  if (!normalized.includes(".")) return false;
+  if (/^\d+(?:\.\d+)+$/.test(normalized) && net.isIP(normalized) === 0) return false;
+  if (MULTI_PART_PUBLIC_SUFFIXES.has(normalized)) return false;
+  return true;
 }
 
 export function domainMatchesAllowed(cookieDomain, allowedDomains) {
@@ -54,7 +66,8 @@ export function domainMatchesAllowed(cookieDomain, allowedDomains) {
   for (const rawAllowed of allowedDomains || []) {
     const allowed = normalizeDomainEntry(rawAllowed);
     if (!isAllowedScopeDomain(allowed)) continue;
-    if (cd === allowed || cd.endsWith(`.${allowed}`)) {
+    if (cd === allowed) return true;
+    if (!isIpOrLocalhost(allowed) && !isIpOrLocalhost(cd) && cd.endsWith(`.${allowed}`)) {
       return true;
     }
   }
@@ -63,13 +76,26 @@ export function domainMatchesAllowed(cookieDomain, allowedDomains) {
 
 export function cookieMatchesHostname(cookieOrDomain, hostname) {
   const host = normalizeDomainEntry(hostname);
-  const rawDomain = typeof cookieOrDomain === "object" && cookieOrDomain !== null ? cookieOrDomain.domain : cookieOrDomain;
-  const hostOnly = typeof cookieOrDomain === "object" && cookieOrDomain !== null ? cookieOrDomain.hostOnly === true : false;
+  const isObj = typeof cookieOrDomain === "object" && cookieOrDomain !== null;
+  const rawDomain = isObj ? cookieOrDomain.domain : cookieOrDomain;
+  const rawTrim = String(rawDomain || "").trim();
+  const hostOnly = isObj
+    ? cookieOrDomain.hostOnly === true || (cookieOrDomain.hostOnly === undefined && !rawTrim.startsWith("."))
+    : !rawTrim.startsWith(".");
   const cd = normalizeDomainEntry(rawDomain);
   if (!host || !cd) return false;
+  if (MULTI_PART_PUBLIC_SUFFIXES.has(cd)) return false;
   if (host === cd) return true;
-  if (hostOnly && !String(rawDomain || "").trim().startsWith(".")) return false;
+  if (hostOnly || isIpOrLocalhost(cd) || isIpOrLocalhost(host)) return false;
   return host.endsWith(`.${cd}`);
+}
+
+function cookieMatchesPath(cookiePath, requestPathname) {
+  const cp = typeof cookiePath === "string" && cookiePath.startsWith("/") ? cookiePath : "/";
+  const reqPath = typeof requestPathname === "string" && requestPathname.startsWith("/") ? requestPathname : "/";
+  if (reqPath === cp) return true;
+  if (cp.endsWith("/")) return reqPath.startsWith(cp);
+  return reqPath.startsWith(`${cp}/`);
 }
 
 function normalizeSameSite(raw) {
@@ -88,7 +114,8 @@ function normalizeExpires(raw) {
 }
 
 export function parseCookieFileText(rawText) {
-  const text = String(rawText || "").trim();
+  const raw = String(rawText || "").replace(/^\uFEFF/, "");
+  const text = raw.trim();
   if (!text) return [];
 
   if (text.startsWith("[") || text.startsWith("{")) {
@@ -129,9 +156,9 @@ export function parseCookieFileText(rawText) {
   }
 
   const out = [];
-  for (const rawLine of text.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line) continue;
+  for (const rawLine of raw.split(/\r?\n/)) {
+    if (!rawLine.trim()) continue;
+    const line = rawLine.replace(/^[ \t]+/, "");
     let effective = line;
     let httpOnly = false;
     if (/^#HttpOnly_/i.test(effective)) {
@@ -282,16 +309,30 @@ export function loadScopedQaCookiesForUrl({
   if (!targetUrl) {
     return { profile, allowDomains, cookies: [] };
   }
-  let hostname = "";
+  let parsedUrl;
   try {
-    hostname = new URL(targetUrl).hostname.toLowerCase().replace(/^\[/, "").replace(/\]$/, "");
+    parsedUrl = new URL(targetUrl);
   } catch {
     return { profile, allowDomains, cookies: [] };
   }
+  if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+    return { profile, allowDomains, cookies: [] };
+  }
+  const hostname = parsedUrl.hostname.toLowerCase().replace(/^\[/, "").replace(/\]$/, "");
   if (!domainMatchesAllowed(hostname, allowDomains)) {
     return { profile, allowDomains, cookies: [] };
   }
-  const matched = allCookies.filter((c) => domainMatchesAllowed(c.domain, allowDomains) && cookieMatchesHostname(c, hostname));
+  const isHttps = parsedUrl.protocol === "https:";
+  const nowSec = Date.now() / 1000;
+  const matched = allCookies.filter((c) => {
+    if (!domainMatchesAllowed(c.domain, allowDomains)) return false;
+    if (!cookieMatchesHostname(c, hostname)) return false;
+    const isSecureCookie = Boolean(c.secure) || String(c.name || "").startsWith("__Secure-") || String(c.name || "").startsWith("__Host-");
+    if (isSecureCookie && !isHttps) return false;
+    if (typeof c.expires === "number" && Number.isFinite(c.expires) && c.expires > 0 && c.expires <= nowSec) return false;
+    if (!cookieMatchesPath(c.path, parsedUrl.pathname)) return false;
+    return true;
+  });
   return { profile, allowDomains, cookies: matched };
 }
 

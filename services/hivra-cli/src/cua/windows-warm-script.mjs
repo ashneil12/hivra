@@ -40,6 +40,14 @@ public static class HivraWinCua {
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
   [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+  [DllImport("user32.dll")] public static extern bool ScreenToClient(IntPtr hWnd, ref POINT lpPoint);
+  [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
+  public static IntPtr ScreenToClientLParam(IntPtr hwnd, int screenX, int screenY, int fallbackLx, int fallbackLy) {
+    var pt = new POINT { X = screenX, Y = screenY };
+    int cx = fallbackLx, cy = fallbackLy;
+    if (ScreenToClient(hwnd, ref pt)) { cx = pt.X; cy = pt.Y; }
+    return new IntPtr(((cy & 0xFFFF) << 16) | (cx & 0xFFFF));
+  }
   [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd, IntPtr hdc, uint flags);
   [DllImport("user32.dll")] public static extern int GetSystemMetrics(int nIndex);
   [DllImport("user32.dll", SetLastError = true)] public static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
@@ -126,7 +134,7 @@ public static class HivraWinCua {
       uint pid;
       GetWindowThreadProcessId(hwnd, out pid);
       string procName = "Unknown";
-      try { procName = Process.GetProcessById((int)pid).ProcessName; } catch {}
+      try { using (var proc = Process.GetProcessById((int)pid)) { procName = proc.ProcessName; } } catch {}
       list.Add(new Dictionary<string, object>{
         {"windowId", (long)hwnd},
         {"pid", (int)pid},
@@ -250,23 +258,31 @@ public static class HivraWinCua {
       new INPUT { type = INPUT_MOUSE, U = new INPUTUNION { mi = new MOUSEINPUT { dx = ax1, dy = ay1, dwFlags = MOUSEEVENTF_LEFTDOWN | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK } } }
     };
     if (SendInputsChecked(start) == 0) return 0;
-    for (int i = 1; i <= n; i++) {
-      int cx = x1 + (int)Math.Round((double)(x2 - x1) * i / n);
-      int cy = y1 + (int)Math.Round((double)(y2 - y1) * i / n);
-      int ax, ay;
-      AbsCoords(cx, cy, out ax, out ay);
-      var mv = new INPUT[] {
-        new INPUT { type = INPUT_MOUSE, U = new INPUTUNION { mi = new MOUSEINPUT { dx = ax, dy = ay, dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK } } }
+    uint moveStatus = 1;
+    int lastX = x1, lastY = y1;
+    try {
+      for (int i = 1; i <= n; i++) {
+        int cx = x1 + (int)Math.Round((double)(x2 - x1) * i / n);
+        int cy = y1 + (int)Math.Round((double)(y2 - y1) * i / n);
+        int ax, ay;
+        AbsCoords(cx, cy, out ax, out ay);
+        var mv = new INPUT[] {
+          new INPUT { type = INPUT_MOUSE, U = new INPUTUNION { mi = new MOUSEINPUT { dx = ax, dy = ay, dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK } } }
+        };
+        if (SendInputsChecked(mv) == 0) { moveStatus = 0; break; }
+        lastX = cx; lastY = cy;
+        Thread.Sleep(10);
+      }
+    } finally {
+      int ax2, ay2;
+      AbsCoords(moveStatus != 0 ? x2 : lastX, moveStatus != 0 ? y2 : lastY, out ax2, out ay2);
+      var end = new INPUT[] {
+        new INPUT { type = INPUT_MOUSE, U = new INPUTUNION { mi = new MOUSEINPUT { dx = ax2, dy = ay2, dwFlags = MOUSEEVENTF_LEFTUP | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK } } }
       };
-      if (SendInputsChecked(mv) == 0) return 0;
-      Thread.Sleep(10);
+      uint upSent = SendInputsChecked(end);
+      if (upSent == 0) moveStatus = 0;
     }
-    int ax2, ay2;
-    AbsCoords(x2, y2, out ax2, out ay2);
-    var end = new INPUT[] {
-      new INPUT { type = INPUT_MOUSE, U = new INPUTUNION { mi = new MOUSEINPUT { dx = ax2, dy = ay2, dwFlags = MOUSEEVENTF_LEFTUP | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK } } }
-    };
-    return SendInputsChecked(end);
+    return moveStatus;
   }
 
   public static uint SendMouseWheel(int x, int y, int wheelY, int wheelX) {
@@ -430,7 +446,7 @@ while ($true) {
           try {
             $cur = $el.Current
             $rect = $cur.BoundingRectangle
-            if (-not $rect.IsEmpty -and -not [double]::IsInfinity($rect.Width)) {
+            if (-not $rect.IsEmpty -and -not [double]::IsInfinity($rect.X) -and -not [double]::IsNaN($rect.X) -and -not [double]::IsInfinity($rect.Y) -and -not [double]::IsNaN($rect.Y) -and -not [double]::IsInfinity($rect.Width) -and -not [double]::IsNaN($rect.Width) -and -not [double]::IsInfinity($rect.Height) -and -not [double]::IsNaN($rect.Height)) {
               $val = $null
               try {
                 $vp = $null
@@ -517,9 +533,7 @@ while ($true) {
           }
           $route = "win32_sendinput_click"
         } else {
-          $lx = [int]$req.lx
-          $ly = [int]$req.ly
-          $lparam = [IntPtr]::new((($ly -band 0xFFFF) -shl 16) -bor ($lx -band 0xFFFF))
+          $lparam = [HivraWinCua]::ScreenToClientLParam($hwnd, [int]$req.screenX, [int]$req.screenY, [int]$req.lx, [int]$req.ly)
           $downMsg = if ($btn -eq "right") { 0x0204 } elseif ($btn -eq "middle") { 0x0207 } else { 0x0201 }
           $upMsg = if ($btn -eq "right") { 0x0205 } elseif ($btn -eq "middle") { 0x0208 } else { 0x0202 }
           $wparam = [IntPtr]::new($(if ($btn -eq "right") { 2 } elseif ($btn -eq "middle") { 0x10 } else { 1 }))
@@ -581,7 +595,7 @@ while ($true) {
           $route = "win32_sendinput_unicode"
         } else {
           if ([bool]$req.clickFirst) {
-            $lparam = [IntPtr]::new((([int]$req.ly -band 0xFFFF) -shl 16) -bor ([int]$req.lx -band 0xFFFF))
+            $lparam = [HivraWinCua]::ScreenToClientLParam($hwnd, [int]$req.screenX, [int]$req.screenY, [int]$req.lx, [int]$req.ly)
             [void][HivraWinCua]::PostMessageW($hwnd, 0x0201, [IntPtr]::new(1), $lparam)
             Start-Sleep -Milliseconds 15
             [void][HivraWinCua]::PostMessageW($hwnd, 0x0202, [IntPtr]::Zero, $lparam)

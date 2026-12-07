@@ -263,7 +263,7 @@ export function mergeCoalescedEnvelopes(items) {
   };
 }
 
-function buildChildEnv({ env = process.env, homeDir, hopDepth = 0 }) {
+function buildChildEnv({ env = process.env, homeDir, hopDepth = 0, traceId = null }) {
   const pathSep = process.platform === "win32" ? ";" : ":";
   const existingParts = String(env?.PATH || "")
     .split(pathSep)
@@ -284,6 +284,7 @@ function buildChildEnv({ env = process.env, homeDir, hopDepth = 0 }) {
     ...env,
     PATH: existingParts.join(pathSep),
     HIVRA_MESH_DEPTH: String(Number(hopDepth || 0) + 1),
+    ...(traceId ? { HIVRA_MESH_TRACE_ID: String(traceId) } : {}),
     HIVRA_CAPTURE_HOOK_SKIP: "1",
   };
 }
@@ -758,6 +759,7 @@ export class WakeManager {
       env: this.env,
       homeDir: this.homeDir,
       hopDepth: job.envelope?.hop_depth || 0,
+      traceId: job.envelope?.trace_id || null,
     });
 
     // Compatibility path when tests inject a custom execImpl mock
@@ -869,7 +871,7 @@ export class WakeManager {
           cwd,
           env: childEnv,
           stdio: ["ignore", "pipe", "pipe"],
-          ...(process.platform === "win32" ? { shell: true } : {}),
+          shell: false,
         });
       } catch (spawnErr) {
         return finish({

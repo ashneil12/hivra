@@ -196,13 +196,13 @@ export async function handleCuaTool(name, args = {}, deps = {}) {
         const q = args.appName.trim().toLowerCase();
         windows = windows.filter((w) => String(w.appName || "").toLowerCase().includes(q) || String(w.bundleId || "").toLowerCase().includes(q));
       }
+      windows = windows.map((w) =>
+        isSensitiveBlockedWindow(w, env) ? { ...w, title: "", safetyBlocked: true } : w,
+      );
       if (typeof args.titleContains === "string" && args.titleContains.trim()) {
         const q = args.titleContains.trim().toLowerCase();
         windows = windows.filter((w) => String(w.title || "").toLowerCase().includes(q));
       }
-      windows = windows.map((w) =>
-        isSensitiveBlockedWindow(w, env) ? { ...w, title: "", safetyBlocked: true } : w,
-      );
       windows.sort((a, b) => {
         if (Boolean(a.isActiveApp) !== Boolean(b.isActiveApp)) return a.isActiveApp ? -1 : 1;
         if (Boolean(a.isOnScreen) !== Boolean(b.isOnScreen)) return a.isOnScreen ? -1 : 1;
@@ -255,9 +255,11 @@ export async function handleCuaTool(name, args = {}, deps = {}) {
       const modifiers = Array.isArray(args.modifiers) ? args.modifiers.map(String) : undefined;
       const winSel = { windowId: targetWin.windowId };
 
+      const normalizedRef = typeof args.ref === "string" && /^@e\d+$/i.test(args.ref.trim()) ? args.ref.trim().toLowerCase() : undefined;
+      const hasExplicitRef = Boolean(normalizedRef) || (typeof args.query === "string" && /^@e\d+$/i.test(args.query.trim()));
       const wantObserve = Boolean(args.observeAfter || args.screenshotAfter);
       const wantShotAfter = Boolean(args.screenshotAfter);
-      const beforeSnap = wantObserve
+      const beforeSnap = wantObserve && !hasExplicitRef
         ? await backend.see(winSel, {
             screenshot: wantShotAfter,
             screenshotBase64: wantShotAfter,
@@ -267,9 +269,9 @@ export async function handleCuaTool(name, args = {}, deps = {}) {
         : null;
       const runAction = async () => {
       if (action === "click_text") {
-        const explicitRef = typeof args.ref === "string" && /^@e\d+$/i.test(args.ref.trim()) ? args.ref.trim() : "";
+        const explicitRef = normalizedRef || "";
         const query = String(args.query ?? args.text ?? "").trim();
-        const refTarget = explicitRef || (/^@e\d+$/i.test(query) ? query : "");
+        const refTarget = explicitRef || (/^@e\d+$/i.test(query) ? query.toLowerCase() : "");
         if (refTarget) {
           return await backend.click(winSel, { ref: refTarget, button: "left", count: 1, modifiers, delivery, forcePointer: Boolean(args.forcePointer) });
         }
@@ -280,9 +282,9 @@ export async function handleCuaTool(name, args = {}, deps = {}) {
         return await backend.click(winSel, { ref: hit.ref, button: "left", count: 1, modifiers, delivery, forcePointer: Boolean(args.forcePointer) });
       }
       if (action === "fill") {
-        const explicitRef = typeof args.ref === "string" && /^@e\d+$/i.test(args.ref.trim()) ? args.ref.trim() : "";
+        const explicitRef = normalizedRef || "";
         const query = String(args.query ?? "").trim();
-        const refTarget = explicitRef || (/^@e\d+$/i.test(query) ? query : "");
+        const refTarget = explicitRef || (/^@e\d+$/i.test(query) ? query.toLowerCase() : "");
         if (refTarget) {
           return await backend.type(winSel, { ref: refTarget, text: String(args.text ?? ""), clearFirst: args.clearFirst !== false, delivery });
         }
@@ -294,7 +296,7 @@ export async function handleCuaTool(name, args = {}, deps = {}) {
       }
       if (action === "click" || action === "double_click" || action === "right_click") {
         return await backend.click(winSel, {
-          ref: typeof args.ref === "string" ? args.ref : undefined,
+          ref: normalizedRef || (typeof args.ref === "string" ? args.ref.trim().toLowerCase() : undefined),
           x: typeof args.x === "number" ? args.x : undefined,
           y: typeof args.y === "number" ? args.y : undefined,
           windowRelative: Boolean(args.windowRelative),
@@ -308,7 +310,7 @@ export async function handleCuaTool(name, args = {}, deps = {}) {
       if (action === "type") {
         return await backend.type(winSel, {
           text: String(args.text ?? ""),
-          ref: typeof args.ref === "string" ? args.ref : undefined,
+          ref: normalizedRef || (typeof args.ref === "string" ? args.ref.trim().toLowerCase() : undefined),
           clearFirst: Boolean(args.clearFirst),
           delivery,
         });

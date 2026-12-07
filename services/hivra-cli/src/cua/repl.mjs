@@ -86,24 +86,34 @@ const WORKER_BOOTSTRAP_TAIL = \`;
     return findBestElement(elements, query, opts);
   };
   cua.waitFor = async (matcher, opts = {}) => {
-    if (typeof matcher === "string") return await callHost("waitFor", [matcher, opts]);
+    if (typeof matcher === "string") {
+      const s = await callHost("waitFor", [matcher, opts]);
+      if (s && s.window && Array.isArray(s.elements)) lastSnap = s;
+      return s;
+    }
     const timeoutMs = Math.min(Number(opts.timeoutMs) || 5000, 15000);
     const intervalMs = Math.max(Number(opts.intervalMs) || 200, 50);
     const deadline = Date.now() + timeoutMs;
     while (true) {
       const snap = await callHost("see", [{ fresh: true }]);
+      if (snap && snap.window && Array.isArray(snap.elements)) lastSnap = snap;
       if (Boolean(matcher(snap))) return snap;
       if (Date.now() >= deadline) throw new Error("waitFor timed out waiting for predicate.");
       await callHost("wait", [intervalMs]);
     }
   };
   cua.waitForGone = async (matcher, opts = {}) => {
-    if (typeof matcher === "string") return await callHost("waitForGone", [matcher, opts]);
+    if (typeof matcher === "string") {
+      const s = await callHost("waitForGone", [matcher, opts]);
+      if (s && s.window && Array.isArray(s.elements)) lastSnap = s;
+      return s;
+    }
     const timeoutMs = Math.min(Number(opts.timeoutMs) || 5000, 15000);
     const intervalMs = Math.max(Number(opts.intervalMs) || 150, 50);
     const deadline = Date.now() + timeoutMs;
     while (true) {
       const snap = await callHost("see", [{ fresh: true }]);
+      if (snap && snap.window && Array.isArray(snap.elements)) lastSnap = snap;
       if (!Boolean(matcher(snap))) return snap;
       if (Date.now() >= deadline) throw new Error("waitForGone timed out waiting for predicate to disappear.");
       await callHost("wait", [intervalMs]);
@@ -328,8 +338,8 @@ export async function runCuaScript(input) {
       const t0 = Date.now();
       const win = await resolveAndCheckWindow(resolveTarget());
       const params = typeof target === "string"
-        ? { ref: target, ...opts, delivery: opts.delivery ?? defaultDelivery }
-        : { x: target.x, y: target.y, windowRelative: Boolean(target.windowRelative), ...opts, delivery: opts.delivery ?? defaultDelivery };
+        ? { ...opts, ref: target.trim().toLowerCase(), delivery: opts.delivery ?? defaultDelivery }
+        : { ...opts, x: target.x, y: target.y, windowRelative: Boolean(target.windowRelative), delivery: opts.delivery ?? defaultDelivery };
       try {
         const res = await input.client.click({ windowId: win.windowId }, params);
         recordStep("click", typeof target === "string" ? target : `(${target.x},${target.y})`, t0, res.route);
@@ -357,10 +367,12 @@ export async function runCuaScript(input) {
       ensureBudget();
       const t0 = Date.now();
       const win = await resolveAndCheckWindow(resolveTarget());
-      const isRefFirst = maybeText !== undefined;
-      const ref = isRefFirst ? refOrText : undefined;
-      const text = isRefFirst ? maybeText : refOrText;
-      const params = { text, ref, clearFirst: opts.clearFirst, delivery: opts.delivery ?? defaultDelivery };
+      const secondIsOpts = maybeText !== null && typeof maybeText === "object";
+      const effectiveOpts = secondIsOpts ? maybeText : (opts || {});
+      const isRefFirst = maybeText !== undefined && !secondIsOpts;
+      const ref = isRefFirst ? String(refOrText).trim().toLowerCase() : undefined;
+      const text = String(isRefFirst ? maybeText : refOrText);
+      const params = { text, ref, clearFirst: effectiveOpts.clearFirst, delivery: effectiveOpts.delivery ?? defaultDelivery };
       try {
         const res = await input.client.type({ windowId: win.windowId }, params);
         recordStep("type", ref ? `${ref} (${text.length} chars)` : `${text.length} chars`, t0, res.route);
@@ -454,6 +466,7 @@ export async function runCuaScript(input) {
         enforceCuaWindowSafety(snap.window, env);
         activeWindow = snap.window;
         lastSnapshot = snap;
+        rememberSnapshotRefs(snap);
         if (snap.compactText.toLowerCase().includes(String(matcher).toLowerCase()) || snap.window.title.toLowerCase().includes(String(matcher).toLowerCase())) {
           recordStep("waitFor", String(matcher), t0);
           return snap;
@@ -474,6 +487,7 @@ export async function runCuaScript(input) {
         enforceCuaWindowSafety(snap.window, env);
         activeWindow = snap.window;
         lastSnapshot = snap;
+        rememberSnapshotRefs(snap);
         const stillThere = snap.compactText.toLowerCase().includes(String(matcher).toLowerCase()) || snap.window.title.toLowerCase().includes(String(matcher).toLowerCase());
         if (!stillThere) {
           recordStep("waitForGone", String(matcher), t0);
@@ -513,9 +527,8 @@ export async function runCuaScript(input) {
       initialSnapshot,
       onLog: log,
       onRpc: async (method, args) => {
-        const fn = api[method];
-        if (typeof fn !== "function") throw new Error(`Unknown CUA method: ${method}`);
-        return await fn(...args);
+        if (!Object.hasOwn(api, method) || typeof api[method] !== "function") throw new Error(`Unknown CUA method: ${method}`);
+        return await api[method](...args);
       },
     });
 

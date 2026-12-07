@@ -59,13 +59,23 @@ export function ensureAgentKeyPair(stateDir) {
     }
   } else {
     const generated = crypto.generateKeyPairSync("ed25519");
-    privateKey = generated.privateKey;
-    const pem = privateKey.export({ type: "pkcs8", format: "pem" });
-    const tmpPath = `${keyPath}.tmp.${process.pid}.${Date.now()}`;
-    fs.writeFileSync(tmpPath, pem, { mode: 0o600 });
-    fs.chmodSync(tmpPath, 0o600);
-    fs.renameSync(tmpPath, keyPath);
-    fs.chmodSync(keyPath, 0o600);
+    const pem = generated.privateKey.export({ type: "pkcs8", format: "pem" });
+    try {
+      const fd = fs.openSync(keyPath, "wx", 0o600);
+      try {
+        fs.writeFileSync(fd, pem, "utf8");
+      } finally {
+        fs.closeSync(fd);
+      }
+      try { fs.chmodSync(keyPath, 0o600); } catch {}
+      privateKey = generated.privateKey;
+    } catch (err) {
+      if (err?.code === "EEXIST") {
+        privateKey = crypto.createPrivateKey(fs.readFileSync(keyPath, "utf8"));
+      } else {
+        throw err;
+      }
+    }
   }
 
   const publicKeyObject = crypto.createPublicKey(privateKey);
@@ -123,7 +133,7 @@ export function loadConfig(stateDir) {
     return null;
   }
   return {
-    gatewayUrl: String(parsed.gatewayUrl).replace(/\/+$/, ""),
+    gatewayUrl: (() => { let u = String(parsed.gatewayUrl).trim(); while (u.endsWith("/")) u = u.slice(0, -1); return u; })(),
     orgId: String(parsed.orgId),
     principalId: String(parsed.principalId),
     publicKey: String(parsed.publicKey),
@@ -141,7 +151,7 @@ export function saveConfig(stateDir, cfg) {
     throw new Error("saveConfig requires gatewayUrl, orgId, principalId, and publicKey");
   }
   const sanitized = {
-    gatewayUrl: String(cfg.gatewayUrl).replace(/\/+$/, ""),
+    gatewayUrl: (() => { let u = String(cfg.gatewayUrl).trim(); while (u.endsWith("/")) u = u.slice(0, -1); return u; })(),
     orgId: String(cfg.orgId),
     principalId: String(cfg.principalId),
     publicKey: String(cfg.publicKey),
@@ -149,8 +159,8 @@ export function saveConfig(stateDir, cfg) {
   const configPath = path.join(dir, "config.json");
   const tmpPath = `${configPath}.tmp.${process.pid}.${Date.now()}`;
   fs.writeFileSync(tmpPath, JSON.stringify(sanitized, null, 2) + "\n", { mode: 0o600 });
-  fs.chmodSync(tmpPath, 0o600);
+  try { fs.chmodSync(tmpPath, 0o600); } catch {}
   fs.renameSync(tmpPath, configPath);
-  fs.chmodSync(configPath, 0o600);
+  try { fs.chmodSync(configPath, 0o600); } catch {}
   return sanitized;
 }

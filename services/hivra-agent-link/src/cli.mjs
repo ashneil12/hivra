@@ -525,9 +525,13 @@ export async function runCli(
 
         // Support BOTH 2-arg ergonomic form: hivra-mem peer send <peer> "<msg>" [--local|--cloud]
         // and legacy 3-arg form: hivra-mem peer send <to_principal_id> <to_peer_id> "<msg>"
+        const looksLikePrincipalId =
+          positionals[2]?.startsWith("prn_") ||
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(positionals[2] || ""));
+        const looksLikeCanonicalPeer = /^(local|cloud):\S+/i.test(String(positionals[3] || ""));
         const looksLikeLegacy3Arg =
           positionals.length >= 5 &&
-          (positionals[3].includes(":") || positionals[2].startsWith("prn_") || positionals[2].length === 36);
+          (looksLikePrincipalId || (looksLikeCanonicalPeer && !String(positionals[2] || "").includes(":")));
 
         if (looksLikeLegacy3Arg) {
           toPrincipalId = positionals[2];
@@ -604,7 +608,7 @@ export async function runCli(
           stderr.write(`${data?.error || "Failed to read peer inbox"}\n`);
           return 1;
         }
-        const messages = data?.messages || [];
+        const messages = data?.messages || data?.data?.messages || [];
         if (flags.ack) {
           for (const m of messages) {
             const id = m.messageId || m.message_id;

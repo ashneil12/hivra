@@ -49,21 +49,24 @@ const MAC_MOD_FLAGS = {
 };
 
 export function parseMacKeyCombo(combo, extraModifiers = []) {
-  const parts = String(combo || "").split("+").map((p) => p.trim().toLowerCase()).filter(Boolean);
+  const trimmed = String(combo || "").trim();
+  const hasTrailingPlus = trimmed !== "+" && trimmed.endsWith("++");
+  const parts = trimmed === "+"
+    ? ["+"]
+    : [...(hasTrailingPlus ? trimmed.slice(0, -1) : trimmed).split("+").map((p) => p.trim().toLowerCase()).filter(Boolean), ...(hasTrailingPlus ? ["+"] : [])];
   let flags = 0;
   for (const m of extraModifiers || []) {
     const f = MAC_MOD_FLAGS[String(m).trim().toLowerCase()];
     if (f) flags |= f;
   }
-  let mainKey = String(combo || "").trim().toLowerCase();
+  let mainKey = parts[parts.length - 1] ?? "";
   if (parts.length > 1) {
     for (let i = 0; i < parts.length - 1; i++) {
       const f = MAC_MOD_FLAGS[parts[i]];
       if (f) flags |= f;
     }
-    mainKey = parts[parts.length - 1] ?? "";
   }
-  const keyCode = MAC_KEYCODES[mainKey];
+  const keyCode = MAC_KEYCODES[mainKey === "+" ? "=" : mainKey];
   if (keyCode === undefined) {
     throw new Error(`Unrecognized macOS key: "${combo}".`);
   }
@@ -553,10 +556,10 @@ export class MacOSCuaBackend {
     if (!h.accessibilityGranted) missing.push("macOS Accessibility permission");
     if (requireScreen && !h.screenRecordingGranted) missing.push("macOS Screen Recording permission");
     return {
-      ok: true,
+      ok: Boolean(h.ok),
       platform: "darwin",
       ready,
-      daemonRunning: true,
+      daemonRunning: Boolean(h.ok && h.socketPath && !String(h.socketPath).startsWith("darwin://")),
       autoLaunched: false,
       permissions: {
         accessibilityGranted: h.accessibilityGranted,
@@ -603,8 +606,11 @@ export class MacOSCuaBackend {
   }
 
   async see(selector, opts = {}) {
+    const safeDaemonPath = opts.screenshotPath ? sanitizeScreenshotPath(opts.screenshotPath) : "";
     const daemon = await this.getDaemonClient();
-    if (daemon) return await daemon.see(selector, opts);
+    if (daemon) {
+      return await daemon.see(selector, safeDaemonPath ? { ...opts, screenshotPath: safeDaemonPath } : opts);
+    }
 
     const win = await this.resolveWin(selector);
     const warnings = [];

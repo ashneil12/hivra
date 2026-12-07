@@ -6,12 +6,17 @@ import path from "node:path";
 import { targetBoundarySatisfies } from "./plan.mjs";
 
 function stableStringify(value) {
-  if (value === undefined) return "null";
+  if (value && typeof value === "object" && typeof value.toJSON === "function") {
+    return stableStringify(value.toJSON());
+  }
+  if (value === undefined || typeof value === "function" || typeof value === "symbol") return "null";
   if (value === null || typeof value !== "object") return JSON.stringify(value);
   if (Array.isArray(value)) {
-    return `[${value.map((v) => (v === undefined ? "null" : stableStringify(v))).join(",")}]`;
+    return `[${value.map((v) => (v === undefined || typeof v === "function" || typeof v === "symbol" ? "null" : stableStringify(v))).join(",")}]`;
   }
-  const keys = Object.keys(value).filter((k) => value[k] !== undefined).sort();
+  const keys = Object.keys(value)
+    .filter((k) => value[k] !== undefined && typeof value[k] !== "function" && typeof value[k] !== "symbol")
+    .sort();
   return `{${keys.map((k) => `${JSON.stringify(k)}:${stableStringify(value[k])}`).join(",")}}`;
 }
 
@@ -85,6 +90,7 @@ export function evaluateQaReceiptCoverage(payload) {
   const overallPassed =
     !malformedScenario &&
     rawScenarios.length > 0 &&
+    passed > 0 &&
     requiredFailed === 0 &&
     requiredBlockedEnv === 0 &&
     boundaryViolations === 0 &&
@@ -164,8 +170,11 @@ export function verifyQaReceipt(receipt, { hmacKey } = {}) {
   if (alg === "hmac-sha256" && !hasHmacKey) {
     return { valid: false, reason: "HMAC-signed receipt requires hmacKey for verification." };
   }
+  if (typeof digest !== "string" || !digest) {
+    return { valid: false, reason: "Malformed receipt: integrity digest must be a non-empty string." };
+  }
   const expected = computeReceiptIntegrity(receipt.payload, alg === "hmac-sha256" ? hmacKey : undefined);
-  const a = Buffer.from(String(digest || ""), "utf8");
+  const a = Buffer.from(digest, "utf8");
   const b = Buffer.from(expected.digest, "utf8");
   const digestMatch = a.length === b.length && timingSafeEqual(a, b);
   if (!digestMatch) {
@@ -178,8 +187,8 @@ export function verifyQaReceipt(receipt, { hmacKey } = {}) {
   if (typeof receipt.payload.passed !== "boolean" || receipt.payload.passed !== coverage.passed) {
     return { valid: false, reason: "Receipt payload verdict contradicts evaluated scenario/coverage results." };
   }
-  if (receipt.payload.summary && !summaryMatches(receipt.payload.summary, coverage.summary)) {
-    return { valid: false, reason: "Receipt payload summary contradicts evaluated scenario counts." };
+  if (!receipt.payload.summary || !summaryMatches(receipt.payload.summary, coverage.summary)) {
+    return { valid: false, reason: "Receipt payload summary is missing or contradicts evaluated scenario counts." };
   }
   return {
     valid: true,

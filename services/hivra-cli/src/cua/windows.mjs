@@ -175,6 +175,9 @@ export class WindowsCuaBackend {
   async click(selector, opts = {}) {
     const t0 = Date.now();
     const win = await this.resolveWin(selector);
+    if ((opts.x !== undefined && !Number.isFinite(opts.x)) || (opts.y !== undefined && !Number.isFinite(opts.y))) {
+      throw new Error("click() requires finite numeric x and y coordinates.");
+    }
     let screenX = opts.x ?? win.bounds.x + win.bounds.width / 2;
     let screenY = opts.y ?? win.bounds.y + win.bounds.height / 2;
     if (opts.windowRelative && opts.x !== undefined && opts.y !== undefined) {
@@ -287,6 +290,9 @@ export class WindowsCuaBackend {
     const dx = opts.deltaX || 0;
     if (!dy && !dx) {
       return { ok: true, route: "win32_postmessage_wheel", verified: true, windowId: win.windowId, pid: win.pid, elapsedMs: Date.now() - t0 };
+    }
+    if ((opts.x !== undefined && !Number.isFinite(opts.x)) || (opts.y !== undefined && !Number.isFinite(opts.y))) {
+      throw new Error("scroll() requires finite numeric x and y coordinates.");
     }
     let screenX = opts.x ?? win.bounds.x + Math.round(win.bounds.width / 2);
     let screenY = opts.y ?? win.bounds.y + Math.round(win.bounds.height / 2);

@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import os from "node:os";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 import { scrubSecretsFromText } from "../../../hivra-agent-link/src/capture-hook.mjs";
 import { createCuaBackend, enforceCuaWindowSafety, handleCuaTool, runCuaScript } from "../cua/index.mjs";
@@ -24,7 +25,7 @@ function getJsonPath(root, dottedPath) {
   let cur = root;
   for (const seg of segments) {
     if (cur === null || cur === undefined || typeof cur !== "object") return undefined;
-    cur = Array.isArray(cur) ? cur[Number(seg)] : cur[seg];
+    cur = Array.isArray(cur) ? cur[Number(seg)] : Object.hasOwn(cur, seg) ? cur[seg] : undefined;
   }
   return cur;
 }
@@ -53,23 +54,34 @@ function tryParseJson(raw) {
 async function runCliScenario({ scenario, target }) {
   let lastExec = { exitCode: 0, stdout: "", stderr: "", durationMs: 0 };
   const commands = [];
-  for (const step of scenario.steps) {
+  const stepFailures = [];
+  for (let i = 0; i < scenario.steps.length; i += 1) {
+    const step = scenario.steps[i];
     const cmd = String(step.command || "").trim();
     if (!cmd) throw new Error(`cli_daemon step in "${scenario.id}" requires 'command'.`);
     lastExec = await target.exec(cmd, {
+      cwd: typeof step.cwd === "string" && step.cwd.trim() ? step.cwd.trim() : undefined,
       timeoutMs: step.timeoutMs || scenario.timeoutMs,
       env: step.env,
     });
     commands.push({ command: scrubText(cmd), exitCode: lastExec.exitCode, durationMs: lastExec.durationMs });
+    const isLast = i === scenario.steps.length - 1;
+    if (!isLast && !step.allowFailure) {
+      const wantCode = step.expectExitCode !== undefined ? Number(step.expectExitCode) : 0;
+      if (lastExec.exitCode !== wantCode) {
+        stepFailures.push(`step ${i + 1} expected exitCode ${wantCode}, got ${lastExec.exitCode}`);
+        break;
+      }
+    }
   }
 
   const stdoutClean = scrubText(lastExec.stdout);
   const stderrClean = scrubText(lastExec.stderr);
   const a = scenario.assert || {};
-  const failures = [];
-
-  if (a.exitCode !== undefined && lastExec.exitCode !== Number(a.exitCode)) {
-    failures.push(`expected exitCode ${a.exitCode}, got ${lastExec.exitCode}`);
+  const failures = [...stepFailures];
+  const expectedExit = a.exitCode !== undefined ? Number(a.exitCode) : 0;
+  if (stepFailures.length === 0 && lastExec.exitCode !== expectedExit) {
+    failures.push(`expected exitCode ${expectedExit}, got ${lastExec.exitCode}`);
   }
   if (a.stdoutContains) {
     const needles = Array.isArray(a.stdoutContains) ? a.stdoutContains : [a.stdoutContains];
@@ -90,7 +102,7 @@ async function runCliScenario({ scenario, target }) {
     } else {
       for (const [k, expected] of Object.entries(a.jsonPathEquals)) {
         const actual = getJsonPath(parsed, k);
-        if (actual !== expected) {
+        if (!isDeepStrictEqual(actual, expected)) {
           failures.push(`jsonPath "${k}": expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
         }
       }
@@ -100,7 +112,7 @@ async function runCliScenario({ scenario, target }) {
   return {
     status: failures.length === 0 ? "pass" : "fail",
     detail: failures.length === 0 ? `CLI scenario passed (exit ${lastExec.exitCode}).` : failures.join("; "),
-    executedAgainst: scenario.boundary || defaultBoundaryForDriver("cli_daemon"),
+    executedAgainst: target.env === "local" ? "installed_binary" : "live_service",
     evidence: {
       exitCode: lastExec.exitCode,
       commands,
@@ -161,7 +173,7 @@ async function runHttpScenario({ scenario, fetchImpl }) {
     } else {
       for (const [k, expected] of Object.entries(a.jsonPathEquals)) {
         const actual = getJsonPath(parsed, k);
-        if (actual !== expected) {
+        if (!isDeepStrictEqual(actual, expected)) {
           failures.push(`jsonPath "${k}": expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
         }
       }
@@ -171,7 +183,7 @@ async function runHttpScenario({ scenario, fetchImpl }) {
   return {
     status: failures.length === 0 ? "pass" : "fail",
     detail: failures.length === 0 ? `HTTP ${lastStatus} on ${lastUrl}` : failures.join("; "),
-    executedAgainst: scenario.boundary || defaultBoundaryForDriver("http_api"),
+    executedAgainst: /canary\./i.test(lastUrl) ? "canary" : "live_service",
     evidence: {
       url: lastUrl,
       status: lastStatus,
@@ -182,7 +194,23 @@ async function runHttpScenario({ scenario, fetchImpl }) {
 }
 
 async function runBrowserDriverScenario({ scenario, plan, target, runId, artifactDir, sidecarToken, chromeBinary, cookiesDir, homeDir, env, fetchImpl }) {
-  const sidecarUrl = plan.environment?.sidecarUrl || env?.HIVRA_BROWSER_SIDECAR_URL || "";
+  const envSidecarUrl = String(env?.HIVRA_BROWSER_SIDECAR_URL || "").trim();
+  const sidecarUrl = String(plan.environment?.sidecarUrl || envSidecarUrl || "").trim();
+  let effectiveSidecarToken = sidecarToken || "";
+  if (!effectiveSidecarToken && sidecarUrl && envSidecarUrl && env?.HIVRA_BROWSER_SIDECAR_TOKEN) {
+    try {
+      if (new URL(sidecarUrl).origin === new URL(envSidecarUrl).origin) {
+        effectiveSidecarToken = env.HIVRA_BROWSER_SIDECAR_TOKEN;
+      }
+    } catch {}
+  }
+  if (sidecarUrl) {
+    let parsedSidecar;
+    try { parsedSidecar = new URL(sidecarUrl); } catch { throw new Error(`Invalid sidecarUrl: ${sidecarUrl}`); }
+    if (parsedSidecar.protocol !== "http:" && parsedSidecar.protocol !== "https:") {
+      throw new Error(`Unsupported sidecarUrl protocol: ${parsedSidecar.protocol}`);
+    }
+  }
   if ((target.env === "ephemeral_vm" || target.env === "cloud_computer") && !sidecarUrl) {
     return {
       status: "blocked_env",
@@ -216,7 +244,7 @@ async function runBrowserDriverScenario({ scenario, plan, target, runId, artifac
   const outcome = sidecarUrl
     ? await runSidecarBrowserSteps({
         sidecarUrl,
-        sidecarToken: sidecarToken || env?.HIVRA_BROWSER_SIDECAR_TOKEN || "",
+        sidecarToken: effectiveSidecarToken,
         identity: sidecarIdentity,
         cookies: scopedCookies,
         steps: scenario.steps,
@@ -327,7 +355,7 @@ async function runDesktopCuaScenario({ scenario, target, cuaBackend, env = proce
   if (!backend) {
     try {
       backend = createCuaBackend();
-      ownedBackend = true;
+      ownedBackend = false;
     } catch (err) {
       return {
         status: "blocked_env",
@@ -599,12 +627,13 @@ export async function runQaPlan({
 
     // 2. Baseline processes for orphan-process hygiene check
     const baselinePids = new Set();
+    let baselineError = null;
     if (plan.hygiene?.checkOrphanProcesses) {
       try {
         const before = await target.listProcesses();
         for (const p of before) baselinePids.add(p.pid);
-      } catch {
-        // Handled in post-run hygiene check below.
+      } catch (err) {
+        baselineError = err instanceof Error ? err.message : String(err);
       }
     }
 
@@ -680,6 +709,7 @@ export async function runQaPlan({
     // 4. Orphan process hygiene check
     if (plan.hygiene?.checkOrphanProcesses) {
       try {
+        if (baselineError) throw new Error(`Baseline process snapshot failed: ${baselineError}`);
         const watch = (plan.hygiene.watchPatterns || []).map((w) => w.toLowerCase());
         const allow = (plan.hygiene.allowNewProcesses || []).map((w) => w.toLowerCase());
         const findLeaked = (procs) =>
