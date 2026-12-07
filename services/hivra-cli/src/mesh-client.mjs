@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { runCaptureHook } from "../../hivra-agent-link/src/capture-hook.mjs";
 import { formatOnlineAgentsContext, formatPeerLine } from "../../hivra-agent-link/src/peer-roster.mjs";
 import { loadFeatures } from "./config.mjs";
+import { captureLocalTurnNote, createVerifiedCheckpoint, evaluateSessionAntiDelusion } from "./local-memory.mjs";
 import { getMemoryBriefSafe, getSharedMemoryLocalStatus, runMemoryCommand } from "./memory-bridge.mjs";
 import { isSecretPath } from "./move-engine.mjs";
 import {
@@ -74,9 +75,11 @@ export function meshHttpRequest({
         resolve({ status: res.statusCode || 0, body: parsed });
       });
     });
-    req.setTimeout(timeoutMs, () => {
-      req.destroy(new Error(`Mesh request timed out after ${timeoutMs}ms`));
-    });
+    if (timeoutMs > 0) {
+      req.setTimeout(timeoutMs, () => {
+        req.destroy(new Error(`Mesh request timed out after ${timeoutMs}ms`));
+      });
+    }
     req.on("error", reject);
     if (payload !== null) req.write(payload);
     req.end();
@@ -568,12 +571,11 @@ export async function askPeer(
     hopDepth !== undefined ? Number(hopDepth) : Number(env?.HIVRA_MESH_DEPTH || 0);
   const built = buildMessageContextAndArtifacts({ cwd, body: question, files, memorySlugs, withGit, artifacts });
   const spilled = await maybeSpillOversizedBody(question, built.artifacts, { brainStateDir, fetchImpl, fromPeerId: resolvedFromPeerId });
+  const explicitMax = maxDurationMs !== undefined ? Number(maxDurationMs) : DEFAULT_WAKE_MAX_DURATION_MS;
   const httpBudgetMs = wake
-    ? Math.max(
-        Number(maxDurationMs) || DEFAULT_WAKE_MAX_DURATION_MS,
-        Number(silenceTimeoutMs) || 0,
-        Number(timeoutMs) || 300_000,
-      ) + 10_000
+    ? explicitMax > 0
+      ? Math.max(explicitMax, Number(silenceTimeoutMs) || 0) + 10_000
+      : 0
     : Math.max(Number(timeoutMs) || 10_000, 10_000);
   const res = await meshHttpRequest({
     socketPath,
@@ -1344,7 +1346,7 @@ export async function runAgentHook({
           .catch(() => null)
       : Promise.resolve(null),
     memoryEnabled && event === "session-start"
-      ? getMemoryBriefSafe({ brainStateDir, timeoutMs: 2500, fetchImpl })
+      ? getMemoryBriefSafe({ brainStateDir, cwd: effectiveCwd, homeDir, env, timeoutMs: 2500, fetchImpl })
       : Promise.resolve(null),
   ]);
 
@@ -1365,9 +1367,37 @@ export async function runAgentHook({
     }
   }
 
-  // Passive local -> cloud Shared Memory learning capture on Stop
+  const resolvedLocalMemDir =
+    brainStateDir && !env?.HIVRA_LOCAL_MEMORY_DIR ? path.join(brainStateDir, "local-memory") : undefined;
+
+  if (memoryEnabled && event === "pre-compact") {
+    try {
+      createVerifiedCheckpoint({
+        cwd: effectiveCwd,
+        goal: "Automatic pre-compaction ground-truth snapshot",
+        localMemoryDir: resolvedLocalMemDir,
+        homeDir,
+        env,
+      });
+    } catch {
+      // Never block compaction.
+    }
+  }
+
   if (memoryEnabled && event === "done" && stdinPayload && typeof stdinPayload === "object" && Object.keys(stdinPayload).length > 0) {
-    const memStatus = getSharedMemoryLocalStatus({ brainStateDir });
+    try {
+      captureLocalTurnNote({
+        stdinPayload,
+        cwd: effectiveCwd,
+        runtime: normalizedRuntime,
+        localMemoryDir: resolvedLocalMemDir,
+        homeDir,
+        env,
+      });
+    } catch {
+      // Non-fatal local capture.
+    }
+    const memStatus = getSharedMemoryLocalStatus({ brainStateDir, localMemoryDir: resolvedLocalMemDir, homeDir, env });
     if (memStatus.enrolled) {
       await runCaptureHook({
         stateDir: memStatus.stateDir,
@@ -1375,6 +1405,25 @@ export async function runAgentHook({
         fetchImpl,
         timeoutMs: 2500,
       }).catch(() => {});
+    }
+  }
+
+  if (memoryEnabled && ["prompt", "working", "done"].includes(event)) {
+    try {
+      const guard = evaluateSessionAntiDelusion({
+        sessionKey: sessionRef || peerId,
+        cwd: effectiveCwd,
+        event,
+        stdinPayload,
+        localMemoryDir: resolvedLocalMemDir,
+        homeDir,
+        env,
+      });
+      if (guard?.notice) {
+        contextParts.push(guard.notice);
+      }
+    } catch {
+      // Never break hook execution.
     }
   }
 

@@ -47,7 +47,7 @@ import {
 } from "../src/mesh-autostart.mjs";
 import { buildPeerWakeCommand, MAX_HOP_DEPTH, startMeshDaemon, validateLoopbackNotifyUrl } from "../src/mesh-daemon.mjs";
 import { discoverLocalSessions, parseAgyConversationsOutput } from "../src/mesh-sessions.mjs";
-import { coalesceWakeHead, isKeepAliveStreamLine, parseRuntimeStreamLine } from "../src/mesh-wake.mjs";
+import { coalesceWakeHead, isKeepAliveStreamLine, parseRuntimeStreamLine, resolveWakeTimeouts } from "../src/mesh-wake.mjs";
 import { saveFeatures } from "../src/config.mjs";
 import {
   applyCloudBundleLocally,
@@ -2231,6 +2231,250 @@ test("LocalMeshStore enforces idempotent artifact writes (409 on conflict) and m
   }
 });
 
+test("Local-First Shared Memory (ON by default), Anti-Delusion Checkpoints, Hook Watchdog, Managed Local gbrain, Cloud Sync, and Aside-Pattern Skill", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const {
+    buildLocalMemoryBrief,
+    captureLocalTurnNote,
+    createVerifiedCheckpoint,
+    evaluateSessionAntiDelusion,
+    getLocalMemoryStats,
+    readLocalMemoryPage,
+    recallLocalMemory,
+    rememberLocalMemory,
+  } = await import("../src/local-memory.mjs");
+  const {
+    detectLocalGbrain,
+    installLocalGbrain,
+    runLocalGbrainDoctor,
+    setLocalMemoryEngine,
+  } = await import("../src/local-gbrain.mjs");
+  const { syncLocalMemoryToCloud } = await import("../src/memory-bridge.mjs");
+  const { DEFAULT_HUB_SKILL_MD, installAgentHooks } = await import("../src/agent-installer.mjs");
+  const { saveConfig } = await import("../../hivra-agent-link/src/key-store.mjs");
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-local-mem-"));
+  const repoDir = path.join(tmpDir, "demo-repo");
+  const localMemDir = path.join(tmpDir, "local-memory");
+  const cliDir = path.join(tmpDir, "cli-state");
+  const brainDir = path.join(tmpDir, "brain-state");
+  const homeDir = path.join(tmpDir, "home");
+  fs.mkdirSync(repoDir, { recursive: true });
+  fs.mkdirSync(path.join(homeDir, ".claude"), { recursive: true });
+
+  // Create real git repo to test real SHA & dirty-hash tracking
+  execFileSync("git", ["init", "-q"], { cwd: repoDir });
+  execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: repoDir });
+  execFileSync("git", ["config", "user.name", "Test User"], { cwd: repoDir });
+  fs.writeFileSync(path.join(repoDir, "app.js"), "export const v = 1;\n");
+  execFileSync("git", ["add", "."], { cwd: repoDir });
+  execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: repoDir });
+
+  // 1. Tier 0 works locally WITHOUT cloud enrollment and scrubs secrets
+  const saved = rememberLocalMemory({
+    title: "Auth architecture decision",
+    slug: "decisions/auth",
+    content: "Use Ed25519 keys. Never keep sk-ant-api03-secretsecretsecret1234567890 on disk.",
+    pinned: true,
+    tags: ["decision", "auth"],
+    localMemoryDir: localMemDir,
+    homeDir,
+  });
+  assert.equal(saved.trust, "note");
+  assert.ok(!saved.content.includes("sk-ant-api03-secret"));
+  assert.ok(saved.content.includes("[REDACTED]"));
+
+  // Index self-rebuilds from gbrain-compatible Markdown pages
+  fs.unlinkSync(path.join(localMemDir, "index.json"));
+  const stats = getLocalMemoryStats({ localMemoryDir: localMemDir, homeDir });
+  assert.equal(stats.pageCount, 1);
+  const hits = recallLocalMemory({ query: "Ed25519", localMemoryDir: localMemDir, homeDir });
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0].slug, "decisions/auth");
+
+  // 2. Verified checkpoint + fresh-chat brief + drift detection
+  const cp = createVerifiedCheckpoint({
+    cwd: repoDir,
+    goal: "Ship local-first memory",
+    verifiedChecks: ["node --test passed 67/67"],
+    constraints: ["Keep zero external deps"],
+    nextSteps: ["Dogfood locally"],
+    localMemoryDir: localMemDir,
+    homeDir,
+  });
+  assert.equal(cp.page.trust, "verified");
+  assert.ok(cp.git.headSha.length >= 7);
+
+  const freshBrief = buildLocalMemoryBrief({ cwd: repoDir, localMemoryDir: localMemDir, homeDir });
+  assert.ok(freshBrief.includes("matches current git tree"));
+  assert.ok(freshBrief.includes("[VERIFIED] node --test passed 67/67"));
+
+  // Mutating repo marks checkpoint STALE & triggers anti-delusion guard on unverified completion claims
+  fs.writeFileSync(path.join(repoDir, "app.js"), "export const v = 2;\n");
+  const staleBrief = buildLocalMemoryBrief({ cwd: repoDir, localMemoryDir: localMemDir, homeDir });
+  assert.ok(staleBrief.includes("STALE"));
+
+  const guardClaim = evaluateSessionAntiDelusion({
+    sessionKey: "sess-1",
+    cwd: repoDir,
+    event: "done",
+    stdinPayload: { last_assistant_message: "All tests pass and this is fully verified!" },
+    localMemoryDir: localMemDir,
+    homeDir,
+  });
+  assert.ok(guardClaim.notice && guardClaim.notice.includes("Anti-delusion check"));
+
+  // Repeated edit loop guard
+  let loopNotice = null;
+  for (let i = 0; i < 5; i += 1) {
+    const res = evaluateSessionAntiDelusion({
+      sessionKey: "sess-1",
+      cwd: repoDir,
+      event: "working",
+      stdinPayload: { tool_input: { file_path: path.join(repoDir, "app.js") } },
+      localMemoryDir: localMemDir,
+      homeDir,
+    });
+    if (res.notice) loopNotice = res.notice;
+  }
+  assert.ok(loopNotice && loopNotice.includes("Loop guard"));
+
+  // 3. Local passive Stop capture stores lessons without cloud and skips trivial noise
+  const trivial = captureLocalTurnNote({
+    stdinPayload: { prompt: "thanks!" },
+    cwd: repoDir,
+    localMemoryDir: localMemDir,
+    homeDir,
+  });
+  assert.equal(trivial.captured, false);
+  const captured = captureLocalTurnNote({
+    stdinPayload: {
+      prompt: "We hit a regression in the auth hook — root cause was missing homeDir isolation.",
+      last_assistant_message: "Fixed bug by passing homeDir explicitly.",
+    },
+    cwd: repoDir,
+    localMemoryDir: localMemDir,
+    homeDir,
+  });
+  assert.equal(captured.captured, true);
+  assert.equal(captured.kind, "mistake");
+
+  // 4. Managed local gbrain lifecycle (PGLite default, imports local Markdown, reversible toggle)
+  const fakeCalls = [];
+  const fakeExec = async (bin, args) => {
+    fakeCalls.push({ bin, args });
+    if (args[0] === "--version") return { stdout: "gbrain 0.60.0\n", stderr: "" };
+    if (args[0] === "engine") return { stdout: JSON.stringify({ engine: "pglite", ok: true }), stderr: "" };
+    if (args[0] === "doctor") return { stdout: JSON.stringify({ ok: true, engine: "pglite" }), stderr: "" };
+    return { stdout: "ok\n", stderr: "" };
+  };
+  const fakeWhich = (name) => (name === "gbrain" ? "/usr/local/bin/gbrain" : null);
+  const installRes = await installLocalGbrain({
+    mode: "pglite",
+    cliDir,
+    localMemoryDir: localMemDir,
+    homeDir,
+    whichImpl: fakeWhich,
+    execFileImpl: fakeExec,
+  });
+  assert.equal(installRes.ok, true);
+  assert.ok(fakeCalls.some((c) => c.args[0] === "init" && c.args.includes("--pglite")));
+  assert.ok(fakeCalls.some((c) => c.args[0] === "import" && c.args.includes("--no-embed")));
+
+  const detected = await detectLocalGbrain({ cliDir, homeDir, whichImpl: fakeWhich, execFileImpl: fakeExec });
+  assert.equal(detected.installed, true);
+  assert.equal(detected.active, true);
+
+  const docRes = await runLocalGbrainDoctor({ cliDir, homeDir, whichImpl: fakeWhich, execFileImpl: fakeExec });
+  assert.equal(docRes.ok, true);
+
+  const disabled = await setLocalMemoryEngine({ engine: "local", cliDir, homeDir, whichImpl: fakeWhich, execFileImpl: fakeExec });
+  assert.equal(disabled.ok, true);
+  assert.equal(disabled.config.localEngine, "local");
+
+  // 5. runMemoryCommand works locally without cloud enrollment
+  const localCmdStatus = await runMemoryCommand("status", [], {}, {
+    brainStateDir: brainDir,
+    localMemoryDir: localMemDir,
+    cliDir,
+    homeDir,
+    whichImpl: () => null,
+  });
+  assert.equal(localCmdStatus.ok, true);
+  assert.equal(localCmdStatus.data.localEnabled, true);
+  assert.equal(localCmdStatus.data.cloudEnrolled, false);
+  assert.ok(localCmdStatus.data.local.pageCount >= 3);
+
+  // 6. Content-hash deduplicated local -> cloud sync
+  const { ensureAgentKeyPair } = await import("../../hivra-agent-link/src/key-store.mjs");
+  const kp = ensureAgentKeyPair(brainDir);
+  const pubPem = kp.publicKeyPem || kp.publicKey;
+  saveConfig(brainDir, {
+    gatewayUrl: "https://example.test",
+    orgId: "org_1",
+    principalId: "pr_1",
+    publicKey: pubPem,
+    joinedAt: new Date().toISOString(),
+  });
+  let cloudUploads = 0;
+  const mockCloudFetch = async (url, init) => {
+    const u = String(url);
+    if (u.endsWith("/brain/challenge")) {
+      return new Response(JSON.stringify({ challengeId: "ch1", challenge_id: "ch1", nonce: "n1" }), { status: 200 });
+    }
+    if (u.endsWith("/brain/token")) {
+      return new Response(JSON.stringify({ token: "tok1", accessToken: "tok1", access_token: "tok1", expiresIn: 600 }), { status: 200 });
+    }
+    const body = JSON.parse(String(init?.body || "{}"));
+    if (body?.params?.name === "memory_remember") cloudUploads += 1;
+    return new Response(
+      JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { content: [{ type: "text", text: "saved" }] } }),
+      { status: 200 },
+    );
+  };
+  const firstSync = await syncLocalMemoryToCloud({
+    brainStateDir: brainDir,
+    localMemoryDir: localMemDir,
+    homeDir,
+    fetchImpl: mockCloudFetch,
+  });
+  assert.equal(firstSync.ok, true);
+  assert.ok(firstSync.uploaded >= 3);
+  const secondSync = await syncLocalMemoryToCloud({
+    brainStateDir: brainDir,
+    localMemoryDir: localMemDir,
+    homeDir,
+    fetchImpl: mockCloudFetch,
+  });
+  assert.equal(secondSync.uploaded, 0);
+  assert.equal(secondSync.skipped, firstSync.uploaded);
+  assert.equal(cloudUploads, firstSync.uploaded);
+
+  // 7. Coexistence detection (never hijacks existing memory setups) & Aside-pattern skill + PreCompact hook
+  const { detectExternalMemorySystems, resolveEffectiveMemoryMode, setLocalMemoryMode } = await import("../src/local-gbrain.mjs");
+  const noExt = resolveEffectiveMemoryMode({ cliDir, homeDir });
+  assert.equal(noExt.effectiveMode, "primary");
+  fs.mkdirSync(path.join(homeDir, ".codex"), { recursive: true });
+  fs.writeFileSync(path.join(homeDir, ".codex", "hooks.json"), JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ command: "gbrain hook session-start" }] }] } }));
+  const detectedExt = detectExternalMemorySystems({ homeDir, cliDir });
+  assert.ok(detectedExt.some((e) => e.id === "gbrain"));
+  const autoCoexist = resolveEffectiveMemoryMode({ cliDir, homeDir });
+  assert.equal(autoCoexist.effectiveMode, "coexist");
+  const forcedPrimary = setLocalMemoryMode({ mode: "primary", cliDir, homeDir });
+  assert.equal(forcedPrimary.effectiveMode, "primary");
+  assert.ok(DEFAULT_HUB_SKILL_MD.includes("Coexistence Rules"));
+  assert.ok(DEFAULT_HUB_SKILL_MD.includes("Aside"));
+  assert.ok(DEFAULT_HUB_SKILL_MD.includes("hivra guide"));
+  const hookRes = installAgentHooks({ homeDir });
+  assert.equal(hookRes.wired.length, 2);
+  const claudeSettings = JSON.parse(fs.readFileSync(path.join(homeDir, ".claude", "settings.json"), "utf8"));
+  assert.ok(claudeSettings.hooks.PreCompact);
+  const codexAfter = fs.readFileSync(path.join(homeDir, ".codex", "hooks.json"), "utf8");
+  assert.ok(codexAfter.includes("gbrain hook session-start"), "must preserve user's existing gbrain hook");
+
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
 test("Durable wake engine: streaming silence timeout resets on real activity, rejects ping-only stalls, and auto-attaches session_ref", async () => {
   assert.equal(isKeepAliveStreamLine('{"type":"keep_alive"}'), true);
   assert.equal(isKeepAliveStreamLine('{"type":"stream_event","event":{"type":"ping"}}'), true);
@@ -2661,6 +2905,67 @@ test("Hardening regressions: fail-closed stream errors on exit 0, empty tool-onl
         ),
       /hop_depth_exceeded/,
     );
+
+    // Unlimited durable wakes: default maxMs is 0 (no wall-clock cutoff), and silenceTimeoutMs=0 disables stall kill
+    const defaults = resolveWakeTimeouts({ env: {} });
+    assert.equal(defaults.silenceMs, 300_000);
+    assert.equal(defaults.maxMs, 0);
+    const unlimitedBoth = resolveWakeTimeouts({ silenceTimeoutMs: 0, maxDurationMs: 0, env: {} });
+    assert.equal(unlimitedBoth.silenceMs, 0);
+    assert.equal(unlimitedBoth.maxMs, 0);
+  } finally {
+    await daemon.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("Oversized >1MB single NDJSON line mid-stream does not block parsing the final result event", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-mesh-bigline-"));
+  const socketPath = path.join(tmpDir, "mesh.sock");
+  const cliDir = path.join(tmpDir, "cli");
+  fs.mkdirSync(cliDir, { recursive: true });
+  saveFeatures({ "peer-wake": true }, cliDir);
+
+  const spawnImpl = (_bin, _args, opts) => {
+    const script = [
+      'console.log(JSON.stringify({ type: "assistant", big: "a".repeat(1200000) }));',
+      'console.log(JSON.stringify({ type: "result", subtype: "success", result: "SURVIVED_BIG_LINE" }));',
+    ].join("\n");
+    return spawn(process.execPath, ["-e", script], opts);
+  };
+
+  const daemon = await startMeshDaemon({
+    socketPath,
+    cliDir,
+    enableCloudBridge: false,
+    enablePersistence: false,
+    autoWakeOnSend: true,
+    autoNotifyOnSend: false,
+    spawnImpl,
+    wakePollIntervalMs: 50,
+  });
+
+  try {
+    await reportPresence(
+      { peer_id: "local:claude-code:big", runtime: "claude-code", repo_root: tmpDir, state: "idle" },
+      { socketPath },
+    );
+    const res = await askPeer(
+      {
+        fromPeerId: "local:lead:big",
+        toPeerId: "local:claude-code:big",
+        question: "long run",
+        wake: true,
+        silenceTimeoutMs: 0,
+        maxDurationMs: 0,
+        withGit: false,
+      },
+      { socketPath },
+    );
+    assert.equal(res.routed, "local_wake");
+    assert.equal(res.answer?.body, "SURVIVED_BIG_LINE");
+    assert.equal(res.wake?.max_duration_ms, 0);
+    assert.equal(res.wake?.silence_timeout_ms, 0);
   } finally {
     await daemon.stop();
     fs.rmSync(tmpDir, { recursive: true, force: true });

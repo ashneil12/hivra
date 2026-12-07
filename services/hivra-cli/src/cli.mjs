@@ -682,11 +682,38 @@ export async function runCli(
       lines: [
         `READY  Hivra unified setup (${dryRun ? "dry-run" : "applied"}, tier: ${agentInstall.tier}, MCP: ${includeMcp ? "enabled" : "off / zero-MCP"})`,
         `Agents : ${agentInstall.installed.map((a) => a.name).join(", ") || "none detected"} (hooks wired: ${agentInstall.hooks?.wired?.length ?? 0})`,
-        `Memory : ${memory.ok ? "enrolled & ready" : memory.consentRequired ? "consent required (re-run with --accept-memory-consent)" : memory.reason || memory.error || "not enrolled"}`,
+        `Memory : Local Shared Memory ON · Cloud Sync: ${memory.ok && !memory.skipped && !memory.dryRun ? "ON (encrypted)" : memory.consentRequired ? "OFF (1-click free encrypted sync: re-run with --accept-memory-consent)" : "local only (sign in & opt in anytime)"}`,
         `Mesh   : ${mesh.socketPath} (${mesh.started ? "started" : "ready"})${autostart?.ok ? ` · boot autostart (${autostart.kind})` : ""}`,
       ],
     });
     return 0;
+  }
+
+  if (cmd === "checkpoint") {
+    const memEnabled = isFeatureEnabled("shared-memory", stateDir);
+    if (!memEnabled) {
+      emit(
+        { ok: false, disabled: "shared-memory", error: 'Feature "shared-memory" is disabled. Enable it with: hivra features enable shared-memory' },
+        { json, stdout, lines: ['DISABLED  Feature "shared-memory" is off. Run `hivra features enable shared-memory` to re-enable.'] },
+      );
+      return 1;
+    }
+    const result = await runMemoryCommand("checkpoint", positionals.slice(1), flags, {
+      brainStateDir: typeof flags["brain-state-dir"] === "string" ? flags["brain-state-dir"] : undefined,
+      cliDir: stateDir,
+      cwd: typeof flags.cwd === "string" ? flags.cwd : process.cwd(),
+      homeDir,
+      env: process.env,
+      fetchImpl,
+    });
+    if (json) {
+      emit(result, { json: true, stdout });
+    } else if (result.text) {
+      stdout.write(`${result.text}\n`);
+    } else {
+      emit(result, { json: false, stdout });
+    }
+    return result.ok ? 0 : 1;
   }
 
   if (cmd === "mem") {
@@ -701,7 +728,10 @@ export async function runCli(
     }
     const result = await runMemoryCommand(memAction, positionals.slice(2), flags, {
       brainStateDir: typeof flags["brain-state-dir"] === "string" ? flags["brain-state-dir"] : undefined,
+      cliDir: stateDir,
+      cwd: typeof flags.cwd === "string" ? flags.cwd : process.cwd(),
       homeDir,
+      env: process.env,
       fetchImpl,
     });
     if (memAction === "status" && result?.data) {
@@ -1412,7 +1442,7 @@ export async function runCli(
               ? ["No active or recent peer wakes."]
               : wakes.map(
                   (w) =>
-                    `${w.wake_id}  ${w.state.padEnd(10)}  ${w.peer_id}  phase=${w.phase}  elapsed=${Math.round((w.elapsed_ms || 0) / 1000)}s  silent=${Math.round((w.silent_ms || 0) / 1000)}s/${Math.round((w.silence_timeout_ms || 0) / 1000)}s${w.queue_position ? `  pos=#${w.queue_position}` : ""}`,
+                    `${w.wake_id}  ${w.state.padEnd(10)}  ${w.peer_id}  phase=${w.phase}  elapsed=${Math.round((w.elapsed_ms || 0) / 1000)}s  silent=${Math.round((w.silent_ms || 0) / 1000)}s/${w.silence_timeout_ms > 0 ? `${Math.round(w.silence_timeout_ms / 1000)}s` : "off"}${w.max_duration_ms > 0 ? `  max=${Math.round(w.max_duration_ms / 1000)}s` : "  max=unlimited"}${w.queue_position ? `  pos=#${w.queue_position}` : ""}`,
                 ),
         });
         return 0;
@@ -1425,7 +1455,7 @@ export async function runCli(
           json,
           stdout,
           lines: [
-            `WAKE ${res.wake.wake_id} · state=${res.wake.state} · peer=${res.wake.peer_id} · phase=${res.wake.phase} · elapsed=${Math.round((res.wake.elapsed_ms || 0) / 1000)}s · silent=${Math.round((res.wake.silent_ms || 0) / 1000)}s/${Math.round((res.wake.silence_timeout_ms || 0) / 1000)}s`,
+            `WAKE ${res.wake.wake_id} · state=${res.wake.state} · peer=${res.wake.peer_id} · phase=${res.wake.phase} · elapsed=${Math.round((res.wake.elapsed_ms || 0) / 1000)}s · silent=${Math.round((res.wake.silent_ms || 0) / 1000)}s/${res.wake.silence_timeout_ms > 0 ? `${Math.round(res.wake.silence_timeout_ms / 1000)}s` : "off"} · max=${res.wake.max_duration_ms > 0 ? `${Math.round(res.wake.max_duration_ms / 1000)}s` : "unlimited"}`,
           ],
         });
         return 0;
@@ -1767,6 +1797,7 @@ export async function runCli(
     const cfg = loadCliConfig(stateDir);
     const policy = readAgentPolicy({ homeDir });
     const agents = detectCodingAgents({ homeDir });
+    const memStatus = getSharedMemoryLocalStatus({ cliDir: stateDir, homeDir, env: process.env });
     const daemonInstalled = Boolean(findCompanionBinary("hivra-sessiond", { homeDir }));
     const daemonHealth = await checkSessionDaemonHealth({ homeDir });
     let sessions = [];
@@ -1791,6 +1822,18 @@ export async function runCli(
     const payload = {
       hub: { signedIn: Boolean(cfg.url && cfg.token), url: cfg.url || null },
       permissionTier: policy.tier,
+      memory: {
+        localEnabled: memStatus.localEnabled,
+        localEngine: memStatus.localEngine,
+        pageCount: memStatus.local?.pageCount ?? 0,
+        verifiedCount: memStatus.local?.verifiedCount ?? 0,
+        checkpointCount: memStatus.local?.checkpointCount ?? 0,
+        cloudEnrolled: memStatus.cloudEnrolled,
+      },
+      routing: {
+        preferHivraFor: ["shared-memory", "anti-delusion-checkpoints", "agent-mesh", "persistent-terminals", "cloud-sandboxes", "background-cua"],
+        deferToUserPreferenceFor: ["personal-signed-in-browser (e.g. Aside)"],
+      },
       persistentTerminals: {
         installed: daemonInstalled,
         running: daemonHealth.running,
@@ -1825,6 +1868,9 @@ export async function runCli(
         `  Account    : ${cfg.url && cfg.token ? `signed in (${cfg.url})` : "not signed in yet (run: hivra login)"}`,
         `  Agents     : ${connectedNames.length > 0 ? connectedNames.join(", ") : "none connected yet (run: hivra setup)"}`,
         `  Permission : ${policy.tier} (change anytime with: hivra setup --tier observe|workspace-coop|fleet-operator)`,
+        `  Memory     : Local ${memStatus.localEnabled ? "ON" : "OFF"} (mode=${memStatus.effectiveMemoryMode || "primary"}, ${memStatus.local?.pageCount ?? 0} page(s), ${memStatus.local?.checkpointCount ?? 0} verified checkpoint(s), engine=${memStatus.localEngine}) · Cloud Sync: ${memStatus.cloudEnrolled ? "ON (encrypted)" : "OFF (1-click free sync available)"}`,
+        `  Anti-Rot   : Run 'hivra checkpoint "<goal>" --verified "<check>"' before starting a fresh chat`,
+        `  Local Brain: Optional managed gbrain via 'hivra mem gbrain install' (embedded PGLite, no Docker required)`,
         `  Terminals  : ${terminalSummary} — run 'hivra attach' or 'hivra inbox'`,
         ...extraLines,
       ],

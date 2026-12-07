@@ -44,6 +44,16 @@ const scanLocalMemoriesBtn = document.getElementById("scan-local-memories");
 const importLocalMemoriesBtn = document.getElementById("import-local-memories");
 const backfillStatusEl = document.getElementById("backfill-status");
 const backfillResultsEl = document.getElementById("backfill-results");
+const memoryStatusPillsEl = document.getElementById("memory-status-pills");
+const enableCloudMemoryBtn = document.getElementById("enable-cloud-memory");
+const saveCheckpointBtn = document.getElementById("save-memory-checkpoint");
+const refreshMemoryStatusBtn = document.getElementById("refresh-memory-status");
+const installGbrainBtn = document.getElementById("install-local-gbrain");
+const enableGbrainBtn = document.getElementById("enable-local-gbrain");
+const disableGbrainBtn = document.getElementById("disable-local-gbrain");
+const doctorGbrainBtn = document.getElementById("doctor-local-gbrain");
+const memoryEngineStatusEl = document.getElementById("memory-engine-status");
+let cloudMemoryEnrolled = false;
 
 let toggling = false;
 let scanning = false;
@@ -616,8 +626,109 @@ importLocalMemoriesBtn?.addEventListener("click", async () => {
   }
 });
 
+async function refreshMemoryStatus() {
+  if (!invoke || !memoryStatusPillsEl) return;
+  try {
+    const res = await invoke("get_memory_engine_status");
+    const data = res?.data || {};
+    const local = data.local || {};
+    const gbrain = data.gbrain || {};
+    cloudMemoryEnrolled = Boolean(data.cloudEnrolled || data.enrolled);
+    memoryStatusPillsEl.textContent = "";
+    addPill(
+      memoryStatusPillsEl,
+      `Local Memory: ON (${local.pageCount ?? 0} pages, ${local.checkpointCount ?? 0} verified checkpoints)`,
+      "ok",
+    );
+    addPill(
+      memoryStatusPillsEl,
+      cloudMemoryEnrolled ? "Encrypted Cloud Sync: ON" : "Cloud Sync: OFF (Free 1-Click)",
+      cloudMemoryEnrolled ? "ok" : "neutral",
+    );
+    addPill(
+      memoryStatusPillsEl,
+      data.localEngine === "gbrain"
+        ? `Engine: Managed local gbrain (${gbrain.version || "active"})`
+        : "Engine: Built-in Local Brain",
+      data.localEngine === "gbrain" ? "ok" : "neutral",
+    );
+    if (enableCloudMemoryBtn) {
+      enableCloudMemoryBtn.textContent = cloudMemoryEnrolled
+        ? "Sync Local Memory to Cloud Now"
+        : "Enable Encrypted Cloud Sync (Free · Only You)";
+    }
+    const gInstalled = Boolean(gbrain.installed);
+    const gActive = data.localEngine === "gbrain";
+    if (installGbrainBtn) installGbrainBtn.hidden = gInstalled && Boolean(gbrain.initialized);
+    if (enableGbrainBtn) enableGbrainBtn.hidden = !gInstalled || gActive;
+    if (disableGbrainBtn) disableGbrainBtn.hidden = !gActive;
+    if (doctorGbrainBtn) doctorGbrainBtn.hidden = !gInstalled;
+  } catch (err) {
+    memoryStatusPillsEl.textContent = "";
+    addPill(memoryStatusPillsEl, "Local Memory: install CLI first", "neutral");
+    if (memoryEngineStatusEl) memoryEngineStatusEl.textContent = `Memory status unavailable: ${err}`;
+  }
+}
+
+enableCloudMemoryBtn?.addEventListener("click", async () => {
+  if (!invoke) return;
+  enableCloudMemoryBtn.disabled = true;
+  if (memoryEngineStatusEl) {
+    memoryEngineStatusEl.textContent = cloudMemoryEnrolled
+      ? "Syncing local memory pages to encrypted Hivra Cloud…"
+      : "Enabling encrypted Hivra Cloud Memory Sync…";
+  }
+  try {
+    const res = await invoke("enable_cloud_memory_sync", { alreadyEnrolled: cloudMemoryEnrolled });
+    if (memoryEngineStatusEl) {
+      memoryEngineStatusEl.textContent = res?.text || (res?.ok ? "Encrypted Cloud Memory Sync is active." : res?.error || "Cloud sync updated.");
+    }
+    await refreshMemoryStatus();
+    await refreshCliAndFeatures();
+  } catch (err) {
+    if (memoryEngineStatusEl) memoryEngineStatusEl.textContent = `Cloud memory sync failed: ${err}`;
+  } finally {
+    enableCloudMemoryBtn.disabled = false;
+  }
+});
+
+saveCheckpointBtn?.addEventListener("click", async () => {
+  if (!invoke) return;
+  saveCheckpointBtn.disabled = true;
+  if (memoryEngineStatusEl) memoryEngineStatusEl.textContent = "Saving verified ground-truth checkpoint…";
+  try {
+    const res = await invoke("create_memory_checkpoint", { goal: "Desktop verified checkpoint", verified: null });
+    if (memoryEngineStatusEl) memoryEngineStatusEl.textContent = res?.text || "Verified checkpoint saved.";
+    await refreshMemoryStatus();
+  } catch (err) {
+    if (memoryEngineStatusEl) memoryEngineStatusEl.textContent = `Checkpoint failed: ${err}`;
+  } finally {
+    saveCheckpointBtn.disabled = false;
+  }
+});
+
+refreshMemoryStatusBtn?.addEventListener("click", () => { void refreshMemoryStatus(); });
+
+async function runGbrainAction(action, label) {
+  if (!invoke) return;
+  if (memoryEngineStatusEl) memoryEngineStatusEl.textContent = label;
+  try {
+    const res = await invoke("manage_local_gbrain", { action, postgres: false, dryRun: false });
+    if (memoryEngineStatusEl) memoryEngineStatusEl.textContent = res?.text || res?.error || `gbrain ${action} complete.`;
+    await refreshMemoryStatus();
+  } catch (err) {
+    if (memoryEngineStatusEl) memoryEngineStatusEl.textContent = `gbrain ${action} failed: ${err}`;
+  }
+}
+
+installGbrainBtn?.addEventListener("click", () => { void runGbrainAction("install", "Installing & initializing managed local gbrain (PGLite)…"); });
+enableGbrainBtn?.addEventListener("click", () => { void runGbrainAction("enable", "Switching local engine to managed gbrain…"); });
+disableGbrainBtn?.addEventListener("click", () => { void runGbrainAction("disable", "Switching back to built-in Local Brain…"); });
+doctorGbrainBtn?.addEventListener("click", () => { void runGbrainAction("doctor", "Running managed local gbrain doctor…"); });
+
 if (invoke) {
   invoke("host_mode_status").then(renderStatus).catch(() => {});
+  void refreshMemoryStatus();
   void refreshCliAndFeatures();
   void scanLan();
   void refreshMeshRoster();
