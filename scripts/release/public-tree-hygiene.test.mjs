@@ -399,6 +399,36 @@ test('the text scan works from the command line and exits non-zero on a finding'
 const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../..');
 const addressPattern = /(?<![0-9a-fA-F])0x[0-9a-fA-F]{40}(?![0-9a-fA-F])/g;
 
+test('blocks private managed-hosting paths in public or unknown repositories (fails closed)', (t) => {
+  const f = fixture(t);
+  const privateSamples = [
+    'TOKENOMICS.md',
+    'LITEPAPER.md',
+    'WHITEPAPER.md',
+    'apps/macos/HivraMac/Package.swift',
+    'dashboard/src/app/pricing/page.tsx',
+    'dashboard/src/app/blog/page.tsx',
+    'dashboard/src/app/api/billing/checkout/route.ts',
+    'dashboard/src/app/api/webhooks/stripe/route.ts',
+    'dashboard/src/app/api/ops/health/route.ts',
+    'dashboard/scripts/fleet-apply-live-update.ts',
+    'scripts/sync-from-public.sh',
+  ];
+  for (const rel of privateSamples) f.write(rel, '// private managed fixture\n');
+  f.add();
+  const findings = inspectPublicTree(f.root);
+  assert.deepEqual(
+    findings,
+    [...privateSamples].sort((a, b) => a.localeCompare(b)).map((p) => ({ category: 'private-managed-only-path', path: p })),
+  );
+
+  // Only an explicit ashneil12/hivra-cloud origin may hold those managed-only paths.
+  execFileSync('git', ['-C', f.root, 'remote', 'add', 'origin', 'https://github.com/ashneil12/hivra.git']);
+  assert.equal(inspectPublicTree(f.root).length, privateSamples.length);
+  execFileSync('git', ['-C', f.root, 'remote', 'set-url', 'origin', 'https://github.com/ashneil12/hivra-cloud.git']);
+  assert.deepEqual(inspectPublicTree(f.root), []);
+});
+
 test('the current tree passes the gate', () => {
   assert.deepEqual(inspectPublicTree(repoRoot), []);
 });
