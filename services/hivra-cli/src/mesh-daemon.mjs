@@ -205,11 +205,11 @@ export function buildPeerWakeCommand(peer, prompt, { tier = "workspace-coop" } =
   }
 
   if (runtime === "antigravity" || runtime === "agy") {
-    const args = ["--print"];
+    const args = [];
     if (peer?.session_ref && /^[A-Za-z0-9_.:-]{4,120}$/.test(peer.session_ref)) {
       args.push("--resume", peer.session_ref);
     }
-    args.push(safePrompt);
+    args.push("--print", safePrompt);
     return {
       bin: "agy",
       args,
@@ -1017,8 +1017,25 @@ export async function startMeshDaemon({
     if (!built) {
       return { woken: false, reason: `Runtime "${peer.runtime}" does not support headless wake; delivered to inbox.` };
     }
+    const pathSep = process.platform === "win32" ? ";" : ":";
+    const existingParts = String(env?.PATH || "")
+      .split(pathSep)
+      .filter(Boolean);
+    const extraBins =
+      process.platform === "win32"
+        ? [path.dirname(process.execPath)]
+        : [
+            path.join(homeDir, ".local", "bin"),
+            "/opt/homebrew/bin",
+            "/usr/local/bin",
+            path.dirname(process.execPath),
+          ];
+    for (const dir of extraBins) {
+      if (dir && !existingParts.includes(dir)) existingParts.push(dir);
+    }
     const childEnv = {
       ...env,
+      PATH: existingParts.join(pathSep),
       HIVRA_MESH_DEPTH: String(envelope.hop_depth + 1),
       HIVRA_CAPTURE_HOOK_SKIP: "1",
     };

@@ -1807,9 +1807,9 @@ test("Mesh preserves durable in_reply_to IDs across reverse-order replies, separ
     "Check your inbox",
   );
   assert.equal(agyWakeWithSession?.bin, "agy");
-  assert.equal(agyWakeWithSession?.args[0], "--print");
-  assert.equal(agyWakeWithSession?.args[1], "--resume");
-  assert.equal(agyWakeWithSession?.args[2], "conv-test-12345678");
+  assert.equal(agyWakeWithSession?.args[0], "--resume");
+  assert.equal(agyWakeWithSession?.args[1], "conv-test-12345678");
+  assert.equal(agyWakeWithSession?.args[2], "--print");
   assert.match(agyWakeWithSession?.args[3] || "", /Check your inbox/);
 
   const agyPeerId = deriveLocalPeerId({
