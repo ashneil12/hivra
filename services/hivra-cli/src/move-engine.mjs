@@ -447,7 +447,12 @@ function _remoteRestoreRunner(rawBase64, rawRemoteCwd) {
 
   const data = JSON.parse(zlib.gunzipSync(Buffer.from(encoded, "base64")).toString("utf8"));
   const repoSlugRaw = String((data.workspace && data.workspace.repoName) || "workspace");
-  const repoSlug = repoSlugRaw.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "workspace";
+  const slugDashed = repoSlugRaw.replace(/[^A-Za-z0-9._-]+/g, "-");
+  let slugStart = 0;
+  let slugEnd = slugDashed.length;
+  while (slugStart < slugEnd && slugDashed[slugStart] === "-") slugStart += 1;
+  while (slugEnd > slugStart && slugDashed[slugEnd - 1] === "-") slugEnd -= 1;
+  const repoSlug = slugDashed.slice(slugStart, slugEnd) || "workspace";
 
   let remoteCwd = path.resolve(rawRemoteCwd || "/workspace");
   try {
@@ -580,7 +585,12 @@ function _remotePackRunner(rawCwd, rawRuntime, rawRepoSlug) {
   if (!fs.existsSync(cwd) && String(rawCwd || "/workspace") === "/workspace") {
     const projectsRoot = path.join(os.homedir(), "projects");
     if (rawRepoSlug) {
-      const cleaned = String(rawRepoSlug).replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
+      const slugDashed = String(rawRepoSlug).replace(/[^A-Za-z0-9._-]+/g, "-");
+      let slugStart = 0;
+      let slugEnd = slugDashed.length;
+      while (slugStart < slugEnd && slugDashed[slugStart] === "-") slugStart += 1;
+      while (slugEnd > slugStart && slugDashed[slugEnd - 1] === "-") slugEnd -= 1;
+      const cleaned = slugDashed.slice(slugStart, slugEnd);
       if (cleaned && fs.existsSync(path.join(projectsRoot, cleaned))) {
         cwd = path.join(projectsRoot, cleaned);
       }
@@ -884,11 +894,11 @@ async function resolveOrLaunchMoveComputer(
 
   if (autoLaunch && typeof hubClient.launchCloudComputer === "function") {
     const cleanSlug =
-      String(repoName || "session")
-        .toLowerCase()
-        .replace(/[^a-z0-9-]+/g, "-")
-        .replace(/^-+|-+$/g, "")
-        .slice(0, 24) || "session";
+      trimBoundaryHyphens(
+        String(repoName || "session")
+          .toLowerCase()
+          .replace(/[^a-z0-9-]+/g, "-"),
+      ).slice(0, 24) || "session";
     const launchType = runtime === "codex" ? "codex" : "claude-code";
     const launched = await hubClient.launchCloudComputer({
       name: `move-${cleanSlug}-${Date.now().toString(36).slice(-4)}`,
@@ -1020,13 +1030,22 @@ function validatePreviewPort(rawPort) {
   return num;
 }
 
+function trimBoundaryHyphens(value) {
+  const s = String(value || "");
+  let start = 0;
+  let end = s.length;
+  while (start < end && s[start] === "-") start += 1;
+  while (end > start && s[end - 1] === "-") end -= 1;
+  return s.slice(start, end);
+}
+
 function sanitizePreviewSlug(rawSlug, fallback = "cloud-preview") {
-  const clean = String(rawSlug || "")
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9-]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 47);
+  const clean = trimBoundaryHyphens(
+    String(rawSlug || "")
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9-]+/g, "-"),
+  ).slice(0, 47);
   if (clean.length >= 2) return clean;
   return fallback;
 }
