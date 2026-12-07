@@ -24,6 +24,7 @@ import {
   sharePeerArtifact,
   waitForPeerReply,
 } from "./mesh-client.mjs";
+import { CUA_MCP_TOOLS, handleCuaTool } from "./cua/index.mjs";
 import { listLocalMoveRecords, moveToCloud, moveToLocal } from "./move-engine.mjs";
 
 import { detectCodingAgents } from "./agent-installer.mjs";
@@ -60,6 +61,7 @@ export const MCP_INSTRUCTIONS = [
   "- Feature Toggles: users can enable or disable individual features anytime via Hivra Desktop or `hivra features [list|enable|disable]`.",
   "- Persistent local terminals (survive disconnects, split panes, live attention inbox): hivra_session_list, hivra_session_run, hivra_session_read, hivra_session_send, hivra_attention_inbox, hivra_session_manage.",
   "- On-demand cloud sandboxes (isolated Linux containers for tests/builds/subagents): hivra_launch_computer, hivra_exec_on_computer, hivra_computer_lifecycle.",
+  "- Local Desktop Computer Use (macOS, Windows, and Linux — pruned @eN accessibility tree, window screenshots, background actions, batched JS runner, with built-in OS-auth & password-manager safety blocks): hivra_cua_setup, hivra_cua_windows, hivra_cua_see, hivra_cua_action, hivra_cua_run (CLI: hivra cua setup|windows|see|action|run).",
   "- Paired home / GPU laptops: hivra_list_hosts, hivra_exec_on_host, hivra_start_host_job, hivra_host_jobs, hivra_read_host_file, hivra_write_host_file.",
   "- Fleet OS (synced repos, private preview links, pooled models, encrypted secrets, workload dispatch): hivra_manage_project_sync, hivra_manage_preview_links, hivra_fleet_models, hivra_manage_fleet_secrets, hivra_dispatch_fleet_task.",
   "",
@@ -918,6 +920,7 @@ export const MCP_TOOLS = [
       additionalProperties: false,
     },
   },
+  ...CUA_MCP_TOOLS,
 ];
 
 function filterLinesLocally(text, needle, contextLines) {
@@ -970,6 +973,7 @@ export async function callHubTool(
     discoverImpl = discoverLanHosts,
     sessionBridge = DEFAULT_SESSION_BRIDGE,
     mcpSession = null,
+    cuaBackend = null,
   } = {},
 ) {
   const client = new HubClient({ cliDir, fetchImpl });
@@ -2145,6 +2149,14 @@ export async function callHubTool(
           mode: args?.mode === "delegate" ? "delegate" : "transfer",
           cwd: typeof args?.cwd === "string" ? args.cwd : process.cwd(),
         });
+        return toolResult(res);
+      }
+      case "hivra_cua_setup":
+      case "hivra_cua_windows":
+      case "hivra_cua_see":
+      case "hivra_cua_action":
+      case "hivra_cua_run": {
+        const res = await handleCuaTool(name, args || {}, { backend: cuaBackend || undefined, env });
         return toolResult(res);
       }
       default:
