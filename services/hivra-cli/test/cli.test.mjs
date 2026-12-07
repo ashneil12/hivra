@@ -1149,7 +1149,7 @@ test("runDoctor, CLI hivra doctor, and 22-tool MCP server (hivra_doctor + hivra_
     };
 
     const listRes = await handleMcpMessage({ jsonrpc: "2.0", id: 1, method: "tools/list" }, { cliDir: dir, fetchImpl });
-    assert.equal(listRes.result.tools.length, 55);
+    assert.equal(listRes.result.tools.length, 60);
     assert.ok(listRes.result.tools.some((t) => t.name === "hivra_peer_inbox"));
     assert.ok(listRes.result.tools.some((t) => t.name === "hivra_peer_reply"));
     assert.ok(listRes.result.tools.some((t) => t.name === "hivra_peer_receipt"));
@@ -2497,4 +2497,182 @@ test("host-daemon screen capture helpers prioritize piped Wayland grim and warm 
   assert.equal(parseWindowsWarmScreenLine("12:34:56 warning").ok, false);
   assert.equal(parseWindowsWarmScreenLine("100abc:abcd").ok, false);
   assert.equal(parseWindowsWarmScreenLine("badline").ok, false);
+});
+
+
+test("Hivra cross-platform CUA covers macOS, Windows warm worker, Linux X11/Wayland, safety blocks, MCP tools, and batched cua/mac REPL", async () => {
+  const {
+    CUA_MCP_TOOLS,
+    LinuxCuaBackend,
+    MacOSCuaBackend,
+    WindowsCuaBackend,
+    enforceCuaWindowSafety,
+    handleCuaTool,
+    isSensitiveBlockedWindow,
+    pruneAXNodes,
+  } = await import("../src/cua/index.mjs");
+  const { parseMacKeyCombo } = await import("../src/cua/macos.mjs");
+  const { buildWindowsWarmWorkerScript, parseWindowsKeyCombo, parseWindowsWarmWorkerLine, windowsVirtualKey } = await import("../src/cua/windows.mjs");
+  const { linuxEvdevKeycode, normalizeLinuxKeyCombo, parseSwayTreeOutput } = await import("../src/cua/linux.mjs");
+
+  assert.equal(CUA_MCP_TOOLS.length, 5);
+  assert.deepEqual(
+    CUA_MCP_TOOLS.map((t) => t.name),
+    ["hivra_cua_setup", "hivra_cua_windows", "hivra_cua_see", "hivra_cua_action", "hivra_cua_run"],
+  );
+
+  // 1. Sensitive-app safety guard blocks OS auth & password managers across macOS/Windows/Linux
+  assert.equal(isSensitiveBlockedWindow({ bundleId: "com.apple.SecurityAgent", appName: "SecurityAgent" }), true);
+  assert.equal(isSensitiveBlockedWindow({ bundleId: "consent.exe", appName: "consent" }), true);
+  assert.equal(isSensitiveBlockedWindow({ bundleId: "1Password.exe", appName: "1Password" }), true);
+  assert.equal(isSensitiveBlockedWindow({ bundleId: "seahorse", appName: "Seahorse" }), true);
+  assert.equal(isSensitiveBlockedWindow({ bundleId: "com.apple.finder", appName: "Finder" }), false);
+  assert.throws(
+    () => enforceCuaWindowSafety({ bundleId: "com.1password.1password", appName: "1Password" }),
+    /Blocked by Hivra CUA safety policy/,
+  );
+
+  // 2. Cross-platform AX pruner normalizes macOS/Windows/Linux roles into compact @eN refs
+  const pruned = pruneAXNodes(
+    [
+      { role: "AXGroup", frame: { x: 0, y: 0, width: 900, height: 600 } },
+      { role: "ControlType.Button", title: "Save", actions: ["Invoke"], frame: { x: 140, y: 120, width: 80, height: 30 } },
+      { role: "AXTextField", title: "Search", value: "docs", focused: true, frame: { x: 140, y: 170, width: 220, height: 28 } },
+    ],
+    { x: 100, y: 80, width: 900, height: 600 },
+  );
+  assert.equal(pruned.elements.length, 2);
+  assert.equal(pruned.elements[0].ref, "@e1");
+  assert.equal(pruned.elements[1].ref, "@e2");
+  assert.ok(pruned.compactText.includes('@e1 button "Save"'));
+
+  // 3. macOS standalone JXA driver: key combos, window list, see, click, type
+  assert.deepEqual(parseMacKeyCombo("cmd+shift+k"), { keyCode: 40, flags: 0x100000 | 0x20000 });
+  const macCalls = [];
+  const macBackend = new MacOSCuaBackend({
+    runner: async (cmd, args, _t, extraEnv) => {
+      macCalls.push({ cmd, args, extraEnv });
+      const script = args[args.length - 1] || "";
+      if (script.includes("AXIsProcessTrusted")) {
+        return { stdout: JSON.stringify({ ok: true, accessibilityGranted: true, screenRecordingGranted: true }), stderr: "" };
+      }
+      if (script.includes("CGWindowListCopyWindowInfo")) {
+        return {
+          stdout: JSON.stringify([
+            { windowId: 101, pid: 500, bundleId: "com.apple.TextEdit", appName: "TextEdit", title: "Notes.txt", bounds: { x: 10, y: 20, width: 800, height: 500 }, isOnScreen: true, layer: 0, zIndex: 0, isActiveApp: true },
+          ]),
+          stderr: "",
+        };
+      }
+      if (script.includes("HIVRA_TARGET_PID")) {
+        return {
+          stdout: JSON.stringify([
+            { role: "AXTextArea", title: "Editor", value: "", enabled: true, focused: true, actions: [], depth: 1, nativeId: "0.0", frame: { x: 30, y: 60, width: 600, height: 300 } },
+            { role: "AXButton", title: "Done", enabled: true, focused: false, actions: ["AXPress"], depth: 1, nativeId: "0.1", frame: { x: 640, y: 60, width: 80, height: 30 } },
+          ]),
+          stderr: "",
+        };
+      }
+      if (extraEnv?.HIVRA_CUA_PAYLOAD) {
+        const p = JSON.parse(extraEnv.HIVRA_CUA_PAYLOAD);
+        return { stdout: JSON.stringify({ ok: true, route: p.op === "click" ? "macos_ax_press" : "macos_ax_value" }), stderr: "" };
+      }
+      return { stdout: "", stderr: "" };
+    },
+  });
+  const macSetup = await handleCuaTool("hivra_cua_setup", {}, { backend: macBackend });
+  assert.equal(macSetup.ready, true);
+  assert.ok(macSetup.platformHint.includes("cmd+"));
+  const macClick = await handleCuaTool("hivra_cua_action", { action: "click_text", appName: "TextEdit", query: "Done" }, { backend: macBackend });
+  assert.equal(macClick.route, "macos_ax_press");
+  const macRun = await handleCuaTool(
+    "hivra_cua_run",
+    {
+      appName: "TextEdit",
+      code: `
+        await cua.fill("Editor", "hello hivra");
+        await mac.clickText("Done");
+        return { ok: true };
+      `,
+    },
+    { backend: macBackend },
+  );
+  assert.equal(macRun.ok, true, macRun.error);
+  assert.deepEqual(macRun.result, { ok: true });
+
+  // 4. Windows warm PowerShell/.NET worker driver
+  assert.ok(buildWindowsWarmWorkerScript().includes("HivraWinCua"));
+  assert.deepEqual(parseWindowsWarmWorkerLine('{"ready":true}'), { ready: true });
+  assert.equal(windowsVirtualKey("f5"), 0x74);
+  assert.deepEqual(parseWindowsKeyCombo("ctrl+shift+l"), { vk: 76, modVks: [0x11, 0x10] });
+  const winBackend = new WindowsCuaBackend({
+    transport: {
+      async call(payload) {
+        if (payload.op === "health") return { ok: true, pid: 1234 };
+        if (payload.op === "windows") {
+          return {
+            windows: [
+              { windowId: 7777, pid: 999, bundleId: "notepad.exe", appName: "Notepad", title: "Draft.txt", x: 0, y: 0, width: 900, height: 600, isOnScreen: true, zIndex: 0, isActiveApp: true },
+            ],
+          };
+        }
+        if (payload.op === "see") {
+          return {
+            nodes: [{ role: "ControlType.Edit", title: "Text Editor", value: "", actions: ["SetValue"], nativeId: "42.7777.1", frame: { x: 10, y: 40, width: 700, height: 400 } }],
+            screenshotBase64: "ZmFrZQ==",
+            width: 450,
+            height: 300,
+          };
+        }
+        return { ok: true, route: payload.op === "type" ? "uia_value_set" : "win32_sendinput_click" };
+      },
+      stop() {},
+    },
+  });
+  const winSetup = await handleCuaTool("hivra_cua_setup", {}, { backend: winBackend });
+  assert.equal(winSetup.ready, true);
+  assert.ok(winSetup.platformHint.includes("never press super+l"));
+  const winSee = await handleCuaTool("hivra_cua_see", { appName: "Notepad", screenshot: true, screenshotBase64: true }, { backend: winBackend });
+  assert.equal(winSee.screenshotBase64, "ZmFrZQ==");
+  const winFill = await handleCuaTool("hivra_cua_action", { action: "fill", windowId: 7777, query: "Text Editor", text: "Hello Win" }, { backend: winBackend });
+  assert.equal(winFill.route, "uia_value_set");
+
+  // 5. Linux Wayland + X11 driver (Sway tree, grim, wtype, safe xdotool newline/tab split)
+  const swayTree = JSON.stringify({
+    nodes: [{ id: 501, pid: 7070, app_id: "firefox", name: "Docs", focused: true, visible: true, rect: { x: 0, y: 0, width: 1200, height: 800 }, nodes: [], floating_nodes: [] }],
+  });
+  assert.equal(parseSwayTreeOutput(swayTree)[0].appName, "firefox");
+  assert.equal(normalizeLinuxKeyCombo("ctrl+f5"), "ctrl+F5");
+  assert.equal(linuxEvdevKeycode("return"), 28);
+  const linuxCalls = [];
+  const linuxBackend = new LinuxCuaBackend({
+    env: { XDG_SESSION_TYPE: "wayland", WAYLAND_DISPLAY: "wayland-0" },
+    runner: async (cmd, args) => {
+      linuxCalls.push([cmd, ...args]);
+      if (cmd === "which") {
+        if (["ydotool", "wtype", "grim"].includes(args[0])) return { stdout: "/usr/bin/" + args[0], stderr: "" };
+        throw new Error("missing");
+      }
+      if (cmd === "python3" || cmd === "hyprctl") throw new Error("missing");
+      if (cmd === "swaymsg" && args[0] === "-t") return { stdout: swayTree, stderr: "" };
+      if (cmd === "grim") return { stdout: "JPGDATA", stderr: "" };
+      return { stdout: "", stderr: "" };
+    },
+  });
+  const linWin = await handleCuaTool("hivra_cua_windows", {}, { backend: linuxBackend });
+  assert.equal(linWin.windows.length, 1);
+  assert.ok(linWin.platformHint.includes("ctrl+c/v/l/a/w"));
+  const linType = await handleCuaTool("hivra_cua_action", { action: "type", windowId: 501, text: "a\tb\nc" }, { backend: linuxBackend });
+  assert.equal(linType.route, "wayland_wtype");
+  assert.ok(linuxCalls.some((c) => c[0] === "wtype" && c[1] === "-k" && c[2] === "Tab"));
+  assert.ok(linuxCalls.some((c) => c[0] === "wtype" && c[1] === "-k" && c[2] === "Return"));
+
+  // 6. MCP handleMcpMessage wires hivra_cua_windows cleanly
+  const mcpRes = await handleMcpMessage(
+    { jsonrpc: "2.0", id: 99, method: "tools/call", params: { name: "hivra_cua_windows", arguments: {} } },
+    { cuaBackend: macBackend },
+  );
+  const mcpPayload = JSON.parse(mcpRes.result.content[0].text);
+  assert.equal(mcpPayload.platform, "darwin");
+  assert.equal(mcpPayload.windows.length, 1);
 });

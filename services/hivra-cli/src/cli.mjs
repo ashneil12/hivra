@@ -82,6 +82,7 @@ import {
   streamMeshEvents,
 } from "./mesh-client.mjs";
 import { startMeshDaemon } from "./mesh-daemon.mjs";
+import { handleCuaTool } from "./cua/index.mjs";
 import { listLocalMoveRecords, moveToCloud, moveToLocal, rollbackLocalMove } from "./move-engine.mjs";
 import { planPowerPolicy, restorePowerPolicy } from "./power-policy.mjs";
 import {
@@ -152,6 +153,13 @@ const BOOLEAN_FLAGS = new Set([
   "stdin-json",
   "launch",
   "no-hooks",
+  "screenshot",
+  "base64",
+  "window-relative",
+  "clear-first",
+  "force-pointer",
+  "require-screen",
+  "onscreen-only",
   "no-mesh",
   "no-memory",
   "keep-auth",
@@ -258,6 +266,7 @@ function helpText() {
     "  hivra mem <brief|recall|remember|read|forget|list|handoff|claim|backfill|scan|status>  Zero-MCP Shared Memory & Local Backfill",
     "  hivra peer <ls|checkin|status|send|reply|receipt|thread|share|fetch|ask|broadcast|inbox|alias|watch|invite>",
     "  hivra move <cloud|local|status|rollback> [--mode transfer|delegate]       Local <-> Cloud Lift-and-Shift",
+  "  hivra cua <setup|windows|see|action|run> [--app <name>] [--json]          Cross-OS Computer Use (macOS/Win/Linux)",
     "  hivra uninstall [--keep-auth] [--dry-run] [--json]                        Cleanly disable hooks, MCP & mesh",
     "  hivra guide [--json]                  Plain-English summary of everything connected right now",
     "  hivra doctor [--json]                 End-to-end health check",
@@ -2590,6 +2599,76 @@ export async function runCli(
     return 0;
   }
 
+  if (cmd === "cua") {
+    const sub = positionals[1] || "setup";
+    const numFlag = (k) => (flags[k] !== undefined && Number.isFinite(Number(flags[k])) ? Number(flags[k]) : undefined);
+    const selArgs = {
+      windowId: numFlag("window-id") ?? numFlag("windowId"),
+      pid: numFlag("pid"),
+      bundleId: typeof flags["bundle-id"] === "string" ? flags["bundle-id"] : undefined,
+      appName: typeof flags.app === "string" ? flags.app : typeof flags["app-name"] === "string" ? flags["app-name"] : undefined,
+      titleContains: typeof flags.title === "string" ? flags.title : undefined,
+    };
+    let toolName;
+    let toolArgs;
+    if (sub === "setup") {
+      toolName = "hivra_cua_setup";
+      toolArgs = { requireScreenRecording: Boolean(flags["require-screen"] || flags.screenshot) };
+    } else if (sub === "windows" || sub === "ls") {
+      toolName = "hivra_cua_windows";
+      toolArgs = { includeOffscreen: flags["onscreen-only"] !== true };
+    } else if (sub === "see") {
+      toolName = "hivra_cua_see";
+      toolArgs = {
+        ...selArgs,
+        screenshot: Boolean(flags.screenshot || flags["screenshot-path"] || flags.base64),
+        screenshotPath: typeof flags["screenshot-path"] === "string" ? flags["screenshot-path"] : undefined,
+        screenshotBase64: Boolean(flags.base64),
+        maxElements: numFlag("max-elements"),
+        maxWidth: numFlag("max-width"),
+        maxHeight: numFlag("max-height"),
+      };
+    } else if (sub === "action") {
+      toolName = "hivra_cua_action";
+      toolArgs = {
+        ...selArgs,
+        action: typeof flags.action === "string" ? flags.action : positionals[2],
+        ref: typeof flags.ref === "string" ? flags.ref : undefined,
+        query: typeof flags.query === "string" ? flags.query : undefined,
+        role: typeof flags.role === "string" ? flags.role : undefined,
+        x: numFlag("x"),
+        y: numFlag("y"),
+        windowRelative: Boolean(flags["window-relative"]),
+        text: typeof flags.text === "string" ? flags.text : undefined,
+        clearFirst: Boolean(flags["clear-first"]),
+        combo: typeof flags.combo === "string" ? flags.combo : undefined,
+        deltaY: numFlag("delta-y"),
+        deltaX: numFlag("delta-x"),
+        fromX: numFlag("from-x"),
+        fromY: numFlag("from-y"),
+        toX: numFlag("to-x"),
+        toY: numFlag("to-y"),
+        delivery: flags.delivery === "foreground" ? "foreground" : "background",
+        forcePointer: Boolean(flags["force-pointer"]),
+      };
+    } else if (sub === "run") {
+      toolName = "hivra_cua_run";
+      toolArgs = {
+        ...selArgs,
+        code: typeof flags.code === "string" ? flags.code : positionals.slice(2).join(" "),
+        delivery: flags.delivery === "foreground" ? "foreground" : "background",
+        timeoutMs: numFlag("timeout-ms"),
+        maxSteps: numFlag("max-steps"),
+        proofScreenshotPath: typeof flags["proof-screenshot"] === "string" ? flags["proof-screenshot"] : undefined,
+      };
+    } else {
+      throw new Error("Usage: hivra cua <setup|windows|see|action|run> [--app <name>] [--json]");
+    }
+    const res = await handleCuaTool(toolName, toolArgs);
+    emit(res, { json: true, stdout });
+    return 0;
+  }
+
   if (cmd === "mcp") {
     startMcpStdio({ cliDir: stateDir, fetchImpl });
     return 0;
@@ -2607,7 +2686,7 @@ export async function runCli(
   }
 
   const knownCommands = [
-    "login", "setup", "features", "cli", "mesh", "mem", "peer", "move",
+    "login", "setup", "features", "cli", "mesh", "mem", "peer", "move", "cua",
     "uninstall", "guide", "doctor", "status", "version", "agents", "host",
     "hosts", "computers", "exec", "files", "jobs", "instances", "services",
     "sync", "tailnet", "previews", "models", "secrets", "fleet", "auth", "mcp", "help",
