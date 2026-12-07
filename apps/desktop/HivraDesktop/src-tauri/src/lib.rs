@@ -1515,6 +1515,11 @@ pub fn run() {
                     handle_link(&links, &url);
                 }
             });
+            if let Ok(Some(initial_urls)) = handle.deep_link().get_current() {
+                for url in initial_urls {
+                    handle_link(&handle, &url);
+                }
+            }
             // Create the window immediately, and run OS protocol registration +
             // the browser sign-in capability probe in parallel so first paint is
             // never blocked on xdg-mime or a network round-trip.
@@ -1528,7 +1533,13 @@ pub fn run() {
                 {
                     probe_handle.state::<Shell>().set_cached_supported(cached);
                 }
-                if run_probe(probe_handle.clone()).await == ProbeState::Unreachable
+                let on_host_mode = probe_handle
+                    .get_webview_window("main")
+                    .and_then(|w| w.url().ok())
+                    .map(|u| u.path().ends_with("host-mode.html"))
+                    .unwrap_or(false);
+                if !on_host_mode
+                    && run_probe(probe_handle.clone()).await == ProbeState::Unreachable
                     && !probe_handle.state::<Shell>().has_loaded_remote.load(Ordering::Acquire)
                 {
                     navigate(&probe_handle, local_page("index.html?offline=1"));

@@ -64,7 +64,7 @@ struct TeamHomeView: View {
                     initialPrompt: selectedInitialPrompt
                 )
             }
-            .onChange(of: appState.pendingChatDestination) { _, next in
+            .onChange(of: appState.pendingChatDestination, initial: true) { _, next in
                 if let next {
                     selectedInitialPrompt = appState.pendingInitialPrompt
                     selectedSpecialist = next

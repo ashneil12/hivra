@@ -20,6 +20,15 @@ function sqlLiteral(value) {
 }
 
 function claim() {
+  // Recover stale running jobs older than 30 minutes if a previous updater process crashed.
+  runPsql(`
+    update public.self_host_panel_updates
+    set status = 'failed',
+        finished_at = now(),
+        error_message = 'Marked failed after updater stalled for more than 30 minutes.'
+    where status = 'running'
+      and started_at < now() - interval '30 minutes';
+  `);
   const row = runPsql(`
     with next_req as (
       select id, target_version
@@ -70,7 +79,7 @@ function backupSchedule() {
   if (!match) return;
   const hour = Number(match[1]);
   const minute = Number(match[2]);
-  const weekday = parsed?.frequency === "weekly" && Number.isInteger(parsed?.weekday) ? String(parsed.weekday) : "*";
+  const weekday = parsed?.frequency === "weekly" && Number.isInteger(parsed?.weekday) && parsed.weekday >= 0 && parsed.weekday <= 6 ? String(parsed.weekday) : "*";
   const keep = Number.isInteger(parsed?.keep) && parsed.keep >= 1 && parsed.keep <= 365 ? parsed.keep : 14;
   process.stdout.write(`${minute} ${hour} ${weekday} ${keep}\n`);
 }

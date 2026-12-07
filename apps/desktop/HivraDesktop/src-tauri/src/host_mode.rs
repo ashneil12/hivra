@@ -186,7 +186,13 @@ pub fn parse_host_enable_deep_link(url: &Url) -> Option<HostEnableDeepLink> {
 
     let hub_str = hub_raw?;
     let parsed_hub = Url::parse(&hub_str).ok()?;
-    if !is_safe_hub_url(&parsed_hub) {
+    if !is_safe_hub_url(&parsed_hub)
+        || !parsed_hub.username().is_empty()
+        || parsed_hub.password().is_some()
+        || (parsed_hub.path() != "/" && !parsed_hub.path().is_empty())
+        || parsed_hub.query().is_some()
+        || parsed_hub.fragment().is_some()
+    {
         return None;
     }
     let claim_token = claim?;
@@ -195,7 +201,7 @@ pub fn parse_host_enable_deep_link(url: &Url) -> Option<HostEnableDeepLink> {
     }
 
     Some(HostEnableDeepLink {
-        hub_url: hub_str.trim_end_matches('/').to_string(),
+        hub_url: parsed_hub.origin().ascii_serialization(),
         claim_token,
         settings,
         name,
@@ -224,7 +230,13 @@ pub fn parse_agents_connect_deep_link(url: &Url) -> Option<AgentsConnectDeepLink
     }
     let hub_str = hub_raw?;
     let parsed_hub = Url::parse(&hub_str).ok()?;
-    if !is_safe_hub_url(&parsed_hub) {
+    if !is_safe_hub_url(&parsed_hub)
+        || !parsed_hub.username().is_empty()
+        || parsed_hub.password().is_some()
+        || (parsed_hub.path() != "/" && !parsed_hub.path().is_empty())
+        || parsed_hub.query().is_some()
+        || parsed_hub.fragment().is_some()
+    {
         return None;
     }
     let code = code_raw?;
@@ -232,7 +244,7 @@ pub fn parse_agents_connect_deep_link(url: &Url) -> Option<AgentsConnectDeepLink
         return None;
     }
     Some(AgentsConnectDeepLink {
-        hub_url: hub_str.trim_end_matches('/').to_string(),
+        hub_url: parsed_hub.origin().ascii_serialization(),
         exchange_code: code,
     })
 }
@@ -242,8 +254,13 @@ fn upsert_json_mcp_server(path: &std::path::Path) -> Result<(), String> {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     let mut root: serde_json::Value = if path.exists() {
-        let raw = std::fs::read_to_string(path).unwrap_or_default();
-        serde_json::from_str(&raw).unwrap_or_else(|_| serde_json::json!({}))
+        let raw = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+        if raw.trim().is_empty() {
+            serde_json::json!({})
+        } else {
+            serde_json::from_str(&raw)
+                .map_err(|e| format!("Refusing to overwrite unparseable JSON config {}: {e}", path.display()))?
+        }
     } else {
         serde_json::json!({})
     };
@@ -279,8 +296,9 @@ fn upsert_codex_toml_server(path: &std::path::Path) -> Result<(), String> {
     let mut skipping = false;
     for line in existing.lines() {
         let trimmed = line.trim();
-        if trimmed.starts_with('[') && trimmed.ends_with(']') {
-            skipping = trimmed == "[mcp_servers.hivra]";
+        let header = trimmed.split('#').next().unwrap_or("").trim();
+        if header.starts_with('[') && header.ends_with(']') {
+            skipping = header == "[mcp_servers.hivra]" || header.starts_with("[mcp_servers.hivra.");
         }
         if !skipping {
             kept.push(line);
@@ -1158,9 +1176,21 @@ impl HostModeManager {
         let platform = current_platform().to_string();
         let arch = std::env::consts::ARCH.to_string();
 
-        let socket = UdpSocket::bind(format!("0.0.0.0:{DEFAULT_DISCOVERY_PORT}"))
+        let mut inhibit_child = inhibit_child;
+        let socket = match UdpSocket::bind(format!("0.0.0.0:{DEFAULT_DISCOVERY_PORT}"))
             .or_else(|_| UdpSocket::bind("0.0.0.0:0"))
-            .map_err(|e| format!("Could not bind LAN discovery socket: {e}"))?;
+        {
+            Ok(s) => s,
+            Err(e) => {
+                if let Some(mut child) = inhibit_child.take() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
+                #[cfg(target_os = "windows")]
+                run_windows_powercfg_batch(windows_restore_power_commands());
+                return Err(format!("Could not bind LAN discovery socket: {e}"));
+            }
+        };
         let _ = socket.join_multicast_v4(&Ipv4Addr::new(224, 0, 0, 251), &Ipv4Addr::UNSPECIFIED);
         let discovery_port = socket.local_addr().map(|a| a.port()).unwrap_or(DEFAULT_DISCOVERY_PORT);
 
@@ -1226,6 +1256,8 @@ impl HostModeManager {
             control.stop();
         }
         shutdown_windows_screen_worker();
+        *self.paired_hub_url.lock().unwrap() = None;
+        *self.heartbeat_token.lock().unwrap() = None;
         let had_active = {
             let mut guard = self.active.lock().unwrap();
             guard.take().is_some()
@@ -1289,26 +1321,41 @@ impl HostModeManager {
             capabilities,
         };
 
-        let response = http
+        let response = match http
             .post(&claim_url)
             .header("authorization", format!("Bearer {}", req.claim_token))
             .json(&payload)
             .timeout(Duration::from_secs(15))
             .send()
             .await
-            .map_err(|e| format!("Could not reach Hivra hub: {e}"))?;
+        {
+            Ok(r) => r,
+            Err(e) => {
+                self.disable();
+                return Err(format!("Could not reach Hivra hub: {e}"));
+            }
+        };
 
         if !response.status().is_success() {
-            return Err(format!("Hivra claim failed (HTTP {})", response.status().as_u16()));
+            let code = response.status().as_u16();
+            self.disable();
+            return Err(format!("Hivra claim failed (HTTP {code})"));
         }
 
-        let body: ClaimTokenEnvelope = response
-            .json()
-            .await
-            .map_err(|e| format!("Invalid claim response: {e}"))?;
-        let heartbeat_token = body
-            .into_heartbeat_token()
-            .ok_or_else(|| "Hub did not return a host heartbeat token".to_string())?;
+        let body: ClaimTokenEnvelope = match response.json().await {
+            Ok(b) => b,
+            Err(e) => {
+                self.disable();
+                return Err(format!("Invalid claim response: {e}"));
+            }
+        };
+        let heartbeat_token = match body.into_heartbeat_token() {
+            Some(tok) => tok,
+            None => {
+                self.disable();
+                return Err("Hub did not return a host heartbeat token".to_string());
+            }
+        };
 
         *self.paired_hub_url.lock().unwrap() = Some(req.hub_url.clone());
         *self.heartbeat_token.lock().unwrap() = Some(heartbeat_token.clone());
@@ -1548,6 +1595,12 @@ async fn run_remote_control_poll_loop(
                             executed_command = true;
                             last_command_at = Instant::now();
                             let cmd_id = cmd_obj.id;
+                            if cmd_id.is_empty()
+                                || cmd_id.len() > 128
+                                || !cmd_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+                            {
+                                continue;
+                            }
                             let kind = cmd_obj.kind;
                             let command = cmd_obj.command;
                             let result_payload = tokio::task::spawn_blocking(move || {
@@ -1687,16 +1740,9 @@ pub(crate) fn run_shell_with_timeout(command: &str, timeout: Duration) -> Comman
         }
     };
 
-    let out_bytes = if timed_out {
-        out_rx.recv_timeout(Duration::from_millis(200)).unwrap_or_default()
-    } else {
-        out_rx.recv().unwrap_or_default()
-    };
-    let err_bytes = if timed_out {
-        err_rx.recv_timeout(Duration::from_millis(200)).unwrap_or_default()
-    } else {
-        err_rx.recv().unwrap_or_default()
-    };
+    let pipe_wait = if timed_out { Duration::from_millis(200) } else { Duration::from_millis(500) };
+    let out_bytes = out_rx.recv_timeout(pipe_wait).unwrap_or_default();
+    let err_bytes = err_rx.recv_timeout(pipe_wait).unwrap_or_default();
     let stdout = bytes_to_capped_utf8(out_bytes, MAX_COMMAND_OUTPUT_CHARS);
     let stderr = bytes_to_capped_utf8(err_bytes, MAX_COMMAND_OUTPUT_CHARS);
     let code = status.and_then(|s| s.code()).unwrap_or(1);
@@ -2892,8 +2938,14 @@ pub fn install_cli_shim_at(
 ) -> Result<std::path::PathBuf, String> {
     std::fs::create_dir_all(bin_dir).map_err(|e| e.to_string())?;
     let entry_str = cli_entry.to_string_lossy();
+    if entry_str.is_empty() || entry_str.chars().any(|c| c == '\n' || c == '\r' || c == '\0') {
+        return Err("Refused invalid CLI entry path containing control characters".to_string());
+    }
     #[cfg(windows)]
     {
+        if entry_str.chars().any(|c| matches!(c, '%' | '^' | '&' | '|' | '<' | '>' | '!' | '"')) {
+            return Err("Refused unsafe metacharacter in Windows CLI shim path".to_string());
+        }
         let shim = bin_dir.join("hivra.cmd");
         let body = format!("@echo off\r\nnode \"{entry_str}\" %*\r\n");
         std::fs::write(&shim, body).map_err(|e| e.to_string())?;
@@ -2902,8 +2954,9 @@ pub fn install_cli_shim_at(
     #[cfg(not(windows))]
     {
         use std::os::unix::fs::PermissionsExt;
+        let escaped = entry_str.replace('\'', "'\\''");
         let shim = bin_dir.join("hivra");
-        let body = format!("#!/bin/sh\n# Managed by Hivra CLI installer\nexec node \"{entry_str}\" \"$@\"\n");
+        let body = format!("#!/bin/sh\n# Managed by Hivra CLI installer\nexec node '{escaped}' \"$@\"\n");
         std::fs::write(&shim, body).map_err(|e| e.to_string())?;
         std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755))
             .map_err(|e| e.to_string())?;
@@ -3689,5 +3742,46 @@ mod tests {
             build_cloud_memory_sync_args(true),
             vec!["mem", "sync-cloud", "--json"]
         );
+    }
+
+    #[test]
+    fn wave3a_shim_deep_link_toml_and_json_hardening() {
+        let tmp = std::env::temp_dir().join(format!("hivra-w3a-rust-{}", rand::thread_rng().gen::<u64>()));
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        // 1. CLI shim safely quotes shell metacharacters and rejects control chars
+        let evil_entry = tmp.join("bin'$(id)");
+        let shim = install_cli_shim_at(&tmp, &evil_entry).unwrap();
+        let shim_text = std::fs::read_to_string(&shim).unwrap();
+        #[cfg(not(windows))]
+        assert!(shim_text.contains("exec node '") && !shim_text.contains("exec node \""));
+        assert!(install_cli_shim_at(&tmp, std::path::Path::new("/tmp/bad\nline")).is_err());
+
+        // 2. Deep links reject path/query/credential pollution on hub URL and canonicalize origin
+        let bad_link = Url::parse("hivra://host/enable?hub=https://hivra.cloud/evil?x=1&claim=hvc_1234567890abcdef").unwrap();
+        assert!(parse_host_enable_deep_link(&bad_link).is_none());
+        let good_link = Url::parse("hivra://host/enable?hub=https://hivra.cloud/&claim=hvc_1234567890abcdef").unwrap();
+        let parsed = parse_host_enable_deep_link(&good_link).unwrap();
+        assert_eq!(parsed.hub_url, "https://hivra.cloud");
+
+        // 3. Codex TOML upsert preserves commented section headers and cleans hivra sub-tables
+        let toml_path = tmp.join("config.toml");
+        std::fs::write(
+            &toml_path,
+            "[mcp_servers.hivra]\ncommand = \"old\"\n\n[mcp_servers.hivra.env]\nFOO = \"1\"\n\n[mcp_servers.other] # keep me\ncommand = \"npx\"\n",
+        )
+        .unwrap();
+        upsert_codex_toml_server(&toml_path).unwrap();
+        let updated_toml = std::fs::read_to_string(&toml_path).unwrap();
+        assert!(updated_toml.contains("[mcp_servers.other] # keep me"));
+        assert!(!updated_toml.contains("[mcp_servers.hivra.env]"));
+
+        // 4. JSON upsert refuses to wipe unparseable/JSONC config files
+        let bad_json = tmp.join("mcp.json");
+        std::fs::write(&bad_json, "{ /* user comment */ \"mcpServers\": {} }").unwrap();
+        assert!(upsert_json_mcp_server(&bad_json).is_err());
+        assert!(std::fs::read_to_string(&bad_json).unwrap().contains("user comment"));
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

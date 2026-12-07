@@ -126,3 +126,27 @@ test("setup-code.mjs CLI supports ensure, show, verify, and clear with 0600 perm
     rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("Wave 3A self-host regressions: HIVRA_PORT env preserved, --json escapes special chars, cron validation & migration BEGIN regex", async () => {
+  const { readFileSync } = await import("node:fs");
+  const installSh = path.join(SELF_HOST_DIR, "install.sh");
+  const installSrc = readFileSync(installSh, "utf8");
+  assert.equal((installSrc.match(/^HIVRA_PORT_EXPLICIT=0$/gm) || []).length, 1);
+  assert.ok(installSrc.includes("HIVRA_DOMAIN_EXPLICIT=1"));
+
+  // Dry-run JSON output with special characters in --dir must remain valid JSON
+  const dryOut = execFileSync("bash", [installSh, "--dry-run", "--json", "--dir", '/tmp/hivra "quoted"'], {
+    encoding: "utf8",
+    env: { ...process.env, HIVRA_PORT: "4123" },
+  });
+  const parsed = JSON.parse(dryOut.trim());
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.port, 4123);
+
+  const panelSrc = readFileSync(path.join(SELF_HOST_DIR, "hivra-panel"), "utf8");
+  assert.ok(panelSrc.includes('ENVIRON["HIVRA_ENV_VAL"]'));
+  assert.ok(panelSrc.includes('HIVRA_SELF_HOST_STATE_DIR||"/data/state"'));
+
+  const migSrc = readFileSync(path.join(SELF_HOST_DIR, "scripts", "run-migrations.sh"), "utf8");
+  assert.ok(migSrc.includes("begin(\\s+transaction)?|commit(\\s+transaction)?)\\s*;"));
+});
