@@ -34,7 +34,10 @@ import {
   upsertMeshChannel,
   waitForPeerReply,
 } from "./mesh-client.mjs";
+import fs from "node:fs";
+import { QA_AND_BROWSER_MCP_TOOLS, runIsolatedBrowser } from "./browser.mjs";
 import { CUA_MCP_TOOLS, formatCuaMcpContent, handleCuaTool } from "./cua/index.mjs";
+import { runQaPlan, verifyQaReceipt } from "./qa/index.mjs";
 import { listLocalMoveRecords, moveToCloud, moveToLocal } from "./move-engine.mjs";
 
 import { detectCodingAgents } from "./agent-installer.mjs";
@@ -1025,6 +1028,7 @@ export const MCP_TOOLS = [
     },
   },
   ...CUA_MCP_TOOLS,
+  ...QA_AND_BROWSER_MCP_TOOLS,
 ];
 
 function filterLinesLocally(text, needle, contextLines) {
@@ -2400,6 +2404,51 @@ export async function callHubTool(
       case "hivra_cua_run": {
         const res = await handleCuaTool(name, args || {}, { backend: cuaBackend || undefined, env });
         return { content: formatCuaMcpContent(res) };
+      }
+      case "hivra_qa_run": {
+        const planInput = args?.plan
+          ? args.plan
+          : typeof args?.plan_path === "string" && args.plan_path.trim()
+            ? fs.readFileSync(path.resolve(args.plan_path.trim()), "utf8")
+            : null;
+        if (!planInput) return toolResult({ error: "Provide either plan or plan_path." }, true);
+        const hmacKey =
+          typeof args?.hmac_env === "string" && args.hmac_env.trim() ? env?.[args.hmac_env.trim()] : undefined;
+        const cfg = loadCliConfig(cliDir);
+        const hubClient = cfg?.url && cfg?.token ? new HubClient({ cliDir, fetchImpl }) : null;
+        const res = await runQaPlan({
+          planInput,
+          repoDir: typeof args?.repo_dir === "string" && args.repo_dir.trim() ? args.repo_dir.trim() : process.cwd(),
+          receiptOutputPath: typeof args?.out_path === "string" && args.out_path.trim() ? args.out_path.trim() : undefined,
+          hmacKey,
+          hubClient,
+          cuaBackend: cuaBackend || undefined,
+          fetchImpl,
+        });
+        return toolResult(res, !res.ok);
+      }
+      case "hivra_qa_verify_receipt": {
+        const receiptObj = args?.receipt
+          ? args.receipt
+          : typeof args?.receipt_path === "string" && args.receipt_path.trim()
+            ? JSON.parse(fs.readFileSync(path.resolve(args.receipt_path.trim()), "utf8"))
+            : null;
+        if (!receiptObj) return toolResult({ error: "Provide either receipt or receipt_path." }, true);
+        const hmacKey =
+          typeof args?.hmac_env === "string" && args.hmac_env.trim() ? env?.[args.hmac_env.trim()] : undefined;
+        const verdict = verifyQaReceipt(receiptObj, { hmacKey });
+        return toolResult(verdict, !verdict.valid);
+      }
+      case "hivra_browser_run": {
+        const res = await runIsolatedBrowser({
+          steps: Array.isArray(args?.steps) ? args.steps : [],
+          sidecarUrl: typeof args?.sidecar_url === "string" ? args.sidecar_url : undefined,
+          identity: typeof args?.identity === "string" ? args.identity : "hivra",
+          timeoutMs: typeof args?.timeout_ms === "number" ? args.timeout_ms : 30_000,
+          env,
+          fetchImpl,
+        });
+        return toolResult(res, !res.ok);
       }
       default:
         return toolResult({ error: `Unknown tool: ${name}` }, true);
