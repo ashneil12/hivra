@@ -74,9 +74,11 @@ export function meshHttpRequest({
         resolve({ status: res.statusCode || 0, body: parsed });
       });
     });
-    req.setTimeout(timeoutMs, () => {
-      req.destroy(new Error(`Mesh request timed out after ${timeoutMs}ms`));
-    });
+    if (timeoutMs > 0) {
+      req.setTimeout(timeoutMs, () => {
+        req.destroy(new Error(`Mesh request timed out after ${timeoutMs}ms`));
+      });
+    }
     req.on("error", reject);
     if (payload !== null) req.write(payload);
     req.end();
@@ -568,12 +570,11 @@ export async function askPeer(
     hopDepth !== undefined ? Number(hopDepth) : Number(env?.HIVRA_MESH_DEPTH || 0);
   const built = buildMessageContextAndArtifacts({ cwd, body: question, files, memorySlugs, withGit, artifacts });
   const spilled = await maybeSpillOversizedBody(question, built.artifacts, { brainStateDir, fetchImpl, fromPeerId: resolvedFromPeerId });
+  const explicitMax = maxDurationMs !== undefined ? Number(maxDurationMs) : DEFAULT_WAKE_MAX_DURATION_MS;
   const httpBudgetMs = wake
-    ? Math.max(
-        Number(maxDurationMs) || DEFAULT_WAKE_MAX_DURATION_MS,
-        Number(silenceTimeoutMs) || 0,
-        Number(timeoutMs) || 300_000,
-      ) + 10_000
+    ? explicitMax > 0
+      ? Math.max(explicitMax, Number(silenceTimeoutMs) || 0) + 10_000
+      : 0
     : Math.max(Number(timeoutMs) || 10_000, 10_000);
   const res = await meshHttpRequest({
     socketPath,

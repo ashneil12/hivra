@@ -1410,7 +1410,7 @@ export async function runCli(
               ? ["No active or recent peer wakes."]
               : wakes.map(
                   (w) =>
-                    `${w.wake_id}  ${w.state.padEnd(10)}  ${w.peer_id}  phase=${w.phase}  elapsed=${Math.round((w.elapsed_ms || 0) / 1000)}s  silent=${Math.round((w.silent_ms || 0) / 1000)}s/${Math.round((w.silence_timeout_ms || 0) / 1000)}s${w.queue_position ? `  pos=#${w.queue_position}` : ""}`,
+                    `${w.wake_id}  ${w.state.padEnd(10)}  ${w.peer_id}  phase=${w.phase}  elapsed=${Math.round((w.elapsed_ms || 0) / 1000)}s  silent=${Math.round((w.silent_ms || 0) / 1000)}s/${w.silence_timeout_ms > 0 ? `${Math.round(w.silence_timeout_ms / 1000)}s` : "off"}${w.max_duration_ms > 0 ? `  max=${Math.round(w.max_duration_ms / 1000)}s` : "  max=unlimited"}${w.queue_position ? `  pos=#${w.queue_position}` : ""}`,
                 ),
         });
         return 0;
@@ -1423,7 +1423,7 @@ export async function runCli(
           json,
           stdout,
           lines: [
-            `WAKE ${res.wake.wake_id} · state=${res.wake.state} · peer=${res.wake.peer_id} · phase=${res.wake.phase} · elapsed=${Math.round((res.wake.elapsed_ms || 0) / 1000)}s · silent=${Math.round((res.wake.silent_ms || 0) / 1000)}s/${Math.round((res.wake.silence_timeout_ms || 0) / 1000)}s`,
+            `WAKE ${res.wake.wake_id} · state=${res.wake.state} · peer=${res.wake.peer_id} · phase=${res.wake.phase} · elapsed=${Math.round((res.wake.elapsed_ms || 0) / 1000)}s · silent=${Math.round((res.wake.silent_ms || 0) / 1000)}s/${res.wake.silence_timeout_ms > 0 ? `${Math.round(res.wake.silence_timeout_ms / 1000)}s` : "off"} · max=${res.wake.max_duration_ms > 0 ? `${Math.round(res.wake.max_duration_ms / 1000)}s` : "unlimited"}`,
           ],
         });
         return 0;

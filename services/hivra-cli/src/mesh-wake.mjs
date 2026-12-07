@@ -7,12 +7,12 @@ import { StringDecoder } from "node:string_decoder";
 import { scrubSecretsFromText } from "../../hivra-agent-link/src/capture-hook.mjs";
 
 // Learned from Agentes (brain-silence.ts) and CopilotKit OpenBot (v1.2.3):
-// Measure silence since the last real sign of life, not a flat short wall-clock kill.
-export const DEFAULT_WAKE_SILENCE_MS = 300_000; // 5 minutes of inactivity
+// Measure silence since the last real sign of life — never cut off active long-running work by default.
+export const DEFAULT_WAKE_SILENCE_MS = 300_000; // 5 minutes of inactivity (0 = unlimited)
 export const MIN_WAKE_SILENCE_MS = 500;
-export const MAX_WAKE_SILENCE_MS = 1_800_000; // 30 minutes
-export const DEFAULT_WAKE_MAX_DURATION_MS = 1_800_000; // 30 minutes hard ceiling
-export const MAX_WAKE_MAX_DURATION_MS = 3_600_000; // 60 minutes hard ceiling
+export const MAX_WAKE_SILENCE_MS = 3_600_000; // 60 minutes (or 0 = unlimited)
+export const DEFAULT_WAKE_MAX_DURATION_MS = 0; // 0 = unlimited wall-clock while actively making progress
+export const MAX_WAKE_MAX_DURATION_MS = 7 * 24 * 3_600_000; // Optional explicit ceiling up to 7 days (0 = unlimited)
 export const WAKE_POLL_INTERVAL_MS = 250; // Constant interval (CodeQL-safe)
 export const WAKE_KILL_GRACE_MS = 5_000;
 export const WAKE_COALESCE_WINDOW_MS = 120_000;
@@ -27,27 +27,43 @@ function clampInt(val, fallback, min, max) {
   return Math.max(min, Math.min(Math.floor(num), max));
 }
 
+function clampOrZero(val, fallback, min, max) {
+  if (val === undefined || val === null || val === "") return fallback;
+  const num = Number(val);
+  if (!Number.isFinite(num)) return fallback;
+  if (num <= 0) return 0;
+  return Math.max(min, Math.min(Math.floor(num), max));
+}
+
 export function resolveWakeTimeouts({
   silenceTimeoutMs,
   maxDurationMs,
   legacyTimeoutMs,
   env = process.env,
 } = {}) {
-  const envSilence = Number(env?.HIVRA_WAKE_SILENCE_MS);
-  const envMax = Number(env?.HIVRA_WAKE_MAX_DURATION_MS);
-  const defaultSilence = Number.isFinite(envSilence) && envSilence > 0 ? envSilence : DEFAULT_WAKE_SILENCE_MS;
-  const defaultMax = Number.isFinite(envMax) && envMax > 0 ? envMax : DEFAULT_WAKE_MAX_DURATION_MS;
+  const defaultSilence = clampOrZero(
+    env?.HIVRA_WAKE_SILENCE_MS,
+    DEFAULT_WAKE_SILENCE_MS,
+    MIN_WAKE_SILENCE_MS,
+    MAX_WAKE_SILENCE_MS,
+  );
+  const defaultMax = clampOrZero(
+    env?.HIVRA_WAKE_MAX_DURATION_MS,
+    DEFAULT_WAKE_MAX_DURATION_MS,
+    MIN_WAKE_SILENCE_MS,
+    MAX_WAKE_MAX_DURATION_MS,
+  );
 
-  const silenceMs = clampInt(
-    silenceTimeoutMs ?? legacyTimeoutMs ?? defaultSilence,
+  const silenceMs = clampOrZero(
+    silenceTimeoutMs ?? legacyTimeoutMs,
     defaultSilence,
     MIN_WAKE_SILENCE_MS,
     MAX_WAKE_SILENCE_MS,
   );
-  const maxMs = clampInt(
-    maxDurationMs ?? Math.max(defaultMax, silenceMs),
-    Math.max(defaultMax, silenceMs),
-    Math.max(MIN_WAKE_SILENCE_MS, silenceMs),
+  const maxMs = clampOrZero(
+    maxDurationMs,
+    defaultMax,
+    Math.max(MIN_WAKE_SILENCE_MS, silenceMs || MIN_WAKE_SILENCE_MS),
     MAX_WAKE_MAX_DURATION_MS,
   );
   return { silenceMs, maxMs };
@@ -629,8 +645,8 @@ export class WakeManager {
     }
     primary.envelope = mergedEnvelope;
     primary.coalesced_message_ids = allMsgIds;
-    primary.silence_ms = Math.max(...batch.map((b) => b.silence_ms));
-    primary.max_ms = Math.max(...batch.map((b) => b.max_ms));
+    primary.silence_ms = batch.some((b) => b.silence_ms === 0) ? 0 : Math.max(...batch.map((b) => b.silence_ms));
+    primary.max_ms = batch.some((b) => b.max_ms === 0) ? 0 : Math.max(...batch.map((b) => b.max_ms));
     primary.state = "running";
     primary.phase = "starting";
     primary.started_at_ms = this.now();
@@ -765,7 +781,7 @@ export class WakeManager {
         child = this.execImpl(
           built.bin,
           built.args,
-          { cwd, env: childEnv, timeout: job.silence_ms, maxBuffer: MAX_WAKE_OUTPUT_BYTES },
+          { cwd, env: childEnv, ...(job.silence_ms > 0 ? { timeout: job.silence_ms } : {}), maxBuffer: MAX_WAKE_OUTPUT_BYTES },
           (err, stdout, stderr) => {
             if (err) {
               finish({
@@ -804,6 +820,7 @@ export class WakeManager {
       let timeoutReason = null;
 
       let stdoutLineBuf = "";
+      let discardingOversizedLine = false;
       const stdoutDecoder = new StringDecoder("utf8");
       const plainStdoutChunks = [];
       let stdoutTotalBytes = 0;
@@ -905,15 +922,28 @@ export class WakeManager {
           plainStdoutChunks.push(slice);
           stdoutTotalBytes += slice.length;
         }
-        const text = stdoutDecoder.write(buf);
-        if (stdoutLineBuf.length < MAX_WAKE_OUTPUT_BYTES) {
-          stdoutLineBuf += text.slice(0, MAX_WAKE_OUTPUT_BYTES - stdoutLineBuf.length);
+        let text = stdoutDecoder.write(buf);
+        if (discardingOversizedLine) {
+          const nlPos = text.indexOf("\n");
+          job.last_activity_at_ms = this.now();
+          job.events_received += 1;
+          if (nlPos === -1) return;
+          discardingOversizedLine = false;
+          text = text.slice(nlPos + 1);
         }
+        stdoutLineBuf += text;
         let nlIdx;
         while ((nlIdx = stdoutLineBuf.indexOf("\n")) !== -1) {
           const line = stdoutLineBuf.slice(0, nlIdx);
           stdoutLineBuf = stdoutLineBuf.slice(nlIdx + 1);
           processLine(line);
+        }
+        if (stdoutLineBuf.length > MAX_WAKE_OUTPUT_BYTES) {
+          // Drop only this oversized single line and keep parsing subsequent lines cleanly
+          stdoutLineBuf = "";
+          discardingOversizedLine = true;
+          job.last_activity_at_ms = this.now();
+          job.events_received += 1;
         }
       });
 
@@ -960,12 +990,12 @@ export class WakeManager {
         }
         const silentFor = t - (job.last_activity_at_ms || job.started_at_ms || t);
         const totalElapsed = t - (job.started_at_ms || t);
-        if (silentFor >= job.silence_ms) {
+        if (job.silence_ms > 0 && silentFor >= job.silence_ms) {
           terminateChild(
             `Wake stalled after ${Math.round(silentFor / 1000)}s of silence (phase: ${job.phase || "unknown"})`,
             true,
           );
-        } else if (totalElapsed >= job.max_ms) {
+        } else if (job.max_ms > 0 && totalElapsed >= job.max_ms) {
           terminateChild(
             `Wake reached max duration limit of ${Math.round(job.max_ms / 1000)}s`,
             true,
@@ -1109,8 +1139,8 @@ export class WakeManager {
           channel_name: item.channel_name || null,
           channel_history: Array.isArray(item.channel_history) ? item.channel_history : null,
           channel_instructions: typeof item.channel_instructions === "string" ? item.channel_instructions : null,
-          silence_ms: clampInt(item.silence_ms, DEFAULT_WAKE_SILENCE_MS, MIN_WAKE_SILENCE_MS, MAX_WAKE_SILENCE_MS),
-          max_ms: clampInt(item.max_ms, DEFAULT_WAKE_MAX_DURATION_MS, MIN_WAKE_SILENCE_MS, MAX_WAKE_MAX_DURATION_MS),
+          silence_ms: clampOrZero(item.silence_ms, DEFAULT_WAKE_SILENCE_MS, MIN_WAKE_SILENCE_MS, MAX_WAKE_SILENCE_MS),
+          max_ms: clampOrZero(item.max_ms, DEFAULT_WAKE_MAX_DURATION_MS, MIN_WAKE_SILENCE_MS, MAX_WAKE_MAX_DURATION_MS),
           sync: false,
           state: "queued",
           phase: "queued",

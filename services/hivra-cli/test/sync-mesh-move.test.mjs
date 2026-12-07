@@ -47,7 +47,7 @@ import {
 } from "../src/mesh-autostart.mjs";
 import { buildPeerWakeCommand, MAX_HOP_DEPTH, startMeshDaemon, validateLoopbackNotifyUrl } from "../src/mesh-daemon.mjs";
 import { discoverLocalSessions, parseAgyConversationsOutput } from "../src/mesh-sessions.mjs";
-import { coalesceWakeHead, isKeepAliveStreamLine, parseRuntimeStreamLine } from "../src/mesh-wake.mjs";
+import { coalesceWakeHead, isKeepAliveStreamLine, parseRuntimeStreamLine, resolveWakeTimeouts } from "../src/mesh-wake.mjs";
 import { saveFeatures } from "../src/config.mjs";
 import {
   applyCloudBundleLocally,
@@ -2661,6 +2661,67 @@ test("Hardening regressions: fail-closed stream errors on exit 0, empty tool-onl
         ),
       /hop_depth_exceeded/,
     );
+
+    // Unlimited durable wakes: default maxMs is 0 (no wall-clock cutoff), and silenceTimeoutMs=0 disables stall kill
+    const defaults = resolveWakeTimeouts({ env: {} });
+    assert.equal(defaults.silenceMs, 300_000);
+    assert.equal(defaults.maxMs, 0);
+    const unlimitedBoth = resolveWakeTimeouts({ silenceTimeoutMs: 0, maxDurationMs: 0, env: {} });
+    assert.equal(unlimitedBoth.silenceMs, 0);
+    assert.equal(unlimitedBoth.maxMs, 0);
+  } finally {
+    await daemon.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("Oversized >1MB single NDJSON line mid-stream does not block parsing the final result event", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-mesh-bigline-"));
+  const socketPath = path.join(tmpDir, "mesh.sock");
+  const cliDir = path.join(tmpDir, "cli");
+  fs.mkdirSync(cliDir, { recursive: true });
+  saveFeatures({ "peer-wake": true }, cliDir);
+
+  const spawnImpl = (_bin, _args, opts) => {
+    const script = [
+      'console.log(JSON.stringify({ type: "assistant", big: "a".repeat(1200000) }));',
+      'console.log(JSON.stringify({ type: "result", subtype: "success", result: "SURVIVED_BIG_LINE" }));',
+    ].join("\n");
+    return spawn(process.execPath, ["-e", script], opts);
+  };
+
+  const daemon = await startMeshDaemon({
+    socketPath,
+    cliDir,
+    enableCloudBridge: false,
+    enablePersistence: false,
+    autoWakeOnSend: true,
+    autoNotifyOnSend: false,
+    spawnImpl,
+    wakePollIntervalMs: 50,
+  });
+
+  try {
+    await reportPresence(
+      { peer_id: "local:claude-code:big", runtime: "claude-code", repo_root: tmpDir, state: "idle" },
+      { socketPath },
+    );
+    const res = await askPeer(
+      {
+        fromPeerId: "local:lead:big",
+        toPeerId: "local:claude-code:big",
+        question: "long run",
+        wake: true,
+        silenceTimeoutMs: 0,
+        maxDurationMs: 0,
+        withGit: false,
+      },
+      { socketPath },
+    );
+    assert.equal(res.routed, "local_wake");
+    assert.equal(res.answer?.body, "SURVIVED_BIG_LINE");
+    assert.equal(res.wake?.max_duration_ms, 0);
+    assert.equal(res.wake?.silence_timeout_ms, 0);
   } finally {
     await daemon.stop();
     fs.rmSync(tmpDir, { recursive: true, force: true });
