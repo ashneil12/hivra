@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { pruneAXNodes, resolveWindowSelector, sanitizeScreenshotPath } from "./pruner.mjs";
 import {
+  isModernWindowsUiApp,
   parseWindowsKeyCombo,
   parseWindowsModifierVks,
   PersistentWindowsPowerShellTransport,
@@ -9,6 +10,7 @@ import {
 
 export { buildWindowsWarmWorkerScript } from "./windows-warm-script.mjs";
 export {
+  isModernWindowsUiApp,
   parseWindowsKeyCombo,
   parseWindowsWarmWorkerLine,
   windowsVirtualKey,
@@ -206,10 +208,16 @@ export class WindowsCuaBackend {
       },
       15_000,
     );
+    const route = res.route ?? "win32_postmessage_click";
+    const modernHint =
+      route === "win32_postmessage_click" && isModernWindowsUiApp(win.appName, win.bundleId)
+        ? "Chromium/Electron/Modern UI apps often ignore background PostMessageW; retry with delivery='foreground' if the UI did not respond."
+        : null;
     return {
       ok: true,
-      route: res.route ?? "win32_postmessage_click",
+      route,
       verified: true,
+      ...(modernHint ? { message: modernHint } : {}),
       point: { x: screenX, y: screenY },
       windowId: win.windowId,
       pid: win.pid,

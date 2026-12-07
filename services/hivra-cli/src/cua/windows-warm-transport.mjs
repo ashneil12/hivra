@@ -197,6 +197,18 @@ const WIN_MOD_MAP = {
   shift: 0x10, cmd: 0x5b, command: 0x5b, super: 0x5b, meta: 0x5b, win: 0x5b,
 };
 
+const WIN_MODERN_UI_APPS = new Set([
+  "chrome", "msedge", "brave", "arc", "opera", "vivaldi", "firefox",
+  "code", "cursor", "windsurf", "slack", "discord", "teams", "ms-teams",
+  "notion", "obsidian", "spotify", "windowsterminal", "wt", "electron", "applicationframehost",
+]);
+
+export function isModernWindowsUiApp(appName, bundleId) {
+  const a = String(appName || "").trim().toLowerCase().replace(/\.exe$/, "");
+  const b = String(bundleId || "").trim().toLowerCase().replace(/\.exe$/, "");
+  return WIN_MODERN_UI_APPS.has(a) || WIN_MODERN_UI_APPS.has(b);
+}
+
 export function parseWindowsModifierVks(modifiers) {
   if (!modifiers || modifiers.length === 0) return [];
   const out = [];

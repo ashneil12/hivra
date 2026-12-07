@@ -258,12 +258,24 @@ export function linuxEvdevKeycode(name) {
   return EVDEV_KEYCODES[String(name || "").trim().toLowerCase()] ?? null;
 }
 
-export async function walkLinuxAtspiTree(run, pid) {
+export async function walkLinuxAtspiTree(run, pid, warm = null) {
+  if (warm) {
+    try {
+      const res = await warm.call({ op: "walk", pid }, 10_000);
+      if (res.ok && Array.isArray(res.nodes)) return res.nodes;
+    } catch {}
+  }
   const { stdout } = await run("python3", ["-c", LINUX_ATSPI_WALK_PY, String(pid)], 10_000);
   return JSON.parse(stdout || "[]");
 }
 
-export async function runLinuxAtspiAction(run, pid, nativeId) {
+export async function runLinuxAtspiAction(run, pid, nativeId, warm = null) {
+  if (warm) {
+    try {
+      const res = await warm.call({ op: "action", pid, nativeId }, 5_000);
+      if (res.ok) return true;
+    } catch {}
+  }
   try {
     await run("python3", ["-c", LINUX_ATSPI_ACTION_PY, String(pid), nativeId], 5_000);
     return true;
@@ -272,7 +284,13 @@ export async function runLinuxAtspiAction(run, pid, nativeId) {
   }
 }
 
-export async function runLinuxAtspiSetText(run, pid, nativeId, text, clearFirst) {
+export async function runLinuxAtspiSetText(run, pid, nativeId, text, clearFirst, warm = null) {
+  if (warm) {
+    try {
+      const res = await warm.call({ op: "set_text", pid, nativeId, text, clearFirst }, 5_000);
+      if (res.ok) return true;
+    } catch {}
+  }
   try {
     const b64 = Buffer.from(text, "utf8").toString("base64");
     await run("python3", ["-c", LINUX_ATSPI_SET_TEXT_PY, String(pid), nativeId, b64, clearFirst ? "1" : "0"], 5_000);
@@ -358,22 +376,38 @@ export async function captureLinuxWindowImage(params) {
 
   let outW = win.bounds.width;
   let outH = win.bounds.height;
-  if (imgBuf && imgBuf.length > 0 && wantResize && isDefaultRunner) {
+  if (imgBuf && imgBuf.length > 0 && wantResize && (isDefaultRunner || params.warm)) {
     try {
-      const { stdout } = await run(
-        "python3",
-        [
-          "-c",
-          LINUX_PIL_RESIZE_PY,
-          imgBuf.toString("base64"),
-          String(Math.max(0, Math.round(params.maxWidth ?? 0))),
-          String(Math.max(0, Math.round(params.maxHeight ?? 0))),
-          usePng ? "1" : "0",
-        ],
-        8_000,
-      );
-      const resized = JSON.parse(stdout);
-      if (resized.b64) {
+      let resized = null;
+      if (params.warm) {
+        const wRes = await params.warm.call(
+          {
+            op: "resize",
+            b64: imgBuf.toString("base64"),
+            maxW: Math.max(0, Math.round(params.maxWidth ?? 0)),
+            maxH: Math.max(0, Math.round(params.maxHeight ?? 0)),
+            usePng,
+          },
+          8_000,
+        );
+        if (wRes.ok && wRes.b64) resized = wRes;
+      }
+      if (!resized && isDefaultRunner) {
+        const { stdout } = await run(
+          "python3",
+          [
+            "-c",
+            LINUX_PIL_RESIZE_PY,
+            imgBuf.toString("base64"),
+            String(Math.max(0, Math.round(params.maxWidth ?? 0))),
+            String(Math.max(0, Math.round(params.maxHeight ?? 0))),
+            usePng ? "1" : "0",
+          ],
+          8_000,
+        );
+        resized = JSON.parse(stdout);
+      }
+      if (resized?.b64) {
         imgBuf = Buffer.from(resized.b64, "base64");
         outW = resized.w ?? outW;
         outH = resized.h ?? outH;
