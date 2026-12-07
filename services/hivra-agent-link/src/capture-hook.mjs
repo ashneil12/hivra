@@ -449,7 +449,7 @@ function installClaudeHooks(homeDir, linkBinPath, op) {
       );
     });
     if (op === "install") {
-      const quotedBin = /\s/.test(linkBinPath) ? `"${linkBinPath.replace(/"/g, '\\"')}"` : linkBinPath;
+      const quotedBin = /\s/.test(linkBinPath) ? `"${linkBinPath.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"` : linkBinPath;
       filtered.push({
         matcher: "",
         hooks: [

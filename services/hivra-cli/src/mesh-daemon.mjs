@@ -2582,10 +2582,12 @@ export async function startMeshDaemon({
 
       return sendJson(res, 404, { error: "Not found" });
     } catch (err) {
-      const status = typeof err?.status === "number" ? err.status : 500;
+      const hasExplicitStatus = typeof err?.status === "number";
+      const status = hasExplicitStatus ? err.status : 500;
+      const safeError = hasExplicitStatus && err instanceof Error ? err.message : "Internal mesh daemon error";
       return sendJson(res, status, {
-        error: err instanceof Error ? err.message : String(err),
-        ...(err?.code ? { code: err.code } : {}),
+        error: safeError,
+        ...(err?.code ? { code: String(err.code) } : {}),
       });
     }
   });
