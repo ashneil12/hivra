@@ -2089,10 +2089,10 @@ export async function handleBrainMcpRequest(
 
           let zoomed: BrainEpisodeZoomResult;
           try {
-            zoomed = await context.adapter.zoomEpisode({
-              orgId: context.orgId,
-              nodeId,
-            });
+            zoomed = await context.adapter.zoomEpisode({ orgId: context.orgId, nodeId });
+            if (zoomed.node.principalId && zoomed.node.principalId !== context.principalId && !(await authorizeNetworkRequest(context.authzStore, { orgId: context.orgId, principalId: context.principalId, action: "brain.read", source: `agent/${zoomed.node.principalId}` })).allow) {
+              throw new AgentNetworkError("Episode node not found", 404);
+            }
           } catch (err) {
             if (err instanceof AgentNetworkError && err.status === 404) {
               await context.appendAudit({

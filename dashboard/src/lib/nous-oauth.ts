@@ -104,17 +104,12 @@ function trimTrailingSlashes(value: string): string {
 function normalizeUrl(value: string, fallback: string): string {
   const trimmed = value.trim();
   if (!trimmed) return fallback;
-  // Defense-in-depth: the URL is sourced from container stdout (and the
-  // container is the user's own VM). A compromised agent could plant a
-  // bundle pointing at an attacker-controlled host so subsequent
-  // dashboard fetches with the user's credentials hit the attacker.
-  // checkOutboundUrlSafety blocks the obvious local/metadata targets
-  // without locking us to a single Nous hostname.
   // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const safety = (require("@/lib/url-safety") as typeof import("@/lib/url-safety")).checkOutboundUrlSafety(trimmed);
-  if (!safety.ok) {
-    return fallback;
-  }
+  if (!(require("@/lib/url-safety") as typeof import("@/lib/url-safety")).checkOutboundUrlSafety(trimmed).ok) return fallback;
+  try {
+    const u = new URL(trimmed), h = u.hostname.toLowerCase();
+    if (u.protocol !== "https:" || (h !== "nousresearch.com" && !h.endsWith(".nousresearch.com"))) return fallback;
+  } catch { return fallback; }
   return trimTrailingSlashes(trimmed);
 }
 

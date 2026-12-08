@@ -161,6 +161,7 @@ export async function getAccessToken(sa: GscServiceAccount): Promise<string> {
       assertion,
     }).toString(),
     cache: "no-store",
+    signal: AbortSignal.timeout(15_000),
   });
 
   if (!response.ok) {
@@ -216,7 +217,8 @@ export async function searchAnalyticsQuery(
   const rows: SearchAnalyticsRow[] = [];
   let startRow = options.startRow ?? 0;
 
-  for (;;) {
+  const MAX_GSC_PAGES = 100;
+  for (let page = 0; page < MAX_GSC_PAGES; page += 1) {
     const response = await fetch(endpoint, {
       method: "POST",
       headers: {
@@ -231,6 +233,7 @@ export async function searchAnalyticsQuery(
         startRow,
       }),
       cache: "no-store",
+      signal: AbortSignal.timeout(15_000),
     });
 
     if (!response.ok) {
@@ -338,6 +341,7 @@ export async function inspectUrl(
     },
     body: JSON.stringify({ inspectionUrl, siteUrl, languageCode: "en-US" }),
     cache: "no-store",
+    signal: AbortSignal.timeout(15_000),
   });
 
   if (!response.ok) {

@@ -49,8 +49,11 @@ export function buildGoogleWorkspaceSetupCommand(
     `echo "${b64Json}" | base64 -d | docker exec -i "$AGENT_CONTAINER" sh -lc '`,
     'set -e',
     buildHermesBinaryResolver(),
-    'cat > /tmp/gws_creds.json',
-    '"$HERMES_BIN" workspace setup --client-secret /tmp/gws_creds.json',
+    'umask 077',
+    'GWS_CREDS="$(mktemp /tmp/gws_creds.XXXXXX.json)"',
+    'trap "rm -f $GWS_CREDS" EXIT',
+    'cat > "$GWS_CREDS"',
+    '"$HERMES_BIN" workspace setup --client-secret "$GWS_CREDS"',
     '"$HERMES_BIN" workspace setup --auth-url 2>&1',
     "'",
   ].join('\n');

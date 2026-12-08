@@ -1,4 +1,5 @@
 import "server-only";
+import { authorizeHomeBridgeExecution } from "@/lib/lite-agents/compute-bridge";
 
 import { execRefusalCopy, runLinkedCommand } from "@/lib/agent-links/exec";
 import { linkTarget } from "@/lib/agent-links/eligibility";
@@ -133,6 +134,7 @@ async function runGuestPython(input: {
   script: string;
   payload: Record<string, unknown>;
   ownerApproved?: unknown;
+  approvalId?: unknown;
 }): Promise<{ ok: true; stdout: string } | { ok: false; status: number; error: string }> {
   const argv = buildGuestPythonArgv(input.script, input.payload);
 
@@ -189,8 +191,16 @@ async function runGuestPython(input: {
     }
   }
 
-  if (input.ownerApproved !== true) {
-    return { ok: false, status: 403, error: "owner_approval_required" };
+  const authCheck = await authorizeHomeBridgeExecution({
+    ownerId: input.ownerId,
+    agentId: input.agentId,
+    computerId: input.targetId,
+    argv,
+    cwd: null,
+    approvalId: input.approvalId,
+  });
+  if (!authCheck.ok) {
+    return authCheck;
   }
   if (!isLocalBridgeEnabled()) {
     return { ok: false, status: 404, error: "local_bridge_disabled" };
@@ -241,6 +251,7 @@ export async function captureLiteComputerScreen(input: {
   maxWidth?: unknown;
   region?: unknown;
   ownerApproved?: unknown;
+  approvalId?: unknown;
 }): Promise<ScreenCaptureResult> {
   const targetKind = parseTargetKind(input.targetKind);
   if (!targetKind) return { ok: false, status: 400, error: "invalid_target_kind" };
@@ -260,6 +271,7 @@ export async function captureLiteComputerScreen(input: {
     script: targetKind === "home_computer" ? CUA_PROGRAM_PY : CUA_LINUX_PROGRAM_PY,
     payload: { mode: "capture", maxWidth, maxBytes, ...(region ? { region } : {}) },
     ownerApproved: input.ownerApproved,
+    approvalId: input.approvalId,
   });
   if (!ran.ok) return ran;
 
@@ -295,6 +307,7 @@ export async function performLiteDesktopAction(input: {
   waitAfterMs?: unknown;
   maxWidth?: unknown;
   ownerApproved?: unknown;
+  approvalId?: unknown;
 }): Promise<DesktopActionResult> {
   const targetKind = parseTargetKind(input.targetKind);
   if (!targetKind) return { ok: false, status: 400, error: "invalid_target_kind" };
@@ -335,6 +348,7 @@ export async function performLiteDesktopAction(input: {
       maxBytes,
     },
     ownerApproved: input.ownerApproved,
+    approvalId: input.approvalId,
   });
   if (!ran.ok) return ran;
 

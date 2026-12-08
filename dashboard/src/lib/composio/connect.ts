@@ -90,6 +90,7 @@ export async function validateComposioKey(apiKey: string): Promise<ComposioKeyCh
       },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
       cache: "no-store",
+      signal: AbortSignal.timeout(15_000),
     });
     if (res.ok) {
       // The Tool Router streams an SSE `data: {...}` frame; confirm it's a real
@@ -141,6 +142,7 @@ export async function initiateComposioConnection(
         },
       }),
       cache: "no-store",
+      signal: AbortSignal.timeout(15_000),
     });
     if (!res.ok) {
       return {
@@ -205,6 +207,7 @@ export async function listComposioConnectedApps(
         },
       }),
       cache: "no-store",
+      signal: AbortSignal.timeout(15_000),
     });
     if (!res.ok) return null;
     const parsed = parseComposioToolResult((await res.text().catch(() => "")) || "");

@@ -139,6 +139,7 @@ async function cfFetch<T>(
 ): Promise<CloudflareApiResponse<T>> {
   const res = await fetch(`${CLOUDFLARE_API_BASE}${path}`, {
     ...init,
+    signal: init.signal ?? AbortSignal.timeout(15_000),
     headers: {
       Authorization: `Bearer ${config.apiToken}`,
       "Content-Type": "application/json",
@@ -303,6 +304,7 @@ export async function listAllDnsRecords(
     const res = await fetch(
       `${CLOUDFLARE_API_BASE}/zones/${config.zoneId}/dns_records?${search.toString()}`,
       {
+        signal: AbortSignal.timeout(15_000),
         headers: {
           Authorization: `Bearer ${config.apiToken}`,
           "Content-Type": "application/json",

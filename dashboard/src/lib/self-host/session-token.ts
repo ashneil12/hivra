@@ -131,7 +131,12 @@ export function readCookieValue(cookieHeader: string | null, name: string): stri
     if (separator < 0) continue;
     if (entry.slice(0, separator).trim() !== name) continue;
     const value = entry.slice(separator + 1).trim();
-    return value ? decodeURIComponent(value) : null;
+    if (!value) return null;
+    try {
+      return decodeURIComponent(value);
+    } catch {
+      return null;
+    }
   }
   return null;
 }

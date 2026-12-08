@@ -154,12 +154,19 @@ export async function sweepAskHookUpdates(now = new Date()): Promise<{ tried: nu
   const origin = activityControlOrigin();
   if (!origin) return none;
   const db = supabaseAdmin;
-  const { data: rows, error } = await db
+  const baseQuery = db
     .from("agent_inbox_installs")
     .select("agent_id, version, attempted_at, attempts")
-    .eq("ask_first", true)
-    .neq("version", ASK_HOOK_VERSION)
-    .limit(50);
+    .eq("ask_first", true);
+  const filteredQuery =
+    typeof (baseQuery as { or?: unknown }).or === "function"
+      ? baseQuery.or(`version.is.null,version.neq.${ASK_HOOK_VERSION}`)
+      : baseQuery.neq("version", ASK_HOOK_VERSION);
+  const orderedQuery =
+    typeof (filteredQuery as { order?: unknown }).order === "function"
+      ? filteredQuery.order("attempted_at", { ascending: true, nullsFirst: true })
+      : filteredQuery;
+  const { data: rows, error } = await orderedQuery.limit(50);
   if (error) throw new Error(`could not read Ask me first installs: ${error.message}`);
   const stale = (rows ?? []) as { agent_id: string; version: string | null; attempted_at: string | null; attempts: number }[];
   if (!stale.length) return none;

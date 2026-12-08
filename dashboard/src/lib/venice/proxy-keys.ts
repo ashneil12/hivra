@@ -415,12 +415,14 @@ export async function verifyManagedVeniceProxyKey(
   )
     .update({ last_used_at: now.toISOString(), updated_at: now.toISOString() })
     .eq("id", row.id)
+    .eq("status", "active")
     .select(SELECT_COLUMNS)
-    .single();
+    .maybeSingle();
 
-  if (updateError || !updated) {
-    throw new Error(updateError?.message || "Failed to update managed Venice proxy key usage");
+  if (updateError) {
+    throw new Error(updateError.message || "Failed to update managed Venice proxy key usage");
   }
+  if (!updated) return null;
 
   return asVerifiedKey(updated as ProxyKeyRow);
 }

@@ -296,15 +296,21 @@ export async function getInstanceMeteringRollup(
   if (!sinceQuery?.order) {
     throw new Error("instance metering rollup needs a db that supports a sampled_at lower bound");
   }
-  const query = await sinceQuery.order("sampled_at", { ascending: true });
-
-  if (query?.error) {
-    throw new Error(query.error.message || "Failed to read metering rollup");
+  const PAGE_SIZE = 1000;
+  const rows: InstanceMeteringSampleRow[] = [];
+  for (let from = 0; ; from += PAGE_SIZE) {
+    const ordered = sinceQuery.order("sampled_at", { ascending: true }) as unknown as {
+      range?: (a: number, b: number) => Promise<{ data?: unknown; error?: { message?: string } | null }>;
+    } & Promise<{ data?: unknown; error?: { message?: string } | null }>;
+    const canPage = typeof ordered?.range === "function";
+    const query = canPage ? await ordered.range!(from, from + PAGE_SIZE - 1) : await ordered;
+    if (query?.error) {
+      throw new Error(query.error.message || "Failed to read metering rollup");
+    }
+    const page = Array.isArray(query?.data) ? (query.data as InstanceMeteringSampleRow[]) : [];
+    rows.push(...page);
+    if (!canPage || page.length < PAGE_SIZE) break;
   }
-
-  const rows: InstanceMeteringSampleRow[] = Array.isArray(query?.data)
-    ? (query!.data as InstanceMeteringSampleRow[])
-    : [];
 
   if (rows.length === 0) {
     return emptyRollup();

@@ -5,16 +5,21 @@ import { checkOutboundUrlSafety } from "@/lib/url-safety";
 
 const DEFAULT_CODEX_BASE_URL = "https://chatgpt.com/backend-api/codex";
 
+const ALLOWED_CODEX_HOSTS = new Set(["chatgpt.com", "api.openai.com", "auth.openai.com"]);
+
 function safeBundleBaseUrl(value: string | undefined): string | undefined {
   if (typeof value !== "string") return undefined;
   const trimmed = value.trim();
-  if (!trimmed) return undefined;
-  // The bundle's `base_url` originates from container stdout. A
-  // compromised agent could substitute the default with an attacker
-  // host so dashboard fetches leak the user's Codex credentials.
-  // Drop any URL that fails the loopback / metadata check; the caller
-  // falls back to DEFAULT_CODEX_BASE_URL.
-  return checkOutboundUrlSafety(trimmed).ok ? trimmed : undefined;
+  if (!trimmed || !checkOutboundUrlSafety(trimmed).ok) return undefined;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:") return undefined;
+    const host = parsed.hostname.toLowerCase();
+    if (!ALLOWED_CODEX_HOSTS.has(host)) return undefined;
+    return trimmed;
+  } catch {
+    return undefined;
+  }
 }
 const CODEX_AUTH_ISSUER = "https://auth.openai.com";
 const CODEX_OAUTH_TOKEN_URL_FALLBACK = `${CODEX_AUTH_ISSUER}/oauth/token`;

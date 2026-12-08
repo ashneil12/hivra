@@ -94,8 +94,8 @@ export async function getManagedVeniceMonthlySpendMicroUsd(
   }
   const rows = (Array.isArray(data) ? data : []) as Array<{ charged_micro_usd?: unknown }>;
   return rows.reduce((sum, row) => {
-    const v = row.charged_micro_usd;
-    return sum + (typeof v === "number" && Number.isFinite(v) ? v : 0);
+    const v = Number(row.charged_micro_usd);
+    return sum + (Number.isFinite(v) ? v : 0);
   }, 0);
 }
 

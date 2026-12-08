@@ -69,6 +69,7 @@ export async function POST(request: Request) {
         argv: body.argv,
         cwd: body.cwd,
         ownerApproved: body.ownerApproved,
+        approvalId: body.approvalId,
       });
       return noStoreJson(res, res.ok ? 200 : res.status);
     }
@@ -84,6 +85,7 @@ export async function POST(request: Request) {
         prompt: body.prompt,
         workdir: body.workdir,
         ownerApproved: body.ownerApproved,
+        approvalId: body.approvalId,
       });
       return noStoreJson(res, res.ok ? 200 : res.status);
     }
@@ -125,6 +127,7 @@ export async function POST(request: Request) {
         maxWidth: body.maxWidth,
         region: body.region,
         ownerApproved: body.ownerApproved,
+        approvalId: body.approvalId,
       });
       return noStoreJson(res, res.ok ? 200 : res.status);
     }
@@ -143,6 +146,7 @@ export async function POST(request: Request) {
         waitAfterMs: body.waitAfterMs,
         maxWidth: body.maxWidth,
         ownerApproved: body.ownerApproved,
+        approvalId: body.approvalId,
       });
       return noStoreJson(res, res.ok ? 200 : res.status);
     }

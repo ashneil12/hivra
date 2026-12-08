@@ -242,14 +242,28 @@ export async function GET(req: NextRequest) {
   }
 
   const todayUtc = new Date().toISOString().slice(0, 10);
-  let recentlyHarvested = new Set<string>();
+  const recentlyHarvested = new Set<string>();
   if (!force) {
     const recentCutoff = new Date(Date.now() - RECENT_SKIP_MINUTES * 60_000).toISOString();
-    const { data: doneRows } = await supabaseAdmin
-      .from("instance_usage_snapshots")
-      .select("instance_id")
-      .gte("harvested_at", recentCutoff);
-    recentlyHarvested = new Set((doneRows ?? []).map((r: { instance_id: string }) => r.instance_id));
+    const PAGE = 1000;
+    for (let offset = 0; offset < 50_000; offset += PAGE) {
+      const q = supabaseAdmin
+        .from("instance_usage_snapshots")
+        .select("instance_id")
+        .gte("harvested_at", recentCutoff);
+      const hasRange = typeof (q as { range?: unknown }).range === "function";
+      const { data: doneRows, error: doneErr } = await (hasRange ? q.range(offset, offset + PAGE - 1) : q);
+      if (doneErr) {
+        log.warn("Failed to read recent usage snapshots; continuing without full skip set", {
+          source: "harvest-agent-usage",
+          errorMessage: doneErr.message,
+        });
+        break;
+      }
+      const batch = (doneRows ?? []) as Array<{ instance_id: string }>;
+      for (const r of batch) recentlyHarvested.add(r.instance_id);
+      if (!hasRange || batch.length < PAGE) break;
+    }
   }
 
   let harvested = 0;

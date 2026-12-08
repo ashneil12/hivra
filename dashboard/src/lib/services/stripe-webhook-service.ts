@@ -119,7 +119,7 @@ export class StripeWebhookService {
           $insert_id: `checkout_payment_completed_${session.id}`,
         },
       });
-      await posthogClient.flush();
+      await posthogClient.flush().catch(() => undefined);
     } catch (error) {
       log.error("failed to capture checkout conversion", error, {
         source: LOG_SOURCE,
@@ -381,7 +381,7 @@ export class StripeWebhookService {
         amount: amountTotalCents / 100,
       },
     });
-    await posthogClient.flush();
+    await posthogClient.flush().catch(() => undefined);
   }
 
   static async handleManagedVeniceCardTopUpPurchased(session: Stripe.Checkout.Session) {
@@ -461,11 +461,11 @@ export class StripeWebhookService {
         amount: amountTotalCents / 100,
       },
     });
-    await posthogClient.flush();
+    await posthogClient.flush().catch(() => undefined);
   }
 
   static async handleStorageAddonPurchased(session: Stripe.Checkout.Session) {
-    if (!supabaseAdmin) return;
+    if (!supabaseAdmin || (session.payment_status && session.payment_status !== "paid")) return;
 
     const instanceId = session.metadata?.instance_id;
     const userId = session.metadata?.user_id;
@@ -530,7 +530,8 @@ export class StripeWebhookService {
       return;
     }
 
-    const diskGbAdded = parseInt(diskGbStr || "20", 10);
+    const diskGbAdded = Number.parseInt(diskGbStr || "20", 10);
+    if (!Number.isFinite(diskGbAdded) || diskGbAdded <= 0 || diskGbAdded > 2000) return;
     const newDiskSize = (instance.disk_size_gb || 40) + diskGbAdded;
 
     // ORDER MATTERS: resize Hetzner FIRST, then mark `disk_upgraded=true`.
@@ -639,7 +640,7 @@ export class StripeWebhookService {
         amount: session.amount_total ? session.amount_total / 100 : undefined
       }
     });
-    await posthogClient.flush();
+    await posthogClient.flush().catch(() => undefined);
   }
 
   /**
@@ -772,7 +773,8 @@ export class StripeWebhookService {
     }
 
     if (subscription.status === "canceled" && subscription.metadata[CARD_TRIAL_METADATA_KEY]) {
-      return "trial_rejected" as const;
+      const { data: existingTrial } = await supabaseAdmin.from("hermes_subscriptions").select("stripe_subscription_id").eq("stripe_subscription_id", subscription.id).maybeSingle();
+      if (!existingTrial) return "trial_rejected" as const;
     }
 
     const userId = subscription.metadata.user_id;
@@ -1311,11 +1313,8 @@ export class StripeWebhookService {
 
     const userId = subscription.metadata.user_id;
 
-    const { data: currentSub } = await supabaseAdmin
-      .from("hermes_subscriptions")
-      .select("stripe_subscription_id")
-      .eq("user_id", userId)
-      .maybeSingle();
+    const { data: currentSub, error: currentSubErr } = await supabaseAdmin.from("hermes_subscriptions").select("stripe_subscription_id").eq("user_id", userId).maybeSingle();
+    if (currentSubErr) throw new Error(currentSubErr.message || "failed to read hermes_subscriptions");
 
     if (currentSub && currentSub.stripe_subscription_id !== subscription.id) {
       log.warn("ignoring outdated subscription.deleted event", {

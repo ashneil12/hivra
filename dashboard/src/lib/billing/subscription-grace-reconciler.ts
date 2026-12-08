@@ -116,7 +116,7 @@ export async function reconcileSubscriptionGrace(
   const { data: rows, error } = await supabaseAdmin
     .from("hermes_subscriptions")
     .select(
-      "user_id, status, plan, instance_limit, stripe_subscription_id, grace_period_ends_at"
+      "user_id, status, plan, instance_limit, stripe_subscription_id, stripe_customer_id, grace_period_ends_at"
     )
     .in("status", GRACE_BEARING_STATUSES as unknown as string[])
     .not("grace_period_ends_at", "is", null)
@@ -166,6 +166,20 @@ export async function reconcileSubscriptionGrace(
         const code =
           err instanceof Stripe.errors.StripeError ? err.code : undefined;
         if (code === "resource_missing") {
+          const custId = (row as { stripe_customer_id?: string | null }).stripe_customer_id;
+          if (custId && typeof stripe.subscriptions.list === "function") {
+            const liveSubs = await stripe.subscriptions.list({ customer: custId, status: "all", limit: 20 });
+            const live = liveSubs.data.find((s) => s.id !== row.stripe_subscription_id && !TERMINAL_STRIPE_STATUSES.has(s.status));
+            if (live) {
+              await StripeWebhookService.handleSubscriptionChange(live);
+              entry.liveStripeStatus = live.status;
+              entry.action = "skipped_active";
+              entry.detail = `rebound to live sub ${live.id}`;
+              result.skipped += 1;
+              result.entries.push(entry);
+              continue;
+            }
+          }
           entry.liveStripeStatus = "missing";
           await StripeWebhookService.handleSubscriptionDeleted({
             id: row.stripe_subscription_id,

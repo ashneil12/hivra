@@ -50,6 +50,7 @@ import { isOperatorosAgentImage } from "@/lib/operatoros-flavor";
 import { resolvePersonaSoulFromSystemPrompt } from "@/lib/persona-souls-accessor";
 import { getAccountMemory } from "@/lib/account-memory";
 import { supabaseAdmin } from "@/lib/supabase";
+import { fetchAllSupabasePages, type PagedSupabaseQuery } from "./proxmox-vmid-pagination";
 import {
   resolveVmidReferencePlane,
   type VmidReferenceLedger,
@@ -1177,27 +1178,15 @@ async function lookupReservedProxmoxVmidsForNode(params: {
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
       (params.excludeInstanceId ?? "").trim()
     );
-  let legacyQuery = supabaseAdmin
-    .from("hermes_instances")
-    .select("proxmox_vmid")
-    .eq("proxmox_node", node)
-    .not("proxmox_vmid", "is", null)
-    .neq("status", "deleted")
-    .neq("lifecycle_state", "deleted");
-  if (isUuidExclude) {
-    legacyQuery = legacyQuery.neq("id", params.excludeInstanceId);
-  }
-  const [
-    { data: legacyRows, error: legacyError },
-    { data: hivraRows, error: hivraError },
-  ] = await Promise.all([
-    legacyQuery,
-    supabaseAdmin
-      .from("hivra_agents")
-      .select("vmid")
-      .eq("proxmox_host", node)
-      .not("vmid", "is", null)
-      .neq("status", "deleted"),
+  const [{ data: legacyRows, error: legacyError }, { data: hivraRows, error: hivraError }] = await Promise.all([
+    fetchAllSupabasePages<{ proxmox_vmid: unknown }>(() => {
+      let q = supabaseAdmin!.from("hermes_instances").select("proxmox_vmid").eq("proxmox_node", node).not("proxmox_vmid", "is", null).neq("status", "deleted").neq("lifecycle_state", "deleted");
+      if (isUuidExclude) q = q.neq("id", params.excludeInstanceId);
+      return q as unknown as PagedSupabaseQuery<{ proxmox_vmid: unknown }>;
+    }),
+    fetchAllSupabasePages<{ vmid: unknown }>(() =>
+      supabaseAdmin!.from("hivra_agents").select("vmid").eq("proxmox_host", node).not("vmid", "is", null).neq("status", "deleted") as unknown as PagedSupabaseQuery<{ vmid: unknown }>
+    ),
   ]);
   if (legacyError || hivraError) {
     log.warn("failed to read reserved proxmox vmids; falling back to qm-list-only picker", {
