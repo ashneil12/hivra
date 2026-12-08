@@ -87,7 +87,7 @@ class VeniceTranscriptionProvider(TranscriptionProvider):
             return _fail("No Venice credentials found. Set VENICE_API_KEY (same key as Venice chat).")
 
         cfg = _load_venice_config()
-        base_url = (_clean(cfg.get("base_url")) or os.environ.get("VENICE_BASE_URL", "").strip()
+        base_url = (os.environ.get("VENICE_BASE_URL", "").strip() or _clean(cfg.get("base_url"))
                     or DEFAULT_BASE_URL).rstrip("/")
         model_id = _clean(model) or _clean(cfg.get("model")) or DEFAULT_MODEL
         lang = _clean(language) or _clean(cfg.get("language"))

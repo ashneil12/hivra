@@ -110,7 +110,7 @@ class _Client:
     """Thin client for GBrain's stateless ``/mcp`` JSON-RPC endpoint."""
 
     def __init__(self, base_url: str, token: str, timeout: float = 8.0):
-        self.base_url = re.sub(r"/+$", "", base_url)
+        self.base_url = base_url.rstrip("/")
         self.token = token.replace("Bearer ", "").strip()
         self.timeout = timeout
         self._id = 0
@@ -376,10 +376,16 @@ class GBrainProvider(MemoryProvider):
         with self._lock:
             if self._prefetch_gen.get(sid) == gen:
                 self._prefetch_results[sid] = (gen, "\n\n".join(parts))
-            if len(self._prefetch_results) > 128:
+            while len(self._prefetch_results) > 128:
                 oldest_sid = next(iter(self._prefetch_results))
                 self._prefetch_results.pop(oldest_sid, None)
                 self._prefetch_threads.pop(oldest_sid, None)
+                self._prefetch_gen.pop(oldest_sid, None)
+            while len(self._prefetch_threads) > 128:
+                oldest_sid = next(iter(self._prefetch_threads))
+                self._prefetch_threads.pop(oldest_sid, None)
+            while len(self._prefetch_gen) > 128:
+                oldest_sid = next(iter(self._prefetch_gen))
                 self._prefetch_gen.pop(oldest_sid, None)
 
     def prefetch(self, query: str, *, session_id: str = "") -> str:
@@ -389,6 +395,9 @@ class GBrainProvider(MemoryProvider):
         if thread is not None and thread.is_alive():
             thread.join(timeout=0.5)
         with self._lock:
+            current_thread = self._prefetch_threads.get(sid)
+            if current_thread is thread and current_thread is not None and not current_thread.is_alive():
+                self._prefetch_threads.pop(sid, None)
             entry = self._prefetch_results.pop(sid, None)
             if not entry:
                 return ""
@@ -410,15 +419,26 @@ class GBrainProvider(MemoryProvider):
             worker.start()
 
     def _sync_queue_loop(self) -> None:
-        while True:
-            item = self._sync_queue.get()
-            try:
-                if item is _SHUTDOWN_SENTINEL:
-                    return
-                slug, turn = item
-                self._sync_turn_worker(slug, turn)
-            finally:
-                self._sync_queue.task_done()
+        try:
+            while True:
+                item = self._sync_queue.get()
+                try:
+                    if item is _SHUTDOWN_SENTINEL:
+                        return
+                    slug, turn = item
+                    self._sync_turn_worker(slug, turn)
+                finally:
+                    self._sync_queue.task_done()
+        finally:
+            client = self._client
+            if client is not None:
+                sess = getattr(client._thread_local, "session", None)
+                if sess is not None:
+                    try:
+                        sess.close()
+                    except Exception:
+                        pass
+                    client._thread_local.session = None
 
     def sync_turn(
         self,
@@ -434,6 +454,11 @@ class GBrainProvider(MemoryProvider):
         with self._lock:
             seq = self._turn_seq.get(sid, 0) + 1
             self._turn_seq[sid] = seq
+            while len(self._turn_seq) > 128:
+                oldest_sid = next(iter(self._turn_seq))
+                if oldest_sid == sid:
+                    break
+                self._turn_seq.pop(oldest_sid, None)
         slug = f"sessions/{sid}/turns/{seq:06d}-{uuid.uuid4().hex[:8]}"
         turn = {
             "session_id": sid,

@@ -40,12 +40,15 @@ _aeon_api() {
   local accept="application/vnd.github+json"
   [[ "${_AEON_RAW:-}" == "1" ]] && accept="application/vnd.github.raw"
   local url="https://api.github.com/${path#/}"
+  local escaped_pat
+  escaped_pat="${AEON_PAT//\\/\\\\}"
+  escaped_pat="${escaped_pat//\"/\\\"}"
   local args=(-fsSL -X "$method"
-    -H "Authorization: Bearer $AEON_PAT"
+    -K -
     -H "Accept: $accept"
     -H "X-GitHub-Api-Version: 2022-11-28")
   [[ -n "$body" ]] && args+=(-H "Content-Type: application/json" -d "$body")
-  curl "${args[@]}" "$url"
+  printf 'header = "Authorization: Bearer %s"\n' "$escaped_pat" | curl "${args[@]}" "$url"
 }
 
 # Authenticated user's login.
@@ -100,10 +103,24 @@ except FileNotFoundError:
     data = {}
 except Exception:
     raise SystemExit(0)
-data.setdefault("skills", {}).setdefault("config", {})["aeon_fork_repo"] = os.environ["REPO"]
+if not isinstance(data, dict):
+    data = {}
+skills = data.get("skills")
+if not isinstance(skills, dict):
+    skills = {}
+    data["skills"] = skills
+skills_cfg = skills.get("config")
+if not isinstance(skills_cfg, dict):
+    skills_cfg = {}
+    skills["config"] = skills_cfg
+skills_cfg["aeon_fork_repo"] = os.environ["REPO"]
 try:
-    with open(cfg, "w") as fh:
+    cfg_dir = os.path.dirname(os.path.abspath(cfg))
+    os.makedirs(cfg_dir, exist_ok=True)
+    tmp_cfg = f"{cfg}.tmp.{os.getpid()}"
+    with open(tmp_cfg, "w") as fh:
         yaml.safe_dump(data, fh, default_flow_style=False, sort_keys=False)
+    os.replace(tmp_cfg, cfg)
 except Exception:
     raise SystemExit(0)
 PY

@@ -98,6 +98,14 @@ struct SettingsView: View {
                             Spacer()
                             if appState.push.authorizationStatus == .authorized {
                                 StatusPill(label: "On", tone: .online)
+                            } else if appState.push.authorizationStatus == .denied {
+                                Button("Open Settings") {
+                                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                                        UIApplication.shared.open(url)
+                                    }
+                                }
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(HivraTheme.crimson(for: scheme))
                             } else {
                                 Button("Enable") {
                                     Task { _ = await appState.push.requestPermissionAndRegister() }

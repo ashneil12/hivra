@@ -21,6 +21,7 @@ would create a constant maintenance burden.
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import logging
 import os
 from typing import Any, Dict, List, Optional, Tuple
@@ -335,6 +336,8 @@ async def _submit_job(
     )
     response.raise_for_status()
     body = response.json()
+    if not isinstance(body, dict):
+        raise RuntimeError("Venice video submit response was not a JSON object")
     queue_id = body.get("queue_id") or body.get("id") or body.get("request_id")
     if not queue_id:
         raise RuntimeError("Venice video response did not include queue_id")
@@ -352,15 +355,35 @@ async def _poll_job(
 ) -> Dict[str, Any]:
     elapsed = 0.0
     last_status = "queued"
+    transient_errors = 0
     while elapsed < timeout_seconds:
-        response = await client.post(
-            f"{base_url}/video/retrieve",
-            headers=_venice_headers(api_key),
-            json={"queue_id": queue_id},
-            timeout=30,
-        )
-        response.raise_for_status()
+        try:
+            response = await client.post(
+                f"{base_url}/video/retrieve",
+                headers=_venice_headers(api_key),
+                json={"queue_id": queue_id},
+                timeout=30,
+            )
+            response.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            status_code = exc.response.status_code if exc.response is not None else 0
+            if status_code in {429, 500, 502, 503, 504} and transient_errors < 3:
+                transient_errors += 1
+                await asyncio.sleep(poll_interval)
+                elapsed += poll_interval
+                continue
+            raise
+        except httpx.RequestError:
+            if transient_errors < 3:
+                transient_errors += 1
+                await asyncio.sleep(poll_interval)
+                elapsed += poll_interval
+                continue
+            raise
+        transient_errors = 0
         body = response.json()
+        if not isinstance(body, dict):
+            raise RuntimeError("Venice video poll response was not a JSON object")
         last_status = str(body.get("status") or "").lower()
 
         if last_status in {"done", "succeeded", "completed"}:
@@ -475,23 +498,30 @@ class VeniceVideoGenProvider(VideoGenProvider):
                     prompt=prompt,
                 )
             reference_image_urls = [_coerce_image_to_data_url(r) for r in reference_image_urls]
+        def _run_generate() -> Dict[str, Any]:
+            return asyncio.run(self._generate_async(
+                prompt=prompt,
+                model=model,
+                image_url=image_url,
+                reference_image_urls=reference_image_urls,
+                duration=duration,
+                aspect_ratio=aspect_ratio,
+                resolution=resolution,
+                negative_prompt=negative_prompt,
+                audio=audio,
+                seed=seed,
+            ))
+
         try:
-            loop = asyncio.new_event_loop()
             try:
-                return loop.run_until_complete(self._generate_async(
-                    prompt=prompt,
-                    model=model,
-                    image_url=image_url,
-                    reference_image_urls=reference_image_urls,
-                    duration=duration,
-                    aspect_ratio=aspect_ratio,
-                    resolution=resolution,
-                    negative_prompt=negative_prompt,
-                    audio=audio,
-                    seed=seed,
-                ))
-            finally:
-                loop.close()
+                asyncio.get_running_loop()
+                in_running_loop = True
+            except RuntimeError:
+                in_running_loop = False
+            if in_running_loop:
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    return pool.submit(_run_generate).result()
+            return _run_generate()
         except Exception as exc:
             logger.warning("Venice video gen unexpected failure: %s", exc, exc_info=True)
             return error_response(
@@ -606,12 +636,26 @@ class VeniceVideoGenProvider(VideoGenProvider):
                     prompt=prompt,
                 )
 
-            poll_result = await _poll_job(
-                client, queue_id,
-                api_key=api_key, base_url=base_url,
-                timeout_seconds=DEFAULT_TIMEOUT_SECONDS,
-                poll_interval=DEFAULT_POLL_INTERVAL_SECONDS,
-            )
+            try:
+                poll_result = await _poll_job(
+                    client, queue_id,
+                    api_key=api_key, base_url=base_url,
+                    timeout_seconds=DEFAULT_TIMEOUT_SECONDS,
+                    poll_interval=DEFAULT_POLL_INTERVAL_SECONDS,
+                )
+            except httpx.HTTPStatusError as exc:
+                detail = ""
+                try:
+                    detail = exc.response.text[:500]
+                except Exception:
+                    pass
+                return error_response(
+                    error=f"Venice poll failed ({exc.response.status_code}): {detail or exc}",
+                    error_type="api_error",
+                    provider="venice",
+                    model=model_id,
+                    prompt=prompt,
+                )
 
         status = poll_result["status"]
         body = poll_result["body"]
@@ -632,8 +676,9 @@ class VeniceVideoGenProvider(VideoGenProvider):
                     url = v0.get("url") or v0.get("download_url")
                 elif isinstance(v0, str):
                     url = v0
-            if not url and isinstance(body.get("videos"), list) and body["videos"]:
-                head = body["videos"][0]
+            videos_field = body_dict.get("videos")
+            if not url and isinstance(videos_field, list) and videos_field:
+                head = videos_field[0]
                 if isinstance(head, dict):
                     url = head.get("url") or head.get("download_url")
                 elif isinstance(head, str):
@@ -644,7 +689,7 @@ class VeniceVideoGenProvider(VideoGenProvider):
                     error="Venice video generation completed without a video URL",
                     error_type="empty_response",
                     provider="venice",
-                    model=body.get("model") or model_id,
+                    model=body_dict.get("model") or model_id,
                     prompt=prompt,
                 )
 
@@ -652,12 +697,12 @@ class VeniceVideoGenProvider(VideoGenProvider):
                 "queue_id": queue_id,
                 "resolution": normalized_resolution,
             }
-            if body.get("usage"):
-                extra["usage"] = body["usage"]
+            if body_dict.get("usage"):
+                extra["usage"] = body_dict["usage"]
 
             return success_response(
                 video=url,
-                model=body.get("model") or model_id,
+                model=body_dict.get("model") or model_id,
                 prompt=prompt,
                 modality=modality_used,
                 aspect_ratio=normalized_aspect_ratio,

@@ -63,12 +63,14 @@ def venice_characters_tool(
             timeout=30,
         )
         resp.raise_for_status()
-        data = resp.json().get("data", []) or []
+        payload = resp.json()
+        raw_data = payload.get("data", []) if isinstance(payload, dict) else []
+        data = raw_data if isinstance(raw_data, list) else []
     except Exception as exc:  # noqa: BLE001
         logger.warning("venice_characters lookup failed: %s", exc)
         return json.dumps({"success": False, "error": str(exc)})
 
-    q = (query or "").lower().strip()
+    q = query.lower().strip() if isinstance(query, str) else ""
     try:
         cap = max(1, min(int(limit), 50))
     except (TypeError, ValueError):
@@ -84,7 +86,7 @@ def venice_characters_tool(
             haystack = " ".join([
                 str(c.get("name", "")),
                 str(c.get("description", "")),
-                " ".join(c.get("tags", []) or []),
+                " ".join(str(t) for t in (c.get("tags") if isinstance(c.get("tags"), list) else []) if t is not None),
             ]).lower()
             if q not in haystack:
                 continue

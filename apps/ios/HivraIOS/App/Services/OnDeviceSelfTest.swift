@@ -438,7 +438,7 @@ enum OnDeviceSelfTest {
         var readyCreds: ChatCredentials?
         let credDeadline = Date().addingTimeInterval(60)
         var lastCredState = "none"
-        while Date() < credDeadline {
+        pollLoop: while Date() < credDeadline {
             do {
                 let res = try await apiClient.fetchMobileChatCredentials(instanceID: instanceID)
                 switch res {
@@ -449,12 +449,12 @@ enum OnDeviceSelfTest {
                     try? await Task.sleep(for: .milliseconds(max(2000, p.retryAfterMs)))
                 case .notRunning(let status, let msg):
                     lastCredState = "400:\(status ?? "stopped"):\(msg)"
-                    break
+                    break pollLoop
                 }
-                if readyCreds != nil { break }
+                if readyCreds != nil { break pollLoop }
             } catch {
                 lastCredState = "err:\(error.localizedDescription)"
-                break
+                break pollLoop
             }
         }
 

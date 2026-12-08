@@ -2,7 +2,7 @@
 
 import { createHash, randomBytes, scryptSync } from "node:crypto";
 import { createReadStream, existsSync, realpathSync } from "node:fs";
-import { chmod, cp, lstat, mkdir, mkdtemp, readFile, rename, rm, unlink, writeFile } from "node:fs/promises";
+import { chmod, cp, link, lstat, mkdir, mkdtemp, readFile, rename, rm, unlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";

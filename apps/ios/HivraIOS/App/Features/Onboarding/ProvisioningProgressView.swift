@@ -10,6 +10,7 @@ struct ProvisioningProgressView: View {
     let emoji: String
     let firstTask: String?
     let pollIntervalMs: Int
+    var onBack: (() -> Void)? = nil
     let onReady: (AgentInstanceSummary) -> Void
 
     @State private var stage: ProvisioningStage = .requested
@@ -69,6 +70,17 @@ struct ProvisioningProgressView: View {
 
             if case .failed(let message) = stage {
                 ErrorBanner(message: message)
+                HStack(spacing: 12) {
+                    if let onBack {
+                        Button("Back") { onBack() }
+                            .buttonStyle(HivraSecondaryButtonStyle())
+                    }
+                    Button("Check Again") {
+                        stage = .provisioning
+                        Task { await pollUntilReady() }
+                    }
+                    .buttonStyle(HivraPrimaryButtonStyle())
+                }
             }
 
             Spacer()
@@ -106,7 +118,12 @@ struct ProvisioningProgressView: View {
 
     private func pollUntilReady() async {
         let interval = LaunchPollingPolicy.clampedPollIntervalSeconds(retryAfterMs: pollIntervalMs)
+        let deadline = Date().addingTimeInterval(15 * 60)
         while !Task.isCancelled {
+            if Date() >= deadline {
+                stage = .failed("Setup is taking longer than expected. Tap Check Again or go back to retry.")
+                return
+            }
             await appState.refreshInstances()
             let match = appState.instances.first { $0.id == instanceID }
             observedInstance = match

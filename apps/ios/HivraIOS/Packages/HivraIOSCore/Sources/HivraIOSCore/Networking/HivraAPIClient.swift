@@ -66,6 +66,9 @@ public actor HivraAPIClient {
             let config = URLSessionConfiguration.default
             config.waitsForConnectivity = true
             config.timeoutIntervalForResource = 180
+            config.httpShouldSetCookies = false
+            config.httpCookieAcceptPolicy = .never
+            config.httpCookieStorage = nil
             self.session = URLSession(configuration: config)
         }
         self.tokenProvider = tokenProvider
@@ -508,11 +511,19 @@ public actor HivraAPIClient {
         }
         do {
             let envelope = try decoder.decode(APIEnvelope<T>.self, from: data)
+            if envelope.success == false {
+                throw HivraAPIError.serverError(
+                    statusCode: httpResponse.statusCode,
+                    message: envelope.error ?? envelope.message ?? "Request failed."
+                )
+            }
             if let payload = envelope.data {
                 return payload
             }
             // Fallback in case an endpoint returns bare T on 200.
             return try decoder.decode(T.self, from: data)
+        } catch let apiError as HivraAPIError {
+            throw apiError
         } catch {
             throw HivraAPIError.decodingFailed(error.localizedDescription)
         }
@@ -527,6 +538,7 @@ public actor HivraAPIClient {
         let url = try buildURL(path: path, queryItems: queryItems)
         var request = URLRequest(url: url, timeoutInterval: timeout)
         request.httpMethod = method
+        request.httpShouldHandleCookies = false
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("HivraIOS/1.0", forHTTPHeaderField: "User-Agent")
         if let token = try await tokenProvider(), !token.isEmpty {

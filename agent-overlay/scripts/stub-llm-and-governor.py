@@ -71,11 +71,15 @@ class H(BaseHTTPRequestHandler):
         if last.get("role") == "tool":
             msg["content"] = "TOOL_RESULT: " + (text or "")[:1500]
         elif "RUN:" in (text or "") and "terminal" in tool_names:
-            cmd = text.split("RUN:", 1)[1].strip().splitlines()[0]
-            msg["content"] = None
-            msg["tool_calls"] = [{"id": "call_1", "type": "function",
-                                  "function": {"name": "terminal", "arguments": json.dumps({"command": cmd})}}]
-            finish = "tool_calls"
+            run_lines = text.split("RUN:", 1)[1].strip().splitlines()
+            if run_lines:
+                cmd = run_lines[0]
+                msg["content"] = None
+                msg["tool_calls"] = [{"id": "call_1", "type": "function",
+                                      "function": {"name": "terminal", "arguments": json.dumps({"command": cmd})}}]
+                finish = "tool_calls"
+            else:
+                msg["content"] = "STUB-ECHO: " + (text or "")[:300]
         else:
             msg["content"] = "STUB-ECHO: " + (text or "")[:300]
         usage = {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}

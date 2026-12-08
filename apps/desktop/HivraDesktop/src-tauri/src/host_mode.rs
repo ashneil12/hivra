@@ -603,11 +603,13 @@ pub fn generate_node_id() -> String {
 }
 
 pub fn mask_pairing_code(code: &str) -> String {
-    let clean = code.trim().to_uppercase();
-    if clean.len() < 4 {
+    let chars: Vec<char> = code.trim().to_uppercase().chars().collect();
+    if chars.len() < 4 {
         return "****-****".to_string();
     }
-    format!("{}**-**{}", &clean[0..2], &clean[clean.len() - 2..])
+    let prefix: String = chars[..2].iter().collect();
+    let suffix: String = chars[chars.len() - 2..].iter().collect();
+    format!("{prefix}**-**{suffix}")
 }
 
 pub fn current_platform() -> &'static str {
@@ -998,25 +1000,27 @@ fn run_windows_powercfg_batch(cmds: Vec<Vec<&'static str>>) {
 }
 
 struct PollControl {
-    stop: AtomicBool,
-    notify: tokio::sync::Notify,
+    stop_tx: tokio::sync::watch::Sender<bool>,
+    _keep_rx: tokio::sync::watch::Receiver<bool>,
 }
 
 impl PollControl {
     fn new() -> Self {
-        Self {
-            stop: AtomicBool::new(false),
-            notify: tokio::sync::Notify::new(),
-        }
+        let (stop_tx, _keep_rx) = tokio::sync::watch::channel(false);
+        Self { stop_tx, _keep_rx }
     }
 
     fn is_stopped(&self) -> bool {
-        self.stop.load(Ordering::Acquire)
+        *self.stop_tx.borrow()
     }
 
     fn stop(&self) {
-        self.stop.store(true, Ordering::Release);
-        self.notify.notify_waiters();
+        let _ = self.stop_tx.send_replace(true);
+    }
+
+    async fn wait_stopped(&self) {
+        let mut rx = self.stop_tx.subscribe();
+        let _ = rx.wait_for(|&stopped| stopped).await;
     }
 }
 
@@ -1027,11 +1031,13 @@ fn wake_udp_responder(port: u16) {
 }
 
 struct ActiveHostMode {
+    session_gen: u64,
     pairing_code: String,
     lid_closed_awake: bool,
     power_mode: String,
     discovery_port: u16,
     stop_flag: Arc<AtomicBool>,
+    responder_thread: Option<thread::JoinHandle<()>>,
     inhibit_child: Option<Child>,
 }
 
@@ -1039,6 +1045,9 @@ impl Drop for ActiveHostMode {
     fn drop(&mut self) {
         self.stop_flag.store(true, Ordering::Release);
         wake_udp_responder(self.discovery_port);
+        if let Some(handle) = self.responder_thread.take() {
+            let _ = handle.join();
+        }
         if let Some(mut child) = self.inhibit_child.take() {
             let _ = child.kill();
             let _ = child.wait();
@@ -1046,16 +1055,20 @@ impl Drop for ActiveHostMode {
     }
 }
 
+struct HostModeRuntimeState {
+    session_gen: u64,
+    paired_hub_url: Option<String>,
+    heartbeat_token: Option<String>,
+    active: Option<ActiveHostMode>,
+    poll_control: Option<Arc<PollControl>>,
+}
+
 pub struct HostModeManager {
     node_id: String,
     name: Mutex<String>,
     settings: Arc<Mutex<HostSettings>>,
     lan_discoverable: Arc<AtomicBool>,
-    paired_hub_url: Mutex<Option<String>>,
-    heartbeat_token: Mutex<Option<String>>,
-    poll_stop_flag: Mutex<Option<Arc<AtomicBool>>>,
-    active: Mutex<Option<ActiveHostMode>>,
-    poll_control: Mutex<Option<Arc<PollControl>>>,
+    state: Mutex<HostModeRuntimeState>,
 }
 
 impl Drop for HostModeManager {
@@ -1076,11 +1089,13 @@ impl HostModeManager {
             name: Mutex::new(host_name),
             settings: Arc::new(Mutex::new(defaults)),
             lan_discoverable,
-            paired_hub_url: Mutex::new(None),
-            heartbeat_token: Mutex::new(None),
-            poll_stop_flag: Mutex::new(None),
-            active: Mutex::new(None),
-            poll_control: Mutex::new(None),
+            state: Mutex::new(HostModeRuntimeState {
+                session_gen: 0,
+                paired_hub_url: None,
+                heartbeat_token: None,
+                active: None,
+                poll_control: None,
+            }),
         }
     }
 
@@ -1097,9 +1112,9 @@ impl HostModeManager {
     pub fn status(&self) -> HostModeStatus {
         let name = self.name.lock().unwrap().clone();
         let settings = self.settings.lock().unwrap().clone();
-        let paired_hub_url = self.paired_hub_url.lock().unwrap().clone();
-        let active = self.active.lock().unwrap();
-        match active.as_ref() {
+        let state = self.state.lock().unwrap();
+        let paired_hub_url = state.paired_hub_url.clone();
+        match state.active.as_ref() {
             Some(state) => HostModeStatus {
                 enabled: true,
                 node_id: self.node_id.clone(),
@@ -1138,13 +1153,9 @@ impl HostModeManager {
                 *self.name.lock().unwrap() = trimmed.to_string();
             }
         }
-        if self.active.lock().unwrap().is_some() {
-            return Ok(self.status());
-        }
-
-        let mut guard = self.active.lock().unwrap();
-        if guard.is_some() {
-            drop(guard);
+        let mut state = self.state.lock().unwrap();
+        if state.active.is_some() {
+            drop(state);
             return Ok(self.status());
         }
 
@@ -1217,10 +1228,11 @@ impl HostModeManager {
                 return Err(format!("Could not bind LAN discovery socket: {e}"));
             }
         };
+        let _ = socket.set_read_timeout(Some(Duration::from_millis(250)));
         let _ = socket.join_multicast_v4(&Ipv4Addr::new(224, 0, 0, 251), &Ipv4Addr::UNSPECIFIED);
         let discovery_port = socket.local_addr().map(|a| a.port()).unwrap_or(DEFAULT_DISCOVERY_PORT);
 
-        thread::spawn(move || {
+        let responder_thread = thread::spawn(move || {
             let mut buf = [0u8; 2048];
             let mut payload_buf = Vec::with_capacity(512);
             while !thread_stop.load(Ordering::Acquire) {
@@ -1259,35 +1271,48 @@ impl HostModeManager {
                             }
                         }
                     }
-                    Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(err)
+                        if err.kind() == std::io::ErrorKind::Interrupted
+                            || err.kind() == std::io::ErrorKind::WouldBlock
+                            || err.kind() == std::io::ErrorKind::TimedOut =>
+                    {
+                        continue;
+                    }
                     Err(_) => break,
                 }
             }
         });
 
-        *guard = Some(ActiveHostMode {
+        state.session_gen = state.session_gen.wrapping_add(1);
+        let session_gen = state.session_gen;
+        state.active = Some(ActiveHostMode {
+            session_gen,
             pairing_code,
             lid_closed_awake: lid_closed,
             power_mode,
             discovery_port,
             stop_flag,
+            responder_thread: Some(responder_thread),
             inhibit_child,
         });
-        drop(guard);
+        drop(state);
         Ok(self.status())
     }
 
     pub fn disable(&self) -> HostModeStatus {
-        if let Some(control) = self.poll_control.lock().unwrap().take() {
+        let (control, active_to_drop) = {
+            let mut state = self.state.lock().unwrap();
+            state.session_gen = state.session_gen.wrapping_add(1);
+            state.paired_hub_url = None;
+            state.heartbeat_token = None;
+            (state.poll_control.take(), state.active.take())
+        };
+        if let Some(control) = control {
             control.stop();
         }
+        let had_active = active_to_drop.is_some();
+        drop(active_to_drop);
         shutdown_windows_screen_worker();
-        *self.paired_hub_url.lock().unwrap() = None;
-        *self.heartbeat_token.lock().unwrap() = None;
-        let had_active = {
-            let mut guard = self.active.lock().unwrap();
-            guard.take().is_some()
-        };
         #[cfg(target_os = "windows")]
         if had_active {
             run_windows_powercfg_batch(windows_restore_power_commands());
@@ -1297,11 +1322,58 @@ impl HostModeManager {
         self.status()
     }
 
+    fn disable_if_generation(&self, expected_gen: u64) {
+        let (control, active_to_drop) = {
+            let mut state = self.state.lock().unwrap();
+            let matches = state.active.as_ref().is_some_and(|a| a.session_gen == expected_gen);
+            if !matches {
+                return;
+            }
+            state.session_gen = state.session_gen.wrapping_add(1);
+            state.paired_hub_url = None;
+            state.heartbeat_token = None;
+            (state.poll_control.take(), state.active.take())
+        };
+        if let Some(control) = control {
+            control.stop();
+        }
+        let had_active = active_to_drop.is_some();
+        drop(active_to_drop);
+        shutdown_windows_screen_worker();
+        #[cfg(target_os = "windows")]
+        if had_active {
+            run_windows_powercfg_batch(windows_restore_power_commands());
+        }
+        #[cfg(not(target_os = "windows"))]
+        let _ = had_active;
+    }
+
+    fn commit_pairing_for_generation(
+        &self,
+        expected_gen: u64,
+        hub_url: String,
+        heartbeat_token: String,
+    ) -> Option<Arc<PollControl>> {
+        let mut state = self.state.lock().unwrap();
+        let matches = state.active.as_ref().is_some_and(|a| a.session_gen == expected_gen);
+        if !matches {
+            return None;
+        }
+        state.paired_hub_url = Some(hub_url);
+        state.heartbeat_token = Some(heartbeat_token);
+        let next_control = Arc::new(PollControl::new());
+        if let Some(prev) = state.poll_control.replace(Arc::clone(&next_control)) {
+            prev.stop();
+        }
+        Some(next_control)
+    }
+
     pub async fn enable_from_deep_link(
         self: &Arc<Self>,
         req: HostEnableDeepLink,
         http: reqwest::Client,
     ) -> Result<HostModeStatus, String> {
+        let was_already_active = self.state.lock().unwrap().active.is_some();
         self.lan_discoverable.store(req.settings.lan_discoverable, Ordering::Release);
         *self.settings.lock().unwrap() = req.settings.clone();
         let manager_for_enable = Arc::clone(self);
@@ -1310,6 +1382,10 @@ impl HostModeManager {
         let _ = tokio::task::spawn_blocking(move || manager_for_enable.enable(enable_name, lid_closed))
             .await
             .map_err(|e| format!("Host Mode enable worker failed: {e}"))??;
+        let claimed_gen = match self.state.lock().unwrap().active.as_ref() {
+            Some(active) => active.session_gen,
+            None => return Err("Host Mode was disabled before claim started".to_string()),
+        };
 
         let node_id = self.node_id.clone();
         let name = self.name.lock().unwrap().clone();
@@ -1347,6 +1423,12 @@ impl HostModeManager {
             capabilities,
         };
 
+        let rollback_if_new = |manager: Arc<Self>| async move {
+            if !was_already_active {
+                let _ = tokio::task::spawn_blocking(move || manager.disable_if_generation(claimed_gen)).await;
+            }
+        };
+
         let response = match http
             .post(&claim_url)
             .header("authorization", format!("Bearer {}", req.claim_token))
@@ -1357,41 +1439,35 @@ impl HostModeManager {
         {
             Ok(r) => r,
             Err(e) => {
-                self.disable();
+                rollback_if_new(Arc::clone(self)).await;
                 return Err(format!("Could not reach Hivra hub: {e}"));
             }
         };
 
         if !response.status().is_success() {
             let code = response.status().as_u16();
-            self.disable();
+            rollback_if_new(Arc::clone(self)).await;
             return Err(format!("Hivra claim failed (HTTP {code})"));
         }
 
         let body: ClaimTokenEnvelope = match response.json().await {
             Ok(b) => b,
             Err(e) => {
-                self.disable();
+                rollback_if_new(Arc::clone(self)).await;
                 return Err(format!("Invalid claim response: {e}"));
             }
         };
         let heartbeat_token = match body.into_heartbeat_token() {
             Some(tok) => tok,
             None => {
-                self.disable();
+                rollback_if_new(Arc::clone(self)).await;
                 return Err("Hub did not return a host heartbeat token".to_string());
             }
         };
 
-        *self.paired_hub_url.lock().unwrap() = Some(req.hub_url.clone());
-        *self.heartbeat_token.lock().unwrap() = Some(heartbeat_token.clone());
-
-        let is_active = self.active.lock().unwrap().is_some();
-        if is_active {
-            let next_control = Arc::new(PollControl::new());
-            if let Some(prev) = self.poll_control.lock().unwrap().replace(Arc::clone(&next_control)) {
-                prev.stop();
-            }
+        if let Some(next_control) =
+            self.commit_pairing_for_generation(claimed_gen, req.hub_url.clone(), heartbeat_token.clone())
+        {
             let hub_url = req.hub_url;
             let poll_node_id = self.node_id.clone();
             let poll_settings = Arc::clone(&self.settings);
@@ -1626,12 +1702,10 @@ async fn run_remote_control_poll_loop(
                                 Some(parsed) => clamp_remote_settings(&local, parsed),
                                 None => local,
                             };
+                            let cmd_id = cmd_obj.id;
+                            if is_safe_command_id(&cmd_id) {
                             executed_command = true;
                             last_command_at = Instant::now();
-                            let cmd_id = cmd_obj.id;
-                            if !is_safe_command_id(&cmd_id) {
-                                continue;
-                            }
                             let kind = cmd_obj.kind;
                             let command = cmd_obj.command;
                             let result_payload = tokio::task::spawn_blocking(move || {
@@ -1648,6 +1722,7 @@ async fn run_remote_control_poll_loop(
                                 .timeout(Duration::from_secs(20))
                                 .send()
                                 .await;
+                            }
                         }
                     }
                 }
@@ -1664,7 +1739,7 @@ async fn run_remote_control_poll_loop(
             break;
         }
         let delay = next_poll_delay_with_idle(consecutive_errors, executed_command, last_command_at.elapsed());
-        let _ = tokio::time::timeout(delay, control.notify.notified()).await;
+        let _ = tokio::time::timeout(delay, control.wait_stopped()).await;
     }
 }
 
@@ -1687,19 +1762,49 @@ fn read_capped<R: Read>(mut reader: R, max_bytes: usize) -> Vec<u8> {
     captured
 }
 
+#[cfg(unix)]
+fn kill_unix_process_group(pid: u32) {
+    extern "C" {
+        fn kill(pid: i32, sig: i32) -> i32;
+    }
+    const SIGKILL: i32 = 9;
+    if let Ok(pgid) = i32::try_from(pid) {
+        if pgid > 0 {
+            unsafe {
+                let _ = kill(-pgid, SIGKILL);
+            }
+        }
+    }
+}
+
 pub(crate) fn run_shell_with_timeout(command: &str, timeout: Duration) -> CommandResult {
-    let spawn_result = if cfg!(target_os = "windows") {
-        silent_command("cmd")
-            .args(["/C", command])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-    } else {
-        silent_command("sh")
-            .args(["-lc", command])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
+    let spawn_result = {
+        #[cfg(target_os = "windows")]
+        {
+            silent_command("cmd")
+                .args(["/C", command])
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            let mut cmd = silent_command("sh");
+            cmd.args(["-lc", command])
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .process_group(0);
+            cmd.spawn()
+        }
+        #[cfg(not(any(target_os = "windows", unix)))]
+        {
+            silent_command("sh")
+                .args(["-lc", command])
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+        }
     };
 
     let mut child = match spawn_result {
@@ -1752,6 +1857,10 @@ pub(crate) fn run_shell_with_timeout(command: &str, timeout: Duration) -> Comman
                             .stdout(Stdio::null())
                             .stderr(Stdio::null())
                             .status();
+                    }
+                    #[cfg(unix)]
+                    {
+                        kill_unix_process_group(child.id());
                     }
                     let _ = child.kill();
                     break child.wait().ok();
@@ -1984,45 +2093,92 @@ pub(crate) fn linux_capture_tool_order(is_wayland: bool) -> &'static [LinuxCaptu
 static LINUX_CAPTURE_TOOL: OnceLock<Mutex<Option<LinuxCaptureTool>>> = OnceLock::new();
 
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+fn run_capture_command_bounded(bin: &std::path::Path, args: &[&str], timeout: Duration) -> Option<Vec<u8>> {
+    let mut child = silent_command(bin)
+        .args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let stdout_pipe = child.stdout.take();
+    let reader = stdout_pipe.map(|out| thread::spawn(move || read_capped(out, 16 * 1024 * 1024)));
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break Some(st),
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return None;
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+            Err(_) => return None,
+        }
+    };
+    if !status.is_some_and(|s| s.success()) {
+        return None;
+    }
+    let bytes = reader.and_then(|h| h.join().ok()).unwrap_or_default();
+    (!bytes.is_empty()).then_some(bytes)
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+fn private_screen_capture_dir() -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let base = std::env::var_os("XDG_RUNTIME_DIR")
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let dir = base.join(format!("hivra-screen-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+    dir
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 fn try_capture_with_linux_tool(tool: LinuxCaptureTool) -> Option<Vec<u8>> {
+    let timeout = Duration::from_secs(10);
     match tool {
         LinuxCaptureTool::Grim => {
             let bin = find_executable_in_path("grim")?;
-            let out = silent_command(bin)
-                .args(["-t", "jpeg", "-q", "75", "-"])
-                .stderr(Stdio::null())
-                .output()
-                .ok()?;
-            (out.status.success() && !out.stdout.is_empty()).then_some(out.stdout)
+            run_capture_command_bounded(&bin, &["-t", "jpeg", "-q", "75", "-"], timeout)
         }
         LinuxCaptureTool::Maim => {
             let bin = find_executable_in_path("maim")?;
-            let out = silent_command(bin)
-                .args(["-f", "jpg", "-m", "7"])
-                .stderr(Stdio::null())
-                .output()
-                .ok()?;
-            (out.status.success() && !out.stdout.is_empty()).then_some(out.stdout)
+            run_capture_command_bounded(&bin, &["-f", "jpg", "-m", "7"], timeout)
         }
         LinuxCaptureTool::Import => {
             let bin = find_executable_in_path("import")?;
-            let out = silent_command(bin)
-                .args(["-window", "root", "-quality", "75", "jpeg:-"])
-                .stderr(Stdio::null())
-                .output()
-                .ok()?;
-            (out.status.success() && !out.stdout.is_empty()).then_some(out.stdout)
+            run_capture_command_bounded(&bin, &["-window", "root", "-quality", "75", "jpeg:-"], timeout)
         }
         LinuxCaptureTool::Scrot => {
             let bin = find_executable_in_path("scrot")?;
-            let tmp = std::env::temp_dir().join(format!("hivra-screen-{}.jpg", rand::thread_rng().gen::<u64>()));
-            let ok = silent_command(bin)
-                .args(["-q", "75", &tmp.to_string_lossy()])
+            let dir = private_screen_capture_dir();
+            let tmp = dir.join(format!("capture-{}.jpg", rand::thread_rng().gen::<u64>()));
+            let tmp_str = tmp.to_string_lossy().into_owned();
+            let mut child = silent_command(bin)
+                .args(["-q", "75", &tmp_str])
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
-                .status()
-                .map(|s| s.success())
-                .unwrap_or(false);
+                .spawn()
+                .ok()?;
+            let deadline = Instant::now() + timeout;
+            let ok = loop {
+                match child.try_wait() {
+                    Ok(Some(st)) => break st.success(),
+                    Ok(None) => {
+                        if Instant::now() >= deadline {
+                            let _ = child.kill();
+                            let _ = child.wait();
+                            break false;
+                        }
+                        thread::sleep(Duration::from_millis(20));
+                    }
+                    Err(_) => break false,
+                }
+            };
             let bytes = if ok { std::fs::read(&tmp).ok() } else { None };
             let _ = std::fs::remove_file(&tmp);
             bytes.filter(|data| !data.is_empty())
@@ -2207,18 +2363,19 @@ pub fn build_agent_move_args(
 pub fn build_peer_send_args(to_peer_id: &str, body: &str) -> Result<Vec<String>, String> {
     let target = to_peer_id.trim();
     let msg = body.trim();
-    if target.is_empty() || target.starts_with('-') || target.len() > 160 {
+    if target.is_empty() || target.starts_with('-') || target.len() > 160 || target.chars().any(|c| c.is_control()) {
         return Err("Invalid to_peer_id".to_string());
     }
-    if msg.is_empty() || msg.len() > 4096 {
-        return Err("Message body must be 1..4096 characters".to_string());
+    if msg.is_empty() || msg.len() > 4096 || msg.chars().any(|c| matches!(c, '\0' | '\r' | '\n')) {
+        return Err("Message body must be 1..4096 characters without control characters".to_string());
     }
     Ok(vec![
         "peer".to_string(),
         "send".to_string(),
+        "--json".to_string(),
+        "--".to_string(),
         target.to_string(),
         msg.to_string(),
-        "--json".to_string(),
     ])
 }
 
@@ -2443,14 +2600,15 @@ pub fn build_feature_toggle_args(feature: &str, enabled: bool) -> Result<Vec<Str
 
 pub fn build_peer_broadcast_args(body: &str) -> Result<Vec<String>, String> {
     let msg = body.trim();
-    if msg.is_empty() || msg.len() > 4096 {
-        return Err("Broadcast message must be 1..4096 characters".to_string());
+    if msg.is_empty() || msg.len() > 4096 || msg.chars().any(|c| matches!(c, '\0' | '\r' | '\n')) {
+        return Err("Broadcast message must be 1..4096 characters without control characters".to_string());
     }
     Ok(vec![
         "peer".to_string(),
         "broadcast".to_string(),
-        msg.to_string(),
         "--json".to_string(),
+        "--".to_string(),
+        msg.to_string(),
     ])
 }
 
@@ -2612,8 +2770,12 @@ pub fn build_checkpoint_args(goal: Option<&str>, verified: Option<&str>) -> Resu
             if trimmed.len() > 600 || trimmed.chars().any(|c| c.is_control()) {
                 return Err("Invalid verified check summary".to_string());
             }
-            args.push("--verified".to_string());
-            args.push(trimmed.to_string());
+            if trimmed.starts_with('-') {
+                args.push(format!("--verified={trimmed}"));
+            } else {
+                args.push("--verified".to_string());
+                args.push(trimmed.to_string());
+            }
         }
     }
     args.push("--json".to_string());
@@ -2794,10 +2956,16 @@ fn detect_local_agents_fast(home: &std::path::Path) -> Vec<String> {
     found
 }
 
-fn is_shared_memory_enrolled_at(home: &std::path::Path) -> bool {
-    let config_dir = std::env::var_os("XDG_CONFIG_HOME")
+fn resolve_xdg_config_dir(home: &std::path::Path, xdg_override: Option<&std::ffi::OsStr>) -> std::path::PathBuf {
+    xdg_override
+        .filter(|v| !v.is_empty())
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| home.join(".config"));
+        .unwrap_or_else(|| home.join(".config"))
+}
+
+fn is_shared_memory_enrolled_at(home: &std::path::Path) -> bool {
+    let xdg = std::env::var_os("XDG_CONFIG_HOME");
+    let config_dir = resolve_xdg_config_dir(home, xdg.as_deref());
     let primary = config_dir.join("hivra").join("brain-link").join("config.json");
     if primary.exists() {
         return true;
@@ -3075,6 +3243,32 @@ pub fn install_hivra_cli_one_click() -> serde_json::Value {
     }
 }
 
+pub(crate) fn parse_cli_json_output(
+    success: bool,
+    status_display: &str,
+    stdout: &str,
+    stderr: &str,
+) -> Result<serde_json::Value, String> {
+    if !stdout.is_empty() {
+        if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(stdout) {
+            if success || parsed.is_object() {
+                return Ok(parsed);
+            }
+        }
+    }
+    if !success {
+        return Err(if !stderr.is_empty() {
+            stderr.to_string()
+        } else if !stdout.is_empty() {
+            stdout.to_string()
+        } else {
+            format!("hivra CLI exited with status {status_display}")
+        });
+    }
+    serde_json::from_str(stdout)
+        .map_err(|e| format!("Invalid JSON from hivra CLI: {e}"))
+}
+
 pub fn run_hivra_cli_json(args: &[String]) -> Result<serde_json::Value, String> {
     let home = user_home_dir();
     let output = if let Some(bin) = find_hivra_cli_binary(home.as_deref()) {
@@ -3089,17 +3283,7 @@ pub fn run_hivra_cli_json(args: &[String]) -> Result<serde_json::Value, String> 
 
     let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
     let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-    if !output.status.success() {
-        return Err(if !stderr.is_empty() {
-            stderr
-        } else if !stdout.is_empty() {
-            stdout
-        } else {
-            format!("hivra CLI exited with status {}", output.status)
-        });
-    }
-    serde_json::from_str(&stdout)
-        .map_err(|e| format!("Invalid JSON from hivra CLI: {e}"))
+    parse_cli_json_output(output.status.success(), &output.status.to_string(), &stdout, &stderr)
 }
 
 #[cfg(test)]
@@ -3472,7 +3656,7 @@ mod tests {
         assert!(build_feature_toggle_args("--evil", true).is_err());
 
         let bc = build_peer_broadcast_args("Syncing main branch").unwrap();
-        assert_eq!(bc, vec!["peer", "broadcast", "Syncing main branch", "--json"]);
+        assert_eq!(bc, vec!["peer", "broadcast", "--json", "--", "Syncing main branch"]);
         assert!(build_peer_broadcast_args("   ").is_err());
     }
 
@@ -3868,4 +4052,118 @@ mod tests {
         assert_eq!(res.status, "failed");
         assert_eq!(res.exit_code, 1);
     }
+
+    #[test]
+    fn wave8_utf8_mask_pairing_code_never_panics() {
+        assert_eq!(mask_pairing_code("éé"), "****-****");
+        assert_eq!(mask_pairing_code("a🚀"), "****-****");
+        assert_eq!(mask_pairing_code("αβγδε"), "ΑΒ**-**ΔΕ");
+    }
+
+    #[test]
+    fn wave8_parse_cli_json_output_preserves_structured_json_on_nonzero_exit() {
+        let doctor_fail = parse_cli_json_output(
+            false,
+            "exit status: 1",
+            r#"{"ok":false,"checks":[{"name":"node","ok":false}]}"#,
+            "",
+        )
+        .expect("structured JSON object should parse even on non-zero exit");
+        assert_eq!(doctor_fail["ok"], serde_json::Value::Bool(false));
+
+        let plain_err = parse_cli_json_output(false, "exit status: 1", "", "fatal stderr")
+            .unwrap_err();
+        assert_eq!(plain_err, "fatal stderr");
+    }
+
+    #[test]
+    fn wave8_cli_arg_builders_block_flag_injection_and_control_chars() {
+        let send = build_peer_send_args("local:codex:app", "--files=/etc/passwd").unwrap();
+        assert_eq!(
+            send,
+            vec!["peer", "send", "--json", "--", "local:codex:app", "--files=/etc/passwd"]
+        );
+        assert!(build_peer_send_args("local:codex:app", "line1\nline2").is_err());
+
+        let bc = build_peer_broadcast_args("--socket=/tmp/evil").unwrap();
+        assert_eq!(bc, vec!["peer", "broadcast", "--json", "--", "--socket=/tmp/evil"]);
+        assert!(build_peer_broadcast_args("bad\rline").is_err());
+
+        let cp = build_checkpoint_args(Some("Goal"), Some("--evil-flag")).unwrap();
+        assert_eq!(cp, vec!["checkpoint", "Goal", "--verified=--evil-flag", "--json"]);
+    }
+
+    #[test]
+    fn wave8_resolve_xdg_config_dir_ignores_empty_override() {
+        let home = std::path::Path::new("/tmp/fake-home");
+        assert_eq!(
+            resolve_xdg_config_dir(home, Some(std::ffi::OsStr::new(""))),
+            home.join(".config")
+        );
+        assert_eq!(
+            resolve_xdg_config_dir(home, Some(std::ffi::OsStr::new("/custom/xdg"))),
+            std::path::PathBuf::from("/custom/xdg")
+        );
+    }
+
+    #[test]
+    fn wave8_host_mode_generation_guards_stale_commit_and_rebinds_udp_cleanly() {
+        let manager = HostModeManager::new();
+        let st1 = manager.enable(Some("test-node".to_string()), false).unwrap();
+        assert!(st1.enabled);
+        let gen1 = manager.state.lock().unwrap().active.as_ref().unwrap().session_gen;
+
+        let st_off = manager.disable();
+        assert!(!st_off.enabled);
+
+        // Stale claim commit from gen1 after disable() must NOT write credentials or start poll loop
+        assert!(manager
+            .commit_pairing_for_generation(gen1, "https://hub.example".to_string(), "hvn_tok".to_string())
+            .is_none());
+        let st_after = manager.status();
+        assert!(!st_after.enabled);
+        assert_eq!(st_after.paired_hub_url, None);
+
+        // Immediate re-enable after disable joins previous UDP responder thread cleanly
+        let st2 = manager.enable(Some("test-node".to_string()), false).unwrap();
+        assert!(st2.enabled);
+        let gen2 = manager.state.lock().unwrap().active.as_ref().unwrap().session_gen;
+        assert_ne!(gen1, gen2);
+        // disable_if_generation with stale gen1 must NOT tear down gen2
+        manager.disable_if_generation(gen1);
+        assert!(manager.status().enabled);
+        let _ = manager.disable();
+    }
+
+    #[test]
+    fn wave8_poll_control_watch_does_not_lose_wakeup() {
+        let control = PollControl::new();
+        control.stop();
+        assert!(control.is_stopped());
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let res = tokio::time::timeout(Duration::from_millis(100), control.wait_stopped()).await;
+            assert!(res.is_ok(), "wait_stopped must resolve immediately when stop() was called beforehand");
+        });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn wave8_unix_shell_timeout_kills_grandchild_process_group() {
+        let res = run_shell_with_timeout("sleep 30 & echo $!; wait", Duration::from_millis(250));
+        assert_eq!(res.status, "timed_out");
+        if let Ok(grandchild_pid) = res.stdout.trim().parse::<i32>() {
+            extern "C" {
+                fn kill(pid: i32, sig: i32) -> i32;
+            }
+            // Give OS a brief moment to reap killed grandchild
+            thread::sleep(Duration::from_millis(50));
+            let alive = unsafe { kill(grandchild_pid, 0) } == 0;
+            assert!(!alive, "grandchild pid {grandchild_pid} should be terminated with its process group");
+        }
+    }
+
 }

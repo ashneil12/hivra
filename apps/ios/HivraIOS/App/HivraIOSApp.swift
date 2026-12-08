@@ -90,10 +90,20 @@ private struct RootContainerView: View {
             } else if !appState.hasLoadedInitialData {
                 VStack(spacing: 16) {
                     HivraWordmark(size: 28)
-                    ProgressView()
-                    Text("Loading your team…")
-                        .font(.system(size: 14))
-                        .foregroundStyle(HivraTheme.secondary(for: scheme))
+                    if let err = appState.initialLoadError {
+                        ErrorBanner(message: err)
+                            .padding(.horizontal, 20)
+                        Button("Retry") {
+                            Task { await appState.refreshAll() }
+                        }
+                        .buttonStyle(HivraPrimaryButtonStyle())
+                        .padding(.horizontal, 40)
+                    } else {
+                        ProgressView()
+                        Text("Loading your team…")
+                            .font(.system(size: 14))
+                            .foregroundStyle(HivraTheme.secondary(for: scheme))
+                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(HivraTheme.background(for: scheme).ignoresSafeArea())
@@ -109,6 +119,11 @@ private struct RootContainerView: View {
                 }
             } else {
                 MainTabView()
+            }
+        }
+        .onChange(of: appState.auth.isSignedIn) { _, signedIn in
+            if !signedIn {
+                onboardingFlowActive = false
             }
         }
         .onChange(of: scenePhase) { _, newPhase in

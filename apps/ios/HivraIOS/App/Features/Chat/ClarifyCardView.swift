@@ -29,10 +29,26 @@ struct ClarifyCardView: View {
                     if !question.choices.isEmpty {
                         VStack(spacing: 6) {
                             ForEach(question.choices, id: \.self) { option in
-                                let selected = answers[question.qid] == option
+                                let selectedItems = (answers[question.qid] ?? "")
+                                    .split(separator: ",")
+                                    .map { $0.trimmingCharacters(in: .whitespaces) }
+                                    .filter { !$0.isEmpty }
+                                let selected = question.multiSelect
+                                    ? selectedItems.contains(option)
+                                    : answers[question.qid] == option
                                 Button {
                                     HivraHaptics.light()
-                                    answers[question.qid] = option
+                                    if question.multiSelect {
+                                        var next = selectedItems
+                                        if let idx = next.firstIndex(of: option) {
+                                            next.remove(at: idx)
+                                        } else {
+                                            next.append(option)
+                                        }
+                                        answers[question.qid] = next.joined(separator: ", ")
+                                    } else {
+                                        answers[question.qid] = option
+                                    }
                                 } label: {
                                     HStack {
                                         Text(option)

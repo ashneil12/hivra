@@ -714,8 +714,15 @@ saveCheckpointBtn?.addEventListener("click", async () => {
 
 refreshMemoryStatusBtn?.addEventListener("click", () => { void refreshMemoryStatus(); });
 
+let gbrainActionInFlight = false;
+const gbrainActionButtons = [installGbrainBtn, enableGbrainBtn, disableGbrainBtn, doctorGbrainBtn];
+
 async function runGbrainAction(action, label) {
-  if (!invoke) return;
+  if (!invoke || gbrainActionInFlight) return;
+  gbrainActionInFlight = true;
+  for (const btn of gbrainActionButtons) {
+    if (btn) btn.disabled = true;
+  }
   if (memoryEngineStatusEl) memoryEngineStatusEl.textContent = label;
   try {
     const res = await invoke("manage_local_gbrain", { action, postgres: false, dryRun: false });
@@ -723,6 +730,11 @@ async function runGbrainAction(action, label) {
     await refreshMemoryStatus();
   } catch (err) {
     if (memoryEngineStatusEl) memoryEngineStatusEl.textContent = `gbrain ${action} failed: ${err}`;
+  } finally {
+    gbrainActionInFlight = false;
+    for (const btn of gbrainActionButtons) {
+      if (btn) btn.disabled = false;
+    }
   }
 }
 
@@ -747,11 +759,16 @@ if (invoke) {
       rosterPollInFlight = false;
     });
   };
-  window.setInterval(pollRosterSafe, 10_000);
-  document.addEventListener("visibilitychange", () => {
+  const rosterIntervalId = window.setInterval(pollRosterSafe, 10_000);
+  const onVisibilityChange = () => {
     if (document.visibilityState === "visible") {
-      void refreshMeshRoster();
+      pollRosterSafe();
       void refreshCliAndFeatures();
     }
+  };
+  document.addEventListener("visibilitychange", onVisibilityChange);
+  window.addEventListener("pagehide", () => {
+    window.clearInterval(rosterIntervalId);
+    document.removeEventListener("visibilitychange", onVisibilityChange);
   });
 }

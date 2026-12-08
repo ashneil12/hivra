@@ -28,8 +28,8 @@ final class AuthService {
 
     func configure(environment: HivraEnvironment) async {
         Clerk.configure(publishableKey: environment.clerkPublishableKey)
-        // Wait briefly for Clerk's environment and initial session restoration.
-        for _ in 0 ..< 10 {
+        // Wait for Clerk's environment and initial session restoration (up to 8s on slow cellular).
+        for _ in 0 ..< 80 {
             if Clerk.shared.isLoaded { break }
             try? await Task.sleep(for: .milliseconds(100))
         }
@@ -128,8 +128,14 @@ final class AuthService {
             let signIn = try await Clerk.shared.auth.signInWithEmailCode(emailAddress: trimmed)
             activeEmailFlow = .signIn(signIn)
             return true
-        } catch {
-            // If no account exists yet, fall through cleanly to sign-up with email OTP.
+        } catch let signInError {
+            // Only fall through to sign-up when Clerk reports no existing account for this email.
+            let desc = signInError.localizedDescription.lowercased()
+            let looksMissing = desc.contains("not found") || desc.contains("couldn't find") || desc.contains("no account") || desc.contains("identifier")
+            guard looksMissing else {
+                errorMessage = signInError.localizedDescription
+                return false
+            }
             do {
                 let signUp = try await Clerk.shared.auth.signUp(emailAddress: trimmed)
                 let prepared = try await signUp.sendEmailCode()
@@ -178,10 +184,14 @@ final class AuthService {
                     try await attemptVerify()
                 }
             }
-            activeEmailFlow = nil
             syncFromClerk()
+            guard isSignedIn else {
+                errorMessage = "Verification did not complete sign-in. Please try again."
+                return false
+            }
+            activeEmailFlow = nil
             HivraHaptics.success()
-            return isSignedIn
+            return true
         } catch {
             errorMessage = error.localizedDescription
             return false

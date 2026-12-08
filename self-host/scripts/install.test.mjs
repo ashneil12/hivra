@@ -240,3 +240,129 @@ test("Wave 3A self-host regressions: HIVRA_PORT env preserved, --json escapes sp
   const migSrc = readFileSync(path.join(SELF_HOST_DIR, "scripts", "run-migrations.sh"), "utf8");
   assert.ok(migSrc.includes("migration_requires_autocommit") || migSrc.includes("begin(\\s+transaction)?|commit(\\s+transaction)?)\\s*;"));
 });
+
+test("Wave 8 self-host regressions: panel-update-worker -q, Caddy trusted_proxies, compat grants, docker-compose PGPASSWORD, multi-line CONCURRENTLY, and hivra-panel hardening", async () => {
+  const { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } = await import("node:fs");
+  const os = await import("node:os");
+
+  // 1. panel-update-worker passes -q and handles multi-line output / invalid version
+  const workerPath = path.join(SELF_HOST_DIR, "scripts", "panel-update-worker.mjs");
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), "hivra-wave8-sh-"));
+  try {
+    const fakeBin = path.join(tmpDir, "bin");
+    mkdirSync(fakeBin, { recursive: true });
+    const psqlLog = path.join(tmpDir, "psql.log");
+    const fakePsql = path.join(fakeBin, "psql");
+    writeFileSync(
+      fakePsql,
+      `#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${psqlLog}"
+if printf '%s' "$*" | grep -q "returning u.id::text"; then
+  printf '11111111-1111-4111-8111-111111111111 v1.2.3\nUPDATE 1\n'
+fi
+`,
+      "utf8",
+    );
+    chmodSync(fakePsql, 0o755);
+    const claimed = execFileSync("node", [workerPath, "claim"], {
+      encoding: "utf8",
+      env: { ...process.env, PATH: `${fakeBin}:${process.env.PATH}` },
+    }).trim();
+    assert.equal(claimed, "11111111-1111-4111-8111-111111111111 v1.2.3");
+    assert.ok(readFileSync(psqlLog, "utf8").includes("-q"));
+
+    // 2. Caddyfile trusts private_ranges for Cloudflare Tunnel X-Forwarded-Proto
+    const caddy = readFileSync(path.join(SELF_HOST_DIR, "Caddyfile"), "utf8");
+    assert.ok(caddy.includes("trusted_proxies static private_ranges"));
+
+    // 3. 00-supabase-compat.sql guards blanket service_role grants and creates role postgres
+    const compat = readFileSync(COMPAT_SQL, "utf8");
+    assert.ok(compat.includes("create role postgres"));
+    assert.ok(compat.includes("if not has_migrations then"));
+
+    // 4. docker-compose.yml passes PGPASSWORD separately from PGRST_DB_URI
+    const compose = readFileSync(path.join(SELF_HOST_DIR, "docker-compose.yml"), "utf8");
+    assert.ok(compose.includes("PGRST_DB_URI: postgres://authenticator@postgres:5432/"));
+    assert.ok(compose.includes("PGPASSWORD:"));
+
+    // 5. run-migrations.sh detects multi-line CREATE INDEX CONCURRENTLY and uses advisory lock
+    const migSh = path.join(SELF_HOST_DIR, "scripts", "run-migrations.sh");
+    const multiLineSql = path.join(tmpDir, "concurrent.sql");
+    writeFileSync(multiLineSql, "CREATE INDEX\n  CONCURRENTLY idx_x ON t(id);\n", "utf8");
+    const migOut = execFileSync(
+      "bash",
+      ["-c", `eval "$(sed -n '/^migration_requires_autocommit()/,/^}/p' '${migSh}')"; migration_requires_autocommit '${multiLineSql}' && echo autocommit || echo tx`],
+      { encoding: "utf8" },
+    ).trim();
+    assert.equal(migOut, "autocommit");
+    assert.ok(readFileSync(migSh, "utf8").includes("pg_advisory_xact_lock"));
+
+    // 6. hivra-panel resolves custom --dir via symlink and ignores empty quoted HIVRA_DOMAIN=""
+    const customDir = path.join(tmpDir, "custom-install");
+    const binDir = path.join(tmpDir, "usr-bin");
+    mkdirSync(customDir, { recursive: true });
+    mkdirSync(binDir, { recursive: true });
+    writeFileSync(path.join(customDir, "docker-compose.yml"), "services: {}\n");
+    writeFileSync(path.join(customDir, "docker-compose.https.yml"), "services: {}\n");
+    writeFileSync(path.join(customDir, ".env"), 'HIVRA_DOMAIN=""\n');
+    const panelCopy = path.join(customDir, "hivra-panel");
+    writeFileSync(panelCopy, readFileSync(path.join(SELF_HOST_DIR, "hivra-panel"), "utf8"));
+    chmodSync(panelCopy, 0o755);
+    const panelLink = path.join(binDir, "hivra-panel");
+    symlinkSync(panelCopy, panelLink);
+    const dockerLog = path.join(tmpDir, "docker.log");
+    const fakeDocker = path.join(fakeBin, "docker");
+    writeFileSync(fakeDocker, `#!/usr/bin/env bash\nprintf '%s\n' "$*" >> "${dockerLog}"\n`, "utf8");
+    chmodSync(fakeDocker, 0o755);
+    execFileSync(panelLink, ["status"], {
+      encoding: "utf8",
+      env: { PATH: `${fakeBin}:/usr/bin:/bin`, HOME: path.join(tmpDir, "empty-home") },
+    });
+    const dlog = readFileSync(dockerLog, "utf8");
+    assert.ok(dlog.includes(path.join(customDir, "docker-compose.yml")));
+    assert.ok(!dlog.includes("docker-compose.https.yml"));
+
+    // 7. install.sh --check reports unknown (not none) when ss hides root process name
+    const fakeSs = path.join(fakeBin, "ss");
+    writeFileSync(
+      fakeSs,
+      `#!/usr/bin/env bash
+if [ "$1" = "-ltnH" ] && [ "$2" = "sport = :80" ]; then
+  echo "LISTEN 0 511 0.0.0.0:80 0.0.0.0:*"
+fi
+`,
+      "utf8",
+    );
+    chmodSync(fakeSs, 0o755);
+    const checkOut = execFileSync("bash", [INSTALL_SCRIPT, "--check", "--dir", path.join(tmpDir, "none")], {
+      encoding: "utf8",
+      env: { ...process.env, PATH: `${fakeBin}:${process.env.PATH}` },
+    });
+    assert.match(checkOut, /^port_80_owner=unknown$/m);
+
+    // 8. install.sh piped via stdin detects node even without SCRIPT_DIR
+    const nodeOnlyBin = path.join(tmpDir, "node-only-bin");
+    mkdirSync(nodeOnlyBin, { recursive: true });
+    symlinkSync(process.execPath, path.join(nodeOnlyBin, "node"));
+    for (const tool of ["bash", "uname", "dirname", "pwd", "tr", "sed", "awk", "grep", "cut", "head", "tail", "printf"]) {
+      for (const base of ["/bin", "/usr/bin"]) {
+        try {
+          symlinkSync(path.join(base, tool), path.join(nodeOnlyBin, tool));
+          break;
+        } catch {}
+      }
+    }
+    const pipedOut = execFileSync("bash", ["-s", "--", "--dry-run", "--json"], {
+      input: readFileSync(INSTALL_SCRIPT, "utf8"),
+      encoding: "utf8",
+      env: { PATH: nodeOnlyBin, HOME: tmpDir },
+    });
+    assert.equal(JSON.parse(pipedOut.trim()).secretRuntime, "node");
+
+    // 9. dashboard/scripts/hivra-self-host.mjs imports link from node:fs/promises
+    const selfHostScript = readFileSync(path.join(SELF_HOST_DIR, "..", "dashboard", "scripts", "hivra-self-host.mjs"), "utf8");
+    assert.match(selfHostScript, /import\s*\{[^}]*\blink\b[^}]*\}\s*from\s*"node:fs\/promises"/);
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

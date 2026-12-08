@@ -63,6 +63,7 @@ struct TeamHomeView: View {
                     apiClient: appState.apiClient,
                     initialPrompt: selectedInitialPrompt
                 )
+                .id(instance.id)
             }
             .onChange(of: appState.pendingChatDestination, initial: true) { _, next in
                 if let next {
@@ -122,54 +123,60 @@ struct TeamHomeView: View {
     }
 
     private func specialistCard(_ instance: AgentInstanceSummary) -> some View {
-        Button {
-            HivraHaptics.light()
-            selectedInitialPrompt = nil
-            selectedSpecialist = instance
-        } label: {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .center, spacing: 10) {
-                    Text(instance.name)
-                        .font(.system(size: 19, weight: .medium, design: .serif))
-                        .foregroundStyle(HivraTheme.foreground(for: scheme))
-                    Spacer()
-                    StatusPill(label: instance.consumerStatusLabel, tone: statusTone(for: instance))
-                }
+        VStack(alignment: .leading, spacing: 10) {
+            Button {
+                HivraHaptics.light()
+                selectedInitialPrompt = nil
+                selectedSpecialist = instance
+            } label: {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .center, spacing: 10) {
+                        Text(instance.name)
+                            .font(.system(size: 19, weight: .medium, design: .serif))
+                            .foregroundStyle(HivraTheme.foreground(for: scheme))
+                        Spacer()
+                        StatusPill(label: instance.consumerStatusLabel, tone: statusTone(for: instance))
+                    }
 
-                if let prompt = instance.pendingPrompt {
-                    Text(prompt.summary ?? "Waiting for your approval to continue.")
-                        .font(.system(size: 13))
-                        .foregroundStyle(HivraTheme.crimson(for: scheme))
-                        .lineLimit(2)
-                } else if instance.isWakeable {
-                    HStack {
-                        Text("Asleep to save resources. Tap Wake or open to resume.")
+                    if let prompt = instance.pendingPrompt {
+                        Text(prompt.summary ?? "Waiting for your approval to continue.")
+                            .font(.system(size: 13))
+                            .foregroundStyle(HivraTheme.crimson(for: scheme))
+                            .lineLimit(2)
+                    } else if instance.isProvisioning {
+                        Text("Setting up their private workspace…")
                             .font(.system(size: 13))
                             .foregroundStyle(HivraTheme.secondary(for: scheme))
-                        Spacer()
-                        Button("Wake") {
-                            Task { await appState.wakeInstance(instance) }
-                        }
-                        .font(.system(size: 13, weight: .semibold))
-                        .padding(.horizontal, 12)
-                        .frame(minHeight: 32)
-                        .foregroundStyle(HivraTheme.background(for: scheme))
-                        .background(Capsule().fill(HivraTheme.foreground(for: scheme)))
+                    } else if !instance.isWakeable {
+                        Text("Tap to open live chat")
+                            .font(.system(size: 13))
+                            .foregroundStyle(HivraTheme.muted(for: scheme))
                     }
-                } else if instance.isProvisioning {
-                    Text("Setting up their private workspace…")
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if instance.isWakeable {
+                HStack {
+                    Text("Asleep to save resources. Tap Wake or open to resume.")
                         .font(.system(size: 13))
                         .foregroundStyle(HivraTheme.secondary(for: scheme))
-                } else {
-                    Text("Tap to open live chat")
-                        .font(.system(size: 13))
-                        .foregroundStyle(HivraTheme.muted(for: scheme))
+                    Spacer()
+                    Button("Wake") {
+                        Task { await appState.wakeInstance(instance) }
+                    }
+                    .font(.system(size: 13, weight: .semibold))
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 32)
+                    .foregroundStyle(HivraTheme.background(for: scheme))
+                    .background(Capsule().fill(HivraTheme.foreground(for: scheme)))
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .hivraCard(padding: 16, highlighted: instance.needsAttention)
         }
-        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .hivraCard(padding: 16, highlighted: instance.needsAttention)
     }
 
     private func statusTone(for instance: AgentInstanceSummary) -> HivraStatusTone {

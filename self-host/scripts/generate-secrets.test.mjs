@@ -144,3 +144,30 @@ test("ensureSelfHostEnvFile preserves custom port/image when omitted and updates
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("ensureSelfHostEnvFile escapes $ for Compose safety, replaces short HIVRA_LOCAL_JWT_SECRET, and preserves setup-code flag", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "hivra-secrets-wave8-"));
+  try {
+    const envFile = path.join(dir, ".env");
+    writeFileSync(
+      envFile,
+      [
+        "HIVRA_LOCAL_JWT_SECRET=short",
+        "HIVRA_DOMAIN=panel.example.com",
+        "HIVRA_SETUP_CODE_REQUIRED=1",
+        "HIVRA_OPERATOR_PASSWORD_HASH='scrypt$salt$digest'",
+      ].join("\n") + "\n",
+      "utf8",
+    );
+    const res = ensureSelfHostEnvFile({ envFile });
+    assert.ok(res.generatedKeys.includes("HIVRA_LOCAL_JWT_SECRET"));
+    const raw = readFileSync(envFile, "utf8");
+    assert.ok(raw.includes('HIVRA_OPERATOR_PASSWORD_HASH="scrypt\\$salt\\$digest"'));
+    const parsed = parseEnvText(raw);
+    assert.equal(parsed.HIVRA_OPERATOR_PASSWORD_HASH, "scrypt$salt$digest");
+    assert.ok(parsed.HIVRA_LOCAL_JWT_SECRET.length >= 32);
+    assert.equal(parsed.HIVRA_SETUP_CODE_REQUIRED, "1");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

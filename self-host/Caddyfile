@@ -1,3 +1,9 @@
+{
+	servers {
+		trusted_proxies static private_ranges
+	}
+}
+
 # Internal PostgREST adapter for @supabase/supabase-js (/rest/v1/*).
 # Not published on host ports; reachable only on the private Docker network.
 http://:8000 {

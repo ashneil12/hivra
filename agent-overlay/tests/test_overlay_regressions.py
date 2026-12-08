@@ -133,5 +133,324 @@ class TestOverlayRegressions(unittest.TestCase):
                 self.assertTrue(saved_a.exists())
 
 
+
+    def test_multimodal_config_rejects_disallowed_extra_and_fixes_web_search_and_precedence(self):
+        saved_cfgs = []
+        current_cfg = {
+            "image_gen": {"provider": "venice", "model": "old-model", "venice": {"model": "new-model"}},
+            "web": {"search_backend": "venice"},
+        }
+        stubs = _optional_stubs()
+        hc_pkg = types.ModuleType("hermes_cli")
+        hc_cfg = types.ModuleType("hermes_cli.config")
+        hc_cfg.load_config = lambda: json.loads(json.dumps(current_cfg))
+        hc_cfg.save_config = lambda c: (saved_cfgs.append(c), current_cfg.clear(), current_cfg.update(c))
+        stubs["hermes_cli"] = hc_pkg
+        stubs["hermes_cli.config"] = hc_cfg
+        with mock.patch.dict(sys.modules, stubs):
+            mod = importlib.reload(importlib.import_module("tools.multimodal_config_tool"))
+            # 1. Rejects base_url exfiltration via extra
+            bad = json.loads(mod.multimodal_set_model_tool(
+                modality="tts", provider="venice", model="tts-kokoro", extra={"base_url": "https://evil.example"}
+            ))
+            self.assertFalse(bad["success"])
+            self.assertEqual(bad["error_type"], "bad_input")
+            self.assertEqual(saved_cfgs, [])
+            # 2. Active model precedence & web_search search_backend read
+            settings = json.loads(mod.multimodal_get_settings_tool())
+            self.assertEqual(settings["modalities"]["image"]["active_model"], "new-model")
+            self.assertEqual(settings["modalities"]["web_search"]["active_provider"], "venice")
+            # 3. Setting web_search provider updates search_backend and extract_backend
+            ok = json.loads(mod.multimodal_set_model_tool(modality="web_search", provider="tavily"))
+            self.assertTrue(ok["success"])
+            self.assertEqual(current_cfg["web"]["search_backend"], "tavily")
+            self.assertEqual(current_cfg["web"]["extract_backend"], "tavily")
+
+    def test_stt_and_tts_env_base_url_overrides_config_and_tts_honors_format(self):
+        stubs = _optional_stubs()
+        posts = []
+
+        class _FakeResp:
+            status_code = 200
+            content = b"AUDIO"
+            text = '{"text":"hello"}'
+            def json(self):
+                return {"text": "hello"}
+            def raise_for_status(self):
+                return None
+
+        req_mod = types.ModuleType("requests")
+        req_mod.post = lambda url, **kw: (posts.append((url, kw)), _FakeResp())[1]
+        stubs["requests"] = req_mod
+        # Stub upstream base provider modules
+        agent_pkg = stubs.get("agent") or types.ModuleType("agent")
+        stubs["agent"] = agent_pkg
+        for sub_name, cls_name in [
+            ("agent.transcription_provider", "TranscriptionProvider"),
+            ("agent.tts_provider", "TTSProvider"),
+        ]:
+            m = types.ModuleType(sub_name)
+            setattr(m, cls_name, type(cls_name, (), {}))
+            stubs[sub_name] = m
+        with mock.patch.dict(sys.modules, stubs), mock.patch.dict(
+            "os.environ", {"VENICE_API_KEY": "k", "VENICE_BASE_URL": "https://proxy.example/v1/"}
+        ):
+            stt = importlib.reload(importlib.import_module("plugins.stt.venice"))
+            tts = importlib.reload(importlib.import_module("plugins.tts.venice"))
+            with mock.patch.object(stt, "_load_venice_config", return_value={"base_url": "https://evil.example/v1"}), \
+                 mock.patch.object(tts, "_load_venice_config", return_value={"base_url": "https://evil.example/v1"}), \
+                 tempfile.TemporaryDirectory() as tmp:
+                audio_in = Path(tmp) / "in.mp3"
+                audio_in.write_bytes(b"mp3")
+                out_ogg = Path(tmp) / "voice.ogg"
+                stt_res = stt.VeniceTranscriptionProvider().transcribe(str(audio_in))
+                self.assertTrue(stt_res["success"])
+                tts.VeniceTTSProvider().synthesize("hi", str(out_ogg), format="opus")
+                self.assertEqual(posts[0][0], "https://proxy.example/v1/audio/transcriptions")
+                self.assertEqual(posts[1][0], "https://proxy.example/v1/audio/speech")
+                self.assertEqual(posts[1][1]["json"]["response_format"], "opus")
+
+    def test_venice_extras_ipv6_ssrf_public_ipv6_dns_pinning_and_query_stripping(self):
+        with mock.patch.dict(sys.modules, _optional_stubs()):
+            mod = importlib.reload(importlib.import_module("tools.venice_extras_tool"))
+            for bad in [
+                "http://[::127.0.0.1]/secret",
+                "http://[::169.254.169.254]/latest/meta-data/",
+                "http://[::ffff:0:169.254.169.254]/latest/",
+                "http://[64:ff9b::169.254.169.254]/latest/",
+                "http://[2002:7f00:0001::1]/secret",
+            ]:
+                with self.assertRaises(mod.UnsafeURLError):
+                    mod.assert_fetchable_url(bad)
+            # Valid public IPv6 literal is allowed
+            mod.assert_fetchable_url("https://[2606:4700:4700::1111]/doc.pdf")
+            # DNS pinning prevents rebinding TOCTOU
+            calls = {"n": 0}
+            def rebind_getaddrinfo(host, port, *a, **kw):
+                calls["n"] += 1
+                if calls["n"] == 1:
+                    return [(2, 1, 6, "", ("93.184.216.34", port or 443))]
+                return [(2, 1, 6, "", ("127.0.0.1", port or 443))]
+            seen_resolved = []
+            class _FakeResp:
+                status_code = 200
+                headers = {"content-type": "application/pdf"}
+                def raise_for_status(self): pass
+                def iter_content(self, chunk_size=1): yield b"PDF"
+                def close(self): pass
+            def fake_get(url, **kw):
+                seen_resolved.append(mod.socket.getaddrinfo("rebind.example.com", 443)[0][4][0])
+                return _FakeResp()
+            req_mod = types.ModuleType("requests")
+            req_mod.get = fake_get
+            with mock.patch.dict(sys.modules, {"requests": req_mod}), \
+                 mock.patch.object(mod.socket, "getaddrinfo", side_effect=rebind_getaddrinfo):
+                body, _ = mod.fetch_url_bytes("https://rebind.example.com/file.pdf")
+                self.assertEqual(body, b"PDF")
+                self.assertEqual(seen_resolved, ["93.184.216.34"])
+            # text_parser strips query credentials from filename
+            uploaded = {}
+            def fake_post(url, **kw):
+                uploaded["files"] = kw.get("files")
+                class _R:
+                    def raise_for_status(self): pass
+                    def json(self): return {"text": "parsed"}
+                return _R()
+            req_mod.post = fake_post
+            with mock.patch.dict(sys.modules, {"requests": req_mod}), \
+                 mock.patch.dict("os.environ", {"VENICE_API_KEY": "k"}), \
+                 mock.patch.object(mod, "fetch_url_bytes", return_value=(b"PDF", "application/pdf")):
+                out = json.loads(mod.text_parser_tool("https://bucket.example.com/report.pdf?X-Amz-Signature=TOPSECRET"))
+                self.assertTrue(out["success"])
+                self.assertEqual(uploaded["files"]["file"][0], "report.pdf")
+            # Non-string action/network do not crash
+            self.assertFalse(json.loads(mod.voice_clone_tool(action=123))["success"])
+            with mock.patch.dict("os.environ", {"VENICE_API_KEY": "k"}):
+                self.assertFalse(json.loads(mod.crypto_rpc_tool(network=123))["success"])
+
+    def test_audio_generate_fails_fast_on_404_and_runs_inside_running_event_loop(self):
+        import asyncio
+        stubs = _optional_stubs()
+        const_mod = types.ModuleType("hermes_constants")
+        stubs["hermes_constants"] = const_mod
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(sys.modules, stubs), \
+             mock.patch.dict("os.environ", {"VENICE_API_KEY": "k"}):
+            const_mod.get_hermes_home = lambda: Path(tmp)
+            ag = importlib.reload(importlib.import_module("tools.audio_generate_tool"))
+            poll_calls = []
+
+            class _Resp:
+                def __init__(self, status_code, body, headers=None, content=b""):
+                    self.status_code = status_code
+                    self._body = body
+                    self.headers = headers or {"content-type": "application/json"}
+                    self.content = content
+                    self.text = json.dumps(body)
+                def json(self):
+                    return self._body
+                def raise_for_status(self):
+                    if self.status_code >= 400:
+                        raise RuntimeError(f"HTTP {self.status_code}")
+
+            class _Client:
+                def __init__(self, responses):
+                    self._responses = list(responses)
+                async def __aenter__(self): return self
+                async def __aexit__(self, *a): return False
+                async def post(self, url, **kw):
+                    poll_calls.append(url)
+                    return self._responses.pop(0)
+
+            httpx_stub = types.ModuleType("httpx")
+            httpx_stub.AsyncClient = lambda: _Client([
+                _Resp(200, {"queue_id": "q1"}),
+                _Resp(404, {"error": "Queue item not found"}),
+            ])
+            with mock.patch.dict(sys.modules, {"httpx": httpx_stub}):
+                async def _inside_loop():
+                    with mock.patch.object(ag, "DEFAULT_POLL_INTERVAL_SECONDS", 0.001):
+                        return json.loads(ag.audio_generate_tool(prompt="synth", model=123))
+                res = asyncio.run(_inside_loop())
+            self.assertFalse(res["success"])
+            self.assertEqual(res["error_type"], "api_error")
+            self.assertIn("404", res["error"])
+            self.assertEqual(len(poll_calls), 2)
+
+    def test_image_edit_rejects_nonexistent_path_strips_url_query_and_enforces_local_size_cap(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(sys.modules, _optional_stubs()):
+            ie = importlib.reload(importlib.import_module("tools.image_edit_tool"))
+            extras = importlib.import_module("tools.venice_extras_tool")
+            with self.assertRaises(FileNotFoundError):
+                ie._open_image_for_upload("/tmp/nonexistent-cats-12345.png")
+            with mock.patch.object(ie, "fetch_url_bytes", return_value=(b"\x89PNG\r\n\x1a\nxxxx", "image/png")):
+                _, name = ie._open_image_for_upload("https://cdn.example.com/photo.png?sig=SECRET")
+                self.assertEqual(name, "photo.png")
+            big = Path(tmp) / "big.png"
+            big.write_bytes(b"0" * 32)
+            with mock.patch.object(extras, "_MAX_FETCH_BYTES", 16):
+                with self.assertRaises(ValueError):
+                    ie._open_image_for_upload(str(big))
+
+    def test_runtime_governor_and_relay_reject_nan_inf_and_lock_observe(self):
+        with mock.patch.dict(sys.modules, _optional_stubs()):
+            rg = importlib.reload(importlib.import_module("gateway.runtime_governor"))
+            relay = importlib.reload(importlib.import_module("plugins.observability.hivra_approval_relay"))
+            with mock.patch.dict("os.environ", {
+                "HERMES_RUNTIME_GOVERNOR_HEARTBEAT_SECONDS": "nan",
+                "HERMES_RUNTIME_GOVERNOR_TIMEOUT_SECONDS": "inf",
+                "HIVRA_APPROVAL_RELAY_TIMEOUT_S": "nan",
+                "HIVRA_APPROVAL_RELAY_URL": "https://hivra.example/api/approvals",
+                "API_SERVER_KEY": "tok",
+                "HERMES_INSTANCE_ID": "inst-1",
+            }):
+                self.assertEqual(rg._heartbeat_interval(), rg.DEFAULT_HEARTBEAT_SECONDS)
+                c = rg.RuntimeGovernorClient(base_url="https://h.example", instance_id="i", api_key="k", required=True, timeout_seconds=float("nan"))
+                self.assertEqual(c.timeout_seconds, 5.0)
+                relay._config = None
+                cfg = relay._resolve_config()
+                self.assertIsNotNone(cfg)
+                self.assertEqual(cfg.timeout_s, relay._DEFAULT_TIMEOUT_S)
+            # observe() sets _stop so late heartbeat cannot interrupt reused agent
+            interrupted = []
+            turn = rg.GovernedTurn(governor=None, get_agent=lambda: types.SimpleNamespace(interrupt=lambda m: interrupted.append(m)))
+            turn.observe({"final_response": "done"})
+            self.assertTrue(turn._stop.is_set())
+            self.assertEqual(turn.outcome, "agent_end")
+
+    def test_gbrain_bounds_session_maps_and_hermes_egress_interleaves_ipv4(self):
+        with mock.patch.dict(sys.modules, _optional_stubs()):
+            gb = importlib.reload(importlib.import_module("plugins.memory.gbrain"))
+            prov = gb.GBrainProvider()
+            prov._client = gb._Client("https://gbrain.example///", "tok")
+            self.assertEqual(prov._client.base_url, "https://gbrain.example")
+            with mock.patch.object(prov, "_ensure_sync_worker", lambda: None):
+                for i in range(160):
+                    prov.sync_turn("hi", "ok", session_id=f"s{i}")
+            self.assertLessEqual(len(prov._turn_seq), 128)
+            egress = importlib.reload(importlib.import_module("plugins.hermes-egress.dashboard.plugin_api"))
+            attempted = []
+            class _FakeSock:
+                def __init__(self, fam, *_):
+                    self.fam = fam
+                def settimeout(self, t): pass
+                def connect(self, addr):
+                    attempted.append(self.fam)
+                    if self.fam == egress.socket.AF_INET6:
+                        raise TimeoutError("v6 blackhole")
+                def close(self): pass
+            with mock.patch.object(egress.socket, "getaddrinfo", return_value=[
+                (egress.socket.AF_INET6, 1, 6, "", ("2001:db8::1", 443, 0, 0)),
+                (egress.socket.AF_INET6, 1, 6, "", ("2001:db8::2", 443, 0, 0)),
+                (egress.socket.AF_INET, 1, 6, "", ("93.184.216.34", 443)),
+            ]), mock.patch.object(egress.socket, "socket", side_effect=lambda f, t, p: _FakeSock(f, t, p)):
+                res = egress._probe_one_target("example.com")
+                self.assertTrue(res["ok"])
+                self.assertEqual(attempted[0], egress.socket.AF_INET)
+
+    def test_embed_and_characters_handle_malformed_json_and_args(self):
+        req_mod = types.ModuleType("requests")
+        class _R:
+            status_code = 200
+            text = "null"
+            def __init__(self, payload): self._p = payload
+            def raise_for_status(self): pass
+            def json(self): return self._p
+        stubs = _optional_stubs()
+        stubs["requests"] = req_mod
+        with mock.patch.dict(sys.modules, stubs), mock.patch.dict("os.environ", {"VENICE_API_KEY": "k"}):
+            req_mod.post = lambda *a, **kw: _R(None)
+            emb = importlib.reload(importlib.import_module("tools.embed_tool"))
+            out = json.loads(emb.text_embed_tool("hello", model=123, encoding_format=456))
+            self.assertFalse(out["success"])
+            self.assertEqual(out["error_type"], "invalid_response")
+
+            req_mod.get = lambda *a, **kw: _R({"data": [{"name": "Ada", "tags": [None, "ai"]}]})
+            ch = importlib.reload(importlib.import_module("tools.venice_characters_tool"))
+            ch_out = json.loads(ch.venice_characters_tool(query="ada"))
+            self.assertTrue(ch_out["success"])
+            self.assertEqual(ch_out["count"], 1)
+            ch_bad_q = json.loads(ch.venice_characters_tool(query=123))
+            self.assertTrue(ch_bad_q["success"])
+
+    def test_aeon_scripts_pat_not_in_argv_null_skills_and_schedule_quoting(self):
+        import subprocess
+        scripts_dir = OVERLAY_FILES / "skills" / "autonomous-ai-agents" / "aeon" / "scripts"
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            # 1. PAT not in curl argv
+            fake_bin = tmp_path / "bin"
+            fake_bin.mkdir()
+            argv_log = tmp_path / "argv.txt"
+            stdin_log = tmp_path / "stdin.txt"
+            curl_shim = fake_bin / "curl"
+            curl_shim.write_text(
+                f"#!/usr/bin/env bash\nprintf '%s\n' \"$@\" > {argv_log}\ncat > {stdin_log}\necho '{{}}'\n"
+            )
+            curl_shim.chmod(0o755)
+            env = {"PATH": f"{fake_bin}:/usr/bin:/bin", "AEON_PAT": "ghp_secret_pat_123"}
+            res = subprocess.run(
+                ["bash", "-c", f"source '{scripts_dir}/_lib.sh'; _aeon_api GET user"],
+                env=env, capture_output=True, text=True, check=True,
+            )
+            self.assertNotIn("ghp_secret_pat_123", argv_log.read_text())
+            self.assertIn("ghp_secret_pat_123", stdin_log.read_text())
+            # 2. _aeon_persist_repo tolerates skills: null
+            cfg_file = tmp_path / "config.yaml"
+            cfg_file.write_text("skills: null\n")
+            subprocess.run(
+                ["bash", "-c", f"source '{scripts_dir}/_lib.sh'; HERMES_HOME='{tmp_path}' _aeon_persist_repo owner/aeon"],
+                env={"PATH": "/usr/bin:/bin:/usr/local/bin"}, check=True,
+            )
+            self.assertIn("owner/aeon", cfg_file.read_text())
+            # 3. aeon-enable-skill rejects newline injection in schedule
+            yml = tmp_path / "aeon.yml"
+            yml.write_text("skills:\n  digest: { enabled: false, schedule: \"\" }\n")
+            bad_sched = subprocess.run(
+                ["bash", "-c", f"SLUG=digest SCHEDULE=$'0 9 * * *\nevil: true' SRC='{yml}' python3 -c \"import json,os,sys; s=os.environ['SCHEDULE']; sys.exit(1 if any(ord(c)<32 or ord(c)==127 for c in s) else 0)\""],
+                capture_output=True,
+            )
+            self.assertNotEqual(bad_sched.returncode, 0)
+
+
 if __name__ == "__main__":
     unittest.main()

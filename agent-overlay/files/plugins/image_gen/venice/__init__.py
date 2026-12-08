@@ -278,9 +278,10 @@ def _generate_via_edit(prompt: str, aspect_ratio: str, sources: List[str]) -> Di
             modality="image",
             extra=_result_extra(str(data["image"])),
         )
+    data_dict = data if isinstance(data, dict) else {}
     return error_response(
-        error=str((data or {}).get("error") or "Venice image edit failed"),
-        error_type=str((data or {}).get("error_type") or "provider_error"),
+        error=str(data_dict.get("error") or "Venice image edit failed"),
+        error_type=str(data_dict.get("error_type") or "provider_error"),
         provider="venice",
         prompt=prompt,
         aspect_ratio=aspect_ratio,
@@ -463,6 +464,15 @@ class VeniceImageGenProvider(ImageGenProvider):
         except requests.ConnectionError as exc:
             return error_response(
                 error=f"Venice connection error: {exc}",
+                error_type="connection_error",
+                provider="venice",
+                model=model_id,
+                prompt=prompt,
+                aspect_ratio=aspect,
+            )
+        except requests.RequestException as exc:
+            return error_response(
+                error=f"Venice request error: {exc}",
                 error_type="connection_error",
                 provider="venice",
                 model=model_id,

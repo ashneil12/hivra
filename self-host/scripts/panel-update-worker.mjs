@@ -10,7 +10,7 @@ const VALID_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 function runPsql(sql) {
   return execFileSync(
     "psql",
-    ["-v", "ON_ERROR_STOP=1", "-t", "-A", "-c", sql],
+    ["-v", "ON_ERROR_STOP=1", "-q", "-t", "-A", "-c", sql],
     { encoding: "utf8", env: process.env },
   ).trim();
 }
@@ -45,9 +45,12 @@ function claim() {
     returning u.id::text || ' ' || u.target_version;
   `);
   if (!row) return;
-  const [id, version] = row.split(" ");
+  const firstLine = row.split(/\r?\n/).find((line) => line.trim().length > 0) || "";
+  const [id, version] = firstLine.trim().split(/\s+/);
   if (VALID_UUID.test(id || "") && VALID_VERSION.test(version || "")) {
     process.stdout.write(`${id} ${version}\n`);
+  } else if (VALID_UUID.test(id || "")) {
+    finish(id, "failed", "Invalid target version.");
   }
 }
 

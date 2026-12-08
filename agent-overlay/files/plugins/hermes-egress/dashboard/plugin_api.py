@@ -73,12 +73,27 @@ def _probe_one_target(target: str) -> dict:
     try:
         # getaddrinfo first so a DNS failure is classified distinctly from a
         # TCP failure - the 2026-05-02 incident was DNS-only.
-        infos = socket.getaddrinfo(target, _PROBE_PORT, proto=socket.IPPROTO_TCP)
+        raw_infos = socket.getaddrinfo(target, _PROBE_PORT, proto=socket.IPPROTO_TCP)
+        # Interleave IPv4 and IPv6 addresses so unreachable AAAA records cannot starve IPv4.
+        v4_infos = [i for i in raw_infos if i[0] == socket.AF_INET]
+        v6_infos = [i for i in raw_infos if i[0] == socket.AF_INET6]
+        other_infos = [i for i in raw_infos if i[0] not in (socket.AF_INET, socket.AF_INET6)]
+        infos = []
+        for idx in range(max(len(v4_infos), len(v6_infos))):
+            if idx < len(v4_infos):
+                infos.append(v4_infos[idx])
+            if idx < len(v6_infos):
+                infos.append(v6_infos[idx])
+        infos.extend(other_infos)
+        deadline = started + (_PER_TARGET_TIMEOUT_S * 2)
         last_exc: Exception | None = None
         for family, socktype, proto, _canon, sockaddr in infos:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
             try:
                 sock = socket.socket(family, socktype, proto)
-                sock.settimeout(_PER_TARGET_TIMEOUT_S)
+                sock.settimeout(min(_PER_TARGET_TIMEOUT_S, remaining))
                 sock.connect(sockaddr)
                 duration_ms = int((time.monotonic() - started) * 1000)
                 return {"target": target, "ok": True, "durationMs": duration_ms}

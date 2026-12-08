@@ -432,6 +432,7 @@ fn is_linux_handler_registered(app: &AppHandle) -> bool {
         return false;
     }
     let mimeapps_path = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|v| !v.is_empty())
         .map(std::path::PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config")))
         .map(|dir| dir.join("mimeapps.list"));
@@ -580,14 +581,19 @@ async fn begin_sign_in(app: AppHandle, intent: String) -> Result<(), String> {
         url
     };
     let open_app = app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let res = tauri::async_runtime::spawn_blocking(move || {
         open_app
             .opener()
             .open_url(url.as_str(), None::<&str>)
             .map_err(|_| "Couldn't open your browser.".to_string())
     })
     .await
-    .map_err(|_| "Couldn't open your browser.".to_string())?
+    .map_err(|_| "Couldn't open your browser.".to_string())
+    .and_then(|inner| inner);
+    if res.is_err() {
+        *app.state::<Shell>().pending.lock().unwrap() = None;
+    }
+    res
 }
 
 fn reopen_url(
@@ -626,6 +632,7 @@ fn cancel_sign_in(app: AppHandle) {
 #[tauri::command]
 fn use_embedded_sign_in(app: AppHandle) {
     let shell = app.state::<Shell>();
+    *shell.pending.lock().unwrap() = None;
     shell.embedded.store(true, Ordering::Release);
     if let Ok(url) = shell.connection.join("/sign-in") {
         navigate(&app, url);
@@ -915,6 +922,7 @@ fn detect_system_dark_mode() -> bool {
     {
         let gtk_theme = std::env::var("GTK_THEME").ok();
         let config_dir = std::env::var_os("XDG_CONFIG_HOME")
+            .filter(|v| !v.is_empty())
             .map(std::path::PathBuf::from)
             .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config")));
         let gtk3_ini = config_dir
@@ -1274,47 +1282,60 @@ async fn set_feature_flag(
     let canonical = host_mode::validate_feature_id(&feature)?;
     if canonical == "host-mode" {
         let manager = Arc::clone(&*host);
-        let _ = tokio::task::spawn_blocking(move || {
+        tokio::task::spawn_blocking(move || -> Result<(), String> {
             if enabled {
-                let _ = manager.enable(None, true);
+                let lid_closed = manager.status().settings.lid_closed_awake;
+                manager.enable(None, lid_closed)?;
             } else {
                 let _ = manager.disable();
             }
+            Ok(())
         })
-        .await;
+        .await
+        .map_err(|e| format!("Host Mode toggle task failed: {e}"))??;
     }
 
     let args = host_mode::build_feature_toggle_args(canonical, enabled)?;
     let cli_res = tauri::async_runtime::spawn_blocking(move || host_mode::run_hivra_cli_json(&args))
         .await
         .ok()
-        .and_then(|r| r.ok());
+        .and_then(|r| r.ok())
+        .filter(|val| val.get("ok") != Some(&serde_json::Value::Bool(false)));
 
     if let Some(res) = cli_res {
+        let status = tauri::async_runtime::spawn_blocking(host_mode::detect_cli_install_status)
+            .await
+            .map_err(|e| format!("CLI status probe failed: {e}"))?;
         return Ok(serde_json::json!({
             "ok": true,
             "feature": canonical,
             "enabled": enabled,
             "appliedVia": "cli",
             "result": res,
-            "status": host_mode::detect_cli_install_status(),
+            "status": status,
         }));
     }
 
-    let home = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(std::path::PathBuf::from)
-        .ok_or_else(|| "Could not determine user home directory".to_string())?;
-    let mut flags = host_mode::read_feature_flags_at(&home);
-    host_mode::set_feature_flag_in_struct(&mut flags, canonical, enabled)?;
-    host_mode::write_feature_flags_at(&home, &flags)?;
+    let canonical_owned = canonical.to_string();
+    let status = tauri::async_runtime::spawn_blocking(move || -> Result<host_mode::CliInstallStatus, String> {
+        let home = std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(std::path::PathBuf::from)
+            .ok_or_else(|| "Could not determine user home directory".to_string())?;
+        let mut flags = host_mode::read_feature_flags_at(&home);
+        host_mode::set_feature_flag_in_struct(&mut flags, &canonical_owned, enabled)?;
+        host_mode::write_feature_flags_at(&home, &flags)?;
+        Ok(host_mode::detect_cli_install_status())
+    })
+    .await
+    .map_err(|e| format!("Feature flag update task failed: {e}"))??;
 
     Ok(serde_json::json!({
         "ok": true,
         "feature": canonical,
         "enabled": enabled,
         "appliedVia": "local-config",
-        "status": host_mode::detect_cli_install_status(),
+        "status": status,
     }))
 }
 
@@ -1516,11 +1537,6 @@ pub fn run() {
                     handle_link(&links, &url);
                 }
             });
-            if let Ok(Some(initial_urls)) = handle.deep_link().get_current() {
-                for url in initial_urls {
-                    handle_link(&handle, &url);
-                }
-            }
             // Create the window immediately, and run OS protocol registration +
             // the browser sign-in capability probe in parallel so first paint is
             // never blocked on xdg-mime or a network round-trip.
@@ -1539,13 +1555,14 @@ pub fn run() {
                 {
                     probe_handle.state::<Shell>().set_cached_supported(cached);
                 }
+                let probe_state = run_probe(probe_handle.clone()).await;
                 let on_host_mode = probe_handle
                     .get_webview_window("main")
                     .and_then(|w| w.url().ok())
                     .map(|u| u.path().ends_with("host-mode.html"))
                     .unwrap_or(false);
-                if !on_host_mode
-                    && run_probe(probe_handle.clone()).await == ProbeState::Unreachable
+                if probe_state == ProbeState::Unreachable
+                    && !on_host_mode
                     && !probe_handle.state::<Shell>().has_loaded_remote.load(Ordering::Acquire)
                 {
                     navigate(&probe_handle, local_page("index.html?offline=1"));

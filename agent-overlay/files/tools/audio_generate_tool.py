@@ -16,6 +16,7 @@ Authentication: ``VENICE_API_KEY``. Base URL is overridable via
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import json
 import logging
 import os
@@ -149,6 +150,7 @@ async def _queue_and_poll(
 
         elapsed = 0.0
         last_status = "QUEUED"
+        transient_errors = 0
         while elapsed < poll_timeout:
             await asyncio.sleep(poll_interval)
             elapsed += poll_interval
@@ -163,11 +165,9 @@ async def _queue_and_poll(
                 timeout=60,
             )
             content_type = (poll.headers.get("content-type") or "").split(";")[0].strip().lower()
-            # Completed: Venice streams the rendered audio back as binary.
             if poll.status_code == 200 and content_type.startswith("audio/"):
                 ext = _AUDIO_EXT_BY_CT.get(content_type, "mp3")
                 return queue_id, poll.content, ext
-            # Otherwise expect a JSON status envelope (still processing / error).
             try:
                 raw_body = poll.json()
                 body = raw_body if isinstance(raw_body, dict) else {}
@@ -179,12 +179,15 @@ async def _queue_and_poll(
                     f"Venice audio generation ended with status {last_status}: "
                     f"{body.get('error') or body.get('message')}"
                 )
-            # A 4xx that is NOT a transient "still queued/processing" state is fatal.
-            if poll.status_code >= 400 and last_status not in {"PROCESSING", "QUEUED", "PENDING", ""}:
+            if poll.status_code >= 400 and last_status not in {"PROCESSING", "QUEUED", "PENDING"}:
+                if poll.status_code in {429, 500, 502, 503, 504} and transient_errors < 2:
+                    transient_errors += 1
+                    continue
                 raise RuntimeError(
                     f"Venice audio retrieve failed ({poll.status_code}): "
                     f"{body.get('error') or poll.text[:200]}"
                 )
+            transient_errors = 0
 
         raise TimeoutError(
             f"Timed out waiting for Venice audio after {poll_timeout}s (last status: {last_status})"
@@ -216,8 +219,13 @@ def audio_generate_tool(
             {"success": False, "error": "prompt is required", "error_type": "missing_prompt"}
         )
 
-    chosen_model = (model or _read_configured_audio_model() or DEFAULT_AUDIO_MODEL).strip() or DEFAULT_AUDIO_MODEL
-    duration = duration_seconds if isinstance(duration_seconds, int) else DEFAULT_DURATION_SECONDS
+    model_arg = model.strip() if isinstance(model, str) else ""
+    chosen_model = (model_arg or _read_configured_audio_model() or DEFAULT_AUDIO_MODEL).strip() or DEFAULT_AUDIO_MODEL
+    duration = (
+        duration_seconds
+        if isinstance(duration_seconds, int) and not isinstance(duration_seconds, bool)
+        else DEFAULT_DURATION_SECONDS
+    )
     duration = max(1, min(300, duration))
 
     payload: Dict[str, Any] = {
@@ -234,20 +242,28 @@ def audio_generate_tool(
     if isinstance(language_code, str) and language_code.strip():
         payload["language_code"] = language_code.strip()
 
-    try:
-        loop = asyncio.new_event_loop()
-        try:
-            queue_id, audio_bytes, audio_ext = loop.run_until_complete(
-                _queue_and_poll(
-                    api_key=api_key,
-                    base_url=base_url,
-                    payload=payload,
-                    poll_timeout=DEFAULT_POLL_TIMEOUT_SECONDS,
-                    poll_interval=DEFAULT_POLL_INTERVAL_SECONDS,
-                )
+    def _run_poll() -> Tuple[str, bytes, str]:
+        return asyncio.run(
+            _queue_and_poll(
+                api_key=api_key,
+                base_url=base_url,
+                payload=payload,
+                poll_timeout=DEFAULT_POLL_TIMEOUT_SECONDS,
+                poll_interval=DEFAULT_POLL_INTERVAL_SECONDS,
             )
-        finally:
-            loop.close()
+        )
+
+    try:
+        try:
+            asyncio.get_running_loop()
+            in_running_loop = True
+        except RuntimeError:
+            in_running_loop = False
+        if in_running_loop:
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                queue_id, audio_bytes, audio_ext = pool.submit(_run_poll).result()
+        else:
+            queue_id, audio_bytes, audio_ext = _run_poll()
     except TimeoutError as exc:
         return json.dumps({"success": False, "error": str(exc), "error_type": "timeout"})
     except RuntimeError as exc:
@@ -339,7 +355,7 @@ registry.register(
     name="audio_generate",
     toolset="video_gen",
     schema=AUDIO_GENERATE_SCHEMA,
-    handler=lambda args, **kw: audio_generate_tool(**args),
+    handler=lambda args, **kw: audio_generate_tool(**(args or {})),
     check_fn=check_audio_generate_requirements,
     requires_env=["VENICE_API_KEY"],
     is_async=False,

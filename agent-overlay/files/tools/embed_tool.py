@@ -85,8 +85,8 @@ def text_embed_tool(
                     {"success": False, "error": "all input entries must be strings", "error_type": "bad_input"}
                 )
 
-    chosen_model = (model or DEFAULT_EMBED_MODEL).strip() or DEFAULT_EMBED_MODEL
-    enc = (encoding_format or "float").strip().lower()
+    chosen_model = (model.strip() if isinstance(model, str) else "") or DEFAULT_EMBED_MODEL
+    enc = (encoding_format.strip().lower() if isinstance(encoding_format, str) else "") or "float"
     if enc not in {"float", "base64"}:
         enc = "float"
 
@@ -95,7 +95,7 @@ def text_embed_tool(
         "input": input,
         "encoding_format": enc,
     }
-    if isinstance(dimensions, int) and dimensions > 0:
+    if isinstance(dimensions, int) and not isinstance(dimensions, bool) and dimensions > 0:
         payload["dimensions"] = dimensions
 
     try:
@@ -136,9 +136,15 @@ def text_embed_tool(
             {"success": False, "error": f"Invalid JSON: {exc}", "error_type": "invalid_response"}
         )
 
-    data = result.get("data") or []
+    if not isinstance(result, dict):
+        return json.dumps(
+            {"success": False, "error": "Invalid embeddings response shape", "error_type": "invalid_response"}
+        )
+    raw_data = result.get("data")
+    data = raw_data if isinstance(raw_data, list) else []
     vectors = [entry.get("embedding") for entry in data if isinstance(entry, dict)]
-    usage = result.get("usage") or {}
+    raw_usage = result.get("usage")
+    usage = raw_usage if isinstance(raw_usage, dict) else {}
 
     return json.dumps(
         {

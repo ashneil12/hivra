@@ -72,10 +72,15 @@ public struct HivraComputerAgent: Codable, Sendable, Identifiable, Hashable {
         ip = container.decodeString(forKeys: ["ip"])
         provisionedAt = container.decodeString(forKeys: ["provisioned_at", "provisionedAt"])
         chatURL = container.decodeString(forKeys: ["chat_url", "chatUrl"])
-        manageCapabilities = try? container.decodeIfPresent(
-            HivraManageCapabilities.self,
-            forKey: DynamicCodingKey("manageCapabilities")
-        )
+        manageCapabilities =
+            (try? container.decodeIfPresent(
+                HivraManageCapabilities.self,
+                forKey: DynamicCodingKey("manage")
+            )) ??
+            (try? container.decodeIfPresent(
+                HivraManageCapabilities.self,
+                forKey: DynamicCodingKey("manageCapabilities")
+            ))
     }
 
     public var runtimeDisplayName: String {

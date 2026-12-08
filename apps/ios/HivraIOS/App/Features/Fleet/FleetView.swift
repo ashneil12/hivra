@@ -151,9 +151,11 @@ struct FleetView: View {
             .background(HivraTheme.background(for: scheme).ignoresSafeArea())
             .navigationDestination(item: $selectedAgent) { agent in
                 HivraAgentDetailView(agent: agent)
+                    .id(agent.id)
             }
             .navigationDestination(item: $selectedInstance) { instance in
                 HermesInstanceDetailView(instance: instance)
+                    .id(instance.id)
             }
             .sheet(isPresented: $showPowerLaunch) {
                 PowerLaunchView { created in

@@ -28,8 +28,8 @@ On public installs, the container prints a one-time **Terminal Setup Code** (`se
 ```bash
 hivra-panel status              # container health & current image
 hivra-panel logs                # tail control-plane logs
-hivra-panel backup [file.sql.gz]# compressed Postgres backup
-hivra-panel restore <file>      # restore Postgres backup
+hivra-panel backup [--quiet]    # back up Postgres, /data, and .env
+hivra-panel restore <stamp|dir> # restore a backup snapshot
 hivra-panel upgrade [tag]       # pull & roll forward with healthcheck + auto-rollback
 hivra-panel rollback            # revert to previous image
 hivra-panel domain <fqdn>       # update Caddy domain
