@@ -255,7 +255,7 @@ export async function GET(req: NextRequest) {
       const { data: doneRows, error: doneErr } = await (hasRange ? q.range(offset, offset + PAGE - 1) : q);
       if (doneErr) {
         log.warn("Failed to read recent usage snapshots; continuing without full skip set", {
-          source: LOG_SOURCE,
+          source: "harvest-agent-usage",
           errorMessage: doneErr.message,
         });
         break;

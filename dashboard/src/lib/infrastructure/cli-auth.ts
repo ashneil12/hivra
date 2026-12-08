@@ -165,9 +165,7 @@ export function resolvePublicHubOrigin(request: NextRequest): string {
     !trustForwarded
       ? hostHeader
       : forwardedHost || hostHeader;
-  const forwardedProto = trustForwarded
-    ? request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim()
-    : undefined;
+  const forwardedProto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
   const proto = forwardedProto || request.nextUrl.protocol.replace(/:$/, "");
   if (host && /^[A-Za-z0-9.:[\]-]+$/.test(host) && (proto === "http" || proto === "https")) {
     try {

@@ -173,9 +173,9 @@ export async function reconcileSubscriptionGrace(
             if (live) {
               await StripeWebhookService.handleSubscriptionChange(live);
               entry.liveStripeStatus = live.status;
-              entry.action = "synced_active";
+              entry.action = "skipped_active";
               entry.detail = `rebound to live sub ${live.id}`;
-              result.syncedActive += 1;
+              result.skippedActive += 1;
               result.entries.push(entry);
               continue;
             }

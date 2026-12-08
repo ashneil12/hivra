@@ -198,6 +198,7 @@ export async function execLiteHomeComputer(input: {
   cwd?: unknown;
   ownerApproved?: unknown;
   approvalId?: unknown;
+  approvalId?: unknown;
   timeoutSeconds?: number;
 }): Promise<LiteComputeExecResult> {
   if (!isLocalBridgeEnabled()) {
@@ -311,6 +312,7 @@ export async function execLiteCodingAgent(input: {
   prompt: unknown;
   workdir?: unknown;
   ownerApproved?: unknown;
+  approvalId?: unknown;
 }): Promise<LiteComputeExecResult> {
   const invocation = buildCodingAgentInvocation({
     cli: input.cli,
