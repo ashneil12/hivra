@@ -1018,12 +1018,13 @@ docker exec ${containerName}-browser sh -c "rm -rf /workspace/profiles/${safeNam
   }
 
   static async allocatePort(instanceId: string): Promise<number> {
-     const { data: profiles } = await supabaseAdmin!
+     if (!supabaseAdmin) throw new Error("Database not configured");
+     const { data: profiles, error: profilesError } = await supabaseAdmin
         .from("profiles")
         .select("gateway_port")
         .eq("instance_id", instanceId)
         .order("gateway_port", { ascending: true });
-
+     if (profilesError) throw new Error("Failed to load allocated profile ports");
      const usedPorts = new Set(
        (profiles || [])
          .map((profile) => profile.gateway_port)
@@ -1040,13 +1041,14 @@ docker exec ${containerName}-browser sh -c "rm -rf /workspace/profiles/${safeNam
     const { ip, guestTarget } = await this.getGuestSshForInstance(instanceId, userId);
     const containerName = this.buildContainerName(instanceId);
 
-    const { data: instance } = await supabaseAdmin!
+    if (!supabaseAdmin) throw new Error("Database not configured");
+    const { data: instance, error: instError } = await supabaseAdmin
        .from("hermes_instances")
        .select("subdomain, gateway_url, config, backend")
        .eq("id", instanceId)
        .eq("user_id", userId)
        .single();
-
+    if (instError && instError.code !== "PGRST116") throw new Error("Failed to load instance for routing");
     if (!instance) throw new Error("Instance not found");
 
     const backend = typeof instance.backend === "string" ? instance.backend : null;
@@ -1061,12 +1063,12 @@ docker exec ${containerName}-browser sh -c "rm -rf /workspace/profiles/${safeNam
       return;
     }
 
-    const { data: profiles } = await supabaseAdmin!
+    const { data: profiles, error: routeProfilesErr } = await supabaseAdmin
        .from("profiles")
        .select("name, gateway_port")
        .eq("instance_id", instanceId)
        .not("gateway_port", "is", null);
-
+    if (routeProfilesErr) throw new Error("Failed to load profile routes");
     const profileRoutes = (profiles || []).map(p => ({ name: p.name, port: p.gateway_port! }));
 
     const a2aSettings = (instance.config as Record<string, unknown>)?.a2a as A2ASettings | undefined;

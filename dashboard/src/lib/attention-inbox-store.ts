@@ -58,6 +58,7 @@ export function publishBlockAttention(
   ) {
     return;
   }
+  if (items.size >= 500 && !items.has(key)) { const oldest = items.keys().next().value; if (oldest !== undefined) items.delete(oldest); }
   items.set(key, { key, instanceId, tabId, tabTitle, summary });
   emit();
 }

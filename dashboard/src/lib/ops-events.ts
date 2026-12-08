@@ -483,7 +483,7 @@ export async function reportOpsEvent(input: OpsEventInput): Promise<OpsEventRepo
       return { id: existing.id, fingerprint };
     }
 
-    const { data } = await supabaseAdmin
+    const { data, error: insertError } = await supabaseAdmin
       .from('ops_events')
       .insert({
         ...payload,
@@ -493,6 +493,7 @@ export async function reportOpsEvent(input: OpsEventInput): Promise<OpsEventRepo
       })
       .select('id')
       .single();
+    if (insertError) return null;
 
     // The verdict this insert was recorded against may have moved under the
     // commit — the window a pure insert cannot guard: a healthy verdict can

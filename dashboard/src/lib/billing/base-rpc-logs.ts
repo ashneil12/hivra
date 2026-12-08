@@ -71,9 +71,14 @@ function noteDiscoveredLogRangeCap(endpoint: string | undefined, blocks: number)
   // Within the window the cap only shrinks (a provider that once refused
   // 500-block ranges is assumed to keep refusing them); past it, the new
   // confirmation replaces the stale value.
+  const nowMs = Date.now();
+  if (discoveredLogRangeCaps.size >= 256 && !discoveredLogRangeCaps.has(key)) {
+    for (const [k, v] of discoveredLogRangeCaps) { if (nowMs - v.confirmedAtMs >= DISCOVERED_LOG_RANGE_CAP_TTL_MS) discoveredLogRangeCaps.delete(k); }
+    while (discoveredLogRangeCaps.size >= 256) { const oldest = discoveredLogRangeCaps.keys().next().value; if (oldest === undefined) break; discoveredLogRangeCaps.delete(oldest); }
+  }
   discoveredLogRangeCaps.set(key, {
     blocks: stillFresh ? Math.min(existing.blocks, blocks) : blocks,
-    confirmedAtMs: Date.now(),
+    confirmedAtMs: nowMs,
   });
 }
 

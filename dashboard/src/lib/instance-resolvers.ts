@@ -19,12 +19,15 @@ export async function resolveInstanceIpv4(instance: HermesInstanceRow): Promise<
     return instance.ipv4_address;
   }
 
-  if (instance.host_id) {
-    const { data: host } = await supabaseAdmin!
+  if (instance.host_id && supabaseAdmin) {
+    const { data: host, error: hostError } = await supabaseAdmin
       .from("hermes_hosts")
       .select("hetzner_server_id, ipv4_address")
       .eq("id", instance.host_id)
       .single<Pick<HermesHostRow, "hetzner_server_id" | "ipv4_address">>();
+    if (hostError && hostError.code !== "PGRST116") {
+      throw new Error("Failed to resolve host IPv4 address");
+    }
 
     if (isIpv4Literal(host?.ipv4_address)) {
       return host.ipv4_address;
@@ -33,7 +36,7 @@ export async function resolveInstanceIpv4(instance: HermesInstanceRow): Promise<
     if (host?.hetzner_server_id) {
       const hs = await getHetznerInstanceStatus(host.hetzner_server_id);
       if (hs.ipv4) {
-        await supabaseAdmin!.from("hermes_hosts").update({ ipv4_address: hs.ipv4 }).eq("id", instance.host_id);
+        await supabaseAdmin.from("hermes_hosts").update({ ipv4_address: hs.ipv4 }).eq("id", instance.host_id);
         return hs.ipv4;
       }
     }
@@ -43,7 +46,9 @@ export async function resolveInstanceIpv4(instance: HermesInstanceRow): Promise<
   if (liveHetznerServerId) {
     const hs = await getHetznerInstanceStatus(liveHetznerServerId);
     if (hs.ipv4) {
-      await supabaseAdmin!.from("hermes_instances").update({ ipv4_address: hs.ipv4 }).eq("id", instance.id);
+      if (supabaseAdmin) {
+        await supabaseAdmin.from("hermes_instances").update({ ipv4_address: hs.ipv4 }).eq("id", instance.id);
+      }
       return hs.ipv4;
     }
   }

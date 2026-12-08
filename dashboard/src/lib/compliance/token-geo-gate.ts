@@ -125,6 +125,7 @@ export async function readLatestSessionCountry(userId: string): Promise<string |
   try {
     const response = await fetch(`${CLERK_API}/sessions?user_id=${encodeURIComponent(userId)}&limit=1`, {
       headers: { Authorization: `Bearer ${key}` },
+      redirect: "error",
       signal: AbortSignal.timeout(CLERK_TIMEOUT_MS),
     });
     if (!response.ok) {
@@ -170,6 +171,7 @@ export async function readVerifiedPrimaryEmail(userId: string): Promise<string |
   try {
     const response = await fetch(`${CLERK_API}/users/${encodeURIComponent(userId)}`, {
       headers: { Authorization: `Bearer ${key}` },
+      redirect: "error",
       signal: AbortSignal.timeout(CLERK_TIMEOUT_MS),
     });
     if (!response.ok) {

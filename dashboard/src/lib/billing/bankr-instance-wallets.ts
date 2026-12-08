@@ -1706,7 +1706,7 @@ export async function readInstanceBankrWalletBalances(params: {
     ...tokenBalances,
   ];
 
-  tokenBalanceCache.set(normalizedAddress, {
+  if (tokenBalanceCache.size >= 1024 && !tokenBalanceCache.has(normalizedAddress)) { const oldest = tokenBalanceCache.keys().next().value; if (oldest !== undefined) tokenBalanceCache.delete(oldest); } tokenBalanceCache.set(normalizedAddress, {
     value: balances,
     expiresAt: Date.now() + BALANCE_CACHE_TTL_MS,
   });

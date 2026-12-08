@@ -26,8 +26,15 @@ export function asNumber(value: unknown): number {
 
 export function asBigInt(value: string | number | bigint | null | undefined): bigint {
   if (typeof value === "bigint") return value;
-  if (typeof value === "number") return BigInt(Math.trunc(value));
-  return BigInt(value || "0");
+  if (typeof value === "number") return Number.isFinite(value) ? BigInt(Math.trunc(value)) : 0n;
+  if (typeof value !== "string") return 0n;
+  const trimmed = value.trim();
+  if (!trimmed || !/^-?\d+$/.test(trimmed)) return 0n;
+  try {
+    return BigInt(trimmed);
+  } catch {
+    return 0n;
+  }
 }
 
 export function isUniqueViolation(error: { code?: string; message?: string } | null | undefined): boolean {
