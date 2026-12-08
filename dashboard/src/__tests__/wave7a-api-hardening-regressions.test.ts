@@ -68,7 +68,7 @@ describe("Wave 7A API & MCP security regressions", () => {
         method: "tools/list",
       }));
       const res = await handleHubMcpPayload(oversized, {
-        user: { userId: "user_1", tokenId: "tok_1", scopes: ["hosts:read"], label: "test" },
+        user: { userId: "user_1", authMethod: "cli_token", tokenId: "tok_1", scopes: ["hosts:read"] },
         executeTool: async () => ({}),
       });
       expect(res).toMatchObject({
