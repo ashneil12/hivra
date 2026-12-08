@@ -72,12 +72,12 @@ function isVisibility(v: unknown): v is TemplateVisibility {
 // when a name has no usable characters.
 function slugifyBase(name: string | null | undefined, type: string): string {
   const raw = (name && name.trim()) || type || "agent";
-  const slug = raw
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 48);
-  return slug || "agent";
+  const dashed = raw.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+  let start = 0;
+  let end = dashed.length;
+  while (start < end && dashed.charCodeAt(start) === 45) start += 1;
+  while (end > start && dashed.charCodeAt(end - 1) === 45) end -= 1;
+  return dashed.slice(start, end).slice(0, 48) || "agent";
 }
 
 // A short random suffix used both for slug uniqueness and as the human-opaque

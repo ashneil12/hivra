@@ -240,10 +240,13 @@ export async function buildAgentExport(agent: ExportableAgent): Promise<AgentExp
 
 /** A filesystem-safe download filename for an agent export. */
 export function exportFileName(agent: { name?: string | null; id: string }): string {
-  const base = (agent.name || agent.id || "agent")
+  const dashed = (agent.name || agent.id || "agent")
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 60);
+    .replace(/[^a-z0-9]+/g, "-");
+  let start = 0;
+  let end = dashed.length;
+  while (start < end && dashed.charCodeAt(start) === 45) start += 1;
+  while (end > start && dashed.charCodeAt(end - 1) === 45) end -= 1;
+  const base = dashed.slice(start, end).slice(0, 60);
   return `${base || "agent"}-export.json`;
 }

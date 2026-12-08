@@ -73,7 +73,18 @@ export async function reconcileDoorbellArms(
     .slice(0, DOORBELL_RECONCILE_HOSTS_PER_RUN);
   for (const [hostId, entries] of due) {
     if (deps.timeLeft() < HOST_CALL_MS) break;
-    asked.set(hostId, deps.now());
+    const askedNow = deps.now();
+    if (asked.size >= 256) {
+      for (const [k, ts] of asked) {
+        if (askedNow - ts >= DOORBELL_RECONCILE_INTERVAL_MS * 4) asked.delete(k);
+      }
+      while (asked.size >= 256) {
+        const oldest = asked.keys().next().value;
+        if (oldest === undefined) break;
+        asked.delete(oldest);
+      }
+    }
+    asked.set(hostId, askedNow);
     let stdout: string;
     try {
       const run = await (deps.runOnHost ?? runOnHostDefault)(hostId, buildDoorbellArmsScript(hostId));

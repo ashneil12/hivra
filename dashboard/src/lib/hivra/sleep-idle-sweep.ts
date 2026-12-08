@@ -147,9 +147,9 @@ const CHEAP_SKIPS = new Set([
 const cooldowns = new Map<string, number>();
 const leaseCooldowns = new Map<string, number>();
 const driftCooldowns = new Map<string, number>();
-/** A kill-switch wake is not started again for the same agent inside this (best effort, per server instance). */
 const INGRESS_KILL_WAKE_COOLDOWN_MS = 5 * 60_000;
 const ingressCooldowns = new Map<string, number>();
+const setBoundedCooldown = (m: Map<string, number>, k: string, until: number, nowMs: number) => { if (m.size >= 1024) { for (const [ek, ev] of m) if (ev <= nowMs) m.delete(ek); while (m.size >= 1024) { const o = m.keys().next().value; if (o === undefined) break; m.delete(o); } } m.set(k, until); };
 /** Test support: forgets which agents were found busy. */
 export function resetSleepSweepCooldowns(): void {
   cooldowns.clear();
@@ -425,7 +425,7 @@ async function recoverStaleLeases(ctx: Context): Promise<void> {
       fail(ctx, "stale sleep lease recovery failed", error, "sleep_sweep_lease_failed");
     }
     // One that was left (unit still running, host unreadable) steps aside so the next ones get their turn.
-    if (summary.leases.left > leftBefore) leaseCooldowns.set(String(row.operation_id), ctx.now() + LEASE_LEFT_COOLDOWN_MS);
+    if (summary.leases.left > leftBefore) setBoundedCooldown(leaseCooldowns, String(row.operation_id), ctx.now() + LEASE_LEFT_COOLDOWN_MS, ctx.now());
   });
 }
 
@@ -495,7 +495,7 @@ async function reconcileDrift(ctx: Context): Promise<void> {
   await pool(rows, DRIFT_CONCURRENCY, async (row) => {
     if (remaining(ctx) < 8_000) return;
     const id = String(row.id);
-    driftCooldowns.set(id, ctx.now() + DRIFT_COOLDOWN_MS);
+    setBoundedCooldown(driftCooldowns, id, ctx.now() + DRIFT_COOLDOWN_MS, ctx.now());
     summary.drift.checked += 1;
     try {
       const done = await untilDeadline(
@@ -638,7 +638,7 @@ async function runHostIngress(ctx: Context): Promise<void> {
 
   const dueKillWakes = killWakes.filter((id) => (ingressCooldowns.get(id) ?? 0) <= ctx.now());
   for (const id of dueKillWakes.slice(0, INGRESS_KILL_WAKES_PER_RUN)) {
-    ingressCooldowns.set(id, ctx.now() + INGRESS_KILL_WAKE_COOLDOWN_MS);
+    setBoundedCooldown(ingressCooldowns, id, ctx.now() + INGRESS_KILL_WAKE_COOLDOWN_MS, ctx.now());
     counts.killSwitchWakes += 1;
     log.warn("a host-served agent was asleep while host ingress may not act on it; waking it", {
       source: LOG_SOURCE,
@@ -1063,7 +1063,7 @@ async function runHostWork(
       // either, or the same agents at the head of the oldest-first list would take every slot.
       if (outcome.outcome === "not_idle" || outcome.outcome === "aborted"
         || (tier === "hibernate" && outcome.outcome === "ineligible")) {
-        cooldowns.set(cooldownKey, ctx.now() + NOT_IDLE_COOLDOWN_MS);
+        setBoundedCooldown(cooldowns, cooldownKey, ctx.now() + NOT_IDLE_COOLDOWN_MS, ctx.now());
       }
       if (outcome.outcome === "failed") {
         log.warn("sweep sleep failed", {

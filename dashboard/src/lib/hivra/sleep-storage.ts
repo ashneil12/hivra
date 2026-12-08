@@ -112,6 +112,13 @@ interface JobRow {
 }
 
 const unstoreRetryAt = new Map<string, number>();
+function setUnstoreRetryAt(agentId: string, untilMs: number, nowMs: number): void {
+  if (unstoreRetryAt.size >= 512) {
+    for (const [k, exp] of unstoreRetryAt) { if (exp <= nowMs) unstoreRetryAt.delete(k); }
+    while (unstoreRetryAt.size >= 512) { const o = unstoreRetryAt.keys().next().value; if (o === undefined) break; unstoreRetryAt.delete(o); }
+  }
+  unstoreRetryAt.set(agentId, untilMs);
+}
 export function resetSleepStorageState(): void {
   unstoreRetryAt.clear();
 }
@@ -289,7 +296,7 @@ export async function runSleepStorage(input: SleepStorageInput): Promise<SleepSt
           }
         } else {
           counts.unstoreFailed += 1;
-          unstoreRetryAt.set(agentId, now() + UNSTORE_RETRY_MS);
+          setUnstoreRetryAt(agentId, now() + UNSTORE_RETRY_MS, now());
           // Someone is waiting for this agent: always an error.
           problem("bringing an agent back from storage failed", new Error(job?.reason ?? "job_missing"),
             `sleep_storage_unstore_${job?.reason ?? "job_missing"}`, agentId);
@@ -403,7 +410,7 @@ export async function runSleepStorage(input: SleepStorageInput): Promise<SleepSt
       .maybeSingle();
     const disks = (source?.disks ?? []) as BackupDisk[];
     if (error || !source || disks.length === 0) {
-      unstoreRetryAt.set(agentId, now() + UNSTORE_RETRY_MS);
+      setUnstoreRetryAt(agentId, now() + UNSTORE_RETRY_MS, now());
       problem("a stored agent has no copy on record to bring back", error ?? new Error("store_job_missing"),
         "sleep_storage_unstore_source_missing", agentId);
       counts.unstoreFailed += 1;
@@ -415,7 +422,7 @@ export async function runSleepStorage(input: SleepStorageInput): Promise<SleepSt
       busyHosts.add(host);
     } else {
       counts.refused += 1;
-      unstoreRetryAt.set(agentId, now() + 60_000);
+      setUnstoreRetryAt(agentId, now() + 60_000, now());
     }
   }
 

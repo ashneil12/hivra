@@ -47,9 +47,15 @@ async function parse(response: Response): Promise<ComputerContractStatus> {
   return parsed.data;
 }
 
+function contractSignal(signal?: AbortSignal): AbortSignal | undefined {
+  if (typeof AbortSignal === "undefined" || typeof AbortSignal.timeout !== "function") return signal;
+  const timeout = AbortSignal.timeout(20_000);
+  return signal && typeof AbortSignal.any === "function" ? AbortSignal.any([signal, timeout]) : (signal ?? timeout);
+}
+
 export async function fetchComputerContract(agentId: string, signal?: AbortSignal): Promise<ComputerContractStatus> {
   return parse(await fetch(`/api/hivra/agents/${encodeURIComponent(agentId)}/computer-contract`, {
-    cache: "no-store", credentials: "same-origin", signal,
+    cache: "no-store", credentials: "same-origin", signal: contractSignal(signal),
   }));
 }
 
@@ -57,5 +63,6 @@ export async function runComputerContractAction(agentId: string, action: Compute
   return parse(await fetch(`/api/hivra/agents/${encodeURIComponent(agentId)}/computer-contract`, {
     method: "POST", cache: "no-store", credentials: "same-origin",
     headers: { "content-type": "application/json" }, body: JSON.stringify({ action }),
+    signal: contractSignal(),
   }));
 }

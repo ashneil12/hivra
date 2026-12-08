@@ -79,8 +79,10 @@ function destinationPlan(pilot: PortableKvmPilot, agent: Record<string, unknown>
   PortableKvmDestinationPrepareInput {
   const { storage, profile } = pilotProfile(pilot, agent, lease.destination, cpuUnits);
   if (!lease.checkpoint_sha256) throw new Error("Portable KVM checkpoint authority is missing");
+  const expiresDate = new Date(lease.expires_at);
+  if (!Number.isFinite(expiresDate.getTime())) throw new Error("Portable KVM handoff lease expiry is invalid");
   return { ...lease.destination, ...storage, profile, disk, agentId: lease.agent_id, operationId: lease.operation_id,
-    generation: lease.generation, checkpointSha256: lease.checkpoint_sha256, expiresAt: new Date(lease.expires_at).toISOString() };
+    generation: lease.generation, checkpointSha256: lease.checkpoint_sha256, expiresAt: expiresDate.toISOString() };
 }
 
 async function readReservation(plan: PortableKvmDestinationPrepareInput, env: Record<string, string | undefined>) {

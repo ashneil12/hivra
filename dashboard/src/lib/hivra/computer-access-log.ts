@@ -172,9 +172,13 @@ export interface AccessBucket {
 export function bucketAccessEvents(host: string, events: AccessEvent[], candidates: AgentCandidate[], env: EnvLike = process.env): AccessBucket[] {
   const buckets = new Map<string, AccessBucket>();
   for (const e of events) {
-    const hour = new Date(Math.floor(e.at / 3600) * 3600 * 1000).toISOString();
+    if (!Number.isFinite(e.at)) continue;
+    const atDate = new Date(e.at * 1000);
+    const hourDate = new Date(Math.floor(e.at / 3600) * 3600 * 1000);
+    if (!Number.isFinite(atDate.getTime()) || !Number.isFinite(hourDate.getTime())) continue;
+    const hour = hourDate.toISOString();
     const key = [e.vmid, hour, e.actorClass, e.actorLabel, e.channel].join("|");
-    const iso = new Date(e.at * 1000).toISOString();
+    const iso = atDate.toISOString();
     let b = buckets.get(key);
     if (!b) {
       const agent = agentAt(candidates, host, e.vmid, e.at, env);

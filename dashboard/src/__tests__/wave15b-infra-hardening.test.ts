@@ -30,7 +30,7 @@ describe("wave15b infra, remote-computers & hetzner hardening regressions", () =
         operationId: "22222222-2222-4222-8222-222222222222",
         vmid: 101,
         ownerUid: 1000,
-        guestPrivateIpv4: "10.0.0.10",
+        guestPrivateIpv4: "198.51.100.10",
         waylandDisplay: "wayland-1",
       },
       ownerId: "user_1",
@@ -86,7 +86,7 @@ describe("wave15b infra, remote-computers & hetzner hardening regressions", () =
       .mockResolvedValueOnce({
         ok: true,
         status: 200,
-        text: async () => JSON.stringify({ data: [{ vmid: 105, node: "pve1", type: "qemu" }] }),
+        text: async () => JSON.stringify({ data: [{ vmid: 105, node: "node-alpha", type: "qemu" }] }),
       } as unknown as Response)
       .mockResolvedValueOnce({
         ok: true,
@@ -101,7 +101,7 @@ describe("wave15b infra, remote-computers & hetzner hardening regressions", () =
       .mockResolvedValueOnce({
         ok: true,
         status: 200,
-        text: async () => JSON.stringify({ data: [{ vmid: 105, node: "pve1", type: "qemu" }] }),
+        text: async () => JSON.stringify({ data: [{ vmid: 105, node: "node-alpha", type: "qemu" }] }),
       } as unknown as Response)
       .mockResolvedValueOnce({
         ok: true,

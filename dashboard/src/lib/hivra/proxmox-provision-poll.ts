@@ -600,7 +600,7 @@ fi` : ""}`;
                 deploymentMode:
                   typeof current.deployment_mode === "string" ? current.deployment_mode : null,
                 operationId: provisionOperationId,
-                vmid: Number.isInteger(Number(current.vmid)) ? Number(current.vmid) : null,
+                vmid: Number.isSafeInteger(Number(current.vmid)) && Number(current.vmid) > 0 ? Number(current.vmid) : null,
                 evidence: current.type === "linux-desktop" && !headlessComputer
                   ? "remote_desktop_capability_receipt"
                   : "host_ready_result",

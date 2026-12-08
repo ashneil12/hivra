@@ -30,7 +30,11 @@ async function guestTarget(userId: string, agent: AgentRow) {
   if (!context.infrastructureBindingTagEnforced || !context.paths.vmSshKeyPath) {
     throw new FolderRecoveryError("The exact computer SSH identity is unavailable.", 409);
   }
-  return { context, target: { vmid: Number(agent.vmid), ip: String(agent.ip),
+  const vmid = Number(agent.vmid);
+  if (!Number.isSafeInteger(vmid) || vmid <= 0) {
+    throw new FolderRecoveryError("The exact computer SSH identity is unavailable.", 409);
+  }
+  return { context, target: { vmid, ip: String(agent.ip),
     bindingTag: context.infrastructureBindingTag, vmSshKeyPath: context.paths.vmSshKeyPath } };
 }
 

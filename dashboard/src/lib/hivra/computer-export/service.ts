@@ -85,8 +85,12 @@ async function runOnComputer(userId: string, agent: AgentRow, request: Record<st
   if (!context.infrastructureBindingTagEnforced || !context.paths.vmSshKeyPath) {
     throw new ComputerExportError("The computer's identity could not be checked.", 409);
   }
+  const vmid = Number(agent.vmid);
+  if (!Number.isSafeInteger(vmid) || vmid <= 0) {
+    throw new ComputerExportError("The computer's identity could not be checked.", 409);
+  }
   const script = buildComputerExportHostScript({
-    vmid: Number(agent.vmid), ip: String(agent.ip),
+    vmid, ip: String(agent.ip),
     bindingTag: context.infrastructureBindingTag, vmSshKeyPath: context.paths.vmSshKeyPath,
   });
   const result = await runProxmoxHostScriptWithStdin(script, JSON.stringify(request), context.env,

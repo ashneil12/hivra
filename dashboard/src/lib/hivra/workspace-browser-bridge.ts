@@ -21,7 +21,10 @@ const exact = (value: unknown, keys: string[]): value is Record<string, unknown>
   && !Array.isArray(value) && Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
 const unavailable = "Workspace disconnected. Reconnect to continue; your draft is still here.";
 function base64url(bytes: Uint8Array) {
-  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const s = btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_");
+  let end = s.length;
+  while (end > 0 && s.charCodeAt(end - 1) === 61) end -= 1;
+  return s.slice(0, end);
 }
 
 /** One dashboard document, one selected surface, one freshly keyed guest frame.

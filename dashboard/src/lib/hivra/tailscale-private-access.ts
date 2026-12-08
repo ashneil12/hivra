@@ -398,7 +398,7 @@ export async function prepareHivraTailscaleForDelete(
     if (!context.infrastructureBindingTagEnforced || !context.paths.vmSshKeyPath) {
       return { ok: false, disposition: "unconfirmed", failureCode: "binding_unavailable" };
     }
-    const vmid = Number(agent.vmid);
+    const vmid = Number(agent.vmid); if (!Number.isSafeInteger(vmid) || vmid <= 0) return { ok: false, disposition: "unconfirmed", failureCode: "binding_unavailable" };
     const prefix = `#!/usr/bin/env bash
 set -euo pipefail
 export LC_ALL=C
@@ -452,7 +452,7 @@ async function execution(agent: HivraPrivateAccessAgentRow, deps: Dependencies, 
   if (!context.infrastructureBindingTagEnforced || !context.paths.vmSshKeyPath) {
     throw new Error("binding_unavailable");
   }
-  return { context, vmid: Number(agent.vmid), guestIp: agent.ip as string };
+  const vmid = Number(agent.vmid); if (!Number.isSafeInteger(vmid) || vmid <= 0) throw new Error("computer_not_ready"); return { context, vmid, guestIp: agent.ip as string };
 }
 
 export async function observeHivraTailscale(
