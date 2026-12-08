@@ -54,15 +54,22 @@ export function allocateNextPort(usedPorts) {
 }
 
 export function toCatalogSlug(repoName, existingSlugs) {
-  let base = String(repoName ?? "")
-    .toLowerCase()
-    .replace(/^docker-/, "")
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .replace(/-{2,}/g, "-");
+  const trimHyphens = (s) => {
+    let a = 0, b = s.length;
+    while (a < b && s.charCodeAt(a) === 45) a += 1;
+    while (b > a && s.charCodeAt(b - 1) === 45) b -= 1;
+    return s.slice(a, b);
+  };
+  let base = trimHyphens(
+    String(repoName ?? "")
+      .toLowerCase()
+      .replace(/^docker-/, "")
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/-{2,}/g, "-"),
+  );
   if (!/^[a-z]/.test(base)) base = `app-${base}`;
   if (base.length < 3) base = `${base}-app`;
-  if (base.length > 36) base = base.slice(0, 36).replace(/-+$/, "");
+  if (base.length > 36) base = trimHyphens(base.slice(0, 36));
   if (!existingSlugs.has(base)) return base;
   for (let n = 2; n < 20; n += 1) {
     const candidate = `${base.slice(0, 33)}-${n}`;
@@ -94,12 +101,17 @@ export function cleanProse(text, maxLen, fallback) {
     if (sentenceEnd >= Math.min(36, Math.floor(maxLen * 0.45))) {
       out = window.slice(0, sentenceEnd + 1).trim();
     } else {
-      out = out.slice(0, maxLen - 1).replace(/\s+\S*$/, "").trim();
+      const cut = out.slice(0, maxLen - 1);
+      const lastSpace = cut.lastIndexOf(" ");
+      out = (lastSpace > 0 ? cut.slice(0, lastSpace) : cut).trim();
       const words = out.split(" ");
       while (words.length > 4 && DANGLING_END_WORDS.has(words[words.length - 1].toLowerCase().replace(/[^a-z]/g, ""))) {
         words.pop();
       }
-      out = words.join(" ").replace(/[,;:\s-]+$/, "");
+      const joined = words.join(" ");
+      let endIdx = joined.length;
+      while (endIdx > 0 && ",;:- \t\r\n".includes(joined[endIdx - 1])) endIdx -= 1;
+      out = joined.slice(0, endIdx);
       if (!/[.!?]$/.test(out)) out = `${out}.`;
     }
   }

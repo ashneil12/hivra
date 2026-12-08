@@ -119,7 +119,10 @@ function normalizeAddress(raw, what) {
 export function weiToDecimal(wei) {
   if (typeof wei !== "bigint" || wei < 0n) throw new TypeError("weiToDecimal expects a non-negative bigint");
   const whole = wei / WEI_PER_TOKEN;
-  const fraction = (wei % WEI_PER_TOKEN).toString().padStart(DECIMALS, "0").replace(/0+$/, "");
+  const fracRaw = (wei % WEI_PER_TOKEN).toString().padStart(DECIMALS, "0");
+  let fracEnd = fracRaw.length;
+  while (fracEnd > 0 && fracRaw.charCodeAt(fracEnd - 1) === 48) fracEnd -= 1;
+  const fraction = fracRaw.slice(0, fracEnd);
   return fraction ? `${whole}.${fraction}` : whole.toString();
 }
 

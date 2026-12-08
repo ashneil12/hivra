@@ -744,9 +744,15 @@ function formatDuration(ms) {
 }
 
 function formatWhole(raw, decimals) {
-  const whole = raw / 10n ** BigInt(decimals);
-  const remainder = raw % 10n ** BigInt(decimals);
-  return `${whole.toLocaleString("en-US")}${remainder ? `.${remainder.toString().padStart(decimals, "0").replace(/0+$/, "")}` : ""}`;
+  const safeDec = Number.isInteger(decimals) && decimals > 0 ? decimals : 0;
+  if (safeDec === 0) return raw.toLocaleString("en-US");
+  const whole = raw / 10n ** BigInt(safeDec);
+  const remainder = raw % 10n ** BigInt(safeDec);
+  if (!remainder) return whole.toLocaleString("en-US");
+  const fracRaw = remainder.toString().padStart(safeDec, "0");
+  let end = fracRaw.length;
+  while (end > 0 && fracRaw.charCodeAt(end - 1) === 48) end -= 1;
+  return `${whole.toLocaleString("en-US")}.${fracRaw.slice(0, end)}`;
 }
 
 export function formatReport(result, { address, activatesAt }) {

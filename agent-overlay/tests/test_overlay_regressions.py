@@ -489,5 +489,43 @@ class RuntimeGovernorWave20aTests(unittest.TestCase):
         self.assertEqual(len(truncated), 64)
 
 
+class ProvisionerWave23aTests(unittest.TestCase):
+    def test_hivra_inbox_and_watchdog_reject_non_http_urls(self):
+        import importlib.util
+        root = Path(__file__).resolve().parents[2]
+        inbox_spec = importlib.util.spec_from_file_location(
+            "hivra_inbox_w23a",
+            root / "dashboard/provisioner/hermes-plugins/hivra-inbox/__init__.py",
+        )
+        inbox_mod = importlib.util.module_from_spec(inbox_spec)
+        inbox_spec.loader.exec_module(inbox_mod)
+        self.assertIsNone(inbox_mod._post({"a": 1}, {"url": "file:///etc/passwd", "token": "t"}))
+
+        wd_spec = importlib.util.spec_from_file_location(
+            "hivra_watchdog_w23a",
+            root / "dashboard/provisioner/hivra-surface-watchdog.py",
+        )
+        wd_mod = importlib.util.module_from_spec(wd_spec)
+        wd_spec.loader.exec_module(wd_mod)
+        status, body, err = wd_mod.http_get("file:///etc/passwd", "tok")
+        self.assertIsNone(status)
+        self.assertEqual(err, "InvalidUrlScheme")
+
+        keeper_spec = importlib.util.spec_from_file_location(
+            "local_browser_keeper_w23a",
+            root / "dashboard/provisioner/local-browser-keeper.py",
+        )
+        keeper_mod = importlib.util.module_from_spec(keeper_spec)
+        keeper_spec.loader.exec_module(keeper_mod)
+        import io
+        from unittest.mock import patch
+        class _BadResp:
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def read(self, n=-1): return b"{not-json"
+        with patch.object(keeper_mod.urllib.request, "urlopen", return_value=_BadResp()):
+            self.assertEqual(keeper_mod.devtools_ws(), "")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -139,7 +139,10 @@ function workflowTriggers(text) {
 function pathTokens(text) {
   const tokens = new Set();
   for (const raw of text.match(PATH_TOKEN) ?? []) {
-    const token = raw.replace(/^(?:\.\/)+/, "").replace(/\.+$/, "");
+    const noLead = raw.replace(/^(?:\.\/)+/, "");
+    let end = noLead.length;
+    while (end > 0 && noLead.charCodeAt(end - 1) === 46) end -= 1;
+    const token = noLead.slice(0, end);
     if (token) tokens.add(token);
   }
   return tokens;
@@ -174,7 +177,14 @@ function tokenNames(token, file, suffix) {
 }
 
 function workingDirectoryValue(line) {
-  return line.replace(/^\s*working-directory:\s*/, "").replace(/\s+#.*$/, "").replace(/^["']|["']$/g, "").trim();
+  let val = line.replace(/^\s*working-directory:\s*/, "");
+  const commentIdx = val.indexOf(" #");
+  if (commentIdx >= 0) val = val.slice(0, commentIdx);
+  val = val.trim();
+  if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+    val = val.slice(1, -1).trim();
+  }
+  return val;
 }
 
 // Each step of a workflow with the directory it runs in: its own working-directory, else its

@@ -24,8 +24,14 @@ const ALLOW = [
   "stepfun/step-3.5-flash", "tencent/hy4",
 ];
 
-const res = await fetch("https://openrouter.ai/api/v1/models");
-if (!res.ok) throw new Error(`OpenRouter returned ${res.status}`);
+const res = await fetch("https://openrouter.ai/api/v1/models", {
+  redirect: "error",
+  signal: AbortSignal.timeout(15_000),
+});
+if (!res.ok) {
+  await res.body?.cancel().catch(() => {});
+  throw new Error(`OpenRouter returned ${res.status}`);
+}
 const { data } = await res.json();
 const today = process.env.SNAPSHOT_DATE ?? new Date().toISOString().slice(0, 10);
 
@@ -42,7 +48,7 @@ const keep = data.filter((m) => {
 const rows = keep
   .map((m) => ({
     id: m.id,
-    name: m.name.replace(/\s*\(free\)\s*$/i, ""),
+    name: (() => { const t = String(m.name || "").trimEnd(); return t.toLowerCase().endsWith("(free)") ? t.slice(0, -6).trimEnd() : t; })(),
     provider: m.id.split("/")[0],
     inputUsdPerM: Math.round(Number(m.pricing.prompt) * 1e8) / 100,
     outputUsdPerM: Math.round(Number(m.pricing.completion) * 1e8) / 100,

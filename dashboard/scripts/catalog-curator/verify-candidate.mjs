@@ -16,6 +16,7 @@
 // non-zero on failure so an unattended loop can gate on it.
 
 import { spawn, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, rmSync, existsSync, readdirSync, statSync } from "node:fs";
 import http from "node:http";
 import { createServer } from "node:net";
@@ -789,7 +790,7 @@ async function gatewayCheck(spec, hostPort, route = null) {
 async function bootDockerWeb(spec, { ref, platforms }, { pruneImage = false } = {}) {
   const rt = spec.runtime;
   const slug = spec.id;
-  const name = `hivra-verify-${slug}-${Math.random().toString(36).slice(2, 8)}`;
+  const name = `hivra-verify-${slug}-${randomBytes(4).toString("hex")}`;
   const work = mkdtempSync(path.join(tmpdir(), `hivra-verify-${slug}-`));
   const envFile = path.join(work, "env");
   const env = mergedDockerEnv(rt);
@@ -873,7 +874,7 @@ async function bootDockerStack(spec, imageEvidence, { pruneImage = false } = {})
   const work = mkdtempSync(path.join(tmpdir(), `hivra-verify-stack-${slug}-`));
   const outDir = path.join(work, "rendered");
   const specFile = path.join(work, "spec.json");
-  const project = `hivra-verify-${slug}-${Math.random().toString(36).slice(2, 8)}`;
+  const project = `hivra-verify-${slug}-${randomBytes(4).toString("hex")}`;
   const composeFile = path.join(outDir, "compose.yaml");
   const evidence = { project, composeFile, renderedDir: outDir };
   let memBytes = null;

@@ -99,9 +99,11 @@ async function fetchText(url) {
       "User-Agent": "HermesDeploy-Upstream-Audit/1.0",
       Accept: "text/plain, application/json",
     },
+    signal: AbortSignal.timeout(15_000),
   });
 
   if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
     throw new Error(`Fetch failed for ${url} (HTTP ${response.status})`);
   }
 

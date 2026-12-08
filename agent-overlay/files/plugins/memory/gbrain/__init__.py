@@ -174,7 +174,10 @@ class _Client:
             if last_parsed is not None:
                 return last_parsed
             raise RuntimeError("GBrain SSE response had no valid JSON frame")
-        return json.loads(text)
+        try:
+            return json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError("GBrain response was not valid JSON") from exc
 
     @staticmethod
     def _extract_content_text(result: Dict[str, Any]) -> Optional[str]:

@@ -324,6 +324,8 @@ def download(pin: dict) -> Path:
     if verified(target):
         return target
     partial = target.with_name(target.name + ".part")
+    if not isinstance(pin.get("url"), str) or not pin["url"].startswith("https://"):
+        raise RuntimeError("pinned claude-desktop download URL must use https")
     log(f"downloading claude-desktop {pin['version']}")
     request = urllib.request.Request(pin["url"], headers={"User-Agent": "hivra-claude-app"})
     received = 0
