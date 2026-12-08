@@ -167,8 +167,11 @@ export function NousPortalOAuthModal({
 
   const handleOpenInNewTab = useCallback(() => {
     if (!session?.verification_url) return;
+    let safeUrl: string | null = null;
+    try { const u = new URL(session.verification_url); if (u.protocol === "https:" || u.protocol === "http:") safeUrl = u.toString(); } catch {}
+    if (!safeUrl) { setOpenFallbackVisible(true); return; }
     const win = typeof window !== "undefined"
-      ? window.open(session.verification_url, "_blank", "noopener,noreferrer")
+      ? window.open(safeUrl, "_blank", "noopener,noreferrer")
       : null;
     // With noopener/noreferrer, some browsers return null even when they
     // successfully opened the tab. Treat null as "unknown" and show a neutral

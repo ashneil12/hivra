@@ -252,12 +252,12 @@ export function LaunchCatalogPage({ profileId, name, description, icon: Icon, fi
         />
         {modelAccess ? <CatalogRow label="Model access" value={modelAccess} note="You choose in review." /> : null}
         <CatalogRow label="Where it runs" value={whereItRuns(profileId, selfHosted)} />
-        {entry.sourceUrl ? (
+        {entry.sourceUrl && /^https?:\/\//i.test(entry.sourceUrl) ? (
           <CatalogRow
             label="Its maker's page"
             value={sourceLabel(entry.sourceUrl)}
             action={(
-              <a className={`${journey.inlineAction} ${styles.rowAction}`} href={entry.sourceUrl} target="_blank" rel="noreferrer">
+              <a className={`${journey.inlineAction} ${styles.rowAction}`} href={entry.sourceUrl} target="_blank" rel="noopener noreferrer">
                 Open <ArrowUpRight size={13} aria-hidden />
               </a>
             )}

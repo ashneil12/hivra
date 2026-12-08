@@ -108,7 +108,11 @@ function createIdempotencyKey(): string {
 
 function displayDecimal(amount: string): string {
   // Remove only insignificant zeroes; never round a provider price through Number.
-  return amount.includes(".") ? amount.replace(/0+$/, "").replace(/\.$/, "") : amount;
+  if (!amount.includes(".")) return amount;
+  let end = amount.length;
+  while (end > 0 && amount.charCodeAt(end - 1) === 48) end -= 1;
+  if (end > 0 && amount.charCodeAt(end - 1) === 46) end -= 1;
+  return amount.slice(0, end);
 }
 
 function formatMoney(currency: string, amount: string): string {

@@ -56,11 +56,11 @@ const RAW_TEXT_INPUT_PROPS = {
 } as const;
 
 function slugifyName(name: string): string {
-  return name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 32);
+  const s = name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+  let start = 0, end = s.length;
+  while (start < end && s.charCodeAt(start) === 45) start += 1;
+  while (end > start && s.charCodeAt(end - 1) === 45) end -= 1;
+  return s.slice(start, end).slice(0, 32);
 }
 
 function nextDefaultPort(services: readonly CustomServiceView[]): string {

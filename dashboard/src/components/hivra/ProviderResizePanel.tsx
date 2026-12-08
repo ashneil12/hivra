@@ -36,7 +36,8 @@ const ghost: React.CSSProperties = { ...button, border: "1px solid var(--etched-
 function compactPrice(value: string): string {
   const [whole, fraction = ""] = value.split(".");
   // Remove provider padding only: preserve every meaningful quoted digit.
-  return `${whole}.${fraction.replace(/0+$/, "").padEnd(2, "0")}`;
+  let end = fraction.length; while (end > 0 && fraction.charCodeAt(end - 1) === 48) end -= 1;
+  return `${whole}.${fraction.slice(0, end).padEnd(2, "0")}`;
 }
 
 function serverPlanPrice(size: ProviderResizeQuote["source"]): string {

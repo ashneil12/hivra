@@ -711,9 +711,12 @@ export default function WalletPage() {
         setUnlockMsg((body?.error as string) || 'Unlock failed — please try again.');
       }
     } finally {
-      await load({ silent: true });
-      walletLocksRef.current.delete('unlock');
-      setUnlocking(false);
+      try {
+        await load({ silent: true });
+      } finally {
+        walletLocksRef.current.delete('unlock');
+        setUnlocking(false);
+      }
     }
   }, [verifiedWalletAddress, handleConnectWallet, load]);
 

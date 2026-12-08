@@ -595,12 +595,12 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
                     </div>
                     <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
                       {typeof pr.proxyPath === "string" && (pr.proxyPath.startsWith("/") && !pr.proxyPath.startsWith("//") || /^https?:\/\//i.test(pr.proxyPath)) ? (
-                        <a href={pr.proxyPath} target="_blank" rel="noreferrer" style={{ padding: "3px 8px", fontSize: 11, border: "1px solid currentColor", textDecoration: "none" }}>
+                        <a href={pr.proxyPath} target="_blank" rel="noopener noreferrer" style={{ padding: "3px 8px", fontSize: 11, border: "1px solid currentColor", textDecoration: "none" }}>
                           Open Private Tunnel
                         </a>
                       ) : null}
-                      <button type="button" disabled={busy} onClick={() => void deleteResource("previews", `/api/infrastructure/fleet/previews/${pr.id}`, pr.label)} style={{ padding: "3px 8px", fontSize: 11, cursor: "pointer", border: "1px solid rgba(185,28,28,0.45)", color: "#b91c1c", background: "transparent" }}>
-                        {confirmDeleteKey === `previews:/api/infrastructure/fleet/previews/${pr.id}` ? "Confirm Delete" : "Delete"}
+                      <button type="button" disabled={busy} onClick={() => void deleteResource("previews", `/api/infrastructure/fleet/previews/${encodeURIComponent(pr.id)}`, pr.label)} style={{ padding: "3px 8px", fontSize: 11, cursor: "pointer", border: "1px solid rgba(185,28,28,0.45)", color: "#b91c1c", background: "transparent" }}>
+                        {confirmDeleteKey === `previews:/api/infrastructure/fleet/previews/${encodeURIComponent(pr.id)}` ? "Confirm Delete" : "Delete"}
                       </button>
                     </div>
                   </div>

@@ -716,10 +716,14 @@ export default function VaultPage() {
                                   <div style={{ background: 'var(--hg-fill-1)', padding: '16px', border: '1px solid var(--hg-stroke)', borderRadius: 'var(--hg-radius-md)' }}>
                                     <div style={{ marginBottom: 12 }}>
                                       <p style={{ margin: '0 0 6px', fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Step 1 — Open this URL</p>
-                                      <a href={codexUrl} target="_blank" rel="noreferrer" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '100%', minHeight: 44, marginBottom: 8, padding: '10px 14px', background: 'var(--ink-black)', color: 'var(--bg-surface)', border: '1px solid var(--ink-black)', fontFamily: 'var(--font-mono)', fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', textDecoration: 'none' }}>
-                                        Open sign-in page
-                                      </a>
-                                      <a href={codexUrl} target="_blank" rel="noreferrer" style={{ display: 'block', fontSize: 12, color: 'var(--ink-black)', fontFamily: 'var(--font-mono)', overflowWrap: 'anywhere', wordBreak: 'break-all' }}>{codexUrl}</a>
+                                      {/^https?:\/\//i.test(codexUrl) ? (
+                                        <>
+                                          <a href={codexUrl} target="_blank" rel="noopener noreferrer" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '100%', minHeight: 44, marginBottom: 8, padding: '10px 14px', background: 'var(--ink-black)', color: 'var(--bg-surface)', border: '1px solid var(--ink-black)', fontFamily: 'var(--font-mono)', fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', textDecoration: 'none' }}>
+                                            Open sign-in page
+                                          </a>
+                                          <a href={codexUrl} target="_blank" rel="noopener noreferrer" style={{ display: 'block', fontSize: 12, color: 'var(--ink-black)', fontFamily: 'var(--font-mono)', overflowWrap: 'anywhere', wordBreak: 'break-all' }}>{codexUrl}</a>
+                                        </>
+                                      ) : null}
                                     </div>
                                     {codexCode && (
                                       <div>

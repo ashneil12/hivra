@@ -417,7 +417,7 @@ export default function AdvancedConsolePage({ params }: { params: Promise<{ id: 
         setPendingAction(null);
         setActionRefreshKey((key) => key + 1);
         if (pendingAction === 'restart_gateway') {
-          router.push(`/dashboard/instances/${id}?surface=chat`);
+          router.push(`/dashboard/instances/${encodeURIComponent(id)}?surface=chat`);
         }
       } else {
         setActionFeedback({

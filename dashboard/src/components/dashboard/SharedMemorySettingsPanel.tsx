@@ -465,6 +465,7 @@ export function SharedMemorySettingsPanel() {
     ],
   });
   const [embeddingResult, setEmbeddingResult] = useState<string | null>(null);
+  const busyActionRef = useRef<string | null>(null);
 
   useEffect(() => {
     return () => {
@@ -987,11 +988,13 @@ export function SharedMemorySettingsPanel() {
 
   const handleCreateExternalClient = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (busyActionRef.current) return;
     const trimmedLabel = newClientLabel.trim();
     if (!trimmedLabel) {
       setError("Enter a label for the external app or client.");
       return;
     }
+    busyActionRef.current = "create-external-client";
     setBusyAction("create-external-client");
     setError(null);
     setNotice(null);
@@ -1020,16 +1023,19 @@ export function SharedMemorySettingsPanel() {
     } catch {
       setError("Could not create external app connection.");
     } finally {
+      busyActionRef.current = null;
       setBusyAction(null);
     }
   };
 
   const handleCreatePage = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (busyActionRef.current) return;
     if (!newTitle.trim() || !newContent.trim()) {
       setError("Title and content are required.");
       return;
     }
+    busyActionRef.current = "create-page";
     setBusyAction("create-page");
     setError(null);
     setNotice(null);
@@ -1068,11 +1074,14 @@ export function SharedMemorySettingsPanel() {
     } catch {
       setError("Could not save memory page.");
     } finally {
+      busyActionRef.current = null;
       setBusyAction(null);
     }
   };
 
   const handleRevertRevision = async (pageId: string, targetRevision: number) => {
+    if (busyActionRef.current) return;
+    busyActionRef.current = `revert-${pageId}-${targetRevision}`;
     setBusyAction(`revert-${pageId}-${targetRevision}`);
     setError(null);
     setNotice(null);
@@ -1092,11 +1101,14 @@ export function SharedMemorySettingsPanel() {
     } catch {
       setError(`Could not revert to revision ${targetRevision}.`);
     } finally {
+      busyActionRef.current = null;
       setBusyAction(null);
     }
   };
 
   const handleArchivePage = async (pageId: string) => {
+    if (busyActionRef.current) return;
+    busyActionRef.current = `archive-${pageId}`;
     setBusyAction(`archive-${pageId}`);
     setError(null);
     setNotice(null);
@@ -1118,6 +1130,7 @@ export function SharedMemorySettingsPanel() {
     } catch {
       setError("Could not archive memory page.");
     } finally {
+      busyActionRef.current = null;
       setBusyAction(null);
     }
   };
@@ -1378,7 +1391,8 @@ export function SharedMemorySettingsPanel() {
   };
 
   const handleEraseAll = async () => {
-    if (eraseConfirmInput !== ERASE_CONFIRM_PHRASE) return;
+    if (busyActionRef.current || eraseConfirmInput !== ERASE_CONFIRM_PHRASE) return;
+    busyActionRef.current = "erase";
     setBusyAction("erase");
     setError(null);
     setNotice(null);
@@ -1412,6 +1426,7 @@ export function SharedMemorySettingsPanel() {
     } catch {
       setError("Could not erase shared memory.");
     } finally {
+      busyActionRef.current = null;
       setBusyAction(null);
     }
   };

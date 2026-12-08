@@ -119,7 +119,7 @@ async function prepareImageAttachment(file: File): Promise<{ blob: Blob; name: s
  ctx.drawImage(decoded.source, 0, 0, canvas.width, canvas.height);
  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.86));
  if (!blob) return null;
- return { blob, name: `${(file.name || "photo").replace(/\.[^.]+$/, "")}.jpg` };
+ const baseName = file.name || "photo"; const dotIdx = baseName.lastIndexOf("."); return { blob, name: `${dotIdx > 0 ? baseName.slice(0, dotIdx) : baseName}.jpg` };
  } finally {
  decoded.release();
  }

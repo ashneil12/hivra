@@ -193,8 +193,11 @@ export function CodexOAuthModal({ instanceId, profileName, autoStart = false, on
 
   const handleOpenInNewTab = useCallback(() => {
     if (!codexUrl) return;
+    let safeUrl: string | null = null;
+    try { const u = new URL(codexUrl); if (u.protocol === 'https:' || u.protocol === 'http:') safeUrl = u.toString(); } catch {}
+    if (!safeUrl) { setOpenFallbackVisible(true); return; }
     const win = typeof window !== 'undefined'
-      ? window.open(codexUrl, '_blank', 'noopener,noreferrer')
+      ? window.open(safeUrl, '_blank', 'noopener,noreferrer')
       : null;
     // With noopener/noreferrer, some browsers return null even when they
     // successfully opened the tab. Treat null as "unknown" and show a neutral

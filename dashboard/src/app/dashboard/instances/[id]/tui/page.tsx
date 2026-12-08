@@ -289,7 +289,7 @@ export default function DedicatedHermesTuiPage(_props: { params?: Promise<{ id: 
 
   const openLiveBrowser = useCallback(() => {
     if (typeof window === 'undefined') return;
-    window.open(`/api/instances/${id}/browser-stream`, '_blank', 'noopener,noreferrer');
+    window.open(`/api/instances/${encodeURIComponent(id)}/browser-stream`, '_blank', 'noopener,noreferrer');
   }, [id]);
 
   if (loading) {

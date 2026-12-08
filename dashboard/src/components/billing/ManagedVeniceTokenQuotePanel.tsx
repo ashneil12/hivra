@@ -32,7 +32,7 @@ function formatTokenAmount(rawValue: string, decimals: number, grouped = true) {
   const scale = 10n ** BigInt(safeDecimals);
   const whole = raw / scale;
   const fraction = raw % scale;
-  const fractionText = safeDecimals > 0 ? fraction.toString().padStart(safeDecimals, "0").replace(/0+$/, "") : "";
+  const fractionText = safeDecimals > 0 ? (() => { const f = fraction.toString().padStart(safeDecimals, "0"); let e = f.length; while (e > 0 && f.charCodeAt(e - 1) === 48) e -= 1; return f.slice(0, e); })() : "";
   const wholeText = grouped ? whole.toString().replace(GROUPED, ",") : whole.toString();
   return fractionText ? `${wholeText}.${fractionText}` : wholeText;
 }
