@@ -275,7 +275,8 @@ export async function fetchLiveProviderModels(
     throw new Error(`Provider returned HTTP ${response.status}`);
   }
 
-  const payload = await response.json();
+  let payload: unknown;
+  try { payload = await response.json(); } catch { throw new Error("Provider returned invalid JSON"); }
   const models = extractModelArray(payload)
     .filter((entry) => normalizedProvider !== "cometapi" || isCometTextModelEntry(entry))
     .filter((entry) => normalizedProvider !== "gemini" || isGeminiChatModelEntry(entry))

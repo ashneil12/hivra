@@ -424,7 +424,9 @@ async function createBankrWalletApiKey(params: {
     throw new Error(`Bankr deposit wallet API key creation failed with status ${response.status}`);
   }
 
-  return parseBankrWalletApiKeySecret(await response.json());
+  let payload: unknown;
+  try { payload = await response.json(); } catch { throw new Error("Bankr deposit wallet API key creation returned invalid JSON"); }
+  return parseBankrWalletApiKeySecret(payload);
 }
 
 /**

@@ -108,7 +108,7 @@ function toAiPeer(agentName: string): string {
   return agentName.trim().replace(/[^a-zA-Z0-9_-]/g, "_").toLowerCase();
 }
 
-export async function POST(request: NextRequest) {
+async function handlePOST(request: NextRequest) {
   try {
     const ip = getIP(request);
     const { success: withinLimit } = enforceRateLimit(`mobile_launch_${ip}`, {
@@ -377,4 +377,10 @@ export async function POST(request: NextRequest) {
   } catch (err) {
     return handleApiError(err);
   }
+}
+
+export async function POST(request: NextRequest) {
+  const res = await handlePOST(request);
+  res.headers.set("Cache-Control", "no-store");
+  return res;
 }

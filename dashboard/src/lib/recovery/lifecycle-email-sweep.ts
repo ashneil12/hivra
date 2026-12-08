@@ -356,7 +356,7 @@ export async function fetchClerkUser(secretKey: string, userId: string): Promise
   if (!response.ok) {
     await response.body?.cancel().catch(() => {}); throw new Error(`Clerk user fetch failed for ${userId}: ${response.status}`);
   }
-  return (await response.json()) as ClerkUser;
+  try { return (await response.json()) as ClerkUser; } catch { throw new Error(`Clerk user response was not valid JSON for ${userId}`); }
 }
 
 // Only a Clerk-verified address: an unverified one may belong to someone who never signed up (F106).

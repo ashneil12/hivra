@@ -1,3 +1,5 @@
+import { NextResponse } from "next/server";
+import { isSameOriginRequest } from "@/lib/self-host/request-origin";
 export const runtime = "nodejs";
 
 import { auth } from "@clerk/nextjs/server";
@@ -12,7 +14,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const PowerSchema = z.object({ action: z.enum(["start", "stop", "reboot"]) });
 
 /** Basic VM power ops for the simple dashboard (pause/restart). Owner-scoped. */
-export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
+async function handlePOST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { userId } = await auth();
     if (!userId) return apiError("Unauthorized", 401, undefined, undefined, { route: ROUTE });
@@ -29,4 +31,15 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   } catch (err) {
     return handleApiError(err);
   }
+}
+
+export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
+  if (!isSameOriginRequest(request)) {
+    const denied = NextResponse.json({ error: "Same-origin request required." }, { status: 403 });
+    denied.headers.set("Cache-Control", "no-store");
+    return denied;
+  }
+  const res = await handlePOST(request, context);
+  res.headers.set("Cache-Control", "no-store");
+  return res;
 }

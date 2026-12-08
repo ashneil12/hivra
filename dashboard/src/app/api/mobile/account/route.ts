@@ -56,7 +56,7 @@ interface InstanceIdRow {
   name: string | null;
 }
 
-export async function DELETE(request: NextRequest) {
+async function handleDELETE(request: NextRequest) {
   try {
     const { userId } = await auth();
     if (!userId) return apiError("Unauthorized", 401);
@@ -262,4 +262,10 @@ export async function DELETE(request: NextRequest) {
   } catch (err) {
     return handleApiError(err);
   }
+}
+
+export async function DELETE(request: NextRequest) {
+  const res = await handleDELETE(request);
+  res.headers.set("Cache-Control", "no-store");
+  return res;
 }

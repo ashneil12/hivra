@@ -21,7 +21,7 @@ import { hasStrictJsonContentType, isSameOriginMutationRequest } from "@/app/api
 import { apiSuccess, apiError, handleApiError } from "@/lib/api-response";
 import { getAccountMemoryStrict, setAccountMemory } from "@/lib/account-memory";
 
-export async function GET() {
+async function handleGET() {
   try {
     const { userId } = await auth();
     if (!userId) return apiError("Unauthorized", 401);
@@ -53,7 +53,7 @@ async function save(req: NextRequest) {
   return apiSuccess({ content: stored });
 }
 
-export async function PUT(req: NextRequest) {
+async function handlePUT(req: NextRequest) {
   try {
     return await save(req);
   } catch (err) {
@@ -61,10 +61,28 @@ export async function PUT(req: NextRequest) {
   }
 }
 
-export async function POST(req: NextRequest) {
+async function handlePOST(req: NextRequest) {
   try {
     return await save(req);
   } catch (err) {
     return handleApiError(err);
   }
+}
+
+export async function GET() {
+  const res = await handleGET();
+  res.headers.set("Cache-Control", "no-store");
+  return res;
+}
+
+export async function PUT(request: NextRequest) {
+  const res = await handlePUT(request);
+  res.headers.set("Cache-Control", "no-store");
+  return res;
+}
+
+export async function POST(request: NextRequest) {
+  const res = await handlePOST(request);
+  res.headers.set("Cache-Control", "no-store");
+  return res;
 }

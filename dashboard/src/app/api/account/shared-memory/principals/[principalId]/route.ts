@@ -14,7 +14,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const ALLOWED_STATES = new Set(["suspended", "joined", "left"] as const);
 type TargetState = "suspended" | "joined" | "left";
 
-export async function PATCH(
+async function handlePATCH(
   req: NextRequest,
   context: { params: Promise<{ principalId: string }> }
 ) {
@@ -82,4 +82,10 @@ export async function PATCH(
     }
     return handleApiError(err);
   }
+}
+
+export async function PATCH(request: NextRequest, context: { params: Promise<{ principalId: string }> }) {
+  const res = await handlePATCH(request, context);
+  res.headers.set("Cache-Control", "no-store");
+  return res;
 }
