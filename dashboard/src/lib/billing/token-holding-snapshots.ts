@@ -36,13 +36,14 @@ async function fetchLatestSnapshotsByUserForToken(
   const pageSize = 1000;
   const uniqueTargetCount = new Set(userIds).size;
   for (let from = 0; ; from += pageSize) {
-    const base = (db.from("token_holding_snapshots") as SnapshotQuery)
+    const query = (db.from("token_holding_snapshots") as SnapshotQuery)
       .select("user_id, balance_raw::text, checked_at")
       .in("user_id", userIds)
       .eq("token_address", tokenAddress)
-      .order("checked_at", { ascending: false }) as SnapshotQuery & { range?: (a: number, b: number) => Promise<{ data?: unknown; error?: { message?: string } | null }> };
-    const canPage = typeof base.range === "function";
-    const { data, error } = canPage ? await base.range!(from, from + pageSize - 1) : await base;
+      .order("checked_at", { ascending: false });
+    const rangeFn = (query as unknown as { range?: (a: number, b: number) => Promise<{ data?: unknown; error?: { message?: string } | null }> }).range;
+    const canPage = typeof rangeFn === "function";
+    const { data, error } = (canPage ? await rangeFn.call(query, from, from + pageSize - 1) : await query) as { data?: unknown; error?: { message?: string } | null };
     if (error) throw new Error(error.message || "Failed to read token holding snapshots");
     const rows = Array.isArray(data) ? (data as Array<SnapshotRow & { checked_at: string }>) : [];
     for (const row of rows) {
@@ -102,13 +103,14 @@ export async function fetchLatestPlatformTokenBalancesByUser(
   const targetPairs = new Set(userIds).size * tokens.length;
   let resolvedPairs = 0;
   for (let from = 0; ; from += pageSize) {
-    const base = (db.from("token_holding_snapshots") as SnapshotQuery)
+    const query = (db.from("token_holding_snapshots") as SnapshotQuery)
       .select("user_id, token_address, balance_raw::text, checked_at")
       .in("user_id", userIds)
       .in("token_address", tokens.map((token) => token.address))
-      .order("checked_at", { ascending: false }) as SnapshotQuery & { range?: (a: number, b: number) => Promise<{ data?: unknown; error?: { message?: string } | null }> };
-    const canPage = typeof base.range === "function";
-    const { data, error } = canPage ? await base.range!(from, from + pageSize - 1) : await base;
+      .order("checked_at", { ascending: false });
+    const rangeFn = (query as unknown as { range?: (a: number, b: number) => Promise<{ data?: unknown; error?: { message?: string } | null }> }).range;
+    const canPage = typeof rangeFn === "function";
+    const { data, error } = (canPage ? await rangeFn.call(query, from, from + pageSize - 1) : await query) as { data?: unknown; error?: { message?: string } | null };
     if (error) throw new Error(error.message || "Failed to read platform token snapshots");
     const rows = Array.isArray(data) ? (data as Array<SnapshotRow & { token_address: string; checked_at: string }>) : [];
     for (const row of rows) {

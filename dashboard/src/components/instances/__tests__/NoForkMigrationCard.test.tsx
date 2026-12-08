@@ -117,6 +117,6 @@ describe("NoForkMigrationCard", () => {
     fireEvent.click(btn);
     fireEvent.click(btn);
     expect(postCount).toBe(1);
-    await act(async () => { resolvePost(await json({ success: true })); });
+    await act(async () => { resolvePost((await json({ success: true })) as unknown as Response); });
   });
 });

@@ -133,7 +133,7 @@ const HEALTH_BY_KIND: Record<ReleaseReportKind, string> = {
  * effort: a failure here never fails the status callback itself.
  */
 async function recordReleaseReport(
-  instance: { id: string; user_id: string; status?: string | null; lifecycle_state?: string | null },
+  instance: { id: string; user_id: string; status?: string | null; lifecycle_state?: string | null; release_channel?: string | null },
   report: NormalizedUpdateReport,
   release: ReleaseReport
 ): Promise<void> {

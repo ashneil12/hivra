@@ -116,7 +116,8 @@ export function ModelAccessControl({
         if (response.ok !== false && result.ok) {
           setKeyCheck({ state: "ok", models: choicesFromVeniceKeyCheck(Array.isArray(result.models) ? result.models : []) });
         } else {
-          setKeyCheck({ state: result.reason === "invalid_key" ? "invalid" : "unreachable" });
+          const reason = !result.ok ? result.reason : undefined;
+          setKeyCheck({ state: reason === "invalid_key" ? "invalid" : "unreachable" });
         }
       } catch {
         if (!controller.signal.aborted) setKeyCheck({ state: "unreachable" });

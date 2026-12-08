@@ -66,9 +66,12 @@ describe("Wave 14c app pages & billing hardening", () => {
     const answer: PlanLadderAnswer = {
       enabled: true,
       ladder: {
+        id: "test-ladder",
+        freeName: "Free",
+        alwaysOnExtra: null,
         plans: [
           {
-            key: "starter",
+            key: "operator",
             name: "Starter",
             monthlyCents: 2900,
             yearlyCents: null,
@@ -81,7 +84,7 @@ describe("Wave 14c app pages & billing hardening", () => {
             popular: false,
           },
           {
-            key: "pro",
+            key: "fleet",
             name: "Pro",
             monthlyCents: 5900,
             yearlyCents: null,
@@ -96,7 +99,7 @@ describe("Wave 14c app pages & billing hardening", () => {
         ],
       },
       current: {
-        plan: "starter",
+        plan: "operator",
         inCardTrial: false,
         alwaysOnLimit: 0,
         alwaysOnExtra: 0,

@@ -15,6 +15,7 @@ import { assertManagedVeniceAgentWithinSpendCap } from "@/lib/billing/managed-ve
 import { log } from "@/lib/logger";
 import { reportOpsEvent } from "@/lib/ops-events";
 import { responsesUsageTokens, VENICE_RESPONSES_ENDPOINT } from "./responses-protocol";
+export { CHAT_RELEASE_FAILED_RECONCILIATION_REASON } from "./hold-lifecycle";
 import {
   CHAT_RELEASE_FAILED_RECONCILIATION_REASON,
   MANAGED_VENICE_CHAT_HOLD_TTL_MS,

@@ -530,7 +530,7 @@ async function startPack(row: MoveRow, agent: AgentRow, deps: MoveDeps, leaseTok
   if (!priorStatus) return failBeforeChange(row, "move_old_not_running", "Your agent was not running when the move reached it.", `old status ${instance.status}`, deps, true, leaseToken);
   const packKey = keyHex(row, deps);
   await patchFencedOrThrow(deps.store, row.id, leaseToken, { prev_instance_status: priorStatus }); await deps.store.patchInstance(instance.id, buildInstanceLifecyclePatch("stopped", { now: deps.now() }));
-  let res: SshResult;
+  let res: Awaited<ReturnType<MoveDeps["sshOld"]>>;
   try { res = await deps.sshOld(instance, buildPackCommand({ moveId: row.id, instanceId: instance.id, keyHex: packKey }), 60_000); } catch (err) {
     await assertLeaseHeld(deps.store, row.id, leaseToken, deps.now()); await deps.store.patchInstance(instance.id, buildInstanceLifecyclePatch(priorStatus, { now: deps.now() })); throw err;
   }

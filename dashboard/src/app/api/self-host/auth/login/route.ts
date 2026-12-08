@@ -47,8 +47,10 @@ export async function POST(request: Request) {
     }
     let body: { email?: unknown; password?: unknown } | null = null;
     try {
-      const parsed = JSON.parse(raw.text);
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) body = parsed as typeof body;
+      const parsed: unknown = JSON.parse(raw.text);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        body = parsed as { email?: unknown; password?: unknown };
+      }
     } catch { body = null; }
     const email = typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
     const password = typeof body?.password === "string" ? body.password : "";

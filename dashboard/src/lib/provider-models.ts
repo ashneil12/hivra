@@ -81,7 +81,7 @@ export function supportsPublicLiveModelDiscovery(provider: string): boolean {
   return Boolean(config?.publicUrl);
 }
 
-function normalizeProviderKey(provider: string): string {
+export function normalizeProviderKey(provider: string): string {
   return provider.trim().toLowerCase();
 }
 

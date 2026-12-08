@@ -180,11 +180,12 @@ export async function exchangeOAuthAuthorizationCode(input: {
   redirectUri: string;
   codeVerifier: string;
 }): Promise<{ accessToken: string; tokenType: "Bearer"; scope: string; tokenId: string } | null> {
-  if (!supabaseAdmin) return null;
+  const db = supabaseAdmin;
+  if (!db) return null;
   if (!input.code.startsWith(GRANT_CODE_TAG)) return null;
   const codeHash = hashCliSecret(input.code);
 
-  const { data: row, error } = await supabaseAdmin
+  const { data: row, error } = await db
     .from("mcp_oauth_codes")
     .select("code_hash, client_id, user_id, redirect_uri, code_challenge, scopes, expires_at, consumed_at, issued_token_id")
     .eq("code_hash", codeHash)
@@ -192,7 +193,7 @@ export async function exchangeOAuthAuthorizationCode(input: {
 
   const revokeIssuedToken = async (tokenId: unknown) => {
     if (typeof tokenId !== "string" || !tokenId) return;
-    await supabaseAdmin
+    await db
       .from("hivra_cli_tokens")
       .update({ revoked_at: new Date().toISOString() })
       .eq("id", tokenId)
@@ -216,7 +217,7 @@ export async function exchangeOAuthAuthorizationCode(input: {
     return null;
   }
 
-  const { data: claimed } = await supabaseAdmin
+  const { data: claimed } = await db
     .from("mcp_oauth_codes")
     .update({ consumed_at: new Date().toISOString() })
     .eq("code_hash", codeHash)
@@ -224,7 +225,7 @@ export async function exchangeOAuthAuthorizationCode(input: {
     .select("code_hash")
     .maybeSingle();
   if (!claimed) {
-    const { data: replayed } = await supabaseAdmin
+    const { data: replayed } = await db
       .from("mcp_oauth_codes")
       .select("issued_token_id")
       .eq("code_hash", codeHash)
@@ -242,7 +243,7 @@ export async function exchangeOAuthAuthorizationCode(input: {
     cliScopes,
   );
 
-  await supabaseAdmin
+  await db
     .from("mcp_oauth_codes")
     .update({ issued_token_id: issued.id })
     .eq("code_hash", codeHash);

@@ -516,7 +516,7 @@ async function adoptKeeper(
       failureType: "cold_restore_adopt_routing_failed",
       instanceId: candidate.id,
       hostSlug: keeper.hostSlug,
-      reason: !routing.hostCaddy.ok ? routing.hostCaddy.reason : routing.cloudflareDns?.reason,
+      reason: !routing.hostCaddy.ok ? routing.hostCaddy.reason : routing.cloudflareDns?.outcome,
     });
     return "pending";
   }

@@ -44,7 +44,7 @@ describe("jit-ssh-access", () => {
     expect(installCmd).toContain("User not found");
     expect(installCmd).toContain("chown -R 'ubuntu'");
     expect(buildRevokeGrantCommand("grant_123")).toContain("grep -vE '[[:space:]]hivra-jit:grant_123$'");
-    expect(() => buildGrantAuthorizedKeyLine({ id: "grant_123", keyType: "ssh-ed25519;id", keyBody: parsed.keyBody })).toThrow();
+    expect(() => buildGrantAuthorizedKeyLine({ id: "grant_123", keyType: "ssh-ed25519;id" as unknown as Parameters<typeof buildGrantAuthorizedKeyLine>[0]["keyType"], keyBody: parsed.keyBody })).toThrow();
     expect(() => buildGrantAuthorizedKeyLine({ id: "grant_123", keyType: parsed.type, keyBody: "bad key body!" })).toThrow();
 
     const now = Date.parse("2026-12-04T22:00:00.000Z");
