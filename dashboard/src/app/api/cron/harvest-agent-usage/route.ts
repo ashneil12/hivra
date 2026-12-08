@@ -242,7 +242,7 @@ export async function GET(req: NextRequest) {
   }
 
   const todayUtc = new Date().toISOString().slice(0, 10);
-  let recentlyHarvested = new Set<string>();
+  const recentlyHarvested = new Set<string>();
   if (!force) {
     const recentCutoff = new Date(Date.now() - RECENT_SKIP_MINUTES * 60_000).toISOString();
     const PAGE = 1000;

@@ -9,6 +9,9 @@ const mockResolveHostRelay = jest.fn();
 const mockIsLocalBridgeEnabled = jest.fn();
 const mockLoadComputers = jest.fn();
 const mockLoadComputer = jest.fn();
+const mockFindAllowance = jest.fn();
+const mockLoadRequestForAgent = jest.fn();
+const mockTransition = jest.fn();
 const mockHostRelayStatus = jest.fn();
 const mockMintBridgeTicket = jest.fn();
 const mockExecViaRelay = jest.fn();
@@ -44,6 +47,9 @@ jest.mock("@/lib/local-bridge/flag", () => ({
 jest.mock("@/lib/local-bridge/store", () => ({
   loadComputers: (...args: unknown[]) => mockLoadComputers(...args),
   loadComputer: (...args: unknown[]) => mockLoadComputer(...args),
+  findAllowance: (...args: unknown[]) => mockFindAllowance(...args),
+  loadRequestForAgent: (...args: unknown[]) => mockLoadRequestForAgent(...args),
+  transition: (...args: unknown[]) => mockTransition(...args),
 }));
 
 jest.mock("@/lib/infrastructure/host-relay", () => ({
@@ -290,11 +296,20 @@ describe("POST /api/internal/lite-compute", () => {
     expect(await stopped.json()).toMatchObject({ ok: false, error: "Refused: computer_not_running" });
   });
 
-  it("refuses home_computer exec without ownerApproved=true or Builder+ entitlement", async () => {
+  it("refuses home_computer exec without server-side approval/allowance or Builder+ entitlement", async () => {
+    mockFindAllowance.mockResolvedValueOnce(null);
     const noApproval = await POST(
       signedReq({ action: "exec_home", computerId: COMPUTER_ID, argv: ["ls"], ownerApproved: false }),
     );
     expect(noApproval.status).toBe(403);
+    expect(mockExecViaRelay).not.toHaveBeenCalled();
+
+    // Even with untrusted ownerApproved: true, missing server-side allowance/approvalId must fail closed.
+    mockFindAllowance.mockResolvedValueOnce(null);
+    const forgedFlag = await POST(
+      signedReq({ action: "exec_home", computerId: COMPUTER_ID, argv: ["ls"], ownerApproved: true }),
+    );
+    expect(forgedFlag.status).toBe(403);
     expect(mockExecViaRelay).not.toHaveBeenCalled();
 
     mockResolveHostRelay.mockResolvedValueOnce({ allowed: false });
@@ -305,7 +320,11 @@ describe("POST /api/internal/lite-compute", () => {
     expect(mockExecViaRelay).not.toHaveBeenCalled();
   });
 
-  it("mints a single-use ticket and runs on home computer via host relay when ownerApproved=true", async () => {
+  it("mints a single-use ticket and runs on home computer via host relay when server-side allowance is active", async () => {
+    mockFindAllowance.mockResolvedValueOnce({
+      id: "allow-1",
+      expires_at: new Date(Date.now() + 60_000).toISOString(),
+    });
     mockExecViaRelay.mockResolvedValue({
       ok: true,
       stdout: "README.md\n",
@@ -612,6 +631,10 @@ describe("POST /api/internal/lite-compute", () => {
       id: COMPUTER_ID,
       revoked_at: null,
       bridge_key_encrypted: "enc",
+    });
+    mockFindAllowance.mockResolvedValueOnce({
+      id: "allow-cua-1",
+      expires_at: new Date(Date.now() + 60_000).toISOString(),
     });
     mockDecryptSecret.mockReturnValueOnce("a".repeat(64));
     mockMintBridgeTicket.mockReturnValueOnce("ticket-cua");

@@ -10,7 +10,9 @@ describe('google-workspace-oauth helpers', () => {
     expect(command).toContain('/opt/hermes/.venv/bin/hermes');
     expect(command).toContain('/opt/venv/bin/hermes');
     expect(command).toContain('command -v hermes');
-    expect(command).toContain('workspace setup --client-secret /tmp/gws_creds.json');
+    expect(command).toContain('umask 077');
+    expect(command).toContain('mktemp /tmp/gws_creds.XXXXXX.json');
+    expect(command).toContain('workspace setup --client-secret "$GWS_CREDS"');
     expect(command).toContain('workspace setup --auth-url');
   });
 

@@ -4,6 +4,7 @@ import { createHash, randomBytes } from "node:crypto";
 import dgram from "node:dgram";
 import { z } from "zod";
 
+import { log } from "@/lib/logger";
 import { isLocalAuthMode } from "@/lib/self-host/config";
 import { supabaseAdmin } from "@/lib/supabase";
 import {
@@ -1041,10 +1042,10 @@ export async function pollLanHostCommand(
         .update({ command: scrubbed.command })
         .eq("id", nextId);
       if (scrubError) {
-        console.warn("[lan-hosts] Failed to scrub secret payload after command claim:", scrubError.message);
+        log.warn("Failed to scrub secret payload after command claim", { source: "lan-hosts", errorMessage: scrubError.message });
       }
     } catch (scrubErr) {
-      console.warn("[lan-hosts] Failed to scrub secret payload after command claim:", scrubErr instanceof Error ? scrubErr.message : String(scrubErr));
+      log.warn("Failed to scrub secret payload after command claim", { source: "lan-hosts", errorMessage: scrubErr instanceof Error ? scrubErr.message : String(scrubErr) });
     }
   }
 
