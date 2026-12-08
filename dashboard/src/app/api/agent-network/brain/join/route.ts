@@ -4,6 +4,7 @@ export const revalidate = 0;
 
 import { NextResponse, type NextRequest } from "next/server";
 
+import { isAgentPublicKey, verifyAgentKeyProof } from "@/lib/agent-network/agent-key";
 import { grantPersonalAgentOrgWrite } from "@/lib/agent-network/brain-consent";
 import { consumeBrainNonce, getOrgBrainConfig } from "@/lib/agent-network/brain-store";
 import {
@@ -72,6 +73,20 @@ export async function POST(req: NextRequest) {
     }
     if (principal.state !== "pending") {
       return jsonNoStore({ error: "Principal is not pending join" }, 409);
+    }
+
+    if (!isAgentPublicKey(publicKey)) {
+      return jsonNoStore({ error: "The key must be a raw Ed25519 public key" }, 422);
+    }
+    const proof = verifyAgentKeyProof({
+      orgId,
+      principalId,
+      publicKey,
+      nonce,
+      signature,
+    });
+    if (!proof.ok) {
+      return jsonNoStore({ error: `Key proof of possession failed (${proof.reason})` }, 422);
     }
 
     const consumed = await consumeBrainNonce(supabaseAdmin, {

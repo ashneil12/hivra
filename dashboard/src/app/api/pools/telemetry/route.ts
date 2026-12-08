@@ -156,7 +156,11 @@ export async function PATCH(request: NextRequest) {
 
   let body: { mode?: unknown; oversubscriptionRatio?: unknown };
   try {
-    body = (await request.json()) as { mode?: unknown; oversubscriptionRatio?: unknown };
+    const parsed = await request.json();
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return NextResponse.json({ error: "invalid_json" }, { status: 400 });
+    }
+    body = parsed as { mode?: unknown; oversubscriptionRatio?: unknown };
   } catch {
     return NextResponse.json({ error: "invalid_json" }, { status: 400 });
   }

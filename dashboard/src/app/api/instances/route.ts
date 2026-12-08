@@ -615,7 +615,16 @@ export async function POST(request: NextRequest) {
     // want even malformed-payload retries to count against the gate (and
     // we don't want to leak schema details to blocked accounts). Paid
     // subscribers bypass this internally — see lib/abuse/gate.ts.
-    const json = await request.json();
+    let json: Record<string, unknown>;
+    try {
+      const parsedJson = await request.json();
+      if (!parsedJson || typeof parsedJson !== "object" || Array.isArray(parsedJson)) {
+        return apiError("Request body must be a JSON object.", 400, undefined, undefined, { ctx });
+      }
+      json = parsedJson as Record<string, unknown>;
+    } catch {
+      return apiError("Invalid JSON body.", 400, undefined, undefined, { ctx });
+    }
     const fingerprintRequestId =
       typeof json?.fingerprintRequestId === "string" ? json.fingerprintRequestId : null;
 

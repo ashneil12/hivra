@@ -144,41 +144,46 @@ class WebSocket:
         parsed = urllib.parse.urlparse(url)
         port = parsed.port or (443 if parsed.scheme == "wss" else 80)
         raw = socket.create_connection((parsed.hostname, port), timeout=timeout)
-        if parsed.scheme == "wss":
-            raw = create_tls_context().wrap_socket(raw, server_hostname=parsed.hostname)
-        self.sock = raw
-        self.buffer = bytearray()
-        self.read_offset = 0
-        self.send_lock = threading.Lock()
-        self.closed = False
-        key = base64.b64encode(os.urandom(16)).decode()
-        path = parsed.path or "/"
-        host = parsed.hostname if parsed.port is None else "%s:%d" % (parsed.hostname, parsed.port)
-        lines = [
-            "GET %s HTTP/1.1" % path,
-            "Host: %s" % host,
-            "Upgrade: websocket",
-            "Connection: Upgrade",
-            "Sec-WebSocket-Key: %s" % key,
-            "Sec-WebSocket-Version: 13",
-        ] + ["%s: %s" % (name, value) for name, value in headers.items()]
-        self.sock.sendall(("\r\n".join(lines) + "\r\n\r\n").encode())
-        response = self._read_until(b"\r\n\r\n", limit=16 * 1024)
-        head = response.decode("latin-1").split("\r\n")
-        status = head[0].split(" ")
-        if len(status) < 2 or status[1] != "101":
-            code = status[1] if len(status) > 1 else "?"
-            self.sock.close()
-            raise ConnectorError("relay refused the connection (HTTP %s)" % code)
-        fields = {}
-        for line in head[1:]:
-            if ":" in line:
-                name, value = line.split(":", 1)
-                fields[name.strip().lower()] = value.strip()
-        if fields.get("sec-websocket-accept") != accept_key(key):
-            self.sock.close()
-            raise ConnectorError("relay handshake did not verify")
-        self.sock.settimeout(None)
+        try:
+            if parsed.scheme == "wss":
+                raw = create_tls_context().wrap_socket(raw, server_hostname=parsed.hostname)
+            self.sock = raw
+            self.buffer = bytearray()
+            self.read_offset = 0
+            self.send_lock = threading.Lock()
+            self.closed = False
+            key = base64.b64encode(os.urandom(16)).decode()
+            path = parsed.path or "/"
+            host = parsed.hostname if parsed.port is None else "%s:%d" % (parsed.hostname, parsed.port)
+            lines = [
+                "GET %s HTTP/1.1" % path,
+                "Host: %s" % host,
+                "Upgrade: websocket",
+                "Connection: Upgrade",
+                "Sec-WebSocket-Key: %s" % key,
+                "Sec-WebSocket-Version: 13",
+            ] + ["%s: %s" % (name, value) for name, value in headers.items()]
+            self.sock.sendall(("\r\n".join(lines) + "\r\n\r\n").encode())
+            response = self._read_until(b"\r\n\r\n", limit=16 * 1024)
+            head = response.decode("latin-1").split("\r\n")
+            status = head[0].split(" ")
+            if len(status) < 2 or status[1] != "101":
+                code = status[1] if len(status) > 1 else "?"
+                raise ConnectorError("relay refused the connection (HTTP %s)" % code)
+            fields = {}
+            for line in head[1:]:
+                if ":" in line:
+                    name, value = line.split(":", 1)
+                    fields[name.strip().lower()] = value.strip()
+            if fields.get("sec-websocket-accept") != accept_key(key):
+                raise ConnectorError("relay handshake did not verify")
+            self.sock.settimeout(None)
+        except Exception:
+            try:
+                raw.close()
+            except OSError:
+                pass
+            raise
 
     def _read_until(self, marker, limit):
         while marker not in self.buffer:
@@ -254,14 +259,20 @@ class WebSocket:
                 return message_opcode, message
 
     def close(self):
-        with self.send_lock:
+        acquired = self.send_lock.acquire(timeout=1.0)
+        try:
             if self.closed:
                 return
             self.closed = True
-            try:
-                self.sock.sendall(encode_frame(0x8, struct.pack("!H", 1000)))
-            except OSError:
-                pass
+            if acquired:
+                try:
+                    self.sock.settimeout(1.0)
+                    self.sock.sendall(encode_frame(0x8, struct.pack("!H", 1000)))
+                except OSError:
+                    pass
+        finally:
+            if acquired:
+                self.send_lock.release()
         try:
             self.sock.shutdown(socket.SHUT_RDWR)
         except OSError:

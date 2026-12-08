@@ -13,7 +13,7 @@ import {
   loadLocalOperatorAuthRecord,
 } from "@/lib/self-host/operator-store";
 import { hashLocalOperatorPassword } from "@/lib/self-host/password";
-import { isSameOriginRequest } from "@/lib/self-host/request-origin";
+import { isSameOriginRequest, isSecureCookieRequest } from "@/lib/self-host/request-origin";
 import { createLocalSessionToken } from "@/lib/self-host/session-token";
 import {
   clearSetupCode,
@@ -32,13 +32,6 @@ const SETUP_CODE_BUDGET_CONFIG = {
   windowMs: 10 * 60 * 1000,
   maxLockoutMs: 60 * 60 * 1000,
 };
-
-function isSecureCookieRequest(request: Request): boolean {
-  if (process.env.NEXT_PUBLIC_APP_URL?.trim().toLowerCase().startsWith("https://")) return true;
-  if (new URL(request.url).protocol === "https:") return true;
-  const proto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
-  return proto === "https";
-}
 
 export async function GET() {
   try {

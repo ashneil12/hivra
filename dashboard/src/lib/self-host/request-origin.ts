@@ -38,3 +38,14 @@ export function isSameOriginRequest(request: Request): boolean {
   }
   return allowed.has(origin);
 }
+
+export function isSecureCookieRequest(request: Request): boolean {
+  if (process.env.NEXT_PUBLIC_APP_URL?.trim().toLowerCase().startsWith("https://")) return true;
+  try {
+    if (new URL(request.url).protocol === "https:") return true;
+  } catch {
+    // Ignore malformed request URLs and fall through to forwarded proto check.
+  }
+  const proto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
+  return proto === "https";
+}
