@@ -667,12 +667,12 @@ export async function POST(
       clientIp,
       authHeader: req.headers.get("authorization"),
       report: {
-        status: body?.status,
-        runType: body?.runType,
-        reason: body?.reason,
-        detail: body?.detail,
-        occurredAt: body?.occurredAt,
-        attempt: body?.attempt,
+        status: normalizeOptionalString(body?.status),
+        runType: normalizeOptionalString(body?.runType),
+        reason: normalizeOptionalString(body?.reason),
+        detail: normalizeOptionalString(body?.detail),
+        occurredAt: normalizeOptionalString(body?.occurredAt),
+        attempt: normalizeOptionalString(body?.attempt),
       },
       release: parseReleaseReport({
         digest: body?.digest,

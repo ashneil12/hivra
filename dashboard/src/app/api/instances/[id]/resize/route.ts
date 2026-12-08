@@ -58,6 +58,14 @@ export async function PATCH(
 
   if (error || !instance) return apiError("Instance not found", 404);
 
+  const infrastructure = getProxmoxInfrastructure(instance.config);
+  if (!infrastructure) {
+    return apiError(
+      "Live resize is only supported for Proxmox-backed instances. Hetzner instances will pick up new resource caps on next container recreate.",
+      501
+    );
+  }
+
   const tierKey = (instance.resource_tier || "credit_base") as TierKey;
   // Resolve caps identically to the owner-driven POST path (applyTierChange):
   // include the Venice compute boost for boost-eligible paid users, otherwise
@@ -126,14 +134,7 @@ export async function PATCH(
     }
   }
 
-  const infrastructure = getProxmoxInfrastructure(instance.config);
 
-  if (!infrastructure) {
-    return apiError(
-      "Live resize is only supported for Proxmox-backed instances. Hetzner instances will pick up new resource caps on next container recreate.",
-      501
-    );
-  }
 
   const storedResizeOperationId = typeof instance.resize_operation_id === "string" ? instance.resize_operation_id : null;
   const storedTargetMatches = storedResizeOperationId !== null

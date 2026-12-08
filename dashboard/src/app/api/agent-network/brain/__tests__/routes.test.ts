@@ -390,6 +390,7 @@ describe("Agent-Network Brain Gateway routes", () => {
 
     it("routes to GbrainHttpBrainAdapter when org backend is gbrain", async () => {
       process.env.HIVRA_GBRAIN_BEARER_TOKEN = "server-gbrain-secret";
+      process.env.HIVRA_GBRAIN_MANAGED_ENDPOINT = "https://gbrain.internal.example";
       const token = issueBrainAccessToken({ orgId: ORG_ID, principalId: PRINCIPAL_ID });
       mockGetOrgBrainConfig.mockResolvedValue({
         orgId: ORG_ID,
@@ -401,7 +402,7 @@ describe("Agent-Network Brain Gateway routes", () => {
         autoJoinPersonalDefault: true,
         gbrainEndpoint: "https://gbrain.internal.example/mcp",
         gbrainInstanceId: null,
-        gbrainPoolProfile: {},
+        gbrainPoolProfile: { hostingMode: "managed_pool" },
         maxPages: 2000,
         updatedAt: "2026-12-01T00:00:00Z",
       });
