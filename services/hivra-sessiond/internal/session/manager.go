@@ -1084,8 +1084,12 @@ func validateCommandArgv(argv []string) error {
 	if len(argv) == 0 {
 		return nil
 	}
-	if strings.TrimSpace(argv[0]) == "" {
+	trimmedBin := strings.TrimSpace(argv[0])
+	if trimmedBin == "" {
 		return errors.New("command executable cannot be empty")
+	}
+	if strings.HasPrefix(trimmedBin, "-") {
+		return errors.New("command executable cannot start with '-'")
 	}
 	for _, arg := range argv {
 		if strings.ContainsRune(arg, 0) {
