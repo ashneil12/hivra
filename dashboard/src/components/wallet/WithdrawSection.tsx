@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useState } from 'react';
+import { useCallback, useState, useRef } from 'react';
 import { ArrowUpFromLine, Loader2, ShieldCheck, X, Zap } from 'lucide-react';
 import { BillingDialog, billingDialogStyles as dlg } from '@/components/billing/BillingDialog';
 import { CopyButton, touchStyles } from '@/components/billing/TransferDetails';
@@ -153,6 +153,7 @@ export function WithdrawAddressForm({
   const [address, setAddress] = useState(initialAddress ?? '');
   const [acknowledged, setAcknowledged] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   // A change needs a fresh sign-in check: Clerk asks the user to confirm it's
   // them, then the save is retried.
@@ -161,6 +162,8 @@ export function WithdrawAddressForm({
   const isFormatValid = /^0x[a-fA-F0-9]{40}$/.test(address.trim());
 
   const handleSubmit = useCallback(async () => {
+    if (submittingRef.current) return;
+    submittingRef.current = true;
     setSubmitting(true);
     setError(null);
     try {
@@ -184,6 +187,7 @@ export function WithdrawAddressForm({
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Save failed.');
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   }, [address, acknowledged, onSaved, stepUpRequest]);
@@ -311,10 +315,13 @@ export function WithdrawSection({
   const hivra = asset === 'HIVRA';
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const confirmSubmittingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<WithdrawSuccessPayload | null>(null);
 
   const handleConfirm = useCallback(async () => {
+    if (confirmSubmittingRef.current) return;
+    confirmSubmittingRef.current = true;
     setSubmitting(true);
     setError(null);
     try {
@@ -341,6 +348,7 @@ export function WithdrawSection({
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Withdraw failed.');
     } finally {
+      confirmSubmittingRef.current = false;
       setSubmitting(false);
     }
   }, [balanceDisplay, hivra, onWithdrew]);

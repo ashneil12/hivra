@@ -33,8 +33,13 @@ export function AgentSharedMemoryCard({
   const [copied, setCopied] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
 
+  const mountedRef = useRef(true);
+  const busyRef = useRef(false);
+
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
       }
@@ -47,17 +52,19 @@ export function AgentSharedMemoryCard({
       const res = await fetch("/api/account/shared-memory", { cache: "no-store" });
       const payload = await res.json().catch(() => null) as {
         success?: boolean;
+        error?: string;
         data?: SharedMemoryStateView;
       } | null;
+      if (!mountedRef.current) return;
       if (res.ok && payload?.success && payload.data) {
         setState(payload.data);
       } else {
-        setState(null);
+        setError(payload?.error || "Could not refresh Shared Memory status.");
       }
     } catch {
-      setState(null);
+      if (mountedRef.current) setError("Could not refresh Shared Memory status.");
     } finally {
-      setLoading(false);
+      if (mountedRef.current) setLoading(false);
     }
   }, []);
 
@@ -92,9 +99,16 @@ export function AgentSharedMemoryCard({
     );
   }
 
-  if (loading || !state || !state.enabled) {
-    return null;
+  if (!state) {
+    if (loading || !error) return null;
+    return (
+      <section className={`${styles.section} ${styles.compactCard}`} data-testid="agent-shared-memory-card">
+        <div className={styles.bannerError} role="alert">{error}</div>
+        <button type="button" className={`${styles.secondaryButton} ${styles.smallButton}`} onClick={() => void loadState()}>Retry</button>
+      </section>
+    );
   }
+  if (!state.enabled) return null;
 
   if (!state.optedIn) {
     return (
@@ -152,6 +166,8 @@ export function AgentSharedMemoryCard({
       : "";
 
   const handleConnect = async () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusyAction("connect");
     setError(null);
     setNotice(null);
@@ -171,12 +187,14 @@ export function AgentSharedMemoryCard({
     } catch {
       setError("Could not connect agent to Shared Memory.");
     } finally {
+      busyRef.current = false;
       setBusyAction(null);
     }
   };
 
   const handlePrincipalState = async (nextState: "suspended" | "joined" | "left") => {
-    if (!principalId) return;
+    if (!principalId || busyRef.current) return;
+    busyRef.current = true;
     setBusyAction(`principal-${nextState}`);
     setError(null);
     setNotice(null);
@@ -205,11 +223,14 @@ export function AgentSharedMemoryCard({
     } catch {
       setError("Could not update Shared Memory access.");
     } finally {
+      busyRef.current = false;
       setBusyAction(null);
     }
   };
 
   const handleCopySelfPortPrompt = async () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusyAction("port-prompt");
     setError(null);
     setNotice(null);
@@ -236,9 +257,11 @@ export function AgentSharedMemoryCard({
         return;
       }
       setPortPrompt(payload.data.prompt);
-      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(payload.data.prompt);
+      if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) {
+        setError("Self-port prompt generated, but clipboard access is unavailable in this browser context.");
+        return;
       }
+      await navigator.clipboard.writeText(payload.data.prompt);
       setCopied(true);
       setNotice("Self-port prompt copied to clipboard.");
       if (copyTimerRef.current !== null) {
@@ -248,6 +271,7 @@ export function AgentSharedMemoryCard({
     } catch {
       setError("Could not copy self-port prompt.");
     } finally {
+      busyRef.current = false;
       setBusyAction(null);
     }
   };

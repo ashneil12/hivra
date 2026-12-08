@@ -14,16 +14,7 @@
 //   - Escape closes the top-most dialog, focus moves into the dialog on open,
 //     Tab stays inside it, and focus returns to the opener on close.
 
-import {
-  useEffect,
-  useId,
-  useRef,
-  useState,
-  type KeyboardEvent as ReactKeyboardEvent,
-  type MouseEvent as ReactMouseEvent,
-  type PointerEvent as ReactPointerEvent,
-  type ReactNode,
-} from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, useCallback } from 'react';
 import { X } from 'lucide-react';
 
 import { SafePortal } from '@/components/ui/SafePortal';
@@ -150,14 +141,21 @@ export function BillingDialog({
   }, [opener]);
 
   // The portal mounts its node in an effect, so the panel exists only after
-  // the first commit; a callback ref moves focus in as soon as it does.
-  const setPanel = (node: HTMLDivElement | null) => {
-    const firstMount = node !== null && panelRef.current === null;
+  // the first commit; a memoized callback ref moves focus in at most once per mount.
+  const didInitialFocusRef = useRef(false);
+  const setPanel = useCallback((node: HTMLDivElement | null) => {
     panelRef.current = node;
-    if (firstMount && !node.contains(document.activeElement)) {
-      node.focus({ preventScroll: true });
+    if (node === null) {
+      didInitialFocusRef.current = false;
+      return;
     }
-  };
+    if (!didInitialFocusRef.current) {
+      didInitialFocusRef.current = true;
+      if (!node.contains(document.activeElement)) {
+        node.focus({ preventScroll: true });
+      }
+    }
+  }, []);
 
   function handleTrapKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
     if (event.key !== 'Tab' || !panelRef.current) return;

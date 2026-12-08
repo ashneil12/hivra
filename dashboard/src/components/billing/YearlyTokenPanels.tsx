@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode, useRef, useCallback } from 'react';
 import { AlertTriangle, ArrowRight, CheckCircle, Coins, Loader2, RefreshCw, ShieldCheck } from 'lucide-react';
 import { BillingDialog, billingDialogStyles as dialog } from '@/components/billing/BillingDialog';
 import { ManagedVeniceDepositView } from '@/components/billing/ManagedVeniceDepositView';
@@ -96,7 +96,8 @@ export function YearlyPaymentProgress({
   // The token this payment is in, from the quote (the registry names it).
   const tokenUnit = quote ? displayTokenUnit(quote.tokenSymbol, quote.tokenAddress) : accountTokenUnit;
   const formatted = quote ? quote.tokensRequiredDisplay.replace(/\B(?=(\d{3})+(?!\d))/g, ",") : "—";
-  const remainingMs = quote ? Math.max(0, Date.parse(quote.expiresAt) - now) : 0;
+  const parsedExpiresMs = quote ? Date.parse(quote.expiresAt) : NaN;
+  const remainingMs = quote && Number.isFinite(parsedExpiresMs) ? Math.max(0, parsedExpiresMs - now) : 0;
   const minutes = Math.floor(remainingMs / 60000);
   const seconds = Math.floor((remainingMs % 60000) / 1000);
   const countdown = `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
@@ -355,12 +356,18 @@ export function ManagedVeniceDepositModal({
   // copy, whatever a deep link selected.
   // A token top-up already issued stays visible (and checkable) even when new
   // token payments are off: it is in flight, and checking it is never refused.
+  const refreshSummaryRef = useRef(onRefreshSummary);
+  refreshSummaryRef.current = onRefreshSummary;
+  const handleQuoteSettled = useCallback(() => {
+    void refreshSummaryRef.current();
+  }, []);
+
   const openTokenQuote = Boolean(
-    quote && walletType === "hermesos" && (quote.status === "active" || quote.status === "settled")
+    quote && walletType === "hermesos" && (quote.status === "active" || quote.status === "expired" || quote.status === "settled")
   );
   const tokenOptionShown = tokenPaymentsEnabled || openTokenQuote;
   const shownWalletType: ManagedVeniceWalletType = tokenOptionShown ? walletType : "card";
-  const quoteActive = Boolean(quote && shownWalletType === "hermesos" && quote.status === "active");
+  const quoteActive = Boolean(quote && shownWalletType === "hermesos" && (quote.status === "active" || quote.status === "expired"));
   const quoteSettled = Boolean(quote && shownWalletType === "hermesos" && quote.status === "settled");
 
   return (
@@ -379,9 +386,7 @@ export function ManagedVeniceDepositModal({
       error={error}
       quote={quote}
       onQuoteUpdate={onQuoteUpdate}
-      onQuoteSettled={() => {
-        void onRefreshSummary();
-      }}
+      onQuoteSettled={handleQuoteSettled}
       quoteInFlight={quoteActive}
       quoteSettled={quoteSettled}
       loading={loading}
@@ -448,7 +453,8 @@ export function YearlyTokenPaymentModal({
 
   const tierName = tier === "power" ? "Power" : "Pro";
   const unit = quote ? displayTokenUnit(quote.tokenSymbol, quote.tokenAddress) : tokenUnit;
-  const remainingMs = quote ? Math.max(0, Date.parse(quote.expiresAt) - now) : 0;
+  const parsedExpiresMs = quote ? Date.parse(quote.expiresAt) : NaN;
+  const remainingMs = quote && Number.isFinite(parsedExpiresMs) ? Math.max(0, parsedExpiresMs - now) : 0;
   const expired = quote ? remainingMs <= 0 : false;
   const minutes = Math.floor(remainingMs / 60000);
   const seconds = Math.floor((remainingMs % 60000) / 1000);

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useRef } from "react";
 
 import { clientLog } from "@/lib/client/logger";
 
@@ -50,7 +50,8 @@ export function ManagedVeniceByokSwitchPanel() {
   const [instances, setInstances] = useState<ManagedVeniceInstanceSummary[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [keysByInstance, setKeysByInstance] = useState<Record<string, string>>({});
-  const [pendingId, setPendingId] = useState<string | null>(null);
+  const [pendingIds, setPendingIds] = useState<Set<string>>(() => new Set());
+  const pendingIdsRef = useRef<Set<string>>(new Set());
   const [resultByInstance, setResultByInstance] = useState<Record<string, SwitchResult | { error: string }>>({});
 
   const refresh = useCallback(async () => {
@@ -90,6 +91,7 @@ export function ManagedVeniceByokSwitchPanel() {
   }, [refresh]);
 
   const handleSwitch = async (instanceId: string) => {
+    if (pendingIdsRef.current.has(instanceId)) return;
     const apiKey = (keysByInstance[instanceId] || "").trim();
     if (!apiKey) {
       setResultByInstance((prev) => ({
@@ -98,7 +100,8 @@ export function ManagedVeniceByokSwitchPanel() {
       }));
       return;
     }
-    setPendingId(instanceId);
+    pendingIdsRef.current.add(instanceId);
+    setPendingIds(new Set(pendingIdsRef.current));
     setResultByInstance((prev) => {
       const next = { ...prev };
       delete next[instanceId];
@@ -142,7 +145,8 @@ export function ManagedVeniceByokSwitchPanel() {
         [instanceId]: { error: "Switch failed. Network or server error — try again." },
       }));
     } finally {
-      setPendingId(null);
+      pendingIdsRef.current.delete(instanceId);
+      setPendingIds(new Set(pendingIdsRef.current));
     }
   };
 
@@ -182,7 +186,7 @@ export function ManagedVeniceByokSwitchPanel() {
       <div className={styles.byokList}>
         {instances.map((inst) => {
           const result = resultByInstance[inst.id];
-          const pending = pendingId === inst.id;
+          const pending = pendingIds.has(inst.id);
           const inputId = `managed-venice-byok-key-${inst.id}`;
           return (
             <div key={inst.id} className={styles.byokRow}>

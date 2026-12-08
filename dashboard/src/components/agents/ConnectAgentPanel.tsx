@@ -265,15 +265,15 @@ export function ConnectAgentPanel({
         result?: { tools?: unknown[] };
         error?: string | { message?: string };
       };
-      if (!res.ok) {
+      if (!res.ok || json.error || !Array.isArray(json.result?.tools)) {
         const msg =
           typeof json.error === 'string'
             ? json.error
-            : json.error?.message || `Verification failed (HTTP ${res.status}).`;
+            : json.error?.message || (!res.ok ? `Verification failed (HTTP ${res.status}).` : 'Unexpected response from Remote MCP endpoint.');
         setTestResult({ ok: false, message: msg });
         return;
       }
-      const count = Array.isArray(json.result?.tools) ? json.result.tools.length : 0;
+      const count = json.result.tools.length;
       setTestResult({
         ok: true,
         message: `Connected — ${count} MCP tools verified and ready.`,
@@ -299,6 +299,7 @@ export function ConnectAgentPanel({
         return;
       }
       loadSeqRef.current += 1;
+      setLoading(false);
       setKeys((prev) => prev.filter((item) => item.id !== id));
       setMinted((prev) => (prev?.id === id ? null : prev));
     } catch {

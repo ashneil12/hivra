@@ -25,11 +25,14 @@ const GROUPED = /\B(?=(\d{3})+(?!\d))/g;
 
 // Exact decimal rendering of a raw token amount (BigInt only, no floats).
 function formatTokenAmount(rawValue: string, decimals: number, grouped = true) {
-  const raw = BigInt(rawValue || "0");
-  const scale = 10n ** BigInt(decimals);
+  const cleanRaw = typeof rawValue === "string" ? rawValue.trim() : "";
+  const safeDecimals = Number.isInteger(decimals) && decimals >= 0 && decimals <= 36 ? decimals : 0;
+  if (!/^\d+$/.test(cleanRaw)) return "0";
+  const raw = BigInt(cleanRaw);
+  const scale = 10n ** BigInt(safeDecimals);
   const whole = raw / scale;
   const fraction = raw % scale;
-  const fractionText = fraction.toString().padStart(decimals, "0").replace(/0+$/, "");
+  const fractionText = safeDecimals > 0 ? fraction.toString().padStart(safeDecimals, "0").replace(/0+$/, "") : "";
   const wholeText = grouped ? whole.toString().replace(GROUPED, ",") : whole.toString();
   return fractionText ? `${wholeText}.${fractionText}` : wholeText;
 }
@@ -62,12 +65,17 @@ export function ManagedVeniceTokenQuotePanel({
   const [manualChecking, setManualChecking] = useState(false);
   // Set when a check reports the quote closed, so polling stops even if the
   // parent does not feed the updated quote back in.
-  const [closedByCheck, setClosedByCheck] = useState(false);
+  const [closedQuoteId, setClosedQuoteId] = useState<string | null>(null);
   const checkInFlightRef = useRef(false);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
+    mountedRef.current = true;
     const handle = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(handle);
+    return () => {
+      mountedRef.current = false;
+      window.clearInterval(handle);
+    };
   }, []);
 
   const checkQuote = useCallback(async (options: {
@@ -123,7 +131,7 @@ export function ManagedVeniceTokenQuotePanel({
         return;
       }
       if (result.status === "cancelled") {
-        setClosedByCheck(true);
+        setClosedQuoteId(quote.id);
         setPollMessage(QUOTE_CLOSED_MESSAGE);
         return;
       }
@@ -134,14 +142,14 @@ export function ManagedVeniceTokenQuotePanel({
       );
     } finally {
       checkInFlightRef.current = false;
-      if (!options.isCancelled?.()) {
+      if (mountedRef.current) {
         if (manual) setManualChecking(false);
         else setPolling(false);
       }
     }
   }, [onQuoteUpdate, onSettled, quote.id]);
 
-  const quoteClosed = quote.status === "cancelled" || closedByCheck;
+  const quoteClosed = quote.status === "cancelled" || closedQuoteId === quote.id;
 
   useEffect(() => {
     if ((quote.status !== "active" && quote.status !== "expired") || quoteClosed) return;
@@ -156,7 +164,8 @@ export function ManagedVeniceTokenQuotePanel({
     };
   }, [checkQuote, quote.status, quoteClosed]);
 
-  const remainingMs = Math.max(0, Date.parse(quote.expiresAt) - now);
+  const expiresAtMs = Date.parse(quote.expiresAt);
+  const remainingMs = Number.isFinite(expiresAtMs) ? Math.max(0, expiresAtMs - now) : 0;
   const expired = remainingMs <= 0;
   const settled = quote.status === "settled";
   const manualReview = quote.status === "manual_review_required";
