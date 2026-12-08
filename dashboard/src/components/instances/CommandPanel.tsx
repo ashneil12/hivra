@@ -289,22 +289,21 @@ export function CommandPanel({
   // ── Today's brief: prefer the agent-written brief (the latest run of the box's
   // seeded "Daily brief" job) over the static heuristic. Null until/unless the box
   // returns one, so the panel degrades gracefully to the heuristic copy. ──
+  const activeInstanceIdRef = useRef(instanceId); activeInstanceIdRef.current = instanceId;
   const [agentBrief, setAgentBrief] = useState<string | null>(null);
   useEffect(() => {
     let alive = true;
+    setAgentBrief(null); setFirstTaskSent(false); setConnectError(null); setSyncStatus(null);
+    const controller = new AbortController();
     void (async () => {
       try {
-        const r = await fetch(`/api/instances/${instanceId}/daily-brief`, { cache: 'no-store' });
+        const r = await fetch(`/api/instances/${instanceId}/daily-brief`, { cache: 'no-store', signal: controller.signal });
         const j = (await r.json().catch(() => null)) as { data?: { text?: string | null } } | null;
         const text = j?.data?.text;
         if (alive && typeof text === 'string' && text.trim()) setAgentBrief(text.trim());
-      } catch {
-        /* keep the heuristic */
-      }
+      } catch { /* keep the heuristic */ }
     })();
-    return () => {
-      alive = false;
-    };
+    return () => { alive = false; controller.abort(); };
   }, [instanceId]);
 
   const quickConnects = useMemo(
@@ -354,7 +353,7 @@ export function CommandPanel({
   // Awaited (not fire-and-forget) so a failed write is visible, not swallowed.
   const [syncStatus, setSyncStatus] = useState<{ ok: boolean; msg: string } | null>(null);
   const pushComposioToBox = useCallback(() => {
-    const guardKey = `hivra_connectors_synced:${instanceId}`;
+    const targetId = instanceId; const guardKey = `hivra_connectors_synced:${targetId}`;
     // Claim the guard synchronously so the composioReady effect doesn't also sync.
     try {
       sessionStorage.setItem(guardKey, '1');
@@ -373,6 +372,7 @@ export function CommandPanel({
         const j = (await res.json().catch(() => null)) as
           | { data?: { applied?: boolean; reason?: string; restarted?: boolean }; error?: string }
           | null;
+        if (activeInstanceIdRef.current !== targetId) return;
         if (res.ok && j?.data?.applied) {
           setSyncStatus({
             ok: true,

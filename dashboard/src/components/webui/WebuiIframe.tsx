@@ -606,6 +606,7 @@ export function WebuiIframe({
   // minted handoff URL we render as a plain anchor (a direct link click
   // carries its own user activation, so the blocker won't eat it).
   const [newTabFallbackUrl, setNewTabFallbackUrl] = useState<string | null>(null);
+  const [newTabError, setNewTabError] = useState<string | null>(null);
   const { resolvedTheme } = useTheme();
   const appearance = useMemo(
     () => resolveWebUIAppearanceFromDashboardTheme(resolvedTheme),
@@ -1000,7 +1001,7 @@ export function WebuiIframe({
       // gateway origin but must not vouch for the embedded chat.
       if (event.origin !== expectedOrigin) return;
       const contentWindow = iframeRef.current?.contentWindow;
-      if (contentWindow && event.source !== contentWindow) return;
+      if (!contentWindow || event.source !== contentWindow) return;
       if (!isRecord(event.data) || event.data.type !== WEBUI_READY_MESSAGE_TYPE) return;
       confirmLiveness(loadAttempt, 'postmessage');
     };
@@ -1058,20 +1059,12 @@ export function WebuiIframe({
   // browsers. Avoids the third-party-iframe cookie partition mess that
   // Chrome M125+ enforces on the inline iframe path.
   const openInNewTab = useCallback(async () => {
-    setNewTabFallbackUrl(null);
-    // window.open must run synchronously inside the click's user activation,
-    // and must NOT pass 'noopener'/'noreferrer' window features: per spec
-    // those make window.open() return null even when nothing was blocked,
-    // which both looked like a popup blocker in telemetry and left us no
-    // handle to navigate once the login URL resolved. We sever the reverse
-    // opener link manually instead.
+    const generation = refreshGenerationRef.current;
+    setNewTabFallbackUrl(null); setNewTabError(null);
+    // Open synchronously in user activation without 'noopener' features; sever opener manually.
     const openedWindow = window.open('about:blank', '_blank');
     if (openedWindow) {
-      try {
-        openedWindow.opener = null;
-      } catch {
-        // Best-effort hardening; the URL is minted by our own route.
-      }
+      try { openedWindow.opener = null; } catch { /* best-effort */ }
     } else {
       trackIframeError(instanceId, 'open_new_tab_blocked', {
         source: 'open_new_tab',
@@ -1081,6 +1074,7 @@ export function WebuiIframe({
 
     try {
       const result = await fetchLoginUrl(instanceId, appearanceRef.current);
+      if (refreshGenerationRef.current !== generation) { openedWindow?.close(); return; }
       if (result.kind === 'pending') {
         applyPendingResult(result);
         openedWindow?.close();
@@ -1104,6 +1098,7 @@ export function WebuiIframe({
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
       openedWindow?.close();
+      if (refreshGenerationRef.current !== generation) return;
       if (isInstanceNotRunningError(err)) {
         const variant = resolveStoppedPanelVariant(err);
         if (variant === 'stopped') {
@@ -1124,6 +1119,7 @@ export function WebuiIframe({
         return;
       }
       trackIframeError(instanceId, 'fetch_url_failed', { message: reason, source: 'open_new_tab' });
+      setNewTabError(reason || 'Could not open a new tab right now. Try again.');
     }
   }, [applyPendingResult, instanceId, state]);
 
@@ -1227,6 +1223,7 @@ export function WebuiIframe({
               <ExternalLink size={12} aria-hidden="true" />
             </button>
           </div>
+          {newTabError ? (<p role="alert" style={{ margin: 0, marginTop: 12, fontSize: 12, color: 'var(--hg-bad)' }}>{newTabError}</p>) : null}
           {newTabFallbackUrl ? (
             <p style={{ margin: 0, marginTop: 14, fontSize: 12 }}>
               Your browser blocked the new tab.{' '}

@@ -1,6 +1,7 @@
 "use client";
 
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { isSafeHttpNavigationUrl } from "@/lib/safe-http-url";
 import { useSearchParams } from "next/navigation";
 import { pollWhenVisible } from "@/lib/poll-when-visible";
 import {
@@ -203,8 +204,8 @@ function ConnectInner() {
         body: JSON.stringify({ plan, cadence: "monthly" }),
       });
       const body = await res.json().catch(() => ({}));
-      if (!res.ok || !body?.data?.url) throw new Error(body?.error || "Could not start checkout");
-      window.location.href = body.data.url as string;
+      if (!res.ok || typeof body?.data?.url !== "string" || !isSafeHttpNavigationUrl(body.data.url)) throw new Error(body?.error || "Could not start checkout");
+      window.location.href = body.data.url;
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       setBusy(null);
@@ -224,7 +225,8 @@ function ConnectInner() {
         });
         const body = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(body?.error || "Failed to start handoff");
-        const code = body?.data?.code as string;
+        const code = typeof body?.data?.code === "string" ? body.data.code.trim() : "";
+        if (!code) throw new Error("Handoff code missing from server response");
         const url = new URL(callback);
         url.searchParams.set("code", code);
         url.searchParams.set("state", state);

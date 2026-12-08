@@ -194,13 +194,15 @@ export function NousPortalOAuthModal({
 
         pollRequestInFlightRef.current = true;
 
+        const attempt = startAttemptRef.current;
         try {
           const response = await fetch(
             `/api/instances/${instanceId}/oauth/providers/nous/poll/${encodeURIComponent(sessionId)}`
           );
-          const payload = await response.json();
-          if (!response.ok || !payload.success) {
-            throw new Error(payload.error || "Failed to poll Nous Portal login");
+          const payload = await response.json().catch(() => null);
+          if (startAttemptRef.current !== attempt) return;
+          if (!response.ok || !payload?.success) {
+            throw new Error(payload?.error || "Failed to poll Nous Portal login");
           }
 
           const data = payload.data as { status?: string; error_message?: string | null };
@@ -211,21 +213,16 @@ export function NousPortalOAuthModal({
             await verifyNousPortalConnection({
               readProviderCatalog: async () => {
                 const providerResponse = await fetch(`/api/instances/${instanceId}/oauth/providers`);
-                const providerPayload = await providerResponse.json();
-                return {
-                  ok: providerResponse.ok,
-                  payload: providerPayload,
-                };
+                const providerPayload = await providerResponse.json().catch(() => null);
+                return { ok: providerResponse.ok, payload: providerPayload };
               },
               readSavedSessionStatus: async () => {
                 const statusResponse = await fetch(`/api/instances/${instanceId}/oauth/providers/nous/status`);
-                const statusPayload = await statusResponse.json();
-                return {
-                  ok: statusResponse.ok,
-                  payload: statusPayload,
-                };
+                const statusPayload = await statusResponse.json().catch(() => null);
+                return { ok: statusResponse.ok, payload: statusPayload };
               },
             });
+            if (startAttemptRef.current !== attempt) return;
             clearExpiry();
             finalizingRef.current = false;
             setConnectStep("success");
@@ -305,10 +302,10 @@ export function NousPortalOAuthModal({
       const response = await fetch(`/api/instances/${instanceId}/oauth/providers/nous/start`, {
         method: "POST",
       });
-      const payload = await response.json();
+      const payload = await response.json().catch(() => null);
       if (startAttemptRef.current !== attempt) return;
-      if (!response.ok || !payload.success) {
-        throw new Error(payload.error || "Failed to start Nous Portal login");
+      if (!response.ok || !payload?.success) {
+        throw new Error(payload?.error || "Failed to start Nous Portal login");
       }
 
       const data = payload.data as DeviceCodeSession;
@@ -362,6 +359,8 @@ export function NousPortalOAuthModal({
       animate="visible"
       exit="exit"
       variants={overlayVariants}
+      onClick={(event) => { if (event.target === event.currentTarget) handleClose(); }}
+      onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); handleClose(); } }}
       style={{
         position: "fixed",
         top: 0,
@@ -383,6 +382,10 @@ export function NousPortalOAuthModal({
         animate="visible"
         exit="exit"
         variants={modalVariants}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Connect Nous Portal"
+        tabIndex={-1}
         style={{
           width: "100%",
           maxWidth: 560,

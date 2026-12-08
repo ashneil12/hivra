@@ -118,10 +118,14 @@ export function useBoxChatControls({ boxUrl, token, agentKind, storageKey: skey,
     setEffort(loadEffort(skey));
   }, [skey]);
 
+  const contextGen = useRef(0);
   useEffect(() => {
+    contextGen.current += 1;
     setLevels([]);
     setMetaAnswered(false);
     setUpdate({ state: "idle", message: null });
+    setPending(false);
+    setError(null);
     wanted.current = undefined;
     if (!token || guestPaused) return;
     const controller = new AbortController();
@@ -130,7 +134,7 @@ export function useBoxChatControls({ boxUrl, token, agentKind, storageKey: skey,
       if (meta) setLevels(parseChatEffort(meta.chatEffort));
       setMetaAnswered(true);
     });
-    return () => controller.abort();
+    return () => { contextGen.current += 1; controller.abort(); };
   }, [boxUrl, guestPaused, token]);
 
   useEffect(() => {
@@ -151,11 +155,12 @@ export function useBoxChatControls({ boxUrl, token, agentKind, storageKey: skey,
   const changeModel = useCallback((value: string) => {
     if (!token || pending || guestPaused) return;
     const previous = model;
+    const gen = contextGen.current;
     setPending(true);
     setError(null);
     setModel(value || null);
     void setBoxModel(boxUrl, value || null, token).then((r) => {
-      if (!alive.current) return;
+      if (!alive.current || contextGen.current !== gen) return;
       setPending(false);
       if (!r.ok) {
         setModel(previous);
@@ -167,11 +172,12 @@ export function useBoxChatControls({ boxUrl, token, agentKind, storageKey: skey,
   const changeRestrict = useCallback((value: BoxRestrict) => {
     if (!token || pending || guestPaused) return;
     const previous = restrict;
+    const gen = contextGen.current;
     setPending(true);
     setError(null);
     setRestrict(value);
     void setBoxRestrict(boxUrl, value, token).then((r) => {
-      if (!alive.current) return;
+      if (!alive.current || contextGen.current !== gen) return;
       setPending(false);
       if (!r.ok) {
         setRestrict(previous);
@@ -205,19 +211,20 @@ export function useBoxChatControls({ boxUrl, token, agentKind, storageKey: skey,
 
   const startEffortUpdate = useCallback(() => {
     if (!computerId || !token || guestPaused || update.state === "updating") return;
+    const gen = contextGen.current;
+    const isCurrent = () => alive.current && contextGen.current === gen;
     setUpdate({ state: "updating", message: null });
     void (async () => {
       let watch = true;
       try {
         await updateAgentRuntime(computerId);
-        restarted.current?.();
+        if (isCurrent()) restarted.current?.();
       } catch (error) {
-        // 502: the update could not be confirmed and may have finished, so the computer is still watched.
         const unverified = error instanceof AgentActionError && error.status === 502;
-        if (unverified) restarted.current?.();
+        if (unverified) { if (isCurrent()) restarted.current?.(); }
         else {
           watch = false;
-          if (alive.current) {
+          if (isCurrent()) {
             const message = error instanceof AgentActionError && error.code
               ? agentSoftwareUpdateError(error.code, error.message, false, "computer")
               : error instanceof Error ? error.message : "The update didn't start.";
@@ -225,13 +232,13 @@ export function useBoxChatControls({ boxUrl, token, agentKind, storageKey: skey,
           }
         }
       }
-      if (!watch) return;
+      if (!watch || !isCurrent()) return;
       const until = Date.now() + EFFORT_POLL_LIMIT_MS;
-      while (alive.current && Date.now() < until) {
+      while (isCurrent() && Date.now() < until) {
         await new Promise((resolve) => setTimeout(resolve, EFFORT_POLL_MS));
-        if (!alive.current) return;
+        if (!isCurrent()) return;
         const meta = await getBoxChatMeta(boxUrl, token);
-        if (!alive.current) return;
+        if (!isCurrent()) return;
         const offered = meta ? parseChatEffort(meta.chatEffort) : [];
         if (offered.length > 0) {
           setUpdate({ state: "ready", message: null });
@@ -239,7 +246,7 @@ export function useBoxChatControls({ boxUrl, token, agentKind, storageKey: skey,
           return;
         }
       }
-      if (alive.current) setUpdate({ state: "failed", message: "The computer hasn't finished updating yet. Try again in a minute." });
+      if (isCurrent()) setUpdate({ state: "failed", message: "The computer hasn't finished updating yet. Try again in a minute." });
     })();
   }, [boxUrl, computerId, guestPaused, token, update.state]);
 

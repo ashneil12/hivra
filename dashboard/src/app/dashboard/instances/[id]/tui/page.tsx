@@ -103,6 +103,10 @@ export default function DedicatedHermesTuiPage(_props: { params?: Promise<{ id: 
   const router = useRouter();
   const { resolvedTheme } = useTheme();
   const mountedRef = useRef(true);
+  const activeIdRef = useRef(id);
+  activeIdRef.current = id;
+  const instanceAbortRef = useRef<AbortController | null>(null);
+  const browserAbortRef = useRef<AbortController | null>(null);
   const [instance, setInstance] = useState<InstanceData | null>(null);
   const [loading, setLoading] = useState(true);
   const [preferredSurface, setPreferredSurface] = useState<InstanceSurfacePreference>('chat');
@@ -114,34 +118,41 @@ export default function DedicatedHermesTuiPage(_props: { params?: Promise<{ id: 
   const { profiles, isLoading: profilesLoading } = useProfiles(id, { summary: true });
 
   const fetchInstance = useCallback(async () => {
+    instanceAbortRef.current?.abort();
+    const controller = new AbortController();
+    instanceAbortRef.current = controller;
+    const targetId = id;
     try {
-      const response = await fetch(`/api/instances/${id}?no_sync=true`);
-      const payload = await response.json();
-      if (!mountedRef.current) return;
+      const response = await fetch(`/api/instances/${targetId}?no_sync=true`, { signal: controller.signal });
+      const payload = await response.json().catch(() => null);
+      if (controller.signal.aborted || !mountedRef.current || activeIdRef.current !== targetId) return;
 
-      if (payload?.success && payload.data) {
+      if (payload?.success && payload.data?.id === targetId) {
         setInstance(payload.data);
       } else {
         setInstance(null);
       }
     } catch {
-      if (mountedRef.current) {
-        setInstance(null);
-      }
+      if (controller.signal.aborted || !mountedRef.current || activeIdRef.current !== targetId) return;
+      setInstance(null);
     } finally {
-      if (mountedRef.current) {
+      if (!controller.signal.aborted && mountedRef.current && activeIdRef.current === targetId) {
         setLoading(false);
       }
     }
   }, [id]);
 
   const fetchBrowserReadiness = useCallback(async () => {
+    browserAbortRef.current?.abort();
+    const controller = new AbortController();
+    browserAbortRef.current = controller;
+    const targetId = id;
     setBrowserReadiness('checking');
     setBrowserStatusHint('Checking the browser sidecar for this workspace.');
 
     try {
-      const response = await fetch(`/api/instances/${id}/browser-sessions`, { cache: 'no-store' });
-      if (!mountedRef.current) return;
+      const response = await fetch(`/api/instances/${targetId}/browser-sessions`, { cache: 'no-store', signal: controller.signal });
+      if (controller.signal.aborted || !mountedRef.current || activeIdRef.current !== targetId) return;
 
       if (response.ok) {
         setBrowserReadiness('ready');
@@ -154,7 +165,7 @@ export default function DedicatedHermesTuiPage(_props: { params?: Promise<{ id: 
         ? 'The browser sidecar is not ready yet. Try again after the agent starts a browser task.'
         : 'Browser status could not be confirmed from this workspace.');
     } catch {
-      if (!mountedRef.current) return;
+      if (controller.signal.aborted || !mountedRef.current || activeIdRef.current !== targetId) return;
       setBrowserReadiness('unavailable');
       setBrowserStatusHint('Browser status could not be reached from this workspace.');
     }
@@ -172,10 +183,14 @@ export default function DedicatedHermesTuiPage(_props: { params?: Promise<{ id: 
 
   useEffect(() => {
     mountedRef.current = true;
+    setLoading(true);
+    setInstance(null);
     void fetchInstance();
     void fetchBrowserReadiness();
     return () => {
       mountedRef.current = false;
+      instanceAbortRef.current?.abort();
+      browserAbortRef.current?.abort();
     };
   }, [fetchBrowserReadiness, fetchInstance]);
 
@@ -258,16 +273,19 @@ export default function DedicatedHermesTuiPage(_props: { params?: Promise<{ id: 
       : 'Browser unavailable';
 
   const refreshWorkspace = useCallback(async () => {
+    const targetId = id;
     setRefreshingWorkspace(true);
     try {
       await Promise.all([fetchInstance(), fetchBrowserReadiness()]);
-      setPanelSessionVersion((version) => version + 1);
+      if (mountedRef.current && activeIdRef.current === targetId) {
+        setPanelSessionVersion((version) => version + 1);
+      }
     } finally {
-      if (mountedRef.current) {
+      if (mountedRef.current && activeIdRef.current === targetId) {
         setRefreshingWorkspace(false);
       }
     }
-  }, [fetchBrowserReadiness, fetchInstance]);
+  }, [fetchBrowserReadiness, fetchInstance, id]);
 
   const openLiveBrowser = useCallback(() => {
     if (typeof window === 'undefined') return;

@@ -118,19 +118,37 @@ export function CookieImportModal({ instanceId, endpoint, authToken, onClose, on
   const [dragOver, setDragOver] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
+  const mountedRef = useRef(true);
+  const fileReqIdRef = useRef(0);
+  const fileAbortRef = useRef<AbortController | null>(null);
+  const importAbortRef = useRef<AbortController | null>(null);
+
   useEffect(() => {
+    mountedRef.current = true;
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      mountedRef.current = false;
+      fileReqIdRef.current += 1;
+      fileAbortRef.current?.abort();
+      importAbortRef.current?.abort();
+      window.removeEventListener("keydown", onKey);
+    };
   }, [onClose]);
 
   const apiUrl = endpoint ?? `/api/instances/${instanceId}/browser-sidecar/cookies/import`;
 
   const handleFile = useCallback(
     async (file: File) => {
+      fileAbortRef.current?.abort();
+      const reqId = ++fileReqIdRef.current;
+      const controller = new AbortController();
+      fileAbortRef.current = controller;
       setError(null);
       setPreview(null);
       setDone(null);
+      setFileName(null);
+      setFileText(null);
       if (file.size > 8 * 1024 * 1024) {
         setError("That file is too large (max 8 MB).");
         return;
@@ -139,28 +157,33 @@ export function CookieImportModal({ instanceId, endpoint, authToken, onClose, on
       try {
         text = await file.text();
       } catch {
-        setError("Couldn't read that file.");
+        if (mountedRef.current && fileReqIdRef.current === reqId) setError("Couldn't read that file.");
         return;
       }
-      setFileName(file.name);
-      setFileText(text);
+      if (!mountedRef.current || fileReqIdRef.current !== reqId) return;
       setBusy(true);
       try {
         const res = await fetch(apiUrl, {
           method: "POST",
           headers: { "Content-Type": "application/json", ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}) },
           body: JSON.stringify({ file: text, dryRun: true }),
+          signal: controller.signal,
         });
         const json = await res.json().catch(() => ({}));
+        if (!mountedRef.current || fileReqIdRef.current !== reqId) return;
         if (!res.ok || json?.ok === false) {
           setError(json?.error || "We couldn't read that cookie file — try re-exporting it.");
           return;
         }
+        setFileName(file.name);
+        setFileText(text);
         setPreview({ count: json.count ?? 0, format: json.format ?? "", domains: json.domains ?? [] });
       } catch {
-        setError("Couldn't reach your agent. Make sure it's running and try again.");
+        if (mountedRef.current && fileReqIdRef.current === reqId && !controller.signal.aborted) {
+          setError("Couldn't reach your agent. Make sure it's running and try again.");
+        }
       } finally {
-        setBusy(false);
+        if (mountedRef.current && fileReqIdRef.current === reqId) setBusy(false);
       }
     },
     [apiUrl, authToken],
@@ -168,6 +191,9 @@ export function CookieImportModal({ instanceId, endpoint, authToken, onClose, on
 
   const handleImport = useCallback(async () => {
     if (!fileText) return;
+    importAbortRef.current?.abort();
+    const controller = new AbortController();
+    importAbortRef.current = controller;
     setBusy(true);
     setError(null);
     try {
@@ -175,17 +201,19 @@ export function CookieImportModal({ instanceId, endpoint, authToken, onClose, on
         method: "POST",
         headers: { "Content-Type": "application/json", ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}) },
         body: JSON.stringify({ file: fileText, dryRun: false }),
+        signal: controller.signal,
       });
       const json = await res.json().catch(() => ({}));
+      if (!mountedRef.current || controller.signal.aborted) return;
       if (!res.ok || json?.ok === false) {
         setError(json?.error || "Import failed. Try again.");
         return;
       }
       setDone({ imported: json.imported ?? 0, skipped: json.skipped ?? 0, domains: json.domains ?? [] });
     } catch {
-      setError("Couldn't reach your agent. Try again.");
+      if (mountedRef.current && !controller.signal.aborted) setError("Couldn't reach your agent. Try again.");
     } finally {
-      setBusy(false);
+      if (mountedRef.current && !controller.signal.aborted) setBusy(false);
     }
   }, [apiUrl, fileText, authToken]);
 

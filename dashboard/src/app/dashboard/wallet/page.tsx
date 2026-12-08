@@ -576,92 +576,35 @@ export default function WalletPage() {
     }
   }, [load]);
 
-  const handleConnectWallet = useCallback(async () => {
-    setWalletConnecting(true);
-    setWalletConnectError(null);
-    setWalletConnectSuccess(null);
-
+  const handleConnectWallet = useCallback(async (): Promise<boolean> => {
+    setWalletConnecting(true); setWalletConnectError(null); setWalletConnectSuccess(null);
     try {
       const provider = getBrowserWalletProvider();
-      if (!provider) {
-        setWalletConnectError(describeMissingWalletEnvironment());
-        return;
-      }
-
-      const accounts = readWalletAccounts(await requestWalletProvider(
-        provider,
-        { method: 'eth_requestAccounts' },
-        { source: 'wallet-page', route: '/dashboard/wallet' }
-      ));
+      if (!provider) { setWalletConnectError(describeMissingWalletEnvironment()); return false; }
+      const accounts = readWalletAccounts(await requestWalletProvider(provider, { method: 'eth_requestAccounts' }, { source: 'wallet-page', route: '/dashboard/wallet' }));
       const address = accounts[0];
-      if (!address) {
-        setWalletConnectError('No wallet account was selected.');
-        return;
-      }
-
-      const challengeResponse = await fetch('/api/billing/wallet/challenge', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ address, chainId: 8453 }),
-      });
+      if (!address) { setWalletConnectError('No wallet account was selected.'); return false; }
+      const challengeResponse = await fetch('/api/billing/wallet/challenge', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ address, chainId: 8453 }) });
       const challengePayload = await readApiPayload(challengeResponse);
       const challenge = readChallengeData(apiSuccessData(challengePayload));
-      if (!challenge) {
-        setWalletConnectError(apiPayloadError(challengePayload, 'Could not start wallet verification.'));
-        return;
-      }
-
-      const signature = await requestWalletProvider(
-        provider,
-        {
-          method: 'personal_sign',
-          params: [challenge.message, address],
-        },
-        { source: 'wallet-page', route: '/dashboard/wallet' }
-      );
-      if (typeof signature !== 'string' || signature.trim().length === 0) {
-        setWalletConnectError('Wallet did not return a signature.');
-        return;
-      }
-
-      const verifyResult = await stepUpRequest('/api/billing/wallet/verify', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          challengeId: challenge.challengeId,
-          signature,
-        }),
-      });
-      if (!verifyResult) {
-        setWalletConnectError(STEP_UP_CANCELLED_VERIFY_MESSAGE);
-        return;
-      }
+      if (!challenge) { setWalletConnectError(apiPayloadError(challengePayload, 'Could not start wallet verification.')); return false; }
+      const signature = await requestWalletProvider(provider, { method: 'personal_sign', params: [challenge.message, address] }, { source: 'wallet-page', route: '/dashboard/wallet' });
+      if (typeof signature !== 'string' || signature.trim().length === 0) { setWalletConnectError('Wallet did not return a signature.'); return false; }
+      const verifyResult = await stepUpRequest('/api/billing/wallet/verify', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ challengeId: challenge.challengeId, signature }) });
+      if (!verifyResult) { setWalletConnectError(STEP_UP_CANCELLED_VERIFY_MESSAGE); return false; }
       const verifyPayload = isRecord(verifyResult.body) ? verifyResult.body : null;
       const verifyData = apiSuccessData(verifyPayload);
-      if (!verifyData) {
-        setWalletConnectError(apiPayloadError(verifyPayload, 'Wallet verification failed.'));
-        return;
-      }
-
+      if (!verifyData) { setWalletConnectError(apiPayloadError(verifyPayload, 'Wallet verification failed.')); return false; }
       const movedFromAnotherAccount = verifyData.movedFromAnotherAccount === true;
-      setWalletConnectSuccess(
-        `${shorten(address)} ${walletCopy.verification.verifiedSuffix}${
-          movedFromAnotherAccount
-            ? ' This wallet was verified on another account — it now counts toward this account only.'
-            : ''
-        }`
-      );
+      setWalletConnectSuccess(`${shorten(address)} ${walletCopy.verification.verifiedSuffix}${movedFromAnotherAccount ? ' This wallet was verified on another account — it now counts toward this account only.' : ''}`);
       setVerifiedWalletAddress(address);
       await fetch('/api/billing/wallet/refresh', { method: 'POST' }).catch(() => null);
       await load({ silent: true });
+      return true;
     } catch (err) {
-      setWalletConnectError(describeWalletProviderError(
-        err,
-        'Wallet verification was not completed. Please try again.'
-      ));
-    } finally {
-      setWalletConnecting(false);
-    }
+      setWalletConnectError(describeWalletProviderError(err, 'Wallet verification was not completed. Please try again.'));
+      return false;
+    } finally { setWalletConnecting(false); }
   }, [load, stepUpRequest, walletCopy.verification.verifiedSuffix]);
 
   const handleLockPrice = useCallback(async () => {
@@ -737,7 +680,8 @@ export default function WalletPage() {
           setUnlockMsg(describeMissingWalletEnvironment());
           return;
         }
-        await handleConnectWallet();
+        const connected = await handleConnectWallet();
+        if (!connected) return;
       }
       const res = await fetch('/api/billing/wallet/unlock', { method: 'POST' }).catch(() => null);
       const body = res ? await res.json().catch(() => null) : null;

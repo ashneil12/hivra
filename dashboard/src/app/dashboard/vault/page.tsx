@@ -162,6 +162,7 @@ export default function VaultPage() {
   // Stop polling when unmounted
   useEffect(() => {
     return () => {
+      codexFlowIdRef.current += 1;
       if (codexPollRef.current) clearInterval(codexPollRef.current);
       if (codexSuccessTimerRef.current) clearTimeout(codexSuccessTimerRef.current);
       if (successMessageTimerRef.current) clearTimeout(successMessageTimerRef.current);
@@ -807,7 +808,7 @@ export default function VaultPage() {
                         */}
                         <div style={{ border: '1px solid var(--etched-border)', padding: '1rem', background: newProvider === 'xai-oauth' ? 'var(--bg-surface)' : 'transparent' }}>
                            <label style={{ display: 'flex', alignItems: 'center', gap: 12, cursor: 'pointer', marginBottom: newProvider === 'xai-oauth' ? '1rem' : 0 }}>
-                             <input type="radio" checked={newProvider === 'xai-oauth'} onChange={() => setNewProvider('xai-oauth')} style={{ accentColor: 'var(--ink-black)' }} />
+                             <input type="radio" checked={newProvider === 'xai-oauth'} onChange={() => { resetCodexFlow(); setNewProvider('xai-oauth'); }} style={{ accentColor: 'var(--ink-black)' }} />
                              <div>
                                 <span style={{ fontWeight: 600, fontSize: 14 }}>xAI Grok (SuperGrok OAuth)</span>
                                 <div style={{ fontSize: 11, opacity: 0.6, marginTop: 2 }}>Browser PKCE — completed inside your VM's Hermes WebUI</div>
@@ -960,7 +961,8 @@ export default function VaultPage() {
                       </thead>
                       <tbody>
                         {agents.map(agent => {
-                          const hasChanges = changedAgents.has(agent.id);
+                          const noSelection = !agentAssignments[agent.id]?.vaultKeyId && !agentAssignments[agent.id]?.honchoVaultKeyId && !agentAssignments[agent.id]?.model;
+                          const hasChanges = changedAgents.has(agent.id) && !noSelection;
                           return (
                           <tr key={agent.id} style={{ borderBottom: '1px solid var(--etched-border)', background: hasChanges ? 'var(--hg-fill-2)' : 'transparent', transition: 'background 0.2s' }}>
                             <td style={{ padding: '14px 20px', fontWeight: 500, fontFamily: 'var(--font-mono)' }}>{agent.name}</td>
@@ -1012,14 +1014,7 @@ export default function VaultPage() {
                               <button 
                                 type="button"
                                 disabled={syncingAgent === agent.id || (!agentAssignments[agent.id]?.vaultKeyId && !agentAssignments[agent.id]?.honchoVaultKeyId && !agentAssignments[agent.id]?.model)}
-                                onClick={() => {
-                                  syncAgentKey(agent);
-                                  setChangedAgents(prev => {
-                                    const next = new Set(prev);
-                                    next.delete(agent.id);
-                                    return next;
-                                  });
-                                }}
+                                onClick={() => void syncAgentKey(agent)}
                                 style={{ 
                                   display: 'inline-flex', alignItems: 'center', gap: 6, 
                                   background: hasChanges ? 'var(--gold-leaf)' : 'var(--ink-black)', 

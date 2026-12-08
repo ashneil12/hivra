@@ -481,20 +481,13 @@ function AgentRow({
 function useHermesBrowserReady(instanceId?: string): boolean {
   const [ready, setReady] = useState(false);
   useEffect(() => {
+    setReady(false);
     if (!instanceId) return;
     let alive = true;
-    fetch(`/api/instances/${instanceId}/browser-sessions`, {
-      cache: "no-store",
-    })
-      .then((response) => {
-        if (alive) setReady(response.ok);
-      })
-      .catch(() => {
-        /* The browser surface is optional; absence does not imply agent failure. */
-      });
-    return () => {
-      alive = false;
-    };
+    fetch(`/api/instances/${instanceId}/browser-sessions`, { cache: "no-store" })
+      .then((response) => { if (alive) setReady(response.ok); })
+      .catch(() => { if (alive) setReady(false); });
+    return () => { alive = false; };
   }, [instanceId]);
   return ready;
 }

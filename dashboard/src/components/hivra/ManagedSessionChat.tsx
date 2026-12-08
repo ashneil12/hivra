@@ -207,9 +207,12 @@ export function ManagedSessionChat({
     setOwnSession(observedSession);
   }
   const onSessionChangeRef = useLatestRef(onSessionChange);
-  const setSession = useCallback((next: ManagedSessionDto) => {
-    setOwnSession(next);
-    onSessionChangeRef.current?.(next);
+  const setSession = useCallback((nextOrFn: ManagedSessionDto | ((prev: ManagedSessionDto) => ManagedSessionDto)) => {
+    setOwnSession((prev) => {
+      const next = typeof nextOrFn === "function" ? nextOrFn(prev) : nextOrFn;
+      onSessionChangeRef.current?.(next);
+      return next;
+    });
   }, [onSessionChangeRef]);
   const [transcript, setTranscript] = useState<ManagedTranscript>(emptyManagedTranscript);
   const [historyLoaded, setHistoryLoaded] = useState(false);
@@ -232,6 +235,25 @@ export function ManagedSessionChat({
   const firstTaskRef = useLatestRef(firstTask);
   const nameRef = useLatestRef(session.name);
   const firstTaskOfferedRef = useRef(false);
+  const [seenAgentId, setSeenAgentId] = useState(agentId);
+  if (seenAgentId !== agentId) {
+    setSeenAgentId(agentId);
+    setOwnSession(initialSession);
+    setTranscript(emptyManagedTranscript());
+    setHistoryLoaded(false);
+    setStreamState("idle");
+    setNotice(null);
+    setDraft("");
+    setOrphanPrompts([]);
+    setSubmitting({});
+    setConfirmDelete(false);
+  }
+  const lastAgentIdRef = useRef(agentId);
+  if (lastAgentIdRef.current !== agentId) {
+    lastAgentIdRef.current = agentId;
+    lastEventIdRef.current = null;
+    firstTaskOfferedRef.current = false;
+  }
   // Reload the stored conversation when asked, the same way Reconnect does.
   const [seenHistoryVersion, setSeenHistoryVersion] = useState(historyVersion);
   if (seenHistoryVersion !== historyVersion) {
@@ -342,19 +364,20 @@ export function ManagedSessionChat({
     if (!text || sending) return;
     setSending(true);
     setNotice(null);
+    setDraft("");
     try {
       const { runId } = await sendManagedSessionMessage(agentId, text);
-      setDraft("");
       if (runId) setTranscript((current) => addManagedPrompt(current, runId, text));
       else setOrphanPrompts((current) => [...current, text]);
-      if (session.status === "paused") setSession({ ...session, status: "ready" });
+      setSession((prev) => (prev.status === "paused" ? { ...prev, status: "ready" } : prev));
     } catch (error) {
+      setDraft((curr) => (curr ? curr : text));
       noteFailure(error);
       setNotice({ tone: "error", text: error instanceof Error ? error.message : "The message was not delivered." });
     } finally {
       setSending(false);
     }
-  }, [agentId, draft, noteFailure, sending, session, setSession]);
+  }, [agentId, draft, noteFailure, sending, setSession]);
 
   const answer = useCallback(async (requestId: string, outcome: "approve" | "reject") => {
     setSubmitting((current) => ({ ...current, [requestId]: outcome }));
@@ -477,7 +500,7 @@ export function ManagedSessionChat({
             rows={2}
             value={draft}
             placeholder={paused ? "Send a message to resume the session…" : `Message ${session.name}…`}
-            disabled={!streamable || session.status === "error"}
+            disabled={!streamable || session.status === "error" || sending}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {

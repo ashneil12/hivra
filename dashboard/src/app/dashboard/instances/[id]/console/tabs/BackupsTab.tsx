@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
 import { ShieldCheck, HardDrive, AlertTriangle, Loader2 } from 'lucide-react';
 import Link from 'next/link';
@@ -20,47 +20,68 @@ export default function BackupsTab({ instanceId }: { instanceId: string }) {
   const [restoring, setRestoring] = useState(false);
   const [restoreConfirmBackupId, setRestoreConfirmBackupId] = useState<string | null>(null);
   const [restoreInputText, setRestoreInputText] = useState('');
+  const backupsAbortRef = useRef<AbortController | null>(null);
+  const activeInstanceIdRef = useRef(instanceId);
+  activeInstanceIdRef.current = instanceId;
 
-  const loadBackups = async () => {
+  const loadBackups = async (signal?: AbortSignal) => {
+    const targetId = instanceId;
+    let localController: AbortController | null = null;
+    if (!signal) {
+      backupsAbortRef.current?.abort();
+      localController = new AbortController();
+      backupsAbortRef.current = localController;
+    }
+    const effectiveSignal = signal ?? localController?.signal;
     setFetchingBackups(true);
     setBackupError('');
     try {
-      const res = await fetch(`/api/instances/${instanceId}/backups`);
+      const res = await fetch(`/api/instances/${targetId}/backups`, { signal: effectiveSignal });
+      if (effectiveSignal?.aborted || activeInstanceIdRef.current !== targetId) return 0;
       if (!res.ok) throw new Error('Failed to fetch restore points');
-      const data = await res.json();
-      if (!data.success) throw new Error(data.error || 'Failed to fetch restore points');
-      const points = data.data.backups || [];
+      const data = await res.json().catch(() => null);
+      if (effectiveSignal?.aborted || activeInstanceIdRef.current !== targetId) return 0;
+      if (!data?.success) throw new Error(data?.error || 'Failed to fetch restore points');
+      const points = data.data?.backups || [];
       setBackups(points);
-      // Granular daily backups are included on paid plans; presence of restore
-      // points (or the per-instance flag) means protection is active.
       if (points.length > 0) setBackupsEnabled(true);
       return points.length;
     } catch (e: unknown) {
+      if (effectiveSignal?.aborted || activeInstanceIdRef.current !== targetId) return 0;
       setBackupError(e instanceof Error ? e.message : 'Error communicating with infrastructure');
       return 0;
     } finally {
-      setFetchingBackups(false);
+      if (!effectiveSignal?.aborted && activeInstanceIdRef.current === targetId) setFetchingBackups(false);
     }
   };
 
   useEffect(() => {
-    (async () => {
+    backupsAbortRef.current?.abort();
+    const controller = new AbortController();
+    backupsAbortRef.current = controller;
+    setLoading(true);
+    setBackups([]);
+    setBackupsEnabled(false);
+    setBackupError('');
+    setRestoreConfirmBackupId(null);
+    setRestoreInputText('');
+    void (async () => {
       try {
-        const res = await fetch(`/api/instances/${instanceId}`);
-        const json = await res.json();
-        if (json.success) {
-          setBackupsEnabled(!!json.data.backups_enabled);
+        const res = await fetch(`/api/instances/${instanceId}`, { signal: controller.signal });
+        const json = await res.json().catch(() => null);
+        if (controller.signal.aborted) return;
+        if (json?.success) {
+          setBackupsEnabled(!!json.data?.backups_enabled);
         }
-        // Auto-load restore points so the user immediately sees their data is protected.
-        await loadBackups();
+        await loadBackups(controller.signal);
       } catch {
-        // Degrade into the existing error banner instead of an unhandled
-        // rejection when the instance fetch fails or returns a non-JSON body.
+        if (controller.signal.aborted) return;
         setBackupError('Error communicating with infrastructure');
       } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
     })();
+    return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [instanceId]);
 

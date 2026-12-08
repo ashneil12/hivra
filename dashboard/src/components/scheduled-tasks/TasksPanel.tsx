@@ -19,7 +19,7 @@
 const FREE_STANDING_TASK_LIMIT = 1;
 
 import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState, useMemo, useRef } from "react";
 import {
   CalendarClock,
   Play,
@@ -163,7 +163,8 @@ export function TasksPanel({
   const [paywallOpen, setPaywallOpen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  const agentForModal = { id: instanceId, name: agentName, status: agentStatus };
+  const modalAgents = useMemo(() => [{ id: instanceId, name: agentName, status: agentStatus }], [instanceId, agentName, agentStatus]);
+  const loadAbortRef = useRef<AbortController | null>(null);
 
   // The platform-seeded "Daily brief" job is a system job (surfaced in the
   // command panel's Today's brief, not here) — exclude it from the user's task
@@ -177,19 +178,26 @@ export function TasksPanel({
   const atFreeLimit = isFreePlan && visibleJobs.length >= FREE_STANDING_TASK_LIMIT;
 
   const loadJobs = useCallback(async () => {
+    loadAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
     setLoading(true);
     setLoadError(null);
     try {
-      const res = await fetch(`/api/instances/${encodeURIComponent(instanceId)}/cron?profile=all`);
+      const res = await fetch(`/api/instances/${encodeURIComponent(instanceId)}/cron?profile=all`, { signal: controller.signal });
+      if (controller.signal.aborted) return;
       if (!res.ok) {
         const body = await res.json().catch(() => null);
+        if (controller.signal.aborted) return;
         setLoadError((body && body.error) || "Could not load scheduled tasks.");
         setJobs([]);
         return;
       }
-      const data = await res.json();
+      const data = await res.json().catch(() => null);
+      if (controller.signal.aborted) return;
       setJobs(Array.isArray(data) ? (data as BoxJob[]) : []);
     } catch (err) {
+      if (controller.signal.aborted) return;
       clientLog.error("Failed to load scheduled tasks", err, {
         source: "tasks-panel",
         instanceId,
@@ -198,12 +206,15 @@ export function TasksPanel({
       setLoadError("Could not load scheduled tasks.");
       setJobs([]);
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
   }, [instanceId]);
 
   useEffect(() => {
     void loadJobs();
+    return () => {
+      loadAbortRef.current?.abort();
+    };
   }, [loadJobs]);
 
   const openNewTask = () => {
@@ -643,10 +654,12 @@ export function TasksPanel({
         onClose={() => {
           setModalOpen(false);
           setEditingJob(null);
+          setActionError(null);
         }}
         onSave={handleSave}
         saving={saving}
-        agents={[agentForModal]}
+        saveError={actionError}
+        agents={modalAgents}
         agentName={agentName}
         editingJobInitial={editingJob}
         editingAgentId={instanceId}

@@ -433,17 +433,17 @@ function HivraManageContent({
     void refreshSnapshots();
   }, [refreshSnapshots]);
 
+  const runBusyRef = useRef(false); const currentAgentIdRef = useRef(agent.id); currentAgentIdRef.current = agent.id;
   const run = useCallback(async (key: string, fn: () => Promise<void>) => {
-    setActing(key); setErr(null);
+    if (runBusyRef.current) return;
+    runBusyRef.current = true; setActing(key); setErr(null);
     try { await fn(); onChanged(); }
     catch (e) {
       const message = (e as Error).message;
       setErr({ slot: errorSlot(key), message });
-      // A resource-gate "browser on Free" 403 deserves the upgrade path, not
-      // just a raw error banner.
       if (PAID_PLAN_DENIAL_RE.test(message)) setPaywallFeature("browser");
     }
-    finally { setActing(null); }
+    finally { runBusyRef.current = false; setActing(null); }
   }, [onChanged]);
 
   // Only a running Claude Code / Codex computer writes chat replies.
@@ -701,16 +701,12 @@ function HivraManageContent({
   // Asks about replies in progress first and confirms only when some are.
   // Computers that cannot have any send straight away, as before.
   const requestRunEnding = async (action: RunEndingAction, snapshotId?: string) => {
-    setRepliesConfirm(null);
-    if (!repliesMayRun) {
-      sendRunEnding(action, snapshotId);
-      return;
-    }
+    if (runBusyRef.current) return;
+    const targetId = agent.id; setRepliesConfirm(null);
+    if (!repliesMayRun) { sendRunEnding(action, snapshotId); return; }
     const running = await countRunningReplies(action);
-    if (running > 0) {
-      setRepliesConfirm({ action, running, snapshotId });
-      return;
-    }
+    if (currentAgentIdRef.current !== targetId) return;
+    if (running > 0) { setRepliesConfirm({ action, running, snapshotId }); return; }
     sendRunEnding(action, snapshotId);
   };
   const confirmRunEnding = () => {
@@ -722,9 +718,10 @@ function HivraManageContent({
   // Force actions always confirm; the confirmation also names the replies
   // they would end.
   const requestForce = async (action: ForcePowerAction) => {
-    setForceConfirm(null);
-    setRepliesConfirm(null);
+    if (runBusyRef.current) return;
+    const targetId = agent.id; setForceConfirm(null); setRepliesConfirm(null);
     const running = repliesMayRun ? await countRunningReplies(action) : 0;
+    if (currentAgentIdRef.current !== targetId) return;
     setForceConfirm({ action, running });
   };
   const confirmForce = () => {

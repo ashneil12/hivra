@@ -245,16 +245,16 @@ function LaunchModal({ onClose, onLaunch, busy }: { onClose: () => void; onLaunc
     else inputRef.current?.focus();
   }, []);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !busy) onClose(); };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [busy, onClose]);
   return (
-    <div className="wc-overlay" onClick={onClose} style={{ position: "fixed", inset: 0, zIndex: 9999, display: "flex", alignItems: "center", justifyContent: "center", background: "rgba(0,0,0,0.45)", backdropFilter: "blur(4px)", padding: 16 }}>
+    <div className="wc-overlay" onClick={() => { if (!busy) onClose(); }} style={{ position: "fixed", inset: 0, zIndex: 9999, display: "flex", alignItems: "center", justifyContent: "center", background: "rgba(0,0,0,0.45)", backdropFilter: "blur(4px)", padding: 16 }}>
       <div ref={modalRef} className="wc-modal" role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} onClick={(e) => e.stopPropagation()} style={{ background: "var(--bg-surface)", border: "1px solid var(--etched-border)", width: 460, maxWidth: "94vw", maxHeight: "calc(100dvh - 32px)", overflowY: "auto", boxShadow: "0 24px 50px rgba(0,0,0,0.28)", outline: "none" }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "16px 20px", borderBottom: "1px solid var(--etched-border)" }}>
           <h3 id={titleId} className="serif" style={{ fontSize: "1.3rem", fontWeight: 500 }}>Launch your cloud agent</h3>
-          <button type="button" onClick={onClose} className="wc-btn" aria-label="Close" style={{ width: 30, height: 30, display: "flex", alignItems: "center", justifyContent: "center", border: "1px solid var(--etched-border)", background: "transparent", color: "var(--text-muted)", cursor: "pointer" }}>
+          <button type="button" disabled={busy} onClick={() => { if (!busy) onClose(); }} className="wc-btn" aria-label="Close" style={{ width: 30, height: 30, display: "flex", alignItems: "center", justifyContent: "center", border: "1px solid var(--etched-border)", background: "transparent", color: "var(--text-muted)", cursor: busy ? "not-allowed" : "pointer" }}>
             <X size={15} />
           </button>
         </div>
@@ -394,12 +394,10 @@ function AgentPanel({
     }
   }, [inst.id]);
 
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const copyCode = useCallback(() => {
     if (!code) return;
-    void navigator.clipboard?.writeText(code).then(() => {
-      setCodeCopied(true);
-      setTimeout(() => setCodeCopied(false), 1800);
-    });
+    void navigator.clipboard?.writeText(code).then(() => { setCodeCopied(true); if (copyTimerRef.current) clearTimeout(copyTimerRef.current); copyTimerRef.current = setTimeout(() => setCodeCopied(false), 1800); }).catch(() => {});
   }, [code]);
 
   return (

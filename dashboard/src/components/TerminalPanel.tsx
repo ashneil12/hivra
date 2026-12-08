@@ -67,7 +67,7 @@ export function TerminalPanel({
     const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const resizeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const streamRetryUsedRef = useRef(false);
-    const mountedRef = useRef(false);
+    const mountedRef = useRef(false); const connectGenerationRef = useRef(0);
     const isActiveRef = useRef(isActive);
     const terminalRttSequenceRef = useRef(0);
     const pendingTerminalRttSamplesRef = useRef(new Map<string, PendingTerminalRttSample>());
@@ -98,10 +98,7 @@ export function TerminalPanel({
     const persistSessionForSurface = shouldPersistTerminalSession(surfaceKey);
     const resolvedColorMode = useMemo(() => colorMode ?? resolveHermesTuiColorMode(resolvedTheme), [colorMode, resolvedTheme]);
     const tuiTheme = useMemo(() => getHermesTuiTheme(resolvedColorMode), [resolvedColorMode]);
-    useEffect(() => {
-        mountedRef.current = true;
-        return () => { mountedRef.current = false; };
-    }, []);
+    useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; connectGenerationRef.current += 1; }; }, []);
     useEffect(() => {
         isActiveRef.current = isActive;
         onProgramStatusChangeRef.current = onProgramStatusChange;
@@ -270,21 +267,14 @@ export function TerminalPanel({
         }
         for (const chunk of chunkTerminalInput(data)) {
             fallbackInputQueueRef.current = fallbackInputQueueRef.current
-                .then(() => fetch(apiBase, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        action: 'input',
-                        data: chunk,
-                        mode: sessionMode,
-                        sessionKey,
-                        sessionToken,
-                    }),
-                }))
-                .then(() => undefined)
-                .catch((err) => {
-                    logTerminalWarning('Terminal input request failed', 'terminal_input_request_failed', err);
-                });
+                .then(async () => {
+                    const res = await fetch(apiBase, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'input', data: chunk, mode: sessionMode, sessionKey, sessionToken }) });
+                    if (!res.ok && mountedRef.current && sessionKeyRef.current === sessionKey) {
+                        if (res.status === 401 || res.status === 404) { closeEventStream(); closeWebSocket(); sessionKeyRef.current = null; sessionTokenRef.current = null; clearPersistedSession(); }
+                        setConnState('error'); setErrMsg(`Terminal input rejected (HTTP ${res.status}). Reconnect to resume.`);
+                    }
+                })
+                .catch((err) => { logTerminalWarning('Terminal input request failed', 'terminal_input_request_failed', err); });
         }
     }, [apiBase, logTerminalWarning, sessionMode]);
     const sendResize = useCallback((cols: number, rows: number) => {
@@ -402,7 +392,7 @@ export function TerminalPanel({
             }
         };
         eventSource.onmessage = (event) => {
-            if (!mountedRef.current) return;
+            if (!mountedRef.current || eventSourceRef.current !== eventSource) return;
             try {
                 const parsed = JSON.parse(event.data) as {
                     type?: string;
@@ -478,7 +468,7 @@ export function TerminalPanel({
             }
         };
         socket.onmessage = (event) => {
-            if (!mountedRef.current || typeof event.data !== 'string') return;
+            if (!mountedRef.current || webSocketRef.current !== socket || typeof event.data !== 'string') return;
             try {
                 handleTerminalStreamEvent(JSON.parse(event.data), 'websocket');
             } catch (err) {
@@ -516,6 +506,7 @@ export function TerminalPanel({
     const connect = useCallback(async () => {
         const term = termRef.current;
         if (!term) return;
+        const generation = ++connectGenerationRef.current;
         closeEventStream();
         closeWebSocket();
         streamRetryUsedRef.current = false;
@@ -540,7 +531,7 @@ export function TerminalPanel({
             const cols = term.cols || 80;
             const rows = term.rows || 24;
             const result = await postAction({ action: 'start', cols, rows, mode: sessionMode });
-            if (!mountedRef.current) return;
+            if (!mountedRef.current || connectGenerationRef.current !== generation) return;
             if (!result?.ok || typeof result.sessionKey !== 'string' || typeof result.sessionToken !== 'string') {
                 const message = typeof result?.error === 'string' ? result.error : 'Failed to start terminal session.';
                 setConnState('error');
@@ -558,7 +549,7 @@ export function TerminalPanel({
             }
             openEventStream(result.sessionKey, result.sessionToken);
         } catch (err) {
-            if (!mountedRef.current) return;
+            if (!mountedRef.current || connectGenerationRef.current !== generation) return;
             const message = err instanceof Error ? err.message : String(err);
             setConnState('error');
             setErrMsg(message);
@@ -766,19 +757,15 @@ export function TerminalPanel({
         setConnState('connecting');
         termRef.current?.reset();
         void (async () => {
+            const restartGen = ++connectGenerationRef.current;
             if (sessionKey && sessionToken) {
                 try {
-                    await postAction({
-                        action: 'stop',
-                        mode: sessionMode,
-                        sessionKey,
-                        sessionToken,
-                    });
+                    await postAction({ action: 'stop', mode: sessionMode, sessionKey, sessionToken });
                 } catch (err) {
                     logTerminalWarning('Terminal restart stop request failed', 'terminal_restart_stop_failed', err);
                 }
             }
-            scheduleConnect();
+            if (mountedRef.current && connectGenerationRef.current === restartGen) scheduleConnect();
         })();
     }, [clearPersistedSession, closeEventStream, closeWebSocket, logTerminalWarning, postAction, scheduleConnect, sessionMode]);
     // Restart stops the running shell or TUI. On touch, where a near-miss on

@@ -181,11 +181,9 @@ export default function ConfigurationTab({ instanceId }: { instanceId: string })
       }
     })();
 
-    return () => {
-      active = false;
-      controller.abort();
-    };
+    return () => { active = false; controller.abort(); };
   }, [instanceId, settingsLoadAttempt]);
+  const activeIdRef = useRef(instanceId); activeIdRef.current = instanceId;
 
   const handleDeleteInstance = async () => {
     if (!settingsReady) return;
@@ -222,16 +220,13 @@ export default function ConfigurationTab({ instanceId }: { instanceId: string })
           ...(deleteReason === 'other' && trimmedNote ? { deleteReasonNote: trimmedNote } : {}),
         }),
       });
-      const data = await res.json();
-      if (data.success) {
-        window.location.href = '/dashboard';
-      } else {
-        alert("Failed to delete this agent: " + data.error);
-        setActionLoading(false);
-      }
+      const data = await res.json().catch(() => null);
+      if (activeIdRef.current !== instanceId) return;
+      if (res.ok && data?.success) { window.location.href = '/dashboard'; }
+      else { alert("Failed to delete this agent: " + (data?.error || `HTTP ${res.status}`)); setActionLoading(false); }
     } catch {
-      alert("Error deleting this agent.");
-      setActionLoading(false);
+      if (activeIdRef.current !== instanceId) return;
+      alert("Error deleting this agent."); setActionLoading(false);
     }
 };
 
@@ -270,6 +265,7 @@ export default function ConfigurationTab({ instanceId }: { instanceId: string })
         }),
       });
       const patchJson = await patchRes.json().catch(() => null);
+      if (activeIdRef.current !== instanceId) return;
       if (!patchRes.ok || !patchJson?.success) {
         setCloudAccessError(patchJson?.error || 'Could not update Advanced cloud access.');
         return;
@@ -285,6 +281,7 @@ export default function ConfigurationTab({ instanceId }: { instanceId: string })
         body: JSON.stringify({ action: 'redeploy', applyTerminalBackend: true }),
       });
       const applyJson = await applyRes.json().catch(() => null);
+      if (activeIdRef.current !== instanceId) return;
       if (!applyRes.ok || !applyJson?.success) {
         setCloudAccessMessage('Access setting saved. Restart was not confirmed.');
         setCloudAccessError(
@@ -339,11 +336,9 @@ export default function ConfigurationTab({ instanceId }: { instanceId: string })
           },
         }),
       });
-      const patchJson = await patchRes.json();
-      if (!patchRes.ok || !patchJson.success) {
-        setTerminalError(patchJson.error || 'Could not save terminal settings.');
-        return;
-      }
+      const patchJson = await patchRes.json().catch(() => null);
+      if (activeIdRef.current !== instanceId) return;
+      if (!patchRes.ok || !patchJson?.success) { setTerminalError(patchJson?.error || 'Could not save terminal settings.'); return; }
       if (trimmedKey) {
         setHasDaytonaKey(true);
         setDaytonaKeyInput('');
@@ -356,8 +351,9 @@ export default function ConfigurationTab({ instanceId }: { instanceId: string })
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'redeploy', applyTerminalBackend: true }),
       });
-      const applyJson = await applyRes.json();
-      if (!applyRes.ok || !applyJson.success) {
+      const applyJson = await applyRes.json().catch(() => null);
+      if (activeIdRef.current !== instanceId) return;
+      if (!applyRes.ok || !applyJson?.success) {
         setTerminalMessage('Settings saved. Restart was not confirmed.');
         setTerminalError('Applying the saved settings failed. Use Save & apply here to retry.');
         return;
@@ -382,7 +378,7 @@ export default function ConfigurationTab({ instanceId }: { instanceId: string })
     if (!settingsReady) return;
     setContextSaving(true);
     setContextMessage('');
-    setContextError('');
+    setContextError(''); let settingsSaved = false;
     try {
       const patchRes = await fetch(`/api/instances/${instanceId}`, {
         method: 'PATCH',
@@ -397,28 +393,20 @@ export default function ConfigurationTab({ instanceId }: { instanceId: string })
           },
         }),
       });
-      const patchJson = await patchRes.json();
-      if (!patchRes.ok || !patchJson.success) {
-        setContextError(patchJson.error || 'Could not save context settings.');
-        return;
-      }
-      setContextMessage('Settings saved. Requesting a restart…');
-      const applyRes = await fetch(`/api/instances/${instanceId}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'redeploy' }),
-      });
-      const applyJson = await applyRes.json();
-      if (!applyRes.ok || !applyJson.success) {
-        setContextError('Saved, but applying it failed — hit Redeploy on this agent to apply.');
-        return;
-      }
+      const patchJson = await patchRes.json().catch(() => null);
+      if (activeIdRef.current !== instanceId) return;
+      if (!patchRes.ok || !patchJson?.success) { setContextError(patchJson?.error || 'Could not save context settings.'); return; }
+      settingsSaved = true; setContextMessage('Settings saved. Requesting a restart…');
+      const applyRes = await fetch(`/api/instances/${instanceId}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'redeploy' }) });
+      const applyJson = await applyRes.json().catch(() => null);
+      if (activeIdRef.current !== instanceId) return;
+      if (!applyRes.ok || !applyJson?.success) { setContextMessage('Settings saved. Restart was not confirmed.'); setContextError('Saved, but applying it failed — hit Redeploy on this agent to apply.'); return; }
       setContextMessage('Settings saved. Restart requested — wait for the agent to reconnect.');
     } catch {
-      setContextError('Could not save context settings.');
-    } finally {
-      setContextSaving(false);
-    }
+      if (activeIdRef.current !== instanceId) return;
+      setContextMessage(settingsSaved ? 'Settings saved. Restart was not confirmed.' : '');
+      setContextError(settingsSaved ? 'Saved, but the restart request failed — hit Redeploy on this agent to apply.' : 'Could not save context settings.');
+    } finally { if (activeIdRef.current === instanceId) setContextSaving(false); }
   };
 
   const handleOpenWebui = async () => {

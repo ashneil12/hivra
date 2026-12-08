@@ -1,4 +1,5 @@
 "use client";
+import { isSafeHttpNavigationUrl } from "@/lib/safe-http-url";
 
 import {
   ArrowUpRight,
@@ -141,6 +142,7 @@ export function BuzzConnectionsPage() {
 
   async function connect(event: FormEvent) {
     event.preventDefault();
+    if (busy) return;
     setBusy("connect"); setError(null); setNotice(null);
     try {
       await api("/api/hivra/buzz", json("POST", { relayUrl }));
@@ -320,7 +322,7 @@ export function BuzzConnectionsPage() {
                       <div className={styles.relayIcon}><RadioTower size={18} /></div>
                       <div><h3>{connection.displayName}</h3><p>{connection.relayUrl}</p></div>
                     </div>
-                    <a href={connection.openUrl} target="_blank" rel="noreferrer" className={styles.openLink}>Open relay <ArrowUpRight size={13} /></a>
+                    {isSafeHttpNavigationUrl(connection.openUrl) ? <a href={connection.openUrl} target="_blank" rel="noreferrer" className={styles.openLink}>Open relay <ArrowUpRight size={13} /></a> : null}
                   </div>
                   <div className={styles.relayMeta}>
                     <div><span>Relay key</span><strong title={connection.relayPublicKey}>{fingerprint(connection.relayPublicKey)}</strong></div>
