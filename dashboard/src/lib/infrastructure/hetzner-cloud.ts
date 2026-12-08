@@ -330,20 +330,16 @@ function decimal(value: unknown): string | null {
   return text && /^\d{1,12}(?:\.\d{1,16})?$/.test(text) ? text : null;
 }
 
+const trimTrailingChar = (s: string, code: number): string => { let e = s.length; while (e > 0 && s.charCodeAt(e - 1) === code) e -= 1; return s.slice(0, e); };
 function addDecimals(...values: string[]): string {
-  const parsed = values.map((value) => {
-    const [whole, fraction = ""] = value.split(".");
-    return { whole, fraction };
-  });
+  if (values.length === 0) return "0";
+  const parsed = values.map((value) => { const [whole, fraction = ""] = value.split("."); return { whole, fraction }; });
   const scale = Math.max(...parsed.map((value) => value.fraction.length));
-  const total = parsed.reduce(
-    (sum, value) => sum + BigInt(`${value.whole}${value.fraction.padEnd(scale, "0")}`),
-    0n,
-  );
+  const total = parsed.reduce((sum, value) => sum + BigInt(`${value.whole}${value.fraction.padEnd(scale, "0")}`), 0n);
   if (scale === 0) return total.toString();
   const padded = total.toString().padStart(scale + 1, "0");
   const whole = padded.slice(0, -scale);
-  const fraction = padded.slice(-scale).replace(/0+$/, "");
+  const fraction = trimTrailingChar(padded.slice(-scale), 48);
   return fraction ? `${whole}.${fraction}` : whole;
 }
 
@@ -966,14 +962,10 @@ function publicKeyFingerprint(publicKeyOpenSsh: string): string | null {
   if (!match) return null;
   try {
     const blob = Buffer.from(match[1], "base64");
-    if (blob.length < 48 || blob.toString("base64").replace(/=+$/, "")
-      !== match[1].replace(/=+$/, "")) {
+    if (blob.length < 48 || trimTrailingChar(blob.toString("base64"), 61) !== trimTrailingChar(match[1], 61)) {
       return null;
     }
-    return `SHA256:${createHash("sha256")
-      .update(blob)
-      .digest("base64")
-      .replace(/=+$/, "")}`;
+    return `SHA256:${trimTrailingChar(createHash("sha256").update(blob).digest("base64"), 61)}`;
   } catch {
     return null;
   }

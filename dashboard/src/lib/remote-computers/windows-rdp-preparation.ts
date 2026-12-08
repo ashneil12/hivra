@@ -132,7 +132,7 @@ export async function prepareWindowsRdpOnHivraAgent(
   const agent = await deps.loadAgent(agentId);
   if (!agent) return { ok: false, agentId, targetId: null, vmid: null, code: "computer_not_ready", error: "Computer not found." };
   const target = validTarget(agent, deps.gatewaySourceCidr({ computerId: agent.id, guestPrivateIpv4: String(agent.ip ?? "").trim() }));
-  if (!target) return { ok: false, agentId, targetId: null, vmid: Number.isSafeInteger(Number(agent.vmid)) ? Number(agent.vmid) : null,
+  if (!target) return { ok: false, agentId, targetId: null, vmid: Number.isSafeInteger(Number(agent.vmid)) && Number(agent.vmid) > 0 ? Number(agent.vmid) : null,
     code: "computer_not_ready", error: "Computer is not in an identity-bound Windows preparation state." };
 
   let claim;

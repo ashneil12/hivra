@@ -46,9 +46,20 @@ export function buildOmarchyGuardianRenewal(params: {
   expiresAt: string;
 }): OmarchyGuardianRenewal | null {
   const expiresAtUnixMs = Date.parse(params.expiresAt);
-  if (!Number.isFinite(expiresAtUnixMs) || expiresAtUnixMs <= params.grant.expiresAtUnixMs) return null;
-  const extensionNs = BigInt(Math.floor(expiresAtUnixMs - params.grant.expiresAtUnixMs)) * 1_000_000n;
-  const deadlineBoottimeNs = Number(BigInt(params.grant.deadlineBoottimeNs) + extensionNs);
+  if (
+    !Number.isFinite(expiresAtUnixMs)
+    || !Number.isFinite(params.grant.expiresAtUnixMs)
+    || !Number.isSafeInteger(params.grant.deadlineBoottimeNs)
+    || expiresAtUnixMs <= params.grant.expiresAtUnixMs
+  ) return null;
+  let deadlineBoottimeNs: number;
+  try {
+    const extensionNs = BigInt(Math.floor(expiresAtUnixMs - params.grant.expiresAtUnixMs)) * 1_000_000n;
+    deadlineBoottimeNs = Number(BigInt(params.grant.deadlineBoottimeNs) + extensionNs);
+    if (!Number.isSafeInteger(deadlineBoottimeNs)) return null;
+  } catch {
+    return null;
+  }
   const parsed = OmarchyGuardianRenewal.safeParse({
     protocol: "hivra-omarchy-guardian-renewal-v1",
     sessionId: params.grant.sessionId,

@@ -35,8 +35,9 @@ export function normalizeHostFingerprint(fingerprint: string): string {
         );
     }
 
-    const canonicalBase64 = digest.toString("base64").replace(/=+$/g, "");
-    if (canonicalBase64 !== compactBase64.replace(/=+$/g, "")) {
+    const trimEq = (s: string) => { let e = s.length; while (e > 0 && s.charCodeAt(e - 1) === 61) e -= 1; return s.slice(0, e); };
+    const canonicalBase64 = trimEq(digest.toString("base64"));
+    if (canonicalBase64 !== trimEq(compactBase64)) {
         throw new Error(
             "Invalid SSH host fingerprint encoding. Expected a canonical SHA256:BASE64 fingerprint."
         );

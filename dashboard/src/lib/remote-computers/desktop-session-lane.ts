@@ -110,11 +110,16 @@ export function refreshDesktopCapability(
     return Promise.resolve(state.lastSuccess);
   }
   const request = (async (): Promise<DesktopProof> => {
+    const timeoutSignal =
+      typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+        ? AbortSignal.timeout(30_000)
+        : undefined;
     const response = await fetch(`/api/hivra/agents/${encodeURIComponent(computerId)}/remote-desktop`, {
       method: "POST",
       credentials: "same-origin",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ action: "refresh" }),
+      ...(timeoutSignal ? { signal: timeoutSignal } : {}),
     });
     const payload = await response.json().catch(() => null) as DesktopProofPayload | null;
     return { ok: response.ok, status: response.status, payload };

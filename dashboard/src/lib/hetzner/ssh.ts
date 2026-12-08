@@ -62,7 +62,12 @@ export interface ProxmoxSshHostConfig {
 }
 
 function normalizeProxmoxTargetId(value: string | null | undefined): string | null {
-    const normalized = value?.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+    const raw = value?.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_") ?? "";
+    let start = 0;
+    let end = raw.length;
+    while (start < end && raw.charCodeAt(start) === 95) start += 1;
+    while (end > start && raw.charCodeAt(end - 1) === 95) end -= 1;
+    const normalized = raw.slice(start, end);
     return normalized || null;
 }
 
@@ -440,7 +445,7 @@ export async function refreshManagedHostFingerprint(
 
     const capturedFingerprint = await captureFingerprint(ip, timeoutMs);
     await persistFingerprint(ip, capturedFingerprint);
-    managedFingerprintCache.set(ip, capturedFingerprint);
+    if (managedFingerprintCache.size >= FINGERPRINT_CACHE_MAX_ENTRIES && !managedFingerprintCache.has(ip)) { const oldest = managedFingerprintCache.keys().next().value; if (oldest !== undefined) managedFingerprintCache.delete(oldest); } managedFingerprintCache.set(ip, capturedFingerprint);
     return capturedFingerprint;
 }
 
@@ -484,7 +489,7 @@ export async function ensureManagedHostFingerprint(
 
     const capturedFingerprint = await captureFingerprint(ip, timeoutMs);
     await persistFingerprint(ip, capturedFingerprint);
-    managedFingerprintCache.set(ip, capturedFingerprint);
+    if (managedFingerprintCache.size >= FINGERPRINT_CACHE_MAX_ENTRIES && !managedFingerprintCache.has(ip)) { const oldest = managedFingerprintCache.keys().next().value; if (oldest !== undefined) managedFingerprintCache.delete(oldest); } managedFingerprintCache.set(ip, capturedFingerprint);
     return capturedFingerprint;
 }
 

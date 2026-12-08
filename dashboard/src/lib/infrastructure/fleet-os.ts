@@ -20,6 +20,15 @@ import { supabaseAdmin } from "@/lib/supabase";
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const SLUG_REGEX = /^[a-z0-9][a-z0-9-]{1,46}$/;
 const SECRET_KEY_REGEX = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+const RESERVED_RUNTIME_SECRET_KEYS = new Set([
+  "LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH",
+  "NODE_OPTIONS", "PYTHONSTARTUP", "PYTHONPATH", "PYTHONHOME", "BASH_ENV", "ENV",
+  "PATH", "HOME", "SHELL", "IFS", "GIT_SSH_COMMAND", "GIT_EXEC_PATH", "COMPOSE_FILE",
+  "__PROTO__", "CONSTRUCTOR", "PROTOTYPE",
+]);
+function isAllowedSecretKeyName(keyName: string): boolean {
+  return SECRET_KEY_REGEX.test(keyName) && !RESERVED_RUNTIME_SECRET_KEYS.has(keyName.toUpperCase());
+}
 
 // Static compile-time provider origins so user input can never control outbound fetch URLs (SSRF-safe).
 const STATIC_MODEL_PROVIDER_URLS = {
@@ -642,7 +651,7 @@ export const FleetSecretUpsertSchema = z
   .object({
     environment: z.string().trim().min(1).max(40).regex(/^[a-z0-9_-]+$/i, "Use letters, digits, _ or - for environment.").default("default"),
     projectSlug: z.string().trim().toLowerCase().max(48).refine((v) => v === "" || SLUG_REGEX.test(v), "Invalid projectSlug.").default(""),
-    keyName: z.string().trim().regex(SECRET_KEY_REGEX, "Secret key must be a valid env var name (e.g. DATABASE_URL)."),
+    keyName: z.string().trim().regex(SECRET_KEY_REGEX, "Secret key must be a valid env var name (e.g. DATABASE_URL).").refine(isAllowedSecretKeyName, "Secret key cannot override reserved runtime or loader environment variables."),
     value: z.string().min(1).max(16_384).refine((v) => !/[\r\n\0]/.test(v), "Secret value cannot contain newlines or NUL."),
     allowedHostIds: z.array(z.string().uuid()).max(32).nullable().optional(),
   })
@@ -774,7 +783,9 @@ export async function resolveSecretsForHostExecution(
     if (allowed !== null && !allowed.includes(hostId)) {
       continue;
     }
-    envMap[String(row.key_name)] = decryptSecret(String(row.encrypted_value));
+    const keyName = String(row.key_name ?? "");
+    if (!isAllowedSecretKeyName(keyName)) continue;
+    envMap[keyName] = decryptSecret(String(row.encrypted_value));
     usedIds.push(String(row.id));
   }
 

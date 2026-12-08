@@ -35,10 +35,11 @@ export function execRefusalCopy(reason: string): string {
 
 async function runOnProxmox(userId: string, computer: OwnedRow, request: LinkExecRequest): Promise<LinkExecOutcome> {
   const context = await resolveHivraAgentExecutionContext(userId, computer);
-  if (!context.infrastructureBindingTagEnforced || !Number.isSafeInteger(Number(computer.vmid))) {
+  const vmid = Number(computer.vmid);
+  if (!context.infrastructureBindingTagEnforced || !Number.isSafeInteger(vmid) || vmid <= 0) {
     return { status: "refused", reason: "binding_mismatch" };
   }
-  const script = buildLinkExecHostScript({ vmid: Number(computer.vmid), bindingTag: context.infrastructureBindingTag }, request.timeoutSeconds);
+  const script = buildLinkExecHostScript({ vmid, bindingTag: context.infrastructureBindingTag }, request.timeoutSeconds);
   const result = await runProxmoxHostScriptWithStdin(script, buildLinkExecPayload(request), context.env, {
     timeoutMs: (request.timeoutSeconds + 60) * 1000,
     maxOutputBytes: 2 * 1024 * 1024,

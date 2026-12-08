@@ -105,7 +105,7 @@ export async function prepareOmarchyNativeOnHivraAgent(
   const agent = await deps.loadAgent(agentId);
   if (!agent) return { ok: false, agentId, targetId: null, vmid: null, code: "computer_not_ready", error: "Computer not found." };
   const target = validTarget(agent);
-  if (!target) return { ok: false, agentId, targetId: null, vmid: Number.isSafeInteger(Number(agent.vmid)) ? Number(agent.vmid) : null,
+  if (!target) return { ok: false, agentId, targetId: null, vmid: Number.isSafeInteger(Number(agent.vmid)) && Number(agent.vmid) > 0 ? Number(agent.vmid) : null,
     code: "computer_not_ready", error: "Computer is not in an identity-bound Omarchy preparation state." };
 
   let claim;

@@ -343,6 +343,9 @@ export async function probeLanHostsFromControlPlane({
         if (parsed?.protocol !== HIVRA_LAN_PROTOCOL || parsed?.type !== "host-beacon") return;
         if (typeof parsed.nonce !== "string" || parsed.nonce !== nonce) return;
         if (typeof parsed.nodeId !== "string" || typeof parsed.name !== "string") return;
+        if (!found.has(parsed.nodeId) && found.size >= 64) return;
+        const validPort = (v: unknown, fallback: number) =>
+          typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= 65535 ? v : fallback;
         found.set(parsed.nodeId, {
           nodeId: parsed.nodeId,
           name: parsed.name,
@@ -351,10 +354,10 @@ export async function probeLanHostsFromControlPlane({
           arch: typeof parsed.arch === "string" ? parsed.arch : "x64",
           address: rinfo.address,
           lanAddresses: Array.isArray(parsed.lanAddresses)
-            ? parsed.lanAddresses.filter((v): v is string => typeof v === "string")
+            ? parsed.lanAddresses.filter((v): v is string => typeof v === "string").slice(0, 16)
             : [rinfo.address],
-          daemonPort: typeof parsed.daemonPort === "number" ? parsed.daemonPort : 41235,
-          sshPort: typeof parsed.sshPort === "number" ? parsed.sshPort : 22,
+          daemonPort: validPort(parsed.daemonPort, 41235),
+          sshPort: validPort(parsed.sshPort, 22),
           pairingHint: typeof parsed.pairingHint === "string" ? parsed.pairingHint : "****-****",
           capabilities:
             parsed.capabilities && typeof parsed.capabilities === "object" && !Array.isArray(parsed.capabilities)
@@ -904,7 +907,7 @@ export async function cancelQueuedLanHostCommand(
   commandId: string,
 ): Promise<void> {
   if (!supabaseAdmin) return;
-  const { data: existingCmd } = await supabaseAdmin
+  const { data: existingCmd, error: existingCmdError } = await supabaseAdmin
     .from("hivra_host_commands")
     .select("kind, command")
     .eq("id", commandId)
@@ -912,6 +915,9 @@ export async function cancelQueuedLanHostCommand(
     .eq("host_node_id", hostId)
     .eq("status", "queued")
     .maybeSingle();
+  if (existingCmdError) {
+    throw new Error(`Failed to inspect queued command before cancel: ${existingCmdError.message}`);
+  }
   const updatePayload: Record<string, unknown> = {
     status: "cancelled",
     completed_at: new Date().toISOString(),

@@ -28,6 +28,7 @@ type PooledSshConnection = {
     idleTimer: ReturnType<typeof setTimeout> | null;
 };
 
+const MAX_POOLED_SFTP_CONNECTIONS = 64;
 const connectionPool = new Map<string, PooledSshConnection>();
 
 // Operations running on each pooled client. The idle timer may close a client only
@@ -149,7 +150,7 @@ try:
         files.sort(key=lambda item: (0 if item["type"] == "directory" else 1, item["name"].casefold()))
         emit({"ok": True, "files": files})
     elif action == "read":
-        max_bytes = int(payload.get("maxBytes", 2 * 1024 * 1024))
+        max_bytes = max(1, min(int(payload.get("maxBytes", 2 * 1024 * 1024)), 16 * 1024 * 1024))
         fd = os.open(target_path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
         try:
             st = os.fstat(fd)
@@ -169,7 +170,7 @@ try:
             if fd >= 0:
                 os.close(fd)
     elif action == "readBinary":
-        max_bytes = int(payload.get("maxBytes", 8 * 1024 * 1024))
+        max_bytes = max(1, min(int(payload.get("maxBytes", 8 * 1024 * 1024)), 16 * 1024 * 1024))
         fd = os.open(target_path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
         try:
             st = os.fstat(fd)
@@ -231,7 +232,11 @@ function parseProxmoxSftpResponse(stdout: string): ProxmoxSftpResponse {
         throw new Error("Proxmox SFTP helper returned invalid JSON");
     }
 
-    return JSON.parse(jsonLine) as ProxmoxSftpResponse;
+    try {
+        return JSON.parse(jsonLine) as ProxmoxSftpResponse;
+    } catch {
+        throw new Error("Proxmox SFTP helper returned invalid JSON");
+    }
 }
 
 function throwProxmoxSftpError(response: Extract<ProxmoxSftpResponse, { ok: false }>): never {
@@ -293,6 +298,14 @@ function createConnection(ip: string): Promise<Client> {
         idleTimer: null,
     };
 
+    if (connectionPool.size >= MAX_POOLED_SFTP_CONNECTIONS && !connectionPool.has(ip)) {
+        for (const [pooledIp, pooledEntry] of connectionPool) {
+            if ((activeOperations.get(pooledEntry.conn) ?? 0) === 0) {
+                destroyConnection(pooledIp, pooledEntry);
+                break;
+            }
+        }
+    }
     connectionPool.set(ip, entry);
 
     const settleReject = (reason: unknown) => {

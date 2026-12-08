@@ -31,7 +31,7 @@ async function message(response: Response, fallback: string): Promise<string> {
 export async function fetchLinks(id: string, fetcher?: Fetcher): Promise<LinksLoad> {
   try {
     const response = await resolveFetch(fetcher)(`/api/hivra/agent-links?id=${encodeURIComponent(id)}`, { cache: "no-store", credentials: "same-origin" });
-    if (response.status === 404) return { state: "not_offered" };
+    if (response.status === 404) { await response.body?.cancel().catch(() => undefined); return { state: "not_offered" }; }
     const payload = await response.json().catch(() => null) as { success?: boolean; data?: LinksViewData; error?: string } | null;
     if (!response.ok || !payload?.success || !payload.data) {
       return { state: "unavailable", message: payload?.error || "Couldn't load linked computers and agents." };
@@ -50,7 +50,8 @@ async function send(url: string, method: "POST" | "DELETE", body: unknown, fallb
       method, credentials: "same-origin", cache: "no-store",
       ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
     });
-    return response.ok ? { ok: true } : { ok: false, message: await message(response, fallback) };
+    if (response.ok) { await response.body?.cancel().catch(() => undefined); return { ok: true }; }
+    return { ok: false, message: await message(response, fallback) };
   } catch {
     return { ok: false, message: fallback };
   }
