@@ -464,6 +464,7 @@ export function useSurfaceBootstrap({ url, token, active = true, recheck = 0, me
   const pathname = endpoints?.pathname ?? "";
   const formRef = useRef<HTMLFormElement>(null);
   const lastProbeAt = useRef(0);
+  const lastRecheckRef = useRef(recheck);
   const lastFailure = useRef<string | null>(null);
   const [probeVersion, setProbeVersion] = useState(0);
   const [access, setAccess] = useState<SurfaceAccess | null>(null);
@@ -586,7 +587,9 @@ export function useSurfaceBootstrap({ url, token, active = true, recheck = 0, me
     // (Re)activation, e.g. a retained terminal's tab selected again, is when a
     // restart that happened out of view shows up. Right after a probe settled
     // this surface, an unsettled one just starts its backoff instead.
-    if (Date.now() - lastProbeAt.current >= EVENT_PROBE_THROTTLE_MS) probe();
+    const isExplicitRecheck = lastRecheckRef.current !== recheck;
+    lastRecheckRef.current = recheck;
+    if (isExplicitRecheck || Date.now() - lastProbeAt.current >= EVENT_PROBE_THROTTLE_MS) probe();
     else if (unsettled) {
       const initialBackoff = status === "starting" ? SURFACE_STARTING_BACKOFF_MS : SURFACE_RETRY_BACKOFF_MS;
       retry = window.setTimeout(() => { if (document.visibilityState !== "hidden") probe(); }, initialBackoff[0]);

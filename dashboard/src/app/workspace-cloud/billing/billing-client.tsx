@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { isSafeHttpNavigationUrl } from "@/lib/safe-http-url";
 import { UserButton } from "@clerk/nextjs";
 import {
   AlertTriangle,
@@ -133,8 +134,8 @@ export function BillingClient() {
         body: JSON.stringify({ plan: status?.offer.key ?? "ws_cloud_pro", cadence: "monthly" }),
       });
       const body = await res.json().catch(() => ({}));
-      if (!res.ok || !body?.data?.url) throw new Error(body?.error || "Couldn't start checkout");
-      window.location.href = body.data.url as string;
+      if (!res.ok || typeof body?.data?.url !== "string" || !isSafeHttpNavigationUrl(body.data.url)) throw new Error(body?.error || "Couldn't start checkout");
+      window.location.href = body.data.url;
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       setBusy(null);
@@ -151,8 +152,8 @@ export function BillingClient() {
         headers: { "Content-Type": "application/json" },
       });
       const body = await res.json().catch(() => ({}));
-      if (!res.ok || !body?.data?.url) throw new Error(body?.error || "Couldn't open billing portal");
-      window.location.href = body.data.url as string;
+      if (!res.ok || typeof body?.data?.url !== "string" || !isSafeHttpNavigationUrl(body.data.url)) throw new Error(body?.error || "Couldn't open billing portal");
+      window.location.href = body.data.url;
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       setBusy(null);

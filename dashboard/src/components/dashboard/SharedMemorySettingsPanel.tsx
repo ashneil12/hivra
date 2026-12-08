@@ -513,62 +513,43 @@ export function SharedMemorySettingsPanel() {
     }
   }, []);
 
+  const pagesSeqRef = useRef(0);
+  const detailSeqRef = useRef(0);
+  const episodesAbortRef = useRef<AbortController | null>(null);
+  const selectedPrincipalIdRef = useRef(selectedEpisodePrincipalId);
+  selectedPrincipalIdRef.current = selectedEpisodePrincipalId;
+
   const loadPages = useCallback(async (opts?: { q?: string; pinnedOnly?: boolean; includeArchived?: boolean }) => {
+    const seq = ++pagesSeqRef.current;
     setPagesLoading(true);
     try {
       const params = new URLSearchParams();
-      const q = opts?.q ?? searchQuery;
-      const pinned = opts?.pinnedOnly ?? pinnedOnly;
-      const archived = opts?.includeArchived ?? includeArchived;
+      const q = opts?.q ?? searchQuery; const pinned = opts?.pinnedOnly ?? pinnedOnly; const archived = opts?.includeArchived ?? includeArchived;
       if (q.trim()) params.set("q", q.trim());
       if (pinned) params.set("pinnedOnly", "true");
       if (archived) params.set("includeArchived", "true");
       const queryString = params.toString();
-      const url = `/api/account/shared-memory/pages${queryString ? `?${queryString}` : ""}`;
-      const res = await fetch(url, { cache: "no-store" });
-      const payload = await res.json().catch(() => null) as {
-        success?: boolean;
-        error?: string;
-        data?: { pages?: SharedMemoryPageView[] };
-      } | null;
-      if (!res.ok || !payload?.success) {
-        setError(payload?.error || "Could not load shared memory pages.");
-        setPagesLoading(false);
-        return;
-      }
+      const res = await fetch(`/api/account/shared-memory/pages${queryString ? `?${queryString}` : ""}`, { cache: "no-store" });
+      const payload = await res.json().catch(() => null) as { success?: boolean; error?: string; data?: { pages?: SharedMemoryPageView[] } } | null;
+      if (seq !== pagesSeqRef.current) return;
+      if (!res.ok || !payload?.success) { setError(payload?.error || "Could not load shared memory pages."); setPagesLoading(false); return; }
       setPages(Array.isArray(payload.data?.pages) ? payload.data.pages : []);
       setPagesLoading(false);
-    } catch {
-      setError("Could not load shared memory pages.");
-      setPagesLoading(false);
-    }
+    } catch { if (seq === pagesSeqRef.current) { setError("Could not load shared memory pages."); setPagesLoading(false); } }
   }, [searchQuery, pinnedOnly, includeArchived]);
 
   const loadPageDetail = useCallback(async (pageId: string) => {
-    setSelectedPageId(pageId);
-    setDetailLoading(true);
-    setError(null);
+    const seq = ++detailSeqRef.current;
+    setSelectedPageId(pageId); setDetailLoading(true); setError(null);
     try {
-      const res = await fetch(`/api/account/shared-memory/pages/${encodeURIComponent(pageId)}`, {
-        cache: "no-store",
-      });
-      const payload = await res.json().catch(() => null) as {
-        success?: boolean;
-        error?: string;
-        data?: { page?: SharedMemoryPageView; revisions?: BrainPageRevision[] };
-      } | null;
-      if (!res.ok || !payload?.success || !payload.data?.page) {
-        setError(payload?.error || "Could not load page details.");
-        setDetailLoading(false);
-        return;
-      }
+      const res = await fetch(`/api/account/shared-memory/pages/${encodeURIComponent(pageId)}`, { cache: "no-store" });
+      const payload = await res.json().catch(() => null) as { success?: boolean; error?: string; data?: { page?: SharedMemoryPageView; revisions?: BrainPageRevision[] } } | null;
+      if (seq !== detailSeqRef.current) return;
+      if (!res.ok || !payload?.success || !payload.data?.page) { setError(payload?.error || "Could not load page details."); setDetailLoading(false); return; }
       setSelectedPage(payload.data.page);
       setSelectedRevisions(Array.isArray(payload.data.revisions) ? payload.data.revisions : []);
       setDetailLoading(false);
-    } catch {
-      setError("Could not load page details.");
-      setDetailLoading(false);
-    }
+    } catch { if (seq === detailSeqRef.current) { setError("Could not load page details."); setDetailLoading(false); } }
   }, []);
 
   const loadMorningBrief = useCallback(async (opts?: { silent?: boolean }) => {
@@ -634,34 +615,26 @@ export function SharedMemorySettingsPanel() {
   }, []);
 
   const loadEpisodeNodes = useCallback(async (principalId: string, opts?: { silent?: boolean }) => {
-    if (!principalId) {
-      setEpisodeNodes([]);
-      setZoomedNodesById({});
-      return;
-    }
+    episodesAbortRef.current?.abort();
+    if (!principalId) { setEpisodeNodes([]); setZoomedNodesById({}); return; }
+    const controller = new AbortController(); episodesAbortRef.current = controller;
     setEpisodesLoading(true);
     try {
-      const res = await fetch(
-        `/api/account/shared-memory/episodes?principalId=${encodeURIComponent(principalId)}`,
-        { cache: "no-store" },
-      );
+      const res = await fetch(`/api/account/shared-memory/episodes?principalId=${encodeURIComponent(principalId)}`, { cache: "no-store", signal: controller.signal });
       const raw = await res.json().catch(() => null);
+      if (controller.signal.aborted) return;
       if (!res.ok) {
-        if (!opts?.silent) {
-          setError(extractErrorMessage(raw, "Could not load episodic memory nodes."));
-        }
-        setEpisodesLoading(false);
-        return;
+        if (!opts?.silent) setError(extractErrorMessage(raw, "Could not load episodic memory nodes."));
+        setEpisodesLoading(false); return;
       }
       const data = unwrapPayload<{ nodes?: EpisodeNodeView[] }>(raw);
       setEpisodeNodes(Array.isArray(data?.nodes) ? data.nodes : []);
-      setZoomedNodesById({});
-      setEpisodesLoading(false);
+      setZoomedNodesById({}); setEpisodesLoading(false);
     } catch {
-      if (!opts?.silent) {
-        setError("Could not load episodic memory nodes.");
+      if (!controller.signal.aborted) {
+        if (!opts?.silent) setError("Could not load episodic memory nodes.");
+        setEpisodesLoading(false);
       }
-      setEpisodesLoading(false);
     }
   }, []);
 
@@ -671,19 +644,17 @@ export function SharedMemorySettingsPanel() {
       const res = await fetch("/api/account/shared-memory/episodes", { cache: "no-store" });
       const raw = await res.json().catch(() => null);
       if (!res.ok) {
-        if (!opts?.silent) {
-          setError(extractErrorMessage(raw, "Could not load episodic memory trees."));
-        }
-        setEpisodesLoading(false);
-        return;
+        if (!opts?.silent) setError(extractErrorMessage(raw, "Could not load episodic memory trees."));
+        setEpisodesLoading(false); return;
       }
       const data = unwrapPayload<{ principals?: EpisodePrincipalSummary[] }>(raw);
       const list = Array.isArray(data?.principals) ? data.principals : [];
       setEpisodePrincipals(list);
       if (list.length > 0) {
-        const nextId = list[0].principalId;
-        setSelectedEpisodePrincipalId((prev) => (prev && list.some((p) => p.principalId === prev) ? prev : nextId));
-        await loadEpisodeNodes(nextId, opts);
+        const currentSel = selectedPrincipalIdRef.current;
+        const resolvedId = currentSel && list.some((p) => p.principalId === currentSel) ? currentSel : list[0].principalId;
+        setSelectedEpisodePrincipalId(resolvedId);
+        await loadEpisodeNodes(resolvedId, opts);
       } else {
         setSelectedEpisodePrincipalId("");
         setEpisodeNodes([]);

@@ -645,7 +645,7 @@ export default function AdvancedConsolePage({ params }: { params: Promise<{ id: 
             marginBottom: '1.5rem',
             padding: '16px 18px',
             border: '1px solid color-mix(in srgb, var(--hg-bad) 24%, transparent)',
-            background: 'color-mix(in srgb, var(--hg-bad) 78%, transparent)',
+            background: 'color-mix(in srgb, var(--hg-bad) 8%, transparent)',
             color: 'var(--ink-black)',
             display: 'grid',
             gap: 12,
@@ -782,9 +782,8 @@ export default function AdvancedConsolePage({ params }: { params: Promise<{ id: 
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="console-action-confirm-title"
+            role="dialog" aria-modal="true" aria-labelledby="console-action-confirm-title" tabIndex={-1}
+            onKeyDown={(event) => { if (event.key === 'Escape' && !actionLoading) { event.stopPropagation(); setPendingAction(null); } }}
             style={{
               position: 'fixed',
               inset: 0,

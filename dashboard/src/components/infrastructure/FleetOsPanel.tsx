@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 
 export interface FleetOsHostOption {
   id: string;
@@ -132,7 +132,13 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
   const [dispatchSecretsEnv, setDispatchSecretsEnv] = useState("");
   const [dispatchOutput, setDispatchOutput] = useState<string | null>(null);
 
+  const loadAbortRef = useRef<AbortController | null>(null);
+  const loadGenRef = useRef(0);
   const loadTab = useCallback(async (targetTab: FleetTab, { preserveSuccess = false } = {}) => {
+    loadAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
+    const gen = ++loadGenRef.current;
     setBusy(true);
     setErrorMsg(null);
     if (!preserveSuccess) setSuccessMsg(null);
@@ -147,8 +153,9 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
               : targetTab === "secrets"
                 ? "/api/infrastructure/fleet/secrets"
                 : "/api/infrastructure/fleet/services";
-      const res = await fetch(endpoint, { cache: "no-store" });
+      const res = await fetch(endpoint, { cache: "no-store", signal: controller.signal });
       const body = (await res.json().catch(() => ({}))) as { data?: Record<string, unknown>; error?: string };
+      if (controller.signal.aborted || loadGenRef.current !== gen) return;
       if (!res.ok) throw new Error(body.error || "Failed to load Fleet OS data.");
       if (targetTab === "projects") setProjects((body.data?.projects as FleetProject[]) ?? []);
       if (targetTab === "previews") {
@@ -165,9 +172,11 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
       if (targetTab === "secrets") setSecrets((body.data?.secrets as FleetSecret[]) ?? []);
       if (targetTab === "services") setServices((body.data?.services as FleetService[]) ?? []);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Could not load Fleet OS tab.");
+      if (!controller.signal.aborted && loadGenRef.current === gen) {
+        setErrorMsg(err instanceof Error ? err.message : "Could not load Fleet OS tab.");
+      }
     } finally {
-      setBusy(false);
+      if (loadGenRef.current === gen) setBusy(false);
     }
   }, []);
 
@@ -208,6 +217,7 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
 
   async function createProject(e: React.FormEvent) {
     e.preventDefault();
+    if (busy) return;
     const alphaHostId = resolveHostId(projHostId);
     if (!alphaHostId) {
       setErrorMsg("Pair at least one host before creating a shared project.");
@@ -281,6 +291,7 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
 
   async function createPreview(e: React.FormEvent) {
     e.preventDefault();
+    if (busy) return;
     if (!resolvedPreviewTarget || !prevLabel.trim() || !prevSlug.trim()) {
       setErrorMsg("Enter a preview label, slug, and select a host or cloud computer.");
       return;
@@ -315,6 +326,7 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
 
   async function createModelAccount(e: React.FormEvent) {
     e.preventDefault();
+    if (busy) return;
     const isLocal = modProvider === "ollama-host" || modProvider === "vllm-host";
     const resolvedLocalHostId = resolveHostId(modHostId);
     if (!modLabel.trim()) {
@@ -359,6 +371,7 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
 
   async function saveSecret(e: React.FormEvent) {
     e.preventDefault();
+    if (busy) return;
     if (!secKeyName.trim() || !secValue.trim()) {
       setErrorMsg("Enter both a secret key name and value.");
       return;
@@ -595,9 +608,11 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
                       {pr.tailnetDirectUrl ? <> · Tailnet: <code>{pr.tailnetDirectUrl}</code></> : null}
                     </div>
                     <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                      <a href={pr.proxyPath} target="_blank" rel="noreferrer" style={{ padding: "3px 8px", fontSize: 11, border: "1px solid currentColor", textDecoration: "none" }}>
-                        Open Private Tunnel
-                      </a>
+                      {typeof pr.proxyPath === "string" && (pr.proxyPath.startsWith("/") && !pr.proxyPath.startsWith("//") || /^https?:\/\//i.test(pr.proxyPath)) ? (
+                        <a href={pr.proxyPath} target="_blank" rel="noreferrer" style={{ padding: "3px 8px", fontSize: 11, border: "1px solid currentColor", textDecoration: "none" }}>
+                          Open Private Tunnel
+                        </a>
+                      ) : null}
                       <button type="button" disabled={busy} onClick={() => void deleteResource("previews", `/api/infrastructure/fleet/previews/${pr.id}`, pr.label)} style={{ padding: "3px 8px", fontSize: 11, cursor: "pointer", border: "1px solid rgba(185,28,28,0.45)", color: "#b91c1c", background: "transparent" }}>
                         {confirmDeleteKey === `previews:/api/infrastructure/fleet/previews/${pr.id}` ? "Confirm Delete" : "Delete"}
                       </button>

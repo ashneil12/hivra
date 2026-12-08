@@ -184,13 +184,10 @@ export function FileExplorer({ instanceId, defaultPath, rootPath = DEFAULT_EXPLO
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'list', path: safePath }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => null);
       if (!isCurrent()) return;
-      if (data.ok) {
-        setFiles(data.files || []);
-      } else {
-        setError(data.error || 'Failed to list directory');
-      }
+      if (res.ok !== false && data?.ok) { setFiles(data.files || []); }
+      else { setError(data?.error || `Failed to list directory (HTTP ${res.status})`); }
     } catch (err: unknown) {
       if (!isCurrent()) return;
       setError(err instanceof Error ? err.message : 'Network error');
@@ -220,8 +217,7 @@ export function FileExplorer({ instanceId, defaultPath, rootPath = DEFAULT_EXPLO
     setDetailOpen(false);
     setPreviewContent('');
     setPreviewError(null);
-    setPreviewLoading(false);
-    setBinaryPreviewError(null);
+    setPreviewLoading(false); setBinaryPreviewError(null); setEditingFile(null);
   }, [currentPath]);
 
   const navigateTo = (path: string) => {
@@ -265,14 +261,10 @@ export function FileExplorer({ instanceId, defaultPath, rootPath = DEFAULT_EXPLO
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ action: 'read', path: selectedPath }),
         });
-        const data = await res.json();
+        const data = await res.json().catch(() => null);
         if (!isMounted) return;
-
-        if (data.ok) {
-          setPreviewContent(data.content || '');
-        } else {
-          setPreviewContent('');
-          setPreviewError(data.error || 'Preview unavailable');
+        if (res.ok !== false && data?.ok) { setPreviewContent(data.content || ''); }
+        else { setPreviewContent(''); setPreviewError(data?.error || 'Preview unavailable');
         }
       } catch (err: unknown) {
         if (!isMounted) return;
@@ -628,9 +620,9 @@ export function FileExplorer({ instanceId, defaultPath, rootPath = DEFAULT_EXPLO
                         <motion.div
                           key={file.name}
                           layoutId={`file-${file.name}`}
-                          onPointerDown={handleFilePointerDown}
-                          onClick={() => handleFileClick(file)}
-                          onDoubleClick={() => handleFileDoubleClick(file)}
+                          role="button" tabIndex={0} onPointerDown={handleFilePointerDown}
+                          onClick={() => handleFileClick(file)} onDoubleClick={() => handleFileDoubleClick(file)}
+                          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleFileDoubleClick(file); } else if (e.key === ' ') { e.preventDefault(); handleFileClick(file); } }}
                           data-testid={`file-card-${file.name}`}
                           className={`group flex min-h-[120px] cursor-pointer flex-col gap-3 rounded-[14px] border bg-[var(--hg-glass)] backdrop-blur-xl p-4 text-left shadow-[var(--hg-shadow-sm)] transition-[background-color,border-color,transform] duration-150 sm:min-h-[168px] sm:gap-[18px] sm:p-[22px] ${
                             isSelected
@@ -688,9 +680,9 @@ export function FileExplorer({ instanceId, defaultPath, rootPath = DEFAULT_EXPLO
                           <motion.div
                             key={file.name}
                             layoutId={`file-list-${file.name}`}
-                            onPointerDown={handleFilePointerDown}
-                            onClick={() => handleFileClick(file)}
-                            onDoubleClick={() => handleFileDoubleClick(file)}
+                            role="button" tabIndex={0} onPointerDown={handleFilePointerDown}
+                            onClick={() => handleFileClick(file)} onDoubleClick={() => handleFileDoubleClick(file)}
+                            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleFileDoubleClick(file); } else if (e.key === ' ') { e.preventDefault(); handleFileClick(file); } }}
                             data-testid={`file-row-${file.name}`}
                             className={`grid cursor-pointer grid-cols-[minmax(0,1fr)_72px] items-center gap-4 border-b border-[var(--border-subtle)] px-4 py-3 transition-colors last:border-b-0 sm:grid-cols-[minmax(0,1fr)_100px_160px] sm:px-10 sm:py-[18px] ${
                               isSelected

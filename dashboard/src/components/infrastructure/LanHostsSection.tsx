@@ -250,32 +250,35 @@ export function LanHostsSection() {
     }
   }, []);
 
+  const activeHostIdRef = useRef(activeHostId); activeHostIdRef.current = activeHostId;
+  const cmdAbortRef = useRef<AbortController | null>(null);
+  const pendingTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const scheduleTimer = useCallback((fn: () => void, ms: number) => {
+    const t = setTimeout(() => { pendingTimersRef.current = pendingTimersRef.current.filter((x) => x !== t); fn(); }, ms);
+    pendingTimersRef.current.push(t);
+  }, []);
+  const clearPendingTimers = useCallback(() => { for (const t of pendingTimersRef.current) clearTimeout(t); pendingTimersRef.current = []; }, []);
   const loadCommands = useCallback(async (hostId: string) => {
+    cmdAbortRef.current?.abort(); const controller = new AbortController(); cmdAbortRef.current = controller;
     try {
-      const response = await fetch(`/api/infrastructure/lan-hosts/${hostId}/commands?limit=20`, {
-        cache: "no-store",
-      });
-      if (!response.ok) return;
-      const body = await response.json();
+      const response = await fetch(`/api/infrastructure/lan-hosts/${hostId}/commands?limit=20`, { cache: "no-store", signal: controller.signal });
+      if (!response.ok || controller.signal.aborted || activeHostIdRef.current !== hostId) return;
+      const body = await response.json().catch(() => null);
+      if (controller.signal.aborted || activeHostIdRef.current !== hostId) return;
       const data = body?.data ?? body;
-      if (Array.isArray(data?.commands)) {
-        setCommands(data.commands as HostCommandRecord[]);
-      }
-    } catch {
-      // Transient fetch error.
-    }
+      if (Array.isArray(data?.commands)) setCommands(data.commands as HostCommandRecord[]);
+    } catch { /* Transient fetch error. */ }
   }, []);
 
-  useEffect(() => {
-    void loadHosts();
-  }, [loadHosts]);
+  useEffect(() => { void loadHosts(); return () => { cmdAbortRef.current?.abort(); clearPendingTimers(); }; }, [clearPendingTimers, loadHosts]);
 
   useEffect(() => {
+    clearPendingTimers(); setCommands([]);
     if (!activeHostId) return;
     void loadCommands(activeHostId);
     const interval = setInterval(pollWhenVisible(() => Promise.all([loadCommands(activeHostId), loadHosts()])), 2500);
-    return () => clearInterval(interval);
-  }, [activeHostId, loadCommands, loadHosts]);
+    return () => { clearInterval(interval); cmdAbortRef.current?.abort(); clearPendingTimers(); };
+  }, [activeHostId, clearPendingTimers, loadCommands, loadHosts]);
 
   const queueCommand = useCallback(
     async (
@@ -392,9 +395,7 @@ export function LanHostsSection() {
       setMessage(
         "Opening the Hivra app to turn this computer into a Hivra Host. Once it appears Online below, close the lid and put it in the corner.",
       );
-      setTimeout(() => {
-        void loadHosts();
-      }, 3000);
+      scheduleTimer(() => { void loadHosts(); }, 3000);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not enable Host Mode.");
     } finally {
@@ -419,10 +420,9 @@ export function LanHostsSection() {
       if (!response.ok || typeof data?.code !== "string" || typeof data?.hubUrl !== "string") {
         throw new Error(body?.error || "Could not create a coding-agent connect link.");
       }
-      const deepLinkUrl =
-        typeof data.deepLinkUrl === "string"
-          ? data.deepLinkUrl
-          : `hivra://agents/connect?hub=${encodeURIComponent(data.hubUrl)}&code=${encodeURIComponent(data.code)}`;
+      const fallbackDeepLink = `hivra://agents/connect?hub=${encodeURIComponent(data.hubUrl)}&code=${encodeURIComponent(data.code)}`;
+      const rawDeepLink = typeof data.deepLinkUrl === "string" ? data.deepLinkUrl.trim() : "";
+      const deepLinkUrl = (() => { try { return rawDeepLink && new URL(rawDeepLink).protocol === "hivra:" ? rawDeepLink : fallbackDeepLink; } catch { return fallbackDeepLink; } })();
       const cliCommand = `npx @hivra/cli agents install --hub ${data.hubUrl} --code ${data.code}`;
       const mcpJson = JSON.stringify(
         {
@@ -509,9 +509,7 @@ export function LanHostsSection() {
       command: JSON.stringify({ command: cmd }),
       timeoutSeconds: 30,
     });
-    setTimeout(() => {
-      void queueCommand(activeHostId, { kind: "job_status", command: "{}", timeoutSeconds: 15 });
-    }, 600);
+    const targetHostId = activeHostId; scheduleTimer(() => { if (activeHostIdRef.current === targetHostId) void queueCommand(targetHostId, { kind: "job_status", command: "{}", timeoutSeconds: 15 }); }, 600);
   }
 
   async function generateJoinCommand() {
@@ -675,9 +673,7 @@ export function LanHostsSection() {
       command: JSON.stringify({ action: "click", x: Number(normX.toFixed(4)), y: Number(normY.toFixed(4)) }),
       timeoutSeconds: 15,
     });
-    setTimeout(() => {
-      void queueCommand(activeHostId, { kind: "screenshot", timeoutSeconds: 20 });
-    }, 600);
+    const targetHostId = activeHostId; scheduleTimer(() => { if (activeHostIdRef.current === targetHostId) void queueCommand(targetHostId, { kind: "screenshot", timeoutSeconds: 20 }); }, 600);
   }
 
   async function submitRemoteType(event: React.FormEvent) {
@@ -690,9 +686,7 @@ export function LanHostsSection() {
       command: JSON.stringify({ action: "type", text, pressEnter: true }),
       timeoutSeconds: 15,
     });
-    setTimeout(() => {
-      void queueCommand(activeHostId, { kind: "screenshot", timeoutSeconds: 20 });
-    }, 600);
+    const targetHostId = activeHostId; scheduleTimer(() => { if (activeHostIdRef.current === targetHostId) void queueCommand(targetHostId, { kind: "screenshot", timeoutSeconds: 20 }); }, 600);
   }
 
   const latestScreenshotCmd = commands.find(

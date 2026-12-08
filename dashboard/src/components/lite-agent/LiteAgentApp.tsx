@@ -586,25 +586,24 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
       return;
     }
 
+    const next = [...pendingAttachmentsRef.current];
+    let usedChars = next.reduce((sum, item) => sum + attachmentPayloadSize(item), 0);
     let overflowed = false;
-    setPendingAttachments((prev) => {
-      const next = [...prev];
-      let usedChars = next.reduce((sum, item) => sum + attachmentPayloadSize(item), 0);
-      for (const att of prepared) {
-        if (next.length >= MAX_ATTACHMENTS_PER_MESSAGE) {
-          overflowed = true;
-          break;
-        }
-        const size = attachmentPayloadSize(att);
-        if (usedChars + size > MAX_TOTAL_ATTACHMENTS_CHARS) {
-          overflowed = true;
-          continue;
-        }
-        next.push(att);
-        usedChars += size;
+    for (const att of prepared) {
+      if (next.length >= MAX_ATTACHMENTS_PER_MESSAGE) {
+        overflowed = true;
+        break;
       }
-      return next;
-    });
+      const size = attachmentPayloadSize(att);
+      if (usedChars + size > MAX_TOTAL_ATTACHMENTS_CHARS) {
+        overflowed = true;
+        continue;
+      }
+      next.push(att);
+      usedChars += size;
+    }
+    pendingAttachmentsRef.current = next;
+    setPendingAttachments(next);
     if (overflowed) {
       setChatError("Total attachment size is too large for one message. Send fewer or smaller images.");
     }
@@ -615,6 +614,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
 
   const newChat = async () => {
     if (!agentId || creatingSession || loadingMessages) return;
+    const targetAgentId = agentId;
     if (dictationSessionRef.current) stopDictation(true);
     setChatError(null);
     setPlusMenuOpen(false);
@@ -627,9 +627,10 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
     try {
       const { session } = await liteApi<{ session: { id: string; reused?: boolean } }>(
         "POST",
-        `/agents/${agentId}/sessions`,
+        `/agents/${targetAgentId}/sessions`,
         { reuseEmpty: true },
       );
+      if (activeContextRef.current.agentId !== targetAgentId) return;
       if (!session.reused) {
         localNewSessionsRef.current.add(session.id);
         setMessages([]);
@@ -637,9 +638,9 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
       setSessionId(session.id);
       setSessionFetchTick((t) => t + 1);
       await refreshAgent();
-      textareaRef.current?.focus();
+      if (activeContextRef.current.agentId === targetAgentId) textareaRef.current?.focus();
     } catch (e) {
-      setChatError((e as Error).message);
+      if (activeContextRef.current.agentId === targetAgentId) setChatError((e as Error).message);
     } finally {
       setCreatingSession(false);
     }
@@ -647,20 +648,22 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
 
   const deleteChatSession = async (targetSessionId: string) => {
     if (!agentId || sending || deletingSessionId) return;
+    const targetAgentId = agentId;
     setDeletingSessionId(targetSessionId);
     setChatError(null);
     try {
-      await liteApi("DELETE", `/agents/${agentId}/sessions/${targetSessionId}`);
+      await liteApi("DELETE", `/agents/${targetAgentId}/sessions/${targetSessionId}`);
       localNewSessionsRef.current.delete(targetSessionId);
-      const { agent: next } = await liteApi<{ agent: Agent }>("GET", `/agents/${agentId}`);
+      const { agent: next } = await liteApi<{ agent: Agent }>("GET", `/agents/${targetAgentId}`);
       syncAgentSummary(next);
-      if (targetSessionId === sessionId) {
+      if (activeContextRef.current.agentId !== targetAgentId) return;
+      if (targetSessionId === activeContextRef.current.sessionId) {
         setMessages([]);
         setSessionId(next.sessions[0]?.id ?? null);
         setSessionFetchTick((t) => t + 1);
       }
     } catch (e) {
-      setChatError((e as Error).message);
+      if (activeContextRef.current.agentId === targetAgentId) setChatError((e as Error).message);
     } finally {
       setDeletingSessionId(null);
     }

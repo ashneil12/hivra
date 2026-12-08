@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { pollWhenVisible } from '@/lib/poll-when-visible';
 import { Loader2 } from 'lucide-react';
 
@@ -9,32 +9,47 @@ export default function LogsTab({ instanceId }: { instanceId: string }) {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [pollError, setPollError] = useState<string | null>(null);
 
+  const abortRef = useRef<AbortController | null>(null);
   const fetchLogs = useCallback(async () => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
     setIsRefreshing(true);
     try {
-      const res = await fetch(`/api/instances/${instanceId}/console/logs`);
-      const data = await res.json();
-      if (data.success) {
-        setLogs(data.data.logs ?? '');
-        setSource(data.data.source || '');
+      const res = await fetch(`/api/instances/${instanceId}/console/logs`, { signal: controller.signal });
+      const data = await res.json().catch(() => null);
+      if (controller.signal.aborted) return;
+      if (data?.success) {
+        setLogs(data.data?.logs ?? '');
+        setSource(data.data?.source || '');
         setPollError(null);
       } else {
-        setPollError(data.error ? `Error finding logs: ${data.error}` : 'Unable to load gateway logs.');
+        setPollError(data?.error ? `Error finding logs: ${data.error}` : 'Unable to load gateway logs.');
         setSource('error');
       }
     } catch {
+      if (controller.signal.aborted) return;
       setPollError('Unable to reach the gateway log stream. Retrying...');
       setSource('error');
     } finally {
-      setLoading(false);
-      setIsRefreshing(false);
+      if (!controller.signal.aborted) {
+        setLoading(false);
+        setIsRefreshing(false);
+      }
     }
   }, [instanceId]);
 
   useEffect(() => {
-    fetchLogs();
+    setLogs('');
+    setSource('');
+    setPollError(null);
+    setLoading(true);
+    void fetchLogs();
     const interval = setInterval(pollWhenVisible(fetchLogs), 10000);
-    return () => clearInterval(interval);
+    return () => {
+      clearInterval(interval);
+      abortRef.current?.abort();
+    };
   }, [fetchLogs]);
 
   return (

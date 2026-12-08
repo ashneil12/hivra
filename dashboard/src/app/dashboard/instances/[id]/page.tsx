@@ -451,7 +451,12 @@ export default function InstanceDetailPage() {
     shouldAutoOpenCodexOAuth(instance) &&
     !codexOAuthDismissed;
 
+  const mountedRef = useRef(true); const activeIdRef = useRef(id); const fetchAbortRef = useRef<AbortController | null>(null); const powerInFlightRef = useRef(false);
+
   useEffect(() => {
+    activeIdRef.current = id; fetchAbortRef.current?.abort();
+    for (const t of powerFetchTimersRef.current) clearTimeout(t); powerFetchTimersRef.current = [];
+    setTelegramConnected(null); setRestartRequired(false); telegramAutoOpenedRef.current = false;
     setCodexOAuthDismissed(false);
   }, [id]);
 
@@ -512,13 +517,11 @@ export default function InstanceDetailPage() {
   // Escape closes the Telegram connect modal (mouse-dismiss via backdrop/X also
   // works; this adds keyboard parity).
   useEffect(() => {
-    if (!telegramOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setTelegramOpen(false);
-    };
+    if (!telegramOpen && !channelsOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { if (channelsOpen) setChannelsOpen(false); else setTelegramOpen(false); } };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [telegramOpen]);
+  }, [telegramOpen, channelsOpen]);
 
   useEffect(() => {
     if (!failureAlertKey || typeof window === "undefined") return;
@@ -543,29 +546,25 @@ export default function InstanceDetailPage() {
   }, [failureAlertKey]);
 
   const fetchInstance = useCallback(async (noSync = false) => {
+    fetchAbortRef.current?.abort();
+    const controller = new AbortController(); fetchAbortRef.current = controller;
+    const targetId = id;
     try {
-      const qs = noSync ? "?no_sync=true" : "";
-      const res = await fetch(`/api/instances/${id}${qs}`);
-      const data = await res.json();
-      if (data.success) {
+      const res = await fetch(`/api/instances/${targetId}${noSync ? "?no_sync=true" : ""}`, { signal: controller.signal });
+      const data = await res.json().catch(() => null);
+      if (controller.signal.aborted || !mountedRef.current || activeIdRef.current !== targetId) return;
+      if (data?.success && data.data?.id === targetId) {
         setError(null);
-        setInstance((prev) => {
-          // Ignore polling responses when the core instance snapshot hasn't actually changed.
-          if (prev && shouldReuseInstanceSnapshot(prev, data.data)) return prev;
-          return data.data;
-        });
-      } else {
-        if (isMissingInstanceError(data.error)) {
-          clearRememberedChatInstance();
-          router.replace("/dashboard/chat");
-          return;
-        }
+        setInstance((prev) => (prev && shouldReuseInstanceSnapshot(prev, data.data) ? prev : data.data));
+      } else if (data && !data.success) {
+        if (isMissingInstanceError(data.error)) { clearRememberedChatInstance(); router.replace("/dashboard/chat"); return; }
         setError(data.error);
-      }
+      } else { setError("Failed to load this agent"); }
     } catch {
+      if (controller.signal.aborted || !mountedRef.current || activeIdRef.current !== targetId) return;
       setError("Failed to load this agent");
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted && mountedRef.current && activeIdRef.current === targetId) setLoading(false);
     }
   }, [id, router]);
 
@@ -726,13 +725,15 @@ export default function InstanceDetailPage() {
   // Delayed refetches scheduled after a power action — cleared on unmount so
   // navigating away mid-action doesn't fire requests for a page that's gone.
   const powerFetchTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      fetchAbortRef.current?.abort();
       for (const t of powerFetchTimersRef.current) clearTimeout(t);
       powerFetchTimersRef.current = [];
-    },
-    [],
-  );
+    };
+  }, []);
   useEffect(() => {
     if (!instance) return;
     if (instance.paused_reason !== "inactivity") return;
@@ -747,9 +748,10 @@ export default function InstanceDetailPage() {
   }, [instance?.id, instance?.status, instance?.paused_reason, instance]);
 
   const powerAction = useCallback(async (action: PowerAction) => {
-    setActionLoading(true);
+    if (powerInFlightRef.current) return;
+    powerInFlightRef.current = true; const targetId = id; setActionLoading(true);
     try {
-      const res = await fetch(`/api/instances/${id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action }) });
+      const res = await fetch(`/api/instances/${targetId}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action }) });
       // Answered, so the agent's status may have changed: the sidebar, ⌘K and
       // Home stop reusing the list of agents read before it.
       resourceInventory.invalidate("hermes");
@@ -794,19 +796,12 @@ export default function InstanceDetailPage() {
             // ignore
           }
         }
-        alert(
-          `Action "${describePowerAction(action)}" failed: ${startFailure?.userMessage ?? normalizeSshWarmupMessage(
-            errData.error,
-            "A server error occurred. Please try again."
-          )}`
-        );
-      } else {
+        if (mountedRef.current && activeIdRef.current === targetId) alert(`Action "${describePowerAction(action)}" failed: ${startFailure?.userMessage ?? normalizeSshWarmupMessage(errData.error, "A server error occurred. Please try again.")}`);
+      } else if (mountedRef.current && activeIdRef.current === targetId) {
         if (action === "restart") setRestartRequired(false);
-        // Immediate status sync for better UX
         powerFetchTimersRef.current.push(setTimeout(() => fetchInstance(true), 500));
       }
-      // Follow-up fetch after 2s for status transitions
-      powerFetchTimersRef.current.push(setTimeout(() => fetchInstance(false), 2200));
+      if (mountedRef.current && activeIdRef.current === targetId) powerFetchTimersRef.current.push(setTimeout(() => fetchInstance(false), 2200));
     } catch (err) {
       const startFailure = action === "start"
         ? describeAgentStartFailure({ error: err, code: "network_error" })
@@ -852,25 +847,15 @@ export default function InstanceDetailPage() {
             snapshot.data &&
             hasRecoverableActionStatus(snapshot.data.status)
           ) {
-            setInstance((prev) => {
-              if (prev && shouldReuseInstanceSnapshot(prev, snapshot.data)) return prev;
-              return snapshot.data;
-            });
+            if (mountedRef.current && activeIdRef.current === targetId && snapshot.data.id === targetId) {
+              setInstance((prev) => (prev && shouldReuseInstanceSnapshot(prev, snapshot.data) ? prev : snapshot.data));
+            }
             return;
           }
-        } catch {
-          // If the follow-up snapshot also fails, fall through to the visible alert below.
-        }
+        } catch { /* fall through */ }
       }
-
-      alert(
-        `Action "${describePowerAction(action)}" failed to execute: ${
-          startFailure?.userMessage ?? "Network Error. Please check connection and try again."
-        }`
-      );
-    } finally {
-      setActionLoading(false);
-    }
+      if (mountedRef.current && activeIdRef.current === targetId) alert(`Action "${describePowerAction(action)}" failed to execute: ${startFailure?.userMessage ?? "Network Error. Please check connection and try again."}`);
+    } finally { powerInFlightRef.current = false; if (mountedRef.current) setActionLoading(false); }
   }, [id, fetchInstance]);
 
   useEffect(() => {

@@ -17,6 +17,7 @@
 //      wake_succeeded telemetry server-side, then redirect to the box.
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { isSafeHttpNavigationUrl } from "@/lib/safe-http-url";
 import Link from "next/link";
 
 const EXPECTED_WAKE_SECONDS = 70;
@@ -77,7 +78,7 @@ export default function WakeFlow({
   const boxUrlRef = useRef<string | null>(null);
 
   const goToBox = useCallback((boxUrl: string | null) => {
-    if (boxUrl) {
+    if (boxUrl && isSafeHttpNavigationUrl(boxUrl)) {
       window.location.replace(boxUrl);
     }
   }, []);
@@ -115,15 +116,23 @@ export default function WakeFlow({
       // delay, capped by the overall wall clock.
       for (;;) {
         if (cancelledRef.current) return "terminal";
-        const res = await fetch(`/api/instances/${instanceId}`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            action: "start",
-            wakeSource: "wake_page",
-            wakeId: wakeIdRef.current,
-          }),
-        });
+        let res: Response;
+        try {
+          res = await fetch(`/api/instances/${instanceId}`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              action: "start",
+              wakeSource: "wake_page",
+              wakeId: wakeIdRef.current,
+            }),
+          });
+        } catch {
+          if (cancelledRef.current) return "terminal";
+          setPhase("failed");
+          setDetail("Network error while waking your agent. Check your connection and try again.");
+          return "terminal";
+        }
         if (res.ok) return "started";
 
         const body = (await res.json().catch(() => null)) as
@@ -321,7 +330,7 @@ export default function WakeFlow({
       {phase === "redirecting" && (
         <p className="mt-3 text-sm opacity-80">
           Taking you back to it now. If nothing happens,{" "}
-          {boxUrlRef.current ? (
+          {boxUrlRef.current && isSafeHttpNavigationUrl(boxUrlRef.current) ? (
             <a href={boxUrlRef.current} className="underline">
               open your agent directly
             </a>

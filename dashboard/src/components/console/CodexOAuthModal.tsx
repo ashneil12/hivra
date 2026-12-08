@@ -233,13 +233,19 @@ export function CodexOAuthModal({ instanceId, profileName, autoStart = false, on
       attempt_number: attemptNumber,
     });
 
+    if (codexPollRef.current) {
+      clearInterval(codexPollRef.current);
+      codexPollRef.current = null;
+    }
     let timeoutId: ReturnType<typeof setTimeout> | null = null;
+    let timedOut = false;
     let startHttpStatus: number | null = null;
     try {
       startAbortRef.current?.abort();
       const controller = new AbortController();
       startAbortRef.current = controller;
       timeoutId = setTimeout(() => {
+        timedOut = true;
         controller.abort();
       }, CODEX_OAUTH_START_TIMEOUT_MS);
 
@@ -285,6 +291,7 @@ export function CodexOAuthModal({ instanceId, profileName, autoStart = false, on
       if (!startUrl) {
         throw new Error('Codex login started but no authorization URL was returned. Please try again.');
       }
+      if (controller.signal.aborted || startAbortRef.current !== controller) return;
       setCodexUrl(startUrl);
       setCodexCode(typeof data?.data?.code === 'string' ? data.data.code : null);
       setCodexStep('waiting');
@@ -402,6 +409,7 @@ export function CodexOAuthModal({ instanceId, profileName, autoStart = false, on
       }, 4000);
     } catch (err: unknown) {
       if (isAbortError(err)) {
+        if (!timedOut) return;
         setCodexError('Timed out starting Codex login. Please try again.');
         setCodexErrorStatus(null);
         captureOauthEvent('provider_oauth_failed', {

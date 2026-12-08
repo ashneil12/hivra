@@ -165,7 +165,7 @@ export function TelegramConnect({
   const [tokenAttempted, setTokenAttempted] = useState(false);
 
   const refresh = useCallback(() => {
-    void adapter.getStatus().then(setStatus);
+    void adapter.getStatus().then(setStatus).catch(() => { setStatus({ connected: false }); setError("Couldn't check Telegram status. Try again."); });
   }, [adapter]);
 
   useEffect(() => {
@@ -220,25 +220,27 @@ export function TelegramConnect({
   const pollUntilBound = useCallback(
     (signal: AbortSignal) => {
       const startedAt = Date.now();
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      signal.addEventListener("abort", () => { if (timer) { clearTimeout(timer); timer = null; } }, { once: true });
       const tick = async () => {
         if (signal.aborted) return;
         try {
           const s = await adapter.getStatus();
+          if (signal.aborted) return;
           setStatus(s);
           if (s.connected) {
             captureChannelEvent("channel_paired", { ...channelProps(), method: "deeplink" });
             handlePairingSuccess(s.ownerId ?? null);
             return;
           }
-        } catch {
-          // Best-effort — keep polling.
-        }
+        } catch { /* Best-effort — keep polling. */ }
+        if (signal.aborted) return;
         if (Date.now() - startedAt > STATUS_POLL_TIMEOUT_MS) {
           setNotice("Still waiting on Telegram. Try tapping Start again, or use the advanced manual entry below.");
           setManualOpen(true);
           return;
         }
-        setTimeout(tick, STATUS_POLL_INTERVAL_MS);
+        timer = setTimeout(tick, STATUS_POLL_INTERVAL_MS);
       };
       void tick();
     },
@@ -283,12 +285,10 @@ export function TelegramConnect({
         const ac = new AbortController();
         pollAbortRef.current = ac;
         pollUntilBound(ac.signal);
-      } else {
-        setStep("pair-code");
-      }
-    } finally {
-      setBusy(false);
-    }
+      } else { setStep("pair-code"); }
+    } catch (err) {
+      setNotice(null); setError(err instanceof Error ? err.message : "Couldn't reach Telegram right now. Try again.");
+    } finally { setBusy(false); }
   }, [adapter, botToken, busy, channelProps, pollUntilBound]);
 
   /** Step 2 (code path): submit the code the bot DM'd to the owner. */
@@ -318,10 +318,9 @@ export function TelegramConnect({
       }
       captureChannelEvent("channel_paired", { ...channelProps(), method: "code" });
       handlePairingSuccess();
-    } finally {
-      setBusy(false);
-      connectingRef.current = false;
-    }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't approve that code. Try again."); setStep("pair-code");
+    } finally { setBusy(false); connectingRef.current = false; }
   }, [adapter, busy, channelProps, code, handlePairingSuccess]);
 
   /** Advanced fallback: write the owner allowlist directly (pre-pairing
@@ -357,10 +356,9 @@ export function TelegramConnect({
       }
       if (res.botUsername) setBotUsername(res.botUsername);
       handlePairingSuccess(owner);
-    } finally {
-      setBusy(false);
-      connectingRef.current = false;
-    }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't connect Telegram. Try again."); setStep("pair-code");
+    } finally { setBusy(false); connectingRef.current = false; }
   }, [adapter, botToken, busy, channelProps, handlePairingSuccess, ownerId]);
 
   async function disconnect() {

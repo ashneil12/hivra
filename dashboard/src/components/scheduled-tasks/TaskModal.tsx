@@ -209,6 +209,7 @@ export function TaskModal({
   editingAgentId,
   editingProfileName,
   agentName,
+  saveError,
 }: {
   isOpen: boolean;
   onClose: () => void;
@@ -220,6 +221,7 @@ export function TaskModal({
   editingProfileName: string;
   /** Names the agent in the copy; falls back to "your agent". */
   agentName?: string;
+  saveError?: string | null;
 }) {
   const [formName, setFormName] = useState('');
   const [formCommand, setFormCommand] = useState('');
@@ -258,75 +260,84 @@ export function TaskModal({
     return applied;
   };
 
-  // Initialize form when modal opens
+  const agentsRef = useLatestRef(agents);
+  const editingJobRef = useLatestRef(editingJobInitial);
+  const editingJobKey = editingJobInitial?.id ?? null;
+
+  // Initialize form only when modal opens or the target job changes (never on agents array identity)
   useEffect(() => {
-    if (isOpen) {
-      if (editingJobInitial) {
-        const initial: TaskDraft = {
-          name: editingJobInitial.name || '',
-          command: editingJobInitial.command || '',
-          status: editingJobInitial.enabled ? 'active' : 'paused',
-          // Preserve the existing job's delivery target; blank/unknown -> "local".
-          deliver: editingJobInitial.deliver || DEFAULT_DELIVER,
-          agentId: editingAgentId,
-          profileName: editingProfileName || 'default',
-          schedule: '',
-        };
-        setFormName(initial.name);
-        setFormCommand(initial.command);
-        setFormStatus(initial.status);
-        setFormDeliver(initial.deliver);
-        setFormAgentId(initial.agentId);
-        setFormProfileName(initial.profileName);
-        const parsed = friendlyFromCron(editingJobInitial.schedule || '');
-        if (parsed) {
-          initial.schedule = cronFromFriendly(applyFriendly(parsed));
-          setAdvancedCron(null);
-        } else {
-          // Keep an editable raw expression for schedules the builder can't model.
-          applyFriendly(DEFAULT_FRIENDLY_SCHEDULE);
-          initial.schedule = editingJobInitial.schedule || DEFAULT_NEW_TASK_SCHEDULE;
-          setAdvancedCron(initial.schedule);
-        }
-        setPristineKey(draftKey(initial));
-      } else {
-        setFormName('');
-        setFormCommand('');
-        setFormStatus('active');
-        setFormDeliver(DEFAULT_DELIVER);
-        const schedule = cronFromFriendly(applyFriendly(DEFAULT_FRIENDLY_SCHEDULE));
+    if (!isOpen) return;
+    const job = editingJobRef.current;
+    if (job) {
+      const initial: TaskDraft = {
+        name: job.name || '',
+        command: job.command || '',
+        status: job.enabled ? 'active' : 'paused',
+        deliver: job.deliver || DEFAULT_DELIVER,
+        agentId: editingAgentId,
+        profileName: editingProfileName || 'default',
+        schedule: '',
+      };
+      setFormName(initial.name);
+      setFormCommand(initial.command);
+      setFormStatus(initial.status);
+      setFormDeliver(initial.deliver);
+      setFormAgentId(initial.agentId);
+      setFormProfileName(initial.profileName);
+      const parsed = friendlyFromCron(job.schedule || '');
+      if (parsed) {
+        initial.schedule = cronFromFriendly(applyFriendly(parsed));
         setAdvancedCron(null);
-        const defaultAgent = agents.find(a => a.status === 'running') || agents[0];
-        const agentId = defaultAgent ? defaultAgent.id : '';
-        setFormAgentId(agentId);
-        setFormProfileName('default');
-        setPristineKey(draftKey({ name: '', command: '', status: 'active', deliver: DEFAULT_DELIVER, agentId, profileName: 'default', schedule }));
+      } else {
+        applyFriendly(DEFAULT_FRIENDLY_SCHEDULE);
+        initial.schedule = job.schedule || DEFAULT_NEW_TASK_SCHEDULE;
+        setAdvancedCron(initial.schedule);
       }
+      setPristineKey(draftKey(initial));
+    } else {
+      setFormName('');
+      setFormCommand('');
+      setFormStatus('active');
+      setFormDeliver(DEFAULT_DELIVER);
+      const schedule = cronFromFriendly(applyFriendly(DEFAULT_FRIENDLY_SCHEDULE));
+      setAdvancedCron(null);
+      const currentAgents = agentsRef.current;
+      const defaultAgent = currentAgents.find(a => a.status === 'running') || currentAgents[0];
+      const agentId = defaultAgent ? defaultAgent.id : '';
+      setFormAgentId(agentId);
+      setFormProfileName('default');
+      setPristineKey(draftKey({ name: '', command: '', status: 'active', deliver: DEFAULT_DELIVER, agentId, profileName: 'default', schedule }));
     }
-  }, [isOpen, editingJobInitial, agents, editingAgentId, editingProfileName]);
+  }, [isOpen, editingJobKey, editingAgentId, editingProfileName, agentsRef, editingJobRef]);
 
   useEffect(() => {
-    if (formAgentId) fetchProfiles(formAgentId);
-    else setProfiles([]);
-  }, [formAgentId]);
-
-  const fetchProfiles = async (instanceId: string) => {
-    setProfilesLoading(true);
-    try {
-      const res = await fetch(`/api/instances/${encodeURIComponent(instanceId)}/profiles`);
-      const data = await res.json();
-      if (data.success) {
-         setProfiles(data.data);
-      }
-    } catch (err) {
-      clientLog.error("Failed to fetch scheduled task profiles", err, {
-        source: "task-modal",
-        instanceId,
-        failureType: "task_modal_profiles_fetch_failed",
-      });
+    if (!formAgentId) {
+      setProfiles([]);
+      setProfilesLoading(false);
+      return;
     }
-    finally { setProfilesLoading(false); }
-  };
+    let cancelled = false;
+    setProfilesLoading(true);
+    void (async () => {
+      try {
+        const res = await fetch(`/api/instances/${encodeURIComponent(formAgentId)}/profiles`);
+        const data = await res.json().catch(() => null);
+        if (!cancelled && data?.success && Array.isArray(data.data)) {
+          setProfiles(data.data);
+        }
+      } catch (err) {
+        if (cancelled) return;
+        clientLog.error("Failed to fetch scheduled task profiles", err, {
+          source: "task-modal",
+          instanceId: formAgentId,
+          failureType: "task_modal_profiles_fetch_failed",
+        });
+      } finally {
+        if (!cancelled) setProfilesLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [formAgentId]);
 
   const statusOptions = [
     { value: 'active', label: 'Scheduled' },
@@ -591,7 +602,7 @@ export function TaskModal({
                 <div>
                   <label className="mono" style={labelStyle}>Deliver results to</label>
                   <div style={{ maxWidth: 320 }}>
-                    <StyledDropdown value={formDeliver} onChange={setFormDeliver} options={DELIVER_OPTIONS} />
+                    <StyledDropdown disabled={!!editingJobInitial} value={formDeliver} onChange={setFormDeliver} options={DELIVER_OPTIONS} />
                   </div>
                   <p style={{ margin: '8px 0 0', fontSize: 11, opacity: 0.6, lineHeight: 1.5 }}>
                     Where {agentName?.trim() || 'the agent'} sends the result when this task fires. Default keeps it in the agent&rsquo;s run history.
@@ -665,6 +676,11 @@ export function TaskModal({
                    </div>
                 </div>
              </div>
+             {saveError && (
+               <div role="alert" style={{ marginTop: 16, padding: '10px 14px', borderRadius: 10, border: '1px solid color-mix(in srgb, var(--hg-bad) 40%, transparent)', background: 'color-mix(in srgb, var(--hg-bad) 10%, transparent)', color: 'var(--hg-bad)', fontSize: 12, lineHeight: 1.5 }}>
+                 {saveError}
+               </div>
+             )}
              {/* Pinned to the bottom of the scrolling modal so Save is always reachable. */}
              <div style={{ position: 'sticky', bottom: 0, zIndex: 2, background: 'var(--vellum-bg)', borderTop: '1px solid var(--etched-border)', display: 'flex', justifyContent: 'flex-end', gap: 12, flexWrap: 'wrap', margin: `2.5rem calc(-1 * ${FORM_GUTTER}) 0`, padding: `14px ${FORM_GUTTER}` }}>
                 <button type="button" onClick={onClose} style={{ background: 'transparent', color: 'var(--ink-black)', border: 'none', padding: '10px 24px', minHeight: 44, fontSize: 11, cursor: 'pointer', fontFamily: 'var(--font-mono)', fontWeight: 700, textTransform: 'uppercase' }}>Cancel</button>
