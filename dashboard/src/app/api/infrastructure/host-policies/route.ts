@@ -1,3 +1,4 @@
+import { isSameOriginRequest } from "@/lib/self-host/request-origin";
 import { NextResponse, type NextRequest } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import {
@@ -51,7 +52,7 @@ function toPolicyRecord(row: Record<string, unknown>): HostPolicyRecord {
   };
 }
 
-export async function GET(request: NextRequest) {
+async function handleGET(request: NextRequest) {
   const userId = await resolveUserId(request);
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!supabaseAdmin) return NextResponse.json({ error: "Database unavailable." }, { status: 503 });
@@ -118,7 +119,7 @@ export async function GET(request: NextRequest) {
   );
 }
 
-export async function POST(request: NextRequest) {
+async function handlePOST(request: NextRequest) {
   const userId = await resolveUserId(request);
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!supabaseAdmin) return NextResponse.json({ error: "Database unavailable." }, { status: 503 });
@@ -169,7 +170,7 @@ export async function POST(request: NextRequest) {
   return NextResponse.json({ policy: toPolicyRecord(data as Record<string, unknown>) }, { status: 201 });
 }
 
-export async function DELETE(request: NextRequest) {
+async function handleDELETE(request: NextRequest) {
   const userId = await resolveUserId(request);
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!supabaseAdmin) return NextResponse.json({ error: "Database unavailable." }, { status: 503 });
@@ -189,4 +190,32 @@ export async function DELETE(request: NextRequest) {
 
   logger.info("infrastructure.host_policy.deleted", { source: "infrastructure/host-policies", userId, policyId: id });
   return NextResponse.json({ ok: true }, { status: 200 });
+}
+
+export async function GET(request: NextRequest) {
+  const res = await handleGET(request);
+  res.headers.set("Cache-Control", "no-store");
+  return res;
+}
+
+export async function POST(request: NextRequest) {
+  if (!isSameOriginRequest(request)) {
+    const denied = NextResponse.json({ error: "Same-origin request required." }, { status: 403 });
+    denied.headers.set("Cache-Control", "no-store");
+    return denied;
+  }
+  const res = await handlePOST(request);
+  res.headers.set("Cache-Control", "no-store");
+  return res;
+}
+
+export async function DELETE(request: NextRequest) {
+  if (!isSameOriginRequest(request)) {
+    const denied = NextResponse.json({ error: "Same-origin request required." }, { status: 403 });
+    denied.headers.set("Cache-Control", "no-store");
+    return denied;
+  }
+  const res = await handleDELETE(request);
+  res.headers.set("Cache-Control", "no-store");
+  return res;
 }

@@ -1,3 +1,4 @@
+import { isSameOriginRequest } from "@/lib/self-host/request-origin";
 import { NextResponse, type NextRequest } from "next/server";
 import { enforceAuthenticatedRouteRateLimit } from "@/lib/authenticated-rate-limit";
 import { auth } from "@clerk/nextjs/server";
@@ -48,6 +49,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  if (!isSameOriginRequest(request)) return NextResponse.json({ error: "Same-origin request required." }, { status: 403, headers: { "Cache-Control": "no-store" } });
   const userId = await resolveUserId(request);
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const rateLimit = enforceAuthenticatedRouteRateLimit(request, { routeKey: "secret_vaults_create", userId, limit: 15, windowMs: 60_000 });
@@ -135,6 +137,7 @@ export async function POST(request: NextRequest) {
 }
 
 export async function DELETE(request: NextRequest) {
+  if (!isSameOriginRequest(request)) return NextResponse.json({ error: "Same-origin request required." }, { status: 403, headers: { "Cache-Control": "no-store" } });
   const userId = await resolveUserId(request);
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!supabaseAdmin) return NextResponse.json({ error: "Database unavailable." }, { status: 503 });

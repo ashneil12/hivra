@@ -52,13 +52,16 @@ async function fetchPulls(fetchImpl: typeof fetch, url: string): Promise<{ pulls
       Accept: "application/vnd.github+json",
       "User-Agent": USER_AGENT,
     },
+    redirect: "error",
     signal: AbortSignal.timeout(TIMEOUT_MS),
     next: { revalidate: 300 },
   });
   if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
     throw new Error(`GitHub ${response.status}`);
   }
-  const body: unknown = await response.json();
+  let body: unknown;
+  try { body = await response.json(); } catch { throw new Error("GitHub returned invalid JSON"); }
   if (!Array.isArray(body)) {
     throw new Error("GitHub response was not a list");
   }

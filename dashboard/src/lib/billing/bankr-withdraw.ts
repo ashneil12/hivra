@@ -197,8 +197,9 @@ export async function mintScopedTransferApiKey(params: MintApiKeyParams): Promis
     throw new Error(`Bankr API key mint failed status=${response.status}`);
   }
 
-  const payload = (await response.json()) as { apiKey?: string; secret?: string };
-  return payload.apiKey || payload.secret || null;
+  let payload: { apiKey?: string; secret?: string } | null = null;
+  try { payload = (await response.json()) as { apiKey?: string; secret?: string } | null; } catch { throw new Error("Bankr API key mint returned invalid JSON"); }
+  return payload?.apiKey || payload?.secret || null;
 }
 
 export { BankrTransferHttpError, submitBankrTransfer, waitForTransferReceipt };

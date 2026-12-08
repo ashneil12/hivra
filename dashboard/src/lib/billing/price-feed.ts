@@ -288,18 +288,11 @@ async function fetchTokenPriceUsd(
   const url = `${baseUrl}/latest/dex/tokens/${tokenAddress}`;
 
   const timeoutMs = options.timeoutMs ?? 8000;
-  const response = await fetchImpl(url, {
-    method: "GET",
-    headers: { Accept: "application/json" },
-    signal: AbortSignal.timeout(timeoutMs),
-  });
-
-  if (!response.ok) {
-    throw new PriceSourceHttpError(`DEXScreener price fetch failed status=${response.status}`, response.status);
-  }
-
-  const payload = (await response.json()) as DexScreenerTokensResponse;
-  const pairs = Array.isArray(payload.pairs) ? payload.pairs : [];
+  const response = await fetchImpl(url, { method: "GET", headers: { Accept: "application/json" }, redirect: "error", signal: AbortSignal.timeout(timeoutMs) });
+  if (!response.ok) { await response.body?.cancel().catch(() => {}); throw new PriceSourceHttpError(`DEXScreener price fetch failed status=${response.status}`, response.status); }
+  let payload: DexScreenerTokensResponse | null = null;
+  try { payload = (await response.json()) as DexScreenerTokensResponse | null; } catch { throw new PriceSourceHttpError("DEXScreener returned invalid JSON", 502); }
+  const pairs = Array.isArray(payload?.pairs) ? payload.pairs : [];
   const tokenLower = tokenAddress.toLowerCase();
 
   // Only Base pairs where the target token is the base token, with a
@@ -422,27 +415,19 @@ async function readPoolMedianCloseNative(
   const url =
     `${baseUrl}/networks/base/pools/${poolId}/ohlcv/minute` +
     `?aggregate=5&limit=${CANDLES_FETCHED}&currency=token&token=${tokenAddress}`;
-  const response = await fetchImpl(url, {
-    method: "GET",
-    headers: { Accept: "application/json" },
-    signal: AbortSignal.timeout(options.timeoutMs ?? 8000),
-  });
-  if (response.status === 404) {
-    // A pool GeckoTerminal has not indexed yet (a new pool on launch day): no candle, not an outage.
-    throw new NoCandleError(`GeckoTerminal does not know pool ${poolId} (status=404)`, 404);
-  }
-  if (!response.ok) {
-    throw new PriceSourceHttpError(`GeckoTerminal OHLCV fetch failed status=${response.status}`, response.status);
-  }
-  const payload = (await response.json()) as GeckoOhlcvResponse;
-  const base = payload.meta?.base?.address?.toLowerCase();
+  const response = await fetchImpl(url, { method: "GET", headers: { Accept: "application/json" }, redirect: "error", signal: AbortSignal.timeout(options.timeoutMs ?? 8000) });
+  if (response.status === 404) { await response.body?.cancel().catch(() => {}); throw new NoCandleError(`GeckoTerminal does not know pool ${poolId} (status=404)`, 404); }
+  if (!response.ok) { await response.body?.cancel().catch(() => {}); throw new PriceSourceHttpError(`GeckoTerminal OHLCV fetch failed status=${response.status}`, response.status); }
+  let payload: GeckoOhlcvResponse;
+  try { payload = ((await response.json()) ?? {}) as GeckoOhlcvResponse; } catch { throw new PriceSourceHttpError("GeckoTerminal returned invalid JSON", 502); }
+  const base = payload?.meta?.base?.address?.toLowerCase();
   if (base && base !== tokenAddress.toLowerCase()) {
     // A misconfigured pool, not an outage: fail closed, never serve a cached price.
     throw new PlatformTokenPriceGateError("pool_missing", `GeckoTerminal priced pool ${poolId} for ${base}, not ${tokenAddress}`, {
       observed: { stage: "reference", poolId },
     });
   }
-  const quote = payload.meta?.quote?.address?.toLowerCase();
+  const quote = payload?.meta?.quote?.address?.toLowerCase();
   if (quote && !isEthQuoteAddress(quote)) {
     // Candles in another quote token cannot be compared with the ETH spot.
     throw new PlatformTokenPriceGateError("pool_missing", `GeckoTerminal prices pool ${poolId} in ${quote}, not ETH`, {

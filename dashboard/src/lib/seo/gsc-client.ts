@@ -171,8 +171,9 @@ export async function getAccessToken(sa: GscServiceAccount): Promise<string> {
     throw new GscApiError(response.status, `GSC token exchange failed (${response.status})`);
   }
 
-  const json = (await response.json()) as { access_token?: unknown; expires_in?: unknown };
-  const token = typeof json.access_token === "string" ? json.access_token : "";
+  let json: { access_token?: unknown; expires_in?: unknown };
+  try { json = ((await response.json()) ?? {}) as { access_token?: unknown; expires_in?: unknown }; } catch { throw new GscApiError(502, "GSC token exchange returned invalid JSON"); }
+  const token = typeof json?.access_token === "string" ? json.access_token : "";
   if (!token) {
     throw new GscApiError(500, "GSC token exchange returned no access_token");
   }
@@ -264,8 +265,9 @@ export async function searchAnalyticsQuery(
       );
     }
 
-    const json = (await response.json()) as { rows?: unknown };
-    const pageRows = Array.isArray(json.rows) ? json.rows : [];
+    let json: { rows?: unknown } | null = null;
+    try { json = (await response.json()) as { rows?: unknown } | null; } catch { throw new GscApiError(502, `GSC searchAnalytics/query returned invalid JSON for ${siteUrl}`); }
+    const pageRows = Array.isArray(json?.rows) ? json.rows : [];
     for (const entry of pageRows) {
       const parsed = parseRow(entry);
       if (parsed) rows.push(parsed);
@@ -374,5 +376,7 @@ export async function inspectUrl(
     );
   }
 
-  return parseIndexStatus(await response.json());
+  let payload: unknown;
+  try { payload = await response.json(); } catch { throw new GscApiError(502, `GSC urlInspection returned invalid JSON for ${inspectionUrl}`); }
+  return parseIndexStatus(payload);
 }

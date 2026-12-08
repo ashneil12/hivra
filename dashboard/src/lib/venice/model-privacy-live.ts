@@ -68,10 +68,11 @@ async function fetchStatedPrivacy(): Promise<Map<string, VenicePrivacy>> {
     await response.body?.cancel().catch(() => {});
     throw new Error(`Venice /v1/models returned HTTP ${response.status}`);
   }
-  const json = (await response.json()) as { data?: unknown };
+  let json: { data?: unknown } | null = null;
+  try { json = (await response.json()) as { data?: unknown } | null; } catch { throw new Error("Venice /v1/models returned invalid JSON"); }
 
   const stated = new Map<string, VenicePrivacy>();
-  for (const item of Array.isArray(json.data) ? json.data : []) {
+  for (const item of Array.isArray(json?.data) ? json.data : []) {
     if (!item || typeof item !== "object") continue;
     const record = item as { id?: unknown; model_spec?: unknown };
     const id = typeof record.id === "string" ? record.id.trim() : "";

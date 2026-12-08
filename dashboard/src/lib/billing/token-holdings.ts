@@ -442,7 +442,8 @@ async function rpcCallOnce<T>(
     throw new RpcHttpError(response.status);
   }
 
-  const payload = (await response.json()) as JsonRpcResponse;
+  let payload: JsonRpcResponse;
+  try { payload = ((await response.json()) ?? {}) as JsonRpcResponse; } catch { throw new Error(`Base RPC ${method} returned invalid JSON`); }
   if (payload.error) {
     // A JSON-RPC error body is a deterministic application-level failure, not a
     // transport hiccup — a plain Error so it is NOT retried.

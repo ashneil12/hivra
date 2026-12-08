@@ -170,8 +170,9 @@ async function fetchLiveVenicePricing(): Promise<{
     await response.body?.cancel().catch(() => {});
     throw new Error(`Venice /v1/models returned HTTP ${response.status}`);
   }
-  const json = (await response.json()) as { data?: unknown };
-  const items = Array.isArray(json.data) ? json.data : [];
+  let json: { data?: unknown } | null = null;
+  try { json = (await response.json()) as { data?: unknown } | null; } catch { throw new Error("Venice /v1/models returned invalid JSON"); }
+  const items = Array.isArray(json?.data) ? json.data : [];
 
   const baseline = staticMap();
   // Start from static so models Venice hasn't published prices for still
