@@ -31,12 +31,16 @@ export async function POST(req: NextRequest) {
   const denied = assertManagedVeniceInternalSecret(req);
   if (denied) return denied;
 
-  let payload: Record<string, unknown>;
+  let rawPayload: unknown;
   try {
-    payload = (await req.json()) as Record<string, unknown>;
+    rawPayload = await req.json();
   } catch {
     return apiError("Invalid JSON body.", 400);
   }
+  if (!rawPayload || typeof rawPayload !== "object" || Array.isArray(rawPayload)) {
+    return apiError("Invalid JSON body.", 400);
+  }
+  const payload = rawPayload as Record<string, unknown>;
 
   const userId = typeof payload.userId === "string" ? payload.userId : null;
   const proxyKeyId =
@@ -85,7 +89,10 @@ export async function POST(req: NextRequest) {
         failureType: "managed_venice_internal_release_failed",
       });
     }
-    return Response.json({ ok: true, released: result.released, filed: result.filed });
+    return Response.json(
+      { ok: true, released: result.released, filed: result.filed },
+      { headers: { "Cache-Control": "no-store" } },
+    );
   }
   const walletType: ManagedVeniceWalletType =
     payload.walletType === "card" ? "card" : "hermesos";

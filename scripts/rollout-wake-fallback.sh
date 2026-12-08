@@ -97,7 +97,18 @@ set -euo pipefail
 
 MARKER="hermes-auto-wake-fallback"
 MAP_TMP="$(mktemp)"
-trap 'rm -f "$MAP_TMP"' EXIT
+CURRENT_TMP=""
+ROLLOUT_COMMITTED=0
+cleanup_remote() {
+  local rc=$?
+  rm -f -- "$MAP_TMP"
+  [ -z "$CURRENT_TMP" ] || rm -f -- "$CURRENT_TMP"
+  if [ "$rc" -ne 0 ] && [ "$ROLLOUT_COMMITTED" != "1" ] && [ "${#PATCHED[@]}" -gt 0 ]; then
+    restore_backups || true
+  fi
+  return "$rc"
+}
+trap cleanup_remote EXIT
 if [ -n "${MAP_B64:-}" ]; then
   printf '%s' "$MAP_B64" | base64 -d > "$MAP_TMP"
 fi
@@ -155,8 +166,8 @@ for f in "$SITES_DIR"/*.caddy; do
   if [ -z "$id" ]; then
     id="$(extract_forward_auth_id "$f")"
   fi
-  if [ -z "$id" ]; then
-    echo "SKIP  $ghost — no instance id (not in map, no forward_auth line)"
+  if [ -z "$id" ] || ! [[ "$id" =~ ^[0-9a-fA-F-]{8,64}$ ]]; then
+    echo "SKIP  $ghost — missing or invalid instance id"
     SKIPPED=$((SKIPPED + 1))
     continue
   fi
@@ -172,11 +183,13 @@ for f in "$SITES_DIR"/*.caddy; do
   # is order-independent for Caddy; top keeps it visible. Passed via ENVIRON
   # (not awk -v) so mawk/gawk escape processing can't mangle the multi-line
   # value.
+  CURRENT_TMP="$f.tmp"
   WAKE_BLOCK="$(build_block "$wake_url")" \
   awk '
     { print }
     !done && /\{[[:space:]]*$/ { print ENVIRON["WAKE_BLOCK"]; done=1 }
-  ' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+  ' "$f" > "$CURRENT_TMP" && mv "$CURRENT_TMP" "$f"
+  CURRENT_TMP=""
   PATCHED+=("$f")
   CHANGED=$((CHANGED + 1))
   echo "PATCH $ghost -> $wake_url"
@@ -190,9 +203,12 @@ fi
 
 # Validate with the daemon's resolved env (mirrors provisioning).
 if command -v systemctl >/dev/null 2>&1; then
-  for kv in $(systemctl show caddy -p Environment --value 2>/dev/null); do
-    [ -n "$kv" ] && export "$kv"
-  done
+  while IFS= read -r kv; do
+    [[ "$kv" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] && export "$kv"
+  done < <(systemctl show caddy -p Environment --value 2>/dev/null | python3 -c 'import shlex,sys
+for tok in shlex.split(sys.stdin.read()):
+    print(tok)
+' 2>/dev/null || true)
 fi
 if ! VALIDATE_ERR=$(caddy validate --config /etc/caddy/Caddyfile 2>&1); then
   echo "caddy validate FAILED — restoring backups" >&2
@@ -200,6 +216,7 @@ if ! VALIDATE_ERR=$(caddy validate --config /etc/caddy/Caddyfile 2>&1); then
   restore_backups
   exit 1
 fi
+ROLLOUT_COMMITTED=1
 
 # Direct-reload + auto-restart dance (see hermes_caddy_reload in the
 # provisioner): reload panics must not leave the host's ingress down.

@@ -155,6 +155,7 @@ export function BuzzConnectionsPage() {
   }
 
   async function bindAgent(connectionId: string, agentId: string) {
+    if (busy !== null) return;
     const inviteCode = invite[connectionId];
     if (!agentId || !inviteCode?.trim()) {
       setError("Choose an agent and paste its one-time Buzz invite.");
@@ -166,6 +167,11 @@ export function BuzzConnectionsPage() {
         connectionId, agentId, inviteCode: inviteCode.trim(), operationId: crypto.randomUUID(),
       }));
       setInvite((current) => ({ ...current, [connectionId]: "" }));
+      setSelectedAgent((current) => {
+        const next = { ...current };
+        delete next[connectionId];
+        return next;
+      });
       setNotice(outcome.status === "joined"
         ? "The relay verified this agent's independent identity."
         : "The request is safely saved. Resume it when the relay is reachable.");
@@ -176,6 +182,7 @@ export function BuzzConnectionsPage() {
   }
 
   async function action(binding: Binding, kind: "resume" | "health" | "disconnect") {
+    if (busy !== null) return;
     setBusy(`${kind}:${binding.id}`); setError(null); setNotice(null);
     try {
       const path = `/api/hivra/buzz/bindings/${binding.id}`;
@@ -208,6 +215,7 @@ export function BuzzConnectionsPage() {
   }
 
   async function runtimeAction(binding: Binding, kind: "install" | "resume" | "health" | "remove") {
+    if (busy !== null) return;
     const draft = runtimeDraft(binding.id);
     if (kind === "install" && ((draft.provider !== "venice" && !draft.apiKey)
       || !draft.model.trim() || !/^[a-f0-9]{64}$/.test(draft.ownerPublicKey))) {
@@ -314,7 +322,8 @@ export function BuzzConnectionsPage() {
             ) : summary?.connections.length ? summary.connections.map((connection) => {
               const bindings = summary.bindings.filter((binding) => binding.connectionId === connection.id);
               const eligibleAgents = summary.agents.filter((agent) => !activeBindings.has(`${connection.id}:${agent.id}`));
-              const currentAgent = selectedAgent[connection.id] || eligibleAgents[0]?.id || "";
+              const chosenAgent = selectedAgent[connection.id];
+              const currentAgent = (chosenAgent && eligibleAgents.some((a) => a.id === chosenAgent) ? chosenAgent : eligibleAgents[0]?.id) || "";
               return (
                 <article key={connection.id} className={styles.connection}>
                   <div className={styles.connectionHeader}>

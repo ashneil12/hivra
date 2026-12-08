@@ -38,7 +38,14 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
     if (!userId) return apiError("Unauthorized", 401);
 
     const { id: instanceId } = await params;
-    const formData = await request.formData();
+    let formData: FormData;
+    try {
+      formData = await request.formData();
+    } catch {
+      return apiError("Expected multipart/form-data upload payload.", 400, {
+        failureType: "workspace_upload_invalid_form_data",
+      });
+    }
     const targetPath = normalizeWorkspacePath(String(formData.get("path") || ""));
     if (!targetPath) {
       return apiError("Upload folder must be inside /workspace", 400, {

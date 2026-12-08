@@ -4390,3 +4390,96 @@ test('managed-bridge (ChatGPT Codex & Hivra Cloud) streams live SSE deltas, send
   assert.ok(t3.includes('"status":401'));
   assert.ok(t3.includes('"error":"codex_reauth_required"'));
 });
+
+test('security regressions: SSRF URLs, channel path injection, JSON null webhooks, stale session cleanup, and unsigned query params', async (t) => {
+  const { mf, call, calls } = await worker(t, {
+    bindings: { LITE_DAILY_MESSAGES: '10' },
+    script: (host) => {
+      if (host === 'api.telegram.org') return { body: { ok: true } };
+      return reply('A & B [R&D](https://example.test/docs)');
+    },
+  });
+  const created = await call('user_alice', 'POST', '/v1/agents', { name: 'SecBot', persona: 'Careful.' });
+  assert.equal(created.status, 201);
+  const agentId = created.body.agent.id;
+
+  // 1. SSRF URLs rejected in ownKey & webhook outboundUrl
+  const ssrfKey = await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, {
+    ownKey: { baseUrl: 'https://127.0.0.1/v1', model: 'gpt-4o', apiKey: 'sk-test' },
+  });
+  assert.equal(ssrfKey.status, 400);
+  const ssrfWebhook = await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, {
+    webhook: { secret: 'webhook-secret-long-enough-1234', outboundUrl: 'https://169.254.169.254/latest' },
+  });
+  assert.equal(ssrfWebhook.status, 400);
+
+  // 2. Path injection rejected in WhatsApp phoneNumberId & Discord channelId
+  const badWa = await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, {
+    whatsapp: {
+      phoneNumberId: '../me',
+      accessToken: 'tok',
+      appSecret: 'whatsapp-app-secret-1234',
+      verifyToken: 'verify-token-1234',
+    },
+  });
+  assert.equal(badWa.status, 400);
+  const badDc = await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, {
+    discord: { webhookSecret: 'discord-aaaaaaaaaaaaaaaaaaaa', channelId: '../../users/@me' },
+  });
+  assert.equal(badDc.status, 400);
+
+  // 3. Configure custom webhook & Telegram, test JSON null -> 400 and deleteSession recovery
+  const whCfg = await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, {
+    webhook: { secret: 'webhook-secret-long-enough-1234' },
+    telegram: { botToken: '123456:TESTTOKEN', webhookSecret: 'tg-aaaaaaaaaaaaaaaaaaaa' },
+  });
+  assert.equal(whCfg.status, 200);
+
+  const nullWebhook = await mf.dispatchFetch(`${BASE}/webhook/${agentId}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-hivra-webhook-secret': 'webhook-secret-long-enough-1234' },
+    body: 'null',
+  });
+  assert.equal(nullWebhook.status, 400);
+
+  // Send once via custom webhook, delete the created session, and verify next webhook succeeds (recreates session)
+  const firstWh = await mf.dispatchFetch(`${BASE}/webhook/${agentId}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-hivra-webhook-secret': 'webhook-secret-long-enough-1234' },
+    body: JSON.stringify({ message: 'hi', sender: 'alice' }),
+  });
+  assert.equal(firstWh.status, 200);
+  const detail = await call('user_alice', 'GET', `/v1/agents/${agentId}`);
+  const whSession = detail.body.agent.sessions.find((s) => s.title === 'Webhook alice');
+  assert.ok(whSession);
+  const del = await call('user_alice', 'DELETE', `/v1/agents/${agentId}/sessions/${whSession.id}`);
+  assert.equal(del.status, 200);
+
+  const secondWh = await mf.dispatchFetch(`${BASE}/webhook/${agentId}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-hivra-webhook-secret': 'webhook-secret-long-enough-1234' },
+    body: JSON.stringify({ message: 'hi again', sender: 'alice' }),
+  });
+  assert.equal(secondWh.status, 200);
+
+  // 4. Unsigned query param dailyCronLimit on GET /schedules must not persist
+  const schedList = await mf.dispatchFetch(
+    `${BASE}/v1/agents/${agentId}/schedules?dailyCronLimit=99`,
+    signed('user_alice', 'GET', `/v1/agents/${agentId}/schedules`),
+  );
+  assert.equal(schedList.status, 200);
+  const schedJson = await schedList.json();
+  assert.equal(schedJson.dailyLimit, 3);
+
+  // 5. Telegram HTML formatting does not double-escape link labels (& -> &amp;, not &amp;amp;)
+  const tgRes = await mf.dispatchFetch(`${BASE}/telegram/webhook/${agentId}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': 'tg-aaaaaaaaaaaaaaaaaaaa' },
+    body: JSON.stringify({ message: { chat: { id: 777, type: 'private' }, text: 'hello' } }),
+  });
+  assert.equal(tgRes.status, 200);
+  const tgSend = calls.find((c) => c.host === 'api.telegram.org' && c.path.endsWith('/sendMessage'));
+  assert.ok(tgSend);
+  assert.match(tgSend.body.text, /<a href="https:\/\/example\.test\/docs">R&amp;D<\/a>/);
+  assert.doesNotMatch(tgSend.body.text, /&amp;amp;/);
+});

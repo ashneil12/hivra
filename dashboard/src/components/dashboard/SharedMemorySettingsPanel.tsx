@@ -401,6 +401,10 @@ export function SharedMemorySettingsPanel() {
   // Wave 4 — Episodic Memory Tree & Zoom Viewer state
   const [episodePrincipals, setEpisodePrincipals] = useState<EpisodePrincipalSummary[]>([]);
   const [selectedEpisodePrincipalId, setSelectedEpisodePrincipalId] = useState<string>("");
+  const selectedEpisodePrincipalIdRef = useRef<string>("");
+  selectedEpisodePrincipalIdRef.current = selectedEpisodePrincipalId;
+  const pagesReqSeqRef = useRef(0);
+  const pageDetailReqSeqRef = useRef(0);
   const [episodeNodes, setEpisodeNodes] = useState<EpisodeNodeView[]>([]);
   const [episodesLoading, setEpisodesLoading] = useState(false);
   const [zoomedNodesById, setZoomedNodesById] = useState<Record<string, EpisodeZoomView>>({});

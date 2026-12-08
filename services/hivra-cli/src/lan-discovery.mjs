@@ -58,7 +58,7 @@ function commandSucceeds(cmd, args) {
 
 export function collectLocalCapabilities({ lidClosedAwake = false, includeTools = true } = {}) {
   const platform = normalizePlatform(process.platform);
-  const cpuCores = os.cpus().length;
+  const cpuCores = Math.max(1, os.cpus().length);
   const memoryGb = Math.max(1, Math.round(os.totalmem() / (1024 ** 3)));
   const detectedTools = detectInstalledTools();
   const dockerAvailable = detectedTools.includes("docker");
@@ -232,6 +232,7 @@ export function discoverLanHosts({
       }
     });
 
-    const timer = setTimeout(finish, Math.max(100, Math.min(timeoutMs, 10_000)));
+    const effectiveTimeout = Number.isFinite(timeoutMs) ? Math.max(100, Math.min(timeoutMs, 10_000)) : 2000;
+    const timer = setTimeout(finish, effectiveTimeout);
   });
 }

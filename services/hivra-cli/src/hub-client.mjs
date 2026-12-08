@@ -13,13 +13,18 @@ function extractSessionToken(response) {
   return match ? match[1] : null;
 }
 
-function tryOpenBrowserUrl(url) {
+export function tryOpenBrowserUrl(url) {
+  let safeUrl;
   try {
     const raw = String(url || "").trim();
     if (!raw || /[\r\n\0]/.test(raw)) return false;
     const parsed = new URL(raw);
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
-    const safeUrl = parsed.toString();
+    safeUrl = parsed.toString();
+  } catch {
+    return false;
+  }
+  try {
     let child;
     if (process.platform === "darwin") {
       child = spawn("open", [safeUrl], { stdio: "ignore", detached: true });
@@ -30,7 +35,7 @@ function tryOpenBrowserUrl(url) {
     }
     child.on("error", () => {});
     child.unref();
-    return true;
+    return Boolean(child.pid);
   } catch {
     return false;
   }
@@ -133,7 +138,12 @@ export async function loginWithBrowser({
     });
   }
 
-  const interval = pollIntervalMs ?? Math.max(1000, Number(session.intervalSeconds || 2) * 1000);
+  const parsedIntervalSec = Number(session.intervalSeconds);
+  const effectiveIntervalSec = Number.isFinite(parsedIntervalSec) && parsedIntervalSec > 0 ? parsedIntervalSec : 2;
+  const interval =
+    typeof pollIntervalMs === "number" && Number.isFinite(pollIntervalMs) && pollIntervalMs > 0
+      ? pollIntervalMs
+      : Math.max(1000, effectiveIntervalSec * 1000);
   const deadline = Date.now() + timeoutMs;
 
   while (Date.now() < deadline) {

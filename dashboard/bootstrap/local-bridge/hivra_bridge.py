@@ -29,6 +29,10 @@ import hmac
 import atexit
 import json
 import os
+try:
+    import resource
+except ImportError:
+    resource = None
 import select
 import signal
 import stat
@@ -283,11 +287,12 @@ def resolve_exec_argv(argv, is_windows=None, executable=None, exists=os.path.exi
 def limit_child(timeout_seconds):
     """Runs in the child before exec: a CPU ceiling (RLIMIT_NPROC is skipped on purpose: it counts all of the owner's processes)."""
     def apply():
+        if resource is None:
+            return
         try:
-            import resource
             cpu = timeout_seconds + 5
             resource.setrlimit(resource.RLIMIT_CPU, (cpu, cpu))
-        except (ImportError, ValueError, OSError):
+        except (ValueError, OSError):
             pass
     return apply
 
@@ -458,10 +463,14 @@ def run_command(request, cwd, on_start=None):
         # Whatever the killed group wrote last, without waiting for more.
         try:
             data = os.read(fd, 65536)
-            if data and used < cap:
-                chunks[names[fd]].append(data[: cap - used])
-                used += min(len(data), cap - used)
-                truncated = truncated or len(data) > cap - used
+            if data:
+                room = cap - used
+                if len(data) > room:
+                    truncated = True
+                    data = data[: max(room, 0)]
+                if data:
+                    chunks[names[fd]].append(data)
+                    used += len(data)
         except OSError:
             pass
     for stream in (process.stdout, process.stderr):
@@ -547,6 +556,8 @@ class Bridge:
     def handle_exec(self, message):
         """Returns the reply for one exec message. Never raises."""
         request_id = message.get("id")
+        if not isinstance(request_id, str) or not 1 <= len(request_id) <= 128:
+            request_id = ""
         reply = {"type": "exec_result", "id": request_id}
         agent = None
         request = None
@@ -586,12 +597,18 @@ class Bridge:
         control = hc.WebSocket(self.url("agent"), hc.connector_headers(self.config, "agent"))
         hc.log("bridge connected to Hivra")
         stop = threading.Event()
+        last_activity = [time.monotonic()]
+        pong_timeout = max(hc.KEEPALIVE_SECONDS * 2 + 10, 30)
 
         def keepalive():
             while not stop.wait(hc.KEEPALIVE_SECONDS):
+                if time.monotonic() - last_activity[0] > pong_timeout:
+                    control.close()
+                    return
                 try:
                     control.send_text('{"type":"ping"}')
                 except (OSError, hc.ConnectorError):
+                    control.close()
                     return
 
         def execute(message):
@@ -604,9 +621,10 @@ class Bridge:
         threading.Thread(target=keepalive, daemon=True).start()
         try:
             while True:
-                incoming = control.receive()
+                incoming = control.receive(timeout=pong_timeout)
                 if incoming is None:
                     return "reconnect"
+                last_activity[0] = time.monotonic()
                 if incoming[0] != 0x1:
                     continue
                 try:

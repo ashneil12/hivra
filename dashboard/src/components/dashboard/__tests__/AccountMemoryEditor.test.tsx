@@ -56,4 +56,23 @@ describe("AccountMemoryEditor", () => {
     expect(await screen.findByText(/Saved — new agents will start with this/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
   });
+
+  it("keeps Save disabled and textarea locked when initial load fails, preventing empty overwrite", async () => {
+    const fetchMock = jest.fn().mockResolvedValueOnce({
+      ok: false,
+      json: async () => ({ success: false, error: "Temporary DB error" }),
+    } as Response);
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    render(<AccountMemoryEditor />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Temporary DB error");
+    const textarea = screen.getByLabelText(/What should all your agents know/i);
+    const saveBtn = screen.getByRole("button", { name: "Save" });
+    expect(textarea).toBeDisabled();
+    expect(saveBtn).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Retry load" })).toBeEnabled();
+
+    fireEvent.keyDown(textarea, { key: "s", metaKey: true });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
 });

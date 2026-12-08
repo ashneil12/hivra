@@ -1115,33 +1115,30 @@ function ProvisioningPersonalizationPanel({ agent }: { agent: HivraAgent }) {
   });
   const saveTimerRef = useRef<number | null>(null);
   const dirtyRef = useRef(false);
-
+  const latestDraftRef = useRef(draft);
+  const persistDraft = useCallback((snapshot: WelcomePersonalizationDraft, keepalive = false) => {
+    dirtyRef.current = false;
+    void fetch(`/api/hivra/agents/${agent.id}/action`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, ...(keepalive ? { keepalive: true } : {}),
+      body: JSON.stringify({ action: "onboarding", goal: snapshot.goal, context: buildWelcomePersonalizationContext(snapshot), firstTask: snapshot.firstTask }),
+    }).catch((error) => {
+      clientLog.warn("Hivra provisioning personalization save failed", { source: "hivra-agent-page", route: "/api/hivra/agents/[id]/action", failureType: "hivra_provisioning_personalization_save_failed", agentId: agent.id, agentType: agent.type }, error);
+    });
+  }, [agent.id, agent.type]);
   const updateDraft = (update: (current: WelcomePersonalizationDraft) => WelcomePersonalizationDraft) => {
     dirtyRef.current = true;
-    setDraft(update);
+    setDraft((current) => { const next = update(current); latestDraftRef.current = next; return next; });
   };
-
   useEffect(() => {
     if (!dirtyRef.current) return;
     if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
-    saveTimerRef.current = window.setTimeout(() => {
-      void fetch(`/api/hivra/agents/${agent.id}/action`, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "onboarding", goal: draft.goal, context: buildWelcomePersonalizationContext(draft), firstTask: draft.firstTask }),
-      }).then((res) => { if (!res.ok) throw new Error(`HTTP ${res.status}`); }).catch((error) => {
-        clientLog.warn("Hivra provisioning personalization save failed", {
-          source: "hivra-agent-page",
-          route: "/api/hivra/agents/[id]/action",
-          failureType: "hivra_provisioning_personalization_save_failed",
-          agentId: agent.id,
-          agentType: agent.type,
-        }, error);
-      });
-    }, 500);
-    return () => {
-      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
-    };
-  }, [agent.id, agent.type, draft]);
+    saveTimerRef.current = window.setTimeout(() => { saveTimerRef.current = null; persistDraft(draft); }, 500);
+    return () => { if (saveTimerRef.current) { window.clearTimeout(saveTimerRef.current); saveTimerRef.current = null; } };
+  }, [agent.id, agent.type, draft, persistDraft]);
+  useEffect(() => () => {
+    if (saveTimerRef.current) { window.clearTimeout(saveTimerRef.current); saveTimerRef.current = null; }
+    if (dirtyRef.current) persistDraft(latestDraftRef.current, true);
+  }, [persistDraft]);
 
   return (
     <div style={{ maxWidth: 560, margin: "22px auto 0", border: "1px solid var(--etched-border)", background: "var(--bg-surface)", padding: 16, display: "grid", gap: 12, textAlign: "left" }}>
@@ -1260,7 +1257,11 @@ function AuthenticatedAgentPage() {
   // the setup progress). Only that choice, or a link to one of Manage's
   // sections, replaces the setup progress while it is being set up.
   const [manageChosenFor, setManageChosenFor] = useState<string | null>(null);
-  const [browserOn, setBrowserOn] = useState<boolean | null>(null);
+  const [browserState, setBrowserState] = useState<{ agentId: string; enabled: boolean } | null>(null);
+  const browserOn = browserState?.agentId === id ? browserState.enabled : null;
+  const setBrowserOn = useCallback((enabled: boolean | null) => setBrowserState(enabled === null ? null : { agentId: id, enabled }), [id]);
+  const browserMountedRef = useRef(true); const browserTargetIdRef = useRef(id);
+
   const browserProbeRef = useRef<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [surfaceSignInEpoch, setSurfaceSignInEpoch] = useState(0);
@@ -1343,10 +1344,11 @@ function AuthenticatedAgentPage() {
   // "never loaded" apart from "loaded fine before this blip".
   const agentRef = useRef<HivraAgent | null>(null);
   const capabilityPrefetchRef = useRef<string | null>(null);
+  agentRef.current = agent;
   useEffect(() => {
-    agentRef.current = agent;
-  }, [agent]);
-  useEffect(() => { capabilityPrefetchRef.current = null; browserProbeRef.current = null; setBrowserOn(null); }, [id]);
+    browserMountedRef.current = true; browserTargetIdRef.current = id; capabilityPrefetchRef.current = null; browserProbeRef.current = null; setBrowserOn(null);
+    return () => { browserMountedRef.current = false; };
+  }, [id, setBrowserOn]);
 
   useEffect(() => {
     let alive = true;
@@ -1359,31 +1361,31 @@ function AuthenticatedAgentPage() {
   // For browser-capable agents, learn the box's live browser-automation state
   // (drives the Browser tab visibility + the Manage toggle + the resize floor).
   useEffect(() => {
-    if (awake && agent?.status === "running" && agent.chat_url && catalogAgent(agent.type)?.browser && browserOn === null) {
+    if (awake && agent?.id === id && agent.status === "running" && agent.chat_url && catalogAgent(agent.type)?.browser && browserOn === null) {
       // One probe per agent at a time: browserOn stays null until this resolves,
       // and each poll that changes the agent object re-runs this effect.
       if (browserProbeRef.current === agent.id) return;
-      let cancelled = false;
-      const targetId = agent.id;
-      browserProbeRef.current = targetId;
+      const probedId = agent.id;
+      const probedType = agent.type;
+      const probedStatus = agent.status;
+      browserProbeRef.current = probedId;
       void browserStatus(agent.chat_url, agent.api_token).then((s) => {
-        if (browserProbeRef.current === targetId) browserProbeRef.current = null;
-        if (cancelled || agentRef.current?.id !== targetId) return;
+        if (browserProbeRef.current === probedId) browserProbeRef.current = null;
+        if (!browserMountedRef.current || browserTargetIdRef.current !== probedId) return;
         if (s.error) {
           clientLog.warn("Browser status probe failed", {
             source: "hivra-agent-page",
             route: "/dashboard/agent/[id]",
-            instanceId: agent.id,
-            agentType: agent.type,
-            status: agent.status,
+            instanceId: probedId,
+            agentType: probedType,
+            status: probedStatus,
             error: s.error,
           });
         }
-        setBrowserOn(s.enabled);
+        setBrowserState({ agentId: probedId, enabled: s.enabled });
       });
-      return () => { cancelled = true; };
     }
-  }, [agent, browserOn, awake]);
+  }, [agent, browserOn, awake, id]);
 
   useEffect(() => {
     if (agent?.status !== "error") return;

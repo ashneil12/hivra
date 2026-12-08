@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -58,6 +58,49 @@ test("ensureSelfHostEnvFile creates 0600 secrets and preserves them on re-run", 
     assert.equal(parsedSecond.SUPABASE_SERVICE_ROLE_KEY, parsedFirst.SUPABASE_SERVICE_ROLE_KEY);
     assert.equal(parsedSecond.HIVRA_LOCAL_JWT_SECRET, parsedFirst.HIVRA_LOCAL_JWT_SECRET);
     assert.equal(parsedSecond.HIVRA_CADDY_ADDRESS, "hivra.example.com");
+    // Re-running without port preserves custom port 3100 instead of resetting to 3000
+    const third = ensureSelfHostEnvFile({ envFile });
+    assert.equal(third.port, 3100);
+    assert.equal(third.domain, "hivra.example.com");
+
+    // Passing explicit --image overrides existing HIVRA_IMAGE
+    const fourth = ensureSelfHostEnvFile({ envFile, image: "ghcr.io/ashneil12/hivra:v2.0.0" });
+    const parsedFourth = parseEnvText(readFileSync(envFile, "utf8"));
+    assert.equal(parsedFourth.HIVRA_IMAGE, "ghcr.io/ashneil12/hivra:v2.0.0");
+    assert.equal(fourth.port, 3100);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("ensureSelfHostEnvFile preserves special-char values, rejects bad domains/images, and replaces short JWT secret", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "hivra-secrets-edge-"));
+  try {
+    const envFile = path.join(dir, ".env");
+    writeFileSync(
+      envFile,
+      [
+        "POSTGREST_JWT_SECRET=too-short",
+        "SUPABASE_SERVICE_ROLE_KEY=stale-key",
+        'SMTP_FROM="Hivra Support #1 <support@example.com>"',
+        "HIVRA_PORT=4123",
+      ].join("\n") + "\n",
+      "utf8",
+    );
+
+    const res = ensureSelfHostEnvFile({ envFile });
+    assert.equal(res.port, 4123);
+    assert.ok(res.generatedKeys.includes("POSTGREST_JWT_SECRET"));
+    assert.ok(res.generatedKeys.includes("SUPABASE_SERVICE_ROLE_KEY"));
+    const raw = readFileSync(envFile, "utf8");
+    assert.ok(raw.includes('SMTP_FROM="Hivra Support #1 <support@example.com>"'));
+    const parsed = parseEnvText(raw);
+    assert.equal(parsed.SMTP_FROM, "Hivra Support #1 <support@example.com>");
+    assert.ok(parsed.POSTGREST_JWT_SECRET.length >= 32);
+
+    assert.throws(() => ensureSelfHostEnvFile({ envFile, domain: "bad..domain.com" }));
+    assert.throws(() => ensureSelfHostEnvFile({ envFile, domain: "evil.com\nENCRYPTION_KEY=00" }));
+    assert.throws(() => ensureSelfHostEnvFile({ envFile, image: "bad image\nKEY=1" }));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

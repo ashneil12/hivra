@@ -327,12 +327,16 @@ async function handleChatCompletions(
 async function proxyChatCompletion(request: Request, env: Env): Promise<ProxiedChat> {
   const plaintextKey = readBearer(request);
 
-  let body: Record<string, unknown>;
+  let rawBody: unknown;
   try {
-    body = (await request.json()) as Record<string, unknown>;
+    rawBody = await request.json();
   } catch {
     return { response: jsonError(400, "Invalid JSON body.", "invalid_request_error", "invalid_request_error") };
   }
+  if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+    return { response: jsonError(400, "Request body must be a JSON object.", "invalid_request_error", "invalid_request_error") };
+  }
+  const body = rawBody as Record<string, unknown>;
 
   // The hold's reference, chosen here so the hold can be released after any
   // failure below, even when the authorize response itself is lost.
@@ -683,16 +687,33 @@ function streamToBox(
   };
 }
 
+function normalizeSafeSubpath(raw: string): string | null {
+  if (/(?:%2e|%2f|%5c|\.\.|\\)/i.test(raw)) {
+    return null;
+  }
+  let start = 0;
+  let end = raw.length;
+  while (start < end && raw.charCodeAt(start) === 47) start += 1;
+  while (end > start && raw.charCodeAt(end - 1) === 47) end -= 1;
+  return raw.slice(start, end);
+}
+
 async function reverseProxyToVercel(
   request: Request,
   env: Env,
   subpath: string,
   basePrefix = "/api/managed-venice/v1/"
 ): Promise<Response> {
+  const safeSubpath = normalizeSafeSubpath(subpath);
+  if (safeSubpath === null) {
+    return jsonError(400, "Invalid path.", "invalid_request_error", "invalid_request_error");
+  }
   const url = new URL(request.url);
-  const target = `${env.VERCEL_BASE_URL}${basePrefix}${subpath}${url.search}`;
+  const target = `${env.VERCEL_BASE_URL}${basePrefix}${safeSubpath}${url.search}`;
   const headers = new Headers(request.headers);
   headers.delete("host");
+  headers.delete("cookie");
+  headers.delete(INTERNAL_SECRET_HEADER);
   const hasBody = request.method !== "GET" && request.method !== "HEAD";
   return fetch(target, {
     method: request.method,
@@ -732,7 +753,11 @@ export default {
     // the box was configured with (.../v1 or .../api/managed-venice/v1).
     const marker = "/v1/";
     const idx = url.pathname.indexOf(marker);
-    const subpath = idx >= 0 ? url.pathname.slice(idx + marker.length) : "";
+    const rawSubpath = idx >= 0 ? url.pathname.slice(idx + marker.length) : "";
+    const subpath = normalizeSafeSubpath(rawSubpath);
+    if (subpath === null) {
+      return jsonError(400, "Invalid path.", "invalid_request_error", "invalid_request_error");
+    }
 
     if (request.method === "POST" && subpath === "chat/completions") {
       return handleChatCompletions(request, env, ctx);

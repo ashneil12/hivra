@@ -33,12 +33,15 @@ export async function GET() {
 
     const sub = await resolveWorkspaceCloudEntitlement(userId);
 
-    const { count } = await supabaseAdmin
+    const { count, error: countError } = await supabaseAdmin
       .from("hermes_instances")
       .select("id", { count: "exact", head: true })
       .eq("user_id", userId)
       .eq("product_surface", "workspace_cloud")
       .neq("status", "deleted");
+    if (countError) {
+      return apiError("Could not load Workspace Cloud usage", 503, undefined, undefined, { route: ROUTE });
+    }
 
     const offer = getWorkspaceCloudPlan(DEFAULT_WORKSPACE_CLOUD_PLAN_KEY);
     const subscribedPlan = sub

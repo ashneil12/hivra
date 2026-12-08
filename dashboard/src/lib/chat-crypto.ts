@@ -115,6 +115,9 @@ function encryptRawWithKey(plaintext: string, key: Buffer): string {
 
 function decryptRawWithSource(ciphertext: string): ResolvedChatCiphertext {
   const buf = Buffer.from(ciphertext, "base64");
+  if (buf.length < 28) {
+    throw new Error("Invalid chat ciphertext");
+  }
   const iv = buf.subarray(0, 12);
   const tag = buf.subarray(12, 28);
   const encrypted = buf.subarray(28);
@@ -122,7 +125,7 @@ function decryptRawWithSource(ciphertext: string): ResolvedChatCiphertext {
 
   for (const candidate of getChatDecryptKeyCandidates()) {
     try {
-      const decipher = createDecipheriv(CHAT_ALG, candidate.key, iv);
+      const decipher = createDecipheriv(CHAT_ALG, candidate.key, iv, { authTagLength: 16 });
       decipher.setAuthTag(tag);
       return {
         plaintext: Buffer.concat([decipher.update(encrypted), decipher.final()]).toString("utf8"),
@@ -143,7 +146,6 @@ export function isEncryptedChatText(value: unknown): value is string {
 
 export function encryptStoredChatText(value: string | null | undefined): string | null {
   if (value == null) return null;
-  if (isEncryptedChatText(value)) return value;
   return `${CHAT_TEXT_PREFIX}${encryptRawWithKey(value, getChatWriteKey().key)}`;
 }
 
@@ -159,7 +161,6 @@ export function isEncryptedChatJson(value: unknown): value is EncryptedChatJsonE
 
 export function encryptStoredChatJson<T>(value: T): T | EncryptedChatJsonEnvelope {
   if (value == null) return value;
-  if (isEncryptedChatJson(value)) return value;
   return {
     [CHAT_JSON_MARKER]: CHAT_JSON_VERSION,
     blob: encryptRawWithKey(JSON.stringify(value), getChatWriteKey().key),

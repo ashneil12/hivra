@@ -136,9 +136,11 @@ def _images_cache_dir() -> Path:
 
 
 def _save_binary_image(data: bytes, *, prefix: str, extension: str = "png") -> Path:
+    safe_prefix = "".join(c if c.isalnum() or c in "-_" else "_" for c in str(prefix))[:80] or "image"
+    safe_ext = "".join(c for c in str(extension) if c.isalnum())[:10] or "png"
     ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
     short = uuid.uuid4().hex[:8]
-    path = _images_cache_dir() / f"{prefix}_{ts}_{short}.{extension}"
+    path = _images_cache_dir() / f"{safe_prefix}_{ts}_{short}.{safe_ext}"
     path.write_bytes(data)
     return path
 

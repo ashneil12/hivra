@@ -9,6 +9,7 @@ import {
   LanHostHeartbeatSchema,
   pollLanHostCommand,
 } from "@/lib/infrastructure/lan-hosts";
+import { enforceRateLimit, getIP } from "@/lib/rate-limit";
 import { readBearerToken } from "@/lib/self-host/session-token";
 import {
   hasStrictJsonContentType,
@@ -25,6 +26,14 @@ export async function POST(request: NextRequest) {
   try {
     if (request.headers.get("origin") || request.headers.get("sec-fetch-site")) {
       return noStore(apiError("Browser origins cannot poll host commands.", 403));
+    }
+
+    const rateLimit = enforceRateLimit(`lan_host_poll:${getIP(request)}`, {
+      limit: 180,
+      windowMs: 60_000,
+    });
+    if (!rateLimit.success) {
+      return noStore(apiError("Too many poll requests.", 429));
     }
 
     const token = readBearerToken(request.headers.get("authorization"));

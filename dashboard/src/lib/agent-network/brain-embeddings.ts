@@ -174,6 +174,7 @@ export interface EmbeddingRuntimeOverride {
   allowLoopback?: boolean;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
+  strict?: boolean;
 }
 
 function fnv1aHash(str: string, seed = 2166136261): number {
@@ -309,6 +310,11 @@ export async function generateTextEmbedding(
         timeoutMs: override.timeoutMs,
       });
       if (remote) return remote;
+      if (override.strict) {
+        throw new Error(`Embedding provider "${override.provider}" failed to return a valid embedding vector.`);
+      }
+    } else if (override.strict) {
+      throw new Error(resolved.ok ? "Embedding provider requires an API key." : resolved.error);
     }
   }
 
@@ -367,9 +373,26 @@ export async function reindexOrgBrainEmbeddings(
     allowLoopback: options.allowLoopback,
   }).catch(() => null);
 
+  const sources = ["org"];
+  try {
+    const { data: principals } = await db
+      .from("hivra_principals")
+      .select("id")
+      .eq("org_id", orgId);
+    if (Array.isArray(principals)) {
+      for (const p of principals as Array<{ id?: string }>) {
+        if (typeof p?.id === "string" && p.id) {
+          sources.push(`agent/${p.id}`);
+        }
+      }
+    }
+  } catch {
+    // Fall back to org source if principal lookup is unavailable.
+  }
+
   const pages = await listBrainPages(db, {
     orgId,
-    sources: ["org"],
+    sources,
     includeArchived: false,
     limit: Math.max(1, Math.min(options.maxPages ?? 50, 200)),
   });

@@ -11,6 +11,13 @@ import { validateProviderKeyShape } from "@/lib/provider-key-shape";
 
 import { ApiKeySchema } from "./schema";
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function noStore<T extends Response>(res: T): T {
+  res.headers.set("Cache-Control", "no-store");
+  return res;
+}
+
 export async function GET() {
   try {
     const { userId } = await auth();
@@ -35,7 +42,7 @@ export async function GET() {
       name: k.name || k.provider // Map name for UI, fallback to provider
     }));
 
-    return apiSuccess(keysMapped || []);
+    return noStore(apiSuccess(keysMapped || []));
   } catch (err) {
     return apiError("Internal Server Error", 500, {
       failureType: "vault_get_unexpected_error",
@@ -129,18 +136,21 @@ export async function POST(request: NextRequest) {
     }
 
     if (dbResult.error) {
-      return apiError("Failed to save API key", 500, {
+      if (id && (dbResult.error as { code?: string }).code === "23505") {
+        return noStore(apiError("A key for this provider already exists", 409));
+      }
+      return noStore(apiError("Failed to save API key", 500, {
         failureType: "vault_key_save_failed",
         operation: id ? "update" : "upsert",
-      });
+      }));
     }
 
     // An update that matched no row: the id is unknown, deleted or not this user's key.
     if (!dbResult.data) {
-      return apiError("Key not found", 404);
+      return noStore(apiError("Key not found", 404));
     }
 
-    return apiSuccess({ id: dbResult.data.id });
+    return noStore(apiSuccess({ id: dbResult.data.id }));
   } catch (err) {
     return apiError("Internal Server Error", 500, {
       failureType: "vault_post_unexpected_error",
@@ -164,22 +174,28 @@ export async function DELETE(request: NextRequest) {
     const { searchParams } = new URL(request.url);
     const id = searchParams.get("id");
     
-    if (!id) return apiError("Key ID is required", 400);
-    if (!supabaseAdmin) return apiError("Database not configured", 500);
+    if (!id) return noStore(apiError("Key ID is required", 400));
+    if (!UUID_RE.test(id)) return noStore(apiError("Invalid key ID", 400));
+    if (!supabaseAdmin) return noStore(apiError("Database not configured", 500));
 
-    const { error } = await supabaseAdmin
+    const { data: deleted, error } = await supabaseAdmin
       .from("user_api_keys")
       .delete()
       .eq("id", id)
-      .eq("user_id", userId);
+      .eq("user_id", userId)
+      .select("id")
+      .maybeSingle();
 
     if (error) {
-      return apiError("Failed to delete API key", 500, {
+      return noStore(apiError("Failed to delete API key", 500, {
         failureType: "vault_key_delete_failed",
-      });
+      }));
+    }
+    if (!deleted) {
+      return noStore(apiError("Key not found", 404));
     }
 
-    return apiSuccess({ success: true });
+    return noStore(apiSuccess({ success: true }));
   } catch (err) {
     return apiError("Internal Server Error", 500, {
       failureType: "vault_delete_unexpected_error",

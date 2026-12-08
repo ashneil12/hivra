@@ -247,3 +247,26 @@ describe("custom-services domain", () => {
     expect(prompt).toContain("https://mybox.hermesos.cloud/services/task-sync");
   });
 });
+
+describe("custom-services hardening regressions", () => {
+  it("strips trailing slashes in linear time without regex backtracking", () => {
+    const manySlashes = "https://example.com" + "/".repeat(50000);
+    expect(buildCustomServiceEndpointUrl(manySlashes, "api")).toBe("https://example.com/services/api");
+    expect(normalizeCustomServiceWorkingDir("/workspace/app" + "/".repeat(100))).toEqual({
+      ok: true,
+      value: "/workspace/app",
+    });
+  });
+
+  it("starter templates close SQLite connections, reject >1MiB with 413, and use unique temp files", () => {
+    const py = buildStarterServiceFile("python-sqlite");
+    expect(py.content).toContain("closing(get_db())");
+    expect(py.content).toContain("413");
+    expect(py.content).toContain("expected_json_object");
+
+    const node = buildStarterServiceFile("node-http");
+    expect(node.content).toContain("413");
+    expect(node.content).toContain("crypto.randomUUID()");
+    expect(node.content).toContain("expected_json_object");
+  });
+});

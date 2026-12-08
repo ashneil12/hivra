@@ -12,6 +12,50 @@ import { isSameOriginMutationRequest } from "../../../../connections/request-sec
 
 const MAX_PREVIEW_POST_BODY_BYTES = 512 * 1024;
 const NULL_BODY_STATUSES = new Set([204, 205, 304]);
+const SAFE_CONTENT_TYPE_RE = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+(?:\s*;\s*[a-z0-9_-]+=(?:[a-z0-9._-]+|"[^"\r\n]*"))*$/i;
+
+function sanitizeResponseContentType(raw: string | undefined): string {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed || trimmed.length > 200 || !SAFE_CONTENT_TYPE_RE.test(trimmed)) {
+    return "application/octet-stream";
+  }
+  return trimmed;
+}
+
+async function readBoundedBody(
+  request: NextRequest,
+  maxBytes: number,
+): Promise<{ ok: true; buffer: Buffer } | { ok: false; status: number; message: string }> {
+  const declared = request.headers.get("content-length");
+  if (declared !== null) {
+    const parsed = Number(declared);
+    if (!Number.isSafeInteger(parsed) || parsed < 0 || parsed > maxBytes) {
+      return { ok: false, status: 413, message: "Preview POST body exceeds 512 KB limit." };
+    }
+  }
+  const reader = request.body?.getReader();
+  if (!reader) {
+    return { ok: true, buffer: Buffer.alloc(0) };
+  }
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        void reader.cancel().catch(() => undefined);
+        return { ok: false, status: 413, message: "Preview POST body exceeds 512 KB limit." };
+      }
+      chunks.push(value);
+    }
+    return { ok: true, buffer: Buffer.concat(chunks, total) };
+  } finally {
+    reader.releaseLock();
+  }
+}
 
 async function handlePreviewProxy(
   request: NextRequest,
@@ -45,12 +89,12 @@ async function handlePreviewProxy(
     if (method === "POST") {
       const contentType = request.headers.get("content-type");
       if (contentType) forwardHeaders["content-type"] = contentType;
-      const buf = Buffer.from(await request.arrayBuffer());
-      if (buf.byteLength > MAX_PREVIEW_POST_BODY_BYTES) {
-        return apiError("Preview POST body exceeds 512 KB limit.", 413);
+      const bodyRead = await readBoundedBody(request, MAX_PREVIEW_POST_BODY_BYTES);
+      if (!bodyRead.ok) {
+        return apiError(bodyRead.message, bodyRead.status);
       }
-      if (buf.byteLength > 0) {
-        bodyBase64 = buf.toString("base64");
+      if (bodyRead.buffer.byteLength > 0) {
+        bodyBase64 = bodyRead.buffer.toString("base64");
       }
     }
 
@@ -62,7 +106,7 @@ async function handlePreviewProxy(
     );
     if (!proxied) return apiError("Preview link not found or disabled.", 404);
     const headers = new Headers({
-      "Content-Type": proxied.contentType,
+      "Content-Type": sanitizeResponseContentType(proxied.contentType),
       "Cache-Control": "no-store",
       "X-Content-Type-Options": "nosniff",
       "Content-Security-Policy": "sandbox allow-scripts allow-forms",

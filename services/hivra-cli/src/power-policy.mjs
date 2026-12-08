@@ -97,21 +97,41 @@ export function applyPowerPolicy({
   const statePath = path.join(stateDir, "power-policy.json");
 
   if (platform === "win32") {
-    for (const [cmd, ...args] of plan.commands) {
-      execFileSync(cmd, args, { stdio: "ignore" });
+    try {
+      for (const [cmd, ...args] of plan.commands) {
+        execFileSync(cmd, args, { stdio: "ignore" });
+      }
+      writeFileSync(
+        statePath,
+        `${JSON.stringify({ platform, mode: plan.mode, appliedAt: new Date().toISOString() }, null, 2)}\n`,
+        { mode: 0o600 },
+      );
+      chmodSync(statePath, 0o600);
+      return { applied: true, dryRun: false, plan, child: null };
+    } catch (error) {
+      return {
+        applied: false,
+        dryRun: false,
+        plan,
+        child: null,
+        warning: error instanceof Error ? error.message : String(error),
+      };
     }
-    writeFileSync(
-      statePath,
-      `${JSON.stringify({ platform, mode: plan.mode, appliedAt: new Date().toISOString() }, null, 2)}\n`,
-      { mode: 0o600 },
-    );
-    chmodSync(statePath, 0o600);
-    return { applied: true, dryRun: false, plan, child: null };
   }
 
   const [cmd, ...args] = plan.commands[0];
   try {
     const child = spawn(cmd, args, { stdio: "ignore", detached: false });
+    child.on("error", () => {});
+    if (!child.pid) {
+      return {
+        applied: false,
+        dryRun: false,
+        plan,
+        child: null,
+        warning: `Could not spawn power inhibitor "${cmd}".`,
+      };
+    }
     child.unref();
     writeFileSync(
       statePath,
@@ -155,8 +175,17 @@ export function restorePowerPolicy({ platform = process.platform, cliDir, dryRun
   }
 
   if (platform === "win32") {
-    for (const [cmd, ...args] of plan.restoreCommands) {
-      execFileSync(cmd, args, { stdio: "ignore" });
+    try {
+      for (const [cmd, ...args] of plan.restoreCommands) {
+        execFileSync(cmd, args, { stdio: "ignore" });
+      }
+    } catch (error) {
+      return {
+        restored: false,
+        dryRun: false,
+        commands: plan.restoreCommands,
+        warning: error instanceof Error ? error.message : String(error),
+      };
     }
   }
 

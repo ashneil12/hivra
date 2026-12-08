@@ -30,6 +30,34 @@ func ParsePermissionTier(raw string) (PermissionTier, error) {
 	}
 }
 
+func tierRank(tier PermissionTier) int {
+	switch tier {
+	case TierObserve:
+		return 1
+	case TierWorkspaceCoop:
+		return 2
+	case TierFleetOperator:
+		return 3
+	default:
+		return 0
+	}
+}
+
+// NarrowestTier returns the more restrictive of enforced and requested.
+// An empty enforced tier allows requested; an empty requested tier keeps enforced.
+func NarrowestTier(enforced, requested PermissionTier) PermissionTier {
+	if enforced == "" {
+		return requested
+	}
+	if requested == "" {
+		return enforced
+	}
+	if tierRank(requested) < tierRank(enforced) {
+		return requested
+	}
+	return enforced
+}
+
 func TierAllowsCategory(tier PermissionTier, category string) bool {
 	switch category {
 	case "read", "inspect", "events", "docs":
@@ -362,8 +390,12 @@ func mergeClaudeHooks(settingsPath string, dryRun bool) FileAction {
 	existed := false
 	if raw, err := os.ReadFile(settingsPath); err == nil {
 		existed = true
-		if err := json.Unmarshal(raw, &root); err != nil {
-			return FileAction{Agent: "claude", Kind: "hook", Path: settingsPath, Status: "skipped_invalid_json", Note: "Refusing to overwrite malformed JSON: " + err.Error()}
+		if err := json.Unmarshal(raw, &root); err != nil || root == nil {
+			note := "Refusing to overwrite non-object JSON"
+			if err != nil {
+				note = "Refusing to overwrite malformed JSON: " + err.Error()
+			}
+			return FileAction{Agent: "claude", Kind: "hook", Path: settingsPath, Status: "skipped_invalid_json", Note: note}
 		}
 	}
 	hooks, _ := root["hooks"].(map[string]any)
@@ -431,8 +463,12 @@ func mergeCodexHooks(hooksPath string, dryRun bool) FileAction {
 	existed := false
 	if raw, err := os.ReadFile(hooksPath); err == nil {
 		existed = true
-		if err := json.Unmarshal(raw, &root); err != nil {
-			return FileAction{Agent: "codex", Kind: "hook", Path: hooksPath, Status: "skipped_invalid_json", Note: "Refusing to overwrite malformed JSON: " + err.Error()}
+		if err := json.Unmarshal(raw, &root); err != nil || root == nil {
+			note := "Refusing to overwrite non-object JSON"
+			if err != nil {
+				note = "Refusing to overwrite malformed JSON: " + err.Error()
+			}
+			return FileAction{Agent: "codex", Kind: "hook", Path: hooksPath, Status: "skipped_invalid_json", Note: note}
 		}
 	}
 	hooks, _ := root["hooks"].(map[string]any)
@@ -469,8 +505,12 @@ func mergeClaudeMCP(claudeJSONPath string, dryRun bool) FileAction {
 	existed := false
 	if raw, err := os.ReadFile(claudeJSONPath); err == nil {
 		existed = true
-		if err := json.Unmarshal(raw, &root); err != nil {
-			return FileAction{Agent: "claude", Kind: "mcp", Path: claudeJSONPath, Status: "skipped_invalid_json", Note: "Refusing to overwrite malformed JSON: " + err.Error()}
+		if err := json.Unmarshal(raw, &root); err != nil || root == nil {
+			note := "Refusing to overwrite non-object JSON"
+			if err != nil {
+				note = "Refusing to overwrite malformed JSON: " + err.Error()
+			}
+			return FileAction{Agent: "claude", Kind: "mcp", Path: claudeJSONPath, Status: "skipped_invalid_json", Note: note}
 		}
 	}
 	servers, _ := root["mcpServers"].(map[string]any)

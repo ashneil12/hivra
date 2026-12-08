@@ -213,10 +213,26 @@ export async function fetchFirstReachableGatewayResponse(
   } = options;
 
   const headersWithRequestId = withRequestIdHeader(headers, requestId);
-  const probeUrls = buildGatewayProbeUrls(baseUrl.replace(/\/$/, ""), pathname, { instanceIpv4, profileGatewayPort });
+  const hasSensitiveHeaders = Object.keys(headersWithRequestId ?? {}).some((k) => {
+    const lower = k.toLowerCase();
+    return lower === "authorization" || lower === "cookie" || lower === "x-hermes-signature";
+  });
+  const baseIsHttps = baseUrl.trim().toLowerCase().startsWith("https://");
+  const rawProbeUrls = buildGatewayProbeUrls(baseUrl.replace(/\/$/, ""), pathname, { instanceIpv4, profileGatewayPort });
+  const probeUrls = rawProbeUrls.filter((u) => {
+    if (!baseIsHttps || !hasSensitiveHeaders || !u.startsWith("http://")) return true;
+    try {
+      const host = new URL(u).hostname.toLowerCase();
+      return host === "127.0.0.1" || host === "localhost" || host === "::1";
+    } catch {
+      return false;
+    }
+  });
+  const isIdempotent = ["GET", "HEAD", "OPTIONS"].includes(method.toUpperCase());
+  const effectiveRetries = isIdempotent ? retries : 1;
   const attempts: AgentGatewayAttemptDiagnostic[] = [];
 
-  for (let attempt = 0; attempt < retries; attempt++) {
+  for (let attempt = 0; attempt < effectiveRetries; attempt++) {
     for (let probeIndex = 0; probeIndex < probeUrls.length; probeIndex++) {
       const probeUrl = probeUrls[probeIndex];
       const fetchFn = probeUrl.startsWith("https://") ? fetchWithInsecureTLS : fetch;

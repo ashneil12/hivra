@@ -186,7 +186,7 @@ export default function ConfigurationTab({ instanceId }: { instanceId: string })
   const activeIdRef = useRef(instanceId); activeIdRef.current = instanceId;
 
   const handleDeleteInstance = async () => {
-    if (!settingsReady) return;
+    if (!settingsReady || actionLoading) return;
     if (!isDeleteConfirmationMatch(deleteInputText, instanceId)) {
       setDeleteConfirm(true);
       return;
@@ -231,7 +231,7 @@ export default function ConfigurationTab({ instanceId }: { instanceId: string })
 };
 
   const handleToggleCloudAccess = async (next: boolean) => {
-    if (!settingsReady) return;
+    if (!settingsReady || cloudAccessLoading) return;
     if (next && typeof window !== 'undefined' && !window.confirm(
       'Enable Advanced cloud access?\n\n' +
       'This gives the agent root privileges on its own computer and access to the isolated VM\'s Docker daemon. ' +
@@ -311,7 +311,7 @@ export default function ConfigurationTab({ instanceId }: { instanceId: string })
   // at its next redeploy. So we redeploy right after, otherwise the user would
   // save a key and nothing would change.
   const handleSaveTerminal = async () => {
-    if (!settingsReady) return;
+    if (!settingsReady || terminalSaving) return;
     if (terminalBackend === 'docker' && !cloudAccessEnabled) {
       setTerminalError('Enable Advanced Cloud Access before saving Docker execution.');
       return;
@@ -375,7 +375,7 @@ export default function ConfigurationTab({ instanceId }: { instanceId: string })
   // and restarts the agent. Empty provider/model clears back to inherit-main;
   // empty engine leaves the box on the agent default.
   const handleSaveContext = async () => {
-    if (!settingsReady) return;
+    if (!settingsReady || contextSaving) return;
     setContextSaving(true);
     setContextMessage('');
     setContextError(''); let settingsSaved = false;

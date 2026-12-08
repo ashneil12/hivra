@@ -102,12 +102,20 @@ export async function POST(req: NextRequest) {
   const verifiedKey = await verifyManagedVeniceProxyKey({ plaintextKey });
   if (!verifiedKey) return anthropicError({ status: 401, type: "authentication_error", message: "Invalid API key" });
 
-  let anthropicBody: Record<string, unknown>;
+  const declaredLen = Number(req.headers.get("content-length") || 0);
+  if (Number.isFinite(declaredLen) && declaredLen > 10 * 1024 * 1024) {
+    return anthropicError({ status: 413, type: "invalid_request_error", message: "Request body too large" });
+  }
+  let rawAnthropicBody: unknown;
   try {
-    anthropicBody = (await req.json()) as Record<string, unknown>;
+    rawAnthropicBody = await req.json();
   } catch {
     return anthropicError({ status: 400, type: "invalid_request_error", message: "Invalid JSON body" });
   }
+  if (!rawAnthropicBody || typeof rawAnthropicBody !== "object" || Array.isArray(rawAnthropicBody)) {
+    return anthropicError({ status: 400, type: "invalid_request_error", message: "Request body must be a JSON object" });
+  }
+  const anthropicBody = rawAnthropicBody as Record<string, unknown>;
   if (typeof anthropicBody.model !== "string" || !anthropicBody.model.trim()) {
     return anthropicError({ status: 400, type: "invalid_request_error", message: "model is required" });
   }
@@ -256,9 +264,13 @@ export async function POST(req: NextRequest) {
       body: JSON.stringify(upstreamBody),
       signal: deadline,
     });
-  } catch (error) {
+  } catch {
     await release(deadline.aborted ? "upstream_deadline" : "upstream_fetch_failed");
-    return anthropicError({ status: 502, type: "api_error", message: `Venice upstream request failed: ${(error as Error).message}` });
+    return anthropicError({
+      status: 502,
+      type: "api_error",
+      message: deadline.aborted ? "Venice upstream request timed out" : "Venice upstream request failed",
+    });
   }
 
   // Upstream error: release the hold and surface a translated error. The user
@@ -324,7 +336,10 @@ export async function POST(req: NextRequest) {
     const anthropicJson = openAiResponseToAnthropic(openAiJson, model);
     return new Response(JSON.stringify(anthropicJson), {
       status: 200,
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "Cache-Control": "no-store",
+      },
     });
   }
 

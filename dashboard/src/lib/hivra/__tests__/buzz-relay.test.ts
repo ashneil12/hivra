@@ -251,4 +251,15 @@ describe("Buzz relay contract", () => {
     await expect(leaveBuzzRelay({ relay, privateKeyHex: generateBuzzIdentity().privateKeyHex }, fetcher))
       .resolves.toEqual({ status: "left", eventId: null });
   });
+
+  it("accepts NIP-11 application/nostr+json responses in inspectBuzzRelay", async () => {
+    const fetcher = jest.fn(async () =>
+      new Response(JSON.stringify({ name: "Buzz Relay", self: RELAY_PUBLIC, supported_nips: [42, 43, 98] }), {
+        status: 200,
+        headers: { "content-type": "application/nostr+json; charset=utf-8" },
+      }),
+    );
+    const descriptor = await inspectBuzzRelay("wss://relay.example.com", fetcher);
+    expect(descriptor.displayName).toBe("Buzz Relay");
+  });
 });

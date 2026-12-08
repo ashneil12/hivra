@@ -38,13 +38,13 @@ function readJsonBody(req) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let total = 0;
+    let settled = false;
 
-    let tooLarge = false;
     req.on("data", (chunk) => {
-      if (tooLarge) return;
+      if (settled) return;
       total += chunk.length;
       if (total > MAX_BODY_BYTES) {
-        tooLarge = true;
+        settled = true;
         chunks.length = 0;
         req.resume();
         reject(new RunnerHttpError("Request body too large", 413));
@@ -54,7 +54,8 @@ function readJsonBody(req) {
     });
 
     req.on("end", () => {
-      if (tooLarge) return;
+      if (settled) return;
+      settled = true;
       const raw = Buffer.concat(chunks).toString("utf8").trim();
       if (!raw) {
         resolve({});
@@ -68,6 +69,8 @@ function readJsonBody(req) {
     });
 
     req.on("error", (err) => {
+      if (settled) return;
+      settled = true;
       reject(new RunnerHttpError(err.message || "Request stream error", 400));
     });
   });
@@ -165,7 +168,8 @@ export function createGbrainRunnerServer({ supervisor, secret } = {}) {
       sendJson(res, 404, { ok: false, error: "Not found" });
     } catch (err) {
       if (err instanceof RunnerHttpError) {
-        sendJson(res, err.status, { ok: false, error: err.message });
+        const extra = err.status === 413 ? { Connection: "close" } : {};
+        sendJson(res, err.status, { ok: false, error: err.message }, extra);
         return;
       }
       sendJson(res, 500, {

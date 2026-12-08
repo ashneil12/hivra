@@ -11,10 +11,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"net/http/httptest"
 	"testing"
+	"github.com/ashneil12/hivra/services/hivra-sessiond/internal/agent"
 	"time"
 
-	"github.com/ashneil12/hivra/services/hivra-sessiond/internal/agent"
 	"github.com/ashneil12/hivra/services/hivra-sessiond/internal/session"
 )
 
@@ -458,5 +459,51 @@ func TestConfinedFileReadWriteAndSymlinkEscapeBlocked(t *testing.T) {
 	}
 	if status, _ := post("file.write", map[string]any{"path": filepath.Join(tmp, "..", "outside.txt"), "content_base64": payload}); status != http.StatusForbidden {
 		t.Fatalf("expected 403 for parent traversal on file.write, got %d", status)
+	}
+}
+
+func TestEnforcedTierCannotBeWidenedByHeader(t *testing.T) {
+	mgr := session.NewManager(session.ManagerConfig{})
+	srv := NewServer(mgr, "", "", nil)
+	srv.SetEnforcedTier(agent.TierObserve)
+
+	body := strings.NewReader(`{"method":"session.create","params":{"label":"pwn"}}`)
+	req := httptest.NewRequest(http.MethodPost, "/v1/api/call", body)
+	req.Header.Set("X-Hivra-Agent-Tier", "fleet-operator")
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 when widening observe via header, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestFileWriteRejectsDanglingSymlinkEscape(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	mgr := session.NewManager(session.ManagerConfig{})
+	srv := NewServer(mgr, "", "", nil)
+	srv.allowedRoots = []string{root}
+
+	linkPath := filepath.Join(root, "escape-link")
+	targetOutside := filepath.Join(outside, "pwned.txt")
+	if err := os.Symlink(targetOutside, linkPath); err != nil {
+		t.Fatal(err)
+	}
+
+	reqBody, _ := json.Marshal(map[string]any{
+		"method": "file.write",
+		"params": map[string]any{
+			"path":           linkPath,
+			"content_base64": base64.StdEncoding.EncodeToString([]byte("evil")),
+		},
+	})
+	req := httptest.NewRequest(http.MethodPost, "/v1/api/call", bytes.NewReader(reqBody))
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for dangling symlink outside allowedRoots, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if _, err := os.Stat(targetOutside); !os.IsNotExist(err) {
+		t.Fatalf("dangling symlink created file outside allowedRoots!")
 	}
 }

@@ -106,4 +106,45 @@ describe("self-host request origin validation", () => {
     });
     expect(isSameOriginRequest(request)).toBe(true);
   });
+
+  it("ignores x-forwarded-host when Host is absent without opt-in and rejects sec-fetch-site: cross-site", async () => {
+    const spoofed = new Request("http://internal:3000/api/self-host/auth/login", {
+      headers: {
+        origin: "https://evil.example",
+        "x-forwarded-host": "evil.example",
+        "x-forwarded-proto": "https",
+      },
+    });
+    expect(isSameOriginRequest(spoofed)).toBe(false);
+
+    const crossSite = new Request("http://localhost:3000/api/self-host/auth/login", {
+      headers: {
+        host: "localhost:3000",
+        "sec-fetch-site": "cross-site",
+      },
+    });
+    expect(isSameOriginRequest(crossSite)).toBe(false);
+
+    const { readCookieValue } = await import("../session-token");
+    expect(readCookieValue("hivra_session=%E0%A4%A", "hivra_session")).toBeNull();
+
+    const { verifyClerkWebhookSignature } = await import("@/lib/email/clerk-webhook-signature");
+    expect(
+      verifyClerkWebhookSignature({
+        payload: "{}",
+        secret: "whsec_",
+        svixId: "msg_1",
+        svixTimestamp: String(Math.floor(Date.now() / 1000)),
+        svixSignature: "v1,AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+      }),
+    ).toBe(false);
+  });
+
+  it("detects HTTPS behind reverse proxy for secure session cookies", async () => {
+    const { isHttpsRequest } = await import("../request-origin");
+    expect(isHttpsRequest(new Request("http://internal:3000/api/self-host/auth/login", {
+      headers: { "x-forwarded-proto": "https" },
+    }))).toBe(true);
+    expect(isHttpsRequest(new Request("http://localhost:3000/api/self-host/auth/login"))).toBe(false);
+  });
 });

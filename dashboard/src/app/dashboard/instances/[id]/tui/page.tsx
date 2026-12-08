@@ -192,7 +192,7 @@ export default function DedicatedHermesTuiPage(_props: { params?: Promise<{ id: 
       instanceAbortRef.current?.abort();
       browserAbortRef.current?.abort();
     };
-  }, [fetchBrowserReadiness, fetchInstance]);
+  }, [fetchBrowserReadiness, fetchInstance, id]);
 
   useEffect(() => {
     if (!utilityRailOpen || typeof window === 'undefined') return;

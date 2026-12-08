@@ -134,12 +134,29 @@ export function useComposioConnect(): UseComposioConnect {
           | { data?: { redirectUrl?: string }; error?: string; message?: string }
           | null;
         const url = j?.data?.redirectUrl;
-        if (!res.ok || !url) {
+        let safeUrl: string | null = null;
+        if (url) {
+          try {
+            const parsed = new URL(url);
+            if (parsed.protocol === "https:") safeUrl = parsed.toString();
+          } catch {
+            safeUrl = null;
+          }
+        }
+        if (!res.ok || !safeUrl) {
           popup?.close();
           return { ok: false, message: j?.error || j?.message || "Couldn't start that connection." };
         }
-        if (popup) popup.location.href = url;
-        else if (typeof window !== "undefined") window.location.href = url;
+        if (popup) {
+          try {
+            popup.opener = null;
+          } catch {
+            // ignore cross-origin opener restriction
+          }
+          popup.location.href = safeUrl;
+        } else if (typeof window !== "undefined") {
+          window.location.href = safeUrl;
+        }
         return { ok: true };
       } catch {
         popup?.close();

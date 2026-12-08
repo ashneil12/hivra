@@ -349,7 +349,7 @@ describe("GET /api/instances/[id]/sftp", () => {
     expect(res.headers.get("content-type")).toBe("application/octet-stream");
     expect(res.headers.get("content-disposition")).toContain("attachment");
     expect(res.headers.get("content-disposition")).toContain('filename="archive.zip"');
-    expect(sftpReadBinary).toHaveBeenCalledWith("203.0.113.4", "/root/archive.zip", undefined, null);
+    expect(sftpReadBinary).toHaveBeenCalledWith("203.0.113.4", "/root/archive.zip", 50 * 1024 * 1024, null);
   });
 
   it("blocks downloads when a symlink resolves outside the allowed roots", async () => {
@@ -414,5 +414,15 @@ describe("GET /api/instances/[id]/sftp", () => {
     expect(res.status).toBe(500);
     expect(body.error).toBe("Internal Server Error");
     expect(getConsoleOutput()).not.toContain("sftp-preview-secret-leak");
+  });
+
+  it("returns 400 on malformed JSON instead of 500", async () => {
+    const req = new Request("http://localhost:3000/api/instances/inst-123/sftp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{bad-json",
+    });
+    const res = await POST(req, { params: Promise.resolve({ id: "inst-123" }) });
+    expect(res.status).toBe(400);
   });
 });

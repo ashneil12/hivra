@@ -109,28 +109,28 @@ export async function handleWorkspaceCloudSubscriptionChange(
     return;
   }
 
+  const planKey = resolveLanePlanKey(subscription);
+  const plan = getWorkspaceCloudPlan(planKey);
   const mappedStatus = mapStripeStatus(subscription.status);
-  const subTable = supabaseAdmin.from("workspace_cloud_subscriptions") as unknown as {
-    select?: (cols: string) => { eq: (c: string, v: string) => { maybeSingle: () => Promise<{ data: { stripe_subscription_id?: string | null; status?: string | null } | null; error: { message?: string } | null }> } };
-  };
-  if (typeof subTable?.select === "function") {
-    const { data: existingSub, error: existingErr } = await subTable
+  const nowIso = new Date().toISOString();
+
+  const table = supabaseAdmin.from("workspace_cloud_subscriptions");
+  if (typeof table.select === "function") {
+    const { data: existingSub, error: existingErr } = await table
       .select("stripe_subscription_id, status")
       .eq("user_id", userId)
-      .maybeSingle();
+      .maybeSingle<{ stripe_subscription_id?: string | null; status?: string | null }>();
     if (existingErr) {
-      throw new Error(existingErr.message || "Failed to read existing workspace_cloud subscription");
+      throw new Error(existingErr.message || "failed to read workspace_cloud subscription");
     }
     if (
       existingSub?.stripe_subscription_id &&
       existingSub.stripe_subscription_id !== subscription.id &&
-      (existingSub.status === "active" || existingSub.status === "trialing") &&
-      mappedStatus !== "active" &&
-      mappedStatus !== "trialing"
+      mappedStatus === "canceled"
     ) {
-      log.warn("ignoring superseded workspace_cloud subscription event", {
+      log.warn("ignoring superseded workspace_cloud canceled subscription event", {
         source: LOG_SOURCE,
-        failureType: "workspace_cloud_subscription_superseded",
+        failureType: "workspace_cloud_subscription_outdated",
         subscriptionId: subscription.id,
         currentSubscriptionId: existingSub.stripe_subscription_id,
         userId,
@@ -139,21 +139,23 @@ export async function handleWorkspaceCloudSubscriptionChange(
     }
   }
 
-  const planKey = resolveLanePlanKey(subscription);
-  const plan = getWorkspaceCloudPlan(planKey);
+  const isCanceled = mappedStatus === "canceled";
+  const instanceLimit = isCanceled ? 0 : plan.maxAgents;
+  const totalCpu = isCanceled ? 0 : plan.totalCpu;
+  const totalRam = isCanceled ? 0 : plan.totalRam;
 
   const { error } = await supabaseAdmin.from("workspace_cloud_subscriptions").upsert(
     {
       user_id: userId,
       plan: planKey,
-      status: mapStripeStatus(subscription.status),
-      instance_limit: plan.maxAgents,
-      total_cpu_budget: plan.totalCpu,
-      total_ram_budget: plan.totalRam,
+      status: mappedStatus,
+      instance_limit: instanceLimit,
+      total_cpu_budget: totalCpu,
+      total_ram_budget: totalRam,
       stripe_customer_id: customerId(subscription),
       stripe_subscription_id: subscription.id,
       current_period_end: periodEndIso(subscription),
-      updated_at: new Date().toISOString(),
+      updated_at: nowIso,
     },
     { onConflict: "user_id" }
   );
@@ -172,15 +174,44 @@ export async function handleWorkspaceCloudSubscriptionChange(
     throw new Error(error.message);
   }
 
-  // Phase 1: mirror the workspace-cloud budget into the explicit pool entity.
   await upsertPool({
     userId,
     productSurface: "workspace_cloud",
-    cpuBudget: plan.totalCpu,
-    ramBudgetMb: plan.totalRam,
-    agentSlots: plan.maxAgents,
-    status: mapStripeStatus(subscription.status),
+    cpuBudget: totalCpu,
+    ramBudgetMb: totalRam,
+    agentSlots: instanceLimit,
+    status: mappedStatus,
   });
+
+  if (isCanceled) {
+    const instancesTable = supabaseAdmin.from("hermes_instances");
+    if (typeof instancesTable?.update === "function") {
+      const { error: suspendError } = await instancesTable
+        .update({
+          status: "stopped",
+          lifecycle_state: "suspended",
+          entitlement_state: "suspended",
+          entitlement_reason: "subscription_canceled",
+          entitlement_suspended_at: nowIso,
+          last_lifecycle_transition_at: nowIso,
+          updated_at: nowIso,
+        })
+        .eq("user_id", userId)
+        .eq("product_surface", "workspace_cloud")
+        .is("deleted_at", null)
+        .not("status", "in", '("deleted","scheduled_for_deletion")')
+        .not("lifecycle_state", "in", '("deleted","deleting","cold_archived","pending_deletion","archiving","restoring")');
+      if (suspendError) {
+        log.error("failed to suspend workspace_cloud instances on canceled status", new Error(suspendError.message), {
+          source: LOG_SOURCE,
+          failureType: "workspace_cloud_instance_suspend_failed",
+          subscriptionId: subscription.id,
+          userId,
+        });
+        throw new Error(suspendError.message);
+      }
+    }
+  }
 }
 
 export async function handleWorkspaceCloudSubscriptionDeleted(

@@ -43,13 +43,18 @@ async function resolveUserPlan(userId: string): Promise<{
   return { planKey: "free" };
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 async function resolvePersonalOrgSources(orgId: string): Promise<string[]> {
   const sources = ["org"];
   if (!supabaseAdmin) return sources;
-  const { data: principals } = await supabaseAdmin
+  const { data: principals, error: principalsError } = await supabaseAdmin
     .from("hivra_principals")
     .select("id")
     .eq("org_id", orgId);
+  if (principalsError) {
+    throw new AgentNetworkError("Failed to load shared memory principals", 500);
+  }
   if (Array.isArray(principals)) {
     for (const p of principals) {
       if (typeof p?.id === "string" && p.id) {
@@ -152,6 +157,29 @@ export async function POST(req: NextRequest) {
     const orgId = String(org.id);
     const db = supabaseAdmin;
 
+    const currentBrainConfig = await getOrgBrainConfig(db, orgId);
+    if (!currentBrainConfig?.sharedMemoryOptedInAt || currentBrainConfig.sharedMemoryOptedOutAt) {
+      return apiError("Enable Shared Memory before configuring gbrain.", 409);
+    }
+
+    if (instanceId !== null) {
+      if (!UUID_RE.test(instanceId)) {
+        return apiError("Invalid `instanceId`.", 400);
+      }
+      const { data: ownedInstance, error: ownedErr } = await db
+        .from("hivra_agents")
+        .select("id")
+        .eq("id", instanceId)
+        .eq("user_id", userId)
+        .maybeSingle();
+      if (ownedErr) {
+        return apiError("Failed to verify gbrain instance ownership", 500);
+      }
+      if (!ownedInstance) {
+        return apiError("Referenced gbrain instance was not found.", 404);
+      }
+    }
+
     if (action === "connect") {
       if (!endpoint) {
         return apiError("`endpoint` is required to connect gbrain", 400);
@@ -211,7 +239,7 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === "migrate_to_hivra_pg") {
-      const existingConfig = await getOrgBrainConfig(db, orgId);
+      const existingConfig = currentBrainConfig;
       const effectiveEndpoint = endpoint || existingConfig?.gbrainEndpoint || "";
       if (!effectiveEndpoint || !bearerToken) {
         return apiError(
@@ -241,7 +269,12 @@ export async function POST(req: NextRequest) {
         onStateChange: async (state) => {
           await setOrgBrainBackend(db, {
             orgId,
-            backend: state === "idle" ? "hivra_pg" : "gbrain",
+            backend:
+              state === "idle"
+                ? "hivra_pg"
+                : state === "failed"
+                  ? (existingConfig?.backend ?? "hivra_pg")
+                  : (existingConfig?.backend ?? "gbrain"),
             migrationState: state,
             gbrainEndpoint: validatedEndpoint,
             gbrainInstanceId: existingConfig?.gbrainInstanceId ?? instanceId,

@@ -22,9 +22,12 @@ import { POST } from "../route";
 
 const CONNECTION_ID = "00000000-0000-4000-8000-000000001035";
 const context = (id = CONNECTION_ID) => ({ params: Promise.resolve({ id }) });
-const request = () => new NextRequest(
+const request = (headers: Record<string, string> = {
+  origin: "http://localhost",
+  "sec-fetch-site": "same-origin",
+}) => new NextRequest(
   `http://localhost/api/infrastructure/connections/${CONNECTION_ID}/prepare`,
-  { method: "POST" },
+  { method: "POST", headers },
 );
 
 describe("POST /api/infrastructure/connections/[id]/prepare", () => {
@@ -231,5 +234,11 @@ describe("POST /api/infrastructure/connections/[id]/prepare", () => {
       code: "PREPARATION_INTERNAL_ERROR",
     });
     expect(JSON.stringify(body)).not.toContain("private key");
+  });
+
+  it("rejects cross-origin preparation requests with 403", async () => {
+    const response = await POST(request({ origin: "https://evil.example", "sec-fetch-site": "cross-site" }), context());
+    expect(response.status).toBe(403);
+    expect(mockPrepare).not.toHaveBeenCalled();
   });
 });

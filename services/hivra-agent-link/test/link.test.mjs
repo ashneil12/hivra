@@ -1147,3 +1147,22 @@ it("cloud session-hook and hivra-mem peer CLI group LOCAL vs CLOUD agents and fa
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it("mcp-stdio tools/list returns JSON-RPC error instead of invalid tools/call shape when unconfigured", async () => {
+  const { handleJsonRpcMessage } = await import("../src/mcp-stdio.mjs");
+  const osMod = await import("node:os");
+  const fsMod = await import("node:fs");
+  const pathMod = await import("node:path");
+  const emptyDir = fsMod.mkdtempSync(pathMod.join(osMod.tmpdir(), "hivra-mcp-unconf-"));
+  try {
+    const res = await handleJsonRpcMessage(
+      { jsonrpc: "2.0", id: 42, method: "tools/list", params: {} },
+      { stateDir: emptyDir },
+    );
+    assert.equal(res.id, 42);
+    assert.ok(res.error && typeof res.error.code === "number");
+    assert.equal(res.result, undefined);
+  } finally {
+    fsMod.rmSync(emptyDir, { recursive: true, force: true });
+  }
+});

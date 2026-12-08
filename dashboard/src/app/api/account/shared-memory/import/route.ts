@@ -6,7 +6,10 @@ import type { NextRequest } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 
 import { isSameOriginMutationRequest } from "@/app/api/infrastructure/connections/request-security";
-import { generateTextEmbedding } from "@/lib/agent-network/brain-embeddings";
+import {
+  generateTextEmbedding,
+  resolveOrgEmbeddingRuntimeConfig,
+} from "@/lib/agent-network/brain-embeddings";
 import {
   IMPORT_PROVIDERS,
   isImportProvider,
@@ -19,9 +22,12 @@ import {
 } from "@/lib/agent-network/brain-store";
 import { AgentNetworkError } from "@/lib/agent-network/store";
 import { apiError, apiSuccess, handleApiError } from "@/lib/api-response";
+import { enforceAuthenticatedRouteRateLimit } from "@/lib/authenticated-rate-limit";
+import { isLocalAuthMode } from "@/lib/self-host/config";
 import { supabaseAdmin } from "@/lib/supabase";
 
 const MAX_IMPORT_CHARS = 500_000;
+const MAX_IMPORT_PAGES = 100;
 
 async function resolveOptedInPersonalOrg(userId: string): Promise<{ orgId: string } | null> {
   if (!supabaseAdmin) return null;
@@ -51,6 +57,14 @@ export async function POST(req: NextRequest) {
     if (!userId) return apiError("Unauthorized", 401);
     if (!isSameOriginMutationRequest(req)) return apiError("Forbidden", 403);
     if (!supabaseAdmin) return apiError("Database not configured", 503);
+
+    const rateLimitError = enforceAuthenticatedRouteRateLimit(req, {
+      routeKey: "shared_memory_import",
+      userId,
+      limit: 10,
+      windowMs: 60_000,
+    });
+    if (rateLimitError) return rateLimitError;
 
     let body: unknown;
     try {
@@ -99,6 +113,13 @@ export async function POST(req: NextRequest) {
       sourceLabel,
     });
 
+    if (parsed.pages.length > MAX_IMPORT_PAGES) {
+      return apiError(
+        `Import produced ${parsed.pages.length} pages, which exceeds the maximum of ${MAX_IMPORT_PAGES} pages per import.`,
+        413,
+      );
+    }
+
     if (dryRun) {
       return apiSuccess({
         dryRun: true,
@@ -107,6 +128,13 @@ export async function POST(req: NextRequest) {
         skippedSensitive: parsed.skippedSensitive,
       });
     }
+
+    const embeddingOverride =
+      typeof resolveOrgEmbeddingRuntimeConfig === "function"
+        ? await resolveOrgEmbeddingRuntimeConfig(supabaseAdmin, orgId, {
+            allowLoopback: isLocalAuthMode(),
+          }).catch(() => null)
+        : null;
 
     const savedPages = [];
     for (const candidate of parsed.pages) {
@@ -126,7 +154,8 @@ export async function POST(req: NextRequest) {
 
       try {
         const embedding = await generateTextEmbedding(
-          `${candidate.title}\n${candidate.bodyMd}`
+          `${candidate.title}\n${candidate.bodyMd}`,
+          embeddingOverride,
         );
         await upsertBrainPageEmbedding(supabaseAdmin, {
           orgId,

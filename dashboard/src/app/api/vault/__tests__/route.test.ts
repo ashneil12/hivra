@@ -188,7 +188,7 @@ describe("vault route security", () => {
     });
 
     const response = await DELETE(
-      new NextRequest("http://localhost/api/vault?id=key-123", {
+      new NextRequest("http://localhost/api/vault?id=44444444-4444-4444-8444-444444444444", {
         method: "DELETE",
       })
     );
@@ -204,22 +204,45 @@ describe("vault route security", () => {
     const query = {
       delete: jest.fn().mockReturnThis(),
       eq: jest.fn().mockReturnThis(),
+      select: jest.fn().mockReturnThis(),
+      maybeSingle: jest.fn().mockResolvedValue({
+        data: null,
+        error: { message: 'delete leaked "sk-live-secret"' },
+      }),
     };
-    query.eq.mockReturnValueOnce(query).mockResolvedValueOnce({
-      error: { message: 'delete leaked "sk-live-secret"' },
-    });
     mockedFrom.mockReturnValue(query);
 
     const response = await DELETE(
-      new NextRequest("http://localhost/api/vault?id=key-123", {
+      new NextRequest("http://localhost/api/vault?id=44444444-4444-4444-8444-444444444444", {
         method: "DELETE",
       })
     );
     const json = await response.json();
 
     expect(response.status).toBe(500);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
     expect(json.error).toBe("Failed to delete API key");
     expect(json.error).not.toContain("sk-live-secret");
     expect(getConsoleOutput()).not.toContain("sk-live-secret");
+  });
+
+  it("rejects non-UUID DELETE ids with 400 and missing rows with 404", async () => {
+    const badRes = await DELETE(
+      new NextRequest("http://localhost/api/vault?id=not-a-uuid", { method: "DELETE" })
+    );
+    expect(badRes.status).toBe(400);
+    expect(badRes.headers.get("Cache-Control")).toBe("no-store");
+
+    const query = {
+      delete: jest.fn().mockReturnThis(),
+      eq: jest.fn().mockReturnThis(),
+      select: jest.fn().mockReturnThis(),
+      maybeSingle: jest.fn().mockResolvedValue({ data: null, error: null }),
+    };
+    mockedFrom.mockReturnValue(query);
+    const missingRes = await DELETE(
+      new NextRequest("http://localhost/api/vault?id=44444444-4444-4444-8444-444444444444", { method: "DELETE" })
+    );
+    expect(missingRes.status).toBe(404);
   });
 });

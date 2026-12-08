@@ -27,6 +27,7 @@ import { listComposioConnectedApps } from "@/lib/composio/connect";
 import { supabaseAdmin } from "@/lib/supabase";
 
 const JOIN_NONCE_TTL_SECONDS = 900;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function resolveGatewayUrl(req: NextRequest): string {
   const configured = process.env.NEXT_PUBLIC_APP_URL?.trim();
@@ -105,6 +106,9 @@ export async function POST(req: NextRequest) {
       typeof record.agentId === "string" && record.agentId.trim()
         ? record.agentId.trim()
         : undefined;
+    if (agentId && !UUID_RE.test(agentId)) {
+      return apiError("Invalid `agentId`.", 400);
+    }
     let agentName =
       typeof record.agentName === "string" && record.agentName.trim()
         ? record.agentName.trim()
@@ -180,13 +184,16 @@ export async function POST(req: NextRequest) {
       agentName = agentName ?? typedAgent.name?.trim() ?? typedAgent.id;
       runtime = runtime ?? typedAgent.type?.trim() ?? undefined;
 
-      const { data: mappingRow } = await supabaseAdmin
+      const { data: mappingRow, error: mappingErr } = await supabaseAdmin
         .from("hivra_canonical_source_mappings")
         .select("agent_identity_id")
         .eq("user_id", userId)
         .eq("source_kind", "hivra")
         .eq("source_id", agentId)
         .maybeSingle();
+      if (mappingErr) {
+        return apiError("Failed to look up agent canonical identity", 500);
+      }
 
       const agentIdentityId = (mappingRow as { agent_identity_id?: string | null } | null)
         ?.agent_identity_id;
@@ -196,12 +203,15 @@ export async function POST(req: NextRequest) {
           return apiError("Agent does not have a canonical identity yet.", 422);
         }
       } else {
-        const { data: existingPrincipal } = await supabaseAdmin
+        const { data: existingPrincipal, error: principalErr } = await supabaseAdmin
           .from("hivra_principals")
           .select("id, state")
           .eq("org_id", orgId)
           .eq("agent_identity_id", agentIdentityId)
           .maybeSingle();
+        if (principalErr) {
+          return apiError("Failed to look up agent principal", 500);
+        }
 
         const principal = existingPrincipal as { id: string; state: string } | null;
 

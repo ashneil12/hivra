@@ -260,7 +260,7 @@ async function callSmallLlm(
   const resolvedEndpoint = resolveAllowedChatCompletionsEndpoint(
     config.provider,
     config.baseUrl,
-    { allowLoopback: Boolean(config.baseUrl && isLoopbackUrl(config.baseUrl)) }
+    { allowLoopback: process.env.HIVRA_AUTH_MODE === "local" }
   );
   if (!resolvedEndpoint.ok) {
     throw new Error(resolvedEndpoint.error);

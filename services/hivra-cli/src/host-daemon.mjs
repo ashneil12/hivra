@@ -399,10 +399,27 @@ export async function startHostDaemon({
     .update(identity.publicKeyPem)
     .digest("base64");
 
+  function effectiveWorkspaceRoot() {
+    const configured = typeof hostSettings.workspaceRoot === "string" ? hostSettings.workspaceRoot.trim() : "";
+    if (configured) return configured;
+    if (hostSettings.agentIsolationMode === "docker-subnet") {
+      return path.join(os.homedir(), ".hivra", "workspaces");
+    }
+    return "";
+  }
+
+  function normalizeExitCode(code) {
+    if (typeof code !== "number" || !Number.isInteger(code)) return 1;
+    if (code < -255 || code > 65535) return 1;
+    return code;
+  }
+
+  let heartbeatBusy = false;
   const sendHeartbeat = async () => {
-    if (!identity.pairedHubUrl || !identity.heartbeatToken || typeof fetchImpl !== "function") {
+    if (!identity.pairedHubUrl || !identity.heartbeatToken || typeof fetchImpl !== "function" || heartbeatBusy) {
       return { sent: false };
     }
+    heartbeatBusy = true;
     try {
       const response = await fetchImpl(`${identity.pairedHubUrl}/api/infrastructure/lan-hosts/heartbeat`, {
         method: "POST",
@@ -421,8 +438,12 @@ export async function startHostDaemon({
       return { sent: response.ok, status: response.status };
     } catch {
       return { sent: false };
+    } finally {
+      heartbeatBusy = false;
     }
   };
+
+  const activeShellAborts = new Set();
 
   function runRemoteShell(rawCommand, { cwd, timeoutSeconds = 60, envVars = {} } = {}) {
     return new Promise((resolve) => {
@@ -504,16 +525,7 @@ export async function startHostDaemon({
           tempEnvFile = null;
         }
       };
-      const finish = (result) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        if (sigkillTimer) clearTimeout(sigkillTimer);
-        cleanupEnv();
-        resolve(result);
-      };
-      const timer = setTimeout(() => {
-        timedOut = true;
+      const terminateChild = (reason = "timed_out") => {
         if (containerName) {
           try { execFile("docker", ["rm", "-f", containerName], { timeout: 5_000 }, () => {}); } catch {}
         }
@@ -522,6 +534,16 @@ export async function startHostDaemon({
           else child.kill("SIGTERM");
         } catch {
           try { child.kill("SIGTERM"); } catch {}
+        }
+        if (reason === "stopped") {
+          try {
+            if (isDetachedGroup && child.pid) process.kill(-child.pid, "SIGKILL");
+            else child.kill("SIGKILL");
+          } catch {}
+          child.stdout?.destroy();
+          child.stderr?.destroy();
+          finish({ status: "cancelled", exitCode: 143, stdout, stderr: stderr || "Daemon stopped." });
+          return;
         }
         sigkillTimer = setTimeout(() => {
           try {
@@ -535,7 +557,23 @@ export async function startHostDaemon({
           finish({ status: "timed_out", exitCode: 124, stdout, stderr: stderr || "Command timed out." });
         }, 2000);
         sigkillTimer.unref?.();
+      };
+      const abortRun = () => terminateChild("stopped");
+      const finish = (result) => {
+        if (settled) return;
+        settled = true;
+        activeShellAborts.delete(abortRun);
+        clearTimeout(timer);
+        if (sigkillTimer) clearTimeout(sigkillTimer);
+        cleanupEnv();
+        resolve(result);
+      };
+      activeShellAborts.add(abortRun);
+      const timer = setTimeout(() => {
+        timedOut = true;
+        terminateChild("timed_out");
       }, Math.max(5, Math.min(300, timeoutSeconds)) * 1000);
+      timer.unref?.();
 
       child.stdout?.on("data", (chunk) => {
         if (stdout.length < cap) stdout += chunk.toString("utf8").slice(0, cap - stdout.length);
@@ -547,7 +585,7 @@ export async function startHostDaemon({
         finish({ status: "failed", exitCode: 1, stdout, stderr: err.message });
       });
       child.on("close", (code) => {
-        const exitCode = typeof code === "number" ? code : 1;
+        const exitCode = normalizeExitCode(code);
         finish({
           status: timedOut ? "timed_out" : exitCode === 0 ? "completed" : "failed",
           exitCode,
@@ -798,8 +836,17 @@ export async function startHostDaemon({
         throw new Error(brokerDecision.reason || "File access denied by host capability policy.");
       }
       const resolvedPath = assertWithinWorkspace(wsRoot || "", requestedPath);
+      if (wsRoot) {
+        const canonicalRoot = assertWithinWorkspace(wsRoot, "");
+        if (resolvedPath === canonicalRoot) {
+          throw new Error("Cannot write directly to the workspace root directory.");
+        }
+      }
+      if (existsSync(resolvedPath) && statSync(resolvedPath).isDirectory()) {
+        throw new Error("Target path is an existing directory.");
+      }
       mkdirSync(path.dirname(resolvedPath), { recursive: true });
-      const tmpTarget = `${resolvedPath}.hivra-tmp-${randomUUID()}`;
+      const tmpTarget = path.join(path.dirname(resolvedPath), `.hivra-tmp-${randomUUID()}`);
       try {
         writeFileSync(tmpTarget, buf);
         renameSync(tmpTarget, resolvedPath);
@@ -1112,16 +1159,24 @@ export async function startHostDaemon({
             }
           }
         } else if (cmd.kind === "job_status") {
-          result = { status: "completed", exitCode: 0, stdout: "", stderr: "", resultJson: { jobs: jobManager.list() } };
+          if (!hostSettings.allowRemoteCommands) {
+            result = { status: "failed", exitCode: 1, stdout: "", stderr: "Remote jobs disabled in host settings." };
+          } else {
+            result = { status: "completed", exitCode: 0, stdout: "", stderr: "", resultJson: { jobs: jobManager.list() } };
+          }
         } else if (cmd.kind === "job_logs") {
-          try {
-            const payload = typeof cmd.command === "string" && cmd.command.trim().startsWith("{")
-              ? JSON.parse(cmd.command)
-              : { jobId: String(cmd.command || "").trim() };
-            const logsRes = jobManager.logs(payload.jobId, { tailLines: payload.tailLines });
-            result = { status: "completed", exitCode: 0, stdout: logsRes.stdout.slice(0, 65536), stderr: logsRes.stderr.slice(0, 65536), resultJson: logsRes };
-          } catch (err) {
-            result = { status: "failed", exitCode: 1, stdout: "", stderr: err instanceof Error ? err.message : String(err) };
+          if (!hostSettings.allowRemoteCommands) {
+            result = { status: "failed", exitCode: 1, stdout: "", stderr: "Remote jobs disabled in host settings." };
+          } else {
+            try {
+              const payload = typeof cmd.command === "string" && cmd.command.trim().startsWith("{")
+                ? JSON.parse(cmd.command)
+                : { jobId: String(cmd.command || "").trim() };
+              const logsRes = jobManager.logs(payload.jobId, { tailLines: payload.tailLines });
+              result = { status: "completed", exitCode: 0, stdout: logsRes.stdout.slice(0, 65536), stderr: logsRes.stderr.slice(0, 65536), resultJson: logsRes };
+            } catch (err) {
+              result = { status: "failed", exitCode: 1, stdout: "", stderr: err instanceof Error ? err.message : String(err) };
+            }
           }
         } else if (cmd.kind === "job_kill") {
           if (!hostSettings.allowRemoteCommands) {
@@ -1195,12 +1250,16 @@ export async function startHostDaemon({
             }
           }
         } else if (cmd.kind === "sync_status") {
-          try {
-            const payload = cmd.command && String(cmd.command).trim().startsWith("{") ? JSON.parse(cmd.command) : {};
-            const st = getProjectSyncStatus({ slug: payload.slug || null });
-            result = { status: st.ok ? "completed" : "failed", exitCode: st.ok ? 0 : 1, stdout: "", stderr: st.error || "", resultJson: st };
-          } catch (err) {
-            result = { status: "failed", exitCode: 1, stdout: "", stderr: err instanceof Error ? err.message : String(err) };
+          if (!hostSettings.allowRemoteCommands) {
+            result = { status: "failed", exitCode: 1, stdout: "", stderr: "Remote project sync disabled in host settings." };
+          } else {
+            try {
+              const payload = cmd.command && String(cmd.command).trim().startsWith("{") ? JSON.parse(cmd.command) : {};
+              const st = getProjectSyncStatus({ slug: payload.slug || null });
+              result = { status: st.ok ? "completed" : "failed", exitCode: st.ok ? 0 : 1, stdout: "", stderr: st.error || "", resultJson: st };
+            } catch (err) {
+              result = { status: "failed", exitCode: 1, stdout: "", stderr: err instanceof Error ? err.message : String(err) };
+            }
           }
         } else if (cmd.kind === "sync_pause" || cmd.kind === "sync_resume" || cmd.kind === "sync_terminate") {
           if (!hostSettings.allowRemoteCommands) {
@@ -1216,14 +1275,18 @@ export async function startHostDaemon({
             }
           }
         } else if (cmd.kind === "nas_status") {
-          const shares = listMountedNasShares();
-          result = {
-            status: "completed",
-            exitCode: 0,
-            stdout: shares.map((s) => `${s.filesystem} -> ${s.mountPoint} (${s.availGb}/${s.sizeGb} GB)`).join("\n"),
-            stderr: "",
-            resultJson: { shares },
-          };
+          if (!hostSettings.allowRemoteCommands) {
+            result = { status: "failed", exitCode: 1, stdout: "", stderr: "Remote NAS discovery disabled in host settings." };
+          } else {
+            const shares = listMountedNasShares();
+            result = {
+              status: "completed",
+              exitCode: 0,
+              stdout: shares.map((s) => `${s.filesystem} -> ${s.mountPoint} (${s.availGb}/${s.sizeGb} GB)`).join("\n"),
+              stderr: "",
+              resultJson: { shares },
+            };
+          }
         } else if (cmd.kind === "nas_mount") {
           if (!hostSettings.allowRemoteCommands) {
             result = { status: "failed", exitCode: 1, stdout: "", stderr: "Remote NAS mount planning disabled in host settings." };
@@ -1420,18 +1483,43 @@ export async function startHostDaemon({
     }
   });
 
-  let actualDaemonPort = daemonPort;
-  await new Promise((resolve, reject) => {
-    httpServer.once("error", reject);
-    httpServer.listen(daemonPort, bindHost, () => {
-      httpServer.off("error", reject);
-      httpServer.on("error", () => {});
-      actualDaemonPort = httpServer.address().port;
-      resolve();
-    });
-  });
+  const cleanupStartupResources = async () => {
+    if (heartbeatTimer) clearInterval(heartbeatTimer);
+    if (pollTimer) clearInterval(pollTimer);
+    try { udpSocket?.close(); } catch {}
+    if (httpServer.listening) {
+      await new Promise((resolve) => {
+        httpServer.close(() => resolve());
+        httpServer.closeIdleConnections?.();
+        httpServer.closeAllConnections?.();
+      });
+    }
+    if (powerResult.child && !powerResult.child.killed) {
+      try { powerResult.child.kill("SIGTERM"); } catch {}
+      if (process.platform !== "win32") {
+        try { rmSync(path.join(resolveCliDir(cliDir), "host-node", "power-policy.json"), { force: true }); } catch {}
+      }
+    }
+  };
 
-  const udpSocket = dgram.createSocket({ type: "udp4", reuseAddr: true });
+  let udpSocket;
+  try {
+    await new Promise((resolve, reject) => {
+      httpServer.once("error", reject);
+      httpServer.listen(daemonPort, bindHost, () => {
+        httpServer.off("error", reject);
+        resolve();
+      });
+    });
+    httpServer.on("error", () => {});
+  } catch (err) {
+    await cleanupStartupResources();
+    throw err;
+  }
+
+  const actualDaemonPort = httpServer.address().port;
+
+  udpSocket = dgram.createSocket({ type: "udp4", reuseAddr: true });
   udpSocket.on("message", (msg, rinfo) => {
     const packet = parseLanPacket(msg);
     if (!hostSettings.lanDiscoverable) return;
@@ -1459,7 +1547,6 @@ export async function startHostDaemon({
       udpSocket.once("error", reject);
       udpSocket.bind(discoveryPort, () => {
         udpSocket.off("error", reject);
-        udpSocket.on("error", () => {});
         try {
           udpSocket.addMembership(HIVRA_MULTICAST_ADDR);
         } catch {
@@ -1468,10 +1555,10 @@ export async function startHostDaemon({
         resolve();
       });
     });
-  } catch (udpErr) {
-    try { udpSocket.close(); } catch {}
-    try { httpServer.close(); } catch {}
-    throw udpErr;
+    udpSocket.on("error", () => {});
+  } catch (err) {
+    await cleanupStartupResources();
+    throw err;
   }
 
   const actualDiscoveryPort = udpSocket.address().port;
@@ -1546,7 +1633,12 @@ export async function startHostDaemon({
 
   let initialClaimResult = null;
   if (initialHubUrl && initialClaimToken) {
-    initialClaimResult = await claimFromStartupArgs(initialHubUrl, initialClaimToken);
+    try {
+      initialClaimResult = await claimFromStartupArgs(initialHubUrl, initialClaimToken);
+    } catch (err) {
+      await cleanupStartupResources();
+      throw err;
+    }
   }
 
   const resolvedCliDir = resolveCliDir(cliDir);
@@ -1593,6 +1685,9 @@ export async function startHostDaemon({
     async stop({ restorePower = false } = {}) {
       stopped = true;
       stopWarmWindowsScreenWorker();
+      for (const abortRun of Array.from(activeShellAborts)) {
+        try { abortRun(); } catch {}
+      }
       jobManager.stopAll();
       if (heartbeatTimer) clearInterval(heartbeatTimer);
       if (pollTimer) clearInterval(pollTimer);
@@ -1621,6 +1716,12 @@ export async function startHostDaemon({
       }
       if (restorePower) {
         restorePowerPolicy({ cliDir });
+      } else if (process.platform !== "win32" && powerResult.child) {
+        try {
+          rmSync(path.join(resolveCliDir(cliDir), "host-node", "power-policy.json"), { force: true });
+        } catch {
+          // Ignore.
+        }
       }
     },
   };

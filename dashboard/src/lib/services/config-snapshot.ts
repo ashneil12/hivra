@@ -403,6 +403,7 @@ async function gh(
 ): Promise<unknown> {
   const res = await fetch(`${GITHUB_API}${path}`, {
     method,
+    redirect: "error",
     signal: AbortSignal.timeout(15_000),
     headers: {
       authorization: `Bearer ${cfg.token}`,

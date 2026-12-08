@@ -445,3 +445,13 @@ test('refused remember at capacity and concurrent recall do not drift active or 
   assert.equal(stats.active, 2);
   assert.equal(stats.log_length, 2);
 });
+
+test('project-scoped keys cannot read /v1/activity or overwrite /v1/profile, and JSON null bodies return 400', async (t) => {
+  const { call, newKey } = await worker(t);
+  const projKey = await newKey('ash', { label: 'proj-bot', scope: 'rw', project: 'alpha' });
+  assert.equal((await call(projKey, 'GET', '/v1/activity')).status, 403);
+  assert.equal((await call(projKey, 'PUT', '/v1/profile', { profile: 'hijacked' })).status, 403);
+
+  const nullRes = await call(projKey, 'POST', '/v1/recall', null);
+  assert.equal(nullRes.status, 400);
+});

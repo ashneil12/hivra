@@ -180,4 +180,17 @@ describe("redirect handling", () => {
 
     expect(fetchSpy.mock.calls[0][1]).toMatchObject({ redirect: "follow" });
   });
+
+  it("blocks literal private/loopback/metadata IPs and localhost variants before calling fetch", async () => {
+    const fetchSpy = jest.spyOn(globalThis, "fetch").mockResolvedValue({ status: 200 } as Response);
+    for (const target of [
+      "http://127.0.0.1/admin",
+      "http://169.254.169.254/latest/meta-data/",
+      "http://localhost./api",
+      "http://sub.localhost/api",
+    ]) {
+      await expect(ssrfSafeFetch(target)).rejects.toThrow(/ssrf_blocked/);
+    }
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
 });

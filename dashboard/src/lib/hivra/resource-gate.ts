@@ -137,6 +137,12 @@ export function attachPlanAgentLimitMessage(planName: string, maxAgents: number,
  * pass it to the database (insert_hivra_managed_agent, the v3 launch-model
  * reservation, the attach claim). Null when the owner has no plan access.
  */
+function resolveNumericQuota(raw: unknown, fallback: number): number {
+  if (raw === null || raw === undefined || raw === "") return fallback;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+}
+
 export async function resolvePlanAgentSlots(
   userId: string,
 ): Promise<{ agentLimit: number; planName: string; freeAccount: boolean } | null> {
@@ -145,7 +151,7 @@ export async function resolvePlanAgentSlots(
   const plan = getPlan(sub.plan);
   const ladder = await loadLadderEntitlement(userId);
   return {
-    agentLimit: Number(sub.instance_limit) || plan.maxAgents,
+    agentLimit: resolveNumericQuota(sub.instance_limit, plan.maxAgents),
     planName: ladder?.name ?? plan.name,
     // A Free account has slots but never a Hivra-hosted computer; writers that
     // create hosted compute refuse on this (the launch gate does it earlier).
@@ -239,11 +245,11 @@ async function validateAgentResourcesForPlan(params: ValidateResourcesInput): Pr
       ? { excludeHivraAgentId: params.excludeAgentId }
       : params.excludeInstanceIds?.length ? { excludeInstanceIds: params.excludeInstanceIds } : undefined,
   );
-  const totalCpu = Number(sub.total_cpu_budget) || plan.totalCpu;
-  const totalRamGb = (Number(sub.total_ram_budget) || plan.totalRam) / 1024;
+  const totalCpu = resolveNumericQuota(sub.total_cpu_budget, plan.totalCpu);
+  const totalRamGb = resolveNumericQuota(sub.total_ram_budget, plan.totalRam) / 1024;
   const remainingCpu = Math.max(0, totalCpu - usage.usedCpu);
   const remainingRamGb = Math.max(0, totalRamGb - usage.usedRamGb);
-  const maxAgents = Number(sub.instance_limit) || plan.maxAgents;
+  const maxAgents = resolveNumericQuota(sub.instance_limit, plan.maxAgents);
   const maxCpuPerAgent = ladder?.maxCpuPerAgent ?? plan.maxCpuPerAgent;
   const maxRamPerAgentGb = (ladder?.maxRamPerAgentMb ?? plan.maxRamPerAgent) / 1024;
   const maximumCpu = params.maximumCpu ?? params.cpu;

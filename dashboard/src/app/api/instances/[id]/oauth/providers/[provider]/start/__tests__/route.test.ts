@@ -267,4 +267,12 @@ describe("POST /api/instances/[id]/oauth/providers/[provider]/start", () => {
     expect(response.status).toBe(200);
     expect(json.data.verification_url).toBe("https://portal.nousresearch.com/device");
   });
+
+  it("rejects path traversal characters in provider segment with 400", async () => {
+    const res = await POST(
+      new NextRequest("http://localhost/api/instances/inst-1/oauth/providers/../start", { method: "POST" }),
+      { params: Promise.resolve({ id: "inst-1", provider: ".." }) },
+    );
+    expect(res.status).toBe(400);
+  });
 });

@@ -38,12 +38,16 @@ export async function POST(req: NextRequest) {
     acceptsBodyPatch?: unknown;
     clientAddress?: unknown;
   };
-  let payload: AuthorizePayload;
+  let rawPayload: unknown;
   try {
-    payload = (await req.json()) as AuthorizePayload;
+    rawPayload = await req.json();
   } catch {
     return apiError("Invalid JSON body.", 400);
   }
+  if (!rawPayload || typeof rawPayload !== "object" || Array.isArray(rawPayload)) {
+    return apiError("Invalid JSON body.", 400);
+  }
+  const payload = rawPayload as AuthorizePayload;
 
   const plaintextKey =
     typeof payload.plaintextKey === "string" ? payload.plaintextKey : null;
@@ -75,15 +79,18 @@ export async function POST(req: NextRequest) {
   });
   if (!auth.ok) return auth.response;
 
-  return Response.json({
-    ok: true,
-    referenceId: auth.value.referenceId,
-    upstreamKey: auth.value.upstreamKey,
-    upstreamUrl: auth.value.upstreamUrl,
-    walletType: auth.value.walletType,
-    userId: auth.value.userId,
-    proxyKeyId: auth.value.proxyKeyId,
-    model: auth.value.model,
-    bodyPatch: auth.value.bodyPatch,
-  });
+  return Response.json(
+    {
+      ok: true,
+      referenceId: auth.value.referenceId,
+      upstreamKey: auth.value.upstreamKey,
+      upstreamUrl: auth.value.upstreamUrl,
+      walletType: auth.value.walletType,
+      userId: auth.value.userId,
+      proxyKeyId: auth.value.proxyKeyId,
+      model: auth.value.model,
+      bodyPatch: auth.value.bodyPatch,
+    },
+    { headers: { "Cache-Control": "no-store" } },
+  );
 }

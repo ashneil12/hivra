@@ -51,7 +51,7 @@ export async function POST(request: NextRequest) {
     const parsed = Schema.safeParse(await request.json().catch(() => ({})));
     if (!parsed.success) return apiError(parsed.error.issues[0].message, 400, undefined, undefined, { route: ROUTE });
 
-    const { data: inst } = await supabaseAdmin
+    const { data: inst, error: instError } = await supabaseAdmin
       .from("hermes_instances")
       .select("ipv4_address, api_server_key_encrypted, status")
       .eq("id", parsed.data.instanceId)
@@ -59,8 +59,11 @@ export async function POST(request: NextRequest) {
       .neq("status", "deleted")
       .maybeSingle<{ ipv4_address: string | null; api_server_key_encrypted: string | null; status: string }>();
 
+    if (instError) {
+      return apiError("Could not load agent", 503, undefined, undefined, { route: ROUTE });
+    }
     if (!inst?.ipv4_address || !inst.api_server_key_encrypted) {
-      return apiError("Agent not found", 404, undefined, undefined, { route: ROUTE });
+      return apiError("Unauthorized", 401, undefined, undefined, { route: ROUTE });
     }
 
     let storedKey = "";
@@ -75,12 +78,12 @@ export async function POST(request: NextRequest) {
 
     if (parsed.data.action === "status") {
       const r = await pollWorkspaceCloudOAuth({ ip: inst.ipv4_address, provider: parsed.data.provider });
-      if (!r.ok) return apiError(r.error, 502, undefined, undefined, { route: ROUTE });
+      if (!r.ok) return apiError("Failed to poll OAuth status on agent.", 502, undefined, undefined, { route: ROUTE });
       return apiSuccess({ status: r.status });
     }
 
     const r = await startWorkspaceCloudOAuth({ ip: inst.ipv4_address, provider: parsed.data.provider });
-    if (!r.ok) return apiError(r.error, 502, undefined, undefined, { route: ROUTE });
+    if (!r.ok) return apiError("Failed to start OAuth login on agent.", 502, undefined, undefined, { route: ROUTE });
     // The owner is sent to this address, so only an https one is returned.
     const url = readHttpsAuthorizationUrl(r.url);
     if (!url) return apiError("Could not start the device login", 502, undefined, undefined, { route: ROUTE });

@@ -53,7 +53,9 @@ export async function POST(request: NextRequest) {
       return apiError(result.error, result.status, undefined, undefined, { route: ROUTE });
     }
 
-    return apiSuccess({ code: result.code, expiresAt: result.expiresAt });
+    const res = apiSuccess({ code: result.code, expiresAt: result.expiresAt });
+    res.headers.set("Cache-Control", "no-store");
+    return res;
   } catch (err) {
     return handleApiError(err);
   }

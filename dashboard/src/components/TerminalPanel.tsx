@@ -67,7 +67,7 @@ export function TerminalPanel({
     const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const resizeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const streamRetryUsedRef = useRef(false);
-    const mountedRef = useRef(false); const connectGenerationRef = useRef(0);
+    const mountedRef = useRef(false); const connectGenerationRef = useRef(0); const connectGenRef = useRef(0);
     const isActiveRef = useRef(isActive);
     const terminalRttSequenceRef = useRef(0);
     const pendingTerminalRttSamplesRef = useRef(new Map<string, PendingTerminalRttSample>());
@@ -531,7 +531,17 @@ export function TerminalPanel({
             const cols = term.cols || 80;
             const rows = term.rows || 24;
             const result = await postAction({ action: 'start', cols, rows, mode: sessionMode });
-            if (!mountedRef.current || connectGenerationRef.current !== generation) return;
+            if (!mountedRef.current || connectGenerationRef.current !== generation) {
+                if (result?.ok && typeof result.sessionKey === 'string' && typeof result.sessionToken === 'string') {
+                    void postAction({
+                        action: 'stop',
+                        mode: sessionMode,
+                        sessionKey: result.sessionKey,
+                        sessionToken: result.sessionToken,
+                    }).catch(() => undefined);
+                }
+                return;
+            }
             if (!result?.ok || typeof result.sessionKey !== 'string' || typeof result.sessionToken !== 'string') {
                 const message = typeof result?.error === 'string' ? result.error : 'Failed to start terminal session.';
                 setConnState('error');
@@ -672,6 +682,7 @@ export function TerminalPanel({
     }, [scheduleResize]);
     useEffect(() => {
         return () => {
+            connectGenRef.current += 1;
             if (connectTimerRef.current) clearTimeout(connectTimerRef.current);
             if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
             if (resizeTimerRef.current) clearTimeout(resizeTimerRef.current);
@@ -704,6 +715,7 @@ export function TerminalPanel({
         };
     }, [apiBase, closeEventStream, closeWebSocket, logTerminalWarning, persistSessionForSurface, sessionMode]);
     const handleReconnect = useCallback(() => {
+        connectGenRef.current += 1;
         if (reconnectTimerRef.current) {
             clearTimeout(reconnectTimerRef.current);
             reconnectTimerRef.current = null;
@@ -738,7 +750,7 @@ export function TerminalPanel({
         focusTerminal();
     }, [focusTerminal, logTerminalWarning]);
     const handleRestartTerminal = useCallback(() => {
-        const sessionKey = sessionKeyRef.current;
+                const sessionKey = sessionKeyRef.current;
         const sessionToken = sessionTokenRef.current;
         closeEventStream();
         closeWebSocket();

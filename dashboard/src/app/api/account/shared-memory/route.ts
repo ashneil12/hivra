@@ -275,6 +275,13 @@ export async function GET() {
       fetchExternalClientsRawBestEffort(orgId, userId),
     ]);
 
+    if (settingsRes.error) {
+      return apiError("Failed to load shared memory policy settings", 500);
+    }
+    if (principalsRes.error) {
+      return apiError("Failed to load shared memory principals", 500);
+    }
+
     const principals = (principalsRes.data ?? []) as PrincipalRow[];
     const existingAgents = buildExistingAgentSummaries(existingAgentsRaw, principals);
     const externalClients = buildExternalClientSummaries(rawExternalClients, principals);
@@ -437,10 +444,33 @@ export async function POST(req: NextRequest) {
       if (typeof record.autoJoin !== "boolean") {
         return apiError("`autoJoin` must be a boolean", 400);
       }
-      const orgId = await optInPersonalSharedMemory(supabaseAdmin, {
-        userId,
-        autoJoin: record.autoJoin,
-      });
+      const { data: org, error: orgLookupErr } = await supabaseAdmin
+        .from("hivra_orgs")
+        .select("id")
+        .eq("kind", "personal")
+        .eq("personal_owner_user_id", userId)
+        .maybeSingle();
+      if (orgLookupErr) {
+        return apiError("Failed to look up personal organization", 500);
+      }
+      if (!org?.id) {
+        return apiError("Enable Shared Memory before changing auto-join.", 409);
+      }
+      const orgId = String(org.id);
+      const existingConfig = await getOrgBrainConfig(supabaseAdmin, orgId);
+      if (!existingConfig?.sharedMemoryOptedInAt || existingConfig.sharedMemoryOptedOutAt) {
+        return apiError("Enable Shared Memory before changing auto-join.", 409);
+      }
+      const { error: updateErr } = await supabaseAdmin
+        .from("hivra_org_brain_config")
+        .update({
+          auto_join_personal_default: record.autoJoin,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("org_id", orgId);
+      if (updateErr) {
+        return apiError("Failed to update auto-join preference", 500);
+      }
       const config = await getOrgBrainConfig(supabaseAdmin, orgId);
       return apiSuccess({ action, orgId, config });
     }

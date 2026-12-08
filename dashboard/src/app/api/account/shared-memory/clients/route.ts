@@ -80,6 +80,10 @@ export async function GET() {
       }
     >();
 
+    if (principalsRes.error) {
+      return apiError("Failed to load external client principal states", 500);
+    }
+
     if (Array.isArray(principalsRes.data)) {
       for (const row of principalsRes.data as Array<{
         id: string;

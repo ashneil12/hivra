@@ -467,3 +467,20 @@ test('flushes buffered trailing usage frame when client disconnects before strea
   assert.deepEqual(settlement.usage, usage);
   assert.equal(settlement.cause, 'client_cancelled');
 });
+
+test('rejects encoded traversal subpaths and JSON null chat completion bodies with 400', async (t) => {
+  const harness = await create(t, () => json({ ok: true }, 200));
+  const trav = await harness.mf.dispatchFetch('https://proxy.example.test/v1/%2e%2e%2finternal/settle', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: '{}',
+  });
+  assert.equal(trav.status, 400);
+
+  const nullBody = await harness.mf.dispatchFetch('https://proxy.example.test/v1/chat/completions', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: 'Bearer mv_test' },
+    body: 'null',
+  });
+  assert.equal(nullBody.status, 400);
+});

@@ -9,6 +9,7 @@ import {
   LanHostHeartbeatSchema,
   recordLanHostHeartbeat,
 } from "@/lib/infrastructure/lan-hosts";
+import { enforceRateLimit, getIP } from "@/lib/rate-limit";
 import { readBearerToken } from "@/lib/self-host/session-token";
 import {
   hasStrictJsonContentType,
@@ -23,6 +24,18 @@ function noStore(response: Response): Response {
 
 export async function POST(request: NextRequest) {
   try {
+    if (request.headers.get("origin") || request.headers.get("sec-fetch-site")) {
+      return noStore(apiError("Browser origins cannot post host heartbeats.", 403));
+    }
+
+    const rateLimit = enforceRateLimit(`lan_host_heartbeat:${getIP(request)}`, {
+      limit: 120,
+      windowMs: 60_000,
+    });
+    if (!rateLimit.success) {
+      return noStore(apiError("Too many heartbeat requests.", 429));
+    }
+
     const bearer = readBearerToken(request.headers.get("authorization"));
     if (!bearer || !bearer.startsWith("hvn_")) {
       return noStore(apiError("Unauthorized", 401));

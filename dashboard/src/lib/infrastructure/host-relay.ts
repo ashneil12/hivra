@@ -241,7 +241,7 @@ export async function execViaRelay(connectionId: string, ticket: string, request
 
 /** A WebSocket as the byte stream ssh2 expects for `sock`. */
 class RelaySocket extends Duplex {
-  private waitingForDrain: (() => void) | null = null;
+  private waitingForDrain: ((error?: Error | null) => void) | null = null;
 
   constructor(private readonly ws: WebSocket) {
     super({ allowHalfOpen: false });
@@ -253,16 +253,16 @@ class RelaySocket extends Duplex {
     });
     ws.addEventListener("close", () => {
       if (!this.destroyed && !this.readableEnded) this.push(null);
-      this.releaseWriter();
+      this.releaseWriter(new HostRelayError("unavailable", "The relay session closed before buffered data drained."));
       if (!this.destroyed) this.destroy();
     });
     ws.addEventListener("error", () => this.destroy(new HostRelayError("unavailable", "The relay session ended unexpectedly.")));
   }
 
-  private releaseWriter() {
+  private releaseWriter(error?: Error | null) {
     const resume = this.waitingForDrain;
     this.waitingForDrain = null;
-    resume?.();
+    resume?.(error);
   }
 
   _read() {
@@ -274,17 +274,27 @@ class RelaySocket extends Duplex {
       callback(new HostRelayError("unavailable", "The relay session is closed."));
       return;
     }
-    this.ws.send(chunk);
+    try {
+      this.ws.send(chunk);
+    } catch (err) {
+      callback(err instanceof Error ? err : new HostRelayError("unavailable", "Failed to write to relay session."));
+      return;
+    }
     if (this.ws.bufferedAmount < HIGH_WATER_BYTES) {
       callback();
       return;
     }
     // Hold the writer until the socket drains below the mark.
-    this.waitingForDrain = () => callback();
+    this.waitingForDrain = (err?: Error | null) => callback(err);
     const poll = () => {
       if (!this.waitingForDrain) return;
-      if (this.ws.bufferedAmount < HIGH_WATER_BYTES || this.ws.readyState !== WebSocket.OPEN) this.releaseWriter();
-      else setTimeout(poll, 10);
+      if (this.ws.readyState !== WebSocket.OPEN) {
+        this.releaseWriter(new HostRelayError("unavailable", "The relay session closed while draining."));
+      } else if (this.ws.bufferedAmount < HIGH_WATER_BYTES) {
+        this.releaseWriter();
+      } else {
+        setTimeout(poll, 10);
+      }
     };
     setTimeout(poll, 10);
   }
@@ -299,7 +309,7 @@ class RelaySocket extends Duplex {
   }
 
   _destroy(error: Error | null, callback: (error?: Error | null) => void) {
-    this.releaseWriter();
+    this.releaseWriter(error ?? new HostRelayError("unavailable", "The relay session was destroyed."));
     try {
       if (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING) this.ws.close(1000, "done");
     } catch {

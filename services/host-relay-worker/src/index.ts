@@ -277,7 +277,7 @@ export class HostRelay extends DurableObject<Env> {
     } catch {
       return json(400, { error: "invalid_request" });
     }
-    if (typeof body.ticket !== "string" || body.ticket.length > 2048 || typeof body.request !== "object" || body.request === null) {
+    if (typeof body !== "object" || body === null || Array.isArray(body) || typeof body.ticket !== "string" || body.ticket.length > 2048 || typeof body.request !== "object" || body.request === null || Array.isArray(body.request)) {
       return json(400, { error: "invalid_request" });
     }
     const agent = this.liveAgent();
@@ -469,7 +469,7 @@ export class HostRelay extends DurableObject<Env> {
     try {
       const body = JSON.parse(message) as Record<string, unknown>;
       if (body.type === "ping") socket.send(JSON.stringify({ type: "pong" }));
-      else if (body.type === "exec_result" && this.exec && body.id === this.exec.id) {
+      else if (body.type === "exec_result" && this.exec && body.id === this.exec.id && socketId(socket) === this.exec.socketId) {
         const { type: _type, id: _id, ...result } = body;
         this.exec.settle(result);
       }
@@ -481,8 +481,9 @@ export class HostRelay extends DurableObject<Env> {
   async webSocketClose(socket: WebSocket, code: number, reason: string) {
     // Only the socket the command went to ends it: a replaced socket's late close must not.
     if (this.exec && this.exec.socketId === socketId(socket)) this.exec.settle(null);
+    const safeCode = code === 1000 || (code >= 3000 && code <= 4999) || code === 1009 || code === 1011 ? code : 1000;
     try {
-      socket.close(code === 1005 ? 1000 : code, reason);
+      socket.close(safeCode, reason);
     } catch {
       // Already closed.
     }

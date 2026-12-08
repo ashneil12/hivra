@@ -109,7 +109,7 @@ export function splitIntoBubbles(markdown: string, maxBubbles = 4): string[] {
   // Never split a segment that would fracture an open table/list; clean & cap.
   const cleaned = rawSegments.map((s) => s.trim()).filter(Boolean);
   if (cleaned.length <= 1) {
-    return [trimmed.replaceAll(BUBBLE_BREAK, "").trim()].filter(Boolean);
+    return cleaned;
   }
 
   // If every piece is structured (tables/lists/code) rather than prose, keep whole.
@@ -146,7 +146,7 @@ export function toTelegramHtml(markdown: string): string {
   );
   text = text.replace(/`([^`\n]+)`/g, (_, code: string) => keep(`<code>${escapeHtml(code)}</code>`));
   text = text.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label: string, url: string) =>
-    keep(`<a href="${escapeAttr(url)}">`) + escapeHtml(label) + keep("</a>"),
+    keep(`<a href="${escapeAttr(url)}">${escapeHtml(label)}</a>`),
   );
 
   text = escapeHtml(text);

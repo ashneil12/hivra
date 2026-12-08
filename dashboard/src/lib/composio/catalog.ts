@@ -106,6 +106,7 @@ export async function getComposioCatalog(): Promise<ComposioCatalog> {
       const res = await fetch(CATALOG_URL, {
         headers: cache?.etag ? { "if-none-match": cache.etag } : {},
         cache: "no-store",
+        signal: AbortSignal.timeout(10_000),
       });
       if (res.status === 304 && cache) {
         cache = { at: Date.now(), etag: cache.etag, data: cache.data };

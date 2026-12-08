@@ -528,8 +528,18 @@ export async function sendManagedVeniceMediaRequest(params: {
   outcomeMetadata?: (bodyText: string | null) => Record<string, unknown> | undefined;
 }): Promise<ManagedVeniceMediaSendResult> {
   let upstream: Response;
+  let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
   try {
-    upstream = await params.send();
+    upstream = await Promise.race([
+      params.send(),
+      new Promise<never>((_resolve, reject) => {
+        timeoutTimer = setTimeout(
+          () => reject(new Error("Venice upstream media request timed out")),
+          90_000,
+        );
+        timeoutTimer.unref?.();
+      }),
+    ]);
   } catch (error) {
     await params.hold.release("upstream_fetch_failed");
     return {
@@ -544,6 +554,7 @@ export async function sendManagedVeniceMediaRequest(params: {
     };
   }
 
+  if (timeoutTimer !== undefined) clearTimeout(timeoutTimer);
   let body: ArrayBuffer | null = null;
   let bodyText: string | null = null;
   if (params.mode === "buffer") {

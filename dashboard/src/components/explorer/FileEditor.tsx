@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Save, X, AlertTriangle, Loader2 } from 'lucide-react';
 import { ThinkingOrb } from '@/components/ui/ThinkingOrb';
 import { motion, useReducedMotion } from 'framer-motion';
@@ -17,11 +17,17 @@ export function FileEditor({ instanceId, filePath, onClose, onSave }: FileEditor
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const targetKeyRef = useRef(`${instanceId}:${filePath}`);
+  const mountedRef = useRef(true);
   const reduceMotion = Boolean(useReducedMotion());
   const editorVariants = buildHermesFadeSlideVariants(reduceMotion, { offset: 14 });
 
   useEffect(() => {
     let mounted = true;
+    mountedRef.current = true;
+    targetKeyRef.current = `${instanceId}:${filePath}`;
+    setSaveError(null);
     const fetchContent = async () => {
       try {
         setLoading(true);
@@ -31,14 +37,14 @@ export function FileEditor({ instanceId, filePath, onClose, onSave }: FileEditor
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ action: 'read', path: filePath }),
         });
-        const data = await res.json();
+        const data = await res.json().catch(() => null);
         if (!mounted) return;
         
-        if (data.ok) {
+        if (res.ok !== false && data?.ok) {
           setContent(data.content || '');
           setOriginalContent(data.content || '');
         } else {
-          setError(data.error || 'Failed to read file');
+          setError(data?.error || 'Failed to read file');
         }
       } catch (err: unknown) {
         if (mounted) setError(err instanceof Error ? err.message : 'Network error');
@@ -48,29 +54,36 @@ export function FileEditor({ instanceId, filePath, onClose, onSave }: FileEditor
     };
     
     fetchContent();
-    return () => { mounted = false; };
+    return () => { mounted = false; mountedRef.current = false; };
   }, [instanceId, filePath]);
 
   const handleSave = async () => {
+    if (saving || loading) return;
+    const targetKey = `${instanceId}:${filePath}`;
+    const submittedContent = content;
     try {
       setSaving(true);
-      setError(null);
+      setSaveError(null);
       const res = await fetch(`/api/instances/${instanceId}/sftp`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'write', path: filePath, content }),
+        body: JSON.stringify({ action: 'write', path: filePath, content: submittedContent }),
       });
-      const data = await res.json();
-      if (data.ok) {
-        setOriginalContent(content);
+      const data = await res.json().catch(() => null);
+      if (!mountedRef.current || targetKeyRef.current !== targetKey) return;
+      if (res.ok && data?.ok) {
+        setOriginalContent(submittedContent);
         if (onSave) onSave();
       } else {
-        setError(data.error || 'Failed to save file');
+        setSaveError(data?.error || 'Failed to save file');
       }
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Network error during save');
+      if (!mountedRef.current || targetKeyRef.current !== targetKey) return;
+      setSaveError(err instanceof Error ? err.message : 'Network error during save');
     } finally {
-      setSaving(false);
+      if (mountedRef.current && targetKeyRef.current === targetKey) {
+        setSaving(false);
+      }
     }
   };
 
@@ -128,6 +141,22 @@ export function FileEditor({ instanceId, filePath, onClose, onSave }: FileEditor
             </div>
           </div>
         ) : (
+          <div className="flex h-full flex-col">
+            {saveError ? (
+              <div role="alert" className="flex items-center justify-between gap-3 border-b border-[var(--hg-bad)]/25 bg-[var(--hg-bad)]/5 px-4 py-2 text-xs text-[var(--hg-bad)]">
+                <span className="flex items-center gap-2">
+                  <AlertTriangle size={14} />
+                  {saveError}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSaveError(null)}
+                  className="underline hover:opacity-80"
+                >
+                  Dismiss
+                </button>
+              </div>
+            ) : null}
           <textarea
             value={content}
             onChange={(e) => setContent(e.target.value)}
@@ -138,6 +167,7 @@ export function FileEditor({ instanceId, filePath, onClose, onSave }: FileEditor
             autoCorrect="off"
             autoComplete="off"
           />
+          </div>
         )}
       </div>
     </motion.div>

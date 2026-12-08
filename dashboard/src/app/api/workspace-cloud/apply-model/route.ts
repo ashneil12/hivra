@@ -52,7 +52,7 @@ export async function POST(request: NextRequest) {
     const parsed = Schema.safeParse(await request.json().catch(() => ({})));
     if (!parsed.success) return apiError(parsed.error.issues[0].message, 400, undefined, undefined, { route: ROUTE });
 
-    const { data: inst } = await supabaseAdmin
+    const { data: inst, error: instError } = await supabaseAdmin
       .from("hermes_instances")
       .select("ipv4_address, api_server_key_encrypted")
       .eq("id", parsed.data.instanceId)
@@ -60,8 +60,11 @@ export async function POST(request: NextRequest) {
       .neq("status", "deleted")
       .maybeSingle<{ ipv4_address: string | null; api_server_key_encrypted: string | null }>();
 
+    if (instError) {
+      return apiError("Could not load agent", 503, undefined, undefined, { route: ROUTE });
+    }
     if (!inst?.ipv4_address || !inst.api_server_key_encrypted) {
-      return apiError("Agent not found", 404, undefined, undefined, { route: ROUTE });
+      return apiError("Unauthorized", 401, undefined, undefined, { route: ROUTE });
     }
 
     let storedKey = "";
@@ -80,7 +83,7 @@ export async function POST(request: NextRequest) {
       apiKey: parsed.data.modelApiKey,
       model: parsed.data.model ?? "",
     });
-    if (!applied.ok) return apiError(applied.error, 502, undefined, undefined, { route: ROUTE });
+    if (!applied.ok) return apiError("Failed to apply model configuration on agent.", 502, undefined, undefined, { route: ROUTE });
 
     return apiSuccess({ applied: true });
   } catch (err) {

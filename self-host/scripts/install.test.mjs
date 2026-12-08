@@ -41,6 +41,96 @@ test("install.sh --dry-run --domain sets https appUrl and rejects invalid ports"
   assert.throws(
     () => execFileSync("bash", [INSTALL_SCRIPT, "--unknown-flag"], { stdio: "pipe" }),
   );
+  assert.throws(
+    () => execFileSync("bash", [INSTALL_SCRIPT, "--dry-run", "--domain", "bad..example.com"], { stdio: "pipe" }),
+  );
+  assert.throws(
+    () => execFileSync("bash", [INSTALL_SCRIPT, "--dry-run", "--image", "bad image"], { stdio: "pipe" }),
+  );
+
+  // --json properly escapes quotes and backslashes in --dir and error messages
+  const weirdDir = '/tmp/hivra "quoted" \\ dir';
+  const escapedOut = execFileSync(
+    "bash",
+    [INSTALL_SCRIPT, "--dry-run", "--json", "--dir", weirdDir],
+    { encoding: "utf8" },
+  );
+  const escapedParsed = JSON.parse(escapedOut.trim());
+  assert.equal(escapedParsed.installDir, weirdDir);
+
+  let errJsonOut = "";
+  try {
+    execFileSync("bash", [INSTALL_SCRIPT, "--dry-run", "--json", '--bad"flag\\x'], {
+      encoding: "utf8",
+      stdio: "pipe",
+    });
+  } catch (err) {
+    errJsonOut = String(err.stdout || "");
+  }
+  const errParsed = JSON.parse(errJsonOut.trim());
+  assert.equal(errParsed.ok, false);
+  assert.ok(errParsed.error.includes('--bad"flag\\x'));
+});
+
+test("run-migrations.sh wraps PL/pgSQL DO BEGIN blocks in --single-transaction and skips only real autocommit DDL", () => {
+  const runMigScript = path.join(SELF_HOST_DIR, "scripts", "run-migrations.sh");
+  const check = (sqlContent) =>
+    execFileSync(
+      "bash",
+      [
+        "-c",
+        `eval "$(sed -n '/^migration_requires_autocommit()/,/^}/p' "$1")"
+tmp=$(mktemp)
+trap 'rm -f "$tmp"' EXIT
+printf '%s\n' "$2" > "$tmp"
+if migration_requires_autocommit "$tmp"; then echo autocommit; else echo single_tx; fi`,
+        "--",
+        runMigScript,
+        sqlContent,
+      ],
+      { encoding: "utf8" },
+    ).trim();
+
+  assert.equal(check("DO $$\nBEGIN\n  PERFORM 1;\nEND $$;"), "single_tx");
+  assert.equal(check("-- note: runs concurrently in prod\nCREATE TABLE t(id int);"), "single_tx");
+  assert.equal(check("CREATE INDEX CONCURRENTLY idx_t ON t(id);"), "autocommit");
+  assert.equal(check("BEGIN;\nCREATE TABLE t(id int);\nCOMMIT;"), "autocommit");
+});
+
+test("install.sh generate_env_python preserves custom port, honors explicit --image, and quotes special chars", () => {
+  const scriptSrc = readFileSync(INSTALL_SCRIPT, "utf8");
+  const match = scriptSrc.match(/^generate_env_python\(\) \{\n[\s\S]*?\n\}$/m);
+  assert.ok(match, "generate_env_python function should exist in install.sh");
+  const out = execFileSync(
+    "bash",
+    [
+      "-c",
+      `set -euo pipefail
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+ENV_FILE="$tmp/.env"
+printf 'SMTP_FROM="Hivra #1 <ops@example.com>"\nPOSTGREST_JWT_SECRET=short\n' > "$ENV_FILE"
+HIVRA_PORT_EXPLICIT=1
+HIVRA_PORT=4567
+HIVRA_DOMAIN=""
+HIVRA_IMAGE_EXPLICIT=0
+HIVRA_IMAGE="ghcr.io/ashneil12/hivra:latest"
+${match[0]}
+generate_env_python
+grep -q '^HIVRA_PORT=4567$' "$ENV_FILE"
+grep -q '^SMTP_FROM="Hivra #1 <ops@example.com>"$' "$ENV_FILE"
+HIVRA_PORT_EXPLICIT=0
+HIVRA_PORT=3000
+HIVRA_IMAGE_EXPLICIT=1
+HIVRA_IMAGE="ghcr.io/ashneil12/hivra:v9"
+generate_env_python
+grep -q '^HIVRA_PORT=4567$' "$ENV_FILE"
+grep -q '^HIVRA_IMAGE=ghcr.io/ashneil12/hivra:v9$' "$ENV_FILE"
+echo PYTHON_PATH_OK`,
+    ],
+    { encoding: "utf8" },
+  );
+  assert.equal(out.trim(), "PYTHON_PATH_OK");
 });
 
 test("00-supabase-compat.sql defines required Supabase compatibility roles and schemas", () => {
@@ -148,5 +238,5 @@ test("Wave 3A self-host regressions: HIVRA_PORT env preserved, --json escapes sp
   assert.ok(panelSrc.includes('HIVRA_SELF_HOST_STATE_DIR||"/data/state"'));
 
   const migSrc = readFileSync(path.join(SELF_HOST_DIR, "scripts", "run-migrations.sh"), "utf8");
-  assert.ok(migSrc.includes("begin(\\s+transaction)?|commit(\\s+transaction)?)\\s*;"));
+  assert.ok(migSrc.includes("migration_requires_autocommit") || migSrc.includes("begin(\\s+transaction)?|commit(\\s+transaction)?)\\s*;"));
 });

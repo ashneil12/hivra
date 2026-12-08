@@ -83,7 +83,7 @@ function buildDb(instances: Array<{ id: string; name: string | null }>, computer
     if (table === "user_memory") {
       return { delete: jest.fn().mockReturnValue({ eq: memoryDeleteEq }) };
     }
-    if (table === "apple_iap_account_tokens") {
+    if (table === "apple_iap_account_tokens" || table === "user_api_keys") {
       return { delete: jest.fn().mockReturnValue({ eq: jest.fn().mockResolvedValue({ error: null }) }) };
     }
     throw new Error(`unexpected table ${table}`);

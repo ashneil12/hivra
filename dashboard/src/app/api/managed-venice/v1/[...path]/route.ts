@@ -16,6 +16,7 @@ import {
 } from "@/lib/venice/media-spend-gate";
 import { verifyManagedVeniceProxyKey } from "@/lib/venice/proxy-keys";
 import { resolveManagedVeniceUpstreamKey } from "@/lib/venice/upstream-keys";
+import { supabaseAdmin } from "@/lib/supabase";
 import { readBearerKey } from "@/lib/venice/proxy-bearer";
 
 // SCRIPTURE_ANCHOR: venice-passthrough | John 14:6 | Verse: I am the way, the truth, and the life.
@@ -298,7 +299,58 @@ async function handle(req: NextRequest, segments: string[]) {
   // GET has no body. Free POSTs forward their raw bytes and type; paid ones
   // forward the body rebuilt from what was priced.
   const reqContentType = req.headers.get("content-type") || "";
+  const MAX_PASSTHROUGH_BODY_BYTES = 25 * 1024 * 1024;
+  if (method === "POST") {
+    const declaredLen = Number(req.headers.get("content-length") || 0);
+    if (Number.isFinite(declaredLen) && declaredLen > MAX_PASSTHROUGH_BODY_BYTES) {
+      return apiError("Request body exceeds 25 MB limit.", 413);
+    }
+  }
   const bodyBuf = method === "POST" ? await req.arrayBuffer() : undefined;
+  if (bodyBuf && bodyBuf.byteLength > MAX_PASSTHROUGH_BODY_BYTES) {
+    return apiError("Request body exceeds 25 MB limit.", 413);
+  }
+  if (method === "POST" && (subPath === "video/retrieve" || subPath === "audio/retrieve")) {
+    const rawRetrieveText = new TextDecoder().decode(bodyBuf ?? new ArrayBuffer(0));
+    let queueId = "";
+    if (reqContentType.toLowerCase().includes("application/x-www-form-urlencoded")) {
+      queueId = (new URLSearchParams(rawRetrieveText).get("queue_id") ?? "").trim();
+    } else {
+      let parsedRetrieve: unknown = null;
+      try {
+        parsedRetrieve = JSON.parse(rawRetrieveText);
+      } catch {
+        return apiError("Invalid JSON body.", 400);
+      }
+      if (
+        parsedRetrieve &&
+        typeof parsedRetrieve === "object" &&
+        !Array.isArray(parsedRetrieve) &&
+        typeof (parsedRetrieve as Record<string, unknown>).queue_id === "string"
+      ) {
+        queueId = ((parsedRetrieve as Record<string, unknown>).queue_id as string).trim();
+      }
+    }
+    if (!queueId) {
+      return apiError("queue_id is required.", 400);
+    }
+    if (!supabaseAdmin) {
+      return apiError("Database not configured.", 503);
+    }
+    const { data: ownedRetrieve, error: ownedRetrieveErr } = await supabaseAdmin
+      .from("managed_venice_usage_events")
+      .select("id")
+      .eq("user_id", verifiedKey.userId)
+      .eq("upstream_request_id", queueId)
+      .limit(1)
+      .maybeSingle();
+    if (ownedRetrieveErr) {
+      return apiError("Could not verify media job ownership.", 503);
+    }
+    if (!ownedRetrieve) {
+      return apiError("Media job not found.", 404);
+    }
+  }
   let forwardBody: ArrayBuffer | string | FormData | undefined = bodyBuf;
   let forwardContentType: string | null = reqContentType || null;
 
@@ -355,7 +407,13 @@ async function handle(req: NextRequest, segments: string[]) {
   };
   if (forwardContentType) headers["Content-Type"] = forwardContentType;
   const send = () =>
-    fetch(upstreamUrl, { method, headers, body: forwardBody, redirect: "error" });
+    fetch(upstreamUrl, {
+      method,
+      headers,
+      body: forwardBody,
+      redirect: "error",
+      signal: AbortSignal.timeout(90_000),
+    });
 
   let upstream: Response;
   let upstreamBuf: ArrayBuffer;
@@ -405,7 +463,10 @@ async function handle(req: NextRequest, segments: string[]) {
 
   return new Response(upstreamBuf, {
     status: upstream.status,
-    headers: { "Content-Type": upstream.headers.get("content-type") || "application/json" },
+    headers: {
+      "Content-Type": upstream.headers.get("content-type") || "application/json",
+      "Cache-Control": "no-store",
+    },
   });
 }
 

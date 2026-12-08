@@ -55,7 +55,13 @@ say() {
 }
 
 json_escape() {
-  printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/	/\\t/g' | tr '\r\n' '  '
+  local s="$1"
+  s="${s//\\/\\\\}"
+  s="${s//\"/\\\"}"
+  s="${s//$'\n'/\\n}"
+  s="${s//$'\r'/\\r}"
+  s="${s//$'\t'/\\t}"
+  printf '%s' "$s"
 }
 
 die() {
@@ -141,8 +147,15 @@ if ! [[ "$HIVRA_PORT" =~ ^[0-9]+$ ]] || [ "$HIVRA_PORT" -lt 1 ] || [ "$HIVRA_POR
   die "Invalid --port: $HIVRA_PORT (must be an integer between 1 and 65535)"
 fi
 
-if [ -n "$HIVRA_DOMAIN" ] && ! [[ "$HIVRA_DOMAIN" =~ ^[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?$ ]]; then
-  die "Invalid --domain: $HIVRA_DOMAIN"
+if [ -n "$HIVRA_DOMAIN" ]; then
+  if [ "${#HIVRA_DOMAIN}" -gt 253 ] || ! [[ "$HIVRA_DOMAIN" =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$ ]]; then
+    die "Invalid --domain: $HIVRA_DOMAIN"
+  fi
+fi
+
+IMAGE_BAD_RE="[[:space:]\"']"
+if [ -z "$HIVRA_IMAGE" ] || [[ "$HIVRA_IMAGE" =~ $IMAGE_BAD_RE ]]; then
+  die "Invalid --image: $HIVRA_IMAGE"
 fi
 
 if [ "$HIVRA_FROM_SOURCE" -eq 1 ]; then
@@ -242,7 +255,7 @@ if [ "$HIVRA_DRY_RUN" -eq 1 ]; then
       "$([ "$HIVRA_FROM_SOURCE" -eq 1 ] && printf 'true' || printf 'false')" \
       "$([ "$DOCKER_AVAILABLE" -eq 1 ] && printf 'true' || printf 'false')" \
       "$([ "$COMPOSE_AVAILABLE" -eq 1 ] && printf 'true' || printf 'false')" \
-      "$SECRET_RUNTIME"
+      "$(json_escape "$SECRET_RUNTIME")"
   else
     say "DRY RUN  Hivra self-host installer"
     say "  Install dir : $HIVRA_DIR"
@@ -308,15 +321,16 @@ generate_env_python() {
   local py_port=""
   local py_domain=""
   local py_image=""
-  if [ "$HIVRA_PORT_EXPLICIT" -eq 1 ]; then py_port="$HIVRA_PORT"; fi
-  if [ "$HIVRA_DOMAIN_EXPLICIT" -eq 1 ]; then py_domain="$HIVRA_DOMAIN"; fi
-  if [ "$HIVRA_IMAGE_EXPLICIT" -eq 1 ]; then py_image="$HIVRA_IMAGE"; fi
-  python3 - "$ENV_FILE" "$py_port" "$py_domain" "$py_image" "$HIVRA_TUNNEL_TOKEN" "$SETUP_CODE_REQ" <<'PYEOF'
+  if [ "${HIVRA_PORT_EXPLICIT:-0}" -eq 1 ]; then py_port="${HIVRA_PORT:-}"; fi
+  if [ "${HIVRA_DOMAIN_EXPLICIT:-0}" -eq 1 ]; then py_domain="${HIVRA_DOMAIN:-}"; fi
+  if [ "${HIVRA_IMAGE_EXPLICIT:-0}" -eq 1 ]; then py_image="${HIVRA_IMAGE:-}"; fi
+  python3 - "$ENV_FILE" "$py_port" "$py_domain" "$py_image" "${HIVRA_TUNNEL_TOKEN:-}" "${SETUP_CODE_REQ:-}" <<'PYEOF'
 import base64
 import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import sys
 import time
@@ -334,6 +348,28 @@ for label, val in (("domain", domain), ("image", image), ("tunnel_token", tunnel
         raise SystemExit(f"Invalid newline in {label}")
 port = int(port_raw) if port_raw else None
 public_default = "super-secret-jwt-token-with-at-least-32-characters-long"
+default_image = "ghcr.io/ashneil12/hivra:latest"
+label_re = re.compile(r"^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$")
+
+def unescape_dq(val: str) -> str:
+    return re.sub(
+        r"\\([\\\"nrt])",
+        lambda m: {"n": "\n", "r": "\r", "t": "\t"}.get(m.group(1), m.group(1)),
+        val,
+    )
+
+def format_env_val(val: str) -> str:
+    s = str(val)
+    if re.search(r"""[\s#"'\\$\r\n\t]""", s):
+        escaped = (
+            s.replace("\\", "\\\\")
+            .replace('"', '\\"')
+            .replace("\n", "\\n")
+            .replace("\r", "\\r")
+            .replace("\t", "\\t")
+        )
+        return f'"{escaped}"'
+    return s
 
 existing = {}
 if os.path.exists(env_path):
@@ -345,14 +381,16 @@ if os.path.exists(env_path):
             k, v = line.split("=", 1)
             k = k.strip()
             v = v.strip()
-            if (v.startswith('"') and v.endswith('"')) or (v.startswith("'") and v.endswith("'")):
+            if len(v) >= 2 and v.startswith('"') and v.endswith('"'):
+                v = unescape_dq(v[1:-1])
+            elif len(v) >= 2 and v.startswith("'") and v.endswith("'"):
                 v = v[1:-1]
             existing[k] = v
 
 generated = set()
-def keep_or_gen(key, nbytes=32):
+def keep_or_gen(key, nbytes=32, min_len=1):
     val = existing.get(key, "").strip()
-    if val and val != public_default:
+    if val and val != public_default and len(val) >= min_len:
         return val
     generated.add(key)
     return secrets.token_hex(nbytes)
@@ -361,6 +399,8 @@ def b64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
 
 def make_service_jwt(secret: str) -> str:
+    if len(secret) < 32:
+        raise ValueError("POSTGREST_JWT_SECRET must be at least 32 characters.")
     header = b64url(json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":")).encode("utf-8"))
     payload = b64url(json.dumps({"role": "service_role", "iss": "hivra-self-host", "iat": int(time.time())}, separators=(",", ":")).encode("utf-8"))
     signing_input = f"{header}.{payload}"
@@ -368,7 +408,7 @@ def make_service_jwt(secret: str) -> str:
     return f"{signing_input}.{sig}"
 
 pg_pass = keep_or_gen("POSTGRES_PASSWORD", 24)
-pgrst_secret = keep_or_gen("POSTGREST_JWT_SECRET", 32)
+pgrst_secret = keep_or_gen("POSTGREST_JWT_SECRET", 32, min_len=32)
 if existing.get("SUPABASE_SERVICE_ROLE_KEY", "").strip() and "POSTGREST_JWT_SECRET" not in generated:
     service_key = existing["SUPABASE_SERVICE_ROLE_KEY"].strip()
 else:
@@ -380,8 +420,15 @@ if local_jwt == pgrst_secret:
 
 effective_domain = (domain or existing.get("HIVRA_DOMAIN", "")).strip()
 effective_tunnel = (tunnel_token or existing.get("CLOUDFLARE_TUNNEL_TOKEN", "")).strip()
+if effective_domain:
+    if len(effective_domain) > 253 or any(not label_re.match(lbl) for lbl in effective_domain.split(".")):
+        raise ValueError(f"Invalid domain: {effective_domain}")
 effective_port = port if port is not None else int(existing.get("HIVRA_PORT", "3000") or "3000")
-effective_image = image or existing.get("HIVRA_IMAGE") or "ghcr.io/ashneil12/hivra:latest"
+if effective_port < 1 or effective_port > 65535:
+    raise ValueError(f"Invalid port: {effective_port}")
+effective_image = (image or existing.get("HIVRA_IMAGE", "") or default_image).strip()
+if not effective_image or re.search(r"""[\s"'\r\n]""", effective_image):
+    raise ValueError(f"Invalid image reference: {effective_image}")
 effective_setup_req = setup_code_req or existing.get("HIVRA_SETUP_CODE_REQUIRED", "").strip() or ("1" if (effective_domain or effective_tunnel) else "0")
 app_url = f"https://{effective_domain}" if effective_domain else f"http://127.0.0.1:{effective_port}"
 merged = dict(existing)
@@ -415,7 +462,7 @@ with open(tmp_path, "w", encoding="utf-8") as fh:
     fh.write("# Hivra self-host environment (generated automatically; mode 0600).\n")
     fh.write("# Re-running install.sh preserves existing secret values.\n\n")
     for k, v in merged.items():
-        fh.write(f"{k}={v}\n")
+        fh.write(f"{k}={format_env_val(v)}\n")
 os.chmod(tmp_path, 0o600)
 os.replace(tmp_path, env_path)
 os.chmod(env_path, 0o600)
@@ -447,13 +494,26 @@ else
   generate_env_python
 fi
 
+read_env_value() {
+  local key="$1"
+  local file="$2"
+  local raw=""
+  raw="$( (grep -E "^${key}=" "$file" || true) | tail -n 1 | cut -d= -f2- | tr -d '\r' )"
+  if [[ "$raw" == \"*\" ]] && [ "${#raw}" -ge 2 ]; then
+    raw="${raw:1:${#raw}-2}"
+  elif [[ "$raw" == \'*\' ]] && [ "${#raw}" -ge 2 ]; then
+    raw="${raw:1:${#raw}-2}"
+  fi
+  printf '%s' "$raw"
+}
+
 EFFECTIVE_DOMAIN="$HIVRA_DOMAIN"
 if [ -z "$EFFECTIVE_DOMAIN" ] && [ -f "$ENV_FILE" ]; then
-  EFFECTIVE_DOMAIN="$(grep -E '^HIVRA_DOMAIN=' "$ENV_FILE" | tail -n 1 | cut -d= -f2- | tr -d '\r')"
+  EFFECTIVE_DOMAIN="$(read_env_value HIVRA_DOMAIN "$ENV_FILE")"
 fi
 EFFECTIVE_PORT="$HIVRA_PORT"
 if [ -f "$ENV_FILE" ]; then
-  ENV_PORT="$(grep -E '^HIVRA_PORT=' "$ENV_FILE" | tail -n 1 | cut -d= -f2- | tr -d '\r')"
+  ENV_PORT="$(read_env_value HIVRA_PORT "$ENV_FILE")"
   if [ -n "$ENV_PORT" ]; then
     EFFECTIVE_PORT="$ENV_PORT"
   fi
@@ -505,8 +565,8 @@ PENDING_SETUP_CODE="$(docker compose "${COMPOSE_FILES[@]}" --env-file "$ENV_FILE
 
 if [ "$HIVRA_JSON" -eq 1 ]; then
   printf '{"ok":true,"installDir":"%s","appUrl":"%s","healthUrl":"%s","status":"healthy","setupCode":%s}\n' \
-    "$WORK_DIR" "$APP_URL" "$HEALTH_URL" \
-    "$([ -n "$PENDING_SETUP_CODE" ] && printf '"%s"' "$PENDING_SETUP_CODE" || printf 'null')"
+    "$(json_escape "$WORK_DIR")" "$(json_escape "$APP_URL")" "$(json_escape "$HEALTH_URL")" \
+    "$([ -n "$PENDING_SETUP_CODE" ] && printf '"%s"' "$(json_escape "$PENDING_SETUP_CODE")" || printf 'null')"
 else
   say ""
   say "READY  Hivra is running at ${APP_URL}"

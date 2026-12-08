@@ -47,13 +47,19 @@ export async function POST(request: NextRequest) {
         return noStore(apiError("Content-Type must be application/json.", 415));
       }
       const body = await readBoundedJson(request, MAX_CAPACITY_REQUEST_BODY_BYTES);
-      if (body.ok) {
-        const parsed = CliExchangeCodeCreateSchema.safeParse(body.body);
-        if (!parsed.success) {
-          return noStore(apiError("Invalid label.", 400));
-        }
-        label = parsed.data.label;
+      if (!body.ok) {
+        return noStore(
+          apiError(
+            body.reason === "too_large" ? "Request body too large." : "Invalid JSON payload.",
+            body.reason === "too_large" ? 413 : 400,
+          ),
+        );
       }
+      const parsed = CliExchangeCodeCreateSchema.safeParse(body.body);
+      if (!parsed.success) {
+        return noStore(apiError("Invalid label.", 400));
+      }
+      label = parsed.data.label;
     }
 
     const created = await createCliExchangeCode(resolved.userId, label);

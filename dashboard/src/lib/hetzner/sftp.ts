@@ -361,36 +361,86 @@ async function withSftpChannel<T>(
         if (pooled && pooled.conn === client) clearIdleTimer(pooled);
         trackOperation(client, 1);
 
+        const SFTP_OPERATION_TIMEOUT_MS = 60_000;
         const result = await new Promise<T>((resolve, reject) => {
-            conn!.sftp((err, sftp) => {
-                if (err || !sftp) {
-                    reject(err ?? new Error("Failed to open SFTP session"));
+            let settled = false;
+            let activeSftp: SFTPWrapper | null = null;
+            const emitterClient = client as Client & {
+                off?: (event: string, listener: (...args: unknown[]) => void) => void;
+                removeListener?: (event: string, listener: (...args: unknown[]) => void) => void;
+            };
+            const detachListener = (
+                target: { off?: (e: string, l: (...a: unknown[]) => void) => void; removeListener?: (e: string, l: (...a: unknown[]) => void) => void } | null,
+                event: string,
+                listener: (...args: unknown[]) => void,
+            ) => {
+                if (!target) return;
+                if (typeof target.off === "function") target.off(event, listener);
+                else if (typeof target.removeListener === "function") target.removeListener(event, listener);
+            };
+
+            const onConnClose = () => finish(new Error("SSH connection closed during SFTP operation"));
+            const onConnError = (connErr: unknown) =>
+                finish(connErr instanceof Error ? connErr : new Error(String(connErr)));
+            const onSftpError = (wrapperError: unknown) => finish(wrapperError);
+            const onSftpClose = () => finish(new Error("SFTP channel closed before operation completed"));
+
+            const opTimer = setTimeout(() => {
+                finish(new Error(`SFTP operation timed out after ${SFTP_OPERATION_TIMEOUT_MS}ms`));
+            }, SFTP_OPERATION_TIMEOUT_MS);
+            opTimer.unref?.();
+
+            const finish = (error: unknown | null, value?: T) => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(opTimer);
+                detachListener(emitterClient, "close", onConnClose);
+                detachListener(emitterClient, "error", onConnError);
+                const sftpTarget = activeSftp as (SFTPWrapper & {
+                    end?: () => void;
+                    off?: (e: string, l: (...a: unknown[]) => void) => void;
+                    removeListener?: (e: string, l: (...a: unknown[]) => void) => void;
+                }) | null;
+                detachListener(sftpTarget, "error", onSftpError);
+                detachListener(sftpTarget, "close", onSftpClose);
+
+                try {
+                    sftpTarget?.end?.();
+                } catch {
+                    // ignore wrapper shutdown failures
+                }
+
+                if (error) {
+                    reject(error);
                     return;
                 }
 
-                let settled = false;
-                const finish = (error: unknown | null, value?: T) => {
-                    if (settled) return;
-                    settled = true;
+                resolve(value as T);
+            };
 
+            client.on("close", onConnClose);
+            client.on("error", onConnError);
+
+            conn!.sftp((err, sftp) => {
+                if (settled) {
                     try {
-                        (sftp as SFTPWrapper & { end?: () => void }).end?.();
+                        (sftp as (SFTPWrapper & { end?: () => void }) | undefined)?.end?.();
                     } catch {
-                        // ignore wrapper shutdown failures
+                        // ignore
                     }
+                    return;
+                }
+                if (err || !sftp) {
+                    finish(err ?? new Error("Failed to open SFTP session"));
+                    return;
+                }
 
-                    if (error) {
-                        reject(error);
-                        return;
-                    }
-
-                    resolve(value as T);
+                activeSftp = sftp;
+                const sftpEvents = sftp as SFTPWrapper & {
+                    on?: (event: string, listener: (...args: unknown[]) => void) => void;
                 };
-
-                (sftp as SFTPWrapper & { on?: (event: string, listener: (error: unknown) => void) => void }).on?.(
-                    "error",
-                    (wrapperError: unknown) => finish(wrapperError),
-                );
+                sftpEvents.on?.("error", onSftpError);
+                sftpEvents.on?.("close", onSftpClose);
 
                 void operation(sftp).then(
                     (value) => finish(null, value),
@@ -505,20 +555,57 @@ export async function sftpRead(
         return response.content ?? "";
     }
 
+    const maxTextBytes = 2 * 1024 * 1024;
     return withSftpChannel(ip, (sftp) =>
         new Promise((resolve, reject) => {
-            // Read file size first to prevent memory exhaustion
             sftp.stat(filePath, (err, stats) => {
                 if (err) {
                     return reject(err);
                 }
-                if (stats.size > 2 * 1024 * 1024) {
+                if (typeof stats.isFile === "function" && !stats.isFile()) {
+                    return reject(new Error("Refusing to read non-regular file"));
+                }
+                if (stats.size > maxTextBytes) {
                     return reject(new Error("File too large to read in browser (max 2MB)"));
                 }
 
-                sftp.readFile(filePath, 'utf8', (err, data) => {
-                    if (err) return reject(err);
-                    resolve(data.toString());
+                if (typeof sftp.createReadStream === "function") {
+                    const stream = sftp.createReadStream(filePath);
+                    const chunks: Buffer[] = [];
+                    let total = 0;
+                    let done = false;
+                    const fail = (streamErr: Error) => {
+                        if (done) return;
+                        done = true;
+                        stream.destroy?.();
+                        reject(streamErr);
+                    };
+                    stream.on("data", (chunk: Buffer | string) => {
+                        if (done) return;
+                        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+                        total += buf.length;
+                        if (total > maxTextBytes) {
+                            fail(new Error("File too large to read in browser (max 2MB)"));
+                            return;
+                        }
+                        chunks.push(buf);
+                    });
+                    stream.on("error", (streamErr: Error) => fail(streamErr));
+                    stream.on("end", () => {
+                        if (done) return;
+                        done = true;
+                        resolve(Buffer.concat(chunks, total).toString("utf8"));
+                    });
+                    return;
+                }
+
+                sftp.readFile(filePath, 'utf8', (readErr, data) => {
+                    if (readErr) return reject(readErr);
+                    const text = data.toString();
+                    if (Buffer.byteLength(text, "utf8") > maxTextBytes) {
+                        return reject(new Error("File too large to read in browser (max 2MB)"));
+                    }
+                    resolve(text);
                 });
             });
         })
@@ -552,12 +639,48 @@ export async function sftpReadBinary(
                 if (err) {
                     return reject(err);
                 }
+                if (typeof stats.isFile === "function" && !stats.isFile()) {
+                    return reject(new Error("Refusing to read non-regular file"));
+                }
                 if (stats.size > maxBytes) {
                     return reject(new SftpPreviewLimitError(maxBytes));
                 }
 
-                sftp.readFile(filePath, (err, data) => {
-                    if (err) return reject(err);
+                if (typeof sftp.createReadStream === "function") {
+                    const stream = sftp.createReadStream(filePath);
+                    const chunks: Buffer[] = [];
+                    let total = 0;
+                    let done = false;
+                    const fail = (streamErr: Error) => {
+                        if (done) return;
+                        done = true;
+                        stream.destroy?.();
+                        reject(streamErr);
+                    };
+                    stream.on("data", (chunk: Buffer | string) => {
+                        if (done) return;
+                        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+                        total += buf.length;
+                        if (total > maxBytes) {
+                            fail(new SftpPreviewLimitError(maxBytes));
+                            return;
+                        }
+                        chunks.push(buf);
+                    });
+                    stream.on("error", (streamErr: Error) => fail(streamErr));
+                    stream.on("end", () => {
+                        if (done) return;
+                        done = true;
+                        resolve(Buffer.concat(chunks, total));
+                    });
+                    return;
+                }
+
+                sftp.readFile(filePath, (readErr, data) => {
+                    if (readErr) return reject(readErr);
+                    if (data.length > maxBytes) {
+                        return reject(new SftpPreviewLimitError(maxBytes));
+                    }
                     resolve(data);
                 });
             });
@@ -585,9 +708,26 @@ export async function sftpWrite(
 
     return withSftpChannel(ip, (sftp) =>
         new Promise((resolve, reject) => {
-            sftp.writeFile(filePath, content, 'utf8', (err) => {
-                if (err) return reject(err);
-                resolve();
+            const doWrite = () => {
+                sftp.writeFile(filePath, content, 'utf8', (err) => {
+                    if (err) return reject(err);
+                    resolve();
+                });
+            };
+            if (typeof sftp.lstat !== "function") {
+                doWrite();
+                return;
+            }
+            sftp.lstat(filePath, (lstatErr, stats) => {
+                if (!lstatErr && stats) {
+                    if (typeof stats.isSymbolicLink === "function" && stats.isSymbolicLink()) {
+                        return reject(new Error("Refusing to write through symbolic link"));
+                    }
+                    if (typeof stats.isFile === "function" && !stats.isFile()) {
+                        return reject(new Error("Refusing to write to non-regular file"));
+                    }
+                }
+                doWrite();
             });
         })
     );

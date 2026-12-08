@@ -60,7 +60,11 @@ export async function GET(req: NextRequest) {
     try {
       upstream = await fetch(
         `https://api.venice.ai/api/v1/models?type=${encodeURIComponent(modelType)}`,
-        { headers: { Authorization: `Bearer ${serverKey}`, Accept: "application/json" } }
+        {
+          headers: { Authorization: `Bearer ${serverKey}`, Accept: "application/json" },
+          redirect: "error",
+          signal: AbortSignal.timeout(20_000),
+        }
       );
     } catch (error) {
       return apiError(
@@ -77,6 +81,7 @@ export async function GET(req: NextRequest) {
       status: upstream.status,
       headers: {
         "Content-Type": upstream.headers.get("content-type") || "application/json",
+        "Cache-Control": "no-store",
       },
     });
   }

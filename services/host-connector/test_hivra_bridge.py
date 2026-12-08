@@ -481,3 +481,21 @@ class CrossPlatformCuaBridgeTests(BridgeCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_fit_reply_terminates_and_handle_exec_rejects_oversized_id(self):
+        reply = {"type": "exec_result", "id": "x" * (hb.MAX_REPLY_BYTES + 100), "stdout": "abc", "stderr": "def", "truncated": False}
+        fitted = hb.fit_reply(reply)
+        self.assertTrue(fitted["truncated"])
+        self.assertEqual(fitted["stdout"], "")
+        self.assertEqual(fitted["stderr"], "")
+
+        out = self.bridge.handle_exec({"type": "exec", "id": "y" * 5000, "ticket": "bad", "request": {"argv": ["echo"]}})
+        self.assertEqual(out["id"], "")
+        self.assertFalse(out["ok"])
+
+    def test_post_exit_drain_does_not_falsely_flag_truncated(self):
+        req = {"argv": [sys.executable, "-c", "import sys; sys.stdout.write('a' * 600)"], "cwd": None, "timeoutSeconds": 5, "maxOutputBytes": 1000}
+        res = hb.run_command(req, self.allowed)
+        self.assertEqual(len(res["stdout"]), 600)
+        self.assertFalse(res["truncated"])

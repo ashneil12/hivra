@@ -70,13 +70,19 @@ export interface OwnedHivraWalletAgent extends HivraAgentInfrastructureBinding {
 
 export async function loadOwnedHivraWalletAgent(id: string, userId: string): Promise<OwnedHivraWalletAgent | null> {
   if (!supabaseAdmin) return null;
-  const { data } = await supabaseAdmin
+  const baseQuery = supabaseAdmin
     .from("hivra_agents")
     .select(HIVRA_WALLET_AGENT_COLUMNS.join(","))
     .eq("id", id)
-    .eq("user_id", userId)
-    .maybeSingle();
-  return (data as unknown as OwnedHivraWalletAgent | null) || null;
+    .eq("user_id", userId);
+  const filtered = typeof baseQuery.neq === "function" ? baseQuery.neq("status", "deleted") : baseQuery;
+  const { data, error } = await filtered.maybeSingle();
+  if (error) {
+    throw new Error(`Failed to load wallet agent: ${error.message}`);
+  }
+  const agent = (data as unknown as OwnedHivraWalletAgent | null) || null;
+  if (agent?.status === "deleted") return null;
+  return agent;
 }
 
 export type HivraWalletEnvSync =
@@ -194,8 +200,8 @@ export async function reconcileBankrEnvAfterHivraBoot(params: {
     }
   }
 
-  const sync = async (row: InstanceBankrWalletRecord): Promise<HivraWalletEnvSync> => {
-    const action = row.status === "active" && row.apiKeyStatus === "active" ? "write" : "remove";
+  const sync = async (row: InstanceBankrWalletRecord | null): Promise<HivraWalletEnvSync> => {
+    const action = row && row.status === "active" && row.apiKeyStatus === "active" ? "write" : "remove";
     let result: HivraWalletEnvSync;
     try {
       result = await syncBankrEnvToRunningHivraAgent({ agent, record: row, executionContext });
@@ -221,6 +227,9 @@ export async function reconcileBankrEnvAfterHivraBoot(params: {
   } catch {
     return first;
   }
-  if (!eligible(fresh) || fresh.updatedAt === record.updatedAt) return first;
+  if (!fresh || !eligible(fresh)) {
+    return sync(null);
+  }
+  if (fresh.updatedAt === record.updatedAt) return first;
   return sync(fresh);
 }

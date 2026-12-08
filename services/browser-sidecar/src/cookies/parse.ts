@@ -84,17 +84,26 @@ function finalize(raw: PlaywrightCookie[]): ParseResult["cookies"] {
       ...(c.httpOnly ? { httpOnly: true } : {}),
       ...(c.sameSite ? { sameSite: c.sameSite } : {}),
     };
+    const normalizedPath = c.path ? (c.path.startsWith("/") ? c.path : `/${c.path}`) : "/";
     if (/^__Host-/.test(c.name)) {
       // The `__Host-` prefix MUST be host-only (no Domain), Secure, Path=/ —
       // Chromium rejects it otherwise, and since addCookies is atomic ONE such
       // cookie fails the whole import. Address it by url so it carries no Domain.
-      out.push({ ...base, url: `https://${host}/`, secure: true });
+      let safeUrl: string;
+      try {
+        const u = new URL(`https://${host}/`);
+        if (u.hostname !== host.toLowerCase()) continue;
+        safeUrl = u.toString();
+      } catch {
+        continue;
+      }
+      out.push({ ...base, url: safeUrl, secure: true });
     } else {
       // `__Secure-` requires Secure; sameSite=None also requires Secure, else the
       // browser drops the cookie. Enforce rather than silently no-op the import.
       const secure =
         /^__Secure-/.test(c.name) || c.sameSite === "None" ? true : Boolean(c.secure);
-      out.push({ ...base, domain: c.domain, path: c.path || "/", secure });
+      out.push({ ...base, domain: c.domain, path: normalizedPath, secure });
     }
     if (out.length >= MAX_COOKIES) break;
   }

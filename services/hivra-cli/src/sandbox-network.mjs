@@ -294,12 +294,26 @@ export function applyAgentSubnet(options = {}, { execImpl = execFileSync } = {})
     }
   }
 
+  let insertedDropRule = false;
+  let acceptRuleCmd = null;
   for (const cmd of plan.commands) {
     if (cmd[0] === "docker" && cmd[1] === "network" && cmd[2] === "create" && existing.exists) {
+      const wantInternal = plan.egressPolicy === "offline";
+      const subnetMismatch = existing.subnet && existing.subnet !== plan.subnetCidr;
+      const internalMismatch = Boolean(existing.internal) !== wantInternal;
+      if (subnetMismatch || internalMismatch) {
+        results.push({
+          command: cmd,
+          status: "failed",
+          error: `Existing docker network "${plan.networkName}" has subnet=${existing.subnet || "unknown"} internal=${Boolean(existing.internal)}, expected subnet=${plan.subnetCidr} internal=${wantInternal}.`,
+        });
+        continue;
+      }
       results.push({ command: cmd, status: "already_exists" });
       continue;
     }
     if (cmd[0] === "iptables" && cmd[1] === "-I") {
+      if (cmd.includes("ACCEPT")) acceptRuleCmd = cmd;
       try {
         execImpl("iptables", ["-C", ...cmd.slice(2)], {
           encoding: "utf8",
@@ -318,6 +332,9 @@ export function applyAgentSubnet(options = {}, { execImpl = execFileSync } = {})
         timeout: 10_000,
         stdio: ["ignore", "pipe", "pipe"],
       });
+      if (cmd[0] === "iptables" && cmd[1] === "-I" && cmd.includes("DROP")) {
+        insertedDropRule = true;
+      }
       results.push({ command: cmd, status: "applied" });
     } catch (error) {
       results.push({
@@ -325,6 +342,26 @@ export function applyAgentSubnet(options = {}, { execImpl = execFileSync } = {})
         status: "failed",
         error: error instanceof Error ? error.message : String(error),
       });
+    }
+  }
+  if (insertedDropRule && acceptRuleCmd) {
+    try {
+      execImpl("iptables", ["-D", ...acceptRuleCmd.slice(2)], {
+        encoding: "utf8",
+        timeout: 5_000,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+    } catch {
+      // May not have existed yet.
+    }
+    try {
+      execImpl(acceptRuleCmd[0], acceptRuleCmd.slice(1), {
+        encoding: "utf8",
+        timeout: 5_000,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+    } catch {
+      // Best-effort reorder.
     }
   }
 
@@ -378,13 +415,14 @@ export function assertWithinWorkspace(workspaceRoot, candidatePath = "") {
           return checkResolvedPath(tail ? path.resolve(nextAbs, tail) : nextAbs, depth + 1);
         }
         const realProbe = fs.realpathSync(probe);
+        const isOutside = (rel) => rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel);
         const relToRoot = path.relative(realRoot, realProbe);
-        if (relToRoot.startsWith("..") || path.isAbsolute(relToRoot)) {
+        if (isOutside(relToRoot)) {
           throw new Error(`Path "${candidatePath}" escapes configured workspace root "${realRoot}".`);
         }
         const canonicalTarget = path.join(realProbe, path.relative(probe, absPath));
         const finalRel = path.relative(realRoot, canonicalTarget);
-        if (finalRel.startsWith("..") || path.isAbsolute(finalRel)) {
+        if (isOutside(finalRel)) {
           throw new Error(`Path "${candidatePath}" escapes configured workspace root "${realRoot}".`);
         }
         return canonicalTarget;

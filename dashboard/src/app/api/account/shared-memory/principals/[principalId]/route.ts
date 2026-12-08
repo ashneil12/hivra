@@ -10,6 +10,7 @@ import { AgentNetworkError, transitionPrincipal } from "@/lib/agent-network/stor
 import { apiError, apiSuccess, handleApiError } from "@/lib/api-response";
 import { supabaseAdmin } from "@/lib/supabase";
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ALLOWED_STATES = new Set(["suspended", "joined", "left"] as const);
 type TargetState = "suspended" | "joined" | "left";
 
@@ -24,6 +25,7 @@ export async function PATCH(
     if (!supabaseAdmin) return apiError("Database not configured", 503);
 
     const { principalId } = await context.params;
+    if (!UUID_RE.test(principalId)) return apiError("Invalid principal identifier", 400);
     let body: unknown;
     try {
       body = await req.json();

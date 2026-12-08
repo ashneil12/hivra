@@ -249,8 +249,14 @@ function installDb() {
         }),
       };
     }
-    if (table === "device_tokens" || table === "user_memory" || table === "apple_iap_account_tokens") {
+    if (table === "device_tokens" || table === "user_memory" || table === "apple_iap_account_tokens" || table === "user_api_keys") {
       return { delete: jest.fn().mockReturnValue({ eq: jest.fn().mockResolvedValue({ error: null }) }) };
+    }
+    if (table === "managed_venice_proxy_keys") {
+      return { update: jest.fn().mockReturnValue({ eq: jest.fn().mockReturnValue({ neq: jest.fn().mockResolvedValue({ error: null }) }) }) };
+    }
+    if (table === "hivra_remote_desktop_sessions") {
+      return { update: jest.fn().mockReturnValue({ eq: jest.fn().mockReturnValue({ is: jest.fn().mockResolvedValue({ error: null }) }) }) };
     }
     return {
       update: jest.fn().mockReturnValue({

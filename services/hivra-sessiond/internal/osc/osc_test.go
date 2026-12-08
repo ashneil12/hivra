@@ -174,3 +174,49 @@ func BenchmarkScannerFeedPlain(b *testing.B) {
 		_ = sc.Feed(chunk)
 	}
 }
+
+func TestStatusStoreEvictsOldestRootRecord(t *testing.T) {
+	store := NewStatusStore()
+	base := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+	root, _, _ := ParseStatusReport("state=working:app=root", base)
+	store.Apply(root)
+	for i := 0; i < MaxStatusRecords; i++ {
+		rec, _, ok := ParseStatusReport("id=sub/"+string(rune('a'+(i/26)))+string(rune('a'+(i%26)))+":state=working", base.Add(time.Duration(i+1)*time.Second))
+		if !ok {
+			t.Fatalf("failed to parse record %d", i)
+		}
+		store.Apply(rec)
+	}
+	snap := store.Snapshot()
+	if len(snap) > MaxStatusRecords {
+		t.Fatalf("expected status store capped at %d, got %d", MaxStatusRecords, len(snap))
+	}
+	if _, hasRoot := snap[""]; hasRoot {
+		t.Fatalf("expected oldest root record to be evicted")
+	}
+}
+
+func TestScannerOversizedOSCDoesNotSpoofAndHandlesRIS(t *testing.T) {
+	sc := NewScanner()
+	pad := make([]byte, MaxOSC7577Bytes+128)
+	for i := range pad {
+		pad[i] = 'A'
+	}
+	oversized := "\x1b]52;c;" + string(pad) + "\x07"
+	evs := sc.Feed([]byte(oversized))
+	for _, ev := range evs {
+		if ev.Kind == EventBell || ev.Kind == EventOSC7501 {
+			t.Fatalf("oversized OSC must not emit spurious bell or spoofed event: %+v", ev)
+		}
+	}
+	evs2 := sc.Feed([]byte("\x1b]7501;state=working\x1bc"))
+	foundRIS := false
+	for _, ev := range evs2 {
+		if ev.Kind == EventRIS {
+			foundRIS = true
+		}
+	}
+	if !foundRIS {
+		t.Fatalf("expected EventRIS from stOscEsc on ESC c, got %+v", evs2)
+	}
+}

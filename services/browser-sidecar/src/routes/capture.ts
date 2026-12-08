@@ -1,5 +1,32 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { mkdir, readdir, stat, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+
+const MAX_SCREENSHOTS = 200;
+
+export async function pruneIdentityScreenshots(dir: string, identity: string): Promise<void> {
+  const prefix = `${identity}-`;
+  const entries = await readdir(dir).catch(() => [] as string[]);
+  await Promise.all(
+    entries
+      .filter((name) => name.startsWith(prefix) && name.endsWith(".png"))
+      .map((name) => unlink(join(dir, name)).catch(() => {})),
+  );
+}
+
+async function pruneExcessScreenshots(dir: string): Promise<void> {
+  const entries = (await readdir(dir).catch(() => [] as string[])).filter((n) => n.endsWith(".png"));
+  if (entries.length <= MAX_SCREENSHOTS) return;
+  const stats = await Promise.all(
+    entries.map(async (name) => {
+      const s = await stat(join(dir, name)).catch(() => null);
+      return { name, mtimeMs: s?.mtimeMs ?? 0 };
+    }),
+  );
+  stats.sort((a, b) => a.mtimeMs - b.mtimeMs);
+  const toDelete = stats.slice(0, stats.length - MAX_SCREENSHOTS);
+  await Promise.all(toDelete.map((e) => unlink(join(dir, e.name)).catch(() => {})));
+}
 import rateLimit from "@fastify/rate-limit";
 import { z } from "zod";
 import type { FastifyInstance } from "fastify";
@@ -51,9 +78,11 @@ export function registerCaptureRoutes(
         });
 
         await mkdir(deps.config.SCREENSHOTS_DIR, { recursive: true });
-        const filename = `${session.identity}-${session.session_id}-${Date.now()}.png`;
+        const nonce = randomBytes(6).toString("hex");
+        const filename = `${session.identity}-${session.session_id}-${Date.now()}-${nonce}.png`;
         const path = join(deps.config.SCREENSHOTS_DIR, filename);
         await writeFile(path, buf);
+        void pruneExcessScreenshots(deps.config.SCREENSHOTS_DIR).catch(() => {});
 
         const base = { ok: true as const, path };
         return body.base64 ? { ...base, base64: buf.toString("base64") } : base;

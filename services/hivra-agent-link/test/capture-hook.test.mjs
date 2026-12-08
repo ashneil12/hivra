@@ -344,3 +344,66 @@ describe("capture-hook", () => {
     }
   });
 });
+
+
+it("scrubs long PEM keys before truncation, filters trivial ok/done turns, and shell-quotes Claude hook paths with spaces", async () => {
+  const { runCaptureHook, installRuntimeHooks } = await import("../src/capture-hook.mjs");
+  const { ensureAgentKeyPair, saveConfig } = await import("../src/key-store.mjs");
+  const osMod = await import("node:os");
+  const fsMod = await import("node:fs");
+  const pathMod = await import("node:path");
+  const dir = fsMod.mkdtempSync(pathMod.join(osMod.tmpdir(), "hivra-cap-reg-"));
+  try {
+    const kp = ensureAgentKeyPair(dir);
+    saveConfig(dir, {
+      gatewayUrl: "https://example.invalid",
+      orgId: "org_1",
+      principalId: "agent_1",
+      publicKey: kp.publicKey,
+      agentName: "TestAgent",
+    });
+
+    const noiseRes = await runCaptureHook({
+      event: "turn-stop",
+      stateDir: dir,
+      stdinText: JSON.stringify({
+        session_id: "s-noise",
+        "input-messages": ["ok"],
+        last_assistant_message: "done",
+      }),
+      fetchImpl: async () => { throw new Error("should not fetch"); },
+    });
+    assert.equal(noiseRes.reason, "noise");
+
+    const longPem = "-----BEGIN RSA PRIVATE KEY-----\n" + "A".repeat(1600) + "\n-----END RSA PRIVATE KEY-----";
+    let sentBody = "";
+    await runCaptureHook({
+      event: "turn-stop",
+      stateDir: dir,
+      stdinText: JSON.stringify({
+        session_id: "s-pem",
+        "input-messages": ["Here is the key: " + longPem],
+        last_assistant_message: "Got it, stored safely in vault.",
+      }),
+      fetchImpl: async (_u, init) => {
+        sentBody = String(init?.body || "");
+        return { ok: true, status: 200, text: async () => JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: "{}" }] } }) };
+      },
+    });
+    assert.ok(!sentBody.includes("AAAAA"), "PEM material must be redacted before truncation");
+
+    const homeDir = pathMod.join(dir, "home");
+    fsMod.mkdirSync(pathMod.join(homeDir, ".claude"), { recursive: true });
+    installRuntimeHooks({
+      runtime: "claude-code",
+      homeDir,
+      linkBinPath: "/opt/Hivra Tools/bin/hivra-agent-link",
+      op: "install",
+    });
+    const settings = JSON.parse(fsMod.readFileSync(pathMod.join(homeDir, ".claude", "settings.json"), "utf8"));
+    const cmd = settings.hooks.Stop[0].hooks[0].command;
+    assert.ok(cmd.startsWith("'/opt/Hivra Tools/bin/hivra-agent-link' "), `expected quoted bin path, got: ${cmd}`);
+  } finally {
+    fsMod.rmSync(dir, { recursive: true, force: true });
+  }
+});

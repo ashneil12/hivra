@@ -34,7 +34,14 @@ async function fetchWithTimeout(fetchImpl, url, init, timeoutMs) {
   const timer = setTimeout(() => controller.abort(new Error(`request timed out after ${ms}ms`)), ms);
   timer.unref?.();
   try {
-    return await fetchImpl(url, { ...init, signal: controller.signal });
+    const res = await fetchImpl(url, { ...init, signal: controller.signal });
+    const rawText = await res.text();
+    return {
+      ok: res.ok,
+      status: res.status,
+      headers: res.headers,
+      text: async () => rawText,
+    };
   } finally {
     clearTimeout(timer);
   }
@@ -240,34 +247,28 @@ export async function callMcp({
   const reqId = rpcRequest && Object.prototype.hasOwnProperty.call(rpcRequest, "id")
     ? rpcRequest.id
     : null;
-  const dir = resolveStateDir(stateDir);
-  let cfg = null;
   try {
-    cfg = loadConfig(dir);
-  } catch (err) {
-    return buildUnavailableJsonRpc(reqId, `corrupt config: ${err instanceof Error ? err.message : String(err)}`);
-  }
-  if (!cfg) {
-    return buildUnavailableJsonRpc(reqId, "not configured");
-  }
+    const dir = resolveStateDir(stateDir);
+    const cfg = loadConfig(dir);
+    if (!cfg) {
+      return buildUnavailableJsonRpc(reqId, "not configured");
+    }
 
-  const sendWithToken = async (token) => {
-    return fetchWithTimeout(
-      fetchImpl,
-      `${cfg.gatewayUrl}/api/agent-network/brain/mcp`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
+    const sendWithToken = async (token) => {
+      return fetchWithTimeout(
+        fetchImpl,
+        `${cfg.gatewayUrl}/api/agent-network/brain/mcp`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify(rpcRequest),
         },
-        body: JSON.stringify(rpcRequest),
-      },
-      timeoutMs,
-    );
-  };
-
-  try {
+        timeoutMs,
+      );
+    };
     let token = await getAccessToken({ stateDir: dir, fetchImpl, timeoutMs });
     let res = await sendWithToken(token);
 

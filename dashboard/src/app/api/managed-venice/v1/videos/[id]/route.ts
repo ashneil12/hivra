@@ -4,6 +4,7 @@ import { apiError } from "@/lib/api-response";
 import { log } from "@/lib/logger";
 import { verifyManagedVeniceProxyKey } from "@/lib/venice/proxy-keys";
 import { resolveManagedVeniceUpstreamKey } from "@/lib/venice/upstream-keys";
+import { supabaseAdmin } from "@/lib/supabase";
 import { readBearerKey } from "@/lib/venice/proxy-bearer";
 
 // SCRIPTURE_ANCHOR: venice-video-retrieve | Habakkuk 2:3 | Verse: For the vision is yet for an appointed time… though it tarry, wait for it.
@@ -12,7 +13,10 @@ const VENICE_VIDEOS_BASE_URL = "https://api.venice.ai/api/v1/video";
 function jsonResponseFromText(text: string, status: number) {
   return new Response(text, {
     status,
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      "Cache-Control": "no-store",
+    },
   });
 }
 
@@ -40,6 +44,23 @@ export async function GET(
     return apiError("Invalid video id.", 400);
   }
 
+  if (!supabaseAdmin) {
+    return apiError("Database not configured.", 503);
+  }
+  const { data: ownedEvent, error: ownerErr } = await supabaseAdmin
+    .from("managed_venice_usage_events")
+    .select("id")
+    .eq("user_id", verifiedKey.userId)
+    .eq("upstream_request_id", queueId)
+    .limit(1)
+    .maybeSingle();
+  if (ownerErr) {
+    return apiError("Could not verify video ownership.", 503);
+  }
+  if (!ownedEvent) {
+    return apiError("Video job not found.", 404);
+  }
+
   const serverKey = resolveManagedVeniceUpstreamKey({
     proxyKeyId: verifiedKey.id,
     endpoint: "/api/v1/video",
@@ -57,6 +78,8 @@ export async function GET(
       {
         method: "GET",
         headers: { Authorization: `Bearer ${serverKey}` },
+        redirect: "error",
+        signal: AbortSignal.timeout(30_000),
       }
     );
   } catch (error) {

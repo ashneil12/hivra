@@ -11,6 +11,7 @@ import {
   readBoundedJson,
 } from "@/app/api/infrastructure/connections/request-security";
 import { apiError, apiSuccess } from "@/lib/api-response";
+import { enforceAuthenticatedRouteRateLimit } from "@/lib/authenticated-rate-limit";
 import { launchWindowsByoIso, WindowsByoIsoError } from "@/lib/infrastructure/windows-byo-iso";
 
 export async function POST(request: NextRequest) {
@@ -18,6 +19,13 @@ export async function POST(request: NextRequest) {
   if (!userId) return apiError("Unauthorized", 401);
   if (request.nextUrl.search || !isSameOriginMutationRequest(request)) return apiError("Open Windows launch from this dashboard.", 403);
   if (!hasStrictJsonContentType(request)) return apiError("Send Windows launch settings as JSON.", 415);
+  const limited = enforceAuthenticatedRouteRateLimit(request, {
+    routeKey: "hivra_windows_launch",
+    userId,
+    limit: 10,
+    windowMs: 5 * 60_000,
+  });
+  if (limited) return limited;
   const parsedBody = await readBoundedJson(request, 8 * 1024, 5000);
   if (!parsedBody.ok) return apiError("Send complete Windows launch settings of at most 8 KB.", parsedBody.reason === "too_large" ? 413 : 400);
   const body = parsedBody.body;

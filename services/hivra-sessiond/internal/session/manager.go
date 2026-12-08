@@ -212,6 +212,8 @@ type Block struct {
 
 	resumeToken string
 	ptyHandle   *pty.Handle
+	masterClose sync.Once
+	reaping     bool
 	scrollback  *pty.RingBuffer
 	scanner     *osc.Scanner
 	statusStore *osc.StatusStore
@@ -295,14 +297,21 @@ func (b *Block) WriteInput(data []byte) error {
 	return err
 }
 
+func (b *Block) closeMaster() {
+	if b.ptyHandle != nil && b.ptyHandle.Master != nil {
+		b.masterClose.Do(func() {
+			_ = b.ptyHandle.Master.Close()
+		})
+	}
+}
+
 func (b *Block) Resize(rows, cols uint16) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	h := b.ptyHandle
-	if h == nil || h.Master == nil {
+	if b.Exited || b.reaping || b.ptyHandle == nil || b.ptyHandle.Master == nil {
 		return nil
 	}
-	return pty.SetWinsize(h.Master, rows, cols)
+	return pty.SetWinsize(b.ptyHandle.Master, rows, cols)
 }
 
 func (b *Block) Capture(opts pty.CaptureOptions) string {
@@ -392,11 +401,12 @@ type ManagerConfig struct {
 }
 
 type Manager struct {
-	mu           sync.RWMutex
-	persistMu    sync.Mutex
-	persistTimer *time.Timer
-	persistDirty bool
-	cfg        ManagerConfig
+	mu              sync.RWMutex
+	persistMu       sync.Mutex
+	persistTimer    *time.Timer
+	persistDirty    bool
+	suppressPersist bool
+	cfg             ManagerConfig
 	sessions   []*Session
 	clients    map[string]ClientInfo
 	forwards   map[string]PortForward
@@ -887,11 +897,11 @@ func (m *Manager) RunOrSplitBlock(opts SpawnOptions) (SessionView, *Block, error
 	}
 	s.Revision++
 	m.lastActive = time.Now().UTC()
+	view := m.sessionViewLocked(s)
 	winLabel := targetWin.Label
 	blk.mu.Lock()
 	blkLabel := blk.Label
 	blk.mu.Unlock()
-	view := m.sessionViewLocked(s)
 	m.mu.Unlock()
 
 	if newWindow {
@@ -1138,6 +1148,10 @@ func (m *Manager) pumpBlock(b *Block) {
 		}
 	}
 
+	b.mu.Lock()
+	b.reaping = true
+	b.mu.Unlock()
+
 	waitErr := b.ptyHandle.Cmd.Wait()
 	code := 0
 	if waitErr != nil {
@@ -1147,11 +1161,11 @@ func (m *Manager) pumpBlock(b *Block) {
 			code = 1
 		}
 	}
-	_ = b.ptyHandle.Master.Close()
 
 	b.mu.Lock()
 	b.Exited = true
 	b.ExitCode = &code
+	b.closeMaster()
 	removed := b.statusStore.ClearTransient()
 	b.mu.Unlock()
 	b.closeAllStreams()
@@ -1443,10 +1457,10 @@ func (m *Manager) CloseBlock(sessionQuery, blockQuery string) error {
 		return err
 	}
 	b.mu.Lock()
-	if !b.Exited && b.ptyHandle != nil && b.ptyHandle.Cmd != nil && b.ptyHandle.Cmd.Process != nil {
+	if !b.Exited && !b.reaping && b.ptyHandle != nil && b.ptyHandle.Cmd != nil && b.ptyHandle.Cmd.Process != nil {
 		_ = syscall.Kill(-b.ptyHandle.Cmd.Process.Pid, syscall.SIGTERM)
 		_ = syscall.Kill(-b.ptyHandle.Cmd.Process.Pid, syscall.SIGKILL)
-		_ = b.ptyHandle.Master.Close()
+		b.closeMaster()
 	}
 	b.mu.Unlock()
 	b.closeAllStreams()
@@ -1459,6 +1473,7 @@ func (m *Manager) CloseBlock(sessionQuery, blockQuery string) error {
 	}
 	windowRemoved := false
 	if len(w.Blocks) == 0 {
+		windowRemoved = true
 		for i, cw := range s.Windows {
 			if cw.ID == w.ID {
 				s.Windows = append(s.Windows[:i], s.Windows[i+1:]...)
@@ -1768,11 +1783,19 @@ func (m *Manager) RunAction(name string, args map[string]string) (string, error)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, cmdArgs...)
-	out, err := cmd.CombinedOutput()
-	if len(out) > 1024*1024 {
-		out = out[:1024*1024]
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if cmd.Process != nil {
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		}
+		return nil
 	}
-	return string(out), err
+	cmd.WaitDelay = 2 * time.Second
+	outBuf := &cappedWriter{limit: 1024 * 1024}
+	cmd.Stdout = outBuf
+	cmd.Stderr = outBuf
+	err := cmd.Run()
+	return outBuf.String(), err
 }
 
 type persistedState struct {
@@ -1797,6 +1820,31 @@ type persistedBlock struct {
 	SplitDir   string   `json:"split_dir,omitempty"`
 	Ratio      int      `json:"ratio,omitempty"`
 	ResumeArgv []string `json:"resume_argv,omitempty"`
+}
+
+type cappedWriter struct {
+	mu    sync.Mutex
+	buf   []byte
+	limit int
+}
+
+func (w *cappedWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if rem := w.limit - len(w.buf); rem > 0 {
+		if len(p) > rem {
+			w.buf = append(w.buf, p[:rem]...)
+		} else {
+			w.buf = append(w.buf, p...)
+		}
+	}
+	return len(p), nil
+}
+
+func (w *cappedWriter) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return string(w.buf)
 }
 
 func (m *Manager) persistState() {
@@ -1835,6 +1883,10 @@ func (m *Manager) FlushState() {
 
 func (m *Manager) writeStateNow() {
 	m.mu.RLock()
+	if m.suppressPersist {
+		m.mu.RUnlock()
+		return
+	}
 	st := persistedState{
 		Version: 1,
 		SavedAt: time.Now().UTC().Format(time.RFC3339Nano),
@@ -1926,11 +1978,21 @@ func (m *Manager) RestoreFromState() (int, error) {
 	if err := json.Unmarshal(raw, &st); err != nil {
 		return 0, err
 	}
+	m.mu.Lock()
+	m.suppressPersist = true
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		m.suppressPersist = false
+		m.mu.Unlock()
+	}()
+
 	restored := 0
 	for _, ps := range st.Sessions {
 		var sessID string
-		for wi, pw := range ps.Windows {
-			for bi, pb := range pw.Blocks {
+		for _, pw := range ps.Windows {
+			windowCreated := false
+			for _, pb := range pw.Blocks {
 				restoreCwd := pb.Cwd
 				if restoreCwd != "" {
 					if stInfo, err := os.Stat(restoreCwd); err != nil || !stInfo.IsDir() {
@@ -1948,17 +2010,18 @@ func (m *Manager) RestoreFromState() (int, error) {
 				if len(pb.ResumeArgv) == 0 {
 					opts.Shell = ""
 				}
-				if wi == 0 && bi == 0 {
+				if sessID == "" {
 					opts.Label = ps.Label
 					view, blk, err := m.CreateSession(opts)
 					if err == nil {
 						sessID = view.SessionID
+						windowCreated = true
 						_, _ = m.RenameBlock(sessID, blk.ID, pb.Label)
 						restored++
 					}
-				} else if sessID != "" {
+				} else {
 					opts.SessionTarget = sessID
-					if bi > 0 {
+					if windowCreated {
 						opts.SplitDir = pb.SplitDir
 						if opts.SplitDir == "" {
 							opts.SplitDir = "right"
@@ -1966,11 +2029,18 @@ func (m *Manager) RestoreFromState() (int, error) {
 						opts.Ratio = pb.Ratio
 					}
 					if _, _, err := m.RunOrSplitBlock(opts); err == nil {
+						windowCreated = true
 						restored++
 					}
 				}
 			}
 		}
+	}
+	m.mu.Lock()
+	m.suppressPersist = false
+	m.mu.Unlock()
+	if restored > 0 {
+		m.persistState()
 	}
 	return restored, nil
 }

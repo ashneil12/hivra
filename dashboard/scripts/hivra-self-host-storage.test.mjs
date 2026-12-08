@@ -91,6 +91,20 @@ test("volume access requires the exact local project, image, file backend and mo
   for (const override of [{ labels: {} }, { fileBackend: false }, { image: "latest" }, { localTenant: false }, { mountedFilePath: false }, { mounts: [{ ...valid.mounts[0], Type: "bind" }] }, { mounts: [{ ...valid.mounts[0], Name: "other" }] }]) {
     assert.throws(() => validateStorageTarget({ ...valid, ...override }, project), /identity or backend/);
   }
+  const envBased = {
+    id: valid.id,
+    image: valid.image,
+    user: "",
+    running: true,
+    labels: valid.labels,
+    mounts: valid.mounts,
+    env: ["STORAGE_BACKEND=file", "TENANT_ID=stub", "FILE_STORAGE_BACKEND_PATH=/mnt", "STORAGE_BACKEND=file"],
+  };
+  assert.equal(validateStorageTarget(envBased, project).volume, `supabase_storage_${project}`);
+  assert.throws(
+    () => validateStorageTarget({ ...envBased, env: ["STORAGE_BACKEND=s3"] }, project),
+    /identity or backend/,
+  );
 });
 
 test("a failed snapshot action restarts only its previously running storage service", async t => {

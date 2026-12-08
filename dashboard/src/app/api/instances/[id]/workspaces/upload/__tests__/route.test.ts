@@ -88,4 +88,14 @@ describe("POST /api/instances/[id]/workspaces/upload", () => {
     const body = await res.json();
     expect(body.data.uploaded).toHaveLength(2);
   });
+
+  it("returns 400 instead of 500 when request body is not multipart form-data", async () => {
+    const req = new NextRequest("http://localhost/api/instances/inst-1/workspaces/upload", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ path: "/workspace" }),
+    });
+    const res = await POST(req, { params: Promise.resolve({ id: "inst-1" }) });
+    expect(res.status).toBe(400);
+  });
 });

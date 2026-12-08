@@ -57,6 +57,7 @@ function envInt(name: string, fallback: number): number {
 
 type RetentionRow = {
   id: string;
+  user_id?: string | null;
   resource_tier: string | null;
   archived_at: string | null;
   scheduled_deletion_at: string | null;
@@ -206,7 +207,7 @@ async function handle(req: NextRequest) {
 
   const { data: dueRows, error: dueErr } = await supabaseAdmin
     .from("hermes_instances")
-    .select("id, resource_tier, archived_at, scheduled_deletion_at, entitlement_state, lifecycle_state")
+    .select("id, user_id, resource_tier, archived_at, scheduled_deletion_at, entitlement_state, lifecycle_state")
     .eq("lifecycle_state", "pending_deletion")
     .lt("scheduled_deletion_at", new Date().toISOString())
     .is("deleted_at", null)
@@ -226,6 +227,23 @@ async function handle(req: NextRequest) {
       dueCandidates.map((row, index) => ({ row, index })),
       () => purgeHost!,
       async ({ row, index }) => {
+        if ((row as { user_id?: string | null }).user_id && (await hasAnyPaidEntitlement((row as { user_id?: string | null }).user_id!))) {
+          await db
+            .from("hermes_instances")
+            .update({
+              lifecycle_state: "cold_archived",
+              scheduled_deletion_at: null,
+              last_lifecycle_transition_at: new Date().toISOString(),
+            })
+            .eq("id", row.id)
+            .eq("lifecycle_state", "pending_deletion");
+          perInstanceSlots[index] = {
+            id: row.id,
+            ok: true,
+            reason: "skipped_active_paid_entitlement",
+          };
+          return;
+        }
         let result: ColdPurgeResult;
         try {
           result = await purgeArchive(db, row.id, { hostSlug: purgeHost! });

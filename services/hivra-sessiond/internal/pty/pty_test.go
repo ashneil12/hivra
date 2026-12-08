@@ -120,3 +120,12 @@ func TestCaptureTrailingBlanksAnsiLineCountAndCharsetStrip(t *testing.T) {
 		t.Fatalf("expected charset sequences stripped cleanly, got %q", stripped)
 	}
 }
+
+func TestRingBufferTrimBeforeLines(t *testing.T) {
+	rb := NewRingBuffer(4096)
+	rb.Write([]byte("line1\nline2\nline3\n\n\n"))
+	got := rb.Capture(CaptureOptions{Format: "text", Lines: 2, Trim: true})
+	if got != "line2\nline3" {
+		t.Fatalf("expected trim-before-lines to return 'line2\\nline3', got %q", got)
+	}
+}

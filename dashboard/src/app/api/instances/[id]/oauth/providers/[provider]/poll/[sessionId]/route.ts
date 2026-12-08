@@ -42,6 +42,12 @@ export async function GET(
     if (!userId) return apiError("Unauthorized", 401);
 
     ({ id, provider, sessionId } = await params);
+    if (!/^[a-zA-Z0-9_-]{1,64}$/.test(provider)) {
+      return apiError("Invalid OAuth provider.", 400);
+    }
+    if (!/^[a-zA-Z0-9._-]{1,200}$/.test(sessionId) || sessionId === "." || sessionId === ".." || sessionId.includes("..")) {
+      return apiError("Invalid OAuth session identifier.", 400);
+    }
     if (isWebfreeBackend(await getInstanceBackend(id, userId))) {
       if (provider !== "nous") {
         return apiError("This reconnect flow currently supports Nous Portal only.", 400);

@@ -447,15 +447,26 @@ export function createDigitalOceanManagedAgentsClient(
   const baseUrl = (options.baseUrl ?? DIGITALOCEAN_API_BASE_URL).replace(/\/$/, "");
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 
-  async function request(
+  async function requestWithCleanup(
     method: string,
     path: string,
     init: { body?: string; contentType?: string; accept?: string; headers?: Record<string, string>; signal?: AbortSignal; stream?: boolean } = {},
-  ): Promise<Response> {
+  ): Promise<{ response: Response; cleanup: () => void; controller: AbortController }> {
     const controller = new AbortController();
     const timer = init.stream ? null : setTimeout(() => controller.abort(), timeoutMs);
     const abortFromCaller = () => controller.abort();
-    init.signal?.addEventListener("abort", abortFromCaller, { once: true });
+    if (init.signal?.aborted) {
+      controller.abort();
+    } else {
+      init.signal?.addEventListener("abort", abortFromCaller, { once: true });
+    }
+    let cleaned = false;
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      if (timer) clearTimeout(timer);
+      init.signal?.removeEventListener("abort", abortFromCaller);
+    };
     let response: Response;
     try {
       response = await fetchImpl(`${baseUrl}${path}`, {
@@ -471,8 +482,7 @@ export function createDigitalOceanManagedAgentsClient(
         cache: "no-store",
       });
     } catch (error) {
-      if (timer) clearTimeout(timer);
-      init.signal?.removeEventListener("abort", abortFromCaller);
+      cleanup();
       if (init.signal?.aborted) throw error;
       const timedOut = controller.signal.aborted;
       log.warn("DigitalOcean API request did not complete", {
@@ -483,10 +493,13 @@ export function createDigitalOceanManagedAgentsClient(
       });
       throw new DigitalOceanApiError(timedOut ? "timeout" : "unavailable", null, method, path.split("?")[0]);
     }
-    if (timer) clearTimeout(timer);
-    if (!init.stream) init.signal?.removeEventListener("abort", abortFromCaller);
     if (!response.ok) {
-      const providerId = await providerErrorId(response);
+      let providerId: string | undefined;
+      try {
+        providerId = (await providerErrorId(response)) ?? undefined;
+      } finally {
+        cleanup();
+      }
       const code = errorCodeForStatus(response.status);
       log.warn("DigitalOcean API request was rejected", {
         source: LOG_SOURCE,
@@ -498,19 +511,43 @@ export function createDigitalOceanManagedAgentsClient(
       });
       throw new DigitalOceanApiError(code, response.status, method, path.split("?")[0], providerId);
     }
+    if (init.stream) {
+      if (timer) clearTimeout(timer);
+    }
+    return { response, cleanup, controller };
+  }
+
+  async function request(
+    method: string,
+    path: string,
+    init: { body?: string; contentType?: string; accept?: string; headers?: Record<string, string>; signal?: AbortSignal; stream?: boolean } = {},
+  ): Promise<Response> {
+    const { response, cleanup } = await requestWithCleanup(method, path, init);
+    if (!init.stream) cleanup();
     return response;
   }
 
   async function json(method: string, path: string, init: Parameters<typeof request>[2] = {}): Promise<unknown> {
-    const response = await request(method, path, init);
-    if (response.status === 204) return null;
-    const text = await readBounded(response, RESPONSE_BODY_MAX_BYTES);
-    if (text === null) throw new DigitalOceanApiError("response_invalid", response.status, method, path.split("?")[0]);
-    if (!text.trim()) return null;
+    const { response, cleanup, controller } = await requestWithCleanup(method, path, init);
     try {
-      return JSON.parse(text) as unknown;
-    } catch {
-      throw new DigitalOceanApiError("response_invalid", response.status, method, path.split("?")[0]);
+      if (response.status === 204) return null;
+      let text: string | null;
+      try {
+        text = await readBounded(response, RESPONSE_BODY_MAX_BYTES);
+      } catch (error) {
+        if (init.signal?.aborted) throw error;
+        const timedOut = controller.signal.aborted;
+        throw new DigitalOceanApiError(timedOut ? "timeout" : "unavailable", response.status, method, path.split("?")[0]);
+      }
+      if (text === null) throw new DigitalOceanApiError("response_invalid", response.status, method, path.split("?")[0]);
+      if (!text.trim()) return null;
+      try {
+        return JSON.parse(text) as unknown;
+      } catch {
+        throw new DigitalOceanApiError("response_invalid", response.status, method, path.split("?")[0]);
+      }
+    } finally {
+      cleanup();
     }
   }
 

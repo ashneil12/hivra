@@ -120,7 +120,11 @@ export interface PendingInput {
  * answer is returned, so the agent carries on without asking again.
  */
 export async function recordPending(computer: InboxComputer, input: PendingInput, now = new Date()): Promise<{ choice: ApprovalChoice } | null> {
-  const ttl = Math.min(Math.max(Math.floor(input.ttlSeconds ?? 300), 30), MAX_TTL_SECONDS);
+  const rawTtl =
+    typeof input.ttlSeconds === "number" && Number.isFinite(input.ttlSeconds)
+      ? Math.floor(input.ttlSeconds)
+      : 300;
+  const ttl = Math.min(Math.max(rawTtl, 30), MAX_TTL_SECONDS);
   const kind = input.kind;
   let choices = kind === "approval" ? cleanChoices(input.choices ?? []) : [];
   const sessionId = input.sessionId?.trim() || null;
@@ -155,7 +159,7 @@ export async function recordPending(computer: InboxComputer, input: PendingInput
       .limit(1);
     if (!error && Array.isArray(data) && data.length > 0) auto = { choice: "session" };
   }
-  const { error } = await db()
+  const upsertQuery = db()
     .from("agent_inbox_prompts")
     .upsert({
       agent_id: computer.id,
@@ -172,7 +176,12 @@ export async function recordPending(computer: InboxComputer, input: PendingInput
       expires_at: new Date(now.getTime() + ttl * 1000).toISOString(),
       ...(auto ? { answer_choice: auto.choice, answered_at: now.toISOString(), resolved_at: now.toISOString(), resolved_outcome: outcome } : {}),
     }, { onConflict: "agent_id,prompt_id", ignoreDuplicates: true });
+  const { data: insertedRows, error } =
+    typeof upsertQuery.select === "function" ? await upsertQuery.select("prompt_id") : await upsertQuery;
   if (error) throw new Error(`could not record a prompt: ${error.message}`);
+  if (Array.isArray(insertedRows) && insertedRows.length === 0) {
+    return null;
+  }
   return auto;
 }
 

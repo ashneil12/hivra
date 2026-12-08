@@ -11,6 +11,8 @@ import { AgentNetworkError } from "@/lib/agent-network/store";
 import { apiError, apiSuccess, handleApiError } from "@/lib/api-response";
 import { supabaseAdmin } from "@/lib/supabase";
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export async function POST(
   req: NextRequest,
   context: { params: Promise<{ pageId: string }> }
@@ -22,6 +24,7 @@ export async function POST(
     if (!supabaseAdmin) return apiError("Database not configured", 503);
 
     const { pageId } = await context.params;
+    if (!UUID_RE.test(pageId)) return apiError("Invalid page identifier", 400);
     let body: unknown;
     try {
       body = await req.json();

@@ -58,7 +58,8 @@ const JOB_ID_SCHEMA = z
   .trim()
   .min(1)
   .max(200)
-  .regex(/^[a-zA-Z0-9_.:-]+$/, "Invalid job id");
+  .regex(/^[a-zA-Z0-9_.:-]+$/, "Invalid job id")
+  .refine((v) => v !== "." && v !== ".." && !v.includes(".."), "Invalid job id");
 
 const WRITE_ACTION_SCHEMA = z.enum(["pause", "resume", "trigger"]);
 

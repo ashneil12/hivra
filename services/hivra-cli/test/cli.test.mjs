@@ -4790,3 +4790,105 @@ test("Wave 1B regressions: symlink escapes, egress proxy HTTP port & IPv6 SSRF, 
   }
 });
 
+
+
+test("Bug hunt regressions: browser URL scheme, --lan false, TOML commented headers, ..env paths, NAS/model clamps, fleet action, and daemon claim cleanup", async () => {
+  const { HubClient, tryOpenBrowserUrl } = await import("../src/hub-client.mjs");
+  const { uninstallHivraForAgents } = await import("../src/agent-installer.mjs");
+  const { callHubTool } = await import("../src/mcp-server.mjs");
+  const { assertWithinWorkspace } = await import("../src/sandbox-network.mjs");
+  assert.equal(tryOpenBrowserUrl("file:///etc/passwd"), false);
+  assert.equal(tryOpenBrowserUrl("javascript:alert(1)"), false);
+
+  const parsedLan = parseFlags(["host", "enable", "--lan", "false", "--lid-closed", "false"]);
+  assert.equal(parsedLan.flags.lan, "false");
+  assert.equal(parsedLan.flags["lid-closed"], "false");
+  assert.deepEqual(parsedLan.positionals, ["host", "enable"]);
+
+  // assertWithinWorkspace allows valid filenames starting with ".." inside workspace
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), "hivra-cli-bughunt-"));
+  try {
+    const allowedDotDot = assertWithinWorkspace(tmpDir, "..env");
+    assert.ok(allowedDotDot.endsWith(path.sep + "..env"));
+    assert.throws(() => assertWithinWorkspace(tmpDir, "../escape"));
+
+    // Codex TOML installer preserves subsequent section with inline comment
+    const codexDir = path.join(tmpDir, ".codex");
+    mkdirSync(codexDir, { recursive: true });
+    const codexToml = path.join(codexDir, "config.toml");
+    writeFileSync(
+      codexToml,
+      "[mcp_servers.hivra]\ncommand = \"old\"\nargs = []\n\n[mcp_servers.github] # GitHub MCP\ncommand = \"gh\"\n",
+      "utf8",
+    );
+    installHivraForAgents({ agents: ["codex"], homeDir: tmpDir });
+    const afterToml = readFileSync(codexToml, "utf8");
+    assert.ok(afterToml.includes("[mcp_servers.github] # GitHub MCP"), "must preserve commented TOML section");
+    assert.ok(afterToml.includes('command = "gh"'), "must preserve commented TOML section body");
+
+    // uninstallHivraForAgents survives corrupt JSON without throwing
+    const cursorDir = path.join(tmpDir, ".cursor");
+    mkdirSync(cursorDir, { recursive: true });
+    writeFileSync(path.join(cursorDir, "mcp.json"), "{ // jsonc comment\n", "utf8");
+    const uninst = uninstallHivraForAgents({ agents: ["cursor", "codex"], homeDir: tmpDir });
+    assert.equal(uninst.ok, false);
+    assert.ok(uninst.errors.length >= 1);
+    assert.ok(uninst.removed.some((r) => r.id === "codex"));
+
+    // parseDfNetworkShares clamps negative availGb and long paths
+    const { parseDfNetworkShares } = await import("../src/nas-storage.mjs");
+    const longPath = "/" + "a".repeat(300);
+    const shares = parseDfNetworkShares(`//nas/share 1048576 1048576 -512000 101% ${longPath}\n`);
+    assert.equal(shares.length, 1);
+    assert.equal(shares[0].availGb, 0);
+    assert.ok(shares[0].mountPoint.length <= 256);
+
+    // probeLocalLlmRuntimes trims and clamps >120 char model names
+    const { probeLocalLlmRuntimes } = await import("../src/local-runtimes.mjs");
+    const longModel = "   " + "m".repeat(160) + "   ";
+    const runtimes = await probeLocalLlmRuntimes({
+      fetchImpl: async (url) => {
+        if (String(url).includes("11434")) {
+          return { ok: true, json: async () => ({ models: [{ name: longModel }] }) };
+        }
+        throw new Error("offline");
+      },
+    });
+    assert.equal(runtimes.length, 1);
+    assert.equal(runtimes[0].models[0].length, 120);
+
+    // pairLanHost rejects out-of-range octets & port before minting claim token
+    let claimCalled = false;
+    const client = new HubClient({
+      cliDir: tmpDir,
+      fetchImpl: async () => {
+        claimCalled = true;
+        return { ok: true, json: async () => ({}) };
+      },
+    });
+    await assert.rejects(() => client.pairLanHost({ address: "10.999.0.1", port: 41235, pairingCode: "ABCD" }));
+    await assert.rejects(() => client.pairLanHost({ address: "127.0.0.1", port: 99999, pairingCode: "ABCD" }));
+    assert.equal(claimCalled, false);
+
+    // Unknown action in hivra_dispatch_fleet_task returns error instead of dispatching
+    const fleetErr = await callHubTool("hivra_dispatch_fleet_task", { action: "bogus_action" }, { cliDir: tmpDir });
+    assert.equal(fleetErr.isError, true);
+
+    // startHostDaemon cleans up sockets when initial claim fails
+    await assert.rejects(
+      () =>
+        startHostDaemon({
+          cliDir: tmpDir,
+          daemonPort: 0,
+          discoveryPort: 0,
+          applyPower: false,
+          hubUrl: "https://hivra.cloud",
+          claimToken: "bad-token",
+          fetchImpl: async () => ({ ok: false, status: 401, json: async () => ({ error: "bad token" }) }),
+        }),
+      /bad token/i,
+    );
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

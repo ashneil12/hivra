@@ -296,19 +296,20 @@ func runTerm(cli *cliClient, args []string) int {
 		shellOpt := fs.String("shell", "", "Shell")
 		keepOpen := fs.Bool("keep-open", false, "Keep open after exit")
 		asJSON := fs.Bool("json", false, "JSON output")
-		if err := fs.Parse(rest); err != nil {
+		flagPart := rest
+		var cmdArgs []string
+		for i, a := range rest {
+			if a == "--" {
+				flagPart = rest[:i]
+				cmdArgs = rest[i+1:]
+				break
+			}
+		}
+		if err := fs.Parse(flagPart); err != nil {
 			return exitBadArgs
 		}
 		pos := fs.Args()
 		label := ""
-		var cmdArgs []string
-		for i, a := range pos {
-			if a == "--" {
-				cmdArgs = pos[i+1:]
-				pos = pos[:i]
-				break
-			}
-		}
 		if len(pos) > 0 {
 			label = pos[0]
 		}
@@ -592,9 +593,44 @@ func runTerm(cli *cliClient, args []string) int {
 		printJSON(res)
 		return exitOK
 
+	case "resize":
+		fs := flag.NewFlagSet("term resize", flag.ContinueOnError)
+		sess := fs.String("s", "", "Session target")
+		blk := fs.String("b", "", "Block target")
+		rows := fs.Int("rows", 0, "Terminal rows (1..500)")
+		cols := fs.Int("cols", 0, "Terminal columns (1..500)")
+		ratio := fs.Int("ratio", 0, "Split ratio (10..90)")
+		if err := fs.Parse(rest); err != nil {
+			return exitBadArgs
+		}
+		params := map[string]any{}
+		if *sess != "" {
+			params["session_id"] = *sess
+		}
+		if *blk != "" {
+			params["block_id"] = *blk
+		}
+		if *rows > 0 {
+			params["rows"] = *rows
+		}
+		if *cols > 0 {
+			params["cols"] = *cols
+		}
+		if *ratio > 0 {
+			params["ratio"] = *ratio
+		}
+		res, code, err := cli.call("block.resize", params)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Error:", err)
+			return code
+		}
+		printJSON(res)
+		return exitOK
+
 	case "events":
 		fs := flag.NewFlagSet("term events", flag.ContinueOnError)
 		sess := fs.String("s", "", "Session filter")
+		_ = fs.Bool("json", true, "Emit NDJSON event stream")
 		if err := fs.Parse(rest); err != nil {
 			return exitBadArgs
 		}
@@ -691,6 +727,9 @@ func runAttach(cli *cliClient, args []string) int {
 	sc := bufio.NewScanner(resp.Body)
 	sc.Buffer(make([]byte, 64*1024), 96*1024*1024)
 	if !sc.Scan() {
+		if serr := sc.Err(); serr != nil {
+			fmt.Fprintln(os.Stderr, "Attach stream error:", serr)
+		}
 		return exitErr
 	}
 	var hello struct {
@@ -719,15 +758,19 @@ func runAttach(cli *cliClient, args []string) int {
 		return exitOK
 	}
 
-	winchCh := make(chan os.Signal, 2)
-	signal.Notify(winchCh, syscall.SIGWINCH)
-	defer signal.Stop(winchCh)
+	sigCh := make(chan os.Signal, 4)
+	signal.Notify(sigCh, syscall.SIGWINCH, syscall.SIGTERM, syscall.SIGHUP)
+	defer signal.Stop(sigCh)
 	go func() {
 		for {
 			select {
 			case <-attachCtx.Done():
 				return
-			case <-winchCh:
+			case sig := <-sigCh:
+				if sig == syscall.SIGTERM || sig == syscall.SIGHUP {
+					cancelAttach()
+					return
+				}
 				if rows, cols, err := pty.GetWinsize(os.Stdin); err == nil && rows > 0 && cols > 0 {
 					_, _, _ = cli.call("block.resize", map[string]any{"block_id": hello.BlockID, "rows": int(rows), "cols": int(cols)})
 				}
@@ -737,19 +780,26 @@ func runAttach(cli *cliClient, args []string) int {
 
 	// Forward stdin to block.write (Ctrl+] detaches immediately by cancelling attachCtx)
 	go func() {
-		defer cancelAttach()
 		buf := make([]byte, 4096)
 		for {
 			n, rerr := os.Stdin.Read(buf)
 			if n > 0 {
 				if bytes.IndexByte(buf[:n], 0x1d) >= 0 {
+					cancelAttach()
 					return
 				}
-				if _, _, werr := cli.call("block.write", map[string]any{"block_id": hello.BlockID, "data": string(buf[:n])}); werr != nil {
+				if _, _, werr := cli.call("block.write", map[string]any{
+					"block_id":    hello.BlockID,
+					"data_base64": base64.StdEncoding.EncodeToString(buf[:n]),
+				}); werr != nil {
+					cancelAttach()
 					return
 				}
 			}
 			if rerr != nil {
+				if !errors.Is(rerr, io.EOF) {
+					cancelAttach()
+				}
 				return
 			}
 		}
@@ -1275,7 +1325,13 @@ func runHook(args []string) int {
 		if *cwd == "" {
 			*cwd, _ = os.Getwd()
 		}
-		fmt.Print(osc.FormatOSC7577(token, *pid, time.Now().Unix(), fs.Args(), *cwd))
+		seq := osc.FormatOSC7577(token, *pid, time.Now().Unix(), fs.Args(), *cwd)
+		if tty, err := os.OpenFile("/dev/tty", os.O_WRONLY, 0); err == nil {
+			_, _ = tty.WriteString(seq)
+			_ = tty.Close()
+		} else {
+			fmt.Print(seq)
+		}
 		return exitOK
 	}
 	return exitBadArgs

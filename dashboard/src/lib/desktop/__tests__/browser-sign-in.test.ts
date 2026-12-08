@@ -65,4 +65,19 @@ describe("desktop browser sign-in", () => {
   it("builds the hivra:// callback", () => {
     expect(desktopCallbackUrl("abc", "state_value_123456")).toBe("hivra://auth/callback?code=abc&state=state_value_123456");
   });
+
+  it("rejects replayed handoff codes on second redemption", () => {
+    const verifier = "a".repeat(64);
+    const secret = "test-clerk-secret-key-for-replay-check";
+    const code = createHandoffCode({
+      userId: "user_replay_1",
+      challenge: challengeFor(verifier),
+      secret,
+      nowMs: 1_700_000_000_000,
+    });
+    const first = redeemHandoffCode({ code, verifier, secret, nowMs: 1_700_000_005_000 });
+    expect(first).toEqual({ ok: true, userId: "user_replay_1" });
+    const second = redeemHandoffCode({ code, verifier, secret, nowMs: 1_700_000_006_000 });
+    expect(second).toEqual({ ok: false, reason: "replayed" });
+  });
 });

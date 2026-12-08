@@ -25,7 +25,13 @@ export async function POST(
       return apiError('Invalid instance ID format', 400);
     }
 
-    const parsed = GoogleWorkspaceSetupSchema.safeParse(await request.json());
+    let rawBody: unknown;
+    try {
+      rawBody = await request.json();
+    } catch {
+      return apiError('Invalid JSON request body.', 400);
+    }
+    const parsed = GoogleWorkspaceSetupSchema.safeParse(rawBody);
     if (!parsed.success) {
       return apiError('Missing credentials JSON string.', 400);
     }
@@ -45,7 +51,7 @@ export async function POST(
     
     // We increase timeout because setup might install dependencies if it's the first time
     const result = await sshExec(hostIp, execCommand, { timeoutMs: 60000, proxmoxHostConfig: access.proxmoxHostConfig ?? null });
-    const output = (result.stdout || '') + '\\n' + (result.stderr || '');
+    const output = (result.stdout || '') + '\n' + (result.stderr || '');
 
     if (!result.ok && output.includes('No such container')) {
       return apiError('Agent container is not running. Please start your instance first.', 503);

@@ -92,9 +92,18 @@ export class FlowRunner {
         stepLog.debug({ step_id: rawStep.id, when: rawStep.when }, "step skipped");
         continue;
       }
+      const mergedEnv: NodeJS.ProcessEnv = {};
+      for (const [k, v] of Object.entries(this.config)) {
+        if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") {
+          mergedEnv[k] = String(v);
+        }
+      }
+      for (const [k, v] of Object.entries(process.env)) {
+        if (v !== undefined) mergedEnv[k] = v;
+      }
       const step: FlowStep = {
         ...rawStep,
-        args: interpolate(rawStep.args ?? {}, process.env, flowArgs, state) as Record<string, unknown>,
+        args: interpolate(rawStep.args ?? {}, mergedEnv, flowArgs, state) as Record<string, unknown>,
       };
       stepLog.debug({ step_id: step.id, type: step.type }, "step");
 
@@ -163,10 +172,11 @@ export class FlowRunner {
       }
       case "check_url": {
         const current = page.url();
-        const matched = String(current).includes(String(a.contains));
+        const needle = typeof a.contains === "string" ? a.contains : String(a.contains ?? "");
+        const matched = needle.length > 0 && String(current).includes(needle);
         if (matched && step.on_match === "return_ok") return { terminate: true };
         if (!matched && a.required === true) {
-          throw new Error(`check_url required mismatch: current=${current} contains=${String(a.contains)}`);
+          throw new Error(`check_url required mismatch: current=${current} contains=${needle}`);
         }
         return;
       }

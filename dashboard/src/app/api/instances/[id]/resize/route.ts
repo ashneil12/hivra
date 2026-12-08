@@ -16,8 +16,8 @@ import {
 } from "@/lib/services/proxmox-instance-service";
 import { priorityToCpuUnits } from "@/lib/proxmox/cpu-priority";
 import { priorityForResourceTier } from "@/lib/subscription/agent-slots";
-import { isVeniceBoostEligible } from "@/lib/billing/venice-compute-boost";
 import { resolveEffectiveSubscription } from "@/lib/billing/instance-entitlement";
+import { isVeniceBoostEligible } from "@/lib/billing/venice-compute-boost";
 import { getPlan } from "@/lib/subscription/plans";
 import { proxmoxPlacementRpcPolicy } from "@/lib/proxmox/placement-policy";
 
@@ -294,7 +294,15 @@ export async function PATCH(
   }
 
   if (result !== null && !result.ok) {
-    return apiError(`Resize failed: ${result.error || result.stderr || "unknown"}`, 500);
+    log.error("instance resize host script failed", new Error(String(result.error || result.stderr || "unknown")), {
+      source: "instances",
+      route: "/api/instances/[id]/resize",
+      method: "PATCH",
+      instanceId: id,
+      userId,
+      failureType: "instance_resize_failed",
+    });
+    return apiError("Failed to apply VM resize on host.", 500);
   }
 
   return apiSuccess({
@@ -333,7 +341,7 @@ export async function POST(
   if (error || !instance) return apiError("Instance not found", 404);
 
   const holderSeats = instance.seat_funding === "holder";
-  let newTier = (instance.resource_tier || "credit_base") as TierKey;
+  let newTier: TierKey = "credit_base";
   if (holderSeats) {
     const { data, error } = await supabaseAdmin.rpc("holder_admission_state", { p_user_id: userId });
     if (error) return apiError("Could not verify the token-holder reservation.", 503);
@@ -341,6 +349,18 @@ export async function POST(
       return apiError("An active holder reservation is required to reapply these caps.", 409);
     }
     newTier = data.tier === "power" ? "fleet" : "operator";
+  } else {
+    let effectiveSub: Awaited<ReturnType<typeof resolveEffectiveSubscription>>;
+    try {
+      effectiveSub = await resolveEffectiveSubscription(userId, { throwOnQueryError: true });
+    } catch {
+      return apiError("Could not verify your current subscription tier.", 503);
+    }
+    const plan = effectiveSub?.plan;
+    newTier =
+      plan === "command" || plan === "fleet" || plan === "operator"
+        ? plan
+        : "credit_base";
   }
   const outcome = await applyTierChange({
     userId,

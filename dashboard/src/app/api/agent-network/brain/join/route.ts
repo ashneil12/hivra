@@ -75,16 +75,12 @@ export async function POST(req: NextRequest) {
       return jsonNoStore({ error: "Principal is not pending join" }, 409);
     }
 
+    // Validate key format and signature proof BEFORE consuming the single-use join nonce
+    // so an attacker or malformed client cannot permanently burn a pending agent's nonce.
     if (!isAgentPublicKey(publicKey)) {
       return jsonNoStore({ error: "The key must be a raw Ed25519 public key" }, 422);
     }
-    const proof = verifyAgentKeyProof({
-      orgId,
-      principalId,
-      publicKey,
-      nonce,
-      signature,
-    });
+    const proof = verifyAgentKeyProof({ orgId, principalId, publicKey, nonce, signature });
     if (!proof.ok) {
       return jsonNoStore({ error: `Key proof of possession failed (${proof.reason})` }, 422);
     }
@@ -117,11 +113,14 @@ export async function POST(req: NextRequest) {
       actorUserId,
     });
 
-    const { data: org } = await supabaseAdmin
+    const { data: org, error: orgError } = await supabaseAdmin
       .from("hivra_orgs")
       .select("id, kind")
       .eq("id", orgId)
       .maybeSingle();
+    if (orgError) {
+      return jsonNoStore({ error: "Failed to load organization" }, 500);
+    }
 
     if (org?.kind === "personal") {
       const brainConfig = await getOrgBrainConfig(supabaseAdmin, orgId);

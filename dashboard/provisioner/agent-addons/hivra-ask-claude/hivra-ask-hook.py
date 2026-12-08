@@ -94,11 +94,22 @@ def post(url: str, token: str, payload: dict):
         headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}",
                  "User-Agent": "hivra-ask-claude/1.0"},
     )
+    class _NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            raise urllib.error.HTTPError(req.full_url, code, msg, headers, fp)
+
+    opener = urllib.request.build_opener(_NoRedirect())
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT_S) as response:
+        with opener.open(request, timeout=TIMEOUT_S) as response:
             if 200 <= response.status < 300:
                 body = json.loads(response.read(65536) or b"{}")
                 return body.get("data", body) if isinstance(body, dict) else None
+    except urllib.error.HTTPError as exc:
+        try:
+            exc.close()
+        except Exception:
+            pass
+        return None
     except (urllib.error.URLError, OSError, ValueError):
         return None
     return None
@@ -115,6 +126,8 @@ def main() -> None:
         event = json.loads(sys.stdin.read(1_000_000) or "{}")
     except ValueError:
         sys.exit(0)
+    if not isinstance(event, dict):
+        sys.exit(0)
     if read_small(MODE_FILE, 16) != "on":
         sys.exit(0)
     if event.get("permission_mode") != "bypassPermissions":
@@ -128,7 +141,8 @@ def main() -> None:
         decide("deny", "Hivra could not reach the owner to ask, so this was not allowed. "
                        "Ask the owner to try again or turn off Ask me first.")
     url = origin + ENDPOINT_PATH
-    summary, command = describe(tool, event.get("tool_input") or {})
+    tool_input = event.get("tool_input")
+    summary, command = describe(tool, tool_input if isinstance(tool_input, dict) else {})
     command = redact(command)
     complete = len(command) <= COMMAND_MAX
     prompt_id = re.sub(r"[^A-Za-z0-9_.:-]", "", str(event.get("tool_use_id") or ""))[:120] or f"cc-{int(time.time() * 1000)}"
@@ -141,7 +155,7 @@ def main() -> None:
     if sent is None:
         decide("deny", "Hivra could not reach the owner to ask, so this was not allowed.")
     auto = sent.get("answer") if isinstance(sent, dict) else None
-    if isinstance(auto, dict) and auto.get("choice") in ("once", "session"):
+    if isinstance(auto, dict) and auto.get("choice") in ("once", "session") and complete:
         decide("allow", "The owner already allowed this for this chat in Hivra.")
 
     deadline = time.monotonic() + WAIT_S

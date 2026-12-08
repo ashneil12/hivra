@@ -63,10 +63,11 @@ export async function GET(
         agentProvider = cfg?.memory?.provider ?? null;
         agentReachable = true;
       } else {
+        await response.text().catch(() => undefined);
         agentError = `Agent /api/config returned HTTP ${response.status}`;
       }
-    } catch (err) {
-      agentError = err instanceof Error ? err.message : "Agent unreachable";
+    } catch {
+      agentError = "Agent unreachable";
     }
   } else {
     agentError = "Agent has not been deployed yet";
@@ -187,6 +188,7 @@ async function probeOpenVikingEndpoint(endpoint: string, context: {
       redirect: "manual",
     });
     const latencyMs = Date.now() - startedAt;
+    await res.body?.cancel?.().catch(() => undefined);
     if (res.ok) return { ok: true, latencyMs };
     return { ok: false, error: `HTTP ${res.status}`, latencyMs };
   } catch (err) {

@@ -178,11 +178,17 @@ def multimodal_get_settings_tool() -> str:
     for modality, meta in _MODALITY_MAP.items():
         section_name = meta["section"]
         section = cfg.get(section_name) if isinstance(cfg.get(section_name), dict) else {}
+        active_provider = section.get("provider")
+        provider_sub = (
+            section.get(active_provider)
+            if isinstance(active_provider, str) and isinstance(section.get(active_provider), dict)
+            else {}
+        )
         modality_block: Dict[str, Any] = {
             "description": meta["description"],
             "section": section_name,
-            "active_provider": section.get("provider"),
-            "active_model": section.get("model"),
+            "active_provider": active_provider,
+            "active_model": section.get("model") or provider_sub.get("model"),
             "available_providers": _modality_providers(modality),
         }
         # For modalities with sub-keys (e.g. tts.voice, video_gen.duration),
@@ -245,12 +251,22 @@ def multimodal_set_model_tool(
 
     if isinstance(provider, str) and provider.strip():
         section["provider"] = provider.strip()
+    target_provider = section.get("provider") if isinstance(section.get("provider"), str) and section.get("provider").strip() else None
     if isinstance(model, str) and model.strip():
-        section["model"] = model.strip()
+        clean_model = model.strip()
+        section["model"] = clean_model
+        if target_provider:
+            sub = section.get(target_provider)
+            if not isinstance(sub, dict):
+                sub = {}
+                section[target_provider] = sub
+            sub["model"] = clean_model
     if isinstance(extra, dict):
         for k, v in extra.items():
             if isinstance(k, str) and k.strip():
                 section[k] = v
+                if target_provider and isinstance(section.get(target_provider), dict):
+                    section[target_provider][k] = v
 
     cfg[section_name] = section
     err = _save_config_safe(cfg)

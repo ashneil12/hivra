@@ -15,7 +15,7 @@ import { supabaseAdmin } from "@/lib/supabase";
 
 export const dynamic = "force-dynamic";
 
-const SAFE_INSTANCE_ID = /^[0-9a-f-]{36}$/i;
+const SAFE_INSTANCE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // restic short_id is 8 hex chars; accept up to a full 64-char id.
 const SAFE_SNAPSHOT_ID = /^[0-9a-f]{8,64}$/i;
 const LOG_SOURCE = "instance-granular-backups";
@@ -154,7 +154,8 @@ export async function POST(
     if (!enforceRateLimit(`backups_post_${userId}`, { limit: 5, windowMs: 300_000 }).success) return apiError("Too Many Requests", 429);
     const { id } = await params;
     if (!SAFE_INSTANCE_ID.test(id)) return apiError("Invalid instance ID", 400);
-    const body = await req.json().catch(() => ({}));
+    const rawBody = await req.json().catch(() => ({}));
+    const body = (rawBody && typeof rawBody === "object" && !Array.isArray(rawBody) ? rawBody : {}) as Record<string, unknown>;
     const backupId = String(body.backupId ?? "").trim();
     const confirm = String(body.confirm ?? "").trim();
     if (!SAFE_SNAPSHOT_ID.test(backupId)) return apiError("Invalid backup ID", 400);

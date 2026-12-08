@@ -162,7 +162,7 @@ function readTranscriptDelta(transcriptPath, fromLineOffset = 0) {
       }
     }
 
-    const extracted = normalizeWhitespace(extractTextFromMessageContent(content));
+    const extracted = normalizeWhitespace(scrubSecretsFromText(extractTextFromMessageContent(content)));
     if (!extracted) continue;
 
     if (role === "user" || role === "human") {
@@ -309,7 +309,7 @@ export async function runCaptureHook({
       userParts = payload["input-messages"]
         .filter((m) => typeof m === "string" && m.trim())
         .slice(-2)
-        .map((m) => normalizeWhitespace(m).slice(0, 400));
+        .map((m) => normalizeWhitespace(scrubSecretsFromText(m)).slice(0, 400));
     }
 
     const directAssistant =
@@ -319,8 +319,14 @@ export async function runCaptureHook({
           ? payload["last-assistant-message"]
           : "";
     if (assistantParts.length === 0 && directAssistant.trim()) {
-      assistantParts = [normalizeWhitespace(directAssistant).slice(0, 900)];
+      assistantParts = [normalizeWhitespace(scrubSecretsFromText(directAssistant)).slice(0, 900)];
     }
+
+    const allParts = [...userParts, ...assistantParts].filter(Boolean);
+    const allTrivial =
+      tools.length === 0 &&
+      allParts.length > 0 &&
+      allParts.every((part) => TRIVIAL_NOISE_RE.test(part.trim()));
 
     const sections = [];
     if (repoName) sections.push(`[repo:${repoName}]`);
@@ -332,7 +338,7 @@ export async function runCaptureHook({
     const scrubbed = scrubSecretsFromText(rawDigest).slice(0, MAX_CONTENT_CHARS);
 
     const substantiveText = scrubbed.replace(/^\[repo:[^\]]+\]\s*/i, "").trim();
-    if (substantiveText.length < 24 || TRIVIAL_NOISE_RE.test(substantiveText)) {
+    if (allTrivial || substantiveText.length < 24 || TRIVIAL_NOISE_RE.test(substantiveText)) {
       return { ok: true, captured: false, reason: "noise" };
     }
 
@@ -449,7 +455,12 @@ function installClaudeHooks(homeDir, linkBinPath, op) {
       );
     });
     if (op === "install") {
-      const quotedBin = /\s/.test(linkBinPath) ? `"${linkBinPath.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"` : linkBinPath;
+      if (/[\0\r\n]/.test(String(linkBinPath))) {
+        throw new Error("Hook binary path contains invalid control characters.");
+      }
+      const quotedBin = /^[A-Za-z0-9._/@:-]+$/.test(linkBinPath)
+        ? linkBinPath
+        : `'${String(linkBinPath).replace(/'/g, "'\\''")}'`;
       filtered.push({
         matcher: "",
         hooks: [

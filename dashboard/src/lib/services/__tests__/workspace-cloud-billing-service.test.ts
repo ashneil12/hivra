@@ -193,5 +193,57 @@ describe("workspace-cloud-billing-service", () => {
       expect(upsertPool).not.toHaveBeenCalled();
       expect(instanceUpdate).not.toHaveBeenCalled();
     });
+
+    it("ignores superseded canceled subscription updates and zeroes quotas on active cancellation", async () => {
+      const { upsertPool } = await import("@/lib/pools/pool-service");
+      const upsert = jest.fn().mockResolvedValue({ error: null });
+      const maybeSingle = jest.fn().mockResolvedValue({
+        data: { stripe_subscription_id: "sub_newer", status: "active" },
+        error: null,
+      });
+      const select = jest.fn().mockReturnValue({ eq: jest.fn().mockReturnValue({ maybeSingle }) });
+
+      (supabaseAdmin!.from as jest.Mock).mockImplementation((table: string) => {
+        if (table === "workspace_cloud_subscriptions") return { select, upsert };
+        return { update: jest.fn() };
+      });
+
+      await handleWorkspaceCloudSubscriptionChange(
+        makeSubscription({ id: "sub_old", status: "unpaid" })
+      );
+      expect(upsert).not.toHaveBeenCalled();
+      expect(upsertPool).not.toHaveBeenCalled();
+
+      maybeSingle.mockResolvedValueOnce({
+        data: { stripe_subscription_id: "sub_123", status: "active" },
+        error: null,
+      });
+      const instanceChain: Record<string, unknown> = {
+        eq: jest.fn(() => instanceChain),
+        is: jest.fn(() => instanceChain),
+        not: jest.fn(() => instanceChain),
+        then: (resolve: (v: unknown) => void) => resolve({ error: null }),
+      };
+      const instanceUpdate = jest.fn().mockReturnValue(instanceChain);
+      (supabaseAdmin!.from as jest.Mock).mockImplementation((table: string) => {
+        if (table === "workspace_cloud_subscriptions") return { select, upsert };
+        if (table === "hermes_instances") return { update: instanceUpdate };
+        return {};
+      });
+
+      await handleWorkspaceCloudSubscriptionChange(
+        makeSubscription({ id: "sub_123", status: "unpaid" })
+      );
+      expect(upsert.mock.calls[0][0]).toMatchObject({
+        status: "canceled",
+        instance_limit: 0,
+        total_cpu_budget: 0,
+        total_ram_budget: 0,
+      });
+      expect(upsertPool).toHaveBeenCalledWith(
+        expect.objectContaining({ cpuBudget: 0, ramBudgetMb: 0, agentSlots: 0, status: "canceled" })
+      );
+      expect(instanceUpdate).toHaveBeenCalled();
+    });
   });
 });

@@ -133,10 +133,13 @@ def _post(path: str, body: Dict[str, Any], timeout: int = _DEFAULT_TIMEOUT) -> A
         raise RuntimeError(f"sidecar returned non-JSON ({resp.status_code})")
 
     if resp.status_code >= 200 and resp.status_code < 300:
+        if not isinstance(data, dict):
+            raise RuntimeError(f"sidecar returned non-object JSON ({resp.status_code})")
         return data
 
-    err = (data or {}).get("error") or "INTERNAL"
-    msg = (data or {}).get("message") or f"HTTP {resp.status_code}"
+    data_dict = data if isinstance(data, dict) else {}
+    err = data_dict.get("error") or "INTERNAL"
+    msg = data_dict.get("message") or f"HTTP {resp.status_code}"
     raise RuntimeError(f"{err}:{msg}")
 
 
@@ -217,7 +220,8 @@ SESSION_START_SCHEMA = {
 
 def _handle_session_start(args: Dict[str, Any], **_) -> str:
     global _active_session_id
-    identity = (args.get("identity") or _identity()).strip()
+    raw_identity = args.get("identity")
+    identity = (raw_identity if isinstance(raw_identity, str) and raw_identity.strip() else _identity()).strip()
     body = {"identity": identity}
     try:
         data = _post("/session/start", body, timeout=15)
@@ -279,7 +283,8 @@ GOTO_SCHEMA = {
 
 
 def _handle_goto(args: Dict[str, Any], **_) -> str:
-    url = args.get("url", "").strip()
+    raw_url = args.get("url")
+    url = raw_url.strip() if isinstance(raw_url, str) else ""
     if not url:
         return tool_error("url is required")
     try:

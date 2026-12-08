@@ -351,4 +351,20 @@ describe("Shared Memory Wave 4 Account API Routes", () => {
       expect(mockGetBrainMorningBrief).not.toHaveBeenCalled();
     });
   });
+
+  it("rejects imports exceeding MAX_IMPORT_PAGES with 413", async () => {
+    setupOptedInOrg();
+    const manyItems = Array.from({ length: 105 }, (_, i) => ({
+      title: `Note ${i}`,
+      content: `Memory item number ${i} with unique content.`,
+    }));
+    const res = await importPOST(
+      makeReq("https://canary.hivra.cloud/api/account/shared-memory/import", "POST", {
+        provider: "chatgpt",
+        rawText: JSON.stringify(manyItems),
+      }),
+    );
+    expect(res.status).toBe(413);
+    expect(mockPutBrainPage).not.toHaveBeenCalled();
+  });
 });

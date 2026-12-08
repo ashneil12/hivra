@@ -442,7 +442,7 @@ function escapeTomlString(value) {
   return String(value).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
 }
 
-function formatCodexTomlBlock(serverEntry) {
+export function formatCodexTomlBlock(serverEntry) {
   const argsList = serverEntry.args.map((a) => `"${escapeTomlString(a)}"`).join(", ");
   return [
     "[mcp_servers.hivra]",

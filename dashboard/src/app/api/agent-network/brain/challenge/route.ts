@@ -84,11 +84,8 @@ export async function POST(req: NextRequest) {
     if (error) {
       return jsonNoStore({ error: "Failed to verify principal" }, 500);
     }
-    if (!principal) {
-      return jsonNoStore({ error: "Principal not found" }, 404);
-    }
-    if (principal.state !== "joined") {
-      return jsonNoStore({ error: "Principal is not joined" }, 403);
+    if (!principal || principal.state !== "joined") {
+      return jsonNoStore({ error: "Principal is not eligible for challenge" }, 403);
     }
 
     const { count: activeCount, error: countError } = await supabaseAdmin

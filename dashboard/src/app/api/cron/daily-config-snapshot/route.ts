@@ -135,17 +135,18 @@ async function handle(req: NextRequest) {
     { timeoutMs: HOST_STAGE_TIMEOUT_MS }
   );
   if (!stageResult.ok) {
+    const safeError = redactHostOutput(stageResult.error ?? stageResult.stderr ?? "host staging failed", 500);
     await reportOpsEvent({
       source: "cron.daily_config_snapshot_failed",
       severity: "warn",
       title: "Config snapshot: host staging failed",
       message:
         `daily-config-snapshot staging failed for instance ${instanceId} on ${row.proxmox_node}/` +
-        `${row.proxmox_vmid}: ${stageResult.error ?? stageResult.stderr ?? "unknown error"}`,
+        `${row.proxmox_vmid}: ${safeError}`,
       route: ROUTE,
       metadata: { instance_id: instanceId, proxmox_node: row.proxmox_node, proxmox_vmid: row.proxmox_vmid },
     });
-    return apiError(stageResult.error ?? stageResult.stderr ?? "host staging failed", 500, undefined, {
+    return apiError(safeError, 500, undefined, {
       stderr: redactHostOutput(stageResult.stderr, 4000),
     });
   }

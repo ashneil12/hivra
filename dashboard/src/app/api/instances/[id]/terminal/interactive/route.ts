@@ -324,6 +324,7 @@ export async function GET(
         "Cache-Control": "no-cache",
       }),
       timeoutMs: TERMINAL_CONNECT_TIMEOUT_MS,
+      timeoutScope: "connect",
     });
 
     if (!response.ok) {
@@ -349,6 +350,18 @@ export async function GET(
         upstreamContentType: upstreamContentType?.slice(0, 100) ?? null,
         failureType: "terminal_sidecar_unexpected_content_type",
       });
+    }
+
+    if (request.signal && response.body) {
+      const upstreamBody = response.body;
+      const onAbort = () => {
+        void upstreamBody.cancel().catch(() => undefined);
+      };
+      if (request.signal.aborted) {
+        onAbort();
+      } else {
+        request.signal.addEventListener("abort", onAbort, { once: true });
+      }
     }
 
     return new Response(response.body, {

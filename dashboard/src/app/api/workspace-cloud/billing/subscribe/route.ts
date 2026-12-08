@@ -132,12 +132,16 @@ export async function POST(request: NextRequest) {
 
     const stripe = getStripe();
     const user = await currentUser();
-    const email =
-      user?.primaryEmailAddress?.emailAddress ?? user?.emailAddresses?.[0]?.emailAddress ?? undefined;
+    const primaryEmail = user?.primaryEmailAddress;
+    const verifiedEmail =
+      primaryEmail && (!primaryEmail.verification || primaryEmail.verification.status === "verified")
+        ? primaryEmail.emailAddress
+        : user?.emailAddresses?.find((e) => !e.verification || e.verification.status === "verified")?.emailAddress;
+    const email = verifiedEmail ?? undefined;
     const name = [user?.firstName, user?.lastName].filter(Boolean).join(" ").trim() || undefined;
 
-    // Resolve a Stripe customer: reuse the lane's stored one, else look up by
-    // email, else create. One Stripe customer per user is fine across products.
+    // Resolve a Stripe customer: reuse the lane's stored one, else only reuse an
+    // existing customer explicitly bound to this Clerk user via metadata.
     let customerId = existing?.stripe_customer_id ?? null;
     if (!customerId && email) {
       const found = await stripe.customers.list({ email, limit: 10 });

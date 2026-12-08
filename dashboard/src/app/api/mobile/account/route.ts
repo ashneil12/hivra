@@ -170,40 +170,43 @@ export async function DELETE(request: NextRequest) {
     }
 
     const cleanupNow = new Date().toISOString();
-    // Revoke Managed Venice proxy keys, active remote-desktop sessions, and
-    // per-user cleanup tables concurrently so no credentials remain usable.
-    const db = supabaseAdmin;
-    await Promise.all([
-      Promise.resolve(
-        db
-          .from("managed_venice_proxy_keys")
-          .update({ status: "revoked", updated_at: cleanupNow })
-          .eq("user_id", userId)
-          .neq("status", "revoked"),
-      ).catch(() => undefined),
-      Promise.resolve(
-        db
-          .from("hivra_remote_desktop_sessions")
-          .update({ revoked_at: cleanupNow })
-          .eq("user_id", userId)
-          .is("revoked_at", null),
-      ).catch(() => undefined),
-      ...(["user_memory", "apple_iap_account_tokens", "device_tokens"] as const).map(async (cleanupTable) => {
-        const { error: cleanupErr } = await db
-          .from(cleanupTable)
-          .delete()
-          .eq("user_id", userId);
-        if (cleanupErr && cleanupTable === "device_tokens") {
-          log.warn("account deletion: device token cleanup failed (continuing)", {
-            source: LOG_SOURCE,
-            route: ROUTE,
-            failureType: "account_delete_device_tokens_failed",
-            userId,
-            errorMessage: cleanupErr.message,
-          });
-        }
-      }),
-    ]);
+    // Revoke Managed Venice proxy keys and active remote-desktop sessions BEFORE
+    // deleting the Clerk user so live credentials are never orphaned on DB error.
+    const proxyRevokeRes = await supabaseAdmin
+      .from("managed_venice_proxy_keys")
+      .update({ status: "revoked", updated_at: cleanupNow })
+      .eq("user_id", userId)
+      .neq("status", "revoked");
+    if (proxyRevokeRes?.error) {
+      return apiError("Could not revoke API proxy keys during account deletion. Please retry.", 500, {
+        failureType: "account_delete_proxy_keys_revoke_failed",
+      });
+    }
+    const rdRevokeRes = await supabaseAdmin
+      .from("hivra_remote_desktop_sessions")
+      .update({ revoked_at: cleanupNow })
+      .eq("user_id", userId)
+      .is("revoked_at", null);
+    if (rdRevokeRes?.error) {
+      return apiError("Could not revoke remote desktop sessions during account deletion. Please retry.", 500, {
+        failureType: "account_delete_rd_sessions_revoke_failed",
+      });
+    }
+    for (const cleanupTable of ["user_api_keys", "user_memory", "apple_iap_account_tokens", "device_tokens"] as const) {
+      const delRes = await supabaseAdmin
+        .from(cleanupTable)
+        .delete()
+        .eq("user_id", userId);
+      if (delRes?.error) {
+        log.warn(`account deletion: ${cleanupTable} cleanup failed (continuing)`, {
+          source: LOG_SOURCE,
+          route: ROUTE,
+          failureType: `account_delete_${cleanupTable}_failed`,
+          userId,
+          errorMessage: delRes.error.message,
+        });
+      }
+    }
 
     // Clerk user last — after this the session is gone and nothing below the
     // response can be retried under the same identity.

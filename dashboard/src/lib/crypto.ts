@@ -112,10 +112,13 @@ function encryptWithKey(plaintext: string, key: Buffer): string {
 
 function decryptWithKey(ciphertext: string, key: Buffer): string {
   const buf = Buffer.from(ciphertext, "base64");
+  if (buf.length < 28) {
+    throw new Error("Invalid ciphertext");
+  }
   const iv = buf.subarray(0, 12);
   const tag = buf.subarray(12, 28);
   const encrypted = buf.subarray(28);
-  const decipher = createDecipheriv(ALG, key, iv);
+  const decipher = createDecipheriv(ALG, key, iv, { authTagLength: 16 });
   decipher.setAuthTag(tag);
   return Buffer.concat([decipher.update(encrypted), decipher.final()]).toString("utf8");
 }

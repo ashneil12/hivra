@@ -99,3 +99,23 @@ func TestAgentSetupPreservesExistingHooksAndEnforcesTier(t *testing.T) {
 		t.Fatal("fleet-operator must allow fleet.operate")
 	}
 }
+
+func TestMergeHooksRejectsNullJSONWithoutPanic(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "settings.json")
+	if err := os.WriteFile(p, []byte("null\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	act := mergeClaudeHooks(p, false)
+	if act.Status != "skipped_invalid_json" {
+		t.Fatalf("expected skipped_invalid_json for null JSON, got %+v", act)
+	}
+	act2 := mergeCodexHooks(p, false)
+	if act2.Status != "skipped_invalid_json" {
+		t.Fatalf("expected skipped_invalid_json for codex null JSON, got %+v", act2)
+	}
+	act3 := mergeClaudeMCP(p, false)
+	if act3.Status != "skipped_invalid_json" {
+		t.Fatalf("expected skipped_invalid_json for claude mcp null JSON, got %+v", act3)
+	}
+}

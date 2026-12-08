@@ -173,7 +173,8 @@ export function CommandPanel({
   // dispatched — so Getting-started retires live (the digest won't refetch to show
   // the new session) regardless of whether the agent finishes the run, and a
   // second tap can't re-inject.
-  const [firstTaskSent, setFirstTaskSent] = useState(false);
+  const [firstTaskSentFor, setFirstTaskSentFor] = useState<string | null>(null);
+  const firstTaskSent = firstTaskSentFor === instanceId;
   const handleSendFirstTask = useCallback(() => {
     if (workflowsSectionVisible) {
       workflowsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -182,8 +183,8 @@ export function CommandPanel({
     const sent = onRunWorkflow?.(
       'What can you do for me? Give me three concrete tasks I could hand you right now, then start on whichever is most useful.',
     );
-    if (sent) setFirstTaskSent(true);
-  }, [workflowsSectionVisible, onRunWorkflow]);
+    if (sent) setFirstTaskSentFor(instanceId);
+  }, [workflowsSectionVisible, onRunWorkflow, instanceId]);
 
   // Running any workflow injects its prompt AND completes the first-task step, so
   // running a workflow retires Getting-started even if the agent's run doesn't
@@ -191,10 +192,10 @@ export function CommandPanel({
   const runWorkflow = useCallback(
     (prompt: string): boolean => {
       const sent = onRunWorkflow?.(prompt) ?? false;
-      if (sent) setFirstTaskSent(true);
+      if (sent) setFirstTaskSentFor(instanceId);
       return sent;
     },
-    [onRunWorkflow],
+    [onRunWorkflow, instanceId],
   );
 
   // "Connect your first app" onboarding step → scroll to the Apps section (the
@@ -353,7 +354,7 @@ export function CommandPanel({
   // Awaited (not fire-and-forget) so a failed write is visible, not swallowed.
   const [syncStatus, setSyncStatus] = useState<{ ok: boolean; msg: string } | null>(null);
   const [seenInstanceId, setSeenInstanceId] = useState(instanceId);
-  if (seenInstanceId !== instanceId) { setSeenInstanceId(instanceId); setAgentBrief(null); setFirstTaskSent(false); setConnectError(null); setSyncStatus(null); }
+  if (seenInstanceId !== instanceId) { setSeenInstanceId(instanceId); setAgentBrief(null); setFirstTaskSentFor(null); setConnectError(null); setSyncStatus(null); }
   const pushComposioToBox = useCallback(() => {
     const targetId = instanceId; const guardKey = `hivra_connectors_synced:${targetId}`;
     // Claim the guard synchronously so the composioReady effect doesn't also sync.

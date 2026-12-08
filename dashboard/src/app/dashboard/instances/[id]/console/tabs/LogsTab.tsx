@@ -9,30 +9,36 @@ export default function LogsTab({ instanceId }: { instanceId: string }) {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [pollError, setPollError] = useState<string | null>(null);
 
+  const reqSeqRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
+  const activeInstanceIdRef = useRef(instanceId);
+
   const fetchLogs = useCallback(async () => {
+    const seq = ++reqSeqRef.current;
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
     setIsRefreshing(true);
     try {
-      const res = await fetch(`/api/instances/${instanceId}/console/logs`, { signal: controller.signal });
+      const res = await fetch(`/api/instances/${instanceId}/console/logs`, {
+        signal: controller.signal,
+      });
       const data = await res.json().catch(() => null);
-      if (controller.signal.aborted) return;
-      if (data?.success) {
-        setLogs(data.data?.logs ?? '');
-        setSource(data.data?.source || '');
+      if (controller.signal.aborted || activeInstanceIdRef.current !== instanceId || reqSeqRef.current !== seq) return;
+      if (res.ok && data?.success && data.data && typeof data.data === 'object') {
+        setLogs(typeof data.data.logs === 'string' ? data.data.logs : '');
+        setSource(typeof data.data.source === 'string' ? data.data.source : '');
         setPollError(null);
       } else {
         setPollError(data?.error ? `Error finding logs: ${data.error}` : 'Unable to load gateway logs.');
         setSource('error');
       }
     } catch {
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || activeInstanceIdRef.current !== instanceId || reqSeqRef.current !== seq) return;
       setPollError('Unable to reach the gateway log stream. Retrying...');
       setSource('error');
     } finally {
-      if (!controller.signal.aborted) {
+      if (activeInstanceIdRef.current === instanceId && reqSeqRef.current === seq) {
         setLoading(false);
         setIsRefreshing(false);
       }
@@ -40,6 +46,10 @@ export default function LogsTab({ instanceId }: { instanceId: string }) {
   }, [instanceId]);
 
   useEffect(() => {
+    activeInstanceIdRef.current = instanceId;
+    reqSeqRef.current += 1;
+    abortRef.current?.abort();
+    abortRef.current = null;
     setLogs('');
     setSource('');
     setPollError(null);
@@ -47,10 +57,12 @@ export default function LogsTab({ instanceId }: { instanceId: string }) {
     void fetchLogs();
     const interval = setInterval(pollWhenVisible(fetchLogs), 10000);
     return () => {
-      clearInterval(interval);
+      reqSeqRef.current += 1;
       abortRef.current?.abort();
+      abortRef.current = null;
+      clearInterval(interval);
     };
-  }, [fetchLogs]);
+  }, [fetchLogs, instanceId]);
 
   return (
     <div className="interrogation-box" style={{ padding: '1rem', height: 'min(640px, calc(var(--workspace-viewport-height, 100dvh) - 200px))', minHeight: 320, display: 'flex', flexDirection: 'column', background: 'var(--ink-black)' }}>

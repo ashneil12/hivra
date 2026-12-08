@@ -145,7 +145,7 @@ function stripTrailingSlashes(raw: string): string {
   return raw.slice(0, end);
 }
 
-export function resolvePublicHubOrigin(request: NextRequest): string {
+export function resolvePublicHubOrigin(request: NextRequest | Request): string {
   const configured = process.env.NEXT_PUBLIC_APP_URL?.trim();
   if (configured) {
     try {
@@ -154,27 +154,22 @@ export function resolvePublicHubOrigin(request: NextRequest): string {
       // Ignore malformed env value and fall back to request headers.
     }
   }
-  const forwardedHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
-  const hostHeader = request.headers.get("host")?.trim();
+  const parsedUrl = "nextUrl" in request && request.nextUrl ? request.nextUrl : new URL(request.url);
+  const forwardedHost = request.headers?.get?.("x-forwarded-host")?.split(",")[0]?.trim();
+  const hostHeader = request.headers?.get?.("host")?.trim();
   const trustForwarded =
     process.env.HIVRA_TRUST_FORWARDED_HEADERS === "true" || process.env.VERCEL === "1";
-  const host =
-    forwardedHost &&
-    hostHeader &&
-    hostHeader.toLowerCase() !== forwardedHost.toLowerCase() &&
-    !trustForwarded
-      ? hostHeader
-      : forwardedHost || hostHeader;
-  const forwardedProto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
-  const proto = forwardedProto || request.nextUrl.protocol.replace(/:$/, "");
+  const host = trustForwarded ? forwardedHost || hostHeader : hostHeader;
+  const forwardedProto = request.headers?.get?.("x-forwarded-proto")?.split(",")[0]?.trim();
+  const proto = forwardedProto || parsedUrl.protocol.replace(/:$/, "");
   if (host && /^[A-Za-z0-9.:[\]-]+$/.test(host) && (proto === "http" || proto === "https")) {
     try {
       return stripTrailingSlashes(new URL(`${proto}://${host}`).origin);
     } catch {
-      // Fall through to request.nextUrl.origin.
+      // Fall through to parsedUrl.origin.
     }
   }
-  return stripTrailingSlashes(request.nextUrl.origin);
+  return stripTrailingSlashes(parsedUrl.origin);
 }
 
 export function extractCliHubToken(request?: NextRequest | Request | null): string | null {
@@ -257,7 +252,7 @@ export async function authenticateCliHubToken(
   return {
     userId: String(data.user_id),
     tokenId: String(data.id),
-    scopes: Array.isArray(data.scopes) ? data.scopes.map(String) : [...DEFAULT_CLI_SCOPES],
+    scopes: Array.isArray(data.scopes) ? data.scopes.map(String) : [],
   };
 }
 

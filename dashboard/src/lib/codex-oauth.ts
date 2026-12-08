@@ -13,7 +13,7 @@ function safeBundleBaseUrl(value: string | undefined): string | undefined {
   if (!trimmed || !checkOutboundUrlSafety(trimmed).ok) return undefined;
   try {
     const parsed = new URL(trimmed);
-    if (parsed.protocol !== "https:") return undefined;
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password) return undefined;
     const host = parsed.hostname.toLowerCase();
     if (!ALLOWED_CODEX_HOSTS.has(host)) return undefined;
     return trimmed;
@@ -21,6 +21,7 @@ function safeBundleBaseUrl(value: string | undefined): string | undefined {
     return undefined;
   }
 }
+
 const CODEX_AUTH_ISSUER = "https://auth.openai.com";
 const CODEX_OAUTH_TOKEN_URL_FALLBACK = `${CODEX_AUTH_ISSUER}/oauth/token`;
 const CODEX_OAUTH_USER_AGENT = "Codex/0.122.0-alpha.1 (Hermes OAuth helper)";
@@ -66,7 +67,16 @@ function buildDockerPythonCommand(
   execUser = "root",
   hermesHomeDir?: string
 ): string {
+  if (!/^[A-Za-z0-9._-]{1,128}$/.test(instanceId)) {
+    throw new Error("Invalid instanceId for docker python command");
+  }
   const sanitizedExecUser = execUser.trim() || "root";
+  if (!/^[A-Za-z0-9._:-]{1,64}$/.test(sanitizedExecUser)) {
+    throw new Error("Invalid execUser for docker python command");
+  }
+  if (hermesHomeDir !== undefined && !/^[A-Za-z0-9/_.-]{1,256}$/.test(hermesHomeDir)) {
+    throw new Error("Invalid hermesHomeDir for docker python command");
+  }
   return [
     // Webfree VMs run agent-<id>-gateway instead of the bare agent-<id>
     // container (still used by the Hetzner docker lane). Resolve whichever

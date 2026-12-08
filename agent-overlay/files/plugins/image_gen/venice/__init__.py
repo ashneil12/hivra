@@ -149,13 +149,22 @@ def _resolve_model(call_override: Optional[str] = None) -> Tuple[str, Dict[str, 
         meta = _MODELS.get(candidate) or {"family": _FAMILY_ASPECT, "display": candidate}
         return candidate, meta
 
-    env_override = os.environ.get("VENICE_IMAGE_MODEL")
+    env_override = (os.environ.get("VENICE_IMAGE_MODEL") or "").strip()
     if env_override:
         meta = _MODELS.get(env_override) or {"family": _FAMILY_ASPECT, "display": env_override}
         return env_override, meta
 
     cfg = _load_venice_config()
-    cfg_model = cfg.get("model") if isinstance(cfg.get("model"), str) else None
+    cfg_model = cfg.get("model").strip() if isinstance(cfg.get("model"), str) else ""
+    if not cfg_model:
+        try:
+            from hermes_cli.config import load_config
+            full = load_config()
+            section = full.get("image_gen") if isinstance(full, dict) else None
+            if isinstance(section, dict) and isinstance(section.get("model"), str):
+                cfg_model = section["model"].strip()
+        except Exception:
+            pass
     if cfg_model:
         meta = _MODELS.get(cfg_model) or {"family": _FAMILY_ASPECT, "display": cfg_model}
         return cfg_model, meta
@@ -477,6 +486,16 @@ class VeniceImageGenProvider(ImageGenProvider):
         # Fall back to OpenAI-compat ``data[].b64_json`` / ``data[].url``
         # in case Venice re-routes a request through their /images/generations
         # path (some model ids do).
+        if not isinstance(result, dict):
+            return error_response(
+                error="Venice returned non-object JSON",
+                error_type="invalid_response",
+                provider="venice",
+                model=model_id,
+                prompt=prompt,
+                aspect_ratio=aspect,
+            )
+
         first_b64: Optional[str] = None
         first_url: Optional[str] = None
 
@@ -509,7 +528,8 @@ class VeniceImageGenProvider(ImageGenProvider):
 
         if first_b64:
             try:
-                saved_path = save_b64_image(first_b64, prefix=f"venice_{model_id}")
+                safe_model = "".join(c if c.isalnum() or c in "-_" else "_" for c in model_id)[:64] or "model"
+                saved_path = save_b64_image(first_b64, prefix=f"venice_{safe_model}")
             except Exception as exc:
                 return error_response(
                     error=f"Could not save image to cache: {exc}",

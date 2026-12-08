@@ -4,6 +4,7 @@ import { decryptApiKey } from "@/lib/crypto";
 import {
   buildCustomServicesManifestJson,
   getRuntimeCustomServices,
+  stripTrailingSlashes,
   type StoredCustomService,
 } from "@/lib/custom-services";
 import { sshExec, type SshResult } from "@/lib/hetzner/ssh";

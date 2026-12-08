@@ -231,14 +231,15 @@ export function checkOutboundUrlSafety(
     return { ok: false, reason: "unsupported_scheme" };
   }
 
-  // strip [...] from IPv6 hostnames
-  const host = parsed.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  // strip [...] from IPv6 hostnames and trailing FQDN dots linearly
+  let host = parsed.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  while (host.endsWith(".")) host = host.slice(0, -1);
   if (!host) {
     return { ok: false, reason: "missing_host" };
   }
 
   // localhost and aliases (resolve to loopback; never a real public host)
-  if (host === "localhost" || host === "ip6-localhost") {
+  if (host === "localhost" || host.endsWith(".localhost") || host === "ip6-localhost") {
     return { ok: false, reason: "loopback_alias" };
   }
 

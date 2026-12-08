@@ -241,6 +241,10 @@ export function CodexOAuthModal({ instanceId, profileName, autoStart = false, on
     let timedOut = false;
     let startHttpStatus: number | null = null;
     try {
+      if (codexPollRef.current) {
+        clearInterval(codexPollRef.current);
+        codexPollRef.current = null;
+      }
       startAbortRef.current?.abort();
       const controller = new AbortController();
       startAbortRef.current = controller;
@@ -258,6 +262,7 @@ export function CodexOAuthModal({ instanceId, profileName, autoStart = false, on
       // res.json() would throw "Unexpected token '<'" at the user. Parse
       // defensively and fall back to the generic message instead.
       const data = await res.json().catch(() => null);
+      if (!mountedRef.current || startAbortRef.current !== controller) return;
       if (!res.ok) {
         // Machine-readable precondition from the start route: the box is
         // powered off/archived, so the device flow can't run. Show a friendly

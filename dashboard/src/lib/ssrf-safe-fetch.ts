@@ -1,6 +1,6 @@
 import { lookup as dnsLookup, type LookupAddress, type LookupOptions } from "node:dns";
 import { Agent } from "undici";
-import { reservedAddressReason } from "@/lib/url-safety";
+import { checkOutboundUrlSafety, reservedAddressReason } from "@/lib/url-safety";
 
 /**
  * SSRF-hardened fetch for probing user-supplied endpoints.
@@ -116,6 +116,11 @@ export async function ssrfSafeFetch(
   url: string,
   options: RequestInit = {},
 ): Promise<Response> {
+  // Node's net.connect skips custom lookup for literal IPs, so enforce URL/IP safety upfront too.
+  const safety = checkOutboundUrlSafety(url);
+  if (!safety.ok) {
+    throw new BlockedAddressError(url, url, safety.reason ?? "unsafe_url");
+  }
   return fetch(url, {
     // A redirect would hand the request to a host that nobody validated with
     // checkOutboundUrlSafety, so redirects are not followed unless a caller asks

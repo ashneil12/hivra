@@ -334,6 +334,7 @@ async function cfFetch<T>(
 ): Promise<{ ok: boolean; status: number; body: { success?: boolean; errors?: Array<{ code: number; message: string }>; result?: T } }> {
   const res = await fetch(`${CLOUDFLARE_API_BASE}${path}`, {
     ...init,
+    redirect: "error",
     signal: init.signal ?? AbortSignal.timeout(15_000),
     headers: {
       Authorization: `Bearer ${apiToken}`,

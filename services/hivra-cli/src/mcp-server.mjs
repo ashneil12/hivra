@@ -1337,7 +1337,7 @@ export async function callHubTool(
           secretsEnv: typeof args?.secretsEnv === "string" ? args.secretsEnv : undefined,
           projectSlug: typeof args?.projectSlug === "string" ? args.projectSlug : undefined,
         });
-        return toolResult(res, res.command?.status === "failed");
+        return toolResult(res, Boolean(res.timedOutWaiting) || res.command?.status !== "completed");
       }
 
       case "hivra_launch_computer": {
@@ -1386,7 +1386,7 @@ export async function callHubTool(
 
       case "hivra_read_host_file": {
         const res = await client.readHostFile(String(args?.host || ""), String(args?.path || ""));
-        return toolResult(res, res.command?.status === "failed");
+        return toolResult(res, Boolean(res.timedOutWaiting) || res.command?.status !== "completed");
       }
 
       case "hivra_write_host_file": {
@@ -1397,7 +1397,7 @@ export async function callHubTool(
           ? args.contentBase64
           : Buffer.from(args.content, "utf8").toString("base64");
         const res = await client.writeHostFile(String(args?.host || ""), String(args?.path || ""), b64);
-        return toolResult(res, res.command?.status === "failed");
+        return toolResult(res, Boolean(res.timedOutWaiting) || res.command?.status !== "completed");
       }
 
       case "hivra_start_host_job": {
@@ -1417,7 +1417,7 @@ export async function callHubTool(
           secretsEnv: typeof args?.secretsEnv === "string" ? args.secretsEnv : undefined,
           projectSlug: typeof args?.projectSlug === "string" ? args.projectSlug : undefined,
         });
-        return toolResult(res, res.command?.status === "failed");
+        return toolResult(res, Boolean(res.timedOutWaiting) || res.command?.status !== "completed");
       }
 
       case "hivra_host_jobs": {
@@ -1425,7 +1425,7 @@ export async function callHubTool(
         const action = String(args?.action || "list");
         if (action === "list") {
           const res = await client.listHostJobs(host);
-          return toolResult(res, res.command?.status === "failed");
+          return toolResult(res, Boolean(res.timedOutWaiting) || res.command?.status !== "completed");
         }
         if (action === "logs") {
           const jobId = String(args?.jobId || "").trim();
@@ -1433,13 +1433,13 @@ export async function callHubTool(
           const res = await client.getHostJobLogs(host, jobId, {
             tailLines: typeof args?.tailLines === "number" ? args.tailLines : 200,
           });
-          return toolResult(res, res.command?.status === "failed");
+          return toolResult(res, Boolean(res.timedOutWaiting) || res.command?.status !== "completed");
         }
         if (action === "kill") {
           const jobId = String(args?.jobId || "").trim();
           if (!jobId) return toolResult({ error: "jobId is required for action=kill." }, true);
           const res = await client.killHostJob(host, jobId);
-          return toolResult(res, res.command?.status === "failed");
+          return toolResult(res, Boolean(res.timedOutWaiting) || res.command?.status !== "completed");
         }
         return toolResult({ error: "Action must be list, logs, or kill." }, true);
       }
@@ -1456,7 +1456,7 @@ export async function callHubTool(
           kind: "screenshot",
           timeoutSeconds: 20,
         });
-        return toolResult(res, res.command?.status === "failed");
+        return toolResult(res, Boolean(res.timedOutWaiting) || res.command?.status !== "completed");
       }
 
       case "hivra_host_isolation_plan": {
@@ -1558,7 +1558,7 @@ export async function callHubTool(
         const hostName = String(args?.host || "").trim();
         if (!hostName) return toolResult({ error: "Provide a host name or ID." }, true);
         const res = await client.listHostServices(hostName);
-        return toolResult(res, res.command?.status === "failed");
+        return toolResult(res, Boolean(res.timedOutWaiting) || res.command?.status !== "completed");
       }
 
       case "hivra_manage_project_sync": {

@@ -7,9 +7,9 @@ import {
 } from "@/lib/authenticated-rate-limit";
 
 const GlobalSettingsSchema = z.object({
-  sessionExpiryHours: z.number().min(1).max(720).optional(),
-  memoryContextLimit: z.number().min(500).max(10000).optional(),
-  userContextLimit: z.number().min(500).max(10000).optional(),
+  sessionExpiryHours: z.number().int().min(1).max(720).optional(),
+  memoryContextLimit: z.number().int().min(500).max(10000).optional(),
+  userContextLimit: z.number().int().min(500).max(10000).optional(),
 });
 
 export async function POST(req: Request) {
@@ -29,7 +29,12 @@ export async function POST(req: Request) {
       return rateLimitError;
     }
 
-    const body = await req.json();
+    let body: unknown;
+    try {
+      body = await req.json();
+    } catch {
+      return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+    }
     const result = GlobalSettingsSchema.safeParse(body);
     if (!result.success) {
       return NextResponse.json({ error: "Invalid payload", details: result.error.issues }, { status: 400 });
@@ -49,14 +54,25 @@ export async function POST(req: Request) {
     if (memoryContextLimit !== undefined) nextSettings.memoryContextLimit = memoryContextLimit;
     if (userContextLimit !== undefined) nextSettings.userContextLimit = userContextLimit;
 
-    await clerk.users.updateUser(userId, {
-      publicMetadata: {
-        ...user.publicMetadata,
-        hermesSettings: nextSettings
-      }
-    });
+    if (typeof clerk.users.updateUserMetadata === "function") {
+      await clerk.users.updateUserMetadata(userId, {
+        publicMetadata: {
+          hermesSettings: nextSettings,
+        },
+      });
+    } else {
+      await clerk.users.updateUser(userId, {
+        publicMetadata: {
+          ...user.publicMetadata,
+          hermesSettings: nextSettings,
+        },
+      });
+    }
 
-    return NextResponse.json({ success: true, settings: nextSettings });
+    return NextResponse.json(
+      { success: true, settings: nextSettings },
+      { headers: { "Cache-Control": "no-store" } },
+    );
   } catch {
     return NextResponse.json({ error: "Failed to persist settings" }, { status: 500 });
   }

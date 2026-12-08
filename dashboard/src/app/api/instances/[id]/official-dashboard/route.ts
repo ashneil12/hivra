@@ -101,6 +101,7 @@ async function probeDashboardSidecarAuth(params: {
     timeoutMs: DASHBOARD_SIDECAR_AUTH_CHECK_TIMEOUT_MS,
   });
 
+  await response.body?.cancel?.().catch(() => undefined);
   return {
     ok: response.ok,
     status: response.status,
@@ -124,6 +125,7 @@ async function probeOfficialDashboardUpstream(params: {
       timeoutMs: DASHBOARD_UPSTREAM_STATUS_CHECK_TIMEOUT_MS,
     });
 
+    await response.body?.cancel?.().catch(() => undefined);
     if (response.ok) {
       return true;
     }

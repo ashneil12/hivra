@@ -142,7 +142,7 @@ async function probeBoxBrowserEnabled(chatUrl: string | null, token: string | nu
   if (!chatUrl) return true;
   try {
     const r = await fetch(`${chatUrl.replace(/\/$/, "")}/api/browser/status`, { cache: "no-store", headers: token ? { Authorization: `Bearer ${token}` } : {}, signal: AbortSignal.timeout(5_000) });
-    if (!r.ok) return true;
+    if (!r.ok) { await r.body?.cancel?.().catch(() => undefined); return true; }
     const j = (await r.json().catch(() => ({}))) as { enabled?: boolean };
     return Boolean(j.enabled);
   } catch {
@@ -157,15 +157,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (!userId) return apiError("Unauthorized", 401);
     if (!supabaseAdmin) return apiError("Database not configured", 500);
 
-    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const rawBody = await req.json().catch(() => ({}));
+    const body = (rawBody && typeof rawBody === "object" && !Array.isArray(rawBody) ? rawBody : {}) as Record<string, unknown>;
     const action = String(body.action || "");
 
-    const { data: loadedAgent, error: agentError } = await supabaseAdmin
-      .from("hivra_agents")
-      .select("*")
-      .eq("id", id)
-      .eq("user_id", userId)
-      .single();
+    const baseAgentQuery = supabaseAdmin.from("hivra_agents").select("*").eq("id", id).eq("user_id", userId);
+    const activeAgentQuery = typeof baseAgentQuery.neq === "function" ? baseAgentQuery.neq("status", "deleted") : baseAgentQuery;
+    const { data: loadedAgent, error: agentError } = await activeAgentQuery.single();
     let agent = loadedAgent;
     // .single() reports zero rows as PGRST116 and a malformed id as 22P02: both
     // mean no such agent. Any other error is a failed read, not a missing agent.

@@ -142,6 +142,11 @@
       "reason": "Runs inside the Hivra overlay image built on a digest-pinned stock upstream Hermes image, against that tag's upstream test tree: agent-overlay/scripts/run-tests.sh (needs Docker and an upstream checkout, so no hosted CI job)."
     },
     {
+      "path": "agent-overlay/tests/test_overlay_regressions.py",
+      "category": "needs-artifact",
+      "reason": "Runs inside the Hivra overlay image built on a digest-pinned stock upstream Hermes image, against that tag's upstream test tree: agent-overlay/scripts/run-tests.sh (needs Docker and an upstream checkout, so no hosted CI job)."
+    },
+    {
       "path": "agent-overlay/tests/test_seams.py",
       "category": "needs-artifact",
       "reason": "Runs inside the Hivra overlay image built on a digest-pinned stock upstream Hermes image, against that tag's upstream test tree: agent-overlay/scripts/run-tests.sh (needs Docker and an upstream checkout, so no hosted CI job)."

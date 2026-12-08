@@ -2,10 +2,12 @@ package osc
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 var trustedBinPrefixes = []string{
@@ -52,8 +54,31 @@ func DefaultProcessVerifier(pid int, expectedBase string) (bool, string) {
 		if exeBase != expectedBase && exeBase != "node" && exeBase != "bun" && exeBase != "deno" && exeBase != "python3" {
 			return false, "binary_mismatch"
 		}
+		return true, ""
 	}
-	return true, ""
+	if runtime.GOOS == "darwin" {
+		if err := syscall.Kill(pid, 0); err != nil && err != syscall.EPERM {
+			return false, "pid_not_found"
+		}
+		out, err := exec.Command("/bin/ps", "-p", strconv.Itoa(pid), "-o", "comm=").Output()
+		if err != nil {
+			return false, "exe_unverifiable"
+		}
+		exe := strings.TrimSpace(string(out))
+		if exe == "" {
+			return false, "pid_not_found"
+		}
+		realTmp, _ := filepath.EvalSymlinks("/tmp")
+		if strings.HasPrefix(exe, "/tmp/") || strings.HasPrefix(exe, "/var/tmp/") || (realTmp != "" && strings.HasPrefix(exe, realTmp+"/")) {
+			return false, "untrusted_binary_location"
+		}
+		exeBase := filepath.Base(exe)
+		if exeBase != expectedBase && exeBase != "node" && exeBase != "bun" && exeBase != "deno" && exeBase != "python3" {
+			return false, "binary_mismatch"
+		}
+		return true, ""
+	}
+	return false, "unsupported_os"
 }
 
 func IsTrustedExecutablePath(cmd0 string) bool {

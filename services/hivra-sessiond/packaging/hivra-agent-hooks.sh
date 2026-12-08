@@ -48,7 +48,7 @@ emit_osc7577() {
     return 0
   fi
   # Read HIVRA_RESUME_TOKEN strictly from env (never argv/cmdline).
-  python3 - "$PPID" "$PWD" "$@" <<'PY'
+  python3 -I - "$PPID" "$PWD" "$@" <<'PY'
 import base64, hashlib, hmac, os, sys, time
 token = os.environ.get("HIVRA_RESUME_TOKEN", "").encode()
 if not token:
