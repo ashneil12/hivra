@@ -218,20 +218,22 @@ export class AppleWebhookService {
     const db = requireDb();
 
     if (transaction.appAccountToken) {
-      const { data: tokenRow } = await db
+      const { data: tokenRow, error: tokenErr } = await db
         .from("apple_iap_account_tokens")
         .select("user_id")
         .eq("token", transaction.appAccountToken)
         .maybeSingle<{ user_id: string }>();
+      if (tokenErr) throw new Error(tokenErr.message || "Failed to look up Apple account token");
       if (tokenRow?.user_id) return tokenRow.user_id;
     }
 
     if (transaction.originalTransactionId) {
-      const { data: subRow } = await db
+      const { data: subRow, error: subErr } = await db
         .from("apple_iap_subscriptions")
         .select("user_id")
         .eq("apple_original_transaction_id", transaction.originalTransactionId)
         .maybeSingle<{ user_id: string }>();
+      if (subErr) throw new Error(subErr.message || "Failed to look up Apple subscription owner");
       if (subRow?.user_id) return subRow.user_id;
     }
 

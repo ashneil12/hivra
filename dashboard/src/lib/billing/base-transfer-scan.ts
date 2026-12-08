@@ -453,11 +453,18 @@ export async function scanErc20TransfersInWindow(params: {
   );
   const transfers: ScannedTransfer[] = [];
   for (const { logTimestampSec, ...transfer } of parsed.values()) {
-    const timestampSec = logTimestampSec ?? blockTimes.get(transfer.blockNumber)!;
+    const timestampSec = logTimestampSec ?? blockTimes.get(transfer.blockNumber);
+    if (typeof timestampSec !== "number" || !Number.isFinite(timestampSec)) {
+      throw new Error(`Transfer scan: missing or invalid block timestamp for block ${transfer.blockNumber}`);
+    }
+    const observedDate = new Date(timestampSec * 1000);
+    if (!Number.isFinite(observedDate.getTime())) {
+      throw new Error(`Transfer scan: out-of-range block timestamp for block ${transfer.blockNumber}`);
+    }
     transfers.push({
       ...transfer,
       timestampMs: timestampSec * 1000,
-      observedAt: new Date(timestampSec * 1000).toISOString(),
+      observedAt: observedDate.toISOString(),
     });
   }
   transfers.sort((a, b) => a.blockNumber - b.blockNumber || a.logIndex - b.logIndex);

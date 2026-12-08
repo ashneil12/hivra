@@ -77,6 +77,7 @@ function addressAllowed(address: string, allowed: string[]): boolean {
 }
 
 const CACHE_MS = 5 * 60_000;
+const MAX_KEY_BINDING_CACHE = 1024;
 const allowedCache = new Map<string, { at: number; addresses: string[] | null }>();
 
 /** The addresses one computer's key may be used from, or null when its key is not bound. */
@@ -107,7 +108,18 @@ export async function allowedAddressesForAgent(agentId: string, deps: { db?: Db;
     const extra = (env.HIVRA_MANAGED_KEY_BINDING_EXTRA_ADDRESSES ?? "").split(",").map((a) => normalizeEntry(a)).filter((a): a is string => Boolean(a));
     addresses = [...new Set([hostAddress, ...extra])];
   }
-  allowedCache.set(agentId, { at: now(), addresses });
+  const nowMs = now();
+  if (allowedCache.size >= MAX_KEY_BINDING_CACHE) {
+    for (const [k, entry] of allowedCache) {
+      if (nowMs - entry.at >= CACHE_MS) allowedCache.delete(k);
+    }
+    while (allowedCache.size >= MAX_KEY_BINDING_CACHE) {
+      const oldest = allowedCache.keys().next().value;
+      if (oldest === undefined) break;
+      allowedCache.delete(oldest);
+    }
+  }
+  allowedCache.set(agentId, { at: nowMs, addresses });
   return addresses;
 }
 
@@ -162,6 +174,16 @@ export async function checkKeyBinding(input: {
   const now = (deps.now ?? Date.now)();
   const reportKey = `${input.keyId}:${outcome}`;
   if (now - (reported.get(reportKey) ?? 0) > REPORT_EVERY_MS) {
+    if (reported.size >= MAX_KEY_BINDING_CACHE) {
+      for (const [k, ts] of reported) {
+        if (now - ts >= REPORT_EVERY_MS) reported.delete(k);
+      }
+      while (reported.size >= MAX_KEY_BINDING_CACHE) {
+        const oldest = reported.keys().next().value;
+        if (oldest === undefined) break;
+        reported.delete(oldest);
+      }
+    }
     reported.set(reportKey, now);
     log.warn("managed AI key used away from its computer", {
       source: "managed-venice-key-binding", failureType: `managed_key_binding_${outcome}`, instanceId: agentId,

@@ -46,12 +46,21 @@ function envFlag(value: string | undefined): boolean {
   return /^(1|true|yes|on)$/i.test(value?.trim() ?? "");
 }
 
+function trimEdgeDots(value: string | null | undefined): string {
+  const s = value?.trim() ?? "";
+  let start = 0;
+  let end = s.length;
+  while (start < end && s.charCodeAt(start) === 46) start += 1;
+  while (end > start && s.charCodeAt(end - 1) === 46) end -= 1;
+  return s.slice(start, end);
+}
+
 export function getCloudflareDnsConfig(
   env: Record<string, string | undefined> = process.env,
 ): CloudflareDnsConfig | null {
   const apiToken = env.CLOUDFLARE_API_TOKEN?.trim();
   const zoneId = env.CLOUDFLARE_ZONE_ID?.trim();
-  const domain = env.CLOUDFLARE_DNS_DOMAIN?.trim().replace(/^\.+|\.+$/g, "");
+  const domain = trimEdgeDots(env.CLOUDFLARE_DNS_DOMAIN);
   if (!apiToken || !zoneId || !domain) return null;
   return { apiToken, zoneId, domain, proxied: envFlag(env.CLOUDFLARE_DNS_PROXIED) };
 }
@@ -98,10 +107,7 @@ export function deriveDnsDomainFromGatewayUrl(
     if (!hostname.startsWith(prefix)) return null;
     const domain = hostname.slice(prefix.length);
     const zone = config.domain.toLowerCase();
-    const proxmoxGatewayDomain = env.PROXMOX_GATEWAY_DOMAIN
-      ?.trim()
-      .replace(/^\.+|\.+$/g, "")
-      .toLowerCase();
+    const proxmoxGatewayDomain = trimEdgeDots(env.PROXMOX_GATEWAY_DOMAIN).toLowerCase() || undefined;
     if (
       domain === zone ||
       domain.endsWith(`.${zone}`) ||
@@ -684,7 +690,7 @@ export async function removeInstanceDnsBestEffort(
 ): Promise<void> {
   if (!subdomain) return;
   const baseConfig = getCloudflareDnsConfig();
-  const dnsDomain = options.dnsDomain?.trim().replace(/^\.+|\.+$/g, "");
+  const dnsDomain = trimEdgeDots(options.dnsDomain);
   const config =
     baseConfig && dnsDomain
       ? { ...baseConfig, domain: dnsDomain }

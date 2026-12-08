@@ -400,12 +400,12 @@ async function fetchPoolMedianCloseNative(
   if (failed && nowMs - failed.fetchedAtMs < REFERENCE_FAILURE_CACHE_MS) throw failed.error;
   try {
     const reference = await readPoolMedianCloseNative(poolId, tokenAddress, nowMs, options);
-    referenceCache.set(cacheKey, reference);
+    if (referenceCache.size >= 256) { for (const [k, v] of referenceCache) if (nowMs - v.fetchedAtMs >= REFERENCE_CACHE_MS) referenceCache.delete(k); while (referenceCache.size >= 256) { const o = referenceCache.keys().next().value; if (o === undefined) break; referenceCache.delete(o); } } referenceCache.set(cacheKey, reference);
     referenceFailures.delete(cacheKey);
     return reference;
   } catch (error) {
     const failure = error instanceof Error ? error : new Error(String(error));
-    referenceFailures.set(cacheKey, { error: failure, fetchedAtMs: nowMs });
+    if (referenceFailures.size >= 256) { for (const [k, v] of referenceFailures) if (nowMs - v.fetchedAtMs >= REFERENCE_FAILURE_CACHE_MS) referenceFailures.delete(k); while (referenceFailures.size >= 256) { const o = referenceFailures.keys().next().value; if (o === undefined) break; referenceFailures.delete(o); } } referenceFailures.set(cacheKey, { error: failure, fetchedAtMs: nowMs });
     throw failure;
   }
 }
@@ -501,7 +501,7 @@ export function toDecimalString(value: number): string {
   if (!(value > 0) || !Number.isFinite(value)) throw new Error(`Invalid price ${value}`);
   const decimals = Math.min(100, Math.max(0, 11 - Math.floor(Math.log10(value))));
   const fixed = value.toFixed(decimals);
-  return fixed.includes(".") ? fixed.replace(/0+$/, "").replace(/\.$/, "") : fixed;
+  if (!fixed.includes(".")) return fixed; let e = fixed.length; while (e > 0 && fixed.charCodeAt(e - 1) === 48) e -= 1; if (e > 0 && fixed.charCodeAt(e - 1) === 46) e -= 1; return fixed.slice(0, e);
 }
 
 /**

@@ -163,6 +163,7 @@ function captureBoxCreatedOnce(args: {
   }
   // Claim before capture so a concurrent/duplicate call in the same process
   // can never slip a second emit through between the check and the capture.
+  if (emittedBoxCreatedInstanceIds.size >= 2048) { const o = emittedBoxCreatedInstanceIds.values().next().value; if (o !== undefined) emittedBoxCreatedInstanceIds.delete(o); }
   emittedBoxCreatedInstanceIds.add(instanceId);
   posthogClient.capture({
     distinctId: userId,
@@ -262,7 +263,7 @@ function optionalPositiveEnvInt(value: string | undefined): number | null {
 }
 
 function normalizeProxmoxCapacityScopeId(value: string | null | undefined): string | null {
-  const normalized = value?.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+  const raw = value?.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_") ?? ""; let s = 0, e = raw.length; while (s < e && raw.charCodeAt(s) === 95) s += 1; while (e > s && raw.charCodeAt(e - 1) === 95) e -= 1; const normalized = raw.slice(s, e);
   return normalized || null;
 }
 

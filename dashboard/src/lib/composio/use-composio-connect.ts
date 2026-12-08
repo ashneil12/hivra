@@ -9,7 +9,7 @@
 //
 // Both gate on NEXT_PUBLIC_COMPOSIO_CONNECT_ENABLED.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { isComposioConnectFlagOn } from "@/lib/composio/config";
 
@@ -35,25 +35,43 @@ export function useComposioKey(): UseComposioKey {
   const [keyPreview, setKeyPreview] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const keyReqRef = useRef(0);
+  const keyAbortRef = useRef<AbortController | null>(null);
+
   const refresh = useCallback(() => {
     if (!enabled) return;
-    fetch("/api/account/composio/key", { cache: "no-store" })
+    const reqId = ++keyReqRef.current;
+    keyAbortRef.current?.abort();
+    const controller = new AbortController();
+    keyAbortRef.current = controller;
+    fetch("/api/account/composio/key", { cache: "no-store", signal: controller.signal })
       .then((r) => {
         if (!r.ok) throw new Error(`composio key load failed: ${r.status}`);
         return r.json();
       })
       .then((j) => {
+        if (reqId !== keyReqRef.current) return;
         setHasKey(Boolean(j?.data?.hasKey));
         setKeyPreview(j?.data?.keyPreview ?? null);
         setError(null);
       })
       // A failed load keeps the last known key state instead of reading as "no key".
-      .catch(() => setError("Couldn't load your Composio key status. Try again."))
-      .finally(() => setLoading(false));
+      .catch((err) => {
+        if (reqId !== keyReqRef.current) return;
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        setError("Couldn't load your Composio key status. Try again.");
+      })
+      .finally(() => {
+        if (reqId === keyReqRef.current) setLoading(false);
+      });
   }, [enabled]);
 
   useEffect(() => {
     refresh();
+    return () => {
+      keyReqRef.current += 1;
+      keyAbortRef.current?.abort();
+    };
   }, [refresh]);
 
   const save = useCallback(
@@ -122,13 +140,21 @@ export function useComposioConnect(): UseComposioConnect {
         typeof window !== "undefined"
           ? window.open("", "composio_connect", "width=560,height=720")
           : null;
+      if (popup) {
+        try { popup.opener = null; } catch {}
+      }
       setLaunching(slug);
       try {
+        const timeoutSignal =
+          typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+            ? AbortSignal.timeout(20_000)
+            : undefined;
         const res = await fetch("/api/account/composio/connect-link", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ toolkitSlug: slug }),
           cache: "no-store",
+          ...(timeoutSignal ? { signal: timeoutSignal } : {}),
         });
         const j = (await res.json().catch(() => null)) as
           | { data?: { redirectUrl?: string }; error?: string; message?: string }
@@ -187,31 +213,54 @@ export function useComposioConnectedApps(): UseComposioConnectedApps {
   const [loading, setLoading] = useState<boolean>(enabled);
   const [error, setError] = useState<string | null>(null);
 
+  const appsReqRef = useRef(0);
+  const appsAbortRef = useRef<AbortController | null>(null);
+
   const refresh = useCallback(() => {
     if (!enabled) return;
-    fetch("/api/account/composio/connected-apps", { cache: "no-store" })
+    const reqId = ++appsReqRef.current;
+    appsAbortRef.current?.abort();
+    const controller = new AbortController();
+    appsAbortRef.current = controller;
+    fetch("/api/account/composio/connected-apps", { cache: "no-store", signal: controller.signal })
       .then((r) => {
         if (!r.ok) throw new Error(`composio connected-apps load failed: ${r.status}`);
         return r.json();
       })
       .then((j) => {
+        if (reqId !== appsReqRef.current) return;
         const list = j?.data?.apps;
         if (!Array.isArray(list)) throw new Error("composio connected-apps payload has no apps list");
         setApps(new Set(list.filter((s: unknown): s is string => typeof s === "string")));
         setError(null);
       })
       // A failed load keeps the last known apps instead of reading as "no connected apps".
-      .catch(() => setError("Couldn't load your connected apps. Try again."))
-      .finally(() => setLoading(false));
+      .catch((err) => {
+        if (reqId !== appsReqRef.current) return;
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        setError("Couldn't load your connected apps. Try again.");
+      })
+      .finally(() => {
+        if (reqId === appsReqRef.current) setLoading(false);
+      });
   }, [enabled]);
 
   useEffect(() => {
     refresh();
-    if (!enabled || typeof window === "undefined") return;
+    if (!enabled || typeof window === "undefined") {
+      return () => {
+        appsReqRef.current += 1;
+        appsAbortRef.current?.abort();
+      };
+    }
     // The OAuth completes in a popup; when the user returns to this tab, re-check.
     const onFocus = () => refresh();
     window.addEventListener("focus", onFocus);
-    return () => window.removeEventListener("focus", onFocus);
+    return () => {
+      appsReqRef.current += 1;
+      appsAbortRef.current?.abort();
+      window.removeEventListener("focus", onFocus);
+    };
   }, [enabled, refresh]);
 
   return { apps, loading, refresh, error };

@@ -25,7 +25,12 @@ export function detectDesktopPlatform({
   secChUaPlatform?: string | null;
   userAgent?: string | null;
 }): DesktopPlatform | null {
-  const hint = secChUaPlatform?.replace(/^"+|"+$/g, "").trim().toLowerCase();
+  const rawHint = secChUaPlatform ?? "";
+  let hs = 0;
+  let he = rawHint.length;
+  while (hs < he && rawHint.charCodeAt(hs) === 34) hs += 1;
+  while (he > hs && rawHint.charCodeAt(he - 1) === 34) he -= 1;
+  const hint = rawHint.slice(hs, he).trim().toLowerCase();
   if (hint && hint !== "unknown") {
     if (hint === "macos") return "macos";
     if (hint === "windows") return "windows";

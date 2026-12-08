@@ -206,12 +206,12 @@ export function validateSummarizerBaseUrl(
 }
 
 function cleanSingleLineSummary(raw: string): string {
-  return String(raw ?? "")
-    .replace(/\r?\n+/g, " ")
-    .replace(/^["'`\s-]+|["'`\s]+$/g, "")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, MAX_SUMMARY_CHARS);
+  const flat = String(raw ?? "").replace(/\r?\n+/g, " ");
+  let start = 0;
+  let end = flat.length;
+  while (start < end && /["'`\s-]/.test(flat[start])) start += 1;
+  while (end > start && /["'`\s]/.test(flat[end - 1])) end -= 1;
+  return flat.slice(start, end).replace(/\s+/g, " ").trim().slice(0, MAX_SUMMARY_CHARS);
 }
 
 async function callSmallLlm(

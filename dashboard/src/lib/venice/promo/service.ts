@@ -305,16 +305,23 @@ export async function loadLaunchEligibilityFacts(
     if (s.status === "canceled" && s.trialEnd && s.endedAt && s.endedAt <= s.trialEnd) return false;
     return true;
   });
-  const ended = prior.filter((s) => s.endedAt !== null).map((s) => s.endedAt as number);
+  const unixSecToDate = (sec: number | null | undefined): Date | null => {
+    if (typeof sec !== "number" || !Number.isFinite(sec)) return null;
+    const d = new Date(sec * 1000);
+    return Number.isFinite(d.getTime()) ? d : null;
+  };
+  const ended = prior
+    .map((s) => s.endedAt)
+    .filter((ts): ts is number => typeof ts === "number" && Number.isFinite(ts));
   const stillLivePrior = prior.some((s) => s.endedAt === null);
 
   return {
     facts: {
       hasActivePaidPlan: true,
-      currentRunStartedAt: current.startDate ? new Date(current.startDate * 1000) : null,
+      currentRunStartedAt: unixSecToDate(current.startDate),
       hasPriorPaid: prior.length > 0,
       // A prior subscription that has not ended means they are an existing subscriber.
-      priorPaidEndedAt: stillLivePrior || ended.length === 0 ? null : new Date(Math.max(...ended) * 1000),
+      priorPaidEndedAt: stillLivePrior || ended.length === 0 ? null : unixSecToDate(Math.max(...ended)),
     },
     unsupported: false,
   };

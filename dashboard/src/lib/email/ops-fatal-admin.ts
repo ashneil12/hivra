@@ -162,8 +162,10 @@ async function sendTelegram(input: OpsFatalAdminAlertInput): Promise<boolean> {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ chat_id: chatId, text: text.slice(0, 4000), disable_web_page_preview: true }),
+      redirect: "error",
       signal: AbortSignal.timeout(5000),
     });
+    await res.body?.cancel().catch(() => undefined);
     if (!res.ok) {
       warnFatalAdminTransport("ops-fatal admin telegram send failed", {
         source: "ops-fatal-admin",

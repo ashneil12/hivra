@@ -70,7 +70,8 @@ function decodeBase64SingleLine(raw: string): string | null {
     let bytes: Uint8Array;
     if (typeof Buffer !== "undefined") {
       const buf = Buffer.from(padded, "base64");
-      if (buf.toString("base64").replace(/=+$/, "") !== raw.replace(/=+$/, "")) {
+      const trimEq = (s: string) => { let e = s.length; while (e > 0 && s.charCodeAt(e - 1) === 61) e -= 1; return s.slice(0, e); };
+      if (trimEq(buf.toString("base64")) !== trimEq(raw)) {
         return null;
       }
       bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);

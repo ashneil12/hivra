@@ -143,6 +143,7 @@ export async function initiateComposioConnection(
         },
       }),
       cache: "no-store",
+      redirect: "error",
       signal: AbortSignal.timeout(15_000),
     });
     if (!res.ok) {
@@ -156,7 +157,7 @@ export async function initiateComposioConnection(
     // tool-result payload streamed as an SSE `data:` frame — nested JSON, so the
     // quotes are backslash-escaped in the raw body. extractComposioRedirectUrl
     // handles that (and a bare-URL fallback).
-    const text = (await res.text().catch(() => "")) || "";
+    const text = ((await res.text().catch(() => "")) || "").slice(0, 262_144);
     const link = extractComposioRedirectUrl(text);
     if (link) return { ok: true, redirectUrl: link };
     return {
@@ -209,13 +210,14 @@ export async function listComposioConnectedApps(
         },
       }),
       cache: "no-store",
+      redirect: "error",
       signal: AbortSignal.timeout(15_000),
     });
     if (!res.ok) {
       await res.body?.cancel().catch(() => {});
       return null;
     }
-    const parsed = parseComposioToolResult((await res.text().catch(() => "")) || "");
+    const parsed = parseComposioToolResult(((await res.text().catch(() => "")) || "").slice(0, 262_144));
     const results = (parsed as { data?: { results?: Record<string, unknown> }; results?: Record<string, unknown> })
       ?.data?.results
       ?? (parsed as { results?: Record<string, unknown> })?.results;

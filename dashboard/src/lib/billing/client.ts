@@ -123,9 +123,14 @@ export async function requestSubscriptionCheckout(
   try {
     const attribution = readSignupAttribution();
     const safeReturnTo = safeReturnPath(returnTo);
+    const subscribeSignal =
+      typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+        ? AbortSignal.timeout(30_000)
+        : undefined;
     const response = await fetch("/api/billing/subscribe", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      ...(subscribeSignal ? { signal: subscribeSignal } : {}),
       body: JSON.stringify({
         plan,
         cadence,
@@ -194,9 +199,14 @@ export async function requestCreditTopUpCheckout(
   packageCredits: TopUpPackageCredits
 ): Promise<CheckoutRequestResult> {
   try {
+    const topUpSignal =
+      typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+        ? AbortSignal.timeout(30_000)
+        : undefined;
     const response = await fetch("/api/billing/top-up", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      ...(topUpSignal ? { signal: topUpSignal } : {}),
       body: JSON.stringify({ packageCredits }),
     });
     const payload = await readJsonSafely(response);

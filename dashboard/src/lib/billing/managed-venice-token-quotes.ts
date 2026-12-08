@@ -355,9 +355,9 @@ function priceExceedsCrossCheckAboveBps(
 }
 
 function isoFromUnixSeconds(value: number | null | undefined) {
-  return typeof value === "number"
-    ? new Date(value * 1000).toISOString()
-    : null;
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+  const d = new Date(value * 1000);
+  return Number.isFinite(d.getTime()) ? d.toISOString() : null;
 }
 
 function numberOrDefault(value: unknown, fallback: number) {

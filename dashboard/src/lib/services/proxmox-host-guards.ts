@@ -371,10 +371,8 @@ async function checkProxmoxHostConfigProbeCached(params: {
     return result;
   }
 
-  probeCache.set(cacheKey, {
-    result,
-    expiresAt: now + (result.ok ? PREFLIGHT_PASS_TTL_MS : PREFLIGHT_FAIL_TTL_MS),
-  });
+  if (probeCache.size >= 256) { for (const [k, v] of probeCache) if (v.expiresAt <= now) probeCache.delete(k); while (probeCache.size >= 256) { const o = probeCache.keys().next().value; if (o === undefined) break; probeCache.delete(o); } }
+  probeCache.set(cacheKey, { result, expiresAt: now + (result.ok ? PREFLIGHT_PASS_TTL_MS : PREFLIGHT_FAIL_TTL_MS) });
   return result;
 }
 

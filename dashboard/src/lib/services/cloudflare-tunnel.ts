@@ -47,20 +47,13 @@ export function getTunnelConfig(
   const apiToken = (env.CLOUDFLARE_TUNNEL_API_TOKEN || env.CLOUDFLARE_API_TOKEN)?.trim();
   const zoneId = env.CLOUDFLARE_ZONE_ID?.trim();
   const accountId = env.CLOUDFLARE_ACCOUNT_ID?.trim() || "";
-  const baseDomain = env.CLOUDFLARE_DNS_DOMAIN?.trim().replace(/^\.+|\.+$/g, "");
+  const baseDomain = trimEdgeChar(env.CLOUDFLARE_DNS_DOMAIN?.trim() ?? "", 46);
   // Universal SSL covers `*.<zone>` but NOT `*.<sub>.<zone>`, so a hostname more
   // than one label under the zone has no edge cert and won't serve. If this is set
   // deeper than the zone apex (e.g. `agents.canary.hermesos.cloud`), createBoxTunnel
   // folds the extra labels into the slug (`boxHostname`) so the final hostname stays
   // exactly one level deep. Defaults to the zone apex resolved at provision time.
-  const trimDots = (value: string): string => {
-    let start = 0;
-    let end = value.length;
-    while (start < end && value.charCodeAt(start) === 46) start += 1;
-    while (end > start && value.charCodeAt(end - 1) === 46) end -= 1;
-    return value.slice(start, end);
-  };
-  const domain = trimDots(env.CLOUDFLARE_TUNNEL_DOMAIN?.trim() ?? "") || baseDomain || "hermesos.cloud";
+  const domain = trimEdgeChar(env.CLOUDFLARE_TUNNEL_DOMAIN?.trim() ?? "", 46) || baseDomain || "hermesos.cloud";
   if (!apiToken || !zoneId || !domain) return null;
   return { apiToken, accountId, zoneId, domain };
 }
@@ -102,26 +95,36 @@ async function resolveAccountId(cfg: CloudflareTunnelConfig): Promise<string> {
  * `agents.canary.hermesos.cloud` + slug `box-abc` → `agents-canary-box-abc.hermesos.cloud`).
  * A `configuredDomain` that isn't under the apex at all is ignored (apex is used).
  */
+function trimEdgeChar(value: string, code: number): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && value.charCodeAt(start) === code) start += 1;
+  while (end > start && value.charCodeAt(end - 1) === code) end -= 1;
+  return value.slice(start, end);
+}
+
 export function boxHostname(slug: string, zoneApex: string, configuredDomain?: string | null): string {
-  const apex = zoneApex.toLowerCase().replace(/^\.+|\.+$/g, "");
-  const dom = (configuredDomain || "").toLowerCase().replace(/^\.+|\.+$/g, "");
+  const apex = trimEdgeChar(zoneApex.toLowerCase(), 46);
+  const dom = trimEdgeChar((configuredDomain || "").toLowerCase(), 46);
   let prefix = "";
   if (dom && dom !== apex && dom.endsWith("." + apex)) {
-    prefix = dom
-      .slice(0, -(apex.length + 1)) // labels below the apex, e.g. "agents.canary"
-      .replace(/[^a-z0-9-]/g, "-") // dots → dashes
-      .replace(/-+/g, "-")
-      .replace(/^-+|-+$/g, "");
+    prefix = trimEdgeChar(
+      dom
+        .slice(0, -(apex.length + 1)) // labels below the apex, e.g. "agents.canary"
+        .replace(/[^a-z0-9-]/g, "-") // dots → dashes
+        .replace(/-+/g, "-"),
+      45,
+    );
     if (prefix) prefix += "-";
   }
-  const safeSlug =
+  const normalizedSlug = trimEdgeChar(
     (prefix + slug)
       .toLowerCase()
       .replace(/[^a-z0-9-]/g, "-")
-      .replace(/-+/g, "-")
-      .replace(/^-+|-+$/g, "")
-      .slice(0, 60) // 63-char DNS label limit, with headroom
-      .replace(/-+$/g, "") || "box"; // a mid-dash truncation must not leave a trailing dash
+      .replace(/-+/g, "-"),
+    45,
+  ).slice(0, 60); // 63-char DNS label limit, with headroom
+  const safeSlug = trimEdgeChar(normalizedSlug, 45) || "box"; // a mid-dash truncation must not leave a trailing dash
   return `${safeSlug}.${apex}`;
 }
 
@@ -215,7 +218,7 @@ export async function createBoxTunnel(
     hostname = boxHostname(slug, zoneApex, cfg.domain);
     const safeSlug = hostname.slice(0, hostname.indexOf("."));
     const name = `hivra-${safeSlug}`;
-    const cfgDomain = cfg.domain.toLowerCase().replace(/^\.+|\.+$/g, "");
+    const cfgDomain = trimEdgeChar(cfg.domain.toLowerCase(), 46);
     if (cfgDomain && cfgDomain !== zoneApex && !cfgDomain.endsWith("." + zoneApex)) {
       log.warn("CLOUDFLARE_TUNNEL_DOMAIN is not under the Cloudflare zone; pinned to zone apex", { source: LOG_SOURCE, domain: cfg.domain, zone: zoneApex });
     }

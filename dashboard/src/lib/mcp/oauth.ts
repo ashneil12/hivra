@@ -217,20 +217,25 @@ export async function exchangeOAuthAuthorizationCode(input: {
     return null;
   }
 
-  const { data: claimed } = await db
+  const { data: claimed, error: claimError } = await db
     .from("mcp_oauth_codes")
     .update({ consumed_at: new Date().toISOString() })
     .eq("code_hash", codeHash)
     .is("consumed_at", null)
     .select("code_hash")
     .maybeSingle();
+  if (claimError) {
+    return null;
+  }
   if (!claimed) {
-    const { data: replayed } = await db
+    const { data: replayed, error: replayError } = await db
       .from("mcp_oauth_codes")
       .select("issued_token_id")
       .eq("code_hash", codeHash)
       .maybeSingle();
-    await revokeIssuedToken(replayed?.issued_token_id);
+    if (!replayError) {
+      await revokeIssuedToken(replayed?.issued_token_id);
+    }
     return null;
   }
 
