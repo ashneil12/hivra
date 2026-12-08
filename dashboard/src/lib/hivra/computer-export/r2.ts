@@ -132,6 +132,7 @@ async function signedFetch(config: ExportBucketConfig, input: {
     },
     body: body || undefined,
     cache: "no-store",
+    signal: AbortSignal.timeout(15_000),
   });
 }
 

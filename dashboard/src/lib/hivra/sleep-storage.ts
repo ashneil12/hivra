@@ -357,9 +357,15 @@ export async function runSleepStorage(input: SleepStorageInput): Promise<SleepSt
     }
     if (!receipt?.ok) {
       const reason = receipt?.reason ?? "no_receipt";
+      if (!receipt) {
+        problem(`starting a ${kind} job returned no receipt; keeping job tracked for poll reconciliation`, new Error(reason), `sleep_storage_${kind}_start_${reason}`, agentId);
+        row[column] = jobId;
+        return "refused";
+      }
       const busy = reason === "host_busy" || reason === "already_running";
-      await db.from("hivra_computer_backups").update({ status: busy ? "skipped" : "failed", reason, finished_at: iso() }).eq("id", jobId);
-      await db.from("hivra_agents").update({ [column]: null }).eq("id", agentId).eq(column, jobId);
+      const { error: failJobErr } = await db.from("hivra_computer_backups").update({ status: busy ? "skipped" : "failed", reason, finished_at: iso() }).eq("id", jobId);
+      const { error: clearPtrErr } = await db.from("hivra_agents").update({ [column]: null }).eq("id", agentId).eq(column, jobId);
+      if (failJobErr || clearPtrErr) problem(`cleanup after ${kind} start refusal failed`, new Error((failJobErr ?? clearPtrErr)?.message ?? "db_error"), `sleep_storage_${kind}_cleanup_failed`, agentId);
       if (!busy) problem(`starting a ${kind} job failed`, new Error(reason), `sleep_storage_${kind}_start_${reason}`, agentId);
       return "refused";
     }

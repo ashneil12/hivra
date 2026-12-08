@@ -204,9 +204,12 @@ export async function startComputerExport(userId: string, agentId: string, passp
 
 async function failExport(bucket: ExportBucketConfig, row: Record<string, unknown>, failure: string) {
   await abortMultipartUpload(bucket, String(row.object_key), String(row.upload_id)).catch(() => undefined);
-  await supabaseAdmin!.from("hivra_computer_exports")
+  const { error } = await supabaseAdmin!.from("hivra_computer_exports")
     .update({ status: "failed", failure, completed_at: new Date().toISOString() })
     .eq("id", String(row.id)).eq("status", "running");
+  if (error) {
+    log.warn("Computer export failed state update failed", { source: "computer-export", exportId: String(row.id), errorMessage: error.message });
+  }
 }
 
 function parseParts(value: unknown, limit: number): UploadedPart[] {

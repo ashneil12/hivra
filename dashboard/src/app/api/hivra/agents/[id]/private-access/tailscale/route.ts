@@ -366,6 +366,11 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     if (!stored || stored.state !== "connected") {
       return response({ success: false, code: "not_managed", error: "Connect a private network before reapplying protection." }, 409);
     }
+    const wokeReapply = await wakeHivraPrivateAccessComputer(id);
+    if (!wokeReapply.ok) {
+      return response({ success: false, code: "computer_asleep",
+        error: "Your computer is still waking up. Try again in a few seconds." }, 503);
+    }
     const seen = await observeAnyNetwork(owner.agent, stored.login_server);
     if (seen.receipt.state !== "connected") {
       return response({ success: false, code: "not_connected", error: "The computer isn't connected to a private network right now. Refresh status first." }, 409);
@@ -415,7 +420,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   // A napping or hibernated computer cannot answer the guest commands below, and
   // reading it first (observeAnyNetwork) would wrongly look like a missing
   // connection. Connecting is the owner's request, so wake it before anything else.
-  if (parsed.data.action === "connect") {
+  if (parsed.data.action === "connect" || parsed.data.action === "disconnect") {
     const woke = await wakeHivraPrivateAccessComputer(id);
     if (!woke.ok) {
       return response({ success: false, code: "computer_asleep",

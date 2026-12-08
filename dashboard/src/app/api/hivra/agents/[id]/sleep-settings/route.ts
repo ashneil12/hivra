@@ -91,7 +91,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
     // Plans bought on the plan ladder include a set number of agents kept
     // awake. Plans from before the ladder have no such limit.
-    if (patch.always_on === true) {
+    if (patch.always_on === true || patch.sleep_policy === "off") {
       const ladder = await loadLadderEntitlement(userId);
       if (ladder) {
         const awake = await countAlwaysOnAgents(userId, id);
