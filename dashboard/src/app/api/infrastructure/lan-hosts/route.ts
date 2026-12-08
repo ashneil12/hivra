@@ -41,12 +41,7 @@ export async function GET(request?: NextRequest) {
       }),
     );
   } catch (error) {
-    return noStore(
-      apiError(
-        error instanceof Error ? error.message : "Failed to load home hosts.",
-        500,
-      ),
-    );
+    return noStore(apiError("Failed to load home hosts.", 500));
   }
 }
 
@@ -80,6 +75,6 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to register home host.";
     const status = message.includes("already registered") || message.includes("revoked") ? 409 : 500;
-    return noStore(apiError(message, status));
+    return noStore(apiError(status === 500 ? "Failed to register home host." : message, status));
   }
 }

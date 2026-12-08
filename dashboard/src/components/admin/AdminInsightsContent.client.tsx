@@ -739,9 +739,10 @@ export function AdminInsightsContent({ stats, funnel, activation, telegram, rang
   const countryItems: BarItem[] = Object.entries(latest?.country_distribution ?? {}).map(
     ([label, value]) => ({ label, value })
   );
+  const generatedAtIso = !Number.isNaN(new Date(stats.generatedAt).getTime()) ? new Date(stats.generatedAt).toISOString() : "unknown";
   const copyText = [
     'Hivra — platform numbers',
-    `Window: ${rangeLabel} (generated ${new Date(stats.generatedAt).toISOString()})`,
+    `Window: ${rangeLabel} (generated ${generatedAtIso})`,
     '',
     `Agents deployed (all-time): ${fmtInt(liveTotals.total_agents_deployed)}`,
     `Active agents (now): ${fmtInt(liveTotals.active_agents)}`,
@@ -960,7 +961,7 @@ export function AdminInsightsContent({ stats, funnel, activation, telegram, rang
       </div>
 
       <p className="mono" style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: '2.5rem', letterSpacing: '0.1em' }}>
-        Generated {new Date(stats.generatedAt).toISOString()} · point-in-time trends (active agents,
+        Generated {generatedAtIso} · point-in-time trends (active agents,
         tiers, fleet) accrue from the first daily snapshot forward.
       </p>
     </>

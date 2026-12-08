@@ -685,15 +685,15 @@ function _remoteRestoreRunner(rawBase64, rawRemoteCwd) {
     }
     const branch = String(data.workspace.gitBranch || "main").replace(/[^A-Za-z0-9._/-]+/g, "") || "main";
     try {
-      cp.execFileSync("git", ["init", "-b", branch], { cwd: remoteCwd, stdio: "ignore" });
+      cp.execFileSync("git", ["init", "-b", branch], { cwd: remoteCwd, stdio: "ignore", timeout: 30_000 });
     } catch {
-      cp.execFileSync("git", ["init"], { cwd: remoteCwd, stdio: "ignore" });
+      cp.execFileSync("git", ["init"], { cwd: remoteCwd, stdio: "ignore", timeout: 30_000 });
     }
-    cp.execFileSync("git", ["config", "user.email", "hivra-move@local.hivra"], { cwd: remoteCwd, stdio: "ignore" });
-    cp.execFileSync("git", ["config", "user.name", "Hivra Move"], { cwd: remoteCwd, stdio: "ignore" });
-    cp.execFileSync("git", ["add", "-A"], { cwd: remoteCwd, stdio: "ignore" });
+    cp.execFileSync("git", ["config", "user.email", "hivra-move@local.hivra"], { cwd: remoteCwd, stdio: "ignore", timeout: 30_000 });
+    cp.execFileSync("git", ["config", "user.name", "Hivra Move"], { cwd: remoteCwd, stdio: "ignore", timeout: 30_000 });
+    cp.execFileSync("git", ["add", "-A"], { cwd: remoteCwd, stdio: "ignore", timeout: 30_000 });
     try {
-      cp.execFileSync("git", ["commit", "-m", "hivra-move-baseline"], { cwd: remoteCwd, stdio: "ignore" });
+      cp.execFileSync("git", ["commit", "-m", "hivra-move-baseline"], { cwd: remoteCwd, stdio: "ignore", timeout: 30_000 });
     } catch {
       // Allow baseline when no files committed
     }
@@ -708,13 +708,13 @@ function _remoteRestoreRunner(rawBase64, rawRemoteCwd) {
       .filter((sec) => sec && !diffSectionHasSecret(sec))
       .join("");
     if (safePatch.trim()) {
-    const p = path.join(os.tmpdir(), "hivra-cloud-apply-" + Date.now() + ".patch");
-    fs.writeFileSync(p, safePatch, { encoding: "utf8", mode: 0o600 });
+    const p = path.join(os.tmpdir(), "hivra-cloud-apply-" + process.pid + "-" + require("crypto").randomBytes(8).toString("hex") + ".patch");
+    fs.writeFileSync(p, safePatch, { encoding: "utf8", mode: 0o600, flag: "wx" });
     try {
-      cp.execFileSync("git", ["apply", "--whitespace=nowarn", p], { cwd: remoteCwd, stdio: ["ignore", "pipe", "pipe"] });
+      cp.execFileSync("git", ["apply", "--whitespace=nowarn", p], { cwd: remoteCwd, stdio: ["ignore", "pipe", "pipe"], timeout: 30_000 });
     } catch (err) {
       try {
-        cp.execFileSync("git", ["apply", "--3way", "--whitespace=nowarn", p], { cwd: remoteCwd, stdio: ["ignore", "pipe", "pipe"] });
+        cp.execFileSync("git", ["apply", "--3way", "--whitespace=nowarn", p], { cwd: remoteCwd, stdio: ["ignore", "pipe", "pipe"], timeout: 30_000 });
       } catch (err2) {
         try { fs.unlinkSync(p); } catch {}
         throw new Error("Failed to apply workspace patch in " + remoteCwd + ": " + String((err2 && err2.message) || (err && err.message) || err));
@@ -873,7 +873,7 @@ function _remotePackRunner(rawCwd, rawRuntime, rawRepoSlug) {
       .replace(/\b((?:api[_-]?key|secret|token|password|passwd|private[_-]?key|access[_-]?key|client[_-]?secret)[\t ]*[:=][\t ]*["']?)([^\s"'\x60;]{8,})/gi, "$1[REDACTED]");
   const g = (a) => {
     try {
-      return cp.execFileSync("git", a, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+      return cp.execFileSync("git", a, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 30_000 });
     } catch {
       return "";
     }
@@ -912,7 +912,7 @@ function _remotePackRunner(rawCwd, rawRuntime, rawRepoSlug) {
       const norm = rel.replace(/\\/g, "/");
       if (/(^|\/)(node_modules|\.next|target|dist|build|\.git)(\/|$)/.test(norm) || isRemoteSecret(norm)) continue;
       try {
-        const buf = cp.execFileSync("git", ["show", diffBase + ":" + rel], { cwd, maxBuffer: 132096, stdio: ["ignore", "pipe", "ignore"] });
+        const buf = cp.execFileSync("git", ["show", diffBase + ":" + rel], { cwd, maxBuffer: 132096, stdio: ["ignore", "pipe", "ignore"], timeout: 30_000 });
         if (!buf || buf.length > 131072 || buf.includes(0)) continue;
         const cleanText = scrub(buf.toString("utf8"));
         headBytes += Buffer.byteLength(cleanText, "utf8");

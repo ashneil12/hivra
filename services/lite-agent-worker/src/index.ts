@@ -2506,7 +2506,7 @@ export class LiteAgent extends DurableObject<Env> {
       .map((r) => ({
         targetId: r.target_id.toLowerCase(),
         sessionId: r.session_id,
-        expiresAt: new Date(r.expires_at).toISOString(),
+        expiresAt: Number.isFinite(r.expires_at) && !Number.isNaN(new Date(r.expires_at).getTime()) ? new Date(r.expires_at).toISOString() : new Date(nowMs).toISOString(),
         remainingMs: Math.max(0, r.expires_at - nowMs),
       }));
   }

@@ -1466,7 +1466,7 @@ function buildSettlementClaim(
   // cap-checked against the original quote, and over-sent excess shouldn't mint
   // extra subsidy past the hidden per-user bonus cap. For an exact match every
   // value is the quote's own.
-  const paidValueMicroUsd = isOverSend
+  const paidValueMicroUsd = isOverSend && quoted > 0n
     ? Number((BigInt(quote.paidValueMicroUsd) * observed) / quoted)
     : quote.paidValueMicroUsd;
   const bonusValueMicroUsd = quote.bonusValueMicroUsd;

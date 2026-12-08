@@ -1,3 +1,4 @@
+import { log } from "@/lib/logger";
 import { supabaseAdmin } from "@/lib/supabase";
 import { getHetznerInstanceStatus } from "@/lib/services/hetzner-instance-service";
 import { type HermesInstanceRow } from "@/app/api/instances/[id]/route";
@@ -36,7 +37,8 @@ export async function resolveInstanceIpv4(instance: HermesInstanceRow): Promise<
     if (host?.hetzner_server_id) {
       const hs = await getHetznerInstanceStatus(host.hetzner_server_id);
       if (hs.ipv4) {
-        await supabaseAdmin.from("hermes_hosts").update({ ipv4_address: hs.ipv4 }).eq("id", instance.host_id);
+        const { error: hostUpdateErr } = await supabaseAdmin.from("hermes_hosts").update({ ipv4_address: hs.ipv4 }).eq("id", instance.host_id);
+        if (hostUpdateErr) log.warn("Failed to cache resolved host IPv4", { source: "instance-resolvers", hostId: instance.host_id, error: hostUpdateErr.message });
         return hs.ipv4;
       }
     }
@@ -47,7 +49,8 @@ export async function resolveInstanceIpv4(instance: HermesInstanceRow): Promise<
     const hs = await getHetznerInstanceStatus(liveHetznerServerId);
     if (hs.ipv4) {
       if (supabaseAdmin) {
-        await supabaseAdmin.from("hermes_instances").update({ ipv4_address: hs.ipv4 }).eq("id", instance.id);
+        const { error: instUpdateErr } = await supabaseAdmin.from("hermes_instances").update({ ipv4_address: hs.ipv4 }).eq("id", instance.id);
+        if (instUpdateErr) log.warn("Failed to cache resolved instance IPv4", { source: "instance-resolvers", instanceId: instance.id, error: instUpdateErr.message });
       }
       return hs.ipv4;
     }

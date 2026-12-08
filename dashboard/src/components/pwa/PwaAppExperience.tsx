@@ -118,24 +118,35 @@ export function PwaAppExperience({
       sw.addEventListener("controllerchange", onControllerChange);
     }
 
+    let trackedReg: ServiceWorkerRegistration | null = null;
+    const installingCleanups: Array<() => void> = [];
+    const onUpdateFound = () => {
+      if (!active || !trackedReg) return;
+      const installing = trackedReg.installing;
+      if (!installing) return;
+      const onStateChange = () => {
+        if (!active) return;
+        if (installing.state === "installed" && sw.controller) {
+          setWaitingWorker(installing);
+        }
+      };
+      installing.addEventListener("statechange", onStateChange);
+      installingCleanups.push(() => installing.removeEventListener("statechange", onStateChange));
+    };
+
     if (typeof sw.getRegistration === "function") {
       void sw.getRegistration().then((reg) => {
         if (!active || !reg) return;
+        trackedReg = reg;
         if (reg.waiting) setWaitingWorker(reg.waiting);
-        reg.addEventListener("updatefound", () => {
-          const installing = reg.installing;
-          if (!installing) return;
-          installing.addEventListener("statechange", () => {
-            if (installing.state === "installed" && sw.controller) {
-              setWaitingWorker(installing);
-            }
-          });
-        });
+        reg.addEventListener("updatefound", onUpdateFound);
       });
     }
 
     return () => {
       active = false;
+      if (trackedReg) trackedReg.removeEventListener("updatefound", onUpdateFound);
+      while (installingCleanups.length > 0) installingCleanups.pop()?.();
       if (typeof sw.removeEventListener === "function") {
         sw.removeEventListener("controllerchange", onControllerChange);
       }

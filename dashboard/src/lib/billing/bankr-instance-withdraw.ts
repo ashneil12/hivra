@@ -121,7 +121,8 @@ async function rpcCall<T>(
     throw new Error(`Base RPC request failed with status ${response.status}`);
   }
 
-  const payload = (await response.json()) as JsonRpcResponse;
+  let payload: JsonRpcResponse;
+  try { payload = (await response.json()) as JsonRpcResponse; } catch { throw new Error("Base RPC returned invalid JSON"); }
   if (payload.error) {
     throw new Error(payload.error.message || "Base RPC returned an error");
   }

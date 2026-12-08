@@ -64,10 +64,6 @@ export async function GET(req: NextRequest) {
       route: "/api/cron/resume-mispaused-paid-instances",
       failureType: "resume_mispaused_sweep_failed",
     });
-    // Surface the error message in the response (it's a bearer-gated operator
-    // endpoint, not public) so a manual remediation run is debuggable without
-    // grepping logs — matches the sibling crons.
-    const message = err instanceof Error ? err.message : "Resume sweep failed";
-    return apiError(message, 500);
+    return apiError("Resume sweep failed", 500);
   }
 }

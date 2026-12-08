@@ -182,10 +182,7 @@ export async function GET(req: NextRequest) {
       method: "GET",
       failureType: "subscription_state_reconcile_failed",
     });
-    return apiError(
-      error instanceof Error ? error.message : "Subscription state reconcile failed",
-      500
-    );
+    return apiError("Subscription state reconcile failed", 500);
   }
 }
 

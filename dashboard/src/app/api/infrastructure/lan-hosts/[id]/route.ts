@@ -54,12 +54,7 @@ export async function DELETE(
 
     return noStore(apiSuccess({ deleted: true, id }));
   } catch (error) {
-    return noStore(
-      apiError(
-        error instanceof Error ? error.message : "Failed to remove home host.",
-        500,
-      ),
-    );
+    return noStore(apiError("Failed to remove home host.", 500));
   }
 }
 

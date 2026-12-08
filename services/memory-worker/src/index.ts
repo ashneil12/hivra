@@ -943,7 +943,7 @@ export class MemoryStore extends DurableObject<Env> {
             kind: row.kind,
             project: row.project || undefined,
             savedBy: row.agent,
-            savedAt: new Date(row.created_at).toISOString().slice(0, 10),
+            savedAt: Number.isFinite(row.created_at) && !Number.isNaN(new Date(row.created_at).getTime()) ? new Date(row.created_at).toISOString().slice(0, 10) : "unknown",
           })),
         };
       }
@@ -1040,7 +1040,7 @@ export class MemoryStore extends DurableObject<Env> {
           kind: row.kind,
           project: row.project || undefined,
           savedBy: row.agent,
-          savedAt: new Date(row.created_at).toISOString().slice(0, 10),
+          savedAt: Number.isFinite(row.created_at) && !Number.isNaN(new Date(row.created_at).getTime()) ? new Date(row.created_at).toISOString().slice(0, 10) : "unknown",
           score: Math.round(score * 1000) / 1000,
         });
       }
