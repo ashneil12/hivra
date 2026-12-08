@@ -224,8 +224,8 @@ mkdir -p "$SRC/webui-state" "$SRC/webui-workspace" "$RESTIC_CACHE_DIR"
 # Attest the guest's SSH host key (QEMU Guest Agent) before the first rsync or ssh connection.
 trap cleanup_hivra_guest_ssh_identity EXIT HUP INT TERM
 attest_guest_ssh_pin 12 || exit 10
-SSH_OPTS_ARR=("${GUEST_SSH_PIN_OPTS[@]}" -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4)
-printf -v SSH_RSH_CMD '%q ' ssh "${SSH_OPTS_ARR[@]}"
+SSH_OPTS=("${GUEST_SSH_PIN_OPTS[@]}" -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4)
+printf -v SSH_RSH_CMD '%q ' ssh "${SSH_OPTS[@]}"
 SSH_RSH_CMD="${SSH_RSH_CMD% }"
 
 # --- rsync the guest volumes into the host mirror. `sudo rsync` on the guest reads
@@ -252,7 +252,7 @@ rsync_pull() {
 rsync_pull "$WEBUI_STATE_VOL" "$SRC/webui-state" "${WEBUI_STATE_EXCLUDES[@]}" \
   || { echo "RESTIC_BACKUP_ABORT reason=webui_state_rsync_failed" >&2; exit 6; }
 WORKSPACE_OK=1
-if ssh "${SSH_OPTS_ARR[@]}" "hermes@$GUEST_IP" "sudo test -d '$WORKSPACE_VOL'" 2>/dev/null; then
+if ssh "${SSH_OPTS[@]}" "hermes@$GUEST_IP" "sudo test -d '$WORKSPACE_VOL'" 2>/dev/null; then
   rsync_pull "$WORKSPACE_VOL" "$SRC/webui-workspace" "${WORKSPACE_EXCLUDES[@]}" || WORKSPACE_OK=0
 else
   echo "WORKSPACE_ABSENT vol=$WORKSPACE_VOL"
