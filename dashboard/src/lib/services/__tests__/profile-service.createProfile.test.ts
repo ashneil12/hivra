@@ -448,13 +448,16 @@ describe('ProfileService.createProfile', () => {
       call[1].includes('docker exec -i agent-inst_123 sh') && !call[1].includes('hermes profile create')
     );
     const decodedScript = Buffer.from(injectCall[1].match(/echo "([^"]+)" \| base64 -d/)[1], 'base64').toString('utf-8');
-    const configB64 = decodedScript.match(/echo "([^"]+)" \| base64 -d > "\$profile_dir\/config\.yaml"/)[1];
-    const configYaml = Buffer.from(configB64, 'base64').toString('utf-8');
+    const configMatch = decodedScript.match(/echo "([^"]+)" \| base64 -d > "\$profile_dir\/config\.yaml"/);
+    expect(configMatch).not.toBeNull();
+    const configYaml = Buffer.from(configMatch![1], 'base64').toString('utf-8');
     expect(configYaml).toContain('model:\n');
     expect(configYaml).not.toContain('\\n');
 
     const patchCmd = ProfileService.buildEnvPatchCommand("/tmp/a'b/.env", { "FOO.BAR": "val" });
-    const pyB64 = patchCmd.match(/echo "([^"]+)" \| base64 -d \| "\$PYTHON_BIN"/)[1];
+    const pyMatch = patchCmd.match(/echo "([^"]+)" \| base64 -d \| "\$PYTHON_BIN"/);
+    expect(pyMatch).not.toBeNull();
+    const pyB64 = pyMatch![1];
     const pySrc = Buffer.from(pyB64, 'base64').toString('utf-8');
     expect(pySrc).toContain("with open('/tmp/a\\'b/.env', 'r')");
     expect(pySrc).toContain("ek = re.escape(k)");
