@@ -12,7 +12,7 @@ import { GvisorTargetError, preflightGvisorTarget } from "@/lib/infrastructure/g
 import { HIVRA_GVISOR_BUNDLE_SHA256 } from "@/lib/hivra/gvisor-computer-contract";
 import { enforceAuthenticatedRouteRateLimit } from "@/lib/authenticated-rate-limit";
 
-export async function POST(request: NextRequest, context: { params: Promise<{ id: string }> }) {
+async function handlePOST(request: NextRequest, context: { params: Promise<{ id: string }> }) {
   const { userId } = await auth();
   if (!userId) return apiError("Unauthorized", 401);
   if (request.nextUrl.search || !isSameOriginMutationRequest(request)) return apiError("Open host checks from this dashboard.", 403);
@@ -27,4 +27,10 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
       undefined, { code: error.code });
     return apiError("The gVisor host check failed.", 500);
   }
+}
+
+export async function POST(request: NextRequest, context: { params: Promise<{ id: string }> }) {
+  const res = await handlePOST(request, context);
+  res.headers.set("Cache-Control", "no-store");
+  return res;
 }

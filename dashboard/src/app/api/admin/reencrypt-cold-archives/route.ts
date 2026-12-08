@@ -33,6 +33,12 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const HOST_SLUG_RE = /^[A-Za-z0-9._-]{1,64}$/;
 
 export async function POST(req: NextRequest) {
+  const res = await handleReencryptPost(req);
+  res.headers.set("Cache-Control", "no-store");
+  return res;
+}
+
+async function handleReencryptPost(req: NextRequest) {
   const functionStart = Date.now();
   const cronSecret = process.env.CRON_SECRET;
   if (!cronSecret) return apiError("CRON_SECRET not configured", 500);

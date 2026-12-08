@@ -271,11 +271,16 @@ def install_lock(blocking: bool):
 
 
 def read_pin() -> dict:
-    document = json.loads(PIN_FILE.read_text(encoding="utf-8"))
+    try:
+        document = json.loads(PIN_FILE.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise RuntimeError("claude-desktop-pin.json is not valid JSON") from exc
+    if not isinstance(document, dict):
+        raise RuntimeError("claude-desktop-pin.json is not a valid pin")
     version, sha, size, url = (document.get(k) for k in ("version", "sha256", "bytes", "url"))
     if (set(document) != {"version", "sha256", "bytes", "url"} or not isinstance(version, str)
             or not VERSION_RE.fullmatch(version) or not isinstance(sha, str) or not SHA256_RE.fullmatch(sha)
-            or not isinstance(size, int) or not 1_000_000 < size < 1_000_000_000
+            or isinstance(size, bool) or not isinstance(size, int) or not 1_000_000 < size < 1_000_000_000
             or not isinstance(url, str) or not URL_RE.fullmatch(url)
             or not url.endswith(f"claude-desktop_{version}_amd64.deb")):
         raise RuntimeError("claude-desktop-pin.json is not a valid pin")

@@ -3,6 +3,7 @@ import { auth, currentUser } from "@clerk/nextjs/server";
 
 import { apiError, apiSuccess } from "@/lib/api-response";
 import { verifyBearerHeader } from "@/lib/bearer-auth";
+import { isSameOriginMutationRequest } from "@/app/api/infrastructure/connections/request-security";
 import { isOpsAdminUser, verifiedPrimaryEmailOf } from "@/lib/ops-access";
 import { COMPONENT_NAMES } from "@/lib/status/derive-status";
 import { supabaseAdmin } from "@/lib/supabase";
@@ -11,14 +12,21 @@ export const dynamic = "force-dynamic";
 
 const SEVERITIES = ["degraded", "down", "maintenance"] as const;
 const COLUMNS = "id, title, body, component, severity, started_at, resolved_at, published, created_at, updated_at";
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** Admin only: Bearer CRON_SECRET, or a Clerk session for an ops admin. Returns an error response or null. */
+function noStore<T extends Response>(res: T): T {
+  res.headers.set("Cache-Control", "no-store");
+  return res;
+}
+
+/** Admin only: Bearer CRON_SECRET, or a same-origin Clerk session for an ops admin. Returns an error response or null. */
 async function denyUnlessAdmin(req: NextRequest) {
   if (verifyBearerHeader(req, process.env.CRON_SECRET)) return null;
   const { userId } = await auth();
-  if (!userId) return apiError("Unauthorized", 401);
+  if (!userId) return noStore(apiError("Unauthorized", 401));
+  if (!isSameOriginMutationRequest(req)) return noStore(apiError("Same-origin request required.", 403));
   const user = await currentUser();
-  if (!isOpsAdminUser({ userId, email: verifiedPrimaryEmailOf(user) })) return apiError("Forbidden", 403);
+  if (!isOpsAdminUser({ userId, email: verifiedPrimaryEmailOf(user) })) return noStore(apiError("Forbidden", 403));
   return null;
 }
 
@@ -81,8 +89,8 @@ export async function POST(req: NextRequest) {
   }
 
   const { data, error } = await supabaseAdmin.from("hivra_status_incidents").insert(row).select(COLUMNS).single();
-  if (error) return apiError("Could not save the incident", 500);
-  return apiSuccess({ incident: data });
+  if (error) return noStore(apiError("Could not save the incident", 500));
+  return noStore(apiSuccess({ incident: data }));
 }
 
 /**
@@ -103,7 +111,7 @@ export async function PATCH(req: NextRequest) {
   } catch {
     return apiError("Invalid JSON", 400);
   }
-  if (typeof input.id !== "string" || !input.id) return apiError("id is required", 400);
+  if (typeof input.id !== "string" || !UUID_RE.test(input.id)) return noStore(apiError("id must be a valid UUID", 400));
 
   const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
   if (input.resolve === true) patch.resolved_at = new Date().toISOString();
@@ -131,7 +139,7 @@ export async function PATCH(req: NextRequest) {
     .eq("id", input.id)
     .select(COLUMNS)
     .maybeSingle();
-  if (error) return apiError("Could not update the incident", 500);
-  if (!data) return apiError("Incident not found", 404);
-  return apiSuccess({ incident: data });
+  if (error) return noStore(apiError("Could not update the incident", 500));
+  if (!data) return noStore(apiError("Incident not found", 404));
+  return noStore(apiSuccess({ incident: data }));
 }

@@ -72,9 +72,17 @@ async function handle(req: NextRequest) {
     return apiError("Database not configured", 500);
   }
 
+  const contentLength = Number(req.headers.get("content-length") ?? "0");
+  if (Number.isFinite(contentLength) && contentLength > 8_192) {
+    return apiError("Request body too large", 413);
+  }
   let body: { instanceIds?: unknown };
   try {
-    const parsed = await req.json();
+    const raw = await req.text();
+    if (Buffer.byteLength(raw, "utf8") > 8_192) {
+      return apiError("Request body too large", 413);
+    }
+    const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       return apiError("Body must be a JSON object", 400);
     }
@@ -269,5 +277,7 @@ async function handle(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  return handle(req);
+  const res = await handle(req);
+  res.headers.set("Cache-Control", "no-store");
+  return res;
 }

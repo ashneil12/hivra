@@ -83,6 +83,6 @@ export async function POST(request: NextRequest) {
         : null;
     const msg = error instanceof Error ? error.message : "Failed to dispatch fleet workload.";
     const status = statusFromError ?? (msg.includes("No online") || msg.includes("No eligible") ? 503 : 500);
-    return noStore(apiError(msg, status));
+    return noStore(apiError(status >= 500 && status !== 503 ? "Failed to dispatch fleet workload." : msg, status));
   }
 }

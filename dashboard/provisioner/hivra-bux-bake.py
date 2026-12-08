@@ -45,10 +45,10 @@ def check_dependencies(lock):
     output = subprocess.check_output([
         "/usr/bin/dpkg-query", "-W", "-f=${Package} ${db:Status-Status} ${Version}\n",
         *sorted(expected),
-    ], text=True)
+    ], text=True, timeout=60)
     if sorted(output.splitlines()) != [f"{name} installed {expected[name]}" for name in sorted(expected)]:
         raise ValueError("locked bux package versions are missing or drifted")
-    changes = subprocess.check_output(["/usr/bin/dpkg", "--verify", *sorted(expected)], text=True)
+    changes = subprocess.check_output(["/usr/bin/dpkg", "--verify", *sorted(expected)], text=True, timeout=60)
     if any(line[10:12] != "c " for line in changes.splitlines()):
         raise ValueError("installed bux package files are missing or changed")
     for entry, expected_hash in lock["executables"].items():
@@ -89,7 +89,7 @@ def main():
         safe_root_path(MARKER)
         if MARKER.stat().st_size > 1024 or MARKER.read_bytes() != marker(lock):
             raise ValueError("bux bake marker doesn't match the dependency lock")
-        subprocess.run(["/usr/bin/dpkg", "--compare-versions", lock["packages"]["gh"], "ge", args[1]], check=True)
+        subprocess.run(["/usr/bin/dpkg", "--compare-versions", lock["packages"]["gh"], "ge", args[1]], check=True, timeout=30)
         check_dependencies(lock)
     elif command == "patch" and len(args) == 1:
         patch_installer(lock, Path(args[0]))

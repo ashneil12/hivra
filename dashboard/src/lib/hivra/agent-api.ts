@@ -947,9 +947,13 @@ export interface AeonConnectStatus {
   at: string;
 }
 
+function boxFetch(url: string, init: RequestInit = {}, timeoutMs = 20_000): Promise<Response> {
+  const signal = init.signal ?? (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(timeoutMs) : undefined);
+  return fetch(url, { redirect: "error", ...init, ...(signal ? { signal } : {}) });
+}
 export async function boxLoginStatus(boxUrl: string, token?: string | null): Promise<{ loggedIn: boolean; email?: string | null; sub?: string | null; connect?: AeonConnectStatus | null; fresh?: boolean | null }> {
   try {
-    const r = await fetch(`${boxBase(boxUrl)}/api/login/status`, { cache: "no-store", headers: boxHeaders(token) });
+    const r = await boxFetch(`${boxBase(boxUrl)}/api/login/status`, { cache: "no-store", headers: boxHeaders(token) });
     if (!r.ok) return { loggedIn: false };
     return (await r.json()) as { loggedIn: boolean; email?: string; sub?: string; connect?: AeonConnectStatus | null; fresh?: boolean | null };
   } catch {
@@ -966,7 +970,7 @@ export interface BoxLoginStart {
 }
 
 export async function boxLoginStartRaw(boxUrl: string, token?: string | null): Promise<BoxLoginStart> {
-  const r = await fetch(`${boxBase(boxUrl)}/api/login/start`, { method: "POST", headers: boxHeaders(token), redirect: "error", signal: AbortSignal.timeout(15_000) });
+  const r = await boxFetch(`${boxBase(boxUrl)}/api/login/start`, { method: "POST", headers: boxHeaders(token), redirect: "error", signal: AbortSignal.timeout(15_000) });
   const j = (await r.json().catch(() => ({}))) as { url?: string; code?: string; deviceAuth?: boolean; error?: string };
   if (!r.ok || !j.url) throw new Error(j.error || "Could not start login");
   // The box's sign-in address is opened and linked by the caller, so only https is returned.
@@ -992,7 +996,7 @@ export async function boxLoginComplete(
   token?: string | null,
   venice?: BoxVeniceWiring | null,
 ): Promise<{ venice: string | null }> {
-  const r = await fetch(`${boxBase(boxUrl)}/api/login/complete`, {
+  const r = await boxFetch(`${boxBase(boxUrl)}/api/login/complete`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...boxHeaders(token) },
     body: JSON.stringify(venice ? { code, venice } : { code }),
@@ -1007,10 +1011,6 @@ export async function boxLoginComplete(
 // These hit the box's token-gated endpoints (open on legacy/demo boxes). The
 // per-box token (when present) is passed as a Bearer header.
 function boxHeaders(token?: string | null): Record<string, string> { return token ? { Authorization: `Bearer ${token}` } : {}; }
-function boxFetch(url: string, init: RequestInit = {}, timeoutMs = 20_000): Promise<Response> {
-  const signal = init.signal ?? (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(timeoutMs) : undefined);
-  return fetch(url, { redirect: "error", ...init, ...(signal ? { signal } : {}) });
-}
 
 export interface BoxSession { id: string; title: string; updatedAt: number; }
 export interface BoxMessage { role: "user" | "assistant"; text: string; tools: string[] }
@@ -1118,21 +1118,21 @@ export interface BoxImportStatus {
   finishedAt?: number;
 }
 export async function boxImportToken(boxUrl: string, token?: string | null): Promise<{ token: string; expiresAt: string }> {
-  const r = await fetch(`${boxBase(boxUrl)}/api/import/token`, { method: "POST", headers: boxHeaders(token) });
+  const r = await boxFetch(`${boxBase(boxUrl)}/api/import/token`, { method: "POST", headers: boxHeaders(token) });
   const j = (await r.json().catch(() => ({}))) as { token?: string; expiresAt?: string; error?: string };
   if (!r.ok || !j.token || !j.expiresAt) throw new Error(j.error || `HTTP ${r.status}`);
   return { token: j.token, expiresAt: j.expiresAt };
 }
 export async function boxImportStatus(boxUrl: string, token?: string | null): Promise<BoxImportStatus | null> {
   try {
-    const r = await fetch(`${boxBase(boxUrl)}/api/import/status`, { cache: "no-store", headers: boxHeaders(token) });
+    const r = await boxFetch(`${boxBase(boxUrl)}/api/import/status`, { cache: "no-store", headers: boxHeaders(token) });
     if (!r.ok) return null;
     return (await r.json()) as BoxImportStatus;
   } catch { return null; }
 }
 export async function boxImportPush(boxUrl: string, data: Blob, token?: string | null): Promise<{ ok: boolean; error: string | null }> {
   try {
-    const r = await fetch(`${boxBase(boxUrl)}/api/import`, {
+    const r = await boxFetch(`${boxBase(boxUrl)}/api/import`, {
       method: "POST",
       headers: { "Content-Type": "application/octet-stream", ...boxHeaders(token) },
       body: data,
@@ -1144,14 +1144,14 @@ export async function boxImportPush(boxUrl: string, data: Blob, token?: string |
 }
 export async function listBoxSkills(boxUrl: string, token?: string | null): Promise<BoxSkill[]> {
   try {
-    const r = await fetch(`${boxBase(boxUrl)}/api/skills`, { cache: "no-store", headers: boxHeaders(token) });
+    const r = await boxFetch(`${boxBase(boxUrl)}/api/skills`, { cache: "no-store", headers: boxHeaders(token) });
     if (!r.ok) return [];
     return (((await r.json()) as { skills?: BoxSkill[] }).skills) || [];
   } catch { return []; }
 }
 export async function deleteBoxSkill(boxUrl: string, id: string, token?: string | null): Promise<{ ok: boolean; error: string | null }> {
   try {
-    const r = await fetch(`${boxBase(boxUrl)}/api/skills/${encodeURIComponent(id)}`, { method: "DELETE", headers: boxHeaders(token) });
+    const r = await boxFetch(`${boxBase(boxUrl)}/api/skills/${encodeURIComponent(id)}`, { method: "DELETE", headers: boxHeaders(token) });
     const j = (await r.json().catch(() => ({}))) as { ok?: boolean; error?: string };
     if (!r.ok || !j.ok) return { ok: false, error: j.error || `HTTP ${r.status}` };
     return { ok: true, error: null };
@@ -1197,7 +1197,7 @@ export interface TelegramStatus {
 }
 export async function telegramStatus(boxUrl: string, token?: string | null): Promise<TelegramStatus> {
   try {
-    const r = await fetch(`${boxBase(boxUrl)}/api/telegram/status`, {
+    const r = await boxFetch(`${boxBase(boxUrl)}/api/telegram/status`, {
       cache: "no-store",
       headers: boxHeaders(token),
       signal: AbortSignal.timeout(TELEGRAM_STATUS_TIMEOUT_MS),
@@ -1224,7 +1224,7 @@ export async function telegramConnect(
   try {
     const payload: Record<string, unknown> = { botToken };
     if (ownerId) payload.ownerId = ownerId;
-    const r = await fetch(`${boxBase(boxUrl)}/api/telegram/connect`, {
+    const r = await boxFetch(`${boxBase(boxUrl)}/api/telegram/connect`, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...boxHeaders(token) },
       body: JSON.stringify(payload),
@@ -1238,7 +1238,7 @@ export async function telegramConnect(
 /** Disconnect the bot. Throws when the box refuses or the request fails, so the
  *  caller keeps the connected state (the bot is still live on the box). */
 export async function telegramDisconnect(boxUrl: string, token?: string | null): Promise<void> {
-  const r = await fetch(`${boxBase(boxUrl)}/api/telegram/disconnect`, {
+  const r = await boxFetch(`${boxBase(boxUrl)}/api/telegram/disconnect`, {
     method: "POST",
     headers: boxHeaders(token),
     signal: AbortSignal.timeout(TELEGRAM_CONNECT_TIMEOUT_MS),
@@ -1253,7 +1253,7 @@ export async function telegramDisconnect(boxUrl: string, token?: string | null):
 // `enabled` reflects the box's real runtime state (is the keeper service active).
 export async function browserStatus(boxUrl: string, token?: string | null): Promise<{ enabled: boolean; error: string | null }> {
   try {
-    const r = await fetch(`${boxBase(boxUrl)}/api/browser/status`, { cache: "no-store", headers: boxHeaders(token) });
+    const r = await boxFetch(`${boxBase(boxUrl)}/api/browser/status`, { cache: "no-store", headers: boxHeaders(token) });
     const j = (await r.json().catch(() => ({}))) as { enabled?: boolean; error?: string };
     if (!r.ok) return { enabled: false, error: j.error || `HTTP ${r.status}` };
     return { enabled: Boolean(j.enabled), error: null };
@@ -1261,7 +1261,7 @@ export async function browserStatus(boxUrl: string, token?: string | null): Prom
 }
 export async function browserToggle(boxUrl: string, enabled: boolean, token?: string | null): Promise<{ ok: boolean; enabled?: boolean; error: string | null }> {
   try {
-    const r = await fetch(`${boxBase(boxUrl)}/api/browser/toggle`, { method: "POST", headers: { "Content-Type": "application/json", ...boxHeaders(token) }, body: JSON.stringify({ enabled }) });
+    const r = await boxFetch(`${boxBase(boxUrl)}/api/browser/toggle`, { method: "POST", headers: { "Content-Type": "application/json", ...boxHeaders(token) }, body: JSON.stringify({ enabled }) });
     const j = (await r.json().catch(() => ({}))) as { ok?: boolean; enabled?: boolean; error?: string };
     if (!r.ok || !j.ok) return { ok: false, error: j.error || `HTTP ${r.status}` };
     return { ok: true, enabled: j.enabled, error: null };
@@ -1311,7 +1311,7 @@ function parseClaudeAppStatus(value: unknown): ClaudeAppStatus | null {
  * (an older gateway, another computer kind); the screen then shows nothing. */
 export async function claudeAppStatus(boxUrl: string, token?: string | null): Promise<{ available: boolean; status: ClaudeAppStatus | null; error: string | null }> {
   try {
-    const r = await fetch(`${boxBase(boxUrl)}/api/claude-app/status`, { cache: "no-store", headers: boxHeaders(token) });
+    const r = await boxFetch(`${boxBase(boxUrl)}/api/claude-app/status`, { cache: "no-store", headers: boxHeaders(token) });
     if (r.status === 404) return { available: false, status: null, error: null };
     const j = await r.json().catch(() => ({}));
     if (!r.ok) return { available: true, status: null, error: (j as { error?: string }).error || `HTTP ${r.status}` };
@@ -1321,7 +1321,7 @@ export async function claudeAppStatus(boxUrl: string, token?: string | null): Pr
 }
 export async function claudeAppInstall(boxUrl: string, token?: string | null): Promise<{ ok: boolean; error: string | null }> {
   try {
-    const r = await fetch(`${boxBase(boxUrl)}/api/claude-app/install`, { method: "POST", headers: boxHeaders(token) });
+    const r = await boxFetch(`${boxBase(boxUrl)}/api/claude-app/install`, { method: "POST", headers: boxHeaders(token) });
     const j = (await r.json().catch(() => ({}))) as { ok?: boolean; error?: string };
     if (!r.ok || !j.ok) return { ok: false, error: j.error || `HTTP ${r.status}` };
     return { ok: true, error: null };
@@ -1329,7 +1329,7 @@ export async function claudeAppInstall(boxUrl: string, token?: string | null): P
 }
 export async function claudeAppSetView(boxUrl: string, mode: ClaudeAppView, token?: string | null): Promise<{ ok: boolean; applied?: boolean; error: string | null }> {
   try {
-    const r = await fetch(`${boxBase(boxUrl)}/api/claude-app/mode`, { method: "POST", headers: { "Content-Type": "application/json", ...boxHeaders(token) }, body: JSON.stringify({ mode }) });
+    const r = await boxFetch(`${boxBase(boxUrl)}/api/claude-app/mode`, { method: "POST", headers: { "Content-Type": "application/json", ...boxHeaders(token) }, body: JSON.stringify({ mode }) });
     const j = (await r.json().catch(() => ({}))) as { ok?: boolean; applied?: boolean; error?: string };
     if (!r.ok || !j.ok) return { ok: false, error: j.error || `HTTP ${r.status}` };
     return { ok: true, applied: j.applied === true, error: null };
@@ -1337,7 +1337,7 @@ export async function claudeAppSetView(boxUrl: string, mode: ClaudeAppView, toke
 }
 export async function claudeAppRemove(boxUrl: string, token?: string | null): Promise<{ ok: boolean; error: string | null }> {
   try {
-    const r = await fetch(`${boxBase(boxUrl)}/api/claude-app/remove`, { method: "POST", headers: { "Content-Type": "application/json", ...boxHeaders(token) }, body: JSON.stringify({ confirm: true }) });
+    const r = await boxFetch(`${boxBase(boxUrl)}/api/claude-app/remove`, { method: "POST", headers: { "Content-Type": "application/json", ...boxHeaders(token) }, body: JSON.stringify({ confirm: true }) });
     const j = (await r.json().catch(() => ({}))) as { ok?: boolean; error?: string };
     if (!r.ok || !j.ok) return { ok: false, error: j.error || `HTTP ${r.status}` };
     return { ok: true, error: null };
@@ -1348,7 +1348,7 @@ export async function claudeAppRemove(boxUrl: string, token?: string | null): Pr
 // Selkies' own clipboard stays off; nothing moves unless the owner presses a button.
 export async function desktopClipboardSet(boxUrl: string, enabled: boolean, token?: string | null): Promise<{ ok: boolean; clipboard?: boolean; error: string | null }> {
   try {
-    const r = await fetch(`${boxBase(boxUrl)}/api/claude-app/clipboard`, { method: "POST", headers: { "Content-Type": "application/json", ...boxHeaders(token) }, body: JSON.stringify({ enabled }) });
+    const r = await boxFetch(`${boxBase(boxUrl)}/api/claude-app/clipboard`, { method: "POST", headers: { "Content-Type": "application/json", ...boxHeaders(token) }, body: JSON.stringify({ enabled }) });
     const j = (await r.json().catch(() => ({}))) as { ok?: boolean; clipboard?: boolean; error?: string };
     if (!r.ok || !j.ok) return { ok: false, error: j.error || `HTTP ${r.status}` };
     return { ok: true, clipboard: j.clipboard === true, error: null };
@@ -1356,7 +1356,7 @@ export async function desktopClipboardSet(boxUrl: string, enabled: boolean, toke
 }
 export async function desktopClipboardPaste(boxUrl: string, text: string, token?: string | null): Promise<{ ok: boolean; error: string | null }> {
   try {
-    const r = await fetch(`${boxBase(boxUrl)}/api/claude-app/clipboard/paste`, { method: "POST", headers: { "Content-Type": "application/json", ...boxHeaders(token) }, body: JSON.stringify({ text }) });
+    const r = await boxFetch(`${boxBase(boxUrl)}/api/claude-app/clipboard/paste`, { method: "POST", headers: { "Content-Type": "application/json", ...boxHeaders(token) }, body: JSON.stringify({ text }) });
     const j = (await r.json().catch(() => ({}))) as { ok?: boolean; error?: string };
     if (!r.ok || !j.ok) return { ok: false, error: j.error || `HTTP ${r.status}` };
     return { ok: true, error: null };
@@ -1364,7 +1364,7 @@ export async function desktopClipboardPaste(boxUrl: string, text: string, token?
 }
 export async function desktopClipboardCopy(boxUrl: string, token?: string | null): Promise<{ ok: boolean; text?: string; error: string | null }> {
   try {
-    const r = await fetch(`${boxBase(boxUrl)}/api/claude-app/clipboard/copy`, { method: "POST", cache: "no-store", headers: boxHeaders(token) });
+    const r = await boxFetch(`${boxBase(boxUrl)}/api/claude-app/clipboard/copy`, { method: "POST", cache: "no-store", headers: boxHeaders(token) });
     const j = (await r.json().catch(() => ({}))) as { ok?: boolean; text?: unknown; error?: string };
     if (!r.ok || !j.ok || typeof j.text !== "string") return { ok: false, error: j.error || `HTTP ${r.status}` };
     return { ok: true, text: j.text, error: null };
@@ -1376,7 +1376,7 @@ export async function desktopClipboardCopy(boxUrl: string, token?: string | null
 // (the box reads ~/.hivra/agent-model per spawn) — no restart, no redeploy.
 export async function getBoxModel(boxUrl: string, token?: string | null): Promise<{ model: string | null; error: string | null; hermesConfig: boolean; provider: "venice" | "other" | null }> {
   try {
-    const r = await fetch(`${boxBase(boxUrl)}/api/model`, { cache: "no-store", headers: boxHeaders(token) });
+    const r = await boxFetch(`${boxBase(boxUrl)}/api/model`, { cache: "no-store", headers: boxHeaders(token) });
     const j = (await r.json().catch(() => ({}))) as { model?: string | null; error?: string; hermesConfig?: boolean; provider?: string | null };
     if (!r.ok) return { model: null, error: j.error || `HTTP ${r.status}`, hermesConfig: false, provider: null };
     return { model: j.model || null, error: null, hermesConfig: j.hermesConfig === true, provider: j.provider === "venice" || j.provider === "other" ? j.provider : null };
@@ -1384,7 +1384,7 @@ export async function getBoxModel(boxUrl: string, token?: string | null): Promis
 }
 export async function setBoxModel(boxUrl: string, model: string | null, token?: string | null): Promise<{ ok: boolean; model?: string | null; error: string | null }> {
   try {
-    const r = await fetch(`${boxBase(boxUrl)}/api/model`, { method: "POST", headers: { "Content-Type": "application/json", ...boxHeaders(token) }, body: JSON.stringify({ model: model || "" }) });
+    const r = await boxFetch(`${boxBase(boxUrl)}/api/model`, { method: "POST", headers: { "Content-Type": "application/json", ...boxHeaders(token) }, body: JSON.stringify({ model: model || "" }) });
     const j = (await r.json().catch(() => ({}))) as { ok?: boolean; model?: string | null; error?: string };
     if (!r.ok || !j.ok) return { ok: false, error: j.error || `HTTP ${r.status}` };
     return { ok: true, model: j.model ?? null, error: null };
@@ -1396,7 +1396,7 @@ export async function setBoxModel(boxUrl: string, model: string | null, token?: 
 // `supported` is false and Manage asks for the update instead.
 export async function getBoxRestorePoints(boxUrl: string, token?: string | null): Promise<{ enabled: boolean; supported: boolean; error: string | null }> {
   try {
-    const r = await fetch(`${boxBase(boxUrl)}/api/restore-points`, { cache: "no-store", headers: boxHeaders(token), redirect: "error", signal: AbortSignal.timeout(15_000) });
+    const r = await boxFetch(`${boxBase(boxUrl)}/api/restore-points`, { cache: "no-store", headers: boxHeaders(token), redirect: "error", signal: AbortSignal.timeout(15_000) });
     const j = (await r.json().catch(() => ({}))) as { enabled?: boolean; hermesConfig?: boolean; error?: string };
     if (r.status === 404) return { enabled: false, supported: false, error: null };
     if (!r.ok) return { enabled: false, supported: false, error: j.error || `HTTP ${r.status}` };
@@ -1405,7 +1405,7 @@ export async function getBoxRestorePoints(boxUrl: string, token?: string | null)
 }
 export async function setBoxRestorePoints(boxUrl: string, enabled: boolean, token?: string | null): Promise<{ ok: boolean; enabled?: boolean; error: string | null }> {
   try {
-    const r = await fetch(`${boxBase(boxUrl)}/api/restore-points`, { method: "POST", headers: { "Content-Type": "application/json", ...boxHeaders(token) }, body: JSON.stringify({ enabled }), redirect: "error", signal: AbortSignal.timeout(15_000) });
+    const r = await boxFetch(`${boxBase(boxUrl)}/api/restore-points`, { method: "POST", headers: { "Content-Type": "application/json", ...boxHeaders(token) }, body: JSON.stringify({ enabled }), redirect: "error", signal: AbortSignal.timeout(15_000) });
     const j = (await r.json().catch(() => ({}))) as { ok?: boolean; enabled?: boolean; error?: string };
     if (!r.ok || !j.ok) return { ok: false, error: j.error || `HTTP ${r.status}` };
     return { ok: true, enabled: j.enabled === true, error: null };
@@ -1426,7 +1426,7 @@ export interface BoxChatMeta {
  * computer the chat already sends its turns to; it widens nothing the public answer says about effort. */
 export async function getBoxChatMeta(boxUrl: string, token?: string | null, signal?: AbortSignal): Promise<BoxChatMeta | null> {
   try {
-    const r = await fetch(`${boxBase(boxUrl)}/api/meta`, { cache: "no-store", headers: boxHeaders(token), signal });
+    const r = await boxFetch(`${boxBase(boxUrl)}/api/meta`, { cache: "no-store", headers: boxHeaders(token), signal });
     if (!r.ok) return null;
     const j = (await r.json().catch(() => null)) as { agentKind?: unknown; model?: unknown; chatEffort?: unknown } | null;
     if (!j || typeof j !== "object") return null;
@@ -1444,7 +1444,7 @@ export async function getBoxChatMeta(boxUrl: string, token?: string | null, sign
 export type BoxRestrict = "" | "limited" | "readonly";
 export async function getBoxRestrict(boxUrl: string, token?: string | null): Promise<{ restrict: BoxRestrict; error: string | null }> {
   try {
-    const r = await fetch(`${boxBase(boxUrl)}/api/restrict`, { cache: "no-store", headers: boxHeaders(token) });
+    const r = await boxFetch(`${boxBase(boxUrl)}/api/restrict`, { cache: "no-store", headers: boxHeaders(token) });
     const j = (await r.json().catch(() => ({}))) as { restrict?: string | null; error?: string };
     if (!r.ok) return { restrict: "", error: j.error || `HTTP ${r.status}` };
     const v = j.restrict === "limited" || j.restrict === "readonly" ? j.restrict : "";
@@ -1453,7 +1453,7 @@ export async function getBoxRestrict(boxUrl: string, token?: string | null): Pro
 }
 export async function setBoxRestrict(boxUrl: string, restrict: BoxRestrict, token?: string | null): Promise<{ ok: boolean; error: string | null }> {
   try {
-    const r = await fetch(`${boxBase(boxUrl)}/api/restrict`, { method: "POST", headers: { "Content-Type": "application/json", ...boxHeaders(token) }, body: JSON.stringify({ restrict }) });
+    const r = await boxFetch(`${boxBase(boxUrl)}/api/restrict`, { method: "POST", headers: { "Content-Type": "application/json", ...boxHeaders(token) }, body: JSON.stringify({ restrict }) });
     const j = (await r.json().catch(() => ({}))) as { ok?: boolean; error?: string };
     if (!r.ok || !j.ok) return { ok: false, error: j.error || `HTTP ${r.status}` };
     return { ok: true, error: null };
@@ -1465,7 +1465,7 @@ export interface GitEntry { x: string; y: string; path: string }
 export interface GitStatus { repo: boolean; root?: string; branch?: string | null; branches?: string[]; entries?: GitEntry[]; lastCommit?: string | null; error: string | null }
 export async function gitStatus(boxUrl: string, dir: string, token?: string | null): Promise<GitStatus> {
   try {
-    const r = await fetch(`${boxBase(boxUrl)}/api/git/status?dir=${encodeURIComponent(dir)}`, { cache: "no-store", headers: boxHeaders(token) });
+    const r = await boxFetch(`${boxBase(boxUrl)}/api/git/status?dir=${encodeURIComponent(dir)}`, { cache: "no-store", headers: boxHeaders(token) });
     const j = (await r.json().catch(() => ({}))) as Omit<GitStatus, "error"> & { error?: string };
     if (!r.ok) return { repo: false, error: j.error || `HTTP ${r.status}` };
     return { ...j, repo: Boolean(j.repo), error: null };
@@ -1473,7 +1473,7 @@ export async function gitStatus(boxUrl: string, dir: string, token?: string | nu
 }
 export async function gitDiff(boxUrl: string, dir: string, file: string, token?: string | null): Promise<{ diff: string; untracked: boolean; error: string | null }> {
   try {
-    const r = await fetch(`${boxBase(boxUrl)}/api/git/diff?dir=${encodeURIComponent(dir)}&path=${encodeURIComponent(file)}`, { cache: "no-store", headers: boxHeaders(token) });
+    const r = await boxFetch(`${boxBase(boxUrl)}/api/git/diff?dir=${encodeURIComponent(dir)}&path=${encodeURIComponent(file)}`, { cache: "no-store", headers: boxHeaders(token) });
     const j = (await r.json().catch(() => ({}))) as { diff?: string; untracked?: boolean; error?: string };
     if (!r.ok) return { diff: "", untracked: false, error: j.error || `HTTP ${r.status}` };
     return { diff: j.diff || "", untracked: Boolean(j.untracked), error: null };
@@ -1481,7 +1481,7 @@ export async function gitDiff(boxUrl: string, dir: string, file: string, token?:
 }
 export async function gitCommit(boxUrl: string, dir: string, message: string, paths: string[], token?: string | null): Promise<{ ok: boolean; commit?: string; error: string | null }> {
   try {
-    const r = await fetch(`${boxBase(boxUrl)}/api/git/commit`, { method: "POST", headers: { "Content-Type": "application/json", ...boxHeaders(token) }, body: JSON.stringify({ dir, message, paths }) });
+    const r = await boxFetch(`${boxBase(boxUrl)}/api/git/commit`, { method: "POST", headers: { "Content-Type": "application/json", ...boxHeaders(token) }, body: JSON.stringify({ dir, message, paths }) });
     const j = (await r.json().catch(() => ({}))) as { ok?: boolean; commit?: string; error?: string };
     if (!r.ok || !j.ok) return { ok: false, error: j.error || `HTTP ${r.status}` };
     return { ok: true, commit: j.commit, error: null };
@@ -1489,7 +1489,7 @@ export async function gitCommit(boxUrl: string, dir: string, message: string, pa
 }
 export async function gitCheckout(boxUrl: string, dir: string, branch: string, create: boolean, token?: string | null): Promise<{ ok: boolean; error: string | null }> {
   try {
-    const r = await fetch(`${boxBase(boxUrl)}/api/git/checkout`, { method: "POST", headers: { "Content-Type": "application/json", ...boxHeaders(token) }, body: JSON.stringify({ dir, branch, create }) });
+    const r = await boxFetch(`${boxBase(boxUrl)}/api/git/checkout`, { method: "POST", headers: { "Content-Type": "application/json", ...boxHeaders(token) }, body: JSON.stringify({ dir, branch, create }) });
     const j = (await r.json().catch(() => ({}))) as { ok?: boolean; error?: string };
     if (!r.ok || !j.ok) return { ok: false, error: j.error || `HTTP ${r.status}` };
     return { ok: true, error: null };
@@ -1499,7 +1499,7 @@ export async function gitCheckout(boxUrl: string, dir: string, branch: string, c
 // ---- uploads (chat attachments) ----------------------------------------------
 export async function uploadBoxFile(boxUrl: string, name: string, dataBase64: string, token?: string | null): Promise<{ ok: boolean; path?: string; error: string | null }> {
   try {
-    const r = await fetch(`${boxBase(boxUrl)}/api/upload`, { method: "POST", headers: { "Content-Type": "application/json", ...boxHeaders(token) }, body: JSON.stringify({ name, dataBase64 }) });
+    const r = await boxFetch(`${boxBase(boxUrl)}/api/upload`, { method: "POST", headers: { "Content-Type": "application/json", ...boxHeaders(token) }, body: JSON.stringify({ name, dataBase64 }) });
     const j = (await r.json().catch(() => ({}))) as { ok?: boolean; path?: string; error?: string };
     if (!r.ok || !j.ok) return { ok: false, error: j.error || `HTTP ${r.status}` };
     return { ok: true, path: j.path, error: null };
@@ -1510,7 +1510,7 @@ export async function uploadBoxFile(boxUrl: string, name: string, dataBase64: st
 export interface McpServer { name: string; command: string; args: string[] }
 export async function listBoxMcp(boxUrl: string, token?: string | null): Promise<{ servers: McpServer[]; error: string | null }> {
   try {
-    const r = await fetch(`${boxBase(boxUrl)}/api/mcp`, { cache: "no-store", headers: boxHeaders(token) });
+    const r = await boxFetch(`${boxBase(boxUrl)}/api/mcp`, { cache: "no-store", headers: boxHeaders(token) });
     const j = (await r.json().catch(() => ({}))) as { servers?: McpServer[]; error?: string };
     if (!r.ok) return { servers: [], error: j.error || `HTTP ${r.status}` };
     return { servers: j.servers || [], error: null };
@@ -1518,7 +1518,7 @@ export async function listBoxMcp(boxUrl: string, token?: string | null): Promise
 }
 export async function addBoxMcp(boxUrl: string, name: string, command: string, args: string[], token?: string | null): Promise<{ ok: boolean; error: string | null }> {
   try {
-    const r = await fetch(`${boxBase(boxUrl)}/api/mcp`, { method: "POST", headers: { "Content-Type": "application/json", ...boxHeaders(token) }, body: JSON.stringify({ name, command, args }) });
+    const r = await boxFetch(`${boxBase(boxUrl)}/api/mcp`, { method: "POST", headers: { "Content-Type": "application/json", ...boxHeaders(token) }, body: JSON.stringify({ name, command, args }) });
     const j = (await r.json().catch(() => ({}))) as { ok?: boolean; error?: string };
     if (!r.ok || !j.ok) return { ok: false, error: j.error || `HTTP ${r.status}` };
     return { ok: true, error: null };
@@ -1526,7 +1526,7 @@ export async function addBoxMcp(boxUrl: string, name: string, command: string, a
 }
 export async function removeBoxMcp(boxUrl: string, name: string, token?: string | null): Promise<{ ok: boolean; error: string | null }> {
   try {
-    const r = await fetch(`${boxBase(boxUrl)}/api/mcp/${encodeURIComponent(name)}`, { method: "DELETE", headers: boxHeaders(token) });
+    const r = await boxFetch(`${boxBase(boxUrl)}/api/mcp/${encodeURIComponent(name)}`, { method: "DELETE", headers: boxHeaders(token) });
     const j = (await r.json().catch(() => ({}))) as { ok?: boolean; error?: string };
     if (!r.ok || !j.ok) return { ok: false, error: j.error || `HTTP ${r.status}` };
     return { ok: true, error: null };

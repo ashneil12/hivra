@@ -18,13 +18,13 @@ function failure(error: unknown) {
   return apiError("The gVisor computer operation could not be confirmed.", 500);
 }
 
-export async function GET(_request: NextRequest, context: { params: Promise<{ id: string }> }) {
+async function handleGET(_request: NextRequest, context: { params: Promise<{ id: string }> }) {
   const { userId } = await auth(); if (!userId) return apiError("Unauthorized", 401);
   try { return apiSuccess({ observation: await observeGvisorComputer(userId, (await context.params).id) }); }
   catch (error) { return failure(error); }
 }
 
-export async function POST(request: NextRequest, context: { params: Promise<{ id: string }> }) {
+async function handlePOST(request: NextRequest, context: { params: Promise<{ id: string }> }) {
   const { userId } = await auth(); if (!userId) return apiError("Unauthorized", 401);
   const rateLimit = enforceAuthenticatedRouteRateLimit(request, { routeKey: "hivra_gvisor_tier_sleep", userId, limit: 4, windowMs: 60_000 });
   if (rateLimit) return rateLimit;
@@ -36,4 +36,16 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
     await sleepManagedGvisorTier(userId, (await context.params).id);
     return apiSuccess({ sleeping: true });
   } catch (error) { return failure(error); }
+}
+
+export async function GET(request: NextRequest, context: { params: Promise<{ id: string }> }) {
+  const res = await handleGET(request, context);
+  res.headers.set("Cache-Control", "no-store");
+  return res;
+}
+
+export async function POST(request: NextRequest, context: { params: Promise<{ id: string }> }) {
+  const res = await handlePOST(request, context);
+  res.headers.set("Cache-Control", "no-store");
+  return res;
 }

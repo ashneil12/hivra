@@ -22,7 +22,7 @@ import {
 /** Failed setups allowed per host in 15 minutes before the next must wait. */
 const SETUP_FAILURE_LIMIT = 5;
 
-export async function POST(request: NextRequest, context: { params: Promise<{ id: string }> }) {
+async function handlePOST(request: NextRequest, context: { params: Promise<{ id: string }> }) {
   const { userId } = await auth();
   if (!userId) return apiError("Unauthorized", 401);
   if (request.nextUrl.search || !isSameOriginMutationRequest(request)) return apiError("Open host preparation from this dashboard.", 403);
@@ -77,4 +77,10 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
       { code: error.code, stage: "readiness-check" });
     return apiError("The gVisor host preparation failed.", 500);
   }
+}
+
+export async function POST(request: NextRequest, context: { params: Promise<{ id: string }> }) {
+  const res = await handlePOST(request, context);
+  res.headers.set("Cache-Control", "no-store");
+  return res;
 }

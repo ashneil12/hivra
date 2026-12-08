@@ -54,7 +54,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
   } catch (error) {
     const msg = error instanceof Error ? error.message : "Failed to run project sync action.";
     const status = msg.includes("paused") ? 403 : msg.includes("peer target") ? 400 : 500;
-    return noStore(apiError(msg, status));
+    return noStore(apiError(status >= 500 ? "Failed to run project sync action." : msg, status));
   }
 }
 

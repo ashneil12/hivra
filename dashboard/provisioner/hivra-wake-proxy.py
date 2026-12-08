@@ -940,7 +940,7 @@ def fixup_vm(cfg, vmid):
                 command = FIXUP_TEMPLATE % host_epoch()
                 pid = qga_call(chan, {"execute": "guest-exec", "arguments": {
                     "path": "/bin/sh", "arg": ["-c", command], "capture-output": False}}, mono() + FIXUP_CALL_TIMEOUT)
-                if not isinstance(pid, dict) or not isinstance(pid.get("pid"), int):
+                if not isinstance(pid, dict) or isinstance(pid.get("pid"), bool) or not isinstance(pid.get("pid"), int) or pid.get("pid") < 1:
                     raise Fail("protocol")
                 exec_deadline = mono() + FIXUP_EXEC_TIMEOUT
                 while True:
