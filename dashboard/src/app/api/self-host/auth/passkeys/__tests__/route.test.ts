@@ -48,7 +48,7 @@ describe("/api/self-host/auth/passkeys", () => {
 
   it("returns 401 when in local auth mode without a valid session cookie", async () => {
     process.env.HIVRA_AUTH_MODE = "local";
-    process.env.HIVRA_LOCAL_JWT_SECRET = "hivra-passkey-test-secret-that-is-32-chars";
+    process.env.HIVRA_LOCAL_JWT_SECRET = "a".repeat(40);
 
     const getRes = await GET(new NextRequest("http://localhost:3000/api/self-host/auth/passkeys"));
     expect(getRes.status).toBe(401);
