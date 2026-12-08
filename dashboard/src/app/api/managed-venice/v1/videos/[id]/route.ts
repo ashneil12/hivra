@@ -72,6 +72,7 @@ export async function GET(
   }
 
   let upstreamResponse: Response;
+  let upstreamText: string;
   try {
     upstreamResponse = await fetch(
       `${VENICE_VIDEOS_BASE_URL}/${encodeURIComponent(queueId)}`,
@@ -82,6 +83,7 @@ export async function GET(
         signal: AbortSignal.timeout(30_000),
       }
     );
+    upstreamText = await upstreamResponse.text();
   } catch (error) {
     return apiError(
       "Venice upstream request failed.",
@@ -91,8 +93,6 @@ export async function GET(
       { cause: error }
     );
   }
-
-  const upstreamText = await upstreamResponse.text();
 
   if (!upstreamResponse.ok) {
     log.warn("Managed Venice video retrieve non-2xx", {

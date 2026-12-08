@@ -23,27 +23,61 @@ async function dispatchRestTool(
 
   let args: Record<string, unknown> = {};
   if (expectedMethod === "GET") {
+    const props = (tool.inputSchema?.properties ?? {}) as Record<string, { type?: string }>;
     for (const [k, v] of request.nextUrl.searchParams.entries()) {
-      args[k] = v;
+      const schemaType = props[k]?.type;
+      if (schemaType === "number" || schemaType === "integer") {
+        const parsedNum = Number(v);
+        if (v.trim() === "" || !Number.isFinite(parsedNum) || (schemaType === "integer" && !Number.isInteger(parsedNum))) {
+          return NextResponse.json({ error: `Invalid numeric query parameter: ${k}` }, { status: 400 });
+        }
+        args[k] = parsedNum;
+      } else if (schemaType === "boolean") {
+        const lower = v.trim().toLowerCase();
+        if (lower === "true" || lower === "1") args[k] = true;
+        else if (lower === "false" || lower === "0") args[k] = false;
+        else return NextResponse.json({ error: `Invalid boolean query parameter: ${k}` }, { status: 400 });
+      } else {
+        args[k] = v;
+      }
     }
   } else {
     const raw = await readBoundedText(request, 64 * 1024);
     if (!raw.ok) return NextResponse.json({ error: raw.error }, { status: raw.status });
     if (raw.text.trim()) {
       try {
-        args = JSON.parse(raw.text) as Record<string, unknown>;
+        const parsed = JSON.parse(raw.text);
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          return NextResponse.json({ error: "Request body must be a JSON object." }, { status: 400 });
+        }
+        args = parsed as Record<string, unknown>;
       } catch {
         return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
       }
     }
   }
 
+  const forwardHeaders: Record<string, string> = { "Content-Type": "application/json" };
+  const passHeaders = [
+    "authorization",
+    "x-hivra-token",
+    "x-vercel-forwarded-for",
+    "x-real-ip",
+    "x-forwarded-for",
+    "host",
+    "x-forwarded-host",
+    "x-forwarded-proto",
+  ];
+  const trustedIpHeader = process.env.HIVRA_TRUSTED_CLIENT_ADDRESS_HEADER?.trim().toLowerCase();
+  if (trustedIpHeader && !passHeaders.includes(trustedIpHeader)) passHeaders.push(trustedIpHeader);
+  for (const h of passHeaders) {
+    const val = request.headers.get(h);
+    if (val) forwardHeaders[h] = val;
+  }
+
   const forwarded = new Request(request.url, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...(request.headers.get("authorization") ? { Authorization: request.headers.get("authorization")! } : {}),
-    },
+    headers: forwardHeaders,
     body: JSON.stringify({
       jsonrpc: "2.0",
       id: 1,
@@ -62,10 +96,20 @@ async function dispatchRestTool(
     return NextResponse.json({ error: body.error.message ?? "Tool error." }, { status: 400 });
   }
   const text = body.result?.content?.[0]?.text ?? "{}";
+  const errorStatus = (rawText: string): number => {
+    const lower = rawText.toLowerCase();
+    if (lower.includes("not found")) return 404;
+    if (lower.includes("database unavailable") || lower.includes("database not configured")) return 503;
+    if (lower.includes("failed to")) return 500;
+    if (lower.includes("required") && !lower.includes("required scope")) return 400;
+    if (lower.includes("invalid")) return 400;
+    return 403;
+  };
+  const status = body.result?.isError ? errorStatus(text) : 200;
   try {
-    return NextResponse.json(JSON.parse(text), { status: body.result?.isError ? 403 : 200 });
+    return NextResponse.json(JSON.parse(text), { status });
   } catch {
-    return NextResponse.json({ text }, { status: body.result?.isError ? 403 : 200 });
+    return NextResponse.json({ text }, { status });
   }
 }
 

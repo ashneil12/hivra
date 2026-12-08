@@ -2,6 +2,7 @@ import { auth } from "@clerk/nextjs/server";
 import type { NextRequest } from "next/server";
 
 import { apiError, apiSuccess } from "@/lib/api-response";
+import { enforceAuthenticatedRouteRateLimit } from "@/lib/authenticated-rate-limit";
 import { decodeActivityCursor, getActivitySnapshot } from "@/lib/activity-observability/feed";
 
 export const runtime = "nodejs";
@@ -16,6 +17,8 @@ function boundedInt(value:string|null,fallback:number,min:number,max:number):num
 export async function GET(request:NextRequest){
   const {userId}=await auth();
   if(!userId) return apiError("Unauthorized",401);
+  const limited=enforceAuthenticatedRouteRateLimit(request,{routeKey:"activity_feed_get",userId,limit:60,windowMs:60_000});
+  if(limited) return limited;
   const days=boundedInt(request.nextUrl.searchParams.get("days"),30,1,90);
   const limit=boundedInt(request.nextUrl.searchParams.get("limit"),100,1,200);
   const cursorValue=request.nextUrl.searchParams.get("cursor")??undefined;

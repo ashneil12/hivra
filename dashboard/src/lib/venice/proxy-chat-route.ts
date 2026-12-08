@@ -31,6 +31,7 @@ import {
 import { authorizeManagedVeniceChat } from "@/lib/venice/proxy-chat-core";
 import { readSurchargeEvidence } from "@/lib/venice/chat-surcharges";
 import { readBearerKey } from "@/lib/venice/proxy-bearer";
+import { readBoundedText } from "@/lib/mcp/bounded-body";
 
 const ROUTE = "/api/managed-venice/v1/chat/completions";
 
@@ -216,9 +217,17 @@ export async function managedChatPost(req: NextRequest) {
   const plaintextKey = readBearerKey(req);
   if (!plaintextKey) return apiError("Unauthorized", 401);
 
+  const bounded = await readBoundedText(req, 10 * 1024 * 1024);
+  if (!bounded.ok) {
+    return apiError(bounded.error, bounded.status);
+  }
   let body: Record<string, unknown>;
   try {
-    body = (await req.json()) as Record<string, unknown>;
+    const parsed = JSON.parse(bounded.text);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return apiError("Request body must be a JSON object.", 400);
+    }
+    body = parsed as Record<string, unknown>;
   } catch {
     return apiError("Invalid JSON body.", 400);
   }
@@ -317,19 +326,7 @@ export async function handleManagedVeniceChat(
   }
 
   if (body.stream === true) {
-    if (!upstreamResponse.body) {
-      await release("stream_missing_body", upstreamResponse.status);
-      return apiError("Venice stream response missing body.", 502, {
-        failureType: "managed_venice_stream_missing_body",
-      });
-    }
-
-    // Upstream returned an error (rate-limit, auth failure, model error,
-    // overloaded, etc). The body is the error payload — NOT an SSE stream
-    // with usage. If we hand it to createSettlingStream we'd fail to find
-    // usage and pause the user's proxy key over a transient Venice error.
-    // Release the reservation, surface the upstream status + body to the
-    // caller, and leave the key alone so the agent can retry.
+    // Check non-2xx BEFORE missing-body so a 200 OK with missing body never releases the hold.
     if (!upstreamResponse.ok) {
       await release("upstream_non_2xx", upstreamResponse.status);
       const upstreamText = await upstreamResponse.text().catch(() => "");
@@ -344,6 +341,25 @@ export async function handleManagedVeniceChat(
         model,
       });
       return jsonResponseFromText(upstreamText, upstreamResponse.status);
+    }
+
+    if (!upstreamResponse.body) {
+      await captureManagedVeniceObservedOutput({
+        ...existingWallet,
+        userId,
+        proxyKeyId,
+        referenceId,
+        model,
+        upstreamStatus: upstreamResponse.status,
+        observedOutputTokens: 0,
+        cause: "stream_missing_body",
+        reconciliationReason: "managed_venice_stream_missing_body",
+        reconciliationMetadata: { endpoint: ROUTE },
+        source: "managed-venice-chat",
+      });
+      return apiError("Venice stream response missing body.", 502, {
+        failureType: "managed_venice_stream_missing_body",
+      });
     }
 
     const { stream, settled } = createSettlingStream({

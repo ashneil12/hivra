@@ -464,6 +464,7 @@ export async function revokeManagedVeniceProxyKey(
 
   if (error) {
     if (error.code === "55000") throw new AgentModelKeyInUseError();
+    if (error.code === "22P02") throw new ManagedVeniceProxyKeyNotFoundError();
     throw new Error(error.message || "Failed to revoke managed Venice proxy key");
   }
 

@@ -222,4 +222,18 @@ describe("POST /api/models/provider", () => {
     expect(JSON.stringify(json)).not.toContain("provider-secret-leak");
     expect(getConsoleOutput()).not.toContain("provider-secret-leak");
   });
+
+  it("rejects a vault key belonging to a different provider without calling upstream or serving cache", async () => {
+    (auth as unknown as jest.Mock).mockResolvedValue({ userId: "user_123" });
+    (readCachedProviderModels as jest.Mock).mockResolvedValue([{ value: "gemini-2.5-pro", label: "Gemini" }]);
+    (supabaseAdmin!.from as jest.Mock).mockReturnValue({
+      select: jest.fn().mockReturnThis(),
+      eq: jest.fn().mockReturnThis(),
+      single: jest.fn().mockResolvedValue({ data: { provider: "openai", encrypted_key: "enc_openai" }, error: null }),
+    });
+
+    const response = await POST(makeRequest({ provider: "gemini", vaultKeyId: "vk-openai" }));
+    expect(response.status).toBe(400);
+    expect(fetchLiveProviderModels).not.toHaveBeenCalled();
+  });
 });

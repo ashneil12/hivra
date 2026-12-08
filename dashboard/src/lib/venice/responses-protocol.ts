@@ -68,6 +68,13 @@ function count(value: unknown): number {
   if (!Number.isSafeInteger(value) || Number(value) < 0) throw new MissingVeniceUsageError();
   return value as number;
 }
+export class UnsupportedResponsesCacheWriteError extends MissingVeniceUsageError {
+  constructor(public readonly usage: Record<string, unknown>) {
+    super("Responses cache-write tokens require operator reconciliation");
+    this.name = "UnsupportedResponsesCacheWriteError";
+  }
+}
+
 export function responsesUsageTokens(usage: unknown) {
   if (!record(usage)) throw new MissingVeniceUsageError();
   const input = count(usage.input_tokens), output = count(usage.output_tokens);
@@ -77,7 +84,7 @@ export function responsesUsageTokens(usage: unknown) {
   // contract. Keep the hold for operator review rather than price them at the
   // ordinary input rate or silently charge zero. The request still has a receipt.
   for (const value of [usage.cache_write_tokens, record(usage.input_tokens_details) ? usage.input_tokens_details.cache_creation_input_tokens : undefined]) {
-    if (value !== undefined && count(value) !== 0) throw new MissingVeniceUsageError();
+    if (value !== undefined && count(value) !== 0) throw new UnsupportedResponsesCacheWriteError(usage);
   }
   if (cached > input || !Number.isSafeInteger(input + output)
     || (usage.total_tokens !== undefined && count(usage.total_tokens) !== input + output)) throw new MissingVeniceUsageError();

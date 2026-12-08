@@ -1,4 +1,5 @@
 export const runtime = "nodejs";
+import { readBoundedText } from "@/lib/mcp/bounded-body";
 export const dynamic = "force-dynamic";
 // A model reply can take a while; the Worker itself gives up after 60 s per model.
 export const maxDuration = 120;
@@ -104,10 +105,12 @@ async function handle(request: Request, context: Context, method: "GET" | "POST"
 
   let body: unknown;
   if (method === "POST" || method === "PATCH") {
-    const text = await request.text();
-    if (Buffer.byteLength(text, "utf8") > bodyLimit) return NextResponse.json({ error: "body_too_large" }, { status: 413 });
+    const bounded = await readBoundedText(request, bodyLimit);
+    if (!bounded.ok) {
+      return NextResponse.json({ error: bounded.status === 413 ? "body_too_large" : "invalid_json" }, { status: bounded.status });
+    }
     try {
-      body = text ? JSON.parse(text) : {};
+      body = bounded.text ? JSON.parse(bounded.text) : {};
     } catch {
       return NextResponse.json({ error: "invalid_json" }, { status: 400 });
     }
@@ -171,9 +174,11 @@ async function handle(request: Request, context: Context, method: "GET" | "POST"
         // Never allow client-supplied vaultKeyId to ride along on a pasted key.
         delete ownKeyPatch.vaultKeyId;
         const rawBaseUrl = typeof ownKeyPatch.baseUrl === "string" ? ownKeyPatch.baseUrl : "";
+        const explicitPreset = getByokProviderPreset(ownKeyPatch.providerId);
         const preset =
-          getByokProviderPreset(ownKeyPatch.providerId) ??
-          (rawBaseUrl ? inferByokPresetFromBaseUrl(rawBaseUrl) : null);
+          explicitPreset && explicitPreset.id !== "custom"
+            ? explicitPreset
+            : (rawBaseUrl ? inferByokPresetFromBaseUrl(rawBaseUrl) : null) ?? explicitPreset;
         const cleanApiKey = (ownKeyPatch.apiKey as string).trim();
         if (preset && preset.id !== "custom") {
           // Lock named presets to their canonical wire & base URL (prevent exfiltration).
@@ -191,6 +196,8 @@ async function handle(request: Request, context: Context, method: "GET" | "POST"
             }
             ownKeyPatch.vaultKeyId = synced.vaultKeyId;
           }
+        } else if (saveToVault) {
+          return NextResponse.json({ error: "own_key_vault_unsupported_provider", detail: "Saving custom provider keys to the Vault is not supported." }, { status: 400 });
         }
       }
       sanitizedBody.ownKey = ownKeyPatch;

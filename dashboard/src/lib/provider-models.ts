@@ -270,6 +270,7 @@ export async function fetchLiveProviderModels(
   });
 
   if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
     throw new Error(`Provider returned HTTP ${response.status}`);
   }
 

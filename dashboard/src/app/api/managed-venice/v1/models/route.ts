@@ -57,6 +57,7 @@ export async function GET(req: NextRequest) {
       });
     }
     let upstream: Response;
+    let upstreamBody: string;
     try {
       upstream = await fetch(
         `https://api.venice.ai/api/v1/models?type=${encodeURIComponent(modelType)}`,
@@ -66,6 +67,7 @@ export async function GET(req: NextRequest) {
           signal: AbortSignal.timeout(20_000),
         }
       );
+      upstreamBody = await upstream.text();
     } catch (error) {
       return apiError(
         "Venice upstream request failed.",
@@ -75,7 +77,6 @@ export async function GET(req: NextRequest) {
         { cause: error }
       );
     }
-    const upstreamBody = await upstream.text();
     const upstreamText = keepModel && upstream.ok ? keepListedModels(upstreamBody, keepModel) : upstreamBody;
     return new Response(upstreamText, {
       status: upstream.status,

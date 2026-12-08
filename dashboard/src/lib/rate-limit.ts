@@ -271,6 +271,11 @@ export function reserveFailureBudget(identifier: string, config: FailureBudgetCo
 }
 
 /** Clears a failure budget after a successful attempt. */
+export function resetRateLimitStoreForTest(): void {
+  store.clear();
+  failureBudgetStore.clear();
+}
+
 export function resetFailureBudget(identifier: string): void {
   failureBudgetStore.delete(identifier);
 }

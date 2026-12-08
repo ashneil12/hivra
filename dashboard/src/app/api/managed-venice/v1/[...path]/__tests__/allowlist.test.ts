@@ -437,5 +437,28 @@ describe("/api/managed-venice/v1/[...path] allowlist", () => {
       expect((init.headers as Record<string, string>)["Content-Type"]).toBe("application/x-www-form-urlencoded");
       expect(new TextDecoder().decode(init.body as ArrayBuffer)).toBe(body);
     });
+
+    it("blocks Content-Type substring smuggling and duplicate queue_id on video/retrieve", async () => {
+      mockMemory.insertRow("managed_venice_usage_events", {
+        user_id: USER_ID,
+        upstream_request_id: "owned_q1",
+      });
+      // Attempt 1: JSON body with header param containing application/x-www-form-urlencoded
+      const smuggled = JSON.stringify({ note: "&queue_id=owned_q1&", queue_id: "victim_q2" });
+      const res1 = await POST(
+        rawRequest("video/retrieve", smuggled, 'application/json; x="application/x-www-form-urlencoded"'),
+        ctx(["video", "retrieve"]),
+      );
+      expect(res1.status).toBe(404);
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      // Attempt 2: Duplicate queue_id in form-urlencoded
+      const res2 = await POST(
+        rawRequest("video/retrieve", "queue_id=owned_q1&queue_id=victim_q2", "application/x-www-form-urlencoded"),
+        ctx(["video", "retrieve"]),
+      );
+      expect(res2.status).toBe(400);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
   });
 });

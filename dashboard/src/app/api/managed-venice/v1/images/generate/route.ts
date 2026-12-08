@@ -110,6 +110,9 @@ export async function POST(req: NextRequest) {
 
   return new Response(sent.body, {
     status: sent.upstream.status,
-    headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
+    headers: {
+      "Content-Type": sent.upstream.headers.get("content-type") || "application/json",
+      "Cache-Control": "no-store",
+    },
   });
 }

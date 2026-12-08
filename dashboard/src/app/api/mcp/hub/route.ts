@@ -234,8 +234,8 @@ export async function POST(request: NextRequest) {
           return { hostId: host.id, jobs: data ?? [] };
         }
         case "hivra_exec_on_host": {
-          if (!authResult.scopes.includes("hosts:write") && !authResult.scopes.includes("*")) {
-            throw new Error("Missing required scope: hosts:write");
+          if (!authResult.scopes.includes("computers:exec") && !authResult.scopes.includes("hosts:write") && !authResult.scopes.includes("*")) {
+            throw new Error("Missing required scope: computers:exec");
           }
           const hosts = await listLanHostNodes(authResult.userId);
           const host = findHostBySelector(hosts, String(args.host || ""));

@@ -6,7 +6,7 @@ import { captureManagedVeniceChatUsage, captureManagedVeniceObservedOutput, mana
 import { MANAGED_VENICE_STREAM_DEADLINE_MS } from "@/lib/venice/hold-lifecycle";
 import { createManagedVeniceOutputMeter } from "@/lib/venice/stream-output-meter";
 import { managedVeniceStreamDeadline, settleAfterResponse } from "@/lib/venice/stream-settlement";
-import { RESPONSES_MAX_REQUEST_BYTES, RESPONSES_RECONCILIATION_REASON, RESPONSES_UNKNOWN_OUTCOME_CAUSES, VENICE_RESPONSES_ENDPOINT, responsesEstimateRequest, responsesUsageObserver, responseTerminal } from "@/lib/venice/responses-protocol";
+import { RESPONSES_MAX_REQUEST_BYTES, RESPONSES_RECONCILIATION_REASON, RESPONSES_UNKNOWN_OUTCOME_CAUSES, VENICE_RESPONSES_ENDPOINT, responsesEstimateRequest, responsesUsageObserver, UnsupportedResponsesCacheWriteError, responseTerminal } from "@/lib/venice/responses-protocol";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -83,7 +83,7 @@ async function handlePost(req: NextRequest) {
         }
         return;
       }
-      if ((RESPONSES_UNKNOWN_OUTCOME_CAUSES as readonly string[]).includes(cause)) { await reconcile(cause); return; }
+      if (cause === "unsupported_cache_write_tokens" || (RESPONSES_UNKNOWN_OUTCOME_CAUSES as readonly string[]).includes(cause)) { await reconcile(cause, { observedOutputTokens }); return; }
       await captureManagedVeniceObservedOutput({ ...identity, model: context.model, upstreamStatus: 200, observedOutputTokens, cause,
         reconciliationReason: RESPONSES_RECONCILIATION_REASON, reconciliationMetadata: { endpoint: VENICE_RESPONSES_ENDPOINT },
         source: "managed-venice-responses" });
@@ -125,7 +125,13 @@ async function handlePost(req: NextRequest) {
       meter.observeResponsesBody(parsed);
       await finish(responseTerminal(parsed)?.usage ?? null, "missing_terminal_usage", meter.outputTokens());
       return new Response(output, { status: upstream.status, headers });
-    } catch {
+    } catch (err) {
+      if (err instanceof UnsupportedResponsesCacheWriteError && output !== null) {
+        const meter = createManagedVeniceOutputMeter();
+        meter.observeUnparsedText(output);
+        await finish(null, "unsupported_cache_write_tokens", meter.outputTokens());
+        return new Response(output, { status: upstream.status, headers });
+      }
       const meter = createManagedVeniceOutputMeter();
       if (output) meter.observeUnparsedText(output);
       await finish(null, "invalid_response", meter.outputTokens());
@@ -164,19 +170,34 @@ async function handlePost(req: NextRequest) {
         try { controller.enqueue(value); } catch { clientGone = true; }
       };
       let broken = false;
+      let cacheWriteReconcile = false;
       try {
         for (;;) {
           const next = await reader.read();
           if (next.done) break;
           bytes += next.value.byteLength;
-          observer.feed(next.value);
+          try {
+            observer.feed(next.value);
+          } catch (feedErr) {
+            if (feedErr instanceof UnsupportedResponsesCacheWriteError) {
+              cacheWriteReconcile = true;
+              forward(next.value);
+              continue;
+            }
+            throw feedErr;
+          }
           forward(next.value);
           if (deadline.aborted) break;
           // The client has gone and Venice's usage is in hand: nothing is
           // left to forward or to charge.
           if (clientGone && observer.usage()) { void reader.cancel().catch(() => undefined); break; }
         }
-        if (!deadline.aborted) observer.feed();
+        if (!deadline.aborted) {
+          try { observer.feed(); } catch (feedErr) {
+            if (feedErr instanceof UnsupportedResponsesCacheWriteError) cacheWriteReconcile = true;
+            else throw feedErr;
+          }
+        }
       } catch {
         // A frame Hivra cannot read, or the upstream broke. A terminal usage
         // event already seen is still charged.
@@ -187,7 +208,7 @@ async function handlePost(req: NextRequest) {
         req.signal.removeEventListener("abort", onClientAbort);
         deadline.removeEventListener("abort", onDeadline);
       }
-      const cause = oversized ? "stream_too_large" : clientGone ? "client_cancelled" : deadline.aborted ? "deadline"
+      const cause = cacheWriteReconcile ? "unsupported_cache_write_tokens" : oversized ? "stream_too_large" : clientGone ? "client_cancelled" : deadline.aborted ? "deadline"
         : broken ? "invalid_or_interrupted_stream" : "missing_terminal_usage";
       try {
         await finish(observer.usage(), cause, observer.outputTokens());

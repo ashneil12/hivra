@@ -1,4 +1,5 @@
 export const runtime = "nodejs";
+import { readBoundedText } from "@/lib/mcp/bounded-body";
 export const dynamic = "force-dynamic";
 
 import { auth } from "@clerk/nextjs/server";
@@ -41,10 +42,12 @@ async function handle(request: Request, context: Context, method: "GET" | "POST"
 
   let body: unknown;
   if (method !== "GET") {
-    const text = await request.text();
-    if (text.length > MAX_BODY_BYTES) return NextResponse.json({ error: "body_too_large" }, { status: 413 });
+    const bounded = await readBoundedText(request, MAX_BODY_BYTES);
+    if (!bounded.ok) {
+      return NextResponse.json({ error: bounded.status === 413 ? "body_too_large" : "invalid_json" }, { status: bounded.status });
+    }
     try {
-      body = text ? JSON.parse(text) : undefined;
+      body = bounded.text ? JSON.parse(bounded.text) : undefined;
     } catch {
       return NextResponse.json({ error: "invalid_json" }, { status: 400 });
     }
