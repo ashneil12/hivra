@@ -138,6 +138,7 @@ async function fetchLiveVenicePricing(): Promise<Map<string, LiveModelPricing> |
     response = await fetch(VENICE_LIVE_MODELS_URL, {
       headers: { Authorization: `Bearer ${resolvedKey.key}` },
       cache: "no-store",
+      redirect: "error",
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
   } catch (error) {

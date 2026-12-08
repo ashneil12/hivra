@@ -276,6 +276,7 @@ export async function POST(request: Request) {
             Authorization: `Bearer ${openAiApiKey}`,
           },
           body: upstreamFormData,
+          redirect: "error",
           signal: AbortSignal.timeout(OPENAI_TRANSCRIPTION_TIMEOUT_MS),
         }
       );

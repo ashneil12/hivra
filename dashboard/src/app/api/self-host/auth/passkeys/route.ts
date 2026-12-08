@@ -56,11 +56,14 @@ export async function GET(request: NextRequest) {
 
     let passkeys: Array<{ id: string; credential_id: string; label: string; created_at: string; last_used_at: string | null }> = [];
     if (supabaseAdmin) {
-      const { data } = await supabaseAdmin
+      const { data, error: listError } = await supabaseAdmin
         .from("self_host_passkeys")
         .select("id, credential_id, label, created_at, last_used_at")
         .eq("operator_id", SELF_HOST_USER_ID)
         .order("created_at", { ascending: false });
+      if (listError) {
+        return NextResponse.json({ error: "Passkeys unavailable." }, { status: 503, headers: { "Cache-Control": "no-store" } });
+      }
       passkeys = data ?? [];
     }
 
@@ -68,10 +71,10 @@ export async function GET(request: NextRequest) {
       { rpId, origin, challenge: challenge.challenge, expiresAt: challenge.expiresAt, passkeys },
       { status: 200, headers: { "Cache-Control": "no-store" } },
     );
-  } catch (error) {
+  } catch {
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Passkeys unavailable." },
-      { status: 503 },
+      { error: "Passkeys unavailable." },
+      { status: 503, headers: { "Cache-Control": "no-store" } },
     );
   }
 }

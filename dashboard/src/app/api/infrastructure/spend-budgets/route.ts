@@ -103,7 +103,7 @@ export async function POST(request: NextRequest) {
   const nonNeg = (v: unknown): number =>
     typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0;
 
-  const { data: existingBudget } = await supabaseAdmin
+  const { data: existingBudget, error: existingBudgetError } = await supabaseAdmin
     .from("agent_spend_budgets")
     .select("used_usd, used_tokens, used_wall_seconds, halted_at")
     .eq("user_id", userId)
@@ -111,6 +111,9 @@ export async function POST(request: NextRequest) {
     .eq("scope_id", scopeId)
     .eq("window_period", windowPeriod)
     .maybeSingle();
+  if (existingBudgetError) {
+    return NextResponse.json({ error: "Failed to load current spend budget." }, { status: 500 });
+  }
 
   const maxUsd = optPos(body.maxUsd);
   const maxTokens = optPos(body.maxTokens);

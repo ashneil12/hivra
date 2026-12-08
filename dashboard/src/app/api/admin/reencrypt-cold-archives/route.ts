@@ -54,9 +54,16 @@ export async function POST(req: NextRequest) {
     return apiError("HERMES_BACKUP_REENCRYPT_HOST (or COLD_STORAGE_AUDIT_HOST) is not configured", 500);
   }
 
+  const contentLength = Number(req.headers.get("content-length") ?? "0");
+  if (Number.isFinite(contentLength) && contentLength > 8_192) {
+    return apiError("Request body too large", 413);
+  }
   let body: { limit?: unknown; cursor?: unknown } = {};
   try {
     const text = await req.text();
+    if (Buffer.byteLength(text, "utf8") > 8_192) {
+      return apiError("Request body too large", 413);
+    }
     if (text.trim()) {
       const parsed = JSON.parse(text);
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {

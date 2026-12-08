@@ -263,6 +263,7 @@ export async function POST(req: NextRequest) {
       method: "POST",
       headers: { Authorization: `Bearer ${serverKey}`, "Content-Type": "application/json" },
       body: JSON.stringify(upstreamBody),
+      redirect: "error",
       signal: deadline,
     });
   } catch {

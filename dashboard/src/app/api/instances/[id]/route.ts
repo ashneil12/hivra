@@ -1171,6 +1171,7 @@ export async function GET(
           const healthUrl = `${gatewayUrl.replace(/\/$/, "")}${redeployProbe.pathname}`;
           const hr = await fetch(healthUrl, {
             headers: redeployProbe.headers,
+            redirect: "error",
             signal: AbortSignal.timeout(5_000),
           }).catch(() => null);
           await hr?.body?.cancel().catch(() => {});

@@ -27,6 +27,7 @@ import { claimProviderRuntimeUpdate, dispatchProviderRuntimeUpdate } from "@/lib
 import type { ProviderAgentPowerStage } from "@/lib/hivra/provider-power-contract";
 
 import { supabaseAdmin } from "@/lib/supabase";
+import { checkOutboundUrlSafety } from "@/lib/url-safety";
 import { apiSuccess, apiError, handleApiError } from "@/lib/api-response";
 import { sanitizeHivraAgentRow } from "@/lib/hivra/agent-llm";
 import { log } from "@/lib/logger";
@@ -141,7 +142,9 @@ echo "${FORCE_STOPPED_RECEIPT} vmid=$VMID"`;
 async function probeBoxBrowserEnabled(chatUrl: string | null, token: string | null): Promise<boolean> {
   if (!chatUrl) return true;
   try {
-    const r = await fetch(`${chatUrl.replace(/\/$/, "")}/api/browser/status`, { cache: "no-store", headers: token ? { Authorization: `Bearer ${token}` } : {}, signal: AbortSignal.timeout(5_000) });
+    const target = `${chatUrl.replace(/\/$/, "")}/api/browser/status`;
+    if (!checkOutboundUrlSafety(target).ok) return true;
+    const r = await fetch(target, { cache: "no-store", redirect: "error", headers: token ? { Authorization: `Bearer ${token}` } : {}, signal: AbortSignal.timeout(5_000) });
     if (!r.ok) { await r.body?.cancel?.().catch(() => undefined); return true; }
     const j = (await r.json().catch(() => ({}))) as { enabled?: boolean };
     return Boolean(j.enabled);

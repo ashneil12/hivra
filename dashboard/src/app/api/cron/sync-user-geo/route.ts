@@ -90,6 +90,7 @@ async function clerkGet(path: string, key: string, tries = 4): Promise<unknown> 
     try {
       const res = await fetch(`${CLERK_API}${path}`, {
         headers: { Authorization: `Bearer ${key}` },
+        redirect: "error",
         signal: AbortSignal.timeout(15_000),
       });
       if (res.status === 429) {

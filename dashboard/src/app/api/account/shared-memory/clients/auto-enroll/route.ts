@@ -49,9 +49,16 @@ export async function POST(req: NextRequest) {
     }
     if (!supabaseAdmin) return noStore(apiError("Database not configured", 503));
 
+    const contentLength = Number(req.headers.get("content-length") ?? "0");
+    if (Number.isFinite(contentLength) && contentLength > 16_384) {
+      return noStore(apiError("Request body too large", 413));
+    }
     let body: unknown = {};
     try {
       const text = await req.text();
+      if (Buffer.byteLength(text, "utf8") > 16_384) {
+        return noStore(apiError("Request body too large", 413));
+      }
       if (text.trim()) {
         body = JSON.parse(text);
       }

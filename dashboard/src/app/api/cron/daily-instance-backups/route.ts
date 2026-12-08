@@ -60,7 +60,9 @@ const RESTIC_BACKUP_SCRIPT_B64 = "IyEvdXNyL2Jpbi9lbnYgYmFzaAojIGJhY2t1cC12bS1yZX
 // until the table is exhausted. A row past the cap would otherwise look stale and
 // lose its mirror. Returns null when a page fails, so the caller skips the trim.
 const KEEP_PAGE_SIZE = 1000;
+const SAFE_PROXMOX_HOST_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
 async function listKeepIdRows(host: string): Promise<string[] | null> {
+  if (!SAFE_PROXMOX_HOST_RE.test(host)) return null;
   const ids: string[] = [];
   let cursor: string | null = null;
   for (;;) {
@@ -295,6 +297,7 @@ async function handle(req: NextRequest) {
       if (!keepRows) return;
       // Cross-check the paged list against a fresh exact count. If rows moved while we
       // read, the two disagree; skip the trim rather than remove a mirror that may be live.
+      if (!SAFE_PROXMOX_HOST_RE.test(host)) return;
       const { count, error: countError } = await supabaseAdmin!
         .from("hermes_instances")
         .select("id", { count: "exact", head: true })

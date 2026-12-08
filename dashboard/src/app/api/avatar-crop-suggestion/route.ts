@@ -198,6 +198,7 @@ async function requestModelCropSuggestion(
       },
     }),
     // A stalled upstream must not hold the upload request open; the caller's catch returns the centred crop.
+    redirect: 'error',
     signal: AbortSignal.timeout(15_000),
   });
 
