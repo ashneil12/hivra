@@ -1,5 +1,7 @@
 import { NextRequest } from 'next/server';
-import { apiSuccess, apiError } from '@/lib/api-response';
+import { apiSuccess as _apiSuccess, apiError } from '@/lib/api-response';
+
+function apiSuccess<T>(...args: Parameters<typeof _apiSuccess<T>>) { const res = _apiSuccess<T>(...args); res.headers.set("Cache-Control", "no-store"); return res; }
 import { encryptApiKey } from '@/lib/crypto';
 import { redactSensitiveCommandOutput } from '@/lib/command-output-redaction';
 import {

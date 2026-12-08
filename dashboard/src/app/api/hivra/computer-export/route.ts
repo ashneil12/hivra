@@ -4,7 +4,9 @@ export const maxDuration = 120;
 
 import { auth } from "@clerk/nextjs/server";
 import type { NextRequest } from "next/server";
-import { apiError, apiSuccess } from "@/lib/api-response";
+import { apiError, apiSuccess as _apiSuccess } from "@/lib/api-response";
+
+function apiSuccess<T>(...args: Parameters<typeof _apiSuccess<T>>) { const res = _apiSuccess<T>(...args); res.headers.set("Cache-Control", "no-store"); return res; }
 import { enforceAuthenticatedRouteRateLimit } from "@/lib/authenticated-rate-limit";
 import { hasStrictJsonContentType, isSameOriginMutationRequest, readBoundedJson } from "@/app/api/infrastructure/connections/request-security";
 import { ComputerExportError } from "@/lib/hivra/computer-export/host";

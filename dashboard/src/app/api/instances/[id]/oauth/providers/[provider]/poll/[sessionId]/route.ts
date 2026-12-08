@@ -2,7 +2,9 @@ import { auth } from "@clerk/nextjs/server";
 import { NextRequest } from "next/server";
 
 import { agentWebApi } from "@/lib/agent-web-api";
-import { apiError, apiSuccess } from "@/lib/api-response";
+import { apiError, apiSuccess as _apiSuccess } from "@/lib/api-response";
+
+function apiSuccess<T>(...args: Parameters<typeof _apiSuccess<T>>) { const res = _apiSuccess<T>(...args); res.headers.set("Cache-Control", "no-store"); return res; }
 import { readHermesOAuthProxyError } from "@/lib/hermes-oauth-proxy";
 import { sshExec } from "@/lib/hetzner/ssh";
 import { getInstanceBackend } from "@/lib/instance-backend";

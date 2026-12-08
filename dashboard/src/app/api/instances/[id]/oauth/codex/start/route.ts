@@ -1,5 +1,7 @@
 import { NextRequest } from 'next/server';
-import { apiSuccess, apiError, type ApiErrorOptions } from '@/lib/api-response';
+import { apiSuccess as _apiSuccess, apiError, type ApiErrorOptions } from '@/lib/api-response';
+
+function apiSuccess<T>(...args: Parameters<typeof _apiSuccess<T>>) { const res = _apiSuccess<T>(...args); res.headers.set("Cache-Control", "no-store"); return res; }
 import { buildCodexStartCommand, parseCodexCommandJson } from '@/lib/codex-oauth';
 import { redactSensitiveCommandOutput } from '@/lib/command-output-redaction';
 import { resolveHermesExecUserFromConfig, resolveHermesHomeDirFromConfig } from '@/lib/hermes-home';
