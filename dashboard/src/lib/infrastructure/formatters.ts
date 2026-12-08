@@ -9,13 +9,23 @@ const BYTE_UNITS = ["B", "KB", "MB", "GB", "TB", "PB"] as const;
 export function formatInfrastructureBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return "Unknown";
   if (bytes === 0) return "0 B";
-  const unitIndex = Math.min(
-    Math.floor(Math.log(bytes) / Math.log(1024)),
-    BYTE_UNITS.length - 1,
+  const unitIndex = Math.max(
+    0,
+    Math.min(
+      Math.floor(Math.log(bytes) / Math.log(1024)),
+      BYTE_UNITS.length - 1,
+    ),
   );
   const value = bytes / 1024 ** unitIndex;
   const digits = value >= 100 || unitIndex === 0 ? 0 : value >= 10 ? 1 : 2;
-  return `${value.toFixed(digits).replace(/\.0+$|(?<=\.[0-9])0+$/, "")} ${BYTE_UNITS[unitIndex]}`;
+  let formatted = value.toFixed(digits);
+  if (digits > 0 && formatted.includes(".")) {
+    let end = formatted.length;
+    while (end > 0 && formatted.charCodeAt(end - 1) === 48) end -= 1;
+    if (end > 0 && formatted.charCodeAt(end - 1) === 46) end -= 1;
+    formatted = formatted.slice(0, end);
+  }
+  return `${formatted} ${BYTE_UNITS[unitIndex]}`;
 }
 
 export function formatInfrastructureDate(value: string | null): string {

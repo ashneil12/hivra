@@ -1,3 +1,5 @@
+import { trimChar } from "@/lib/string-utils";
+
 export interface ProxmoxInfrastructure {
   provider: "proxmox";
   node?: string;
@@ -19,7 +21,7 @@ export interface ProxmoxHostRoutingConfig {
 }
 
 function normalizeProxmoxHostSlug(value: string | null | undefined): string | null {
-  const slug = value?.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "_").replace(/^_+|_+$/g, "");
+  const slug = trimChar(value?.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "_") ?? "", "_");
   return slug || null;
 }
 

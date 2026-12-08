@@ -548,11 +548,19 @@ async function markSweepFailed(params: {
 }
 
 function formatRawTokenAmount(raw: string, decimals: number) {
-  const value = BigInt(raw);
-  const padded = value.toString().padStart(decimals + 1, "0");
-  const whole = padded.slice(0, -decimals) || "0";
-  const fractional = padded.slice(-decimals).replace(/0+$/, "");
-  return fractional ? `${whole}.${fractional}` : whole;
+  let value: bigint;
+  try { value = BigInt(raw); } catch { return "0"; }
+  const safeDecimals = Number.isInteger(decimals) && decimals > 0 ? decimals : 0;
+  if (safeDecimals === 0) return value.toString();
+  const negative = value < 0n;
+  const abs = negative ? -value : value;
+  const padded = abs.toString().padStart(safeDecimals + 1, "0");
+  const whole = padded.slice(0, -safeDecimals) || "0";
+  const fracRaw = padded.slice(-safeDecimals);
+  let end = fracRaw.length;
+  while (end > 0 && fracRaw.charCodeAt(end - 1) === 48) end -= 1;
+  const fractional = fracRaw.slice(0, end);
+  return `${negative ? "-" : ""}${fractional ? `${whole}.${fractional}` : whole}`;
 }
 
 export function bankrDepositWalletPublicSummary(credential: BankrDepositWalletCredential | null) {

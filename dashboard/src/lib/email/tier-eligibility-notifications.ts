@@ -49,7 +49,7 @@ export function formatTokenAmount(raw: bigint, decimals = HERMESOS_TOKEN_DECIMAL
   const frac = raw % divisor;
   if (frac === 0n) return whole.toLocaleString("en-US");
   // Trim trailing zeros on the fractional part for readability.
-  const fracStr = frac.toString().padStart(decimals, "0").replace(/0+$/, "");
+  const fracRaw = frac.toString().padStart(decimals, "0"); let fEnd = fracRaw.length; while (fEnd > 0 && fracRaw.charCodeAt(fEnd - 1) === 48) fEnd -= 1; const fracStr = fracRaw.slice(0, fEnd);
   if (fracStr === "") return whole.toLocaleString("en-US");
   // Show at most 4 decimals so emails read cleanly.
   const trimmed = fracStr.slice(0, 4);

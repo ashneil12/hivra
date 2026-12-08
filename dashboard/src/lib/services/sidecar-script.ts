@@ -4106,10 +4106,10 @@ const server = http.createServer(async (req, res) => {
     requireDashboardAccess(req, rawBody);
     await proxyToDashboard(req, res, requestUrl, rawBody);
   } catch (e) {
-    const statusCode = e && e.statusCode ? e.statusCode : 500;
+    const statusCode = e && e.statusCode ? e.statusCode : (e instanceof SyntaxError ? 400 : 500);
     const safeErrorMessage = statusCode >= 500
       ? 'Internal error'
-      : (e && e.message ? e.message : 'Internal error');
+      : (e instanceof SyntaxError ? 'Invalid JSON body' : (e && e.message ? e.message : 'Internal error'));
     console.error('Sidecar request failed:', {
       failureType: e && e.failureType ? e.failureType : 'sidecar_integrations_failed',
       errorName: e && e.name ? e.name : typeof e,

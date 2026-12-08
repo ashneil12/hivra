@@ -17,14 +17,14 @@ import {
   type ProviderResizeStage,
 } from "./provider-agent-resize-contract";
 import type { HetznerAction } from "@/lib/hetzner/client";
+import { trimCharEnd } from "@/lib/string-utils";
 
 const Uuid = z.string().uuid();
 const Time = z.string().datetime({ offset: true });
 // PostgreSQL returns timestamptz with +00:00 while JSON quotes retain Z.
 // Compare instants without discarding sub-millisecond precision at this boundary.
 function sameTimestamp(left: string, right: string): boolean {
-  const fraction = (value: string) => (value.match(/\.(\d+)(?:Z|[+-]\d{2}:?\d{2})$/)?.[1] ?? "")
-    .replace(/0+$/, "");
+  const fraction = (value: string) => trimCharEnd(value.match(/\.(\d+)(?:Z|[+-]\d{2}:?\d{2})$/)?.[1] ?? "", "0");
   return Date.parse(left) === Date.parse(right) && fraction(left) === fraction(right);
 }
 const ServerId = z.string().regex(/^[1-9][0-9]{0,15}$/)

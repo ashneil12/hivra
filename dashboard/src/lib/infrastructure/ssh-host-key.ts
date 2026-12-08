@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { trimCharEnd } from "@/lib/string-utils";
 
 /** The 19-byte SSH wire prefix of every Ed25519 public key blob:
  * string "ssh-ed25519", then the length of a 32-byte key. */
@@ -37,7 +38,7 @@ export function canonicalEd25519HostKey(raw: string): CanonicalEd25519HostKey {
 
 /** `SHA256:<unpadded base64>` of an SSH public key blob. */
 export function sshFingerprintSha256(blob: Buffer): string {
-  return "SHA256:" + createHash("sha256").update(blob).digest("base64").replace(/=+$/, "");
+  return "SHA256:" + trimCharEnd(createHash("sha256").update(blob).digest("base64"), "=");
 }
 
 /** Lowercase hex of the SHA-256 digest behind an OpenSSH `SHA256:` fingerprint,
@@ -46,12 +47,12 @@ export function sha256FingerprintHex(fingerprint: string): string | null {
   const match = /^SHA256:([A-Za-z0-9+/]{43})$/.exec(fingerprint);
   if (!match) return null;
   const digest = Buffer.from(match[1] + "=", "base64");
-  if (digest.length !== 32 || digest.toString("base64").replace(/=+$/, "") !== match[1]) return null;
+  if (digest.length !== 32 || trimCharEnd(digest.toString("base64"), "=") !== match[1]) return null;
   return digest.toString("hex");
 }
 
 /** OpenSSH display form of a stored lowercase-hex SHA-256 fingerprint. */
 export function sha256FingerprintDisplay(hex: string): string | null {
   if (!/^[0-9a-f]{64}$/.test(hex)) return null;
-  return "SHA256:" + Buffer.from(hex, "hex").toString("base64").replace(/=+$/, "");
+  return "SHA256:" + trimCharEnd(Buffer.from(hex, "hex").toString("base64"), "=");
 }

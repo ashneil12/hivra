@@ -21,7 +21,7 @@ function group(digits: string): string {
 function decimal(value: bigint, scale: bigint, places: number): string {
   const whole = value / scale;
   const fraction = ((value % scale) * 10n ** BigInt(places)) / scale;
-  const fractionText = places > 0 ? fraction.toString().padStart(places, "0").replace(/0+$/, "") : "";
+  const fracRaw = places > 0 ? fraction.toString().padStart(places, "0") : ""; let fEnd = fracRaw.length; while (fEnd > 0 && fracRaw.charCodeAt(fEnd - 1) === 48) fEnd -= 1; const fractionText = fracRaw.slice(0, fEnd);
   return fractionText ? `${group(whole.toString())}.${fractionText}` : group(whole.toString());
 }
 

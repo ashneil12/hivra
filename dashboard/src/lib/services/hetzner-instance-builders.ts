@@ -868,7 +868,7 @@ export function resolveGatewayConfiguration(params: {
   ipv4: string;
   dnsDomain?: string | null;
 }): { fqdn: string; gatewayUrl: string } {
-  const dnsDomain = params.dnsDomain?.trim().replace(/^\.+|\.+$/g, "") || null;
+  const rawDom = params.dnsDomain?.trim() ?? ""; let dS = 0, dE = rawDom.length; while (dS < dE && rawDom.charCodeAt(dS) === 46) dS += 1; while (dE > dS && rawDom.charCodeAt(dE - 1) === 46) dE -= 1; const dnsDomain = rawDom.slice(dS, dE) || null;
   if (dnsDomain && params.subdomain) {
     const fqdn = `${params.subdomain}.${dnsDomain}`;
     return { fqdn, gatewayUrl: `https://${fqdn}` };

@@ -5,6 +5,7 @@ import { spawn } from "child_process";
 import { Client as Ssh2Client, type ClientChannel, type ConnectConfig } from "ssh2";
 
 import { parseConnectorHostname } from "@/lib/infrastructure/home-connector-host";
+import { trimChar, trimCharEnd } from "@/lib/string-utils";
 import type { CodexVaultBundle } from "@/lib/codex-oauth";
 import type { NousVaultBundle } from "@/lib/nous-oauth";
 import type { InstanceBankrAgentConfig } from "@/lib/billing/bankr-instance-wallets";
@@ -352,7 +353,7 @@ export function shouldForceWebUIProvisionImagePull(
 
 
 function normalizeProxmoxHostSlug(value: string | null | undefined): string | null {
-  const slug = value?.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "_").replace(/^_+|_+$/g, "");
+  const slug = trimChar(value?.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "_") ?? "", "_");
   return slug || null;
 }
 
@@ -587,7 +588,7 @@ export type ProxmoxTargetConfiguration = {
 };
 
 export function normalizeProxmoxTargetId(value: string | null | undefined): string | null {
-  const normalized = value?.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+  const normalized = trimChar(value?.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_") ?? "", "_");
   return normalized || null;
 }
 
@@ -817,8 +818,8 @@ export function normalizeProxmoxSshHostFingerprint(fingerprint: string): string 
   if (digest.length !== 32) {
     throw new Error("Proxmox SSH host fingerprint must contain a 32-byte SHA-256 digest.");
   }
-  const canonical = digest.toString("base64").replace(/=+$/g, "");
-  if (canonical !== compactBase64.replace(/=+$/g, "")) {
+  const canonical = trimCharEnd(digest.toString("base64"), "=");
+  if (canonical !== trimCharEnd(compactBase64, "=")) {
     throw new Error("Proxmox SSH host fingerprint is not canonical base64.");
   }
   return digest.toString("hex");
@@ -826,21 +827,14 @@ export function normalizeProxmoxSshHostFingerprint(fingerprint: string): string 
 
 
 function sanitizeDnsLabel(value: string | null | undefined, fallback: string): string {
-  const label = (value?.trim() || fallback)
-    .toLowerCase()
-    .replace(/[^a-z0-9-]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 63);
+  const label = trimChar((value?.trim() || fallback).toLowerCase().replace(/[^a-z0-9-]+/g, "-"), "-").slice(0, 63);
   return label || fallback;
 }
 
 function hermesVmName(name: string, instanceId: string): string {
   const suffix = `-${instanceId.slice(0, 8).toLowerCase().replace(/[^a-z0-9-]+/g, "-")}`;
   // A 48-character legacy name may have been truncated through its ID suffix.
-  const stem = `hermes-${name}`.toLowerCase()
-    .replace(/[^a-z0-9-]+/g, "-")
-    .slice(0, 47 - suffix.length)
-    .replace(/-+$/g, "");
+  const stem = trimCharEnd(`hermes-${name}`.toLowerCase().replace(/[^a-z0-9-]+/g, "-").slice(0, 47 - suffix.length), "-");
   return `${stem}${suffix}`;
 }
 
@@ -854,11 +848,7 @@ function hermesVmName(name: string, instanceId: string): string {
  * collide across instances.
  */
 function legacyHermesVmName(name: string, instanceId: string): string {
-  return `hermes-${name}-${instanceId.slice(0, 8)}`
-    .toLowerCase()
-    .replace(/[^a-z0-9-]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 48);
+  return trimChar(`hermes-${name}-${instanceId.slice(0, 8)}`.toLowerCase().replace(/[^a-z0-9-]+/g, "-"), "-").slice(0, 48);
 }
 
 function dashedIpv4(ipv4: string): string {
@@ -874,7 +864,7 @@ export function resolveProxmoxGatewayConfiguration(params: {
   dnsDomain?: string | null;
 }): { deployFqdn: "localhost"; fqdn: string; gatewayUrl: string } {
   const label = sanitizeDnsLabel(params.subdomain, `agent-${randomBytes(4).toString("hex")}`);
-  const domain = params.dnsDomain?.trim().replace(/^\.+|\.+$/g, "");
+  const domain = trimChar(params.dnsDomain?.trim() ?? "", ".");
   const fqdn = domain ? `${label}.${domain}` : `${label}.${dashedIpv4(params.publicIp)}.sslip.io`;
 
   return {
@@ -938,7 +928,7 @@ export function resolveProxmoxGatewayUrlFromSubdomain(params: {
   // "Gateway DNS resolution" precedence.
   const cfConfig = getCloudflareDnsConfig(env);
   const configuredGatewayDomain = envValue(env, "PROXMOX_GATEWAY_DOMAIN");
-  const cloudflareDomain = cfConfig?.domain?.trim().replace(/^\.+|\.+$/g, "") ?? "";
+  const cloudflareDomain = trimChar(cfConfig?.domain?.trim() ?? "", ".");
   const cloudflareDnsProxied = cfConfig?.proxied === true;
   const configuredGatewayIsCloudflareDomain = Boolean(
     configuredGatewayDomain &&
@@ -2257,7 +2247,7 @@ export async function provisionProxmoxInstance(params: {
   // available, the resolver returns sslip.
   const cfConfig = getCloudflareDnsConfig(env);
   const configuredGatewayDomain = envValue(env, "PROXMOX_GATEWAY_DOMAIN");
-  const cloudflareDomain = cfConfig?.domain?.trim().replace(/^\.+|\.+$/g, "") ?? "";
+  const cloudflareDomain = trimChar(cfConfig?.domain?.trim() ?? "", ".");
   const cloudflareDnsProxied = cfConfig?.proxied === true;
   const configuredGatewayIsCloudflareDomain = Boolean(
     configuredGatewayDomain &&
