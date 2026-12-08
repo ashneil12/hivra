@@ -142,7 +142,11 @@ export async function POST(request: NextRequest) {
     }
 
     // Provision a fresh UPSTREAM Hermes agent on the dedicated wrk1 lane.
-    const result = await provisionWorkspaceCloudAgent({ userId, name: parsed.data.name });
+    const result = await provisionWorkspaceCloudAgent({
+      userId,
+      name: parsed.data.name,
+      instanceLimit: sub.instance_limit,
+    });
     if (!result.ok) {
       return apiError(result.error, result.status, undefined, undefined, { route: ROUTE });
     }

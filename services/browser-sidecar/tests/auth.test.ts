@@ -256,4 +256,29 @@ describe("signed-url", () => {
     expect(result.ok).toBe(false);
     expect(result.reason).toBe("expired");
   });
+
+  it("pins replay-store nonce expiry to maxTtlMs even when query ttl is tampered down", () => {
+    const url = mintSignedUrl({
+      baseUrl: "https://example.com",
+      path: "/x",
+      scope: "novnc:vex",
+      secret,
+      ttlMs: 60_000,
+    });
+    const q = urlToQuery(url);
+    let recordedExpiresAt = 0;
+    const result = verifySignedUrl({
+      path: "/x",
+      query: { ...q, ttl: "500" },
+      expectedScope: "novnc:vex",
+      secret,
+      maxTtlMs: 60_000,
+      consumeNonce: (_key, expiresAt) => {
+        recordedExpiresAt = expiresAt;
+        return true;
+      },
+    });
+    expect(result.ok).toBe(true);
+    expect(recordedExpiresAt - Number(q.ts)).toBeGreaterThanOrEqual(60_000);
+  });
 });

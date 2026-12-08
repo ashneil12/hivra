@@ -883,10 +883,16 @@ export class MemoryStore extends DurableObject<Env> {
 
       const match = ftsQuery(query);
       if (match) {
-        const hits = this.run<{ id: string }>(
-          'SELECT m.id FROM memories_fts JOIN memories m ON m.rowid = memories_fts.rowid WHERE memories_fts MATCH ? ORDER BY rank LIMIT 30',
-          match,
-        );
+        const hits = project
+          ? this.run<{ id: string }>(
+              "SELECT m.id FROM memories_fts JOIN memories m ON m.rowid = memories_fts.rowid WHERE memories_fts MATCH ? AND m.valid_to IS NULL AND (m.project = ? OR m.project = '') ORDER BY rank LIMIT 30",
+              match,
+              project,
+            )
+          : this.run<{ id: string }>(
+              'SELECT m.id FROM memories_fts JOIN memories m ON m.rowid = memories_fts.rowid WHERE memories_fts MATCH ? AND m.valid_to IS NULL ORDER BY rank LIMIT 30',
+              match,
+            );
         hits.forEach((hit, rank) => bump(hit.id, rank, 1));
       }
 
@@ -963,6 +969,7 @@ export class MemoryStore extends DurableObject<Env> {
     try {
       const key = this.admit(caller, set !== undefined);
       if (set !== undefined) {
+        if (key.project) throw new Refusal(403, 'project_scoped', 'Project-scoped keys cannot modify the account-wide profile.');
         const text = scrubSecrets(String(set).trim());
         if (text.length > PROFILE_MAX) throw new Refusal(400, 'too_long', `The profile can be at most ${PROFILE_MAX} characters.`);
         this.run(
@@ -1064,7 +1071,8 @@ export class MemoryStore extends DurableObject<Env> {
 
   async activity(caller: Caller): Promise<unknown> {
     try {
-      this.admit(caller, false);
+      const key = this.admit(caller, false);
+      if (key.project) throw new Refusal(403, 'project_scoped', 'Project-scoped keys cannot read account-wide activity.');
       return { ok: true, activity: this.run('SELECT at, agent, action, detail FROM activity ORDER BY rowid DESC LIMIT 100') };
     } catch (error) {
       return refusalBody(error);
@@ -1298,7 +1306,14 @@ export default {
       const caller: Caller = { keyId: key.keyId, scope: key.scope };
 
       if (path === '/mcp') return mcp(request, store, caller);
-      const body = request.method === 'POST' || request.method === 'PUT' ? ((await request.json()) as Record<string, unknown>) : {};
+      let body: Record<string, unknown> = {};
+      if (request.method === 'POST' || request.method === 'PUT') {
+        const parsed = await request.json();
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          throw new Refusal(400, 'bad_request', 'Expected a JSON object.');
+        }
+        body = parsed as Record<string, unknown>;
+      }
       if (path === '/v1/remember' && request.method === 'POST') {
         const items = Array.isArray(body.items) ? (body.items as RememberInput[]) : [body as unknown as RememberInput];
         return respond(await store.remember(caller, items));

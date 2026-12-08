@@ -20,7 +20,7 @@ import {
 import type { ExternalClientKind } from "@/lib/agent-network/brain-types";
 import { AgentNetworkError } from "@/lib/agent-network/store";
 import { apiError, apiSuccess, handleApiError } from "@/lib/api-response";
-import { isDirectCliTokenRequest, resolveHubUserId } from "@/lib/infrastructure/cli-auth";
+import { hasCliScope, isDirectCliTokenRequest, resolveHubUserId } from "@/lib/infrastructure/cli-auth";
 import { supabaseAdmin } from "@/lib/supabase";
 
 const CONSENT_DISCLOSURE =
@@ -41,6 +41,9 @@ export async function POST(req: NextRequest) {
   try {
     const resolved = await resolveHubUserId(req);
     if (!resolved) return noStore(apiError("Unauthorized", 401));
+    if (!hasCliScope(resolved, "hosts:write")) {
+      return noStore(apiError("Token lacks hosts:write scope.", 403));
+    }
     if (!isDirectCliTokenRequest(req, resolved) && !isSameOriginMutationRequest(req)) {
       return noStore(apiError("Forbidden", 403));
     }
@@ -130,7 +133,7 @@ export async function POST(req: NextRequest) {
         .eq("id", matched.principalId)
         .maybeSingle();
 
-      if (principalRow && principalRow.state !== "left" && principalRow.state !== "suspended") {
+      if (principalRow && principalRow.state === "pending") {
         const issued = await issueBrainNonce(supabaseAdmin, {
           orgId,
           principalId: matched.principalId,

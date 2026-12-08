@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { requireLocalAuthMode, SELF_HOST_SESSION_COOKIE } from "@/lib/self-host/config";
-import { isSameOriginRequest } from "@/lib/self-host/request-origin";
+import { isSameOriginRequest, isSecureCookieRequest } from "@/lib/self-host/request-origin";
 
 export const runtime = "nodejs";
 
@@ -17,7 +17,7 @@ export async function POST(request: Request) {
       httpOnly: true,
       path: "/",
       sameSite: "strict",
-      secure: new URL(request.url).protocol === "https:",
+      secure: isSecureCookieRequest(request),
     });
     return response;
   } catch (error) {

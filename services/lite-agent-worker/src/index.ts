@@ -1638,7 +1638,7 @@ function parseTaskCheckpoint(raw: string | null | undefined): DurableTaskCheckpo
       typeof parsed.round !== "number" ||
       !Number.isInteger(parsed.round) ||
       parsed.round < 0 ||
-      parsed.round >= MAX_DURABLE_TASK_ROUNDS
+      parsed.round > MAX_DURABLE_TASK_ROUNDS
     ) {
       return null;
     }
@@ -2219,6 +2219,7 @@ export class LiteAgent extends DurableObject<Env> {
   async destroy(owner: string): Promise<void> {
     this.assertOwner(owner);
     this.invalidateBrainReadCache();
+    await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
   }
 
@@ -2256,6 +2257,7 @@ export class LiteAgent extends DurableObject<Env> {
     );
     this.sql.exec(`DELETE FROM messages WHERE session_id = ?`, sessionId);
     this.sql.exec(`DELETE FROM sessions WHERE id = ?`, sessionId);
+    this.sql.exec(`DELETE FROM kv WHERE key LIKE '%_session_id' AND value = ?`, sessionId);
   }
 
   messages(owner: string, sessionId: string): MessageView[] {
@@ -7141,7 +7143,11 @@ export class LiteAgent extends DurableObject<Env> {
     if (dueTasks.length > 0) {
       const provider = this.resolveProviders(owner, await this.ownKey())[0];
       for (const task of dueTasks) {
-        if (this.runningTasks.has(task.id)) continue;
+        if (this.runningTasks.has(task.id)) {
+          // Extend lease slightly so rearmNextAlarm does not hot-spin while this task is actively running.
+          this.sql.exec(`UPDATE tasks SET resume_at = ? WHERE id = ?`, now + 15_000, task.id);
+          continue;
+        }
         const ckpt = parseTaskCheckpoint(task.state_json);
         if (!provider || (task.status === "running" && !ckpt)) {
           this.sql.exec(
@@ -7586,8 +7592,13 @@ async function route(request: Request, env: Env): Promise<Response> {
       if (raw.length > MAX_BODY_BYTES) throw new HttpError(413, "body_too_large");
       let payload: Record<string, unknown> = {};
       try {
-        payload = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
-      } catch {
+        const parsed = raw ? JSON.parse(raw) : {};
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          throw new HttpError(400, "invalid_json");
+        }
+        payload = parsed as Record<string, unknown>;
+      } catch (e) {
+        if (e instanceof HttpError) throw e;
         throw new HttpError(400, "invalid_json");
       }
       const secretHeader = request.headers.get("x-telegram-bot-api-secret-token") ?? "";
@@ -7613,8 +7624,13 @@ async function route(request: Request, env: Env): Promise<Response> {
       if (raw.length > MAX_BODY_BYTES) throw new HttpError(413, "body_too_large");
       let payload: Record<string, unknown> = {};
       try {
-        payload = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
-      } catch {
+        const parsed = raw ? JSON.parse(raw) : {};
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          throw new HttpError(400, "invalid_json");
+        }
+        payload = parsed as Record<string, unknown>;
+      } catch (e) {
+        if (e instanceof HttpError) throw e;
         throw new HttpError(400, "invalid_json");
       }
       const secretHeader = request.headers.get("x-hivra-discord-secret") ?? "";

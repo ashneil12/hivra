@@ -16,7 +16,7 @@ import {
 } from "@/lib/agent-network/move-store";
 import { AgentNetworkError } from "@/lib/agent-network/store";
 import { isSameOriginMutationRequest } from "@/app/api/infrastructure/connections/request-security";
-import { isDirectCliTokenRequest, resolveHubUserId } from "@/lib/infrastructure/cli-auth";
+import { hasCliScope, isDirectCliTokenRequest, resolveHubUserId, type ResolvedHubUser } from "@/lib/infrastructure/cli-auth";
 import { supabaseAdmin } from "@/lib/supabase";
 
 const UUID_PATTERN = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
@@ -32,24 +32,32 @@ async function resolveMoveActor(req: NextRequest): Promise<{
   userId: string;
   principalId: string | null;
   isCookieSession: boolean;
+  hubUser: ResolvedHubUser | null;
 } | null> {
   if (!supabaseAdmin) return null;
   const brainToken = extractBearerBrainToken(req.headers.get("authorization"));
   if (brainToken) {
     const verified = verifyBrainAccessToken(brainToken);
-    if (verified.ok) {
-      const { data: orgRow } = await supabaseAdmin
-        .from("hivra_orgs")
-        .select("personal_owner_user_id")
-        .eq("id", verified.claims.orgId)
-        .maybeSingle();
-      return {
-        orgId: verified.claims.orgId,
-        userId: String(orgRow?.personal_owner_user_id ?? "principal"),
-        principalId: verified.claims.principalId,
-        isCookieSession: false,
-      };
-    }
+    if (!verified.ok) return null;
+    const { data: principalRow } = await supabaseAdmin
+      .from("hivra_principals")
+      .select("state")
+      .eq("org_id", verified.claims.orgId)
+      .eq("id", verified.claims.principalId)
+      .maybeSingle();
+    if (!principalRow || principalRow.state !== "joined") return null;
+    const { data: orgRow } = await supabaseAdmin
+      .from("hivra_orgs")
+      .select("personal_owner_user_id")
+      .eq("id", verified.claims.orgId)
+      .maybeSingle();
+    return {
+      orgId: verified.claims.orgId,
+      userId: String(orgRow?.personal_owner_user_id ?? "principal"),
+      principalId: verified.claims.principalId,
+      isCookieSession: false,
+      hubUser: null,
+    };
   }
   const resolved = await resolveHubUserId(req);
   if (!resolved) return null;
@@ -65,6 +73,7 @@ async function resolveMoveActor(req: NextRequest): Promise<{
     userId: resolved.userId,
     principalId: null,
     isCookieSession: !isDirectCliTokenRequest(req, resolved),
+    hubUser: resolved,
   };
 }
 
@@ -72,6 +81,9 @@ export async function GET(req: NextRequest) {
   if (!supabaseAdmin) return jsonNoStore({ error: "Database not configured" }, 503);
   const actor = await resolveMoveActor(req);
   if (!actor) return jsonNoStore({ error: "Unauthorized" }, 401);
+  if (actor.hubUser && !hasCliScope(actor.hubUser, "computers:read")) {
+    return jsonNoStore({ error: "Token lacks computers:read scope." }, 403);
+  }
   try {
     const limit = Math.max(1, Math.min(Number(req.nextUrl.searchParams.get("limit")) || 25, 100));
     const moves = await listSessionMoves(supabaseAdmin, actor.orgId, limit);
@@ -86,6 +98,9 @@ export async function POST(req: NextRequest) {
   if (!supabaseAdmin) return jsonNoStore({ error: "Database not configured" }, 503);
   const actor = await resolveMoveActor(req);
   if (!actor) return jsonNoStore({ error: "Unauthorized" }, 401);
+  if (actor.hubUser && !hasCliScope(actor.hubUser, "computers:manage")) {
+    return jsonNoStore({ error: "Token lacks computers:manage scope." }, 403);
+  }
   if (actor.isCookieSession && !isSameOriginMutationRequest(req)) {
     return jsonNoStore({ error: "Forbidden" }, 403);
   }

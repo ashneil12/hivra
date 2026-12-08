@@ -208,7 +208,11 @@ export class HostRelay extends DurableObject<Env> {
     if (!sameString(authorization, `Bearer ${await adminToken(master)}`)) return json(401, { error: "unauthorized" });
     let minGeneration: unknown;
     try {
-      minGeneration = ((await request.json()) as { minGeneration?: unknown }).minGeneration;
+      const parsed = await request.json();
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return json(400, { error: "invalid_request" });
+      }
+      minGeneration = (parsed as { minGeneration?: unknown }).minGeneration;
     } catch {
       return json(400, { error: "invalid_request" });
     }
@@ -265,7 +269,11 @@ export class HostRelay extends DurableObject<Env> {
     if (encoder.encode(text).byteLength > MAX_EXEC_BODY_BYTES) return json(413, { error: "too_large" });
     let body: { ticket?: unknown; request?: { timeoutSeconds?: unknown } };
     try {
-      body = JSON.parse(text) as typeof body;
+      const parsed = JSON.parse(text);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return json(400, { error: "invalid_request" });
+      }
+      body = parsed as typeof body;
     } catch {
       return json(400, { error: "invalid_request" });
     }
@@ -302,8 +310,13 @@ export class HostRelay extends DurableObject<Env> {
   private async acceptAgent(request: Request, master: string, connectionId: string): Promise<Response> {
     const generation = await this.verifyConnector(request, master, "agent", connectionId, "");
     if (generation === null) return json(401, { error: "unauthorized" });
-    // One control socket per machine: a reconnect replaces the old one.
-    for (const socket of this.ctx.getWebSockets("agent")) retireAgent(socket, 4000, "replaced");
+    // One control socket per machine: a reconnect replaces the old one and clears any orphaned exec.
+    for (const socket of this.ctx.getWebSockets("agent")) {
+      if (this.exec && this.exec.socketId === socketId(socket)) {
+        this.exec.settle(null);
+      }
+      retireAgent(socket, 4000, "replaced");
+    }
     const pair = new WebSocketPair();
     this.ctx.acceptWebSocket(pair[1], ["agent", `gen:${generation}`]);
     pair[1].serializeAttachment({ socketId: randomToken() });
@@ -383,7 +396,14 @@ export class HostRelay extends DurableObject<Env> {
     stream.addEventListener("message", (event) => this.forward(streamId, "stream", event.data as string | ArrayBuffer));
     stream.addEventListener("close", (event) => this.closeEntry(streamId, event.code === 1005 ? 1000 : event.code, "host closed"));
     stream.addEventListener("error", () => this.closeEntry(streamId, 1011, "host error"));
-    for (const frame of entry.pending) stream.send(frame);
+    for (const frame of entry.pending) {
+      try {
+        stream.send(frame);
+      } catch {
+        this.closeEntry(streamId, 1011, "stream send failed");
+        return json(503, { error: "stream_closed" });
+      }
+    }
     entry.pending = [];
     entry.pendingBytes = 0;
     return new Response(null, { status: 101, webSocket: pair[0] });
@@ -398,11 +418,19 @@ export class HostRelay extends DurableObject<Env> {
       return;
     }
     if (from === "stream") {
-      entry.client.send(data);
+      try {
+        entry.client.send(data);
+      } catch {
+        this.closeEntry(streamId, 1011, "client send failed");
+      }
       return;
     }
     if (entry.stream) {
-      entry.stream.send(data);
+      try {
+        entry.stream.send(data);
+      } catch {
+        this.closeEntry(streamId, 1011, "stream send failed");
+      }
       return;
     }
     // SSH clients speak first; hold their bytes until the machine joins.
@@ -455,6 +483,15 @@ export class HostRelay extends DurableObject<Env> {
     if (this.exec && this.exec.socketId === socketId(socket)) this.exec.settle(null);
     try {
       socket.close(code === 1005 ? 1000 : code, reason);
+    } catch {
+      // Already closed.
+    }
+  }
+
+  async webSocketError(socket: WebSocket, _error: unknown) {
+    if (this.exec && this.exec.socketId === socketId(socket)) this.exec.settle(null);
+    try {
+      socket.close(1011, "socket error");
     } catch {
       // Already closed.
     }

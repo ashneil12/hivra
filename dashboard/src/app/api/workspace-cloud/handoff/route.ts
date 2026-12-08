@@ -35,7 +35,13 @@ export async function POST(request: NextRequest) {
     const { userId } = await auth();
     if (!userId) return apiError("Unauthorized", 401, undefined, undefined, { route: ROUTE });
 
-    const parsed = MintSchema.safeParse(await request.json());
+    let rawBody: unknown;
+    try {
+      rawBody = await request.json();
+    } catch {
+      return apiError("Invalid JSON body.", 400, undefined, undefined, { route: ROUTE });
+    }
+    const parsed = MintSchema.safeParse(rawBody);
     if (!parsed.success) return apiError(parsed.error.issues[0].message, 400, undefined, undefined, { route: ROUTE });
 
     const result = await issueWorkspaceCloudHandoffCode({

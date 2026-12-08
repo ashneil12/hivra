@@ -10,7 +10,7 @@ import { enqueueMeshMessage, listMeshPresence } from "@/lib/agent-network/mesh-s
 import { listSessionMoves, updateSessionMoveState } from "@/lib/agent-network/move-store";
 import { AgentNetworkError } from "@/lib/agent-network/store";
 import { apiError, apiSuccess, handleApiError } from "@/lib/api-response";
-import { isDirectCliTokenRequest, resolveHubUserId } from "@/lib/infrastructure/cli-auth";
+import { hasCliScope, isDirectCliTokenRequest, resolveHubUserId } from "@/lib/infrastructure/cli-auth";
 import { supabaseAdmin } from "@/lib/supabase";
 
 async function lookupPersonalOrgId(userId: string): Promise<string | null> {
@@ -31,6 +31,9 @@ export async function GET(req: NextRequest) {
   try {
     const resolved = await resolveHubUserId(req);
     if (!resolved) return apiError("Unauthorized", 401);
+    if (!hasCliScope(resolved, "hosts:read")) {
+      return apiError("Token lacks hosts:read scope.", 403);
+    }
     if (!supabaseAdmin) return apiError("Database not configured", 503);
 
     const orgId = await lookupPersonalOrgId(resolved.userId);
@@ -76,6 +79,9 @@ export async function POST(req: NextRequest) {
   try {
     const resolved = await resolveHubUserId(req);
     if (!resolved) return apiError("Unauthorized", 401);
+    if (!hasCliScope(resolved, "hosts:write")) {
+      return apiError("Token lacks hosts:write scope.", 403);
+    }
     if (!isDirectCliTokenRequest(req, resolved) && !isSameOriginMutationRequest(req)) {
       return apiError("Forbidden", 403);
     }

@@ -19,6 +19,7 @@ import {
   validateSpkiPublicKey,
   verifyPasskeyAssertion,
 } from "@/lib/self-host/passkeys";
+import { isSecureCookieRequest } from "@/lib/self-host/request-origin";
 import { readCookieValue, verifyLocalSessionToken } from "@/lib/self-host/session-token";
 import { supabaseAdmin } from "@/lib/supabase";
 
@@ -83,7 +84,11 @@ export async function POST(request: NextRequest) {
 
     let body: Record<string, unknown>;
     try {
-      body = JSON.parse(raw.text) as Record<string, unknown>;
+      const parsed = JSON.parse(raw.text);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return NextResponse.json({ error: "Request body must be a JSON object." }, { status: 400 });
+      }
+      body = parsed as Record<string, unknown>;
     } catch {
       return NextResponse.json({ error: "Invalid JSON." }, { status: 400 });
     }
@@ -135,7 +140,7 @@ export async function POST(request: NextRequest) {
 
       const unlockToken = createConsoleUnlockToken({ userId: claims.sub });
       const res = NextResponse.json({ ok: true, unlocked: true }, { status: 200 });
-      const isHttps = request.headers.get("x-forwarded-proto") === "https" || request.nextUrl.protocol === "https:";
+      const isHttps = isSecureCookieRequest(request);
       res.cookies.set(CONSOLE_LOCK_COOKIE, unlockToken, {
         httpOnly: true,
         sameSite: "strict",

@@ -7,6 +7,7 @@ jest.mock("@/lib/agent-network/brain-token", () => ({
 jest.mock("@/lib/infrastructure/cli-auth", () => ({
   resolveHubUserId: jest.fn(),
   isDirectCliTokenRequest: jest.fn((_req, resolved) => resolved?.authMethod === "cli_token"),
+  hasCliScope: jest.fn(() => true),
 }));
 jest.mock("@/app/api/infrastructure/connections/request-security", () => ({
   isSameOriginMutationRequest: jest.fn(() => true),

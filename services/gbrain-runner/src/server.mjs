@@ -39,17 +39,22 @@ function readJsonBody(req) {
     const chunks = [];
     let total = 0;
 
+    let tooLarge = false;
     req.on("data", (chunk) => {
+      if (tooLarge) return;
       total += chunk.length;
       if (total > MAX_BODY_BYTES) {
+        tooLarge = true;
+        chunks.length = 0;
+        req.resume();
         reject(new RunnerHttpError("Request body too large", 413));
-        req.destroy();
         return;
       }
       chunks.push(chunk);
     });
 
     req.on("end", () => {
+      if (tooLarge) return;
       const raw = Buffer.concat(chunks).toString("utf8").trim();
       if (!raw) {
         resolve({});

@@ -8,7 +8,7 @@ import {
 } from "@/lib/self-host/config";
 import { loadLocalOperatorAuthRecord } from "@/lib/self-host/operator-store";
 import { verifyLocalOperatorPassword } from "@/lib/self-host/password";
-import { isSameOriginRequest } from "@/lib/self-host/request-origin";
+import { isSameOriginRequest, isSecureCookieRequest } from "@/lib/self-host/request-origin";
 import { createLocalSessionToken } from "@/lib/self-host/session-token";
 import { resetFailureBudget, reserveFailureBudget } from "@/lib/rate-limit";
 import { isSetupCodeRequired } from "@/lib/self-host/setup-code";
@@ -76,7 +76,7 @@ export async function POST(request: Request) {
       maxAge: SELF_HOST_SESSION_TTL_SECONDS,
       path: "/",
       sameSite: "strict",
-      secure: new URL(request.url).protocol === "https:",
+      secure: isSecureCookieRequest(request),
     });
     return response;
   } catch (error) {
