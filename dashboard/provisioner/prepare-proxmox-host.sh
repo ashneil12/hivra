@@ -98,18 +98,12 @@ valid_path "$STAGE" || fail "unsafe staging path"
 valid_path "$PREVIOUS" || fail "unsafe previous-install path"
 INSTALL_SWAPPED=0
 PREVIOUS_PRESENT=0
-IMAGE_TMP=""
-NETWORK_OWNER_TMP=""
 cleanup_stage() {
   local status=$?
   [ ! -e "$STAGE" ] || rm -rf -- "$STAGE"
-  [ -z "$IMAGE_TMP" ] || rm -f -- "$IMAGE_TMP"
-  [ -z "$NETWORK_OWNER_TMP" ] || rm -f -- "$NETWORK_OWNER_TMP"
-  if [ "$status" -ne 0 ]; then
-    if [ "$INSTALL_SWAPPED" = "1" ]; then
-      rm -rf -- "$INSTALL_DIR"
-    fi
-    if [ "$PREVIOUS_PRESENT" = "1" ] && [ ! -d "$INSTALL_DIR" ] && [ -d "$PREVIOUS" ]; then
+  if [ "$status" -ne 0 ] && [ "$INSTALL_SWAPPED" = "1" ]; then
+    rm -rf -- "$INSTALL_DIR"
+    if [ "$PREVIOUS_PRESENT" = "1" ] && [ -d "$PREVIOUS" ]; then
       mv "$PREVIOUS" "$INSTALL_DIR"
     fi
   fi

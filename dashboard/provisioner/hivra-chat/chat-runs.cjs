@@ -140,17 +140,10 @@ function runMain(dir) {
     return finish({ code: null });
   }
 
-  if (stopReason) {
-    return finish({ code: null });
-  }
   // Own process group: a stop reaches the CLI and every tool process it
   // started in that group, while this runner survives to record the outcome.
   child = spawn(spec.bin, spec.args, { cwd: spec.cwd, env: process.env, detached: true, stdio: ["pipe", "pipe", "pipe"] });
   writeJsonAtomic(statusFile, { state: "running", runnerPid: process.pid, cliPid: child.pid || null, startedAt });
-  if (stopReason && child.pid) {
-    signalGroup(child.pid, "SIGTERM");
-    if (!killTimer) killTimer = setTimeout(() => signalGroup(child.pid, "SIGKILL"), STOP_GRACE_MS);
-  }
   // A fast-exiting CLI can close stdin before the prompt write lands.
   child.stdin.on("error", () => {});
   if (prompt) child.stdin.write(prompt);
@@ -354,13 +347,7 @@ function createChatRunStore(options) {
     }
     const dir = path.join(root, runId);
     try { fs.mkdirSync(dir, { mode: 0o700 }); } catch (error) {
-      if (error && error.code === "EEXIST") {
-        const existing = readRecord(runId);
-        if (!existing) {
-          throw new ChatRunError("run_initializing", 409, "This run is already starting; retry shortly.");
-        }
-        return { record: reconcile(existing), created: false };
-      }
+      if (error && error.code === "EEXIST") return { record: reconcile(readRecord(runId)), created: false };
       throw error;
     }
     const meta = {

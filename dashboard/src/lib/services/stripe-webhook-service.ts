@@ -1313,15 +1313,8 @@ export class StripeWebhookService {
 
     const userId = subscription.metadata.user_id;
 
-    const { data: currentSub, error: currentSubError } = await supabaseAdmin
-      .from("hermes_subscriptions")
-      .select("stripe_subscription_id")
-      .eq("user_id", userId)
-      .maybeSingle();
-
-    if (currentSubError) {
-      throw new Error(currentSubError.message || "failed to read hermes_subscriptions for subscription.deleted");
-    }
+    const { data: currentSub, error: currentSubError } = await supabaseAdmin.from("hermes_subscriptions").select("stripe_subscription_id").eq("user_id", userId).maybeSingle();
+    if (currentSubError) throw new Error(currentSubError.message || "failed to read hermes_subscriptions for subscription.deleted");
 
     if (currentSub && currentSub.stripe_subscription_id !== subscription.id) {
       log.warn("ignoring outdated subscription.deleted event", {

@@ -41,7 +41,7 @@ const INSPECTION_TIMEOUT_MS = 45_000;
 /** Owner-bound capability ledger TTL after a successful inspection/refresh. */
 export const REMOTE_DESKTOP_CAPABILITY_TTL_MS = 8 * 60_000;
 const SELKIES_IMAGE = "ghcr.io/selkies-project/selkies-egl-desktop@sha256:6ee5ddc3aa50ec9b3f22d2090ee1b0d2161e7be5acd9f385717e7c3603f6b3aa";
-export const REMOTE_DESKTOP_BUNDLE_REVISION = "4f03478f1b293833362a7e09e5dc311dbc594de9e1a0ca55a136b859205e1951";
+export const REMOTE_DESKTOP_BUNDLE_REVISION = "98926697837c764e9e87901a0e1b6dce3ac5ba59827948068d68c78838b8401a";
 // Session compatibility is narrower than installation compatibility. Retain
 // only the sealed session-binding release; pre-binding brokers stay rejected.
 // New installer-only releases must prove identical broker/server assets before

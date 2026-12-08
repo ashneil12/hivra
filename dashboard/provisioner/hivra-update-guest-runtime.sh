@@ -29,7 +29,7 @@ CHAT_PORT="${HIVRA_CHAT_PORT:-8080}"
 PROVISIONER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ARCHIVE="$(mktemp "/tmp/hivra-runtime-${VMID}.XXXXXX.tar.gz")"
 GUEST_RESULT="$(mktemp "/tmp/hivra-runtime-result-${VMID}.XXXXXX")"
-REMOTE_ARCHIVE=""
+REMOTE_ARCHIVE="/tmp/hivra-runtime-update-${VMID}.tar.gz"
 SSH_IDENTITY_HELPER="${HIVRA_GUEST_SSH_IDENTITY_HELPER:-${PROVISIONER_DIR}/hivra-guest-ssh-known-hosts}"
 GUEST_SSH_IDENTITY_DIR=""
 cleanup() {
@@ -159,8 +159,6 @@ SSH_OPTIONS=(-i "$VM_KEY" -o BatchMode=yes -o IdentitiesOnly=yes \
   -o StrictHostKeyChecking=yes -o HostKeyAlgorithms=ssh-ed25519 -o UpdateHostKeys=no \
   -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$GUEST_SSH_IDENTITY_DIR/known_hosts" \
   -o HostKeyAlias="hivra-vmid-$VMID" -o ConnectTimeout=10)
-REMOTE_ARCHIVE="$(ssh "${SSH_OPTIONS[@]}" "ubuntu@${IP}" 'install -d -m 0700 "$HOME/.cache/hivra" && mktemp "$HOME/.cache/hivra/runtime-update.XXXXXX.tar.gz"')"
-[[ "$REMOTE_ARCHIVE" == */.cache/hivra/runtime-update.*.tar.gz ]] || { echo "unsafe remote archive path" >&2; exit 1; }
 scp "${SSH_OPTIONS[@]}" "$ARCHIVE" "ubuntu@${IP}:${REMOTE_ARCHIVE}" >/dev/null
 
 # Guest stdout goes to a private file, never to the caller: only the guest's

@@ -519,13 +519,7 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
   const releasePreviews = useCallback((list: readonly ComposerAttachment[]) => {
     for (const a of list) if (a.preview) { try { URL.revokeObjectURL(a.preview); } catch { /* nothing to release */ } }
   }, []);
-  useEffect(() => {
-    aliveRef.current = true;
-    return () => {
-      aliveRef.current = false;
-      releasePreviews(attachmentsRef.current);
-    };
-  }, [releasePreviews]);
+  useEffect(() => { aliveRef.current = true; return () => { aliveRef.current = false; releasePreviews(attachmentsRef.current); }; }, [releasePreviews]);
  const [uploading, setUploading] = useState(false);
  const uploadCountRef = useRef(0);
  const uploadChainRef = useRef<Promise<void>>(Promise.resolve());
@@ -601,35 +595,21 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  setWelcomeOnBox("pending");
  setBusyIds(new Set());
  setFailedBySession({});
- setQueues({});
- setPausedQueues(new Set());
- releasePreviews(attachmentsRef.current);
- changeAttachments(() => []);
- setAttachError(null);
- uploadCountRef.current = 0; setUploading(false);
- feedbackRef.current = {};
- setFeedback({});
-
+ setQueues({}); setPausedQueues(new Set());
+ releasePreviews(attachmentsRef.current); changeAttachments(() => []); setAttachError(null); uploadCountRef.current = 0; setUploading(false);
+ feedbackRef.current = {}; setFeedback({});
  return abortAll;
   }, [boxUrl, skey, changeAttachments, releasePreviews]);
 
   const uploadOne = useCallback(async (file: File) => {
-    if (!token) return;
-    const gen = requestGenerationRef.current;
-    if (attachmentsRef.current.length >= MAX_ATTACHMENTS) {
-      setAttachError(`You can attach up to ${MAX_ATTACHMENTS} files to a message`);
-      return;
-    }
+    if (!token) return; const gen = requestGenerationRef.current;
+    if (attachmentsRef.current.length >= MAX_ATTACHMENTS) { setAttachError(`You can attach up to ${MAX_ATTACHMENTS} files to a message`); return; }
     setAttachError(null);
     try {
       const prepared = await prepareImageAttachment(file).catch(() => null);
       if (!aliveRef.current || requestGenerationRef.current !== gen) return;
-      const blob: Blob = prepared?.blob ?? file;
-      const name = prepared?.name ?? (file.name || "pasted.png");
-      if (blob.size > MAX_ATTACHMENT_BYTES) {
-        setAttachError(`This file is ${formatMegabytes(blob.size)} — the limit is 8 MB`);
-        return;
-      }
+      const blob: Blob = prepared?.blob ?? file; const name = prepared?.name ?? (file.name || "pasted.png");
+      if (blob.size > MAX_ATTACHMENT_BYTES) { setAttachError(`This file is ${formatMegabytes(blob.size)} — the limit is 8 MB`); return; }
       const dataBase64 = await readBase64(blob);
       if (!aliveRef.current || requestGenerationRef.current !== gen) return;
       const r = await uploadBoxFile(boxUrl, name, dataBase64, token);

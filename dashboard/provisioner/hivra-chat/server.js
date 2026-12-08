@@ -952,25 +952,18 @@ function isValidSigninPasswordRecord(raw) {
     && Number.isInteger(r) && r >= 1 && r <= 8
     && Number.isInteger(p) && p >= 1 && p <= 4;
 }
-function verifySigninPasswordAsync(candidate, stored) {
-  return new Promise((resolve) => {
-    if (!stored) return resolve(false);
-    const pw = String(candidate);
-    if (Buffer.byteLength(pw, "utf8") > 1024) return resolve(false);
-    const m = SIGNIN_SCRYPT_RE.exec(stored);
-    if (!m) return resolve(false);
-    const N = Number(m[1]), r = Number(m[2]), p = Number(m[3]);
-    if (!(N >= 16384 && N <= 65536 && (N & (N - 1)) === 0 && r >= 1 && r <= 8 && p >= 1 && p <= 4)) {
-      return resolve(false);
-    }
-    const salt = Buffer.from(m[4], "hex");
-    crypto.scrypt(pw, salt, 32, { N, r, p, maxmem: 128 * 1024 * 1024 }, (err, derived) => {
-      if (err || !derived) return resolve(false);
-      resolve(safeEq(derived.toString("hex"), m[5]));
-    });
-  });
+function verifySigninPassword(candidate, stored) {
+  if (!stored) return false;
+  const m = SIGNIN_SCRYPT_RE.exec(stored);
+  if (!m) return false;
+  const N = Number(m[1]), r = Number(m[2]), p = Number(m[3]);
+  if (!(N >= 16384 && N <= 65536 && (N & (N - 1)) === 0 && r >= 1 && r <= 8 && p >= 1 && p <= 4)) {
+    return false;
+  }
+  const salt = Buffer.from(m[4], "hex");
+  const derived = crypto.scryptSync(String(candidate), salt, 32, { N, r, p, maxmem: 128 * 1024 * 1024 }).toString("hex");
+  return safeEq(derived, m[5]);
 }
-let loginInFlight = false;
 (function loadSigninPassword() {
   if (!authStoreDirectoryTrusted()) return;
   let fd = null;
@@ -1155,32 +1148,29 @@ function handleConnectLogin(req, res) {
     // A failed guess delays the next answer rather than rejecting it outright:
     // a script's attempts stay throttled while a real owner who mistyped once
     // only waits a moment before the right password goes through.
-    const wait = loginBlockedUntil - Date.now();
-    if (wait > 0 || loginInFlight) {
-      const retryAfter = Math.max(1, Math.ceil(Math.max(wait, LOGIN_FAIL_UNIT_MS) / 1000));
-      res.setHeader("Retry-After", String(retryAfter));
-      return serveLoginPage(res, next || "/", "Too many attempts. Try again shortly.", 429);
-    }
-    loginInFlight = true;
-    void (async () => {
-      try {
-        if (res.writableEnded) return;
-        const granted = redeemConnectGrant(username || "hivra", password);
-        if (granted) {
-          loginFails = 0;
-          return answerConnectSession(res, next && next !== "/" ? next : granted);
-        }
-        if (await verifySigninPasswordAsync(password, SIGNIN_PASSWORD_HASH)) {
-          loginFails = 0;
-          return answerConnectSession(res, next || "/");
-        }
-        loginFails += 1;
-        loginBlockedUntil = Date.now() + Math.min(loginFails * LOGIN_FAIL_UNIT_MS, LOGIN_FAIL_CAP_MS);
-        return serveLoginPage(res, next || "/", "Wrong password.", 401);
-      } finally {
-        loginInFlight = false;
+    const process = () => {
+      if (res.writableEnded) return;
+      // The dashboard only ever mints the username "hivra", so a password-only
+      // post still redeems a grant; an explicit different username is honoured.
+      const granted = redeemConnectGrant(username || "hivra", password);
+      if (granted) {
+        loginFails = 0;
+        // Agent Zero's own semantics: honour the form's `next` when it points at a
+        // real path on this box; its default "/" (what a self-hosted A0 root would
+        // be) means the surface the grant was minted for.
+        return answerConnectSession(res, next && next !== "/" ? next : granted);
       }
-    })();
+      if (verifySigninPassword(password, SIGNIN_PASSWORD_HASH)) {
+        loginFails = 0;
+        return answerConnectSession(res, next || "/");
+      }
+      loginFails += 1;
+      loginBlockedUntil = Date.now() + Math.min(loginFails * LOGIN_FAIL_UNIT_MS, LOGIN_FAIL_CAP_MS);
+      return serveLoginPage(res, next || "/", "Wrong password.", 401);
+    };
+    const wait = loginBlockedUntil - Date.now();
+    if (wait > 0) return setTimeout(process, wait);
+    return process();
   });
 }
 
@@ -1237,7 +1227,6 @@ function parseClaudeJsonl(file, titleOnly) {
   for (const line of lines) {
     if (!line.trim()) continue;
     let o; try { o = JSON.parse(line); } catch { continue; }
-    if (!o || typeof o !== "object") continue;
     const m = o.message;
     if (!m || (m.role !== "user" && m.role !== "assistant")) continue;
     const text = textFromContent(m.content);
@@ -1275,7 +1264,6 @@ function parseCodexRollout(file, titleOnly) {
   for (const line of lines) {
     if (!line.trim()) continue;
     let o; try { o = JSON.parse(line); } catch { continue; }
-    if (!o || typeof o !== "object") continue;
     if (o.type !== "response_item") continue;
     const p = o.payload;
     if (!p || p.type !== "message" || (p.role !== "user" && p.role !== "assistant")) continue;
@@ -1789,33 +1777,12 @@ function parseCookies(input) {
   const domains = Array.from(new Set(finalized.map(ck_host).filter(Boolean))).sort();
   return { cookies: finalized, format, domains };
 }
-function ck_rpc(ws, method, params, timeoutMs = 15000) {
+function ck_rpc(ws, method, params) {
   return new Promise((resolve, reject) => {
     const id = Math.floor(Math.random() * 1e9);
-    let settled = false;
-    const done = (err, val) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      ws.removeEventListener("message", onMsg);
-      ws.removeEventListener("close", onClose);
-      ws.removeEventListener("error", onErr);
-      if (err) reject(err); else resolve(val);
-    };
-    const onMsg = (ev) => {
-      let m;
-      try { m = JSON.parse(ev.data); } catch { return; }
-      if (m && m.id === id) {
-        m.error ? done(new Error(JSON.stringify(m.error))) : done(null, m.result);
-      }
-    };
-    const onClose = () => done(new Error("cdp websocket closed"));
-    const onErr = () => done(new Error("cdp websocket error"));
-    const timer = setTimeout(() => done(new Error("cdp rpc timeout")), timeoutMs);
-    ws.addEventListener("message", onMsg);
-    ws.addEventListener("close", onClose);
-    ws.addEventListener("error", onErr);
-    try { ws.send(JSON.stringify({ id, method, params })); } catch (err) { done(err); }
+    const h = (ev) => { let m; try { m = JSON.parse(ev.data); } catch { return; } if (m.id === id) { ws.removeEventListener("message", h); m.error ? reject(new Error(JSON.stringify(m.error))) : resolve(m.result); } };
+    ws.addEventListener("message", h);
+    ws.send(JSON.stringify({ id, method, params }));
   });
 }
 // Inject into the box's live Chrome (the persistent profile the agent drives) via
@@ -1837,7 +1804,6 @@ async function injectCookiesViaCdp(cookies) {
 function handleCookieImport(res, body) {
   if (!API_TOKEN) return jsonRes(res, 403, { ok: false, error: "writes are disabled on this box (no API token)" });
   let q; try { q = JSON.parse(body || "{}"); } catch { return jsonRes(res, 400, { ok: false, error: "bad json" }); }
-  if (!q || typeof q !== "object" || Array.isArray(q)) return jsonRes(res, 400, { ok: false, error: "bad json" });
   const file = typeof q.file === "string" ? q.file : "";
   if (!file) return jsonRes(res, 400, { ok: false, error: "No cookie file provided." });
   let parsed;
@@ -1883,17 +1849,10 @@ function handleGitStatus(res, q) {
     execFile(GIT, ["-C", root, "status", "--porcelain=v1", "-z"], GIT_OPTS, (e1, so1) => {
       if (e1) return jsonRes(res, 500, { error: "git status failed" });
       const entries = [];
-      const tokens = String(so1 || "").split("\0");
-      for (let i = 0; i < tokens.length; i += 1) {
-        const rec = tokens[i];
+      for (const rec of String(so1 || "").split("\0")) {
         if (!rec || rec.length < 4) continue;
         if (entries.length >= 500) break;
-        const x = rec[0], y = rec[1];
-        const entry = { x, y, path: rec.slice(3) };
-        if (x === "R" || x === "C" || y === "R" || y === "C") {
-          i += 1;
-        }
-        entries.push(entry);
+        entries.push({ x: rec[0], y: rec[1], path: rec.slice(3) });
       }
       execFile(GIT, ["-C", root, "branch", "--format=%(refname:short)"], GIT_OPTS, (e2, so2) => {
         const branches = String(so2 || "").split("\n").map((b) => b.trim()).filter(Boolean).slice(0, 50);
@@ -2017,7 +1976,7 @@ const IMPORT_TOKEN_TTL_MS = 15 * 60 * 1000;
 const IMPORT_MAX = 256 * 1024 * 1024; // compressed bytes
 const IMPORT_SPEC = IMPORTER.specFor(AGENT_KIND, HOME, process.env);
 const importStatus = { state: "idle", detail: "", restored: [], skipped: [], files: 0, error: null, updatedAt: Date.now(), finishedAt: null };
-const IMPORT_BUSY = new Set(["uploading", "unpacking", "restoring", "restarting"]);
+const IMPORT_BUSY = new Set(["unpacking", "restoring", "restarting"]);
 
 function importTokenDigest(raw) { return crypto.createHash("sha256").update(raw).digest("hex"); }
 function mintImportToken() {
@@ -2048,22 +2007,11 @@ function handleImportStatus(res) {
 function handleImportUpload(req, res) {
   if (!IMPORT_SPEC) return jsonRes(res, 409, { error: "This agent has no movable state to import." });
   if (IMPORT_BUSY.has(importStatus.state)) return jsonRes(res, 409, { error: "An import is already running." });
-  Object.assign(importStatus, { state: "uploading", detail: "Receiving the bundle", error: null, updatedAt: Date.now() });
   const archive = path.join(HOME, ".hivra", "import-" + crypto.randomBytes(6).toString("hex") + ".tar.gz");
   fs.mkdirSync(path.dirname(archive), { recursive: true });
   const out = fs.createWriteStream(archive);
   let size = 0, over = false, failed = false;
-  const fail = (status, error) => {
-    if (!failed) {
-      failed = true;
-      if (importStatus.state === "uploading") {
-        Object.assign(importStatus, { state: "error", detail: "", error, finishedAt: Date.now(), updatedAt: Date.now() });
-      }
-      out.destroy();
-      fs.rmSync(archive, { force: true });
-      jsonRes(res, status, { error });
-    }
-  };
+  const fail = (status, error) => { if (!failed) { failed = true; out.destroy(); fs.rmSync(archive, { force: true }); jsonRes(res, status, { error }); } };
   req.on("data", (chunk) => {
     size += chunk.length;
     if (size > IMPORT_MAX && !over) { over = true; fail(413, "bundle too large (>256MB)"); req.destroy(); }
@@ -2884,15 +2832,14 @@ function proxyHttp(req, res, port, strip, preserveAuthority = false, setHeaders 
         if (csp) h["content-security-policy"] = csp; else delete h["content-security-policy"];
       }
     }
-    pr.on("error", () => { if (!res.destroyed) res.destroy(); });
     res.writeHead(pr.statusCode || 502, h);
     pr.pipe(res);
   });
-  const abortUpstream = () => { if (!p.destroyed) p.destroy(); };
-  req.on("aborted", abortUpstream);
-  res.on("close", () => { if (!res.writableEnded) abortUpstream(); });
   p.on("error", error => { try {
-    if (res.headersSent) { if (!res.destroyed) res.destroy(); return; }
+    // An agent app's own update mechanism (a built-in self-updater, a crash
+    // restart) never writes the managed updater's lock, so it does not trip
+    // agentAppHold. Its restart window still answers as "being updated"
+    // rather than a dead 502 — the page keeps retrying until the app is back.
     if (isAgentAppPort(target.port) && !res.destroyed && !res.writableEnded) {
       const reason = strip === HERMES_MOUNT
         ? error.code === "ECONNREFUSED" ? "loopback_connection_refused"
@@ -3404,16 +3351,10 @@ function hermesUnavailable(req, reason, port) {
   }[reason];
   return `${detail} (${reason}) Try again shortly.`;
 }
-function hermesHeaders(req, port, mount = HERMES_MOUNT) {
+function hermesHeaders(origin, port, mount = HERMES_MOUNT) {
   const set = { "x-forwarded-prefix": mount };
   for (const name of HERMES_DROPPED_HEADERS) set[name] = null;
-  if (req && req.headers && req.headers.origin !== undefined) {
-    let own = false;
-    try { own = new URL(String(req.headers.origin)).host.toLowerCase() === String(req.headers.host || "").trim().toLowerCase(); } catch {}
-    if (own) set.origin = "http://127.0.0.1:" + port;
-  } else {
-    set.origin = null;
-  }
+  set.origin = origin ? "http://127.0.0.1:" + port : null;
   return set;
 }
 function hermesMounted(u) {
@@ -3489,7 +3430,7 @@ function hermesProxy(req, res, pathname) {
   if (!authed(req)) return denyHtml(req, res);
   if (agentAppHold(req, res, "update_lock")) return;
   const port = hermesPort(req, pathname);
-  return proxyHttp(req, res, port, HERMES_MOUNT, false, hermesHeaders(req, port));
+  return proxyHttp(req, res, port, HERMES_MOUNT, false, hermesHeaders(Boolean(req.headers.origin), port));
 }
 
 // The installed Desktop client speaks the dashboard API on 9119. The browser
@@ -3553,7 +3494,7 @@ function hermesDesktopProxy(req, res, pathname, query) {
     return jsonRes(res, 401, { error: "unauthorized" });
   }
   if (agentAppHold(req, res)) return;
-  const headers = hermesHeaders(req, HERMES_PORT, HERMES_DESKTOP_MOUNT);
+  const headers = hermesHeaders(Boolean(req.headers.origin), HERMES_PORT, HERMES_DESKTOP_MOUNT);
   return proxyHttp(req, res, HERMES_PORT, HERMES_DESKTOP_MOUNT, false, {
     ...headers, authorization: null, cookie: null,
     "x-hermes-session-token": dashboardToken,
@@ -5331,12 +5272,7 @@ const server = http.createServer((req, res) => {
   // MCP server management (Manage tab).
   if (req.method === "GET" && u === "/api/mcp") return authed(req) ? handleMcpList(res) : jsonRes(res, 401, { error: "unauthorized" });
   if (req.method === "POST" && u === "/api/mcp") return authed(req) ? readBody(req, (b) => handleMcpAdd(res, b)) : jsonRes(res, 401, { error: "unauthorized" });
-  const safeDecodeSeg = (raw) => { try { return decodeURIComponent(raw); } catch { return null; } };
-  if (req.method === "DELETE" && u.startsWith("/api/mcp/")) {
-    if (!authed(req)) return jsonRes(res, 401, { error: "unauthorized" });
-    const name = safeDecodeSeg(u.slice("/api/mcp/".length));
-    return name === null ? jsonRes(res, 400, { error: "invalid name encoding" }) : handleMcpRemove(res, name);
-  }
+  if (req.method === "DELETE" && u.startsWith("/api/mcp/")) return authed(req) ? handleMcpRemove(res, decodeURIComponent(u.slice("/api/mcp/".length))) : jsonRes(res, 401, { error: "unauthorized" });
   if (req.method === "GET" && (u === "/" || u === "/index.html")) {
     if (COMPUTER_PROFILE) return jsonRes(res, 404, { error: "agent chat is unavailable for this computer" });
     const home = nativeBoxHome();
@@ -5370,19 +5306,13 @@ const server = http.createServer((req, res) => {
   if (req.method === "GET" && (u === "/api/sessions" || u.startsWith("/api/sessions/"))) {
     if (!authed(req)) return jsonRes(res, 401, { error: "unauthorized" });
     if (COMPUTER_PROFILE) return jsonRes(res, 409, { error: "agent sessions are unavailable for this computer" });
-    if (u === "/api/sessions") return handleSessionsList(res);
-    const sid = safeDecodeSeg(u.slice("/api/sessions/".length));
-    return sid === null ? jsonRes(res, 400, { error: "invalid session encoding" }) : handleSessionRead(res, sid);
+    return u === "/api/sessions" ? handleSessionsList(res) : handleSessionRead(res, decodeURIComponent(u.slice("/api/sessions/".length)));
   }
   if (req.method === "GET" && u === "/api/files") return authed(req) ? handleFilesList(res, q) : jsonRes(res, 401, { error: "unauthorized" });
   if (req.method === "GET" && u === "/api/file") return authed(req) ? handleFileRead(res, q) : jsonRes(res, 401, { error: "unauthorized" });
   if (req.method === "POST" && u === "/api/file") return authed(req) ? handleFileWrite(req, res) : jsonRes(res, 401, { error: "unauthorized" });
   if (req.method === "GET" && u === "/api/skills") return authed(req) ? handleSkillsList(res) : jsonRes(res, 401, { error: "unauthorized" });
-  if (req.method === "DELETE" && u.startsWith("/api/skills/")) {
-    if (!authed(req)) return jsonRes(res, 401, { error: "unauthorized" });
-    const skillName = safeDecodeSeg(u.slice("/api/skills/".length));
-    return skillName === null ? jsonRes(res, 400, { error: "invalid skill encoding" }) : handleSkillDelete(res, skillName);
-  }
+  if (req.method === "DELETE" && u.startsWith("/api/skills/")) return authed(req) ? handleSkillDelete(res, decodeURIComponent(u.slice("/api/skills/".length))) : jsonRes(res, 401, { error: "unauthorized" });
   if (req.method === "GET" && u === "/api/telegram/status") return authed(req) ? handleTelegramStatus(res) : jsonRes(res, 401, { error: "unauthorized" });
   if (req.method === "POST" && u === "/api/telegram/connect") return authed(req) ? readBody(req, (b) => { void handleTelegramConnect(res, b); }) : jsonRes(res, 401, { error: "unauthorized" });
   if (req.method === "POST" && u === "/api/telegram/disconnect") return authed(req) ? handleTelegramDisconnect(res) : jsonRes(res, 401, { error: "unauthorized" });
@@ -5461,14 +5391,13 @@ server.on("upgrade", (req, socket, head) => {
   // the management bearer/cookie as equivalent authority.
   if (!remoteDesktopUpgrade && !nuphosAcp && !(hermesDesktopUpgrade ? hermesDesktopUpstreamUrl : authed(req))) { try { socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n"); } catch (e) {} socket.destroy(); return; }
   let port = null, strip = null;
-  const matchMount = (prefix) => u === prefix || u.startsWith(prefix + "/");
   if (remoteDesktopUpgrade) port = REMOTE_DESKTOP_BROKER_PORT;
-  else if (matchMount("/terminal")) port = 7681;
-  else if (matchMount("/box-terminal")) port = 7682;
-  else if (matchMount("/vnc")) { port = 6080; strip = "/vnc"; }
-  else if (matchMount("/aeon")) port = AEON_PORT;
-  else if (matchMount("/openclaw")) { port = OPENCLAW_PORT; strip = openclawStrip(); }
-  else if (matchMount("/agent-zero")) { port = AGENT_ZERO_PORT; strip = "/agent-zero"; }
+  else if (u.startsWith("/terminal")) port = 7681;
+  else if (u.startsWith("/box-terminal")) port = 7682;
+  else if (u.startsWith("/vnc")) { port = 6080; strip = "/vnc"; }
+  else if (u.startsWith("/aeon")) port = AEON_PORT; // Next.js HMR ws (dev); no strip (basePath=/aeon)
+  else if (u.startsWith("/openclaw")) { port = OPENCLAW_PORT; strip = openclawStrip(); } // gateway WS control/RPC (at its basePath, or at root on an older computer)
+  else if (u.startsWith("/agent-zero")) { port = AGENT_ZERO_PORT; strip = "/agent-zero"; } // Agent Zero WS (served at root)
   else if (a0BrowserUpgrade || a0SocketIoUpgrade) port = AGENT_ZERO_PORT;
   else if (hermesDesktopUpgrade) { port = HERMES_PORT; strip = HERMES_DESKTOP_MOUNT; }
   else if (hermesMounted(u)) { port = hermesPort(req, u); strip = HERMES_MOUNT; } // Hermes's WebSockets (served at root)
@@ -5510,12 +5439,11 @@ server.on("upgrade", (req, socket, head) => {
   // Hermes accepts a WebSocket only from its own loopback Host and Origin (or
   // none) and reads its path prefix from X-Forwarded-Prefix.
   const hermesWs = hermesMounted(u) || hermesDesktopUpgrade;
-  const hermesSet = hermesWs ? hermesHeaders(req, port, strip) : null;
+  const hermesSet = hermesWs ? hermesHeaders(Boolean(req.headers.origin), port, strip) : null;
   // OpenBot's live sockets present its own loopback Host and (from this origin) Origin.
   const openbotWs = AGENT_KIND === "openbot" && port === OPENBOT_PORT;
   const openbotSet = openbotWs ? openbotHeaders(req) : null;
   const nuphosWs = AGENT_KIND === "nuphos" && port === NUPHOS_PORT;
-  const nuphosSet = nuphosWs ? nuphosHeaders(req) : null;
   const openclawWs = openclawPort(port);
   // Terminals from the socket release listen on an owner-only unix socket; older
   // ones on the loopback port. Keep the positional connect for a port.
@@ -5557,7 +5485,7 @@ server.on("upgrade", (req, socket, head) => {
       for (const [name, value] of Object.entries(openbotSet)) if (value !== null) hdr += name + ": " + value + "\r\n";
     }
     if (nuphosWs) {
-      for (const [name, value] of Object.entries(nuphosSet)) if (value !== null) hdr += name + ": " + value + "\r\n";
+      for (const [name, value] of Object.entries(NUPHOS_SET_HEADERS)) if (value !== null) hdr += name + ": " + value + "\r\n";
     }
     const nativeCookie = a0Ws ? a0UpstreamCookie() : null;
     if (nativeCookie) hdr += "cookie: " + nativeCookie + "\r\n";

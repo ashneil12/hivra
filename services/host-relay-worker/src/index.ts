@@ -489,15 +489,6 @@ export class HostRelay extends DurableObject<Env> {
     }
   }
 
-  async webSocketError(socket: WebSocket) {
-    if (this.exec && this.exec.socketId === socketId(socket)) this.exec.settle(null);
-    try {
-      socket.close(1011, "transport error");
-    } catch {
-      // Already closed.
-    }
-  }
-
   async webSocketError(socket: WebSocket, _error: unknown) {
     if (this.exec && this.exec.socketId === socketId(socket)) this.exec.settle(null);
     try {

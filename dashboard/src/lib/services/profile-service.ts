@@ -449,12 +449,7 @@ CONTAINEREOF
     }
     const assignment = shellSourced ? `k + "='" + str(v) + "'"` : `k + "=" + str(v)`;
     const updatesB64 = Buffer.from(JSON.stringify(updates)).toString("base64");
-    const escapedEnvPath = envPath
-      .replace(/\\/g, "\\\\")
-      .replace(/'/g, "\\'")
-      .replace(/\r/g, "\\r")
-      .replace(/\n/g, "\\n")
-      .replace(/\0/g, "\\0");
+    const escapedEnvPath = envPath.replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/\r/g, "\\r").replace(/\n/g, "\\n").replace(/\0/g, "\\0");
 
     const pythonScript = `
 import json, re, sys, base64
@@ -564,26 +559,19 @@ print(f"removed_webui_user_pin={str(removed).lower()}")
         fi
         python3 -c '
         import json, os, sys
-        profiles_dir = os.path.join(sys.argv[1], "profiles")
+        d = os.path.join(sys.argv[1], "profiles")
         out = []
-        if os.path.isdir(profiles_dir):
-            for entry in sorted(os.listdir(profiles_dir)):
-                full = os.path.join(profiles_dir, entry)
-                if not os.path.isdir(full):
-                    continue
-                running = False
-                pid_file = os.path.join(full, "gateway.pid")
-                if os.path.isfile(pid_file):
-                    try:
-                        raw = open(pid_file, "r", encoding="utf-8", errors="ignore").read().strip()
-                        pid_val = json.loads(raw).get("pid") if raw.startswith("{") else raw
-                        pid = int(pid_val)
-                        if pid > 0:
-                            os.kill(pid, 0)
-                            running = True
-                    except Exception:
-                        running = False
-                out.append({"name": entry, "running": running})
+        for entry in (sorted(os.listdir(d)) if os.path.isdir(d) else []):
+            full = os.path.join(d, entry)
+            if not os.path.isdir(full): continue
+            running, pf = False, os.path.join(full, "gateway.pid")
+            if os.path.isfile(pf):
+                try:
+                    raw = open(pf, "r", encoding="utf-8", errors="ignore").read().strip()
+                    pid = int(json.loads(raw).get("pid") if raw.startswith("{") else raw)
+                    if pid > 0: os.kill(pid, 0); running = True
+                except Exception: running = False
+            out.append({"name": entry, "running": running})
         print(json.dumps(out))
         ' "${hermesHome}"
       '
@@ -718,35 +706,16 @@ print(f"removed_webui_user_pin={str(removed).lower()}")
     let profile: { id: string; [key: string]: unknown } | null = null;
     let lastInsertError: { code?: string; message?: string } | null = null;
     for (let attempt = 0; attempt < 5; attempt += 1) {
-      const port = await this.allocatePort(instanceId);
-      const { data: inserted, error } = await supabaseAdmin!
-        .from("profiles")
-        .insert({
-          instance_id: instanceId,
-          user_id: userId,
-          name: params.name,
-          provider: params.provider,
-          model: normalizedModel,
-          avatar_url: params.avatarUrl,
-          system_prompt: params.agentSettings?.systemPrompt,
-          gateway_port: port,
-          status: "creating"
-        })
-        .select()
-        .single();
-      if (!error && inserted) {
-        profile = inserted;
-        break;
-      }
+      const { data: inserted, error } = await supabaseAdmin!.from("profiles").insert({
+        instance_id: instanceId, user_id: userId, name: params.name, provider: params.provider,
+        model: normalizedModel, avatar_url: params.avatarUrl, system_prompt: params.agentSettings?.systemPrompt,
+        gateway_port: await this.allocatePort(instanceId), status: "creating",
+      }).select().single();
+      if (!error && inserted) { profile = inserted; break; }
       lastInsertError = error;
-      if (error?.code !== "23505") {
-        break;
-      }
+      if (error?.code !== "23505") break;
     }
-
-    if (!profile) {
-      throw new Error(lastInsertError?.message ? `Could not create profile record: ${lastInsertError.message}` : "Could not create profile record");
-    }
+    if (!profile) throw new Error(lastInsertError?.message ? `Could not create profile record: ${lastInsertError.message}` : "Could not create profile record");
 
     try {
       const hermesHome = await this.getHermesHomeForInstance(instanceId, userId, instance);

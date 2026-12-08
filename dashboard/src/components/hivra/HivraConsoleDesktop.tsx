@@ -162,12 +162,8 @@ export function HivraConsoleDesktop({ computerId, name, profile, active = true, 
 
   useEffect(() => {
     windowsAttemptRef.current += 1;
-    nativeEpochRef.current += 1;
-    renewalIdRef.current = null;
-    automaticReleaseInFlightRef.current = false;
-    setNativeActivation(null);
-    setNativeMessage("");
-    setWindowsLaunchUrl(null);
+    nativeEpochRef.current += 1; renewalIdRef.current = null; automaticReleaseInFlightRef.current = false;
+    setNativeActivation(null); setNativeMessage(""); setWindowsLaunchUrl(null);
     setWindowsLaunchMode(null);
     setWindowsFrameLoaded(false);
     setWindowsFrameLoading(false);
@@ -175,10 +171,7 @@ export function HivraConsoleDesktop({ computerId, name, profile, active = true, 
     setWindowsPreparationState("idle");
     setWindowsPreparationMessage("");
     automaticWindowsOpenAttemptedRef.current = false;
-    return () => {
-      windowsAttemptRef.current += 1;
-      nativeEpochRef.current += 1;
-    };
+    return () => { windowsAttemptRef.current += 1; nativeEpochRef.current += 1; };
   }, [computerId, profile]);
 
   useEffect(() => {
@@ -211,10 +204,7 @@ export function HivraConsoleDesktop({ computerId, name, profile, active = true, 
     if (profile !== "omarchy" || !browserNativeDesktopDependencies()) return;
     const stored = readStoredNativeActivation(computerId);
     if (!stored) {
-      setNativeActivation(null);
-      setNativeState("idle");
-      setNativeMessage("");
-      writeStoredNativeActivation(computerId, null);
+      setNativeActivation(null); setNativeState("idle"); setNativeMessage(""); writeStoredNativeActivation(computerId, null);
       renewalIdRef.current = null; setNativeActivation(null); setNativeState("idle"); setNativeMessage("");
       return;
     }
@@ -416,71 +406,40 @@ export function HivraConsoleDesktop({ computerId, name, profile, active = true, 
     setNativeState("opening");
     setNativeMessage(`${switching ? "Opening" : "Preparing"} ${STREAM_MODE_DETAILS[mode].label} native streaming…`);
     try {
-      let result = await activateNativeOmarchyDesktop({
-        computerId,
-        udp: "direct",
-        streamingMode: mode,
-      });
+      let result = await activateNativeOmarchyDesktop({ computerId, udp: "direct", streamingMode: mode });
       if (nativeEpochRef.current !== epoch) return false;
       if (!result.ok && (result.code === "capability_unavailable" || result.code === "computer_not_ready")
         && !result.profileReleasePending && !result.sessionReleasePending && !switching) {
         setNativeMessage("Preparing this Omarchy computer for native streaming…");
         try {
           const response = await fetch(`/api/hivra/agents/${encodeURIComponent(computerId)}/remote-desktop`, {
-            method: "POST",
-            credentials: "same-origin",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ action: "prepare" }),
+            method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "prepare" }),
           });
           if (nativeEpochRef.current !== epoch) return false;
-          const payload = await response.json().catch(() => null) as {
-            success?: boolean;
-            code?: string;
-            error?: string;
-            data?: { prepared?: boolean };
-          } | null;
+          const payload = await response.json().catch(() => null) as { success?: boolean; code?: string; error?: string; data?: { prepared?: boolean } } | null;
           if (nativeEpochRef.current !== epoch) return false;
           if (!response.ok || payload?.success !== true || payload.data?.prepared !== true) {
-            setNativeState("failed");
-            setNativeMessage(payload?.error || "This Omarchy computer could not be prepared for native streaming.");
-            return false;
+            setNativeState("failed"); setNativeMessage(payload?.error || "This Omarchy computer could not be prepared for native streaming."); return false;
           }
         } catch {
           if (nativeEpochRef.current !== epoch) return false;
-          setNativeState("failed");
-          setNativeMessage("Omarchy native preparation could not be confirmed. Try opening it again after the computer is ready.");
-          return false;
+          setNativeState("failed"); setNativeMessage("Omarchy native preparation could not be confirmed. Try opening it again after the computer is ready."); return false;
         }
         setNativeMessage(`Opening ${STREAM_MODE_DETAILS[mode].label} native streaming…`);
-        result = await activateNativeOmarchyDesktop({
-          computerId,
-          udp: "direct",
-          streamingMode: mode,
-        });
+        result = await activateNativeOmarchyDesktop({ computerId, udp: "direct", streamingMode: mode });
         if (nativeEpochRef.current !== epoch) return false;
       }
       if (result.ok) {
         setNativeState("opened");
-        const activation = {
-          sessionId: result.handoff.sessionId,
-          activationId: result.activationId,
-          processIdentifier: result.processIdentifier,
-          expiresAt: result.handoff.expiresAt,
-          streamingMode: result.handoff.streamingMode,
-        };
-        setNativeActivation(activation);
-        writeStoredNativeActivation(computerId, activation);
+        const activation = { sessionId: result.handoff.sessionId, activationId: result.activationId, processIdentifier: result.processIdentifier, expiresAt: result.handoff.expiresAt, streamingMode: result.handoff.streamingMode };
+        setNativeActivation(activation); writeStoredNativeActivation(computerId, activation);
         setNativeMessage(`Native ${STREAM_MODE_DETAILS[result.handoff.streamingMode].label}: ${STREAM_MODE_DETAILS[result.handoff.streamingMode].status}. Opened in Moonlight.`);
         return true;
       }
-      setNativeState("failed");
-      setNativeMessage(nativeFailureMessage(result.code));
-      return false;
+      setNativeState("failed"); setNativeMessage(nativeFailureMessage(result.code)); return false;
     } catch {
       if (nativeEpochRef.current !== epoch) return false;
-      setNativeState("failed");
-      setNativeMessage("Native streaming could not be started. Try opening it again.");
-      return false;
+      setNativeState("failed"); setNativeMessage("Native streaming could not be started. Try opening it again."); return false;
     }
   };
 
@@ -493,25 +452,16 @@ export function HivraConsoleDesktop({ computerId, name, profile, active = true, 
     setNativeMessage(`Switching to ${STREAM_MODE_DETAILS[mode].status}. Stopping the current stream safely…`);
     const current = nativeActivation;
     try {
-      const stopped = await stopNativeOmarchyDesktop({
-        computerId, sessionId: current.sessionId, activationId: current.activationId,
-        processIdentifier: current.processIdentifier,
-      });
+      const stopped = await stopNativeOmarchyDesktop({ computerId, sessionId: current.sessionId, activationId: current.activationId, processIdentifier: current.processIdentifier });
       if (nativeEpochRef.current !== epoch) return;
       if (!stopped.ok) {
-        setNativeState("stop-failed");
-        setNativeMessage(`Could not prove the current ${STREAM_MODE_DETAILS[current.streamingMode].label} stream stopped. It remains held; retry the switch or stop it.`);
-        return;
+        setNativeState("stop-failed"); setNativeMessage(`Could not prove the current ${STREAM_MODE_DETAILS[current.streamingMode].label} stream stopped. It remains held; retry the switch or stop it.`); return;
       }
-      renewalIdRef.current = null;
-      setNativeActivation(null);
-      writeStoredNativeActivation(computerId, null);
-      applyStreamMode(mode);
-      await launchNativeDesktop(mode, true);
+      renewalIdRef.current = null; setNativeActivation(null); writeStoredNativeActivation(computerId, null);
+      applyStreamMode(mode); await launchNativeDesktop(mode, true);
     } catch {
       if (nativeEpochRef.current !== epoch) return;
-      setNativeState("stop-failed");
-      setNativeMessage(`Could not prove the current ${STREAM_MODE_DETAILS[current.streamingMode].label} stream stopped. It remains held; retry the switch or stop it.`);
+      setNativeState("stop-failed"); setNativeMessage(`Could not prove the current ${STREAM_MODE_DETAILS[current.streamingMode].label} stream stopped. It remains held; retry the switch or stop it.`);
     }
   };
 
@@ -560,16 +510,8 @@ export function HivraConsoleDesktop({ computerId, name, profile, active = true, 
         let released: Awaited<ReturnType<typeof stopNativeOmarchyDesktop>> = { ok: false, code: "stop_failed" } as Awaited<ReturnType<typeof stopNativeOmarchyDesktop>>;
         try {
           setNativeMessage("Moonlight closed. Releasing its native desktop controller…");
-          released = await stopNativeOmarchyDesktop({
-            computerId, sessionId: nativeActivation.sessionId,
-            activationId: nativeActivation.activationId,
-            processIdentifier: nativeActivation.processIdentifier,
-          });
-        } catch {
-          released = { ok: false, code: "stop_failed" } as Awaited<ReturnType<typeof stopNativeOmarchyDesktop>>;
-        } finally {
-          automaticReleaseInFlightRef.current = false;
-        }
+          released = await stopNativeOmarchyDesktop({ computerId, sessionId: nativeActivation.sessionId, activationId: nativeActivation.activationId, processIdentifier: nativeActivation.processIdentifier });
+        } catch { /* fallback to stop_failed */ } finally { automaticReleaseInFlightRef.current = false; }
         if (cancelled) return;
         renewalIdRef.current = null;
         if (released.ok) {
@@ -598,16 +540,8 @@ export function HivraConsoleDesktop({ computerId, name, profile, active = true, 
         let released: Awaited<ReturnType<typeof stopNativeOmarchyDesktop>> = { ok: false, code: "stop_failed" } as Awaited<ReturnType<typeof stopNativeOmarchyDesktop>>;
         try {
           setNativeMessage("Native stream lease expired. Closing Moonlight and releasing its controller…");
-          released = await stopNativeOmarchyDesktop({
-            computerId, sessionId: nativeActivation.sessionId,
-            activationId: nativeActivation.activationId,
-            processIdentifier: nativeActivation.processIdentifier,
-          });
-        } catch {
-          released = { ok: false, code: "stop_failed" } as Awaited<ReturnType<typeof stopNativeOmarchyDesktop>>;
-        } finally {
-          automaticReleaseInFlightRef.current = false;
-        }
+          released = await stopNativeOmarchyDesktop({ computerId, sessionId: nativeActivation.sessionId, activationId: nativeActivation.activationId, processIdentifier: nativeActivation.processIdentifier });
+        } catch { /* fallback to stop_failed */ } finally { automaticReleaseInFlightRef.current = false; }
         if (cancelled) return;
         renewalIdRef.current = null;
         if (released.ok) {

@@ -226,7 +226,7 @@ export async function GET(
           try {
             if (pollIteration > 0 && supabaseAdmin) {
               try {
-                const table = supabaseAdmin.from("hermes_instances") as any;
+                const table = supabaseAdmin.from("hermes_instances") as unknown as { select?: (cols: string) => { eq?: (col: string, val: string) => { maybeSingle?: () => Promise<{ data?: { status?: unknown; deleted_at?: unknown } | null }> } } };
                 if (typeof table?.select === "function") {
                   const sel = table.select("status, deleted_at");
                   const eqRes = typeof sel?.eq === "function" ? sel.eq("id", instance.id) : null;

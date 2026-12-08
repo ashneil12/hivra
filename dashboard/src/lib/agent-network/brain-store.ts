@@ -890,14 +890,9 @@ export async function zoomBrainEpisode(
     throw new AgentNetworkError("episode node not found", 404, "HN404");
   }
   const node = mapBrainEpisodeRow(row.node);
-  if (input.principalId && node.principalId !== input.principalId) {
-    throw new AgentNetworkError("episode node not found", 404, "HN404");
-  }
+  if (input.principalId && node.principalId !== input.principalId) throw new AgentNetworkError("episode node not found", 404, "HN404");
   const children = Array.isArray(row.children) ? row.children.map(mapBrainEpisodeRow) : [];
-  return {
-    node,
-    children: input.principalId ? children.filter((c) => c.principalId === input.principalId) : children,
-  };
+  return { node, children: input.principalId ? children.filter((c) => c.principalId === input.principalId) : children };
 }
 
 export async function getOrgBrainSummarizerSecretConfig(

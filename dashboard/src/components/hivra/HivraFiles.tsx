@@ -97,16 +97,6 @@ function FilesBrowser({ boxUrl, token, access, workspaceRoot }: FilesBrowserProp
   const boxEpochRef = useRef(0);
   const dirty = editing && file !== null && draft !== file.content;
 
-  useEffect(() => {
-    aliveRef.current = true;
-    return () => {
-      aliveRef.current = false;
-      loadSeqRef.current += 1;
-      openSeqRef.current += 1;
-      boxEpochRef.current += 1;
-    };
-  }, []);
-
   useLayoutEffect(() => {
     const pick = focusNextRef.current;
     if (!pick) return;
@@ -147,9 +137,11 @@ function FilesBrowser({ boxUrl, token, access, workspaceRoot }: FilesBrowserProp
   }, [boxUrl, token, access]);
 
   useEffect(() => {
+    aliveRef.current = true;
     boxEpochRef.current += 1;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- load() is async; its setState calls fire after an await, not synchronously in the effect body.
     void load(".");
+    return () => { aliveRef.current = false; loadSeqRef.current += 1; openSeqRef.current += 1; boxEpochRef.current += 1; };
   }, [load]);
 
   const openEntry = useCallback(async (e: BoxFileEntry) => {

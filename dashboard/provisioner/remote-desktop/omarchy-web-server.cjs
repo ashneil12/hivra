@@ -27,7 +27,7 @@ const broker = createRemoteDesktopBroker({
 
 const server = http.createServer((req, res) => { void broker.handleHttp(req, res); });
 server.on('upgrade', (req, socket, head) => { void broker.handleUpgrade(req, socket, head); });
-server.listen(8090, process.env.HIVRA_REMOTE_DESKTOP_BIND_HOST || '127.0.0.1');
+server.listen(8090, '0.0.0.0');
 
 async function shutdown() { server.close(); await broker.close(); process.exit(0); }
 process.once('SIGTERM', () => { void shutdown(); });

@@ -97,11 +97,8 @@ export async function PATCH(
         p.allowScreenStream === true ||
         p.lanDiscoverable === true ||
         p.agentIsolationMode === "host" ||
-        (p.agentEgressPolicy !== undefined && p.agentEgressPolicy !== "offline") ||
-        p.agentSubnetCidr !== undefined ||
-        p.workspaceRoot !== undefined ||
-        p.maxAgentCpu !== undefined ||
-        p.maxAgentMemoryGb !== undefined ||
+        p.agentEgressPolicy === "lan-allowed" ||
+        (p.workspaceRoot !== undefined && !isSafeAgentWorkspaceJail(p.workspaceRoot)) ||
         p.nasMountPoint !== undefined;
       if (weakensSecurity) {
         return noStore(

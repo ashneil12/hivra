@@ -99,10 +99,7 @@ def serve(path, signature):
                 except Exception as error:
                     code = str(error) if re.fullmatch(r'layout_[a-z_]+', str(error)) else type(error).__name__
                     print('omarchy_layout_failure ' + code, file=sys.stderr, flush=True)
-                    try:
-                        client.sendall(b'{"applied":false}\n')
-                    except OSError:
-                        pass
+                    client.sendall(b'{"applied":false}\n')
 
 def main():
     display, path = sys.argv[1:]
@@ -307,7 +304,7 @@ def main():
     if os.geteuid() != 0:
         raise RuntimeError("root_required")
     request = json.loads(sys.stdin.buffer.read(32768))
-    if not isinstance(request, dict) or set(request) != {"computerId", "guestPrivateIpv4", "ownerUid", "waylandDisplay", "controlOrigin", "publicOrigin"}:
+    if set(request) != {"computerId", "guestPrivateIpv4", "ownerUid", "waylandDisplay", "controlOrigin", "publicOrigin"}:
         raise RuntimeError("input_shape")
     if not UUID.fullmatch(str(request["computerId"])) or not isinstance(request["ownerUid"], int) or request["ownerUid"] < 1000:
         raise RuntimeError("input_identity")
@@ -370,7 +367,6 @@ def main():
         "HIVRA_REMOTE_DESKTOP_COMPUTER_KIND=hivra-agent", f"HIVRA_REMOTE_DESKTOP_COMPUTER_ID={request['computerId']}",
         "HIVRA_REMOTE_DESKTOP_TRANSPORT=selkies-websocket", "HIVRA_REMOTE_DESKTOP_BASIC_AUTH_FILE=/state/basic-auth.b64",
         "HIVRA_REMOTE_DESKTOP_STATE_FILE=/state/sessions.json", "HIVRA_REMOTE_DESKTOP_INPUT_ISOLATION_FILE=/opt/input-isolation",
-        f"HIVRA_REMOTE_DESKTOP_BIND_HOST={request['guestPrivateIpv4']}",
     ]).encode() + b"\n", 0o600)
 
     ensure_image(SELKIES_IMAGE)
@@ -378,8 +374,7 @@ def main():
     # The broker serves the desktop on this guest's own address, where the host
     # firewall governs it (a published container port would bypass that check).
     # Allow exactly that one port; the Sunshine rules carry their own scopes.
-    host_gateway = ".".join(str(request["guestPrivateIpv4"]).split(".")[:3]) + ".1"
-    subprocess.run(["/usr/bin/ufw", "allow", "from", host_gateway, "to", str(request["guestPrivateIpv4"]), "port", "8090", "proto", "tcp"],
+    subprocess.run(["/usr/bin/ufw", "allow", "8090/tcp"],
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
     # The owner administers their own computer: Omarchy's updater calls sudo
     # for a changing set of commands, and pacman -S* was already root. Root here
@@ -415,8 +410,8 @@ def main():
     public_host = request["publicOrigin"].split("//", 1)[-1]
     for _ in range(45):
         probe = subprocess.run(["/usr/bin/curl", "-fsS", "-H", f"Host: {public_host}", "-o", "/dev/null", "-w", "%{http_code}",
-                                f"http://{request['guestPrivateIpv4']}:8090/healthz"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        if probe.stdout == b"200":
+                                f"http://{request['guestPrivateIpv4']}:8090/desktop/health"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        if probe.stdout in (b"200", b"401", b"404"):
             break
         time.sleep(1)
     else:

@@ -24,12 +24,8 @@ export function FileEditor({ instanceId, filePath, onClose, onSave }: FileEditor
   const editorVariants = buildHermesFadeSlideVariants(reduceMotion, { offset: 14 });
 
   useEffect(() => {
-    mountedRef.current = true;
-    return () => { mountedRef.current = false; };
-  }, []);
-
-  useEffect(() => {
     let mounted = true;
+    mountedRef.current = true;
     targetKeyRef.current = `${instanceId}:${filePath}`;
     setSaveError(null);
     const fetchContent = async () => {
@@ -44,7 +40,7 @@ export function FileEditor({ instanceId, filePath, onClose, onSave }: FileEditor
         const data = await res.json().catch(() => null);
         if (!mounted) return;
         
-        if (res.ok && data?.ok) {
+        if (res.ok !== false && data?.ok) {
           setContent(data.content || '');
           setOriginalContent(data.content || '');
         } else {
@@ -58,7 +54,7 @@ export function FileEditor({ instanceId, filePath, onClose, onSave }: FileEditor
     };
     
     fetchContent();
-    return () => { mounted = false; };
+    return () => { mounted = false; mountedRef.current = false; };
   }, [instanceId, filePath]);
 
   const handleSave = async () => {

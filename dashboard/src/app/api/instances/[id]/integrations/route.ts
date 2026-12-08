@@ -483,16 +483,9 @@ export async function POST(
       return apiError('Invalid instance ID format', 400);
     }
 
-    let rawBody: unknown;
-    try {
-      rawBody = await request.json();
-    } catch {
-      return apiError('Invalid JSON request body', 400);
-    }
-    if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
-      return apiError('Invalid request body', 400);
-    }
-    const body = rawBody as Record<string, any>;
+    const rawBody: unknown = await request.json().catch(() => null);
+    if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) return apiError('Invalid JSON request body', 400);
+    const body = rawBody as { platform?: string; credentials?: Record<string, string>; profile?: string; disconnect?: boolean; action?: string };
     const { platform, credentials, profile, disconnect, action } = body;
 
     if (!platform || (!credentials && !disconnect)) {

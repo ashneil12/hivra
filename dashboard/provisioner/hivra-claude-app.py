@@ -47,7 +47,6 @@ import hashlib
 import json
 import os
 import re
-import selectors
 import shutil
 import signal
 import subprocess
@@ -67,7 +66,7 @@ PIN_FILE = Path("/usr/local/share/hivra/claude-desktop-pin.json")
 ENABLED = STATE / "enabled"
 MODE_FILE = STATE / "mode"
 SNAPSHOT = STATE / "profile.tar.gz"
-INSTALL_LOCK = STATE.parent / "claude-app.lock"
+INSTALL_LOCK = STATE / "install.lock"
 LAST_ERROR = STATE / "last-error"
 APP_ROOT = f"{HOME}/.local/opt/claude-desktop"
 LAUNCHER = f"{HOME}/.local/bin/hivra-claude-app-launch"
@@ -175,49 +174,20 @@ def stream_to_file(argv, path: Path, limit: int, timeout=300):
     exceeded = False
     process = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     deadline = time.monotonic() + timeout
-    try:
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "wb") as handle, selectors.DefaultSelector() as sel:
-            assert process.stdout is not None
-            os.set_blocking(process.stdout.fileno(), False)
-            sel.register(process.stdout, selectors.EVENT_READ)
-            while True:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    exceeded = True
-                    process.kill()
-                    break
-                events = sel.select(min(0.5, remaining))
-                if not events:
-                    continue
-                try:
-                    chunk = os.read(process.stdout.fileno(), STREAM_CHUNK)
-                except BlockingIOError:
-                    continue
-                if not chunk:
-                    break
-                written += len(chunk)
-                if written > limit or time.monotonic() > deadline:
-                    exceeded = True
-                    process.kill()
-                    break
-                handle.write(chunk)
-    except BaseException:
-        try:
-            process.kill()
-        except OSError:
-            pass
-        try:
-            process.wait(timeout=5)
-        except Exception:
-            pass
-        raise
-    try:
-        process.wait(timeout=max(1.0, deadline - time.monotonic()))
-    except subprocess.TimeoutExpired:
-        exceeded = True
-        process.kill()
-        process.wait()
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as handle:
+        assert process.stdout is not None
+        while True:
+            chunk = process.stdout.read(STREAM_CHUNK)
+            if not chunk:
+                break
+            written += len(chunk)
+            if written > limit or time.monotonic() > deadline:
+                exceeded = True
+                process.kill()
+                break
+            handle.write(chunk)
+    process.wait()
     return process.returncode, written, exceeded
 
 
@@ -358,11 +328,9 @@ def unpack(pin: dict) -> None:
     # A running app keeps reading its own files, so an older version's folder is
     # removed only while no app is running.
     if not app_running():
-        in_container([
-            "/usr/bin/python3", "-I", "-c",
-            "import os, shutil, sys\nroot, keep = sys.argv[1], {'current', sys.argv[2]}\nfor name in os.listdir(root):\n    if name in keep: continue\n    p = os.path.join(root, name)\n    if os.path.islink(p) or not os.path.isdir(p):\n        try: os.unlink(p)\n        except OSError: pass\n    else:\n        shutil.rmtree(p, ignore_errors=True)\n",
-            APP_ROOT, version,
-        ], check=False)
+        in_container(["/bin/bash", "-c",
+                      f"ls {APP_ROOT} | grep -vx -e current -e '{version}' | while read old; do rm -rf {APP_ROOT}/$old; done"],
+                     check=False)
 
 
 def snapshot_archive(target: Path, paths, excludes, limit: int) -> bool:

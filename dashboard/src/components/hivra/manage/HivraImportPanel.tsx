@@ -45,14 +45,6 @@ export function HivraImportPanel({
   const fileRef = useRef<HTMLInputElement>(null);
   const refreshSeqRef = useRef(0);
   const aliveRef = useRef(true);
-  useEffect(() => {
-    aliveRef.current = true;
-    return () => {
-      aliveRef.current = false;
-      refreshSeqRef.current += 1;
-    };
-  }, []);
-
   const refresh = useCallback(async () => {
     const seq = ++refreshSeqRef.current;
     try {
@@ -67,10 +59,12 @@ export function HivraImportPanel({
   }, [boxUrl, token]);
 
   useEffect(() => {
+    aliveRef.current = true;
     refreshSeqRef.current += 1;
     setStatus(null);
     setProbe("pending");
     if (visible) void refresh();
+    return () => { aliveRef.current = false; refreshSeqRef.current += 1; };
   }, [visible, refresh]);
 
   useEffect(() => {

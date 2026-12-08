@@ -43,7 +43,7 @@ ASSETS=(server.js llm-application.js guarded-files.cjs agent-zero-editor.cjs imp
 # its own service checks, so its owned updater replaces those instead of the
 # generic gateway below. It refuses a computer that is not exactly what Hivra
 # installed, and rolls back on any failure.
-if [ -f "$KIND" ] && [ ! -L "$KIND" ] && [ "$(cat "$KIND" 2>/dev/null || true)" = deepseek-harness ]; then
+if [ "$(cat "$KIND" 2>/dev/null || true)" = deepseek-harness ]; then
   [[ "$ARCHIVE_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "runtime archive digest is invalid" >&2; exit 1; }
   [ -d /var/lib/hivra ] || install -d -o root -g root -m 0711 /var/lib/hivra
   install -d -o root -g root -m 0700 /var/lib/hivra/runtime-update
@@ -84,6 +84,9 @@ ROOT_ARCHIVE="$WORK/runtime.tar.gz"
 BACKUP_ROOT=/var/lib/hivra/runtime-backups
 install -d -o root -g root -m 0700 "$BACKUP_ROOT"
 BACKUP="$(mktemp -d "${BACKUP_ROOT}/pending.XXXXXX")"
+TOKEN_HASH_BEFORE="$(sha256sum "$TOKEN" | awk '{print $1}')"
+TOKEN_INODE_BEFORE="$(stat -c '%d:%i:%u:%g:%a' "$TOKEN")"
+KIND_BEFORE="$(cat "$KIND")"
 COMMITTED=0
 
 cleanup() {
@@ -94,11 +97,8 @@ cleanup() {
 trap cleanup EXIT
 
 [ -d "$DEST" ] && [ ! -L "$DEST" ] || { echo "guest runtime destination is unsafe" >&2; exit 1; }
-[ -f "$TOKEN" ] && [ -s "$TOKEN" ] && [ ! -L "$TOKEN" ] || { echo "box API token is missing or unsafe" >&2; exit 1; }
-[ -f "$KIND" ] && [ -s "$KIND" ] && [ ! -L "$KIND" ] || { echo "agent identity is missing or unsafe" >&2; exit 1; }
-TOKEN_HASH_BEFORE="$(sha256sum "$TOKEN" | awk '{print $1}')"
-TOKEN_INODE_BEFORE="$(stat -c '%d:%i:%u:%g:%a' "$TOKEN")"
-KIND_BEFORE="$(cat "$KIND")"
+[ -s "$TOKEN" ] && [ ! -L "$TOKEN" ] || { echo "box API token is missing or unsafe" >&2; exit 1; }
+[ -s "$KIND" ] && [ ! -L "$KIND" ] || { echo "agent identity is missing or unsafe" >&2; exit 1; }
 [[ "$ARCHIVE_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "runtime archive digest is invalid" >&2; exit 1; }
 install -o root -g root -m 0600 "$ARCHIVE" "$ROOT_ARCHIVE"
 rm -f -- "$ARCHIVE"
@@ -305,15 +305,13 @@ WATCHDOG_KEY=/home/bux/.hivra/surface-watchdog-key
 # so the key is staged inside a root-owned sibling directory (same filesystem,
 # so the publish rename stays atomic) rather than a ${WATCHDOG_KEY}.next path.
 if [ -L "$WATCHDOG_KEY" ] || [ ! -f "$WATCHDOG_KEY" ] || [ ! -s "$WATCHDOG_KEY" ]; then
-  KEY_STAGE_DIR="$(mktemp -d /run/hivra-watchdog-key.XXXXXX)"
-  chmod 0700 "$KEY_STAGE_DIR"
-  KEY_STAGE="$KEY_STAGE_DIR/key"
+  install -d -o root -g root -m 0700 /home/bux/.hivra/.watchdog-key-stage
+  KEY_STAGE=$(mktemp /home/bux/.hivra/.watchdog-key-stage/key.XXXXXX)
   head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$KEY_STAGE"
   chown bux:bux "$KEY_STAGE"
   chmod 600 "$KEY_STAGE"
-  [ ! -L "$WATCHDOG_KEY" ] || rm -f -- "$WATCHDOG_KEY"
-  mv -fT -- "$KEY_STAGE" "$WATCHDOG_KEY"
-  rmdir "$KEY_STAGE_DIR" 2>/dev/null || true
+  mv -f -- "$KEY_STAGE" "$WATCHDOG_KEY"
+  rmdir /home/bux/.hivra/.watchdog-key-stage 2>/dev/null || true
 fi
 
 if ! systemctl restart bux-hivra-chat.service; then rollback; exit 1; fi

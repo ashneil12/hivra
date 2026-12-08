@@ -1116,67 +1116,28 @@ function ProvisioningPersonalizationPanel({ agent }: { agent: HivraAgent }) {
   const saveTimerRef = useRef<number | null>(null);
   const dirtyRef = useRef(false);
   const latestDraftRef = useRef(draft);
-  const agentMetaRef = useRef({ id: agent.id, type: agent.type });
-  agentMetaRef.current = { id: agent.id, type: agent.type };
-
   const persistDraft = useCallback((snapshot: WelcomePersonalizationDraft, keepalive = false) => {
     dirtyRef.current = false;
-    const { id: targetId, type: targetType } = agentMetaRef.current;
-    void fetch(`/api/hivra/agents/${targetId}/action`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      ...(keepalive ? { keepalive: true } : {}),
-      body: JSON.stringify({
-        action: "onboarding",
-        goal: snapshot.goal,
-        context: buildWelcomePersonalizationContext(snapshot),
-        firstTask: snapshot.firstTask,
-      }),
+    void fetch(`/api/hivra/agents/${agent.id}/action`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, ...(keepalive ? { keepalive: true } : {}),
+      body: JSON.stringify({ action: "onboarding", goal: snapshot.goal, context: buildWelcomePersonalizationContext(snapshot), firstTask: snapshot.firstTask }),
     }).catch((error) => {
-      clientLog.warn("Hivra provisioning personalization save failed", {
-        source: "hivra-agent-page",
-        route: "/api/hivra/agents/[id]/action",
-        failureType: "hivra_provisioning_personalization_save_failed",
-        agentId: targetId,
-        agentType: targetType,
-      }, error);
+      clientLog.warn("Hivra provisioning personalization save failed", { source: "hivra-agent-page", route: "/api/hivra/agents/[id]/action", failureType: "hivra_provisioning_personalization_save_failed", agentId: agent.id, agentType: agent.type }, error);
     });
-  }, []);
-
+  }, [agent.id, agent.type]);
   const updateDraft = (update: (current: WelcomePersonalizationDraft) => WelcomePersonalizationDraft) => {
     dirtyRef.current = true;
-    setDraft((current) => {
-      const next = update(current);
-      latestDraftRef.current = next;
-      return next;
-    });
+    setDraft((current) => { const next = update(current); latestDraftRef.current = next; return next; });
   };
-
   useEffect(() => {
     if (!dirtyRef.current) return;
     if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
-    saveTimerRef.current = window.setTimeout(() => {
-      saveTimerRef.current = null;
-      persistDraft(draft);
-    }, 500);
-    return () => {
-      if (saveTimerRef.current) {
-        window.clearTimeout(saveTimerRef.current);
-        saveTimerRef.current = null;
-      }
-    };
+    saveTimerRef.current = window.setTimeout(() => { saveTimerRef.current = null; persistDraft(draft); }, 500);
+    return () => { if (saveTimerRef.current) { window.clearTimeout(saveTimerRef.current); saveTimerRef.current = null; } };
   }, [agent.id, agent.type, draft, persistDraft]);
-
-  useEffect(() => {
-    return () => {
-      if (saveTimerRef.current) {
-        window.clearTimeout(saveTimerRef.current);
-        saveTimerRef.current = null;
-      }
-      if (dirtyRef.current) {
-        persistDraft(latestDraftRef.current, true);
-      }
-    };
+  useEffect(() => () => {
+    if (saveTimerRef.current) { window.clearTimeout(saveTimerRef.current); saveTimerRef.current = null; }
+    if (dirtyRef.current) persistDraft(latestDraftRef.current, true);
   }, [persistDraft]);
 
   return (
@@ -1298,21 +1259,9 @@ function AuthenticatedAgentPage() {
   const [manageChosenFor, setManageChosenFor] = useState<string | null>(null);
   const [browserState, setBrowserState] = useState<{ agentId: string; enabled: boolean } | null>(null);
   const browserOn = browserState?.agentId === id ? browserState.enabled : null;
-  const setBrowserOn = useCallback((enabled: boolean | null) => {
-    setBrowserState(enabled === null ? null : { agentId: id, enabled });
-  }, [id]);
-  const browserMountedRef = useRef(true);
-  const browserTargetIdRef = useRef(id);
-  useEffect(() => {
-    browserMountedRef.current = true;
-    browserTargetIdRef.current = id;
-    if (browserProbeRef.current && browserProbeRef.current !== id) {
-      browserProbeRef.current = null;
-    }
-    return () => {
-      browserMountedRef.current = false;
-    };
-  }, [id]);
+  const setBrowserOn = useCallback((enabled: boolean | null) => setBrowserState(enabled === null ? null : { agentId: id, enabled }), [id]);
+  const browserMountedRef = useRef(true); const browserTargetIdRef = useRef(id);
+
   const browserProbeRef = useRef<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [surfaceSignInEpoch, setSurfaceSignInEpoch] = useState(0);
@@ -1395,10 +1344,11 @@ function AuthenticatedAgentPage() {
   // "never loaded" apart from "loaded fine before this blip".
   const agentRef = useRef<HivraAgent | null>(null);
   const capabilityPrefetchRef = useRef<string | null>(null);
+  agentRef.current = agent;
   useEffect(() => {
-    agentRef.current = agent;
-  }, [agent]);
-  useEffect(() => { capabilityPrefetchRef.current = null; browserProbeRef.current = null; setBrowserOn(null); }, [id]);
+    browserMountedRef.current = true; browserTargetIdRef.current = id; capabilityPrefetchRef.current = null; browserProbeRef.current = null; setBrowserOn(null);
+    return () => { browserMountedRef.current = false; };
+  }, [id, setBrowserOn]);
 
   useEffect(() => {
     let alive = true;

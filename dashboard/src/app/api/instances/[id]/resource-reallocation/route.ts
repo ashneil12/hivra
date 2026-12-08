@@ -65,12 +65,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       });
       return apiError("This agent could not be resized; no allocation was changed.", 502);
     }
-    let updateQuery: any = supabaseAdmin.from("hermes_instances")
+    const baseUpdate = supabaseAdmin.from("hermes_instances")
       .update({ cpu_limit: parsed.data.cpuLimit, ram_limit: parsed.data.ramLimit, updated_at: new Date().toISOString() })
       .eq("id", id).eq("user_id", userId);
-    if (typeof updateQuery.neq === "function") {
-      updateQuery = updateQuery.neq("status", "deleted");
-    }
+    const updateQuery = typeof (baseUpdate as { neq?: unknown }).neq === "function" ? baseUpdate.neq("status", "deleted") : baseUpdate;
     const { error: updateError } = await updateQuery;
     if (updateError) {
       log.error("resource reallocation database update failed after VM resize", updateError, {

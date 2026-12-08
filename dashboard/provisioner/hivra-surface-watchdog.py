@@ -184,34 +184,20 @@ def append_event(state, kind, detail):
         except OSError:
             pass
         lines.append(json.dumps(event, sort_keys=True))
-        if len(lines) > EVENTS_MAX_LINES:
+        if len(lines) > EVENTS_MAX_LINES or sum(len(line) for line in lines) > EVENTS_MAX_BYTES:
             lines = lines[-EVENTS_MAX_LINES:]
-        while len(lines) > 1 and sum(len(line.encode("utf-8")) + 1 for line in lines) > EVENTS_MAX_BYTES:
-            lines.pop(0)
-        tmp = None
-        try:
-            fd, tmp = tempfile.mkstemp(prefix="events.", dir=STATE_DIR)
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                handle.write("\n".join(lines) + "\n")
-            share_with_agent(tmp)
-            os.replace(tmp, EVENTS_FILE)
-            tmp = None
-        finally:
-            if tmp is not None:
-                try:
-                    os.unlink(tmp)
-                except OSError:
-                    pass
+        fd, tmp = tempfile.mkstemp(prefix="events.", dir=STATE_DIR)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write("\n".join(lines) + "\n")
+        share_with_agent(tmp)
+        os.replace(tmp, EVENTS_FILE)
     except OSError:
         pass
     return event
 
 
 def iso_now():
-    now = time.time()
-    sec = int(now)
-    ms = int((now - sec) * 1000)
-    return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(sec)) + ".%03dZ" % ms
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + ".%03dZ" % (int(time.time() * 1000) % 1000)
 
 
 def lock_fresh(now=None):
@@ -243,11 +229,6 @@ def http_get(url, token, timeout=HTTP_TIMEOUT_S):
             body = error.read(4096)
         except Exception:
             body = b""
-        finally:
-            try:
-                error.close()
-            except Exception:
-                pass
         return error.code, body, None
     except Exception as error:  # refused, reset, DNS, timeout — all "no answer"
         return None, b"", type(error).__name__
