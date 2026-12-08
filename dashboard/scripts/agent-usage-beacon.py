@@ -35,7 +35,7 @@ def env(name: str, default: str = "") -> str:
 
 def usage_payload(db_path: Path, instance_id: str, days: int) -> dict:
     cut = time.time() - days * 86400
-    conn = sqlite3.connect(db_path)
+    conn = sqlite3.connect(f"file:{db_path.resolve()}?mode=ro", uri=True, timeout=5.0)
     conn.row_factory = sqlite3.Row
     try:
         daily = [
@@ -112,7 +112,14 @@ def usage_payload(db_path: Path, instance_id: str, days: int) -> dict:
     return {"instanceId": instance_id, "days": list(by_date.values())}
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(req.full_url, code, f"Redirect blocked ({code})", headers, fp)
+
+
 def post_payload(url: str, bearer: str, payload: dict) -> tuple[int, str]:
+    if not url.lower().startswith("https://"):
+        raise ValueError("HERMES_USAGE_BEACON_URL must use https://")
     body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
     req = urllib.request.Request(
         url,
@@ -124,11 +131,14 @@ def post_payload(url: str, bearer: str, payload: dict) -> tuple[int, str]:
             "User-Agent": "hermesos-agent-usage-beacon/1.0",
         },
     )
+    opener = urllib.request.build_opener(_NoRedirectHandler())
     try:
-        with urllib.request.urlopen(req, timeout=30) as res:
+        with opener.open(req, timeout=30) as res:
             return res.status, res.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read().decode("utf-8", "replace")
+    except (urllib.error.URLError, OSError) as exc:
+        return 0, f"network error: {exc}"
 
 
 def main() -> int:

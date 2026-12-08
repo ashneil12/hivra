@@ -151,6 +151,7 @@ function appendLedger(spec, status, note) {
 }
 
 function removeEvidence(slug) {
+  if (typeof slug !== "string" || !/^[a-z0-9-]+$/.test(slug)) return;
   const p = path.join(EVIDENCE_DIR, `${slug}.json`);
   if (!existsSync(p)) return;
   const tracked = spawnSync("git", ["ls-files", "--error-unmatch", p], { cwd: DASHBOARD_DIR, stdio: "ignore" });
@@ -276,9 +277,9 @@ async function main() {
 
   await Promise.all(Array.from({ length: concurrency }, (_, i) => worker(i + 1)));
 
-  // Prune leftover stopped containers and dangling volumes.
-  spawnSync("docker", ["container", "prune", "-f"], { stdio: "ignore", timeout: 30_000 });
-  spawnSync("docker", ["volume", "prune", "-f"], { stdio: "ignore", timeout: 30_000 });
+  // Prune only verifier-labeled containers and volumes — never host-wide unscoped prune.
+  spawnSync("docker", ["container", "prune", "-f", "--filter", "label=hivra.verify=true"], { stdio: "ignore", timeout: 30_000 });
+  spawnSync("docker", ["volume", "prune", "-f", "--filter", "label=hivra.verify=true"], { stdio: "ignore", timeout: 30_000 });
 
   process.stdout.write(
     JSON.stringify({ accepted: accepted.length, failed, rateLimited, acceptedOut }, null, 2) + "\n",

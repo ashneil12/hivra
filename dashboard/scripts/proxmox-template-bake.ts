@@ -253,12 +253,31 @@ if [ "$current_disk_size_gb" -lt "$DISK_SIZE_GB" ]; then
 else
   echo "[bake] scsi0 is \${current_disk_size_gb}G; no disk expansion needed"
 fi
-# Stamp aio=threads on the template so linked clones inherit it. Proxmox's
-# io_uring default silently swallows guest UNMAP, leaving fstrim a no-op
-# at the host thin-pool layer (verified on a disposable template-bake VM).
-SCSI0_DISK="$(qm config "$NEW_TEMPLATE" | sed -n 's/^scsi0: \\([^,]*\\).*/\\1/p' | head -n1)"
-if [ -n "$SCSI0_DISK" ]; then
-  qm set "$NEW_TEMPLATE" --scsi0 "$SCSI0_DISK,discard=on,aio=threads"
+# Stamp aio=threads and discard=on while preserving existing scsi0 options (ssd=1, iothread=1, etc.).
+SCSI0_RAW="$(qm config "$NEW_TEMPLATE" | sed -n 's/^scsi0: //p' | head -n1)"
+if [ -n "$SCSI0_RAW" ]; then
+  SCSI0_UPDATED="$(python3 - "$SCSI0_RAW" <<'PY'
+import sys
+parts = [p for p in sys.argv[1].split(",") if p]
+if not parts:
+    sys.exit(0)
+disk, opts = parts[0], parts[1:]
+kv, order = {}, []
+for opt in opts:
+    k, v = (opt.split("=", 1) if "=" in opt else (opt, None))
+    if k not in kv:
+        order.append(k)
+    kv[k] = v
+for k, v in (("discard", "on"), ("aio", "threads")):
+    if k not in kv:
+        order.append(k)
+    kv[k] = v
+print(",".join([disk] + [f"{k}={kv[k]}" if kv[k] is not None else k for k in order]))
+PY
+)"
+  if [ -n "$SCSI0_UPDATED" ]; then
+    qm set "$NEW_TEMPLATE" --scsi0 "$SCSI0_UPDATED"
+  fi
 fi
 qm set "$NEW_TEMPLATE" --cores 2 --memory 4096 --ipconfig0 "ip=$TEMP_IP/$CIDR,gw=$GATEWAY" --nameserver "$NAMESERVER" --onboot 0
 qm start "$NEW_TEMPLATE"
@@ -277,8 +296,10 @@ for attempt in $(seq 1 90); do
 done
 
 echo "[bake] pulling runtime images inside template guest"
+REMOTE_ENV_CMD="$(printf 'sudo env NEW_TEMPLATE=%q NEW_NAME=%q DASHBOARD_COMMIT=%q AGENT_IMAGE=%q WEBUI_IMAGE=%q CADDY_IMAGE=%q HELPER_IMAGES=%q bash -s' \\
+  "$NEW_TEMPLATE" "$NEW_NAME" "$DASHBOARD_COMMIT" "$AGENT_IMAGE" "$WEBUI_IMAGE" "$CADDY_IMAGE" "$HELPER_IMAGES")"
 printf "%s" "$GUEST_B64" | base64 -d | ssh -i "$VM_SSH_KEY_PATH" -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$KNOWN_HOSTS" "$VM_SSH_USER@$TEMP_IP" \\
-  "sudo env NEW_TEMPLATE='$NEW_TEMPLATE' NEW_NAME='$NEW_NAME' DASHBOARD_COMMIT='$DASHBOARD_COMMIT' AGENT_IMAGE='$AGENT_IMAGE' WEBUI_IMAGE='$WEBUI_IMAGE' CADDY_IMAGE='$CADDY_IMAGE' HELPER_IMAGES='$HELPER_IMAGES' bash -s"
+  "$REMOTE_ENV_CMD"
 
 echo "[bake] shutting down guest"
 qm shutdown "$NEW_TEMPLATE" --timeout 180 || qm stop "$NEW_TEMPLATE" --skiplock 1

@@ -660,10 +660,22 @@ export function withRequiredSelfHostedDefaults(values) {
 async function atomicPrivateWrite(target, contents, { exclusive = false } = {}) {
   await mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
   await chmod(path.dirname(target), 0o700);
-  if (exclusive && existsSync(target)) fail(`Private configuration already exists at ${target}.`);
   const temporary = `${target}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
   await writeFile(temporary, contents, { mode: 0o600, flag: "wx" });
-  await rename(temporary, target);
+  try {
+    if (exclusive) {
+      await link(temporary, target);
+      await unlink(temporary);
+    } else {
+      await rename(temporary, target);
+    }
+  } catch (error) {
+    await rm(temporary, { force: true });
+    if (exclusive && error?.code === "EEXIST") {
+      fail(`Private configuration already exists at ${target}.`);
+    }
+    throw error;
+  }
   await chmod(target, 0o600);
 }
 
@@ -916,7 +928,10 @@ async function start(options) {
     env: safeChildEnvironment(environment),
     stdio: "inherit",
   });
-  const exitPromise = new Promise((resolve) => child.once("exit", (code) => resolve(code ?? 1)));
+  const exitPromise = new Promise((resolve, reject) => {
+    child.once("error", reject);
+    child.once("exit", (code) => resolve(code ?? 1));
+  });
   try {
     await atomicPrivateWrite(dashboardProcessPath(stateDirectory), `${JSON.stringify({
       format: DASHBOARD_PROCESS_FORMAT,
@@ -1396,11 +1411,15 @@ async function runDatabaseRestore(sqlFile, projectId) {
   });
   child.stdin.write(await databaseRestorePreamble(sqlFile));
   input.pipe(child.stdin);
-  const exitCode = await new Promise((resolve, reject) => {
+  const exitPromise = new Promise((resolve, reject) => {
     child.on("error", reject);
     child.on("exit", (code) => resolve(code ?? 1));
   });
-  await inputDone;
+  const [exitResult, inputResult] = await Promise.allSettled([exitPromise, inputDone]);
+  if (exitResult.status === "rejected") throw exitResult.reason;
+  const exitCode = exitResult.value;
+  if (exitCode !== 0) fail("The database restore failed; no SQL or row contents were printed.");
+  if (inputResult.status === "rejected") throw inputResult.reason;
   if (exitCode !== 0) fail("The database restore failed; no SQL or row contents were printed.");
 }
 
