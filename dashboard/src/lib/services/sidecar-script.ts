@@ -4319,7 +4319,7 @@ function pruneWebuiState(now) {
 
 function normalizeWebuiNextPath(rawPath) {
   const p = typeof rawPath === 'string' && rawPath.trim() ? rawPath.trim() : '/';
-  if (!p.startsWith('/') || p.startsWith('//') || p.includes('\\\\')) {
+  if (!p.startsWith('/') || p.startsWith('//') || p.includes('\\\\') || /[\\r\\n]/.test(p)) {
     throw createHttpError(400, 'WebUI iframe redirects must stay on the instance gateway');
   }
   return p;
@@ -4342,7 +4342,7 @@ function buildWebuiCookie(sessionId) {
 function createWebuiSession() {
   const sessionId = crypto.randomBytes(24).toString('hex');
   const expiresAt = Date.now() + WEBUI_SESSION_TTL_MS;
-  webuiSessions.set(sessionId, expiresAt);
+  if (webuiSessions.size >= 512) { const o = webuiSessions.keys().next().value; if (o !== undefined) webuiSessions.delete(o); } webuiSessions.set(sessionId, expiresAt);
   return { sessionId, expiresAt };
 }
 
@@ -4388,7 +4388,7 @@ async function handleWebuiLogin(req, res, u) {
   compareHexSignature(s, sig, 'Invalid WebUI login signature');
   pruneWebuiState(t);
   if (usedWebuiNonces.has(n)) throw createHttpError(403, 'WebUI login link already used');
-  usedWebuiNonces.set(n, e);
+  if (usedWebuiNonces.size >= 2048) { const o = usedWebuiNonces.keys().next().value; if (o !== undefined) usedWebuiNonces.delete(o); } usedWebuiNonces.set(n, e);
   res.writeHead(302, {
     'Location': p,
     'Set-Cookie': buildWebuiCookie(createWebuiSession().sessionId),

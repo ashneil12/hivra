@@ -297,5 +297,43 @@ class InstallerIsolationTests(unittest.TestCase):
             self.assertFalse(os.path.exists(marker), "the validator imported json.py from the working directory")
 
 
+class Wave25bConnectorBridgeConfigTests(unittest.TestCase):
+    def test_load_config_rejects_corrupt_non_dict_and_bool_generation(self):
+        import hivra_bridge
+        with tempfile.TemporaryDirectory() as tmp:
+            p = os.path.join(tmp, "cfg.json")
+            with open(p, "w", encoding="utf-8") as fh:
+                fh.write("{not-json")
+            with self.assertRaises(hc.ConnectorError):
+                hc.load_config(p)
+            with open(p, "w", encoding="utf-8") as fh:
+                fh.write("[]")
+            with self.assertRaises(hc.ConnectorError):
+                hc.load_config(p)
+            with open(p, "w", encoding="utf-8") as fh:
+                json.dump({
+                    "relay": "wss://relay.example.com",
+                    "connectionId": "11111111-1111-4111-8111-111111111111",
+                    "generation": True,
+                    "secret": "a" * 64,
+                }, fh)
+            with self.assertRaises(hc.ConnectorError):
+                hc.load_config(p)
+            with open(p, "w", encoding="utf-8") as fh:
+                json.dump({
+                    "relay": "wss://relay.example.com",
+                    "connectionId": "11111111-1111-4111-8111-111111111111",
+                    "generation": 1,
+                    "secret": "a" * 64,
+                    "bridgeKey": "b" * 64,
+                    "ownerId": None,
+                    "computerId": "11111111-1111-4111-8111-111111111111",
+                    "allowedFolders": [tmp],
+                }, fh)
+            os.chmod(p, 0o600)
+            with self.assertRaises(hc.ConnectorError):
+                hivra_bridge.load_bridge_config(p)
+
+
 if __name__ == "__main__":
     unittest.main()

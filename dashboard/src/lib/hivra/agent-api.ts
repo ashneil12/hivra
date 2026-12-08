@@ -1006,8 +1006,10 @@ export async function boxLoginComplete(
 // ---- Box introspection: chat-history sessions, file browser, skills ----
 // These hit the box's token-gated endpoints (open on legacy/demo boxes). The
 // per-box token (when present) is passed as a Bearer header.
-function boxHeaders(token?: string | null): Record<string, string> {
-  return token ? { Authorization: `Bearer ${token}` } : {};
+function boxHeaders(token?: string | null): Record<string, string> { return token ? { Authorization: `Bearer ${token}` } : {}; }
+function boxFetch(url: string, init: RequestInit = {}, timeoutMs = 20_000): Promise<Response> {
+  const signal = init.signal ?? (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(timeoutMs) : undefined);
+  return fetch(url, { redirect: "error", ...init, ...(signal ? { signal } : {}) });
 }
 
 export interface BoxSession { id: string; title: string; updatedAt: number; }
@@ -1017,9 +1019,9 @@ export interface BoxSkill { id: string; name: string; description: string; }
 
 export async function listBoxSessions(boxUrl: string, token?: string | null): Promise<BoxSession[]> {
   try {
-    const r = await fetch(`${boxBase(boxUrl)}/api/sessions`, { cache: "no-store", headers: boxHeaders(token) });
+    const r = await boxFetch(`${boxBase(boxUrl)}/api/sessions`, { cache: "no-store", headers: boxHeaders(token) });
     if (!r.ok) return [];
-    const sessions = (((await r.json()) as { sessions?: BoxSession[] }).sessions) || [];
+    const raw = (await r.json().catch(() => null)) as { sessions?: unknown } | null; const sessions = Array.isArray(raw?.sessions) ? (raw.sessions as BoxSession[]) : [];
     // The box titles a conversation with its first message, which for the
     // first-contact welcome is the hidden setup prompt. That conversation is the
     // owner's to read and continue, so it lists as "Welcome", and a computer
@@ -1029,9 +1031,9 @@ export async function listBoxSessions(boxUrl: string, token?: string | null): Pr
 }
 export async function readBoxSession(boxUrl: string, id: string, token?: string | null): Promise<BoxMessage[]> {
   try {
-    const r = await fetch(`${boxBase(boxUrl)}/api/sessions/${encodeURIComponent(id)}`, { cache: "no-store", headers: boxHeaders(token) });
+    const r = await boxFetch(`${boxBase(boxUrl)}/api/sessions/${encodeURIComponent(id)}`, { cache: "no-store", headers: boxHeaders(token) });
     if (!r.ok) return [];
-    return (((await r.json()) as { messages?: BoxMessage[] }).messages) || [];
+    const raw = (await r.json().catch(() => null)) as { messages?: unknown } | null; return Array.isArray(raw?.messages) ? (raw.messages as BoxMessage[]) : [];
   } catch { return []; }
 }
 // ---- Detached chat runs ----
@@ -1054,7 +1056,7 @@ export interface BoxChatRun {
 /** Recent runs, newest first; null when the box predates detached runs, is unreachable, or the signal aborts. */
 export async function listBoxChatRuns(boxUrl: string, token?: string | null, signal?: AbortSignal): Promise<BoxChatRun[] | null> {
   try {
-    const r = await fetch(`${boxBase(boxUrl)}/api/chat/runs`, { cache: "no-store", headers: boxHeaders(token), signal });
+    const r = await boxFetch(`${boxBase(boxUrl)}/api/chat/runs`, { cache: "no-store", headers: boxHeaders(token), signal });
     if (!r.ok) return null;
     const runs = ((await r.json()) as { runs?: BoxChatRun[] }).runs;
     return Array.isArray(runs) ? runs : null;
@@ -1066,7 +1068,7 @@ export function boxChatRunEventsUrl(boxUrl: string, runId: string): string {
 /** Ask the box to end a run. Resolves false when the box could not confirm it. */
 export async function stopBoxChatRun(boxUrl: string, runId: string, token?: string | null): Promise<boolean> {
   try {
-    const r = await fetch(`${boxBase(boxUrl)}/api/chat/runs/${encodeURIComponent(runId)}/stop`, {
+    const r = await boxFetch(`${boxBase(boxUrl)}/api/chat/runs/${encodeURIComponent(runId)}/stop`, {
       method: "POST", headers: boxHeaders(token), keepalive: true,
     });
     return r.ok;
@@ -1075,7 +1077,7 @@ export async function stopBoxChatRun(boxUrl: string, runId: string, token?: stri
 
 export async function listBoxFiles(boxUrl: string, dir: string, token?: string | null): Promise<{ path: string; entries: BoxFileEntry[]; error: string | null }> {
   try {
-    const r = await fetch(`${boxBase(boxUrl)}/api/files?path=${encodeURIComponent(dir)}`, { cache: "no-store", headers: boxHeaders(token) });
+    const r = await boxFetch(`${boxBase(boxUrl)}/api/files?path=${encodeURIComponent(dir)}`, { cache: "no-store", headers: boxHeaders(token) });
     const j = (await r.json().catch(() => ({}))) as { path?: string; entries?: BoxFileEntry[]; error?: string };
     if (!r.ok) return { path: dir, entries: [], error: j.error || `HTTP ${r.status}` };
     return { path: j.path || dir, entries: j.entries || [], error: null };
@@ -1083,7 +1085,7 @@ export async function listBoxFiles(boxUrl: string, dir: string, token?: string |
 }
 export async function readBoxFile(boxUrl: string, file: string, token?: string | null): Promise<{ content: string; error: string | null }> {
   try {
-    const r = await fetch(`${boxBase(boxUrl)}/api/file?path=${encodeURIComponent(file)}`, { cache: "no-store", headers: boxHeaders(token) });
+    const r = await boxFetch(`${boxBase(boxUrl)}/api/file?path=${encodeURIComponent(file)}`, { cache: "no-store", headers: boxHeaders(token) });
     const j = (await r.json().catch(() => ({}))) as { content?: string; error?: string };
     if (!r.ok) return { content: "", error: j.error || `HTTP ${r.status}` };
     return { content: j.content || "", error: null };
@@ -1094,7 +1096,7 @@ export async function readBoxFile(boxUrl: string, file: string, token?: string |
 // only allows editing existing, non-credential files up to 512KB.
 export async function writeBoxFile(boxUrl: string, file: string, content: string, token?: string | null): Promise<{ ok: boolean; error: string | null }> {
   try {
-    const r = await fetch(`${boxBase(boxUrl)}/api/file`, { method: "POST", headers: { "Content-Type": "application/json", ...boxHeaders(token) }, body: JSON.stringify({ path: file, content }) });
+    const r = await boxFetch(`${boxBase(boxUrl)}/api/file`, { method: "POST", headers: { "Content-Type": "application/json", ...boxHeaders(token) }, body: JSON.stringify({ path: file, content }) });
     const j = (await r.json().catch(() => ({}))) as { ok?: boolean; error?: string };
     if (!r.ok || !j.ok) return { ok: false, error: j.error || `HTTP ${r.status}` };
     return { ok: true, error: null };

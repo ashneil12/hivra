@@ -96,15 +96,22 @@ def load_bridge_config(path):
         if mode & (stat.S_IRWXG | stat.S_IRWXO):
             raise hc.ConnectorError("%s must not be readable by anyone else (chmod 600)" % path)
     base = hc.load_config(path)
-    with open(path, "r", encoding="utf-8") as handle:
-        raw = json.load(handle)
-    bridge_key = str(raw.get("bridgeKey", ""))
-    if len(bridge_key) != 64 or not all(c in "0123456789abcdef" for c in bridge_key):
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            raw = json.load(handle)
+    except (OSError, ValueError) as exc:
+        raise hc.ConnectorError("could not read bridge config JSON: %s" % exc)
+    if not isinstance(raw, dict):
+        raise hc.ConnectorError("bridge config must be a JSON object")
+    bridge_key = raw.get("bridgeKey")
+    if not isinstance(bridge_key, str) or len(bridge_key) != 64 or not all(c in "0123456789abcdef" for c in bridge_key):
         raise hc.ConnectorError("bridgeKey must be 64 hex characters")
-    owner = str(raw.get("ownerId", ""))
-    if not owner or len(owner) > 200:
+    owner = raw.get("ownerId")
+    if not isinstance(owner, str) or not owner.strip() or len(owner) > 200:
         raise hc.ConnectorError("ownerId is missing")
-    computer = str(raw.get("computerId", ""))
+    computer = raw.get("computerId")
+    if not isinstance(computer, str):
+        computer = ""
     if computer != base["connectionId"]:
         raise hc.ConnectorError("computerId must equal connectionId")
     folders = raw.get("allowedFolders")
@@ -218,7 +225,7 @@ class TicketVerifier:
         if not isinstance(claims, dict) or claims.get("v") != 1:
             raise BridgeError("ticket_invalid", "The ticket is not valid.")
         exp, iat, jti = claims.get("exp"), claims.get("iat"), claims.get("jti")
-        if not isinstance(exp, int) or not isinstance(iat, int) or not isinstance(jti, str) or not 16 <= len(jti) <= 64:
+        if isinstance(exp, bool) or isinstance(iat, bool) or not isinstance(exp, int) or not isinstance(iat, int) or not isinstance(jti, str) or not 16 <= len(jti) <= 64:
             raise BridgeError("ticket_invalid", "The ticket is not valid.")
         if exp <= now:
             raise BridgeError("ticket_expired", "The ticket has expired.")
@@ -238,6 +245,9 @@ class TicketVerifier:
                 del self.seen[key]
             if jti in self.seen:
                 raise BridgeError("ticket_replayed", "The ticket was already used.")
+            if len(self.seen) >= 4096:
+                oldest_key = next(iter(self.seen))
+                del self.seen[oldest_key]
             self.seen[jti] = exp
         if claims.get("argv") != argv_hash(request["argv"]):
             raise BridgeError("ticket_argv_mismatch", "The ticket was not issued for this command.")

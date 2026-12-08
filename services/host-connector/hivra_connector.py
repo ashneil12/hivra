@@ -58,21 +58,30 @@ def log(message):
 
 
 def load_config(path):
-    with open(path, "r", encoding="utf-8") as handle:
-        raw = json.load(handle)
-    relay = str(raw.get("relay", ""))
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            raw = json.load(handle)
+    except (OSError, ValueError) as exc:
+        raise ConnectorError("could not read connector config JSON: %s" % exc)
+    if not isinstance(raw, dict):
+        raise ConnectorError("connector config must be a JSON object")
+    relay = raw.get("relay")
+    if not isinstance(relay, str):
+        raise ConnectorError("relay must be a wss:// URL")
     parsed = urllib.parse.urlparse(relay)
     if parsed.scheme not in ("wss", "ws") or not parsed.hostname:
         raise ConnectorError("relay must be a wss:// URL")
     if parsed.scheme == "ws" and parsed.hostname not in LOOPBACK_HOSTS:
         raise ConnectorError("relay must use wss:// (ws:// is only for local tests)")
-    connection_id = str(raw.get("connectionId", ""))
-    if len(connection_id) != 36 or not all(c in "0123456789abcdef-" for c in connection_id):
+    connection_id = raw.get("connectionId")
+    if not isinstance(connection_id, str) or len(connection_id) != 36 or not all(c in "0123456789abcdef-" for c in connection_id):
         raise ConnectorError("connectionId is not a Hivra connection id")
     generation = raw.get("generation")
-    if not isinstance(generation, int) or generation < 1:
+    if isinstance(generation, bool) or not isinstance(generation, int) or generation < 1:
         raise ConnectorError("generation must be a positive integer")
-    secret = str(raw.get("secret", ""))
+    secret = raw.get("secret")
+    if not isinstance(secret, str):
+        secret = ""
     if len(secret) != 64 or not all(c in "0123456789abcdef" for c in secret):
         raise ConnectorError("secret must be 64 hex characters")
     port = int((raw.get("target") or {}).get("port", 22))

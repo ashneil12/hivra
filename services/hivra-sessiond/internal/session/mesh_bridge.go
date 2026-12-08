@@ -114,6 +114,9 @@ func forwardStatusToMesh(sessionID, blockID, cwd string, rec osc.StatusRecord) {
 	client := &http.Client{
 		Timeout:   100 * time.Millisecond,
 		Transport: tr,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
 	}
 	req, err := http.NewRequest(http.MethodPost, "http://hivra.local/v1/presence", bytes.NewReader(raw))
 	if err != nil {

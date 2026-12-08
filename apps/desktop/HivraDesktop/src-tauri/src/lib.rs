@@ -289,6 +289,8 @@ fn try_build_http_client() -> Result<reqwest::Client, reqwest::Error> {
     }
     reqwest::Client::builder()
         .user_agent(USER_AGENT)
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(30))
         .pool_max_idle_per_host(4)
         .pool_idle_timeout(Duration::from_secs(60))
         .tcp_nodelay(true)
@@ -302,7 +304,13 @@ fn try_build_http_client() -> Result<reqwest::Client, reqwest::Error> {
 }
 
 fn build_http_client() -> reqwest::Client {
-    try_build_http_client().unwrap_or_else(|_| reqwest::Client::new())
+    try_build_http_client().unwrap_or_else(|_| {
+        reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(30))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new())
+    })
 }
 
 fn connection() -> Url {

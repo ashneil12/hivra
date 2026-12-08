@@ -69,6 +69,9 @@ func newClient(sock string) *cliClient {
 		authToken: os.Getenv("HIVRA_SESSIOND_TOKEN"),
 		agentTier: tier,
 		httpCli: &http.Client{
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
 			Transport: &http.Transport{
 				DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 					return (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, "unix", sock)
@@ -537,7 +540,16 @@ func runTerm(cli *cliClient, args []string) int {
 		if fs.NArg() > 0 {
 			data = strings.Join(fs.Args(), " ")
 		} else {
-			b, _ := io.ReadAll(os.Stdin)
+			const maxTermSendBytes = 4 * 1024 * 1024
+			b, rerr := io.ReadAll(io.LimitReader(os.Stdin, maxTermSendBytes+1))
+			if rerr != nil {
+				fmt.Fprintln(os.Stderr, "Error reading stdin:", rerr)
+				return exitErr
+			}
+			if len(b) > maxTermSendBytes {
+				fmt.Fprintln(os.Stderr, "Error: stdin input exceeds 4 MiB limit")
+				return exitBadArgs
+			}
 			data = string(b)
 		}
 		_, code, err := cli.call("block.write", map[string]any{"session_id": *sess, "block_id": *blk, "data": data})
@@ -729,7 +741,7 @@ func runAttach(cli *cliClient, args []string) int {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		b, _ := io.ReadAll(resp.Body)
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
 		fmt.Fprintf(os.Stderr, "Attach failed (%d): %s\n", resp.StatusCode, string(b))
 		return exitErr
 	}
@@ -1165,7 +1177,12 @@ func runAPI(cli *cliClient, args []string) int {
 			var rawBytes []byte
 			var err error
 			if rawArg == "-" {
-				rawBytes, err = io.ReadAll(os.Stdin)
+				const maxRpcStdinBytes = 16 * 1024 * 1024
+				rawBytes, err = io.ReadAll(io.LimitReader(os.Stdin, maxRpcStdinBytes+1))
+				if err == nil && len(rawBytes) > maxRpcStdinBytes {
+					fmt.Fprintln(os.Stderr, "Error: RPC JSON input exceeds 16 MiB limit")
+					return exitBadArgs
+				}
 			} else if strings.HasPrefix(rawArg, "@") {
 				rawBytes, err = os.ReadFile(strings.TrimPrefix(rawArg, "@"))
 			} else {
