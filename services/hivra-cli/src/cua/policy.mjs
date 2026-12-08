@@ -81,6 +81,9 @@ const ALWAYS_BLOCKED_EXACT = new Set([
   "com.siber.roboform",
   "roboform",
   "roboform.exe",
+  "com.google.antigravity",
+  "com.google.antigravity.helper",
+  "antigravity",
 ]);
 
 const SENSITIVE_SUBSTRINGS = [
@@ -108,6 +111,8 @@ const SENSITIVE_SUBSTRINGS = [
   "gcr-prompter",
   "seahorse",
   "kwallet",
+  "com.google.antigravity",
+  "antigravity",
 ];
 
 function normalizeAppToken(raw) {

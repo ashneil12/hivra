@@ -243,7 +243,7 @@ export const JA_OVERRIDES: DeepPartial<BaseMarketingCopy> = {
           "copied": "コピーしました",
           "copy": "コピー",
           "warningPrefix": "送金前に必ずコントラクトアドレスを",
-          "warningLink": "hermesos.cloud/token",
+          "warningLink": "hivra.cloud/token",
           "warningSuffix": "で確認してください。DM、リプライ、スクリーンショットからコピーしたアドレスは無視してください。"
         },
         "verification": {

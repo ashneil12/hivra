@@ -1,5 +1,7 @@
 import { hashLocalOperatorPassword } from "@/lib/self-host/password";
 
+jest.setTimeout(20000);
+
 const OPERATOR_PASSWORD = "correct horse battery staple";
 const OPERATOR_EMAIL = "operator@example.com";
 

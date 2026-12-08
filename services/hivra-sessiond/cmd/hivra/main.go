@@ -251,6 +251,53 @@ func printJSON(v any) {
 	fmt.Println(string(b))
 }
 
+type boolFlag interface {
+	IsBoolFlag() bool
+}
+
+func parseFlagsUnordered(fs *flag.FlagSet, args []string) error {
+	var flags []string
+	var pos []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			pos = append(pos, args[i+1:]...)
+			break
+		}
+		if len(a) > 1 && a[0] == '-' {
+			flags = append(flags, a)
+			name := a[1:]
+			if len(name) > 0 && name[0] == '-' {
+				name = name[1:]
+			}
+			hasEq := false
+			if eq := strings.IndexByte(name, '='); eq >= 0 {
+				name = name[:eq]
+				hasEq = true
+			}
+			if !hasEq {
+				if f := fs.Lookup(name); f != nil {
+					if bf, ok := f.Value.(boolFlag); !ok || !bf.IsBoolFlag() {
+						if i+1 < len(args) {
+							flags = append(flags, args[i+1])
+							i++
+						}
+					}
+				}
+			}
+			continue
+		}
+		pos = append(pos, a)
+	}
+	reordered := make([]string, 0, len(flags)+1+len(pos))
+	reordered = append(reordered, flags...)
+	if len(pos) > 0 {
+		reordered = append(reordered, "--")
+		reordered = append(reordered, pos...)
+	}
+	return fs.Parse(reordered)
+}
+
 func runTerm(cli *cliClient, args []string) int {
 	if len(args) == 0 {
 		fmt.Fprintln(os.Stderr, "usage: hivra term <ls|new|run|split|wait|capture|send|send-key|zoom|resize|rename|inspect|close|ack|events>")
@@ -265,7 +312,7 @@ func runTerm(cli *cliClient, args []string) int {
 	case "ls":
 		fs := flag.NewFlagSet("term ls", flag.ContinueOnError)
 		asJSON := fs.Bool("json", false, "JSON output")
-		if err := fs.Parse(rest); err != nil {
+		if err := parseFlagsUnordered(fs, rest); err != nil {
 			return exitBadArgs
 		}
 		res, code, err := cli.call("session.list", map[string]any{})
@@ -305,7 +352,7 @@ func runTerm(cli *cliClient, args []string) int {
 				break
 			}
 		}
-		if err := fs.Parse(flagPart); err != nil {
+		if err := parseFlagsUnordered(fs, flagPart); err != nil {
 			return exitBadArgs
 		}
 		pos := fs.Args()
@@ -449,7 +496,7 @@ func runTerm(cli *cliClient, args []string) int {
 		grep := fs.String("grep", "", "Case-insensitive substring filter for captured output")
 		ctxLines := fs.Int("context", 0, "Context lines around --grep matches (0-10)")
 		asJSON := fs.Bool("json", false, "JSON output")
-		if err := fs.Parse(rest); err != nil {
+		if err := parseFlagsUnordered(fs, rest); err != nil {
 			return exitBadArgs
 		}
 		blkTarget := defaultBlk
@@ -494,7 +541,8 @@ func runTerm(cli *cliClient, args []string) int {
 		lines := fs.Int("lines", 0, "Limit tail lines")
 		grep := fs.String("grep", "", "Case-insensitive substring filter")
 		ctxLines := fs.Int("context", 0, "Context lines around --grep matches (0-10)")
-		if err := fs.Parse(rest); err != nil {
+		asJSON := fs.Bool("json", false, "JSON output")
+		if err := parseFlagsUnordered(fs, rest); err != nil {
 			return exitBadArgs
 		}
 		if fs.NArg() > 0 && *blk == defaultBlk {
@@ -512,6 +560,10 @@ func runTerm(cli *cliClient, args []string) int {
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "Error:", err)
 			return code
+		}
+		if *asJSON {
+			printJSON(res)
+			return exitOK
 		}
 		fmt.Print(res.(map[string]any)["content"].(string))
 		return exitOK
@@ -541,7 +593,7 @@ func runTerm(cli *cliClient, args []string) int {
 		fs := flag.NewFlagSet("term send-key", flag.ContinueOnError)
 		sess := fs.String("s", defaultSess, "Session")
 		blk := fs.String("b", defaultBlk, "Block")
-		if err := fs.Parse(rest); err != nil || fs.NArg() < 1 {
+		if err := parseFlagsUnordered(fs, rest); err != nil || fs.NArg() < 1 {
 			fmt.Fprintln(os.Stderr, "usage: hivra term send-key [-b block] <key>")
 			return exitBadArgs
 		}
@@ -556,7 +608,8 @@ func runTerm(cli *cliClient, args []string) int {
 		fs := flag.NewFlagSet("term "+sub, flag.ContinueOnError)
 		sess := fs.String("s", defaultSess, "Session")
 		blk := fs.String("b", defaultBlk, "Block")
-		if err := fs.Parse(rest); err != nil {
+		asJSON := fs.Bool("json", false, "JSON output")
+		if err := parseFlagsUnordered(fs, rest); err != nil {
 			return exitBadArgs
 		}
 		if fs.NArg() > 0 {
@@ -568,6 +621,14 @@ func runTerm(cli *cliClient, args []string) int {
 			fmt.Fprintln(os.Stderr, "Error:", err)
 			return code
 		}
+		if sub == "close" && !*asJSON {
+			if *blk != "" {
+				fmt.Printf("Closed %s\n", *blk)
+			} else {
+				fmt.Println("Closed.")
+			}
+			return exitOK
+		}
 		printJSON(res)
 		return exitOK
 
@@ -575,7 +636,7 @@ func runTerm(cli *cliClient, args []string) int {
 		fs := flag.NewFlagSet("term "+sub, flag.ContinueOnError)
 		sess := fs.String("s", defaultSess, "Session")
 		blk := fs.String("b", defaultBlk, "Block")
-		if err := fs.Parse(rest); err != nil || fs.NArg() < 1 {
+		if err := parseFlagsUnordered(fs, rest); err != nil || fs.NArg() < 1 {
 			fmt.Fprintln(os.Stderr, "usage: hivra term rename [-b block] <label>")
 			return exitBadArgs
 		}
@@ -600,7 +661,7 @@ func runTerm(cli *cliClient, args []string) int {
 		rows := fs.Int("rows", 0, "Terminal rows (1..500)")
 		cols := fs.Int("cols", 0, "Terminal columns (1..500)")
 		ratio := fs.Int("ratio", 0, "Split ratio (10..90)")
-		if err := fs.Parse(rest); err != nil {
+		if err := parseFlagsUnordered(fs, rest); err != nil {
 			return exitBadArgs
 		}
 		params := map[string]any{}
@@ -631,7 +692,7 @@ func runTerm(cli *cliClient, args []string) int {
 		fs := flag.NewFlagSet("term events", flag.ContinueOnError)
 		sess := fs.String("s", "", "Session filter")
 		_ = fs.Bool("json", true, "Emit NDJSON event stream")
-		if err := fs.Parse(rest); err != nil {
+		if err := parseFlagsUnordered(fs, rest); err != nil {
 			return exitBadArgs
 		}
 		if err := cli.ensureRunning(); err != nil {

@@ -232,8 +232,11 @@ const RESERVED_ALIASES = new Set(["local", "cloud", "all", "ls", "list", "set", 
 export function normalizeAliasName(raw) {
   const cleaned = String(raw || "").trim().toLowerCase();
   if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(cleaned) || RESERVED_ALIASES.has(cleaned)) {
-    throw new Error(
-      `Invalid alias "${raw}". Use 1-32 lowercase letters, digits, '-' or '_' (avoid reserved words like local/cloud/all).`,
+    throw Object.assign(
+      new Error(
+        `Invalid alias "${raw}". Use 1-32 lowercase letters, digits, '-' or '_' (avoid reserved words like local/cloud/all).`,
+      ),
+      { status: 400, code: "invalid_alias" },
     );
   }
   return cleaned;

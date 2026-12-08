@@ -10,8 +10,8 @@
 //   person provides and pays for. Holder-funded access is separate.
 // - A promised login always carries "subject to the provider's terms".
 // - No unlimited or counted agents, no speed promises, no complete-security
-//   claim, no public open-source release until it is verified, and no starter
-//   credit until it is active.
+//   claim, and no starter credit until it is active. Copy may link the live
+//   open-source repository (never say "public domain" or name the licence).
 // - Agents keep their own interfaces; nothing promises a generic chat.
 
 import {
@@ -350,12 +350,13 @@ export const PRICING = {
     tagline: "No Hivra hosting charge",
     body: [
       "You provide and maintain the server. Hivra doesn't charge you for hosting it.",
-      "You can also self-host the open-source platform independently, once using a supported public release.",
+      `You can also self-host the open-source control plane directly from ${SELF_HOST_SOURCE_URL} with self-host/install.sh.`,
     ],
     features: [
       "Connect a supported Proxmox VE server you own",
       "Hivra doesn't charge you for hosting it",
       "Compatible agents run on your own hardware",
+      "Self-host the open-source control plane via self-host/install.sh",
       "Hermes currently requires Hivra Cloud through the hosted service",
     ],
     cta: "Connect your server",
@@ -453,8 +454,8 @@ export function homepageFaq(showTokenSentence = false): { q: string; a: string }
     {
       q: "Is Hivra open source?",
       a: [
-        "Hivra is being developed as an open-source platform, with the aim of letting people operate the functional platform on infrastructure they control.",
-        "The public repository and supported self-hosting instructions will be provided when the release is ready.",
+        `Yes. Hivra is open source and self-hostable, with the public repository at ${SELF_HOST_SOURCE_URL}.`,
+        "You can run the self-host control plane on your own machine or server using self-host/install.sh in the repository, with no Hivra account required.",
       ].join("\n\n"),
     },
   ];

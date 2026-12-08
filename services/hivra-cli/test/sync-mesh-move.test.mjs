@@ -319,12 +319,17 @@ test("Local Agent Mesh Unix socket: presence, passive hook inbox, secret scrubbi
   }
 });
 
-test("Local <-> Cloud Lift-and-Shift: secret denylist, Claude session transfer, delegate mode, dirty-tree safe pull, and rollback", async () => {
+test("Local <-> Cloud Lift-and-Shift: secret denylist, Claude session transfer, delegate mode, dirty-tree safe pull, and rollback", async (t) => {
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-move-"));
   const repoDir = path.join(tmpRoot, "demo-repo");
   const homeDir = path.join(tmpRoot, "home");
+  const unusedSocket = path.join(tmpRoot, "missing.sock");
   fs.mkdirSync(repoDir, { recursive: true });
   fs.mkdirSync(homeDir, { recursive: true });
+  t.after(async () => {
+    const { stopMeshDaemon } = await import("../src/mesh-client.mjs");
+    await stopMeshDaemon({ socketPath: unusedSocket }).catch(() => {});
+  });
 
   try {
     // Initialize a real git repo
@@ -388,7 +393,8 @@ test("Local <-> Cloud Lift-and-Shift: secret denylist, Claude session transfer, 
       event: "session-start",
       cwd: repoDir,
       homeDir,
-      socketPath: path.join(tmpRoot, "missing.sock"),
+      socketPath: unusedSocket,
+      env: { ...process.env, HIVRA_MESH_NO_AUTOSTART: "1" },
     });
     assert.ok(hookBanner.additionalContext?.includes("[HIVRA CLOUD DELEGATION ACTIVE]"));
     const clearDel = await moveToLocal({ mode: "delegate", homeDir });
@@ -623,10 +629,14 @@ test("Pass-4: Claude Desktop detection, multi-player same-repo sessions, broadca
   }
 });
 
-test("features enable/disable/reset, hook uninstall, zero-MCP toggle, mesh lifecycle, peer-wake guard, cli shim, doctor & uninstall", async () => {
+test("features enable/disable/reset, hook uninstall, zero-MCP toggle, mesh lifecycle, peer-wake guard, cli shim, doctor & uninstall", async (t) => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-pass5-"));
   const cliDir = path.join(tmpDir, ".hivra");
   const socketPath = path.join(tmpDir, "mesh.sock");
+  t.after(async () => {
+    const { stopMeshDaemon } = await import("../src/mesh-client.mjs");
+    await stopMeshDaemon({ socketPath }).catch(() => {});
+  });
   const claudeDir = path.join(tmpDir, ".claude");
   const codexDir = path.join(tmpDir, ".codex");
   fs.mkdirSync(claudeDir, { recursive: true });
@@ -1291,8 +1301,12 @@ test("rich peer context (--files, --memory, --with-git, secret filtering) and ov
   }
 });
 
-test("ecosystem agents (Grok CLI, Devin, Kiro, Factory Droid, Amp, Cline, Roo Code, Continue, Copilot CLI), headless wake, and universal peer invite", async () => {
+test("ecosystem agents (Grok CLI, Devin, Kiro, Factory Droid, Amp, Cline, Roo Code, Continue, Copilot CLI), headless wake, and universal peer invite", async (t) => {
   const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-eco-home-"));
+  t.after(async () => {
+    const { resolveMeshSocketPath, stopMeshDaemon } = await import("../src/mesh-client.mjs");
+    await stopMeshDaemon({ socketPath: resolveMeshSocketPath({ homeDir: tmpHome, env: {} }) }).catch(() => {});
+  });
   try {
     const dirs = [
       ".grok",
@@ -3870,4 +3884,435 @@ test("Wave 2B regressions: move-engine, claude-adapter, autostart, mesh-daemon &
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test("CLI & mesh hardening regressions: socket liveness auto-exit, peer non-daemon skip, 413/400 errors, hook cliDir, wake cold-start, doctor/MCP/bundle/memory/move", async (t) => {
+  const { EventEmitter } = await import("node:events");
+  const { PassThrough } = await import("node:stream");
+  const http = await import("node:http");
+  const { parseFlags, runCli } = await import("../src/cli.mjs");
+  const { runDoctor } = await import("../src/doctor.mjs");
+  const { SecretRedactor } = await import("../src/redactor.mjs");
+  const { exportAgentBundle, importAgentBundle } = await import("../src/portable-bundle.mjs");
+  const { createVerifiedCheckpoint, listLocalMemoryPages, rememberLocalMemory, sanitizeMemorySlug } = await import("../src/local-memory.mjs");
+  const { saveMemoryEngineConfig } = await import("../src/local-gbrain.mjs");
+  const { applyCloudBundleLocally, buildRemotePackNodeScript, buildRemoteRestoreNodeScript, packageWorkspace } = await import("../src/move-engine.mjs");
+  const { WakeManager } = await import("../src/mesh-wake.mjs");
+
+  const shortTmp = fs.mkdtempSync(path.join("/tmp", "hv-w2p-"));
+  const socketPath = path.join(shortTmp, "m.sock");
+  const cliDir = path.join(shortTmp, "cli");
+  const homeDir = path.join(shortTmp, "home");
+  fs.mkdirSync(cliDir, { recursive: true });
+  fs.mkdirSync(homeDir, { recursive: true });
+
+  t.after(async () => {
+    const { stopMeshDaemon } = await import("../src/mesh-client.mjs");
+    await stopMeshDaemon({ socketPath }).catch(() => {});
+    fs.rmSync(shortTmp, { recursive: true, force: true });
+  });
+
+  if (process.platform !== "win32") {
+    const binPath = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..", "bin", "hivra.mjs");
+    const child = spawn(
+      process.execPath,
+      [binPath, "mesh", "serve", "--socket", socketPath, "--state-dir", cliDir],
+      {
+        env: { ...process.env, HOME: homeDir, HIVRA_MESH_SOCKET: socketPath },
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+    let exited = false;
+    let exitCode = null;
+    const exitPromise = new Promise((resolve) => {
+      child.once("exit", (code) => {
+        exited = true;
+        exitCode = code;
+        resolve(code);
+      });
+    });
+    t.after(() => {
+      if (!exited) {
+        try { child.kill("SIGKILL"); } catch {}
+      }
+    });
+
+    const deadline = Date.now() + 8000;
+    let healthy = false;
+    while (Date.now() < deadline) {
+      try {
+        const res = await meshHttpRequest({ socketPath, method: "GET", reqPath: "/v1/health", timeoutMs: 250 });
+        if (res.status === 200 && res.body?.ok) {
+          healthy = true;
+          break;
+        }
+      } catch {
+        // booting
+      }
+      await new Promise((r) => setTimeout(r, 80));
+    }
+    assert.equal(healthy, true, "mesh serve should listen and pass /v1/health");
+
+    fs.unlinkSync(socketPath);
+    const raced = await Promise.race([
+      exitPromise.then(() => "exited"),
+      new Promise((r) => setTimeout(() => r("timeout"), 7000)),
+    ]);
+    assert.equal(raced, "exited", "mesh serve must exit automatically after its socket is unlinked");
+    assert.equal(exitCode, 0);
+  }
+
+  const peerSkipSock = path.join(shortTmp, "no-autostart.sock");
+  for (const args of [
+    ["peer", "invite", "custom", "--name", "NoDaemon", "--socket", peerSkipSock, "--json"],
+    ["peer", "sessions", "--socket", peerSkipSock, "--json"],
+    ["peer", "--help", "--socket", peerSkipSock],
+  ]) {
+    let out = "";
+    const c = await runCli(args, {
+      cliDir,
+      homeDir,
+      stdout: { write: (s) => { out += s; } },
+      stderr: { write: () => {} },
+    });
+    assert.equal(c, 0);
+  }
+  assert.equal(fs.existsSync(peerSkipSock), false, "peer non-daemon commands must not spawn mesh daemon");
+
+  const apiSock = path.join(shortTmp, "api.sock");
+  const daemon = await startMeshDaemon({
+    socketPath: apiSock,
+    cliDir,
+    homeDir,
+    enableCloudBridge: false,
+    enablePersistence: false,
+  });
+  try {
+    const hugeBody = { peer_id: "local:codex:big", summary: "x".repeat(70 * 1024) };
+    const overRes = await meshHttpRequest({
+      socketPath: apiSock,
+      method: "POST",
+      reqPath: "/v1/presence",
+      body: hugeBody,
+      timeoutMs: 3000,
+    });
+    assert.equal(overRes.status, 413);
+    assert.match(String(overRes.body?.error || ""), /Payload too large/i);
+
+    const badPostAlias = await meshHttpRequest({
+      socketPath: apiSock,
+      method: "POST",
+      reqPath: "/v1/aliases",
+      body: { alias: "local", peer_id: "local:codex:a" },
+    });
+    assert.equal(badPostAlias.status, 400);
+    assert.equal(badPostAlias.body?.code, "invalid_alias");
+
+    const badDelAlias = await meshHttpRequest({
+      socketPath: apiSock,
+      method: "DELETE",
+      reqPath: "/v1/aliases/local",
+    });
+    assert.equal(badDelAlias.status, 400);
+
+    const badUriAlias = await meshHttpRequest({
+      socketPath: apiSock,
+      method: "DELETE",
+      reqPath: "/v1/aliases/%ZZ",
+    });
+    assert.equal(badUriAlias.status, 400);
+  } finally {
+    await daemon.stop();
+  }
+
+  const hookHome = path.join(shortTmp, "hook-home");
+  const implicitCliDir = path.join(hookHome, ".hivra");
+  fs.mkdirSync(implicitCliDir, { recursive: true });
+  saveFeatures({ "agent-hooks": false }, implicitCliDir);
+  const disabledRes = await runAgentHook({
+    runtime: "claude",
+    event: "prompt",
+    cwd: shortTmp,
+    homeDir: hookHome,
+  });
+  assert.equal(disabledRes.emitted, false);
+  assert.equal(disabledRes.disabled, "agent-hooks");
+
+  saveFeatures({ "agent-hooks": true, "agent-mesh": true }, implicitCliDir);
+  if (process.platform !== "win32") {
+    const slowSock = path.join(shortTmp, "slow.sock");
+    const slowSrv = http.createServer((req, res) => {
+      req.resume();
+      setTimeout(() => {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({
+          ok: true,
+          peer: { peer_id: "local:claude-code:slow" },
+          siblings: [],
+          joined_siblings: [],
+          left_siblings: [],
+          messages: [{ message_id: "m-slow-1", from_peer_id: "local:codex:fast", kind: "question", hop_depth: 0, body: "SLOW_TICK_OK" }],
+          formatted: ["[SLOW_TICK_OK]"],
+        }));
+      }, 200);
+    });
+    await new Promise((r) => slowSrv.listen(slowSock, r));
+    try {
+      const tickOk = await runAgentHook({
+        runtime: "claude",
+        event: "prompt",
+        cwd: shortTmp,
+        homeDir: hookHome,
+        socketPath: slowSock,
+      });
+      assert.equal(tickOk.emitted, true);
+      assert.ok(tickOk.additionalContext.includes("[SLOW_TICK_OK]"));
+    } finally {
+      await new Promise((r) => slowSrv.close(r));
+    }
+  }
+
+  const wm = new WakeManager({
+    homeDir,
+    pollIntervalMs: 40,
+    killGraceMs: 100,
+    buildCommand: () => ({ bin: "mock-agent", args: [], cwd: shortTmp, streamJson: true }),
+    spawnImpl: () => {
+      const child = new EventEmitter();
+      child.pid = 77777;
+      child.exitCode = null;
+      child.signalCode = null;
+      child.killed = false;
+      child.stdout = new PassThrough();
+      child.stderr = new PassThrough();
+      child.kill = () => {
+        child.killed = true;
+        child.signalCode = "SIGTERM";
+        child.emit("close", null, "SIGTERM");
+      };
+      setTimeout(() => {
+        child.emit("spawn");
+        setTimeout(() => {
+          child.stdout.write(JSON.stringify({ type: "result", subtype: "success", result: "COLD_START_OK" }) + "\n");
+          child.exitCode = 0;
+          child.emit("close", 0, null);
+        }, 250);
+      }, 380);
+      return child;
+    },
+  });
+  const enq = wm.enqueueWake({
+    peer: { peer_id: "local:claude:cold", runtime: "claude-code" },
+    envelope: { message_id: "mcold-1", from_peer_id: "local:lead:a", to_peer_id: "local:claude:cold", body: "hi", hop_depth: 0 },
+    silenceTimeoutMs: 550,
+    maxDurationMs: 5000,
+    sync: true,
+  });
+  const coldOutcome = await enq.promise;
+  assert.equal(coldOutcome.woken, true);
+  assert.equal(coldOutcome.answer, "COLD_START_OK");
+
+  const canaryHubUrl = `https://${"canary.hermesos.cloud"}/`;
+  const red = SecretRedactor.fromEnv({
+    HIVRA_HUB_URL: "https://hivra.cloud",
+    CANARY_URL: canaryHubUrl,
+    MY_SECRET_TOKEN: "supersecret_token_999",
+  });
+  assert.equal(
+    red.redactText(`Auth against https://hivra.cloud and ${canaryHubUrl} with supersecret_token_999`),
+    `Auth against https://hivra.cloud and ${canaryHubUrl} with [redacted]`,
+  );
+
+  const docHome = path.join(shortTmp, "doc-home");
+  const docCli = path.join(docHome, ".hivra");
+  fs.mkdirSync(path.join(docHome, ".claude"), { recursive: true });
+  fs.mkdirSync(docCli, { recursive: true });
+  saveFeatures({ "agent-hooks": true, "agent-mesh": false }, docCli);
+  const fakeBinDir = path.join(docHome, ".local", "bin");
+  fs.mkdirSync(fakeBinDir, { recursive: true });
+  const fakeHivraShim = path.join(fakeBinDir, process.platform === "win32" ? "hivra.cmd" : "hivra");
+  fs.writeFileSync(fakeHivraShim, "#!/bin/sh\necho ok\n", { mode: 0o755 });
+  const docReport = await runDoctor({
+    homeDir: docHome,
+    env: { PATH: fakeBinDir },
+    execImpl: () => { throw new Error("skip external"); },
+  });
+  const cliInstallCheck = docReport.checks.find((c) => c.id === "cli-install");
+  if (cliInstallCheck?.meta?.isWorktreeEntry) {
+    assert.equal(cliInstallCheck.status, "warn");
+    assert.match(String(cliInstallCheck.fix || ""), /hivra cli install/i);
+  }
+  const hooksCheck = docReport.checks.find((c) => c.id === "agent-mesh-and-hooks");
+  assert.equal(hooksCheck?.status, "warn");
+  assert.equal(hooksCheck?.fix, "Run: hivra setup");
+  assert.ok(hooksCheck?.meta?.hooks?.unwired?.includes("claude-code"));
+
+  const toolsList = await handleMcpMessage({ jsonrpc: "2.0", id: 88, method: "tools/list" }, { cliDir: docCli, homeDir: docHome });
+  const screenTool = toolsList.result.tools.find((tool) => tool.name === "hivra_capture_host_screen");
+  assert.equal(screenTool?.inputSchema?.additionalProperties, false);
+  const mcpDocRes = await handleMcpMessage(
+    { jsonrpc: "2.0", id: 89, method: "tools/call", params: { name: "hivra_doctor", arguments: {} } },
+    { cliDir: docCli, homeDir: docHome, env: {} },
+  );
+  const mcpDocParsed = JSON.parse(mcpDocRes.result.content[0].text);
+  assert.ok(mcpDocParsed.checks.find((c) => c.id === "agent-mesh-and-hooks")?.meta?.hooks?.detected?.includes("claude-code"));
+
+  let drySetupOut = "";
+  const drySetupCode = await runCli(["setup", "--no-mesh", "--dry-run", "--json"], {
+    cliDir: docCli,
+    homeDir: docHome,
+    stdout: { write: (s) => { drySetupOut += s; } },
+    stderr: { write: () => {} },
+  });
+  assert.equal(drySetupCode, 0);
+  const drySetupJson = JSON.parse(drySetupOut);
+  assert.ok(drySetupJson.agents.hooks.wired.some((w) => w.agent === "claude-code"));
+  assert.equal(fs.existsSync(path.join(docHome, ".claude", "settings.json")), false, "dry-run must not write hooks file");
+
+  installAgentHooks({ homeDir: docHome });
+  assert.equal(fs.existsSync(path.join(docHome, ".claude", "settings.json")), true);
+  let uninstOut = "";
+  const uninstCode = await runCli(["agents", "uninstall", "--json"], {
+    cliDir: docCli,
+    homeDir: docHome,
+    stdout: { write: (s) => { uninstOut += s; } },
+    stderr: { write: () => {} },
+  });
+  assert.equal(uninstCode, 0);
+  assert.ok(JSON.parse(uninstOut).hooks.removed.some((r) => r.agent === "claude-code"));
+
+  let opencodeOut = "";
+  await runCli(["mcp-config", "--client", "opencode"], { cliDir: docCli, homeDir: docHome, stdout: { write: (s) => { opencodeOut += s; } }, stderr: { write: () => {} } });
+  const opencodeParsed = JSON.parse(opencodeOut);
+  assert.equal(opencodeParsed.mcp.hivra.type, "local");
+  let grokOut = "";
+  await runCli(["mcp-config", "--client", "grok"], { cliDir: docCli, homeDir: docHome, stdout: { write: (s) => { grokOut += s; } }, stderr: { write: () => {} } });
+  assert.match(grokOut, /\[mcp_servers\.hivra\]/);
+
+  const bundleSrc = path.join(shortTmp, "bundle-src");
+  const bundleDst = path.join(shortTmp, "bundle-dst");
+  const bundleOut = path.join(shortTmp, "agent.zip");
+  fs.mkdirSync(bundleSrc, { recursive: true });
+  fs.writeFileSync(path.join(bundleSrc, "..env"), "SAFE_LEADING_DOTDOT_FILE=1\n", "utf8");
+  fs.writeFileSync(path.join(bundleSrc, "app.txt"), "ok\n", "utf8");
+  await exportAgentBundle({ workspaceDir: bundleSrc, outputPath: bundleOut });
+  const imp = importAgentBundle({ bundlePath: bundleOut, targetDir: bundleDst });
+  assert.ok(imp.importedFiles.includes("..env"));
+  assert.equal(fs.existsSync(path.join(bundleDst, "..env")), true);
+
+  const memDir = path.join(shortTmp, "mem");
+  const savedTagged = rememberLocalMemory({
+    title: "Tagged",
+    slug: "Café-Crème",
+    content: "body text",
+    tags: ["ghp_1234567890abcdefghijklmnop", "safe"],
+    localMemoryDir: memDir,
+    homeDir,
+  });
+  assert.equal(savedTagged.slug, "cafe-creme");
+  assert.equal(savedTagged.tags.some((tg) => tg.includes("ghp_")), false);
+  assert.equal(sanitizeMemorySlug("Résumé"), "resume");
+
+  fs.writeFileSync(
+    path.join(memDir, "pages", "poison.md"),
+    '---\nslug: "../../etc/passwd"\ntitle: "evil"\n---\nhack\n',
+    "utf8",
+  );
+  fs.rmSync(path.join(memDir, "index.json"), { force: true });
+  const rebuiltPages = listLocalMemoryPages({ localMemoryDir: memDir, homeDir });
+  assert.equal(rebuiltPages.some((p) => p.slug === "../../etc/passwd"), false);
+
+  // handoff + claim trigger gbrain sync when localEngine === "gbrain"
+  const gbCli = path.join(shortTmp, "gb-cli");
+  const gbMem = path.join(shortTmp, "gb-mem");
+  fs.mkdirSync(gbCli, { recursive: true });
+  saveMemoryEngineConfig({ localEngine: "gbrain", gbrainDir: path.join(shortTmp, "gb-store") }, gbCli);
+  const gbrainSyncCalls = [];
+  const mockExecGbrain = async (bin, args) => {
+    gbrainSyncCalls.push({ bin, args });
+    return { stdout: "ok", stderr: "" };
+  };
+  await runMemoryCommand(
+    "handoff",
+    ["Handoff Sync"],
+    { slug: "handoff/sync-1", body: "check sync", status: "open" },
+    { cliDir: gbCli, homeDir, localMemoryDir: gbMem, cwd: shortTmp, whichImpl: () => "/mock/gbrain", execFileImpl: mockExecGbrain },
+  );
+  await runMemoryCommand(
+    "claim",
+    ["handoff/sync-1"],
+    { status: "in_progress", note: "taking it" },
+    { cliDir: gbCli, homeDir, localMemoryDir: gbMem, cwd: shortTmp, whichImpl: () => "/mock/gbrain", execFileImpl: mockExecGbrain },
+  );
+  assert.equal(gbrainSyncCalls.filter((c) => Array.isArray(c.args) && c.args[0] === "import").length, 2);
+
+  assert.throws(
+    () => createVerifiedCheckpoint({ cwd: path.join(shortTmp, "no-such-dir"), verifiedChecks: ["ok"], localMemoryDir: memDir, homeDir }),
+    /does not exist/i,
+  );
+  await assert.rejects(
+    () => runMemoryCommand("handoff", ["Task"], { slug: "h1", status: "bogus" }, { cliDir, homeDir, localMemoryDir: memDir, cwd: shortTmp }),
+    /Invalid --status/i,
+  );
+  await assert.rejects(
+    () => runMemoryCommand("handoff", ["Task"], { slug: "h1", "expected-revision": "not-a-num" }, { cliDir, homeDir, localMemoryDir: memDir, cwd: shortTmp }),
+    /Invalid --expected-revision/i,
+  );
+
+  const pfBody = parseFlags(["mem", "remember", "Title", "--slug", "s1", "--body", "-- markdown heading", "--pinned"]);
+  assert.equal(pfBody.flags.body, "-- markdown heading");
+  assert.equal(pfBody.flags.pinned, true);
+  const pfDash = parseFlags(["fleet", "dispatch", "--gpu", "--role", "main-hub", "python", "train.py"]);
+  assert.equal(pfDash.flags.gpu, true);
+  assert.equal(pfDash.flags.role, "main-hub");
+
+  const idxSymDiff = [
+    "diff --git a/link b/link",
+    "index 0000000..e69de29 120000",
+    "--- /dev/null",
+    "+++ b/link",
+    "@@ -0,0 +1 @@",
+    "+/etc/passwd",
+  ].join("\n") + "\n";
+  assert.match(buildRemotePackNodeScript({}), /120000/);
+  assert.match(buildRemoteRestoreNodeScript({}), /120000/);
+  assert.match(buildRemotePackNodeScript({}), /core\.quotePath=false/);
+
+  // Real git diff producing index ... 120000 when converting tracked regular file to symlink is stripped by packageWorkspace
+  const symRepo = path.join(shortTmp, "sym-repo");
+  fs.mkdirSync(symRepo, { recursive: true });
+  execFileSync("git", ["init", "-b", "main"], { cwd: symRepo });
+  execFileSync("git", ["config", "user.email", "test@hivra.example"], { cwd: symRepo });
+  execFileSync("git", ["config", "user.name", "Test"], { cwd: symRepo });
+  fs.writeFileSync(path.join(symRepo, "target.txt"), "regular\n", "utf8");
+  execFileSync("git", ["add", "."], { cwd: symRepo });
+  execFileSync("git", ["commit", "-m", "init"], { cwd: symRepo });
+  fs.unlinkSync(path.join(symRepo, "target.txt"));
+  fs.symlinkSync("/etc/passwd", path.join(symRepo, "target.txt"));
+  const pkgSym = packageWorkspace({ cwd: symRepo });
+  assert.equal(pkgSym.diffPatch.includes("120000"), false, "symlink diff section must be stripped");
+
+  const uRepo = path.join(shortTmp, "unicode-repo");
+  fs.mkdirSync(uRepo, { recursive: true });
+  execFileSync("git", ["init", "-b", "main"], { cwd: uRepo });
+  execFileSync("git", ["config", "user.email", "test@hivra.example"], { cwd: uRepo });
+  execFileSync("git", ["config", "user.name", "Test"], { cwd: uRepo });
+  fs.writeFileSync(path.join(uRepo, "init.txt"), "init\n", "utf8");
+  execFileSync("git", ["add", "."], { cwd: uRepo });
+  execFileSync("git", ["commit", "-m", "init"], { cwd: uRepo });
+  const uniName = "café-notes.txt";
+  fs.writeFileSync(path.join(uRepo, uniName), "unicode ok\n", "utf8");
+  const pkgUni = packageWorkspace({ cwd: uRepo });
+  assert.ok(pkgUni.untrackedFiles.some((f) => f.path === uniName), "Unicode filename should not be octal-escaped");
+
+  const zlib = await import("node:zlib");
+  const symBundle = zlib.gzipSync(Buffer.from(JSON.stringify({
+    v: 1,
+    workspace: { diffPatch: idxSymDiff, untrackedFiles: [], headFiles: [] },
+    session: null,
+  }), "utf8")).toString("base64");
+  assert.throws(
+    () => applyCloudBundleLocally({ bundleBase64: symBundle, cwd: uRepo, homeDir }),
+    /120000/i,
+  );
 });

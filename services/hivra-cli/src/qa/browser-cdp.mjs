@@ -108,7 +108,8 @@ function assertSafeOutPath(targetPath, allowedRoots) {
     if (!root) return false;
     const realRoot = fs.existsSync(root) ? fs.realpathSync(root) : path.resolve(root);
     const rel = path.relative(realRoot, canonical);
-    return rel && !rel.startsWith("..") && !path.isAbsolute(rel);
+    const outside = rel === ".." || rel.startsWith(".." + path.sep) || rel.startsWith("../");
+    return Boolean(rel) && !outside && !path.isAbsolute(rel);
   });
   if (!ok) {
     throw new Error(`Screenshot outPath "${targetPath}" must reside within the artifact directory, system temp directory, or ~/.hivra/screenshots.`);
@@ -413,7 +414,7 @@ export async function runSidecarBrowserSteps({
     backend: "hivra-browser-sidecar",
     url: currentUrl,
     title: scrub(title),
-    bodyText: bodyText.slice(0, 8000),
+    bodyText: bodyText.slice(0, 64_000),
     consoleErrors,
     network5xx,
     consoleTelemetryCaptured,
@@ -431,6 +432,7 @@ export async function runLocalChromeCdpSteps({
   chromeBinary,
   timeoutMs = 30_000,
   fetchImpl = globalThis.fetch,
+  onSpawn = null,
 } = {}) {
   const redactor = buildBrowserRedactor(cookies);
   const scrub = (val) => scrubBrowserText(val, cookies, redactor);
@@ -472,6 +474,13 @@ export async function runLocalChromeCdpSteps({
     buildLocalChromeArgs({ port, userDataDir }),
     { stdio: "ignore", detached: process.platform !== "win32" },
   );
+  if (typeof onSpawn === "function") {
+    try {
+      onSpawn({ pid: proc.pid, userDataDir });
+    } catch {
+      // ignore tracker error
+    }
+  }
   proc.on("error", (err) => {
     spawnErr = err;
   });
@@ -701,10 +710,10 @@ export async function runLocalChromeCdpSteps({
     const title = scrub(String((await evalJs("document.title").catch(() => "")) || ""));
     const bodyText =
       bodyTextOverride !== null
-        ? bodyTextOverride.slice(0, 8000)
+        ? bodyTextOverride.slice(0, 64_000)
         : scrub(
             String((await evalJs("(document.body && document.body.innerText) ? document.body.innerText : ''").catch(() => "")) || ""),
-          ).slice(0, 8000);
+          ).slice(0, 64_000);
 
     return {
       backend: "local-chrome-cdp",

@@ -1228,8 +1228,8 @@ export function installHivraForAgents({
     }
 
     policyPath = writeAgentPolicy(validatedTier, { homeDir, env }).path;
-    hooks = installHooks ? installAgentHooks({ homeDir, dryRun, env }) : { wired: [], skipped: [] };
   }
+  hooks = installHooks ? installAgentHooks({ homeDir, dryRun, env }) : { wired: [], skipped: [] };
 
   return {
     ok: errors.length === 0,

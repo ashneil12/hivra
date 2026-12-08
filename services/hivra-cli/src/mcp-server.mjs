@@ -345,6 +345,7 @@ export const MCP_TOOLS = [
         host: { type: "string", description: "Paired host name, nodeId, or UUID" },
       },
       required: ["host"],
+      additionalProperties: false,
     },
   },
   {
@@ -1550,7 +1551,7 @@ export async function callHubTool(
       }
 
       case "hivra_doctor": {
-        const report = await runDoctor({ cliDir, fetchImpl });
+        const report = await runDoctor({ cliDir, homeDir, env, fetchImpl });
         return toolResult(report);
       }
 

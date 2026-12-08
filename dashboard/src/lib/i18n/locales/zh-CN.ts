@@ -250,7 +250,7 @@ export const ZH_CN_MARKETING_COPY: BaseMarketingCopy = {
           copied: "已复制",
           copy: "复制",
           warningPrefix: "转账前请始终在",
-          warningLink: "hermesos.cloud/token",
+          warningLink: "hivra.cloud/token",
           warningSuffix: "核对合约地址。不要相信私信、回复或截图中的地址。",
         },
         verification: {

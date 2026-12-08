@@ -94,7 +94,11 @@ function OAuthAuthorizeInner() {
           <div>
             <h1 className="text-lg font-semibold text-white">Authorize MCP Client</h1>
             <p className="text-xs text-zinc-400">
-              {clientName ? `${clientName} wants to connect to your Hivra Hub.` : "Validating client request..."}
+              {error
+                ? "Authorization request could not be validated."
+                : clientName
+                  ? `${clientName} wants to connect to your Hivra Hub.`
+                  : "Validating client request..."}
             </p>
             {verifiedRedirect ? (
               <p className="text-[11px] text-zinc-500 mt-1">
@@ -116,12 +120,16 @@ function OAuthAuthorizeInner() {
             const hasExec = selected.includes("hub:exec");
             const checked = selected.includes(tier.id) || (tier.id === "hub:write" && hasExec);
             const locked = tier.id === "hub:read" || (tier.id === "hub:write" && hasExec);
+            const disabled = Boolean(error) || locked;
             return (
-              <label key={tier.id} className="flex items-start gap-3 rounded-xl border border-zinc-800 p-3 cursor-pointer">
+              <label
+                key={tier.id}
+                className={`flex items-start gap-3 rounded-xl border border-zinc-800 p-3 ${error ? "opacity-50 cursor-not-allowed" : "cursor-pointer"}`}
+              >
                 <input
                   type="checkbox"
                   checked={checked}
-                  disabled={locked}
+                  disabled={disabled}
                   onChange={(e) => {
                     if (e.target.checked) {
                       const next = tier.id === "hub:exec"
@@ -144,9 +152,9 @@ function OAuthAuthorizeInner() {
 
         <button
           type="button"
-          disabled={busy || !clientName}
+          disabled={busy || !clientName || Boolean(error)}
           onClick={approve}
-          className="w-full rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-zinc-950 font-semibold py-2.5 text-sm"
+          className="w-full rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:bg-zinc-800 disabled:hover:bg-zinc-800 disabled:text-zinc-400 disabled:cursor-not-allowed text-zinc-950 font-semibold py-2.5 text-sm"
         >
           {busy ? "Authorizing..." : "Allow access"}
         </button>

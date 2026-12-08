@@ -139,8 +139,26 @@ describe("LibraryPage", () => {
     await screen.findByRole("button", { name: /view prompt/i });
 
     const search = screen.getByRole("searchbox");
+    expect(search).toHaveAttribute("aria-label", "Search templates by name or description...");
     expect(search).toHaveAttribute("enterkeyhint", "search");
     expect(search).toHaveAttribute("autocapitalize", "none");
+  });
+
+  it("uses h1 for the page title and unique aria-labels per template View Prompt button", async () => {
+    (global.fetch as jest.Mock).mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        success: true,
+        data: [
+          { id: "tmpl-1", name: "Closer", description: "Sales agent", category: "Marketing", prompt: "Close", isFeatured: true },
+          { id: "tmpl-2", name: "Reviewer", description: "Code reviewer", category: "Engineering", prompt: "Review", isFeatured: false },
+        ],
+      }),
+    });
+    render(<LibraryPage />);
+    expect(await screen.findByRole("button", { name: "View Prompt: Closer" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "View Prompt: Reviewer" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: /Prompt Library/i })).toBeInTheDocument();
   });
 
   it("renders the prompt library interface in Chinese when the locale is Chinese", async () => {
@@ -151,14 +169,14 @@ describe("LibraryPage", () => {
     );
 
     expect(await screen.findByRole("button", { name: "返回控制中心" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent("提示词库。");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("提示词库。");
     expect(screen.getByPlaceholderText("按名称或描述搜索模板...")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "全部" })).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: "营销" })).toBeInTheDocument();
     expect(screen.getByText("所有模板")).toBeInTheDocument();
     expect(screen.queryByText(/Prompt Library/i)).not.toBeInTheDocument();
 
-    fireEvent.click(await screen.findByRole("button", { name: "查看提示词" }));
+    fireEvent.click(await screen.findByRole("button", { name: "查看提示词: Closer" }));
 
     expect(await screen.findByRole("button", { name: "复制提示词" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "关闭提示词预览" })).toBeInTheDocument();
@@ -172,14 +190,14 @@ describe("LibraryPage", () => {
     );
 
     expect(await screen.findByRole("button", { name: "Volver al centro de comando" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent("Biblioteca de prompts.");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Biblioteca de prompts.");
     expect(screen.getByPlaceholderText("Buscar plantillas por nombre o descripción...")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Todo" })).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: "Marketing" })).toBeInTheDocument();
     expect(screen.getByText("Todas las plantillas")).toBeInTheDocument();
     expect(screen.queryByText(/Prompt Library/i)).not.toBeInTheDocument();
 
-    fireEvent.click(await screen.findByRole("button", { name: "Ver prompt" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Ver prompt: Closer" }));
 
     expect(await screen.findByRole("button", { name: "Copiar prompt" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Cerrar vista previa del prompt" })).toBeInTheDocument();

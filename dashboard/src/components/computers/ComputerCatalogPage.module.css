@@ -625,7 +625,7 @@
   border-color: var(--ink-black);
 }
 .primaryButton svg {
-  color: var(--hg-fg);
+  color: currentColor;
 }
 .inventory {
   container: computer-inventory / inline-size;

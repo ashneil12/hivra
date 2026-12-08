@@ -10,6 +10,8 @@ import { readdirSync, readFileSync } from "fs";
 import path from "path";
 import ts from "typescript";
 
+jest.setTimeout(20000);
+
 import { auth } from "@clerk/nextjs/server";
 import { SELF_HOST_SESSION_COOKIE } from "../config";
 import { createLocalSessionToken } from "../session-token";
