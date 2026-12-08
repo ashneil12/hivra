@@ -351,7 +351,7 @@ export async function stampAgentFirstUsage(id: string): Promise<void> {
 }
 
 export async function getAgent(id: string): Promise<HivraAgent | null> {
-  const r = await fetch(`/api/hivra/agents/${id}`, { cache: "no-store" });
+  const r = await fetch(`/api/hivra/agents/${encodeURIComponent(id)}`, { cache: "no-store" });
   const j = await readJson(r);
   if (!r.ok || !j || j.success !== true) return null;
   return (j.data as { agent: HivraAgent }).agent;
@@ -586,7 +586,7 @@ export class AgentActionError extends Error {
 }
 
 async function agentActionData(id: string, action: string, extra?: Record<string, unknown>): Promise<Record<string, unknown>> {
-  const r = await fetch(`/api/hivra/agents/${id}/action`, {
+  const r = await fetch(`/api/hivra/agents/${encodeURIComponent(id)}/action`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ action, ...(extra || {}) }),
@@ -1028,7 +1028,7 @@ export async function listBoxSessions(boxUrl: string, token?: string | null): Pr
 }
 export async function readBoxSession(boxUrl: string, id: string, token?: string | null): Promise<BoxMessage[]> {
   try {
-    const r = await fetch(`${boxBase(boxUrl)}/api/sessions/${id}`, { cache: "no-store", headers: boxHeaders(token) });
+    const r = await fetch(`${boxBase(boxUrl)}/api/sessions/${encodeURIComponent(id)}`, { cache: "no-store", headers: boxHeaders(token) });
     if (!r.ok) return [];
     return (((await r.json()) as { messages?: BoxMessage[] }).messages) || [];
   } catch { return []; }

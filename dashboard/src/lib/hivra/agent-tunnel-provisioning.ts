@@ -3,6 +3,9 @@ import "server-only";
 import { supabaseAdmin } from "@/lib/supabase";
 import { createBoxTunnel, type BoxTunnelJournal } from "@/lib/services/cloudflare-tunnel";
 
+const SAFE_HOSTNAME_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
+const SAFE_TUNNEL_ID_RE = /^[a-z0-9-]{8,64}$/i;
+
 /**
  * The hostname is a durable intent before any provider mutation. A hostname
  * without an ID is deliberately incomplete evidence: deletion must retain it
@@ -28,6 +31,9 @@ export function hivraAgentTunnelJournal(input: {
       if (error || !data) throw new Error("Tunnel intent could not be recorded");
     },
     async cancelBeforeCreate({ hostname }) {
+      if (!SAFE_HOSTNAME_RE.test(hostname)) {
+        throw new Error("Invalid tunnel hostname");
+      }
       const { data, error } = await update({ cf_hostname: null })
         .is("cf_tunnel_id", null)
         .or(`cf_hostname.is.null,cf_hostname.eq.${hostname}`)
@@ -45,6 +51,9 @@ export function hivraAgentTunnelJournal(input: {
       if (data.desired_state === "deleted") throw new Error("Tunnel creation was canceled");
     },
     async cleanupConfirmed({ tunnelId, hostname }) {
+      if (!SAFE_TUNNEL_ID_RE.test(tunnelId)) {
+        throw new Error("Invalid tunnel identity");
+      }
       const { data, error } = await update({ cf_tunnel_id: null, cf_hostname: null })
         .eq("cf_hostname", hostname)
         .or(`cf_tunnel_id.is.null,cf_tunnel_id.eq.${tunnelId}`)

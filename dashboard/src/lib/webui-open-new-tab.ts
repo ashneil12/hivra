@@ -32,9 +32,14 @@ export async function openWebuiWorkspaceInNewTab(instanceId: string): Promise<Op
   }
 
   try {
-    const res = await fetch(`/api/instances/${instanceId}/webui-login-url`, {
+    const timeoutSignal =
+      typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+        ? AbortSignal.timeout(15_000)
+        : undefined;
+    const res = await fetch(`/api/instances/${encodeURIComponent(instanceId)}/webui-login-url`, {
       cache: "no-store",
       credentials: "same-origin",
+      ...(timeoutSignal ? { signal: timeoutSignal } : {}),
     });
 
     if (!res.ok) {

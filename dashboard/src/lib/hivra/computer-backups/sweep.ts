@@ -491,7 +491,11 @@ export async function startComputerRestore(input: {
   if (agent.operation_id != null) return { ok: false, reason: "operation_in_progress" };
   if ((agent.sleep_state ?? "awake") !== "awake") return { ok: false, reason: "agent_asleep" };
   if (backup.proxmox_host && hostOf(agent as AgentRow) !== String(backup.proxmox_host)) return { ok: false, reason: "host_changed" };
-  if (Number(agent.vmid) !== Number(backup.vmid)) return { ok: false, reason: "vmid_changed" };
+  const agentVmid = Number(agent.vmid);
+  const backupVmid = Number(backup.vmid);
+  if (!Number.isSafeInteger(agentVmid) || agentVmid <= 0 || !Number.isSafeInteger(backupVmid) || agentVmid !== backupVmid) {
+    return { ok: false, reason: "vmid_changed" };
+  }
   const resolved = await resolveTarget(agent, LOG_SOURCE).catch(() => null);
   if (!resolved || !resolved.ok || !resolved.target.bindingTag) return { ok: false, reason: "target_unavailable" };
   const settings = computerBackupSettings(env);

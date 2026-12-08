@@ -53,7 +53,14 @@ export function getTunnelConfig(
   // deeper than the zone apex (e.g. `agents.canary.hermesos.cloud`), createBoxTunnel
   // folds the extra labels into the slug (`boxHostname`) so the final hostname stays
   // exactly one level deep. Defaults to the zone apex resolved at provision time.
-  const domain = (env.CLOUDFLARE_TUNNEL_DOMAIN?.trim().replace(/^\.+|\.+$/g, "")) || baseDomain || "hermesos.cloud";
+  const trimDots = (value: string): string => {
+    let start = 0;
+    let end = value.length;
+    while (start < end && value.charCodeAt(start) === 46) start += 1;
+    while (end > start && value.charCodeAt(end - 1) === 46) end -= 1;
+    return value.slice(start, end);
+  };
+  const domain = trimDots(env.CLOUDFLARE_TUNNEL_DOMAIN?.trim() ?? "") || baseDomain || "hermesos.cloud";
   if (!apiToken || !zoneId || !domain) return null;
   return { apiToken, accountId, zoneId, domain };
 }
@@ -61,6 +68,7 @@ export function getTunnelConfig(
 // One GET to /zones/<id> gives us both the account id (needed for the cfd_tunnel
 // endpoints) and the zone apex name (needed to pin box hostnames one label deep so
 // Universal SSL covers them). A DNS-scoped token can read this. Cached per process.
+const MAX_RESOLVED_ZONE_CACHE = 128;
 const resolvedZoneCache = new Map<string, { accountId: string; name: string }>();
 async function resolveZone(cfg: CloudflareTunnelConfig): Promise<{ accountId: string; name: string }> {
   const cached = resolvedZoneCache.get(cfg.zoneId);
@@ -73,6 +81,10 @@ async function resolveZone(cfg: CloudflareTunnelConfig): Promise<{ accountId: st
   if (!name) throw new Error("could not read Cloudflare zone name");
   const accountId = cfg.accountId || fetchedAccountId;
   if (!accountId) throw new Error("could not derive Cloudflare account id from zone");
+  if (resolvedZoneCache.size >= MAX_RESOLVED_ZONE_CACHE) {
+    const oldest = resolvedZoneCache.keys().next().value;
+    if (oldest !== undefined) resolvedZoneCache.delete(oldest);
+  }
   resolvedZoneCache.set(cfg.zoneId, { accountId, name });
   return { accountId, name };
 }

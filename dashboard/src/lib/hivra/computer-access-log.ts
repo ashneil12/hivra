@@ -237,7 +237,12 @@ export async function runAccessLogCollection(deps: AccessCollectionDeps = {}): P
   summary.hosts = hosts.length;
 
   await inParallel(hosts, HOSTS_IN_PARALLEL, async ({ id: host, env: hostEnv }) => {
-    const { data: cursorRow } = await db.from("hivra_access_log_cursors").select("last_seq").eq("proxmox_host", host).maybeSingle();
+    const { data: cursorRow, error: cursorReadError } = await db.from("hivra_access_log_cursors").select("last_seq").eq("proxmox_host", host).maybeSingle();
+    if (cursorReadError) {
+      summary.errors += 1;
+      log.warn("access log: cursor read failed", { source: LOG_SOURCE, proxmoxHost: host, failureType: "access_log_cursor_read_failed" });
+      return;
+    }
     let cursor = Number((cursorRow as { last_seq?: number } | null)?.last_seq ?? 0) || 0;
     for (let batch = 0; batch < MAX_BATCHES_PER_HOST; batch += 1) {
       let drained: DrainResult | null = null;

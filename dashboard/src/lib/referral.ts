@@ -1,3 +1,4 @@
+import { randomInt } from "node:crypto";
 import { trimTrailingSlashes } from "@/lib/string-utils";
 import "server-only";
 
@@ -57,7 +58,7 @@ const CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
 function randomCode(len = REFERRAL_CODE_LENGTH): string {
   let out = "";
   for (let i = 0; i < len; i += 1) {
-    out += CODE_ALPHABET[Math.floor(Math.random() * CODE_ALPHABET.length)];
+    out += CODE_ALPHABET[randomInt(CODE_ALPHABET.length)];
   }
   return out;
 }

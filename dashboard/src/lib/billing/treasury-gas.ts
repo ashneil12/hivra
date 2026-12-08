@@ -207,7 +207,21 @@ function runSerializedForWallet<T>(wallet: string, work: () => Promise<T>): Prom
 // cannot turn into a second treasury transfer. A balance that reaches the
 // minimum releases the claim. The claim lives in this process only.
 const PENDING_TOPUP_WINDOW_MS = 10 * 60 * 1000;
+const MAX_PENDING_TOPUPS = 512;
 const pendingTopups = new Map<Address, { hash: Hex | null; claimedAt: number }>();
+
+function prunePendingTopups(nowMs: number): void {
+  for (const [key, entry] of pendingTopups) {
+    if (nowMs - entry.claimedAt >= PENDING_TOPUP_WINDOW_MS) {
+      pendingTopups.delete(key);
+    }
+  }
+  while (pendingTopups.size >= MAX_PENDING_TOPUPS) {
+    const oldest = pendingTopups.keys().next().value;
+    if (oldest === undefined) break;
+    pendingTopups.delete(oldest);
+  }
+}
 
 export async function ensureWalletHasGas(
   params: EnsureWalletGasParams
@@ -269,7 +283,9 @@ async function topUpWalletIfNeeded(params: {
 
   // Claim before broadcasting. The claim is only released once the receipt
   // confirms, so a send or receipt that fails leaves the wallet held.
-  const claim: { hash: Hex | null; claimedAt: number } = { hash: null, claimedAt: Date.now() };
+  const nowMs = Date.now();
+  prunePendingTopups(nowMs);
+  const claim: { hash: Hex | null; claimedAt: number } = { hash: null, claimedAt: nowMs };
   pendingTopups.set(wallet, claim);
 
   const txHash = await clients.sendTopupTx({

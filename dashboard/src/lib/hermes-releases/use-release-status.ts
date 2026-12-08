@@ -32,8 +32,8 @@ export interface ReleaseStatus {
   updateStackVersion: number | null;
 }
 
-async function fetchReleaseStatus(instanceId: string): Promise<ReleaseStatus | null> {
-  const res = await fetch(`/api/instances/${instanceId}/release-status`, { cache: 'no-store' });
+async function fetchReleaseStatus(instanceId: string, signal?: AbortSignal): Promise<ReleaseStatus | null> {
+  const res = await fetch(`/api/instances/${encodeURIComponent(instanceId)}/release-status`, { cache: 'no-store', signal });
   if (!res || !res.ok) return null;
   const body = await res.json().catch(() => null);
   if (!body?.success || !body.data || typeof body.data !== 'object') return null;
@@ -47,16 +47,21 @@ export function useReleaseStatus(instanceId: string) {
   // Bumped on every request and on unmount, so a slow answer for an older id
   // (or a closed page) never overwrites newer state.
   const requestRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
 
   const refresh = useCallback(async () => {
     const requestId = ++requestRef.current;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
     try {
-      const next = await fetchReleaseStatus(instanceId);
+      const next = await fetchReleaseStatus(instanceId, controller.signal);
       if (requestId !== requestRef.current) return;
       setStatus(next);
       setError(next ? null : 'Release status unavailable');
     } catch (err) {
       if (requestId !== requestRef.current) return;
+      if (err instanceof DOMException && err.name === 'AbortError') return;
       setStatus(null);
       setError(err instanceof Error ? err.message : 'Release status unavailable');
     } finally {
@@ -74,6 +79,7 @@ export function useReleaseStatus(instanceId: string) {
     document.addEventListener('visibilitychange', onVisible);
     return () => {
       requestRef.current += 1;
+      abortRef.current?.abort();
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, [refresh]);

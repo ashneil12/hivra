@@ -130,13 +130,24 @@ export async function validateProviderApiKey(
     const response = await fetch(url, options);
 
     if (response.ok) {
+      await response.body?.cancel().catch(() => undefined);
       return { valid: true };
     }
 
     let errorMessage: string | undefined;
     try {
-      const body = await response.json();
-      errorMessage = body.error?.message || body.message || body.detail;
+      type ProviderErrorBody = { error?: { message?: unknown }; message?: unknown; detail?: unknown };
+      let body: ProviderErrorBody | null = null;
+      if (typeof response.text === "function") {
+        const rawText = (await response.text()).slice(0, 8192);
+        body = rawText ? (JSON.parse(rawText) as ProviderErrorBody) : null;
+      } else if (typeof response.json === "function") {
+        body = (await response.json()) as ProviderErrorBody;
+      }
+      const candidate = body?.error?.message ?? body?.message ?? body?.detail;
+      if (typeof candidate === "string" && candidate.trim()) {
+        errorMessage = candidate;
+      }
     } catch {
       // Body not parseable, use status-based message
     }

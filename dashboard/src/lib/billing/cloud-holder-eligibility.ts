@@ -514,6 +514,9 @@ export async function consumeCloudStarterAllowance(params: {
     throw new Error("supabaseAdmin is not configured");
   }
 
+  if (!Number.isFinite(params.costMicroUsd) || Math.trunc(params.costMicroUsd) <= 0) {
+    return { ok: false, reason: "invalid_cost" };
+  }
   const { data, error } = await db.rpc("consume_cloud_starter_allowance", {
     p_user_id: params.userId,
     p_cost_micro_usd: Math.trunc(params.costMicroUsd),
@@ -558,6 +561,9 @@ export async function refundCloudStarterAllowance(params: {
     throw new Error("supabaseAdmin is not configured");
   }
 
+  if (!Number.isFinite(params.refundMicroUsd) || Math.trunc(params.refundMicroUsd) <= 0) {
+    return { ok: false, reason: "invalid_refund" };
+  }
   const { data, error } = await db.rpc("refund_cloud_starter_allowance", {
     p_user_id: params.userId,
     p_refund_micro_usd: Math.trunc(params.refundMicroUsd),

@@ -46,15 +46,17 @@ export async function resolveHivraLabStatus(userId: string): Promise<HivraLabSta
   let enrolledAt: string | null = null;
   if (supabaseAdmin && eligible) {
     try {
-      const { data } = await supabaseAdmin
+      const { data, error } = await supabaseAdmin
         .from("hivra_lab_enrollments")
         .select("enabled, enrolled_at")
         .eq("user_id", userId)
         .maybeSingle();
-      const row = data as { enabled?: boolean; enrolled_at?: string | null } | null;
-      if (row) {
-        enabled = row.enabled === true;
-        enrolledAt = row.enrolled_at ?? null;
+      if (!error) {
+        const row = data as { enabled?: boolean; enrolled_at?: string | null } | null;
+        if (row) {
+          enabled = row.enabled === true;
+          enrolledAt = enabled ? (row.enrolled_at ?? null) : null;
+        }
       }
     } catch {
       // Missing table or read error: default to opted out.
@@ -64,7 +66,7 @@ export async function resolveHivraLabStatus(userId: string): Promise<HivraLabSta
   return {
     eligible,
     enabled: eligible && enabled,
-    enrolledAt,
+    enrolledAt: eligible && enabled ? enrolledAt : null,
     previews: HIVRA_LAB_PREVIEWS,
   };
 }
@@ -80,22 +82,24 @@ export async function setHivraLabOptIn(userId: string, enabled: boolean): Promis
     };
   }
 
+  if (!supabaseAdmin) {
+    throw new Error("Could not save Hivra Lab preference");
+  }
   const now = new Date().toISOString();
-  if (supabaseAdmin) {
-    const { error } = await supabaseAdmin
-      .from("hivra_lab_enrollments")
-      .upsert(
-        {
-          user_id: userId,
-          enabled,
-          enrolled_at: now,
-          updated_at: now,
-        },
-        { onConflict: "user_id" },
-      );
-    if (error) {
-      throw new Error("Could not save Hivra Lab preference");
-    }
+  const enrolledAt = enabled ? now : null;
+  const { error } = await supabaseAdmin
+    .from("hivra_lab_enrollments")
+    .upsert(
+      {
+        user_id: userId,
+        enabled,
+        enrolled_at: enrolledAt,
+        updated_at: now,
+      },
+      { onConflict: "user_id" },
+    );
+  if (error) {
+    throw new Error("Could not save Hivra Lab preference");
   }
 
   return {

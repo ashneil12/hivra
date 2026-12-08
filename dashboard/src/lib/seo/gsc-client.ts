@@ -145,6 +145,7 @@ interface TokenCacheEntry {
 // invocation exchanges the JWT once, not per request.
 const tokenCache = new Map<string, TokenCacheEntry>();
 const TOKEN_EXPIRY_HEADROOM_MS = 60_000;
+const MAX_TOKEN_CACHE_ENTRIES = 64;
 
 export async function getAccessToken(sa: GscServiceAccount): Promise<string> {
   const cached = tokenCache.get(sa.client_email);
@@ -165,6 +166,7 @@ export async function getAccessToken(sa: GscServiceAccount): Promise<string> {
   });
 
   if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined);
     throw new GscApiError(response.status, `GSC token exchange failed (${response.status})`);
   }
 
@@ -173,10 +175,23 @@ export async function getAccessToken(sa: GscServiceAccount): Promise<string> {
   if (!token) {
     throw new GscApiError(500, "GSC token exchange returned no access_token");
   }
-  const expiresInSec = typeof json.expires_in === "number" ? json.expires_in : 3600;
+  const rawExpires = typeof json.expires_in === "number" && Number.isFinite(json.expires_in) && json.expires_in > 0
+    ? Math.min(json.expires_in, 86_400)
+    : 3600;
+  const nowMs = Date.now();
+  if (tokenCache.size >= MAX_TOKEN_CACHE_ENTRIES) {
+    for (const [key, entry] of tokenCache) {
+      if (entry.expiresAtMs <= nowMs) tokenCache.delete(key);
+    }
+    while (tokenCache.size >= MAX_TOKEN_CACHE_ENTRIES) {
+      const oldestKey = tokenCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      tokenCache.delete(oldestKey);
+    }
+  }
   tokenCache.set(sa.client_email, {
     token,
-    expiresAtMs: Date.now() + expiresInSec * 1000,
+    expiresAtMs: nowMs + rawExpires * 1000,
   });
   return token;
 }
@@ -212,7 +227,10 @@ export async function searchAnalyticsQuery(
   }
   const token = await getAccessToken(account);
   const endpoint = `${GSC_API_BASE}/${encodeURIComponent(siteUrl)}/searchAnalytics/query`;
-  const pageSize = Math.min(options.rowLimit ?? GSC_MAX_ROW_LIMIT, GSC_MAX_ROW_LIMIT);
+  const requestedLimit = options.rowLimit ?? GSC_MAX_ROW_LIMIT;
+  const pageSize = Number.isFinite(requestedLimit)
+    ? Math.max(1, Math.min(Math.trunc(requestedLimit), GSC_MAX_ROW_LIMIT))
+    : GSC_MAX_ROW_LIMIT;
 
   const rows: SearchAnalyticsRow[] = [];
   let startRow = options.startRow ?? 0;
@@ -237,6 +255,7 @@ export async function searchAnalyticsQuery(
     });
 
     if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
       throw new GscApiError(
         response.status,
         `GSC searchAnalytics/query failed for ${siteUrl} (${response.status})`,
@@ -345,6 +364,7 @@ export async function inspectUrl(
   });
 
   if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined);
     throw new GscApiError(
       response.status,
       `GSC urlInspection failed for ${inspectionUrl} (${response.status})`,
