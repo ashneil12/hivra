@@ -9,6 +9,7 @@ let nextReservationToken = 0;
 type RateLimitRecord = {
   count: number;
   lastReset: number;
+  windowMs?: number;
   /** Active reserved slots mapped from reservation token to expiry epoch ms. */
   inFlightSlots?: Map<number, number>;
   /** Failed reserved runs since failureWindowStart. */
@@ -43,7 +44,16 @@ function pruneExpiredInFlight(record: RateLimitRecord, now: number): number {
 // There is no shared store in this repo (no Redis or KV dependency, and no
 // counter table or function in the migrations), so a global limit would need a
 // new migration and a new dependency on the hot path of every limited route.
+const MAX_STORE_ENTRIES = 50_000;
 const store = new Map<string, RateLimitRecord>();
+
+function setBoundedMapEntry<K, V>(map: Map<K, V>, key: K, value: V): void {
+  if (!map.has(key) && map.size >= MAX_STORE_ENTRIES) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+  map.set(key, value);
+}
 
 export interface RateLimitConfig {
   limit: number;
@@ -70,7 +80,7 @@ export function enforceRateLimit(identifier: string, config: RateLimitConfig): R
 
   if (!record || now - record.lastReset > config.windowMs) {
     // Reset or initial
-    store.set(identifier, { count: 1, lastReset: now });
+    setBoundedMapEntry(store, identifier, { count: 1, lastReset: now });
     return { success: true };
   }
 
@@ -127,6 +137,7 @@ export function reserveRateLimit(identifier: string, config: ReservationRateLimi
     record = {
       count: activeSlots?.size ?? 0,
       lastReset: now,
+      windowMs: config.windowMs,
       inFlightSlots: activeSlots,
       failures: record?.failures,
       failureWindowStart: record?.failureWindowStart,
@@ -182,7 +193,7 @@ export function reserveRateLimit(identifier: string, config: ReservationRateLimi
         current.failures = 0;
         current.failureWindowStart = undefined;
         if (!wasActive) {
-          current.count = Math.max(current.count, 1);
+          current.count += 1;
         }
         return;
       }
@@ -255,7 +266,7 @@ export function reserveFailureBudget(identifier: string, config: FailureBudgetCo
     record.attempts = 0;
     record.lockedUntil = now + Math.min(config.windowMs * 2 ** (record.lockouts - 1), config.maxLockoutMs);
   }
-  failureBudgetStore.set(identifier, record);
+  setBoundedMapEntry(failureBudgetStore, identifier, record);
   return { success: true };
 }
 
@@ -282,7 +293,16 @@ function parseRightmostIp(rawValue: string | null): string | null {
     return null;
   }
 
-  if (candidate.toLowerCase().startsWith("for=")) {
+  // RFC 7239 Forwarded header directives are semicolon-separated (e.g. for=192.0.2.60;proto=https;by=...).
+  if (candidate.includes(";")) {
+    const directives = candidate.split(";").map((part) => part.trim());
+    const forDirective = directives.find((part) => part.toLowerCase().startsWith("for="));
+    if (forDirective) {
+      candidate = forDirective.slice(4).trim();
+    } else {
+      candidate = directives[0] ?? "";
+    }
+  } else if (candidate.toLowerCase().startsWith("for=")) {
     candidate = candidate.slice(4).trim();
   }
 
@@ -353,7 +373,8 @@ if (typeof setInterval !== "undefined") {
       pruneExpiredInFlight(record, now);
       const activeInFlight = record.inFlightSlots?.size ?? 0;
       const lastUpdate = Math.max(record.lastReset, record.failureWindowStart ?? 0);
-      if (activeInFlight === 0 && now - lastUpdate > 60 * 60 * 1000) {
+      const retentionMs = Math.max(60 * 60 * 1000, record.windowMs ?? 0);
+      if (activeInFlight === 0 && now - lastUpdate > retentionMs) {
         store.delete(key);
       }
     }

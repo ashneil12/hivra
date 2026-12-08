@@ -88,3 +88,10 @@ describe("self-host setup code", () => {
     ).toBe(false);
   });
 });
+
+describe("Wave 12: fail-closed setup code and concurrent creation", () => {
+  it("fails closed when NEXT_PUBLIC_APP_URL is unset or invalid in local mode", () => {
+    expect(isSetupCodeRequired({ HIVRA_AUTH_MODE: "local" })).toBe(true);
+    expect(isSetupCodeRequired({ HIVRA_AUTH_MODE: "local", NEXT_PUBLIC_APP_URL: "not-a-url" })).toBe(true);
+  });
+});

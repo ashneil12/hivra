@@ -1,3 +1,4 @@
+import { PUBLIC_SUPABASE_DEFAULT_JWT_SECRET } from "@/lib/self-host/config";
 import "server-only";
 
 import {
@@ -50,12 +51,12 @@ export function isSetupCodeRequired(env: Record<string, string | undefined> = pr
   if (explicit === "1" || explicit === "true") return true;
 
   const appUrl = env.NEXT_PUBLIC_APP_URL?.trim();
-  if (!appUrl) return false;
+  if (!appUrl) return true;
   try {
     const parsed = new URL(appUrl);
     return !isLoopbackHostname(parsed.hostname);
   } catch {
-    return false;
+    return true;
   }
 }
 
@@ -94,7 +95,7 @@ function deriveWrappingKey(options: SetupCodeOptions = {}): Buffer {
     env.HIVRA_LOCAL_JWT_SECRET ||
     ""
   ).trim();
-  if (rawSecret.length < 16) {
+  if (rawSecret.length < 16 || rawSecret === PUBLIC_SUPABASE_DEFAULT_JWT_SECRET) {
     throw new Error("ENCRYPTION_KEY or HIVRA_LOCAL_JWT_SECRET is required to store setup codes.");
   }
   return Buffer.from(hkdfSync("sha256", Buffer.from(rawSecret, "utf8"), KEY_SALT, KEY_INFO, 32));
@@ -115,7 +116,8 @@ function decryptCode(encoded: string, key: Buffer): string | null {
     const iv = Buffer.from(parts[1], "base64url");
     const tag = Buffer.from(parts[2], "base64url");
     const ciphertext = Buffer.from(parts[3], "base64url");
-    const decipher = createDecipheriv("aes-256-gcm", key, iv);
+    if (iv.length !== 12 || tag.length !== 16) return null;
+    const decipher = createDecipheriv("aes-256-gcm", key, iv, { authTagLength: 16 });
     decipher.setAuthTag(tag);
     return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8");
   } catch {
@@ -186,13 +188,22 @@ export async function ensureSetupCode(options: SetupCodeOptions = {}): Promise<s
 
   const dir = path.dirname(filePath);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const tempPath = `${filePath}.tmp.${process.pid}.${randomBytes(4).toString("hex")}`;
-  writeFileSync(tempPath, JSON.stringify(record), { mode: 0o600 });
-  chmodSync(tempPath, 0o600);
-  renameSync(tempPath, filePath);
-  chmodSync(filePath, 0o600);
-
-  return formatSetupCode(rawCode);
+  try {
+    writeFileSync(filePath, JSON.stringify(record), { mode: 0o600, flag: "wx" });
+    chmodSync(filePath, 0o600);
+    return formatSetupCode(rawCode);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === "EEXIST") {
+      const winner = await readCurrentSetupCode(options);
+      if (winner) return winner;
+    }
+    const tempPath = `${filePath}.tmp.${process.pid}.${randomBytes(4).toString("hex")}`;
+    writeFileSync(tempPath, JSON.stringify(record), { mode: 0o600 });
+    chmodSync(tempPath, 0o600);
+    renameSync(tempPath, filePath);
+    chmodSync(filePath, 0o600);
+    return formatSetupCode(rawCode);
+  }
 }
 
 export async function verifySetupCode(

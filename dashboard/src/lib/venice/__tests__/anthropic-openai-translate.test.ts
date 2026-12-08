@@ -203,3 +203,18 @@ describe("AnthropicStreamTranslator", () => {
     expect(t.chunk({ choices: [{ delta: { content: "x" } }] })).toBe("");
   });
 });
+
+describe("Wave 12: tool_result ordering and tool_choice none", () => {
+  it("places tool messages before trailing user text and translates tool_choice=none", () => {
+    const out = anthropicRequestToOpenAi({
+      model: "claude-sonnet-4-5",
+      tool_choice: { type: "none" },
+      messages: [
+        { role: "assistant", content: [{ type: "tool_use", id: "t1", name: "ls", input: {} }] },
+        { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "ok" }, { type: "text", text: "next" }] },
+      ],
+    });
+    expect((out.messages as Array<{ role: string }>).map((m) => m.role)).toEqual(["assistant", "tool", "user"]);
+    expect(out.tool_choice).toBe("none");
+  });
+});

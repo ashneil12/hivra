@@ -521,27 +521,37 @@ export type ManagedVeniceMediaSendResult =
  */
 export async function sendManagedVeniceMediaRequest(params: {
   hold: ManagedVeniceMediaHold;
-  send: () => Promise<Response>;
+  send: (signal?: AbortSignal) => Promise<Response>;
   mode: "buffer" | "stream";
   /** failureType for the 502 when Venice can't be reached. */
   fetchFailureType: string;
   outcomeMetadata?: (bodyText: string | null) => Record<string, unknown> | undefined;
+  timeoutMs?: number;
 }): Promise<ManagedVeniceMediaSendResult> {
+  const timeoutMs = params.timeoutMs ?? 90_000;
+  const controller = new AbortController();
+  let timedOut = false;
   let upstream: Response;
   let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
   try {
+    const sendPromise = params.send(controller.signal);
+    // Cancel any late response body if the timeout wins the race.
+    void sendPromise.then((res) => {
+      if (timedOut) void res.body?.cancel().catch(() => {});
+    }).catch(() => {});
     upstream = await Promise.race([
-      params.send(),
+      sendPromise,
       new Promise<never>((_resolve, reject) => {
-        timeoutTimer = setTimeout(
-          () => reject(new Error("Venice upstream media request timed out")),
-          90_000,
-        );
+        timeoutTimer = setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+          reject(new Error("Venice upstream media request timed out"));
+        }, timeoutMs);
         timeoutTimer.unref?.();
       }),
     ]);
   } catch (error) {
-    await params.hold.release("upstream_fetch_failed");
+    await params.hold.release(timedOut ? "upstream_fetch_timeout" : "upstream_fetch_failed");
     return {
       ok: false,
       response: apiError(
@@ -552,15 +562,28 @@ export async function sendManagedVeniceMediaRequest(params: {
         { cause: error }
       ),
     };
+  } finally {
+    if (timeoutTimer !== undefined) clearTimeout(timeoutTimer);
   }
 
-  if (timeoutTimer !== undefined) clearTimeout(timeoutTimer);
   let body: ArrayBuffer | null = null;
   let bodyText: string | null = null;
   if (params.mode === "buffer") {
+    let bodyTimer: ReturnType<typeof setTimeout> | undefined;
     try {
-      body = await upstream.arrayBuffer();
+      body = await Promise.race([
+        upstream.arrayBuffer(),
+        new Promise<never>((_resolve, reject) => {
+          bodyTimer = setTimeout(() => {
+            controller.abort();
+            void upstream.body?.cancel().catch(() => {});
+            reject(new Error("Venice upstream media body timed out"));
+          }, timeoutMs);
+          bodyTimer.unref?.();
+        }),
+      ]);
     } catch (error) {
+      if (bodyTimer !== undefined) clearTimeout(bodyTimer);
       // Venice answered. A 2xx means it ran the request and billed Hivra even
       // though the body never reached us, so charge it like any success; only
       // a non-2xx is a failure to release (security review 2026-09).
@@ -582,6 +605,8 @@ export async function sendManagedVeniceMediaRequest(params: {
           { cause: error }
         ),
       };
+    } finally {
+      if (bodyTimer !== undefined) clearTimeout(bodyTimer);
     }
     if ((upstream.headers.get("content-type") || "").includes("json")) {
       bodyText = new TextDecoder().decode(body);

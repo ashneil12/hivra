@@ -60,9 +60,13 @@ async function fetchStatedPrivacy(): Promise<Map<string, VenicePrivacy>> {
   const signal = AbortSignal.timeout(FETCH_TIMEOUT_MS);
   let response = await requestAllModels(resolvedKey?.key ?? null, signal);
   if (resolvedKey && (response.status === 401 || response.status === 403 || response.status === 429)) {
+    await response.body?.cancel().catch(() => {});
     response = await requestAllModels(null, signal);
   }
-  if (!response.ok) throw new Error(`Venice /v1/models returned HTTP ${response.status}`);
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
+    throw new Error(`Venice /v1/models returned HTTP ${response.status}`);
+  }
   const json = (await response.json()) as { data?: unknown };
 
   const stated = new Map<string, VenicePrivacy>();

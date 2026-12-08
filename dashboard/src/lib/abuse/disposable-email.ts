@@ -288,12 +288,24 @@ export function checkEmail(email: string | null | undefined): EmailSignals | nul
   const atIdx = trimmed.lastIndexOf("@");
   if (atIdx <= 0 || atIdx === trimmed.length - 1) return null;
 
-  const domain = trimmed.slice(atIdx + 1);
+  let domain = trimmed.slice(atIdx + 1);
+  while (domain.endsWith(".")) domain = domain.slice(0, -1);
   if (!domain || !domain.includes(".")) return null;
+
+  let isDisposable = DISPOSABLE_DOMAINS.has(domain);
+  if (!isDisposable) {
+    const labels = domain.split(".");
+    for (let i = 1; i < labels.length - 1; i += 1) {
+      if (DISPOSABLE_DOMAINS.has(labels.slice(i).join("."))) {
+        isDisposable = true;
+        break;
+      }
+    }
+  }
 
   return {
     domain,
-    isDisposable: DISPOSABLE_DOMAINS.has(domain),
+    isDisposable,
   };
 }
 

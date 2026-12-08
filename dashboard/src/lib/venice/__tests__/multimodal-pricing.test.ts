@@ -417,3 +417,10 @@ describe("computeVeniceMultimodalHoldCost (pre-forward ceiling)", () => {
     }
   });
 });
+
+describe("Wave 12: source hygiene", () => {
+  it("contains no raw NUL bytes in multimodal-pricing.ts source", () => {
+    const raw = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "multimodal-pricing.ts"));
+    expect(raw.includes(0)).toBe(false);
+  });
+});

@@ -121,18 +121,28 @@ export async function ssrfSafeFetch(
   if (!safety.ok) {
     throw new BlockedAddressError(url, url, safety.reason ?? "unsafe_url");
   }
+  if (options.redirect === "follow") {
+    throw new BlockedAddressError(url, url, "redirect_follow_disallowed");
+  }
   return fetch(url, {
-    // A redirect would hand the request to a host that nobody validated with
-    // checkOutboundUrlSafety, so redirects are not followed unless a caller asks
-    // for it (every caller today passes "manual" itself).
-    redirect: "manual",
     ...(options as RequestInitWithDispatcher),
-    dispatcher: (options as RequestInitWithDispatcher).dispatcher ?? ssrfSafeAgent,
+    redirect: options.redirect === "error" ? "error" : "manual",
+    dispatcher: ssrfSafeAgent,
   } as RequestInitWithDispatcher);
 }
 
 export async function directSslipSafeFetch(url: string, options: RequestInit = {}): Promise<Response> {
   const parsed = new URL(url);
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error("direct_sslip_protocol_invalid");
+  }
   if (!directSslipAddress(parsed.hostname)) throw new Error("direct_sslip_address_invalid");
-  return fetch(url, { redirect: "manual", ...(options as RequestInitWithDispatcher), dispatcher: directSslipSafeAgent } as RequestInitWithDispatcher);
+  if (options.redirect === "follow") {
+    throw new BlockedAddressError(url, url, "redirect_follow_disallowed");
+  }
+  return fetch(url, {
+    ...(options as RequestInitWithDispatcher),
+    redirect: options.redirect === "error" ? "error" : "manual",
+    dispatcher: directSslipSafeAgent,
+  } as RequestInitWithDispatcher);
 }

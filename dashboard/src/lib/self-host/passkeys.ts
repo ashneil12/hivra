@@ -83,11 +83,24 @@ export function validateSpkiPublicKey(
     if (algorithm === -8 && keyType !== "ed25519") {
       return { ok: false, error: "COSE algorithm -8 requires an Ed25519 public key." };
     }
-    if ((algorithm === -7 || algorithm === -35 || algorithm === -36) && keyType !== "ec") {
-      return { ok: false, error: "ECDSA COSE algorithm requires an EC public key." };
+    if (algorithm === -7 || algorithm === -35 || algorithm === -36) {
+      if (keyType !== "ec") {
+        return { ok: false, error: "ECDSA COSE algorithm requires an EC public key." };
+      }
+      const expectedCurve = algorithm === -7 ? "prime256v1" : algorithm === -35 ? "secp384r1" : "secp521r1";
+      const actualCurve = keyObj.asymmetricKeyDetails?.namedCurve;
+      if (actualCurve !== expectedCurve) {
+        return { ok: false, error: `EC curve mismatch for COSE algorithm ${algorithm} (expected ${expectedCurve}).` };
+      }
     }
-    if (algorithm === -257 && keyType !== "rsa") {
-      return { ok: false, error: "COSE algorithm -257 requires an RSA public key." };
+    if (algorithm === -257) {
+      if (keyType !== "rsa") {
+        return { ok: false, error: "COSE algorithm -257 requires an RSA public key." };
+      }
+      const bits = keyObj.asymmetricKeyDetails?.modulusLength ?? 0;
+      if (bits < 2048) {
+        return { ok: false, error: "COSE algorithm -257 requires an RSA key of at least 2048 bits." };
+      }
     }
     return { ok: true };
   } catch {
@@ -135,7 +148,7 @@ export function verifyPasskeyAssertion(params: {
   requireUserVerification?: boolean;
 }): { ok: true; nextSignCount: number } | { ok: false; error: string } {
   let clientDataRaw: Buffer;
-  let clientData: { type?: unknown; challenge?: unknown; origin?: unknown };
+  let clientData: { type?: unknown; challenge?: unknown; origin?: unknown; crossOrigin?: unknown };
   try {
     clientDataRaw = Buffer.from(params.clientDataJsonB64Url, "base64url");
     clientData = JSON.parse(clientDataRaw.toString("utf8")) as typeof clientData;
@@ -146,7 +159,15 @@ export function verifyPasskeyAssertion(params: {
   if (clientData.type !== "webauthn.get") {
     return { ok: false, error: "Unexpected WebAuthn ceremony type." };
   }
-  if (typeof clientData.challenge !== "string" || clientData.challenge !== params.expectedChallenge) {
+  if (clientData.crossOrigin === true) {
+    return { ok: false, error: "Cross-origin WebAuthn assertions are not permitted." };
+  }
+  if (typeof clientData.challenge !== "string") {
+    return { ok: false, error: "Passkey challenge mismatch." };
+  }
+  const actualChallengeBuf = Buffer.from(clientData.challenge, "utf8");
+  const expectedChallengeBuf = Buffer.from(params.expectedChallenge, "utf8");
+  if (actualChallengeBuf.length !== expectedChallengeBuf.length || !timingSafeEqual(actualChallengeBuf, expectedChallengeBuf)) {
     return { ok: false, error: "Passkey challenge mismatch." };
   }
   if (typeof clientData.origin !== "string" || clientData.origin !== params.expectedOrigin) {
@@ -177,6 +198,9 @@ export function verifyPasskeyAssertion(params: {
   const signedPayload = Buffer.concat([authData, clientDataHash]);
   const signature = Buffer.from(params.signatureB64Url, "base64url");
   const alg = params.credential.algorithm ?? -7;
+  if (!ALLOWED_COSE_ALGORITHMS.includes(alg as AllowedCoseAlgorithm)) {
+    return { ok: false, error: `Unsupported COSE algorithm: ${alg}.` };
+  }
 
   try {
     const publicKey = createPublicKey({

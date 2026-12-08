@@ -98,7 +98,8 @@ export async function POST(request: NextRequest) {
 
   let signed;
   try {
-    signed = await signDaemonCsrAsync({ caCertPem, caKeyPem, csrPem, days });
+    signed = await signDaemonCsrAsync({ caCertPem, caKeyPem, csrPem,
+      subjectCn: `hivra-host-${hostNodeId}`, days });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to sign daemon CSR." },

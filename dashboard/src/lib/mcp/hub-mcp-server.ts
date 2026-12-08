@@ -159,7 +159,8 @@ async function handleSingleMessage(
           isError: false,
         });
       } catch (err) {
-        const errMsg = err instanceof Error ? err.message : "Tool execution failed.";
+        const rawErrMsg = err instanceof Error ? err.message : "Tool execution failed.";
+        const errMsg = String(redactor.redactValue(rawErrMsg));
         await emitAudit(false, errMsg);
         return jsonRpcResult(id, {
           content: [{ type: "text", text: JSON.stringify({ error: errMsg }) }],

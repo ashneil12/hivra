@@ -475,3 +475,13 @@ describe("quoted env, JSON *_key, HTTP Basic Auth, and RFC 3986 URL userinfo red
     expect(out).toContain("postgres://admin:[REDACTED]@db.internal:5432/prod");
   });
 });
+
+describe("Wave 12: redaction completeness and linear runtime", () => {
+  it("redacts base64 Bearer tokens and escaped-quote JSON secrets without quadratic blowup", () => {
+    expect(redactSensitiveCommandOutput("Authorization: Bearer abc+/def==")).toBe("Authorization: Bearer [REDACTED]");
+    expect(redactSensitiveCommandOutput('{"password":"foo\\"barSecret"}')).toBe('{"password":"[REDACTED]"}');
+    const start = Date.now();
+    redactSensitiveCommandOutput("a-".repeat(20_000) + "x");
+    expect(Date.now() - start).toBeLessThan(200);
+  });
+});

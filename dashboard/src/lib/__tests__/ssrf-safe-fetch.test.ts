@@ -173,12 +173,14 @@ describe("redirect handling", () => {
     expect(fetchSpy.mock.calls[1][1]).toMatchObject({ redirect: "manual" });
   });
 
-  it("lets a caller choose the redirect mode explicitly", async () => {
+  it("Wave 12: blocks redirect:follow SSRF override while allowing redirect:error", async () => {
     const fetchSpy = jest.spyOn(globalThis, "fetch").mockResolvedValue({ status: 204 } as Response);
 
-    await ssrfSafeFetch("https://example.com/probe", { redirect: "follow" });
+    await expect(ssrfSafeFetch("https://example.com/probe", { redirect: "follow" })).rejects.toThrow(/ssrf_blocked/);
+    await ssrfSafeFetch("https://example.com/probe", { redirect: "error" });
 
-    expect(fetchSpy.mock.calls[0][1]).toMatchObject({ redirect: "follow" });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(fetchSpy.mock.calls[0][1]).toMatchObject({ redirect: "error" });
   });
 
   it("blocks literal private/loopback/metadata IPs and localhost variants before calling fetch", async () => {

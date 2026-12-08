@@ -148,3 +148,22 @@ describe("self-host request origin validation", () => {
     expect(isHttpsRequest(new Request("http://localhost:3000/api/self-host/auth/login"))).toBe(false);
   });
 });
+
+describe("Wave 12: same-site CSRF and rightmost forwarded host", () => {
+  it("rejects Sec-Fetch-Site: same-site without Origin and uses rightmost x-forwarded-host", () => {
+    const sameSite = new Request("https://app.example.com/api/self-host/auth/login", {
+      headers: { "sec-fetch-site": "same-site" },
+    });
+    expect(isSameOriginRequest(sameSite)).toBe(false);
+
+    process.env.HIVRA_TRUST_FORWARDED_HEADERS = "true";
+    const spoofedLeft = new Request("http://internal:3000/api/self-host/auth/login", {
+      headers: {
+        origin: "https://evil.example",
+        "x-forwarded-host": "evil.example, app.example.com",
+        "x-forwarded-proto": "https",
+      },
+    });
+    expect(isSameOriginRequest(spoofedLeft)).toBe(false);
+  });
+});

@@ -19,14 +19,26 @@ import {
   type LocalSessionClaims,
 } from "./session-token";
 
+async function verifyCandidateTokens(
+  bearerToken: string | null | undefined,
+  cookieToken: string | null | undefined,
+): Promise<LocalSessionClaims | null> {
+  const secret = requireLocalJwtSecret();
+  for (const candidate of [bearerToken, cookieToken]) {
+    if (!candidate) continue;
+    const claims = await verifyLocalSessionToken({ token: candidate, secret });
+    if (claims) return claims;
+  }
+  return null;
+}
+
 async function claimsFromCurrentRequest(): Promise<LocalSessionClaims | null> {
   requireLocalAuthMode();
   const [cookieStore, headerStore] = await Promise.all([cookies(), headers()]);
-  const token =
-    readBearerToken(headerStore.get("authorization")) ??
-    cookieStore.get(SELF_HOST_SESSION_COOKIE)?.value ??
-    null;
-  return verifyLocalSessionToken({ token, secret: requireLocalJwtSecret() });
+  return verifyCandidateTokens(
+    readBearerToken(headerStore.get("authorization")),
+    cookieStore.get(SELF_HOST_SESSION_COOKIE)?.value ?? null,
+  );
 }
 
 /**
@@ -100,10 +112,10 @@ export async function clerkClient() {
   requireLocalAuthMode();
   return {
     authenticateRequest: async (request: Request) => {
-      const token =
-        readBearerToken(request.headers.get("authorization")) ??
-        readCookieValue(request.headers.get("cookie"), SELF_HOST_SESSION_COOKIE);
-      const claims = await verifyLocalSessionToken({ token, secret: requireLocalJwtSecret() });
+      const claims = await verifyCandidateTokens(
+        readBearerToken(request.headers.get("authorization")),
+        readCookieValue(request.headers.get("cookie"), SELF_HOST_SESSION_COOKIE),
+      );
       return {
         isAuthenticated: Boolean(claims),
         toAuth: () => authResult(claims),
@@ -118,15 +130,18 @@ export async function clerkClient() {
           name: state.displayName,
         });
       },
-      getUserList: async (params?: { userId?: string[]; limit?: number }) => {
-        const include = !params?.userId || params.userId.includes(SELF_HOST_USER_ID);
+      getUserList: async (params?: { userId?: string[]; emailAddress?: string[]; limit?: number }) => {
         const state = await loadLocalOperatorState();
-        const data = include && (params?.limit ?? 1) > 0
-          ? [createLocalOperatorUser(state.publicMetadata, {
-              email: state.email,
-              name: state.displayName,
-            })]
-          : [];
+        const user = createLocalOperatorUser(state.publicMetadata, {
+          email: state.email,
+          name: state.displayName,
+        });
+        const idMatches = !params?.userId || params.userId.includes(SELF_HOST_USER_ID);
+        const operatorEmail = (state.email || user.emailAddresses?.[0]?.emailAddress || "").trim().toLowerCase();
+        const emailMatches =
+          !params?.emailAddress ||
+          params.emailAddress.some((e) => String(e).trim().toLowerCase() === operatorEmail);
+        const data = idMatches && emailMatches && (params?.limit ?? 1) > 0 ? [user] : [];
         return { data, totalCount: data.length };
       },
       updateUser: async (
@@ -183,11 +198,12 @@ export function clerkMiddleware(handler: MiddlewareHandler) {
     let checkedUserId: string | null | undefined;
 
     const resolveUserId = async (): Promise<string | null> => {
+      requireLocalAuthMode();
       if (checkedUserId !== undefined) return checkedUserId;
-      const token =
-        readCookieValue(request.headers.get("cookie"), SELF_HOST_SESSION_COOKIE) ??
-        readBearerToken(request.headers.get("authorization"));
-      const claims = await verifyLocalSessionToken({ token, secret: requireLocalJwtSecret() });
+      const claims = await verifyCandidateTokens(
+        readBearerToken(request.headers.get("authorization")),
+        readCookieValue(request.headers.get("cookie"), SELF_HOST_SESSION_COOKIE),
+      );
       checkedUserId = claims?.sub ?? null;
       return checkedUserId;
     };

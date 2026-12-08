@@ -690,6 +690,7 @@ export class WebUIClient {
     }
 
     const setCookie = res.headers.get("set-cookie");
+    await res.body?.cancel().catch(() => {});
     const cookie = setCookie?.split(";")[0]?.trim();
     if (!cookie) {
       throw new WebUIError("auth: missing session cookie", { status: 502, body: "" });

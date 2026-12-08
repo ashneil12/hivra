@@ -221,6 +221,7 @@ async function callSmallLlm(
     fetchImpl?: typeof fetch;
     timeoutMs?: number;
     maxTokens?: number;
+    allowLoopback?: boolean;
   } = {}
 ): Promise<string> {
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
@@ -247,6 +248,7 @@ async function callSmallLlm(
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
       throw new Error(`Anthropic summarizer HTTP ${res.status}`);
     }
     const json = (await res.json()) as { content?: Array<{ type?: string; text?: string }> };
@@ -260,7 +262,7 @@ async function callSmallLlm(
   const resolvedEndpoint = resolveAllowedChatCompletionsEndpoint(
     config.provider,
     config.baseUrl,
-    { allowLoopback: process.env.HIVRA_AUTH_MODE === "local" }
+    { allowLoopback: options.allowLoopback ?? process.env.HIVRA_AUTH_MODE === "local" }
   );
   if (!resolvedEndpoint.ok) {
     throw new Error(resolvedEndpoint.error);
@@ -394,10 +396,10 @@ export async function resolveOrgSummarizerRuntimeConfig(
     }
   }
 
-  const baseCheck = validateSummarizerBaseUrl(rec.baseUrl, options);
+  const baseCheck = resolveAllowedChatCompletionsEndpoint(rec.provider, rec.baseUrl, options);
   if (!baseCheck.ok) return null;
 
-  const loopback = rec.provider === "openai_compatible" && isLoopbackUrl(baseCheck.normalized);
+  const loopback = rec.provider === "openai_compatible" && baseCheck.isLoopback;
   if (!apiKey && !loopback) {
     return null;
   }
@@ -405,7 +407,7 @@ export async function resolveOrgSummarizerRuntimeConfig(
   return {
     provider: rec.provider,
     model: rec.model,
-    baseUrl: baseCheck.normalized,
+    baseUrl: baseCheck.normalizedBaseUrl,
     apiKey,
   };
 }

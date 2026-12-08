@@ -162,9 +162,11 @@ async function fetchLiveVenicePricing(): Promise<{
   const signal = AbortSignal.timeout(FETCH_TIMEOUT_MS);
   let response = await requestLiveModels(resolvedKey?.key ?? null, signal);
   if (resolvedKey && (response.status === 401 || response.status === 403 || response.status === 429)) {
+    await response.body?.cancel().catch(() => {});
     response = await requestLiveModels(null, signal);
   }
   if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
     throw new Error(`Venice /v1/models returned HTTP ${response.status}`);
   }
   const json = (await response.json()) as { data?: unknown };

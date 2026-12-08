@@ -191,6 +191,20 @@ async function runGuestPython(input: {
     }
   }
 
+  if (!isLocalBridgeEnabled()) {
+    return { ok: false, status: 404, error: "local_bridge_disabled" };
+  }
+  if (!UUID_PATTERN.test(input.targetId) || !UUID_PATTERN.test(input.agentId)) {
+    return { ok: false, status: 400, error: "invalid_target_id" };
+  }
+  const relayEntitlement = await resolveHostRelayEntitlement(input.ownerId);
+  if (!relayEntitlement.allowed) {
+    return { ok: false, status: 403, error: "builder_tier_required" };
+  }
+  const computer = await loadComputer(input.ownerId, input.targetId);
+  if (!computer || computer.revoked_at || !computer.bridge_key_encrypted) {
+    return { ok: false, status: 404, error: "computer_not_found" };
+  }
   const authCheck = await authorizeHomeBridgeExecution({
     ownerId: input.ownerId,
     agentId: input.agentId,
@@ -201,20 +215,6 @@ async function runGuestPython(input: {
   });
   if (!authCheck.ok) {
     return authCheck;
-  }
-  if (!isLocalBridgeEnabled()) {
-    return { ok: false, status: 404, error: "local_bridge_disabled" };
-  }
-  const relayEntitlement = await resolveHostRelayEntitlement(input.ownerId);
-  if (!relayEntitlement.allowed) {
-    return { ok: false, status: 403, error: "builder_tier_required" };
-  }
-  if (!UUID_PATTERN.test(input.targetId) || !UUID_PATTERN.test(input.agentId)) {
-    return { ok: false, status: 400, error: "invalid_target_id" };
-  }
-  const computer = await loadComputer(input.ownerId, input.targetId);
-  if (!computer || computer.revoked_at || !computer.bridge_key_encrypted) {
-    return { ok: false, status: 404, error: "computer_not_found" };
   }
   try {
     const ticket = mintBridgeTicket(decryptSecret(computer.bridge_key_encrypted), {

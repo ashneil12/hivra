@@ -11,9 +11,12 @@ export function shQuote(value: string): string {
 
 export function profileHome(profileName?: string | null): string {
   const normalized = normalizeWebUIProfileName(profileName);
-  return normalized === "default"
-    ? WEBUI_HERMES_HOME
-    : `${WEBUI_HERMES_HOME}/profiles/${normalized.replace(/[^a-zA-Z0-9_.-]/g, "_")}`;
+  if (normalized === "default") return WEBUI_HERMES_HOME;
+  const safe = normalized.replace(/[^a-zA-Z0-9_.-]/g, "_");
+  if (!safe || safe === "." || safe === ".." || safe.includes("..")) {
+    throw new Error("Invalid WebUI profile name");
+  }
+  return `${WEBUI_HERMES_HOME}/profiles/${safe}`;
 }
 
 function b64(value: string): string {

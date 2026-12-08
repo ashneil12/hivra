@@ -889,7 +889,7 @@ export async function handleBrainMcpRequest(
           limit,
         });
         let episodes: BrainEpisodeNode[] = [];
-        if (context.adapter.getEpisodeView) {
+        if (context.adapter.getEpisodeView && resolved.sources.includes(`agent/${context.principalId}`)) {
           try {
             episodes = await context.adapter.getEpisodeView({
               orgId: context.orgId,

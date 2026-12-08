@@ -113,17 +113,13 @@ function readCacheTokens(record: Record<string, unknown>) {
 }
 
 function readUsageTokens(usage: unknown) {
-  if (!usage || typeof usage !== "object") {
-    throw new MissingVeniceUsageError();
-  }
+  if (!usage || typeof usage !== "object") throw new MissingVeniceUsageError();
   const record = usage as Record<string, unknown>;
   const { cacheReadTokens, cacheWriteTokens } = readCacheTokens(record);
-  return {
-    promptTokens: record.prompt_tokens,
-    completionTokens: record.completion_tokens,
-    cacheReadTokens,
-    cacheWriteTokens,
-  };
+  const rawPrompt = readNumericField(record, "prompt_tokens");
+  const boundedCacheRead = rawPrompt !== null ? Math.min(rawPrompt, cacheReadTokens) : cacheReadTokens;
+  const promptTokens = rawPrompt !== null ? Math.max(0, rawPrompt - boundedCacheRead) : record.prompt_tokens;
+  return { promptTokens, completionTokens: record.completion_tokens, cacheReadTokens: boundedCacheRead, cacheWriteTokens, totalInputTokens: rawPrompt ?? undefined };
 }
 
 export async function reserveManagedVeniceChatRequest(
@@ -618,9 +614,9 @@ export async function captureManagedVeniceChatUsage(
     wallet_type: params.walletType,
     endpoint: params.endpoint ?? "/api/v1/chat/completions",
     model: params.model,
-    prompt_tokens: responsesTokens?.totalInputTokens ?? actual.promptTokens,
+    prompt_tokens: responsesTokens?.totalInputTokens ?? tokens.totalInputTokens ?? actual.promptTokens,
     completion_tokens: actual.completionTokens,
-    total_tokens: (responsesTokens?.totalInputTokens ?? actual.promptTokens) + actual.completionTokens,
+    total_tokens: (responsesTokens?.totalInputTokens ?? tokens.totalInputTokens ?? actual.promptTokens) + actual.completionTokens,
     actual_cost_micro_usd: actualCostMicroUsd,
     charged_micro_usd: chargedMicroUsd,
     discount_micro_usd: 0,

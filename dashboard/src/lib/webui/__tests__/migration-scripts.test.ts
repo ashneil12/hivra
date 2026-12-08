@@ -6,6 +6,7 @@ import path from "path";
 import {
   buildProfileRuntimeValidationScript,
   buildProfileSeedScript,
+  profileHome,
   shQuote,
 } from "@/lib/webui/migration-scripts";
 
@@ -76,5 +77,13 @@ describe("WebUI migration host scripts", () => {
     expect(execFileSync("bash", ["-c", `printf '%s' ${shQuote("a'b $(x)")}`], { encoding: "utf8" })).toBe(
       "a'b $(x)"
     );
+  });
+});
+
+describe("Wave 12: profileHome path traversal guard", () => {
+  it("rejects . and .. traversal profile names", () => {
+    expect(() => profileHome("..")).toThrow(/Invalid WebUI profile name/);
+    expect(() => profileHome(".")).toThrow(/Invalid WebUI profile name/);
+    expect(() => profileHome("a..b")).toThrow(/Invalid WebUI profile name/);
   });
 });

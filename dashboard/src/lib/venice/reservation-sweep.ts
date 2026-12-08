@@ -67,6 +67,8 @@ export const SWEEP_CAPTURE_REASONS = [
   CHAT_STREAM_CANCELLED_RECONCILIATION_REASON,
   // A media 2xx whose capture failed (media-spend-gate.ts).
   MEDIA_CAPTURE_FAILED_RECONCILIATION_REASON,
+  // Lite agent managed wallet capture failed after Venice 200 OK.
+  "lite_managed_capture_failed",
 ] as const;
 
 // Items the sweep releases once STALE_RECONCILIATION_AGE_HOURS old: Venice
@@ -290,7 +292,10 @@ function captureAmount(
       readMicroUsd(holdMeta.captureOnSuccessListMicroUsd) ?? readMicroUsd(itemMeta.listCostMicroUsd) ?? catalog;
     return { costMicroUsd: catalog, listMicroUsd: list, basis: "catalog_price" };
   }
-  const usageCost = readMicroUsd(itemMeta.usageCostMicroUsd);
+  const usageCost =
+    readMicroUsd(itemMeta.usageCostMicroUsd) ??
+    readMicroUsd(itemMeta.chargedMicroUsd) ??
+    readMicroUsd(itemMeta.captureAmount);
   if (usageCost !== null) {
     // Venice's reported usage is tokens only. The options a hold was made for
     // (web search, scraping, X search) were billed on top: their published-rate
@@ -524,26 +529,24 @@ export async function sweepStaleManagedVeniceReservations(
       budget
     )
   );
-  take(
-    await loadItems(
-      db,
-      (chain) =>
-        RESPONSES_UNKNOWN_OUTCOME_CAUSES.reduce(
-          (next, cause) => next.neq("metadata->>cause", cause),
-          chain.eq("reason", RESPONSES_RECONCILIATION_REASON)
-        ),
-      staleCutoff,
-      budget
-    )
+  // Load Responses items without SQL neq("metadata->>cause", ...) because
+  // PostgreSQL 3VL drops rows where metadata->>'cause' IS NULL. Filter the
+  // unknown-outcome bucket in JS against unknownOutcomeCutoff instead.
+  const responsesItems = await loadItems(
+    db,
+    (chain) => chain.eq("reason", RESPONSES_RECONCILIATION_REASON),
+    staleCutoff,
+    budget * 2
   );
+  const unknownOutcomeCutoffMs = Date.parse(unknownOutcomeCutoff);
   take(
-    await loadItems(
-      db,
-      (chain) =>
-        chain.eq("reason", RESPONSES_RECONCILIATION_REASON).in("metadata->>cause", RESPONSES_UNKNOWN_OUTCOME_CAUSES),
-      unknownOutcomeCutoff,
-      budget
-    )
+    responsesItems.filter((item) => {
+      const cause = typeof item.metadata?.cause === "string" ? item.metadata.cause : null;
+      if (!cause || !RESPONSES_UNKNOWN_OUTCOME_CAUSES.includes(cause as (typeof RESPONSES_UNKNOWN_OUTCOME_CAUSES)[number])) {
+        return true;
+      }
+      return unknownOutcomeIsDue(item, unknownOutcomeCutoffMs);
+    })
   );
 
   const summary: ReservationSweepSummary = {

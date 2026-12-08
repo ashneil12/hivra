@@ -565,6 +565,7 @@ export async function startLiteCodexDeviceAuth(
       signal: AbortSignal.timeout(AUTH_TIMEOUT_MS),
     });
     if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
       return { ok: false, status: 502, error: "chatgpt_device_start_failed" };
     }
     const data = (await res.json().catch(() => null)) as {
@@ -645,9 +646,11 @@ export async function pollLiteCodexDeviceAuth(
       signal: AbortSignal.timeout(AUTH_TIMEOUT_MS),
     });
     if (pollRes.status === 403 || pollRes.status === 404) {
+      await pollRes.body?.cancel().catch(() => {});
       return { ok: true, status: "pending" };
     }
     if (!pollRes.ok) {
+      await pollRes.body?.cancel().catch(() => {});
       return { ok: false, status: 502, error: "chatgpt_device_poll_failed" };
     }
 
@@ -680,6 +683,7 @@ export async function pollLiteCodexDeviceAuth(
       signal: AbortSignal.timeout(AUTH_TIMEOUT_MS),
     });
     if (!tokenRes.ok) {
+      await tokenRes.body?.cancel().catch(() => {});
       return { ok: false, status: 502, error: "chatgpt_token_exchange_failed" };
     }
 

@@ -225,6 +225,7 @@ export async function syncComposioToInstance(params: {
   const api = await agentWebApi(instanceId, userId);
   const configRes = await api.get("/api/config");
   if (!configRes.ok) {
+    await configRes.body?.cancel().catch(() => {});
     throw new Error(
       `Agent config read returned ${configRes.status} for instance ${instanceId}; skipping composio sync to avoid clobbering config`,
     );

@@ -30,6 +30,67 @@ const REDOS_GUARDS: ReadonlyArray<{ pattern: RegExp; message: string }> = [
   { pattern: /(?:\.\*){2,}|(?:\.\+){2,}|\.\*[^\n]{0,4}\.\*/, message: "Chained greedy wildcards are not allowed." },
 ];
 
+function detectStructuralRedos(pattern: string): string | null {
+  // Walk pattern in O(n) to catch multi-level nested quantified groups (((a+)))+,
+  // adjacent repeated quantifiers (a+a+a+), and chained wildcard char-classes ([\s\S]*[\s\S]*).
+  if (/(?:\[[^\]]+\][+*?]|\[[^\]]+\]\{\d+,\d*\})(?:[^|()]{0,4}(?:\[[^\]]+\][+*?]|\[[^\]]+\]\{\d+,\d*\})){1,}/.test(pattern)) {
+    return "Chained quantified character classes are not allowed.";
+  }
+  const stack: Array<{ hasQuantifier: boolean; hasAlternation: boolean }> = [];
+  let inClass = false;
+  let consecutiveQuantifiedAtoms = 0;
+  for (let i = 0; i < pattern.length; i += 1) {
+    const ch = pattern[i];
+    if (ch === "\\") {
+      i += 1;
+      continue;
+    }
+    if (ch === "[" && !inClass) {
+      inClass = true;
+      continue;
+    }
+    if (ch === "]" && inClass) {
+      inClass = false;
+      continue;
+    }
+    if (inClass) continue;
+    if (ch === "(") {
+      stack.push({ hasQuantifier: false, hasAlternation: false });
+      consecutiveQuantifiedAtoms = 0;
+      continue;
+    }
+    if (ch === "|") {
+      if (stack.length > 0) stack[stack.length - 1].hasAlternation = true;
+      consecutiveQuantifiedAtoms = 0;
+      continue;
+    }
+    if (ch === ")") {
+      const closed = stack.pop();
+      const next = pattern[i + 1];
+      const isQuantified = next === "+" || next === "*" || next === "?" || next === "{";
+      if (closed && isQuantified && (closed.hasQuantifier || closed.hasAlternation)) {
+        return "Nested quantifiers or quantified alternations are not allowed.";
+      }
+      if (closed && stack.length > 0 && (closed.hasQuantifier || isQuantified)) {
+        stack[stack.length - 1].hasQuantifier = true;
+      }
+      continue;
+    }
+    if (ch === "+" || ch === "*" || (ch === "{" && /^\{\d+,/.test(pattern.slice(i)))) {
+      if (stack.length > 0) stack[stack.length - 1].hasQuantifier = true;
+      consecutiveQuantifiedAtoms += 1;
+      if (consecutiveQuantifiedAtoms >= 3) {
+        return "Repeated adjacent quantifiers are not allowed.";
+      }
+      continue;
+    }
+    if (ch === "^" || ch === "$" || ch === " ") {
+      consecutiveQuantifiedAtoms = 0;
+    }
+  }
+  return null;
+}
+
 export function validateSkipPattern(pattern: string): string | null {
   const trimmed = pattern.trim();
   if (!trimmed) return "Pattern cannot be empty.";
@@ -39,6 +100,8 @@ export function validateSkipPattern(pattern: string): string | null {
   for (const guard of REDOS_GUARDS) {
     if (guard.pattern.test(trimmed)) return guard.message;
   }
+  const structuralError = detectStructuralRedos(trimmed);
+  if (structuralError) return structuralError;
   try {
     new RegExp(trimmed);
   } catch {
@@ -131,35 +194,62 @@ export function shouldSkipLogLine(
 }
 
 const IPV4_LOG_PATTERN = /\b(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\b/g;
-// Candidate IPv6 tokens (including :: compressed forms), validated strictly via net.isIP === 6 so timestamps like 12:34:56 are never masked.
-const IPV6_CANDIDATE_PATTERN = /(?<![0-9a-fA-F:])[0-9a-fA-F:]{2,39}(?![0-9a-fA-F:])/g;
+// Match IPv4-mapped IPv6 before bare IPv4 so ::ffff:192.168.1.42 is masked once as a single IP.
+const IPV4_MAPPED_V6_PATTERN = /::ffff:(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\b/gi;
+// Candidate IPv6 tokens (including colon-prefixed log labels like client:2001:db8::1),
+// validated strictly via net.isIP === 6 so timestamps like 12:34:56 are never masked.
+const IPV6_CANDIDATE_PATTERN = /(?<![0-9a-fA-F])[0-9a-fA-F:]{2,39}(?![0-9a-fA-F])/g;
+
+function defaultLogMaskSalt(): string {
+  const configured = (process.env.HIVRA_LOG_MASK_SALT || process.env.ENCRYPTION_KEY || "").trim();
+  return configured.length >= 16 ? configured : "hivra-log-mask";
+}
 
 function hashIp(ip: string, salt: string): string {
   const digest = createHmac("sha256", salt).update(ip, "utf8").digest("hex").slice(0, 10);
   return `ip_${digest}`;
 }
 
-export function maskLogIpAddresses(line: string, mode: LogIpMaskMode, salt = "hivra-log-mask"): string {
+export function maskLogIpAddresses(line: string, mode: LogIpMaskMode, salt?: string): string {
   if (mode === "off") return line;
+  const effectiveSalt = salt ?? defaultLogMaskSalt();
   const hasDot = line.includes(".");
   const hasColon = line.includes(":");
   if (!hasDot && !hasColon) return line;
 
   let out = line;
+  if (hasDot && hasColon) {
+    out = out.replace(IPV4_MAPPED_V6_PATTERN, (match) => {
+      if (mode === "hash") return hashIp(match.toLowerCase(), effectiveSalt);
+      return "::";
+    });
+  }
   if (hasDot) {
     out = out.replace(IPV4_LOG_PATTERN, (match) => {
-      if (mode === "hash") return hashIp(match, salt);
+      if (mode === "hash") return hashIp(match, effectiveSalt);
       const parts = match.split(".");
       return `${parts[0]}.${parts[1]}.0.0`;
     });
   }
   if (hasColon) {
     out = out.replace(IPV6_CANDIDATE_PATTERN, (match) => {
-      if (!match.includes(":") || net.isIP(match) !== 6) return match;
-      if (mode === "hash") return hashIp(match.toLowerCase(), salt);
-      const parts = match.split(":");
-      if (match.startsWith("::")) return "::";
-      return `${parts.slice(0, 2).join(":")}::`;
+      // Handle label-prefixed tokens like ":2001:db8::1" or "2001:db8::1:"
+      let prefix = "";
+      let suffix = "";
+      let core = match;
+      if (core.startsWith(":") && !core.startsWith("::") && net.isIP(core) !== 6 && net.isIP(core.slice(1)) === 6) {
+        prefix = ":";
+        core = core.slice(1);
+      }
+      if (core.endsWith(":") && !core.endsWith("::") && net.isIP(core) !== 6 && net.isIP(core.slice(0, -1)) === 6) {
+        suffix = ":";
+        core = core.slice(0, -1);
+      }
+      if (!core.includes(":") || net.isIP(core) !== 6) return match;
+      if (mode === "hash") return `${prefix}${hashIp(core.toLowerCase(), effectiveSalt)}${suffix}`;
+      const parts = core.split(":");
+      const masked = core.startsWith("::") ? "::" : `${parts.slice(0, 2).join(":")}::`;
+      return `${prefix}${masked}${suffix}`;
     });
   }
   return out;

@@ -1,4 +1,5 @@
 import { log } from "@/lib/logger";
+import { reservedAddressReason } from "@/lib/url-safety";
 
 const LOG_SOURCE = "abuse-proxycheck";
 const PROXYCHECK_BASE = "https://proxycheck.io/v2";
@@ -109,7 +110,14 @@ export async function lookupIp(ip: string): Promise<NetworkSignals | null> {
     }
   }
 
-  const ipBlock = body[ip] as ProxycheckIpBlock | undefined;
+  const normalizedIp = ip.trim().toLowerCase();
+  const ipBlock = (
+    body[ip] ??
+    body[normalizedIp] ??
+    Object.entries(body).find(
+      ([k, v]) => k !== "status" && k !== "message" && k !== "node" && k !== "query time" && v && typeof v === "object" && !Array.isArray(v)
+    )?.[1]
+  ) as ProxycheckIpBlock | undefined;
   if (!ipBlock || typeof ipBlock !== "object") {
     return null;
   }
@@ -144,16 +152,7 @@ export async function lookupIp(ip: string): Promise<NetworkSignals | null> {
 
 function isLoopbackOrPrivate(ip: string): boolean {
   if (!ip) return true;
-  if (ip === "127.0.0.1" || ip === "::1" || ip === "0.0.0.0") return true;
-  // RFC 1918 ranges — skip checking, never going to be VPN/Tor
-  if (ip.startsWith("10.")) return true;
-  if (ip.startsWith("192.168.")) return true;
-  if (/^172\.(1[6-9]|2\d|3[01])\./.test(ip)) return true;
-  // IPv6 link-local + unique-local
-  if (ip.startsWith("fe80:") || ip.startsWith("fc") || ip.startsWith("fd")) {
-    return true;
-  }
-  return false;
+  return reservedAddressReason(ip) !== null;
 }
 
 // ── proxycheck.io response shape (subset we care about) ──────────────────────

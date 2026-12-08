@@ -36,6 +36,11 @@ describe("abuse repository fail-closed and collision invariants", () => {
 
   it("returns { collision: true } when markCardOnFile hits unique constraint 23505", async () => {
     mockFromImpl.mockReturnValue({
+      select: () => ({
+        eq: () => ({
+          maybeSingle: async () => ({ data: null, error: null }),
+        }),
+      }),
       upsert: async () => ({ error: { code: "23505", message: "duplicate key value" } }),
     });
 
@@ -47,5 +52,32 @@ describe("abuse repository fail-closed and collision invariants", () => {
       cardFunding: "credit",
     });
     expect(result).toEqual({ collision: true });
+  });
+});
+
+describe("Wave 12: hard-blocked rows cannot be overwritten by attachSetupIntent or markCardOnFile", () => {
+  it("preserves decision=block when attachSetupIntent or markCardOnFile is called", async () => {
+    const { attachSetupIntent } = require("../repository");
+    const updateSpy = jest.fn();
+    const upsertSpy = jest.fn();
+    mockFromImpl.mockReturnValue({
+      select: () => ({
+        eq: () => ({
+          maybeSingle: async () => ({ data: { decision: "block" }, error: null }),
+        }),
+      }),
+      update: updateSpy,
+      upsert: upsertSpy,
+    });
+    await attachSetupIntent({ userId: "user_blocked", setupIntentId: "seti_1" });
+    await markCardOnFile({
+      userId: "user_blocked",
+      setupIntentId: "seti_1",
+      paymentMethodId: "pm_1",
+      cardFingerprint: "fp_1",
+      cardFunding: "credit",
+    });
+    expect(updateSpy).not.toHaveBeenCalled();
+    expect(upsertSpy).not.toHaveBeenCalled();
   });
 });

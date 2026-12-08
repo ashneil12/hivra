@@ -29,7 +29,10 @@ import {
 } from "@/lib/billing/managed-venice-spend-caps";
 import { log } from "@/lib/logger";
 import { supabaseAdmin } from "@/lib/supabase";
-import { markManagedVeniceReconciliationRequired } from "@/lib/venice/proxy-settlement";
+import {
+  CHAT_RELEASE_FAILED_RECONCILIATION_REASON,
+  markManagedVeniceReconciliationRequired,
+} from "@/lib/venice/proxy-settlement";
 import { resolveManagedVeniceUpstreamKey } from "@/lib/venice/upstream-keys";
 
 export interface LiteStarterAllowanceSnapshot {
@@ -508,7 +511,21 @@ export async function executeWithManagedWallet<T>(params: {
     try {
       upstream = await plan.runUpstream();
     } catch (error) {
-      await deps.releaseReservation({ userId, referenceId: holdReferenceId }).catch(() => {});
+      try {
+        await deps.releaseReservation({ userId, referenceId: holdReferenceId });
+      } catch (releaseErr) {
+        log.error("Lite managed wallet release failed after upstream throw; filing reconciliation", releaseErr, {
+          source: logSource,
+          userId,
+          referenceId: holdReferenceId,
+        });
+        await deps.fileReconciliation({
+          userId,
+          referenceId: holdReferenceId,
+          reason: CHAT_RELEASE_FAILED_RECONCILIATION_REASON,
+          metadata: { endpoint, cause: "upstream_threw" },
+        }).catch(() => {});
+      }
       log.warn("Lite managed wallet upstream threw; released reservation", {
         source: logSource,
         userId,
@@ -519,7 +536,22 @@ export async function executeWithManagedWallet<T>(params: {
     }
 
     if (!upstream.ok) {
-      await deps.releaseReservation({ userId, referenceId: holdReferenceId }).catch(() => {});
+      try {
+        await deps.releaseReservation({ userId, referenceId: holdReferenceId });
+      } catch (releaseErr) {
+        log.error("Lite managed wallet release failed after upstream error; filing reconciliation", releaseErr, {
+          source: logSource,
+          userId,
+          referenceId: holdReferenceId,
+          upstreamStatus: upstream.upstreamStatus,
+        });
+        await deps.fileReconciliation({
+          userId,
+          referenceId: holdReferenceId,
+          reason: CHAT_RELEASE_FAILED_RECONCILIATION_REASON,
+          metadata: { endpoint, upstreamStatus: upstream.upstreamStatus ?? null },
+        }).catch(() => {});
+      }
       log.warn("Lite managed wallet upstream returned error; released reservation", {
         source: logSource,
         userId,
@@ -533,12 +565,15 @@ export async function executeWithManagedWallet<T>(params: {
     const captureAmount = Math.min(chargedMicroUsd, plan.reservedMicroUsd);
     const overage = Math.max(0, chargedMicroUsd - captureAmount);
 
+    let captureOk = false;
+    let overagePaid = 0;
     try {
       await deps.captureReservation({
         userId,
         referenceId: holdReferenceId,
         captureMicroUsd: captureAmount,
       });
+      captureOk = true;
     } catch (error) {
       log.error("Lite managed wallet capture failed after Venice 200 OK", error, {
         source: logSource,
@@ -550,11 +585,17 @@ export async function executeWithManagedWallet<T>(params: {
         userId,
         referenceId: holdReferenceId,
         reason: "lite_managed_capture_failed",
-        metadata: { endpoint, model: upstream.modelUsed, captureAmount, chargedMicroUsd },
+        metadata: {
+          endpoint,
+          model: upstream.modelUsed,
+          captureAmount,
+          chargedMicroUsd,
+          usageCostMicroUsd: chargedMicroUsd,
+        },
       });
     }
 
-    if (overage > 0) {
+    if (captureOk && overage > 0) {
       try {
         await deps.debitWallet({
           userId,
@@ -562,6 +603,7 @@ export async function executeWithManagedWallet<T>(params: {
           amountMicroUsd: overage,
           referenceId: `${holdReferenceId}:overage`,
         });
+        overagePaid = overage;
       } catch (error) {
         log.warn("Lite managed wallet overage debit failed; filing reconciliation", {
           source: logSource,
@@ -579,6 +621,8 @@ export async function executeWithManagedWallet<T>(params: {
       }
     }
 
+    const settledMicroUsd = captureOk ? captureAmount + overagePaid : 0;
+
     await deps
       .recordWalletUsage({
         userId,
@@ -591,7 +635,7 @@ export async function executeWithManagedWallet<T>(params: {
         completionTokens: upstream.completionTokens ?? null,
         estimatedCostMicroUsd: plan.estimatedCostMicroUsd,
         actualCostMicroUsd: upstream.actualCostMicroUsd,
-        chargedMicroUsd,
+        chargedMicroUsd: settledMicroUsd,
         upstreamStatus: 200,
         metadata: {
           ...plan.reservationMetadata,

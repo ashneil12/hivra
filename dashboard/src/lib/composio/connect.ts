@@ -99,6 +99,7 @@ export async function validateComposioKey(apiKey: string): Promise<ComposioKeyCh
       if (/"tools"\s*:/.test(text) || /COMPOSIO_/.test(text)) return { ok: true };
       return rejected;
     }
+    await res.body?.cancel().catch(() => {});
     if (res.status === 401 || res.status === 403) return rejected;
     return { ok: false, reason: "error", message: "Couldn't reach Composio to verify that key. Try again." };
   } catch {

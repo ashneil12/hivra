@@ -3,11 +3,11 @@
 const JSON_SECRET_WORDS =
   "access_token|accessToken|refresh_token|refreshToken|id_token|idToken|client_secret|clientSecret|api_key|api-key|apiKey|auth_key|authKey|session_token|sessionToken|authorization_code|authorizationCode|partner_key|partnerKey|x_partner_key|xPartnerKey|password|secret|token|_key";
 const JSON_SECRET_PATTERN = new RegExp(
-  `("(?=[A-Za-z0-9_-])|(?<![A-Za-z0-9_-]))([A-Za-z0-9_-]*(?:${JSON_SECRET_WORDS}))("?\\s*:\\s*")([^"]+)(")`,
+  `("(?=[A-Za-z0-9_-])|(?<![A-Za-z0-9_-]))([A-Za-z0-9_-]*(?:${JSON_SECRET_WORDS}))("?\\s*:\\s*")((?:\\\\.|[^"\\\\])+)(")`,
   "gi",
 );
 const JSON_SINGLE_QUOTE_SECRET_PATTERN = new RegExp(
-  `("(?=[A-Za-z0-9_-])|(?<![A-Za-z0-9_-]))([A-Za-z0-9_-]*(?:${JSON_SECRET_WORDS}))("?\\s*:\\s*')([^']+)(')`,
+  `("(?=[A-Za-z0-9_-])|(?<![A-Za-z0-9_-]))([A-Za-z0-9_-]*(?:${JSON_SECRET_WORDS}))("?\\s*:\\s*')((?:\\\\.|[^'\\\\])+)(')`,
   "gi",
 );
 // Secret words that make a `NAME=value` assignment a secret. A name counts when
@@ -51,7 +51,7 @@ const SCHEMA_KEY_NAME_PATTERN =
   /(?:^|_)(?:primary|foreign|sort|partition|unique|natural|surrogate|composite)_key$/i;
 const QUERY_PARAM_SECRET_PATTERN =
   /([?&](?:key|api_key|access_token|refresh_token|client_secret|session_token|authorization_code|token)=)([^&#\s]+)/gi;
-const BEARER_SECRET_PATTERN = /(\bBearer\s+)([A-Za-z0-9._-]+)/gi;
+const BEARER_SECRET_PATTERN = /(\bBearer\s+)([^\s"',;]+)/gi;
 const BASIC_AUTH_SECRET_PATTERN = /(\bAuthorization\s*:\s*Basic\s+)([^\s"',;]+)/gi;
 const URL_USERINFO_SECRET_PATTERN = /([a-z][a-z0-9+.-]{1,15}:\/\/[^/\s:@"'`]+:)([^/\s"'`]+)(@(?:\[[0-9a-fA-F:]+\]|[A-Za-z0-9._-]+)(?::\d+)?)/gi;
 // A hex value of 64 or more characters straight after a token-like word (`token: <hex>`,
@@ -138,7 +138,7 @@ const SECRET_TOKEN_SHAPE_GLOBAL_PATTERNS = SECRET_TOKEN_SHAPES.map(
 );
 
 const GENERIC_SECRET_LIKE_PATTERN =
-  /\b(sk-(?:live|test|proj)-[A-Za-z0-9_-]+|(?:[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*-secret(?:-[A-Za-z0-9]+)*|secret(?:-[A-Za-z0-9]+)+))\b/gi;
+  /(?<![A-Za-z0-9-])(sk-(?:live|test|proj)-[A-Za-z0-9_-]+|(?:[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*-secret(?:-[A-Za-z0-9]+)*|secret(?:-[A-Za-z0-9]+)+))(?![A-Za-z0-9-])/gi;
 
 export function redactSensitiveCommandOutput(raw: string, maxLength = 300): string {
   const isExemptKeyName = (name: string) =>

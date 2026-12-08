@@ -279,7 +279,7 @@ export const VENICE_MULTIMODAL_PRICES: readonly VeniceMultimodalPrice[] = [
 type CatalogKey = string;
 
 function exactKey(endpoint: string, model: string): CatalogKey {
-  return `${endpoint} ${model}`;
+  return `${endpoint}\0${model}`;
 }
 
 const EXACT_PRICES = new Map<CatalogKey, VeniceMultimodalPrice>();

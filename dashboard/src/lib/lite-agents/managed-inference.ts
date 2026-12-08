@@ -141,12 +141,14 @@ function computeActualCostMicroUsd(
   const tokens = extractUsageTokens(usage);
   if (tokens.promptTokens !== null && tokens.completionTokens !== null) {
     try {
+      const boundedCacheRead = Math.min(tokens.promptTokens, tokens.cacheReadTokens);
+      const uncachedPromptTokens = Math.max(0, tokens.promptTokens - boundedCacheRead);
       const calc = calculateActualChatCost(
         {
           model,
-          promptTokens: tokens.promptTokens,
+          promptTokens: uncachedPromptTokens,
           completionTokens: tokens.completionTokens,
-          cacheReadTokens: tokens.cacheReadTokens,
+          cacheReadTokens: boundedCacheRead,
           cacheWriteTokens: tokens.cacheWriteTokens,
         },
         pricingMap,
