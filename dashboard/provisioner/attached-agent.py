@@ -897,9 +897,14 @@ def access(packet, helpers):
         # Refuse before Codex stops: the helper opens both ends without
         # following a link and names what it found.
         checked_state = run([HELPERS + "/attached-workspace", "state", installation], check=False)
-        source = os.lstat("/home/bux/Hivra")
-        if (checked_state.returncode != 0 or not stat.S_ISDIR(source.st_mode)
-                or source.st_uid != pwd.getpwnam("bux").pw_uid):
+        try:
+            source = os.lstat("/home/bux/Hivra")
+            bux_uid = pwd.getpwnam("bux").pw_uid
+        except (OSError, KeyError):
+            source = None
+            bux_uid = -1
+        if (checked_state.returncode != 0 or source is None or not stat.S_ISDIR(source.st_mode)
+                or source.st_uid != bux_uid):
             reason = "workspace_path_not_plain" if "workspace_path_not_plain" in checked_state.stderr or checked_state.returncode == 0 \
                 else "workspace_state_unavailable"
             return dict(receipt, state="refused", reason=reason)

@@ -1393,6 +1393,7 @@ async function uninstall(options) {
 async function runDatabaseRestore(sqlFile, projectId) {
   const docker = executableOnPath("docker");
   if (!docker) fail("Docker-compatible CLI not found.");
+  const preamble = await databaseRestorePreamble(sqlFile);
   const child = spawn(docker, databaseRestorePsqlArgs(projectId), {
     cwd: dashboardRoot,
     env: process.env,
@@ -1409,7 +1410,7 @@ async function runDatabaseRestore(sqlFile, projectId) {
     child.stdin.on("error", reject);
     child.stdin.on("finish", resolve);
   });
-  child.stdin.write(await databaseRestorePreamble(sqlFile));
+  child.stdin.write(preamble);
   input.pipe(child.stdin);
   const exitPromise = new Promise((resolve, reject) => {
     child.on("error", reject);

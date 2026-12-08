@@ -46,9 +46,10 @@ copy_if_exists "dashboard/src/lib/subscription.ts" "dashboard/src/lib/subscripti
 copy_if_exists "dashboard/src/lib/services/tier-specs.ts" "dashboard/src/lib/services/tier-specs.ts"
 
 # Guardrails: fail if accidental secret-looking files enter the rehearsal source.
-if find "$SRC_DIR" -type f \( -name '.env*' -o -name '*secret*' -o -name '*key*' -o -name '*.pem' -o -name '*.p12' \) | grep -q .; then
+secret_matches="$(find "$SRC_DIR" -type f \( -iname '.env*' -o -iname '*secret*' -o -iname '*credential*' -o -iname '*key*' -o -iname '*.pem' -o -iname '*.p12' \))"
+if [ -n "$secret_matches" ]; then
   echo "Refusing rehearsal: source contains secret-looking file names" >&2
-  find "$SRC_DIR" -type f \( -name '.env*' -o -name '*secret*' -o -name '*key*' -o -name '*.pem' -o -name '*.p12' \) >&2
+  printf '%s\n' "$secret_matches" >&2
   exit 2
 fi
 

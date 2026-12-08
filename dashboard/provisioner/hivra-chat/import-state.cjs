@@ -82,8 +82,29 @@ function validateMemberNames(raw) {
 /** Post-extraction sweep of the staging tree: drop anything that is not a
  *  regular file, directory or a symlink that stays inside the tree. GNU tar
  *  already refuses ../ and absolute members on extract; this is the second net. */
-function sanitizeExtracted(root) {
+function isSafeRelativeLinkTarget(target) {
+  if (!target || path.isAbsolute(target) || target.includes('\0')) return false;
+  let seenNonDotDot = false;
+  for (const seg of target.split('/')) {
+    if (seg === '..') {
+      if (seenNonDotDot) return false;
+    } else if (seg && seg !== '.') {
+      seenNonDotDot = true;
+    }
+  }
+  return true;
+}
+
+function sanitizeExtracted(root, spec) {
   let removed = 0;
+  const workPrefix = spec && spec.mode === 'home' ? spec.workPrefix : null;
+  const virtualDstPath = (p) => {
+    const rel = path.relative(root, p).split(path.sep).join('/');
+    if (workPrefix && (rel === workPrefix || rel.startsWith(workPrefix + '/'))) {
+      return rel.slice(workPrefix.length + 1);
+    }
+    return rel;
+  };
   const walk = (dir) => {
     for (const name of fs.readdirSync(dir)) {
       const p = path.join(dir, name);
@@ -93,7 +114,17 @@ function sanitizeExtracted(root) {
       if (st.isSymbolicLink()) {
         const target = fs.readlinkSync(p);
         const resolved = path.resolve(dir, target);
-        if (resolved === root || resolved.startsWith(root + path.sep)) continue;
+        const insideStage = resolved === root || resolved.startsWith(root + path.sep);
+        let safeInDest = insideStage && isSafeRelativeLinkTarget(target);
+        if (safeInDest && spec && spec.mode === 'home') {
+          const virtLink = virtualDstPath(p);
+          const virtBase = path.posix.dirname(virtLink);
+          const virtResolved = path.posix.normalize(virtBase === '.' ? target : path.posix.join(virtBase, target));
+          if (virtResolved === '..' || virtResolved.startsWith('../') || path.posix.isAbsolute(virtResolved) || isDeniedHome(virtResolved)) {
+            safeInDest = false;
+          }
+        }
+        if (safeInDest) continue;
       }
       fs.rmSync(p, { force: true });
       removed += 1;
@@ -121,7 +152,7 @@ function syncTree(src, dst, options) {
     if (st.isDirectory()) {
       const at = fs.lstatSync(d, { throwIfNoEntry: false });
       if (at && !at.isDirectory()) rmAny(d);
-      if (!at) { fs.mkdirSync(d, { mode: st.mode & 0o777 }); report.dirs += 1; }
+      if (!at || !at.isDirectory()) { fs.mkdirSync(d, { mode: st.mode & 0o777 }); report.dirs += 1; }
       for (const name of fs.readdirSync(s)) {
         copy(path.join(s, name), path.join(d, name), path.join(rel, name));
       }
@@ -203,7 +234,7 @@ async function runImport(input) {
       ['-xzf', archive, '-C', staging],
       execFileImpl,
     ).catch(() => { throw new Error('Could not unpack the bundle.'); });
-    const removed = sanitizeExtracted(staging);
+    const removed = sanitizeExtracted(staging, spec);
 
     phase('restoring', 'Writing the agent state');
     const restored = [];
@@ -234,7 +265,8 @@ async function runImport(input) {
           if (!fs.lstatSync(workDir).isDirectory()) continue;
           for (const inner of fs.readdirSync(workDir)) {
             if (isDeniedHome(inner)) { skipped.push(inner + ' (protected)'); continue; }
-            const r = syncTree(path.join(workDir, inner), path.join(spec.home, inner), { deny: isDeniedHome });
+            const innerDeny = (rel) => isDeniedHome(rel === inner ? inner : path.posix.join(inner, rel.split(path.sep).join('/')));
+            const r = syncTree(path.join(workDir, inner), path.join(spec.home, inner), { deny: innerDeny });
             files += r.files; skipped.push(...r.skipped);
             restored.push(inner);
           }
@@ -244,7 +276,8 @@ async function runImport(input) {
         // net below also guards it, in case an allowlisted name ever overlaps
         // a protected root (say, a seeded import-roots file gone wrong).
         if (!spec.roots.includes(name) || isDeniedHome(name)) { skipped.push(name + (isDeniedHome(name) ? ' (protected)' : ' (not agent state)')); continue; }
-        const r = syncTree(path.join(staging, name), path.join(spec.home, name), { deny: isDeniedHome });
+        const nameDeny = (rel) => isDeniedHome(rel === name ? name : path.posix.join(name, rel.split(path.sep).join('/')));
+        const r = syncTree(path.join(staging, name), path.join(spec.home, name), { deny: nameDeny });
         files += r.files; skipped.push(...r.skipped);
         restored.push(name);
       }

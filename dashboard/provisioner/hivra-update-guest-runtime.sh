@@ -24,12 +24,14 @@ umask 077
 
 VMID="${1:?usage: hivra-update-guest-runtime.sh VMID IP}"
 IP="${2:?usage: hivra-update-guest-runtime.sh VMID IP}"
+[[ "$VMID" =~ ^[0-9]+$ ]] && [ "$VMID" -ge 100 ] || { echo "invalid VMID" >&2; exit 1; }
+[[ "$IP" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || { echo "invalid guest IP" >&2; exit 1; }
 VM_KEY="${HIVRA_VM_SSH_KEY_PATH:-/etc/hivra/keys/vm-orchestrator}"
 CHAT_PORT="${HIVRA_CHAT_PORT:-8080}"
 PROVISIONER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ARCHIVE="$(mktemp "/tmp/hivra-runtime-${VMID}.XXXXXX.tar.gz")"
 GUEST_RESULT="$(mktemp "/tmp/hivra-runtime-result-${VMID}.XXXXXX")"
-REMOTE_ARCHIVE="/tmp/hivra-runtime-update-${VMID}.tar.gz"
+REMOTE_ARCHIVE=""
 SSH_IDENTITY_HELPER="${HIVRA_GUEST_SSH_IDENTITY_HELPER:-${PROVISIONER_DIR}/hivra-guest-ssh-known-hosts}"
 GUEST_SSH_IDENTITY_DIR=""
 cleanup() {
@@ -37,9 +39,6 @@ cleanup() {
   [ -z "$GUEST_SSH_IDENTITY_DIR" ] || rm -rf -- "$GUEST_SSH_IDENTITY_DIR"
 }
 trap cleanup EXIT
-
-[[ "$VMID" =~ ^[0-9]+$ ]] && [ "$VMID" -ge 100 ] || { echo "invalid VMID" >&2; exit 1; }
-[[ "$IP" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || { echo "invalid guest IP" >&2; exit 1; }
 
 # Agent-run reporter credential (docs/superpowers/specs/2026-09-22-agent-run-tracing-contract.md).
 # A runtime update re-issues it exactly like a start, through the same root-only
@@ -159,7 +158,11 @@ SSH_OPTIONS=(-i "$VM_KEY" -o BatchMode=yes -o IdentitiesOnly=yes \
   -o StrictHostKeyChecking=yes -o HostKeyAlgorithms=ssh-ed25519 -o UpdateHostKeys=no \
   -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$GUEST_SSH_IDENTITY_DIR/known_hosts" \
   -o HostKeyAlias="hivra-vmid-$VMID" -o ConnectTimeout=10)
-scp "${SSH_OPTIONS[@]}" "$ARCHIVE" "ubuntu@${IP}:${REMOTE_ARCHIVE}" >/dev/null
+REMOTE_ARCHIVE="$(ssh "${SSH_OPTIONS[@]}" "ubuntu@${IP}" \
+  'sudo bash -c '''umask 077; [ -d /var/lib/hivra ] || install -d -o root -g root -m 0711 /var/lib/hivra; install -d -o root -g root -m 0700 /var/lib/hivra/runtime-update; tmp="$(mktemp /var/lib/hivra/runtime-update/archive.XXXXXX.tar.gz)"; cat > "$tmp"; printf "%s\n" "$tmp"'''' \
+  <"$ARCHIVE")"
+[[ "$REMOTE_ARCHIVE" =~ ^/var/lib/hivra/runtime-update/archive\.[A-Za-z0-9]{6}\.tar\.gz$ ]] \
+  || { echo "guest runtime staging returned unexpected path" >&2; exit 1; }
 
 # Guest stdout goes to a private file, never to the caller: only the guest's
 # own commit line below can lead to the host receipt.

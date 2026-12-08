@@ -61,7 +61,7 @@ export async function withQuiescedStorage(docker, projectId, action) {
         let healthy = false;
         while (Date.now() < deadline) {
           const healthStatus = runDocker(docker, ["inspect", "--format", "{{if .State.Health}}{{.State.Health.Status}}{{else if .State.Running}}running{{end}}", target.id]).trim();
-          if (healthStatus === "healthy") { healthy = true; break; }
+          if (healthStatus === "healthy" || healthStatus === "running") { healthy = true; break; }
           await new Promise(resolve => setTimeout(resolve, 500));
         }
         if (!healthy) fail("Local storage did not become healthy after backup/restore; the snapshot operation is not complete.");

@@ -154,6 +154,7 @@ UNIT_FILE="$SYSTEMD_DIR/$UNIT"
 # Runs a command as the agent's user with a fixed, minimal environment.
 as_agent() {
   runuser -u "$AGENT_USER" -- env -i PATH="$AGENT_PATH" HOME="$AGENT_HOME" LANG=C.UTF-8 \
+    npm_config_prefix="$AGENT_HOME/.npm-global" \
     NEXT_TELEMETRY_DISABLED=1 npm_config_update_notifier=false "$@"
 }
 bounded() {
@@ -376,6 +377,9 @@ sys.exit(0 if any(isinstance(t, dict) and t.get("state") == "running" for t in t
       fi
       [ -d "$DATA/chats" ] || return 1
       python3 -I -c "$CHANGED_SINCE_PY" "$DATA/chats" '*' "$since"
+      ;;
+    *)
+      return 1
       ;;
   esac
 }
@@ -947,10 +951,10 @@ catalog_app_healthy() {
 run_catalog_stack() {
   local unit host_port health_path app_id
   unit="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("unit") or "hivra-catalog-app.service")' "$CATALOG_META")"
-  IFS=$'\t' read -r host_port health_path < <(python3 -I -c '
+  IFS=$'\x1f' read -r host_port health_path < <(python3 -I -c '
 import json, sys
 doc = json.load(open(sys.argv[1], encoding="utf-8"))
-print("\t".join([str(doc.get("hostPort") or ""), str(doc.get("healthPath") or "/")]))
+print("\x1f".join([str(doc.get("hostPort") or ""), str(doc.get("healthPath") or "/")]))
 ' "$CATALOG_META")
   UNIT_FILE="$SYSTEMD_DIR/$unit"
   [ -f "$UNIT_FILE" ] || { write_status failed not_installed; exit 1; }
@@ -979,10 +983,10 @@ for svc in doc.get("runtime", {}).get("services", []):
     if not pinned:
         raise SystemExit(f"no digest for {ref}")
     out[svc["name"]] = pinned
-print(json.dumps(out))
+print(json.dumps(out, sort_keys=True))
 ' "$CATALOG_META")" || { write_status failed download_failed; exit 1; }
 
-  old_digests_json="$(python3 -I -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1])).get("digests") or {}))' "$CATALOG_META")"
+  old_digests_json="$(python3 -I -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1])).get("digests") or {}, sort_keys=True))' "$CATALOG_META")"
   if [ "$digests_json" = "$old_digests_json" ]; then
     write_record "$FROM"
     write_status done
@@ -1002,10 +1006,12 @@ doc = json.load(open(path, encoding="utf-8"))
 doc["digests"] = json.loads(sys.argv[2])
 open(path + ".next", "w", encoding="utf-8").write(json.dumps(doc, indent=2) + "\n")
 ' "$CATALOG_META" "$digests_json" && mv -f -- "$CATALOG_META.next" "$CATALOG_META"
-  printf '%s' "$digests_json" | python3 -I -B /usr/local/sbin/hivra-catalog-app.py render-compose \
-    || { write_status failed install_failed; exit 1; }
-  systemctl start "$unit" || true
-  if catalog_app_healthy "$unit" "$host_port" "$health_path"; then
+  local render_ok=0
+  if printf '%s' "$digests_json" | python3 -I -B /usr/local/sbin/hivra-catalog-app.py render-compose; then
+    render_ok=1
+    systemctl start "$unit" || true
+  fi
+  if [ "$render_ok" = 1 ] && catalog_app_healthy "$unit" "$host_port" "$health_path"; then
     release_lock
     primary="$(python3 -I -c 'import json,sys; d=json.loads(sys.argv[1]); doc=json.load(open(sys.argv[2])); print(d.get(doc["runtime"]["web"]["service"], "").rsplit("@",1)[-1])' "$digests_json" "$CATALOG_META")"
     write_record "$primary"
@@ -1035,10 +1041,10 @@ open(path + ".next", "w", encoding="utf-8").write(json.dumps(doc, indent=2) + "\
 run_catalog_app() {
   local app_id kind image_repo image_tag host_port health_path unit image_digest old_image new_image new_digest
   [ -f "$CATALOG_META" ] || { write_status failed not_installed; exit 1; }
-  IFS=$'\t' read -r app_id kind image_repo image_tag host_port health_path unit image_digest < <(python3 -I -c '
+  IFS=$'\x1f' read -r app_id kind image_repo image_tag host_port health_path unit image_digest < <(python3 -I -c '
 import json, sys
 doc = json.load(open(sys.argv[1], encoding="utf-8"))
-print("\t".join([
+print("\x1f".join([
     str(doc.get("appId") or ""),
     str(doc.get("kind") or ""),
     str(doc.get("imageRepo") or ""),
@@ -1114,11 +1120,11 @@ except Exception: pass
   fi
   # cli-web: upgrade package via uv or npm, then restart web unit if configured.
   local method pkg bin_path new_version
-  IFS=$'\t' read -r method pkg bin_path < <(python3 -I -c '
+  IFS=$'\x1f' read -r method pkg bin_path < <(python3 -I -c '
 import json, sys
 doc = json.load(open(sys.argv[1], encoding="utf-8"))
 inst = doc.get("installer") or {}
-print("\t".join([str(inst.get("method") or ""), str(inst.get("packageName") or ""), str(doc.get("binPath") or "")]))
+print("\x1f".join([str(inst.get("method") or ""), str(inst.get("packageName") or ""), str(doc.get("binPath") or "")]))
 ' "$CATALOG_META")
   write_status waiting
   wait_until_idle

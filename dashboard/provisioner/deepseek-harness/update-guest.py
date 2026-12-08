@@ -138,9 +138,20 @@ def record_source(source):
         copy = pending / "source"
         shutil.copytree(source, copy, symlinks=True)
         os.chmod(copy, 0o700)
+        replaced = pending / "replaced"
+        moved_existing = False
         if os.path.lexists(RECORDED):
-            os.rename(RECORDED, pending / "replaced")
-        os.rename(copy, RECORDED)
+            os.rename(RECORDED, replaced)
+            moved_existing = True
+        try:
+            os.rename(copy, RECORDED)
+        except BaseException:
+            if moved_existing and os.path.lexists(replaced) and not os.path.lexists(RECORDED):
+                try:
+                    os.rename(replaced, RECORDED)
+                except OSError:
+                    pass
+            raise
     finally:
         shutil.rmtree(pending)
 
@@ -182,12 +193,13 @@ def update(source, installed, started=None, seconds=None):
 
     gateway, runtime, unit = new.GATEWAY, new.files.RUNTIME, new.owner.UNIT_FILE
     work = Path(tempfile.mkdtemp(prefix=".deepseek-update-", dir=gateway.parent))
+    unit_work = Path(tempfile.mkdtemp(prefix=".deepseek-unit-", dir=unit.parent)) if changed["unit"] else None
     swapped = {"gateway": False, "package": False, "unit": False}
     try:
         staged_gateway = stage_gateway(new, new_assets, work) if changed["gateway"] else None
         staged_runtime = stage_package(new, source, work) if changed["package"] else None
         if changed["unit"]:
-            new.files.exclusive_file(work / "unit", new_template)
+            new.files.exclusive_file(unit_work / "unit", new_template)
         # Only switch generations when the caller's bound still covers the
         # whole switch; until here the old generation never stopped.
         if seconds is not None and time.monotonic() - started + SWITCH_SECONDS > seconds:
@@ -204,9 +216,9 @@ def update(source, installed, started=None, seconds=None):
                 swapped["package"] = True
                 os.rename(staged_runtime, runtime)
             if changed["unit"]:
-                new.files.exclusive_file(work / "previous-unit", old_template)
+                new.files.exclusive_file(unit_work / "previous-unit", old_template)
                 swapped["unit"] = True
-                os.replace(work / "unit", unit)
+                os.replace(unit_work / "unit", unit)
             new.owner.service("daemon-reload")
             new.owner.definition()
             new.owner.service("start", new.owner.SERVICE, timeout=30)
@@ -214,7 +226,7 @@ def update(source, installed, started=None, seconds=None):
             new.verify_gateway(new_assets)
             package = new.files.verified_existing()
         except BaseException:
-            rollback(new, old, work, swapped, gateway, runtime, unit)
+            rollback(new, old, work, unit_work, swapped, gateway, runtime, unit)
             raise
 
         # Committed: the previous generation stays on disk once, for repair.
@@ -227,9 +239,11 @@ def update(source, installed, started=None, seconds=None):
     finally:
         if work is not None and os.path.lexists(work):
             shutil.rmtree(work)
+        if unit_work is not None and os.path.lexists(unit_work):
+            shutil.rmtree(unit_work)
 
 
-def rollback(new, old, work, swapped, gateway, runtime, unit):
+def rollback(new, old, work, unit_work, swapped, gateway, runtime, unit):
     """Put the previous generation back and start it. A rollback that cannot
     finish leaves the service stopped and says the computer needs repair."""
     stop_any(new)
@@ -241,8 +255,8 @@ def rollback(new, old, work, swapped, gateway, runtime, unit):
         if os.path.lexists(runtime):
             os.rename(runtime, work / "failed-runtime")
         os.rename(work / "previous-runtime", runtime)
-    if swapped["unit"]:
-        os.replace(work / "previous-unit", unit)
+    if swapped["unit"] and unit_work is not None:
+        os.replace(unit_work / "previous-unit", unit)
     old.owner.service("daemon-reload")
     old.owner.definition()
     old.owner.service("start", old.owner.SERVICE, timeout=30)

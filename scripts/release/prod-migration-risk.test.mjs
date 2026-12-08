@@ -43,3 +43,19 @@ test('auth.users is not the prod-only public.users table', () => {
 test('stripBodies hides dollar-quoted bodies', () => {
   assert.doesNotMatch(stripBodies('do $$ begin update t set a = 1; end $$;').text, /update/);
 });
+
+test('Wave 11: catches multi-line ALTER TABLE, mixed NOT VALID + validated constraints, and commented SECDEF revokes', () => {
+  const prod = { tables: [{ name: 'users' }], row_estimates: [{ name: 'users', rows: 100 }], functions: [] };
+  const multiLine = 'ALTER TABLE\n  public.users\n  DROP COLUMN legacy;';
+  const r1 = analyseMigration('m1', multiLine, prod);
+  assert.ok(r1.flags.some((f) => f.code === 'DESTRUCTIVE_ALTER'));
+
+  const mixed = 'ALTER TABLE public.users ADD CONSTRAINT c1 CHECK (x > 0) NOT VALID; ALTER TABLE public.users ADD CONSTRAINT c2 CHECK (y > 0);';
+  const r2 = analyseMigration('m2', mixed, prod);
+  assert.ok(r2.flags.some((f) => f.code === 'CONSTRAINT_ON_PROD_TABLE'));
+
+  const secdef = 'CREATE FUNCTION public.f1() RETURNS void LANGUAGE sql SECURITY DEFINER AS $fn1$ SELECT 1; $fn1$;\n-- revoke execute on function public.f1() from anon, authenticated;';
+  const r3 = analyseMigration('m3', secdef, prod);
+  assert.ok(r3.flags.some((f) => f.code === 'SECDEF_NO_REVOKE'));
+});
+

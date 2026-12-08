@@ -47,6 +47,7 @@ import hashlib
 import json
 import os
 import re
+import selectors
 import shutil
 import signal
 import subprocess
@@ -130,18 +131,55 @@ def log(message: str) -> None:
     print(f"hivra-claude-app: {message}", file=sys.stderr, flush=True)
 
 
-def run(argv, *, check=True, input_bytes=None, capture=True, timeout=120):
-    result = subprocess.run(
-        argv, input=input_bytes, stdout=subprocess.PIPE if capture else None,
-        stderr=subprocess.PIPE if capture else None, timeout=timeout, check=False,
-    )
+def _run_bounded_stdout(argv, *, limit: int, timeout: float):
+    process = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    deadline = time.monotonic() + timeout
+    chunks = []
+    total = 0
+    try:
+        assert process.stdout is not None
+        out_fd = process.stdout.fileno()
+        with selectors.DefaultSelector() as sel:
+            sel.register(out_fd, selectors.EVENT_READ)
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or not sel.select(timeout=remaining):
+                    process.kill()
+                    raise subprocess.TimeoutExpired(argv, timeout)
+                chunk = os.read(out_fd, min(65536, limit + 1 - total))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                total += len(chunk)
+                if total > limit:
+                    process.kill()
+                    break
+    finally:
+        if process.stdout is not None:
+            process.stdout.close()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+    return subprocess.CompletedProcess(argv, process.returncode, b"".join(chunks), b"")
+
+
+def run(argv, *, check=True, input_bytes=None, capture=True, timeout=120, max_stdout_bytes=None):
+    if max_stdout_bytes is not None and input_bytes is None and capture:
+        result = _run_bounded_stdout(argv, limit=max_stdout_bytes, timeout=timeout)
+    else:
+        result = subprocess.run(
+            argv, input=input_bytes, stdout=subprocess.PIPE if capture else None,
+            stderr=subprocess.PIPE if capture else None, timeout=timeout, check=False,
+        )
     if check and result.returncode != 0:
         raise RuntimeError(f"{argv[0]} failed ({result.returncode}): "
                            f"{(result.stderr or b'').decode('utf-8', 'replace')[:300]}")
     return result
 
 
-def in_container(argv, *, check=True, input_bytes=None, timeout=120, detach=False, env=None):
+def in_container(argv, *, check=True, input_bytes=None, timeout=120, detach=False, env=None, max_stdout_bytes=None):
     command = [DOCKER, "exec"]
     if detach:
         command.append("-d")
@@ -151,6 +189,8 @@ def in_container(argv, *, check=True, input_bytes=None, timeout=120, detach=Fals
     for key, value in (env or {}).items():
         command += ["-e", f"{key}={value}"]
     command += [CONTAINER] + list(argv)
+    if max_stdout_bytes is not None:
+        return run(command, check=check, input_bytes=input_bytes, timeout=timeout, max_stdout_bytes=max_stdout_bytes)
     return run(command, check=check, input_bytes=input_bytes, timeout=timeout)
 
 
@@ -175,19 +215,40 @@ def stream_to_file(argv, path: Path, limit: int, timeout=300):
     process = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     deadline = time.monotonic() + timeout
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "wb") as handle:
-        assert process.stdout is not None
-        while True:
-            chunk = process.stdout.read(STREAM_CHUNK)
-            if not chunk:
-                break
-            written += len(chunk)
-            if written > limit or time.monotonic() > deadline:
-                exceeded = True
-                process.kill()
-                break
-            handle.write(chunk)
-    process.wait()
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            assert process.stdout is not None
+            out_fd = process.stdout.fileno()
+            with selectors.DefaultSelector() as sel:
+                sel.register(out_fd, selectors.EVENT_READ)
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        exceeded = True
+                        process.kill()
+                        break
+                    events = sel.select(timeout=remaining)
+                    if not events:
+                        exceeded = True
+                        process.kill()
+                        break
+                    chunk = os.read(out_fd, STREAM_CHUNK)
+                    if not chunk:
+                        break
+                    written += len(chunk)
+                    if written > limit or time.monotonic() > deadline:
+                        exceeded = True
+                        process.kill()
+                        break
+                    handle.write(chunk)
+    finally:
+        if process.stdout is not None:
+            process.stdout.close()
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
     return process.returncode, written, exceeded
 
 
@@ -328,8 +389,9 @@ def unpack(pin: dict) -> None:
     # A running app keeps reading its own files, so an older version's folder is
     # removed only while no app is running.
     if not app_running():
-        in_container(["/bin/bash", "-c",
-                      f"ls {APP_ROOT} | grep -vx -e current -e '{version}' | while read old; do rm -rf {APP_ROOT}/$old; done"],
+        in_container(["/usr/bin/find", APP_ROOT, "-mindepth", "1", "-maxdepth", "1",
+                      "!", "-name", "current", "!", "-name", version,
+                      "-exec", "rm", "-rf", "--", "{}", "+"],
                      check=False)
 
 
@@ -685,12 +747,22 @@ def verb_clipboard_get() -> int:
     if refusal:
         print(json.dumps({"ok": False, "error": refusal}))
         return 3
-    result = in_container(["xclip", "-selection", "clipboard", "-out"], check=False, timeout=10)
-    # xclip exits non-zero when nothing owns the clipboard: that is an empty clipboard.
-    data = result.stdout if result.returncode == 0 else b""
-    if len(data) > CLIPBOARD_MAX_BYTES:
+    try:
+        result = in_container(
+            ["xclip", "-selection", "clipboard", "-out"],
+            check=False,
+            timeout=10,
+            max_stdout_bytes=CLIPBOARD_MAX_BYTES,
+        )
+    except subprocess.TimeoutExpired:
+        print(json.dumps({"ok": False, "error": "timeout"}))
+        return 5
+    # Check size cap even when killed early on overflow (returncode != 0).
+    if len(result.stdout or b"") > CLIPBOARD_MAX_BYTES:
         print(json.dumps({"ok": False, "error": "too_large"}))
         return 4
+    # xclip exits non-zero when nothing owns the clipboard: that is an empty clipboard.
+    data = result.stdout if result.returncode == 0 else b""
     print(json.dumps({"ok": True, "text": data.decode("utf-8", "replace")}))
     return 0
 

@@ -45,3 +45,24 @@ test("reservation and pause survive independent invocations", (t) => {
   assert.throws(() => reserve(state, { ...row, slug: "another" }), /EEXIST/);
   assert.deepEqual(JSON.parse(readFileSync(path.join(state, "active/candidate.json"), "utf8")), row);
 });
+
+test("Wave 11: active-lane detector blocks on non-curation PR adding JSON wave manifest id", () => {
+  const res = decide(
+    { slug: "newapp", sourceUrl: "https://github.com/org/newapp", commit: "a".repeat(40) },
+    { id: 999, full_name: "org/newapp", private: false, archived: false, license: { spdx_id: "MIT" } },
+    {
+      catalog: "",
+      branches: [],
+      licenses: ["MIT"],
+      prs: [
+        {
+          number: 77,
+          head: "feat/add-wave",
+          diff: "+++ b/dashboard/src/lib/hivra/catalog-manifests/manifests/waves/wave-13.json\n+  \"id\": \"otherapp\",\n",
+        },
+      ],
+    },
+  );
+  assert.equal(res.status, "blocked");
+});
+

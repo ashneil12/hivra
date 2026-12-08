@@ -135,6 +135,23 @@ async function registryGet(url, token, accept) {
   return { res, token };
 }
 
+export function parseImageTarget(ref) {
+  const atIdx = ref.indexOf("@");
+  if (atIdx > 0) {
+    const repoPart = ref.slice(0, atIdx);
+    const digest = ref.slice(atIdx + 1);
+    const lastSlash = repoPart.lastIndexOf("/");
+    const lastColon = repoPart.lastIndexOf(":");
+    const imageRepo = lastColon > lastSlash ? repoPart.slice(0, lastColon) : repoPart;
+    return { imageRepo, imageTag: digest };
+  }
+  const lastSlash = ref.lastIndexOf("/");
+  const lastColon = ref.lastIndexOf(":");
+  const imageRepo = lastColon > lastSlash ? ref.slice(0, lastColon) : ref;
+  const imageTag = lastColon > lastSlash ? ref.slice(lastColon + 1) : "latest";
+  return { imageRepo, imageTag };
+}
+
 export async function auditImageAmd64(imageRepo, imageTag) {
   const { registry, repository } = splitImageRef(imageRepo);
   const manifestUrl = `https://${registry}/v2/${repository}/manifests/${encodeURIComponent(imageTag)}`;
@@ -198,12 +215,8 @@ async function main() {
   for (const app of catalog) {
     if (app.runtimeKind !== "docker-web" && app.runtimeKind !== "docker-stack") continue;
     for (const ref of app.runtimeRefs ?? []) {
-      const withoutDigest = ref.split("@")[0];
-      const lastSlash = withoutDigest.lastIndexOf("/");
-      const lastColon = withoutDigest.lastIndexOf(":");
-      const imageRepo = lastColon > lastSlash ? withoutDigest.slice(0, lastColon) : withoutDigest;
-      const imageTag = lastColon > lastSlash ? withoutDigest.slice(lastColon + 1) : "latest";
-      targets.push({ slug: app.id, kind: app.runtimeKind, imageRepo, imageTag });
+      const parsed = parseImageTarget(ref);
+      targets.push({ slug: app.id, kind: app.runtimeKind, ...parsed });
     }
   }
 

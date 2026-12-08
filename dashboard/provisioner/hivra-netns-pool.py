@@ -210,8 +210,15 @@ class NetnsSlotPool:
 
     def _run_best_effort(self, argv: Sequence[str], stdin_text: Optional[str] = None) -> bool:
         try:
-            self.runner(argv, stdin_text, False)
-            return True
+            proc = self.runner(argv, stdin_text, False)
+            rc = getattr(proc, "returncode", 0)
+            if rc == 0:
+                return True
+            if argv and argv[0] == "conntrack" and rc == 1:
+                stderr = (getattr(proc, "stderr", "") or "").lower()
+                if "0 flow entries" in stderr:
+                    return True
+            return False
         except (FileNotFoundError, OSError, subprocess.SubprocessError):
             return False
 
@@ -256,20 +263,28 @@ class NetnsSlotPool:
         ok_dst = self._run_best_effort(["conntrack", "-D", "-d", slot.guest_ip])
         return ok_src and ok_dst
 
-    def _sanitize_recycled_slot(self, slot: SlotNetwork) -> bool:
+    def _sanitize_recycled_slot(self, slot: SlotNetwork) -> tuple[bool, bool]:
+        pids_cleared = True
         try:
-            proc = self.runner(["ip", "netns", "pids", slot.netns], None, False)
-            stdout = getattr(proc, "stdout", "") or ""
-            for token in stdout.split():
-                if token.isdigit():
+            for attempt in range(5):
+                proc = self.runner(["ip", "netns", "pids", slot.netns], None, False)
+                stdout = getattr(proc, "stdout", "") or ""
+                pids = [int(tok) for tok in stdout.split() if tok.isdigit()]
+                if not pids:
+                    pids_cleared = True
+                    break
+                pids_cleared = False
+                for pid in pids:
                     try:
-                        self.kill_fn(int(token), signal.SIGKILL)
+                        self.kill_fn(pid, signal.SIGKILL)
                     except OSError:
                         pass
+                if attempt < 4:
+                    time.sleep(0.02)
         except (FileNotFoundError, OSError, subprocess.SubprocessError):
-            pass
+            pids_cleared = False
         self._run_best_effort(["ip", "netns", "exec", slot.netns, "ip", "neigh", "flush", "all"])
-        return self._flush_conntrack(slot)
+        return self._flush_conntrack(slot), pids_cleared
 
     def _destroy_slot(self, slot: SlotNetwork) -> None:
         self._flush_conntrack(slot)
@@ -354,24 +369,30 @@ class NetnsSlotPool:
         def _op(state: dict) -> dict:
             key = str(sid)
             known = key in state["active"] or sid in state["free"]
-            if not destroy and not known:
+            destroyed = bool(destroy)
+            if not destroyed and not known:
                 raise ValueError(f"slot {sid} is not active or provisioned")
             meta = state["active"].pop(key, None)
             slot = compute_slot_network(sid)
             conntrack_flushed = False
-            if destroy:
+            if destroyed:
                 if sid in state["free"]:
                     state["free"].remove(sid)
                 self._destroy_slot(slot)
             else:
-                conntrack_flushed = self._sanitize_recycled_slot(slot)
-                if sid not in state["free"]:
+                conntrack_flushed, pids_cleared = self._sanitize_recycled_slot(slot)
+                if not pids_cleared:
+                    destroyed = True
+                    if sid in state["free"]:
+                        state["free"].remove(sid)
+                    self._destroy_slot(slot)
+                elif sid not in state["free"]:
                     state["free"].append(sid)
             return {
                 "ok": True,
                 "action": "release",
                 "slotId": sid,
-                "destroyed": destroy,
+                "destroyed": destroyed,
                 "conntrackFlushed": conntrack_flushed,
                 "previousOwnerId": meta.get("ownerId") if isinstance(meta, dict) else None,
                 "freeCount": len(state["free"]),

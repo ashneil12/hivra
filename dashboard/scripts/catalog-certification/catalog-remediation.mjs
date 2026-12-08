@@ -93,8 +93,9 @@ export function chooseRemediation({ certificationRows, remediationRows, openPrs 
   for (const row of latest.values()) {
     if (row.passed || !ACTIONABLE_FAILURES.has(row.failure?.category)) continue;
     const fingerprint = remediationFingerprint(row);
-    const branchPrefix = `catalog-fix/${row.profileId}`;
-    if ([...openBranches].some((branch) => branch === branchPrefix || branch.startsWith(`${branchPrefix}-`))) {
+    const escapedProfile = String(row.profileId).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const branchRe = new RegExp(`^catalog-fix/${escapedProfile}(?:-\\d{14})?$`);
+    if ([...openBranches].some((branch) => branchRe.test(branch))) {
       continue;
     }
     const failureMs = parseTime(row.finishedAt ?? row.startedAt);

@@ -329,3 +329,13 @@ dbTest('end to end on a throwaway Postgres: stub roles, schema, rows, chain, sto
     await engine.stop();
   }
 });
+
+test('Wave 11: renderRearmSql emits NOT NULL column guards', () => {
+  const sql = renderRearmSql({
+    constraints: [],
+    triggers: [],
+    notNullColumns: [{ name: 'owner_id' }],
+  });
+  assert.match(sql, /alter table public\.hivra_agents alter column "owner_id" set not null;/);
+});
+

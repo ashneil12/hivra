@@ -21,6 +21,8 @@ const EVIDENCE_DIR = path.join(DASHBOARD_DIR, "catalog-curation", "evidence");
 const MANIFESTS_DIR = path.join(DASHBOARD_DIR, "src", "lib", "hivra", "catalog-manifests", "manifests");
 const WAVES_DIR = path.join(MANIFESTS_DIR, "waves");
 const INDEX_TS_PATH = path.join(MANIFESTS_DIR, "index.ts");
+const IDS_TS_PATH = path.join(DASHBOARD_DIR, "src", "lib", "hivra", "catalog-manifests", "ids.ts");
+const CATALOG_APP_SLUG_RE = /^[a-z][a-z0-9-]{1,62}[a-z0-9]$/;
 const ROUTE_GRAMMAR_PATH = path.join(REPO_ROOT, "apps", "shared", "native-contract", "route-grammar.v1.json");
 const STATUS_MD_PATH = path.join(REPO_ROOT, "docs", "STATUS.md");
 const GITHUB_APP_HOST_PORT = 3500;
@@ -28,6 +30,9 @@ const GITHUB_APP_HOST_PORT = 3500;
 export function assertVerifiedEvidence(manifests, evidenceDir = EVIDENCE_DIR) {
   const missing = [];
   for (const m of manifests) {
+    if (typeof m?.id !== "string" || !CATALOG_APP_SLUG_RE.test(m.id)) {
+      throw new Error(`Invalid catalog app id: ${String(m?.id)}`);
+    }
     const p = path.join(evidenceDir, `${m.id}.json`);
     if (!existsSync(p)) {
       missing.push(`${m.id}: missing evidence file`);
@@ -85,7 +90,35 @@ function listWaveFiles() {
     .sort();
 }
 
-function rewriteManifestIndex(waveFiles, allIds) {
+export function renderCatalogIdsTs(allIds) {
+  for (const id of allIds) {
+    if (typeof id !== "string" || !CATALOG_APP_SLUG_RE.test(id)) {
+      throw new Error(`Invalid catalog app id: ${String(id)}`);
+    }
+  }
+  const rows = [];
+  for (let i = 0; i < allIds.length; i += 6) {
+    rows.push("  " + allIds.slice(i, i + 6).map((id) => `"${id}"`).join(", ") + ",");
+  }
+  return `// Lightweight catalog app identifier list and gateway constants.
+// Zero-dependency module safe for client bundles and edge/middleware code
+// without pulling in the 2.3+ MB manifest registry or Zod schemas.
+
+export const UNIVERSAL_CATALOG_IDS = [
+${rows.join("\n")}
+] as const;
+
+export type UniversalCatalogAppId = (typeof UNIVERSAL_CATALOG_IDS)[number];
+
+const UNIVERSAL_CATALOG_ID_SET: ReadonlySet<string> = new Set(UNIVERSAL_CATALOG_IDS);
+
+export function isUniversalCatalogAppId(value: string): value is UniversalCatalogAppId {
+  return UNIVERSAL_CATALOG_ID_SET.has(value);
+}
+`;
+}
+
+export function renderManifestIndexTs(waveFiles) {
   const waveImports = waveFiles.map((file) => {
     const num = /^wave-(\d+)\.json$/.exec(file)[1];
     return `import WAVE_${num}_MANIFESTS from "./waves/${file}";`;
@@ -95,20 +128,20 @@ function rewriteManifestIndex(waveFiles, allIds) {
     return `  ...(WAVE_${num}_MANIFESTS as readonly CatalogAppManifest[]),`;
   });
 
-  const idsLines = allIds.map((id) => `  "${id}",`).join("\n");
-  const content = `// Universal catalog manifest registry.
+  return `// Universal catalog manifest registry.
 //
 // Entries live in one file per category group under catalog-manifests/manifests/
 // plus verified JSON wave modules under manifests/waves/; this module
-// concatenates them in display order and validates every manifest at module load
-// so malformed entries fail fast in tests and builds before reaching Launch or
-// the guest provisioner.
+// concatenates them in display order.
 //
 // Adding a new open-source agent or app to Hivra means adding one validated
 // entry to the right category or wave file. No SQL migration and no provisioner
 // release is needed once the catalog-app runner is deployed.
 
-import { CatalogAppManifestSchema, type CatalogAppManifest } from "../schema";
+import type { CatalogAppManifest } from "../schema";
+import { UNIVERSAL_CATALOG_IDS, type UniversalCatalogAppId } from "../ids";
+
+export { UNIVERSAL_CATALOG_IDS, type UniversalCatalogAppId };
 import { AI_INFRA_MANIFESTS } from "./ai-infra";
 import { AI_WORKSPACE_MANIFESTS } from "./ai-workspaces";
 import { CODING_AGENT_MANIFESTS } from "./coding-agents";
@@ -133,28 +166,15 @@ const RAW_MANIFESTS: readonly CatalogAppManifest[] = [
 ${waveSpreads.join("\n")}
 ];
 
-export const UNIVERSAL_CATALOG_MANIFESTS: readonly CatalogAppManifest[] = RAW_MANIFESTS.map((entry) =>
-  CatalogAppManifestSchema.parse(entry),
-);
-
-export const UNIVERSAL_CATALOG_IDS = [
-${idsLines}
-] as const;
-
-export type UniversalCatalogAppId = (typeof UNIVERSAL_CATALOG_IDS)[number];
-
-// The id list exists for the literal union type; keep it honest against the
-// manifests so Launch profiles, route-grammar value sets and catalog lookups
-// can never drift from what is actually registered.
-{
-  const manifestIds = UNIVERSAL_CATALOG_MANIFESTS.map((manifest) => manifest.id).sort();
-  const listedIds = [...UNIVERSAL_CATALOG_IDS].sort();
-  if (manifestIds.length !== listedIds.length || manifestIds.some((id, index) => id !== listedIds[index])) {
-    throw new Error("UNIVERSAL_CATALOG_IDS is out of sync with UNIVERSAL_CATALOG_MANIFESTS");
-  }
-}
+// Manifest schemas and ID-list parity are enforced by catalog-manifests.test.ts.
+// Avoid running 1,000+ synchronous Zod parses at module load in browser/serverless runtimes.
+export const UNIVERSAL_CATALOG_MANIFESTS: readonly CatalogAppManifest[] = RAW_MANIFESTS;
 `;
-  writeFileSync(INDEX_TS_PATH, content);
+}
+
+function rewriteManifestIndex(waveFiles, allIds) {
+  writeFileSync(IDS_TS_PATH, renderCatalogIdsTs(allIds));
+  writeFileSync(INDEX_TS_PATH, renderManifestIndexTs(waveFiles));
 }
 
 function readAllManifestsViaTsNode() {
@@ -208,7 +228,11 @@ function main() {
     console.error("usage: sync-catalog-registry.mjs --wave <N> --in <accepted.json>");
     process.exit(2);
   }
-  const waveNum = String(Number(argv[waveIdx + 1])).padStart(2, "0");
+  const rawWave = String(argv[waveIdx + 1] ?? "").trim();
+  if (!/^\d+$/.test(rawWave) || Number(rawWave) < 1) {
+    throw new Error(`Invalid --wave value "${rawWave}": expected a positive integer`);
+  }
+  const waveNum = String(Number(rawWave)).padStart(2, "0");
   const inPath = argv[inIdx + 1];
   const incoming = JSON.parse(readFileSync(inPath, "utf8"));
   if (!Array.isArray(incoming) || incoming.length === 0) {

@@ -465,3 +465,25 @@ test('every published-contract and exempt-path entry is still used', () => {
     `${file} no longer needs its exemption`);
   }
 });
+
+test('Wave 11: detects PEM private keys with short trailing base64 lines and RFC-1421 encrypted headers', () => {
+  const shortTail = [
+    '-----BEGIN ' + 'PRIVATE KEY-----',
+    'MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7testline1234',
+    'ABCDEFGH123456==',
+    '-----END ' + 'PRIVATE KEY-----',
+  ].join('\n');
+  assert.ok(inspectPublicText(shortTail).some((f) => f.category === 'private-key-material'));
+
+  const encrypted = [
+    '-----BEGIN RSA ' + 'PRIVATE KEY-----',
+    'Proc-Type: 4,ENCRYPTED',
+    'DEK-Info: AES-128-CBC,0123456789ABCDEF0123456789ABCDEF',
+    '',
+    'MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7testline1234',
+    'ABCDEFGH123456==',
+    '-----END RSA ' + 'PRIVATE KEY-----',
+  ].join('\n');
+  assert.ok(inspectPublicText(encrypted).some((f) => f.category === 'private-key-material'));
+});
+

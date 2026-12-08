@@ -56,7 +56,7 @@ export function compareTags(a, b) {
 
 export function newestTag(tags, pattern) {
   const re = pattern ? new RegExp(pattern) : /\d/;
-  const stable = tags.filter((t) => re.test(t) && !/(alpha|beta|rc|canary|nightly|dev)/i.test(t));
+  const stable = tags.filter((t) => re.test(t) && !/(?:^|[-._])(alpha|beta|rc|canary|nightly|dev)(?:$|[-._\d])/i.test(t));
   return stable.sort(compareTags).at(-1) ?? null;
 }
 
@@ -64,13 +64,13 @@ const sameRef = (a, b) => Boolean(a && b && (a.startsWith(b) || b.startsWith(a))
 
 export function assess(entry, remote) {
   const latest = entry.watch === "tags" ? newestTag(remote.tags, entry.tagPattern) : null;
-  const headMoved = entry.checked?.head ? !sameRef(remote.head, entry.checked.head) : remote.head !== null;
+  const headMoved = Boolean(remote.head) && (entry.checked?.head ? !sameRef(remote.head, entry.checked.head) : true);
   const newRelease = latest !== null && latest !== (entry.checked?.latest ?? null);
   let pinBehind = null;
-  if (entry.pin && latest && entry.watch === "tags" && /\d/.test(entry.pin) && !entry.pin.startsWith("sha256:")) {
-    pinBehind = compareTags(entry.pin, latest) < 0;
-  } else if (entry.pin && /^[0-9a-f]{7,40}$/.test(entry.pin) && remote.head) {
+  if (entry.pin && /^[0-9a-f]{7,40}$/.test(entry.pin) && remote.head) {
     pinBehind = !sameRef(remote.head, entry.pin);
+  } else if (entry.pin && latest && entry.watch === "tags" && /\d/.test(entry.pin) && !entry.pin.startsWith("sha256:")) {
+    pinBehind = compareTags(entry.pin, latest) < 0;
   }
   return { id: entry.id, repo: entry.repo, role: entry.role, pin: entry.pin ?? "latest", head: remote.head, latest, headMoved, newRelease, pinBehind };
 }
@@ -107,7 +107,7 @@ export function format(rows) {
     }
     const notes = [];
     if (r.newRelease) notes.push(`new release ${r.latest}`);
-    else if (r.headMoved) notes.push(`new commits on the default branch (now ${r.head.slice(0, 10)})`);
+    else if (r.headMoved) notes.push(`new commits on the default branch (now ${r.head ? r.head.slice(0, 10) : "unknown"})`);
     if (r.pinBehind) notes.push(`Hivra pins ${r.pin}`);
     lines.push(`- ${r.repo} [${r.role}]: ${notes.join("; ")}`);
   }

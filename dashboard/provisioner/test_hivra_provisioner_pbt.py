@@ -395,5 +395,54 @@ class AgentTracePropertyTests(unittest.TestCase):
             self.assertNotIn(secret.encode("utf-8"), serialized, "SECRET leaked into OTLP payload!")
 
 
+import os
+import tempfile
+
+
+class Wave11ProvisionerRegressionTests(unittest.TestCase):
+    def test_wave11_shell_hardening_invariants(self):
+        prov = Path(__file__).resolve().parent
+        box = (prov / "provision-claude-code-box.sh").read_text(encoding="utf-8")
+        self.assertIn("websockify --web /usr/share/novnc 127.0.0.1:6080 127.0.0.1:5900", box)
+        self.assertIn("Environment=HOSTNAME=127.0.0.1", box)
+        self.assertIn("npm run start -- -H 127.0.0.1 -p ${AEON_PORT}", box)
+
+        guest_upd = (prov / "hivra-guest-runtime-update.sh").read_text(encoding="utf-8")
+        self.assertIn("/var/lib/hivra/runtime-update/work.XXXXXX", guest_upd)
+        self.assertNotIn("/opt/bux/.hivra-runtime-update", guest_upd)
+
+        app_upd = (prov / "hivra-agent-app-update.sh").read_text(encoding="utf-8")
+        self.assertIn('npm_config_prefix="$AGENT_HOME/.npm-global"', app_upd)
+        self.assertIn("sort_keys=True", app_upd)
+        self.assertIn("IFS=$'\\x1f' read", app_upd)
+
+        prep = (prov / "prepare-proxmox-host.sh").read_text(encoding="utf-8")
+        self.assertIn("systemctl restart hivra-network.service", prep)
+
+        start_sh = (prov / "hivra-start-on-host.sh").read_text(encoding="utf-8")
+        self.assertLess(start_sh.index('[[ "$VMID" =~ ^[0-9]+$ ]]'), start_sh.index("$((VMID - 1000))"))
+        self.assertNotIn("/tmp/cf.log", start_sh)
+
+        upd_sh = (prov / "hivra-update-guest-runtime.sh").read_text(encoding="utf-8")
+        self.assertLess(upd_sh.index('[[ "$VMID" =~ ^[0-9]+$ ]]'), upd_sh.index('mktemp "/tmp/hivra-runtime-'))
+
+    def test_wave11_catalog_zip_bomb_rejected(self):
+        import io as _io, zipfile as _zipfile
+        prov = Path(__file__).resolve().parent
+        spec = importlib.util.spec_from_file_location("hivra_catalog_app_w11", prov / "hivra-catalog-app.py")
+        cat = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cat)
+        buf = _io.BytesIO()
+        with _zipfile.ZipFile(buf, "w", compression=_zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("mybin", b"A" * 2048)
+        with tempfile.TemporaryDirectory() as tmp:
+            orig_max = cat.MAX_ARCHIVE_BYTES
+            cat.MAX_ARCHIVE_BYTES = 1024
+            try:
+                with self.assertRaises(cat.CatalogAppError):
+                    cat._safe_extract_binary(buf.getvalue(), "rel.zip", Path(tmp), ["mybin"], os.getuid(), os.getgid())
+            finally:
+                cat.MAX_ARCHIVE_BYTES = orig_max
+
 if __name__ == "__main__":
     unittest.main()

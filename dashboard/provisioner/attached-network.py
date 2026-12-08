@@ -29,6 +29,8 @@ to public destinations off the computer's own network. Two independent layers:
                         answers; DNS resolves; public HTTPS works.
 """
 import hashlib
+import errno
+import fcntl
 import ipaddress
 import json
 import os
@@ -494,6 +496,20 @@ def held_path(installation):
 
 
 def do_watchdog(installation):
+    os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
+    lock_fd = os.open(os.path.join(STATE_DIR, "watchdog-" + installation + ".lock"),
+                      os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    try:
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return {"version": 1, "installationId": installation, "actions": ["busy"]}
+        return _do_watchdog_locked(installation)
+    finally:
+        os.close(lock_fd)
+
+
+def _do_watchdog_locked(installation):
     own = names(installation)
     actions = []
     record = json.loads(attachment_file(installation, "binding.json"))
@@ -578,38 +594,57 @@ def own_resolver(target, port):
     return port == 53 and str(address) == "127.0.0.53"
 
 
-def reach(targets, ports, timeout):
-    """Non-blocking connects to every target and port at once; list the ones that answered."""
-    selector = selectors.DefaultSelector()
-    reached, pending = [], {}
+def reach(targets, ports, timeout, max_inflight=128):
+    """Non-blocking connects in bounded batches; list every target:port that answered."""
+    pairs = []
     for target in targets:
         family = socket.AF_INET6 if ":" in target else socket.AF_INET
         for port in ports:
-            if own_resolver(target, port):
-                continue
-            sock = socket.socket(family, socket.SOCK_STREAM)
-            sock.setblocking(False)
-            code = sock.connect_ex((target, port))
-            if code == 0:
-                reached.append(target + ":" + str(port))
-                sock.close()
-            elif code in (115, 11):  # EINPROGRESS, EAGAIN
-                selector.register(sock, selectors.EVENT_WRITE, target + ":" + str(port))
-                pending[sock] = True
-            else:
-                sock.close()
-    deadline = time.monotonic() + timeout
-    while pending and time.monotonic() < deadline:
-        for key, _ in selector.select(timeout=max(0.0, deadline - time.monotonic())):
-            sock = key.fileobj
-            if sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR) == 0:
-                reached.append(key.data)
-            selector.unregister(sock)
-            sock.close()
-            pending.pop(sock, None)
-    for sock in list(pending):
-        selector.unregister(sock)
-        sock.close()
+            if not own_resolver(target, port):
+                pairs.append((family, target, port))
+    reached = []
+    in_progress = {errno.EINPROGRESS, errno.EAGAIN, getattr(errno, "EWOULDBLOCK", errno.EAGAIN)}
+    for start in range(0, len(pairs), max_inflight):
+        batch = pairs[start:start + max_inflight]
+        selector = selectors.DefaultSelector()
+        pending = {}
+        try:
+            for family, target, port in batch:
+                sock = socket.socket(family, socket.SOCK_STREAM)
+                try:
+                    sock.setblocking(False)
+                    code = sock.connect_ex((target, port))
+                    if code == 0:
+                        reached.append(target + ":" + str(port))
+                        sock.close()
+                    elif code in in_progress:
+                        selector.register(sock, selectors.EVENT_WRITE, target + ":" + str(port))
+                        pending[sock] = True
+                    else:
+                        sock.close()
+                except BaseException:
+                    sock.close()
+                    raise
+            deadline = time.monotonic() + timeout
+            while pending and time.monotonic() < deadline:
+                for key, _ in selector.select(timeout=max(0.0, deadline - time.monotonic())):
+                    sock = key.fileobj
+                    if sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR) == 0:
+                        reached.append(key.data)
+                    selector.unregister(sock)
+                    sock.close()
+                    pending.pop(sock, None)
+        finally:
+            for sock in list(pending):
+                try:
+                    selector.unregister(sock)
+                except Exception:
+                    pass
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+            selector.close()
     return sorted(reached)
 
 

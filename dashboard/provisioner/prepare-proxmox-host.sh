@@ -257,7 +257,8 @@ RemainAfterExit=yes
 WantedBy=multi-user.target
 EOF
 systemctl daemon-reload
-systemctl enable --now hivra-network.service >/dev/null
+systemctl enable hivra-network.service >/dev/null
+systemctl restart hivra-network.service >/dev/null
 
 cat > "${STATE_DIR}/target.env" <<EOF
 HIVRA_PROV_DIR=${INSTALL_DIR}

@@ -10,7 +10,9 @@ set -euo pipefail
 umask 077
 
 VMID="${1:?usage: hivra-start-on-host.sh VMID [OCTET]}"
+[[ "$VMID" =~ ^[0-9]+$ ]] && [ "$VMID" -ge 100 ] || { echo "invalid VMID" >&2; exit 1; }
 OCTET="${2:-$((VMID - 1000))}"
+[[ "$OCTET" =~ ^[0-9]+$ ]] && [ "$OCTET" -ge 2 ] && [ "$OCTET" -le 254 ] || { echo "invalid IP octet" >&2; exit 1; }
 SUBNET_PREFIX="${HIVRA_SUBNET_PREFIX:-10.251.20}"
 CHAT_PORT="${HIVRA_CHAT_PORT:-8080}"
 VM_KEY="${HIVRA_VM_SSH_KEY_PATH:-/etc/hivra/keys/vm-orchestrator}"
@@ -336,12 +338,14 @@ if ! command -v cloudflared >/dev/null 2>&1; then
 fi
 pkill -f "cloudflared tunnel" 2>/dev/null || true
 tmux kill-session -t cf 2>/dev/null || true
-tmux new-session -d -s cf "cloudflared tunnel --url http://localhost:${HIVRA_CHAT_PORT} --no-autoupdate --protocol http2 2>&1 | tee /tmp/cf.log"
+install -d -m 0700 /home/ubuntu/.hivra-cf
+rm -f /home/ubuntu/.hivra-cf/cf.log
+tmux new-session -d -s cf "cloudflared tunnel --url http://localhost:${HIVRA_CHAT_PORT} --no-autoupdate --protocol http2 2>&1 | tee /home/ubuntu/.hivra-cf/cf.log"
 TUN
 
 TUNNEL=""
 for _ in $(seq 1 30); do
-  TUNNEL="$("${GSSH[@]}" "ubuntu@${IP}" 'grep -oE "https://[a-z0-9-]+\.trycloudflare\.com" /tmp/cf.log 2>/dev/null | head -1' 2>/dev/null || true)"
+  TUNNEL="$("${GSSH[@]}" "ubuntu@${IP}" 'grep -oE "https://[a-z0-9-]+\.trycloudflare\.com" /home/ubuntu/.hivra-cf/cf.log 2>/dev/null | head -1' 2>/dev/null || true)"
   if [ -n "$TUNNEL" ] && curl -fsS -m 8 "${TUNNEL%/}/healthz" >/dev/null 2>&1; then break; fi
   TUNNEL=""
   sleep 4

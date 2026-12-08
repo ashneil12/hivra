@@ -285,6 +285,10 @@ export function renderRearmSql(guards) {
     out.push(`drop trigger if exists ${t.name} on public.hivra_agents;`);
     out.push(`${t.def};`);
   }
+  for (const col of guards.notNullColumns || []) {
+    const colIdent = '"' + String(col.name).replace(/"/g, '""') + '"';
+    out.push(`alter table public.hivra_agents alter column ${colIdent} set not null;`);
+  }
   out.push('commit;', '');
   return out.join('\n');
 }
@@ -445,7 +449,13 @@ export async function runRehearsal({
         triggers: inScope.triggers.map((x) => x.name).filter((n) => present('triggers').has(n)),
         notNullColumns: inScope.notNullColumns.map((x) => x.name).filter((n) => present('notNullColumns').has(n)),
       };
-      down.outOfScopeStillPresent = outOfScope.triggers.length + outOfScope.constraints.length + outOfScope.notNullColumns.length;
+      const expectedOutOfScope = outOfScope.triggers.length + outOfScope.constraints.length + outOfScope.notNullColumns.length;
+      const presentOutOfScope =
+        outOfScope.constraints.filter((x) => present('constraints').has(x.name)).length +
+        outOfScope.triggers.filter((x) => present('triggers').has(x.name)).length +
+        outOfScope.notNullColumns.filter((x) => present('notNullColumns').has(x.name)).length;
+      down.outOfScopeStillPresent = presentOutOfScope;
+      down.outOfScopeMissing = expectedOutOfScope - presentOutOfScope;
       if (probeSql && engine.runProbe) down.probe = await engine.runProbe(probeSql);
       if (rearmSql) {
         const rearmed = await engine.runPlain(rearmSql);
@@ -707,7 +717,8 @@ export async function createDockerEngine({ image = DEFAULT_IMAGE, name = `rehear
       };
     },
     async captureGuards() {
-      if (!(await query("select to_regclass('public.hivra_agents') is not null"))) return null;
+      const exists = (await query("select to_regclass('public.hivra_agents') is not null")).trim();
+      if (exists !== 't' && exists !== 'true') return null;
       return JSON.parse(await query(GUARDS_SQL));
     },
     // Probe file: blocks introduced by "-- @probe <label>". Each block runs in

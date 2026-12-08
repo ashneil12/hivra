@@ -11,7 +11,7 @@ const SCHEMA = LIB + "/catalog-manifests/schema.ts";
 const SLUG = /^[a-z][a-z0-9-]{1,38}[a-z0-9]$/;
 const SHA = /^[0-9a-f]{40}$/;
 const LANE = /^(catalog-intake|curation)\//;
-const DEADLINE = performance.now() + 120_000;
+let activeDeadline = null;
 
 export function upstream(value) {
   if (typeof value !== "string") return null;
@@ -61,14 +61,29 @@ export function decide(row, meta, snapshot) {
   if (meta.private || meta.archived || !snapshot.licenses.includes(meta.license?.spdx_id)) {
     return { status: "parked", reason: "Upstream is private, archived, or outside the catalog SPDX allowlist" };
   }
-  const active = snapshot.prs.find(({ head, diff }) => LANE.test(head)
-    || /^\+.*\bid:\s*"[^"]+",\s*$/m.test(diff) && /^\+\+\+ b\/dashboard\/src\/lib\/hivra\/catalog-manifests\/manifests\//m.test(diff));
+  const active = snapshot.prs.find(({ head, diff }) => {
+    if (LANE.test(head)) return true;
+    let inManifests = false;
+    for (const line of String(diff || "").split(/\r?\n/)) {
+      if (line.startsWith("+++ b/")) {
+        inManifests = line.slice(6).trim().startsWith("dashboard/src/lib/hivra/catalog-manifests/manifests/");
+        continue;
+      }
+      if (line.startsWith("diff --git ")) {
+        inManifests = false;
+        continue;
+      }
+      if (inManifests && /^\+\s*"?id"?:\s*"[^"]+",?\s*$/.test(line)) return true;
+    }
+    return false;
+  });
   if (active) return { status: "blocked", reason: `expansion lane has open PR #${active.number}` };
   return { status: "review", canonicalUrl: `https://github.com/${meta.full_name}`, upstreamId: meta.id, branch };
 }
 
 function cmd(program, args) {
-  const remaining = Math.floor(DEADLINE - performance.now());
+  const deadline = activeDeadline ?? (performance.now() + 120_000);
+  const remaining = Math.floor(deadline - performance.now());
   if (remaining < 1) throw new Error("Intake exceeded its two-minute metadata budget");
   try {
     return execFileSync(program, args, { encoding: "utf8", timeout: Math.min(25_000, remaining), maxBuffer: 16 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
@@ -126,6 +141,7 @@ export function reserve(state, candidate) {
 }
 
 function main() {
+  activeDeadline = performance.now() + 120_000;
   const [mode, ...rest] = process.argv.slice(2);
   if (!["--dry-run", "--reserve"].includes(mode) || rest.length) {
     throw new Error("Choose --dry-run or --reserve explicitly; no autonomous integration or live work is started");

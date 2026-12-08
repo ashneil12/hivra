@@ -99,6 +99,7 @@ MARKER="hermes-auto-wake-fallback"
 MAP_TMP="$(mktemp)"
 CURRENT_TMP=""
 ROLLOUT_COMMITTED=0
+PATCHED=()
 cleanup_remote() {
   local rc=$?
   rm -f -- "$MAP_TMP"
@@ -146,7 +147,6 @@ build_block() { # $1 = wake url
 EOF
 }
 
-PATCHED=()
 SKIPPED=0
 CHANGED=0
 
@@ -188,6 +188,7 @@ for f in "$SITES_DIR"/*.caddy; do
   awk '
     { print }
     !done && /\{[[:space:]]*$/ { print ENVIRON["WAKE_BLOCK"]; done=1 }
+    END { if (!done) exit 1 }
   ' "$f" > "$CURRENT_TMP" && mv "$CURRENT_TMP" "$f"
   CURRENT_TMP=""
   PATCHED+=("$f")

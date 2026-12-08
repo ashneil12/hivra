@@ -3,6 +3,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
+const ts = require("typescript");
 
 const DASHBOARD_ROOT = path.resolve(__dirname, "..");
 const BASELINE_PATH = path.join(__dirname, "slop-ratchet-baseline.json");
@@ -14,46 +15,60 @@ const PRIMITIVES_PATH_RE = /(?:^|\/)hooks\/primitives(?:\/|$)/;
 const UI_PATH_RE = /^src\/(?:components|app|hooks|lib\/client)\//;
 const API_PATH_RE = /^src\/app\/api\//;
 
-function stripCommentsAndStrings(source) {
-  let out = "";
-  let i = 0;
-  const len = source.length;
-  while (i < len) {
-    const ch = source[i];
-    const next = source[i + 1];
-    if (ch === "/" && next === "/") {
-      while (i < len && source[i] !== "\n") i += 1;
-      continue;
+function stripCommentsAndStrings(source, relPath = "file.tsx") {
+  const isTsx = relPath.endsWith(".tsx") || relPath.endsWith(".jsx");
+  const sf = ts.createSourceFile(
+    relPath,
+    source,
+    ts.ScriptTarget.Latest,
+    false,
+    isTsx ? ts.ScriptKind.TSX : ts.ScriptKind.TS
+  );
+  const ranges = [];
+  const collectComments = (pos) => {
+    const leading = ts.getLeadingCommentRanges(source, pos) || [];
+    for (const c of leading) ranges.push([c.pos, c.end]);
+    const trailing = ts.getTrailingCommentRanges(source, pos) || [];
+    for (const c of trailing) ranges.push([c.pos, c.end]);
+  };
+  const visit = (node) => {
+    collectComments(node.pos);
+    if (
+      ts.isStringLiteral(node) ||
+      ts.isNoSubstitutionTemplateLiteral(node) ||
+      ts.isRegularExpressionLiteral(node) ||
+      ts.isJsxText(node)
+    ) {
+      ranges.push([node.getStart(sf), node.getEnd()]);
+      return;
     }
-    if (ch === "/" && next === "*") {
-      i += 2;
-      while (i < len && !(source[i] === "*" && source[i + 1] === "/")) {
-        if (source[i] === "\n") out += "\n";
-        i += 1;
-      }
-      i += 2;
-      continue;
+    if (ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) {
+      ranges.push([node.getStart(sf), node.getEnd()]);
+      return;
     }
-    if (ch === "'" || ch === '"' || ch === "`") {
-      const quote = ch;
-      out += quote;
-      i += 1;
-      while (i < len && source[i] !== quote) {
-        if (source[i] === "\\") {
-          if (source[i + 1] === "\n") out += "\n";
-          i += 2;
-          continue;
-        }
-        if (source[i] === "\n") out += "\n";
-        i += 1;
-      }
-      out += quote;
-      i += 1;
-      continue;
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  if (ranges.length === 0) return source;
+  ranges.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
+  const merged = [];
+  for (const r of ranges) {
+    if (merged.length === 0 || r[0] > merged[merged.length - 1][1]) {
+      merged.push([r[0], r[1]]);
+    } else if (r[1] > merged[merged.length - 1][1]) {
+      merged[merged.length - 1][1] = r[1];
     }
-    out += ch;
-    i += 1;
   }
+  let out = "";
+  let cursor = 0;
+  for (const [start, end] of merged) {
+    if (start > cursor) out += source.slice(cursor, start);
+    const chunk = source.slice(start, end);
+    const newlines = chunk.match(/\n/g);
+    out += newlines ? " " + "\n".repeat(newlines.length) + " " : " ";
+    cursor = end;
+  }
+  if (cursor < source.length) out += source.slice(cursor);
   return out;
 }
 
@@ -67,7 +82,7 @@ function isUiFile(relPath) {
 }
 
 function scanSourceMetrics(relPath, source) {
-  const codeOnly = stripCommentsAndStrings(source);
+  const codeOnly = stripCommentsAndStrings(source, relPath);
   const lines = source.length === 0 ? 0 : source.split("\n").length;
   const ui = isUiFile(relPath) && !PRIMITIVES_PATH_RE.test(relPath);
   return {

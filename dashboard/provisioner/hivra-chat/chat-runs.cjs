@@ -347,7 +347,11 @@ function createChatRunStore(options) {
     }
     const dir = path.join(root, runId);
     try { fs.mkdirSync(dir, { mode: 0o700 }); } catch (error) {
-      if (error && error.code === "EEXIST") return { record: reconcile(readRecord(runId)), created: false };
+      if (error && error.code === "EEXIST") {
+        const existing = readRecord(runId);
+        if (existing) return { record: reconcile(existing), created: false };
+        throw new ChatRunError("run_exists", 409, "That run already exists but is not ready yet.");
+      }
       throw error;
     }
     const meta = {
@@ -417,7 +421,8 @@ function createChatRunStore(options) {
     const fd = fs.openSync(file, "r");
     const decoder = new StringDecoder("utf8");
     const buffer = Buffer.alloc(64 * 1024);
-    let position = Math.max(0, Number(options2.offset) || 0);
+    const rawOffset = Number(options2.offset);
+    let position = Number.isSafeInteger(rawOffset) && rawOffset >= 0 ? rawOffset : 0;
     let pending = "";
     let closed = false;
     let ended = false;
@@ -428,9 +433,10 @@ function createChatRunStore(options) {
     let lastReconcileAt = 0;
     const reconcileIntervalMs = Math.max(pollMs, 500);
     const cleanup = () => {
+      if (closed) return;
       closed = true;
       clearTimeout(timer);
-      if (watcher) { try { watcher.close(); } catch {} }
+      if (watcher) { const w = watcher; watcher = null; try { w.close(); } catch {} }
       try { fs.closeSync(fd); } catch {}
     };
     const drain = () => {

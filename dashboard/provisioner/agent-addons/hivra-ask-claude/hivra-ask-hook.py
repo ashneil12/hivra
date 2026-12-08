@@ -122,14 +122,17 @@ def decide(decision: str, reason: str) -> None:
 
 
 def main() -> None:
-    try:
-        event = json.loads(sys.stdin.read(1_000_000) or "{}")
-    except ValueError:
-        sys.exit(0)
-    if not isinstance(event, dict):
-        sys.exit(0)
     if read_small(MODE_FILE, 16) != "on":
         sys.exit(0)
+    raw = sys.stdin.read(1_000_001)
+    if len(raw) > 1_000_000:
+        decide("deny", "This tool request was too large to inspect safely, so it was not allowed.")
+    try:
+        event = json.loads(raw or "{}")
+    except ValueError:
+        decide("deny", "Hivra could not parse this tool request, so it was not allowed.")
+    if not isinstance(event, dict):
+        decide("deny", "Hivra received a malformed tool request, so it was not allowed.")
     if event.get("permission_mode") != "bypassPermissions":
         sys.exit(0)  # Claude Code asks on its own here
     tool = str(event.get("tool_name") or "")
@@ -145,6 +148,8 @@ def main() -> None:
     summary, command = describe(tool, tool_input if isinstance(tool_input, dict) else {})
     command = redact(command)
     complete = len(command) <= COMMAND_MAX
+    if not complete:
+        decide("deny", "The command was too long to show the owner in full, so it was not allowed.")
     prompt_id = re.sub(r"[^A-Za-z0-9_.:-]", "", str(event.get("tool_use_id") or ""))[:120] or f"cc-{int(time.time() * 1000)}"
     session_id = re.sub(r"[^A-Za-z0-9_.:-]", "", str(event.get("session_id") or ""))[:200]
     sent = post(url, token, {

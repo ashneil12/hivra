@@ -331,7 +331,7 @@ async function checkImage(spec) {
       const res = await fetch(`https://pypi.org/pypi/${encodeURIComponent(installer.packageName)}/json`, {
         signal: AbortSignal.timeout(30_000),
       });
-      if (!res.ok) return check("package", "fail", `PyPI ${installer.packageName}: HTTP ${res.status}`);
+      if (!res.ok) { await res.body?.cancel().catch(() => undefined); return check("package", "fail", `PyPI ${installer.packageName}: HTTP ${res.status}`); }
       const data = await res.json();
       return check("package", "pass", `PyPI ${installer.packageName} ${data.info?.version}`, { version: data.info?.version });
     }
@@ -339,7 +339,7 @@ async function checkImage(spec) {
       const res = await fetch(`https://registry.npmjs.org/${installer.packageName}`, {
         signal: AbortSignal.timeout(30_000),
       });
-      if (!res.ok) return check("package", "fail", `npm ${installer.packageName}: HTTP ${res.status}`);
+      if (!res.ok) { await res.body?.cancel().catch(() => undefined); return check("package", "fail", `npm ${installer.packageName}: HTTP ${res.status}`); }
       const data = await res.json();
       const latest = data["dist-tags"]?.latest;
       return check("package", "pass", `npm ${installer.packageName} ${latest}`, { version: latest });
@@ -423,6 +423,7 @@ async function pollHealth(port, healthPath, timeoutMs, containerName = null) {
         redirect: "follow",
       });
       lastStatus = res.status;
+      await res.body?.cancel().catch(() => undefined);
       if (res.status < 400) {
         return { ok: true, status: res.status, seconds: Math.round(((Date.now() - start) / 1000) * 10) / 10, attempts };
       }
@@ -799,6 +800,7 @@ async function bootDockerWeb(spec, { ref, platforms }, { pruneImage = false } = 
   const platformArgs = rt.imageDigest || !hasArm64 ? ["--platform", "linux/amd64"] : [];
   const args = [
     "run", "-d",
+    "--label", "hivra.verify=true",
     ...(rt.imageDigest ? ["--pull=never"] : []),
     "--name", name,
     "--security-opt", "no-new-privileges",
@@ -1063,6 +1065,20 @@ async function bootCliWeb(spec) {
       const curl = shOut("curl", ["-fsSL", "-o", dl, asset.browser_download_url], { timeout: 300_000 });
       if (curl.status !== 0) {
         checks.push(check("install", "fail", `asset download failed: ${curl.stderr.slice(0, 300)}`));
+        return finishCli(checks);
+      }
+      const tarVerbose = shOut("tar", ["-tvf", dl], { timeout: 60_000 });
+      if (tarVerbose.status !== 0) {
+        checks.push(check("install", "fail", `asset listing failed: ${tarVerbose.stderr.slice(0, 300)}`));
+        return finishCli(checks);
+      }
+      const unsafeLinkEntry = tarVerbose.stdout
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .find((line) => line.startsWith("l") || line.startsWith("h"));
+      if (unsafeLinkEntry) {
+        checks.push(check("install", "fail", `release archive contains unsafe link entry: ${unsafeLinkEntry.slice(0, 120)}`));
         return finishCli(checks);
       }
       const tarList = shOut("tar", ["-tf", dl], { timeout: 60_000 });
@@ -1338,7 +1354,7 @@ async function main() {
     for (const manifest of manifests) {
       process.stderr.write(`[verify] ${manifest.id} ... `);
       try {
-        const r = await verifyOne(manifest, { force });
+        const r = await verifyOne(manifest, { force, pruneImage });
         results.push(r);
         process.stderr.write(`${r.verdict}${r.skipped ? " (fresh evidence)" : ""}\n`);
       } catch (err) {

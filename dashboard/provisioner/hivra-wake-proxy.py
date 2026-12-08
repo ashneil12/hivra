@@ -87,6 +87,7 @@ import socket
 import stat
 import struct
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -411,14 +412,15 @@ def public_routes(routes):
 
 def write_atomic(path, data, mode, gid=None):
     directory = os.path.dirname(path)
-    tmp = os.path.join(directory, ".%s.%d.tmp" % (os.path.basename(path), os.getpid()))
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+    fd, tmp = tempfile.mkstemp(prefix=".%s." % os.path.basename(path), suffix=".tmp", dir=directory)
     try:
+        os.fchmod(fd, mode)
+        if gid is not None:
+            os.fchown(fd, -1, gid)
         with os.fdopen(fd, "wb") as handle:
             handle.write(data)
-        os.chmod(tmp, mode)
-        if gid is not None:
-            os.chown(tmp, -1, gid)
+            handle.flush()
+            os.fsync(handle.fileno())
         os.replace(tmp, path)
     except BaseException:
         try:
@@ -1061,6 +1063,7 @@ class Helper(object):
         self.requests = {}
         self.request_last = {}
         self.client_wake = CLIENT_WAKE_DEFAULT
+        self.reload_lock = asyncio.Lock()
         self.server = None
 
     def role(self, uid):
@@ -1093,19 +1096,20 @@ class Helper(object):
         self.pool.shutdown(wait=False, cancel_futures=True)
 
     async def reload(self):
-        loop = asyncio.get_running_loop()
-        routes, problems = await loop.run_in_executor(self.pool, load_routes, self.cfg)
-        self.routes = routes
-        for problem in problems:
-            log("route_dropped", **problem)
-        gid = self.cfg.resolved_forwarder_gid() if os.geteuid() == 0 else None
-        data = (json.dumps(public_routes(routes), separators=(",", ":"), sort_keys=True) + "\n").encode("utf-8")
-        try:
-            await loop.run_in_executor(self.pool, write_atomic, self.cfg.public_routes_path, data, 0o640, gid)
-        except OSError:
-            log("routes_publish_failed")
-        forwarder = await unix_request(self.cfg.fwd_path, {"cmd": "reload"}, CTL_TIMEOUT)
-        return {"ok": True, "routes": len(routes), "dropped": len(problems), "forwarder": bool(forwarder and forwarder.get("ok"))}
+        async with self.reload_lock:
+            loop = asyncio.get_running_loop()
+            routes, problems = await loop.run_in_executor(self.pool, load_routes, self.cfg)
+            self.routes = routes
+            for problem in problems:
+                log("route_dropped", **problem)
+            gid = self.cfg.resolved_forwarder_gid() if os.geteuid() == 0 else None
+            data = (json.dumps(public_routes(routes), separators=(",", ":"), sort_keys=True) + "\n").encode("utf-8")
+            try:
+                await loop.run_in_executor(self.pool, write_atomic, self.cfg.public_routes_path, data, 0o640, gid)
+            except OSError:
+                log("routes_publish_failed")
+            forwarder = await unix_request(self.cfg.fwd_path, {"cmd": "reload"}, CTL_TIMEOUT)
+            return {"ok": True, "routes": len(routes), "dropped": len(problems), "forwarder": bool(forwarder and forwarder.get("ok"))}
 
     async def handle(self, reader, writer):
         role = self.role(peer_uid(writer))
@@ -1561,7 +1565,7 @@ class Forwarder(object):
                     by_vmid[vmid] = route
             except (OSError, ValueError, AttributeError):
                 log("routes_unreadable")
-                by_host, by_vmid = {}, {}
+                return
         self.by_host, self.by_vmid, self.routes_key = by_host, by_vmid, key
         log("routes_loaded", routes=len(by_vmid))
 
@@ -1950,6 +1954,9 @@ class Forwarder(object):
         """Splice the request to the guest. body is what was already read of it. Right after a wake, the
         connect is retried every 50 ms for up to connect_deadline seconds while the guest's network comes back."""
         vmid = route["vmid"]
+        if vmid in self.draining:
+            await self.asleep(request, writer, route)
+            return
         self.inflight[vmid] += 1
         streaming = False
         guest_writer = None
