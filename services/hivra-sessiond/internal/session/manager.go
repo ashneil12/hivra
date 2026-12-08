@@ -938,15 +938,7 @@ func (m *Manager) spawnBlock(sessID, winID string, opts SpawnOptions) (*Block, e
 		argv = append(argv, opts.Command...)
 		cmd = exec.Command(shellPath, argv...)
 	} else {
-		if !strings.Contains(opts.Command[0], "/") {
-			if _, err := exec.LookPath(opts.Command[0]); err != nil {
-				return nil, err
-			}
-		}
-		argv := make([]string, 0, len(opts.Command)+3)
-		argv = append(argv, "-c", "exec \"$@\"", "--")
-		argv = append(argv, opts.Command...)
-		cmd = exec.Command("/bin/sh", argv...)
+		cmd = exec.Command(opts.Command[0], opts.Command[1:]...)
 	}
 
 	cmd.Dir = cwd
