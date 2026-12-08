@@ -195,7 +195,7 @@ export function CommandPanel({
       if (sent) setFirstTaskSentFor(instanceId);
       return sent;
     },
-    [onRunWorkflow],
+    [onRunWorkflow, instanceId],
   );
 
   // "Connect your first app" onboarding step → scroll to the Apps section (the

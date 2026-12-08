@@ -22,9 +22,11 @@ export function AccountMemoryEditor() {
 
   useEffect(() => {
     let cancelled = false;
-    setStatus("loading");
-    setError(null);
     (async () => {
+      await Promise.resolve();
+      if (cancelled) return;
+      setStatus("loading");
+      setError(null);
       try {
         const res = await fetch("/api/account/memory", { cache: "no-store" });
         const data = await res.json().catch(() => null);

@@ -33,7 +33,7 @@ describe("browser-sidecar regression guards", () => {
   });
 
   it("signed-url consumeNonce uses maxTtlMs so attacker-shortened ttl cannot allow replay", () => {
-    const secret = "test-secret-1234567890-abcdef";
+    const secret = "test-secret-aaaaaaaaaaaaaaaa";
     const store = new NonceStore(silentLogger() as unknown as Logger);
     const url = mintSignedUrl({
       baseUrl: "https://example.com",

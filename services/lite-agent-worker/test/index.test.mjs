@@ -4424,14 +4424,14 @@ test('security regressions: SSRF URLs, channel path injection, JSON null webhook
   });
   assert.equal(badWa.status, 400);
   const badDc = await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, {
-    discord: { webhookSecret: 'discord-secret-long-enough-1234', channelId: '../../users/@me' },
+    discord: { webhookSecret: 'discord-aaaaaaaaaaaaaaaaaaaa', channelId: '../../users/@me' },
   });
   assert.equal(badDc.status, 400);
 
   // 3. Configure custom webhook & Telegram, test JSON null -> 400 and deleteSession recovery
   const whCfg = await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, {
     webhook: { secret: 'webhook-secret-long-enough-1234' },
-    telegram: { botToken: '123456:TESTTOKEN', webhookSecret: 'tg-secret-long-enough-1234' },
+    telegram: { botToken: '123456:TESTTOKEN', webhookSecret: 'tg-aaaaaaaaaaaaaaaaaaaa' },
   });
   assert.equal(whCfg.status, 200);
 
@@ -4474,7 +4474,7 @@ test('security regressions: SSRF URLs, channel path injection, JSON null webhook
   // 5. Telegram HTML formatting does not double-escape link labels (& -> &amp;, not &amp;amp;)
   const tgRes = await mf.dispatchFetch(`${BASE}/telegram/webhook/${agentId}`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': 'tg-secret-long-enough-1234' },
+    headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': 'tg-aaaaaaaaaaaaaaaaaaaa' },
     body: JSON.stringify({ message: { chat: { id: 777, type: 'private' }, text: 'hello' } }),
   });
   assert.equal(tgRes.status, 200);

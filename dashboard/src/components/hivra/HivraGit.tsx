@@ -101,7 +101,7 @@ export function HivraGit({ boxUrl, token, dir = "." }: { boxUrl: string; token?:
       setDiff(null);
       setErr(error instanceof Error && error.message ? error.message : "Failed to load diff");
     }
-  }, [boxUrl, dir, st?.root, token]);
+  }, [boxUrl, dir, st, token]);
 
   // Back (or Close) returns focus to the row that opened the diff.
   const closeDiff = useCallback(() => {
