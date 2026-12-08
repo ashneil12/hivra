@@ -3871,3 +3871,120 @@ test("Wave 2B regressions: move-engine, claude-adapter, autostart, mesh-daemon &
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("Wave 9 bug hunt regressions: move-engine, mesh-wake, mesh-daemon, local-memory, memory-bridge, and memory-backfill", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-w9-mesh-"));
+  try {
+    // 1. move-engine: non-ASCII git-quoted secret path filtered + gunzip bomb rejected
+    const { packageWorkspace, unpackMoveBundle } = await import("../src/move-engine.mjs");
+    const repo = path.join(tmp, "repo");
+    fs.mkdirSync(path.join(repo, "café"), { recursive: true });
+    execFileSync("git", ["init", "-q"], { cwd: repo });
+    execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: repo });
+    execFileSync("git", ["config", "user.name", "Test"], { cwd: repo });
+    fs.writeFileSync(path.join(repo, "café", ".env"), "SECRET=initial\n");
+    fs.writeFileSync(path.join(repo, "ok.txt"), "v1\n");
+    execFileSync("git", ["add", "-A"], { cwd: repo });
+    execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: repo });
+    fs.writeFileSync(path.join(repo, "café", ".env"), "SECRET=changed_secret_12345\n");
+    fs.writeFileSync(path.join(repo, "ok.txt"), "v2\n");
+    const pkg = packageWorkspace({ cwd: repo });
+    assert.equal(pkg.diffPatch.includes("changed_secret_12345"), false);
+    assert.equal(pkg.diffPatch.includes("ok.txt"), true);
+
+    const zlib = await import("node:zlib");
+    const hugeBuf = Buffer.alloc(34 * 1024 * 1024, 0x41);
+    const gzBomb = zlib.gzipSync(hugeBuf).toString("base64");
+    assert.throws(() => unpackMoveBundle(gzBomb));
+
+    // 2. mesh-wake: blank/numeric plain-text stdout does not flip sawStructuredJson
+    const { parseRuntimeStreamLine } = await import("../src/mesh-wake.mjs");
+    assert.equal(parseRuntimeStreamLine("claude-code", "   ").structured, undefined);
+    assert.equal(parseRuntimeStreamLine("claude-code", "42").structured, undefined);
+    assert.equal(parseRuntimeStreamLine("claude-code", "42").plainText, "42");
+    assert.equal(parseRuntimeStreamLine("claude-code", '{"type":"result","result":"ok"}').structured, true);
+
+    // 3. mesh-daemon: partial upsertPresence preserves capabilities/org_id/computer_id & invalid alias/encoding returns 400
+    const { LocalMeshStore, startMeshDaemon } = await import("../src/mesh-daemon.mjs");
+    const store = new LocalMeshStore();
+    store.upsertPresence({
+      peer_id: "p-cap",
+      runtime: "codex",
+      org_id: "org-1",
+      computer_id: "comp-1",
+      repo_label: "myrepo",
+      capabilities: ["memory", "mesh_inbox", "mesh_wake"],
+    });
+    const updated = store.upsertPresence({ peer_id: "p-cap", state: "working" });
+    assert.deepEqual(updated.capabilities, ["memory", "mesh_inbox", "mesh_wake"]);
+    assert.equal(updated.org_id, "org-1");
+    assert.equal(updated.computer_id, "comp-1");
+    assert.equal(updated.repo_label, "myrepo");
+
+    const sockPath = path.join(tmp, "mesh.sock");
+    const cliDir = path.join(tmp, "cli");
+    const daemon = await startMeshDaemon({ socketPath: sockPath, cliDir, homeDir: tmp, enableCloudBridge: false, autoWakeOnSend: false });
+    try {
+      // Live Unix socket guard refuses starting second daemon on same socketPath
+      if (process.platform !== "win32") {
+        await assert.rejects(
+          () => startMeshDaemon({ socketPath: sockPath, cliDir, homeDir: tmp, enableCloudBridge: false, autoWakeOnSend: false }),
+          /already running|EADDRINUSE/i,
+        );
+      }
+      // Invalid alias & malformed percent-encoding return 400 (not 500)
+      const { meshHttpRequest } = await import("../src/mesh-client.mjs");
+      const badAlias = await meshHttpRequest({ socketPath: sockPath, method: "POST", reqPath: "/v1/aliases", body: { alias: "local", peer_id: "p1" } });
+      assert.equal(badAlias.status, 400);
+      const badUri = await meshHttpRequest({ socketPath: sockPath, method: "GET", reqPath: "/v1/messages/%E0%A4%A" });
+      assert.equal(badUri.status, 400);
+    } finally {
+      await daemon.stop();
+    }
+
+    // 4. mesh-sessions: exact per-char Claude dotdir encoding matches --cwd
+    const { discoverLocalSessions } = await import("../src/mesh-sessions.mjs");
+    const fakeHome = path.join(tmp, "home-dot");
+    const projDir = path.join(fakeHome, ".claude", "projects", "-tmp--dotdir-repo");
+    fs.mkdirSync(projDir, { recursive: true });
+    fs.writeFileSync(path.join(projDir, "sess-real-1.jsonl"), JSON.stringify({ type: "user", message: { content: "hi" } }) + "\n");
+    const found = discoverLocalSessions({ homeDir: fakeHome, runtime: "claude", cwd: "/tmp/.dotdir/repo" });
+    assert.equal(found.length, 1);
+    assert.equal(found[0].session_id, "sess-real-1");
+
+    // 5. local-memory: fresh .lock throws timeout instead of running unlocked
+    const { rememberLocalMemory } = await import("../src/local-memory.mjs");
+    const lockMemDir = path.join(tmp, "locked-mem");
+    fs.mkdirSync(path.join(lockMemDir, ".lock"), { recursive: true });
+    assert.throws(
+      () => rememberLocalMemory({ title: "T", slug: "s", content: "body", localMemoryDir: lockMemDir }),
+      /Timed out waiting for local memory lock/i,
+    );
+    fs.rmSync(path.join(lockMemDir, ".lock"), { recursive: true, force: true });
+
+    // 6. memory-bridge: local claim rejects invalid --expected-revision
+    const { runMemoryCommand } = await import("../src/memory-bridge.mjs");
+    const memDir = path.join(tmp, "mem-bridge");
+    const mbOpts = { localMemoryDir: memDir, brainStateDir: path.join(tmp, "brain"), cliDir: path.join(tmp, "cli2"), homeDir: tmp, env: {} };
+    await runMemoryCommand("handoff", ["Task 1"], { slug: "task-1", body: "do it" }, mbOpts);
+    await assert.rejects(
+      () => runMemoryCommand("claim", ["task-1"], { "expected-revision": "abc" }, mbOpts),
+      /Invalid --expected-revision/i,
+    );
+
+    // 7. memory-backfill: multi-part group slug collision disambiguated
+    const { consolidateEntries } = await import("../src/memory-backfill.mjs");
+    const bigBody = "a ".repeat(25_000);
+    const prefix41 = "x".repeat(41);
+    const { pages } = consolidateEntries([
+      { source: "markdown", group: prefix41 + "alpha", label: "f1.md", body: bigBody, mtimeMs: Date.now() },
+      { source: "markdown", group: prefix41 + "alpha", label: "f2.md", body: bigBody + "2", mtimeMs: Date.now() },
+      { source: "markdown", group: prefix41 + "bravo", label: "f3.md", body: bigBody + "3", mtimeMs: Date.now() },
+      { source: "markdown", group: prefix41 + "bravo", label: "f4.md", body: bigBody + "4", mtimeMs: Date.now() },
+    ]);
+    const uniqueSlugs = new Set(pages.map((p) => p.slug));
+    assert.equal(uniqueSlugs.size, pages.length);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

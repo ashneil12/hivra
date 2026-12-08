@@ -1170,7 +1170,7 @@ export function installHivraForAgents({
       installed.push({
         id: agent.id,
         name: agent.name,
-        configPath: mcpWritten ? agent.configPath : null,
+        configPath: mcpWritten || agent.format === "skill-only" ? agent.configPath : null,
         skillPath: agent.skillPath,
         mcpConfigured: mcpWritten,
       });
@@ -1253,6 +1253,7 @@ export function uninstallHivraForAgents({
   platform = process.platform,
   env = process.env,
   dryRun = false,
+  mcpOnly = false,
 } = {}) {
   const detected = detectCodingAgents({ homeDir, platform, env });
   const requestedIds = Array.isArray(agents) && agents.length > 0
@@ -1275,6 +1276,7 @@ export function uninstallHivraForAgents({
       } else if (agent.format === "json-opencode-mcp") {
         res = removeOpencodeMcpConfig(agent.configPath, { dryRun });
       } else if (agent.format === "skill-only") {
+        if (mcpOnly) continue;
         const isSharedUniversal = path.resolve(agent.configPath) === universalSkillPath;
         if (agent.detected && fs.existsSync(agent.configPath) && (!isSharedUniversal || isFullUninstall)) {
           if (!dryRun) fs.rmSync(agent.configPath, { force: true });

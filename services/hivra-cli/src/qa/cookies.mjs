@@ -25,18 +25,29 @@ export function normalizeDomainEntry(raw) {
   let d = String(raw || "").trim().toLowerCase();
   if (!d) return "";
   if (d.includes("://")) {
-    d = safeUrlHostname(d);
-  } else if (d.startsWith("[")) {
-    const bracketHost = safeUrlHostname(`http://${d}`);
-    if (bracketHost) d = bracketHost;
-  } else if (d.includes(":")) {
-    const hostPort = safeUrlHostname(`http://${d}`);
-    if (hostPort) d = hostPort;
+    try {
+      const u = new URL(d);
+      if (u.username || u.password) return "";
+      d = u.hostname.toLowerCase().replace(/^\[/, "").replace(/\]$/, "");
+    } catch {
+      return "";
+    }
+  } else {
+    if (/[\s@?#\\]/.test(d)) return "";
+    if (d.startsWith("[")) {
+      const bracketHost = safeUrlHostname(`http://${d}`);
+      if (!bracketHost) return "";
+      d = bracketHost;
+    } else if (d.includes(":")) {
+      const hostPort = safeUrlHostname(`http://${d}`);
+      if (!hostPort) return "";
+      d = hostPort;
+    }
   }
   while (d.startsWith("*.")) d = d.slice(2);
   while (d.startsWith(".")) d = d.slice(1);
   while (d.endsWith(".")) d = d.slice(0, -1);
-  if (!d || d.includes("*") || d.includes("/") || d.includes(" ") || d.includes("..")) return "";
+  if (!d || d.includes("*") || d.includes("/") || /[\s@?#\\]/.test(d) || d.includes("..")) return "";
   return d;
 }
 
@@ -84,7 +95,7 @@ export function cookieMatchesHostname(cookieOrDomain, hostname) {
     : !rawTrim.startsWith(".");
   const cd = normalizeDomainEntry(rawDomain);
   if (!host || !cd) return false;
-  if (MULTI_PART_PUBLIC_SUFFIXES.has(cd)) return false;
+  if (!isAllowedScopeDomain(cd)) return false;
   if (host === cd) return true;
   if (hostOnly || isIpOrLocalhost(cd) || isIpOrLocalhost(host)) return false;
   return host.endsWith(`.${cd}`);
@@ -182,7 +193,7 @@ export function parseCookieFileText(rawText) {
       path: cookiePath?.trim() || "/",
       secure: String(secureStr || "").toUpperCase() === "TRUE",
       httpOnly,
-      ...(String(includeSubdomains || "").toUpperCase() === "FALSE" ? { hostOnly: true } : {}),
+      hostOnly: String(includeSubdomains || "").trim().toUpperCase() !== "TRUE",
       ...(expires !== undefined ? { expires } : {}),
     });
   }
@@ -237,7 +248,15 @@ export function importScopedQaCookies({
 
   for (const c of parsed) {
     if (domainMatchesAllowed(c.domain, domains)) {
-      kept.push(c);
+      const cd = normalizeDomainEntry(c.domain);
+      const isHostPrefix = String(c.name || "").startsWith("__Host-");
+      const rawHasLeadingDot = String(c.domain || "").trim().startsWith(".");
+      const isHostOnly = isHostPrefix || c.hostOnly === true || (c.hostOnly === undefined && !rawHasLeadingDot);
+      kept.push({
+        ...c,
+        domain: !isHostOnly && rawHasLeadingDot && !isIpOrLocalhost(cd) ? `.${cd}` : cd,
+        ...(isHostPrefix ? { hostOnly: true, secure: true, path: "/" } : {}),
+      });
     } else {
       dropped += 1;
       const d = normalizeDomainEntry(c.domain) || String(c.domain || "unknown");
@@ -326,8 +345,17 @@ export function loadScopedQaCookiesForUrl({
   const nowSec = Date.now() / 1000;
   const matched = allCookies.filter((c) => {
     if (!domainMatchesAllowed(c.domain, allowDomains)) return false;
-    if (!cookieMatchesHostname(c, hostname)) return false;
-    const isSecureCookie = Boolean(c.secure) || String(c.name || "").startsWith("__Secure-") || String(c.name || "").startsWith("__Host-");
+    const nameStr = String(c.name || "");
+    const isHostPrefix = nameStr.startsWith("__Host-");
+    if (isHostPrefix) {
+      const cd = normalizeDomainEntry(c.domain);
+      if (!cd || hostname !== cd) return false;
+      const cp = typeof c.path === "string" && c.path.trim() ? c.path.trim() : "/";
+      if (cp !== "/") return false;
+    } else if (!cookieMatchesHostname(c, hostname)) {
+      return false;
+    }
+    const isSecureCookie = Boolean(c.secure) || nameStr.startsWith("__Secure-") || isHostPrefix;
     if (isSecureCookie && !isHttps) return false;
     if (typeof c.expires === "number" && Number.isFinite(c.expires) && c.expires > 0 && c.expires <= nowSec) return false;
     if (!cookieMatchesPath(c.path, parsedUrl.pathname)) return false;

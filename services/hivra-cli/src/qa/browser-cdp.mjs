@@ -85,15 +85,9 @@ export function scrubBrowserText(text, cookies = [], redactor = null) {
   return scrubSecretsFromText(effectiveRedactor.redactText(String(text ?? "")));
 }
 
-function assertSafeOutPath(targetPath, allowedRoots) {
-  const resolved = path.resolve(targetPath);
-  try {
-    if (fs.lstatSync(resolved).isSymbolicLink()) {
-      throw new Error(`Refused writing screenshot to symbolic link: ${targetPath}`);
-    }
-  } catch (err) {
-    if (err?.code !== "ENOENT") throw err;
-  }
+function resolveNearestExistingRealpath(p) {
+  const resolved = path.resolve(p);
+  if (fs.existsSync(resolved)) return fs.realpathSync(resolved);
   let probe = path.dirname(resolved);
   const tail = [path.basename(resolved)];
   while (!fs.existsSync(probe)) {
@@ -103,12 +97,24 @@ function assertSafeOutPath(targetPath, allowedRoots) {
     probe = parent;
   }
   const realBase = fs.existsSync(probe) ? fs.realpathSync(probe) : probe;
-  const canonical = path.join(realBase, ...tail);
+  return path.join(realBase, ...tail);
+}
+
+function assertSafeOutPath(targetPath, allowedRoots) {
+  const resolved = path.resolve(targetPath);
+  try {
+    if (fs.lstatSync(resolved).isSymbolicLink()) {
+      throw new Error(`Refused writing screenshot to symbolic link: ${targetPath}`);
+    }
+  } catch (err) {
+    if (err?.code !== "ENOENT") throw err;
+  }
+  const canonical = resolveNearestExistingRealpath(resolved);
   const ok = allowedRoots.some((root) => {
     if (!root) return false;
-    const realRoot = fs.existsSync(root) ? fs.realpathSync(root) : path.resolve(root);
+    const realRoot = resolveNearestExistingRealpath(root);
     const rel = path.relative(realRoot, canonical);
-    return rel && !rel.startsWith("..") && !path.isAbsolute(rel);
+    return Boolean(rel) && rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
   });
   if (!ok) {
     throw new Error(`Screenshot outPath "${targetPath}" must reside within the artifact directory, system temp directory, or ~/.hivra/screenshots.`);
@@ -117,8 +123,7 @@ function assertSafeOutPath(targetPath, allowedRoots) {
   // while still verifying every existing ancestor resolves inside an allowed root.
   const sameResolvedTarget = (() => {
     try {
-      const realResolvedBase = fs.existsSync(probe) ? fs.realpathSync(probe) : probe;
-      return path.join(realResolvedBase, ...tail) === canonical;
+      return resolveNearestExistingRealpath(resolved) === canonical;
     } catch {
       return false;
     }
@@ -135,7 +140,7 @@ function safeArtifactPath(artifactDir, scenarioId, explicitOutPath) {
       path.join(os.homedir(), ".hivra", "screenshots"),
     ].filter(Boolean);
     const resolved = assertSafeOutPath(explicitOutPath, roots);
-    fs.mkdirSync(path.dirname(resolved), { recursive: true });
+    fs.mkdirSync(path.dirname(resolved), { recursive: true, mode: 0o700 });
     return resolved;
   }
   if (!artifactDir) return null;
@@ -147,7 +152,7 @@ function safeArtifactPath(artifactDir, scenarioId, explicitOutPath) {
   if (!resolved.startsWith(baseDir + path.sep) && resolved !== baseDir) {
     throw new Error(`Invalid scenario artifact path for "${scenarioId}".`);
   }
-  fs.mkdirSync(baseDir, { recursive: true });
+  fs.mkdirSync(baseDir, { recursive: true, mode: 0o700 });
   return resolved;
 }
 
@@ -194,7 +199,7 @@ function buildCdpCookiePayload(c) {
   }
   return {
     ...base,
-    domain: String(c.domain),
+    domain: String(c.domain).trim().startsWith(".") ? `.${cleanHost}` : cleanHost,
   };
 }
 
@@ -390,7 +395,8 @@ export async function runSidecarBrowserSteps({
         const r = await post("/screenshot", { session_id: sessionId, full_page: Boolean(step.fullPage), base64: true });
         const targetPath = safeArtifactPath(artifactDir, scenarioId, step.outPath);
         if (r.base64 && targetPath) {
-          fs.writeFileSync(targetPath, Buffer.from(r.base64, "base64"));
+          fs.writeFileSync(targetPath, Buffer.from(r.base64, "base64"), { mode: 0o600 });
+          try { fs.chmodSync(targetPath, 0o600); } catch {}
           screenshotPath = targetPath;
         } else if (step.outPath) {
           throw new Error("Sidecar screenshot did not return base64 data to write requested outPath.");
@@ -476,8 +482,11 @@ export async function runLocalChromeCdpSteps({
     spawnErr = err;
   });
 
-  const cleanupOnSignal = () => {
+  const cleanupOnSignal = (sig) => {
     killProcTree("SIGKILL");
+    if (sig && process.listenerCount(sig) === 0) {
+      try { process.kill(process.pid, sig); } catch {}
+    }
   };
   process.once("SIGTERM", cleanupOnSignal);
   process.once("SIGINT", cleanupOnSignal);
@@ -625,6 +634,7 @@ export async function runLocalChromeCdpSteps({
           if (navRes?.loaderId) {
             await Promise.race([loadPromise, sleep(Math.min(6000, navTimeout))]);
             const navDeadline = Date.now() + navTimeout;
+            let pageReady = false;
             while (Date.now() < navDeadline) {
               const info = await evalJs("({ state: document.readyState, href: window.location.href })").catch(() => null);
               if (
@@ -632,9 +642,13 @@ export async function runLocalChromeCdpSteps({
                 (info.state === "complete" || info.state === "interactive") &&
                 (navState.navigated || targetUrl === "about:blank" || info.href !== "about:blank")
               ) {
+                pageReady = true;
                 break;
               }
               await sleep(100);
+            }
+            if (!pageReady) {
+              throw new Error(scrub(`Navigation to ${targetUrl} timed out waiting for page ready state`));
             }
           }
         } finally {
@@ -674,7 +688,7 @@ export async function runLocalChromeCdpSteps({
         if (!ok) throw new Error(scrub(`Element with text not found: ${step.text}`));
       } else if (action === "fill") {
         const ok = await callPageFn(
-          'function(sel, val) { const el = document.querySelector(sel); if (!el) return false; el.focus(); const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : el.tagName === "SELECT" ? HTMLSelectElement.prototype : HTMLInputElement.prototype; const desc = Object.getOwnPropertyDescriptor(proto, "value"); if (desc && typeof desc.set === "function") { desc.set.call(el, val); } else { el.value = val; } el.dispatchEvent(new Event("input", { bubbles: true })); el.dispatchEvent(new Event("change", { bubbles: true })); return true; }',
+          'function(sel, val) { const el = document.querySelector(sel); if (!el) return false; el.focus(); const tag = String(el.tagName || "").toUpperCase(); if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") { const proto = tag === "TEXTAREA" ? HTMLTextAreaElement.prototype : tag === "SELECT" ? HTMLSelectElement.prototype : HTMLInputElement.prototype; const desc = Object.getOwnPropertyDescriptor(proto, "value"); if (desc && typeof desc.set === "function") { desc.set.call(el, val); } else { el.value = val; } } else if (el.isContentEditable) { el.textContent = val; } else { return false; } el.dispatchEvent(new Event("input", { bubbles: true })); el.dispatchEvent(new Event("change", { bubbles: true })); return true; }',
           [String(step.selector || ""), String(step.value ?? step.text ?? "")],
         );
         if (!ok) throw new Error(scrub(`Selector not found for fill: ${step.selector}`));
@@ -689,7 +703,8 @@ export async function runLocalChromeCdpSteps({
         if (shot?.data) {
           screenshotPath = safeArtifactPath(artifactDir, scenarioId, step.outPath);
           if (screenshotPath) {
-            fs.writeFileSync(screenshotPath, Buffer.from(shot.data, "base64"));
+            fs.writeFileSync(screenshotPath, Buffer.from(shot.data, "base64"), { mode: 0o600 });
+            try { fs.chmodSync(screenshotPath, 0o600); } catch {}
           }
         }
       } else {

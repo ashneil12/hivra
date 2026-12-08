@@ -107,7 +107,7 @@ export function parseRuntimeStreamLine(runtime, rawLine) {
     return { activity: true, plainText: line };
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    return { activity: true };
+    return { activity: true, plainText: line };
   }
 
   const rt = String(runtime || "").toLowerCase();
@@ -119,7 +119,7 @@ export function parseRuntimeStreamLine(runtime, rawLine) {
       const rawResult = typeof parsed.result === "string" ? parsed.result : undefined;
       const errorText = parsed.is_error ? (rawResult || String(parsed.subtype || "claude_error")) : undefined;
       const finalText = parsed.is_error ? undefined : rawResult;
-      return { activity: true, phase: "done", sessionRef, finalText, errorText };
+      return { activity: true, structured: true, phase: "done", sessionRef, finalText, errorText };
     }
     if (parsed.type === "assistant" && Array.isArray(parsed.message?.content)) {
       const parts = [];
@@ -130,43 +130,44 @@ export function parseRuntimeStreamLine(runtime, rawLine) {
       }
       return {
         activity: true,
+        structured: true,
         phase: hasToolUse ? "tool" : "model",
         sessionRef,
         ...(parts.length > 0 ? { assistantText: parts.join("") } : {}),
       };
     }
     if (parsed.type === "system" && parsed.subtype === "status" && parsed.status === "compacting") {
-      return { activity: true, phase: "compacting", sessionRef };
+      return { activity: true, structured: true, phase: "compacting", sessionRef };
     }
-    return { activity: true, phase: "model", sessionRef };
+    return { activity: true, structured: true, phase: "model", sessionRef };
   }
 
   // Codex: codex exec --json ...
   if (rt === "codex" || rt === "dot") {
     if (parsed.type === "thread.started" && typeof parsed.thread_id === "string" && parsed.thread_id.trim()) {
-      return { activity: true, phase: "starting", sessionRef: parsed.thread_id.trim() };
+      return { activity: true, structured: true, phase: "starting", sessionRef: parsed.thread_id.trim() };
     }
     if (parsed.type === "turn.started") {
-      return { activity: true, phase: "model" };
+      return { activity: true, structured: true, phase: "model" };
     }
     if (parsed.type === "item.completed" && parsed.item && typeof parsed.item === "object") {
       const itemType = parsed.item.type;
       if (itemType === "agent_message" && typeof parsed.item.text === "string") {
-        return { activity: true, phase: "model", assistantText: parsed.item.text };
+        return { activity: true, structured: true, phase: "model", assistantText: parsed.item.text };
       }
       if (itemType === "command_execution" || itemType === "file_change" || itemType === "mcp_tool_call") {
-        return { activity: true, phase: "tool" };
+        return { activity: true, structured: true, phase: "tool" };
       }
-      return { activity: true, phase: "model" };
+      return { activity: true, structured: true, phase: "model" };
     }
     if (parsed.type === "turn.completed") {
-      return { activity: true, phase: "done" };
+      return { activity: true, structured: true, phase: "done" };
     }
     if (parsed.type === "turn.failed" || parsed.type === "error") {
       const errMsg = parsed.error?.message || parsed.message || "codex_turn_failed";
-      return { activity: true, phase: "done", errorText: String(errMsg) };
+      return { activity: true, structured: true, phase: "done", errorText: String(errMsg) };
     }
-    return { activity: true, phase: "model" };
+    return { activity: true, structured: true, phase: "model" };
   }
 
   // Antigravity: agy --output-format stream-json --print ...
@@ -177,7 +178,7 @@ export function parseRuntimeStreamLine(runtime, rawLine) {
       (typeof parsed.step_update?.conversation_id === "string" && parsed.step_update.conversation_id.trim()) ||
       undefined;
     if (parsed.event === "init") {
-      return { activity: true, phase: "starting", sessionRef: convId };
+      return { activity: true, structured: true, phase: "starting", sessionRef: convId };
     }
     if (parsed.event === "step_update" && parsed.step_update && typeof parsed.step_update === "object") {
       const step = parsed.step_update;
@@ -185,6 +186,7 @@ export function parseRuntimeStreamLine(runtime, rawLine) {
       const deltaText = typeof step.text_delta === "string" ? step.text_delta : undefined;
       return {
         activity: true,
+        structured: true,
         phase: isTool ? "tool" : "model",
         sessionRef: convId,
         ...(deltaText ? { deltaText } : {}),
@@ -192,18 +194,18 @@ export function parseRuntimeStreamLine(runtime, rawLine) {
     }
     if (parsed.event === "error") {
       const errMsg = parsed.error?.message || parsed.message || "agy_stream_error";
-      return { activity: true, phase: "done", sessionRef: convId, errorText: String(errMsg) };
+      return { activity: true, structured: true, phase: "done", sessionRef: convId, errorText: String(errMsg) };
     }
     if (parsed.event === "result" && parsed.result && typeof parsed.result === "object") {
       const status = String(parsed.result.status || "").toUpperCase();
       const response = typeof parsed.result.response === "string" ? parsed.result.response : undefined;
       const errorText = status && status !== "SUCCESS" ? (parsed.result.error || status) : undefined;
-      return { activity: true, phase: "done", sessionRef: convId, finalText: errorText ? undefined : response, errorText };
+      return { activity: true, structured: true, phase: "done", sessionRef: convId, finalText: errorText ? undefined : response, errorText };
     }
-    return { activity: true, phase: "model", sessionRef: convId };
+    return { activity: true, structured: true, phase: "model", sessionRef: convId };
   }
 
-  return { activity: true };
+  return { activity: true, structured: true };
 }
 
 /**
@@ -685,54 +687,63 @@ export class WakeManager {
       }
     }
 
-    if (primary._cancelled) {
-      primary.state = "cancelled";
-      primary.phase = "cancelled";
-      primary.error = primary._cancelReason || "Cancelled";
-      this.onStateChange?.("peer_wake_cancelled", this.publicJob(primary));
-      this.onWakeFailed?.(primary, result);
-    } else if (result?.timedOut) {
-      primary.state = "timed_out";
-      primary.phase = "timed_out";
-      primary.error = result.reason || "Wake timed out";
-      this.onStateChange?.("peer_wake_timed_out", this.publicJob(primary));
-      this.onWakeFailed?.(primary, result);
-    } else if (result?.woken) {
-      primary.state = "completed";
-      primary.phase = "done";
-      primary.error = null;
+    const safeCall = (fn) => {
       try {
-        const answerInfo = await this.onWakeCompleted?.(primary, result);
-        if (answerInfo?.message_id) {
-          primary.answer_message_id = answerInfo.message_id;
-        }
-      } catch (cbErr) {
-        primary.error = cbErr instanceof Error ? cbErr.message : String(cbErr);
-      }
-      this.onStateChange?.("peer_wake_completed", this.publicJob(primary));
-    } else {
-      primary.state = "failed";
-      primary.phase = "failed";
-      primary.error = result?.reason || "Peer wake failed";
-      this.onStateChange?.("peer_wake_failed", this.publicJob(primary));
-      this.onWakeFailed?.(primary, result);
-    }
-
-    this.activeByPeer.delete(peerId);
-    this.onQueueDirty?.();
-
-    const finalPayload = { ...result, wake: this.publicJob(primary) };
-    for (const resolve of allWaiters) {
-      try {
-        resolve(finalPayload);
+        fn?.();
       } catch {
-        // Ignore waiter errors.
+        // Never allow user callback exceptions to wedge the peer wake FIFO.
       }
-    }
+    };
+    try {
+      if (primary._cancelled) {
+        primary.state = "cancelled";
+        primary.phase = "cancelled";
+        primary.error = primary._cancelReason || "Cancelled";
+        safeCall(() => this.onStateChange?.("peer_wake_cancelled", this.publicJob(primary)));
+        safeCall(() => this.onWakeFailed?.(primary, result));
+      } else if (result?.timedOut) {
+        primary.state = "timed_out";
+        primary.phase = "timed_out";
+        primary.error = result.reason || "Wake timed out";
+        safeCall(() => this.onStateChange?.("peer_wake_timed_out", this.publicJob(primary)));
+        safeCall(() => this.onWakeFailed?.(primary, result));
+      } else if (result?.woken) {
+        primary.state = "completed";
+        primary.phase = "done";
+        primary.error = null;
+        try {
+          const answerInfo = await this.onWakeCompleted?.(primary, result);
+          if (answerInfo?.message_id) {
+            primary.answer_message_id = answerInfo.message_id;
+          }
+        } catch (cbErr) {
+          primary.error = cbErr instanceof Error ? cbErr.message : String(cbErr);
+        }
+        safeCall(() => this.onStateChange?.("peer_wake_completed", this.publicJob(primary)));
+      } else {
+        primary.state = "failed";
+        primary.phase = "failed";
+        primary.error = result?.reason || "Peer wake failed";
+        safeCall(() => this.onStateChange?.("peer_wake_failed", this.publicJob(primary)));
+        safeCall(() => this.onWakeFailed?.(primary, result));
+      }
+    } finally {
+      this.activeByPeer.delete(peerId);
+      safeCall(() => this.onQueueDirty?.());
 
-    // Drain the next FIFO item for this peer automatically!
-    if (!this._stopped && !this.pausedPeers.has(peerId) && (this.queuesByPeer.get(peerId)?.length || 0) > 0) {
-      this._scheduleDrain(peerId);
+      const finalPayload = { ...result, wake: this.publicJob(primary) };
+      for (const resolve of allWaiters) {
+        try {
+          resolve(finalPayload);
+        } catch {
+          // Ignore waiter errors.
+        }
+      }
+
+      // Drain the next FIFO item for this peer automatically!
+      if (!this._stopped && !this.pausedPeers.has(peerId) && (this.queuesByPeer.get(peerId)?.length || 0) > 0) {
+        this._scheduleDrain(peerId);
+      }
     }
   }
 
@@ -844,26 +855,40 @@ export class WakeManager {
         resolve(outcome);
       };
 
-      const terminateChild = (reason, isTimeout = false) => {
+      const isPosixDetached = process.platform !== "win32";
+      const signalChildTree = (sig) => {
+        if (!child) return;
+        if (isPosixDetached && typeof child.pid === "number" && child.pid > 0) {
+          try {
+            process.kill(-child.pid, sig);
+            return;
+          } catch {
+            // Fall through to direct child.kill if group already exited or custom spawn wasn't detached.
+          }
+        }
+        try {
+          child.kill(sig);
+        } catch {
+          // Ignore kill error.
+        }
+      };
+
+      const terminateChild = (reason, isTimeout = false, immediateKill = false) => {
         if (isTimeout) {
           timedOut = true;
           timeoutReason = reason;
         }
-        if (child && child.exitCode === null && child.signalCode === null && !child.killed) {
-          try {
-            child.kill("SIGTERM");
-          } catch {
-            // Ignore kill error.
-          }
+        if (child && child.exitCode === null && child.signalCode === null) {
+          signalChildTree(immediateKill ? "SIGKILL" : "SIGTERM");
         }
         // Always arm escalation so open grandchild stdio pipes cannot wedge the peer queue
         if (killEscalationAtMs === null) {
-          killEscalationAtMs = this.now() + this.killGraceMs;
+          killEscalationAtMs = immediateKill ? this.now() : this.now() + this.killGraceMs;
         }
       };
 
-      job._abort = (reason) => {
-        terminateChild(reason || "Cancelled", false);
+      job._abort = (reason, immediateKill = false) => {
+        terminateChild(reason || "Cancelled", false, immediateKill);
       };
 
       try {
@@ -872,6 +897,7 @@ export class WakeManager {
           env: childEnv,
           stdio: ["ignore", "pipe", "pipe"],
           shell: false,
+          ...(isPosixDetached ? { detached: true } : {}),
         });
       } catch (spawnErr) {
         return finish({
@@ -882,7 +908,8 @@ export class WakeManager {
 
       if (child?.pid) job.pid = child.pid;
 
-      const processLine = (line) => {
+      const processLine = (rawLine) => {
+        const line = String(rawLine || "").trim();
         if (!line) return;
         if (!built.streamJson) {
           job.last_activity_at_ms = this.now();
@@ -890,7 +917,7 @@ export class WakeManager {
           return;
         }
         const ev = parseRuntimeStreamLine(peer?.runtime || job.runtime, line);
-        if (ev.plainText === undefined) sawStructuredJson = true;
+        if (ev.structured) sawStructuredJson = true;
         if (ev.activity) {
           job.last_activity_at_ms = this.now();
           job.events_received += 1;
@@ -969,11 +996,7 @@ export class WakeManager {
         const t = this.now();
         if (killEscalationAtMs !== null) {
           if (t >= killEscalationAtMs) {
-            try {
-              child?.kill("SIGKILL");
-            } catch {
-              // Ignore kill error.
-            }
+            signalChildTree("SIGKILL");
             try {
               child?.stdout?.destroy?.();
               child?.stderr?.destroy?.();
@@ -1092,6 +1115,10 @@ export class WakeManager {
       runtime: item.runtime,
       peer_snapshot: item.peer_snapshot,
       envelope: item.envelope,
+      coalesced_message_ids: Array.isArray(item.coalesced_message_ids) && item.coalesced_message_ids.length > 0
+        ? item.coalesced_message_ids
+        : [item.envelope.message_id],
+      session_ref: item.session_ref || item.peer_snapshot?.session_ref || null,
       channel_name: item.channel_name,
       channel_history: item.channel_history,
       channel_instructions: item.channel_instructions || null,
@@ -1129,6 +1156,13 @@ export class WakeManager {
       for (const item of snapshot.queued) {
         if (!item?.peer_id || !item?.envelope?.message_id) continue;
         const q = this.queuesByPeer.get(item.peer_id) || [];
+        if (q.length >= MAX_WAKE_QUEUE_PER_PEER) continue;
+        const coalescedIds =
+          Array.isArray(item.coalesced_message_ids) && item.coalesced_message_ids.length > 0
+            ? item.coalesced_message_ids.filter((id) => typeof id === "string" && id.trim())
+            : Array.isArray(item.envelope?.coalesced_message_ids) && item.envelope.coalesced_message_ids.length > 0
+              ? item.envelope.coalesced_message_ids.filter((id) => typeof id === "string" && id.trim())
+              : [item.envelope.message_id];
         const restoredJob = {
           wake_id: item.wake_id || `wake_${crypto.randomBytes(6).toString("hex")}`,
           peer_id: item.peer_id,
@@ -1137,7 +1171,7 @@ export class WakeManager {
           envelope: item.envelope,
           message_id: item.envelope.message_id,
           thread_id: item.envelope.thread_id || null,
-          coalesced_message_ids: [item.envelope.message_id],
+          coalesced_message_ids: coalescedIds.length > 0 ? coalescedIds : [item.envelope.message_id],
           channel_name: item.channel_name || null,
           channel_history: Array.isArray(item.channel_history) ? item.channel_history : null,
           channel_instructions: typeof item.channel_instructions === "string" ? item.channel_instructions : null,
@@ -1147,7 +1181,7 @@ export class WakeManager {
           state: "queued",
           phase: "queued",
           pid: null,
-          session_ref: item.peer_snapshot?.session_ref || null,
+          session_ref: item.session_ref || item.peer_snapshot?.session_ref || null,
           bytes_received: 0,
           events_received: 0,
           queued_at_ms: Number(item.queued_at_ms) || this.now(),
@@ -1179,7 +1213,7 @@ export class WakeManager {
       job._cancelled = true;
       job._cancelReason = reason;
       try {
-        job._abort?.(reason);
+        job._abort?.(reason, true);
       } catch {
         // Ignore shutdown abort errors.
       }

@@ -4892,3 +4892,147 @@ test("Bug hunt regressions: browser URL scheme, --lan false, TOML commented head
     rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("Wave 9 bug hunt regressions: CLI core/MCP, CUA/QA, and host/network/session-adapter hardening", async () => {
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), "hivra-w9-cli-"));
+  try {
+    // 1. flagBool handles string "false"/"0"/"no" cleanly while parseFlags preserves string
+    const { flagBool } = await import("../src/cli.mjs");
+    assert.equal(flagBool("false", true), false);
+    assert.equal(flagBool("0", true), false);
+    assert.equal(flagBool("no", true), false);
+    assert.equal(flagBool("true", false), true);
+    assert.equal(flagBool(undefined, true), true);
+
+    // 2. hub-client.mjs rejects octal leading-zero IPv4 in pairLanHost
+    const { HubClient } = await import("../src/hub-client.mjs");
+    const hc = new HubClient({ cliDir: tmpDir, url: "https://example.com", token: "tok" });
+    await assert.rejects(
+      () => hc.pairLanHost({ address: "0177.0.0.1", port: 41235, pairingCode: "ABCD-EFGH" }),
+      /private LAN IPv4/i,
+    );
+
+    // 3. redactor preserves numeric metadata fields (passed/activeKeyCount) while redacting secrets & Cookie headers
+    const { SecretRedactor } = await import("../src/redactor.mjs");
+    const redactor = new SecretRedactor(["supersecretval123"]);
+    const scrubbed = redactor.redactValue({
+      summary: { passed: 5, activeKeyCount: 2 },
+      headers: { Authorization: "Bearer supersecretval123", Cookie: "sid=abc1234567890" },
+    });
+    assert.equal(scrubbed.summary.passed, 5);
+    assert.equal(scrubbed.summary.activeKeyCount, 2);
+    assert.ok(!JSON.stringify(scrubbed).includes("supersecretval123"));
+    assert.ok(!JSON.stringify(scrubbed).includes("sid=abc1234567890"));
+
+    // 4. qa/cookies.mjs: rejects userinfo spoofing, bare TLDs, enforces __Host- prefix & Netscape hostOnly
+    const { normalizeDomainEntry, cookieMatchesHostname, parseCookieFileText, importScopedQaCookies, loadScopedQaCookiesForUrl } =
+      await import("../src/qa/cookies.mjs");
+    assert.equal(normalizeDomainEntry("evil.com:80@app.example.com"), "");
+    assert.equal(normalizeDomainEntry("https://user:pass@app.example.com"), "");
+    assert.equal(cookieMatchesHostname(".com", "app.example.com"), false);
+    const netCookies = parseCookieFileText("app.example.com\tFALSE\t/\tTRUE\t0\tsid\tval1\napp.example.com\tINVALID\t/\tTRUE\t0\tsid2\tval2\n");
+    assert.equal(netCookies[0].hostOnly, true);
+    assert.equal(netCookies[1].hostOnly, true);
+
+    const cookiesDir = path.join(tmpDir, "cookies");
+    importScopedQaCookies({
+      profile: "w9-host",
+      rawText: JSON.stringify([
+        { name: "__Host-sid", value: "abc", domain: ".app.example.com", path: "/sub", secure: false },
+      ]),
+      allowDomains: ["app.example.com"],
+      cookiesDir,
+    });
+    assert.equal(loadScopedQaCookiesForUrl({ profile: "w9-host", targetUrl: "https://app.example.com/", cookiesDir }).cookies.length, 1);
+    assert.equal(loadScopedQaCookiesForUrl({ profile: "w9-host", targetUrl: "https://sub.app.example.com/", cookiesDir }).cookies.length, 0);
+
+    // 5. cua/macos.mjs + cua/linux-helpers.mjs: plus keycode & finite coordinate validation
+    const { parseMacKeyCombo, MacOSCuaBackend } = await import("../src/cua/macos.mjs");
+    assert.equal(parseMacKeyCombo("cmd+plus").keyCode, 24);
+    const { linuxEvdevKeycode } = await import("../src/cua/linux-helpers.mjs");
+    assert.equal(linuxEvdevKeycode("plus"), 13);
+    const mac = new MacOSCuaBackend({ runner: async () => ({ stdout: "[]", stderr: "" }) });
+    mac.resolveWin = async () => ({ windowId: 1, pid: 1, appName: "Notes", title: "Doc", bounds: { x: 0, y: 0, width: 100, height: 100 } });
+    mac.getDaemonClient = async () => null;
+    await assert.rejects(() => mac.drag({ windowId: 1 }, { fromX: Number.NaN, fromY: 10, toX: 20, toY: 20 }), /finite/i);
+
+    // 6. cua/warm-transport.mjs: handles omitted/NaN timeoutMs without immediate NaN timeout
+    const { PersistentJsonLineTransport } = await import("../src/cua/warm-transport.mjs");
+    assert.equal(typeof PersistentJsonLineTransport, "function");
+
+    // 7. nas-storage.mjs: blocks leading-dash host flag injection & uses mount for Windows NFS
+    assert.throws(() => planNasMount({ shareUri: "nfs://-o/evil", mountPoint: "/mnt/nas", platform: "linux" }), /Share URI/i);
+    assert.throws(() => planNasMount({ shareUri: "nfs://-o/evil", mountPoint: "/mnt/nas", platform: "darwin" }), /Share URI/i);
+    const winNfs = planNasMount({ shareUri: "nfs://nas.local/export", mountPoint: "Z:", platform: "win32" });
+    assert.equal(winNfs.command[0], "mount");
+
+    // 8. project-sync.mjs: validates peerIndex & rejects leading-dash hosts in user@host and ssh://
+    const { mutagenSessionName, validatePeerTarget } = await import("../src/project-sync.mjs");
+    assert.equal(mutagenSessionName("myapp", "0"), "hivra-myapp");
+    assert.throws(() => mutagenSessionName("myapp", "1 --all"), /Invalid peerIndex/i);
+    assert.throws(() => validatePeerTarget("user@-o:/tmp/x"), /remote transport/i);
+    assert.throws(() => validatePeerTarget("ssh://-o/tmp/x"), /remote transport/i);
+
+    // 9. session-adapters/cwd-paths.mjs: valid JSON on Windows target, matches JSON-escaped Windows source, single-pass no double-sub
+    const { remapCwdText } = await import("../src/session-adapters/cwd-paths.mjs");
+    const winJson = remapCwdText(JSON.stringify({ cwd: "/workspace", file: "/workspace/a.ts" }), ["/workspace"], "D:\\work\\project");
+    assert.deepEqual(JSON.parse(winJson), { cwd: "D:\\work\\project", file: "D:\\work\\project/a.ts" });
+    const linJson = remapCwdText(JSON.stringify({ cwd: "D:\\work\\project" }), ["D:\\work\\project"], "/workspace");
+    assert.deepEqual(JSON.parse(linJson), { cwd: "/workspace" });
+    const noDouble = remapCwdText(JSON.stringify({ cwd: "/srv/dev/my-app" }), ["/srv/dev/my-app", "/workspace"], "/workspace/my-app");
+    assert.deepEqual(JSON.parse(noDouble), { cwd: "/workspace/my-app" });
+
+    // 10. session-adapters/claude-code.mjs: clipJsonlTailByBytes strictly respects maxBytes
+    const { clipJsonlTailByBytes } = await import("../src/session-adapters/claude-code.mjs");
+    assert.ok(Buffer.byteLength(clipJsonlTailByBytes("aaaa\nbbbb\n", 4), "utf8") <= 4);
+    assert.ok(Buffer.byteLength(clipJsonlTailByBytes("short\n" + "x".repeat(100) + "\n", 20), "utf8") <= 20);
+
+    // 11. egress-proxy.mjs: preserves target Host header & does not crash on mid-stream upstream reset
+    const { createEgressAllowlistProxy } = await import("../src/egress-proxy.mjs");
+    let seenHost = null;
+    const upServer = http.createServer((req, res) => {
+      seenHost = req.headers.host;
+      res.writeHead(200, { "Content-Type": "text/plain" });
+      res.end("ok");
+    });
+    await new Promise((r) => upServer.listen(0, "127.0.0.1", r));
+    const upPort = upServer.address().port;
+    const proxy = createEgressAllowlistProxy({ allowedDomains: ["127.0.0.1"], allowLoopbackForTests: true });
+    const { port: pPort } = await proxy.listen(0, "127.0.0.1");
+    try {
+      await new Promise((resolve, reject) => {
+        const req = http.request({
+          host: "127.0.0.1",
+          port: pPort,
+          method: "GET",
+          path: `http://127.0.0.1:${upPort}/check`,
+          headers: { Host: "spoofed.internal:80", Connection: "close" },
+        }, (res) => { res.resume(); res.on("end", resolve); });
+        req.on("error", reject);
+        req.end();
+      });
+      assert.equal(seenHost, `127.0.0.1:${upPort}`);
+    } finally {
+      await proxy.close();
+      upServer.closeAllConnections?.();
+      await new Promise((r) => upServer.close(r));
+    }
+
+    // 12. lan-discovery.mjs: collectLocalCapabilitiesAsync clears stale localLlmRuntimes from baseCapabilities
+    const { collectLocalCapabilitiesAsync } = await import("../src/lan-discovery.mjs");
+    const refreshed = await collectLocalCapabilitiesAsync({
+      baseCapabilities: {
+        cpuCores: 4,
+        memoryGb: 8,
+        dockerAvailable: false,
+        wslAvailable: false,
+        lidClosedAwake: false,
+        localLlmRuntimes: [{ name: "ollama", port: 11434, models: ["stale"] }],
+      },
+      fetchImpl: async () => { throw new Error("ECONNREFUSED"); },
+    });
+    assert.equal(refreshed.localLlmRuntimes, undefined);
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

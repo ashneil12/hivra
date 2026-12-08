@@ -1,14 +1,15 @@
 export const REDACTED_MASK = "[redacted]";
 
 const SENSITIVE_KEY_PATTERN =
-  /(?:key|secret|token|passw|pass|pwd|dsn|auth_?token|auth_?header|authorization|^auth$|cookie|credential|private|signature|salt|bearer|session_?id|_session)/i;
+  /(?:key|secret|token|password|passwd|passphrase|pwd|dsn|auth_?token|auth_?header|authorization|^auth$|cookie|credential|private|signature|salt|bearer|session_?id|_session)/i;
+const SAFE_METADATA_KEY_PATTERN = /(?:^passed$|Count$|_count$)/;
 const ENV_SECRET_KEY_PATTERN =
   /(?:key|secret|token|passw|pass|pwd|dsn|uri|url|private|salt|credential|cookie|signature|bearer|session)/i;
 const PEM_BLOCK_PATTERN =
   /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----|$)/g;
 const BARE_BASE64_LINE_PATTERN = /^[A-Za-z0-9+/]{60,}={0,2}$/gm;
 const URL_CREDENTIAL_PATTERN = /\b([a-z][a-z0-9+.-]{1,15}:\/\/)([^\s/@]{1,256})@/gi;
-const JSON_AUTH_HEADER_PATTERN = /("(?:Proxy-)?Authorization"\s*:\s*")([^"\r\n]+)(")/gi;
+const JSON_AUTH_HEADER_PATTERN = /("(?:(?:Proxy-)?Authorization|Set-Cookie|Cookie)"\s*:\s*")([^"\r\n]+)(")/gi;
 const AUTH_HEADER_PATTERN = /\b((?:Proxy-)?Authorization|Set-Cookie|Cookie)(\s*[:=]\s*)[^\r\n]+/gi;
 const BEARER_PATTERN = /\b(Bearer|Basic)(\s+)[A-Za-z0-9._~+/=-]{8,}/gi;
 const URL_QUERY_SECRET_PATTERN = /([?&](?:token|code|api_?key|secret|password|access_token|refresh_token)=)([^&\s"']+)/gi;
@@ -56,7 +57,7 @@ export class SecretRedactor {
     if (value && typeof value === "object") {
       const out = {};
       for (const [k, v] of Object.entries(value)) {
-        if (SENSITIVE_KEY_PATTERN.test(k) && v !== null && v !== "" && typeof v !== "boolean") {
+        if (SENSITIVE_KEY_PATTERN.test(k) && !SAFE_METADATA_KEY_PATTERN.test(k) && v !== null && v !== "" && typeof v !== "boolean" && typeof v !== "number") {
           out[k] = REDACTED_MASK;
         } else {
           out[k] = this.redactValue(v);

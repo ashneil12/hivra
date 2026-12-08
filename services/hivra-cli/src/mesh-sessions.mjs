@@ -87,13 +87,17 @@ function scanClaudeSessions({ homeDir = os.homedir(), limit = 15 } = {}) {
     if (out.length >= limit) break;
     const head = readHeadChunk(cand.fullPath, 64 * 1024);
     let sessionId = cand.name.replace(/\.jsonl$/, "");
+    let parsedSessionId = Boolean(sessionId);
     let cwd = null;
     let title = "";
     for (const line of head.split("\n")) {
       if (!line.trim()) continue;
       try {
         const obj = JSON.parse(line);
-        if (typeof obj.sessionId === "string" && obj.sessionId.trim()) sessionId = obj.sessionId.trim();
+        if (typeof obj.sessionId === "string" && obj.sessionId.trim()) {
+          sessionId = obj.sessionId.trim();
+          parsedSessionId = true;
+        }
         if (!cwd && typeof obj.cwd === "string" && obj.cwd.trim()) cwd = obj.cwd.trim();
         if (!title) {
           if (obj.type === "user" && typeof obj.message?.content === "string") {
@@ -110,8 +114,10 @@ function scanClaudeSessions({ homeDir = os.homedir(), limit = 15 } = {}) {
           const fallbackCwd = extractJsonStringField(line, "cwd");
           if (fallbackCwd) cwd = fallbackCwd;
         }
-        const fallbackId = extractJsonStringField(line, "sessionId");
-        if (fallbackId) sessionId = fallbackId;
+        if (!parsedSessionId) {
+          const fallbackId = extractJsonStringField(line, "sessionId");
+          if (fallbackId) sessionId = fallbackId;
+        }
       }
     }
     out.push({
@@ -299,6 +305,7 @@ export function discoverLocalSessions({
     const resolvedNeedle = path.resolve(cwd.trim());
     const needle = resolvedNeedle.toLowerCase();
     const encodedNeedle = resolvedNeedle.replace(/[^a-zA-Z0-9]+/g, "-").toLowerCase();
+    const exactEncodedNeedle = resolvedNeedle.replace(/[^a-zA-Z0-9]/g, "-").toLowerCase();
     const base = path.basename(needle);
     filtered = sessions.filter((s) => {
       if (s.cwd) {
@@ -306,7 +313,7 @@ export function discoverLocalSessions({
       }
       if (s.repo_label) {
         const lbl = s.repo_label.toLowerCase();
-        return lbl === encodedNeedle || lbl === base;
+        return lbl === encodedNeedle || lbl === exactEncodedNeedle || lbl === base;
       }
       return false;
     });

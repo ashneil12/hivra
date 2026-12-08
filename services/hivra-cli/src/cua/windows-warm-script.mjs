@@ -11,6 +11,8 @@
 export function buildWindowsWarmWorkerScript() {
   return `
 $ErrorActionPreference = "Stop"
+[Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false)
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName System.Drawing
 Add-Type -ReferencedAssemblies System.Drawing @"
@@ -328,8 +330,8 @@ public static class HivraWinCua {
       using (var g = Graphics.FromImage(src)) {
         IntPtr hdc = g.GetHdc();
         try {
-          if (!PrintWindow(hwnd, hdc, 2)) {
-            PrintWindow(hwnd, hdc, 0);
+          if (!PrintWindow(hwnd, hdc, 2) && !PrintWindow(hwnd, hdc, 0)) {
+            throw new Exception("PrintWindow failed for target window.");
           }
         } finally {
           g.ReleaseHdc(hdc);
@@ -446,7 +448,7 @@ while ($true) {
           try {
             $cur = $el.Current
             $rect = $cur.BoundingRectangle
-            if (-not $rect.IsEmpty -and -not [double]::IsInfinity($rect.X) -and -not [double]::IsNaN($rect.X) -and -not [double]::IsInfinity($rect.Y) -and -not [double]::IsNaN($rect.Y) -and -not [double]::IsInfinity($rect.Width) -and -not [double]::IsNaN($rect.Width) -and -not [double]::IsInfinity($rect.Height) -and -not [double]::IsNaN($rect.Height)) {
+            if (-not $rect.IsEmpty -and -not [double]::IsInfinity($rect.X) -and -not [double]::IsNaN($rect.X) -and -not [double]::IsInfinity($rect.Y) -and -not [double]::IsNaN($rect.Y) -and -not [double]::IsInfinity($rect.Width) -and -not [double]::IsNaN($rect.Width) -and -not [double]::IsInfinity($rect.Height) -and -not [double]::IsNaN($rect.Height) -and [Math]::Abs($rect.X) -lt 1000000 -and [Math]::Abs($rect.Y) -lt 1000000 -and [Math]::Abs($rect.Width) -lt 1000000 -and [Math]::Abs($rect.Height) -lt 1000000) {
               $val = $null
               try {
                 $vp = $null
@@ -480,6 +482,8 @@ while ($true) {
                 frame = @{ x = [int]$rect.X; y = [int]$rect.Y; width = [int]$rect.Width; height = [int]$rect.Height }
               })
             }
+          } catch {}
+          try {
             $child = $walker.GetFirstChild($el)
             while ($null -ne $child -and $nodes.Count -lt 1500) {
               Walk-Uia $child ($depth + 1)
@@ -689,7 +693,14 @@ while ($true) {
         }
         $res = @{ ok = $true; route = "win32_sendinput_drag" }
       } else {
-        $lx1 = [int]$req.lx1; $ly1 = [int]$req.ly1; $lx2 = [int]$req.lx2; $ly2 = [int]$req.ly2
+        $pt1 = New-Object HivraWinCua+POINT
+        $pt1.X = [int]$req.fromX; $pt1.Y = [int]$req.fromY
+        $lx1 = [int]$req.lx1; $ly1 = [int]$req.ly1
+        if ([HivraWinCua]::ScreenToClient($hwnd, [ref]$pt1)) { $lx1 = $pt1.X; $ly1 = $pt1.Y }
+        $pt2 = New-Object HivraWinCua+POINT
+        $pt2.X = [int]$req.toX; $pt2.Y = [int]$req.toY
+        $lx2 = [int]$req.lx2; $ly2 = [int]$req.ly2
+        if ([HivraWinCua]::ScreenToClient($hwnd, [ref]$pt2)) { $lx2 = $pt2.X; $ly2 = $pt2.Y }
         $lp1 = [IntPtr]::new((($ly1 -band 0xFFFF) -shl 16) -bor ($lx1 -band 0xFFFF))
         [void][HivraWinCua]::PostMessageW($hwnd, 0x0201, [IntPtr]::new(1), $lp1)
         for ($i = 1; $i -le 8; $i++) {

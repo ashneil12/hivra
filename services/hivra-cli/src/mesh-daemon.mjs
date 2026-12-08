@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 
@@ -16,6 +17,7 @@ import {
   savePeerAliases,
   stripTrailingSlashes,
 } from "./config.mjs";
+import { resolveEffectiveCliDir } from "./hook-utils.mjs";
 import { readAgentPolicy } from "./session-bridge.mjs";
 import {
   DEFAULT_WAKE_MAX_DURATION_MS,
@@ -454,6 +456,17 @@ export class LocalMeshStore {
       const exp = Date.parse(msg.expires_at);
       if (!Number.isFinite(exp) || exp <= t) this.messagesById.delete(msgId);
     }
+    const expiredArtifactIds = [];
+    for (const [artId, rec] of this.artifacts.entries()) {
+      const exp = Date.parse(rec.expires_at);
+      if (!Number.isFinite(exp) || exp <= t) {
+        this.artifacts.delete(artId);
+        expiredArtifactIds.push(artId);
+      }
+    }
+    if (expiredArtifactIds.length > 0 && typeof this.onArtifactsEvicted === "function") {
+      try { this.onArtifactsEvicted(expiredArtifactIds); } catch {}
+    }
     for (const [edge, timestamps] of this.edgeTimestamps.entries()) {
       const recent = timestamps.filter((ts) => t - ts < 3_600_000);
       if (recent.length > 0) this.edgeTimestamps.set(edge, recent);
@@ -494,20 +507,23 @@ export class LocalMeshStore {
     const cleanedSessionRef = rawSessionRef ? stripControlChars(rawSessionRef, 120) : undefined;
     const safeSessionRef = cleanedSessionRef && SAFE_SESSION_REF_RE.test(cleanedSessionRef) ? cleanedSessionRef : undefined;
     const cleanRepoRoot = rawRepoRoot ? stripControlChars(String(rawRepoRoot), 512) : existingPeer?.repo_root;
+    const hasOrgId = input?.org_id !== undefined || input?.orgId !== undefined;
+    const hasComputerId = input?.computer_id !== undefined || input?.computerId !== undefined;
+    const hasRepoLabel = input?.repo_label !== undefined || input?.repoLabel !== undefined;
     const record = {
       peer_id: peerId,
       principal_id: stripControlChars(rawPrincipalId, 120),
-      org_id: rawOrgId ? stripControlChars(rawOrgId, 120) : null,
+      org_id: hasOrgId ? (rawOrgId ? stripControlChars(rawOrgId, 120) : null) : (existingPeer?.org_id ?? null),
       runtime: stripControlChars(input?.runtime || existingPeer?.runtime || "custom", 64).toLowerCase(),
       location: location === "cloud" ? "cloud" : "local",
       host_label: stripControlChars(rawHostLabel, 120),
-      computer_id: rawComputerId ? stripControlChars(rawComputerId, 120) : undefined,
+      computer_id: hasComputerId
+        ? (rawComputerId ? stripControlChars(rawComputerId, 120) : undefined)
+        : existingPeer?.computer_id,
       repo_root: cleanRepoRoot || undefined,
-      repo_label: rawRepoLabel
-        ? stripControlChars(rawRepoLabel, 160)
-        : cleanRepoRoot
-          ? stripControlChars(path.basename(String(cleanRepoRoot)), 160)
-          : undefined,
+      repo_label: hasRepoLabel
+        ? (rawRepoLabel ? stripControlChars(rawRepoLabel, 160) : undefined)
+        : existingPeer?.repo_label || (cleanRepoRoot ? stripControlChars(path.basename(String(cleanRepoRoot)), 160) : undefined),
       git_branch: hasGitBranch
         ? (rawGitBranch ? stripControlChars(rawGitBranch, 120) : undefined)
         : existingPeer?.git_branch,
@@ -519,7 +535,9 @@ export class LocalMeshStore {
       summary: stripControlChars(scrubSecretsFromText(input?.summary || ""), 160),
       capabilities: Array.isArray(input?.capabilities)
         ? input.capabilities.map((c) => stripControlChars(c, 40)).filter(Boolean)
-        : ["memory", "mesh_inbox"],
+        : (Array.isArray(existingPeer?.capabilities) && existingPeer.capabilities.length > 0
+            ? existingPeer.capabilities
+            : ["memory", "mesh_inbox"]),
       updated_at: new Date(nowMs).toISOString(),
       ttl_ms: ttlMs,
       _expiresAtMs: nowMs + ttlMs,
@@ -616,8 +634,12 @@ export class LocalMeshStore {
 
   saveArtifact(input) {
     const nowMs = this.now();
+    const evictedIds = [];
     for (const [id, rec] of this.artifacts.entries()) {
-      if (Date.parse(rec.expires_at) <= nowMs) this.artifacts.delete(id);
+      if (Date.parse(rec.expires_at) <= nowMs) {
+        this.artifacts.delete(id);
+        evictedIds.push(id);
+      }
     }
     const rawContent = String(input?.content ?? "");
     const cleaned = scrubSecretsFromText(rawContent);
@@ -670,6 +692,10 @@ export class LocalMeshStore {
       const oldestKey = this.artifacts.keys().next().value;
       if (!oldestKey) break;
       this.artifacts.delete(oldestKey);
+      evictedIds.push(oldestKey);
+    }
+    if (evictedIds.length > 0 && typeof this.onArtifactsEvicted === "function") {
+      try { this.onArtifactsEvicted(evictedIds); } catch {}
     }
     return rec;
   }
@@ -847,10 +873,21 @@ export class LocalMeshStore {
     const inbox = this.inboxes.get(toPeerId) || [];
     inbox.push(envelope);
     if (inbox.length > MAX_INBOX_PER_PEER) {
-      inbox.splice(0, inbox.length - MAX_INBOX_PER_PEER);
+      const removed = inbox.splice(0, inbox.length - MAX_INBOX_PER_PEER);
+      for (const old of removed) {
+        if (old?.message_id && old.message_id !== messageId) {
+          this.messagesById.delete(old.message_id);
+        }
+      }
     }
     this.inboxes.set(toPeerId, inbox);
     this.messagesById.set(messageId, envelope);
+    const MAX_MESSAGES_BY_ID = MAX_INBOX_PER_PEER * 20;
+    while (this.messagesById.size > MAX_MESSAGES_BY_ID) {
+      const oldestMsgId = this.messagesById.keys().next().value;
+      if (!oldestMsgId || oldestMsgId === messageId) break;
+      this.messagesById.delete(oldestMsgId);
+    }
 
     if (inReplyTo) {
       this.recordReplyReceipt(inReplyTo, messageId, createdAtIso);
@@ -1348,6 +1385,40 @@ export class LocalMeshStore {
   }
 }
 
+function isUnixSocketLive(sockPath) {
+  return new Promise((resolve) => {
+    const probe = net.createConnection(sockPath);
+    let settled = false;
+    const done = (live) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try { probe.destroy(); } catch {}
+      resolve(live);
+    };
+    const timer = setTimeout(() => done(false), 300);
+    timer.unref?.();
+    probe.once("connect", () => done(true));
+    probe.once("error", () => done(false));
+  });
+}
+
+function decodePathParam(raw) {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    throw Object.assign(new Error("Invalid percent-encoded URL path segment."), { status: 400, code: "invalid_url_encoding" });
+  }
+}
+
+function normalizeAliasOr400(raw) {
+  try {
+    return normalizeAliasName(raw);
+  } catch (err) {
+    throw Object.assign(new Error(err instanceof Error ? err.message : String(err)), { status: 400, code: "invalid_alias" });
+  }
+}
+
 export async function startMeshDaemon({
   socketPath = resolveMeshSocketPath(),
   cliDir,
@@ -1366,8 +1437,14 @@ export async function startMeshDaemon({
   enablePersistence = true,
   cloudSyncIntervalMs = 20_000,
 } = {}) {
+  const effectiveCliDir = resolveEffectiveCliDir({ cliDir, homeDir, env });
+  const effectiveBrainDir =
+    brainStateDir ||
+    (typeof env?.HIVRA_BRAIN_STATE_DIR === "string" && env.HIVRA_BRAIN_STATE_DIR.trim()
+      ? env.HIVRA_BRAIN_STATE_DIR.trim()
+      : path.join(homeDir, ".config", "hivra", "brain-link"));
   const store = new LocalMeshStore();
-  store.setAliases(loadPeerAliases(cliDir));
+  store.setAliases(loadPeerAliases(effectiveCliDir));
   const sseClients = new Set();
   const useCustomExec = execImpl !== execFile && typeof spawnImpl !== "function";
   const tmpRoot = path.resolve(os.tmpdir());
@@ -1385,11 +1462,15 @@ export async function startMeshDaemon({
   function emitMeshEvent(type, payload) {
     if (sseClients.size === 0) return;
     const frame = `event: ${type}\ndata: ${JSON.stringify({ type, ts: new Date().toISOString(), ...payload })}\n\n`;
-    for (const client of sseClients) {
+    for (const client of [...sseClients]) {
       try {
         client.res.write(frame);
       } catch {
-        sseClients.delete(client);
+        if (typeof client.cleanup === "function") client.cleanup();
+        else {
+          clearInterval(client.keepalive);
+          sseClients.delete(client);
+        }
       }
     }
   }
@@ -1426,6 +1507,17 @@ export async function startMeshDaemon({
     }
   }
 
+  function removeArtifactsFromDisk(artifactIds) {
+    if (!enablePersistence || !Array.isArray(artifactIds)) return;
+    for (const id of artifactIds) {
+      if (!/^[a-z0-9_-]{6,64}$/.test(String(id || ""))) continue;
+      try {
+        fs.rmSync(path.join(artifactDirPath, `${id}.json`), { force: true });
+      } catch {}
+    }
+  }
+  store.onArtifactsEvicted = removeArtifactsFromDisk;
+
   function loadArtifactFromDisk(artifactId) {
     if (!enablePersistence || !/^[a-z0-9_-]{6,64}$/.test(artifactId)) return null;
     try {
@@ -1438,6 +1530,11 @@ export async function startMeshDaemon({
         return null;
       }
       store.artifacts.set(parsed.artifact_id, parsed);
+      while (store.artifacts.size > MAX_ARTIFACTS) {
+        const oldestKey = store.artifacts.keys().next().value;
+        if (!oldestKey || oldestKey === parsed.artifact_id) break;
+        store.artifacts.delete(oldestKey);
+      }
       return parsed;
     } catch {
       return null;
@@ -1493,6 +1590,12 @@ export async function startMeshDaemon({
   const dir = path.dirname(socketPath);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   if (!isWindows && fs.existsSync(socketPath)) {
+    if (await isUnixSocketLive(socketPath)) {
+      throw Object.assign(
+        new Error(`Mesh daemon is already running on ${socketPath}.`),
+        { code: "EADDRINUSE" },
+      );
+    }
     try {
       fs.unlinkSync(socketPath);
     } catch {
@@ -1521,12 +1624,12 @@ export async function startMeshDaemon({
   let nextAllowedSyncAtMs = 0;
   async function syncWithCloudBridge({ force = false } = {}) {
     if (!enableCloudBridge) return;
-    if (!isFeatureEnabled("agent-mesh", cliDir)) return;
+    if (!isFeatureEnabled("agent-mesh", effectiveCliDir)) return;
     if (!force && Date.now() < nextAllowedSyncAtMs) return;
     if (inFlightSync) return inFlightSync;
     inFlightSync = (async () => {
       try {
-        const bDir = resolveBrainStateDir(brainStateDir);
+        const bDir = resolveBrainStateDir(effectiveBrainDir);
         const cfg = loadBrainConfig(bDir);
         if (!cfg?.gatewayUrl || !cfg?.orgId || !cfg?.principalId) return;
         const token = await getAccessToken({ stateDir: bDir, fetchImpl, timeoutMs: 4000 });
@@ -1628,8 +1731,25 @@ export async function startMeshDaemon({
     return inFlightSync;
   }
 
+  function rollbackEnqueuedMessage(envelope) {
+    if (!envelope?.message_id) return;
+    store.messagesById.delete(envelope.message_id);
+    const inbox = store.inboxes.get(envelope.to_peer_id);
+    if (Array.isArray(inbox)) {
+      const next = inbox.filter((m) => m.message_id !== envelope.message_id);
+      if (next.length > 0) store.inboxes.set(envelope.to_peer_id, next);
+      else store.inboxes.delete(envelope.to_peer_id);
+    }
+    if (envelope.in_reply_to) {
+      const parent = store.messagesById.get(envelope.in_reply_to);
+      if (parent && Array.isArray(parent.reply_message_ids)) {
+        parent.reply_message_ids = parent.reply_message_ids.filter((id) => id !== envelope.message_id);
+      }
+    }
+  }
+
   async function forwardMessageToCloud(envelope, targetPeer) {
-    const bDir = resolveBrainStateDir(brainStateDir);
+    const bDir = resolveBrainStateDir(effectiveBrainDir);
     const cfg = loadBrainConfig(bDir);
     if (!cfg?.gatewayUrl) {
       throw Object.assign(new Error("Cloud mesh requires Shared Memory enrollment (run hivra setup)."), {
@@ -1648,6 +1768,7 @@ export async function startMeshDaemon({
       body: JSON.stringify({
         message_id: envelope.message_id,
         thread_id: envelope.thread_id,
+        ...(envelope.in_reply_to ? { in_reply_to: envelope.in_reply_to } : {}),
         to_principal_id: targetPeer.principal_id,
         from_peer_id: envelope.from_peer_id,
         to_peer_id: targetPeer.peer_id,
@@ -1656,6 +1777,7 @@ export async function startMeshDaemon({
         hop_depth: envelope.hop_depth,
         trace_id: envelope.trace_id,
         body: envelope.body,
+        ...(envelope.context ? { context: envelope.context } : {}),
         artifacts: envelope.artifacts,
       }),
     });
@@ -1782,7 +1904,7 @@ export async function startMeshDaemon({
     ...(wakeKillGraceMs !== undefined ? { killGraceMs: wakeKillGraceMs } : {}),
   });
 
-  if (pendingRestoredWakeQueue && enableAutoWake && isFeatureEnabled("peer-wake", cliDir)) {
+  if (pendingRestoredWakeQueue && enableAutoWake && isFeatureEnabled("peer-wake", effectiveCliDir)) {
     wakeManager.importSnapshot(pendingRestoredWakeQueue);
   }
 
@@ -1851,7 +1973,7 @@ export async function startMeshDaemon({
         enableAutoWake &&
         isPeerWakeableState &&
         canWakeRuntime &&
-        isFeatureEnabled("peer-wake", cliDir)
+        isFeatureEnabled("peer-wake", effectiveCliDir)
       ) {
         const queued = wakeManager.enqueueWake({
           peer: target,
@@ -1933,20 +2055,21 @@ export async function startMeshDaemon({
           Connection: "keep-alive",
         });
         res.write(`event: ready\ndata: ${JSON.stringify({ ok: true, peers: store.listPeers() })}\n\n`);
+        let client = null;
+        const cleanupSse = () => {
+          if (keepalive) clearInterval(keepalive);
+          if (client) sseClients.delete(client);
+        };
         const keepalive = setInterval(() => {
           try {
             res.write(": ping\n\n");
           } catch {
-            clearInterval(keepalive);
+            cleanupSse();
           }
         }, 25_000);
         keepalive.unref?.();
-        const client = { res, keepalive };
+        client = { res, keepalive, cleanup: cleanupSse };
         sseClients.add(client);
-        const cleanupSse = () => {
-          clearInterval(keepalive);
-          sseClients.delete(client);
-        };
         req.on("close", cleanupSse);
         res.on("close", cleanupSse);
         res.on("error", cleanupSse);
@@ -1959,7 +2082,7 @@ export async function startMeshDaemon({
 
       if (req.method === "POST" && pathname === "/v1/aliases") {
         const body = await readJsonBody(req);
-        const alias = normalizeAliasName(body.alias);
+        const alias = normalizeAliasOr400(body.alias);
         const location = body.location === "local" || body.location === "cloud" ? body.location : undefined;
         const rawTarget = String(body.peer_id || body.target || "").trim();
         if (!rawTarget) {
@@ -1971,17 +2094,17 @@ export async function startMeshDaemon({
         }
         const targetPeerId = resolved.peer?.peer_id || rawTarget;
         store.aliases.set(alias, targetPeerId);
-        savePeerAliases(store.getAliasesObject(), cliDir);
+        savePeerAliases(store.getAliasesObject(), effectiveCliDir);
         emitMeshEvent("peer_alias", { action: "set", alias, peer_id: targetPeerId });
         return sendJson(res, 200, { ok: true, alias, peer_id: targetPeerId, aliases: store.getAliasesObject() });
       }
 
       if (req.method === "DELETE" && pathname.startsWith("/v1/aliases/")) {
-        const rawAlias = decodeURIComponent(pathname.slice("/v1/aliases/".length));
-        const alias = normalizeAliasName(rawAlias);
+        const rawAlias = decodePathParam(pathname.slice("/v1/aliases/".length));
+        const alias = normalizeAliasOr400(rawAlias);
         const removed = store.aliases.delete(alias);
         if (removed) {
-          savePeerAliases(store.getAliasesObject(), cliDir);
+          savePeerAliases(store.getAliasesObject(), effectiveCliDir);
           emitMeshEvent("peer_alias", { action: "remove", alias });
         }
         return sendJson(res, 200, { ok: true, alias, removed, aliases: store.getAliasesObject() });
@@ -2022,7 +2145,7 @@ export async function startMeshDaemon({
       }
 
       if (req.method === "GET" && pathname.startsWith("/v1/wakes/") && pathname.split("/").length === 4) {
-        const wakeId = decodeURIComponent(pathname.split("/")[3] || "");
+        const wakeId = decodePathParam(pathname.split("/")[3] || "");
         const wake = wakeManager.getWake(wakeId);
         if (!wake) {
           return sendJson(res, 404, { error: `Wake "${wakeId}" not found.`, code: "wake_not_found" });
@@ -2032,7 +2155,7 @@ export async function startMeshDaemon({
 
       if (req.method === "POST" && pathname.startsWith("/v1/wakes/") && pathname.endsWith("/cancel")) {
         const parts = pathname.split("/");
-        const wakeId = decodeURIComponent(parts[3] || "");
+        const wakeId = decodePathParam(parts[3] || "");
         const body = await readJsonBody(req);
         const result = wakeManager.cancelWake(wakeId, body?.reason || "Cancelled by caller");
         if (!result.found) {
@@ -2046,7 +2169,7 @@ export async function startMeshDaemon({
         if (parts.length !== 6) {
           return sendJson(res, 404, { error: "Not found" });
         }
-        const rawPeer = decodeURIComponent(parts[4] || "");
+        const rawPeer = decodePathParam(parts[4] || "");
         const action = parts[5];
         const aliased = store.resolveAliasTarget(rawPeer);
         let peerId = aliased;
@@ -2079,7 +2202,7 @@ export async function startMeshDaemon({
       }
 
       if (req.method === "GET" && pathname.startsWith("/v1/channels/") && pathname.split("/").length === 4) {
-        const rawName = decodeURIComponent(pathname.split("/")[3] || "");
+        const rawName = decodePathParam(pathname.split("/")[3] || "");
         const limit = Number.parseInt(parsedUrl.searchParams.get("limit") || "50", 10);
         const channel = store.getChannel(rawName, { limit });
         if (!channel) {
@@ -2090,7 +2213,7 @@ export async function startMeshDaemon({
 
       if (req.method === "POST" && pathname.startsWith("/v1/channels/") && pathname.endsWith("/members")) {
         const parts = pathname.split("/");
-        const rawName = decodeURIComponent(parts[3] || "");
+        const rawName = decodePathParam(parts[3] || "");
         const body = await readJsonBody(req);
         const channel = store.updateChannelMembers(rawName, {
           add: body.add,
@@ -2104,7 +2227,7 @@ export async function startMeshDaemon({
 
       if (req.method === "POST" && pathname.startsWith("/v1/channels/") && pathname.endsWith("/post")) {
         const parts = pathname.split("/");
-        const rawName = decodeURIComponent(parts[3] || "");
+        const rawName = decodePathParam(parts[3] || "");
         const name = store.normalizeChannelName(rawName);
         if (!store.channels.has(name)) {
           return sendJson(res, 404, { error: `Channel "#${name}" not found.`, code: "channel_not_found" });
@@ -2325,14 +2448,21 @@ export async function startMeshDaemon({
           ping,
         });
         if (target?.location === "cloud") {
-          const cloudRes = await forwardMessageToCloud(envelope, target);
+          let cloudRes;
+          try {
+            cloudRes = await forwardMessageToCloud(envelope, target);
+          } catch (fwdErr) {
+            rollbackEnqueuedMessage(envelope);
+            scheduleInboxPersist();
+            throw fwdErr;
+          }
           return sendJson(res, 201, { ok: true, routed: "cloud", envelope, cloud: cloudRes, ping });
         }
         return sendJson(res, 201, { ok: true, routed: "local", envelope, ping });
       }
 
       if (req.method === "GET" && pathname.startsWith("/v1/threads/") && pathname.split("/").length === 4) {
-        const threadId = decodeURIComponent(pathname.split("/")[3] || "");
+        const threadId = decodePathParam(pathname.split("/")[3] || "");
         const messages = store.getThread(threadId);
         return sendJson(res, 200, {
           ok: true,
@@ -2352,7 +2482,7 @@ export async function startMeshDaemon({
       }
 
       if (req.method === "GET" && pathname.startsWith("/v1/artifacts/") && pathname.split("/").length === 4) {
-        const artifactId = decodeURIComponent(pathname.split("/")[3] || "");
+        const artifactId = decodePathParam(pathname.split("/")[3] || "");
         const rec = store.getArtifact(artifactId) || loadArtifactFromDisk(artifactId);
         if (!rec) {
           return sendJson(res, 404, { error: `Artifact "${artifactId}" not found or expired.`, code: "artifact_not_found" });
@@ -2362,7 +2492,7 @@ export async function startMeshDaemon({
 
       if (req.method === "GET" && pathname.startsWith("/v1/messages/") && pathname.endsWith("/wait")) {
         const parts = pathname.split("/");
-        const messageId = decodeURIComponent(parts[3] || "");
+        const messageId = decodePathParam(parts[3] || "");
         const initial = store.getMessageWithReceipt(messageId);
         if (!initial) {
           return sendJson(res, 404, { error: `Message "${messageId}" not found.`, code: "message_not_found" });
@@ -2420,7 +2550,7 @@ export async function startMeshDaemon({
 
       if (req.method === "GET" && pathname.startsWith("/v1/messages/") && pathname.split("/").length === 4) {
         const parts = pathname.split("/");
-        const messageId = decodeURIComponent(parts[3] || "");
+        const messageId = decodePathParam(parts[3] || "");
         const detail = store.getMessageWithReceipt(messageId);
         if (!detail) {
           return sendJson(res, 404, { error: `Message "${messageId}" not found.`, code: "message_not_found" });
@@ -2430,7 +2560,7 @@ export async function startMeshDaemon({
 
       if (req.method === "POST" && pathname.startsWith("/v1/messages/") && pathname.endsWith("/reply")) {
         const parts = pathname.split("/");
-        const originalId = decodeURIComponent(parts[3] || "");
+        const originalId = decodePathParam(parts[3] || "");
         const original = store.getMessage(originalId);
         if (!original) {
           return sendJson(res, 404, { error: `Message "${originalId}" not found.`, code: "message_not_found" });
@@ -2450,6 +2580,17 @@ export async function startMeshDaemon({
           hop_depth: Math.min(MAX_HOP_DEPTH, Number(original.hop_depth || 0) + 1),
           trace_id: original.trace_id || crypto.randomUUID(),
         });
+        if (replyEnvelope._duplicate) {
+          const originalReceipt = store.buildReceipt(original);
+          return sendJson(res, 200, {
+            ok: true,
+            duplicate: true,
+            routed: target?.location === "cloud" ? "cloud" : "local",
+            in_reply_to: original.message_id,
+            envelope: replyEnvelope,
+            original_receipt: originalReceipt,
+          });
+        }
         scheduleInboxPersist();
         notifyReplyWaiters(original.message_id);
         const wantPing = body.no_ping !== true && body.ping !== false;
@@ -2468,7 +2609,14 @@ export async function startMeshDaemon({
           ping,
         });
         if (target?.location === "cloud") {
-          const cloudRes = await forwardMessageToCloud(replyEnvelope, target);
+          let cloudRes;
+          try {
+            cloudRes = await forwardMessageToCloud(replyEnvelope, target);
+          } catch (fwdErr) {
+            rollbackEnqueuedMessage(replyEnvelope);
+            scheduleInboxPersist();
+            throw fwdErr;
+          }
           return sendJson(res, 201, {
             ok: true,
             routed: "cloud",
@@ -2491,7 +2639,7 @@ export async function startMeshDaemon({
 
       if (req.method === "POST" && pathname.startsWith("/v1/messages/") && pathname.endsWith("/ack")) {
         const parts = pathname.split("/");
-        const messageId = decodeURIComponent(parts[3] || "");
+        const messageId = decodePathParam(parts[3] || "");
         const body = await readJsonBody(req);
         const updated = store.ackMessage(messageId, body.status || "read");
         scheduleInboxPersist();
@@ -2516,7 +2664,7 @@ export async function startMeshDaemon({
             code: "peer_not_found",
           });
         }
-        if (target.location !== "cloud" && body.wake && !isFeatureEnabled("peer-wake", cliDir)) {
+        if (target.location !== "cloud" && body.wake && !isFeatureEnabled("peer-wake", effectiveCliDir)) {
           return sendJson(res, 403, {
             error: "peer_wake_disabled: enable with `hivra features enable peer-wake`",
             code: "peer_wake_disabled",
@@ -2528,10 +2676,29 @@ export async function startMeshDaemon({
           kind: "question",
           delivery_mode: body.wake ? "wake_sync" : "inbox",
         });
+        if (envelope._duplicate) {
+          const detail = store.getMessageWithReceipt(envelope.message_id);
+          const answerEnvelope = detail?.replies?.[detail.replies.length - 1] || null;
+          return sendJson(res, 200, {
+            ok: true,
+            duplicate: true,
+            routed: target.location === "cloud" ? "cloud" : (answerEnvelope ? "local_wake" : "local_inbox"),
+            envelope: detail?.message || envelope,
+            ...(answerEnvelope ? { answer: answerEnvelope } : {}),
+            wake: wakeManager.getWakeForMessage(envelope.message_id),
+          });
+        }
         scheduleInboxPersist();
 
         if (target.location === "cloud") {
-          const cloudRes = await forwardMessageToCloud(envelope, target);
+          let cloudRes;
+          try {
+            cloudRes = await forwardMessageToCloud(envelope, target);
+          } catch (fwdErr) {
+            rollbackEnqueuedMessage(envelope);
+            scheduleInboxPersist();
+            throw fwdErr;
+          }
           return sendJson(res, 200, { ok: true, routed: "cloud", envelope, cloud: cloudRes });
         }
 

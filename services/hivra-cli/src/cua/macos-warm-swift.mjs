@@ -136,8 +136,17 @@ func axSize(_ el: AXUIElement) -> CGSize? {
   return AXValueGetValue((raw as! AXValue), .cgSize, &sz) ? sz : nil
 }
 
+func safeCoordInt(_ v: CGFloat) -> Int? {
+  guard v.isFinite, abs(v) < 1_000_000 else { return nil }
+  return Int(v.rounded())
+}
+
 func axFrame(_ el: AXUIElement) -> CGRect? {
   guard let pt = axPoint(el), let sz = axSize(el) else { return nil }
+  guard pt.x.isFinite, pt.y.isFinite, sz.width.isFinite, sz.height.isFinite,
+        abs(pt.x) < 1_000_000, abs(pt.y) < 1_000_000, abs(sz.width) < 1_000_000, abs(sz.height) < 1_000_000 else {
+    return nil
+  }
   return CGRect(origin: pt, size: sz)
 }
 
@@ -291,7 +300,7 @@ func listWindowsOp(includeOffscreen: Bool, extraBlockedTokens: [String]) -> [[St
       "bundleId": bundleId,
       "appName": appName,
       "title": title,
-      "bounds": ["x": Int(bx.rounded()), "y": Int(by.rounded()), "width": Int(bw.rounded()), "height": Int(bh.rounded())],
+      "bounds": ["x": safeCoordInt(CGFloat(bx)) ?? 0, "y": safeCoordInt(CGFloat(by)) ?? 0, "width": safeCoordInt(CGFloat(bw)) ?? 0, "height": safeCoordInt(CGFloat(bh)) ?? 0],
       "isOnScreen": isOnScreen,
       "layer": 0,
       "zIndex": z,
@@ -310,10 +319,10 @@ func listWindowsOp(includeOffscreen: Bool, extraBlockedTokens: [String]) -> [[St
         "appName": ax.appName,
         "title": ax.title,
         "bounds": [
-          "x": Int(ax.bounds.origin.x.rounded()),
-          "y": Int(ax.bounds.origin.y.rounded()),
-          "width": Int(ax.bounds.size.width.rounded()),
-          "height": Int(ax.bounds.size.height.rounded()),
+          "x": safeCoordInt(ax.bounds.origin.x) ?? 0,
+          "y": safeCoordInt(ax.bounds.origin.y) ?? 0,
+          "width": safeCoordInt(ax.bounds.size.width) ?? 0,
+          "height": safeCoordInt(ax.bounds.size.height) ?? 0,
         ],
         "isOnScreen": onScreenCgWids.contains(wid),
         "layer": 0,
@@ -608,7 +617,7 @@ func seeOp(_ req: [String: Any]) -> [String: Any] {
         ? savePath
         : URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("hivra-cua-\(windowId)-\(UUID().uuidString.prefix(8)).\(ext)").path
       let parentUrl = URL(fileURLWithPath: tmpOut).deletingLastPathComponent()
-      try? FileManager.default.createDirectory(at: parentUrl, withIntermediateDirectories: true)
+      try? FileManager.default.createDirectory(at: parentUrl, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
       defer {
         if savePath.isEmpty { try? FileManager.default.removeItem(atPath: tmpOut) }
       }
@@ -618,6 +627,7 @@ func seeOp(_ req: [String: Any]) -> [String: Any] {
         cap = runCaptureCommand("/usr/sbin/screencapture", ["-x", "-R", "\(bx),\(by),\(bw),\(bh)", "-t", ext, tmpOut])
       }
       if cap.code == 0, FileManager.default.fileExists(atPath: tmpOut) {
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: tmpOut)
         if (maxW > 0 || maxH > 0), let cur = imagePixelSize(tmpOut) {
           let sx = maxW > 0 ? Double(maxW) / Double(cur.width) : 1.0
           let sy = maxH > 0 ? Double(maxH) / Double(cur.height) : 1.0

@@ -15,14 +15,28 @@ export function ensureWindowsWarmWorkerScriptFile({ cacheDir } = {}) {
   const dir = cacheDir || path.join(os.homedir(), ".hivra", "cua", "cache");
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const scriptPath = path.join(dir, `windows-cua-worker-${hash}.ps1`);
+  let needsWrite = false;
   try {
     const st = fs.lstatSync(scriptPath);
     if (st.isSymbolicLink()) throw new Error(`Refused symlink Windows CUA worker script: ${scriptPath}`);
+    if (!st.isFile() || st.size <= 0) needsWrite = true;
   } catch (err) {
     if (err?.code !== "ENOENT") throw err;
-    const tmp = `${scriptPath}.tmp.${process.pid}.${Date.now()}`;
+    needsWrite = true;
+  }
+  if (needsWrite) {
+    const tmp = `${scriptPath}.tmp.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2, 8)}`;
     fs.writeFileSync(tmp, script, { encoding: "utf8", mode: 0o600 });
-    fs.renameSync(tmp, scriptPath);
+    try {
+      fs.renameSync(tmp, scriptPath);
+    } catch (renameErr) {
+      try { fs.rmSync(tmp, { force: true }); } catch {}
+      try {
+        const existing = fs.lstatSync(scriptPath);
+        if (!existing.isSymbolicLink() && existing.isFile() && existing.size > 0) return scriptPath;
+      } catch {}
+      throw renameErr;
+    }
   }
   return scriptPath;
 }

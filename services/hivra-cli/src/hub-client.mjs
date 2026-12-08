@@ -309,11 +309,12 @@ export class HubClient {
 
   async pairLanHost({ address, port = 41235, pairingCode, name }) {
     const cleanAddr = String(address || "").trim();
-    const octets = cleanAddr.split(".").map((o) => (/^\d{1,3}$/.test(o) ? Number(o) : -1));
+    const octets = cleanAddr.split(".").map((o) => (/^(?:0|[1-9]\d{0,2})$/.test(o) ? Number(o) : -1));
     const validIpv4 = octets.length === 4 && octets.every((n) => n >= 0 && n <= 255);
+    const canonicalAddr = validIpv4 ? octets.join(".") : "";
     const isPrivateLan =
       validIpv4 &&
-      (cleanAddr === "127.0.0.1" ||
+      (canonicalAddr === "127.0.0.1" ||
         octets[0] === 10 ||
         (octets[0] === 192 && octets[1] === 168) ||
         (octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31));
@@ -330,7 +331,7 @@ export class HubClient {
       throw new Error("Hub did not return a host claim token.");
     }
 
-    const daemonRes = await this.fetchImpl(`http://${cleanAddr}:${portNum}/v1/pair`, {
+    const daemonRes = await this.fetchImpl(`http://${canonicalAddr}:${portNum}/v1/pair`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({

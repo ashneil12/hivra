@@ -52,7 +52,8 @@ function resolvePathSafely(targetPath) {
 
 function isWithinRoot(candidatePath, rootPath) {
   const rel = path.relative(rootPath, candidatePath);
-  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+  const escapes = rel === ".." || rel.startsWith(`..${path.sep}`) || rel.startsWith("../");
+  return rel === "" || (!escapes && !path.isAbsolute(rel));
 }
 
 function hasEnvSegment(resolvedPath) {

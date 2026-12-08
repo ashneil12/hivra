@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
@@ -26,7 +26,7 @@ let macGeneration = 0;
 
 const MAC_KEYCODES = {
   a: 0, s: 1, d: 2, f: 3, h: 4, g: 5, z: 6, x: 7, c: 8, v: 9, b: 11, q: 12, w: 13, e: 14, r: 15,
-  y: 16, t: 17, "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23, "=": 24, equal: 24, "9": 25,
+  y: 16, t: 17, "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23, "=": 24, equal: 24, plus: 24, "9": 25,
   "7": 26, "-": 27, minus: 27, "8": 28, "0": 29, "]": 30, o: 31, u: 32, "[": 33, i: 34, p: 35,
   return: 36, enter: 36, l: 37, j: 38, "'": 39, k: 40, ";": 41, "\\": 42, ",": 43, "/": 44,
   n: 45, m: 46, ".": 47, tab: 48, space: 49, "`": 50, backspace: 51, escape: 53, esc: 53,
@@ -383,8 +383,7 @@ if (op === "click") {
       delay(0.02);
     }
     const text = String(payload.text || "");
-    for (let i = 0; i < text.length; i++) {
-      const ch = text[i];
+    for (const ch of text) {
       if (ch === "\\r") continue;
       if (ch === "\\n") {
         postEv($.CGEventCreateKeyboardEvent(null, 36, true), payload.pid, fg);
@@ -393,13 +392,13 @@ if (op === "click") {
         postEv($.CGEventCreateKeyboardEvent(null, 48, true), payload.pid, fg);
         postEv($.CGEventCreateKeyboardEvent(null, 48, false), payload.pid, fg);
       } else {
-        const code = text.charCodeAt(i);
-        const buf = Ref("uint16");
-        buf[0] = code;
+        const len = ch.length;
+        const buf = len === 1 ? Ref("uint16") : Ref("uint16", len);
+        for (let j = 0; j < len; j++) buf[j] = ch.charCodeAt(j);
         const dn = $.CGEventCreateKeyboardEvent(null, 0, true);
-        $.CGEventKeyboardSetUnicodeString(dn, 1, buf);
+        $.CGEventKeyboardSetUnicodeString(dn, len, buf);
         const up = $.CGEventCreateKeyboardEvent(null, 0, false);
-        $.CGEventKeyboardSetUnicodeString(up, 1, buf);
+        $.CGEventKeyboardSetUnicodeString(up, len, buf);
         postEv(dn, payload.pid, fg);
         postEv(up, payload.pid, fg);
       }
@@ -575,9 +574,25 @@ export class MacOSCuaBackend {
     };
   }
 
-  async windows(includeOffscreen = true) {
+  async callDaemonOrFallback(fn) {
     const daemon = await this.getDaemonClient();
-    if (daemon) return await daemon.windows(includeOffscreen);
+    if (!daemon) return { handled: false };
+    try {
+      return { handled: true, value: await fn(daemon) };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/CUA daemon socket|ENOENT|ECONNREFUSED|EPIPE|ECONNRESET|Timed out connecting/i.test(msg)) {
+        this.socketClient?.close();
+        this.socketClient = null;
+        return { handled: false };
+      }
+      throw err;
+    }
+  }
+
+  async windows(includeOffscreen = true) {
+    const dRes = await this.callDaemonOrFallback((d) => d.windows(includeOffscreen));
+    if (dRes.handled) return dRes.value;
     const warmWins = await this.callWarm(
       {
         op: "windows",
@@ -607,10 +622,10 @@ export class MacOSCuaBackend {
 
   async see(selector, opts = {}) {
     const safeDaemonPath = opts.screenshotPath ? sanitizeScreenshotPath(opts.screenshotPath) : "";
-    const daemon = await this.getDaemonClient();
-    if (daemon) {
-      return await daemon.see(selector, safeDaemonPath ? { ...opts, screenshotPath: safeDaemonPath } : opts);
-    }
+    const dRes = await this.callDaemonOrFallback((d) =>
+      d.see(selector, safeDaemonPath ? { ...opts, screenshotPath: safeDaemonPath } : opts),
+    );
+    if (dRes.handled) return dRes.value;
 
     const win = await this.resolveWin(selector);
     const warnings = [];
@@ -664,7 +679,7 @@ export class MacOSCuaBackend {
       if (wantScreenshot) {
         const usePng = Boolean(safePath && safePath.toLowerCase().endsWith(".png"));
         const tmpOut = safePath || join(tmpdir(), `hivra-cua-${win.windowId}-${randomBytes(6).toString("hex")}.${usePng ? "png" : "jpg"}`);
-        mkdirSync(dirname(tmpOut), { recursive: true });
+        mkdirSync(dirname(tmpOut), { recursive: true, mode: 0o700 });
         try {
           try {
             await this.run("screencapture", ["-x", "-o", "-l", String(win.windowId), "-t", usePng ? "png" : "jpg", tmpOut], 10_000);
@@ -712,6 +727,7 @@ export class MacOSCuaBackend {
           if (wantBase64) {
             screenshotBase64 = readFileSync(tmpOut).toString("base64");
           }
+          try { chmodSync(tmpOut, 0o600); } catch {}
           if (safePath) screenshotPath = safePath;
         } catch (err) {
           warnings.push(`Window screenshot failed (check Screen Recording permission): ${err instanceof Error ? err.message : String(err)}`);
@@ -753,8 +769,8 @@ export class MacOSCuaBackend {
   }
 
   async click(selector, opts = {}) {
-    const daemon = await this.getDaemonClient();
-    if (daemon) return await daemon.click(selector, opts);
+    const dRes = await this.callDaemonOrFallback((d) => d.click(selector, opts));
+    if (dRes.handled) return dRes.value;
     const t0 = Date.now();
     const win = await this.resolveWin(selector);
     let x = opts.x ?? win.bounds.x + win.bounds.width / 2;
@@ -762,6 +778,9 @@ export class MacOSCuaBackend {
     if (opts.windowRelative && opts.x !== undefined && opts.y !== undefined) {
       x = win.bounds.x + opts.x;
       y = win.bounds.y + opts.y;
+    }
+    if (!opts.ref && (!Number.isFinite(x) || !Number.isFinite(y))) {
+      throw new Error("Click coordinates must be finite numbers.");
     }
     let nativeId = "";
     if (opts.ref) {
@@ -807,8 +826,8 @@ export class MacOSCuaBackend {
   }
 
   async type(selector, opts = {}) {
-    const daemon = await this.getDaemonClient();
-    if (daemon) return await daemon.type(selector, opts);
+    const dRes = await this.callDaemonOrFallback((d) => d.type(selector, opts));
+    if (dRes.handled) return dRes.value;
     const t0 = Date.now();
     const win = await this.resolveWin(selector);
     let nativeId = "";
@@ -852,8 +871,8 @@ export class MacOSCuaBackend {
   }
 
   async key(selector, opts = {}) {
-    const daemon = await this.getDaemonClient();
-    if (daemon) return await daemon.key(selector, opts);
+    const dRes = await this.callDaemonOrFallback((d) => d.key(selector, opts));
+    if (dRes.handled) return dRes.value;
     const t0 = Date.now();
     const win = await this.resolveWin(selector);
     const { keyCode, flags } = parseMacKeyCombo(opts.combo, opts.modifiers);
@@ -878,8 +897,8 @@ export class MacOSCuaBackend {
   }
 
   async scroll(selector, opts = {}) {
-    const daemon = await this.getDaemonClient();
-    if (daemon) return await daemon.scroll(selector, opts);
+    const dRes = await this.callDaemonOrFallback((d) => d.scroll(selector, opts));
+    if (dRes.handled) return dRes.value;
     const t0 = Date.now();
     const win = await this.resolveWin(selector);
     let x = opts.x ?? win.bounds.x + win.bounds.width / 2;
@@ -887,6 +906,9 @@ export class MacOSCuaBackend {
     if (opts.windowRelative && opts.x !== undefined && opts.y !== undefined) {
       x = win.bounds.x + opts.x;
       y = win.bounds.y + opts.y;
+    }
+    if (!Number.isFinite(x) || !Number.isFinite(y)) {
+      throw new Error("Scroll coordinates must be finite numbers.");
     }
     const payload = {
       op: "scroll",
@@ -912,14 +934,17 @@ export class MacOSCuaBackend {
   }
 
   async drag(selector, opts = {}) {
-    const daemon = await this.getDaemonClient();
-    if (daemon) return await daemon.drag(selector, opts);
+    const dRes = await this.callDaemonOrFallback((d) => d.drag(selector, opts));
+    if (dRes.handled) return dRes.value;
     const t0 = Date.now();
     const win = await this.resolveWin(selector);
     const fromX = opts.windowRelative ? win.bounds.x + opts.fromX : opts.fromX;
     const fromY = opts.windowRelative ? win.bounds.y + opts.fromY : opts.fromY;
     const toX = opts.windowRelative ? win.bounds.x + opts.toX : opts.toX;
     const toY = opts.windowRelative ? win.bounds.y + opts.toY : opts.toY;
+    if (!Number.isFinite(fromX) || !Number.isFinite(fromY) || !Number.isFinite(toX) || !Number.isFinite(toY)) {
+      throw new Error("Drag coordinates must be finite numbers.");
+    }
     const payload = {
       op: "drag",
       windowId: win.windowId,
@@ -944,8 +969,8 @@ export class MacOSCuaBackend {
   }
 
   async cursor(opts = {}) {
-    const daemon = await this.getDaemonClient();
-    if (daemon) return await daemon.cursor(opts);
+    const dRes = await this.callDaemonOrFallback((d) => d.cursor(opts));
+    if (dRes.handled) return dRes.value;
     if (opts.action === "hide") return { ok: true, visible: false };
     return { ok: true, x: opts.x ?? 400, y: opts.y ?? 300 };
   }

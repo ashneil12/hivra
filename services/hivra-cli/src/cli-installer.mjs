@@ -110,9 +110,13 @@ export function installCliShim({
   const isWin = platform === "win32";
   const shimPath = path.join(dir, isWin ? "hivra.cmd" : "hivra");
 
+  if (isWin && /[\r\n"&|<>^%]/.test(entry)) {
+    throw new Error(`Unsafe characters in Windows CLI entry path: ${entry}`);
+  }
+  const posixEscapedEntry = `'${entry.replace(/'/g, "'\\''")}'`;
   const content = isWin
     ? `@echo off\r\nnode "${entry}" %*\r\n`
-    : `#!/bin/sh\n# Managed by Hivra CLI installer\nexec node "${entry}" "$@"\n`;
+    : `#!/bin/sh\n# Managed by Hivra CLI installer\nexec node ${posixEscapedEntry} "$@"\n`;
 
   if (!dryRun) {
     fs.mkdirSync(dir, { recursive: true });

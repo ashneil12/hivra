@@ -269,9 +269,12 @@ export async function runCuaScript(input) {
   const resolveAndCheckWindow = async (sel) => {
     enforceCuaWindowSafety(sel, env);
     const now = Date.now();
-    const list = cachedWindows && now - cachedWindows.at < 1500
+    const rawList = cachedWindows && now - cachedWindows.at < 1500
       ? cachedWindows.list
       : await input.client.windows(true).then((w) => { cachedWindows = { at: now, list: w }; return w; });
+    const list = rawList.map((w) =>
+      isSensitiveBlockedWindow(w, env) ? { ...w, title: "", safetyBlocked: true } : w,
+    );
     const win = resolveWindowSelector(list, sel);
     enforceCuaWindowSafety(win, env);
     return win;
@@ -296,6 +299,8 @@ export async function runCuaScript(input) {
       activeWindow = win;
       activeSelector = { windowId: win.windowId };
       lastSnapshot = null;
+      initialSnapshot = null;
+      initialSnapshotAt = 0;
       recordStep("use", `${win.appName} (${win.windowId})`, t0);
       return win;
     },
@@ -346,7 +351,7 @@ export async function runCuaScript(input) {
         return res;
       } catch (err) {
         if (typeof target === "string" && isStaleRefError(err)) {
-          const prevEl = lastSnapshot?.elements.find((e) => e.ref === target) || refHistory.get(target);
+          const prevEl = lastSnapshot?.elements.find((e) => e.ref === params.ref) || refHistory.get(params.ref);
           const query = prevEl?.title || prevEl?.label || prevEl?.placeholder || prevEl?.value;
           if (query) {
             const refreshed = await api.see({ fresh: true });

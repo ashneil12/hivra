@@ -220,7 +220,9 @@ export async function handleCuaTool(name, args = {}, deps = {}) {
     case "hivra_cua_see": {
       const selector = extractCuaSelector(args);
       enforceCuaWindowSafety(selector, env);
-      const wins = await backend.windows(true);
+      const wins = (await backend.windows(true)).map((w) =>
+        isSensitiveBlockedWindow(w, env) ? { ...w, title: "", safetyBlocked: true } : w,
+      );
       const targetWin = resolveWindowSelector(wins, selector);
       enforceCuaWindowSafety(targetWin, env);
       const snap = await backend.see(
@@ -247,7 +249,9 @@ export async function handleCuaTool(name, args = {}, deps = {}) {
 
       const selector = extractCuaSelector(args);
       enforceCuaWindowSafety(selector, env);
-      const wins = await backend.windows(true);
+      const wins = (await backend.windows(true)).map((w) =>
+        isSensitiveBlockedWindow(w, env) ? { ...w, title: "", safetyBlocked: true } : w,
+      );
       const targetWin = resolveWindowSelector(wins, selector);
       enforceCuaWindowSafety(targetWin, env);
 

@@ -281,6 +281,9 @@ export class LinuxCuaBackend {
       sx = win.bounds.x + opts.x;
       sy = win.bounds.y + opts.y;
     }
+    if (!opts.ref && (!Number.isFinite(sx) || !Number.isFinite(sy))) {
+      throw new Error("Click coordinates must be finite numbers.");
+    }
     let nativeId = "";
     if (opts.ref) {
       const norm = opts.ref.startsWith("@") ? opts.ref : `@${opts.ref}`;
@@ -293,7 +296,9 @@ export class LinuxCuaBackend {
     }
     const btn = opts.button ?? "left";
     const count = Math.max(opts.count ?? 1, 1);
-    const modifiers = (opts.modifiers ?? []).map((m) => normalizeLinuxKeyCombo(m)).filter(Boolean);
+    const modifiers = (opts.modifiers ?? [])
+      .map((m) => normalizeLinuxKeyCombo(m))
+      .filter((m) => Boolean(m) && /^[a-zA-Z0-9_]+$/.test(m));
 
     if (nativeId && opts.delivery !== "foreground" && !opts.forcePointer && btn === "left" && count === 1 && modifiers.length === 0) {
       if ((await this.hasPyAtspi()) && (await runLinuxAtspiAction(this.run, win.pid, nativeId, this.warm))) {
@@ -389,6 +394,7 @@ export class LinuxCuaBackend {
     const win = await this.resolveWin(selector);
     const fullCombo = opts.modifiers?.length ? `${opts.modifiers.join("+")}+${opts.combo}` : opts.combo;
     const xKey = normalizeLinuxKeyCombo(fullCombo);
+    if (!xKey) throw new Error(`Invalid Linux key combo: "${String(opts.combo || "")}".`);
     if (this.sessionType() === "wayland") {
       await this.focusWaylandWindow(win);
       if (await this.hasBin("wtype")) {
@@ -426,6 +432,9 @@ export class LinuxCuaBackend {
       sx = win.bounds.x + opts.x;
       sy = win.bounds.y + opts.y;
     }
+    if (!Number.isFinite(sx) || !Number.isFinite(sy)) {
+      throw new Error("Scroll coordinates must be finite numbers.");
+    }
     if (this.sessionType() === "wayland" && (await this.hasBin("ydotool"))) {
       await this.focusWaylandWindow(win);
       await this.runYdotool(["mousemove", "--absolute", "-x", String(Math.round(sx)), "-y", String(Math.round(sy))]);
@@ -451,6 +460,9 @@ export class LinuxCuaBackend {
     const fy = opts.windowRelative ? win.bounds.y + opts.fromY : opts.fromY;
     const tx = opts.windowRelative ? win.bounds.x + opts.toX : opts.toX;
     const ty = opts.windowRelative ? win.bounds.y + opts.toY : opts.toY;
+    if (!Number.isFinite(fx) || !Number.isFinite(fy) || !Number.isFinite(tx) || !Number.isFinite(ty)) {
+      throw new Error("Drag coordinates must be finite numbers.");
+    }
     const inBounds = (x, y) =>
       x >= win.bounds.x - 2 && x <= win.bounds.x + win.bounds.width + 2 &&
       y >= win.bounds.y - 2 && y <= win.bounds.y + win.bounds.height + 2;

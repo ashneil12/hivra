@@ -7,7 +7,7 @@ import { scrubSecretsFromText } from "../../hivra-agent-link/src/capture-hook.mj
 import { callTool } from "../../hivra-agent-link/src/gateway-client.mjs";
 import { loadConfig } from "../../hivra-agent-link/src/key-store.mjs";
 import { rememberLocalMemory, resolveLocalMemoryDir } from "./local-memory.mjs";
-import { invalidateBriefCache, resolveScopedBrainDir } from "./memory-bridge.mjs";
+import { computeCloudSyncFingerprint, invalidateBriefCache, resolveScopedBrainDir, updateCloudSyncHash } from "./memory-bridge.mjs";
 
 export const BACKFILL_SOURCES = [
   "claude",
@@ -601,7 +601,7 @@ function collectRawEntries({
   return { entries, skippedSensitiveFiles };
 }
 
-function consolidateEntries(entries, { maxPages = DEFAULT_MAX_PAGES } = {}) {
+export function consolidateEntries(entries, { maxPages = DEFAULT_MAX_PAGES } = {}) {
   const seenHashes = new Set();
   const deduped = [];
   let skippedDuplicate = 0;
@@ -672,7 +672,11 @@ function consolidateEntries(entries, { maxPages = DEFAULT_MAX_PAGES } = {}) {
       const partNum = idx + 1;
       const partSuffix = totalParts > 1 ? `-part-${partNum}` : "";
       const maxBaseLen = Math.max(8, 48 - partSuffix.length);
-      const baseGroupSlug = trimEdgeChars(g.groupSlug.slice(0, maxBaseLen), "-_") || "general";
+      const rawBaseGroupSlug =
+        g.groupSlug.length > maxBaseLen
+          ? `${trimEdgeChars(g.groupSlug.slice(0, Math.max(1, maxBaseLen - 7)), "-_") || "grp"}-${sha256Hex(g.groupSlug).slice(0, 6)}`
+          : g.groupSlug;
+      const baseGroupSlug = trimEdgeChars(rawBaseGroupSlug.slice(0, maxBaseLen), "-_") || "general";
       const slug = buildMemorySlug(["imported", g.source, `${baseGroupSlug}${partSuffix}`]);
       const titleBase = scrubSecretsFromText(`Imported ${g.source}: ${g.group}`);
       const title = (totalParts > 1 ? `${titleBase} (Part ${partNum}/${totalParts})` : titleBase).slice(0, 240);
@@ -699,13 +703,28 @@ function loadBackfillState(brainStateDir) {
   const filePath = path.join(brainStateDir, BACKFILL_STATE_FILE);
   try {
     const parsed = JSON.parse(fs.readFileSync(filePath, "utf8"));
-    if (parsed && typeof parsed === "object" && parsed.uploadedHashes && typeof parsed.uploadedHashes === "object") {
-      return parsed;
+    if (parsed && typeof parsed === "object") {
+      const legacy = parsed.uploadedHashes && typeof parsed.uploadedHashes === "object" ? parsed.uploadedHashes : {};
+      const localImportedHashes =
+        parsed.localImportedHashes && typeof parsed.localImportedHashes === "object"
+          ? parsed.localImportedHashes
+          : { ...legacy };
+      const cloudUploadedHashes =
+        parsed.cloudUploadedHashes && typeof parsed.cloudUploadedHashes === "object"
+          ? parsed.cloudUploadedHashes
+          : (parsed.version >= 2 ? {} : { ...legacy });
+      return {
+        version: 2,
+        uploadedHashes: legacy,
+        localImportedHashes,
+        cloudUploadedHashes,
+        updatedAt: parsed.updatedAt || null,
+      };
     }
   } catch {
     // fresh state
   }
-  return { version: 1, uploadedHashes: {}, updatedAt: null };
+  return { version: 2, uploadedHashes: {}, localImportedHashes: {}, cloudUploadedHashes: {}, updatedAt: null };
 }
 
 function saveBackfillState(brainStateDir, state) {
@@ -734,8 +753,10 @@ export function planLocalMemoryBackfill({
   maxPages = DEFAULT_MAX_PAGES,
   sinceDays = DEFAULT_SINCE_DAYS,
   force = false,
+  target = undefined,
 } = {}) {
   const dir = resolveScopedBrainDir(brainStateDir, homeDir, env);
+  const effectiveTarget = target || (loadConfig(dir) ? "cloud" : "local");
   const selectedSources = resolveSelectedSources({ sources, includeTranscripts, customPaths });
   const { entries, skippedSensitiveFiles } = collectRawEntries({
     homeDir,
@@ -745,7 +766,10 @@ export function planLocalMemoryBackfill({
   });
   const { pages, skippedDuplicate, dedupedCount } = consolidateEntries(entries, { maxPages });
 
-  const state = force ? { uploadedHashes: {} } : loadBackfillState(dir);
+  const state = force
+    ? { version: 2, uploadedHashes: {}, localImportedHashes: {}, cloudUploadedHashes: {} }
+    : loadBackfillState(dir);
+  const hashMap = effectiveTarget === "cloud" ? state.cloudUploadedHashes : state.localImportedHashes;
   const bySource = {};
   for (const s of selectedSources) {
     bySource[s] = { files: 0, pages: 0 };
@@ -760,7 +784,7 @@ export function planLocalMemoryBackfill({
   for (const p of pages) {
     if (!bySource[p.source]) bySource[p.source] = { files: 0, pages: 0 };
     bySource[p.source].pages += 1;
-    if (!force && state.uploadedHashes[p.slug] === p.contentHash) {
+    if (!force && hashMap[p.slug] === p.contentHash) {
       skippedUnchanged += 1;
     } else {
       toUpload.push(p);
@@ -798,6 +822,7 @@ export async function runLocalMemoryBackfill({
   fetchImpl = globalThis.fetch,
 } = {}) {
   const dir = resolveScopedBrainDir(brainStateDir, homeDir, env);
+  const enrolled = Boolean(loadConfig(dir));
   const plan = planLocalMemoryBackfill({
     homeDir,
     brainStateDir: dir,
@@ -808,9 +833,8 @@ export async function runLocalMemoryBackfill({
     maxPages,
     sinceDays,
     force,
+    target: enrolled ? "cloud" : "local",
   });
-
-  const enrolled = Boolean(loadConfig(dir));
   const previewPages = plan.pages.slice(0, 25).map((p) => ({
     slug: p.slug,
     title: p.title,
@@ -865,7 +889,7 @@ export async function runLocalMemoryBackfill({
           homeDir,
           env,
         });
-        state.uploadedHashes[page.slug] = page.contentHash;
+        state.localImportedHashes[page.slug] = page.contentHash;
         importedLocal += 1;
       } catch (err) {
         failures.push({ slug: page.slug, error: err instanceof Error ? err.message : String(err) });
@@ -931,7 +955,7 @@ export async function runLocalMemoryBackfill({
           }
         } else {
           try {
-            rememberLocalMemory({
+            const savedPage = rememberLocalMemory({
               title: page.title,
               slug: page.slug,
               content: page.content,
@@ -943,8 +967,11 @@ export async function runLocalMemoryBackfill({
               homeDir,
               env,
             });
+            updateCloudSyncHash(resolvedLocalDir, savedPage.slug, computeCloudSyncFingerprint(savedPage));
           } catch {}
           uploaded += 1;
+          state.cloudUploadedHashes[page.slug] = page.contentHash;
+          state.localImportedHashes[page.slug] = page.contentHash;
           state.uploadedHashes[page.slug] = page.contentHash;
         }
       } catch (err) {

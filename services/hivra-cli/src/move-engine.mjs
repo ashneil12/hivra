@@ -42,6 +42,56 @@ function assertSafeMoveId(moveId) {
   return id;
 }
 
+function unquoteGitPath(rawPath) {
+  let s = String(rawPath || "").trim();
+  if (s.startsWith('"') && s.endsWith('"') && s.length >= 2) {
+    s = s.slice(1, -1);
+    const bytes = [];
+    for (let i = 0; i < s.length; i += 1) {
+      if (s[i] === "\\" && i + 1 < s.length) {
+        const oct = s.slice(i + 1, i + 4);
+        if (/^[0-7]{3}$/.test(oct)) {
+          bytes.push(parseInt(oct, 8));
+          i += 3;
+          continue;
+        }
+        const esc = s[i + 1];
+        const map = { n: 10, r: 13, t: 9, b: 8, f: 12, '"': 34, "\\": 92 };
+        if (map[esc] !== undefined) {
+          bytes.push(map[esc]);
+          i += 1;
+          continue;
+        }
+      }
+      for (const b of Buffer.from(s[i], "utf8")) bytes.push(b);
+    }
+    s = Buffer.from(bytes).toString("utf8");
+  }
+  if (s.startsWith("a/") || s.startsWith("b/")) s = s.slice(2);
+  return s;
+}
+
+function parseDiffSectionPaths(sec) {
+  const paths = [];
+  const firstLine = sec.split(/\r?\n/, 1)[0] || "";
+  const quotedHdr = firstLine.match(/^diff --git ("(?:[^"\\]|\\.)+"|\S+) ("(?:[^"\\]|\\.)+"|\S+)$/);
+  if (quotedHdr) {
+    paths.push(unquoteGitPath(quotedHdr[1]), unquoteGitPath(quotedHdr[2]));
+  } else {
+    const plainHdr = firstLine.match(/^diff --git a\/(.+?) b\/(.+)$/);
+    if (plainHdr) {
+      paths.push(plainHdr[1].trim(), plainHdr[2].trim());
+    }
+  }
+  for (const m of sec.matchAll(/^(?:--- |\+\+\+ )(.+)$/gm)) {
+    const raw = m[1].trim();
+    if (raw && raw !== "/dev/null") {
+      paths.push(unquoteGitPath(raw));
+    }
+  }
+  return [...new Set(paths.filter(Boolean))];
+}
+
 function stripSecretAndSymlinkDiffs(rawDiff, secretPredicate) {
   if (!rawDiff || !String(rawDiff).trim()) return { cleanDiff: "", excludedSecretPaths: [], hadSymlinkMode: false };
   const sections = String(rawDiff).split(/(?=^diff --git )/m);
@@ -50,12 +100,10 @@ function stripSecretAndSymlinkDiffs(rawDiff, secretPredicate) {
   let hadSymlinkMode = false;
   for (const sec of sections) {
     if (!sec) continue;
-    const hdr = sec.match(/^diff --git a\/(.+?) b\/(.+)$/m);
-    const aPath = hdr ? hdr[1].trim() : "";
-    const bPath = hdr ? hdr[2].trim() : "";
-    if ((aPath && secretPredicate(aPath)) || (bPath && secretPredicate(bPath))) {
-      const target = bPath || aPath;
-      if (!excludedSecretPaths.includes(target)) excludedSecretPaths.push(target);
+    const candidatePaths = parseDiffSectionPaths(sec);
+    const secretHit = candidatePaths.find((p) => secretPredicate(p));
+    if (secretHit) {
+      if (!excludedSecretPaths.includes(secretHit)) excludedSecretPaths.push(secretHit);
       continue;
     }
     if (/^(?:new file |old |new )?mode 120000$/m.test(sec)) {
@@ -216,8 +264,8 @@ export function packageWorkspace({ cwd = process.cwd() } = {}) {
     gitRemoteUrl = gitExec(absCwd, ["remote", "get-url", "origin"], { allowFail: true }).trim() || null;
 
     const rawDiff = gitHeadSha
-      ? gitExec(absCwd, ["diff", "HEAD"], { allowFail: true })
-      : gitExec(absCwd, ["diff", "--cached"], { allowFail: true });
+      ? gitExec(absCwd, ["-c", "core.quotepath=false", "diff", "HEAD"], { allowFail: true })
+      : gitExec(absCwd, ["-c", "core.quotepath=false", "diff", "--cached"], { allowFail: true });
     const filteredDiff = stripSecretAndSymlinkDiffs(rawDiff, isSecretPath);
     for (const sPath of filteredDiff.excludedSecretPaths) {
       if (!excludedSecretPaths.includes(sPath)) excludedSecretPaths.push(sPath);
@@ -238,13 +286,13 @@ export function packageWorkspace({ cwd = process.cwd() } = {}) {
       }
     }
 
-    const untrackedRaw = gitExec(absCwd, ["ls-files", "--others", "--exclude-standard"], { allowFail: true })
+    const untrackedRaw = gitExec(absCwd, ["-c", "core.quotepath=false", "ls-files", "--others", "--exclude-standard"], { allowFail: true })
       .split(/\r?\n/)
       .map((s) => s.trim())
       .filter(Boolean);
 
     if (!gitHeadSha) {
-      const stagedRaw = gitExec(absCwd, ["diff", "--cached", "--name-only"], { allowFail: true })
+      const stagedRaw = gitExec(absCwd, ["-c", "core.quotepath=false", "diff", "--cached", "--name-only"], { allowFail: true })
         .split(/\r?\n/)
         .map((s) => s.trim())
         .filter(Boolean);
@@ -454,15 +502,31 @@ export function buildMoveBundle({
 }
 
 export function unpackMoveBundle(bundleBase64) {
-  const buf = zlib.gunzipSync(Buffer.from(String(bundleBase64 || ""), "base64"));
+  const buf = zlib.gunzipSync(Buffer.from(String(bundleBase64 || ""), "base64"), {
+    maxOutputLength: 32 * 1024 * 1024,
+  });
   return JSON.parse(buf.toString("utf8"));
+}
+
+function writeJsonAtomicSecure(filePath, payload) {
+  const dir = path.dirname(filePath);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const tmp = `${filePath}.tmp.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString("hex")}`;
+  try {
+    fs.writeFileSync(tmp, `${JSON.stringify(payload, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+    try { fs.chmodSync(tmp, 0o600); } catch {}
+    fs.renameSync(tmp, filePath);
+  } catch (err) {
+    try { fs.rmSync(tmp, { force: true }); } catch {}
+    throw err;
+  }
 }
 
 export function saveLocalMoveRecord(record, { homeDir = os.homedir() } = {}) {
   const safeId = assertSafeMoveId(record?.move_id);
   const dir = resolveMovesDir(homeDir);
   const filePath = path.join(dir, `${safeId}.json`);
-  fs.writeFileSync(filePath, `${JSON.stringify(record, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+  writeJsonAtomicSecure(filePath, record);
   return filePath;
 }
 
@@ -497,9 +561,15 @@ function _remoteRestoreRunner(rawBase64, rawRemoteCwd) {
     /\.key$/i,
     /\.p12$/i,
     /\.pfx$/i,
+    /\.token$/i,
     /^id_(rsa|ed25519|ecdsa|dsa)(\.pub)?$/i,
     /(^|\/)\.ssh(\/|$)/i,
     /(^|\/)\.aws(\/|$)/i,
+    /(^|\/)\.hivra\/(cli|identity)\.json$/i,
+    /(^|\/)\.npmrc$/i,
+    /(^|\/)\.netrc$/i,
+    /(^|\/)\.kube\/config$/i,
+    /(^|\/)\.docker\/config\.json$/i,
     /(^|\/)\.git\/credentials$/i,
     /credentials\.json$/i,
     /service-account.*\.json$/i,
@@ -508,6 +578,41 @@ function _remoteRestoreRunner(rawBase64, rawRemoteCwd) {
     const norm = String(rel || "").replace(/\\/g, "/");
     const base = path.basename(norm);
     return secretPatterns.some((re) => re.test(norm) || re.test(base));
+  };
+  const unquoteGit = (raw) => {
+    let s = String(raw || "").trim();
+    if (s.startsWith('"') && s.endsWith('"') && s.length >= 2) {
+      s = s.slice(1, -1);
+      const bytes = [];
+      for (let i = 0; i < s.length; i += 1) {
+        if (s[i] === "\\" && i + 1 < s.length) {
+          const oct = s.slice(i + 1, i + 4);
+          if (/^[0-7]{3}$/.test(oct)) { bytes.push(parseInt(oct, 8)); i += 3; continue; }
+          const esc = s[i + 1];
+          const map = { n: 10, r: 13, t: 9, b: 8, f: 12, '"': 34, "\\": 92 };
+          if (map[esc] !== undefined) { bytes.push(map[esc]); i += 1; continue; }
+        }
+        for (const b of Buffer.from(s[i], "utf8")) bytes.push(b);
+      }
+      s = Buffer.from(bytes).toString("utf8");
+    }
+    if (s.startsWith("a/") || s.startsWith("b/")) s = s.slice(2);
+    return s;
+  };
+  const diffSectionHasSecret = (sec) => {
+    const paths = [];
+    const firstLine = sec.split(/\r?\n/, 1)[0] || "";
+    const qm = firstLine.match(/^diff --git ("(?:[^"\\]|\\.)+"|\S+) ("(?:[^"\\]|\\.)+"|\S+)$/);
+    if (qm) paths.push(unquoteGit(qm[1]), unquoteGit(qm[2]));
+    else {
+      const pm = firstLine.match(/^diff --git a\/(.+?) b\/(.+)$/);
+      if (pm) paths.push(pm[1].trim(), pm[2].trim());
+    }
+    for (const m of sec.matchAll(/^(?:--- |\+\+\+ )(.+)$/gm)) {
+      const raw = m[1].trim();
+      if (raw && raw !== "/dev/null") paths.push(unquoteGit(raw));
+    }
+    return paths.some((p) => p && isRemoteSecret(p));
   };
 
   let encoded = String(rawBase64 || "").trim();
@@ -519,7 +624,7 @@ function _remoteRestoreRunner(rawBase64, rawRemoteCwd) {
     encoded = fs.readFileSync(0, "utf8").trim();
   }
 
-  const data = JSON.parse(zlib.gunzipSync(Buffer.from(encoded, "base64")).toString("utf8"));
+  const data = JSON.parse(zlib.gunzipSync(Buffer.from(encoded, "base64"), { maxOutputLength: 32 * 1024 * 1024 }).toString("utf8"));
   const repoSlugRaw = String((data.workspace && data.workspace.repoName) || "workspace");
   const slugDashed = repoSlugRaw.replace(/[^A-Za-z0-9._-]+/g, "-");
   let slugStart = 0;
@@ -589,8 +694,13 @@ function _remoteRestoreRunner(rawBase64, rawRemoteCwd) {
     if (/^(?:new file |old |new )?mode 120000$/m.test(data.workspace.diffPatch)) {
       throw new Error("Refused applying workspace patch containing symbolic link mode 120000.");
     }
+    const safePatch = String(data.workspace.diffPatch)
+      .split(/(?=^diff --git )/m)
+      .filter((sec) => sec && !diffSectionHasSecret(sec))
+      .join("");
+    if (safePatch.trim()) {
     const p = path.join(os.tmpdir(), "hivra-cloud-apply-" + Date.now() + ".patch");
-    fs.writeFileSync(p, data.workspace.diffPatch, "utf8");
+    fs.writeFileSync(p, safePatch, { encoding: "utf8", mode: 0o600 });
     try {
       cp.execFileSync("git", ["apply", "--whitespace=nowarn", p], { cwd: remoteCwd, stdio: ["ignore", "pipe", "pipe"] });
     } catch (err) {
@@ -602,6 +712,7 @@ function _remoteRestoreRunner(rawBase64, rawRemoteCwd) {
       }
     }
     try { fs.unlinkSync(p); } catch {}
+    }
   }
 
   if (data.workspace && Array.isArray(data.workspace.untrackedFiles)) {
@@ -660,9 +771,15 @@ function _remotePackRunner(rawCwd, rawRuntime, rawRepoSlug) {
     /\.key$/i,
     /\.p12$/i,
     /\.pfx$/i,
+    /\.token$/i,
     /^id_(rsa|ed25519|ecdsa|dsa)(\.pub)?$/i,
     /(^|\/)\.ssh(\/|$)/i,
     /(^|\/)\.aws(\/|$)/i,
+    /(^|\/)\.hivra\/(cli|identity)\.json$/i,
+    /(^|\/)\.npmrc$/i,
+    /(^|\/)\.netrc$/i,
+    /(^|\/)\.kube\/config$/i,
+    /(^|\/)\.docker\/config\.json$/i,
     /(^|\/)\.git\/credentials$/i,
     /credentials\.json$/i,
     /service-account.*\.json$/i,
@@ -671,6 +788,41 @@ function _remotePackRunner(rawCwd, rawRuntime, rawRepoSlug) {
     const norm = String(rel || "").replace(/\\/g, "/");
     const base = path.basename(norm);
     return secretPatterns.some((re) => re.test(norm) || re.test(base));
+  };
+  const unquoteGit = (raw) => {
+    let s = String(raw || "").trim();
+    if (s.startsWith('"') && s.endsWith('"') && s.length >= 2) {
+      s = s.slice(1, -1);
+      const bytes = [];
+      for (let i = 0; i < s.length; i += 1) {
+        if (s[i] === "\\" && i + 1 < s.length) {
+          const oct = s.slice(i + 1, i + 4);
+          if (/^[0-7]{3}$/.test(oct)) { bytes.push(parseInt(oct, 8)); i += 3; continue; }
+          const esc = s[i + 1];
+          const map = { n: 10, r: 13, t: 9, b: 8, f: 12, '"': 34, "\\": 92 };
+          if (map[esc] !== undefined) { bytes.push(map[esc]); i += 1; continue; }
+        }
+        for (const b of Buffer.from(s[i], "utf8")) bytes.push(b);
+      }
+      s = Buffer.from(bytes).toString("utf8");
+    }
+    if (s.startsWith("a/") || s.startsWith("b/")) s = s.slice(2);
+    return s;
+  };
+  const diffSectionHasSecret = (sec) => {
+    const paths = [];
+    const firstLine = sec.split(/\r?\n/, 1)[0] || "";
+    const qm = firstLine.match(/^diff --git ("(?:[^"\\]|\\.)+"|\S+) ("(?:[^"\\]|\\.)+"|\S+)$/);
+    if (qm) paths.push(unquoteGit(qm[1]), unquoteGit(qm[2]));
+    else {
+      const pm = firstLine.match(/^diff --git a\/(.+?) b\/(.+)$/);
+      if (pm) paths.push(pm[1].trim(), pm[2].trim());
+    }
+    for (const m of sec.matchAll(/^(?:--- |\+\+\+ )(.+)$/gm)) {
+      const raw = m[1].trim();
+      if (raw && raw !== "/dev/null") paths.push(unquoteGit(raw));
+    }
+    return paths.some((p) => p && isRemoteSecret(p));
   };
 
   let cwd = path.resolve(rawCwd || "/workspace");
@@ -698,11 +850,15 @@ function _remotePackRunner(rawCwd, rawRuntime, rawRepoSlug) {
   const runtime = rawRuntime;
   const scrub = (s) =>
     String(s || "")
-      .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, "[REDACTED]")
-      .replace(/\bsk-(?:or-v1-|ant-api\d*-|proj-|live-|test-)?[A-Za-z0-9_-]{16,}\b/g, "[REDACTED]")
+      .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/g, "[REDACTED]")
+      .replace(/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, "[REDACTED]")
+      .replace(/\bsk[_-](?:or-v1-|ant-api\d*-|proj-|live[_-]|test[_-])?[A-Za-z0-9_-]{16,}\b/g, "[REDACTED]")
       .replace(/\b(?:ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_]{20,}\b/g, "[REDACTED]")
+      .replace(/\b(?:glpat-[A-Za-z0-9_-]{16,}|whsec_[A-Za-z0-9_-]{16,}|hvra_brain_v1_[A-Za-z0-9._-]{16,})\b/g, "[REDACTED]")
       .replace(/\b(?:xoxb|xoxp|xoxa|xoxr)-[A-Za-z0-9-]{16,}\b/g, "[REDACTED]")
       .replace(/\b(?:AIza[0-9A-Za-z_-]{35}|AKIA[0-9A-Z]{16}|npm_[A-Za-z0-9]{20,}|hf_[A-Za-z0-9]{20,}|r8_[A-Za-z0-9]{20,}|gsk_[A-Za-z0-9]{20,}|tvly-[A-Za-z0-9_-]{16,}|hvu_[A-Za-z0-9_-]{16,}|sbp_[A-Za-z0-9]{20,})\b/g, "[REDACTED]")
+      .replace(/\b((?:authorization|cookie|set-cookie)\s*:\s*)([^\r\n]+)/gi, "$1[REDACTED]")
+      .replace(/([?&](?:token|access_token|api_key|apikey|secret|key)=)([^&\s"'<>]+)/gi, "$1[REDACTED]")
       .replace(/\bBearer\s+[A-Za-z0-9._~+/-]{16,}=*/gi, "Bearer [REDACTED]")
       .replace(/\b([a-z][a-z0-9+.-]*:\/\/)([^:\s/@]*):([^\s/@]+)@/gi, "$1$2:[REDACTED]@")
       .replace(/\b((?:api[_-]?key|secret|token|password|passwd|private[_-]?key|access[_-]?key|client[_-]?secret)[\t ]*[:=][\t ]*["']?)([^\s"'\x60;]{8,})/gi, "$1[REDACTED]");
@@ -720,13 +876,12 @@ function _remotePackRunner(rawCwd, rawRuntime, rawRepoSlug) {
     const baseline = logLines.find((line) => line.endsWith(":hivra-move-baseline"));
     if (baseline) diffBase = baseline.split(":")[0];
   }
-  const rawRemoteDiff = isGit ? g(["diff", diffBase]) : "";
+  const rawRemoteDiff = isGit ? g(["-c", "core.quotepath=false", "diff", diffBase]) : "";
   const filteredRemoteDiff = rawRemoteDiff
     ? rawRemoteDiff
         .split(/(?=^diff --git )/m)
         .filter((sec) => {
-          const hdr = sec.match(/^diff --git a\/(.+?) b\/(.+)$/m);
-          if (hdr && (isRemoteSecret(hdr[1].trim()) || isRemoteSecret(hdr[2].trim()))) return false;
+          if (diffSectionHasSecret(sec)) return false;
           if (/^(?:new file |old |new )?mode 120000$/m.test(sec)) return false;
           return true;
         })
@@ -737,8 +892,8 @@ function _remotePackRunner(rawCwd, rawRuntime, rawRepoSlug) {
   const gitBranch = isGit ? g(["rev-parse", "--abbrev-ref", "HEAD"]).trim() || null : null;
   const headFiles = [];
   if (isGit) {
-    const trackedAll = g(["ls-files", "--with-tree=" + diffBase]).split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
-    const trackedList = trackedAll.length > 0 ? trackedAll : g(["ls-files"]).split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+    const trackedAll = g(["-c", "core.quotepath=false", "ls-files", "--with-tree=" + diffBase]).split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+    const trackedList = trackedAll.length > 0 ? trackedAll : g(["-c", "core.quotepath=false", "ls-files"]).split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
     const changedTracked = [...new Set([...diffPatch.matchAll(/^\+\+\+ b\/(.+)$/gm)].map((m) => m[1].trim()).filter(Boolean))];
     const changedSet = new Set(changedTracked);
     const orderedTracked = [...changedTracked.filter((r) => trackedList.includes(r)), ...trackedList.filter((r) => !changedSet.has(r))];
@@ -758,7 +913,7 @@ function _remotePackRunner(rawCwd, rawRuntime, rawRepoSlug) {
   }
   const untrackedFiles = [];
   const candidateRels = isGit
-    ? g(["ls-files", "--others", "--exclude-standard"]).split(/\r?\n/).filter(Boolean).slice(0, 30)
+    ? g(["-c", "core.quotepath=false", "ls-files", "--others", "--exclude-standard"]).split(/\r?\n/).filter(Boolean).slice(0, 30)
     : (() => {
         const list = [];
         const walk = (d, depth) => {
@@ -768,7 +923,7 @@ function _remotePackRunner(rawCwd, rawRuntime, rawRepoSlug) {
             const full = path.join(d, ent.name);
             const rel = path.relative(cwd, full).replace(/\\/g, "/");
             if (ent.isDirectory()) {
-              if (!/(^|\/)(node_modules|\.next|target|dist|\.git)(\/|$)/.test(rel)) walk(full, depth + 1);
+              if (!/(^|\/)(node_modules|\.next|target|dist|build|\.git)(\/|$)/.test(rel)) walk(full, depth + 1);
             } else if (ent.isFile()) {
               list.push(rel);
             }
@@ -787,7 +942,7 @@ function _remotePackRunner(rawCwd, rawRuntime, rawRepoSlug) {
 
   for (const rel of candidateRels) {
     const norm = rel.replace(/\\/g, "/");
-    if (/(^|\/)(node_modules|\.next|target|dist|\.git)(\/|$)/.test(norm)) continue;
+    if (/(^|\/)(node_modules|\.next|target|dist|build|\.git)(\/|$)/.test(norm)) continue;
     if (isRemoteSecret(norm)) continue;
     try {
       const full = path.join(cwd, rel);
@@ -852,16 +1007,18 @@ function _remotePackRunner(rawCwd, rawRuntime, rawRepoSlug) {
           const parsed = JSON.parse(firstChunk);
           const p = (parsed && parsed.payload) || parsed;
           if (p && typeof p.cwd === "string") metaCwd = p.cwd;
-          if (p && typeof p.id === "string") metaId = p.id;
+          if (p && typeof p.session_id === "string" && p.session_id.trim()) metaId = p.session_id.trim();
+          else if (p && typeof p.id === "string" && p.id.trim()) metaId = p.id.trim();
         } catch {}
         const matches = metaCwd
           ? path.resolve(metaCwd) === cwd
           : firstChunk.includes('"' + cwd + '"');
         if (matches) {
           const clipped = clipLines(scrub(raw).split(cwd).join("/workspace"), 1048576, true);
+          const uuidMatch = file.f.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
           session = {
             runtime: "codex",
-            sessionId: metaId || file.f.replace(/\.jsonl$|\.json$/, ""),
+            sessionId: metaId || (uuidMatch ? uuidMatch[0] : file.f.replace(/\.jsonl$|\.json$/, "")),
             relPath: file.rel,
             content: clipped,
           };
@@ -1089,31 +1246,44 @@ async function transferAndRestoreBundle(hubClient, computerId, computer, built, 
   } else {
     const chunkSize = isGvisor ? GVISOR_CHUNK_SIZE_BYTES : PROXMOX_CHUNK_SIZE_BYTES;
     const chunkFiles = [];
-    for (let offset = 0, idx = 0; offset < b64.length; offset += chunkSize, idx += 1) {
-      const chunkFile = `/tmp/hivra-c-${built.moveId}-${idx}.b64`;
-      chunkFiles.push(chunkFile);
-      const chunkRes = await execCloudWithRetry(hubClient, computerId, {
-        argv: ["/bin/bash", "-lc", `cat > ${shellQuote(chunkFile)}`],
-        stdin: b64.slice(offset, offset + chunkSize),
+    const mergedFile = `/tmp/hivra-bundle-${built.moveId}.b64`;
+    const cleanupRemoteTempFiles = async () => {
+      const toRemove = [...chunkFiles, mergedFile].map(shellQuote).join(" ");
+      if (!toRemove) return;
+      await execCloudWithRetry(hubClient, computerId, {
+        argv: ["/bin/bash", "-lc", `rm -f ${toRemove}`],
+        timeoutSeconds: 15,
+      }).catch(() => {});
+    };
+    try {
+      for (let offset = 0, idx = 0; offset < b64.length; offset += chunkSize, idx += 1) {
+        const chunkFile = `/tmp/hivra-c-${built.moveId}-${idx}.b64`;
+        chunkFiles.push(chunkFile);
+        const chunkRes = await execCloudWithRetry(hubClient, computerId, {
+          argv: ["/bin/bash", "-lc", `umask 077 && cat > ${shellQuote(chunkFile)}`],
+          stdin: b64.slice(offset, offset + chunkSize),
+          timeoutSeconds: 30,
+        });
+        assertExecSucceeded(chunkRes, `Upload bundle chunk ${idx}`);
+      }
+      const quotedChunks = chunkFiles.map(shellQuote).join(" ");
+      const mergeRes = await execCloudWithRetry(hubClient, computerId, {
+        argv: ["/bin/bash", "-lc", `umask 077 && cat ${quotedChunks} > ${shellQuote(mergedFile)} && rm -f ${quotedChunks}`],
         timeoutSeconds: 30,
       });
-      assertExecSucceeded(chunkRes, `Upload bundle chunk ${idx}`);
-    }
-    const mergedFile = `/tmp/hivra-bundle-${built.moveId}.b64`;
-    const quotedChunks = chunkFiles.map(shellQuote).join(" ");
-    const mergeRes = await execCloudWithRetry(hubClient, computerId, {
-      argv: ["/bin/bash", "-lc", `cat ${quotedChunks} > ${shellQuote(mergedFile)} && rm -f ${quotedChunks}`],
-      timeoutSeconds: 30,
-    });
-    assertExecSucceeded(mergeRes, "Assemble uploaded bundle");
+      assertExecSucceeded(mergeRes, "Assemble uploaded bundle");
 
-    const runnerPayload = JSON.stringify({ fn: fnSrc, args: [`@file:${mergedFile}`, remoteCwd] });
-    execRes = await execCloudWithRetry(hubClient, computerId, {
-      argv: REMOTE_STDIN_RESTORE_ARGV,
-      stdin: runnerPayload,
-      timeoutSeconds: 60,
-      timeoutMs: 90_000,
-    });
+      const runnerPayload = JSON.stringify({ fn: fnSrc, args: [`@file:${mergedFile}`, remoteCwd] });
+      execRes = await execCloudWithRetry(hubClient, computerId, {
+        argv: REMOTE_STDIN_RESTORE_ARGV,
+        stdin: runnerPayload,
+        timeoutSeconds: 60,
+        timeoutMs: 90_000,
+      });
+    } catch (uploadErr) {
+      await cleanupRemoteTempFiles();
+      throw uploadErr;
+    }
   }
 
   const r = assertExecSucceeded(execRes, "Cloud workspace restore");
@@ -1327,21 +1497,30 @@ export async function moveToCloud({
     };
   }
 
+  const repoName = path.basename(path.resolve(cwd));
+  const { computerId: resolvedComputerId, computer: resolvedComputer } = await resolveOrLaunchMoveComputer(hubClient, {
+    computerId,
+    runtime: built.runtime,
+    autoLaunch,
+    repoName,
+    cpu,
+    ram,
+  });
+
   // Mode B: Stay-in-App Cloud Delegation
   if (mode === "delegate") {
     const delegationPath = resolveDelegationFilePath(homeDir);
-    fs.mkdirSync(path.dirname(delegationPath), { recursive: true, mode: 0o700 });
     const delegationRecord = {
       move_id: built.moveId,
       mode: "delegate",
-      target_computer_id: computerId,
+      target_computer_id: resolvedComputerId,
       local_workspace_path: path.resolve(cwd),
       remote_workspace_path: remoteCwd,
       workspace_strategy: workspaceStrategy,
       runtime: built.runtime,
       activated_at: new Date().toISOString(),
     };
-    fs.writeFileSync(delegationPath, `${JSON.stringify(delegationRecord, null, 2)}\n`, { mode: 0o600 });
+    writeJsonAtomicSecure(delegationPath, delegationRecord);
 
     if (hubClient) {
       await hubClient
@@ -1350,7 +1529,7 @@ export async function moveToCloud({
           direction: "local_to_cloud",
           mode: "delegate",
           runtime: built.runtime,
-          target_computer_id: computerId,
+          target_computer_id: resolvedComputerId,
           workspace_strategy: workspaceStrategy,
           session_strategy: built.sessionStrategy,
           manifest: built.manifest,
@@ -1363,7 +1542,7 @@ export async function moveToCloud({
       direction: "local_to_cloud",
       mode: "delegate",
       runtime: built.runtime,
-      target_computer_id: computerId,
+      target_computer_id: resolvedComputerId,
       local_workspace_path: path.resolve(cwd),
       remote_workspace_path: remoteCwd,
       manifest: built.manifest,
@@ -1377,15 +1556,6 @@ export async function moveToCloud({
   }
 
   // Mode A: Full Session Transfer
-  const repoName = path.basename(path.resolve(cwd));
-  const { computerId: resolvedComputerId, computer: resolvedComputer } = await resolveOrLaunchMoveComputer(hubClient, {
-    computerId,
-    runtime: built.runtime,
-    autoLaunch,
-    repoName,
-    cpu,
-    ram,
-  });
 
   let actualRemoteCwd = remoteCwd;
   let restoredSessionId = built.resumeCommand?.split(/\s+/).pop() || null;
@@ -1414,13 +1584,26 @@ export async function moveToCloud({
       resolvedComputerId !== "auto" &&
       typeof hubClient.execOnCloudComputer === "function"
     ) {
-      const restoredInfo = await transferAndRestoreBundle(
-        hubClient,
-        resolvedComputerId,
-        resolvedComputer,
-        built,
-        remoteCwd,
-      );
+      let restoredInfo;
+      try {
+        restoredInfo = await transferAndRestoreBundle(
+          hubClient,
+          resolvedComputerId,
+          resolvedComputer,
+          built,
+          remoteCwd,
+        );
+      } catch (restoreErr) {
+        if (typeof hubClient.updateSessionMove === "function") {
+          await hubClient
+            .updateSessionMove(built.moveId, {
+              state: "failed",
+              error: restoreErr instanceof Error ? restoreErr.message : String(restoreErr),
+            })
+            .catch(() => {});
+        }
+        throw restoreErr;
+      }
       actualRemoteCwd = restoredInfo.remoteCwd || remoteCwd;
       if (restoredInfo.sessionId) restoredSessionId = restoredInfo.sessionId;
       remoteRestored = true;
@@ -1538,28 +1721,21 @@ export function applyCloudBundleLocally({
     );
   }
 
-  const rawPatch = unpacked.workspace?.diffPatch && unpacked.workspace.diffPatch.trim() ? unpacked.workspace.diffPatch : "";
-  if (rawPatch && !isGitRepo) {
+  const incomingPatch = unpacked.workspace?.diffPatch && unpacked.workspace.diffPatch.trim() ? unpacked.workspace.diffPatch : "";
+  if (incomingPatch && !isGitRepo) {
     throw new Error("Cannot apply git diff patch to a non-git local directory.");
   }
-  if (rawPatch && /^(?:new file |old |new )?mode 120000$/m.test(rawPatch)) {
+  if (incomingPatch && /^(?:new file |old |new )?mode 120000$/m.test(incomingPatch)) {
     throw new Error("Refused applying cloud bundle patch containing symbolic link mode 120000.");
   }
+  const filteredIncoming = incomingPatch ? stripSecretAndSymlinkDiffs(incomingPatch, isSecretPath) : { cleanDiff: "" };
+  const rawPatch = filteredIncoming.cleanDiff.trim() ? filteredIncoming.cleanDiff : "";
 
   let rollbackRef = originalBranch && originalBranch !== "HEAD" ? originalBranch : originalHead;
   let targetBranch = originalBranch;
+  let createdBranch = null;
   let stashCreated = false;
   const stashLabel = `hivra-move-rollback-${shortId}`;
-
-  if (isGitRepo && dirtyStatus) {
-    gitExec(absCwd, ["stash", "push", "-u", "-m", stashLabel]);
-    stashCreated = true;
-  }
-
-  if (isGitRepo && applyMode === "branch") {
-    targetBranch = `hivra/cloud-${shortId}`;
-    gitExec(absCwd, ["checkout", "-B", targetBranch]);
-  }
 
   const restoreOnFailure = () => {
     if (!isGitRepo) return;
@@ -1568,6 +1744,9 @@ export function applyCloudBundleLocally({
       gitExec(absCwd, ["clean", "-fd"], { allowFail: true });
       if (rollbackRef && !String(rollbackRef).startsWith("-")) {
         gitExec(absCwd, ["checkout", rollbackRef], { allowFail: true });
+      }
+      if (createdBranch && createdBranch !== rollbackRef && !String(createdBranch).startsWith("-")) {
+        gitExec(absCwd, ["branch", "-D", createdBranch], { allowFail: true });
       }
       if (stashCreated) {
         const list = gitExec(absCwd, ["stash", "list"], { allowFail: true });
@@ -1578,73 +1757,86 @@ export function applyCloudBundleLocally({
         }
       }
     } catch {
-      // Best-effort cleanup on patch failure
+      // Best-effort cleanup on failure
     }
   };
 
-  if (rawPatch) {
-    const tmpPatch = path.join(os.tmpdir(), `hivra-move-${shortId}.patch`);
-    fs.writeFileSync(tmpPatch, rawPatch, "utf8");
-    try {
-      gitExec(absCwd, ["apply", "--whitespace=nowarn", tmpPatch]);
-    } catch (applyErr) {
-      restoreOnFailure();
-      throw applyErr;
-    } finally {
+  if (isGitRepo && dirtyStatus) {
+    gitExec(absCwd, ["stash", "push", "-u", "-m", stashLabel]);
+    stashCreated = true;
+  }
+
+  try {
+    if (isGitRepo && applyMode === "branch") {
+      targetBranch = `hivra/cloud-${shortId}`;
+      gitExec(absCwd, ["checkout", "-B", targetBranch]);
+      createdBranch = targetBranch;
+    }
+
+    if (rawPatch) {
+      const tmpPatch = path.join(os.tmpdir(), `hivra-move-${shortId}.patch`);
+      fs.writeFileSync(tmpPatch, rawPatch, { encoding: "utf8", mode: 0o600 });
       try {
-        fs.unlinkSync(tmpPatch);
-      } catch {
-        // Ignore cleanup error
+        gitExec(absCwd, ["apply", "--whitespace=nowarn", tmpPatch]);
+      } finally {
+        try {
+          fs.unlinkSync(tmpPatch);
+        } catch {
+          // Ignore cleanup error
+        }
       }
     }
-  }
 
-  if (Array.isArray(unpacked.workspace?.untrackedFiles)) {
-    for (const file of unpacked.workspace.untrackedFiles) {
-      if (!file?.path || isSecretPath(file.path)) continue;
-      const safeDest = assertSafeTargetWithinRoot(absCwd, file.path);
-      if (!safeDest) continue;
-      fs.mkdirSync(path.dirname(safeDest), { recursive: true });
-      fs.writeFileSync(safeDest, String(file.content ?? ""), "utf8");
+    if (Array.isArray(unpacked.workspace?.untrackedFiles)) {
+      for (const file of unpacked.workspace.untrackedFiles) {
+        if (!file?.path || isSecretPath(file.path)) continue;
+        const safeDest = assertSafeTargetWithinRoot(absCwd, file.path);
+        if (!safeDest) continue;
+        fs.mkdirSync(path.dirname(safeDest), { recursive: true });
+        fs.writeFileSync(safeDest, String(file.content ?? ""), "utf8");
+      }
     }
-  }
 
-  const effectiveSourceCwd = unpacked.workspace?.cwd || sourceCwd || "/workspace";
-  let restoredSession = null;
-  if (unpacked.session?.runtime === "claude-code") {
-    restoredSession = restoreClaudeSession({
-      packed: unpacked.session,
-      targetCwd: absCwd,
-      sourceCwd: "/workspace",
-      sourceWorkspaceCwd: effectiveSourceCwd,
-      homeDir,
-    });
-  } else if (unpacked.session?.runtime === "codex") {
-    restoredSession = restoreCodexSession({
-      packed: unpacked.session,
-      targetCwd: absCwd,
-      sourceCwd: "/workspace",
-      sourceWorkspaceCwd: effectiveSourceCwd,
-      homeDir,
-    });
-  }
+    const effectiveSourceCwd = unpacked.workspace?.cwd || sourceCwd || "/workspace";
+    let restoredSession = null;
+    if (unpacked.session?.runtime === "claude-code") {
+      restoredSession = restoreClaudeSession({
+        packed: unpacked.session,
+        targetCwd: absCwd,
+        sourceCwd: "/workspace",
+        sourceWorkspaceCwd: effectiveSourceCwd,
+        homeDir,
+      });
+    } else if (unpacked.session?.runtime === "codex") {
+      restoredSession = restoreCodexSession({
+        packed: unpacked.session,
+        targetCwd: absCwd,
+        sourceCwd: "/workspace",
+        sourceWorkspaceCwd: effectiveSourceCwd,
+        homeDir,
+      });
+    }
 
-  const record = {
-    move_id: safeMoveId,
-    direction: "cloud_to_local",
-    mode: "transfer",
-    runtime: unpacked.runtime || "claude-code",
-    local_workspace_path: absCwd,
-    applied_branch: targetBranch,
-    rollback_ref: rollbackRef,
-    rollback_stash: stashCreated ? `hivra-move-rollback-${shortId}` : null,
-    state: "active",
-    resume_command: restoredSession?.resumeCommand || null,
-    created_at: new Date().toISOString(),
-    updated_at: new Date().toISOString(),
-  };
-  saveLocalMoveRecord(record, { homeDir });
-  return { ok: true, operation: record, restoredSession };
+    const record = {
+      move_id: safeMoveId,
+      direction: "cloud_to_local",
+      mode: "transfer",
+      runtime: unpacked.runtime || "claude-code",
+      local_workspace_path: absCwd,
+      applied_branch: targetBranch,
+      rollback_ref: rollbackRef,
+      rollback_stash: stashCreated ? `hivra-move-rollback-${shortId}` : null,
+      state: "active",
+      resume_command: restoredSession?.resumeCommand || null,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    };
+    saveLocalMoveRecord(record, { homeDir });
+    return { ok: true, operation: record, restoredSession };
+  } catch (applyErr) {
+    restoreOnFailure();
+    throw applyErr;
+  }
 }
 
 export function rollbackLocalMove(moveId, { homeDir = os.homedir() } = {}) {

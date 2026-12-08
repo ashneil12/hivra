@@ -311,7 +311,23 @@ export async function installLocalGbrain({
       : ["init", "--pglite", "--non-interactive", "--db-only", "--path", path.join(targetDir, "brain.pglite")];
 
   const alreadyInitialized = isGbrainDirInitialized(targetDir);
-  steps.push({ step: "init_brain", args: initArgs, brainDir: targetDir, skipped: alreadyInitialized, dryRun });
+  const existingEngineCfg = loadMemoryEngineConfig(effectiveCliDir);
+  const effectiveGbrainMode =
+    alreadyInitialized && fs.existsSync(path.join(targetDir, "brain.pglite")) && normalizedMode !== "pglite"
+      ? "pglite"
+      : alreadyInitialized && existingEngineCfg?.gbrainDir === targetDir && existingEngineCfg?.gbrainMode
+        ? existingEngineCfg.gbrainMode
+        : normalizedMode;
+  steps.push({
+    step: "init_brain",
+    args: initArgs,
+    brainDir: targetDir,
+    skipped: alreadyInitialized,
+    ...(alreadyInitialized && effectiveGbrainMode !== normalizedMode
+      ? { warning: `Existing gbrain directory uses mode "${effectiveGbrainMode}"; keeping existing mode instead of "${normalizedMode}".` }
+      : {}),
+    dryRun,
+  });
 
   if (!dryRun && !alreadyInitialized && binPath) {
     fs.mkdirSync(targetDir, { recursive: true, mode: 0o700 });
@@ -363,7 +379,7 @@ export async function installLocalGbrain({
     saveMemoryEngineConfig(
       {
         localEngine: "gbrain",
-        gbrainMode: normalizedMode,
+        gbrainMode: effectiveGbrainMode,
         gbrainDir: targetDir,
         managedByHivra: true,
         installedAt: new Date().toISOString(),

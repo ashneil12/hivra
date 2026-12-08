@@ -146,6 +146,7 @@ export async function provisionQaTarget({
           env: opts.env ? { ...process.env, ...opts.env } : process.env,
           execFileImpl,
         }),
+      supportsProcessCheck: process.platform !== "win32",
       listProcesses: () => listLocalProcesses({ execFileImpl }),
       teardown: async () => ({ attempted: false, deleted: true, detail: null }),
     };
@@ -178,6 +179,7 @@ export async function provisionQaTarget({
         });
         return unwrapCloudExecResult(res, Date.now() - start);
       },
+      supportsProcessCheck: false,
       listProcesses: async () => [],
       teardown: async () => ({ attempted: false, deleted: true, detail: null }),
     };
@@ -281,6 +283,7 @@ export async function provisionQaTarget({
         });
         return unwrapCloudExecResult(res, Date.now() - start);
       },
+      supportsProcessCheck: false,
       listProcesses: async () => [],
       teardown: cleanup,
     };

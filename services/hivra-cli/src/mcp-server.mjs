@@ -1157,7 +1157,6 @@ export async function callHubTool(
       "hivra_write_host_file",
       "hivra_start_host_job",
       "hivra_launch_computer",
-      "hivra_computer_lifecycle",
       "hivra_exec_on_computer",
       "hivra_update_host_policy",
       "hivra_bootstrap_host",
@@ -1165,14 +1164,20 @@ export async function callHubTool(
       "hivra_move_cloud",
       "hivra_move_local",
       "hivra_qa_run",
+      "hivra_browser_run",
       "hivra_cua_action",
       "hivra_cua_run",
       "hivra_memory_remember",
       "hivra_memory_sync_cloud",
-      "hivra_memory_backfill",
+      "hivra_peer_send",
+      "hivra_peer_reply",
+      "hivra_peer_share",
     ]);
     if (alwaysMutating.has(toolName)) return true;
     const act = String(toolArgs?.action || "").trim().toLowerCase();
+    if (toolName === "hivra_computer_lifecycle") return act !== "inspect";
+    if (toolName === "hivra_memory_backfill") return toolArgs?.dry_run === false;
+    if (toolName === "hivra_fleet_models") return act !== "list" && act !== "";
     if (toolName === "hivra_host_jobs") return act === "kill";
     if (toolName === "hivra_list_cli_keys") return Boolean(typeof toolArgs?.revokeId === "string" && toolArgs.revokeId.trim());
     if (toolName === "hivra_manage_custom_services") return !["list", "probe", ""].includes(act);
@@ -1183,6 +1188,9 @@ export async function callHubTool(
     if (toolName === "hivra_memory_gbrain") return ["install", "enable", "disable", "sync"].includes(act);
     if (toolName === "hivra_qa_cookies") return act === "import" || act === "clear";
     if (toolName === "hivra_peer_ask") return Boolean(toolArgs?.wake);
+    if (toolName === "hivra_peer_channel") return !["list", "read", ""].includes(act);
+    if (toolName === "hivra_peer_alias") return act !== "list" && act !== "";
+    if (toolName === "hivra_peer_wakes") return !["list", "status", ""].includes(act);
     return false;
   };
 
@@ -1550,7 +1558,7 @@ export async function callHubTool(
       }
 
       case "hivra_doctor": {
-        const report = await runDoctor({ cliDir, fetchImpl });
+        const report = await runDoctor({ cliDir, homeDir, env, fetchImpl });
         return toolResult(report);
       }
 
@@ -2660,10 +2668,17 @@ export async function callHubTool(
         return toolResult({ ok: true, count: sessions.length, sessions });
       }
       case "hivra_move_status": {
-        const moves = listLocalMoveRecords();
+        const moves = listLocalMoveRecords({ ...(homeDir ? { homeDir } : {}) });
         return toolResult({ count: moves.length, moves });
       }
       case "hivra_move_cloud": {
+        if (!isFeatureEnabled("cloud-move", cliDir)) {
+          return toolResult({
+            ok: false,
+            disabled: "cloud-move",
+            error: "Hivra Cloud Move is disabled. Re-enable with `hivra features enable cloud-move`.",
+          }, true);
+        }
         const client = new HubClient({ cliDir, fetchImpl });
         const res = await moveToCloud({
           hubClient: client,
@@ -2682,10 +2697,18 @@ export async function callHubTool(
           previewSlug: typeof args?.preview_slug === "string" ? args.preview_slug : "",
           prompt: typeof args?.prompt === "string" ? args.prompt : "",
           noStartSession: Boolean(args?.no_start_session),
+          ...(homeDir ? { homeDir } : {}),
         });
         return toolResult(res);
       }
       case "hivra_move_local": {
+        if (!isFeatureEnabled("cloud-move", cliDir)) {
+          return toolResult({
+            ok: false,
+            disabled: "cloud-move",
+            error: "Hivra Cloud Move is disabled. Re-enable with `hivra features enable cloud-move`.",
+          }, true);
+        }
         const client = new HubClient({ cliDir, fetchImpl });
         const res = await moveToLocal({
           hubClient: client,
@@ -2695,6 +2718,7 @@ export async function callHubTool(
           runtime: typeof args?.runtime === "string" ? args.runtime : null,
           mode: args?.mode === "delegate" ? "delegate" : "transfer",
           cwd: typeof args?.cwd === "string" ? args.cwd : process.cwd(),
+          ...(homeDir ? { homeDir } : {}),
         });
         return toolResult(res);
       }

@@ -668,7 +668,7 @@ export async function askPeer(
 export async function broadcastPeerMessage(
   {
     body,
-    fromPeerId = deriveLocalPeerId(),
+    fromPeerId,
     threadId,
     kind = "note",
     hopDepth,
@@ -681,17 +681,35 @@ export async function broadcastPeerMessage(
   },
   { socketPath = resolveMeshSocketPath(), env = process.env, timeoutMs = 4000, brainStateDir, fetchImpl } = {},
 ) {
+  const resolvedFromPeerId = fromPeerId || deriveLocalPeerId({ cwd, env });
   const currentDepth =
     hopDepth !== undefined ? Number(hopDepth) : Number(env?.HIVRA_MESH_DEPTH || 0);
-  const built = buildMessageContextAndArtifacts({ cwd, body, files, memorySlugs, withGit, artifacts });
-  const spilled = await maybeSpillOversizedBody(body, built.artifacts, { brainStateDir, fetchImpl, fromPeerId });
+  if (currentDepth > MAX_HOP_DEPTH) {
+    throw new Error(`Mesh hop depth limit exceeded (${currentDepth} > ${MAX_HOP_DEPTH}); refusing to broadcast to prevent loop.`);
+  }
+  const resolvedThreadId = threadId || crypto.randomUUID();
+  const built = buildMessageContextAndArtifacts({
+    cwd,
+    body,
+    files,
+    memorySlugs,
+    withGit,
+    artifacts,
+  });
+  built.artifacts = await maybeBundleFilesAsArtifacts(files, built.artifacts, {
+    cwd,
+    fromPeerId: resolvedFromPeerId,
+    threadId: resolvedThreadId,
+    socketPath,
+  });
+  const spilled = await maybeSpillOversizedBody(body, built.artifacts, { brainStateDir, fetchImpl, fromPeerId: resolvedFromPeerId });
   const res = await meshHttpRequest({
     socketPath,
     method: "POST",
     reqPath: "/v1/broadcast",
     body: {
-      from_peer_id: fromPeerId,
-      thread_id: threadId || crypto.randomUUID(),
+      from_peer_id: resolvedFromPeerId,
+      thread_id: resolvedThreadId,
       kind,
       hop_depth: currentDepth,
       trace_id: traceId || env?.HIVRA_MESH_TRACE_ID || crypto.randomUUID(),
@@ -1293,7 +1311,7 @@ export function streamMeshEvents({
         }
       });
       res.on("end", () => finish());
-      res.on("error", () => finish());
+      res.on("error", (err) => (signal?.aborted ? finish() : finish(err)));
     });
 
     req.on("error", (err) => {
@@ -1365,7 +1383,9 @@ function spawnDetachedHookHelper(args, { env = process.env, extraEnv = {} } = {}
       env: { ...env, ...extraEnv },
     });
     child.unref();
+    return true;
   } catch {
+    return false;
   }
 }
 
@@ -1383,11 +1403,19 @@ export async function runAgentHook({
   fetchImpl = globalThis.fetch,
   fastHookMode = false,
 } = {}) {
+  const cleanupBgCaptureFile = () => {
+    if (event === "capture-cloud-bg" && env?.HIVRA_CAPTURE_STDIN_FILE) {
+      try { fs.rmSync(env.HIVRA_CAPTURE_STDIN_FILE, { force: true }); } catch {}
+    }
+  };
   if (env?.HIVRA_CAPTURE_HOOK_SKIP === "1") {
+    cleanupBgCaptureFile();
     return { emitted: false, additionalContext: null };
   }
-  const features = loadFeatures(cliDir);
+  const effectiveCliDir = resolveEffectiveCliDir({ cliDir, homeDir, env });
+  const features = loadFeatures(effectiveCliDir);
   if (!features["agent-hooks"]) {
+    cleanupBgCaptureFile();
     return { emitted: false, disabled: "agent-hooks", additionalContext: null };
   }
   const resolvedLocalMemDir =
@@ -1399,9 +1427,8 @@ export async function runAgentHook({
   const rawSessionRef =
     stdinPayload?.session_id ?? stdinPayload?.thread_id ?? stdinPayload?.["thread-id"] ?? stdinPayload?.conversation_id;
   const sessionRef = typeof rawSessionRef === "string" && rawSessionRef.trim() ? rawSessionRef.trim() : undefined;
-  const peerId = deriveLocalPeerId({ runtime: normalizedRuntime, cwd: effectiveCwd, sessionRef });
+  const peerId = deriveLocalPeerId({ runtime: normalizedRuntime, cwd: effectiveCwd, sessionRef, env });
   const isHotFastEvent = event === "working" || event === "prompt";
-  const effectiveCliDir = resolveEffectiveCliDir({ cliDir, homeDir, env });
   const stopHookActive = Boolean(stdinPayload?.stop_hook_active === true || stdinPayload?.stop_hook_active === "true");
   const cursorLoopCount = Number(stdinPayload?.loop_count || 0);
   const stopSuppressed = event === "done" && (stopHookActive || (normalizedRuntime === "cursor" && cursorLoopCount > 0));
@@ -1609,7 +1636,7 @@ export async function runAgentHook({
           captureFile = "";
         }
         if (captureFile) {
-          spawnDetachedHookHelper(
+          const spawned = spawnDetachedHookHelper(
             [
               "hook",
               normalizedRuntime,
@@ -1619,6 +1646,9 @@ export async function runAgentHook({
             ],
             { env: { ...env, HOME: homeDir }, extraEnv: { HIVRA_CAPTURE_STDIN_FILE: captureFile } },
           );
+          if (!spawned) {
+            try { fs.rmSync(captureFile, { force: true }); } catch {}
+          }
         }
       } else {
         await runCaptureHook({

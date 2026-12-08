@@ -136,7 +136,7 @@ export async function applyFeatureToggle(
           installHooks: isFeatureEnabled("agent-hooks", effectiveCliDir),
           dryRun,
         })
-      : uninstallHivraForAgents({ homeDir, platform, env, dryRun });
+      : uninstallHivraForAgents({ homeDir, platform, env, dryRun, mcpOnly: true });
   } else if (featureId === "agent-mesh") {
     if (dryRun) {
       effect = { dryRun: true, action: nextEnabled ? "start" : "stop", socketPath };

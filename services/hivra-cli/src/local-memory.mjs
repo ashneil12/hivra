@@ -231,7 +231,7 @@ export function parseGbrainMarkdownPage(rawMarkdown) {
   };
 }
 
-function rebuildIndexFromDisk(baseDir) {
+function scanPagesIndexFromDisk(baseDir) {
   const pDir = pagesDirPath(baseDir);
   const pages = {};
   if (fs.existsSync(pDir)) {
@@ -252,46 +252,73 @@ function rebuildIndexFromDisk(baseDir) {
       }
     }
   }
-  const index = { version: 1, updatedAt: new Date().toISOString(), pages };
-  if (Object.keys(pages).length > 0 || fs.existsSync(baseDir)) {
-    try {
-      writeFileAtomic(indexFilePath(baseDir), `${JSON.stringify(index, null, 2)}\n`);
-    } catch {
-      // Best-effort index write.
-    }
-  }
-  return index;
+  return { version: 1, updatedAt: new Date().toISOString(), pages };
 }
 
-function withLocalMemoryLock(baseDir, fn) {
+let activeLocalMemoryLockDirs = new Set();
+
+function rebuildIndexFromDisk(baseDir) {
+  const doRebuild = () => {
+    const index = scanPagesIndexFromDisk(baseDir);
+    if (Object.keys(index.pages).length > 0 || fs.existsSync(baseDir)) {
+      try {
+        writeFileAtomic(indexFilePath(baseDir), `${JSON.stringify(index, null, 2)}\n`);
+      } catch {
+        // Best-effort index write.
+      }
+    }
+    return index;
+  };
+  if (fs.existsSync(baseDir) && !activeLocalMemoryLockDirs.has(path.resolve(baseDir))) {
+    try {
+      return withLocalMemoryLock(baseDir, doRebuild);
+    } catch {
+      return scanPagesIndexFromDisk(baseDir);
+    }
+  }
+  return doRebuild();
+}
+
+function withLocalMemoryLock(baseDir, fn, { timeoutMs = 2000 } = {}) {
+  const resolvedBase = path.resolve(baseDir);
+  if (activeLocalMemoryLockDirs.has(resolvedBase)) {
+    return fn();
+  }
   ensureDirSecure(baseDir);
   const lockDir = path.join(baseDir, ".lock");
   let acquired = false;
-  const deadline = Date.now() + 2000;
+  const effectiveTimeout = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 2000;
+  const deadline = Date.now() + effectiveTimeout;
   while (!acquired) {
     try {
       fs.mkdirSync(lockDir, { mode: 0o700 });
       acquired = true;
     } catch (err) {
-      if (err?.code !== "EEXIST") break;
+      if (err?.code !== "EEXIST") throw err;
       try {
         const st = fs.statSync(lockDir);
         if (Date.now() - st.mtimeMs > 10_000) {
-          fs.rmSync(lockDir, { recursive: true, force: true });
+          const staleDest = path.join(baseDir, `.lock.stale.${process.pid}.${crypto.randomBytes(4).toString("hex")}`);
+          try {
+            fs.renameSync(lockDir, staleDest);
+            fs.rmSync(staleDest, { recursive: true, force: true });
+          } catch {}
           continue;
         }
       } catch {}
-      if (Date.now() >= deadline) break;
+      if (Date.now() >= deadline) {
+        throw new Error(`Timed out waiting for local memory lock at ${lockDir} after ${effectiveTimeout}ms.`);
+      }
       const waitUntil = Date.now() + 10;
       while (Date.now() < waitUntil) { /* short spin */ }
     }
   }
+  activeLocalMemoryLockDirs.add(resolvedBase);
   try {
     return fn();
   } finally {
-    if (acquired) {
-      try { fs.rmSync(lockDir, { recursive: true, force: true }); } catch {}
-    }
+    activeLocalMemoryLockDirs.delete(resolvedBase);
+    try { fs.rmSync(lockDir, { recursive: true, force: true }); } catch {}
   }
 }
 
@@ -1185,27 +1212,29 @@ export function captureLocalTurnNote({
   const cleanSummary = scrubSecretsFromText(combined.replace(/\s+/g, " ").trim()).slice(0, 420);
   const entryHash = sha256Hex(cleanSummary).slice(0, 12);
 
-  const existing = readLocalMemoryPage({ slug, localMemoryDir: dir, homeDir, env });
-  if (existing?.content?.includes(`[${entryHash}]`)) {
-    return { captured: false, reason: "duplicate" };
-  }
+  return withLocalMemoryLock(dir, () => {
+    const existing = readLocalMemoryPage({ slug, localMemoryDir: dir, homeDir, env });
+    if (existing?.content?.includes(`[${entryHash}]`)) {
+      return { captured: false, reason: "duplicate" };
+    }
 
-  const line = `- **${dateTag}** (${runtime}${git ? ` @ ${git.headSha}` : ""}) [${entryHash}]: ${cleanSummary}`;
-  const page = rememberLocalMemory({
-    title: isMistake ? `Lessons & Fixes: ${repoSlug}` : `Decisions: ${repoSlug}`,
-    slug,
-    content: line,
-    mode: "append",
-    source: "agent/local",
-    trust: "note",
-    tags: [isMistake ? "mistake" : "decision", "auto-captured", repoSlug],
-    evidence: git ? { repo: repoSlug, branch: git.branch, headSha: git.headSha } : { repo: repoSlug },
-    localMemoryDir: dir,
-    homeDir,
-    env,
+    const line = `- **${dateTag}** (${runtime}${git ? ` @ ${git.headSha}` : ""}) [${entryHash}]: ${cleanSummary}`;
+    const page = rememberLocalMemory({
+      title: isMistake ? `Lessons & Fixes: ${repoSlug}` : `Decisions: ${repoSlug}`,
+      slug,
+      content: line,
+      mode: "append",
+      source: "agent/local",
+      trust: "note",
+      tags: [isMistake ? "mistake" : "decision", "auto-captured", repoSlug],
+      evidence: git ? { repo: repoSlug, branch: git.branch, headSha: git.headSha } : { repo: repoSlug },
+      localMemoryDir: dir,
+      homeDir,
+      env,
+    });
+
+    return { captured: true, slug: page.slug, kind: isMistake ? "mistake" : "decision" };
   });
-
-  return { captured: true, slug: page.slug, kind: isMistake ? "mistake" : "decision" };
 }
 
 function perSessionHealthFile(baseDir, key) {

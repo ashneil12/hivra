@@ -1,5 +1,5 @@
 import { execFile, execFileSync } from "node:child_process";
-import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, readFileSync, fstatSync, mkdirSync, openSync, readSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { SecretRedactor } from "./redactor.mjs";
@@ -377,6 +377,17 @@ export function writeDoctorSupportBundle(report, { outputPath, cliDir, env = pro
   const dir = resolveCliDir(cliDir);
   const cliConfig = loadCliConfig(dir);
   const extraSecrets = cliConfig?.token ? [cliConfig.token] : [];
+  try {
+    const idPath = path.join(dir, "host-node", "identity.json");
+    if (existsSync(idPath)) {
+      const identity = JSON.parse(readFileSync(idPath, "utf8"));
+      if (typeof identity?.heartbeatToken === "string" && identity.heartbeatToken.length >= 6) {
+        extraSecrets.push(identity.heartbeatToken);
+      }
+    }
+  } catch {
+    // Best effort: ignore unreadable identity file during bundle export.
+  }
   const baseRedactor = SecretRedactor.fromEnv(env);
   const redactor = new SecretRedactor([...baseRedactor.knownSecrets, ...extraSecrets]);
   const logFile = path.join(dir, "host-daemon.log");
