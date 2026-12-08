@@ -615,4 +615,5 @@ export const LOCAL_MIGRATIONS: readonly LocalMigrationEntry[] = [
   { version: "20261206015000", name: "fix_register_external_client_event_id_bigint" },
   { version: "20261207001500", name: "provider_release_admission_2026_12_07_1" },
   { version: "20261207180000", name: "fleet_cloud_computer_previews" },
+  { version: "20261208162000", name: "mesh_moves_quota_and_search_path_hardening" },
 ];

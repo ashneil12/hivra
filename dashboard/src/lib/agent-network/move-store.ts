@@ -276,7 +276,7 @@ export async function updateSessionMoveState(
     p_purge_bundle: Boolean(input.purgeBundle),
   });
   if (error) {
-    const status = error.code === "HN404" ? 404 : 500;
+    const status = error.code === "HN404" ? 404 : error.code === "HN409" ? 409 : error.code === "HN422" ? 422 : 500;
     throw new AgentNetworkError(error.message || "Failed to update session move", status, error.code);
   }
   return mapSessionMoveRow(data as SessionMoveRow);
