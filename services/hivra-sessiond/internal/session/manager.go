@@ -938,7 +938,15 @@ func (m *Manager) spawnBlock(sessID, winID string, opts SpawnOptions) (*Block, e
 		argv = append(argv, opts.Command...)
 		cmd = exec.Command(shellPath, argv...)
 	} else {
-		cmd = exec.Command(opts.Command[0], opts.Command[1:]...)
+		if !strings.Contains(opts.Command[0], "/") {
+			if _, err := exec.LookPath(opts.Command[0]); err != nil {
+				return nil, err
+			}
+		}
+		argv := make([]string, 0, len(opts.Command)+3)
+		argv = append(argv, "-c", "exec \"$@\"", "--")
+		argv = append(argv, opts.Command...)
+		cmd = exec.Command("/bin/sh", argv...)
 	}
 
 	cmd.Dir = cwd
@@ -1084,8 +1092,12 @@ func validateCommandArgv(argv []string) error {
 	if len(argv) == 0 {
 		return nil
 	}
-	if strings.TrimSpace(argv[0]) == "" {
+	trimmedBin := strings.TrimSpace(argv[0])
+	if trimmedBin == "" {
 		return errors.New("command executable cannot be empty")
+	}
+	if strings.HasPrefix(trimmedBin, "-") {
+		return errors.New("command executable cannot start with '-'")
 	}
 	for _, arg := range argv {
 		if strings.ContainsRune(arg, 0) {
