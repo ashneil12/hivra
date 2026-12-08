@@ -9,7 +9,8 @@
 // where the bridge isn't offered: the server answers 404 while
 // HIVRA_LOCAL_BRIDGE_ENABLED is off, and the `enabled` prop can also hide it.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useDebouncedTimer } from "@/hooks/primitives";
 import { Check, Copy, Laptop, Loader2, RefreshCw } from "lucide-react";
 
 import { detectClientSetupOs } from "@/components/lite-agent/LiteAgentHomeSetupCard";
@@ -112,11 +113,12 @@ export function PendingRequests({ requests, agents, computers, busy, onDecide }:
 
 function CopyButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
+  const resetTimer = useDebouncedTimer();
   async function copy() {
     try {
       await navigator.clipboard.writeText(text);
       setCopied(true);
-      window.setTimeout(() => setCopied(false), 2_000);
+      resetTimer.schedule(() => setCopied(false), 2_000);
     } catch {
       setCopied(false);
     }
@@ -134,15 +136,24 @@ export function LocalBridgePanel({ enabled = true }: { enabled?: boolean }) {
   const [setupOs, setSetupOs] = useState<"unix" | "windows">("unix");
   const [label, setLabel] = useState("");
   const [outputs, setOutputs] = useState<Record<string, BridgeResult | null>>({});
+  const mountedRef = useRef(true);
+  const busyRef = useRef(false);
+  const loadSeqRef = useRef(0);
 
-  const refresh = useCallback(async () => { setState(await load()); }, []);
+  const refresh = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
+    const result = await load();
+    if (mountedRef.current && seq === loadSeqRef.current) setState(result);
+  }, []);
 
   useEffect(() => {
-    if (!enabled) return;
-    let alive = true;
-    void load().then((result) => { if (alive) setState(result); });
-    return () => { alive = false; };
-  }, [enabled]);
+    mountedRef.current = true;
+    if (enabled) void refresh();
+    return () => {
+      mountedRef.current = false;
+      loadSeqRef.current += 1;
+    };
+  }, [enabled, refresh]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -175,21 +186,29 @@ export function LocalBridgePanel({ enabled = true }: { enabled?: boolean }) {
   const recent = requests.filter((request) => request.status !== "pending").slice(0, 5);
 
   async function act(body: Record<string, unknown>) {
+    if (busyRef.current) return { ok: false as const, message: "" };
+    busyRef.current = true;
     setBusy(true); setError(null);
-    const result = await post(body);
-    setBusy(false);
-    if (!result.ok) setError(result.message);
-    await refresh();
-    window.dispatchEvent(new Event(BRIDGE_CHANGED_EVENT));
-    return result;
+    try {
+      const result = await post(body);
+      if (!mountedRef.current) return result;
+      if (!result.ok) setError(result.message);
+      await refresh();
+      window.dispatchEvent(new Event(BRIDGE_CHANGED_EVENT));
+      return result;
+    } finally {
+      busyRef.current = false;
+      if (mountedRef.current) setBusy(false);
+    }
   }
   async function showOutput(id: string) {
     try {
       const response = await fetch(`${API}?request=${encodeURIComponent(id)}`, { cache: "no-store", credentials: "same-origin" });
       const payload = await response.json().catch(() => null) as { success?: boolean; data?: { result: BridgeResult | null } } | null;
+      if (!mountedRef.current) return;
       setOutputs((current) => ({ ...current, [id]: response.ok && payload?.success ? payload.data?.result ?? null : null }));
     } catch {
-      setOutputs((current) => ({ ...current, [id]: null }));
+      if (mountedRef.current) setOutputs((current) => ({ ...current, [id]: null }));
     }
   }
   async function enroll(computerId?: string) {
@@ -223,7 +242,7 @@ export function LocalBridgePanel({ enabled = true }: { enabled?: boolean }) {
 
       {allowances.length > 0 ? <ul className={styles.rows} aria-label="Allowed for now">
         {allowances.map((allowance) => <li key={`${allowance.agentId}|${allowance.computerId}`} className={styles.rowHead}>
-          <span className={styles.body}><strong>{agentName(allowance.agentId)}</strong> can run any command on {computerName(allowance.computerId)}, without asking, until {new Date(allowance.expiresAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. That includes anything you can read or change there.</span>
+          <span className={styles.body}><strong>{agentName(allowance.agentId)}</strong> can run any command on {computerName(allowance.computerId)}, without asking{Number.isFinite(Date.parse(allowance.expiresAt)) ? `, until ${new Date(allowance.expiresAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : ""}. That includes anything you can read or change there.</span>
           <button type="button" className={styles.button} disabled={busy} aria-label={`End ${agentName(allowance.agentId)}'s hour`}
             onClick={() => void act({ action: "end_allowance", agentId: allowance.agentId, computerId: allowance.computerId })}>End</button>
         </li>)}
@@ -231,7 +250,7 @@ export function LocalBridgePanel({ enabled = true }: { enabled?: boolean }) {
 
       <ul className={styles.rows} aria-label="Your computers">
         {computers.map((computer) => <li key={computer.id} className={styles.rowHead}>
-          <span className={styles.agentRow}><Laptop size={16} aria-hidden /><span><strong>{computer.name}</strong>
+          <span className={styles.agentRow}><Laptop size={16} aria-hidden /><span><strong>{escapeUnusual(computer.name)}</strong>
             <span className={styles.note}>{computer.revoked ? " · revoked. Set it up again to use it." : ""}</span></span></span>
           <span className={styles.actions}>
             <button type="button" className={styles.button} disabled={busy} aria-label={`New settings for ${computer.name}`} onClick={() => void enroll(computer.id)}>New settings</button>
@@ -260,7 +279,7 @@ export function LocalBridgePanel({ enabled = true }: { enabled?: boolean }) {
         </div>
         <p className={styles.note}>
           It installs the bridge for your own account only (do not run it with sudo or as Administrator), makes a shared folder called Hivra that commands start in,
-          and starts the bridge when you log in. It works on macOS, Linux, or Windows with Python 3. The code works once and expires in 15 minutes{enrolled.expiresAt ? `, at ${new Date(enrolled.expiresAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : ""}.
+          and starts the bridge when you log in. It works on macOS, Linux, or Windows with Python 3. The code works once and expires in 15 minutes{enrolled.expiresAt && Number.isFinite(Date.parse(enrolled.expiresAt)) ? `, at ${new Date(enrolled.expiresAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : ""}.
         </p>
       </div> : null}
 

@@ -7,7 +7,7 @@
 // the box (the box has no skills write endpoint). On success the parent reloads
 // its installed list.
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
 import { Loader2, Check, Plus, X, Sparkles } from "lucide-react";
 
@@ -66,16 +66,25 @@ export function SkillInstallPicker({
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [installing, setInstalling] = useState(false);
   const [installError, setInstallError] = useState<string | null>(null);
+  const installingRef = useRef(false);
+  const mountedRef = useRef(true);
+  const loadSeqRef = useRef(0);
+  const loadAbortRef = useRef<AbortController | null>(null);
 
   const load = useCallback(async () => {
+    loadAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
+    const seq = ++loadSeqRef.current;
     setLoadError(null);
     setCatalog(null);
     try {
       const [catRes, boxSkills] = await Promise.all([
-        fetch(`/api/hivra/agents/${agentId}/skills/install`, { cache: "no-store" }),
+        fetch(`/api/hivra/agents/${encodeURIComponent(agentId)}/skills/install`, { cache: "no-store", signal: controller.signal }),
         listBoxSkills(boxUrl, token),
       ]);
       const j = await readJson(catRes);
+      if (!mountedRef.current || seq !== loadSeqRef.current || controller.signal.aborted) return;
       if (!catRes.ok || !j || j.success !== true) {
         setLoadError((j?.error as string) || `Couldn't load the skill catalog (${catRes.status})`);
         setCatalog([]);
@@ -85,13 +94,19 @@ export function SkillInstallPicker({
       setCatalog(d.skills || []);
       setInstalledNames((boxSkills || []).map((s) => ({ name: s.name })));
     } catch (e) {
-      setLoadError((e as Error).message || "Network error loading skills");
+      if (!mountedRef.current || seq !== loadSeqRef.current || controller.signal.aborted) return;
+      setLoadError(e instanceof Error ? e.message : "Network error loading skills");
       setCatalog([]);
     }
   }, [agentId, boxUrl, token]);
 
   useEffect(() => {
+    mountedRef.current = true;
     void load();
+    return () => {
+      mountedRef.current = false;
+      loadAbortRef.current?.abort();
+    };
   }, [load]);
 
   // Decorate each catalog entry with its installed state (live diff).
@@ -119,16 +134,18 @@ export function SkillInstallPicker({
   }, []);
 
   const install = useCallback(async () => {
-    if (installing || selected.size === 0) return;
+    if (installingRef.current || selected.size === 0) return;
+    installingRef.current = true;
     setInstalling(true);
     setInstallError(null);
     try {
-      const r = await fetch(`/api/hivra/agents/${agentId}/skills/install`, {
+      const r = await fetch(`/api/hivra/agents/${encodeURIComponent(agentId)}/skills/install`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ skillIds: Array.from(selected) }),
       });
       const j = await readJson(r);
+      if (!mountedRef.current) return;
       if (!r.ok || !j || j.success !== true) {
         setInstallError((j?.error as string) || `Install failed (${r.status})`);
         return;
@@ -137,11 +154,12 @@ export function SkillInstallPicker({
       onInstalled(); // parent refreshes its installed list
       onClose();
     } catch (e) {
-      setInstallError((e as Error).message || "Network error during install");
+      if (mountedRef.current) setInstallError(e instanceof Error ? e.message : "Network error during install");
     } finally {
-      setInstalling(false);
+      installingRef.current = false;
+      if (mountedRef.current) setInstalling(false);
     }
-  }, [agentId, selected, installing, onInstalled, onClose]);
+  }, [agentId, selected, onInstalled, onClose]);
 
   return (
     <SafePortal>

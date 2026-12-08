@@ -761,6 +761,7 @@ export function LaunchJourney(
   // The step on screen, for catching the history up when that pop lands.
   const shownStageRef = useRef<LaunchStage | null>(null);
   const journeyRef = useRef<HTMLElement | null>(null);
+  const actionLocksRef = useRef({ submit: false, winDl: false, check: false });
   // The catalog view of Choose (off unless its switch is on): a search and
   // filters over the tiles, and a page for each one before Review.
   const catalogOn = isLaunchCatalogEnabled();
@@ -1927,7 +1928,8 @@ export function LaunchJourney(
   };
   const startWindowsDownload = async () => {
     const deployment = destination.deployment;
-    if (deployment?.mode !== "self-managed" || !draft.windowsRightsAttested || !windowsDownloadStorage || !windowsDownloadUrl.trim()) return;
+    if (actionLocksRef.current.winDl || deployment?.mode !== "self-managed" || !draft.windowsRightsAttested || !windowsDownloadStorage || !windowsDownloadUrl.trim()) return;
+    actionLocksRef.current.winDl = true;
     setWindowsDownloadStarting(true);
     setWindowsImagesError(null);
     try {
@@ -1965,9 +1967,7 @@ export function LaunchJourney(
       setWindowsDownloadUrl("");
     } catch (error) {
       setWindowsImagesError(error instanceof Error ? error.message : "The host could not start the ISO download.");
-    } finally {
-      setWindowsDownloadStarting(false);
-    }
+    } finally { actionLocksRef.current.winDl = false; setWindowsDownloadStarting(false); }
   };
   const goBack = () => {
     const previous = stepBack(draft.stage);
@@ -2119,12 +2119,8 @@ export function LaunchJourney(
       : digitalOceanLane
         ? digitalOceanTarget ? { mode: "digitalocean" as const, connectionId: digitalOceanTarget.connectionId, targetId: digitalOceanTarget.id } : null
         : destination.deployment;
-    if (
-      !submissionDeployment
-      || !draft.profileId
-      || (!resumingUncertain && (capacityBlocker || modelProblem))
-      || draft.launchState === "submitting"
-    ) return;
+    if (actionLocksRef.current.submit || !submissionDeployment || !draft.profileId || (!resumingUncertain && (capacityBlocker || modelProblem)) || draft.launchState === "submitting") return;
+    actionLocksRef.current.submit = true;
     const submitting = {
       ...draft,
       // The capacity the draft records is the destination the owner is
@@ -2205,13 +2201,13 @@ export function LaunchJourney(
         writeLaunchDraft(uncertain, storageOwner);
         setDraft(uncertain);
       }
-    }
+    } finally { actionLocksRef.current.submit = false; }
   };
 
-  // A launch whose lane takes no receipt is only ever looked for again,
-  // never resent: that can't start a second computer.
+  // A launch whose lane takes no receipt is only ever looked for again, never resent.
   const checkAgain = async () => {
-    if (reconciling || draft.launchState !== "uncertain") return;
+    if (actionLocksRef.current.check || reconciling || draft.launchState !== "uncertain") return;
+    actionLocksRef.current.check = true;
     setReconciling(true);
     setReconcileNote(null);
     try {
@@ -2235,9 +2231,7 @@ export function LaunchJourney(
       } else {
         setReconcileNote("Hivra couldn't check right now. Nothing new was started; try again in a moment.");
       }
-    } finally {
-      setReconciling(false);
-    }
+    } finally { actionLocksRef.current.check = false; setReconciling(false); }
   };
 
   const presetOffer = offerFittingPreset ? fittingPreset : null;

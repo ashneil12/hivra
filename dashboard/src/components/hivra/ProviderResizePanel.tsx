@@ -67,13 +67,27 @@ export function ProviderResizePanel({ agent, onChanged, onFeedbackChange }: {
   const completed = useRef<string | null>(null);
   const shutdownContinuation = useRef<string | null>(null);
   const targetRef = useRef("");
+  const agentIdRef = useRef(agent.id);
+  const loadSeqRef = useRef(0);
+  const busyRef = useRef(false);
+  if (agentIdRef.current !== agent.id) {
+    agentIdRef.current = agent.id;
+    loadSeqRef.current += 1;
+    busyRef.current = false;
+    completed.current = null;
+    shutdownContinuation.current = null;
+    targetRef.current = "";
+  }
   // Read through a ref: the page passes a new inline onChanged on every render,
   // and load must not be recreated (and re-fetched) because of it.
   const onChangedRef = useLatestRef(onChanged);
 
   const load = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
+    const targetAgentId = agent.id;
     try {
-      const state = await getProviderResizeState(agent.id);
+      const state = await getProviderResizeState(targetAgentId);
+      if (seq !== loadSeqRef.current || agentIdRef.current !== targetAgentId) return;
       setCatalog(state.catalog);
       setOperation(state.operation);
       setUnsupported(null);
@@ -82,11 +96,13 @@ export function ProviderResizePanel({ agent, onChanged, onFeedbackChange }: {
         // Resume only this persisted, already-confirmed operation. A failed
         // response is not automatically retried, and the server owns dispatch.
         shutdownContinuation.current = state.operation.operationId;
+        busyRef.current = true;
         setBusy(true);
         try {
-          const continued = await confirmProviderResize({ agentId: agent.id,
+          const continued = await confirmProviderResize({ agentId: targetAgentId,
             operationId: state.operation.operationId,
             quoteFingerprint: state.operation.quote.quoteFingerprint });
+          if (seq !== loadSeqRef.current || agentIdRef.current !== targetAgentId) return;
           setOperation(continued);
           if (continued.shutdownReadinessWaiting === true) {
             // The server explicitly confirms no shutdown marker was consumed.
@@ -94,7 +110,12 @@ export function ProviderResizePanel({ agent, onChanged, onFeedbackChange }: {
             shutdownContinuation.current = null;
           }
           if (continued.stage === "succeeded") onChangedRef.current();
-        } finally { setBusy(false); }
+        } finally {
+          if (agentIdRef.current === targetAgentId) {
+            busyRef.current = false;
+            setBusy(false);
+          }
+        }
       }
       if (state.catalog) {
         const nextTarget = state.catalog.offers.some((offer) => offer.serverType === targetRef.current)
@@ -113,6 +134,7 @@ export function ProviderResizePanel({ agent, onChanged, onFeedbackChange }: {
         onChangedRef.current();
       }
     } catch (cause) {
+      if (seq !== loadSeqRef.current || agentIdRef.current !== targetAgentId) return;
       if (cause instanceof ProviderResizeApiError && ["not_found", "not_supported"].includes(String(cause.code))) {
         setUnsupported(cause.message || "Hetzner didn't confirm a resize for this server.");
         setCatalog(null);
@@ -121,7 +143,7 @@ export function ProviderResizePanel({ agent, onChanged, onFeedbackChange }: {
       }
       setError(cause instanceof Error ? cause.message : "Could not check Hetzner resize options.");
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current && agentIdRef.current === targetAgentId) setLoading(false);
     }
   }, [agent.id, onChangedRef]);
 
@@ -141,7 +163,7 @@ export function ProviderResizePanel({ agent, onChanged, onFeedbackChange }: {
     const expireAt = Date.parse(quote.expiresAt);
     const checkExpiry = () => {
       const remaining = expireAt - Date.now();
-      if (remaining <= 0) {
+      if (!Number.isFinite(remaining) || remaining <= 0) {
         setQuote((current) => current?.operationId === quote.operationId ? null : current);
         setRequestId((current) => current === quote.operationId ? null : current);
         setConfirmed(false);
@@ -166,14 +188,18 @@ export function ProviderResizePanel({ agent, onChanged, onFeedbackChange }: {
   };
 
   const review = async () => {
-    if (!target || busy) return;
+    if (!target || busyRef.current) return;
+    busyRef.current = true;
+    const targetAgentId = agent.id;
     const stableId = requestId ?? crypto.randomUUID();
     setRequestId(stableId);
     setBusy(true);
     setError(null);
     try {
-      const reviewed = await reviewProviderResize({ agentId: agent.id, operationId: stableId, targetServerType: target });
-      if (Date.now() >= Date.parse(reviewed.expiresAt)) {
+      const reviewed = await reviewProviderResize({ agentId: targetAgentId, operationId: stableId, targetServerType: target });
+      if (agentIdRef.current !== targetAgentId) return;
+      const reviewedExpiry = Date.parse(reviewed.expiresAt);
+      if (!Number.isFinite(reviewedExpiry) || Date.now() >= reviewedExpiry) {
         setRequestId(null);
         setQuote(null);
         setError("That Hetzner server-plan price review expired. Review the current price and downtime again.");
@@ -182,20 +208,32 @@ export function ProviderResizePanel({ agent, onChanged, onFeedbackChange }: {
       setQuote(reviewed);
       setConfirmed(false);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not review this Hetzner resize.");
-    } finally { setBusy(false); }
+      if (agentIdRef.current === targetAgentId) {
+        setError(cause instanceof Error ? cause.message : "Could not review this Hetzner resize.");
+      }
+    } finally {
+      if (agentIdRef.current === targetAgentId) {
+        busyRef.current = false;
+        setBusy(false);
+      }
+    }
   };
 
   const apply = async (saved: ProviderResizeQuote) => {
-    if (busy) return;
+    if (busyRef.current) return;
+    busyRef.current = true;
+    // Invalidate any in-flight poll so it cannot overwrite the confirmed operation.
+    loadSeqRef.current += 1;
+    const targetAgentId = agent.id;
     setBusy(true);
     setError(null);
     try {
       const result = await confirmProviderResize({
-        agentId: agent.id,
+        agentId: targetAgentId,
         operationId: saved.operationId,
         quoteFingerprint: saved.quoteFingerprint,
       });
+      if (agentIdRef.current !== targetAgentId) return;
       setOperation(result);
       setCatalog(null);
       setQuote(null);
@@ -203,8 +241,15 @@ export function ProviderResizePanel({ agent, onChanged, onFeedbackChange }: {
       // a saved resize must not leave a stale Stopped header/Start control.
       onChanged();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "The saved Hetzner resize could not be confirmed.");
-    } finally { setBusy(false); }
+      if (agentIdRef.current === targetAgentId) {
+        setError(cause instanceof Error ? cause.message : "The saved Hetzner resize could not be confirmed.");
+      }
+    } finally {
+      if (agentIdRef.current === targetAgentId) {
+        busyRef.current = false;
+        setBusy(false);
+      }
+    }
   };
 
   useReportManageFeedback(onFeedbackChange, error ? { kind: "alert", message: error }

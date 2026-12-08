@@ -238,4 +238,28 @@ describe("GitHubDeployPanel", () => {
     const openOptional = screen.getByText("Optional storage, health & environment").closest("details")!;
     expect(openOptional).toHaveAttribute("open");
   });
+
+  it("discards a slower earlier inspect response when a newer inspect completes first", async () => {
+    let resolveFirst!: (v: unknown) => void;
+    const secondResponse = {
+      ...MOCK_N8N_RESPONSE,
+      repo: { ...MOCK_N8N_RESPONSE.repo, fullName: "example/newer-repo", htmlUrl: "https://github.com/example/newer-repo" },
+    };
+    const fetchMock = jest.fn()
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve; }))
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ data: secondResponse }) });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    render(<GitHubDeployPanel onSelectGitHubDeploy={jest.fn()} />);
+    const input = screen.getByLabelText("GitHub repository URL");
+    fireEvent.change(input, { target: { value: "https://github.com/n8n-io/n8n" } });
+    fireEvent.submit(input.closest("form")!);
+    fireEvent.change(input, { target: { value: "https://github.com/example/newer-repo" } });
+    fireEvent.submit(input.closest("form")!);
+
+    expect(await screen.findByText("example/newer-repo")).toBeInTheDocument();
+    resolveFirst({ ok: true, json: async () => ({ data: MOCK_N8N_RESPONSE }) });
+    await waitFor(() => expect(screen.getByText("example/newer-repo")).toBeInTheDocument());
+    expect(screen.queryByText("n8n-io/n8n")).not.toBeInTheDocument();
+  });
 });

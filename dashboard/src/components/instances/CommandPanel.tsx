@@ -362,7 +362,7 @@ export function CommandPanel({
     setSyncStatus({ ok: true, msg: 'Connecting Composio to your agent…' });
     void (async () => {
       try {
-        const res = await fetch(`/api/instances/${instanceId}/connectors-sync`, {
+        const res = await fetch(`/api/instances/${encodeURIComponent(targetId)}/connectors-sync`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ force: true }),
@@ -389,7 +389,7 @@ export function CommandPanel({
         }
       } catch {
         try { sessionStorage.removeItem(guardKey); } catch { /* ignore */ }
-        setSyncStatus({ ok: false, msg: "Key saved, but couldn't reach your agent to enable it. It'll retry automatically." });
+        if (activeInstanceIdRef.current === targetId) setSyncStatus({ ok: false, msg: "Key saved, but couldn't reach your agent to enable it. It'll retry automatically." });
       }
     })();
   }, [instanceId]);
@@ -406,23 +406,20 @@ export function CommandPanel({
     } catch {
       /* sessionStorage unavailable — fall through and sync anyway */
     }
-    void fetch(`/api/instances/${instanceId}/connectors-sync`, {
+    const controller = new AbortController();
+    void fetch(`/api/instances/${encodeURIComponent(instanceId)}/connectors-sync`, {
       method: 'POST',
       cache: 'no-store',
+      signal: controller.signal,
     })
       .then(async (res) => {
         const j = (await res.json().catch(() => null)) as
           | { data?: { applied?: boolean; reason?: string }; error?: string }
           | null;
+        if (controller.signal.aborted || activeInstanceIdRef.current !== instanceId) return;
         if (res.ok && j?.data?.applied) {
-          try {
-            sessionStorage.setItem(key, '1');
-          } catch {
-            /* ignore */
-          }
+          try { sessionStorage.setItem(key, '1'); } catch { /* ignore */ }
         } else {
-          // Surface a persistent sync failure so a returning user whose box never
-          // got the composio entry isn't left silently broken.
           const why = j?.error || j?.data?.reason || `sync failed (${res.status})`;
           setSyncStatus({
             ok: false,
@@ -431,6 +428,7 @@ export function CommandPanel({
         }
       })
       .catch(() => {});
+    return () => { controller.abort(); };
   }, [composioReady, instanceId]);
 
   const connectedChannelCount = useMemo(

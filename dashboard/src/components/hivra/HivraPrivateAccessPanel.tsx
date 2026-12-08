@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useManageSectionVisible } from "./ManageLayout";
 import { Loader2, Network, RefreshCw, ShieldCheck, Unplug } from "lucide-react";
 import {
@@ -100,15 +100,29 @@ export function HivraPrivateAccessPanel({ agentId, observedStatus, onFeedbackCha
   const [error, setError] = useState<string | null>(null);
   // Disconnect logs the computer out of the tailnet; reconnecting needs a new key.
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
+  const agentIdRef = useRef(agentId);
+  const loadSeqRef = useRef(0);
+  const loadAbortRef = useRef<AbortController | null>(null);
+  const mutatingRef = useRef(false);
+  if (agentIdRef.current !== agentId) {
+    agentIdRef.current = agentId;
+    mutatingRef.current = false;
+    loadAbortRef.current?.abort();
+  }
 
   const load = useCallback(async () => {
+    loadAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
+    const seq = ++loadSeqRef.current;
     setLoading(true);
     setError(null);
     try {
       const response = await fetch(`/api/hivra/agents/${encodeURIComponent(agentId)}/private-access/tailscale`, {
-        cache: "no-store", credentials: "same-origin", redirect: "error",
+        cache: "no-store", credentials: "same-origin", redirect: "error", signal: controller.signal,
       });
       const body = await readResponse(response);
+      if (seq !== loadSeqRef.current || controller.signal.aborted || agentIdRef.current !== agentId) return;
       if (!response.ok || body.success !== true) throw new Error(body.error || "Private access could not be loaded.");
       setSupported(body.data?.supported === true);
       setReason(typeof body.data?.reason === "string" ? body.data.reason : null);
@@ -116,14 +130,27 @@ export function HivraPrivateAccessPanel({ agentId, observedStatus, onFeedbackCha
       setConnection(body.data?.connection ?? null);
       if (body.data?.connection?.loginServer && !v2) setLoginServer(body.data.connection.loginServer);
     } catch (caught) {
+      if (seq !== loadSeqRef.current || controller.signal.aborted || agentIdRef.current !== agentId) return;
       setError(caught instanceof Error ? caught.message : "Private access could not be loaded.");
-    } finally { setLoading(false); }
+    } finally {
+      if (seq === loadSeqRef.current && agentIdRef.current === agentId) setLoading(false);
+    }
   }, [agentId, v2]);
 
-  useEffect(() => { if (!opened) return; void load(); }, [load, observedStatus, opened]);
+  useEffect(() => {
+    if (!opened) return;
+    void load();
+    return () => { loadAbortRef.current?.abort(); };
+  }, [load, observedStatus, opened]);
 
   async function mutate(kind: "connect" | "refresh" | "disconnect" | "reapply") {
+    if (mutatingRef.current) return;
     const submittedKey = authKey;
+    if (kind === "connect" && !submittedKey.trim()) return;
+    mutatingRef.current = true;
+    // Invalidate any in-flight GET so it cannot overwrite the mutation result.
+    loadAbortRef.current?.abort();
+    loadSeqRef.current += 1;
     if (kind === "connect") setAuthKey("");
     setAction(kind);
     setError(null);
@@ -143,14 +170,21 @@ export function HivraPrivateAccessPanel({ agentId, observedStatus, onFeedbackCha
           : { action: kind }),
       });
       const body = await readResponse(response);
+      if (agentIdRef.current !== agentId) return;
       if (body.data && Object.hasOwn(body.data, "connection")) setConnection(body.data.connection ?? null);
       if (body.data && Object.hasOwn(body.data, "pending")) setPending(body.data.pending === true);
       else if (body.success === true) setPending(false);
       if (!response.ok || body.success !== true) throw new Error(body.error || "Private access could not be changed.");
       if (kind === "connect") setSwitching(false);
     } catch (caught) {
+      if (agentIdRef.current !== agentId) return;
       setError(caught instanceof Error ? caught.message : "Private access could not be changed.");
-    } finally { setAction(null); }
+    } finally {
+      if (agentIdRef.current === agentId) {
+        mutatingRef.current = false;
+        setAction(null);
+      }
+    }
   }
 
   const busy = action !== null;
@@ -197,7 +231,7 @@ export function HivraPrivateAccessPanel({ agentId, observedStatus, onFeedbackCha
             {connection.ipv4 ? <div><strong>Private IPv4:</strong> <span className="mono">{connection.ipv4}</span></div> : null}
             {connection.tailnetName ? <div><strong>Network:</strong> {connection.tailnetName}</div> : null}
             {connection.clientVersion ? <div><strong>Client version:</strong> {connection.clientVersion}</div> : null}
-            <div style={{ color: "var(--text-muted)" }}>Observed {new Date(connection.observedAt).toLocaleString()}</div>
+            {Number.isFinite(Date.parse(connection.observedAt)) ? <div style={{ color: "var(--text-muted)" }}>Observed {new Date(connection.observedAt).toLocaleString()}</div> : null}
           </div>
         ) : !loading ? (
           <div style={{ fontSize: 12, color: "var(--text-muted)" }}>No Hivra-managed private connection is saved for this computer.</div>

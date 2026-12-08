@@ -92,62 +92,128 @@ export function GvisorComputerManage({ agent, onChanged, onDestroyed }: { agent:
   ) : null;
   const placement = manage?.placement.label ?? COMPUTER_PLACEMENT_LABEL[computerPlacementFor(agent)];
 
+  const agentIdRef = useRef(agent.id);
+  const busyRef = useRef(false);
+  const refreshSeqRef = useRef(0);
+  const refreshAbortRef = useRef<AbortController | null>(null);
+  if (agentIdRef.current !== agent.id) {
+    agentIdRef.current = agent.id;
+    busyRef.current = false;
+    refreshAbortRef.current?.abort();
+  }
+
   const refresh = useCallback(async () => {
+    refreshAbortRef.current?.abort();
+    const controller = new AbortController();
+    refreshAbortRef.current = controller;
+    const seq = ++refreshSeqRef.current;
+    const targetId = agent.id;
     try {
-      const data = await jsonRequest(`/api/hivra/agents/${encodeURIComponent(agent.id)}/gvisor`);
+      const data = await jsonRequest(`/api/hivra/agents/${encodeURIComponent(targetId)}/gvisor`, { signal: controller.signal });
+      if (seq !== refreshSeqRef.current || controller.signal.aborted || agentIdRef.current !== targetId) return;
       setObservation(data.observation as Observation); setError(null);
-    } catch (cause) { setError({ slot: "computer", message: cause instanceof Error ? cause.message : "Computer status could not be checked." }); }
+    } catch (cause) {
+      if (seq !== refreshSeqRef.current || controller.signal.aborted || agentIdRef.current !== targetId) return;
+      setError({ slot: "computer", message: cause instanceof Error ? cause.message : "Computer status could not be checked." });
+    }
   }, [agent.id]);
-  useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => {
+    void refresh();
+    return () => { refreshAbortRef.current?.abort(); };
+  }, [refresh]);
   useEffect(() => { setCpu(agent.cpu); setRam(agent.ram); }, [agent.cpu, agent.ram]);
 
   const [confirmUpdate, setConfirmUpdate] = useState(false);
   const mutate = async (action: "start" | "stop" | "resize" | "delete" | "update_runtime") => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    const targetId = agent.id;
     setConfirmUpdate(false);
     setBusy(action); setError(null);
     try {
-      await jsonRequest(`/api/hivra/agents/${encodeURIComponent(agent.id)}/action`, { method: "POST",
+      await jsonRequest(`/api/hivra/agents/${encodeURIComponent(targetId)}/action`, { method: "POST",
         body: JSON.stringify(action === "resize" ? { action, cpu, ram, maximumCpu: cpu, maximumRam: ram } : { action }) });
+      if (agentIdRef.current !== targetId) return;
       if (action === "delete") { onDestroyed(); return; }
       await refresh(); onChanged();
-    } catch (cause) { setError({ slot: ACTION_SLOT[action], message: cause instanceof Error ? cause.message : "Computer operation failed." }); }
-    finally { setBusy(null); }
+    } catch (cause) {
+      if (agentIdRef.current === targetId) {
+        setError({ slot: ACTION_SLOT[action], message: cause instanceof Error ? cause.message : "Computer operation failed." });
+      }
+    } finally {
+      if (agentIdRef.current === targetId) {
+        busyRef.current = false;
+        setBusy(null);
+      }
+    }
   };
 
   const rename = async (name: string) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    const targetId = agent.id;
     setBusy("rename"); setError(null);
     try {
-      await jsonRequest(`/api/hivra/agents/${encodeURIComponent(agent.id)}/action`, { method: "POST", body: JSON.stringify({ action: "rename", name }) });
-      onChanged();
-    } catch (cause) { setError({ slot: "header", message: cause instanceof Error ? cause.message : "The name could not be changed." }); }
-    finally { setBusy(null); }
+      await jsonRequest(`/api/hivra/agents/${encodeURIComponent(targetId)}/action`, { method: "POST", body: JSON.stringify({ action: "rename", name }) });
+      if (agentIdRef.current === targetId) onChanged();
+    } catch (cause) {
+      if (agentIdRef.current === targetId) {
+        setError({ slot: "header", message: cause instanceof Error ? cause.message : "The name could not be changed." });
+      }
+    } finally {
+      if (agentIdRef.current === targetId) {
+        busyRef.current = false;
+        setBusy(null);
+      }
+    }
   };
 
   const execute = async () => {
-    if (!command.trim()) return;
+    if (!command.trim() || busyRef.current) return;
+    busyRef.current = true;
+    const targetId = agent.id;
     setBusy("exec"); setError(null); setCommandResult(null);
     try {
       const argv = ["/bin/sh", "-lc", command.trim()];
-      const data = await jsonRequest(`/api/hivra/agents/${encodeURIComponent(agent.id)}/gvisor/exec`, { method: "POST", body: JSON.stringify({ argv }) });
+      const data = await jsonRequest(`/api/hivra/agents/${encodeURIComponent(targetId)}/gvisor/exec`, { method: "POST", body: JSON.stringify({ argv }) });
+      if (agentIdRef.current !== targetId) return;
       const result = data.result as { exitCode: number; stdout: string; stderr: string } | null;
       setCommandResult(result);
       if (result?.exitCode === 0) exitImpact.trigger();
       if (observation?.tierState === "sleeping") await refresh();
-    } catch (cause) { setError({ slot: "terminal", message: cause instanceof Error ? cause.message : "Command failed." }); }
-    finally { setBusy(null); }
+    } catch (cause) {
+      if (agentIdRef.current === targetId) {
+        setError({ slot: "terminal", message: cause instanceof Error ? cause.message : "Command failed." });
+      }
+    } finally {
+      if (agentIdRef.current === targetId) {
+        busyRef.current = false;
+        setBusy(null);
+      }
+    }
   };
 
   const tierSleep = async () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    const targetId = agent.id;
     setBusy("tier-sleep"); setError(null);
     try {
-      await jsonRequest(`/api/hivra/agents/${encodeURIComponent(agent.id)}/gvisor`, {
+      await jsonRequest(`/api/hivra/agents/${encodeURIComponent(targetId)}/gvisor`, {
         method: "POST", body: JSON.stringify({ action: "sleep" }),
       });
-      await refresh();
+      if (agentIdRef.current === targetId) await refresh();
     } catch (cause) {
-      await refresh();
-      setError({ slot: "computer", message: cause instanceof Error ? cause.message : "Workspace checkpoint failed." });
-    } finally { setBusy(null); }
+      if (agentIdRef.current === targetId) {
+        await refresh();
+        setError({ slot: "computer", message: cause instanceof Error ? cause.message : "Workspace checkpoint failed." });
+      }
+    } finally {
+      if (agentIdRef.current === targetId) {
+        busyRef.current = false;
+        setBusy(null);
+      }
+    }
   };
 
   const errorSection = error ? SLOT_SECTION[error.slot] : null;

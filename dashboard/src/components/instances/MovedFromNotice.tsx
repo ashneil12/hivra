@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { manageCard } from '@/components/hivra/manage/manage-styles';
 
@@ -35,13 +35,18 @@ export function MovedFromNotice({ agentId, enabled }: Props) {
   const [canUndo, setCanUndo] = useState(false);
 
   useEffect(() => {
+    setMovedFrom(null);
+    setCanUndo(false);
     if (!enabled) return;
-    let alive = true;
+    const controller = new AbortController();
     void (async () => {
       try {
-        const res = await fetch(`/api/hivra/agents/${agentId}/move`, { cache: 'no-store' });
+        const res = await fetch(`/api/hivra/agents/${encodeURIComponent(agentId)}/move`, {
+          cache: 'no-store',
+          signal: controller.signal,
+        });
         const body = await res.json().catch(() => null);
-        if (!alive || !res.ok || !body?.success) return;
+        if (controller.signal.aborted || !res.ok || !body?.success) return;
         const found = (body.data?.movedFrom as MovedFrom | null) ?? null;
         // Once the old computer is gone there is nothing to say.
         const until = found ? new Date(found.undoUntil).getTime() : NaN;
@@ -52,7 +57,7 @@ export function MovedFromNotice({ agentId, enabled }: Props) {
       }
     })();
     return () => {
-      alive = false;
+      controller.abort();
     };
   }, [agentId, enabled]);
 
@@ -66,21 +71,25 @@ function MovedFromCard({ agentId, movedFrom, canUndo }: { agentId: string; moved
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const busyRef = useRef(false);
 
   const undo = async () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch(`/api/hivra/agents/${agentId}/move/undo`, { method: 'POST', cache: 'no-store' });
+      const res = await fetch(`/api/hivra/agents/${encodeURIComponent(agentId)}/move/undo`, { method: 'POST', cache: 'no-store' });
       const body = await res.json().catch(() => null);
-      if (res.ok && body?.success && body.data?.instanceId) {
-        router.push(`/dashboard/${OLD_AGENTS}/${body.data.instanceId}`);
+      if (res.ok && body?.success && typeof body.data?.instanceId === 'string' && body.data.instanceId) {
+        router.push(`/dashboard/${OLD_AGENTS}/${encodeURIComponent(body.data.instanceId)}`);
         return;
       }
       setError(typeof body?.error === 'string' ? body.error : 'Could not undo the move. Nothing was changed.');
     } catch {
       setError('Network error. Nothing was changed.');
     }
+    busyRef.current = false;
     setBusy(false);
   };
 

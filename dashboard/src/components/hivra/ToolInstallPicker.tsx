@@ -9,7 +9,7 @@
 // inputs, its own action — so a keyless tool installs in one click and a keyed
 // tool blocks until its required fields are filled.
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
 import { Loader2, Check, Plus, X, Wrench, Trash2 } from "lucide-react";
 
@@ -79,16 +79,25 @@ export function ToolInstallPicker({
   // Which tool is mid-action, and the last per-tool error.
   const [acting, setActing] = useState<string | null>(null);
   const [rowError, setRowError] = useState<Record<string, string>>({});
+  const actingRef = useRef(false);
+  const mountedRef = useRef(true);
+  const loadSeqRef = useRef(0);
+  const loadAbortRef = useRef<AbortController | null>(null);
 
   const load = useCallback(async () => {
+    loadAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
+    const seq = ++loadSeqRef.current;
     setLoadError(null);
     setCatalog(null);
     try {
       const [catRes, boxMcp] = await Promise.all([
-        fetch(`/api/hivra/agents/${agentId}/tools`, { cache: "no-store" }),
+        fetch(`/api/hivra/agents/${encodeURIComponent(agentId)}/tools`, { cache: "no-store", signal: controller.signal }),
         listBoxMcp(boxUrl, token),
       ]);
       const j = await readJson(catRes);
+      if (!mountedRef.current || seq !== loadSeqRef.current || controller.signal.aborted) return;
       if (!catRes.ok || !j || j.success !== true) {
         setLoadError((j?.error as string) || `Couldn't load the tool catalog (${catRes.status})`);
         setCatalog([]);
@@ -98,13 +107,19 @@ export function ToolInstallPicker({
       setCatalog(d.tools || []);
       setInstalledNames(new Set((boxMcp.servers || []).map((s) => s.name)));
     } catch (e) {
-      setLoadError((e as Error).message || "Network error loading tools");
+      if (!mountedRef.current || seq !== loadSeqRef.current || controller.signal.aborted) return;
+      setLoadError(e instanceof Error ? e.message : "Network error loading tools");
       setCatalog([]);
     }
   }, [agentId, boxUrl, token]);
 
   useEffect(() => {
+    mountedRef.current = true;
     void load();
+    return () => {
+      mountedRef.current = false;
+      loadAbortRef.current?.abort();
+    };
   }, [load]);
 
   const decorated = useMemo(() => {
@@ -133,7 +148,8 @@ export function ToolInstallPicker({
 
   const install = useCallback(
     async (t: ToolMeta) => {
-      if (acting) return;
+      if (actingRef.current) return;
+      actingRef.current = true;
       setActing(t.id);
       setRowError((p) => ({ ...p, [t.id]: "" }));
       try {
@@ -142,12 +158,13 @@ export function ToolInstallPicker({
           const v = (envValues[`${t.id}:${f.key}`] || "").trim();
           if (v) env[f.key] = v;
         }
-        const r = await fetch(`/api/hivra/agents/${agentId}/tools`, {
+        const r = await fetch(`/api/hivra/agents/${encodeURIComponent(agentId)}/tools`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ tools: [{ id: t.id, env }] }),
         });
         const j = await readJson(r);
+        if (!mountedRef.current) return;
         if (!r.ok || !j || j.success !== true) {
           setRowError((p) => ({ ...p, [t.id]: (j?.error as string) || `Install failed (${r.status})` }));
           return;
@@ -162,24 +179,27 @@ export function ToolInstallPicker({
         });
         onChanged();
       } catch (e) {
-        setRowError((p) => ({ ...p, [t.id]: (e as Error).message || "Network error" }));
+        if (mountedRef.current) setRowError((p) => ({ ...p, [t.id]: e instanceof Error ? e.message : "Network error" }));
       } finally {
-        setActing(null);
+        actingRef.current = false;
+        if (mountedRef.current) setActing(null);
       }
     },
-    [agentId, acting, envValues, onChanged],
+    [agentId, envValues, onChanged],
   );
 
   const remove = useCallback(
     async (t: ToolMeta) => {
-      if (acting) return;
+      if (actingRef.current) return;
+      actingRef.current = true;
       setActing(t.id);
       setRowError((p) => ({ ...p, [t.id]: "" }));
       try {
-        const r = await fetch(`/api/hivra/agents/${agentId}/tools/${encodeURIComponent(t.id)}`, {
+        const r = await fetch(`/api/hivra/agents/${encodeURIComponent(agentId)}/tools/${encodeURIComponent(t.id)}`, {
           method: "DELETE",
         });
         const j = await readJson(r);
+        if (!mountedRef.current) return;
         if (!r.ok || !j || j.success !== true) {
           setRowError((p) => ({ ...p, [t.id]: (j?.error as string) || `Remove failed (${r.status})` }));
           return;
@@ -191,12 +211,13 @@ export function ToolInstallPicker({
         });
         onChanged();
       } catch (e) {
-        setRowError((p) => ({ ...p, [t.id]: (e as Error).message || "Network error" }));
+        if (mountedRef.current) setRowError((p) => ({ ...p, [t.id]: e instanceof Error ? e.message : "Network error" }));
       } finally {
-        setActing(null);
+        actingRef.current = false;
+        if (mountedRef.current) setActing(null);
       }
     },
-    [agentId, acting, onChanged],
+    [agentId, onChanged],
   );
 
   const inputStyle: React.CSSProperties = {
@@ -332,7 +353,7 @@ export function ToolInstallPicker({
                         {t.installed ? (
                           <button
                             type="button"
-                            disabled={busy}
+                            disabled={acting !== null}
                             onClick={() => void remove(t)}
                             style={{ border: "1px solid var(--etched-border)", background: "transparent", color: "var(--hg-bad)", padding: "6px 14px", minHeight: 40, cursor: busy ? "default" : "pointer", fontSize: 12.5, display: "inline-flex", alignItems: "center", gap: 6, flexShrink: 0 }}
                           >
@@ -342,7 +363,7 @@ export function ToolInstallPicker({
                         ) : (
                           <button
                             type="button"
-                            disabled={busy || blocked}
+                            disabled={acting !== null || blocked}
                             onClick={() => void install(t)}
                             style={{
                               border: "1px solid var(--gold-leaf)",

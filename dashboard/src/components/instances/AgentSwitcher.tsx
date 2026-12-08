@@ -52,13 +52,13 @@ function NativeAgentBrowserTools({ activeKind, activeId }: AgentSwitcherProps) {
   useEffect(() => {
     if (activeKind !== 'hermes' || !activeId) return;
     const controller = new AbortController();
-    void fetch(`/api/instances/${activeId}/browser-sessions`, { cache: 'no-store', signal: controller.signal })
+    void fetch(`/api/instances/${encodeURIComponent(activeId)}/browser-sessions`, { cache: 'no-store', signal: controller.signal })
       .then(response => { if (!controller.signal.aborted) setReady(response.ok); })
       .catch(() => { /* An unavailable stream does not offer browser actions. */ });
     return () => controller.abort();
   }, [activeKind, activeId]);
   if (!ready) return null;
-  const openBrowser = () => window.open(`/api/instances/${activeId}/browser-stream`, '_blank', 'noopener,noreferrer');
+  const openBrowser = () => window.open(`/api/instances/${encodeURIComponent(activeId)}/browser-stream`, '_blank', 'noopener,noreferrer');
   return <>
     <div className={styles.nativeTools} role="group" aria-label="Agent browser tools">
       <button className={styles.tool} type="button" aria-label="View live browser" title="Watch the agent's live browser" onClick={openBrowser}>
@@ -108,8 +108,8 @@ function persistStickyOpen(open: boolean): void {
 // Hivra boxes under /dashboard/agent/[id]. unifyAll() preserves each row's kind.
 function hrefFor(agent: UnifiedAgent): string {
   return agent.kind === 'hermes'
-    ? `/dashboard/instances/${agent.id}`
-    : `/dashboard/agent/${agent.id}`;
+    ? `/dashboard/instances/${encodeURIComponent(agent.id)}`
+    : `/dashboard/agent/${encodeURIComponent(agent.id)}`;
 }
 
 /**
@@ -156,16 +156,16 @@ function WebAgentSwitcher({
   const prefetchedRef = useRef(new Set<string>());
 
   useEffect(() => {
-    let mounted = true;
+    const controller = new AbortController();
     async function fetchAll() {
       // Pull both families in parallel; a failure in either still surfaces the
       // other (the switcher degrades, never blanks out).
       const [hermesRes, hivraRes] = await Promise.allSettled([
-        fetch('/api/instances?summary=true').then((r) => r.json()),
+        fetch('/api/instances?summary=true', { cache: 'no-store', signal: controller.signal }).then((r) => (r.ok ? r.json() : null)),
         listAgents(),
       ]);
 
-      if (!mounted) return;
+      if (controller.signal.aborted) return;
 
       if (hermesRes.status === 'fulfilled' && hermesRes.value?.success) {
         const rows: InstanceSummary[] = hermesRes.value.data ?? [];
@@ -198,26 +198,27 @@ function WebAgentSwitcher({
     }
     void fetchAll();
     return () => {
-      mounted = false;
+      controller.abort();
     };
   }, []);
 
   // Probe the live-browser readiness endpoint (Hermes only). r.ok ⇒ a noVNC
   // stream is up, i.e. browser automation is enabled and reachable.
   useEffect(() => {
+    setBrowserReady(false);
     // Hivra agents use their own Browser tab, so the probe (and button) are
-    // Hermes-only. browserReady stays at its initial false for non-Hermes.
-    if (activeKind !== 'hermes') return;
-    let alive = true;
-    fetch(`/api/instances/${activeId}/browser-sessions`, { cache: 'no-store' })
+    // Hermes-only. browserReady stays false for non-Hermes.
+    if (activeKind !== 'hermes' || !activeId) return;
+    const controller = new AbortController();
+    fetch(`/api/instances/${encodeURIComponent(activeId)}/browser-sessions`, { cache: 'no-store', signal: controller.signal })
       .then((r) => {
-        if (alive) setBrowserReady(r.ok);
+        if (!controller.signal.aborted) setBrowserReady(r.ok);
       })
       .catch(() => {
         /* not available — leave the button hidden */
       });
     return () => {
-      alive = false;
+      controller.abort();
     };
   }, [activeKind, activeId]);
 
@@ -306,7 +307,7 @@ function WebAgentSwitcher({
   }
 
   const openBrowserStream = () =>
-    window.open(`/api/instances/${activeId}/browser-stream`, '_blank', 'noopener,noreferrer');
+    window.open(`/api/instances/${encodeURIComponent(activeId)}/browser-stream`, '_blank', 'noopener,noreferrer');
 
   return (
     <div className={`${styles.anchor} ${styles.anchorExpanded}`} style={{ top }}>
@@ -346,7 +347,7 @@ function WebAgentSwitcher({
             route, so the switcher carries the way there. */}
         {activeKind === 'hermes' && showConsole && (
           <Link
-            href={`/dashboard/instances/${activeId}/console`}
+            href={`/dashboard/instances/${encodeURIComponent(activeId)}/console`}
             aria-label="Open console"
             className={styles.chip}
           >

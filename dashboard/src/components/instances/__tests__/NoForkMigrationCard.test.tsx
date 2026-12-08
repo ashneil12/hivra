@@ -100,4 +100,23 @@ describe("NoForkMigrationCard", () => {
     fireEvent.click(screen.getByRole("button", { name: "Update now" }));
     await waitFor(() => expect(screen.getByTestId("nofork-error")).toHaveTextContent("Nothing was changed"));
   });
+
+  it("ignores rapid double-click on Update now before the first POST settles", async () => {
+    let resolvePost!: (v: Response) => void;
+    let postCount = 0;
+    mockFetch((_url, init) => {
+      if (init?.method === "POST") {
+        postCount += 1;
+        return new Promise<Response>((resolve) => { resolvePost = resolve; });
+      }
+      return json({ success: true, data: { offer: offerOf(), progress: null } });
+    });
+    await renderCard();
+    fireEvent.click(screen.getByRole("button", { name: "Update to latest Hermes" }));
+    const btn = screen.getByRole("button", { name: "Update now" });
+    fireEvent.click(btn);
+    fireEvent.click(btn);
+    expect(postCount).toBe(1);
+    await act(async () => { resolvePost(await json({ success: true })); });
+  });
 });

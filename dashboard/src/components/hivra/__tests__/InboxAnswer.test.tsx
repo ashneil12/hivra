@@ -80,4 +80,16 @@ describe("InboxAnswer", () => {
     fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Your agent stopped waiting for this one.");
   });
+
+  it("prevents rapid double-submit on approval buttons", async () => {
+    let resolveFetch!: (v: unknown) => void;
+    fetchMock.mockImplementation(() => new Promise((resolve) => { resolveFetch = resolve; }));
+    renderCard();
+    const btn = screen.getByRole("button", { name: "Allow once" });
+    fireEvent.click(btn);
+    fireEvent.click(btn);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    resolveFetch({ ok: true, json: async () => ({ success: true }) });
+    expect(await screen.findByTestId("inbox-answer-sent")).toBeInTheDocument();
+  });
 });
