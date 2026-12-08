@@ -160,8 +160,6 @@ export async function GET(req: NextRequest) {
       method: "GET",
       failureType: "grace_reconcile_failed",
     });
-    const message =
-      err instanceof Error ? err.message : "Grace reconcile failed";
-    return apiError(message, 500);
+    return apiError("Grace reconcile failed", 500);
   }
 }

@@ -66,7 +66,6 @@ export async function POST(
 
     return noStore(apiSuccess({ command: saved }));
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Failed to save command result.";
-    return noStore(apiError(message, 500));
+    return noStore(apiError("Failed to save command result.", 500));
   }
 }

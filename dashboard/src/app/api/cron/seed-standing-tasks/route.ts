@@ -56,9 +56,8 @@ async function handle(req: NextRequest) {
     log.info("seed-standing-tasks cron complete", { source: LOG_SOURCE, ...summary });
     return apiSuccess({ ok: true, enabled: true, ...summary });
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
     log.error("seed-standing-tasks cron failed", err, { source: LOG_SOURCE });
-    return apiError(`standing-task seed sweep failed: ${message}`, 500);
+    return apiError("Standing-task seed sweep failed", 500);
   }
 }
 

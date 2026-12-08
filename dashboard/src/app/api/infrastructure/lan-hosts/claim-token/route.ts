@@ -78,8 +78,6 @@ export async function POST(request: NextRequest) {
       ),
     );
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Failed to create host claim token.";
-    return noStore(apiError(message, 500));
+    return noStore(apiError("Failed to create host claim token.", 500));
   }
 }

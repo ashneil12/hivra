@@ -60,7 +60,6 @@ export async function GET(req: NextRequest) {
     // exceptions advance the heartbeat's failure streak. recordCronHeartbeat
     // never throws.
     await recordCronHeartbeat("customer-incidents", { ok: false, detail: "scan threw" });
-    const message = err instanceof Error ? err.message : "Customer incident scan failed";
-    return apiError(message, 500);
+    return apiError("Customer incident scan failed", 500);
   }
 }

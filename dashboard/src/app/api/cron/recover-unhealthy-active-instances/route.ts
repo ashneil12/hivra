@@ -86,7 +86,6 @@ export async function GET(req: NextRequest) {
       method: "GET",
       failureType: "recover_unhealthy_sweep_failed",
     });
-    const message = err instanceof Error ? err.message : "Recovery sweep failed";
-    return apiError(message, 500);
+    return apiError("Recovery sweep failed", 500);
   }
 }

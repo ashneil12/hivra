@@ -172,7 +172,6 @@ export async function GET(req: NextRequest) {
       method: "GET",
       failureType: "seo_analyst_brief_failed",
     });
-    const message = err instanceof Error ? err.message : "SEO analyst brief failed";
-    return apiError(message, 500);
+    return apiError("SEO analyst brief failed", 500);
   }
 }

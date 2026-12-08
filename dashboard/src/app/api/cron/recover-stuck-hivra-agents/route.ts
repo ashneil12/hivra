@@ -77,7 +77,6 @@ export async function GET(req: NextRequest) {
       method: "GET",
       failureType: "hivra_stuck_sweep_failed",
     });
-    const message = err instanceof Error ? err.message : "Stuck Hivra provisioning sweep failed";
-    return apiError(message, 500);
+    return apiError("Stuck Hivra provisioning sweep failed", 500);
   }
 }

@@ -79,7 +79,6 @@ export async function GET(req: NextRequest) {
       method: "GET",
       failureType: "resource_watchdog_failed",
     });
-    const message = err instanceof Error ? err.message : "Resource watchdog failed";
-    return apiError(message, 500);
+    return apiError("Resource watchdog failed", 500);
   }
 }

@@ -112,7 +112,6 @@ export async function GET(req: NextRequest) {
       method: "GET",
       failureType: "apple_reconcile_failed",
     });
-    const message = err instanceof Error ? err.message : "Apple reconcile failed";
-    return apiError(message, 500);
+    return apiError("Apple reconcile failed", 500);
   }
 }

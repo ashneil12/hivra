@@ -64,8 +64,6 @@ export async function POST(request: NextRequest) {
 
     return noStore(apiSuccess(claimed, 201));
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Failed to claim host registration.";
-    return noStore(apiError(message, 500));
+    return noStore(apiError("Failed to claim host registration.", 500));
   }
 }

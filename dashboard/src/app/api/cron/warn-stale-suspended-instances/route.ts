@@ -116,7 +116,6 @@ export async function GET(req: NextRequest) {
       method: "GET",
       failureType: "stale_suspended_sweep_failed",
     });
-    const message = err instanceof Error ? err.message : "Stale-suspended sweep failed";
-    return apiError(message, 500);
+    return apiError("Stale-suspended sweep failed", 500);
   }
 }

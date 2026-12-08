@@ -418,7 +418,7 @@ async function handle(req: NextRequest) {
       route: ROUTE,
       failureType: "daily_backup_candidates_query_failed",
     });
-    return apiError(`candidate query failed: ${error.message}`, 500);
+    return apiError("Daily backup candidate query failed", 500);
   }
 
   const candidates = ((data ?? []) as BackupCandidate[]).filter((row) => {
