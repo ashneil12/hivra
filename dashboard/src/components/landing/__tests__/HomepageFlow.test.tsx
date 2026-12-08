@@ -44,13 +44,14 @@ test("the first screen says what it is and asks once", async () => {
   expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Give your AI agent a computer of its own.");
   // Chrome drops a lone whitespace text node from the heading's accessible name ("yourAI"); keep the space inside the lead text.
   expect(document.getElementById("home-title")?.firstChild?.textContent).toBe("Give your ");
-  expect(screen.getByText((_, element) => element?.tagName === "P" && /^Close your laptop and let Claude Code, Codex, Hermes and OpenClaw keep working on isolated cloud computers instead of your daily machine\./.test(element.textContent ?? ""))).toBeInTheDocument();
+  expect(screen.getByText((_, element) => element?.tagName === "P" && /^Close your laptop and your AI keeps working\./.test(element.textContent ?? ""))).toBeInTheDocument();
   expect(document.getElementById("hero-primary-cta")).toHaveAttribute("href", publicLaunchHref(AGENT_LAUNCH_HREF, false));
   const hero = within(document.querySelector("#home-title")?.closest("section") as HTMLElement);
   expect(hero.getByRole("link", { name: "See how Hivra works" })).toHaveAttribute("href", "#how");
   // The illustration repeats a proof phrase as a label, so look in the proof list itself.
   const proof = within(hero.getByRole("list", { name: "What you get" }));
-  expect(proof.getByText("Isolated cloud computer per agent")).toBeInTheDocument();
+  expect(proof.getByText("Own computer for every agent")).toBeInTheDocument();
+  expect(proof.getByText("Real test and browser proof")).toBeInTheDocument();
   expect(proof.getByText("Hivra Cloud or your own server")).toBeInTheDocument();
   expect(screen.queryByRole("link", { name: /Hermes OS is now Hivra/ })).not.toBeInTheDocument();
   expect(document.querySelector("#home-title")?.closest("section")).not.toHaveTextContent(/\$9\.99|money-back/);
@@ -100,9 +101,9 @@ test("the page is short: hero, agents, four steps, pricing, questions and one cl
   await renderHome();
   const headings = Array.from(document.querySelectorAll("main h2")).map(node => node.textContent);
   expect(headings).toEqual([
+    "Give your agents superpowers. Local first, cloud when you need it.",
     "Your agent needs a real machine. It doesn't need yours.",
     "Pick your agent. We give it a computer.",
-    "Built into every Hivra computer. Local first, cloud when you need it.",
     "From sign-up to a working agent, without managing a server.",
     "Your agent's computer. Your choice of where it runs.",
     "Frequently asked questions",
