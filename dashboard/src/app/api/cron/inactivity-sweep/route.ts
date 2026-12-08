@@ -101,7 +101,6 @@ export async function GET(req: NextRequest) {
       method: "GET",
       failureType: "inactivity_sweep_failed",
     });
-    const message = err instanceof Error ? err.message : "Inactivity sweep failed";
-    return apiError(message, 500);
+    return apiError("Inactivity sweep failed", 500);
   }
 }

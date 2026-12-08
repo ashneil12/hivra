@@ -12,7 +12,12 @@ public enum DeepLinkRouter {
     private static let allowedIDCharset = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")
 
     public static func parse(_ url: URL) -> HivraDeepLink? {
-        guard url.scheme?.lowercased() == HivraConstants.urlScheme else { return nil }
+        guard url.scheme?.lowercased() == HivraConstants.urlScheme,
+              url.user == nil,
+              url.password == nil,
+              url.port == nil,
+              let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              !components.percentEncodedPath.contains("..") else { return nil }
         let host = (url.host ?? "").lowercased()
         let pathSegments = url.pathComponents.filter { $0 != "/" }
 

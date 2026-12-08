@@ -62,5 +62,7 @@ export async function POST(request: NextRequest) {
   if (!result.ok) {
     return apiError(result.message, 502, { failureType: "composio_connect_failed" });
   }
-  return apiSuccess({ redirectUrl: result.redirectUrl });
+  const res = apiSuccess({ redirectUrl: result.redirectUrl });
+  res.headers.set("Cache-Control", "no-store");
+  return res;
 }

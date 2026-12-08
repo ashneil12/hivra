@@ -349,7 +349,9 @@ public actor HivraGatewaySocket {
     private var receiveTask: Task<Void, Never>?
     private var heartbeatTask: Task<Void, Never>?
     private var nextRequestID = 1
+    private var connectionGeneration: UInt64 = 0
     private var pendingRequests: [String: CheckedContinuation<[String: AnySendable], Error>] = [:]
+    private var pendingTimeouts: [String: Task<Void, Never>] = [:]
     private var serverRequestRawIDs: [String: AnySendable] = [:]
     private var seenDeltaKeys: Set<GatewayFrameCodec.DeduplicationKey> = []
     private var continuation: AsyncStream<GatewayEvent>.Continuation?
@@ -388,6 +390,8 @@ public actor HivraGatewaySocket {
 
     public func connect(url: URL) -> AsyncStream<GatewayEvent> {
         disconnect()
+        connectionGeneration &+= 1
+        let generation = connectionGeneration
         isClosed = false
         seenDeltaKeys.removeAll()
 
@@ -395,7 +399,7 @@ public actor HivraGatewaySocket {
             self.continuation = continuation
             continuation.onTermination = { [weak self] _ in
                 Task {
-                    await self?.disconnect()
+                    await self?.disconnect(ifGeneration: generation)
                 }
             }
 
@@ -408,12 +412,18 @@ public actor HivraGatewaySocket {
                 await self?.receiveLoop(task: task)
             }
             self.heartbeatTask = Task { [weak self] in
-                await self?.heartbeatLoop()
+                await self?.heartbeatLoop(generation: generation)
             }
         }
     }
 
+    private func disconnect(ifGeneration generation: UInt64) {
+        guard connectionGeneration == generation else { return }
+        disconnect()
+    }
+
     public func disconnect() {
+        connectionGeneration &+= 1
         isClosed = true
         activeSessionID = nil
         sawModernReasoningDelta = false
@@ -425,6 +435,10 @@ public actor HivraGatewaySocket {
         receiveTask = nil
         webSocketTask?.cancel(with: .normalClosure, reason: nil)
         webSocketTask = nil
+        for (_, timer) in pendingTimeouts {
+            timer.cancel()
+        }
+        pendingTimeouts.removeAll()
         for (_, pending) in pendingRequests {
             pending.resume(throwing: HivraAPIError.network("Connection closed."))
         }
@@ -450,6 +464,8 @@ public actor HivraGatewaySocket {
            let sid = result["session_id"]?.stringValue, !sid.isEmpty {
             let snapshot = GatewayFrameCodec.parseSessionSnapshot(result)
             activeSessionID = snapshot.sessionID
+            seenDeltaKeys.removeAll()
+            sawModernReasoningDelta = false
             continuation?.yield(.sessionReady(sessionID: snapshot.sessionID, messages: snapshot.messages, isBusy: snapshot.isBusy))
             return
         }
@@ -551,8 +567,9 @@ public actor HivraGatewaySocket {
                     }
                 }
                 if timeoutSeconds > 0 {
-                    Task { [weak self] in
+                    pendingTimeouts[idKey] = Task { [weak self] in
                         try? await Task.sleep(for: .seconds(timeoutSeconds))
+                        guard !Task.isCancelled else { return }
                         await self?.failPending(
                             idKey: idKey,
                             error: HivraAPIError.network("Specialist request timed out (\(method)).")
@@ -568,6 +585,7 @@ public actor HivraGatewaySocket {
     }
 
     private func failPending(idKey: String, error: Error) {
+        pendingTimeouts.removeValue(forKey: idKey)?.cancel()
         if let pending = pendingRequests.removeValue(forKey: idKey) {
             pending.resume(throwing: error)
         }
@@ -580,14 +598,14 @@ public actor HivraGatewaySocket {
         try await task.send(.string(text))
     }
 
-    private func heartbeatLoop() async {
-        while !Task.isCancelled && !isClosed {
+    private func heartbeatLoop(generation: UInt64) async {
+        while !Task.isCancelled && !isClosed && connectionGeneration == generation {
             try? await Task.sleep(for: .seconds(25))
-            guard !Task.isCancelled && !isClosed else { break }
+            guard !Task.isCancelled && !isClosed && connectionGeneration == generation else { break }
             do {
                 _ = try await sendRPC(method: "ping", params: [:], timeoutSeconds: 10)
             } catch {
-                if !isClosed {
+                if !isClosed && connectionGeneration == generation {
                     handleConnectionFailure(message: error.localizedDescription)
                 }
                 break
@@ -608,6 +626,10 @@ public actor HivraGatewaySocket {
         receiveTask = nil
         webSocketTask?.cancel(with: .goingAway, reason: nil)
         webSocketTask = nil
+        for (_, timer) in pendingTimeouts {
+            timer.cancel()
+        }
+        pendingTimeouts.removeAll()
         let disconnectErr = HivraAPIError.network(message)
         for (_, pending) in pendingRequests {
             pending.resume(throwing: disconnectErr)
@@ -650,6 +672,7 @@ public actor HivraGatewaySocket {
             return
 
         case .response(let id, let result, let errorMessage):
+            pendingTimeouts.removeValue(forKey: id)?.cancel()
             if let pending = pendingRequests.removeValue(forKey: id) {
                 if let errorMessage {
                     pending.resume(throwing: HivraAPIError.serverError(statusCode: 500, message: errorMessage))
@@ -662,11 +685,17 @@ public actor HivraGatewaySocket {
             let rawID = GatewayFrameCodec.extractRawID(text: text)
             switch method {
             case "approval":
-                if let rawID { serverRequestRawIDs[id] = rawID }
+                if let rawID {
+                    if serverRequestRawIDs.count >= 256 { serverRequestRawIDs.removeAll() }
+                    serverRequestRawIDs[id] = rawID
+                }
                 let prompt = GatewayFrameCodec.parseApprovalPrompt(rpcRequestID: id, params: params)
                 continuation?.yield(.approvalRequest(prompt))
             case "clarify":
-                if let rawID { serverRequestRawIDs[id] = rawID }
+                if let rawID {
+                    if serverRequestRawIDs.count >= 256 { serverRequestRawIDs.removeAll() }
+                    serverRequestRawIDs[id] = rawID
+                }
                 let prompt = GatewayFrameCodec.parseClarifyPrompt(rpcRequestID: id, params: params)
                 continuation?.yield(.clarifyRequest(prompt))
             default:
@@ -759,7 +788,9 @@ public actor HivraGatewaySocket {
                 }
 
             case "approval.cancelled":
-                continuation?.yield(.approvalCancelled(requestID: payload["request_id"]?.stringValue))
+                let reqID = payload["request_id"]?.stringValue
+                if let reqID { serverRequestRawIDs.removeValue(forKey: reqID) }
+                continuation?.yield(.approvalCancelled(requestID: reqID))
 
             case "error":
                 let message = payload["message"]?.stringValue ?? "Something went wrong."

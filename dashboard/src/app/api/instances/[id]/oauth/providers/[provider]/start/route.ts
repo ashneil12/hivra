@@ -230,12 +230,17 @@ export async function POST(
       );
     }
 
-    const data = await response.json();
+    const data = await response.json().catch(() => null);
+    if (!data || typeof data !== "object") {
+      return apiError("Provider login start returned an invalid JSON response", 502);
+    }
     // The owner opens verification_url in a browser, so only an https address may leave here.
-    if (data && typeof data === "object" && "verification_url" in data && !readHttpsAuthorizationUrl(data.verification_url)) {
+    if ("verification_url" in data && !readHttpsAuthorizationUrl(data.verification_url)) {
       delete data.verification_url;
     }
-    return apiSuccess(data);
+    const res = apiSuccess(data);
+    res.headers.set("Cache-Control", "no-store");
+    return res;
   } catch (error) {
     return apiError(
       "Internal Server Error",

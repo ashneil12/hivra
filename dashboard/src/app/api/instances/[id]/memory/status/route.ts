@@ -59,9 +59,13 @@ export async function GET(
         timeoutMs: AGENT_TIMEOUT_MS,
       });
       if (response.ok) {
-        const cfg = (await response.json()) as { memory?: { provider?: string } };
-        agentProvider = cfg?.memory?.provider ?? null;
-        agentReachable = true;
+        const cfg = (await response.json().catch(() => null)) as { memory?: { provider?: string } } | null;
+        if (cfg && typeof cfg === "object") {
+          agentProvider = cfg.memory?.provider ?? null;
+          agentReachable = true;
+        } else {
+          agentError = "Agent /api/config returned invalid JSON";
+        }
       } else {
         await response.text().catch(() => undefined);
         agentError = `Agent /api/config returned HTTP ${response.status}`;
@@ -108,7 +112,7 @@ export async function GET(
 
   const drift = driftStatus === "drift";
 
-  return apiSuccess({
+  const res = apiSuccess({
     dbProvider,
     agentProvider,
     agentReachable,
@@ -119,6 +123,8 @@ export async function GET(
     ...(endpointLatencyMs !== undefined ? { endpointLatencyMs } : {}),
     ...(agentError ? { agentError } : {}),
   });
+  res.headers.set("Cache-Control", "no-store");
+  return res;
 }
 
 function unsafeEndpointResult(params: {

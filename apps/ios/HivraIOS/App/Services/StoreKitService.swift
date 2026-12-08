@@ -35,9 +35,12 @@ final class StoreKitService {
                     await transaction.finish()
                     await onEntitlementUpdated()
                 } catch let apiError as HivraAPIError {
-                    if case .serverError(let code, _) = apiError, code == 400 || code == 422 {
+                    switch apiError {
+                    case .badRequest:
                         await transaction.finish()
-                    } else {
+                    case .serverError(let code, _) where code == 400 || code == 422:
+                        await transaction.finish()
+                    default:
                         self.lastError = apiError.localizedDescription
                     }
                 } catch {
@@ -133,6 +136,7 @@ final class StoreKitService {
                 guard case .verified(let transaction) = verification else { continue }
                 guard HivraConstants.allSubscriptionProductIDs.contains(transaction.productID) else { continue }
                 if transaction.revocationDate != nil { continue }
+                if let exp = transaction.expirationDate, exp <= Date() { continue }
                 do {
                     _ = try await apiClient.attachAppleIAP(signedTransaction: verification.jwsRepresentation)
                     attachedAny = true

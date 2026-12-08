@@ -74,7 +74,6 @@ export async function GET(req: NextRequest) {
       method: "GET",
       failureType: "autoheal_llm_sweep_failed",
     });
-    const message = err instanceof Error ? err.message : "Autoheal sweep failed";
-    return apiError(message, 500);
+    return apiError("Autoheal sweep failed", 500);
   }
 }

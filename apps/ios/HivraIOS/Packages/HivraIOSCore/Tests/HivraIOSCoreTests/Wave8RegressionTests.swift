@@ -147,6 +147,53 @@ final class Wave8RegressionTests: XCTestCase {
         }
         XCTAssertEqual(captured.get()?.httpShouldHandleCookies, false)
     }
+
+    func testWave24bChatCredentialsRejectsHostAndPathInjectionAndEmptyToken() {
+        XCTAssertNil(ChatCredentials(host: "good@attacker.example", token: "tok").webSocketURL)
+        XCTAssertNil(ChatCredentials(host: "box.example/hijack", token: "tok").webSocketURL)
+        XCTAssertNil(ChatCredentials(host: "box.example?x=1", token: "tok").webSocketURL)
+        XCTAssertNil(ChatCredentials(host: "box.example", token: "   ").webSocketURL)
+        XCTAssertNil(ChatCredentials(host: "box.example", token: "tok", wsPath: "/api/../admin").webSocketURL)
+        XCTAssertNil(ChatCredentials(host: "box.example", token: "tok", wsPath: "/api/ws?extra=1").webSocketURL)
+        XCTAssertNotNil(ChatCredentials(host: "box.example", token: "tok", wsPath: "/api/ws").webSocketURL)
+    }
+
+    func testWave24bDeepLinkRouterRejectsUserPortAndDotDotSegments() {
+        XCTAssertNil(DeepLinkRouter.parse(string: "hivra://user@chat/agent-1"))
+        XCTAssertNil(DeepLinkRouter.parse(string: "hivra://chat:8080/agent-1"))
+        XCTAssertNil(DeepLinkRouter.parse(string: "hivra://chat/foo/../agent-1"))
+        XCTAssertEqual(DeepLinkRouter.parse(string: "hivra://chat/agent-1"), .chat(instanceID: "agent-1"))
+    }
+
+    func testWave24bAPIClientRejectsControlCharPathSegmentAndPreservesCancellation() async {
+        let client = HivraAPIClient(environment: .canary, tokenProvider: { "tok" })
+        do {
+            _ = try await client.fetchInstanceDetail(id: "abc\ndef")
+            XCTFail("Expected badRequest for control character in id")
+        } catch let HivraAPIError.badRequest(msg) {
+            XCTAssertTrue(msg.contains("Invalid"))
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+
+        let cancelledTask = Task {
+            let cfg = URLSessionConfiguration.ephemeral
+            cfg.protocolClasses = [Wave8MockURLProtocol.self]
+            let c = HivraAPIClient(environment: .canary, session: URLSession(configuration: cfg), tokenProvider: {
+                throw CancellationError()
+            })
+            return try await c.fetchBillingUsage()
+        }
+        cancelledTask.cancel()
+        do {
+            _ = try await cancelledTask.value
+            XCTFail("Expected CancellationError")
+        } catch is CancellationError {
+            // expected
+        } catch {
+            XCTFail("Expected CancellationError, got \(error)")
+        }
+    }
 }
 
 private final class LockedRequestBox: @unchecked Sendable {

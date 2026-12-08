@@ -81,7 +81,6 @@ export async function GET(req: NextRequest) {
       method: "GET",
       failureType: "hivra_error_purge_sweep_failed",
     });
-    const message = err instanceof Error ? err.message : "Terminal error Hivra agent purge failed";
-    return apiError(message, 500);
+    return apiError("Terminal error Hivra agent purge failed", 500);
   }
 }

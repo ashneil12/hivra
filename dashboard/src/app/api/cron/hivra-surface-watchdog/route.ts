@@ -63,7 +63,6 @@ export async function GET(req: NextRequest) {
       method: "GET",
       failureType: "surface_watchdog_sweep_failed",
     });
-    const message = err instanceof Error ? err.message : "Surface watchdog sweep failed";
-    return apiError(message, 500);
+    return apiError("Surface watchdog sweep failed", 500);
   }
 }

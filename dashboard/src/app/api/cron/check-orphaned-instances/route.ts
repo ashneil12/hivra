@@ -135,7 +135,6 @@ export async function GET(req: NextRequest) {
       method: "GET",
       failureType: "orphan_sweep_failed",
     });
-    const message = err instanceof Error ? err.message : "Orphan sweep failed";
-    return apiError(message, 500);
+    return apiError("Orphan sweep failed", 500);
   }
 }

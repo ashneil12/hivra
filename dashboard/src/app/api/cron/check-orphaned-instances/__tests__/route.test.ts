@@ -159,6 +159,6 @@ describe("GET /api/cron/check-orphaned-instances", () => {
     const body = await response.json();
 
     expect(response.status).toBe(500);
-    expect(body.error).toBe("supabase down");
+    expect(body.error).toBe("Orphan sweep failed");
   });
 });

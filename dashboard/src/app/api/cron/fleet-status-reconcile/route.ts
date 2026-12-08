@@ -69,8 +69,6 @@ export async function GET(req: NextRequest) {
       method: "GET",
       failureType: "fleet_status_reconcile_failed",
     });
-    const message =
-      err instanceof Error ? err.message : "Fleet status reconcile failed";
-    return apiError(message, 500);
+    return apiError("Fleet status reconcile failed", 500);
   }
 }

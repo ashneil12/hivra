@@ -132,8 +132,13 @@ export async function GET(
       );
     }
 
-    const data = await response.json();
-    return apiSuccess(data);
+    const data = await response.json().catch(() => null);
+    if (data === null) {
+      return apiError("Provider auth poll returned an invalid JSON response", 502);
+    }
+    const res = apiSuccess(data);
+    res.headers.set("Cache-Control", "no-store");
+    return res;
   } catch (error) {
     if (isTimeoutLikeError(error)) {
       return apiError(

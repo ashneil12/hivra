@@ -63,7 +63,8 @@ final class AuthService {
         }
     }
 
-    private static func isNetworkConnectionLost(_ error: Error) -> Bool {
+    private static func isNetworkConnectionLost(_ error: Error, depth: Int = 0) -> Bool {
+        guard depth < 8 else { return false }
         if let urlError = error as? URLError, urlError.code == .networkConnectionLost {
             return true
         }
@@ -72,12 +73,13 @@ final class AuthService {
             return true
         }
         if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? Error {
-            return isNetworkConnectionLost(underlying)
+            return isNetworkConnectionLost(underlying, depth: depth + 1)
         }
         return false
     }
 
     func signInWithApple() async -> Bool {
+        guard !isBusy else { return false }
         isBusy = true
         errorMessage = nil
         defer { isBusy = false }
@@ -96,6 +98,7 @@ final class AuthService {
     }
 
     func signInWithGoogle() async -> Bool {
+        guard !isBusy else { return false }
         isBusy = true
         errorMessage = nil
         defer { isBusy = false }
@@ -114,6 +117,7 @@ final class AuthService {
     }
 
     func startEmailCode(email: String) async -> Bool {
+        guard !isBusy else { return false }
         let trimmed = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard trimmed.contains("@"), trimmed.contains(".") else {
             errorMessage = "Enter a valid email address."
@@ -149,6 +153,7 @@ final class AuthService {
     }
 
     func verifyEmailCode(_ code: String) async -> Bool {
+        guard !isBusy else { return false }
         let cleaned = code.trimmingCharacters(in: .whitespacesAndNewlines)
         guard cleaned.count >= 4 else {
             errorMessage = "Enter the verification code sent to your email."
@@ -204,6 +209,7 @@ final class AuthService {
     }
 
     func signOut() async {
+        guard !isBusy else { return }
         isBusy = true
         errorMessage = nil
         defer { isBusy = false }

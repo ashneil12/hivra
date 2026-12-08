@@ -62,7 +62,6 @@ export async function GET(req: NextRequest) {
       method: "GET",
       failureType: "instance_egress_sweep_failed",
     });
-    const message = err instanceof Error ? err.message : "Egress sweep failed";
-    return apiError(message, 500);
+    return apiError("Egress sweep failed", 500);
   }
 }

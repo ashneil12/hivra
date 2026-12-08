@@ -112,7 +112,6 @@ export async function GET(req: NextRequest) {
       method: "GET",
       failureType: "hetzner_orphan_sweep_failed",
     });
-    const message = err instanceof Error ? err.message : "Hetzner orphan sweep failed";
-    return apiError(message, 500);
+    return apiError("Hetzner orphan sweep failed", 500);
   }
 }
