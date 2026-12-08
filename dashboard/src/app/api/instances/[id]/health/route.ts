@@ -132,10 +132,13 @@ export async function GET(
         try {
           // Supabase reports a failed write in the result, not by throwing. Only a
           // persisted promote may change the status we report or schedule the seed.
-          const { error: promoteError } = await supabaseAdmin
+          const promoteQ = supabaseAdmin
             .from("hermes_instances")
             .update(buildInstanceLifecyclePatch("running", { now }))
             .eq("id", instance.id);
+          const { error: promoteError } = await (typeof (promoteQ as { not?: unknown }).not === "function"
+            ? promoteQ.not("status", "in", '("deleted","scheduled_for_deletion","stopped")')
+            : promoteQ);
           if (promoteError) throw promoteError;
           currentStatus = "running";
         } catch (err) {

@@ -147,7 +147,7 @@ export async function GET(request: NextRequest) {
     // call. Previously this was one `qm status <vmid>` SSH per row, so
     // a 10-VM user paid 10 × SSH-RTT per dashboard poll. Now: one
     // SSH-RTT per host the user has VMs on.
-    const proxmoxStatusByVmid = new Map<number, ProxmoxInstanceStatus>();
+    const proxmoxStatusByVmid = new Map<string, ProxmoxInstanceStatus>();
     const proxmoxBatchGroups = new Map<
       string,
       { hostConfig: ReturnType<typeof getProxmoxHostRoutingConfigFromInfrastructure>; vmids: number[] }
@@ -184,13 +184,13 @@ export async function GET(request: NextRequest) {
       }
     }
     await Promise.all(
-      Array.from(proxmoxBatchGroups.values()).map(async (group) => {
+      Array.from(proxmoxBatchGroups.entries()).map(async ([hostKey, group]) => {
         if (!group.hostConfig) return;
         const results = await getProxmoxInstanceStatusBatch(group.vmids, {
           hostConfig: group.hostConfig,
         });
         for (const [vmid, status] of results) {
-          proxmoxStatusByVmid.set(vmid, status);
+          proxmoxStatusByVmid.set(`${hostKey}:${vmid}`, status);
         }
       })
     );
@@ -224,7 +224,9 @@ export async function GET(request: NextRequest) {
           //    a per-vmid `qm status` SSH only if the batch didn't fire
           //    (defensive, shouldn't happen because the batch loop uses
           //    the same gate predicate).
-          const batched = proxmoxStatusByVmid.get(proxmoxInfrastructure!.vmid);
+          const lookupHostConfig = getProxmoxHostRoutingConfigFromInfrastructure(proxmoxInfrastructure!, { host_id: inst.host_id ?? null });
+          const lookupHostKey = lookupHostConfig?.hostId || lookupHostConfig?.hostSlug || lookupHostConfig?.envPrefix || proxmoxInfrastructure!.gatewayHost || `node:${proxmoxInfrastructure!.node ?? "default"}`;
+          const batched = proxmoxStatusByVmid.get(`${lookupHostKey}:${proxmoxInfrastructure!.vmid}`);
           const ps: ProxmoxInstanceStatus = batched
             ? batched
             : await getProxmoxInstanceStatus(proxmoxInfrastructure!, {
@@ -345,10 +347,8 @@ export async function GET(request: NextRequest) {
             // metadataPatch (the vmMissing release) must win over the status
             // patch so the released proxmox_vmid/config are persisted.
             const patch = { ...statusPatch, ...metadataPatch };
-            const { error: proxmoxSyncError } = await supabaseAdmin!
-              .from("hermes_instances")
-              .update(patch)
-              .eq("id", inst.id);
+            const pxUp = supabaseAdmin!.from("hermes_instances").update(patch).eq("id", inst.id);
+            const { error: proxmoxSyncError } = await (typeof (pxUp as { not?: unknown }).not === "function" ? pxUp.not("status", "in", '("deleted","scheduled_for_deletion")') : pxUp);
             if (proxmoxSyncError) {
               // Report the stored state, not a transition the row does not hold.
               log.error("failed to persist proxmox status sync (list)", proxmoxSyncError, {
@@ -445,10 +445,8 @@ export async function GET(request: NextRequest) {
               inst.lifecycle_state !== expectedLifecycleState
             ) {
               const patch = buildInstanceLifecyclePatch(nextStatus);
-              const { error: hetznerSyncError } = await supabaseAdmin!
-                .from("hermes_instances")
-                .update(patch)
-                .eq("id", inst.id);
+              const hzUp = supabaseAdmin!.from("hermes_instances").update(patch).eq("id", inst.id);
+              const { error: hetznerSyncError } = await (typeof (hzUp as { not?: unknown }).not === "function" ? hzUp.not("status", "in", '("deleted","scheduled_for_deletion")') : hzUp);
               if (hetznerSyncError) {
                 // Report the stored state, not a transition the row does not hold.
                 log.error("failed to persist hetzner status sync (list)", hetznerSyncError, {
@@ -497,10 +495,8 @@ export async function GET(request: NextRequest) {
           // this, the row stays 'provisioning' forever and the boot UI
           // spins. Mirror the per-instance GET handler in [id]/route.ts.
           const patch = buildInstanceLifecyclePatch("error");
-          const { error: orphanFlipError } = await supabaseAdmin!
-            .from("hermes_instances")
-            .update(patch)
-            .eq("id", inst.id);
+          const orphUp = supabaseAdmin!.from("hermes_instances").update(patch).eq("id", inst.id);
+          const { error: orphanFlipError } = await (typeof (orphUp as { not?: unknown }).not === "function" ? orphUp.not("status", "in", '("deleted","scheduled_for_deletion")') : orphUp);
           if (orphanFlipError) {
             log.error("failed to flip orphan provisioning row to error (list)", orphanFlipError, {
               source: "instances",

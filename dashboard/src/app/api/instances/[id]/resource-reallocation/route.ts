@@ -5,6 +5,7 @@ import { z } from "zod";
 import { apiError, apiSuccess } from "@/lib/api-response";
 import { log } from "@/lib/logger";
 import { supabaseAdmin } from "@/lib/supabase";
+import { readInstanceLiveMutationBlock } from "@/lib/services/instance-live-mutation";
 import {
   getProxmoxHostRoutingConfigFromInfrastructure,
   getProxmoxInfrastructure,
@@ -32,7 +33,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const { id } = await params;
   const { data: instance, error } = await supabaseAdmin
     .from("hermes_instances")
-    .select("id,user_id,cpu_limit,ram_limit,resource_tier,config,host_id,status")
+    .select("id,user_id,cpu_limit,ram_limit,resource_tier,config,host_id,status,lifecycle_state,resize_operation_id")
     .eq("id", id).eq("user_id", userId).neq("status", "deleted").single();
   if (error || !instance) return apiError("Instance not found", 404);
 
@@ -43,6 +44,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   }
   const infrastructure = getProxmoxInfrastructure(instance.config);
   if (!infrastructure) return apiError("This self-service reallocation is available for Proxmox-backed agents only.", 501);
+  if ((instance as { resize_operation_id?: string | null }).resize_operation_id) {
+    return apiError("Another resize operation is already in progress for this instance.", 409);
+  }
+  const blocked = await readInstanceLiveMutationBlock(supabaseAdmin, id, instance);
+  if (blocked) return apiError(blocked, 409);
 
   const result = await resizeProxmoxVm({
     vmid: infrastructure.vmid,
@@ -60,7 +66,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   }
   const { error: updateError } = await supabaseAdmin.from("hermes_instances")
     .update({ cpu_limit: parsed.data.cpuLimit, ram_limit: parsed.data.ramLimit, updated_at: new Date().toISOString() })
-    .eq("id", id).eq("user_id", userId);
+    .eq("id", id).eq("user_id", userId).neq("status", "deleted");
   if (updateError) {
     log.error("resource reallocation database update failed after VM resize", updateError, {
       source: "resource-reallocation", failureType: "resource_reallocation_db_update_failed", instanceId: id, userId,

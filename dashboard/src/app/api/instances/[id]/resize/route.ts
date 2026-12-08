@@ -17,6 +17,8 @@ import {
 import { priorityToCpuUnits } from "@/lib/proxmox/cpu-priority";
 import { priorityForResourceTier } from "@/lib/subscription/agent-slots";
 import { isVeniceBoostEligible } from "@/lib/billing/venice-compute-boost";
+import { resolveEffectiveSubscription } from "@/lib/billing/instance-entitlement";
+import { getPlan } from "@/lib/subscription/plans";
 import { proxmoxPlacementRpcPolicy } from "@/lib/proxmox/placement-policy";
 
 /**
@@ -48,13 +50,21 @@ export async function PATCH(
 
   const { data: instance, error } = await supabaseAdmin
     .from("hermes_instances")
-    .select("id, user_id, resource_tier, seat_funding, cpu_limit, ram_limit, config, hetzner_server_id, host_id, status, lifecycle_state, resize_operation_id, resize_target_cpu, resize_target_ram_mb, resize_host_config_applied_at")
+    .select("id, user_id, resource_tier, seat_funding, product_surface, cpu_limit, ram_limit, config, hetzner_server_id, host_id, status, lifecycle_state, resize_operation_id, resize_target_cpu, resize_target_ram_mb, resize_host_config_applied_at")
     .eq("id", id)
     .eq("user_id", userId)
     .neq("status", "deleted")
     .single();
 
   if (error || !instance) return apiError("Instance not found", 404);
+
+  const infrastructure = getProxmoxInfrastructure(instance.config);
+  if (!infrastructure) {
+    return apiError(
+      "Live resize is only supported for Proxmox-backed instances. Hetzner instances will pick up new resource caps on next container recreate.",
+      501
+    );
+  }
 
   const tierKey = (instance.resource_tier || "credit_base") as TierKey;
   // Resolve caps identically to the owner-driven POST path (applyTierChange):
@@ -84,16 +94,47 @@ export async function PATCH(
     });
     if (validationError) return apiError("Could not verify the token-holder reservation.", 503);
     if (valid !== true) return apiError("This allocation exceeds the available token-holder reservation.", 409);
+  } else {
+    const currentCpu = Number(instance.cpu_limit ?? 0);
+    const currentRam = Number(instance.ram_limit ?? 0);
+    const cpuIncreasing = spec.cpuLimit > currentCpu;
+    const ramIncreasing = spec.ramLimitMb > currentRam;
+    if (cpuIncreasing || ramIncreasing) {
+      const sub = await resolveEffectiveSubscription(userId);
+      if (!sub) {
+        return apiError("An active subscription is required to increase compute resources.", 403);
+      }
+      const plan = getPlan(sub.plan);
+      const maxCpuAllowed = veniceBoost ? Math.max(plan.maxCpuPerAgent, spec.cpuLimit) : plan.maxCpuPerAgent;
+      const maxRamAllowed = veniceBoost ? Math.max(plan.maxRamPerAgent, spec.ramLimitMb) : plan.maxRamPerAgent;
+      if (cpuIncreasing && spec.cpuLimit > maxCpuAllowed) {
+        return apiError(`CPU request exceeds your ${plan.name} plan's per-agent cap of ${plan.maxCpuPerAgent} vCPU.`, 403);
+      }
+      if (ramIncreasing && spec.ramLimitMb > maxRamAllowed) {
+        return apiError(`RAM request exceeds your ${plan.name} plan's per-agent cap.`, 403);
+      }
+      const productSurface = (instance as { product_surface?: string | null }).product_surface ?? "hermesos";
+      const { data: surfaceSiblings, error: siblingErr } = await supabaseAdmin
+        .from("hermes_instances")
+        .select("id, cpu_limit, ram_limit")
+        .eq("user_id", userId)
+        .eq("product_surface", productSurface)
+        .neq("status", "deleted");
+      if (siblingErr) return apiError("Could not verify plan compute budget.", 503);
+      const otherCpu = (surfaceSiblings ?? []).filter((s) => s.id !== id).reduce((acc, r) => acc + Number(r.cpu_limit ?? 0), 0);
+      const otherRam = (surfaceSiblings ?? []).filter((s) => s.id !== id).reduce((acc, r) => acc + Number(r.ram_limit ?? 0), 0);
+      const effectiveCpuBudget = veniceBoost ? Math.max(sub.total_cpu_budget, spec.cpuLimit) : sub.total_cpu_budget;
+      const effectiveRamBudget = veniceBoost ? Math.max(sub.total_ram_budget, spec.ramLimitMb) : sub.total_ram_budget;
+      if (cpuIncreasing && otherCpu + spec.cpuLimit > effectiveCpuBudget) {
+        return apiError(`Insufficient CPU budget for your ${plan.name} plan (${sub.total_cpu_budget} vCPU total).`, 403);
+      }
+      if (ramIncreasing && otherRam + spec.ramLimitMb > effectiveRamBudget) {
+        return apiError(`Insufficient RAM budget for your ${plan.name} plan.`, 403);
+      }
+    }
   }
 
-  const infrastructure = getProxmoxInfrastructure(instance.config);
 
-  if (!infrastructure) {
-    return apiError(
-      "Live resize is only supported for Proxmox-backed instances. Hetzner instances will pick up new resource caps on next container recreate.",
-      501
-    );
-  }
 
   const storedResizeOperationId = typeof instance.resize_operation_id === "string" ? instance.resize_operation_id : null;
   const storedTargetMatches = storedResizeOperationId !== null
@@ -157,17 +198,38 @@ export async function PATCH(
     return apiError(preDispatchBlock, 409);
   }
 
-  const result = hostConfigAlreadyApplied ? null : await resizeProxmoxVm({
-    vmid: infrastructure.vmid,
-    expectedInstanceId: instance.id,
-    node: infrastructure.node,
-    cpuLimit: spec.cpuLimit,
-    memoryMb: spec.ramLimitMb,
-    // Match the POST path's scheduling weight so PATCH and POST converge.
-    cpuUnits: priorityToCpuUnits(priorityForResourceTier(tierKey)),
-  }, {
-    hostConfig: getProxmoxHostRoutingConfigFromInfrastructure(infrastructure, { host_id: instance.host_id ?? null }),
-  });
+  let result: Awaited<ReturnType<typeof resizeProxmoxVm>> | null = null;
+  if (!hostConfigAlreadyApplied) {
+    let hostConfig: ReturnType<typeof getProxmoxHostRoutingConfigFromInfrastructure>;
+    try {
+      hostConfig = getProxmoxHostRoutingConfigFromInfrastructure(infrastructure, { host_id: instance.host_id ?? null });
+    } catch (routingErr) {
+      if (resizeOperationPersisted && !storedResizeOperationId) {
+        await supabaseAdmin.rpc("rollback_hermes_instance_resize_allocation", {
+          p_instance_id: id, p_user_id: userId, p_operation_id: resizeOperationId,
+        });
+      }
+      log.error("instance resize host routing failed", routingErr instanceof Error ? routingErr : new Error(String(routingErr)), {
+        source: "instances", route: "/api/instances/[id]/resize", method: "PATCH", instanceId: id, userId, failureType: "instance_resize_routing_failed",
+      });
+      return apiError("Could not resolve host routing for resize.", 500);
+    }
+    try {
+      result = await resizeProxmoxVm({
+        vmid: infrastructure.vmid,
+        expectedInstanceId: instance.id,
+        node: infrastructure.node,
+        cpuLimit: spec.cpuLimit,
+        memoryMb: spec.ramLimitMb,
+        cpuUnits: priorityToCpuUnits(priorityForResourceTier(tierKey)),
+      }, { hostConfig });
+    } catch (resizeErr) {
+      log.error("instance resize threw unexpectedly; allocation remains reserved", resizeErr instanceof Error ? resizeErr : new Error(String(resizeErr)), {
+        source: "instances", route: "/api/instances/[id]/resize", method: "PATCH", instanceId: id, userId, failureType: "instance_resize_unexpected_throw",
+      });
+      return apiError("Resize failed unexpectedly. Please retry.", 500);
+    }
+  }
 
   const vmConfigApplied = hostConfigAlreadyApplied
     || (result !== null && (result.ok || result.stdout.includes(PROXMOX_RESIZE_VM_CONFIG_APPLIED_MARKER)));

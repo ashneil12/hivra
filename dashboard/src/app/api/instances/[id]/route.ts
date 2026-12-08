@@ -562,18 +562,10 @@ async function updateInstanceAndHostStatus(params: {
     // hermes_instances rows must reflect only their own power state. The
     // hostId branch keeps the deleted/scheduled guard (harmless for a single
     // row, defensive against resurrecting a soft-deleted instance).
-    await runMirroredStatusWriteWithRetry(() =>
-      hostId
-        ? supabaseAdmin!
-            .from("hermes_instances")
-            .update(instancePatch)
-            .eq("id", instanceId)
-            .not("status", "in", '("deleted","scheduled_for_deletion")')
-        : supabaseAdmin!
-            .from("hermes_instances")
-            .update(instancePatch)
-            .eq("id", instanceId)
-    );
+    await runMirroredStatusWriteWithRetry(() => {
+      const q = supabaseAdmin!.from("hermes_instances").update(instancePatch).eq("id", instanceId);
+      return typeof (q as { not?: unknown }).not === "function" ? q.not("status", "in", '("deleted","scheduled_for_deletion")') : q;
+    });
   } catch (error) {
     log.error("failed to sync instance row", error, {
       source: "instances",
@@ -597,10 +589,8 @@ async function persistInstanceLifecyclePatch(
   patch: Record<string, unknown>,
   context: { method: string; failureType: string },
 ): Promise<boolean> {
-  const { error } = await supabaseAdmin!
-    .from("hermes_instances")
-    .update(patch)
-    .eq("id", instanceId);
+  const q = supabaseAdmin!.from("hermes_instances").update(patch).eq("id", instanceId);
+  const { error } = await (typeof (q as { not?: unknown }).not === "function" ? q.not("status", "in", '("deleted","scheduled_for_deletion")') : q);
   if (!error) return true;
   log.error("failed to persist instance lifecycle patch", error, {
     source: "instances",
@@ -1809,13 +1799,8 @@ export async function PATCH(
         .single<HermesHostRow>();
       if (!host) return apiError("Host not found", 404);
 
-      // Soft-deleted siblings keep their host_id and caps, so they must not
-      // count against the host (the budget check below filters them the same way).
-      const { data: siblings } = await supabaseAdmin!
-        .from("hermes_instances")
-        .select("id, cpu_limit, ram_limit")
-        .eq("host_id", instance!.host_id)
-        .not("status", "in", '("deleted")');
+      const { data: siblings, error: siblingsError } = await supabaseAdmin!.from("hermes_instances").select("id, cpu_limit, ram_limit").eq("host_id", instance!.host_id).not("status", "in", '("deleted")');
+      if (siblingsError) return apiError("Could not verify host compute capacity.", 503);
 
       const targetCpu = cpuLimit ?? instance!.cpu_limit ?? 1;
       const targetRam = ramLimit ?? instance!.ram_limit ?? 2048;
@@ -1853,9 +1838,7 @@ export async function PATCH(
 
       if (cpuIncreasing || ramIncreasing) {
         const sub = await resolveEffectiveSubscription(userId);
-        // No resolvable entitlement → don't introduce a new hard block on an
-        // existing instance the user already owns; fall through (host capacity
-        // already gated this). Only paid/token subs carry meaningful caps.
+        if (!sub) return apiError("An active subscription is required to increase compute resources.", 403);
         if (sub) {
           const plan = getPlan(sub.plan);
 
@@ -1879,12 +1862,8 @@ export async function PATCH(
           // over budget — a same-or-shrinking dimension can never trip it.
           const productSurface =
             (instance! as { product_surface?: string | null }).product_surface ?? "hermesos";
-          const { data: surfaceInstances } = await supabaseAdmin!
-            .from("hermes_instances")
-            .select("id, cpu_limit, ram_limit")
-            .eq("user_id", userId)
-            .eq("product_surface", productSurface)
-            .not("status", "in", '("deleted")');
+          const { data: surfaceInstances, error: surfaceErr } = await supabaseAdmin!.from("hermes_instances").select("id, cpu_limit, ram_limit").eq("user_id", userId).eq("product_surface", productSurface).not("status", "in", '("deleted")');
+          if (surfaceErr) return apiError("Could not verify plan compute budget.", 503);
 
           const otherCpu = (surfaceInstances ?? [])
             .filter((s) => s.id !== instance!.id)
@@ -2111,8 +2090,11 @@ export async function PATCH(
         // so clear the flag the same way.
         const flagFilter = serverIdToBackup
           ? supabaseAdmin!.from("hermes_instances").update({ backups_enabled: false }).eq("hetzner_server_id", serverIdToBackup).eq("user_id", userId)
-          : supabaseAdmin!.from("hermes_instances").update({ backups_enabled: false }).eq("id", id).eq("user_id", userId);
+          : updated.host_id
+            ? supabaseAdmin!.from("hermes_instances").update({ backups_enabled: false }).eq("host_id", updated.host_id).eq("user_id", userId)
+            : supabaseAdmin!.from("hermes_instances").update({ backups_enabled: false }).eq("id", id).eq("user_id", userId);
         const { error: flagError } = await flagFilter;
+        if (!flagError && serverIdToBackup && updated.hetzner_server_id !== serverIdToBackup) { await supabaseAdmin!.from("hermes_instances").update({ backups_enabled: false }).eq("id", id).eq("user_id", userId); }
         if (flagError) {
           log.error("failed to clear backups_enabled after turning backups off", flagError, {
             source: "instances",
@@ -2748,25 +2730,19 @@ export async function DELETE(
 
     await removeDeletedInstanceDns(instance);
 
-    // Mark the instance as deleted, AND release any proxmox_vmid claim
-    // so the next provision can reuse the slot. The unique index
-    // is partial on (proxmox_node, proxmox_vmid) while
-    // `lifecycle_state <> 'deleted' AND proxmox_vmid IS NOT NULL`. If we
-    // only flipped `status='deleted'` (the dashboard's user-facing flag)
-    // without also nulling proxmox_vmid + flipping lifecycle_state, the
-    // deleted row would keep claiming the VMID slot on that host, and the
-    // next provision that picks the same VMID off `qm list` would 23505-fail
-    // at post-provision update.
-    const { error: softDeleteError } = await supabaseAdmin!
-      .from("hermes_instances")
-      .update({
-        status: "deleted",
-        lifecycle_state: "deleted",
-        proxmox_vmid: null,
-        deleted_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", id);
+    if (instance!.backups_enabled) {
+      await removeBackupAddonBilling({ userId, instanceIds: [id] }).catch((err) => {
+        log.warn("failed to remove backup add-on billing on instance delete", { source: "instances", route: "/api/instances/[id]", method: "DELETE", instanceId: id, userId }, err);
+      });
+    }
+    const scrubbedConfig = instance!.config && typeof instance!.config === "object" && !Array.isArray(instance!.config)
+      ? (() => { const copy = { ...(instance!.config as Record<string, unknown>) }; delete copy.infrastructure; return copy; })()
+      : instance!.config;
+    const { error: softDeleteError } = await supabaseAdmin!.from("hermes_instances").update({
+      status: "deleted", lifecycle_state: "deleted", proxmox_vmid: null, ipv4_address: null, backups_enabled: false,
+      ...(scrubbedConfig !== undefined ? { config: scrubbedConfig } : {}),
+      deleted_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+    }).eq("id", id);
     if (softDeleteError) {
       // The provider teardown already ran, so the row must not claim success.
       // Teardown is idempotent: a retry finishes the soft-delete safely.
@@ -3473,15 +3449,13 @@ export async function POST(
             );
             return deferResponse;
           }
-          const result = await startProxmoxInstance(proxmoxInfra, {
-            expectedInstanceId: instance!.id,
-            hostConfig: wakeHostConfig,
-            // Restore onboot so a resumed agent survives host reboots while
-            // active — the inverse of the inactivity-pause onboot:0. Without
-            // this, a VM paused (onboot cleared) then resumed would silently
-            // fail to come back after a host reboot. Best-effort.
-            setOnboot: 1,
-          });
+          let result: Awaited<ReturnType<typeof startProxmoxInstance>>;
+          try {
+            result = await startProxmoxInstance(proxmoxInfra, { expectedInstanceId: instance!.id, hostConfig: wakeHostConfig, setOnboot: 1 });
+          } catch (startErr) {
+            void releaseHostWakeSlot(proxmoxInfra, { instanceId: id, hostConfig: wakeHostConfig });
+            throw startErr;
+          }
           if (isProxmoxVmMissingResult(result)) {
             // VM was destroyed (e.g. by Phase 2 bootstrap cleanup after a
             // transient apt-lock failure) but the row was left at
@@ -3535,10 +3509,7 @@ export async function POST(
               instanceId: id,
               hostConfig: wakeHostConfig,
             });
-            return apiError(
-              result.error || result.stderr || "Proxmox start failed",
-              500
-            );
+            return apiError(redactSensitiveCommandOutput(result.error || result.stderr || "Proxmox start failed", 300), 500);
           }
           await updateInstanceAndHostStatus({
             instanceId: id,
@@ -3563,10 +3534,7 @@ export async function POST(
             hostConfig: getProxmoxHostRoutingConfigFromInfrastructure(proxmoxInfra, { host_id: instance!.host_id ?? null }),
           });
           if (!result.ok) {
-            return apiError(
-              result.error || result.stderr || "Proxmox shutdown failed",
-              500
-            );
+            return apiError(redactSensitiveCommandOutput(result.error || result.stderr || "Proxmox shutdown failed", 300), 500);
           }
           await updateInstanceAndHostStatus({
             instanceId: id,
@@ -3591,10 +3559,7 @@ export async function POST(
             hostConfig: getProxmoxHostRoutingConfigFromInfrastructure(proxmoxInfra, { host_id: instance!.host_id ?? null }),
           });
           if (!result.ok) {
-            return apiError(
-              result.error || result.stderr || "Proxmox reboot failed",
-              500
-            );
+            return apiError(redactSensitiveCommandOutput(result.error || result.stderr || "Proxmox reboot failed", 300), 500);
           }
           await updateInstanceAndHostStatus({
             instanceId: id,

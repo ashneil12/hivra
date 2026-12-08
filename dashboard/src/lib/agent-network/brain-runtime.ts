@@ -51,8 +51,9 @@ export function resolveBrainBackendAdapter(
     })();
     // Never forward the platform-wide HIVRA_GBRAIN_BEARER_TOKEN to BYO/user-controlled endpoints.
     const mayUsePlatformToken =
-      hostingMode !== "byo_self_hosted" &&
-      (managedOrigin ? endpointOrigin === managedOrigin : true);
+      hostingMode === "managed_pool" &&
+      managedOrigin !== null &&
+      endpointOrigin === managedOrigin;
     const serverToken =
       (mayUsePlatformToken ? env.HIVRA_GBRAIN_BEARER_TOKEN?.trim() : "") ||
       orgToken;

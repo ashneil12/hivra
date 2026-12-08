@@ -26,11 +26,14 @@ export async function POST(request: Request) {
     if (!userId) return apiError("Unauthorized", 401, undefined, undefined, { route: ROUTE });
     if (!supabaseAdmin) return apiError("Database not configured", 500, undefined, undefined, { route: ROUTE });
 
-    const { data: sub } = await supabaseAdmin
+    const { data: sub, error: subErr } = await supabaseAdmin
       .from("workspace_cloud_subscriptions")
       .select("stripe_customer_id")
       .eq("user_id", userId)
       .maybeSingle<{ stripe_customer_id: string | null }>();
+    if (subErr) {
+      return apiError("Could not look up Workspace Cloud subscription", 503, undefined, undefined, { route: ROUTE });
+    }
 
     if (!sub?.stripe_customer_id) {
       return apiError("No Workspace Cloud subscription found", 404, undefined, undefined, { route: ROUTE });

@@ -25,6 +25,14 @@ jest.mock("@/lib/billing/venice-compute-boost", () => ({
   isVeniceBoostEligible: jest.fn().mockResolvedValue(false),
 }));
 
+jest.mock("@/lib/billing/instance-entitlement", () => ({
+  resolveEffectiveSubscription: jest.fn().mockResolvedValue({
+    plan: "operator",
+    total_cpu_budget: 8,
+    total_ram_budget: 16384,
+  }),
+}));
+
 jest.mock("@/lib/services/tier-change-service", () => ({
   applyTierChange: jest.fn(),
 }));
@@ -151,6 +159,8 @@ function mockInstance(fields: Record<string, unknown> = {}) {
     ...fields,
   };
   currentInstanceData = baseInstance;
+  (selectChain as Record<string, unknown>).then = (resolve: (v: { data: unknown[]; error: null }) => void) =>
+    resolve({ data: currentInstanceData ? [currentInstanceData] : [], error: null });
   selectChain.single = jest.fn(async () => ({
     data: currentInstanceData,
     error: null,

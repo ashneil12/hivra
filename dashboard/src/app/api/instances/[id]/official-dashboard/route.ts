@@ -66,7 +66,10 @@ function respondWithDashboardLoginUrl(request: Request, loginUrl: string): NextR
     );
   }
 
-  return NextResponse.redirect(loginUrl);
+  const redirectRes = NextResponse.redirect(loginUrl);
+  redirectRes.headers.set("Cache-Control", "no-store, private");
+  redirectRes.headers.set("Pragma", "no-cache");
+  return redirectRes;
 }
 
 function buildSignedSidecarHeaders(apiServerKey: string): Headers {

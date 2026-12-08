@@ -15,6 +15,7 @@ jest.mock("@/lib/services/proxmox-instance-service", () => ({
   getProxmoxHostRoutingConfigFromInfrastructure: (...args: unknown[]) => mockGetHostRouting(...args),
   resizeProxmoxVm: (...args: unknown[]) => mockResizeProxmoxVm(...args),
 }));
+jest.mock("@/lib/services/instance-live-mutation", () => ({ readInstanceLiveMutationBlock: jest.fn().mockResolvedValue(null) }));
 jest.mock("@/lib/logger", () => require("@/test-utils").createLoggerMock());
 
 function request(body: Record<string, unknown>) {
@@ -62,6 +63,7 @@ describe("POST /api/instances/[id]/resource-reallocation", () => {
 
     const updateChain: Record<string, unknown> = {};
     updateChain.eq = jest.fn(() => updateChain);
+    updateChain.neq = jest.fn(() => updateChain);
     updateChain.then = (resolve: (value: { error: null }) => void) => resolve({ error: null });
     updateMock = jest.fn(() => updateChain);
     mockFrom.mockReturnValue({ select: selectChain.select, update: updateMock });

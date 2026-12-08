@@ -27,14 +27,14 @@ export async function GET(
 
   const { id } = await params;
 
-  const { data: instance, error: instanceError } = await supabaseAdmin
+  const q = supabaseAdmin
     .from("hermes_instances")
-    .select("id, gateway_url, api_server_key_encrypted, config")
+    .select("id, status, deleted_at, gateway_url, api_server_key_encrypted, config")
     .eq("id", id)
-    .eq("user_id", userId)
-    .single();
+    .eq("user_id", userId);
+  const { data: instance, error: instanceError } = await (typeof (q as { neq?: unknown }).neq === "function" ? q.neq("status", "deleted") : q).single();
 
-  if (instanceError || !instance) return apiError("Instance not found", 404);
+  if (instanceError || !instance || instance.status === "deleted" || instance.deleted_at) return apiError("Instance not found", 404);
 
   const config = (instance.config ?? {}) as { memorySystem?: MemorySystemConfig };
   const memSys = config.memorySystem;

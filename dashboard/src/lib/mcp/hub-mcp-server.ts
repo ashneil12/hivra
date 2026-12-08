@@ -176,6 +176,9 @@ export async function handleHubMcpPayload(
   payload: unknown,
   context: HubMcpExecutionContext,
 ): Promise<Record<string, unknown> | Record<string, unknown>[] | null> {
+  if (Array.isArray(payload) && payload.length > 25) {
+    return jsonRpcError(null, -32600, "JSON-RPC batch size exceeds maximum of 25 requests");
+  }
   if (Array.isArray(payload) && payload.length > 0) {
     const responses = (
       await Promise.all(payload.map((entry) => handleSingleMessage(entry, context)))

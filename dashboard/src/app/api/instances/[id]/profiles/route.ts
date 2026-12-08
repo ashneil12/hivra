@@ -227,6 +227,12 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
         const backfillNowMs = Date.now();
         const backfillDue = (lastBackfillAt.get(instanceId) ?? 0) + BACKFILL_INTERVAL_MS <= backfillNowMs;
         if (backfillTargets.length > 0 && backfillDue) {
+          if (lastBackfillAt.size >= 2000) {
+            for (const [k, ts] of lastBackfillAt) {
+              if (backfillNowMs - ts >= BACKFILL_INTERVAL_MS || lastBackfillAt.size >= 2000) lastBackfillAt.delete(k);
+              if (lastBackfillAt.size < 1500) break;
+            }
+          }
           lastBackfillAt.set(instanceId, backfillNowMs);
           void Promise.allSettled(
             backfillTargets.map((profile) =>

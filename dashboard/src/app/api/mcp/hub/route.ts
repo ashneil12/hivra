@@ -23,6 +23,7 @@ import {
   type LanHostNodeSummary,
 } from "@/lib/infrastructure/lan-hosts";
 import { readBoundedText } from "@/lib/mcp/bounded-body";
+import { enforceRateLimit, getIP } from "@/lib/rate-limit";
 import { randomUUID } from "node:crypto";
 import { handleHubMcpPayload } from "@/lib/mcp/hub-mcp-server";
 import { getAuditContext, runWithAuditContext } from "@/lib/security/audit-context";
@@ -77,6 +78,10 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  const rl = enforceRateLimit(`mcp_hub_${getIP(request)}`, { limit: 120, windowMs: 60_000 });
+  if (!rl.success) {
+    return NextResponse.json({ error: "Too Many Requests" }, { status: 429, headers: CORS });
+  }
   const origin = resolvePublicHubOrigin(request);
   const rawToken = extractCliHubToken(request);
   const authResult = rawToken ? await authenticateCliHubToken(rawToken) : null;
@@ -229,9 +234,15 @@ export async function POST(request: NextRequest) {
           return { hostId: host.id, jobs: data ?? [] };
         }
         case "hivra_exec_on_host": {
+          if (!authResult.scopes.includes("hosts:write") && !authResult.scopes.includes("*")) {
+            throw new Error("Missing required scope: hosts:write");
+          }
           const hosts = await listLanHostNodes(authResult.userId);
           const host = findHostBySelector(hosts, String(args.host || ""));
           if (!host) throw new Error(`Host not found: ${String(args.host || "")}`);
+          if (host.settings && (host.settings.allowAgents === false || host.settings.allowRemoteCommands === false)) {
+            throw new Error("Remote agent commands are disabled by this host's policy.");
+          }
           const command = String(args.command || "").trim();
           const cwd = typeof args.cwd === "string" && args.cwd.trim() ? args.cwd.trim() : undefined;
           const risk = classifyCommandRisk(command);
