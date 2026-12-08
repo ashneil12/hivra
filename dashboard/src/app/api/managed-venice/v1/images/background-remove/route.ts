@@ -37,9 +37,27 @@ export async function POST(req: NextRequest) {
   const isJson = contentTypeIn.toLowerCase().includes("application/json");
   let upstreamBody: string | FormData;
   if (isJson) {
-    upstreamBody = await req.text();
+    const rawText = await req.text();
+    if (Buffer.byteLength(rawText, "utf8") > 20 * 1024 * 1024) {
+      return apiError("Request body too large.", 413);
+    }
+    let parsedJson: unknown;
+    try {
+      parsedJson = JSON.parse(rawText);
+    } catch {
+      return apiError("Invalid JSON body.", 400);
+    }
+    if (!parsedJson || typeof parsedJson !== "object" || Array.isArray(parsedJson)) {
+      return apiError("Request body must be a JSON object.", 400);
+    }
+    upstreamBody = JSON.stringify(parsedJson);
   } else if (isMultipart) {
-    const formData = await req.formData();
+    let formData: FormData;
+    try {
+      formData = await req.formData();
+    } catch {
+      return apiError("Invalid multipart/form-data payload.", 400);
+    }
     if (!formData.get("image")) {
       return apiError("image is required.", 400);
     }
@@ -71,6 +89,8 @@ export async function POST(req: NextRequest) {
           ? { Authorization: `Bearer ${serverKey}`, "Content-Type": "application/json" }
           : { Authorization: `Bearer ${serverKey}` },
         body: upstreamBody,
+        redirect: "error",
+        signal: AbortSignal.timeout(60_000),
       }),
   });
   if (!sent.ok) return sent.response;

@@ -340,13 +340,61 @@ export async function registerLanHostNode(
     upsertRow.settings = mergedSettings;
   }
 
-  const { data, error } = await supabaseAdmin
-    .from("hivra_host_nodes")
-    .upsert(upsertRow, { onConflict: "user_id,node_id" })
-    .select(
-      "id,node_id,name,hostname,platform,arch,lan_addresses,daemon_port,ssh_port,ssh_host_fingerprint_sha256,capabilities,settings,status,last_seen_at,created_at",
-    )
-    .single();
+  const selectCols =
+    "id,node_id,name,hostname,platform,arch,lan_addresses,daemon_port,ssh_port,ssh_host_fingerprint_sha256,capabilities,settings,status,last_seen_at,created_at";
+  const hostTable = supabaseAdmin.from("hivra_host_nodes");
+  let data: Record<string, unknown> | null = null;
+  let error: { code?: string; message?: string } | null = null;
+
+  if (existing && typeof hostTable.update === "function") {
+    const updateRes = await hostTable
+      .update(upsertRow)
+      .eq("user_id", userId)
+      .eq("node_id", input.nodeId)
+      .neq("status", "revoked")
+      .select(selectCols)
+      .maybeSingle();
+    if (updateRes.error) {
+      error = updateRes.error;
+    } else if (!updateRes.data) {
+      throw new Error("Host node is revoked and cannot be re-registered.");
+    } else {
+      data = updateRes.data as Record<string, unknown>;
+    }
+  } else if (!existing && typeof hostTable.insert === "function") {
+    const insertRes = await hostTable.insert(upsertRow).select(selectCols).single();
+    if (!insertRes.error && insertRes.data) {
+      data = insertRes.data as Record<string, unknown>;
+    } else if ((insertRes.error as { code?: string } | null)?.code === "23505") {
+      if (options.allowOverwriteExisting === false) {
+        throw new Error("Host node is already registered; remove it from the dashboard before re-registering via CLI token.");
+      }
+      const updateRes = await supabaseAdmin
+        .from("hivra_host_nodes")
+        .update(upsertRow)
+        .eq("user_id", userId)
+        .eq("node_id", input.nodeId)
+        .neq("status", "revoked")
+        .select(selectCols)
+        .maybeSingle();
+      if (updateRes.error) {
+        error = updateRes.error;
+      } else if (!updateRes.data) {
+        throw new Error("Host node is revoked and cannot be re-registered.");
+      } else {
+        data = updateRes.data as Record<string, unknown>;
+      }
+    } else {
+      error = insertRes.error;
+    }
+  } else {
+    const upsertRes = await hostTable
+      .upsert(upsertRow, { onConflict: "user_id,node_id" })
+      .select(selectCols)
+      .single();
+    data = upsertRes.data as Record<string, unknown> | null;
+    error = upsertRes.error;
+  }
 
   if (error || !data) {
     throw new Error(`Failed to register home host: ${error?.message ?? "unknown error"}`);
@@ -488,6 +536,7 @@ export async function pairLanHostFromControlPlane(
   input: z.infer<typeof LanHostPairRequestSchema>,
   hubUrl: string,
   fetchImpl: typeof fetch = fetch,
+  options: { allowOverwriteExisting?: boolean } = {},
 ): Promise<{ host: LanHostNodeSummary }> {
   if (!isLocalAuthMode()) {
     throw new Error("LAN pairing is only available in self-hosted local mode.");
@@ -499,6 +548,7 @@ export async function pairLanHostFromControlPlane(
   const heartbeatToken = issueHostHeartbeatToken();
   const response = await fetchImpl(`http://${input.address}:${input.port}/v1/pair`, {
     method: "POST",
+    redirect: "error",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       pairingCode: input.pairingCode.trim().toUpperCase(),
@@ -545,36 +595,87 @@ export async function pairLanHostFromControlPlane(
   if (existingPairError) {
     throw new Error(`Host paired, but verifying existing node failed: ${existingPairError.message}`);
   }
-  if (existingPairNode?.status === "revoked") {
-    throw new Error("Host node is revoked and cannot be re-paired.");
+  if (existingPairNode) {
+    if (existingPairNode.status === "revoked") {
+      throw new Error("Host node is revoked and cannot be re-paired.");
+    }
+    if (options.allowOverwriteExisting === false) {
+      throw new Error("Host node is already registered; remove it from the dashboard before re-pairing via CLI token.");
+    }
   }
   const nowIso = new Date().toISOString();
-  const { data, error } = await supabaseAdmin
-    .from("hivra_host_nodes")
-    .upsert(
-      {
-        user_id: userId,
-        node_id: parsedManifest.nodeId,
-        name: parsedManifest.name,
-        hostname: parsedManifest.hostname,
-        platform: parsedManifest.platform,
-        arch: parsedManifest.arch,
-        lan_addresses: parsedManifest.lanAddresses,
-        daemon_port: parsedManifest.daemonPort,
-        ssh_port: parsedManifest.sshPort,
-        ssh_host_fingerprint_sha256: parsedManifest.sshHostFingerprintSha256 ?? null,
-        capabilities: parsedManifest.capabilities,
-        heartbeat_token_hash: hashHostHeartbeatToken(heartbeatToken),
-        status: "online",
-        last_seen_at: nowIso,
-        updated_at: nowIso,
-      },
-      { onConflict: "user_id,node_id" },
-    )
-    .select(
-      "id,node_id,name,hostname,platform,arch,lan_addresses,daemon_port,ssh_port,ssh_host_fingerprint_sha256,capabilities,settings,status,last_seen_at,created_at",
-    )
-    .single();
+  const pairRow = {
+    user_id: userId,
+    node_id: parsedManifest.nodeId,
+    name: parsedManifest.name,
+    hostname: parsedManifest.hostname,
+    platform: parsedManifest.platform,
+    arch: parsedManifest.arch,
+    lan_addresses: parsedManifest.lanAddresses,
+    daemon_port: parsedManifest.daemonPort,
+    ssh_port: parsedManifest.sshPort,
+    ssh_host_fingerprint_sha256: parsedManifest.sshHostFingerprintSha256 ?? null,
+    capabilities: parsedManifest.capabilities,
+    heartbeat_token_hash: hashHostHeartbeatToken(heartbeatToken),
+    status: "online",
+    last_seen_at: nowIso,
+    updated_at: nowIso,
+  };
+  const selectCols =
+    "id,node_id,name,hostname,platform,arch,lan_addresses,daemon_port,ssh_port,ssh_host_fingerprint_sha256,capabilities,settings,status,last_seen_at,created_at";
+  const hostTable = supabaseAdmin.from("hivra_host_nodes");
+  let data: Record<string, unknown> | null = null;
+  let error: { code?: string; message?: string } | null = null;
+
+  if (existingPairNode && typeof hostTable.update === "function") {
+    const updateRes = await hostTable
+      .update(pairRow)
+      .eq("user_id", userId)
+      .eq("node_id", parsedManifest.nodeId)
+      .neq("status", "revoked")
+      .select(selectCols)
+      .maybeSingle();
+    if (updateRes.error) {
+      error = updateRes.error;
+    } else if (!updateRes.data) {
+      throw new Error("Host node is revoked and cannot be re-paired.");
+    } else {
+      data = updateRes.data as Record<string, unknown>;
+    }
+  } else if (!existingPairNode && typeof hostTable.insert === "function") {
+    const insertRes = await hostTable.insert(pairRow).select(selectCols).single();
+    if (!insertRes.error && insertRes.data) {
+      data = insertRes.data as Record<string, unknown>;
+    } else if ((insertRes.error as { code?: string } | null)?.code === "23505") {
+      if (options.allowOverwriteExisting === false) {
+        throw new Error("Host node is already registered; remove it from the dashboard before re-pairing via CLI token.");
+      }
+      const updateRes = await supabaseAdmin
+        .from("hivra_host_nodes")
+        .update(pairRow)
+        .eq("user_id", userId)
+        .eq("node_id", parsedManifest.nodeId)
+        .neq("status", "revoked")
+        .select(selectCols)
+        .maybeSingle();
+      if (updateRes.error) {
+        error = updateRes.error;
+      } else if (!updateRes.data) {
+        throw new Error("Host node is revoked and cannot be re-paired.");
+      } else {
+        data = updateRes.data as Record<string, unknown>;
+      }
+    } else {
+      error = insertRes.error;
+    }
+  } else {
+    const upsertRes = await hostTable
+      .upsert(pairRow, { onConflict: "user_id,node_id" })
+      .select(selectCols)
+      .single();
+    data = (upsertRes.data as Record<string, unknown> | null) ?? null;
+    error = upsertRes.error;
+  }
 
   if (error || !data) {
     throw new Error(`Host paired, but saving registration failed: ${error?.message ?? "unknown error"}`);
@@ -680,6 +781,7 @@ export async function claimLanHostWithToken(
     {
       ...registrationInput,
       name: effectiveName,
+      settings: undefined,
     },
     { allowOverwriteExisting: false },
   );
@@ -783,13 +885,14 @@ export async function updateLanHostSettings(
       updated_at: new Date().toISOString(),
     })
     .eq("id", hostId)
-    .eq("user_id", userId);
-
+    .eq("user_id", userId)
+    .neq("status", "revoked");
   if (typeof existing.updated_at === "string" && existing.updated_at.length > 0) {
     updateQuery = updateQuery.eq("updated_at", existing.updated_at);
   }
-
-  const { data: updated, error: updateError } = await updateQuery.select("*").maybeSingle();
+  const { data: updated, error: updateError } = await updateQuery
+    .select("*")
+    .maybeSingle();
 
   if (updateError) {
     throw new Error(`Failed to save host settings: ${updateError.message}`);
@@ -850,32 +953,33 @@ export async function queueLanHostCommand(
   if (options?.isAgentCaller && !settings.allowAgents) {
     throw new Error("Coding-agent access is paused on this host (enable allowAgents in Host Settings).");
   }
-  if (
-    (input.kind === "shell" ||
-      input.kind === "file_read" ||
-      input.kind === "file_write" ||
-      input.kind === "job_start" ||
-      input.kind === "job_status" ||
-      input.kind === "job_logs" ||
-      input.kind === "job_kill" ||
-      input.kind === "power" ||
-      input.kind === "service_list" ||
-      input.kind === "sync_status" ||
-      input.kind === "sync_apply" ||
-      input.kind === "sync_pause" ||
-      input.kind === "sync_resume" ||
-      input.kind === "sync_terminate" ||
-      input.kind === "http_proxy" ||
-      input.kind === "nas_status" ||
-      input.kind === "nas_mount") &&
-    !settings.allowRemoteCommands
-  ) {
+  const COMMAND_POLICY: Record<LanHostCommandKind, "remote" | "screen"> = {
+    shell: "remote",
+    power: "remote",
+    file_read: "remote",
+    file_write: "remote",
+    job_start: "remote",
+    job_status: "remote",
+    job_logs: "remote",
+    job_kill: "remote",
+    service_list: "remote",
+    sync_apply: "remote",
+    sync_status: "remote",
+    sync_pause: "remote",
+    sync_resume: "remote",
+    sync_terminate: "remote",
+    http_proxy: "remote",
+    nas_mount: "remote",
+    nas_status: "remote",
+    screenshot: "screen",
+    input: "screen",
+    desktop_stream_info: "screen",
+  };
+  const policyGate = COMMAND_POLICY[input.kind];
+  if (policyGate === "remote" && !settings.allowRemoteCommands) {
     throw new Error("Remote terminal commands are disabled in this host's Customize settings.");
   }
-  if (
-    (input.kind === "screenshot" || input.kind === "input" || input.kind === "desktop_stream_info") &&
-    !settings.allowScreenStream
-  ) {
+  if (policyGate === "screen" && !settings.allowScreenStream) {
     throw new Error("Remote desktop screen control is disabled in this host's Customize settings.");
   }
 
@@ -942,24 +1046,36 @@ export async function cancelQueuedLanHostCommand(
   commandId: string,
 ): Promise<void> {
   if (!supabaseAdmin) return;
-  const { data: cancelled } = await supabaseAdmin
+  const { data: existingCmd } = await supabaseAdmin
     .from("hivra_host_commands")
-    .update({ status: "cancelled", completed_at: new Date().toISOString() })
+    .select("kind, command")
     .eq("id", commandId)
     .eq("user_id", userId)
     .eq("host_node_id", hostId)
     .eq("status", "queued")
-    .select("kind, command")
     .maybeSingle();
-  if (cancelled) {
-    const scrubbed = redactHostCommandPayload(String(cancelled.kind ?? ""), String(cancelled.command ?? ""));
+  const updatePayload: Record<string, unknown> = {
+    status: "cancelled",
+    completed_at: new Date().toISOString(),
+  };
+  if (existingCmd) {
+    const scrubbed = redactHostCommandPayload(
+      String(existingCmd.kind ?? ""),
+      String(existingCmd.command ?? ""),
+    );
     if (scrubbed.redacted) {
-      await supabaseAdmin
-        .from("hivra_host_commands")
-        .update({ command: scrubbed.command })
-        .eq("id", commandId)
-        .eq("user_id", userId);
+      updatePayload.command = scrubbed.command;
     }
+  }
+  const { error } = await supabaseAdmin
+    .from("hivra_host_commands")
+    .update(updatePayload)
+    .eq("id", commandId)
+    .eq("user_id", userId)
+    .eq("host_node_id", hostId)
+    .eq("status", "queued");
+  if (error) {
+    throw new Error(`Failed to cancel queued command: ${error.message}`);
   }
 }
 
@@ -1089,12 +1205,28 @@ export async function completeLanHostCommand(
     })
     .eq("id", commandId)
     .eq("host_node_id", String(hostRow.id))
-    .in("status", ["queued", "running"])
+    .eq("status", "running")
     .select("*")
     .maybeSingle();
 
   if (error) throw new Error(`Failed to save command result: ${error.message}`);
   if (!data) return null;
+
+  const completedRow = data as Record<string, unknown>;
+  const scrubbedOnComplete = redactHostCommandPayload(
+    String(completedRow.kind ?? ""),
+    String(completedRow.command ?? ""),
+  );
+  if (scrubbedOnComplete.redacted) {
+    try {
+      await supabaseAdmin
+        .from("hivra_host_commands")
+        .update({ command: scrubbedOnComplete.command })
+        .eq("id", commandId);
+    } catch {
+      // Best-effort scrub; mapCommandRow redacts on reads.
+    }
+  }
 
   await supabaseAdmin
     .from("hivra_host_nodes")

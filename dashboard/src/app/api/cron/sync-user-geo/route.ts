@@ -90,13 +90,17 @@ async function clerkGet(path: string, key: string, tries = 4): Promise<unknown> 
     try {
       const res = await fetch(`${CLERK_API}${path}`, {
         headers: { Authorization: `Bearer ${key}` },
-        signal: AbortSignal.timeout(10_000),
+        signal: AbortSignal.timeout(15_000),
       });
       if (res.status === 429) {
+        await res.body?.cancel?.().catch(() => undefined);
         await new Promise((r) => setTimeout(r, 1000 * (t + 1)));
         continue;
       }
-      if (!res.ok) return null;
+      if (!res.ok) {
+        await res.body?.cancel?.().catch(() => undefined);
+        return null;
+      }
       return await res.json();
     } catch {
       if (t + 1 < tries) {

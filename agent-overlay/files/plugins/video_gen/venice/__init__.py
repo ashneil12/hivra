@@ -131,9 +131,18 @@ def _resolve_model(call_override: Optional[str]) -> str:
     if env_override:
         return env_override
     cfg = _load_venice_config()
-    cfg_model = cfg.get("model") if isinstance(cfg.get("model"), str) else None
+    cfg_model = cfg.get("model").strip() if isinstance(cfg.get("model"), str) else ""
     if cfg_model:
         return cfg_model
+    try:
+        from hermes_cli.config import load_config
+        full = load_config()
+        section = full.get("video_gen") if isinstance(full, dict) else None
+        top_model = section.get("model").strip() if isinstance(section, dict) and isinstance(section.get("model"), str) else ""
+        if top_model:
+            return top_model
+    except Exception:
+        pass
     return DEFAULT_MODEL
 
 
@@ -446,9 +455,25 @@ class VeniceVideoGenProvider(VideoGenProvider):
         seed: Optional[int] = None,
         **kwargs: Any,
     ) -> Dict[str, Any]:
-        if image_url:
+        if image_url is not None and isinstance(image_url, str) and image_url.strip():
             image_url = _coerce_image_to_data_url(image_url)
-        if reference_image_urls:
+        elif image_url is not None and not isinstance(image_url, str):
+            return error_response(
+                error="image_url must be a string",
+                error_type="bad_input",
+                provider="venice",
+                model=model or DEFAULT_MODEL,
+                prompt=prompt,
+            )
+        if reference_image_urls is not None:
+            if not isinstance(reference_image_urls, list) or any(not isinstance(r, str) for r in reference_image_urls):
+                return error_response(
+                    error="reference_image_urls must be a list of strings",
+                    error_type="bad_input",
+                    provider="venice",
+                    model=model or DEFAULT_MODEL,
+                    prompt=prompt,
+                )
             reference_image_urls = [_coerce_image_to_data_url(r) for r in reference_image_urls]
         try:
             loop = asyncio.new_event_loop()
@@ -594,11 +619,19 @@ class VeniceVideoGenProvider(VideoGenProvider):
         if status == "done":
             # Venice returns ``download_url`` for completed jobs. Some
             # response variants nest it under ``video.url`` or ``video[0].url``.
-            url = (
-                body.get("download_url")
-                or (body.get("video") or {}).get("url")
-                or (body.get("video") or {}).get("download_url")
-            )
+            body_dict = body if isinstance(body, dict) else {}
+            video_field = body_dict.get("video")
+            url = body_dict.get("download_url")
+            if not url and isinstance(video_field, dict):
+                url = video_field.get("url") or video_field.get("download_url")
+            elif not url and isinstance(video_field, str):
+                url = video_field
+            elif not url and isinstance(video_field, list) and video_field:
+                v0 = video_field[0]
+                if isinstance(v0, dict):
+                    url = v0.get("url") or v0.get("download_url")
+                elif isinstance(v0, str):
+                    url = v0
             if not url and isinstance(body.get("videos"), list) and body["videos"]:
                 head = body["videos"][0]
                 if isinstance(head, dict):
@@ -642,9 +675,16 @@ class VeniceVideoGenProvider(VideoGenProvider):
                 prompt=prompt,
             )
 
+        body_dict = body if isinstance(body, dict) else {}
+        err_field = body_dict.get("error")
+        err_msg = (
+            err_field.get("message")
+            if isinstance(err_field, dict)
+            else (err_field if isinstance(err_field, str) else None)
+        )
         message = (
-            (body.get("error", {}) or {}).get("message")
-            or body.get("message")
+            err_msg
+            or (body_dict.get("message") if isinstance(body_dict.get("message"), str) else None)
             or f"Venice video generation ended with status '{status}'"
         )
         return error_response(

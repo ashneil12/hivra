@@ -159,7 +159,21 @@ class _Client:
                 events.append("\n".join(current_data))
             if not events:
                 raise RuntimeError("GBrain SSE response had no data frame")
-            return json.loads(events[-1])
+            last_parsed = None
+            for ev in reversed(events):
+                if not ev or ev == "[DONE]":
+                    continue
+                try:
+                    parsed = json.loads(ev)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(parsed, dict) and ("result" in parsed or "error" in parsed):
+                    return parsed
+                if last_parsed is None:
+                    last_parsed = parsed
+            if last_parsed is not None:
+                return last_parsed
+            raise RuntimeError("GBrain SSE response had no valid JSON frame")
         return json.loads(text)
 
     @staticmethod
@@ -333,14 +347,40 @@ class GBrainProvider(MemoryProvider):
                 logger.debug("GBrain search prefetch failed: %s", exc)
                 return None
 
+        def _close_thread_session() -> None:
+            sess = getattr(client._thread_local, "session", None)
+            if sess is not None:
+                try:
+                    sess.close()
+                except Exception:
+                    pass
+                client._thread_local.session = None
+
+        def run_vol() -> Optional[str]:
+            try:
+                return fetch_volunteered()
+            finally:
+                _close_thread_session()
+
+        def run_sea() -> Optional[str]:
+            try:
+                return fetch_search()
+            finally:
+                _close_thread_session()
+
         with ThreadPoolExecutor(max_workers=2) as pool:
-            f_vol = pool.submit(fetch_volunteered)
-            f_sea = pool.submit(fetch_search)
+            f_vol = pool.submit(run_vol)
+            f_sea = pool.submit(run_sea)
             parts = [p for p in (f_vol.result(), f_sea.result()) if p]
 
         with self._lock:
             if self._prefetch_gen.get(sid) == gen:
                 self._prefetch_results[sid] = (gen, "\n\n".join(parts))
+            if len(self._prefetch_results) > 128:
+                oldest_sid = next(iter(self._prefetch_results))
+                self._prefetch_results.pop(oldest_sid, None)
+                self._prefetch_threads.pop(oldest_sid, None)
+                self._prefetch_gen.pop(oldest_sid, None)
 
     def prefetch(self, query: str, *, session_id: str = "") -> str:
         sid = self._resolve_session_id(session_id)

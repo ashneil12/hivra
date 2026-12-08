@@ -62,6 +62,9 @@ export function resolveNewBackupPath(value, { repositoryRoot, stateDirectory }) 
 }
 
 export function resolveExistingBackupPath(value) {
+  if (!["darwin", "linux"].includes(process.platform) || typeof process.getuid !== "function") {
+    fail("Encrypted self-host backups require Linux or macOS owner permissions.");
+  }
   if (!value || !path.isAbsolute(value)) fail("--input must be an absolute encrypted backup path.");
   const target = realpathSync(value);
   const metadata = lstatSync(target);
@@ -280,7 +283,9 @@ export async function decryptBackupArchive({ input, output, passphrase }) {
     await chmod(output, 0o600);
     return { format: BACKUP_FORMAT, bytes: statSync(output).size };
   } catch (error) {
-    if (error?.code === "EEXIST") throw error;
+    if (error?.code === "EEXIST") {
+      fail("The decrypted output path already exists; nothing was overwritten.");
+    }
     await rm(output, { force: true });
     fail("Backup authentication failed. The passphrase is wrong or the file was modified.");
   }

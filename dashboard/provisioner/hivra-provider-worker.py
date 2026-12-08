@@ -747,25 +747,51 @@ def run_installer(raw, deadline):
     try:
         with subprocess.Popen(["/usr/bin/python3", "-I", "-B", str(BUNDLE / "hivra-install-agent.py")],
                               env=ENV, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as child:
-            child.stdin.write(raw)
-            child.stdin.close()
+            os.set_blocking(child.stdin.fileno(), False)
+            os.set_blocking(child.stdout.fileno(), False)
+            pending = memoryview(raw)
+            sent = 0
             captured = 0
-            with selectors.DefaultSelector() as reader:
-                reader.register(child.stdout, selectors.EVENT_READ)
-                while reader.get_map():
+            with selectors.DefaultSelector() as sel:
+                sel.register(child.stdout, selectors.EVENT_READ, "stdout")
+                if len(pending) > 0:
+                    sel.register(child.stdin, selectors.EVENT_WRITE, "stdin")
+                else:
+                    child.stdin.close()
+                while sel.get_map():
                     if guest_clock()["boottimeMs"] >= deadline:
-                        # The service manager terminates the entire cgroup,
-                        # including the installer descendants, on worker exit.
                         os._exit(124)
-                    for key, _ in reader.select(0.2):
-                        chunk = os.read(key.fd, 65536)
-                        if not chunk:
-                            reader.unregister(key.fileobj)
-                        elif captured < 1024 * 1024:
-                            chunk = chunk[:1024 * 1024 - captured]
-                            os.write(log_fd, chunk)
-                            captured += len(chunk)
-            return child.wait(timeout=2)
+                    for key, _ in sel.select(0.2):
+                        if key.data == "stdin":
+                            try:
+                                written = os.write(key.fd, pending[sent:sent + 65536])
+                                sent += written
+                            except BlockingIOError:
+                                continue
+                            except (BrokenPipeError, OSError):
+                                sent = len(pending)
+                            if sent >= len(pending):
+                                sel.unregister(key.fileobj)
+                                try:
+                                    child.stdin.close()
+                                except OSError:
+                                    pass
+                        else:
+                            try:
+                                chunk = os.read(key.fd, 65536)
+                            except BlockingIOError:
+                                continue
+                            if not chunk:
+                                sel.unregister(key.fileobj)
+                            elif captured < 1024 * 1024:
+                                chunk = chunk[:1024 * 1024 - captured]
+                                os.write(log_fd, chunk)
+                                captured += len(chunk)
+            remaining_s = max(0.1, (deadline - guest_clock()["boottimeMs"]) / 1000.0)
+            try:
+                return child.wait(timeout=remaining_s)
+            except subprocess.TimeoutExpired:
+                os._exit(124)
     finally:
         os.close(log_fd)
 

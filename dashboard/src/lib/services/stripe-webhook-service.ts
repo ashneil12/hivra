@@ -1313,8 +1313,15 @@ export class StripeWebhookService {
 
     const userId = subscription.metadata.user_id;
 
-    const { data: currentSub, error: currentSubErr } = await supabaseAdmin.from("hermes_subscriptions").select("stripe_subscription_id").eq("user_id", userId).maybeSingle();
-    if (currentSubErr) throw new Error(currentSubErr.message || "failed to read hermes_subscriptions");
+    const { data: currentSub, error: currentSubError } = await supabaseAdmin
+      .from("hermes_subscriptions")
+      .select("stripe_subscription_id")
+      .eq("user_id", userId)
+      .maybeSingle();
+
+    if (currentSubError) {
+      throw new Error(currentSubError.message || "failed to read hermes_subscriptions for subscription.deleted");
+    }
 
     if (currentSub && currentSub.stripe_subscription_id !== subscription.id) {
       log.warn("ignoring outdated subscription.deleted event", {
@@ -1344,7 +1351,7 @@ export class StripeWebhookService {
       // Throw so the webhook answers 500 and Stripe redelivers the deletion.
       throw new Error(cancelError.message || "failed to cancel hermes_subscriptions for subscription.deleted");
     }
-    if (currentSub && (cancelled?.length ?? 0) === 0) {
+    if ((cancelled?.length ?? 0) === 0) {
       // The row was rebound between the read and this write. Whatever wrote it
       // owns it now: nothing is cancelled, suspended or downgraded here.
       log.warn("subscription.deleted row changed between read and write; not cancelling", {
@@ -1564,7 +1571,7 @@ export class StripeWebhookService {
         userId,
         reason,
       });
-      return;
+      throw new Error(error.message || "failed to suspend instances for billing");
     }
 
     log.info("suspended instances for billing (no deletion fuse armed)", {

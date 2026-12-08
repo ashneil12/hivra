@@ -39,5 +39,6 @@ fi
 
 install -m 0644 -o root -g root "$here/hivra-connector.service" /etc/systemd/system/hivra-connector.service
 systemctl daemon-reload
-systemctl enable --now hivra-connector.service
+systemctl enable hivra-connector.service
+systemctl restart hivra-connector.service
 echo "Hivra connector is running. Return to Hivra to finish connecting this machine."

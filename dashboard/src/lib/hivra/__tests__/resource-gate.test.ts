@@ -348,6 +348,16 @@ describe("a move launch that replaces a Hermes instance", () => {
     await expect(validateAgentResources(input)).resolves.toMatchObject({ ok: false, status: 403 });
     await expect(validateAgentResources({ ...input, excludeInstanceIds: ["old_hermes"] })).resolves.toEqual({ ok: true });
   });
+
+  it("honors explicit zero instance_limit instead of falling back to plan maxAgents", async () => {
+    slotCount = 0;
+    (resolveEffectiveSubscription as jest.Mock).mockResolvedValueOnce({
+      plan: "operator", source: "stripe", total_cpu_budget: 2, total_ram_budget: 4096, instance_limit: 0,
+    });
+    (supabaseAdmin!.from as jest.Mock).mockImplementation(() => buildTableStub([]).stub);
+    const input = { userId: "user_zero", type: "hermes", browser: false, mode: "launch" as const, cpu: 1, ram: 2 };
+    await expect(validateAgentResources(input)).resolves.toMatchObject({ ok: false, status: 403 });
+  });
 });
 
 describe("isLaunchQuotaExceededError", () => {

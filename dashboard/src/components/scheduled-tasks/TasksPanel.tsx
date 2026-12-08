@@ -177,27 +177,34 @@ export function TasksPanel({
   // always allowed for the owner (they manage the task they already have).
   const atFreeLimit = isFreePlan && visibleJobs.length >= FREE_STANDING_TASK_LIMIT;
 
+  const jobsSeqRef = useRef(0);
+  const jobsAbortRef = useRef<AbortController | null>(null);
+  const activeInstanceIdRef = useRef(instanceId);
+
   const loadJobs = useCallback(async () => {
-    loadAbortRef.current?.abort();
+    const seq = ++jobsSeqRef.current;
+    jobsAbortRef.current?.abort();
     const controller = new AbortController();
-    loadAbortRef.current = controller;
+    jobsAbortRef.current = controller;
     setLoading(true);
     setLoadError(null);
     try {
-      const res = await fetch(`/api/instances/${encodeURIComponent(instanceId)}/cron?profile=all`, { signal: controller.signal });
-      if (controller.signal.aborted) return;
+      const res = await fetch(`/api/instances/${encodeURIComponent(instanceId)}/cron?profile=all`, {
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted || activeInstanceIdRef.current !== instanceId || jobsSeqRef.current !== seq) return;
       if (!res.ok) {
         const body = await res.json().catch(() => null);
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || activeInstanceIdRef.current !== instanceId || jobsSeqRef.current !== seq) return;
         setLoadError((body && body.error) || "Could not load scheduled tasks.");
         setJobs([]);
         return;
       }
       const data = await res.json().catch(() => null);
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || activeInstanceIdRef.current !== instanceId || jobsSeqRef.current !== seq) return;
       setJobs(Array.isArray(data) ? (data as BoxJob[]) : []);
     } catch (err) {
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || activeInstanceIdRef.current !== instanceId || jobsSeqRef.current !== seq) return;
       clientLog.error("Failed to load scheduled tasks", err, {
         source: "tasks-panel",
         instanceId,
@@ -206,16 +213,26 @@ export function TasksPanel({
       setLoadError("Could not load scheduled tasks.");
       setJobs([]);
     } finally {
-      if (!controller.signal.aborted) setLoading(false);
+      if (activeInstanceIdRef.current === instanceId && jobsSeqRef.current === seq) {
+        setLoading(false);
+      }
     }
   }, [instanceId]);
 
   useEffect(() => {
+    activeInstanceIdRef.current = instanceId;
+    jobsSeqRef.current += 1;
+    jobsAbortRef.current?.abort();
+    jobsAbortRef.current = null;
+    setJobs([]);
+    setActionError(null);
     void loadJobs();
     return () => {
-      loadAbortRef.current?.abort();
+      jobsSeqRef.current += 1;
+      jobsAbortRef.current?.abort();
+      jobsAbortRef.current = null;
     };
-  }, [loadJobs]);
+  }, [loadJobs, instanceId]);
 
   const openNewTask = () => {
     if (atFreeLimit) {
@@ -247,6 +264,7 @@ export function TasksPanel({
       },
       isEdit: boolean,
     ) => {
+      if (saving) return;
       setSaving(true);
       setActionError(null);
       try {

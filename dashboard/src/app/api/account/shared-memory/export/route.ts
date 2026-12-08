@@ -32,10 +32,13 @@ export async function GET() {
     } else {
       const orgId = String(org.id);
       const sources = ["org"];
-      const { data: principals } = await supabaseAdmin
+      const { data: principals, error: principalsError } = await supabaseAdmin
         .from("hivra_principals")
         .select("id")
         .eq("org_id", orgId);
+      if (principalsError) {
+        return apiError("Failed to load shared memory principals for export", 500);
+      }
       if (Array.isArray(principals)) {
         for (const p of principals) {
           if (typeof p?.id === "string" && p.id) {

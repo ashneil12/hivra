@@ -279,5 +279,36 @@ describe('sftp', () => {
       expect(mockConn.end).not.toHaveBeenCalled();
       expect(Client).toHaveBeenCalledTimes(1);
     });
+
+    it('rejects non-regular files in sftpRead', async () => {
+      const ip = '203.0.113.79';
+      mockSftp.stat.mockImplementationOnce((_path: string, cb: (err: Error | null, stats: { size: number; isFile: () => boolean }) => void) => {
+        cb(null, { size: 0, isFile: () => false });
+      });
+      await expect(sftpRead(ip, '/proc/cpuinfo')).rejects.toThrow('Refusing to read non-regular file');
+    });
+
+    it('rejects in-flight SFTP operations when the pooled SSH connection closes', async () => {
+      const closeListeners: Array<() => void> = [];
+      const readyListeners: Array<() => void> = [];
+      mockConn.on.mockImplementation((event: string, fn: (...args: unknown[]) => void) => {
+        if (event === 'close') closeListeners.push(fn as () => void);
+        if (event === 'ready') readyListeners.push(fn as () => void);
+        return mockConn;
+      });
+      mockConn.connect.mockImplementation(function (this: unknown) {
+        setTimeout(() => {
+          const fn = readyListeners.pop();
+          fn?.();
+        }, 0);
+        return this;
+      });
+      mockSftp.readdir.mockImplementation(() => {
+        setTimeout(() => {
+          for (const fn of closeListeners.splice(0)) fn();
+        }, 0);
+      });
+      await expect(sftpList('203.0.113.80', '/root')).rejects.toThrow('SSH connection closed during SFTP operation');
+    });
   });
 });

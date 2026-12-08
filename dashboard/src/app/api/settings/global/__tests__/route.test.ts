@@ -61,6 +61,21 @@ describe("POST /api/settings/global", () => {
     expect(data.error).toBe("Invalid payload");
   });
 
+  it("should return 400 on malformed JSON and non-integer limits", async () => {
+    (auth as unknown as jest.Mock).mockResolvedValue({ userId: "user_123" });
+    const badJsonRes = await POST(
+      new Request("http://localhost:3000/api/settings/global", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{bad",
+      }),
+    );
+    expect(badJsonRes.status).toBe(400);
+
+    const floatRes = await POST(generateRequest({ sessionExpiryHours: 12.5 }));
+    expect(floatRes.status).toBe(400);
+  });
+
   it("should return 400 if userContextLimit is out of bounds", async () => {
     (auth as unknown as jest.Mock).mockResolvedValue({ userId: "user_123" });
     const req = generateRequest({ userContextLimit: 99999999 }); // Max is 10000

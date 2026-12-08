@@ -249,8 +249,15 @@ async function embed(env: Env, texts: string[]): Promise<number[][] | null> {
         body: JSON.stringify({ model, input: texts }),
       });
       if (!response.ok) return null;
-      const body = (await response.json()) as { data?: { embedding: number[] }[] };
-      return body.data && body.data.length === texts.length ? body.data.map((row) => row.embedding) : null;
+      const body = (await response.json()) as { data?: { embedding?: unknown }[] };
+      if (
+        !Array.isArray(body?.data) ||
+        body.data.length !== texts.length ||
+        !body.data.every((row) => Array.isArray(row?.embedding) && row.embedding.length > 0 && row.embedding.every((n) => typeof n === 'number' && Number.isFinite(n)))
+      ) {
+        return null;
+      }
+      return body.data.map((row) => row.embedding as number[]);
     }
   } catch {
     // Search still works on keywords alone.
@@ -559,17 +566,12 @@ export class MemoryStore extends DurableObject<Env> {
             });
 
           cleaned.forEach((item, index) => {
-            let sameId = existingByDigest.get(digests[index]);
-            if (!sameId) {
-              const [concurrent] = this.run<{ id: string }>(
-                'SELECT id FROM memories WHERE digest = ? AND valid_to IS NULL LIMIT 1',
-                digests[index],
-              );
-              if (concurrent) {
-                sameId = concurrent.id;
-                existingByDigest.set(digests[index], sameId);
-              }
-            }
+            // Re-verify inside transactionSync so a concurrent forget/retire during await embed() cannot lose the memory.
+            const [liveExisting] = this.run<{ id: string }>(
+              'SELECT id FROM memories WHERE digest = ? AND valid_to IS NULL LIMIT 1',
+              digests[index],
+            );
+            const sameId = liveExisting?.id;
             if (sameId) {
               const replaced = retireNamed(item.replaces, item.project, sameId);
               saved.push(replaced.length ? { id: sameId, duplicate: true, replaced } : { id: sameId, duplicate: true });
@@ -1214,6 +1216,7 @@ async function mcp(request: Request, store: DurableObjectStub<MemoryStore>, call
     return json({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }, 400);
   }
   if (Array.isArray(message)) return json({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Batches are not supported' } }, 400);
+  if (!message || typeof message !== 'object') return json({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } }, 400);
   const reply = (result: unknown) => json({ jsonrpc: '2.0', id: message.id, result });
   // Notifications carry no id and get no body back.
   if (message.id === undefined || message.id === null) return new Response(null, { status: 202 });
@@ -1277,7 +1280,18 @@ export default {
         const text = request.method === 'GET' ? '' : await request.text();
         const account = await verifyAdmin(request, env, path, text);
         const store = env.MEMORY.get(env.MEMORY.idFromName(account));
-        const body = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+        let parsedAdmin: unknown = {};
+        if (text) {
+          try {
+            parsedAdmin = JSON.parse(text);
+          } catch {
+            return json({ ok: false, code: 'bad_request', message: 'Invalid JSON body.' }, 400);
+          }
+          if (!parsedAdmin || typeof parsedAdmin !== 'object' || Array.isArray(parsedAdmin)) {
+            return json({ ok: false, code: 'bad_request', message: 'Request body must be a JSON object.' }, 400);
+          }
+        }
+        const body = parsedAdmin as Record<string, unknown>;
         if (path === '/admin/keys' && request.method === 'POST') {
           const scope: Scope = body.scope === 'ro' ? 'ro' : 'rw';
           const keyId = crypto.randomUUID().replace(/-/g, '').slice(0, 16);
@@ -1306,14 +1320,18 @@ export default {
       const caller: Caller = { keyId: key.keyId, scope: key.scope };
 
       if (path === '/mcp') return mcp(request, store, caller);
-      let body: Record<string, unknown> = {};
+      let parsedBody: unknown = {};
       if (request.method === 'POST' || request.method === 'PUT') {
-        const parsed = await request.json();
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-          throw new Refusal(400, 'bad_request', 'Expected a JSON object.');
+        try {
+          parsedBody = await request.json();
+        } catch {
+          return json({ ok: false, code: 'bad_request', message: 'Invalid JSON body.' }, 400);
         }
-        body = parsed as Record<string, unknown>;
+        if (!parsedBody || typeof parsedBody !== 'object' || Array.isArray(parsedBody)) {
+          return json({ ok: false, code: 'bad_request', message: 'Request body must be a JSON object.' }, 400);
+        }
       }
+      const body = parsedBody as Record<string, unknown>;
       if (path === '/v1/remember' && request.method === 'POST') {
         const items = Array.isArray(body.items) ? (body.items as RememberInput[]) : [body as unknown as RememberInput];
         return respond(await store.remember(caller, items));

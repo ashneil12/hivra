@@ -43,21 +43,35 @@ export function HivraImportPanel({
   const [busy, setBusy] = useState(false);
   const [pushError, setPushError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
-  const refreshInFlightRef = useRef(false);
+  const refreshSeqRef = useRef(0);
+  const aliveRef = useRef(true);
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+      refreshSeqRef.current += 1;
+    };
+  }, []);
 
   const refresh = useCallback(async () => {
-    if (refreshInFlightRef.current) return;
-    refreshInFlightRef.current = true;
+    const seq = ++refreshSeqRef.current;
     try {
       const next = await boxImportStatus(boxUrl, token);
+      if (!aliveRef.current || refreshSeqRef.current !== seq) return;
       setProbe(next ? "ready" : "missing");
       if (next) setStatus(next);
-    } finally {
-      refreshInFlightRef.current = false;
+    } catch {
+      if (!aliveRef.current || refreshSeqRef.current !== seq) return;
+      setProbe("missing");
     }
   }, [boxUrl, token]);
 
-  useEffect(() => { if (visible) void refresh(); }, [visible, refresh]);
+  useEffect(() => {
+    refreshSeqRef.current += 1;
+    setStatus(null);
+    setProbe("pending");
+    if (visible) void refresh();
+  }, [visible, refresh]);
 
   useEffect(() => {
     if (!visible || !status || !BUSY_STATES.has(status.state)) return;
@@ -90,17 +104,22 @@ export function HivraImportPanel({
   }, [boxUrl, token, agentType]);
 
   const pushFile = useCallback(async (file: File) => {
+    if (busy) return;
     setBusy(true);
     setPushError(null);
     try {
       const result = await boxImportPush(boxUrl, file, token);
+      if (!aliveRef.current) return;
       if (!result.ok) { setPushError(result.error || "Upload failed"); return; }
       await refresh();
+    } catch (err) {
+      if (!aliveRef.current) return;
+      setPushError(err instanceof Error && err.message ? err.message : "Upload failed");
     } finally {
-      setBusy(false);
+      if (aliveRef.current) setBusy(false);
       if (fileRef.current) fileRef.current.value = "";
     }
-  }, [boxUrl, token, refresh]);
+  }, [boxUrl, busy, token, refresh]);
 
   const running = status != null && BUSY_STATES.has(status.state);
   const usable = capAvailable(cap) && probe === "ready";

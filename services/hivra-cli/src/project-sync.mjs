@@ -162,7 +162,7 @@ export function getProjectSyncStatus({ slug = null, execImpl = execFileSync } = 
         alpha: s.alpha?.path || null,
         beta: s.beta?.path || null,
       }))
-      .filter((s) => !filterBase || s.name === filterBase || (typeof s.name === "string" && s.name.startsWith(`${filterBase}-`)));
+      .filter((s) => !filterBase || s.name === filterBase || (typeof s.name === "string" && (s.name.startsWith(`${filterBase}-`) && /^\d+$/.test(s.name.slice(filterBase.length + 1)))));
     return { ok: true, mutagenInstalled: true, sessions: list };
   } catch (err) {
     return {

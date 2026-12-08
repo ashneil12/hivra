@@ -167,9 +167,11 @@ export function NousPortalOAuthModal({
   const pollSession = useCallback(
     (sessionId: string, intervalSeconds: number) => {
       clearPolling();
+      const attempt = startAttemptRef.current;
       const pollStartedAt = Date.now();
+      let transientPollFailures = 0;
       pollRef.current = setInterval(pollWhenVisible(async () => {
-        if (pollRequestInFlightRef.current || finalizingRef.current) {
+        if (startAttemptRef.current !== attempt || pollRequestInFlightRef.current || finalizingRef.current) {
           return;
         }
 
@@ -193,19 +195,26 @@ export function NousPortalOAuthModal({
         }
 
         pollRequestInFlightRef.current = true;
-
-        const attempt = startAttemptRef.current;
         try {
           const response = await fetch(
             `/api/instances/${instanceId}/oauth/providers/nous/poll/${encodeURIComponent(sessionId)}`
           );
-          const payload = await response.json().catch(() => null);
+          const payload = (await response.json().catch(() => null)) as {
+            success?: boolean;
+            error?: string;
+            data?: { status?: string; error_message?: string | null };
+          } | null;
           if (startAttemptRef.current !== attempt) return;
           if (!response.ok || !payload?.success) {
+            if (response.status >= 500 && transientPollFailures < 3) {
+              transientPollFailures += 1;
+              return;
+            }
             throw new Error(payload?.error || "Failed to poll Nous Portal login");
           }
+          transientPollFailures = 0;
 
-          const data = payload.data as { status?: string; error_message?: string | null };
+          const data = payload.data;
           if (data?.status === "approved") {
             finalizingRef.current = true;
             clearPolling();
@@ -214,12 +223,18 @@ export function NousPortalOAuthModal({
               readProviderCatalog: async () => {
                 const providerResponse = await fetch(`/api/instances/${instanceId}/oauth/providers`);
                 const providerPayload = await providerResponse.json().catch(() => null);
-                return { ok: providerResponse.ok, payload: providerPayload };
+                return {
+                  ok: providerResponse.ok,
+                  payload: providerPayload,
+                };
               },
               readSavedSessionStatus: async () => {
                 const statusResponse = await fetch(`/api/instances/${instanceId}/oauth/providers/nous/status`);
                 const statusPayload = await statusResponse.json().catch(() => null);
-                return { ok: statusResponse.ok, payload: statusPayload };
+                return {
+                  ok: statusResponse.ok,
+                  payload: statusPayload,
+                };
               },
             });
             if (startAttemptRef.current !== attempt) return;
@@ -236,6 +251,7 @@ export function NousPortalOAuthModal({
             clearSuccessTimer();
             successTimerRef.current = window.setTimeout(() => {
               successTimerRef.current = null;
+              if (startAttemptRef.current !== attempt) return;
               if (onSuccess) onSuccess();
               onClose();
             }, 2500);
@@ -256,6 +272,7 @@ export function NousPortalOAuthModal({
             });
           }
         } catch (error) {
+          if (startAttemptRef.current !== attempt) return;
           const wasFinalizing = finalizingRef.current;
           clearPolling();
           clearExpiry();

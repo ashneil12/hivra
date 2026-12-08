@@ -24,9 +24,15 @@ let avatarsBucketEnsured: Promise<void> | null = null;
 function ensureAvatarsBucket(): Promise<void> {
   if (!avatarsBucketEnsured) {
     avatarsBucketEnsured = (async () => {
-      const { data: buckets } = await supabaseAdmin!.storage.listBuckets();
+      const { data: buckets, error: listError } = await supabaseAdmin!.storage.listBuckets();
+      if (listError) {
+        throw listError;
+      }
       if (!buckets?.some(b => b.name === 'avatars')) {
-        await supabaseAdmin!.storage.createBucket('avatars', { public: true });
+        const { error: createError } = await supabaseAdmin!.storage.createBucket('avatars', { public: true });
+        if (createError && !/already exists/i.test(createError.message || '')) {
+          throw createError;
+        }
       }
     })();
     avatarsBucketEnsured.catch(() => {
@@ -59,7 +65,12 @@ export async function POST(req: Request) {
       );
     }
 
-    const formData = await req.formData();
+    let formData: FormData;
+    try {
+      formData = await req.formData();
+    } catch {
+      return NextResponse.json({ success: false, error: 'Invalid multipart form data' }, { status: 400 });
+    }
     const file = formData.get('file');
 
     // A form field can be a string instead of a File (e.g. a forged or

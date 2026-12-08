@@ -17,6 +17,9 @@
 // or the unspecified address (`http://[::]/`), which Node's URL parser leaves
 // as distinct hostnames that literal-string matching would miss.
 
+import { lookup as dnsLookup } from "node:dns/promises";
+import { isIP } from "node:net";
+
 const BLOCKED_HOSTS = new Set<string>([
   "warden",
   "dashboard-sidecar",
@@ -34,14 +37,14 @@ const BLOCKED_HOSTS = new Set<string>([
 ]);
 
 function stripBrackets(host: string): string {
-  return host.replace(/^\[/, "").replace(/\]$/, "");
+  let out = host.replace(/^\[/, "").replace(/\]$/, "");
+  const zoneIdx = out.indexOf("%");
+  if (zoneIdx !== -1) out = out.slice(0, zoneIdx);
+  while (out.endsWith(".")) out = out.slice(0, -1);
+  return out;
 }
 
-// If `host` is an IPv4-mapped IPv6 address (`::ffff:a.b.c.d` or its canonical
-// hex `::ffff:7f00:1` form), return the embedded dotted IPv4; otherwise null.
-function embeddedMappedIpv4(host: string): string | null {
-  if (!host.startsWith("::ffff:")) return null;
-  const tail = host.slice("::ffff:".length);
+function hexPairToIpv4(tail: string): string | null {
   if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(tail)) return tail;
   const hex = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(tail);
   if (!hex) return null;
@@ -51,19 +54,43 @@ function embeddedMappedIpv4(host: string): string | null {
   return [(high >> 8) & 0xff, high & 0xff, (low >> 8) & 0xff, low & 0xff].join(".");
 }
 
-function isLoopbackOrUnspecified(host: string): boolean {
-  if (host === "localhost" || host.endsWith(".localhost")) return true;
-  if (host === "127.0.0.1" || host.startsWith("127.")) return true;
-  if (host === "::1" || host === "0:0:0:0:0:0:0:1") return true;
-  if (host === "0.0.0.0" || host === "::" || host === "0:0:0:0:0:0:0:0") return true;
+// Extract embedded IPv4 from IPv4-mapped (::ffff:), IPv4-translated (::ffff:0:),
+// or deprecated IPv4-compatible (::a.b.c.d) IPv6 addresses.
+function embeddedMappedIpv4(host: string): string | null {
+  for (const prefix of ["::ffff:0:", "::ffff:", "0:0:0:0:0:ffff:"]) {
+    if (host.startsWith(prefix)) {
+      const ip = hexPairToIpv4(host.slice(prefix.length));
+      if (ip) return ip;
+    }
+  }
+  if (host.startsWith("::") && host.includes(".")) {
+    const ip = hexPairToIpv4(host.slice(2));
+    if (ip) return ip;
+  }
+  return null;
+}
+
+function isIpv6LoopbackOrUnspecified(host: string): boolean {
+  if (!host.includes(":")) return false;
+  if (host === "::" || host === "::1") return true;
+  if (/^(?:0+:){7}0+$/.test(host)) return true;
+  if (/^(?:0+:){7}0*1$/.test(host)) return true;
   return false;
 }
 
-// 169.254.0.0/16, fe80::/10 (IPv6 link-local), and fd00:ec2::254 (AWS IPv6 IMDS).
-function isLinkLocal(host: string): boolean {
+function isLoopbackOrUnspecified(host: string): boolean {
+  if (host === "localhost" || host.endsWith(".localhost")) return true;
+  if (host === "127.0.0.1" || host.startsWith("127.")) return true;
+  if (host === "0.0.0.0" || /^0\./.test(host)) return true;
+  if (isIpv6LoopbackOrUnspecified(host)) return true;
+  return false;
+}
+
+// 169.254.0.0/16, IPv6 fe80::/10 link-local, and AWS IMDSv2 IPv6 fd00:ec2::254.
+function isLinkLocalOrMetadata(host: string): boolean {
   if (/^169\.254\./.test(host)) return true;
-  if (/^fe[89ab][0-9a-f]:/i.test(host)) return true;
-  if (host === "fd00:ec2::254") return true;
+  if (/^fe[89ab][0-9a-f]?:/i.test(host)) return true;
+  if (host === "fd00:ec2::254" || host === "fd00:0ec2::254") return true;
   return false;
 }
 
@@ -71,11 +98,9 @@ export function isBlockedNavigationHost(hostname: string): boolean {
   let lower = stripBrackets(hostname.toLowerCase().trim());
   while (lower.endsWith(".")) lower = lower.slice(0, -1);
   if (!lower) return true;
-  // Resolve IPv4-mapped IPv6 so the v4 loopback/link-local rules apply to
-  // `::ffff:127.0.0.1`, `::ffff:169.254.169.254`, etc.
   const candidate = embeddedMappedIpv4(lower) ?? lower;
   if (isLoopbackOrUnspecified(candidate)) return true;
-  if (isLinkLocal(candidate)) return true;
+  if (isLinkLocalOrMetadata(candidate)) return true;
   if (BLOCKED_HOSTS.has(candidate)) return true;
   if (BLOCKED_HOSTS.has(lower)) return true;
   return false;
@@ -224,7 +249,6 @@ export function installPageNavigationWatchdog(page: WatchedPage): void {
     if (urlHostBlocked(frame.url())) park();
   });
   page.on("response", (response) => {
-    if (response.request().resourceType() !== "document") return;
     void response
       .serverAddr()
       .then((addr) => {
@@ -255,9 +279,31 @@ export interface GuardedContext {
 // pointed at loopback, the metadata address or a sibling service. Playwright
 // does not call route handlers for HTTP redirect hops, which is why
 // gotoWithNavigationGuard keeps its redirect-chain check as well.
+async function urlResolvesToBlockedHost(rawUrl: string): Promise<boolean> {
+  if (urlHostBlocked(rawUrl)) return true;
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return false;
+  }
+  if (!NETWORK_PROTOCOLS.has(parsed.protocol)) return false;
+  const host = stripBrackets(parsed.hostname.toLowerCase().trim());
+  if (!host || isIP(host) !== 0) return false;
+  try {
+    const records = await dnsLookup(host, { all: true });
+    for (const rec of records) {
+      if (isBlockedNavigationHost(rec.address)) return true;
+    }
+  } catch {
+    // Non-existent / offline domains will fail in Chromium or be caught by serverAddr watchdog.
+  }
+  return false;
+}
+
 export async function installNavigationRouteGuard(ctx: GuardedContext): Promise<void> {
   await ctx.route("**/*", async (route) => {
-    if (urlHostBlocked(route.request().url())) {
+    if (await urlResolvesToBlockedHost(route.request().url())) {
       await route.abort("blockedbyclient");
       return;
     }
@@ -266,7 +312,7 @@ export async function installNavigationRouteGuard(ctx: GuardedContext): Promise<
   // WebSockets skip context.route and the same-origin rules, so a page could
   // otherwise talk to a WebSocket server on loopback or a sibling container.
   await ctx.routeWebSocket(/.*/, async (ws) => {
-    if (urlHostBlocked(ws.url())) {
+    if (await urlResolvesToBlockedHost(ws.url())) {
       await ws.close({ code: 1008, reason: "blocked destination" });
       return;
     }

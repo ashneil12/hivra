@@ -421,4 +421,17 @@ describe("Fleet OS service", () => {
     expect(parsedCloudPatch.computerId).toBe(compUuid);
     expect(parsedCloudPatch.targetPort).toBe(4000);
   });
+
+  it("rejects leading-dash ignorePatterns in FleetProjectCreateSchema", async () => {
+    const { FleetProjectCreateSchema } = await import("@/lib/infrastructure/fleet-os");
+    expect(
+      FleetProjectCreateSchema.safeParse({
+        name: "Demo",
+        slug: "demo-app",
+        alphaHostId: "00000000-0000-4000-8000-000000000001",
+        alphaPath: "/srv/demo",
+        ignorePatterns: ["--ignore-vcs"],
+      }).success,
+    ).toBe(false);
+  });
 });

@@ -124,6 +124,8 @@ async function signedFetch(config: ExportBucketConfig, input: {
   const url = `https://${host(config)}${path}${query ? `?${query}` : ""}`;
   return (input.fetchImpl ?? fetch)(url, {
     method: input.method,
+    redirect: "error",
+    signal: AbortSignal.timeout(30_000),
     headers: {
       "x-amz-content-sha256": payloadHash,
       "x-amz-date": stamp,
@@ -132,7 +134,6 @@ async function signedFetch(config: ExportBucketConfig, input: {
     },
     body: body || undefined,
     cache: "no-store",
-    signal: AbortSignal.timeout(15_000),
   });
 }
 
@@ -163,5 +164,6 @@ export async function completeMultipartUpload(config: ExportBucketConfig, key: s
 
 export async function abortMultipartUpload(config: ExportBucketConfig, key: string, uploadId: string, fetchImpl?: typeof fetch): Promise<void> {
   const response = await signedFetch(config, { method: "DELETE", key, query: { uploadId }, fetchImpl });
+  await response.body?.cancel().catch(() => undefined);
   if (!response.ok && response.status !== 404) throw new Error(`Export bucket did not abort the upload (${response.status})`);
 }

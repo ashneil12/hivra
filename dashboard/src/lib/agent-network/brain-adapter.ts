@@ -140,6 +140,7 @@ export interface BrainAdapterGetEpisodeViewInput {
 export interface BrainAdapterZoomEpisodeInput {
   orgId: string;
   nodeId: string;
+  principalId?: string;
 }
 
 export interface BrainAdapterProposeLessonInput {
@@ -388,6 +389,7 @@ export function createHivraPostgresBrainAdapter(db: SupabaseClient): BrainBacken
       return zoomBrainEpisode(db, {
         orgId: input.orgId,
         nodeId: input.nodeId,
+        principalId: input.principalId,
       });
     },
 
@@ -883,6 +885,7 @@ export function createGbrainHttpBrainAdapter(config: GbrainHttpAdapterConfig): B
             return zoomBrainEpisode(config.overlayDb!, {
               orgId: input.orgId,
               nodeId: input.nodeId,
+              principalId: input.principalId,
             });
           },
           async getPendingLocalCliSummaries(input) {

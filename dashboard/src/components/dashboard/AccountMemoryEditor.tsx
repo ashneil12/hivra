@@ -14,12 +14,16 @@ type Status = "idle" | "loading" | "saving" | "saved" | "error";
 export function AccountMemoryEditor() {
   const [content, setContent] = useState("");
   const [savedContent, setSavedContent] = useState("");
+  const [loaded, setLoaded] = useState(false);
+  const [loadNonce, setLoadNonce] = useState(0);
   const [status, setStatus] = useState<Status>("loading");
   const [error, setError] = useState<string | null>(null);
   const latestContentRef = useRef("");
 
   useEffect(() => {
     let cancelled = false;
+    setStatus("loading");
+    setError(null);
     (async () => {
       try {
         const res = await fetch("/api/account/memory", { cache: "no-store" });
@@ -30,10 +34,11 @@ export function AccountMemoryEditor() {
           setStatus("error");
           return;
         }
-        const loaded = typeof data.data?.content === "string" ? data.data.content : "";
-        latestContentRef.current = loaded;
-        setContent(loaded);
-        setSavedContent(loaded);
+        const loadedContent = typeof data.data?.content === "string" ? data.data.content : "";
+        latestContentRef.current = loadedContent;
+        setContent(loadedContent);
+        setSavedContent(loadedContent);
+        setLoaded(true);
         setStatus("idle");
       } catch {
         if (cancelled) return;
@@ -44,9 +49,10 @@ export function AccountMemoryEditor() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [loadNonce]);
 
   const save = useCallback(async () => {
+    if (!loaded) return;
     const submitted = latestContentRef.current;
     setStatus("saving");
     setError(null);
@@ -75,12 +81,12 @@ export function AccountMemoryEditor() {
       setError("Save failed. Try again.");
       setStatus("error");
     }
-  }, []);
+  }, [loaded]);
 
   const loading = status === "loading";
   const saving = status === "saving";
-  const dirty = !loading && content !== savedContent;
-  const saveDisabled = loading || saving || (!dirty && status !== "error");
+  const dirty = loaded && !loading && content !== savedContent;
+  const saveDisabled = !loaded || loading || saving || (!dirty && status !== "error");
   const remaining = MAX_LEN - content.length;
 
   return (
@@ -96,7 +102,7 @@ export function AccountMemoryEditor() {
         id="account-memory"
         value={content}
         maxLength={MAX_LEN}
-        disabled={loading}
+        disabled={loading || !loaded}
         onChange={(e) => {
           latestContentRef.current = e.target.value;
           setContent(e.target.value);
@@ -126,7 +132,7 @@ export function AccountMemoryEditor() {
           background: "var(--bg-surface)",
           color: "var(--ink-black)",
           borderRadius: 0,
-          opacity: loading ? 0.6 : 1,
+          opacity: loading || !loaded ? 0.6 : 1,
         }}
       />
 
@@ -144,7 +150,25 @@ export function AccountMemoryEditor() {
             <span role="status" style={{ color: "var(--hg-ok)" }}>Saved — new agents will start with this.</span>
           )}
           {status === "error" && error && (
-            <span role="alert" style={{ color: "var(--red, var(--hg-bad))" }}>{error}</span>
+            <>
+              <span role="alert" style={{ color: "var(--red, var(--hg-bad))" }}>{error}</span>
+              {!loaded && (
+                <button
+                  type="button"
+                  onClick={() => setLoadNonce((n) => n + 1)}
+                  style={{
+                    background: "none",
+                    border: "1px solid var(--etched-border)",
+                    padding: "4px 10px",
+                    fontSize: 11,
+                    cursor: "pointer",
+                    color: "var(--ink-black)",
+                  }}
+                >
+                  Retry load
+                </button>
+              )}
+            </>
           )}
           {dirty && status !== "error" && (
             <span role="status" style={{ color: "var(--ink-black)", fontWeight: 500 }}>Unsaved changes</span>

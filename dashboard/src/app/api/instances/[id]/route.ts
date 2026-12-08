@@ -1574,7 +1574,12 @@ export async function PATCH(
     const { instance, err } = await getInstanceOrError(id, userId);
     if (err) return err;
 
-    const requestBody = await req.json();
+    let requestBody: unknown;
+    try {
+      requestBody = await req.json();
+    } catch {
+      return apiError("Invalid JSON request body", 400);
+    }
     const parsed = UpdateInstanceSettingsSchema.safeParse(requestBody);
     if (!parsed.success) return apiError(parsed.error.issues[0].message, 400);
 
@@ -2881,7 +2886,16 @@ export async function POST(
     const { instance, err } = await getInstanceOrError(id, userId);
     if (err) return err;
 
-    const body = await req.json();
+    let rawBody: unknown;
+    try {
+      rawBody = await req.json();
+    } catch {
+      return apiError("Invalid JSON request body", 400);
+    }
+    if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+      return apiError("Invalid request body", 400);
+    }
+    const body = rawBody as Record<string, unknown>;
     const action = body.action as string;
     actionForOps = action;
     const safeSshActionFailure = {

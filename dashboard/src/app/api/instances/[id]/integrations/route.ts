@@ -482,8 +482,17 @@ export async function POST(
     if (!/^[a-zA-Z0-9-]+$/.test(instanceId)) {
       return apiError('Invalid instance ID format', 400);
     }
-    const body = await request.json().catch(() => null);
-    if (!body || typeof body !== "object" || Array.isArray(body)) return apiError("Invalid JSON body.", 400);
+
+    let rawBody: unknown;
+    try {
+      rawBody = await request.json();
+    } catch {
+      return apiError('Invalid JSON request body', 400);
+    }
+    if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
+      return apiError('Invalid request body', 400);
+    }
+    const body = rawBody as Record<string, any>;
     const { platform, credentials, profile, disconnect, action } = body;
 
     if (!platform || (!credentials && !disconnect)) {
@@ -920,11 +929,11 @@ docker exec agent-${instanceId} sh -c '
   touch $ENV_FILE
   
   if [ -n "${prefixToRemove}" ]; then
-    grep -v "^${prefixToRemove}" $ENV_FILE > $ENV_FILE.tmp
+    { grep -v "^${prefixToRemove}" $ENV_FILE || true; } > $ENV_FILE.tmp
   else
     cp $ENV_FILE $ENV_FILE.tmp
   fi
-  ${keysToRemove && keysToRemove.length > 0 ? keysToRemove.map((key) => `grep -v "^${key}=" $ENV_FILE.tmp > $ENV_FILE.tmp2 && mv $ENV_FILE.tmp2 $ENV_FILE.tmp`).join('; ') + ';' : ''}
+  ${keysToRemove && keysToRemove.length > 0 ? keysToRemove.map((key) => `{ grep -v "^${key}=" $ENV_FILE.tmp || true; } > $ENV_FILE.tmp2 && mv $ENV_FILE.tmp2 $ENV_FILE.tmp`).join('; ') + ';' : ''}
   
   # Append new keys safely
   ${b64Updates.map((b64) => `echo "${b64}" | base64 -d >> $ENV_FILE.tmp; echo "" >> $ENV_FILE.tmp`).join('; ')}
@@ -967,11 +976,11 @@ ENV_FILE="/opt/hermes/instances/${instanceId}/.env"
 touch $ENV_FILE
 
 if [ -n "${prefixToRemove}" ]; then
-  grep -v "^${prefixToRemove}" $ENV_FILE > $ENV_FILE.tmp
+  { grep -v "^${prefixToRemove}" $ENV_FILE || true; } > $ENV_FILE.tmp
 else
   cp $ENV_FILE $ENV_FILE.tmp
 fi
-${keysToRemove && keysToRemove.length > 0 ? keysToRemove.map((key) => `grep -v "^${key}=" $ENV_FILE.tmp > $ENV_FILE.tmp2 && mv $ENV_FILE.tmp2 $ENV_FILE.tmp`).join('\n') + '\n' : ''}
+${keysToRemove && keysToRemove.length > 0 ? keysToRemove.map((key) => `{ grep -v "^${key}=" $ENV_FILE.tmp || true; } > $ENV_FILE.tmp2 && mv $ENV_FILE.tmp2 $ENV_FILE.tmp`).join('\n') + '\n' : ''}
 
 # Append new keys safely via base64 decoding
 ${b64Updates.map((b64) => `echo "${b64}" | base64 -d >> $ENV_FILE.tmp; echo "" >> $ENV_FILE.tmp`).join('\n')}

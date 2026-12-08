@@ -80,7 +80,10 @@ notify_provision_callback() {
   [[ "${HIVRA_CALLBACK_URL}" == https://* ]] || return 0
   (
     exec 8>&- 9>&- 2>/dev/null || true
-    curl -fsS --max-time 3 -X POST "${HIVRA_CALLBACK_URL}"       -H "X-Hivra-Callback-Token: ${HIVRA_CALLBACK_TOKEN}"       -H "Content-Type: application/json"       -d "{\"agentId\":\"${HIVRA_CALLBACK_AGENT_ID}\",\"operationId\":\"${OPERATION_ID}\",\"stage\":\"${stage}\"}"       >/dev/null 2>&1 || true
+    payload="$(python3 -I -c 'import json,sys; print(json.dumps({"agentId":sys.argv[1],"operationId":sys.argv[2],"stage":sys.argv[3]}))' "${HIVRA_CALLBACK_AGENT_ID}" "${OPERATION_ID}" "${stage}" 2>/dev/null || true)"
+    [ -n "$payload" ] || exit 0
+    printf 'header = "X-Hivra-Callback-Token: %s"\n' "${HIVRA_CALLBACK_TOKEN}" \
+      | curl -fsS --max-time 3 -X POST "${HIVRA_CALLBACK_URL}" -K - -H "Content-Type: application/json" --data-raw "$payload" >/dev/null 2>&1 || true
   ) &
 }
 launch_stage() {
@@ -897,11 +900,15 @@ command -v cloudflared >/dev/null 2>&1 || { echo "cloudflared is missing" >&2; e
 pkill -f "cloudflared tunnel" 2>/dev/null || true
 tmux kill-session -t cf 2>/dev/null || true
 # http2 is mandatory: default QUIC/UDP does not survive the isolated NAT.
-tmux new-session -d -s cf "cloudflared tunnel --url http://localhost:${HIVRA_CHAT_PORT} --no-autoupdate --protocol http2 2>&1 | tee /tmp/cf.log"
+install -d -m 0700 "$HOME/.cache/hivra"
+rm -f "$HOME/.cache/hivra/cf.log"
+touch "$HOME/.cache/hivra/cf.log"
+chmod 0600 "$HOME/.cache/hivra/cf.log"
+tmux new-session -d -s cf "cloudflared tunnel --url http://localhost:${HIVRA_CHAT_PORT} --no-autoupdate --protocol http2 2>&1 | tee \"$HOME/.cache/hivra/cf.log\""
 TUN
   for quick_try in $(seq 1 120); do
-    TUNNEL="$("${GSSH[@]}" "ubuntu@${IP}" 'grep -oE "https://[a-z0-9-]+\.trycloudflare\.com" /tmp/cf.log 2>/dev/null | head -1' 2>/dev/null || true)"
-    REG="$("${GSSH[@]}" "ubuntu@${IP}" 'grep -cE "Registered tunnel connection" /tmp/cf.log 2>/dev/null || echo 0' 2>/dev/null || echo 0)"
+    TUNNEL="$("${GSSH[@]}" "ubuntu@${IP}" 'grep -oE "https://[a-z0-9-]+\.trycloudflare\.com" "$HOME/.cache/hivra/cf.log" 2>/dev/null | head -1' 2>/dev/null || true)"
+    REG="$("${GSSH[@]}" "ubuntu@${IP}" 'grep -cE "Registered tunnel connection" "$HOME/.cache/hivra/cf.log" 2>/dev/null || echo 0' 2>/dev/null || echo 0)"
     if [ -n "$TUNNEL" ] && [ "$REG" -ge 1 ] && curl -fsS -m 8 "${TUNNEL%/}/healthz" >/dev/null 2>&1; then break; fi
     TUNNEL=""
     if [ "$quick_try" -le 20 ]; then sleep 1; else sleep 2; fi

@@ -46,6 +46,7 @@ export function HivraGit({ boxUrl, token, dir = "." }: { boxUrl: string; token?:
   const entryRefs = useRef(new Map<string, HTMLButtonElement>());
   // Where focus goes after the next commit; the target may only exist then.
   const focusNextRef = useRef<(() => HTMLElement | null | undefined) | null>(null);
+  const diffSeqRef = useRef(0);
 
   useLayoutEffect(() => {
     const pick = focusNextRef.current;
@@ -74,21 +75,37 @@ export function HivraGit({ boxUrl, token, dir = "." }: { boxUrl: string; token?:
   }, [refresh]);
 
   const openDiff = useCallback(async (p: string) => {
+    const seq = ++diffSeqRef.current;
     // Narrow panes hide the change list behind the diff (the module's
     // container query), taking the focused row with it.
     focusNextRef.current = () => {
       const changes = changesRef.current;
       return changes && window.getComputedStyle(changes).display === "none" ? backRef.current : null;
     };
+    setErr(null);
     setDiffFor(p);
     setDiff(null);
-    const r = await gitDiff(boxUrl, st?.root || dir, p, token);
-    if (r.error) { setErr(r.error); return; }
-    setDiff({ text: r.diff, untracked: r.untracked });
+    try {
+      const r = await gitDiff(boxUrl, st?.root || dir, p, token);
+      if (diffSeqRef.current !== seq) return;
+      if (r.error) {
+        setDiffFor(null);
+        setDiff(null);
+        setErr(r.error);
+        return;
+      }
+      setDiff({ text: r.diff, untracked: r.untracked });
+    } catch (error) {
+      if (diffSeqRef.current !== seq) return;
+      setDiffFor(null);
+      setDiff(null);
+      setErr(error instanceof Error && error.message ? error.message : "Failed to load diff");
+    }
   }, [boxUrl, dir, st?.root, token]);
 
   // Back (or Close) returns focus to the row that opened the diff.
   const closeDiff = useCallback(() => {
+    diffSeqRef.current += 1;
     const opened = diffFor;
     focusNextRef.current = () => {
       const active = document.activeElement;

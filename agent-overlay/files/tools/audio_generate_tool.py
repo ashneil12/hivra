@@ -77,8 +77,10 @@ def _save_binary_audio(data: bytes, *, prefix: str, ext: str = "mp3") -> Path:
     import datetime
 
     ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+    safe_prefix = "".join(c if c.isalnum() or c in "-_" else "_" for c in str(prefix))[:80] or "audio"
+    safe_ext = "".join(c for c in str(ext) if c.isalnum())[:10] or "mp3"
     short = uuid.uuid4().hex[:8]
-    path = _audio_cache_dir() / f"{prefix}_{ts}_{short}.{ext}"
+    path = _audio_cache_dir() / f"{safe_prefix}_{ts}_{short}.{safe_ext}"
     path.write_bytes(data)
     return path
 
@@ -139,6 +141,8 @@ async def _queue_and_poll(
         )
         submit.raise_for_status()
         submit_body = submit.json()
+        if not isinstance(submit_body, dict):
+            raise RuntimeError("Venice audio queue response was not a JSON object")
         queue_id = submit_body.get("queue_id") or submit_body.get("id")
         if not queue_id:
             raise RuntimeError("Venice audio queue response did not include queue_id")
@@ -165,7 +169,8 @@ async def _queue_and_poll(
                 return queue_id, poll.content, ext
             # Otherwise expect a JSON status envelope (still processing / error).
             try:
-                body = poll.json()
+                raw_body = poll.json()
+                body = raw_body if isinstance(raw_body, dict) else {}
             except Exception:
                 body = {}
             last_status = str(body.get("status") or "").upper()

@@ -69,12 +69,15 @@ function cloudflareConfig(): CloudflareDnsConfig | null {
 /** Next free VMID in the lane range + its derived private IP. */
 async function allocateVmid(excluded?: ReadonlySet<number>): Promise<{ vmid: number; ip: string }> {
   if (!supabaseAdmin) throw new Error("Database not configured");
-  const { data } = await supabaseAdmin
+  const { data, error } = await supabaseAdmin
     .from("hermes_instances")
     .select("proxmox_vmid")
     .eq("product_surface", "workspace_cloud")
     .eq("proxmox_node", LANE_HOST_SLUG)
     .neq("status", "deleted");
+  if (error) {
+    throw new Error(`Failed to query used Workspace Cloud VMIDs: ${error.message}`);
+  }
   const used = new Set(
     (data ?? [])
       .map((r) => (r as { proxmox_vmid?: number | null }).proxmox_vmid)
@@ -397,7 +400,6 @@ export async function provisionWorkspaceCloudAgent(params: {
 
   let dnsRecordId: string | null = null;
   let vmStarted = false;
-
   const rollback = async (reason: string) => {
     log.warn("workspace_cloud provision failed; rolling back", {
       source: "workspace-cloud-provisioner",
@@ -433,7 +435,6 @@ export async function provisionWorkspaceCloudAgent(params: {
     }
   };
 
-  // 2. DNS A record → wrk1 public IP.
   try {
     const dns = await createDnsRecord(cf, { fqdn, ip: publicIp, comment: "workspace-cloud agent" });
     dnsRecordId = dns?.id ?? null;
@@ -475,6 +476,7 @@ export async function provisionWorkspaceCloudAgent(params: {
       failureType: "workspace_cloud_mark_running_failed",
       instanceId: row.id,
     });
+    return { ok: false, status: 500, error: "Instance provisioned on host, but failed to update status" };
   }
 
   return {
@@ -492,7 +494,7 @@ export async function powerWorkspaceCloudAgent(params: {
   action: PowerAction;
 }): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
   if (!supabaseAdmin) return { ok: false, status: 500, error: "Database not configured" };
-  const { data: inst } = await supabaseAdmin
+  const { data: inst, error: lookupError } = await supabaseAdmin
     .from("hermes_instances")
     .select("id, proxmox_vmid, status")
     .eq("id", params.instanceId)
@@ -500,6 +502,7 @@ export async function powerWorkspaceCloudAgent(params: {
     .eq("product_surface", "workspace_cloud")
     .neq("status", "deleted")
     .maybeSingle<{ id: string; proxmox_vmid: number | null; status: string }>();
+  if (lookupError) return { ok: false, status: 500, error: "Failed to load instance" };
   if (!inst?.proxmox_vmid) return { ok: false, status: 404, error: "Instance not found" };
 
   // For the "Pause" (stop) action, attempt a GRACEFUL guest shutdown first so
@@ -522,10 +525,11 @@ export async function powerWorkspaceCloudAgent(params: {
   if (!res.ok) return { ok: false, status: 500, error: `Failed to ${params.action} instance` };
 
   const nextStatus = params.action === "stop" ? "stopped" : "running";
-  await supabaseAdmin
+  const { error: updateErr } = await supabaseAdmin
     .from("hermes_instances")
     .update({ status: nextStatus, updated_at: new Date().toISOString() })
     .eq("id", inst.id);
+  if (updateErr) return { ok: false, status: 500, error: "Failed to update instance status" };
   return { ok: true };
 }
 
@@ -535,7 +539,7 @@ export async function destroyWorkspaceCloudAgent(params: {
   userId: string;
 }): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
   if (!supabaseAdmin) return { ok: false, status: 500, error: "Database not configured" };
-  const { data: inst } = await supabaseAdmin
+  const { data: inst, error: lookupError } = await supabaseAdmin
     .from("hermes_instances")
     .select("id, proxmox_vmid, subdomain")
     .eq("id", params.instanceId)
@@ -543,6 +547,7 @@ export async function destroyWorkspaceCloudAgent(params: {
     .eq("product_surface", "workspace_cloud")
     .neq("status", "deleted")
     .maybeSingle<{ id: string; proxmox_vmid: number | null; subdomain: string | null }>();
+  if (lookupError) return { ok: false, status: 500, error: "Failed to load instance" };
   if (!inst?.proxmox_vmid || !inst.subdomain) return { ok: false, status: 404, error: "Instance not found" };
 
   const teardown = await runProxmoxHostScript(
@@ -552,10 +557,12 @@ export async function destroyWorkspaceCloudAgent(params: {
   if (!teardown.ok) {
     return { ok: false, status: 502, error: "Failed to destroy Workspace Cloud VM" };
   }
-  await supabaseAdmin
+  const nowIso = new Date().toISOString();
+  const { error: updateErr } = await supabaseAdmin
     .from("hermes_instances")
-    .update({ status: "deleted", lifecycle_state: "deleted", updated_at: new Date().toISOString() })
+    .update({ status: "deleted", lifecycle_state: "deleted", deleted_at: nowIso, updated_at: nowIso })
     .eq("id", inst.id);
+  if (updateErr) return { ok: false, status: 500, error: "Failed to mark instance deleted" };
   return { ok: true };
 }
 

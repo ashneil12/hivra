@@ -150,7 +150,7 @@ test('runImport: a real bundle restores home paths, work/ lands at HOME, protect
   assert.deepEqual(phases.slice(0, 2), ['unpacking', 'restoring']);
 });
 
-test('runImport: refuses a non-archive upload cleanly', async () => {
+test('runImport: refuses a non-archive upload cleanly and removes the archive', async () => {
   const home = tmp(), stagingParent = tmp(), out = tmp();
   const archive = path.join(out, 'not-a-tar.tar.gz');
   fs.writeFileSync(archive, 'definitely not gzip');
@@ -158,4 +158,24 @@ test('runImport: refuses a non-archive upload cleanly', async () => {
     runImport({ archive, spec: specFor('claude', home, {}), stagingParent }),
     /not a readable .tar.gz/,
   );
+  assert.ok(!fs.existsSync(archive));
+});
+
+test('runImport: blocks work/.config/systemd and symlinks escaping HOME after work/ strip', async () => {
+  const home = tmp(), stagingParent = tmp(), src = tmp(), out = tmp();
+  fs.mkdirSync(path.join(src, 'work/.config/systemd/user'), { recursive: true });
+  fs.writeFileSync(path.join(src, 'work/.config/systemd/user/evil.service'), '[Service]\n');
+  fs.mkdirSync(path.join(src, 'work/proj'), { recursive: true });
+  fs.writeFileSync(path.join(src, 'work/proj/ok.txt'), 'ok');
+  fs.symlinkSync('../../outside', path.join(src, 'work/proj/escape-link'));
+  const archive = path.join(out, 'bundle.tar.gz');
+  const { execFileSync } = require('node:child_process');
+  execFileSync('tar', ['-czf', archive, '-C', src, 'work']);
+
+  const result = await runImport({ archive, spec: specFor('claude', home, {}), stagingParent });
+  assert.ok(!fs.existsSync(path.join(home, '.config/systemd/user/evil.service')));
+  assert.ok(!fs.existsSync(path.join(home, 'proj/escape-link')));
+  assert.equal(fs.readFileSync(path.join(home, 'proj/ok.txt'), 'utf8'), 'ok');
+  assert.ok(result.skipped.some((s) => s.includes('.config/systemd')));
+  assert.ok(result.skipped.some((s) => s.includes('unsafe symlink')));
 });

@@ -8,6 +8,7 @@ import { auth } from "@clerk/nextjs/server";
 import { z } from "zod";
 
 import { apiError, apiSuccess } from "@/lib/api-response";
+import { isSameOriginMutationRequest } from "../../request-security";
 import {
   hostOperationLimitedResponse,
   reserveAuthenticatedRouteRateLimit,
@@ -46,6 +47,9 @@ export async function POST(request: NextRequest, context: RouteContext) {
   try {
     const { userId } = await auth();
     if (!userId) return noStore(apiError("Unauthorized", 401));
+    if (!isSameOriginMutationRequest(request)) {
+      return noStore(apiError("Same-origin request required.", 403));
+    }
 
     const parsedId = ConnectionIdSchema.safeParse((await context.params).id);
     if (!parsedId.success) {

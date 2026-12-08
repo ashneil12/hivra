@@ -75,7 +75,7 @@ export const FleetProjectCreateSchema = z
     alphaHostId: z.string().uuid(),
     alphaPath: z.string().trim().min(1).max(512).refine((v) => !v.startsWith("-") && !/[\0\r\n]/.test(v), "Invalid alphaPath."),
     peerTargets: z.array(FleetProjectPeerSchema).max(16).default([]),
-    ignorePatterns: z.array(z.string().trim().min(1).max(120)).max(24).default(["node_modules", ".git/index.lock", ".next", "target"]),
+    ignorePatterns: z.array(z.string().trim().min(1).max(120).refine((v) => !v.startsWith("-") && !/[\0\r\n]/.test(v), "Invalid ignore pattern.")).max(24).default(["node_modules", ".git/index.lock", ".next", "target"]),
     syncMode: z.enum(["two-way-safe", "two-way-resolved", "one-way-replica"]).default("two-way-safe"),
   })
   .strict();
@@ -221,11 +221,12 @@ export async function triggerFleetProjectAction(
       );
       queuedCommands.push(cmd);
     }
-    await supabaseAdmin
+    const { error: activeErr } = await supabaseAdmin
       .from("hivra_fleet_projects")
       .update({ status: "active", last_synced_at: new Date().toISOString(), updated_at: new Date().toISOString() })
       .eq("id", project.id)
       .eq("user_id", userId);
+    if (activeErr) throw new Error(`Failed to update project status: ${activeErr.message}`);
     project.status = "active";
   } else if (action === "status") {
     const cmd = await queueLanHostCommand(
@@ -248,11 +249,12 @@ export async function triggerFleetProjectAction(
       queuedCommands.push(cmd);
     }
     const nextStatus = action === "pause" || action === "terminate" ? "paused" : "active";
-    await supabaseAdmin
+    const { error: statusErr } = await supabaseAdmin
       .from("hivra_fleet_projects")
       .update({ status: nextStatus, updated_at: new Date().toISOString() })
       .eq("id", project.id)
       .eq("user_id", userId);
+    if (statusErr) throw new Error(`Failed to update project status: ${statusErr.message}`);
     project.status = nextStatus;
   }
 
@@ -539,13 +541,16 @@ export async function routeFleetChatCompletion(
               ...(systemMsgs ? { system: systemMsgs } : {}),
               messages: nonSystem,
             }),
+            redirect: "error",
             signal: AbortSignal.timeout(45_000),
           });
           httpStatus = res.status;
           if (res.status === 400 || res.status === 404 || res.status === 422) {
+            await res.body?.cancel().catch(() => undefined);
             throw new FleetHttpError(res.status, `Anthropic rejected request (HTTP ${res.status})`);
           }
           if (!res.ok) {
+            await res.body?.cancel().catch(() => undefined);
             throw new Error(`Anthropic HTTP ${res.status}`);
           }
           const body = (await res.json()) as { id?: string; model?: string; content?: Array<{ text?: string }>; usage?: Record<string, unknown> };
@@ -565,13 +570,16 @@ export async function routeFleetChatCompletion(
               authorization: `Bearer ${apiKey}`,
             },
             body: JSON.stringify({ ...request, stream: false }),
+            redirect: "error",
             signal: AbortSignal.timeout(45_000),
           });
           httpStatus = res.status;
           if (res.status === 400 || res.status === 404 || res.status === 422) {
+            await res.body?.cancel().catch(() => undefined);
             throw new FleetHttpError(res.status, `${provider} rejected request (HTTP ${res.status})`);
           }
           if (!res.ok) {
+            await res.body?.cancel().catch(() => undefined);
             throw new Error(`${provider} HTTP ${res.status}`);
           }
           completionJson = (await res.json()) as Record<string, unknown>;
@@ -937,13 +945,14 @@ export async function checkFleetServiceHealth(
   }
 
   const nowIso = new Date().toISOString();
-  const { data: updated } = await supabaseAdmin
+  const { data: updated, error: updateErr } = await supabaseAdmin
     .from("hivra_fleet_services")
     .update({ status: nextStatus, last_checked_at: nowIso, updated_at: nowIso })
     .eq("id", serviceId)
     .eq("user_id", userId)
     .select("*")
     .single();
+  if (updateErr) throw new Error(`Failed to update service health: ${updateErr.message}`);
   return updated ? mapServiceRow(updated as Record<string, unknown>) : null;
 }
 
@@ -1086,7 +1095,7 @@ export async function dispatchFleetWorkload(
   const { executeGvisorComputerCommand } = await import("@/lib/hivra/gvisor-computer-service");
   const trimmedCwd = input.cwd?.trim();
   const cloudCommand = trimmedCwd
-    ? `cd '${trimmedCwd.replace(/'/g, "'\\''")}' && ${input.command}`
+    ? `cd -- '${trimmedCwd.replace(/'/g, "'\\''")}' && ${input.command}`
     : input.command;
   const result = await executeGvisorComputerCommand(userId, cloudBox.id, ["/bin/sh", "-lc", cloudCommand]);
   return {

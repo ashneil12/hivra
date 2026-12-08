@@ -93,6 +93,14 @@ export function useAgentWake(
   // first time, used only if that read finds it asleep.
   const earlyRef = useRef<{ agentId: string; answer: Promise<WakeAgentResult> } | null>(null);
   const sendOwnedWakeRef = useRef(sendOwnsWake);
+  const aliveRef = useRef(true);
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+      requestedRef.current = null;
+    };
+  }, []);
 
   // A page opened afresh wakes a sleeping agent at once anyway, so the request can go out
   // beside the first read instead of after it. An agent that is awake answers at once.
@@ -112,6 +120,9 @@ export function useAgentWake(
   const resting = rest?.agentId === agentId ? rest.reason : null;
 
   useEffect(() => {
+    if (requestedRef.current && requestedRef.current.agentId !== agentId) {
+      requestedRef.current = null;
+    }
     const leftRetainedChat = sendOwnedWakeRef.current && !sendOwnsWake;
     sendOwnedWakeRef.current = sendOwnsWake;
     if (view === "awake") {
@@ -167,8 +178,8 @@ export function useAgentWake(
     earlyRef.current = null;
     const answer = early && early.agentId === agentId ? early.answer : (consumePrewake(agentId) ?? wakeAgent(agentId));
     void answer.then((result) => {
-      // Another agent, or the agent woke by itself: this answer no longer matters.
-      if (requestedRef.current !== mine) return;
+      // Another agent, unmount, or the agent woke by itself: this answer no longer matters.
+      if (!aliveRef.current || requestedRef.current !== mine) return;
       if (result.state === "failed") {
         setFailure(result.message);
         return;

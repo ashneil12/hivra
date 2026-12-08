@@ -114,6 +114,7 @@ async function resolveAllowedRemotePath(
 }
 
 const PREVIEW_MAX_BYTES = 8 * 1024 * 1024;
+const DOWNLOAD_MAX_BYTES = 50 * 1024 * 1024;
 
 function getPreviewContentType(targetPath: string): string | null {
   const ext = path.posix.extname(targetPath).toLowerCase();
@@ -272,7 +273,7 @@ export async function GET(
     }
 
     const buffer = downloadRequested
-      ? await sftpReadBinary(instance.ip, allowedRemotePath, undefined, instance.guestTarget)
+      ? await sftpReadBinary(instance.ip, allowedRemotePath, DOWNLOAD_MAX_BYTES, instance.guestTarget)
       : await sftpReadBinary(instance.ip, allowedRemotePath, PREVIEW_MAX_BYTES, instance.guestTarget);
     const arrayBuffer = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength) as ArrayBuffer;
     const body = new Blob([arrayBuffer], { type: contentType });

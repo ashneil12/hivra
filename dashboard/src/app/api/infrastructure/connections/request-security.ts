@@ -77,7 +77,7 @@ export async function readBoundedJson(
     const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
     return { ok: true, body: JSON.parse(text) as unknown };
   } catch {
-    return { ok: false, reason: "invalid" };
+    return { ok: false, reason: timedOut ? "timeout" : "invalid" };
   } finally {
     if (deadline !== undefined) clearTimeout(deadline);
     reader.releaseLock();

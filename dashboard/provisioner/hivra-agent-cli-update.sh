@@ -113,13 +113,21 @@ for status in glob.glob(os.path.join(sys.argv[1], "*", "status.json")):
     if not isinstance(doc, dict) or doc.get("state") not in ("starting", "running"):
         continue
     pid = doc.get("runnerPid")
-    if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0:
+    if isinstance(pid, int) and not isinstance(pid, bool) and pid > 1:
         try:
             os.kill(pid, 0)
         except ProcessLookupError:
             continue
         except PermissionError:
             pass
+        cmdline_path = f"/proc/{pid}/cmdline"
+        if os.path.exists("/proc/self/cmdline"):
+            try:
+                cmd = open(cmdline_path, "rb").read().decode("utf-8", "ignore")
+                if "chat-runs.cjs" not in cmd:
+                    continue
+            except OSError:
+                continue
         sys.exit(0)
     if age < 300:
         sys.exit(0)
@@ -147,7 +155,13 @@ if [ -f "$1/bin-link" ]; then ln -sfn -- "$(cat -- "$1/bin-link")" "$3"; fi
 ' hivra-cli-restore "$BACKUP" "$PACKAGE_DIR" "$BIN"
 }
 drop_backup() { as_package_owner rm -rf -- "$BACKUP"; }
-release_lock() { rm -f -- "$LOCK"; }
+HOLDING_LOCK=0
+release_lock() {
+  if [ "${HOLDING_LOCK:-0}" = 1 ]; then
+    rm -f -- "$LOCK"
+    HOLDING_LOCK=0
+  fi
+}
 trap release_lock EXIT
 
 FROM="$(installed_version || true)"
@@ -177,6 +191,7 @@ write_status waiting
 deadline=$(( $(date +%s) + WAIT_LIMIT_SECONDS ))
 while :; do
   : > "$LOCK"
+  HOLDING_LOCK=1
   sleep "$LOCK_SETTLE_SECONDS"
   chat_run_in_flight || break
   release_lock

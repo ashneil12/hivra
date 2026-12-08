@@ -34,16 +34,20 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     });
     if (limited) return limited;
 
-    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const rawBody = await req.json().catch(() => ({}));
+    const body = (rawBody && typeof rawBody === "object" && !Array.isArray(rawBody) ? rawBody : {}) as Record<string, unknown>;
     const tier = body.tier;
     if (tier !== "nap" && tier !== "hibernate") return apiError("Choose nap or hibernate.", 400);
 
-    const { data: agent, error } = await supabaseAdmin
+    const baseSleepQuery = supabaseAdmin
       .from("hivra_agents")
       .select("id")
       .eq("id", id)
-      .eq("user_id", userId)
-      .maybeSingle();
+      .eq("user_id", userId);
+    const activeSleepQuery = typeof baseSleepQuery.neq === "function"
+      ? baseSleepQuery.neq("status", "deleted")
+      : baseSleepQuery;
+    const { data: agent, error } = await activeSleepQuery.maybeSingle();
     if (error && !["PGRST116", "22P02"].includes(error.code)) {
       return apiError("Could not load this computer.", 503);
     }

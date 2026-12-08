@@ -449,28 +449,35 @@ CONTAINEREOF
     }
     const assignment = shellSourced ? `k + "='" + str(v) + "'"` : `k + "=" + str(v)`;
     const updatesB64 = Buffer.from(JSON.stringify(updates)).toString("base64");
+    const escapedEnvPath = envPath
+      .replace(/\\/g, "\\\\")
+      .replace(/'/g, "\\'")
+      .replace(/\r/g, "\\r")
+      .replace(/\n/g, "\\n")
+      .replace(/\0/g, "\\0");
 
     const pythonScript = `
 import json, re, sys, base64
 try:
-    with open('${envPath}', 'r') as f: content = f.read()
+    with open('${escapedEnvPath}', 'r') as f: content = f.read()
 except FileNotFoundError:
     content = ''
 
 updates = json.loads(base64.b64decode('${updatesB64}').decode('utf-8'))
 for k, v in updates.items():
+    ek = re.escape(k)
     if v == '' or v is None:
-        content = re.sub(r'^' + k + r'=.*\\n?', '', content, flags=re.MULTILINE)
+        content = re.sub(r'^' + ek + r'=.*\\n?', '', content, flags=re.MULTILINE)
     else:
         line = ${assignment}
-        if re.search(r'^' + k + r'=', content, flags=re.MULTILINE):
-            content = re.sub(r'^' + k + r'=.*', lambda m: line, content, flags=re.MULTILINE)
+        if re.search(r'^' + ek + r'=', content, flags=re.MULTILINE):
+            content = re.sub(r'^' + ek + r'=.*', lambda m: line, content, flags=re.MULTILINE)
         else:
             content += '\\n' + line + '\\n'
 
 content = re.sub(r'\\n{2,}', '\\n', content)
 
-with open('${envPath}', 'w') as f:
+with open('${escapedEnvPath}', 'w') as f:
     f.write(content.strip() + '\\n')
 `;
 
@@ -555,22 +562,30 @@ print(f"removed_webui_user_pin={str(removed).lower()}")
            echo "[]";
            exit 0;
         fi
-        cd ${hermesHome}/profiles
-        echo "["
-        first=1
-        for d in */; do
-           if [ "$d" = "*/" ]; then break; fi
-           name="\${d%/}"
-           running="false"
-           if [ -f "$name/gateway.pid" ]; then
-              pid=$(python3 -c "import json, sys; d=sys.stdin.read().strip(); print(json.loads(d).get(\\"pid\\", \\"\\")) if d.startswith(\\"{\\") else print(d)" < "$name/gateway.pid" 2>/dev/null)
-              if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then running="true"; fi
-           fi
-           if [ $first -eq 0 ]; then echo ","; fi
-           first=0
-           echo "{ \\"name\\": \\"$name\\", \\"running\\": $running }"
-        done
-        echo "]"
+        python3 -c '
+        import json, os, sys
+        profiles_dir = os.path.join(sys.argv[1], "profiles")
+        out = []
+        if os.path.isdir(profiles_dir):
+            for entry in sorted(os.listdir(profiles_dir)):
+                full = os.path.join(profiles_dir, entry)
+                if not os.path.isdir(full):
+                    continue
+                running = False
+                pid_file = os.path.join(full, "gateway.pid")
+                if os.path.isfile(pid_file):
+                    try:
+                        raw = open(pid_file, "r", encoding="utf-8", errors="ignore").read().strip()
+                        pid_val = json.loads(raw).get("pid") if raw.startswith("{") else raw
+                        pid = int(pid_val)
+                        if pid > 0:
+                            os.kill(pid, 0)
+                            running = True
+                    except Exception:
+                        running = False
+                out.append({"name": entry, "running": running})
+        print(json.dumps(out))
+        ' "${hermesHome}"
       '
     `;
 
@@ -698,9 +713,15 @@ print(f"removed_webui_user_pin={str(removed).lower()}")
   }) {
     const normalizedModel = normalizeModelValue(params.model || "", params.provider);
     const safeName = sanitizeDockerName(params.name);
-    const { data: profile, error } = await supabaseAdmin!
-       .from("profiles")
-       .insert({
+    const { ip, guestTarget, instance } = await this.getGuestSshForInstance(instanceId, userId);
+
+    let profile: { id: string; [key: string]: unknown } | null = null;
+    let lastInsertError: { code?: string; message?: string } | null = null;
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const port = await this.allocatePort(instanceId);
+      const { data: inserted, error } = await supabaseAdmin!
+        .from("profiles")
+        .insert({
           instance_id: instanceId,
           user_id: userId,
           name: params.name,
@@ -708,14 +729,26 @@ print(f"removed_webui_user_pin={str(removed).lower()}")
           model: normalizedModel,
           avatar_url: params.avatarUrl,
           system_prompt: params.agentSettings?.systemPrompt,
-          gateway_port: await this.allocatePort(instanceId),
+          gateway_port: port,
           status: "creating"
-       }).select().single();
-       
-    if (error || !profile) throw new Error("Could not create profile record");
+        })
+        .select()
+        .single();
+      if (!error && inserted) {
+        profile = inserted;
+        break;
+      }
+      lastInsertError = error;
+      if (error?.code !== "23505") {
+        break;
+      }
+    }
+
+    if (!profile) {
+      throw new Error(lastInsertError?.message ? `Could not create profile record: ${lastInsertError.message}` : "Could not create profile record");
+    }
 
     try {
-      const { ip, guestTarget, instance } = await this.getGuestSshForInstance(instanceId, userId);
       const hermesHome = await this.getHermesHomeForInstance(instanceId, userId, instance);
       const containerName = this.buildContainerName(instanceId);
 
@@ -781,7 +814,7 @@ if completed.returncode != 0:
           model: normalizedModel,
           agentSettings: params.agentSettings,
           honchoSettings: params.honchoSettings
-        }).join("\\n");
+        }).join("\n");
         injectScript += `echo "${b64(envLines)}" | base64 -d > "$profile_dir/.env"\n`;
       } else if (hasEnvOverrides) {
         const patchDict: Record<string, string> = buildProviderEnvResetMap();
@@ -834,7 +867,7 @@ if completed.returncode != 0:
           configLines.push(`  base_url: ${yamlQuoted(resolvedBaseUrl)}`);
         }
 
-        const configContent = configLines.join('\\n');
+        const configContent = configLines.join('\n');
         injectScript += `echo "${b64(configContent)}" | base64 -d > "$profile_dir/config.yaml"\n`;
       }
 

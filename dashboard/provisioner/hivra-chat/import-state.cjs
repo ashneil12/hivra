@@ -114,8 +114,13 @@ function syncTree(src, dst, options) {
   const exists = (p) => fs.lstatSync(p, { throwIfNoEntry: false }) != null;
   const seen = new Set();
 
+  const relPrefix = opts.relPrefix ? String(opts.relPrefix) : '';
+  const rootBound = opts.rootBound ? path.resolve(opts.rootBound) : null;
+  const fullRelOf = (rel) => (relPrefix ? path.join(relPrefix, rel) : rel);
+
   const copy = (s, d, rel) => {
-    if (opts.deny && opts.deny(rel)) { skip(rel, 'protected'); return; }
+    const checkRel = fullRelOf(rel);
+    if (opts.deny && opts.deny(checkRel)) { skip(checkRel, 'protected'); return; }
     const st = fs.lstatSync(s);
     seen.add(rel.split(path.sep).join('/'));
     if (st.isDirectory()) {
@@ -127,13 +132,27 @@ function syncTree(src, dst, options) {
       }
       return;
     }
-    if (exists(d)) rmAny(d);
     if (st.isSymbolicLink()) {
-      fs.symlinkSync(fs.readlinkSync(s), d);
+      const target = fs.readlinkSync(s);
+      if (rootBound) {
+        const resolved = path.resolve(path.dirname(d), target);
+        if (resolved !== rootBound && !resolved.startsWith(rootBound + path.sep)) {
+          skip(checkRel, 'unsafe symlink');
+          return;
+        }
+        const targetRel = path.relative(rootBound, resolved);
+        if (opts.deny && targetRel && opts.deny(targetRel)) {
+          skip(checkRel, 'protected symlink target');
+          return;
+        }
+      }
+      if (exists(d)) rmAny(d);
+      fs.symlinkSync(target, d);
       report.files += 1;
       return;
     }
-    if (!st.isFile()) { skip(rel, 'not a file'); return; }
+    if (exists(d)) rmAny(d);
+    if (!st.isFile()) { skip(checkRel, 'not a file'); return; }
     fs.copyFileSync(s, d);
     try { fs.chmodSync(d, st.mode & 0o777); } catch {}
     try { fs.utimesSync(d, st.atime, st.mtime); } catch {}
@@ -141,7 +160,7 @@ function syncTree(src, dst, options) {
   };
 
   const top = fs.lstatSync(src);
-  if (!top.isDirectory()) { copy(src, dst, path.basename(src)); return report; }
+  if (!top.isDirectory()) { copy(src, dst, relPrefix ? '' : path.basename(src)); return report; }
   fs.mkdirSync(dst, { recursive: true });
   for (const name of fs.readdirSync(src)) copy(path.join(src, name), path.join(dst, name), name);
 
@@ -187,17 +206,18 @@ async function runImport(input) {
   const { archive, spec, execFileImpl, onPhase } = input;
   const phase = (name, detail) => { if (onPhase) onPhase(name, detail); };
 
-  phase('unpacking', 'Checking the bundle');
-  const listing = await execTar(['-tzf', archive, '--quoting-style=literal'], ['-tzf', archive], execFileImpl)
-    .catch(() => { throw new Error('That file is not a readable .tar.gz archive.'); });
-  const names = validateMemberNames(listing);
-  if (names.bad.length) {
-    throw new Error('The bundle contains unsafe paths and was refused: ' + names.bad.slice(0, 3).join(', '));
-  }
-  if (!names.cleaned.length) throw new Error('The bundle is empty.');
-
-  const staging = fs.mkdtempSync(path.join(input.stagingParent, 'import-'));
+  let staging = null;
   try {
+    phase('unpacking', 'Checking the bundle');
+    const listing = await execTar(['-tzf', archive, '--quoting-style=literal'], ['-tzf', archive], execFileImpl)
+      .catch(() => { throw new Error('That file is not a readable .tar.gz archive.'); });
+    const names = validateMemberNames(listing);
+    if (names.bad.length) {
+      throw new Error('The bundle contains unsafe paths and was refused: ' + names.bad.slice(0, 3).join(', '));
+    }
+    if (!names.cleaned.length) throw new Error('The bundle is empty.');
+
+    staging = fs.mkdtempSync(path.join(input.stagingParent, 'import-'));
     await execTar(
       ['-xzf', archive, '-C', staging, '--no-same-owner', '--preserve-permissions'],
       ['-xzf', archive, '-C', staging],
@@ -219,7 +239,7 @@ async function runImport(input) {
       await exec('sudo', ['-n', helper, 'stop'], execFileImpl)
         .catch(() => { throw new Error('Could not stop Agent Zero for the restore.'); });
       try {
-        const r = syncTree(staging, spec.usr, { prune: true });
+        const r = syncTree(staging, spec.usr, { prune: true, rootBound: spec.usr });
         files += r.files; skipped.push(...r.skipped);
         restored.push('/a0/usr');
       } finally {
@@ -234,7 +254,11 @@ async function runImport(input) {
           if (!fs.lstatSync(workDir).isDirectory()) continue;
           for (const inner of fs.readdirSync(workDir)) {
             if (isDeniedHome(inner)) { skipped.push(inner + ' (protected)'); continue; }
-            const r = syncTree(path.join(workDir, inner), path.join(spec.home, inner), { deny: isDeniedHome });
+            const r = syncTree(path.join(workDir, inner), path.join(spec.home, inner), {
+              deny: isDeniedHome,
+              relPrefix: inner,
+              rootBound: spec.home,
+            });
             files += r.files; skipped.push(...r.skipped);
             restored.push(inner);
           }
@@ -244,14 +268,18 @@ async function runImport(input) {
         // net below also guards it, in case an allowlisted name ever overlaps
         // a protected root (say, a seeded import-roots file gone wrong).
         if (!spec.roots.includes(name) || isDeniedHome(name)) { skipped.push(name + (isDeniedHome(name) ? ' (protected)' : ' (not agent state)')); continue; }
-        const r = syncTree(path.join(staging, name), path.join(spec.home, name), { deny: isDeniedHome });
+        const r = syncTree(path.join(staging, name), path.join(spec.home, name), {
+          deny: isDeniedHome,
+          relPrefix: name,
+          rootBound: spec.home,
+        });
         files += r.files; skipped.push(...r.skipped);
         restored.push(name);
       }
     }
     return { restored, skipped, files, removedUnsafe: removed };
   } finally {
-    fs.rmSync(staging, { recursive: true, force: true });
+    if (staging) fs.rmSync(staging, { recursive: true, force: true });
     fs.rmSync(archive, { force: true });
   }
 }

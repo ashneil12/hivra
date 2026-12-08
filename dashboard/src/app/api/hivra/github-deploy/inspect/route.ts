@@ -235,12 +235,15 @@ export async function inspectPublicGitHubRepo(
   }
 
   if (metaResponse.status === 404) {
+    await metaResponse.body?.cancel?.().catch(() => undefined);
     throw new GitHubInspectError("Repository not found or not public on GitHub.", 404, "repo_not_found");
   }
   if (metaResponse.status === 403 || metaResponse.status === 429) {
+    await metaResponse.body?.cancel?.().catch(() => undefined);
     throw new GitHubInspectError("GitHub rate limit reached. Wait a minute and try again.", 429, "github_rate_limited");
   }
   if (!metaResponse.ok) {
+    await metaResponse.body?.cancel?.().catch(() => undefined);
     throw new GitHubInspectError("GitHub returned an unexpected response while reading that repository.", 502, "github_error");
   }
 
@@ -252,7 +255,7 @@ export async function inspectPublicGitHubRepo(
   }
 
   if (meta.private === true) {
-    throw new GitHubInspectError("Private GitHub repositories cannot be inspected here.", 404, "repo_not_found");
+    throw new GitHubInspectError("Repository not found or not public on GitHub.", 404, "repo_not_found");
   }
 
   const defaultBranch = typeof meta.default_branch === "string" && meta.default_branch.trim()

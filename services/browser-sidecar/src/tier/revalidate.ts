@@ -88,10 +88,10 @@ export async function revalidateTierOrExit(
       return { ok: true, reason: "dashboard-unreachable" };
     }
 
-    const body = (await res.json()) as { tier_ok?: boolean; tier?: string };
-    if (body.tier_ok === false) {
-      logger.error({ tier: body.tier }, "tier-check returned tier_ok=false; refusing to start");
-      return { ok: false, tier: body.tier, reason: "tier-revoked" };
+    const body = (await res.json()) as { tier_ok?: unknown; tier?: string } | null;
+    if (!body || typeof body !== "object" || body.tier_ok !== true) {
+      logger.error({ tier: body?.tier }, "tier-check did not return tier_ok=true; refusing to start");
+      return { ok: false, tier: typeof body?.tier === "string" ? body.tier : undefined, reason: "tier-revoked" };
     }
     logger.info({ tier: body.tier }, "tier-check passed");
     return { ok: true, tier: body.tier };

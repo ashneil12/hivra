@@ -130,6 +130,25 @@ describe("POST /api/memory/test-connection", () => {
     );
   });
 
+  it("blocks protocol-relative healthPath that would exfiltrate apiKey to another origin", async () => {
+    mockedAuth.mockResolvedValueOnce({ userId: "user-proto-rel" } as Awaited<ReturnType<typeof auth>>);
+    const fetchMock = jest.fn();
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    const res = await POST(
+      buildRequest({
+        endpoint: "https://openviking.example",
+        healthPath: "//attacker.example/steal",
+        apiKey: "secret-token",
+      }),
+    );
+    const json = await res.json();
+
+    expect(json.data.ok).toBe(false);
+    expect(json.data.error).toMatch(/not allowed/i);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("forwards an Authorization header when apiKey is provided", async () => {
     const fetchMock = jest.fn().mockResolvedValue(new Response(null, { status: 200 }));
     global.fetch = fetchMock as unknown as typeof fetch;

@@ -493,5 +493,37 @@ describe("lan-hosts library", () => {
         ),
       ).rejects.toThrow(/offline host/i);
     });
+
+    it("gates power and job_logs behind allowRemoteCommands and desktop_stream_info behind allowScreenStream", async () => {
+      const makeHostLookup = (settings: Record<string, unknown>) => ({
+        select: jest.fn(() => ({
+          eq: jest.fn(() => ({
+            eq: jest.fn(() => ({
+              neq: jest.fn(() => ({
+                maybeSingle: jest.fn().mockResolvedValue({
+                  data: { id: "00000000-0000-4000-8000-000000000066", status: "online", settings },
+                  error: null,
+                }),
+              })),
+            })),
+          })),
+        })),
+      });
+
+      mockFrom.mockReturnValueOnce(makeHostLookup({ allowRemoteCommands: false, allowScreenStream: true, allowAgents: true }));
+      await expect(
+        queueLanHostCommand("user_1", "00000000-0000-4000-8000-000000000066", { kind: "power", command: "reboot", timeoutSeconds: 10 }),
+      ).rejects.toThrow(/Remote terminal commands are disabled/i);
+
+      mockFrom.mockReturnValueOnce(makeHostLookup({ allowRemoteCommands: false, allowScreenStream: true, allowAgents: true }));
+      await expect(
+        queueLanHostCommand("user_1", "00000000-0000-4000-8000-000000000066", { kind: "job_logs", command: "job-1", timeoutSeconds: 10 }),
+      ).rejects.toThrow(/Remote terminal commands are disabled/i);
+
+      mockFrom.mockReturnValueOnce(makeHostLookup({ allowRemoteCommands: true, allowScreenStream: false, allowAgents: true }));
+      await expect(
+        queueLanHostCommand("user_1", "00000000-0000-4000-8000-000000000066", { kind: "desktop_stream_info", command: "", timeoutSeconds: 10 }),
+      ).rejects.toThrow(/Remote desktop screen control is disabled/i);
+    });
   });
 });

@@ -1117,7 +1117,12 @@ def _safe_extract_binary(archive_bytes: bytes, asset_name: str, dest_dir: Path, 
                     continue
                 base = os.path.basename(info.filename)
                 if base in wanted:
-                    data = zf.read(info)
+                    if info.file_size > MAX_ARCHIVE_BYTES:
+                        raise CatalogAppError("extracted binary exceeds size limit")
+                    with zf.open(info, "r") as stream:
+                        data = stream.read(MAX_ARCHIVE_BYTES + 1)
+                    if len(data) > MAX_ARCHIVE_BYTES:
+                        raise CatalogAppError("extracted binary exceeds size limit")
                     target = dest_dir / base
                     _write_atomic(target, data, 0o755, uid=uid, gid=gid)
                     found[base] = str(target)

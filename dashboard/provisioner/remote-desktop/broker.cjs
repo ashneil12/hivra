@@ -100,21 +100,57 @@ function jsonResponse(res, status, body) {
   res.end(encoded);
 }
 
-function boundedJson(req, maxBytes = 2048) {
+function boundedJson(req, maxBytes = 2048, timeoutMs = 10000) {
   return new Promise((resolve, reject) => {
     let bytes = 0;
+    let settled = false;
     const chunks = [];
+    const done = (err, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (err) reject(err); else resolve(value);
+    };
+    const timer = setTimeout(() => { req.destroy(); done(new Error('body_timeout')); }, timeoutMs);
     req.on('data', chunk => {
       bytes += chunk.length;
-      if (bytes > maxBytes) { reject(new Error('body_too_large')); req.destroy(); return; }
+      if (bytes > maxBytes) { done(new Error('body_too_large')); req.destroy(); return; }
       chunks.push(chunk);
     });
     req.on('end', () => {
-      try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); }
-      catch { reject(new Error('invalid_json')); }
+      try { done(null, JSON.parse(Buffer.concat(chunks).toString('utf8'))); }
+      catch { done(new Error('invalid_json')); }
     });
-    req.on('error', reject);
+    req.on('aborted', () => done(new Error('request_aborted')));
+    req.on('close', () => { if (!settled) done(new Error('request_closed')); });
+    req.on('error', err => done(err));
   });
+}
+
+async function readBoundedResponseText(response, maxBytes = 16384) {
+  if (!response.body || typeof response.body.getReader !== 'function') {
+    const text = await response.text();
+    if (Buffer.byteLength(text, 'utf8') > maxBytes) throw new Error('response_too_large');
+    return text;
+  }
+  const reader = response.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new Error('response_too_large');
+      }
+      chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength));
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks, total).toString('utf8');
 }
 
 function validGrant(data, expected) {
@@ -479,8 +515,7 @@ function createRemoteDesktopBroker(options) {
       redirect: 'error',
       signal: AbortSignal.timeout(5000),
     });
-    const text = await response.text();
-    if (text.length > 16384) throw new Error('control_response_too_large');
+    const text = await readBoundedResponseText(response, 16384);
     let payload = null;
     try { payload = JSON.parse(text); } catch {}
     return { status: response.status, payload };
@@ -662,8 +697,7 @@ function createRemoteDesktopBroker(options) {
     if (response.status !== 200) { errorResponse(res, 401); return; }
     let envelope;
     try {
-      const text = await response.text();
-      if (text.length > 16384) throw new Error('response_too_large');
+      const text = await readBoundedResponseText(response, 16384);
       envelope = JSON.parse(text);
     } catch { errorResponse(res, 401); return; }
     if (envelope?.success !== true || envelope.data?.sessionId !== body.sessionId || !validGrant(envelope.data, {
@@ -811,7 +845,7 @@ function createRemoteDesktopBroker(options) {
       connections.delete(connection);
       session.activeConnections = Math.max(0, session.activeConnections - 1);
       session.lastDisconnectedAt = now();
-      persist();
+      try { persist(); } catch {}
     } };
     connections.add(connection);
     session.activeConnections += 1;

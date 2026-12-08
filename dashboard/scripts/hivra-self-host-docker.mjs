@@ -87,7 +87,13 @@ export function inspectLoopbackContainer(docker, target, scope) {
     encoding: "utf8", timeout: 30_000, maxBuffer: 1024 * 1024,
   });
   if (result.error || result.status !== 0) fail();
-  assertLoopbackContainer(JSON.parse(result.stdout), scope);
+  let parsed;
+  try {
+    parsed = JSON.parse(result.stdout);
+  } catch {
+    fail();
+  }
+  assertLoopbackContainer(parsed, scope);
 }
 
 export function assertOwnedLoopbackContainers(docker, scope) {

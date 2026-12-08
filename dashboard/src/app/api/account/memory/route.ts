@@ -17,6 +17,7 @@ export const revalidate = 0;
 import type { NextRequest } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 
+import { hasStrictJsonContentType, isSameOriginMutationRequest } from "@/app/api/infrastructure/connections/request-security";
 import { apiSuccess, apiError, handleApiError } from "@/lib/api-response";
 import { getAccountMemoryStrict, setAccountMemory } from "@/lib/account-memory";
 
@@ -34,6 +35,8 @@ export async function GET() {
 async function save(req: NextRequest) {
   const { userId } = await auth();
   if (!userId) return apiError("Unauthorized", 401);
+  if (!isSameOriginMutationRequest(req)) return apiError("Forbidden", 403);
+  if (!hasStrictJsonContentType(req)) return apiError("Content-Type must be application/json.", 415);
 
   let body: unknown;
   try {

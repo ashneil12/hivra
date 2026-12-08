@@ -287,10 +287,13 @@ used_through_hivra() {
   token="$(as_agent head -c 200 -- "$TOKEN_FILE" 2>/dev/null | tr -d '\r\n')" || token=""
   [[ "$token" =~ ^[A-Za-z0-9_.-]{16,200}$ ]] || return 0
   header="$(mktemp)"
+  chmod 0600 "$header"
+  ACTIVE_TEMP_HEADER="$header"
   printf 'Authorization: Bearer %s\n' "$token" > "$header"
   local meta
   meta="$(curl -fsS --max-time 5 -H @"$header" "http://127.0.0.1:${CHAT_PORT}/api/meta" 2>/dev/null || true)"
   rm -f -- "$header"
+  ACTIVE_TEMP_HEADER=""
   printf '%s' "$meta" | python3 -I -c '
 import json, sys, time, calendar
 try:
@@ -376,6 +379,9 @@ sys.exit(0 if any(isinstance(t, dict) and t.get("state") == "running" for t in t
       fi
       [ -d "$DATA/chats" ] || return 1
       python3 -I -c "$CHANGED_SINCE_PY" "$DATA/chats" '*' "$since"
+      ;;
+    *)
+      return 1
       ;;
   esac
 }
@@ -633,19 +639,26 @@ done
 # The lock holds the app's surface. A swap can outlast the gateway's 30-minute
 # staleness limit (a large Agent Zero data copy), so it is kept fresh meanwhile.
 LOCK_KEEPER=""
+HOLDING_LOCK=0
+ACTIVE_TEMP_HEADER=""
 hold_lock() {
   : > "$LOCK"
-  ( while sleep 60; do touch -- "$LOCK" 2>/dev/null || exit 0; done ) >/dev/null 2>&1 </dev/null &
+  HOLDING_LOCK=1
+  ( _sp=""; trap '[ -n "$_sp" ] && kill "$_sp" 2>/dev/null || true; exit 0' TERM INT; while :; do sleep 60 & _sp=$!; wait "$_sp" || exit 0; _sp=""; touch -- "$LOCK" 2>/dev/null || exit 0; done ) >/dev/null 2>&1 </dev/null &
   LOCK_KEEPER=$!
 }
 release_lock() {
   if [ -n "$LOCK_KEEPER" ]; then kill "$LOCK_KEEPER" 2>/dev/null || true; LOCK_KEEPER=""; fi
-  rm -f -- "$LOCK"
+  if [ "${HOLDING_LOCK:-0}" = 1 ]; then
+    rm -f -- "$LOCK"
+    HOLDING_LOCK=0
+  fi
 }
 # Stopped mid-swap (the unit stopped, SIGTERM): put the previous version back
 # before exiting, so the app is never left stopped or half swapped.
 on_exit() {
   local rc=$?
+  if [ -n "${ACTIVE_TEMP_HEADER:-}" ]; then rm -f -- "$ACTIVE_TEMP_HEADER"; ACTIVE_TEMP_HEADER=""; fi
   if [ -d "$JOURNAL" ] && [ "${SWAPPING:-0}" = 1 ]; then
     put_back || true
     journal_end
@@ -963,7 +976,7 @@ import json, subprocess, sys
 doc = json.load(open(sys.argv[1], encoding="utf-8"))
 out = {}
 for svc in doc.get("runtime", {}).get("services", []):
-    ref = f"{svc[\"imageRepo\"]}:{svc[\"imageTag\"]}"
+    ref = svc["imageRepo"] + ":" + svc["imageTag"]
     subprocess.run(["docker", "pull", ref], check=True, timeout=3600,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     inspected = subprocess.run(
@@ -1002,15 +1015,15 @@ doc = json.load(open(path, encoding="utf-8"))
 doc["digests"] = json.loads(sys.argv[2])
 open(path + ".next", "w", encoding="utf-8").write(json.dumps(doc, indent=2) + "\n")
 ' "$CATALOG_META" "$digests_json" && mv -f -- "$CATALOG_META.next" "$CATALOG_META"
-  printf '%s' "$digests_json" | python3 -I -B /usr/local/sbin/hivra-catalog-app.py render-compose \
-    || { write_status failed install_failed; exit 1; }
-  systemctl start "$unit" || true
-  if catalog_app_healthy "$unit" "$host_port" "$health_path"; then
+  if printf '%s' "$digests_json" | python3 -I -B /usr/local/sbin/hivra-catalog-app.py render-compose; then
+    systemctl start "$unit" || true
+    if catalog_app_healthy "$unit" "$host_port" "$health_path"; then
     release_lock
     primary="$(python3 -I -c 'import json,sys; d=json.loads(sys.argv[1]); doc=json.load(open(sys.argv[2])); print(d.get(doc["runtime"]["web"]["service"], "").rsplit("@",1)[-1])' "$digests_json" "$CATALOG_META")"
-    write_record "$primary"
-    write_status done
-    exit 0
+      write_record "$primary"
+      write_status done
+      exit 0
+    fi
   fi
   systemctl stop "$unit" || true
   # Roll back: restore the old digest map and re-render.

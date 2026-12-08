@@ -124,6 +124,7 @@ export function createGbrainSupervisor(options = {}) {
   const workers = new Map();
   /** @type {Map<string, Promise<{ orgId: string, port: number, token: string, child: import("node:child_process").ChildProcess, startedAt: number, lastActivityAt: number, wakeMs: number, sleeping: boolean }>>} */
   const inflightWakes = new Map();
+  const inflightSleeps = new Map();
 
   let closed = false;
 
@@ -221,7 +222,7 @@ export function createGbrainSupervisor(options = {}) {
       lastActivityAt: Date.now(),
       wakeMs: 0,
       sleeping: false,
-      inFlight: 0,
+      inflight: 0,
     };
 
     child.once("exit", () => {
@@ -260,6 +261,11 @@ export function createGbrainSupervisor(options = {}) {
       throw new RunnerHttpError("Supervisor is shutting down", 503);
     }
 
+    const pendingSleep = inflightSleeps.get(orgId);
+    if (pendingSleep) {
+      await pendingSleep.catch(() => {});
+    }
+
     const existing = workers.get(orgId);
     if (
       existing &&
@@ -293,25 +299,26 @@ export function createGbrainSupervisor(options = {}) {
     const payload =
       typeof rpcBody === "string" ? rpcBody : JSON.stringify(rpcBody ?? {});
 
-    worker.inFlight = (worker.inFlight || 0) + 1;
+    worker.inflight += 1;
     let res;
+    let text;
     try {
       res = await fetch(`http://127.0.0.1:${worker.port}/mcp`, {
         method: "POST",
-        signal: AbortSignal.timeout(60_000),
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${worker.token}`,
         },
         body: payload,
+        signal: AbortSignal.timeout(Math.max(startupTimeoutMs, 60_000)),
       });
+      text = await res.text();
     } finally {
-      worker.inFlight = Math.max(0, (worker.inFlight || 1) - 1);
+      worker.inflight = Math.max(0, worker.inflight - 1);
       worker.lastActivityAt = Date.now();
     }
 
     const contentType = res.headers.get("content-type") || "";
-    const text = await res.text();
     let parsedBody = text;
     if (contentType.includes("application/json") || text.startsWith("{") || text.startsWith("[")) {
       try {
@@ -331,13 +338,28 @@ export function createGbrainSupervisor(options = {}) {
 
   async function sleepOrg(orgId) {
     validateOrgId(orgId);
+    const existingSleep = inflightSleeps.get(orgId);
+    if (existingSleep) {
+      await existingSleep.catch(() => {});
+      return { orgId, slept: false };
+    }
+    const pendingWake = inflightWakes.get(orgId);
+    if (pendingWake) {
+      await pendingWake.catch(() => {});
+    }
     const worker = workers.get(orgId);
     if (!worker) {
       return { orgId, slept: false };
     }
     worker.sleeping = true;
     workers.delete(orgId);
-    await terminateChild(worker.child, killGraceMs);
+    const sleepPromise = terminateChild(worker.child, killGraceMs).finally(() => {
+      if (inflightSleeps.get(orgId) === sleepPromise) {
+        inflightSleeps.delete(orgId);
+      }
+    });
+    inflightSleeps.set(orgId, sleepPromise);
+    await sleepPromise;
     return { orgId, slept: true };
   }
 
@@ -362,7 +384,7 @@ export function createGbrainSupervisor(options = {}) {
   const reaperTimer = setInterval(() => {
     const now = Date.now();
     for (const [orgId, worker] of workers.entries()) {
-      if (!worker.sleeping && (worker.inFlight || 0) === 0 && now - worker.lastActivityAt >= idleTimeoutMs) {
+      if (!worker.sleeping && worker.inflight === 0 && now - worker.lastActivityAt >= idleTimeoutMs) {
         void sleepOrg(orgId).catch(() => {});
       }
     }

@@ -35,6 +35,30 @@ export function createServiceRoleJwt(jwtSecret, issuedAtSeconds = Math.floor(Dat
   return `${signingInput}.${signature}`;
 }
 
+const DEFAULT_HIVRA_IMAGE = "ghcr.io/ashneil12/hivra:latest";
+const DOMAIN_LABEL_PATTERN = /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/;
+
+export function validateDomain(domain) {
+  const trimmed = String(domain || "").trim();
+  if (!trimmed) return "";
+  if (trimmed.length > 253 || /[\s\r\n\0]/.test(trimmed)) {
+    throw new Error(`Invalid domain: ${domain}`);
+  }
+  const labels = trimmed.split(".");
+  if (labels.some((label) => !DOMAIN_LABEL_PATTERN.test(label))) {
+    throw new Error(`Invalid domain: ${domain}`);
+  }
+  return trimmed;
+}
+
+export function validateImage(image) {
+  const trimmed = String(image || "").trim();
+  if (!trimmed || /[\s\r\n\0"']/.test(trimmed)) {
+    throw new Error(`Invalid image reference: ${image}`);
+  }
+  return trimmed;
+}
+
 export function parseEnvText(text) {
   const values = {};
   for (const rawLine of String(text || "").split(/\r?\n/)) {
@@ -44,10 +68,16 @@ export function parseEnvText(text) {
     if (eqIndex <= 0) continue;
     const key = line.slice(0, eqIndex).trim();
     let value = line.slice(eqIndex + 1).trim();
-    if (
-      (value.startsWith('"') && value.endsWith('"')) ||
-      (value.startsWith("'") && value.endsWith("'"))
-    ) {
+    if (value.startsWith('"') && value.endsWith('"') && value.length >= 2) {
+      value = value
+        .slice(1, -1)
+        .replace(/\\([\\"nrt])/g, (_, ch) => {
+          if (ch === "n") return "\n";
+          if (ch === "r") return "\r";
+          if (ch === "t") return "\t";
+          return ch;
+        });
+    } else if (value.startsWith("'") && value.endsWith("'") && value.length >= 2) {
       value = value.slice(1, -1);
     }
     values[key] = value;
@@ -59,6 +89,20 @@ function generateHexSecret(bytes = 32) {
   return randomBytes(bytes).toString("hex");
 }
 
+function formatEnvValue(value) {
+  const str = String(value ?? "");
+  if (/[\s#"'\\$\r\n\t]/.test(str)) {
+    const escaped = str
+      .replace(/\\/g, "\\\\")
+      .replace(/"/g, '\\"')
+      .replace(/\n/g, "\\n")
+      .replace(/\r/g, "\\r")
+      .replace(/\t/g, "\\t");
+    return `"${escaped}"`;
+  }
+  return str;
+}
+
 function formatEnvFile(entries) {
   const lines = [
     "# Hivra self-host environment (generated automatically; mode 0600).",
@@ -66,7 +110,7 @@ function formatEnvFile(entries) {
     "",
   ];
   for (const [key, value] of Object.entries(entries)) {
-    lines.push(`${key}=${value}`);
+    lines.push(`${key}=${formatEnvValue(value)}`);
   }
   lines.push("");
   return lines.join("\n");
@@ -90,9 +134,9 @@ export function ensureSelfHostEnvFile({
     : {};
 
   const generatedKeys = [];
-  const keepOrGenerate = (key, generator) => {
+  const keepOrGenerate = (key, generator, minLength = 1) => {
     const current = existing[key]?.trim();
-    if (current && current !== PUBLIC_SUPABASE_DEFAULT_JWT_SECRET) {
+    if (current && current !== PUBLIC_SUPABASE_DEFAULT_JWT_SECRET && current.length >= minLength) {
       return current;
     }
     generatedKeys.push(key);
@@ -100,7 +144,7 @@ export function ensureSelfHostEnvFile({
   };
 
   const postgresPassword = keepOrGenerate("POSTGRES_PASSWORD", () => generateHexSecret(24));
-  const postgrestJwtSecret = keepOrGenerate("POSTGREST_JWT_SECRET", () => generateHexSecret(32));
+  const postgrestJwtSecret = keepOrGenerate("POSTGREST_JWT_SECRET", () => generateHexSecret(32), 32);
   const serviceRoleKey =
     existing.SUPABASE_SERVICE_ROLE_KEY?.trim() && !generatedKeys.includes("POSTGREST_JWT_SECRET")
       ? existing.SUPABASE_SERVICE_ROLE_KEY.trim()
@@ -123,14 +167,23 @@ export function ensureSelfHostEnvFile({
   const cronSecret = keepOrGenerate("CRON_SECRET", () => generateHexSecret(32));
   const launchFingerprintKey = keepOrGenerate("LAUNCH_FINGERPRINT_KEY", () => generateHexSecret(32));
 
-  const normalizedDomain = String((domain !== undefined ? domain : existing.HIVRA_DOMAIN) || "").trim();
-  const normalizedPort = Number((port !== undefined ? port : existing.HIVRA_PORT) || 3000);
+  const rawDomain = domain !== undefined ? domain : (existing.HIVRA_DOMAIN || "");
+  const normalizedDomain = validateDomain(rawDomain);
+  const effectivePortRaw =
+    port !== undefined && port !== null && String(port).trim() !== ""
+      ? port
+      : existing.HIVRA_PORT !== undefined && existing.HIVRA_PORT !== ""
+        ? existing.HIVRA_PORT
+        : 3000;
+  const normalizedPort = Number(effectivePortRaw);
   if (!Number.isInteger(normalizedPort) || normalizedPort < 1 || normalizedPort > 65535) {
-    throw new Error(`Invalid port: ${port}`);
+    throw new Error(`Invalid port: ${effectivePortRaw}`);
   }
-  const effectiveImage = String(
-    (image !== undefined ? image : existing.HIVRA_IMAGE) || "ghcr.io/ashneil12/hivra:latest",
-  ).trim();
+  const effectiveImage = validateImage(
+    image !== undefined && image !== null && String(image).trim() !== ""
+      ? image
+      : existing.HIVRA_IMAGE || DEFAULT_HIVRA_IMAGE,
+  );
 
   const appUrl = normalizedDomain
     ? `https://${normalizedDomain}`

@@ -128,13 +128,23 @@ const TRUSTED_HTTPS_HUB_HOSTS: &[&str] = &[
 ];
 
 pub fn is_trusted_hub_url(url: &Url, allowed_origin: Option<&Url>) -> bool {
+    if !url.username().is_empty() || url.password().is_some() {
+        return false;
+    }
+    if url.query().is_some() || url.fragment().is_some() {
+        return false;
+    }
+    let path = url.path();
+    if !path.is_empty() && path != "/" {
+        return false;
+    }
     let scheme = url.scheme();
     let Some(host) = url.host_str() else {
         return false;
     };
     let host_lc = host.to_ascii_lowercase();
     if scheme == "https" && TRUSTED_HTTPS_HUB_HOSTS.contains(&host_lc.as_str()) {
-        return true;
+        return url.port().is_none() || url.port() == Some(443);
     }
     if scheme == "http" && (host_lc == "localhost" || host_lc == "127.0.0.1") {
         return true;
@@ -155,6 +165,13 @@ pub fn is_safe_hub_url(url: &Url) -> bool {
 }
 
 pub fn parse_host_enable_deep_link(url: &Url) -> Option<HostEnableDeepLink> {
+    parse_host_enable_deep_link_with_allowed(url, None)
+}
+
+pub fn parse_host_enable_deep_link_with_allowed(
+    url: &Url,
+    allowed_origin: Option<&Url>,
+) -> Option<HostEnableDeepLink> {
     if url.scheme() != "hivra" || url.host_str() != Some("host") || url.path() != "/enable" {
         return None;
     }
@@ -186,13 +203,7 @@ pub fn parse_host_enable_deep_link(url: &Url) -> Option<HostEnableDeepLink> {
 
     let hub_str = hub_raw?;
     let parsed_hub = Url::parse(&hub_str).ok()?;
-    if !is_safe_hub_url(&parsed_hub)
-        || !parsed_hub.username().is_empty()
-        || parsed_hub.password().is_some()
-        || (parsed_hub.path() != "/" && !parsed_hub.path().is_empty())
-        || parsed_hub.query().is_some()
-        || parsed_hub.fragment().is_some()
-    {
+    if !is_trusted_hub_url(&parsed_hub, allowed_origin) {
         return None;
     }
     let claim_token = claim?;
@@ -215,6 +226,13 @@ pub struct AgentsConnectDeepLink {
 }
 
 pub fn parse_agents_connect_deep_link(url: &Url) -> Option<AgentsConnectDeepLink> {
+    parse_agents_connect_deep_link_with_allowed(url, None)
+}
+
+pub fn parse_agents_connect_deep_link_with_allowed(
+    url: &Url,
+    allowed_origin: Option<&Url>,
+) -> Option<AgentsConnectDeepLink> {
     if url.scheme() != "hivra" || url.host_str() != Some("agents") || url.path() != "/connect" {
         return None;
     }
@@ -230,13 +248,7 @@ pub fn parse_agents_connect_deep_link(url: &Url) -> Option<AgentsConnectDeepLink
     }
     let hub_str = hub_raw?;
     let parsed_hub = Url::parse(&hub_str).ok()?;
-    if !is_safe_hub_url(&parsed_hub)
-        || !parsed_hub.username().is_empty()
-        || parsed_hub.password().is_some()
-        || (parsed_hub.path() != "/" && !parsed_hub.path().is_empty())
-        || parsed_hub.query().is_some()
-        || parsed_hub.fragment().is_some()
-    {
+    if !is_trusted_hub_url(&parsed_hub, allowed_origin) {
         return None;
     }
     let code = code_raw?;
@@ -372,44 +384,50 @@ pub fn install_coding_agents_at(home: &std::path::Path, hub_url: &str, token: &s
         home.join(".t3"),
     ];
     if let Some(t3_dir) = t3_candidates.iter().find(|p| p.exists()) {
-        let _ = upsert_json_mcp_server(&t3_dir.join("mcp.json"));
-        connected.push("T3 Code".to_string());
+        if upsert_json_mcp_server(&t3_dir.join("mcp.json")).is_ok() {
+            connected.push("T3 Code".to_string());
+        }
     }
 
     // Claude Code
     let claude_json = home.join(".claude.json");
     let claude_dir = home.join(".claude");
     if claude_json.exists() || claude_dir.exists() {
-        let _ = upsert_json_mcp_server(&claude_json);
-        connected.push("Claude Code".to_string());
+        if upsert_json_mcp_server(&claude_json).is_ok() {
+            connected.push("Claude Code".to_string());
+        }
     }
 
     // Codex
     let codex_dir = home.join(".codex");
     if codex_dir.exists() {
-        let _ = upsert_codex_toml_server(&codex_dir.join("config.toml"));
-        connected.push("Codex".to_string());
+        if upsert_codex_toml_server(&codex_dir.join("config.toml")).is_ok() {
+            connected.push("Codex".to_string());
+        }
     }
 
     // Cursor
     let cursor_dir = home.join(".cursor");
     if cursor_dir.exists() {
-        let _ = upsert_json_mcp_server(&cursor_dir.join("mcp.json"));
-        connected.push("Cursor".to_string());
+        if upsert_json_mcp_server(&cursor_dir.join("mcp.json")).is_ok() {
+            connected.push("Cursor".to_string());
+        }
     }
 
     // Windsurf
     let windsurf_dir = home.join(".codeium").join("windsurf");
     if windsurf_dir.exists() {
-        let _ = upsert_json_mcp_server(&windsurf_dir.join("mcp_config.json"));
-        connected.push("Windsurf".to_string());
+        if upsert_json_mcp_server(&windsurf_dir.join("mcp_config.json")).is_ok() {
+            connected.push("Windsurf".to_string());
+        }
     }
 
     // Antigravity
     let agy_dir = home.join(".gemini").join("antigravity");
     if agy_dir.exists() {
-        let _ = upsert_json_mcp_server(&agy_dir.join("mcp_config.json"));
-        connected.push("Antigravity".to_string());
+        if upsert_json_mcp_server(&agy_dir.join("mcp_config.json")).is_ok() {
+            connected.push("Antigravity".to_string());
+        }
     }
 
     let skill_md = "---\nname: hivra-hub\ndescription: Discover, connect, and run commands across your paired home laptops and Hivra Cloud computers via Hivra MCP.\n---\n\n# Hivra Computers & Spare-Laptop Hosts\n\nUse the connected `hivra` MCP server (call `hivra_guide` anytime to see what is connected) for persistent local terminals (`hivra_session_run`, `hivra_session_read`, `hivra_attention_inbox`), cloud sandboxes (`hivra_list_computers`, `hivra_exec_on_computer`), paired home laptops (`hivra_exec_on_host`, `hivra_capture_host_screen`), and Fleet OS.\n";
@@ -1035,8 +1053,15 @@ pub struct HostModeManager {
     lan_discoverable: Arc<AtomicBool>,
     paired_hub_url: Mutex<Option<String>>,
     heartbeat_token: Mutex<Option<String>>,
+    poll_stop_flag: Mutex<Option<Arc<AtomicBool>>>,
     active: Mutex<Option<ActiveHostMode>>,
     poll_control: Mutex<Option<Arc<PollControl>>>,
+}
+
+impl Drop for HostModeManager {
+    fn drop(&mut self) {
+        let _ = self.disable();
+    }
 }
 
 impl HostModeManager {
@@ -1053,6 +1078,7 @@ impl HostModeManager {
             lan_discoverable,
             paired_hub_url: Mutex::new(None),
             heartbeat_token: Mutex::new(None),
+            poll_stop_flag: Mutex::new(None),
             active: Mutex::new(None),
             poll_control: Mutex::new(None),
         }
@@ -1522,6 +1548,14 @@ impl CommandResult {
     }
 }
 
+fn is_safe_command_id(cmd_id: &str) -> bool {
+    !cmd_id.is_empty()
+        && cmd_id.len() <= 128
+        && cmd_id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
 async fn run_remote_control_poll_loop(
     http: reqwest::Client,
     hub_url: String,
@@ -1595,10 +1629,7 @@ async fn run_remote_control_poll_loop(
                             executed_command = true;
                             last_command_at = Instant::now();
                             let cmd_id = cmd_obj.id;
-                            if cmd_id.is_empty()
-                                || cmd_id.len() > 128
-                                || !cmd_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-                            {
+                            if !is_safe_command_id(&cmd_id) {
                                 continue;
                             }
                             let kind = cmd_obj.kind;
@@ -1775,13 +1806,7 @@ fn execute_remote_command(
             }
             capture_screen_jpeg_payload()
         }
-        _ => CommandResult {
-            status: "completed",
-            exit_code: 0,
-            stdout: "ok".to_string(),
-            stderr: String::new(),
-            result_json: None,
-        },
+        _ => CommandResult::failed(format!("Unsupported command kind: {kind}")),
     }
 }
 
@@ -3783,5 +3808,64 @@ mod tests {
         assert!(std::fs::read_to_string(&bad_json).unwrap().contains("user comment"));
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn hub_url_rejects_smuggling_and_allows_self_hosted_origin() {
+        let with_path = Url::parse(
+            "hivra://host/enable?hub=https%3A%2F%2Fhivra.cloud%2Fevil&claim=hvc_valid_claim_token_999",
+        ).unwrap();
+        assert!(parse_host_enable_deep_link(&with_path).is_none());
+
+        let with_port = Url::parse(
+            "hivra://host/enable?hub=https%3A%2F%2Fhivra.cloud%3A8443&claim=hvc_valid_claim_token_999",
+        ).unwrap();
+        assert!(parse_host_enable_deep_link(&with_port).is_none());
+
+        let with_userinfo = Url::parse(
+            "hivra://host/enable?hub=https%3A%2F%2Fuser%40hivra.cloud&claim=hvc_valid_claim_token_999",
+        ).unwrap();
+        assert!(parse_host_enable_deep_link(&with_userinfo).is_none());
+
+        let self_hosted = Url::parse("https://hub.example.internal:8443").unwrap();
+        let link = Url::parse(
+            "hivra://host/enable?hub=https%3A%2F%2Fhub.example.internal%3A8443&claim=hvc_valid_claim_token_999",
+        ).unwrap();
+        let parsed = parse_host_enable_deep_link_with_allowed(&link, Some(&self_hosted))
+            .expect("self-hosted origin matching shell.connection should be accepted");
+        assert_eq!(parsed.hub_url, "https://hub.example.internal:8443");
+    }
+
+    #[test]
+    fn config_installers_preserve_jsonc_and_commented_toml_headers() {
+        let tmp = std::env::temp_dir().join(format!("hivra-cfg-reg-{}", rand::thread_rng().gen::<u64>()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let jsonc = tmp.join("mcp.json");
+        let original = "// user comment\n{\"mcpServers\": {\"keep\": {}}}";
+        std::fs::write(&jsonc, original).unwrap();
+        assert!(upsert_json_mcp_server(&jsonc).is_err());
+        assert_eq!(std::fs::read_to_string(&jsonc).unwrap(), original);
+
+        let toml = tmp.join("config.toml");
+        std::fs::write(
+            &toml,
+            "[mcp_servers.hivra]\ncommand = \"old\"\n\n[mcp_servers.other] # inline comment\ncommand = \"keep\"\n",
+        ).unwrap();
+        upsert_codex_toml_server(&toml).unwrap();
+        let updated = std::fs::read_to_string(&toml).unwrap();
+        assert!(updated.contains("[mcp_servers.other] # inline comment"));
+        assert!(updated.contains("command = \"keep\""));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn remote_command_validates_id_and_rejects_unknown_kind() {
+        assert!(is_safe_command_id("cmd_123-abc"));
+        assert!(!is_safe_command_id("../evil"));
+        assert!(!is_safe_command_id(""));
+
+        let res = execute_remote_command("unknown_kind", "echo hi", &HostSettings::default(), Duration::from_secs(5));
+        assert_eq!(res.status, "failed");
+        assert_eq!(res.exit_code, 1);
     }
 }

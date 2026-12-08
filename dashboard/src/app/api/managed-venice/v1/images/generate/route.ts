@@ -84,6 +84,8 @@ export async function POST(req: NextRequest) {
     send: () =>
       fetch(VENICE_IMAGE_GENERATE_URL, {
         method: "POST",
+        redirect: "error",
+        signal: AbortSignal.timeout(60_000),
         headers: {
           Authorization: `Bearer ${serverKey}`,
           "Content-Type": "application/json",
@@ -108,6 +110,6 @@ export async function POST(req: NextRequest) {
 
   return new Response(sent.body, {
     status: sent.upstream.status,
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
   });
 }

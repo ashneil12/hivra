@@ -20,10 +20,25 @@ case "${1:-}" in
     # symlink sitting at the destination.
     staging="$(mktemp "$(dirname "$TG_ENV_DIR")/.hivra-tg.env.XXXXXX")"
     trap 'rm -f "$staging"' EXIT
-    cat > "$staging"
+    python3 -c '
+import re, sys
+raw = sys.stdin.buffer.read()
+if b"\x00" in raw or len(raw) > 65536:
+    sys.stderr.write("invalid tg.env payload\n")
+    sys.exit(1)
+text = raw.decode("utf-8")
+for line in text.splitlines():
+    if not line:
+        continue
+    if not re.match(r"^TG_[A-Z0-9_]+=[^\r\n]*$", line):
+        sys.stderr.write("invalid tg.env assignment\n")
+        sys.exit(1)
+with open(sys.argv[1], "wb") as out:
+    out.write(raw)
+' "$staging"
     chgrp bux "$staging"
     chmod 0640 "$staging"
-    mv -f "$staging" "$TG_ENV_DIR/tg.env"
+    python3 -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' "$staging" "$TG_ENV_DIR/tg.env"
     trap - EXIT
     # bux-tg reads tg.env only when it starts, and `enable --now` is a no-op
     # for a bot that is already running, so a new token or pairing link would

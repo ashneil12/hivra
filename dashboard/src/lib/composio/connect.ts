@@ -145,6 +145,7 @@ export async function initiateComposioConnection(
       signal: AbortSignal.timeout(15_000),
     });
     if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
       return {
         ok: false,
         message: res.status === 401 ? "Your Composio key was rejected." : "Couldn't reach Composio.",
@@ -209,7 +210,10 @@ export async function listComposioConnectedApps(
       cache: "no-store",
       signal: AbortSignal.timeout(15_000),
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
+      return null;
+    }
     const parsed = parseComposioToolResult((await res.text().catch(() => "")) || "");
     const results = (parsed as { data?: { results?: Record<string, unknown> }; results?: Record<string, unknown> })
       ?.data?.results

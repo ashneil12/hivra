@@ -32,30 +32,26 @@ export function buildInboxInstallGuestScript(origin: string, files = INBOX_PLUGI
   if (!/^[0-9a-f]{16}$/.test(version)) throw new Error("invalid plugin version");
   const writes = Object.entries(files).map(([name, body]) => {
     if (!/^[A-Za-z0-9_.-]+$/.test(name) || !/^[A-Za-z0-9+/=]+$/.test(body)) throw new Error("invalid plugin file");
-    return `printf '%s' '${body}' | base64 -d > "$P/${name}.tmp" && mv -f "$P/${name}.tmp" "$P/${name}"`;
+    return `ubux sh -ec 'umask 022; tmp="$(mktemp "$1/.hivra-tmp.XXXXXX")"; printf "%s" "$2" | base64 -d > "$tmp"; chmod 0644 "$tmp"; mv -fT -- "$tmp" "$3"' _ "$P" '${body}' "$P/${name}"`;
   });
   return `set -euo pipefail
 export LC_ALL=C
 H=/home/bux
 id bux >/dev/null 2>&1 || { echo "no agent user" >&2; exit 3; }
-[ "$(head -c 64 "$H/.hivra/agent-kind" 2>/dev/null | tr -d '[:space:]')" = hermes ] || { echo "not a Hermes computer" >&2; exit 3; }
-[ -s "$H/.hivra/api-token" ] || { echo "no box token" >&2; exit 3; }
-HERMES="$H/.local/bin/hermes"
-[ -x "$HERMES" ] || { echo "Hermes is not installed" >&2; exit 3; }
-P="$H/.hermes/plugins/${PLUGIN_NAME}"
-install -d -o bux -g bux -m 0755 "$H/.hermes" "$H/.hermes/plugins" "$P"
-${writes.join("\n")}
-printf '%s\\n' '${version}' > "$P/.hivra-version"
-chown -R bux:bux "$P"
-chmod 0644 "$P"/*
-printf '%s' '${b64(origin)}' | base64 -d > "$H/.hivra/control-origin"
-chown bux:bux "$H/.hivra/control-origin"
-chmod 0644 "$H/.hivra/control-origin"
 uid="$(id -u bux)"
 ubux() {
   timeout -k 10 120 sudo -u bux -H env HOME="$H" HERMES_HOME="$H/.hermes" XDG_RUNTIME_DIR="/run/user/$uid" \\
     DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" PATH="$H/.local/bin:/usr/local/bin:/usr/bin:/bin" "$@"
 }
+[ "$(head -c 64 "$H/.hivra/agent-kind" 2>/dev/null | tr -d '[:space:]')" = hermes ] || { echo "not a Hermes computer" >&2; exit 3; }
+[ -s "$H/.hivra/api-token" ] || { echo "no box token" >&2; exit 3; }
+HERMES="$H/.local/bin/hermes"
+[ -x "$HERMES" ] || { echo "Hermes is not installed" >&2; exit 3; }
+P="$H/.hermes/plugins/${PLUGIN_NAME}"
+ubux install -d -m 0755 "$H/.hermes" "$H/.hermes/plugins" "$P" "$H/.hivra"
+${writes.join("\n")}
+ubux sh -ec 'umask 022; tmp="$(mktemp "$1/.hivra-ver.XXXXXX")"; printf "%s\n" "$2" > "$tmp"; chmod 0644 "$tmp"; mv -fT -- "$tmp" "$1/.hivra-version"' _ "$P" '${version}'
+ubux sh -ec 'umask 022; tmp="$(mktemp "$1/.hivra-origin.XXXXXX")"; printf "%s" "$2" | base64 -d > "$tmp"; chmod 0644 "$tmp"; mv -fT -- "$tmp" "$1/control-origin"' _ "$H/.hivra" '${b64(origin)}'
 ubux "$HERMES" plugins enable ${PLUGIN_NAME} </dev/null >/dev/null
 HERMES_RELOAD="$(cat <<'HIVRA_INBOX_RELOAD'
 import sys
@@ -130,29 +126,44 @@ export async function sweepInboxInstalls(now = new Date()): Promise<InstallSweep
   if (!supabaseAdmin) throw new Error("Database not configured");
   const db = supabaseAdmin;
 
-  const { data: agents, error } = await db
-    .from("hivra_agents")
-    .select("*")
-    .eq("type", "hermes")
-    .eq("status", "running")
-    // A sleeping computer cannot take an install, and a try on one would count as a failed attempt.
-    .eq("sleep_state", "awake")
-    .order("created_at", { ascending: false })
-    .limit(200);
-  if (error) throw new Error(`could not list Hermes computers: ${error.message}`);
-  const rows = (agents ?? []) as Record<string, unknown>[];
+  const PAGE_SIZE = 200;
+  const MAX_PAGES = 5;
+  const due: Record<string, unknown>[] = [];
+  const byAgent = new Map<string, InstallRow>();
+  for (let page = 0; page < MAX_PAGES && due.length < MAX_PER_RUN; page += 1) {
+    const baseQuery = db
+      .from("hivra_agents")
+      .select("*")
+      .eq("type", "hermes")
+      .eq("status", "running")
+      // A sleeping computer cannot take an install, and a try on one would count as a failed attempt.
+      .eq("sleep_state", "awake")
+      .order("created_at", { ascending: false });
+    const queryWithWindow =
+      page === 0 || typeof baseQuery.range !== "function"
+        ? baseQuery.limit(PAGE_SIZE)
+        : baseQuery.range(page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1);
+    const { data: agents, error } = await queryWithWindow;
+    if (error) throw new Error(`could not list Hermes computers: ${error.message}`);
+    const rows = (agents ?? []) as Record<string, unknown>[];
+    if (rows.length === 0) break;
 
-  let installs: InstallRow[] = [];
-  if (rows.length) {
     const { data, error: installError } = await db
       .from("agent_inbox_installs")
       .select("agent_id, version, attempted_at, attempts")
       .in("agent_id", rows.map((row) => String(row.id)));
     if (installError) throw new Error(`could not read installs: ${installError.message}`);
-    installs = (data ?? []) as InstallRow[];
+    for (const inst of (data ?? []) as InstallRow[]) {
+      byAgent.set(inst.agent_id, inst);
+    }
+    for (const row of rows) {
+      if (needsInstall(byAgent.get(String(row.id)), now.getTime())) {
+        due.push(row);
+        if (due.length >= MAX_PER_RUN) break;
+      }
+    }
+    if (rows.length < PAGE_SIZE || typeof baseQuery.range !== "function") break;
   }
-  const byAgent = new Map(installs.map((row) => [row.agent_id, row]));
-  const due = rows.filter((row) => needsInstall(byAgent.get(String(row.id)), now.getTime())).slice(0, MAX_PER_RUN);
 
   let installed = 0;
   let failed = 0;

@@ -67,7 +67,16 @@ def assert_fetchable_url(url: str) -> None:
     host = (parsed.hostname or "").rstrip(".")
     if not host:
         raise UnsafeURLError("URL has no host")
-    if host in _BLOCKED_FETCH_HOSTS or host == "localhost" or host.endswith(".localhost"):
+    first_label = host.split(".", 1)[0]
+    if (
+        host in _BLOCKED_FETCH_HOSTS
+        or first_label in _BLOCKED_FETCH_HOSTS
+        or host == "localhost"
+        or host.endswith(".localhost")
+        or host.endswith(".internal")
+        or host.endswith(".local")
+        or "." not in host
+    ):
         raise UnsafeURLError(f"host {host!r} is not allowed")
     try:
         literal = ipaddress.ip_address(host)
@@ -399,8 +408,14 @@ def crypto_rpc_tool(
             "params": params if isinstance(params, list) else [],
             "id": 1,
         }
+        if not all(c.isalnum() or c in "-_" for c in net) or len(net) > 64:
+            return json.dumps({
+                "success": False,
+                "error": f"Invalid network name {net!r}. Use network='list' to see supported networks.",
+                "error_type": "invalid_network",
+            })
         resp = requests.post(
-            f"{base}/crypto/rpc/{net}",
+            f"{base}/crypto/rpc/{urllib.parse.quote(net, safe='')}",
             headers=_headers({"Content-Type": "application/json"}),
             json=payload,
             timeout=_HTTP_TIMEOUT,

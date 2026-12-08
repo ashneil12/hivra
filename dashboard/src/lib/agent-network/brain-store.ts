@@ -872,7 +872,7 @@ export async function getBrainEpisodeView(
 
 export async function zoomBrainEpisode(
   db: SupabaseClient,
-  input: { orgId: string; nodeId: string }
+  input: { orgId: string; nodeId: string; principalId?: string }
 ): Promise<BrainEpisodeZoomResult> {
   const rows = await rpc<
     Array<{ node: BrainEpisodeRow; children: BrainEpisodeRow[] }> | { node: BrainEpisodeRow; children: BrainEpisodeRow[] } | null
@@ -889,9 +889,14 @@ export async function zoomBrainEpisode(
   if (!row?.node) {
     throw new AgentNetworkError("episode node not found", 404, "HN404");
   }
+  const node = mapBrainEpisodeRow(row.node);
+  if (input.principalId && node.principalId !== input.principalId) {
+    throw new AgentNetworkError("episode node not found", 404, "HN404");
+  }
+  const children = Array.isArray(row.children) ? row.children.map(mapBrainEpisodeRow) : [];
   return {
-    node: mapBrainEpisodeRow(row.node),
-    children: Array.isArray(row.children) ? row.children.map(mapBrainEpisodeRow) : [],
+    node,
+    children: input.principalId ? children.filter((c) => c.principalId === input.principalId) : children,
   };
 }
 
@@ -1206,12 +1211,10 @@ export async function getBrainMorningBrief(
     .filter((p) => p.status !== "pending")
     .slice(0, 10);
   const allHandoffs = brief.handoffs ?? [];
-  const blockedHandoffs = allHandoffs.filter(
-    (p) => p.metadata?.workflow_status === "blocked"
-  );
-  const activeHandoffs = allHandoffs.filter(
-    (p) => p.metadata?.workflow_status !== "blocked"
-  );
+  const isBlockedHandoff = (p: { metadata?: Record<string, unknown> | null }) =>
+    p.metadata?.workflowStatus === "blocked" || p.metadata?.workflow_status === "blocked";
+  const blockedHandoffs = allHandoffs.filter(isBlockedHandoff);
+  const activeHandoffs = allHandoffs.filter((p) => !isBlockedHandoff(p));
   const seenLessonIds = new Set<string>();
   const recentLessons = [...brief.pinned, ...brief.recent]
     .filter((p) => {

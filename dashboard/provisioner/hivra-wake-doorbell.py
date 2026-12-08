@@ -492,9 +492,12 @@ class Imap(object):
         except ImapError as error:
             raise ImapError("login_failed" if error.reason == "refused" else error.reason)
 
-    async def readline(self):
+    async def readline(self, timeout=None):
+        limit = self.cfg.command_timeout if timeout is None else timeout
         try:
-            line = await asyncio.wait_for(self.reader.readuntil(b"\r\n"), self.cfg.command_timeout)
+            line = await asyncio.wait_for(self.reader.readuntil(b"\r\n"), limit)
+        except asyncio.TimeoutError:
+            raise ImapError("timeout")
         except asyncio.LimitOverrunError:
             raise ImapError("line_too_long")
         except (asyncio.IncompleteReadError, OSError, ConnectionError):
@@ -507,9 +510,11 @@ class Imap(object):
         """One logical response: a line, and every literal it announces with the text that follows it."""
         if wait is not None:
             try:
-                first = await asyncio.wait_for(self.readline(), wait)
-            except asyncio.TimeoutError:
-                return None
+                first = await self.readline(timeout=wait)
+            except ImapError as error:
+                if error.reason == "timeout":
+                    return None
+                raise
         else:
             first = await self.readline()
         text = [first]
@@ -923,11 +928,18 @@ def dechunk(data):
     try:
         while True:
             end = data.index(b"\r\n", pos)
-            size = int(data[pos:end].split(b";")[0].strip(), 16)
+            raw_size = data[pos:end].split(b";")[0].strip()
+            if not raw_size or not re.fullmatch(rb"[0-9a-fA-F]{1,16}", raw_size):
+                raise ValueError("invalid chunk size")
+            size = int(raw_size, 16)
             if size == 0:
                 return b"".join(out)
-            out.append(data[end + 2:end + 2 + size])
-            pos = end + 2 + size + 2
+            chunk_start = end + 2
+            chunk_end = chunk_start + size
+            if chunk_end + 2 > len(data) or data[chunk_end:chunk_end + 2] != b"\r\n":
+                raise ValueError("truncated chunk")
+            out.append(data[chunk_start:chunk_end])
+            pos = chunk_end + 2
     except ValueError:
         raise DiscordError("http_failed")
 
@@ -1523,6 +1535,7 @@ class Doorbell(object):
         self.watches = {}
         # Discord sessions kept open for a while after their disarm, by vmid.
         self.lingering = {}
+        self.vmid_locks = {}
         self.server = None
         self.restored = []
 
@@ -1645,64 +1658,73 @@ class Doorbell(object):
                 kind=type(error).__name__)
             return {"ok": False, "error": "internal_error"}
 
+    def _vmid_lock(self, vmid):
+        lock = self.vmid_locks.get(vmid)
+        if lock is None:
+            lock = asyncio.Lock()
+            self.vmid_locks[vmid] = lock
+        return lock
+
     async def arm(self, request):
         try:
             arm = parse_arm(request)
         except BadRequest:
             return {"ok": False, "error": "bad_request"}
         vmid = arm["vmid"]
-        if vmid not in self.watches and len(self.watches) >= MAX_ARMED:
-            return {"ok": False, "vmid": vmid, "error": "too_many"}
-        helper = await self.helper_health()
-        if not (helper and helper.get("ok") and helper.get("credential")):
-            # Without a way to ask Hivra for a wake, an arm would leave the computer deaf.
-            return {"ok": False, "vmid": vmid, "error": "helper_unready"}
-        previous = self.watches.pop(vmid, None)
-        if previous is not None:
-            await previous.stop()
-        lingering = self.lingering.pop(vmid, None)
-        if lingering is not None:
-            # One doorbell session per computer: the old one closes before the new one logs in.
-            await lingering.stop()
-        watch = DiscordWatch(self, arm) if arm["channel"] == "discord" else Watch(self, arm)
-        t0 = mono()
-        try:
-            await asyncio.wait_for(watch.arm(), self.cfg.arm_timeout)
-        except asyncio.TimeoutError:
-            await watch.stop()
+        async with self._vmid_lock(vmid):
+            if vmid not in self.watches and len(self.watches) >= MAX_ARMED:
+                return {"ok": False, "vmid": vmid, "error": "too_many"}
+            helper = await self.helper_health()
+            if not (helper and helper.get("ok") and helper.get("credential")):
+                # Without a way to ask Hivra for a wake, an arm would leave the computer deaf.
+                return {"ok": False, "vmid": vmid, "error": "helper_unready"}
+            previous = self.watches.pop(vmid, None)
+            if previous is not None:
+                await previous.stop()
+            lingering = self.lingering.pop(vmid, None)
+            if lingering is not None:
+                # One doorbell session per computer: the old one closes before the new one logs in.
+                await lingering.stop()
+            watch = DiscordWatch(self, arm) if arm["channel"] == "discord" else Watch(self, arm)
+            t0 = mono()
+            try:
+                await asyncio.wait_for(watch.arm(), self.cfg.arm_timeout)
+            except asyncio.TimeoutError:
+                await watch.stop()
+                self.persist()
+                return {"ok": False, "vmid": vmid, "error": "arm_timeout"}
+            except (ImapError, DiscordError) as error:
+                await watch.stop()
+                self.persist()
+                log("arm_failed", vmid=vmid, reason=error.reason)
+                return {"ok": False, "vmid": vmid, "error": error.reason}
+            self.watches[vmid] = watch
+            watch.start()
             self.persist()
-            return {"ok": False, "vmid": vmid, "error": "arm_timeout"}
-        except (ImapError, DiscordError) as error:
-            await watch.stop()
-            self.persist()
-            log("arm_failed", vmid=vmid, reason=error.reason)
-            return {"ok": False, "vmid": vmid, "error": error.reason}
-        self.watches[vmid] = watch
-        watch.start()
-        self.persist()
-        log("armed", vmid=vmid, ms=int((mono() - t0) * 1000), **watch.armed_log())
-        return watch.armed_answer()
+            log("armed", vmid=vmid, ms=int((mono() - t0) * 1000), **watch.armed_log())
+            return watch.armed_answer()
 
     async def disarm(self, request):
         vmid = parse_vmid(request.get("vmid"))
         if vmid is None:
             return {"ok": False, "error": "bad_vmid"}
         arm_id = request.get("arm_id")
-        watch = self.watches.get(vmid)
-        if watch is None:
-            return {"ok": True, "vmid": vmid, "was": "none"}
-        if arm_id is not None and arm_id != watch.arm_id:
-            # A disarm for an older arm never takes down the current one.
-            return {"ok": True, "vmid": vmid, "was": "other_arm"}
-        was = watch.state
-        del self.watches[vmid]
-        if isinstance(watch, DiscordWatch):
-            watch.linger()
-        else:
-            await watch.stop()
-        self.persist()
-        log("disarmed", vmid=vmid, was=was)
-        return {"ok": True, "vmid": vmid, "was": was}
+        async with self._vmid_lock(vmid):
+            watch = self.watches.get(vmid)
+            if watch is None:
+                return {"ok": True, "vmid": vmid, "was": "none"}
+            if arm_id is not None and arm_id != watch.arm_id:
+                # A disarm for an older arm never takes down the current one.
+                return {"ok": True, "vmid": vmid, "was": "other_arm"}
+            was = watch.state
+            del self.watches[vmid]
+            if isinstance(watch, DiscordWatch):
+                watch.linger()
+            else:
+                await watch.stop()
+            self.persist()
+            log("disarmed", vmid=vmid, was=was)
+            return {"ok": True, "vmid": vmid, "was": was}
 
 
 class Notifier(object):

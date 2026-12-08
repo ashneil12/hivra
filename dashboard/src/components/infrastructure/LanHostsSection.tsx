@@ -359,15 +359,17 @@ export function LanHostsSection() {
       settings: setupSettings,
       name: customHostName,
     });
+    const shellQuote = (value: string) =>
+      /^[A-Za-z0-9_.:/@%+-]+$/.test(value) ? value : `'${value.replace(/'/g, "'\\''")}'`;
     const cliFlags = [
       setupSettings.lidClosedAwake ? "--lid-closed" : "--lid-closed=false",
       setupSettings.allowRemoteCommands ? "" : "--no-commands",
       setupSettings.allowScreenStream ? "" : "--no-screen",
-      customHostName.trim() ? `--name "${customHostName.trim()}"` : "",
+      customHostName.trim() ? `--name ${shellQuote(customHostName.trim())}` : "",
     ]
       .filter(Boolean)
       .join(" ");
-    const joinCommand = `npx @hivra/cli host enable ${cliFlags} --hub ${data.hubUrl} --claim-token ${data.claimToken}`;
+    const joinCommand = `npx @hivra/cli host enable ${cliFlags} --hub ${shellQuote(data.hubUrl)} --claim-token ${shellQuote(data.claimToken)}`;
     return {
       joinCommand,
       deepLink,

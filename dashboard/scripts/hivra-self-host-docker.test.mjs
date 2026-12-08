@@ -95,6 +95,11 @@ test("the scoped executable rewrites creation and blocks unsafe restart before f
         if (address !== "127.0.0.1") assert.equal(result.stdout, "");
       }
     }
+    const badJson = spawnSync(path.join(directory, "bin", "docker"), ["start", "0123456789abcdef"], {
+      env: { ...env, FIXTURE_INSPECT: "not-json-at-all" }, encoding: "utf8",
+    });
+    assert.equal(badJson.status, 1);
+    assert.match(badJson.stderr, /Docker guard failed/);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

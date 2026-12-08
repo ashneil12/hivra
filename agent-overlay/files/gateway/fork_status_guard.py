@@ -26,12 +26,22 @@ def keep_held_lock_files(fn: Callable) -> Callable:
     @functools.wraps(fn)
     def wrapper(pid_path, *args, **kwargs):
         from gateway import status
+        import inspect
 
         try:
-            lock_path = status._get_gateway_lock_path(Path(pid_path))
+            unlink_lock = kwargs.get("unlink_lock", True)
+            if "unlink_lock" not in kwargs and args:
+                try:
+                    bound = inspect.signature(fn).bind_partial(pid_path, *args, **kwargs)
+                    unlink_lock = bound.arguments.get("unlink_lock", True)
+                except Exception:
+                    unlink_lock = bool(args[0])
+            req_path = Path(pid_path).expanduser().resolve()
+            own_path = Path(status._get_pid_path()).expanduser().resolve()
+            lock_path = status._get_gateway_lock_path(req_path)
             if (
-                kwargs.get("unlink_lock", True)
-                and Path(pid_path) == Path(status._get_pid_path())
+                unlink_lock
+                and req_path == own_path
                 and status.is_gateway_runtime_lock_active(lock_path)
             ):
                 return None

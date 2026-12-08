@@ -12,6 +12,7 @@ import { detectTailnetStatus } from "./tailnet.mjs";
 import {
   defaultMcpServerEntry,
   detectCodingAgents,
+  formatCodexTomlBlock,
   installHivraForAgents,
   uninstallAgentHooks,
   uninstallHivraForAgents,
@@ -158,6 +159,7 @@ const BOOLEAN_FLAGS = new Set([
   "gpu",
   "no-overflow",
   "lid-closed",
+  "no-lid-closed",
   "lan",
   "enabled",
   "disabled",
@@ -209,8 +211,21 @@ const BOOLEAN_FLAGS = new Set([
   "allow-docker",
   "refresh-cache-only",
   "checkpoint",
+  "no-lan",
 ]);
 const REPEATABLE_STRING_FLAGS = new Set(["verified", "run", "constraint", "constraints", "next"]);
+
+function parsePositiveIntFlag(raw, fallback, label, { min = 1, max = 65535 } = {}) {
+  if (raw === undefined) return fallback;
+  if (typeof raw === "boolean") {
+    throw new Error(`--${label} requires a numeric value.`);
+  }
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < min || value > max) {
+    throw new Error(`Invalid --${label}: must be an integer between ${min} and ${max}.`);
+  }
+  return value;
+}
 
 function remoteCommandStartIndex(positionals, flags) {
   const cmd = positionals[0];
@@ -271,7 +286,14 @@ export function parseFlags(argv) {
         const key = body;
         const next = argv[i + 1];
         const isContextualBoolean = key === "verified" && isMemNonCheckpoint;
-        if (BOOLEAN_FLAGS.has(key) || isContextualBoolean || next === undefined || next.startsWith("--")) {
+        if (BOOLEAN_FLAGS.has(key) || isContextualBoolean) {
+          if (next === "true" || next === "false") {
+            flags[key] = next;
+            i += 1;
+          } else {
+            flags[key] = true;
+          }
+        } else if (next === undefined || next.startsWith("--")) {
           flags[key] = true;
         } else if (REPEATABLE_STRING_FLAGS.has(key) && !isMemNonCheckpoint) {
           if (Array.isArray(flags[key])) flags[key].push(next);
@@ -2122,8 +2144,8 @@ export async function runCli(
   }
 
   if (cmd === "discover") {
-    const timeoutMs = Number(flags.timeout || 2000);
-    const port = Number(flags.port || DEFAULT_DISCOVERY_PORT);
+    const timeoutMs = parsePositiveIntFlag(flags.timeout, 2000, "timeout", { min: 100, max: 60_000 });
+    const port = parsePositiveIntFlag(flags.port, DEFAULT_DISCOVERY_PORT, "port", { min: 1, max: 65535 });
     const hosts = await discoverLanHosts({ timeoutMs, port });
     emit({ count: hosts.length, hosts }, {
       json,
@@ -2170,7 +2192,7 @@ export async function runCli(
   };
 
   if (cmd === "join" || (cmd === "host" && (sub === "enable" || sub === "up"))) {
-    const lidClosed = flags["lid-closed"] !== "false";
+    const lidClosed = flags["no-lid-closed"] !== true && flags["lid-closed"] !== "false";
     const dryRun = Boolean(flags["dry-run"]);
     const powerPlan = planPowerPolicy({ lidClosed, keepAwake: true });
     if (dryRun) {
@@ -2336,14 +2358,14 @@ export async function runCli(
     const daemon = await startHostDaemon({
       cliDir: stateDir,
       name: typeof flags.name === "string" ? flags.name : undefined,
-      discoveryPort: Number(flags["discovery-port"] || DEFAULT_DISCOVERY_PORT),
-      daemonPort: Number(flags["daemon-port"] || DEFAULT_DAEMON_PORT),
+      discoveryPort: parsePositiveIntFlag(flags["discovery-port"], DEFAULT_DISCOVERY_PORT, "discovery-port", { min: 0, max: 65535 }),
+      daemonPort: parsePositiveIntFlag(flags["daemon-port"], DEFAULT_DAEMON_PORT, "daemon-port", { min: 0, max: 65535 }),
       lidClosed,
       keepAwake: true,
       applyPower: flags["no-power"] !== true,
       allowRemoteCommands: flags["no-commands"] !== true,
       allowScreenStream: flags["no-screen"] !== true,
-      lanDiscoverable: flags["lan"] !== "false",
+      lanDiscoverable: flags["no-lan"] !== true && flags["lan"] !== "false",
       agentIsolationMode: flags.isolation === "docker-subnet" ? "docker-subnet" : "host",
       ...(typeof flags.subnet === "string" ? { agentSubnetCidr: flags.subnet } : {}),
       ...(typeof flags.egress === "string" ? { agentEgressPolicy: flags.egress } : {}),
@@ -2400,12 +2422,17 @@ export async function runCli(
     }
 
     await new Promise((resolve) => {
+      let stopping = false;
       const shutdown = async () => {
+        if (stopping) return;
+        stopping = true;
+        process.off("SIGINT", shutdown);
+        process.off("SIGTERM", shutdown);
         await daemon.stop({ restorePower: false });
         resolve();
       };
-      process.once("SIGINT", shutdown);
-      process.once("SIGTERM", shutdown);
+      process.on("SIGINT", shutdown);
+      process.on("SIGTERM", shutdown);
     });
     return 0;
   }
@@ -2640,7 +2667,7 @@ export async function runCli(
     const targetHost = positionals[1];
     const command = positionals.slice(2).join(" ").trim();
     if (!targetHost || !command) {
-      throw new Error("Usage: hivra exec <host-name-or-id> <command...> [--cwd <dir>] [--json]");
+      throw new Error("Usage: hivra exec <host-name-or-id> [--cwd <dir>] [--json] [--] <command...>");
     }
     const res = await client.execOnHost(targetHost, {
       kind: "shell",
@@ -2702,7 +2729,7 @@ export async function runCli(
       const targetHost = positionals[2];
       const command = positionals.slice(3).join(" ").trim();
       if (!targetHost || !command) {
-        throw new Error("Usage: hivra jobs start <host-name-or-id> <command...> [--cwd <dir>] [--env-from VAR1,VAR2]");
+        throw new Error("Usage: hivra jobs start <host-name-or-id> [--cwd <dir>] [--env-from VAR1,VAR2] [--] <command...>");
       }
       const env = {};
       if (typeof flags["env-from"] === "string") {
@@ -3121,7 +3148,7 @@ export async function runCli(
     if (sub === "dispatch") {
       const command = positionals.slice(2).join(" ").trim();
       if (!command) {
-        throw new Error("Usage: hivra fleet dispatch <command...> [--role main-hub|cloud-overflow] [--gpu] [--min-ram 16] [--secrets-env default] [--project slug]");
+        throw new Error("Usage: hivra fleet dispatch [--role main-hub|cloud-overflow] [--gpu] [--min-ram 16] [--secrets-env default] [--project slug] [--] <command...>");
       }
       const res = await client.dispatchFleetWorkload({
         command,

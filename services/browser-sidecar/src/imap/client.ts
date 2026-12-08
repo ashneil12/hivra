@@ -56,6 +56,9 @@ export async function fetchVerificationCode(
     port: config.IMAP_PORT,
     secure: config.IMAP_TLS,
     auth: { user: config.IMAP_USER, pass: config.IMAP_PASS },
+    socketTimeout: 15_000,
+    greetingTimeout: 10_000,
+    connectionTimeout: 10_000,
     logger: false, // do not let imapflow write its own debug logs (could include creds in URIs)
   });
   if (typeof client.on === "function") {
@@ -84,11 +87,22 @@ export async function fetchVerificationCode(
       await sleep(Math.min(pollIntervalMs, remaining));
     }
     throw new Error("IMAP_CODE_TIMEOUT");
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "";
+    if (msg === "IMAP_CODE_TIMEOUT" || msg === "IMAP_INVALID_SUBJECT_PATTERN") {
+      throw err;
+    }
+    throw new Error("IMAP_POLL_FAILED");
   } finally {
     try {
-      await client.logout();
+      await Promise.race([client.logout(), sleep(3_000)]);
     } catch {
       // swallow — we tried, the connection is going away anyway
+    }
+    try {
+      if (typeof client.close === "function") client.close();
+    } catch {
+      // ignore
     }
   }
 }
@@ -104,10 +118,13 @@ async function scanOnce(
     // Pass 1: envelopes only. Bodies are the expensive part of every poll, so
     // they are downloaded below for matching messages only.
     const matches: { uid: number; subject: string }[] = [];
-    const minEpochMs = since.getTime() - 60_000;
-    for await (const msg of client.fetch({ since }, { envelope: true, uid: true })) {
-      const envDate = msg.envelope?.date ? new Date(msg.envelope.date).getTime() : NaN;
-      if (Number.isFinite(envDate) && envDate < minEpochMs) continue;
+    for await (const msg of client.fetch({ since }, { envelope: true, uid: true, internalDate: true })) {
+      const msgTime = msg.internalDate
+        ? new Date(msg.internalDate).getTime()
+        : msg.envelope?.date
+          ? new Date(msg.envelope.date).getTime()
+          : Number.NaN;
+      if (Number.isFinite(msgTime) && msgTime < since.getTime()) continue;
       const subject = msg.envelope?.subject ?? "";
       if (subjectMatches(subject)) matches.push({ uid: msg.uid, subject });
     }

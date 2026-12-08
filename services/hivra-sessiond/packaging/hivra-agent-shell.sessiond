@@ -28,7 +28,7 @@ persist() {
     fi
     local sock_path="${runtime_dir}/sessiond.sock"
     local need_create=1
-    if hivra -S "$sock_path" term ls --json 2>/dev/null | grep -Fq "\"label\": \"${session}\""; then
+    if hivra -S "$sock_path" api call session.view "{\"session_id\":\"${session}\"}" >/dev/null 2>&1; then
       need_create=0
     fi
     if [ "$need_create" -eq 1 ]; then
@@ -102,7 +102,10 @@ case "$kind" in
       exit 127
     fi
     # With arguments the CLI runs directly with them, never through a shell.
-    if [ "$surface" = agent ]; then persist hivra-agent "agent-$slot" "$cli"; fi
+    if [ "$surface" = agent ]; then
+      printf -v quoted_cli '%q' "$cli"
+      persist hivra-agent "agent-$slot" "$quoted_cli"
+    fi
     exec "$cli" "$@"
     ;;
   aeon|openclaw|agent-zero|hermes|openbot|nuphos|catalog-app|linux-desktop|linux-server)

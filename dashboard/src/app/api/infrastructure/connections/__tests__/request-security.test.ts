@@ -75,4 +75,19 @@ describe("request-security native bearer and same-origin mutation guard", () => 
     });
     expect(isSameOriginMutationRequest(req)).toBe(false);
   });
+
+  it("reports timeout when readBoundedJson reader rejects after deadline", async () => {
+    const { readBoundedJson } = await import("../request-security");
+    const stream = new ReadableStream<Uint8Array>({
+      start() {},
+      cancel() {},
+    });
+    const req = new NextRequest("http://localhost/test", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: stream,
+    });
+    const res = await readBoundedJson(req, 1024, 15);
+    expect(res).toEqual({ ok: false, reason: "timeout" });
+  });
 });

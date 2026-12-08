@@ -5,11 +5,12 @@ import type { Config } from "../config.js";
 import type { Logger } from "../logger.js";
 import { FlowRunner } from "../playwright/flow-runner.js";
 import { parseBody } from "./_validate.js";
+import { pruneIdentityScreenshots } from "./capture.js";
 
 // SCRIPTURE_ANCHOR: flows-river | Amos 5:24 | Verse: Let justice roll on like rivers, and righteousness like a mighty stream.
 const RunFlowSchema = z.object({
   session_id: z.string(),
-  flow_id: z.string(),
+  flow_id: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/i, "invalid flow_id"),
   args: z.record(z.string(), z.unknown()).optional(),
 });
 
@@ -30,8 +31,13 @@ export function registerFlowRoutes(
     // can't be expressed as primitives without exposing context-mutation steps.
     if (body.flow_id === "logout") {
       const identity = session.identity;
-      await deps.sessions.resetIdentity(identity);
-      return { ok: true, output: { wiped: identity } };
+      try {
+        await deps.sessions.resetIdentity(identity);
+        await pruneIdentityScreenshots(deps.config.SCREENSHOTS_DIR, identity);
+        return { ok: true, output: { wiped: identity } };
+      } catch (err) {
+        return reply.code(500).send({ ok: false, error: "FLOW_FAILED", message: (err as Error).message });
+      }
     }
 
     try {

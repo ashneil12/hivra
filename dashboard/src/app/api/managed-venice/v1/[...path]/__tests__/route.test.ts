@@ -157,6 +157,10 @@ describe("/api/managed-venice/v1/[...path] passthrough", () => {
   });
 
   it("does NOT bill audio/retrieve polls and passes binary through byte-exact", async () => {
+    mockWorld.insertRow("managed_venice_usage_events", {
+      user_id: "user_1",
+      upstream_request_id: "q1",
+    });
     const bytes = new Uint8Array([1, 2, 3, 4]);
     const fetchMock = jest.fn().mockResolvedValue(
       new Response(bytes, { status: 200, headers: { "Content-Type": "audio/mpeg" } })
@@ -177,7 +181,7 @@ describe("/api/managed-venice/v1/[...path] passthrough", () => {
     expect(res.headers.get("content-type")).toBe("audio/mpeg");
     const out = new Uint8Array(await res.arrayBuffer());
     expect(Array.from(out)).toEqual([1, 2, 3, 4]);
-    expect(usageRows()).toHaveLength(0);
+    expect(usageRows()).toHaveLength(1);
   });
 
   it("refuses POST /crypto/rpc/{network} while Venice RPC has no known price (never forwarded)", async () => {

@@ -4,6 +4,14 @@ import path from "path";
 import { decryptApiKey, encryptApiKey } from "@/lib/crypto";
 import { trimTrailingSlashes } from "@/lib/string-utils";
 
+export function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) {
+    end -= 1;
+  }
+  return value.slice(0, end);
+}
+
 export const MAX_CUSTOM_SERVICES_PER_INSTANCE = 5;
 export const CUSTOM_SERVICE_TOKEN_PREFIX = "hsvc_";
 export const CUSTOM_SERVICE_TOKEN_REGEX = /^hsvc_[a-f0-9]{64}$/;
@@ -103,6 +111,7 @@ export function buildStarterServiceFile(starter: CustomServiceStarter): {
       filename: "server.py",
       content: `#!/usr/bin/env python3
 """Zero-dependency persistent HTTP + SQLite starter for Hivra Custom Services."""
+from contextlib import closing
 import json
 import os
 import sqlite3
@@ -127,16 +136,17 @@ def get_db():
     return conn
 
 
-with get_db() as _conn:
-    _conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS items (
-            id TEXT PRIMARY KEY,
-            payload TEXT NOT NULL,
-            updated_at INTEGER NOT NULL
+with closing(get_db()) as _conn:
+    with _conn:
+        _conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS items (
+                id TEXT PRIMARY KEY,
+                payload TEXT NOT NULL,
+                updated_at INTEGER NOT NULL
+            )
+            """
         )
-        """
-    )
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -154,7 +164,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(200, {"ok": True, "service": SERVICE_SLUG, "db": str(DB_PATH)})
             return
         if parsed.path == "/items":
-            with get_db() as conn:
+            with closing(get_db()) as conn:
                 rows = conn.execute(
                     "SELECT id, payload, updated_at FROM items ORDER BY updated_at DESC"
                 ).fetchall()
@@ -171,20 +181,34 @@ class Handler(BaseHTTPRequestHandler):
         if parsed.path != "/items":
             self._send_json(404, {"error": "not_found"})
             return
-        length = int(self.headers.get("Content-Length") or "0")
-        raw = self.rfile.read(min(length, 1024 * 1024))
+        try:
+            length = int(self.headers.get("Content-Length") or "0")
+        except ValueError:
+            self._send_json(400, {"error": "invalid_content_length"})
+            return
+        if length < 0:
+            self._send_json(400, {"error": "invalid_content_length"})
+            return
+        if length > 1024 * 1024:
+            self._send_json(413, {"error": "payload_too_large"})
+            return
+        raw = self.rfile.read(length) if length > 0 else b""
         try:
             body = json.loads(raw.decode("utf-8") or "{}")
-        except json.JSONDecodeError:
+        except (UnicodeDecodeError, json.JSONDecodeError):
             self._send_json(400, {"error": "invalid_json"})
+            return
+        if not isinstance(body, dict):
+            self._send_json(400, {"error": "expected_json_object"})
             return
         item_id = str(body.get("id") or uuid.uuid4())
         now = int(time.time())
-        with get_db() as conn:
-            conn.execute(
-                "INSERT OR REPLACE INTO items (id, payload, updated_at) VALUES (?, ?, ?)",
-                (item_id, json.dumps(body), now),
-            )
+        with closing(get_db()) as conn:
+            with conn:
+                conn.execute(
+                    "INSERT OR REPLACE INTO items (id, payload, updated_at) VALUES (?, ?, ?)",
+                    (item_id, json.dumps(body), now),
+                )
         self._send_json(201, {"id": item_id, "payload": body, "updatedAt": now})
 
     def do_DELETE(self):
@@ -196,8 +220,9 @@ class Handler(BaseHTTPRequestHandler):
         if not item_id:
             self._send_json(400, {"error": "missing_id"})
             return
-        with get_db() as conn:
-            cur = conn.execute("DELETE FROM items WHERE id = ?", (item_id,))
+        with closing(get_db()) as conn:
+            with conn:
+                cur = conn.execute("DELETE FROM items WHERE id = ?", (item_id,))
         self._send_json(200, {"deleted": cur.rowcount > 0, "id": item_id})
 
 
@@ -233,7 +258,7 @@ function readItems() {
 }
 
 function writeItems(items) {
-  const tmp = STORE_PATH + ".tmp";
+  const tmp = STORE_PATH + "." + process.pid + "." + crypto.randomUUID() + ".tmp";
   fs.writeFileSync(tmp, JSON.stringify(items, null, 2), "utf8");
   fs.renameSync(tmp, STORE_PATH);
 }
@@ -258,13 +283,26 @@ const server = http.createServer((req, res) => {
   if (req.method === "POST" && url.pathname === "/items") {
     const chunks = [];
     let total = 0;
+    let tooLarge = false;
     req.on("data", (c) => {
+      if (tooLarge) return;
       total += c.length;
-      if (total <= 1024 * 1024) chunks.push(c);
+      if (total > 1024 * 1024) {
+        tooLarge = true;
+        chunks.length = 0;
+        return;
+      }
+      chunks.push(c);
     });
     req.on("end", () => {
+      if (tooLarge) {
+        return sendJson(res, 413, { error: "payload_too_large" });
+      }
       try {
         const payload = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+        if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+          return sendJson(res, 400, { error: "expected_json_object" });
+        }
         const item = { id: payload.id || crypto.randomUUID(), payload, updatedAt: Math.floor(Date.now() / 1000) };
         const items = readItems().filter((entry) => entry.id !== item.id);
         items.unshift(item);

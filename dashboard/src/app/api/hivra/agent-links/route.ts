@@ -13,6 +13,8 @@ import { apiError, apiSuccess } from "@/lib/api-response";
 import { enforceAuthenticatedRouteRateLimit } from "@/lib/authenticated-rate-limit";
 import { runAfterResponse } from "@/lib/hivra/after-response";
 import { agentLinkEndpoint, syncAgentLinkKit } from "@/lib/agent-links/kit-delivery";
+import { resolvePublicHubOrigin } from "@/lib/infrastructure/cli-auth";
+import { trustedAppOrigin } from "@/lib/infrastructure/trusted-app-origin";
 import { addLinks, readLinksView } from "@/lib/agent-links/routes";
 import { hasStrictJsonContentType, isSameOriginMutationRequest, readBoundedJson } from "@/app/api/infrastructure/connections/request-security";
 import { mapWithConcurrencyLimit } from "@/lib/concurrency";
@@ -36,7 +38,7 @@ export async function GET(req: NextRequest) {
     if (limited) return noStore(limited);
     const id = req.nextUrl.searchParams.get("id") ?? "";
     if (!Uuid.safeParse(id).success) return noStore(apiError("Not found.", 404));
-    const endpoint = agentLinkEndpoint(req.nextUrl.origin);
+    const endpoint = agentLinkEndpoint(trustedAppOrigin() ?? resolvePublicHubOrigin(req));
     const view = await readLinksView(userId, id, endpoint);
     if (!view.ok) return noStore(apiError(view.message, view.status));
     // An agent whose kit is behind gets it now, after this answer.
@@ -61,7 +63,7 @@ export async function POST(req: NextRequest) {
     const read = await readBoundedJson(req, 2_048, 5_000);
     const body = read.ok ? Body.safeParse(read.body) : null;
     if (!body?.success) return noStore(apiError("The request could not be read.", 400));
-    const endpoint = agentLinkEndpoint(req.nextUrl.origin);
+    const endpoint = agentLinkEndpoint(trustedAppOrigin() ?? resolvePublicHubOrigin(req));
     if ("sync" in body.data) {
       const result = await syncAgentLinkKit(userId, body.data.agentId, endpoint, { force: true });
       return noStore(apiSuccess({ kit: result }));

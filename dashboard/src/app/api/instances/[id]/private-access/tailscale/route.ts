@@ -211,7 +211,13 @@ export async function POST(
     const { userId } = await auth();
     if (!userId) return apiError("Unauthorized", 401);
 
-    const parsed = TailscaleSetupSchema.safeParse(await request.json());
+    let rawSetupBody: unknown;
+    try {
+      rawSetupBody = await request.json();
+    } catch {
+      return apiError("Invalid JSON request body", 400);
+    }
+    const parsed = TailscaleSetupSchema.safeParse(rawSetupBody);
     if (!parsed.success) return apiError(parsed.error.issues[0].message, 400);
 
     const { id } = await params;
@@ -458,7 +464,13 @@ export async function PATCH(
     const { userId } = await auth();
     if (!userId) return apiError("Unauthorized", 401);
 
-    const parsed = TailscaleUpdateSchema.safeParse(await request.json());
+    let rawUpdateBody: unknown;
+    try {
+      rawUpdateBody = await request.json();
+    } catch {
+      return apiError("Invalid JSON request body", 400);
+    }
+    const parsed = TailscaleUpdateSchema.safeParse(rawUpdateBody);
     if (!parsed.success) return apiError(parsed.error.issues[0].message, 400);
 
     const { id } = await params;

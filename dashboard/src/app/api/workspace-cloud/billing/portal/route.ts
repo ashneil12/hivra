@@ -46,7 +46,9 @@ export async function POST(request: Request) {
       return_url: `${appUrl}/workspace-cloud/billing`,
     });
 
-    return apiSuccess({ url: session.url });
+    const res = apiSuccess({ url: session.url });
+    res.headers.set("Cache-Control", "no-store");
+    return res;
   } catch (error) {
     if (error instanceof Stripe.errors.StripeError) {
       return apiError("Failed to open billing portal", 500, { stripeErrorType: error.type }, undefined, { route: ROUTE });

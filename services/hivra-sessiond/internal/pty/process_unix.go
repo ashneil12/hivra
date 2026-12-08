@@ -55,19 +55,40 @@ func Start(cmd *exec.Cmd, rows, cols uint16) (*Handle, error) {
 }
 
 func SetWinsize(f *os.File, rows, cols uint16) error {
-	ws := Winsize{Rows: rows, Cols: cols}
-	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), ioctlTIOCSWINSZ, uintptr(unsafe.Pointer(&ws)))
-	if errno != 0 {
-		return errno
+	rc, err := f.SyscallConn()
+	if err != nil {
+		return err
 	}
-	return nil
+	ws := Winsize{Rows: rows, Cols: cols}
+	var ioctlErr error
+	if cerr := rc.Control(func(fd uintptr) {
+		_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, fd, ioctlTIOCSWINSZ, uintptr(unsafe.Pointer(&ws)))
+		if errno != 0 {
+			ioctlErr = errno
+		}
+	}); cerr != nil {
+		return cerr
+	}
+	return ioctlErr
 }
 
 func GetWinsize(f *os.File) (rows, cols uint16, err error) {
+	rc, err := f.SyscallConn()
+	if err != nil {
+		return 0, 0, err
+	}
 	var ws Winsize
-	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), ioctlTIOCGWINSZ, uintptr(unsafe.Pointer(&ws)))
-	if errno != 0 {
-		return 0, 0, errno
+	var ioctlErr error
+	if cerr := rc.Control(func(fd uintptr) {
+		_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, fd, ioctlTIOCGWINSZ, uintptr(unsafe.Pointer(&ws)))
+		if errno != 0 {
+			ioctlErr = errno
+		}
+	}); cerr != nil {
+		return 0, 0, cerr
+	}
+	if ioctlErr != nil {
+		return 0, 0, ioctlErr
 	}
 	return ws.Rows, ws.Cols, nil
 }

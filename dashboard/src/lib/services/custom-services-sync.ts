@@ -79,7 +79,7 @@ export function buildCustomServicesLiveSyncScript(
     'MANIFEST_BACKUP=""',
     'CADDY_TMP="$(mktemp "$INSTANCE_DIR/Caddyfile.tmp.XXXXXX")"',
     'CADDY_BACKUP=""',
-    'cleanup_temps() { rm -f "$MANIFEST_TMP" "$CADDY_TMP"; }',
+    'cleanup_temps() { rm -f "$MANIFEST_TMP" "$CADDY_TMP" "$MANIFEST_BACKUP" "$CADDY_BACKUP"; }',
     'trap cleanup_temps EXIT',
     'if [ -f "$MANIFEST" ]; then MANIFEST_BACKUP="$(mktemp "$MANIFEST_DIR/manifest.json.bak.XXXXXX")"; cp -a "$MANIFEST" "$MANIFEST_BACKUP"; fi',
     'if [ -f "$CADDY" ]; then CADDY_BACKUP="$(mktemp "$INSTANCE_DIR/Caddyfile.bak.XXXXXX")"; cp -a "$CADDY" "$CADDY_BACKUP"; fi',

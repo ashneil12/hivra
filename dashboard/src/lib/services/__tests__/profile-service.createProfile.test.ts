@@ -411,4 +411,52 @@ describe('ProfileService.createProfile', () => {
 
     consoleWarnSpy.mockRestore();
   });
+
+  it('writes real newlines (not literal \\n) in .env and config.yaml and authorizes before inserting', async () => {
+    const authSpy = jest
+      .spyOn(ProfileService, 'getGuestSshForInstance')
+      .mockRejectedValueOnce(new Error('Instance not found or access denied'));
+    const mockInsert = jest.fn();
+    (supabaseAdmin!.from as jest.Mock).mockReturnValue({ insert: mockInsert });
+
+    await expect(
+      ProfileService.createProfile('inst_other', 'user_unauth', { name: 'unauth' })
+    ).rejects.toThrow('Instance not found or access denied');
+    expect(mockInsert).not.toHaveBeenCalled();
+
+    authSpy.mockResolvedValueOnce({ ip: '127.0.0.1', guestTarget: null });
+    jest.spyOn(ProfileService, 'getHermesHomeForInstance').mockResolvedValue('/opt/data');
+    jest.spyOn(ProfileService, 'allocatePort').mockResolvedValue(8002);
+    jest.spyOn(ProfileService, 'startProfileGateway').mockResolvedValue(undefined);
+
+    const mockSingle = jest.fn().mockResolvedValue({ data: { id: 'test_id', name: 'my_agent' }, error: null });
+    const mockSelect = jest.fn().mockReturnValue({ single: mockSingle });
+    (supabaseAdmin!.from as jest.Mock).mockReturnValue({
+      insert: jest.fn().mockReturnValue({ select: mockSelect }),
+      delete: jest.fn().mockReturnValue({ eq: jest.fn().mockResolvedValue({ error: null }) }),
+      select: mockSelect,
+    });
+    (sshExec as jest.Mock).mockResolvedValue({ ok: true, stdout: '', stderr: '' });
+
+    await ProfileService.createProfile('inst_123', 'user_123', {
+      name: 'my_agent',
+      provider: 'openrouter',
+      model: 'openai/gpt-4o',
+    });
+
+    const injectCall = (sshExec as jest.Mock).mock.calls.find(call =>
+      call[1].includes('docker exec -i agent-inst_123 sh') && !call[1].includes('hermes profile create')
+    );
+    const decodedScript = Buffer.from(injectCall[1].match(/echo "([^"]+)" \| base64 -d/)[1], 'base64').toString('utf-8');
+    const configB64 = decodedScript.match(/echo "([^"]+)" \| base64 -d > "\$profile_dir\/config\.yaml"/)[1];
+    const configYaml = Buffer.from(configB64, 'base64').toString('utf-8');
+    expect(configYaml).toContain('model:\n');
+    expect(configYaml).not.toContain('\\n');
+
+    const patchCmd = ProfileService.buildEnvPatchCommand("/tmp/a'b/.env", { "FOO.BAR": "val" });
+    const pyB64 = patchCmd.match(/echo "([^"]+)" \| base64 -d \| "\$PYTHON_BIN"/)[1];
+    const pySrc = Buffer.from(pyB64, 'base64').toString('utf-8');
+    expect(pySrc).toContain("with open('/tmp/a\\'b/.env', 'r')");
+    expect(pySrc).toContain("ek = re.escape(k)");
+  });
 });

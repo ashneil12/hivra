@@ -256,6 +256,9 @@ class RuntimeGovernorClient:
         except json.JSONDecodeError as exc:
             raise RuntimeGovernorError() from exc
 
+        if not isinstance(parsed, dict):
+            raise RuntimeGovernorError()
+
         if parsed.get("success") is False:
             raise RuntimeGovernorError(
                 _optional_string(parsed.get("error")) or DEFAULT_UNAVAILABLE_MESSAGE
@@ -404,6 +407,7 @@ class GovernedTurn:
         self._get_agent = get_agent
         self._interrupted = False
         self._stop = threading.Event()
+        self._lock = threading.Lock()
         self._thread: Optional[threading.Thread] = None
 
     # -- construction -------------------------------------------------------
@@ -475,14 +479,26 @@ class GovernedTurn:
             if heartbeat.should_stop:
                 self._record_cutoff(heartbeat.user_message)
 
+    def _state_lock(self) -> threading.Lock:
+        lock = getattr(self, "_lock", None)
+        if lock is None:
+            lock = threading.Lock()
+            self._lock = lock
+        return lock
+
     def _record_cutoff(self, user_message: str) -> None:
-        if self.cutoff or self.closed:
-            return
-        self.cutoff = True
-        self.cutoff_message = user_message or DEFAULT_LIMIT_MESSAGE
-        self._interrupt()
+        with self._state_lock():
+            if self.cutoff or self.closed:
+                return
+            self.cutoff = True
+            self.cutoff_message = user_message or DEFAULT_LIMIT_MESSAGE
+            self._interrupt_locked()
 
     def _interrupt(self) -> None:
+        with self._state_lock():
+            self._interrupt_locked()
+
+    def _interrupt_locked(self) -> None:
         # A closed turn must never touch the agent: the gateway reuses cached agents across turns.
         if self._interrupted or self._get_agent is None or self.closed:
             return
@@ -523,10 +539,11 @@ class GovernedTurn:
 
     def close(self) -> None:
         """Close the lease (idempotent, blocking HTTP: call from a worker thread)."""
-        if self.closed:
-            return
-        self.closed = True
-        self._stop.set()
+        with self._state_lock():
+            if self.closed:
+                return
+            self.closed = True
+            self._stop.set()
         if not self.lease_id or self.governor is None:
             return
         try:
@@ -642,6 +659,7 @@ def governed_api_run(fn: Callable) -> Callable:
         try:
             result, usage = await fn(*bound.args, **bound.kwargs)
         except BaseException:
+            turn.mark_error()
             await _close_async(turn)
             raise
         turn.observe(result, mode="fill")
@@ -667,6 +685,7 @@ def governed_run_sync(fn: Callable) -> Callable:
         try:
             result, usage, served = fn(self, run, agent, *args, **kwargs)
         except BaseException:
+            turn.mark_error()
             turn.close()
             raise
         turn.observe(result, mode="flag")
@@ -693,6 +712,7 @@ def governed_cron_run(fn: Callable) -> Callable:
         try:
             result = fn(agent, prompt, job, job_id, *args, **kwargs)
         except BaseException:
+            turn.mark_error()
             turn.close()
             raise
         turn.observe(result, mode="flag")

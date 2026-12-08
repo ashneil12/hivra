@@ -12,6 +12,7 @@ import { parseCookies, CookieParseError } from "../cookies/parse.js";
 //
 // `dryRun` parses + reports the domains/count without importing, so the UI can
 // show "import N cookies for example.com, …" and let the user confirm first.
+const IDENTITY_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
 const ImportSchema = z.object({
   identity: z.string().optional(),
   file: z.string().min(1).max(8 * 1024 * 1024),
@@ -26,6 +27,9 @@ export function registerCookieRoutes(
     const body = parseBody(req, reply, ImportSchema);
     if (!body) return;
     const identity = (body.identity ?? "vex").trim() || "vex";
+    if (!IDENTITY_RE.test(identity)) {
+      return reply.code(400).send({ ok: false, error: "INVALID_ARGS", message: "invalid identity" });
+    }
 
     let parsed;
     try {

@@ -168,7 +168,17 @@ export async function PUT(
     const { userId } = await auth();
     if (!userId) return apiError("Unauthorized", 401);
 
-    const body = toolsetToggleSchema.parse(await req.json());
+    let rawBody: unknown;
+    try {
+      rawBody = await req.json();
+    } catch {
+      return apiError("Invalid JSON request body", 400);
+    }
+    const parsedToggle = toolsetToggleSchema.safeParse(rawBody);
+    if (!parsedToggle.success) {
+      return apiError(parsedToggle.error.issues[0]?.message || "Invalid toolset toggle payload", 400);
+    }
+    const body = parsedToggle.data;
     const { id } = await params;
     const backend = await getInstanceBackend(id, userId);
     if (isWebfreeBackend(backend)) {

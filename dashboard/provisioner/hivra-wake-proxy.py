@@ -410,9 +410,9 @@ def public_routes(routes):
 
 
 def write_atomic(path, data, mode, gid=None):
+    import tempfile
     directory = os.path.dirname(path)
-    tmp = os.path.join(directory, ".%s.%d.tmp" % (os.path.basename(path), os.getpid()))
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+    fd, tmp = tempfile.mkstemp(prefix=".%s." % os.path.basename(path), suffix=".tmp", dir=directory)
     try:
         with os.fdopen(fd, "wb") as handle:
             handle.write(data)
@@ -2204,7 +2204,7 @@ def apply_pins(pins_dir=PINS_DIR, run=None, owner_uid=0):
                         or not PIN_BRIDGE_RE.match(fields[2]):
                     raise ValueError("invalid")
                 ok = run(["ip", "neigh", "replace", fields[0], "lladdr", fields[1], "dev", fields[2], "nud", "permanent"]) == 0
-        except (OSError, ValueError, UnicodeDecodeError):
+        except (OSError, ValueError, UnicodeDecodeError, subprocess.SubprocessError):
             ok = False
         (applied if ok else failed).append(name)
     return applied, failed

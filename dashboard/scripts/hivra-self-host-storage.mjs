@@ -13,15 +13,19 @@ function runDocker(docker, args) {
 }
 
 export function validateStorageTarget(value, projectId) {
-  const envList = Array.isArray(value?.env) ? value.env : null;
-  const hasFileBackend = envList ? envList.includes("STORAGE_BACKEND=file") : value?.fileBackend === true;
-  const hasLocalTenant = envList ? envList.includes("TENANT_ID=stub") : value?.localTenant === true;
-  const hasMountedPath = envList ? envList.includes("FILE_STORAGE_BACKEND_PATH=/mnt") : value?.mountedFilePath === true;
+  const hasRequiredEnv = Array.isArray(value?.env)
+    ? value.env.includes("STORAGE_BACKEND=file") &&
+      value.env.includes("TENANT_ID=stub") &&
+      value.env.includes("FILE_STORAGE_BACKEND_PATH=/mnt")
+    : value?.env === undefined &&
+      value?.fileBackend === true &&
+      value?.localTenant === true &&
+      value?.mountedFilePath === true;
   if (!/^hivra-[a-f0-9]{10}$/.test(projectId) ||
       !/^[a-f0-9]{64}$/.test(value?.id || "") || !/^sha256:[a-f0-9]{64}$/.test(value?.image || "") ||
       value?.labels?.["com.supabase.cli.project"] !== projectId ||
       typeof value.running !== "boolean" || typeof value.user !== "string" ||
-      !hasFileBackend || !hasLocalTenant || !hasMountedPath ||
+      !hasRequiredEnv ||
       !Array.isArray(value.mounts) || value.mounts.length !== 1 ||
       value.mounts[0].Type !== "volume" || value.mounts[0].Destination !== "/mnt" ||
       value.mounts[0].Name !== `supabase_storage_${projectId}`) {
@@ -96,6 +100,7 @@ export async function transferStorageSnapshot({ docker, target, file, restore = 
     child.once("error", reject);
     child.once("close", code => code === 0 ? resolve() : reject(new Error("Storage snapshot transfer failed.")));
   });
+  let primaryError;
   try {
     await Promise.all([
       exited,
@@ -104,14 +109,20 @@ export async function transferStorageSnapshot({ docker, target, file, restore = 
   } catch (error) {
     child.kill("SIGTERM");
     if (!restore && error?.code !== "EEXIST") await rm(file, { force: true });
-    fail(`Local storage snapshot transfer failed (${safeFailureCode}); file bytes and paths were not logged.`);
+    primaryError = new Error(`Local storage snapshot transfer failed (${safeFailureCode}); file bytes and paths were not logged.`);
+    throw primaryError;
   } finally {
     clearTimeout(deadline);
     // A killed Docker client can leave its helper alive. This exact random
     // name is owned by this invocation; never prune other containers/volumes.
     const cleanup = spawnSync(docker, ["rm", "--force", helper], { encoding: "utf8", timeout: 60_000 });
-    if (cleanup.status !== 0 && !/No such container/i.test(cleanup.stderr || "")) {
-      fail("The storage helper cleanup could not be verified; inspect the local Docker runtime.");
+    const benignRemoval = /No such container|removal of container .* is already in progress/i.test(cleanup.stderr || "");
+    if (cleanup.error || (cleanup.status !== 0 && !benignRemoval)) {
+      const cleanupError = new Error("The storage helper cleanup could not be verified; inspect the local Docker runtime.");
+      if (primaryError) {
+        throw new AggregateError([primaryError, cleanupError], cleanupError.message);
+      }
+      throw cleanupError;
     }
   }
 }

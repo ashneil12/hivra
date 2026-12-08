@@ -336,12 +336,16 @@ if ! command -v cloudflared >/dev/null 2>&1; then
 fi
 pkill -f "cloudflared tunnel" 2>/dev/null || true
 tmux kill-session -t cf 2>/dev/null || true
-tmux new-session -d -s cf "cloudflared tunnel --url http://localhost:${HIVRA_CHAT_PORT} --no-autoupdate --protocol http2 2>&1 | tee /tmp/cf.log"
+install -d -m 0700 "$HOME/.cache/hivra"
+rm -f "$HOME/.cache/hivra/cf.log"
+touch "$HOME/.cache/hivra/cf.log"
+chmod 0600 "$HOME/.cache/hivra/cf.log"
+tmux new-session -d -s cf "cloudflared tunnel --url http://localhost:${HIVRA_CHAT_PORT} --no-autoupdate --protocol http2 2>&1 | tee \"$HOME/.cache/hivra/cf.log\""
 TUN
 
 TUNNEL=""
 for _ in $(seq 1 30); do
-  TUNNEL="$("${GSSH[@]}" "ubuntu@${IP}" 'grep -oE "https://[a-z0-9-]+\.trycloudflare\.com" /tmp/cf.log 2>/dev/null | head -1' 2>/dev/null || true)"
+  TUNNEL="$("${GSSH[@]}" "ubuntu@${IP}" 'grep -oE "https://[a-z0-9-]+\.trycloudflare\.com" "$HOME/.cache/hivra/cf.log" 2>/dev/null | head -1' 2>/dev/null || true)"
   if [ -n "$TUNNEL" ] && curl -fsS -m 8 "${TUNNEL%/}/healthz" >/dev/null 2>&1; then break; fi
   TUNNEL=""
   sleep 4

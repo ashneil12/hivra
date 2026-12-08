@@ -35,6 +35,11 @@ export class SessionManager {
   // identity share the launch; without this each would launch Chromium on the
   // same userDataDir and the second one's lock cleanup would break the first.
   private launching = new Map<string, Promise<BrowserContext>>();
+  private resetting = new Map<string, Promise<void>>();
+  private resetGeneration = new Map<string, number>();
+  private contextLastUsed = new Map<string, number>();
+  private pendingStarts = 0;
+  private shuttingDown = false;
   private sessions = new Map<string, Session>();
   private reapTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -56,6 +61,17 @@ export class SessionManager {
         await this.end(session_id).catch(() => {});
       }
     }
+    const activeIdentities = new Set([...this.sessions.values()].map((s) => s.identity));
+    for (const [identity, ctx] of [...this.contexts.entries()]) {
+      if (activeIdentities.has(identity) || this.resetting.has(identity)) continue;
+      const lastUsed = this.contextLastUsed.get(identity) ?? 0;
+      if (lastUsed < cutoff) {
+        this.contexts.delete(identity);
+        this.contextLastUsed.delete(identity);
+        this.logger.info({ identity }, "reaping idle browser context");
+        await ctx.close().catch(() => {});
+      }
+    }
   }
 
   activeCount(): number {
@@ -70,34 +86,52 @@ export class SessionManager {
     if (!/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(identity)) {
       throw new Error("identity must match /^[a-z0-9][a-z0-9_-]{0,63}$/i");
     }
-    if (this.sessions.size >= MAX_ACTIVE_SESSIONS) {
+    if (this.shuttingDown) {
+      throw new Error("session manager is shutting down");
+    }
+    if (this.sessions.size + this.pendingStarts >= MAX_ACTIVE_SESSIONS) {
       await this.reapIdleSessions();
-      if (this.sessions.size >= MAX_ACTIVE_SESSIONS) {
+      if (this.sessions.size + this.pendingStarts >= MAX_ACTIVE_SESSIONS) {
         throw new Error(`Too many active browser sessions (max ${MAX_ACTIVE_SESSIONS})`);
       }
     }
 
-    const ctx = await this.getOrCreateContext(identity);
-    const page = await ctx.newPage();
-    installPageNavigationWatchdog(page);
-    page.setDefaultNavigationTimeout(this.config.DEFAULT_NAVIGATION_TIMEOUT_MS);
-    page.setDefaultTimeout(this.config.DEFAULT_ACTION_TIMEOUT_MS);
+    this.pendingStarts += 1;
+    try {
+      await this.resetting.get(identity)?.catch(() => {});
+      if (this.shuttingDown) {
+        throw new Error("session manager is shutting down");
+      }
+      const genBefore = this.resetGeneration.get(identity) ?? 0;
+      const ctx = await this.getOrCreateContext(identity);
+      const page = await ctx.newPage();
+      if (this.shuttingDown || (this.resetGeneration.get(identity) ?? 0) !== genBefore) {
+        await page.close().catch(() => {});
+        throw new Error("identity reset during session start");
+      }
+      installPageNavigationWatchdog(page);
+      page.setDefaultNavigationTimeout(this.config.DEFAULT_NAVIGATION_TIMEOUT_MS);
+      page.setDefaultTimeout(this.config.DEFAULT_ACTION_TIMEOUT_MS);
 
-    const session_id = randomBytes(16).toString("hex");
-    const now = Date.now();
-    this.sessions.set(session_id, {
-      session_id,
-      identity,
-      page,
-      created_at: now,
-      last_used_at: now,
-    });
-    if (typeof page.on === "function") {
-      page.on("close", () => {
-        this.sessions.delete(session_id);
+      const session_id = randomBytes(16).toString("hex");
+      const now = Date.now();
+      this.contextLastUsed.set(identity, now);
+      this.sessions.set(session_id, {
+        session_id,
+        identity,
+        page,
+        created_at: now,
+        last_used_at: now,
       });
+      if (typeof page.on === "function") {
+        page.on("close", () => {
+          this.sessions.delete(session_id);
+        });
+      }
+      return { session_id };
+    } finally {
+      this.pendingStarts -= 1;
     }
-    return { session_id };
   }
 
   async end(session_id: string): Promise<void> {
@@ -119,7 +153,11 @@ export class SessionManager {
 
   get(session_id: string): Session | undefined {
     const s = this.sessions.get(session_id);
-    if (s) s.last_used_at = Date.now();
+    if (s) {
+      const now = Date.now();
+      s.last_used_at = now;
+      this.contextLastUsed.set(s.identity, now);
+    }
     return s;
   }
 
@@ -142,9 +180,11 @@ export class SessionManager {
       // back to per-cookie writes so a few unparseable cookies from a big "export
       // all" don't sink the entire import — we salvage every good one.
       let imported = 0;
+      const importedCookies: PlaywrightCookie[] = [];
       try {
         await ctx.addCookies(cookies);
         imported = cookies.length;
+        importedCookies.push(...cookies);
       } catch (bulkErr) {
         this.logger.warn(
           { identity, reason: (bulkErr as Error).message?.slice(0, 160) },
@@ -154,6 +194,7 @@ export class SessionManager {
           try {
             await ctx.addCookies([c]);
             imported += 1;
+            importedCookies.push(c);
           } catch (err) {
             this.logger.warn(
               {
@@ -169,7 +210,7 @@ export class SessionManager {
       }
 
       const skipped = cookies.length - imported;
-      const domains = [...new Set(cookies.map(cookieHost).filter(Boolean))].sort();
+      const domains = [...new Set(importedCookies.map(cookieHost).filter(Boolean))].sort();
       this.logger.info({ identity, imported, skipped, domains }, "cookies imported");
       return { imported, skipped, domains };
     } finally {
@@ -213,16 +254,19 @@ export class SessionManager {
 
   // Wipe an identity's persistent context. Used by `flows/logout.yaml`.
   async resetIdentity(identity: string): Promise<void> {
-    // Let a launch already in progress finish, so the profile is not wiped
-    // while Chromium is still starting on it.
-    await this.launching.get(identity)?.catch(() => {});
-    const ctx = this.contexts.get(identity);
-    if (ctx) {
+    const existingReset = this.resetting.get(identity);
+    if (existingReset) {
+      await existingReset;
+      return;
+    }
+    const runReset = (async () => {
+      this.resetGeneration.set(identity, (this.resetGeneration.get(identity) ?? 0) + 1);
+      while (this.launching.has(identity)) {
+        await this.launching.get(identity)?.catch(() => {});
+      }
+      const ctx = this.contexts.get(identity);
       this.contexts.delete(identity);
-      // Close this identity's pages before the context. Snapshot the ids first
-      // (don't mutate the Map we're iterating) and close each Page explicitly
-      // so cleanup is consistent with end() and not solely reliant on
-      // context.close()'s page reaping.
+      this.contextLastUsed.delete(identity);
       const ownedSessionIds = [...this.sessions]
         .filter(([, s]) => s.identity === identity)
         .map(([id]) => id);
@@ -239,33 +283,40 @@ export class SessionManager {
           );
         }
       }
-      try {
-        await ctx.close();
-      } catch (err) {
-        this.logger.warn({ err: (err as Error).message, identity }, "context close failed");
+      if (ctx) {
+        try {
+          await ctx.close();
+        } catch (err) {
+          this.logger.warn({ err: (err as Error).message, identity }, "context close failed");
+        }
       }
-    }
-    // Wipe the userDataDir on disk.
-    const { rm } = await import("node:fs/promises");
-    const dir = this.profileDir(identity);
-    await rm(dir, { recursive: true, force: true });
+      const dir = this.profileDir(identity);
+      await rm(dir, { recursive: true, force: true });
+    })().finally(() => {
+      this.resetting.delete(identity);
+    });
+    this.resetting.set(identity, runReset);
+    await runReset;
   }
 
   async shutdown(): Promise<void> {
-    for (const [id] of this.sessions) {
-      // Best-effort during shutdown: a page that won't close is reaped by the
-      // context.close() below, so don't let one failure abort the loop.
+    this.shuttingDown = true;
+    if (this.reapTimer) {
+      clearInterval(this.reapTimer);
+      this.reapTimer = null;
+    }
+    const pendingLaunches = [...this.launching.values()];
+    if (pendingLaunches.length > 0) {
+      await Promise.allSettled(pendingLaunches);
+    }
+    for (const [id] of [...this.sessions.entries()]) {
       try {
         await this.end(id);
       } catch {
         /* logged in end(); context close below reaps the page */
       }
     }
-    if (this.reapTimer) {
-      clearInterval(this.reapTimer);
-      this.reapTimer = null;
-    }
-    for (const [identity, ctx] of this.contexts) {
+    for (const [identity, ctx] of [...this.contexts.entries()]) {
       try {
         await ctx.close();
       } catch (err) {
@@ -273,6 +324,7 @@ export class SessionManager {
       }
     }
     this.contexts.clear();
+    this.contextLastUsed.clear();
   }
 
   private profileDir(identity: string): string {
@@ -288,9 +340,15 @@ export class SessionManager {
   }
 
   private async getOrCreateContext(identity: string): Promise<BrowserContext> {
+    await this.resetting.get(identity)?.catch(() => {});
+    if (this.shuttingDown) {
+      throw new Error("session manager is shutting down");
+    }
     const existing = this.contexts.get(identity);
-    if (existing) return existing;
-    // No await before this point, so a concurrent caller always finds the entry.
+    if (existing) {
+      this.contextLastUsed.set(identity, Date.now());
+      return existing;
+    }
     const inFlight = this.launching.get(identity);
     if (inFlight) return inFlight;
 
@@ -336,12 +394,22 @@ export class SessionManager {
     });
     // Abort any request (frames, iframes, subresources) aimed at a blocked
     // destination, so a page can't redirect itself somewhere /goto refuses.
-    await installNavigationRouteGuard(ctx);
+    try {
+      await installNavigationRouteGuard(ctx);
+    } catch (err) {
+      await ctx.close().catch(() => {});
+      throw err;
+    }
+    if (this.shuttingDown) {
+      await ctx.close().catch(() => {});
+      throw new Error("session manager is shutting down");
+    }
 
     if (typeof ctx.on === "function") {
       ctx.on("close", () => {
         if (this.contexts.get(identity) === ctx) {
           this.contexts.delete(identity);
+          this.contextLastUsed.delete(identity);
         }
         for (const [sid, session] of this.sessions) {
           if (session.identity === identity) {
@@ -351,6 +419,7 @@ export class SessionManager {
       });
     }
     this.contexts.set(identity, ctx);
+    this.contextLastUsed.set(identity, Date.now());
     this.logger.info({ identity, dir }, "persistent context opened");
     return ctx;
   }

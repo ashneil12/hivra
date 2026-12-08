@@ -3,7 +3,7 @@ import type { FastifyInstance } from "fastify";
 import type { SessionManager } from "../playwright/session-manager.js";
 import { parseBody } from "./_validate.js";
 
-const StartSchema = z.object({ identity: z.string() });
+const StartSchema = z.object({ identity: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/i, "invalid identity") });
 const EndSchema = z.object({ session_id: z.string() });
 
 export function registerSessionRoutes(

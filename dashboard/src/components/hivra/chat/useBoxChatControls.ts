@@ -108,10 +108,25 @@ export function useBoxChatControls({ boxUrl, token, agentKind, storageKey: skey,
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const alive = useRef(true);
+  const boxEpochRef = useRef(0);
+  const effortPollAbortRef = useRef<AbortController | null>(null);
   useEffect(() => {
     alive.current = true;
-    return () => { alive.current = false; };
+    return () => {
+      alive.current = false;
+      boxEpochRef.current += 1;
+      effortPollAbortRef.current?.abort();
+      effortPollAbortRef.current = null;
+    };
   }, []);
+
+  useEffect(() => {
+    boxEpochRef.current += 1;
+    effortPollAbortRef.current?.abort();
+    effortPollAbortRef.current = null;
+    setPending(false);
+    setError(null);
+  }, [boxUrl, token, computerId]);
 
   // The effort choice belongs to the agent; read it when the agent changes.
   useEffect(() => {
@@ -154,6 +169,7 @@ export function useBoxChatControls({ boxUrl, token, agentKind, storageKey: skey,
 
   const changeModel = useCallback((value: string) => {
     if (!token || pending || guestPaused) return;
+    const epoch = boxEpochRef.current;
     const previous = model;
     const gen = contextGen.current;
     setPending(true);
@@ -171,6 +187,7 @@ export function useBoxChatControls({ boxUrl, token, agentKind, storageKey: skey,
 
   const changeRestrict = useCallback((value: BoxRestrict) => {
     if (!token || pending || guestPaused) return;
+    const epoch = boxEpochRef.current;
     const previous = restrict;
     const gen = contextGen.current;
     setPending(true);

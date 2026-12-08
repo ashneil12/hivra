@@ -159,9 +159,12 @@ export default function VaultPage() {
   const codexSuccessTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const successMessageTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const codexCopiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
   // Stop polling when unmounted
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       codexFlowIdRef.current += 1;
       if (codexPollRef.current) clearInterval(codexPollRef.current);
       if (codexSuccessTimerRef.current) clearTimeout(codexSuccessTimerRef.current);
@@ -258,20 +261,20 @@ export default function VaultPage() {
     }
     try {
       const res = await fetch(`/api/instances/${targetAgentId}/oauth/codex/start${profileQuery}`, { method: 'POST' });
-      const data = await res.json();
-      if (codexFlowIdRef.current !== flowId) return;
+      const data = await res.json().catch(() => null);
+      if (!mountedRef.current || codexFlowIdRef.current !== flowId) return;
       if (!res.ok) {
         throw new Error(
-          normalizeSshWarmupMessage(data.error, 'Failed to start Codex OAuth')
+          normalizeSshWarmupMessage(data?.error, 'Failed to start Codex OAuth')
         );
       }
       // The sign-in address comes from the guest; only an https one is ever shown or opened.
-      const authorizationUrl = readHttpsAuthorizationUrl(data.data.url);
+      const authorizationUrl = readHttpsAuthorizationUrl(data?.data?.url);
       if (!authorizationUrl) {
         throw new Error('Codex login started but no authorization URL was returned. Please try again.');
       }
       setCodexUrl(authorizationUrl);
-      setCodexCode(data.data.code ?? null);
+      setCodexCode(data?.data?.code ?? null);
       setCodexStep('waiting');
 
       // One status read at a time, and the sign-in is abandoned after its time
@@ -289,11 +292,11 @@ export default function VaultPage() {
         statusReadInFlight = true;
         try {
           const sr = await fetch(`/api/instances/${targetAgentId}/oauth/codex/status${profileQuery}`);
-          const sd = await sr.json();
-          if (codexFlowIdRef.current !== flowId) return;
-          if (!sr.ok) {
+          const sd = await sr.json().catch(() => null);
+          if (!mountedRef.current || codexFlowIdRef.current !== flowId) return;
+          if (!sr.ok || !sd) {
             throw new Error(
-              normalizeSshWarmupMessage(sd.error, 'Failed to check Codex OAuth status')
+              normalizeSshWarmupMessage(sd?.error, 'Failed to check Codex OAuth status')
             );
           }
           if (sd?.data?.persistenceError) {
@@ -301,10 +304,13 @@ export default function VaultPage() {
           }
           if (readCodexAuthenticatedFlag(sd)) {
             stopCodexPoll();
+            const completedFlowId = codexFlowIdRef.current;
             setCodexStep('success');
             codexSuccessTimerRef.current = setTimeout(async () => {
               codexSuccessTimerRef.current = null;
+              if (!mountedRef.current || codexFlowIdRef.current !== completedFlowId) return;
               await fetchData();
+              if (!mountedRef.current || codexFlowIdRef.current !== completedFlowId) return;
               setCodexStep('idle');
               setIsAddingMode(false);
               setSuccess(`Codex session saved to your API keys and authenticated via ${targetLabel}.`);
@@ -312,6 +318,7 @@ export default function VaultPage() {
                 clearTimeout(successMessageTimerRef.current);
               }
               successMessageTimerRef.current = setTimeout(() => {
+                if (!mountedRef.current) return;
                 setSuccess(null);
                 successMessageTimerRef.current = null;
               }, 4000);
@@ -347,13 +354,22 @@ export default function VaultPage() {
     try {
       setLoading(true);
       const t = Date.now();
-      const [keysRes, agentsRes] = await Promise.all([
-        fetch(`/api/vault?t=${t}`, { headers: { 'Cache-Control': 'no-cache' } }).then(res => res.json()),
-        fetch(`/api/instances?summary=true&t=${t}`, { headers: { 'Cache-Control': 'no-cache' } }).then(res => res.json())
+      const [keysSettled, agentsSettled] = await Promise.allSettled([
+        fetch(`/api/vault?t=${t}`, { headers: { 'Cache-Control': 'no-cache' } }).then(async (res) => ({ ok: res.ok, body: await res.json().catch(() => null) })),
+        fetch(`/api/instances?summary=true&t=${t}`, { headers: { 'Cache-Control': 'no-cache' } }).then(async (res) => ({ ok: res.ok, body: await res.json().catch(() => null) })),
       ]);
+      if (!mountedRef.current) return;
 
-      if (keysRes.success) setKeys(keysRes.data);
-      if (agentsRes.success) {
+      const keysRes = keysSettled.status === "fulfilled" && keysSettled.value.ok ? keysSettled.value.body : null;
+      const agentsRes = agentsSettled.status === "fulfilled" && agentsSettled.value.ok ? agentsSettled.value.body : null;
+
+      if (keysRes?.success && Array.isArray(keysRes.data)) {
+        setKeys(keysRes.data);
+      } else {
+        setError(keysRes?.error || "Failed to load your API keys.");
+      }
+
+      if (agentsRes?.success && Array.isArray(agentsRes.data)) {
         setAgents(agentsRes.data);
         setCodexAgentId((current) => {
           if (current && agentsRes.data.some((agent: ActiveAgent) => agent.id === current)) {
@@ -363,9 +379,9 @@ export default function VaultPage() {
         });
       }
     } catch {
-      setError("Failed to load your API keys.");
+      if (mountedRef.current) setError("Failed to load your API keys.");
     } finally {
-      setLoading(false);
+      if (mountedRef.current) setLoading(false);
     }
   };
 
@@ -405,6 +421,7 @@ export default function VaultPage() {
 
   const handleSaveKey = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingKey) return;
     const trimmedName = newName.trim();
     const trimmedKey = newKey.trim();
 
@@ -447,7 +464,7 @@ export default function VaultPage() {
     setDeletingKey(id);
     setError(null);
     try {
-      const res = await fetch(`/api/vault?id=${id}`, { method: "DELETE" });
+      const res = await fetch(`/api/vault?id=${encodeURIComponent(id)}`, { method: "DELETE" });
       const data = await res.json();
       if (data.success) {
         await fetchData();

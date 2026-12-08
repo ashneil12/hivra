@@ -18,10 +18,10 @@ export function parseDfNetworkShares(rawDfOutput) {
     const mountPoint = parts.slice(5).join(" ");
     if (!Number.isFinite(totalKb) || !Number.isFinite(availKb)) continue;
     shares.push({
-      filesystem: fsName,
-      mountPoint,
-      sizeGb: Math.round((totalKb / (1024 * 1024)) * 10) / 10,
-      availGb: Math.round((availKb / (1024 * 1024)) * 10) / 10,
+      filesystem: fsName.slice(0, 256),
+      mountPoint: mountPoint.slice(0, 256),
+      sizeGb: Math.max(0, Math.round((totalKb / (1024 * 1024)) * 10) / 10),
+      availGb: Math.max(0, Math.round((availKb / (1024 * 1024)) * 10) / 10),
     });
   }
   return shares.slice(0, 16);

@@ -48,14 +48,21 @@ export async function POST(request: NextRequest) {
     upstream = await fetch(VENICE_TEXT_MODELS_URL, {
       headers: { Authorization: `Bearer ${parsed.data.key}`, Accept: "application/json" },
       signal: AbortSignal.timeout(TIMEOUT_MS),
+      redirect: "error",
       cache: "no-store",
     });
   } catch {
     return reply({ ok: false, reason: "unreachable" });
   }
 
-  if (upstream.status === 401 || upstream.status === 403) return reply({ ok: false, reason: "invalid_key" });
-  if (!upstream.ok) return reply({ ok: false, reason: "unreachable" });
+  if (upstream.status === 401 || upstream.status === 403) {
+    await upstream.body?.cancel?.().catch(() => undefined);
+    return reply({ ok: false, reason: "invalid_key" });
+  }
+  if (!upstream.ok) {
+    await upstream.body?.cancel?.().catch(() => undefined);
+    return reply({ ok: false, reason: "unreachable" });
+  }
 
   const body = await upstream.json().catch(() => null) as { data?: unknown } | null;
   if (!body || !Array.isArray(body.data)) return reply({ ok: false, reason: "unreachable" });

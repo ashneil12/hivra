@@ -100,4 +100,23 @@ fi
     expect(result.stderr).toContain("usage: hivra-tg-apply apply|disable");
     expect(calls()).toEqual([]);
   });
+
+  it("replaces a directory symlink at tg.env instead of moving the file into the target directory", () => {
+    mkdirSync(envDir, { recursive: true });
+    const victimDir = path.join(root, "victim-dir");
+    mkdirSync(victimDir, { recursive: true });
+    symlinkSync(victimDir, path.join(envDir, "tg.env"));
+
+    const result = run("apply", "TG_BOT_TOKEN=444:safe\n");
+    expect(result.status).toBe(0);
+    expect(lstatSync(path.join(envDir, "tg.env")).isSymbolicLink()).toBe(false);
+    expect(readFileSync(path.join(envDir, "tg.env"), "utf8")).toBe("TG_BOT_TOKEN=444:safe\n");
+    expect(existsSync(path.join(victimDir, "tg.env"))).toBe(false);
+  });
+
+  it("rejects non-TG_* environment lines in stdin", () => {
+    const result = run("apply", "PATH=/tmp/evil\nTG_BOT_TOKEN=555:x\n");
+    expect(result.status).not.toBe(0);
+    expect(existsSync(path.join(envDir, "tg.env"))).toBe(false);
+  });
 });

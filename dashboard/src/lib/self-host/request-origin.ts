@@ -8,7 +8,10 @@ function normalizedOrigin(value: string): string | null {
 
 export function isSameOriginRequest(request: Request): boolean {
   const originHeader = request.headers.get("origin");
-  if (!originHeader) return true;
+  if (!originHeader) {
+    const secFetchSite = request.headers.get("sec-fetch-site")?.trim().toLowerCase();
+    return secFetchSite !== "cross-site";
+  }
   const origin = normalizedOrigin(originHeader);
   if (!origin) return false;
 
@@ -18,18 +21,11 @@ export function isSameOriginRequest(request: Request): boolean {
   const hostHeader = request.headers.get("host")?.trim();
   // x-forwarded-host is only meaningful when the last proxy rewrote it. On a
   // direct request — or behind a pass-through proxy — the client picks the
-  // value, so when it disagrees with Host it is honoured only where the
-  // platform is known to overwrite it (Vercel) or the operator opted in via
-  // HIVRA_TRUST_FORWARDED_HEADERS.
+  // value, so it is honoured only where the platform overwrites it (Vercel) or
+  // the operator opted in via HIVRA_TRUST_FORWARDED_HEADERS.
   const trustForwarded =
     process.env.HIVRA_TRUST_FORWARDED_HEADERS === "true" || process.env.VERCEL === "1";
-  const host =
-    forwardedHost &&
-    hostHeader &&
-    hostHeader.toLowerCase() !== forwardedHost.toLowerCase() &&
-    !trustForwarded
-      ? hostHeader
-      : forwardedHost || hostHeader;
+  const host = trustForwarded ? forwardedHost || hostHeader : hostHeader;
   const rawForwardedProto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
   const reqProto = requestUrl.protocol.replace(/:$/, "");
   const protocol = trustForwarded
@@ -52,3 +48,5 @@ export function isSecureCookieRequest(request: Request): boolean {
   const proto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
   return proto === "https";
 }
+
+export const isHttpsRequest = isSecureCookieRequest;

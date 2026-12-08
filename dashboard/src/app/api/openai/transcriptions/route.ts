@@ -127,9 +127,13 @@ async function resolveTranscriptionOpenAiApiKey(
     .select("provider, api_key_encrypted")
     .eq("id", instanceId)
     .eq("user_id", userId)
+    .neq("status", "deleted")
     .single();
 
-  if (error || !data) {
+  if (error && (error as { code?: string }).code !== "PGRST116") {
+    throw new Error("Failed to load instance");
+  }
+  if (!data) {
     throw new Error("Instance not found");
   }
 
@@ -198,7 +202,12 @@ export async function POST(request: Request) {
       return rateLimitError;
     }
 
-    const formData = await request.formData();
+    let formData: FormData;
+    try {
+      formData = await request.formData();
+    } catch {
+      return apiError("Invalid multipart form data", 400);
+    }
     const instanceIdValue = formData.get("instanceId");
     const fileValue = formData.get("file");
     const promptValue = formData.get("prompt");
@@ -289,6 +298,7 @@ export async function POST(request: Request) {
     }
 
     if (!upstreamResponse.ok) {
+      await upstreamResponse.body?.cancel?.().catch(() => undefined);
       return apiError(
         buildOpenAiFailureMessage(upstreamResponse.status),
         502,

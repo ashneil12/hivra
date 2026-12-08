@@ -434,6 +434,22 @@ export default function InstanceDetailPage() {
   // telegram landing keeps re-nagging an already-connected user.
   const [telegramConnected, setTelegramConnected] = useState<boolean | null>(null);
   const telegramAutoOpenedRef = useRef(false);
+  const activeInstanceIdRef = useRef(id);
+  const fetchInstanceSeqRef = useRef(0);
+  const fetchInstanceAbortRef = useRef<AbortController | null>(null);
+  useEffect(() => {
+    activeInstanceIdRef.current = id;
+    fetchInstanceSeqRef.current += 1;
+    fetchInstanceAbortRef.current?.abort();
+    fetchInstanceAbortRef.current = null;
+    setTelegramConnected(null);
+    telegramAutoOpenedRef.current = false;
+    return () => {
+      fetchInstanceSeqRef.current += 1;
+      fetchInstanceAbortRef.current?.abort();
+      fetchInstanceAbortRef.current = null;
+    };
+  }, [id]);
   const reduceMotion = useReducedMotion();
   const wantsTelegramNudge =
     searchParams?.get("welcome") === "1" || searchParams?.get("connect") === "telegram";

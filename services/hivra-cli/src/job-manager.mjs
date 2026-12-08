@@ -138,7 +138,8 @@ export class HostJobManager {
     };
     job.cleanupEnvFile = cleanupEnvFile;
 
-    const markExited = () => {
+    const markClosed = () => {
+      job.closed = true;
       job.exited = true;
       if (job.sigkillTimer) {
         clearTimeout(job.sigkillTimer);
@@ -148,11 +149,11 @@ export class HostJobManager {
     };
 
     child.on("exit", () => {
-      markExited();
+      job.exited = true;
     });
 
     child.on("error", (err) => {
-      markExited();
+      markClosed();
       if (job.status === "running") {
         job.status = "failed";
         job.exitCode = 1;
@@ -162,7 +163,7 @@ export class HostJobManager {
     });
 
     child.on("close", (code) => {
-      markExited();
+      markClosed();
       if (job.status === "running") {
         const exitCode = typeof code === "number" ? code : 1;
         job.exitCode = exitCode;
@@ -222,16 +223,17 @@ export class HostJobManager {
         if (process.platform !== "win32") {
           process.kill(-job.pid, "SIGTERM");
         } else {
+          execFile("taskkill", ["/PID", String(job.pid), "/T", "/F"], { timeout: 5_000 }, () => {});
           job.child.kill("SIGTERM");
         }
       } catch {
         try { job.child.kill("SIGTERM"); } catch {}
       }
       job.sigkillTimer = setTimeout(() => {
-        if (!job.exited && job.pid) {
+        if (!job.closed && job.pid) {
           try {
             if (process.platform !== "win32") process.kill(-job.pid, "SIGKILL");
-            else job.child.kill("SIGKILL");
+            else execFile("taskkill", ["/PID", String(job.pid), "/T", "/F"], { timeout: 5_000 }, () => {});
           } catch {
             try { job.child.kill("SIGKILL"); } catch {}
           }

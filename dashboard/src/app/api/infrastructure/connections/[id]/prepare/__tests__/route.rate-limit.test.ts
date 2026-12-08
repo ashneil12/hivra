@@ -23,7 +23,14 @@ const CONNECTION_ID = "00000000-0000-4000-8000-000000001036";
 const context = () => ({ params: Promise.resolve({ id: CONNECTION_ID }) });
 const request = () => new NextRequest(
   `http://localhost/api/infrastructure/connections/${CONNECTION_ID}/prepare`,
-  { method: "POST", headers: { "x-forwarded-for": "198.51.100.44" } },
+  {
+    method: "POST",
+    headers: {
+      "x-forwarded-for": "198.51.100.44",
+      origin: "http://localhost",
+      "sec-fetch-site": "same-origin",
+    },
+  },
 );
 
 const failed = {

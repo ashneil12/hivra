@@ -91,7 +91,21 @@ function FilesBrowser({ boxUrl, token, access, workspaceRoot }: FilesBrowserProp
   // Where focus goes after the next commit. A thunk, because the target (a
   // row, the Back button) may only exist once that commit lands.
   const focusNextRef = useRef<(() => HTMLElement | null | undefined) | null>(null);
+  const aliveRef = useRef(true);
+  const loadSeqRef = useRef(0);
+  const openSeqRef = useRef(0);
+  const boxEpochRef = useRef(0);
   const dirty = editing && file !== null && draft !== file.content;
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+      loadSeqRef.current += 1;
+      openSeqRef.current += 1;
+      boxEpochRef.current += 1;
+    };
+  }, []);
 
   useLayoutEffect(() => {
     const pick = focusNextRef.current;
@@ -108,20 +122,32 @@ function FilesBrowser({ boxUrl, token, access, workspaceRoot }: FilesBrowserProp
   }, []);
 
   const load = useCallback(async (p: string) => {
+    const seq = ++loadSeqRef.current;
+    openSeqRef.current += 1;
     setLoading(true);
     setError(null);
     setFile(null);
     setEditing(false);
     setSaveErr(null);
     setPendingDiscard(null);
-    const res = await (access ? access.list(p) : listBoxFiles(boxUrl, p, token));
-    setPath(res.path || ".");
-    setEntries(res.entries);
-    setError(res.error);
-    setLoading(false);
+    try {
+      const res = await (access ? access.list(p) : listBoxFiles(boxUrl, p, token));
+      if (!aliveRef.current || loadSeqRef.current !== seq) return;
+      setPath(res.path || ".");
+      setEntries(res.entries);
+      setError(res.error);
+    } catch (err) {
+      if (!aliveRef.current || loadSeqRef.current !== seq) return;
+      setError(err instanceof Error && err.message ? err.message : "Failed to list files");
+    } finally {
+      if (aliveRef.current && loadSeqRef.current === seq) {
+        setLoading(false);
+      }
+    }
   }, [boxUrl, token, access]);
 
   useEffect(() => {
+    boxEpochRef.current += 1;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- load() is async; its setState calls fire after an await, not synchronously in the effect body.
     void load(".");
   }, [load]);
@@ -129,23 +155,51 @@ function FilesBrowser({ boxUrl, token, access, workspaceRoot }: FilesBrowserProp
   const openEntry = useCallback(async (e: BoxFileEntry) => {
     const child = path === "." || path === "" ? e.name : `${path}/${e.name}`;
     if (e.type === "dir") { void load(child); return; }
-    const res = await (access ? access.read(child) : readBoxFile(boxUrl, child, token));
-    setEditing(false);
-    setSaveErr(null);
-    focusNextRef.current = () => (listHidden() ? backRef.current : focusLost() ? rowRefs.current.get(e.name) : null);
-    setFile({ path: child, name: e.name, size: e.size, content: res.content, error: res.error });
+    const seq = ++openSeqRef.current;
+    const loadSeqAtStart = loadSeqRef.current;
+    try {
+      const res = await (access ? access.read(child) : readBoxFile(boxUrl, child, token));
+      if (!aliveRef.current || openSeqRef.current !== seq || loadSeqRef.current !== loadSeqAtStart) return;
+      setEditing(false);
+      setSaveErr(null);
+      focusNextRef.current = () => (listHidden() ? backRef.current : focusLost() ? rowRefs.current.get(e.name) : null);
+      setFile({ path: child, name: e.name, size: e.size, content: res.content, error: res.error });
+    } catch (err) {
+      if (!aliveRef.current || openSeqRef.current !== seq || loadSeqRef.current !== loadSeqAtStart) return;
+      setEditing(false);
+      setSaveErr(null);
+      setFile({
+        path: child,
+        name: e.name,
+        size: e.size,
+        content: "",
+        error: err instanceof Error && err.message ? err.message : "Failed to read file",
+      });
+    }
   }, [boxUrl, token, access, path, load, listHidden]);
 
   const save = useCallback(async () => {
     if (!file || saving) return;
+    const epoch = boxEpochRef.current;
+    const targetFile = file;
+    const targetDraft = draft;
     setSaving(true);
     setSaveErr(null);
-    const r = await (access ? access.write(file.path, draft) : writeBoxFile(boxUrl, file.path, draft, token));
-    setSaving(false);
-    if (!r.ok) { setSaveErr(r.error || "Save failed"); return; }
-    setFile({ ...file, content: draft, size: new Blob([draft]).size });
-    setEditing(false);
-    setPendingDiscard(null);
+    try {
+      const r = await (access ? access.write(targetFile.path, targetDraft) : writeBoxFile(boxUrl, targetFile.path, targetDraft, token));
+      if (!aliveRef.current || boxEpochRef.current !== epoch) return;
+      if (!r.ok) { setSaveErr(r.error || "Save failed"); return; }
+      setFile({ ...targetFile, content: targetDraft, size: new Blob([targetDraft]).size });
+      setEditing(false);
+      setPendingDiscard(null);
+    } catch (err) {
+      if (!aliveRef.current || boxEpochRef.current !== epoch) return;
+      setSaveErr(err instanceof Error && err.message ? err.message : "Save failed");
+    } finally {
+      if (aliveRef.current && boxEpochRef.current === epoch) {
+        setSaving(false);
+      }
+    }
   }, [boxUrl, token, access, file, draft, saving]);
 
   const up = useCallback(() => {

@@ -22,6 +22,7 @@ import {
 } from "@/lib/services/agent-container";
 import { sshExec, type ProxmoxSshHostConfig } from "@/lib/hetzner/ssh";
 import { isWebfreeBackend } from "@/lib/types/instance";
+import { isComposioConnectFlagOn } from "@/lib/composio/config";
 import { buildComposioMcpServerEntry, getUserComposioKey } from "@/lib/composio/connect";
 import {
   readCurrentComposioEntry,
@@ -38,10 +39,10 @@ export type ComposioSyncResult =
 // write at all" decision is made in JS before minting a session, so this just
 // reconciles: set if entry, strip if null, unchanged if already identical.)
 const PY_MERGE = `
-import sys, base64, json, yaml
-payload = json.loads(base64.b64decode(sys.argv[1]).decode())
+import os, sys, base64, json, tempfile, yaml
+payload = json.loads(base64.b64decode(sys.stdin.read().strip()).decode())
 entry = payload.get("entry")
-path = sys.argv[2]
+path = sys.argv[1]
 try:
     with open(path) as f:
         cfg = yaml.safe_load(f) or {}
@@ -78,8 +79,18 @@ if changed:
         cfg["mcp_servers"] = servers
     elif "mcp_servers" in cfg:
         del cfg["mcp_servers"]
-    with open(path, "w") as f:
-        yaml.safe_dump(cfg, f, default_flow_style=False, sort_keys=False, allow_unicode=True)
+    d = os.path.dirname(path) or "."
+    fd, tmp_path = tempfile.mkstemp(dir=d, prefix=".config.yaml.tmp.")
+    try:
+        with os.fdopen(fd, "w") as f:
+            yaml.safe_dump(cfg, f, default_flow_style=False, sort_keys=False, allow_unicode=True)
+        os.replace(tmp_path, path)
+    except Exception:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
     print("COMPOSIO_MCP=changed")
 else:
     print("COMPOSIO_MCP=unchanged")
@@ -112,7 +123,7 @@ async function mergeComposioOverSsh(params: {
     // /home/hermes/.hermes as uid 1024. Trusting the flag made the merge target a
     // root-owned path it then couldn't write as uid 1024 (PermissionError). The
     // container's own HERMES_HOME always matches its runtime user.
-    `MERGE_OUT="$(docker exec "$AGENT_CONTAINER" sh -c 'set -e; echo "${b64Script}" | base64 -d > /tmp/composio_mcp_merge.py; PYBIN=$(head -1 "$(command -v hermes)" 2>/dev/null | sed "s|^#!||"); [ -x "$PYBIN" ] || PYBIN=/opt/hermes/.venv/bin/python3; CFG="\${HERMES_HOME:-${params.hermesHomeDir}}/config.yaml"; "$PYBIN" /tmp/composio_mcp_merge.py "${b64Payload}" "$CFG"; rm -f /tmp/composio_mcp_merge.py')" || { echo "composio config merge failed" >&2; exit 1; }`,
+    `MERGE_OUT="$(printf '%s' '${b64Payload}' | docker exec -i -e FALLBACK_HERMES_HOME='${params.hermesHomeDir.replace(/'/g, "'\\''")}' -e COMPOSIO_PY_B64='${b64Script}' "$AGENT_CONTAINER" sh -c 'set -e; PYBIN=$(head -1 "$(command -v hermes)" 2>/dev/null | sed "s|^#!||"); [ -x "$PYBIN" ] || PYBIN=/opt/hermes/.venv/bin/python3; CFG="\${HERMES_HOME:-$FALLBACK_HERMES_HOME}/config.yaml"; SCRIPT="$(printf "%s" "$COMPOSIO_PY_B64" | base64 -d)"; "$PYBIN" -I -B -c "$SCRIPT" "$CFG"')" || { echo "composio config merge failed" >&2; exit 1; }`,
     `CHANGED=0`,
     `case "$MERGE_OUT" in *COMPOSIO_MCP=changed*) CHANGED=1;; esac`,
     `RESTARTED=0`,
@@ -172,6 +183,9 @@ export async function syncComposioToInstance(params: {
    */
   restart?: "on-change" | "never";
 }): Promise<ComposioSyncResult> {
+  if (!isComposioConnectFlagOn()) {
+    return { applied: false, reason: "composio_disabled" };
+  }
   const { instanceId, userId, instance } = params;
   const force = params.force === true;
   const restartOnChange = (params.restart ?? "on-change") !== "never";

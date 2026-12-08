@@ -293,6 +293,9 @@ export function spawnDetachedSummarizeWorker({ stateDir, job, binPath } = {}) {
       stdio: "ignore",
       env: { ...process.env, [RECURSION_GUARD_ENV]: "1" },
     });
+    child.on("error", () => {
+      try { fs.rmSync(jobFile, { force: true }); } catch {}
+    });
     child.unref();
     return { spawned: true, jobFile };
   } catch {

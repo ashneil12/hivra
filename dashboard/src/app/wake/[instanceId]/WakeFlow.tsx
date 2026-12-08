@@ -54,8 +54,19 @@ function mintWakeId(): string {
   }
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 export default function WakeFlow({
@@ -72,7 +83,6 @@ export default function WakeFlow({
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [retryNonce, setRetryNonce] = useState(0);
 
-  const cancelledRef = useRef(false);
   const startedAtRef = useRef<number>(0);
   const wakeIdRef = useRef<string>("");
   const boxUrlRef = useRef<string | null>(null);
@@ -84,7 +94,8 @@ export default function WakeFlow({
   }, []);
 
   useEffect(() => {
-    cancelledRef.current = false;
+    let cancelled = false;
+    const abortController = new AbortController();
     startedAtRef.current = Date.now();
     wakeIdRef.current = mintWakeId();
     setElapsedSeconds(0);
@@ -104,6 +115,7 @@ export default function WakeFlow({
       const res = await fetch(`/api/instances/${instanceId}/wake${query}`, {
         cache: "no-store",
         headers: { accept: "application/json" },
+        signal: abortController.signal,
       });
       if (res.status === 404) return "not_found";
       if (!res.ok) return null;
@@ -115,12 +127,13 @@ export default function WakeFlow({
       // Bounded 429 retry loop: each deferral waits the server-suggested
       // delay, capped by the overall wall clock.
       for (;;) {
-        if (cancelledRef.current) return "terminal";
+        if (cancelled) return "terminal";
         let res: Response;
         try {
           res = await fetch(`/api/instances/${instanceId}`, {
             method: "POST",
             headers: { "content-type": "application/json" },
+            signal: abortController.signal,
             body: JSON.stringify({
               action: "start",
               wakeSource: "wake_page",
@@ -128,16 +141,18 @@ export default function WakeFlow({
             }),
           });
         } catch {
-          if (cancelledRef.current) return "terminal";
+          if (cancelled) return "terminal";
           setPhase("failed");
-          setDetail("Network error while waking your agent. Check your connection and try again.");
+          setDetail("We couldn't reach Hivra to wake this agent. Check your connection and try again.");
           return "terminal";
         }
+        if (cancelled) return "terminal";
         if (res.ok) return "started";
 
         const body = (await res.json().catch(() => null)) as
           | { error?: string; retryAfterSeconds?: number }
           | null;
+        if (cancelled) return "terminal";
 
         if (res.status === 429) {
           if (elapsedMs() >= maxWaitMs) {
@@ -152,8 +167,8 @@ export default function WakeFlow({
           setDetail(
             `The host is waking other agents first. Retrying automatically in ${retryAfter} seconds.`,
           );
-          await sleep(retryAfter * 1_000);
-          if (cancelledRef.current) return "terminal";
+          await sleep(retryAfter * 1_000, abortController.signal);
+          if (cancelled) return "terminal";
           setPhase("waking");
           setDetail(null);
           continue;
@@ -169,12 +184,14 @@ export default function WakeFlow({
     };
 
     const pollUntilReady = async (deadlineMs: number): Promise<boolean> => {
-      while (!cancelledRef.current && elapsedMs() < deadlineMs) {
+      while (!cancelled && elapsedMs() < deadlineMs) {
         try {
           const res = await fetch(`/api/instances/${instanceId}/health`, {
             cache: "no-store",
             headers: { accept: "application/json" },
+            signal: abortController.signal,
           });
+          if (cancelled) return false;
           if (res.ok) {
             const health = (await res.json().catch(() => null)) as
               | { isReady?: boolean }
@@ -182,91 +199,99 @@ export default function WakeFlow({
             if (health?.isReady) return true;
           }
         } catch {
+          if (cancelled) return false;
           // transient network blip — keep polling
         }
-        await sleep(pollIntervalMs);
+        await sleep(pollIntervalMs, abortController.signal);
       }
       return false;
     };
 
     const run = async () => {
-      const status = await fetchWakeStatus(false).catch(() => null);
-      if (cancelledRef.current) return;
+      try {
+        const status = await fetchWakeStatus(false).catch(() => null);
+        if (cancelled) return;
 
-      if (status === "not_found") {
-        setPhase("not_found");
-        return;
-      }
-      if (!status) {
-        setPhase("failed");
-        setDetail("We couldn't look up this agent. Try again in a moment.");
-        return;
-      }
-
-      boxUrlRef.current = status.boxUrl;
-
-      if (status.running && status.boxUrl) {
-        // Already awake — no wake to measure, just send them through.
-        setPhase("redirecting");
-        goToBox(status.boxUrl);
-        return;
-      }
-
-      const isColdRestore =
-        status.lifecycleState === "cold_archived" ||
-        status.lifecycleState === "pending_deletion";
-      const deadlineMs = isColdRestore ? COLD_RESTORE_MAX_WAIT_MS : maxWaitMs;
-
-      if (status.status === "error") {
-        setPhase("blocked");
-        setDetail(
-          "This agent hit an error and needs attention. Open your dashboard to recover it.",
-        );
-        return;
-      }
-
-      if (status.wakeable || isColdRestore) {
-        setPhase("waking");
-        if (isColdRestore) {
-          setDetail(
-            "This agent was archived to cold storage. Restoring takes about 2–3 minutes.",
-          );
+        if (status === "not_found") {
+          setPhase("not_found");
+          return;
         }
-        const outcome = await requestStart();
-        if (outcome === "terminal" || cancelledRef.current) return;
-        setDetail(null);
-      }
-      // Transitional rows (provisioning/redeploying) skip straight to polling.
+        if (!status) {
+          setPhase("failed");
+          setDetail("We couldn't look up this agent. Try again in a moment.");
+          return;
+        }
 
-      setPhase("booting");
-      const ready = await pollUntilReady(deadlineMs);
-      if (cancelledRef.current) return;
-      if (!ready) {
-        setPhase("timeout");
-        return;
-      }
+        boxUrlRef.current = status.boxUrl;
 
-      // Confirm + emit wake_succeeded server-side, refresh the box URL.
-      const finalStatus = await fetchWakeStatus(true).catch(() => null);
-      if (cancelledRef.current) return;
-      const boxUrl =
-        (finalStatus && finalStatus !== "not_found" && finalStatus.boxUrl) ||
-        boxUrlRef.current;
-      if (!boxUrl) {
+        if (status.running && status.boxUrl) {
+          // Already awake — no wake to measure, just send them through.
+          setPhase("redirecting");
+          goToBox(status.boxUrl);
+          return;
+        }
+
+        const isColdRestore =
+          status.lifecycleState === "cold_archived" ||
+          status.lifecycleState === "pending_deletion";
+        const deadlineMs = isColdRestore ? COLD_RESTORE_MAX_WAIT_MS : maxWaitMs;
+
+        if (status.status === "error") {
+          setPhase("blocked");
+          setDetail(
+            "This agent hit an error and needs attention. Open your dashboard to recover it.",
+          );
+          return;
+        }
+
+        if (status.wakeable || isColdRestore) {
+          setPhase("waking");
+          if (isColdRestore) {
+            setDetail(
+              "This agent was archived to cold storage. Restoring takes about 2–3 minutes.",
+            );
+          }
+          const outcome = await requestStart();
+          if (outcome === "terminal" || cancelled) return;
+          setDetail(null);
+        }
+        // Transitional rows (provisioning/redeploying) skip straight to polling.
+
+        setPhase("booting");
+        const ready = await pollUntilReady(deadlineMs);
+        if (cancelled) return;
+        if (!ready) {
+          setPhase("timeout");
+          return;
+        }
+
+        // Confirm + emit wake_succeeded server-side, refresh the box URL.
+        const finalStatus = await fetchWakeStatus(true).catch(() => null);
+        if (cancelled) return;
+        const boxUrl =
+          (finalStatus && finalStatus !== "not_found" && finalStatus.boxUrl) ||
+          boxUrlRef.current;
+        if (!boxUrl) {
+          setPhase("failed");
+          setDetail(
+            "Your agent is awake, but we couldn't resolve its address. Open it from your dashboard.",
+          );
+          return;
+        }
+        setPhase("redirecting");
+        goToBox(boxUrl);
+      } catch {
+        if (cancelled) return;
         setPhase("failed");
-        setDetail(
-          "Your agent is awake, but we couldn't resolve its address. Open it from your dashboard.",
-        );
-        return;
+        setDetail("Something went wrong while waking this agent. Try again.");
       }
-      setPhase("redirecting");
-      goToBox(boxUrl);
     };
 
     void run();
 
     return () => {
-      cancelledRef.current = true;
+      cancelled = true;
+      abortController.abort();
       clearInterval(ticker);
     };
   }, [instanceId, pollIntervalMs, maxWaitMs, retryNonce, goToBox]);

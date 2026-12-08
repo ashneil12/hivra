@@ -61,6 +61,8 @@ import { advancePreparedOmarchyRefresh, cancelPreparedOmarchyRefresh } from "@/l
 import { matchPreparedCanaryComputer } from "@/lib/hivra/prepared-canary-computers";
 import { managedSessionFailure } from "@/app/api/hivra/managed-sessions/route-support";
 import { agentLinkEndpoint, syncAgentLinkKit } from "@/lib/agent-links/kit-delivery";
+import { resolvePublicHubOrigin } from "@/lib/infrastructure/cli-auth";
+import { trustedAppOrigin } from "@/lib/infrastructure/trusted-app-origin";
 import { loadKeyRecord } from "@/lib/agent-links/store";
 
 
@@ -304,7 +306,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     // Linked computers: a link that changed while this agent was stopped
     // reaches it now. Only an agent whose kit is marked out of date is read.
     if (awake && current.status === "running" && current.ip) {
-      const linkAgentId = String(current.id), endpoint = agentLinkEndpoint(new URL(req.url).origin);
+      const linkAgentId = String(current.id), endpoint = agentLinkEndpoint(trustedAppOrigin() ?? resolvePublicHubOrigin(req));
       runAfterResponse(async () => {
         const record = await loadKeyRecord(linkAgentId);
         if (record && record.kit_sha256 === null) await syncAgentLinkKit(userId, linkAgentId, endpoint);

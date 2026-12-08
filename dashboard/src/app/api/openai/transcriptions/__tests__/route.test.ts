@@ -89,10 +89,12 @@ describe("POST /api/openai/transcriptions", () => {
     const query = {
       select: jest.fn(),
       eq: jest.fn(),
+      neq: jest.fn(),
       single: jest.fn(),
     };
     query.select.mockReturnValue(query);
     query.eq.mockReturnValue(query);
+    query.neq.mockReturnValue(query);
     query.single.mockResolvedValue({
       data: { provider: "openrouter", api_key_encrypted: "enc" },
       error: null,
@@ -130,10 +132,12 @@ describe("POST /api/openai/transcriptions", () => {
     const query = {
       select: jest.fn(),
       eq: jest.fn(),
+      neq: jest.fn(),
       single: jest.fn(),
     };
     query.select.mockReturnValue(query);
     query.eq.mockReturnValue(query);
+    query.neq.mockReturnValue(query);
     query.single.mockResolvedValue({
       data: { provider: "openai", api_key_encrypted: "enc-openai-key" },
       error: null,
@@ -179,10 +183,12 @@ describe("POST /api/openai/transcriptions", () => {
     const query = {
       select: jest.fn(),
       eq: jest.fn(),
+      neq: jest.fn(),
       single: jest.fn(),
     };
     query.select.mockReturnValue(query);
     query.eq.mockReturnValue(query);
+    query.neq.mockReturnValue(query);
     query.single.mockResolvedValue({
       data: { provider: "openai", api_key_encrypted: "enc-user-openai-key" },
       error: null,
@@ -227,6 +233,7 @@ describe("POST /api/openai/transcriptions", () => {
     const instanceQuery = {
       select: jest.fn().mockReturnThis(),
       eq: jest.fn().mockReturnThis(),
+      neq: jest.fn().mockReturnThis(),
       single: jest.fn().mockResolvedValue({
         data: { provider: "openrouter", api_key_encrypted: "enc-openrouter" },
         error: null,
@@ -283,6 +290,7 @@ describe("POST /api/openai/transcriptions", () => {
     const query = {
       select: jest.fn().mockReturnThis(),
       eq: jest.fn().mockReturnThis(),
+      neq: jest.fn().mockReturnThis(),
       single: jest.fn().mockResolvedValue({
         data: { provider: "openrouter", api_key_encrypted: "enc" },
         error: null,
@@ -312,10 +320,12 @@ describe("POST /api/openai/transcriptions", () => {
     const query = {
       select: jest.fn(),
       eq: jest.fn(),
+      neq: jest.fn(),
       single: jest.fn(),
     };
     query.select.mockReturnValue(query);
     query.eq.mockReturnValue(query);
+    query.neq.mockReturnValue(query);
     query.single.mockResolvedValue({
       data: { provider: "openrouter", api_key_encrypted: "enc-openrouter-key" },
       error: null,
@@ -344,10 +354,12 @@ describe("POST /api/openai/transcriptions", () => {
     const query = {
       select: jest.fn(),
       eq: jest.fn(),
+      neq: jest.fn(),
       single: jest.fn(),
     };
     query.select.mockReturnValue(query);
     query.eq.mockReturnValue(query);
+    query.neq.mockReturnValue(query);
     query.single.mockResolvedValue({
       data: { provider: "openai", api_key_encrypted: null },
       error: null,
@@ -378,10 +390,12 @@ describe("POST /api/openai/transcriptions", () => {
     const query = {
       select: jest.fn(),
       eq: jest.fn(),
+      neq: jest.fn(),
       single: jest.fn(),
     };
     query.select.mockReturnValue(query);
     query.eq.mockReturnValue(query);
+    query.neq.mockReturnValue(query);
     query.single.mockResolvedValue({
       data: { provider: "openai", api_key_encrypted: "enc-openai-key" },
       error: null,

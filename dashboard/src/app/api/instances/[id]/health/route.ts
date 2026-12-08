@@ -220,9 +220,30 @@ export async function GET(
           clearTimeout(timeoutId);
         });
 
+        let pollIteration = 0;
         const checkLoop = async () => {
           if (isClosed) return;
           try {
+            if (pollIteration > 0 && supabaseAdmin) {
+              try {
+                const table = supabaseAdmin.from("hermes_instances") as any;
+                if (typeof table?.select === "function") {
+                  const sel = table.select("status, deleted_at");
+                  const eqRes = typeof sel?.eq === "function" ? sel.eq("id", instance.id) : null;
+                  const rowRes = typeof eqRes?.maybeSingle === "function" ? await eqRes.maybeSingle() : null;
+                  if (rowRes?.data) {
+                    if (rowRes.data.deleted_at) {
+                      currentStatus = "deleted";
+                    } else if (typeof rowRes.data.status === "string") {
+                      currentStatus = rowRes.data.status;
+                    }
+                  }
+                }
+              } catch {
+                // Best-effort status refresh.
+              }
+            }
+            pollIteration += 1;
             const probeResult = await probeGateway();
 
             if (isClosed) return;

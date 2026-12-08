@@ -221,7 +221,13 @@ export function TelegramConnect({
     (signal: AbortSignal) => {
       const startedAt = Date.now();
       let timer: ReturnType<typeof setTimeout> | null = null;
-      signal.addEventListener("abort", () => { if (timer) { clearTimeout(timer); timer = null; } }, { once: true });
+      const onAbort = () => {
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
       const tick = async () => {
         if (signal.aborted) return;
         try {
@@ -233,7 +239,10 @@ export function TelegramConnect({
             handlePairingSuccess(s.ownerId ?? null);
             return;
           }
-        } catch { /* Best-effort — keep polling. */ }
+        } catch {
+          if (signal.aborted) return;
+          // Best-effort — keep polling.
+        }
         if (signal.aborted) return;
         if (Date.now() - startedAt > STATUS_POLL_TIMEOUT_MS) {
           setNotice("Still waiting on Telegram. Try tapping Start again, or use the advanced manual entry below.");
@@ -249,7 +258,7 @@ export function TelegramConnect({
 
   /** Step 1: validate the BotFather token + ask the adapter to start pairing. */
   const verifyToken = useCallback(async () => {
-    if (busy) return;
+    if (busy || connectingRef.current) return;
     const token = botToken.trim();
     setError(null);
     setNotice(null);
@@ -257,6 +266,7 @@ export function TelegramConnect({
       setError("That doesn't look like a bot token. Paste the whole token BotFather gave you.");
       return;
     }
+    connectingRef.current = true;
     setBusy(true);
     setTokenAttempted(true);
     captureChannelEvent("channel_connect_started", channelProps());
@@ -285,10 +295,17 @@ export function TelegramConnect({
         const ac = new AbortController();
         pollAbortRef.current = ac;
         pollUntilBound(ac.signal);
-      } else { setStep("pair-code"); }
+      } else {
+        setStep("pair-code");
+      }
     } catch (err) {
-      setNotice(null); setError(err instanceof Error ? err.message : "Couldn't reach Telegram right now. Try again.");
-    } finally { setBusy(false); }
+      setNotice(null);
+      captureChannelEvent("channel_connect_failed", channelProps());
+      setError(err instanceof Error && err.message ? err.message : "Couldn't start the pairing flow. Try again.");
+    } finally {
+      setBusy(false);
+      connectingRef.current = false;
+    }
   }, [adapter, botToken, busy, channelProps, pollUntilBound]);
 
   /** Step 2 (code path): submit the code the bot DM'd to the owner. */
@@ -319,8 +336,13 @@ export function TelegramConnect({
       captureChannelEvent("channel_paired", { ...channelProps(), method: "code" });
       handlePairingSuccess();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Couldn't approve that code. Try again."); setStep("pair-code");
-    } finally { setBusy(false); connectingRef.current = false; }
+      captureChannelEvent("channel_connect_failed", channelProps());
+      setError(err instanceof Error && err.message ? err.message : "Couldn't approve that code. Please try again.");
+      setStep("pair-code");
+    } finally {
+      setBusy(false);
+      connectingRef.current = false;
+    }
   }, [adapter, busy, channelProps, code, handlePairingSuccess]);
 
   /** Advanced fallback: write the owner allowlist directly (pre-pairing

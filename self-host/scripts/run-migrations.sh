@@ -40,6 +40,20 @@ fi
 applied_count=0
 skipped_count=0
 
+export LC_ALL=C
+migration_requires_autocommit() {
+  local sql_file="$1"
+  local stripped
+  stripped="$(sed 's/--.*$//' "$sql_file")"
+  if printf '%s\n' "$stripped" | grep -qiE '^[[:space:]]*(begin|start[[:space:]]+transaction|commit|rollback)[[:space:]]*;'; then
+    return 0
+  fi
+  if printf '%s\n' "$stripped" | grep -qiE '(^|[^[:alnum:]_])(create|drop|reindex|refresh[[:space:]]+materialized[[:space:]]+view)([^[:alnum:]_]|$).*([^[:alnum:]_]|^)concurrently([^[:alnum:]_]|$)|(^|[^[:alnum:]_])vacuum([^[:alnum:]_]|$)'; then
+    return 0
+  fi
+  return 1
+}
+
 shopt -s nullglob
 for file in "$MIGRATIONS_DIR"/*.sql; do
   base="$(basename "$file")"
@@ -63,7 +77,7 @@ SQL
   fi
 
   echo "[hivra-migrate] applying ${base}..."
-  if grep -qiE '^\s*(begin(\s+transaction)?|commit(\s+transaction)?)\s*;' "$file" || grep -qiE '\bconcurrently\b' "$file"; then
+  if migration_requires_autocommit "$file"; then
     psql -v ON_ERROR_STOP=1 --quiet -f "$file"
   else
     psql -v ON_ERROR_STOP=1 --single-transaction --quiet -f "$file"

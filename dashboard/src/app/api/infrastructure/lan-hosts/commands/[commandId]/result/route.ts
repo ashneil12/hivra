@@ -9,6 +9,7 @@ import {
   LanHostCommandResultSchema,
   completeLanHostCommand,
 } from "@/lib/infrastructure/lan-hosts";
+import { enforceRateLimit, getIP } from "@/lib/rate-limit";
 import { readBearerToken } from "@/lib/self-host/session-token";
 import {
   hasStrictJsonContentType,
@@ -31,6 +32,14 @@ export async function POST(
       return noStore(apiError("Browser origins cannot post host command results.", 403));
     }
 
+    const rateLimit = enforceRateLimit(`lan_host_command_result:${getIP(request)}`, {
+      limit: 120,
+      windowMs: 60_000,
+    });
+    if (!rateLimit.success) {
+      return noStore(apiError("Too many command result submissions.", 429));
+    }
+
     const token = readBearerToken(request.headers.get("authorization"));
     if (!token || !token.startsWith("hvn_")) {
       return noStore(apiError("Unauthorized", 401));
@@ -41,7 +50,7 @@ export async function POST(
     }
 
     const { commandId } = await context.params;
-    if (!/^[0-9a-f-]{36}$/i.test(commandId)) {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(commandId)) {
       return noStore(apiError("Invalid command identifier.", 400));
     }
     const parsed = await readBoundedJson(request, MAX_COMMAND_RESULT_BODY_BYTES);

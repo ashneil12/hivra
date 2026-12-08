@@ -156,6 +156,9 @@ export async function POST(
     if (!userId) return apiError("Unauthorized", 401);
 
     const { id, provider } = await params;
+    if (!/^[a-zA-Z0-9_-]{1,64}$/.test(provider)) {
+      return apiError("Invalid OAuth provider.", 400);
+    }
     if (isWebfreeBackend(await getInstanceBackend(id, userId))) {
       if (provider !== "nous") {
         return apiError("This reconnect flow currently supports Nous Portal only.", 400);

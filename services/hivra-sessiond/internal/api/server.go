@@ -17,6 +17,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -56,6 +57,7 @@ type CallResponse struct {
 type Server struct {
 	mgr          *session.Manager
 	mux          *http.ServeMux
+	srvMu        sync.Mutex
 	httpSrv      *http.Server
 	sockPath     string
 	docs         map[string]MethodDoc
@@ -135,8 +137,11 @@ func (s *Server) withAuth(next http.HandlerFunc) http.HandlerFunc {
 func (s *Server) Handler() http.Handler { return s.mux }
 
 func (s *Server) ServeListener(ln net.Listener) error {
-	s.httpSrv = &http.Server{Handler: s.mux}
-	err := s.httpSrv.Serve(ln)
+	srv := &http.Server{Handler: s.mux}
+	s.srvMu.Lock()
+	s.httpSrv = srv
+	s.srvMu.Unlock()
+	err := srv.Serve(ln)
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
 	}
@@ -164,13 +169,21 @@ func (s *Server) ServeUnix() error {
 		lf.Close()
 		return fmt.Errorf("another hivra-sessiond holds %s: %w", lockPath, err)
 	}
+	s.srvMu.Lock()
 	s.lockFile = lf
+	s.srvMu.Unlock()
 
 	_ = os.Remove(s.sockPath)
 	oldMask := syscall.Umask(0o077)
 	ln, err := net.Listen("unix", s.sockPath)
 	syscall.Umask(oldMask)
 	if err != nil {
+		s.srvMu.Lock()
+		if s.lockFile == lf {
+			s.lockFile = nil
+		}
+		s.srvMu.Unlock()
+		_ = syscall.Flock(int(lf.Fd()), syscall.LOCK_UN)
 		_ = lf.Close()
 		return err
 	}
@@ -179,14 +192,19 @@ func (s *Server) ServeUnix() error {
 }
 
 func (s *Server) Shutdown(ctx context.Context) error {
+	s.srvMu.Lock()
+	srv := s.httpSrv
+	lf := s.lockFile
+	s.lockFile = nil
+	s.srvMu.Unlock()
+
 	var err error
-	if s.httpSrv != nil {
-		err = s.httpSrv.Shutdown(ctx)
+	if srv != nil {
+		err = srv.Shutdown(ctx)
 	}
-	if s.lockFile != nil {
-		_ = syscall.Flock(int(s.lockFile.Fd()), syscall.LOCK_UN)
-		_ = s.lockFile.Close()
-		s.lockFile = nil
+	if lf != nil {
+		_ = syscall.Flock(int(lf.Fd()), syscall.LOCK_UN)
+		_ = lf.Close()
 	}
 	return err
 }
@@ -223,7 +241,8 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req CallRequest
-	if err := json.NewDecoder(io.LimitReader(r.Body, 4*1024*1024)).Decode(&req); err != nil {
+	const maxCallBodyBytes = (MaxFileTransferMB*4/3 + 2) * 1024 * 1024
+	if err := json.NewDecoder(io.LimitReader(r.Body, maxCallBodyBytes)).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, CallResponse{OK: false, Code: "bad_request", Error: "invalid JSON body: " + err.Error()})
 		return
 	}
@@ -239,7 +258,14 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, CallResponse{OK: false, Code: "bad_request", Error: err.Error()})
 		return
 	}
-	if s.enforcedTier != "" && !agent.TierAllowsCategory(s.enforcedTier, doc.Category) {
+	// Enforce permission tier; caller header may only narrow enforcedTier, never widen it.
+	tier := s.enforcedTier
+	if hdrTier := strings.TrimSpace(r.Header.Get("X-Hivra-Agent-Tier")); hdrTier != "" {
+		if parsed, err := agent.ParsePermissionTier(hdrTier); err == nil {
+			tier = agent.NarrowestTier(s.enforcedTier, parsed)
+		}
+	}
+	if tier != "" && !agent.TierAllowsCategory(tier, doc.Category) {
 		writeJSON(w, http.StatusForbidden, CallResponse{
 			OK:    false,
 			Code:  "permission_denied",
@@ -397,11 +423,20 @@ func (s *Server) dispatch(ctx context.Context, method string, p map[string]any) 
 		if err != nil {
 			return nil, errStatus(err), errCode(err), err
 		}
-		data := strParam(p, "data")
-		if err := blk.WriteInput([]byte(data)); err != nil {
+		var payload []byte
+		if b64 := strParam(p, "data_base64"); b64 != "" {
+			decoded, decErr := base64.StdEncoding.DecodeString(b64)
+			if decErr != nil {
+				return nil, http.StatusBadRequest, "bad_request", decErr
+			}
+			payload = decoded
+		} else {
+			payload = []byte(strParam(p, "data"))
+		}
+		if err := blk.WriteInput(payload); err != nil {
 			return nil, http.StatusConflict, "block_exited", err
 		}
-		return map[string]any{"block_id": blk.ID, "bytes": len(data)}, http.StatusOK, "", nil
+		return map[string]any{"block_id": blk.ID, "bytes": len(payload)}, http.StatusOK, "", nil
 
 	case "block.send_key":
 		_, _, blk, err := s.mgr.ResolveBlock(strParam(p, "session_id"), strParam(p, "block_id"))
@@ -653,9 +688,17 @@ func (s *Server) openConfinedRoot(raw string, forWrite bool) (*os.Root, string, 
 		}
 		resolved = r
 	} else {
+		// Resolve deepest existing ancestor while rejecting dangling symlinks along the path.
 		cur := clean
 		var tail []string
 		for {
+			if st, lerr := os.Lstat(cur); lerr == nil && st.Mode()&os.ModeSymlink != 0 {
+				if r, err := filepath.EvalSymlinks(cur); err == nil {
+					resolved = filepath.Join(append([]string{r}, tail...)...)
+					break
+				}
+				return nil, "", "", fmt.Errorf("refusing dangling symlink target %q", clean)
+			}
 			if r, err := filepath.EvalSymlinks(cur); err == nil {
 				resolved = filepath.Join(append([]string{r}, tail...)...)
 				break
@@ -804,14 +847,32 @@ func (s *Server) handleAttachStream(w http.ResponseWriter, r *http.Request) {
 		return true
 	}
 
+	const inlineScrollbackLimit = 64 * 1024
+	inlineSB := scrollback
+	var remainingSB []byte
+	if len(scrollback) > inlineScrollbackLimit {
+		inlineSB = nil
+		remainingSB = scrollback
+	}
 	if !writeFrame("hello", map[string]any{
 		"client_id":  client.ClientID,
 		"session_id": blk.SessionID,
 		"block_id":   blk.ID,
-		"scrollback": base64.StdEncoding.EncodeToString(scrollback),
+		"scrollback": base64.StdEncoding.EncodeToString(inlineSB),
 		"exited":     alreadyClosed,
 	}) {
 		return
+	}
+	for off := 0; off < len(remainingSB); off += inlineScrollbackLimit {
+		end := off + inlineScrollbackLimit
+		if end > len(remainingSB) {
+			end = len(remainingSB)
+		}
+		if !writeFrame("output", map[string]any{
+			"data_base64": base64.StdEncoding.EncodeToString(remainingSB[off:end]),
+		}) {
+			return
+		}
 	}
 	if alreadyClosed {
 		_ = writeFrame("exit", map[string]any{"block_id": blk.ID})
@@ -1055,7 +1116,7 @@ func buildMethodDocs() map[string]MethodDoc {
 		},
 		{
 			Name: "block.write", Category: "block.write", Description: "Type raw text bytes into a terminal block.",
-			InputSchema: objSchema(map[string]any{"session_id": map[string]any{"type": "string"}, "block_id": map[string]any{"type": "string"}, "data": map[string]any{"type": "string"}}, "data"),
+			InputSchema: objSchema(map[string]any{"session_id": map[string]any{"type": "string"}, "block_id": map[string]any{"type": "string"}, "data": map[string]any{"type": "string"}, "data_base64": map[string]any{"type": "string"}}),
 			OutputSchema: objSchema(map[string]any{"bytes": map[string]any{"type": "integer"}}),
 		},
 		{

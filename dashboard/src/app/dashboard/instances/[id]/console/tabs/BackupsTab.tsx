@@ -20,72 +20,75 @@ export default function BackupsTab({ instanceId }: { instanceId: string }) {
   const [restoring, setRestoring] = useState(false);
   const [restoreConfirmBackupId, setRestoreConfirmBackupId] = useState<string | null>(null);
   const [restoreInputText, setRestoreInputText] = useState('');
-  const backupsAbortRef = useRef<AbortController | null>(null);
   const activeInstanceIdRef = useRef(instanceId);
-  activeInstanceIdRef.current = instanceId;
+  const backupsSeqRef = useRef(0);
 
   const loadBackups = async (signal?: AbortSignal) => {
+    const seq = ++backupsSeqRef.current;
     const targetId = instanceId;
-    let localController: AbortController | null = null;
-    if (!signal) {
-      backupsAbortRef.current?.abort();
-      localController = new AbortController();
-      backupsAbortRef.current = localController;
-    }
-    const effectiveSignal = signal ?? localController?.signal;
     setFetchingBackups(true);
     setBackupError('');
     try {
-      const res = await fetch(`/api/instances/${targetId}/backups`, { signal: effectiveSignal });
-      if (effectiveSignal?.aborted || activeInstanceIdRef.current !== targetId) return 0;
+      const res = await fetch(`/api/instances/${targetId}/backups`, signal ? { signal } : undefined);
+      if (signal?.aborted || activeInstanceIdRef.current !== targetId || backupsSeqRef.current !== seq) return 0;
       if (!res.ok) throw new Error('Failed to fetch restore points');
       const data = await res.json().catch(() => null);
-      if (effectiveSignal?.aborted || activeInstanceIdRef.current !== targetId) return 0;
+      if (signal?.aborted || activeInstanceIdRef.current !== targetId || backupsSeqRef.current !== seq) return 0;
       if (!data?.success) throw new Error(data?.error || 'Failed to fetch restore points');
-      const points = data.data?.backups || [];
+      const points = Array.isArray(data.data?.backups) ? data.data.backups : [];
       setBackups(points);
       if (points.length > 0) setBackupsEnabled(true);
       return points.length;
     } catch (e: unknown) {
-      if (effectiveSignal?.aborted || activeInstanceIdRef.current !== targetId) return 0;
+      if (signal?.aborted || activeInstanceIdRef.current !== targetId || backupsSeqRef.current !== seq) return 0;
       setBackupError(e instanceof Error ? e.message : 'Error communicating with infrastructure');
       return 0;
     } finally {
-      if (!effectiveSignal?.aborted && activeInstanceIdRef.current === targetId) setFetchingBackups(false);
+      if (activeInstanceIdRef.current === targetId && backupsSeqRef.current === seq) {
+        setFetchingBackups(false);
+      }
     }
   };
 
   useEffect(() => {
-    backupsAbortRef.current?.abort();
+    let cancelled = false;
     const controller = new AbortController();
-    backupsAbortRef.current = controller;
-    setLoading(true);
+    activeInstanceIdRef.current = instanceId;
+    backupsSeqRef.current += 1;
     setBackups([]);
     setBackupsEnabled(false);
     setBackupError('');
     setRestoreConfirmBackupId(null);
     setRestoreInputText('');
-    void (async () => {
+    setLoading(true);
+    (async () => {
       try {
         const res = await fetch(`/api/instances/${instanceId}`, { signal: controller.signal });
         const json = await res.json().catch(() => null);
-        if (controller.signal.aborted) return;
-        if (json?.success) {
-          setBackupsEnabled(!!json.data?.backups_enabled);
+        if (cancelled) return;
+        if (res.ok && json?.success && json.data) {
+          setBackupsEnabled(Boolean(json.data.backups_enabled));
         }
+        // Auto-load restore points so the user immediately sees their data is protected.
         await loadBackups(controller.signal);
       } catch {
-        if (controller.signal.aborted) return;
+        if (cancelled) return;
+        // Degrade into the existing error banner instead of an unhandled
+        // rejection when the instance fetch fails or returns a non-JSON body.
         setBackupError('Error communicating with infrastructure');
       } finally {
-        if (!controller.signal.aborted) setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     })();
-    return () => controller.abort();
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [instanceId]);
 
   const restoreBackup = async (backupId: string) => {
+    if (restoring) return;
     setRestoring(true);
     try {
       const res = await fetch(`/api/instances/${instanceId}/backups`, {
@@ -93,11 +96,11 @@ export default function BackupsTab({ instanceId }: { instanceId: string }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ backupId, confirm: isRestoreConfirmation(restoreInputText) ? 'RESTORE' : restoreInputText })
       });
-      const data = await res.json();
-      if (data.success) {
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.success) {
         alert(data.data?.message || "Restore request recorded. Ops will verify the backup before cutover.");
       } else {
-        alert("Restore request failed: " + data.error);
+        alert("Restore request failed: " + (data?.error || `HTTP ${res.status}`));
       }
     } catch {
       alert("Network error during restoration request.");

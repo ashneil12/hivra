@@ -80,7 +80,7 @@ export async function POST(
       // cause is logged server-side.
       const detail = (err instanceof Error ? err.message : String(err)).slice(0, 220);
       return apiError(
-        `Couldn't enable Composio on your agent: ${detail}`,
+        "Couldn't enable Composio on your agent. Check that the agent is running and try again.",
         502,
         { failureType: "connectors_sync_failed" },
         undefined,

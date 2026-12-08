@@ -43,7 +43,7 @@ export async function DELETE(
     }
 
     const { id } = await context.params;
-    if (!/^[0-9a-f-]{36}$/i.test(id)) {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
       return noStore(apiError("Invalid host identifier.", 400));
     }
 
@@ -80,7 +80,7 @@ export async function PATCH(
     }
 
     const { id } = await context.params;
-    if (!/^[0-9a-f-]{36}$/i.test(id)) {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
       return noStore(apiError("Invalid host identifier.", 400));
     }
     const parsed = await readBoundedJson(request, MAX_CAPACITY_REQUEST_BODY_BYTES);
@@ -97,8 +97,11 @@ export async function PATCH(
         p.allowScreenStream === true ||
         p.lanDiscoverable === true ||
         p.agentIsolationMode === "host" ||
-        p.agentEgressPolicy === "lan-allowed" ||
-        (p.workspaceRoot !== undefined && !isSafeAgentWorkspaceJail(p.workspaceRoot)) ||
+        (p.agentEgressPolicy !== undefined && p.agentEgressPolicy !== "offline") ||
+        p.agentSubnetCidr !== undefined ||
+        p.workspaceRoot !== undefined ||
+        p.maxAgentCpu !== undefined ||
+        p.maxAgentMemoryGb !== undefined ||
         p.nasMountPoint !== undefined;
       if (weakensSecurity) {
         return noStore(

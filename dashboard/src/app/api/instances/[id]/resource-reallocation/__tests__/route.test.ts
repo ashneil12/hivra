@@ -60,6 +60,7 @@ describe("POST /api/instances/[id]/resource-reallocation", () => {
     selectChain.eq = jest.fn(() => selectChain);
     selectChain.neq = jest.fn(() => selectChain);
     selectChain.single = jest.fn(async () => ({ data: instance, error: null }));
+    selectChain.maybeSingle = jest.fn(async () => ({ data: instance, error: null }));
 
     const updateChain: Record<string, unknown> = {};
     updateChain.eq = jest.fn(() => updateChain);
@@ -103,6 +104,21 @@ describe("POST /api/instances/[id]/resource-reallocation", () => {
 
     expect(res.status).toBe(401);
     expect(mockFrom).not.toHaveBeenCalled();
+    expect(mockResizeProxmoxVm).not.toHaveBeenCalled();
+  });
+
+  it("blocks reallocation with 409 when a resize operation is already in progress", async () => {
+    const busy = { ...instance, resize_operation_id: "op-123" };
+    const selectChain: Record<string, jest.Mock> = {};
+    selectChain.select = jest.fn(() => selectChain);
+    selectChain.eq = jest.fn(() => selectChain);
+    selectChain.neq = jest.fn(() => selectChain);
+    selectChain.single = jest.fn(async () => ({ data: busy, error: null }));
+    selectChain.maybeSingle = jest.fn(async () => ({ data: busy, error: null }));
+    mockFrom.mockReturnValueOnce({ select: selectChain.select, update: updateMock });
+
+    const res = await POST(request({ cpuLimit: 2, ramLimit: 4096 }) as never, { params: Promise.resolve({ id: "pike" }) });
+    expect(res.status).toBe(409);
     expect(mockResizeProxmoxVm).not.toHaveBeenCalled();
   });
 });

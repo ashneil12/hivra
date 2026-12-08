@@ -712,12 +712,13 @@ fn confirm_and_enable_host(app: &AppHandle, host_req: host_mode::HostEnableDeepL
 }
 
 fn handle_link(app: &AppHandle, url: &Url) {
-    if let Some(agents_req) = host_mode::parse_agents_connect_deep_link(url) {
+    let allowed = app.state::<Shell>().connection.clone();
+    if let Some(agents_req) = host_mode::parse_agents_connect_deep_link_with_allowed(url, Some(&allowed)) {
         show(app);
         confirm_and_connect_agents(app, agents_req);
         return;
     }
-    if let Some(host_req) = host_mode::parse_host_enable_deep_link(url) {
+    if let Some(host_req) = host_mode::parse_host_enable_deep_link_with_allowed(url, Some(&allowed)) {
         show(app);
         confirm_and_enable_host(app, host_req);
         return;
@@ -980,11 +981,11 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
                     .and_then(|w| w.url().ok())
                     .is_some_and(|current| same_origin(&current, &shell.connection));
                 if current_is_trusted {
-                    if let Some(agents_req) = host_mode::parse_agents_connect_deep_link(url) {
+                    if let Some(agents_req) = host_mode::parse_agents_connect_deep_link_with_allowed(url, Some(&shell.connection)) {
                         confirm_and_connect_agents(&handle, agents_req);
                         return false;
                     }
-                    if let Some(host_req) = host_mode::parse_host_enable_deep_link(url) {
+                    if let Some(host_req) = host_mode::parse_host_enable_deep_link_with_allowed(url, Some(&shell.connection)) {
                         confirm_and_enable_host(&handle, host_req);
                         return false;
                     }
@@ -1524,6 +1525,11 @@ pub fn run() {
             // the browser sign-in capability probe in parallel so first paint is
             // never blocked on xdg-mime or a network round-trip.
             build_window(&handle)?;
+            if let Ok(Some(startup_urls)) = handle.deep_link().get_current() {
+                for url in startup_urls {
+                    handle_link(&handle, &url);
+                }
+            }
             let probe_handle = handle.clone();
             tauri::async_runtime::spawn(async move {
                 let cache_handle = probe_handle.clone();

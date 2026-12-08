@@ -18,6 +18,7 @@ import argparse
 import base64
 import hashlib
 import hmac
+import select
 import json
 import os
 import random
@@ -151,6 +152,7 @@ class WebSocket:
             self.buffer = bytearray()
             self.read_offset = 0
             self.send_lock = threading.Lock()
+            self.io_lock = threading.Lock()
             self.closed = False
             key = base64.b64encode(os.urandom(16)).decode()
             path = parsed.path or "/"
@@ -196,9 +198,28 @@ class WebSocket:
         head, self.buffer = self.buffer.split(marker, 1)
         return head
 
-    def _read_exact(self, count):
+    def _read_exact(self, count, deadline=None):
         while len(self.buffer) - self.read_offset < count:
-            chunk = self.sock.recv(READ_CHUNK)
+            if self.closed:
+                raise ConnectorError("connection closed")
+            has_ssl_pending = isinstance(self.sock, ssl.SSLSocket) and self.sock.pending() > 0
+            if not has_ssl_pending:
+                wait = 0.25
+                if deadline is not None:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise ConnectorError("connection timed out")
+                    wait = min(wait, remaining)
+                try:
+                    ready, _, _ = select.select([self.sock], [], [], wait)
+                except (OSError, ValueError):
+                    raise ConnectorError("connection closed")
+                if not ready:
+                    continue
+            with self.io_lock:
+                if self.closed:
+                    raise ConnectorError("connection closed")
+                chunk = self.sock.recv(READ_CHUNK)
             if not chunk:
                 raise ConnectorError("connection closed")
             # Drop the bytes already handed out so the buffer stays bounded, then append.
@@ -211,9 +232,10 @@ class WebSocket:
 
     def send(self, opcode, payload):
         with self.send_lock:
-            if self.closed:
-                raise ConnectorError("socket closed")
-            self.sock.sendall(encode_frame(opcode, payload))
+            with self.io_lock:
+                if self.closed:
+                    raise ConnectorError("socket closed")
+                self.sock.sendall(encode_frame(opcode, payload))
 
     def send_text(self, text):
         self.send(0x1, text.encode())
@@ -221,23 +243,24 @@ class WebSocket:
     def send_binary(self, data):
         self.send(0x2, data)
 
-    def receive(self):
+    def receive(self, timeout=None):
         """Return (opcode, payload) for the next data message; None when closed."""
+        deadline = (time.monotonic() + timeout) if timeout is not None else None
         message = b""
         message_opcode = None
         while True:
-            first, second = self._read_exact(2)
+            first, second = self._read_exact(2, deadline=deadline)
             fin = first & 0x80
             opcode = first & 0x0F
             length = second & 0x7F
             if length == 126:
-                length = struct.unpack("!H", self._read_exact(2))[0]
+                length = struct.unpack("!H", self._read_exact(2, deadline=deadline))[0]
             elif length == 127:
-                length = struct.unpack("!Q", self._read_exact(8))[0]
+                length = struct.unpack("!Q", self._read_exact(8, deadline=deadline))[0]
             if length > MAX_FRAME_BYTES:
                 raise ConnectorError("frame too large")
-            mask = self._read_exact(4) if second & 0x80 else None
-            payload = self._read_exact(length)
+            mask = self._read_exact(4, deadline=deadline) if second & 0x80 else None
+            payload = self._read_exact(length, deadline=deadline)
             if mask:
                 payload = apply_mask(payload, mask)
             if opcode == 0x8:
@@ -355,19 +378,27 @@ class Connector:
         log("connected to Hivra")
         stop = threading.Event()
 
+        last_activity = [time.monotonic()]
+        pong_timeout = max(KEEPALIVE_SECONDS * 2 + 10, 30)
+
         def keepalive():
             while not stop.wait(KEEPALIVE_SECONDS):
+                if time.monotonic() - last_activity[0] > pong_timeout:
+                    control.close()
+                    return
                 try:
                     control.send_text('{"type":"ping"}')
                 except (OSError, ConnectorError):
+                    control.close()
                     return
 
         threading.Thread(target=keepalive, daemon=True).start()
         try:
             while True:
-                message = control.receive()
+                message = control.receive(timeout=pong_timeout)
                 if message is None:
                     return "reconnect"
+                last_activity[0] = time.monotonic()
                 if message[0] != 0x1:
                     continue
                 try:

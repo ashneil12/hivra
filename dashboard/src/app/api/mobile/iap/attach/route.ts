@@ -112,11 +112,17 @@ export async function POST(req: NextRequest) {
     }
 
     // Never rebind a subscription that belongs to another account.
-    const { data: existing } = await supabaseAdmin
+    const { data: existing, error: existingError } = await supabaseAdmin
       .from("apple_iap_subscriptions")
       .select("user_id")
       .eq("apple_original_transaction_id", originalTransactionId)
       .maybeSingle<{ user_id: string }>();
+    if (existingError) {
+      return apiError("Could not verify subscription ownership. Please try again.", 503, {
+        failureType: "mobile_iap_attach_ownership_lookup_failed",
+        userId,
+      });
+    }
     if (existing && existing.user_id !== userId) {
       log.warn("attach refused: transaction already bound to another user", {
         source: LOG_SOURCE,

@@ -231,13 +231,15 @@ func (s *StatusStore) Apply(rec StatusRecord) (changed bool, removedIDs []string
 	if _, exists := s.records[rec.ID]; !exists && len(s.records) >= MaxStatusRecords {
 		// Evict oldest record to bound memory against DoS.
 		var oldestKey, oldestTS string
+		found := false
 		for k, v := range s.records {
-			if oldestKey == "" || v.UpdatedAt < oldestTS {
+			if !found || v.UpdatedAt < oldestTS {
 				oldestKey = k
 				oldestTS = v.UpdatedAt
+				found = true
 			}
 		}
-		if oldestKey != "" {
+		if found {
 			delete(s.records, oldestKey)
 		}
 	}

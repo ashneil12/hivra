@@ -62,28 +62,37 @@ function createWorkspaceRouter(options, { terminalRequest = http.request } = {})
   // workspace cookies/forwarded browser authority are passed to the terminal.
   function terminalHttp(req, res, url) {
     const terminal = boxTerminal();
-    if (!terminal) return reply(res, 503, { error: 'Terminal restarting' });
-    const upstream = terminalRequest({ ...terminal, method: 'GET', path: url,
-      headers: { accept: typeof req.headers.accept === 'string' ? req.headers.accept : '*/*' } });
-    upstreams.add(upstream);
-    const timer = setTimeout(() => upstream.destroy(), 15000);
-    const finish = () => { clearTimeout(timer); upstreams.delete(upstream); };
-    res.once('close', () => { upstream.destroy(); finish(); });
-    upstream.once('error', () => { finish(); reply(res, 502, { error: 'Terminal unavailable' }); });
-    upstream.once('response', response => {
-      if (response.statusCode !== 200) { response.destroy(); upstream.destroy(); finish(); return reply(res, 502, { error: 'Terminal unavailable' }); }
-      const type = response.headers['content-type'];
-      if (typeof type !== 'string' || !/^(text\/html|application\/json)(?:;|$)/i.test(type)) {
-        response.destroy(); upstream.destroy(); finish(); return reply(res, 502, { error: 'Terminal unavailable' });
-      }
-      res.writeHead(200, { ...headers, 'content-type': type });
-      let size = 0;
-      response.on('data', chunk => { size += chunk.length; if (size > 4 * 1024 * 1024) { response.destroy(); res.destroy(); } });
-      response.once('error', () => res.destroy());
-      response.once('end', finish);
-      response.pipe(res);
+    if (!terminal) { reply(res, 503, { error: 'Terminal restarting' }); return Promise.resolve(); }
+    return new Promise((resolve) => {
+      const upstream = terminalRequest({ ...terminal, method: 'GET', path: url,
+        headers: { accept: typeof req.headers.accept === 'string' ? req.headers.accept : '*/*' } });
+      upstreams.add(upstream);
+      let done = false;
+      const timer = setTimeout(() => upstream.destroy(), 15000);
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        upstreams.delete(upstream);
+        resolve();
+      };
+      res.once('close', () => { upstream.destroy(); finish(); });
+      upstream.once('error', () => { reply(res, 502, { error: 'Terminal unavailable' }); finish(); });
+      upstream.once('response', response => {
+        if (response.statusCode !== 200) { response.destroy(); upstream.destroy(); reply(res, 502, { error: 'Terminal unavailable' }); finish(); return; }
+        const type = response.headers['content-type'];
+        if (typeof type !== 'string' || !/^(text\/html|application\/json)(?:;|$)/i.test(type)) {
+          response.destroy(); upstream.destroy(); reply(res, 502, { error: 'Terminal unavailable' }); finish(); return;
+        }
+        res.writeHead(200, { ...headers, 'content-type': type });
+        let size = 0;
+        response.on('data', chunk => { size += chunk.length; if (size > 4 * 1024 * 1024) { response.destroy(); res.destroy(); finish(); } });
+        response.once('error', () => { res.destroy(); finish(); });
+        response.once('end', finish);
+        response.pipe(res);
+      });
+      upstream.end();
     });
-    upstream.end();
   }
   async function handleHttp(req, res) {
     if (!authority(req)) return deny(res);

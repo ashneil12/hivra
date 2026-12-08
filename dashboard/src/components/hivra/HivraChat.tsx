@@ -515,10 +515,17 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  setAttachments(next);
  }, []);
  // An image attached shows as a small picture from an object URL; it is let go once the file leaves the composer.
- const releasePreviews = useCallback((list: readonly ComposerAttachment[]) => {
- for (const a of list) if (a.preview) { try { URL.revokeObjectURL(a.preview); } catch { /* nothing to release */ } }
- }, []);
- useEffect(() => () => releasePreviews(attachmentsRef.current), [releasePreviews]);
+  const aliveRef = useRef(true);
+  const releasePreviews = useCallback((list: readonly ComposerAttachment[]) => {
+    for (const a of list) if (a.preview) { try { URL.revokeObjectURL(a.preview); } catch { /* nothing to release */ } }
+  }, []);
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+      releasePreviews(attachmentsRef.current);
+    };
+  }, [releasePreviews]);
  const [uploading, setUploading] = useState(false);
  const uploadCountRef = useRef(0);
  const uploadChainRef = useRef<Promise<void>>(Promise.resolve());
@@ -594,43 +601,55 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  setWelcomeOnBox("pending");
  setBusyIds(new Set());
  setFailedBySession({});
- setQueues({}); setPausedQueues(new Set());
- releasePreviews(attachmentsRef.current); changeAttachments(() => []); setAttachError(null); uploadCountRef.current = 0; setUploading(false);
- return abortAll;
- }, [boxUrl, changeAttachments, releasePreviews, skey]);
-
- const uploadOne = useCallback(async (file: File) => {
- if (!token) return; const gen = requestGenerationRef.current;
- if (attachmentsRef.current.length >= MAX_ATTACHMENTS) {
- setAttachError(`You can attach up to ${MAX_ATTACHMENTS} files to a message`);
- return;
- }
+ setQueues({});
+ setPausedQueues(new Set());
+ releasePreviews(attachmentsRef.current);
+ changeAttachments(() => []);
  setAttachError(null);
- try {
- const prepared = await prepareImageAttachment(file).catch(() => null);
- const blob: Blob = prepared?.blob ?? file;
- const name = prepared?.name ?? (file.name || "pasted.png");
- if (blob.size > MAX_ATTACHMENT_BYTES) {
- setAttachError(`This file is ${formatMegabytes(blob.size)} — the limit is 8 MB`);
- return;
- }
- const dataBase64 = await readBase64(blob);
- const r = await uploadBoxFile(boxUrl, name, dataBase64, token);
- if (requestGenerationRef.current !== gen) return; if (r.ok && r.path) {
- let preview: string | undefined;
- if (blob.type.startsWith("image/") && typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
- try { preview = URL.createObjectURL(blob); } catch { preview = undefined; }
- }
- changeAttachments((prev) => [...prev, { name, path: r.path!, ...(preview ? { preview } : {}) }]);
- } else {
- clientLog.warn("chat attachment upload rejected", { source: "hivra-chat", failureType: "hivra_chat_attachment_upload_failed", agentKind, reason: r.error });
- setAttachError("Upload failed — try again");
- }
- } catch (err) {
- clientLog.warn("chat attachment upload failed", { source: "hivra-chat", failureType: "hivra_chat_attachment_upload_failed", agentKind }, err);
- setAttachError("Upload failed — try again");
- }
- }, [agentKind, boxUrl, changeAttachments, token]);
+ uploadCountRef.current = 0; setUploading(false);
+ feedbackRef.current = {};
+ setFeedback({});
+
+ return abortAll;
+  }, [boxUrl, skey, changeAttachments, releasePreviews]);
+
+  const uploadOne = useCallback(async (file: File) => {
+    if (!token) return;
+    const gen = requestGenerationRef.current;
+    if (attachmentsRef.current.length >= MAX_ATTACHMENTS) {
+      setAttachError(`You can attach up to ${MAX_ATTACHMENTS} files to a message`);
+      return;
+    }
+    setAttachError(null);
+    try {
+      const prepared = await prepareImageAttachment(file).catch(() => null);
+      if (!aliveRef.current || requestGenerationRef.current !== gen) return;
+      const blob: Blob = prepared?.blob ?? file;
+      const name = prepared?.name ?? (file.name || "pasted.png");
+      if (blob.size > MAX_ATTACHMENT_BYTES) {
+        setAttachError(`This file is ${formatMegabytes(blob.size)} — the limit is 8 MB`);
+        return;
+      }
+      const dataBase64 = await readBase64(blob);
+      if (!aliveRef.current || requestGenerationRef.current !== gen) return;
+      const r = await uploadBoxFile(boxUrl, name, dataBase64, token);
+      if (!aliveRef.current || requestGenerationRef.current !== gen) return;
+      if (r.ok && r.path) {
+        let preview: string | undefined;
+        if (blob.type.startsWith("image/") && typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
+          try { preview = URL.createObjectURL(blob); } catch { preview = undefined; }
+        }
+        changeAttachments((prev) => [...prev, { name, path: r.path!, ...(preview ? { preview } : {}) }]);
+      } else {
+        clientLog.warn("chat attachment upload rejected", { source: "hivra-chat", failureType: "hivra_chat_attachment_upload_failed", agentKind, reason: r.error });
+        setAttachError("Upload failed — try again");
+      }
+    } catch (err) {
+      if (!aliveRef.current || requestGenerationRef.current !== gen) return;
+      clientLog.warn("chat attachment upload failed", { source: "hivra-chat", failureType: "hivra_chat_attachment_upload_failed", agentKind }, err);
+      setAttachError("Upload failed — try again");
+    }
+  }, [agentKind, boxUrl, changeAttachments, token]);
  // Files come one after another (a multi-file pick or a drop), each in turn.
  const uploadAttachment = useCallback((file: File) => {
  if (!token || guestPaused) return;
@@ -772,13 +791,13 @@ export function HivraChat({ boxUrl, agentName = "Claude Code", agentKind = "clau
  if (!guestPaused && s.claudeSessionId && !s.loaded && s.messages.length === 0) {
  const gen = requestGenerationRef.current;
  void readBoxSession(boxUrl, s.claudeSessionId, token).then((msgs) => {
- if (requestGenerationRef.current !== gen) return;
+ if (!aliveRef.current || requestGenerationRef.current !== gen) return;
  setSessions((prev) => prev.map((x) => (x.id === s.id && !x.loaded && x.messages.length === 0 && !abortRef.current.has(s.id) ? { ...x, messages: boxHistoryToChat(msgs), loaded: true } : x)));
  });
  }
  },
  [boxUrl, guestPaused, onChatOpened, token],
- );
+  );
 
  // Smart autoscroll: follow the stream only while the user is at the bottom.
  // Any scroll-up unsticks at once, whatever caused it (wheel, touch, keys, a

@@ -25,11 +25,12 @@ export interface PoolPreference {
 async function readSavedPreference(userId: string, defaultRatio: number): Promise<PoolPreference> {
   if (!supabaseAdmin) return { mode: "basic", oversubscriptionRatio: defaultRatio };
   try {
-    const { data } = await supabaseAdmin
+    const { data, error } = await supabaseAdmin
       .from("user_pool_preferences")
       .select("control_mode, oversubscription_ratio")
       .eq("user_id", userId)
       .maybeSingle();
+    if (error) return { mode: "basic", oversubscriptionRatio: defaultRatio };
     const row = data as { control_mode?: string; oversubscription_ratio?: number | string } | null;
     if (!row) return { mode: "basic", oversubscriptionRatio: defaultRatio };
     const mode: PoolControlMode = row.control_mode === "advanced" ? "advanced" : "basic";
@@ -47,11 +48,12 @@ async function loadAllocations(userId: string): Promise<PoolAgentAllocation[]> {
   const allocations: PoolAgentAllocation[] = [];
   if (!supabaseAdmin) return allocations;
   try {
-    const { data: agents } = await supabaseAdmin
+    const { data: agents, error } = await supabaseAdmin
       .from("hivra_agents")
       .select("id, name, status, sleep_state, cpu, ram, isolation_driver")
       .eq("user_id", userId)
       .neq("status", "deleted");
+    if (error) return allocations;
 
     for (const row of (agents ?? []) as Array<{
       id: string;
@@ -154,16 +156,20 @@ export async function PATCH(request: NextRequest) {
   });
   if (limited) return limited;
 
-  let body: { mode?: unknown; oversubscriptionRatio?: unknown };
+  if (!supabaseAdmin) {
+    return NextResponse.json({ error: "database_not_configured" }, { status: 503, headers: { "cache-control": "no-store" } });
+  }
+
+  let rawBody: unknown;
   try {
-    const parsed = await request.json();
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      return NextResponse.json({ error: "invalid_json" }, { status: 400 });
-    }
-    body = parsed as { mode?: unknown; oversubscriptionRatio?: unknown };
+    rawBody = await request.json();
   } catch {
     return NextResponse.json({ error: "invalid_json" }, { status: 400 });
   }
+  if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+    return NextResponse.json({ error: "invalid_json" }, { status: 400 });
+  }
+  const body = rawBody as { mode?: unknown; oversubscriptionRatio?: unknown };
 
   const sub = await resolveEffectiveSubscription(userId);
   const planKey: PlanKey = sub?.plan && sub.plan in PLANS ? (sub.plan as PlanKey) : "free";

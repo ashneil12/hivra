@@ -58,17 +58,25 @@ async function retrieveStatic(
     return forward(request, assetHost, pathWithSearch);
   }
   const cache = caches.default;
+  const hasRange = request.headers.has("range");
   // Normalize cache key to a cookie-free GET URL so first-party cookies and
   // varying request headers do not fragment or bypass the Cloudflare edge cache.
   const cacheKey = new Request(request.url, { method: "GET" });
-  let response = await cache.match(cacheKey);
+  let response = hasRange ? undefined : await cache.match(cacheKey);
   if (!response) {
     response = await forward(request, assetHost, pathWithSearch);
-    if (response.ok && request.method === "GET") {
+    if (response.status === 200 && request.method === "GET" && !hasRange) {
       const cacheable = new Response(response.clone().body, response);
       cacheable.headers.delete("set-cookie");
-      ctx.waitUntil(cache.put(cacheKey, cacheable));
+      ctx.waitUntil(cache.put(cacheKey, cacheable).catch(() => {}));
     }
+  }
+  if (request.method === "HEAD") {
+    return new Response(null, {
+      status: response.status,
+      statusText: response.statusText,
+      headers: response.headers,
+    });
   }
   return response;
 }
