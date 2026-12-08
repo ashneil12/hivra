@@ -236,21 +236,21 @@ export function AgentActivityPanel() {
   const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
-    // State starts at "loading" (the retry button re-arms it); the fetch flips
-    // it to "ready"/"error".
     let alive = true;
-    fetch(`/api/billing/agent-activity?days=${FETCH_DAYS}`)
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+    const controller = new AbortController();
+    fetch(`/api/billing/agent-activity?days=${FETCH_DAYS}`, { signal: controller.signal })
+      .then((r) => (r.ok ? r.json().catch(() => null) : Promise.reject(new Error(String(r.status)))))
       .then((body) => {
-        if (!alive) return;
+        if (!alive || controller.signal.aborted) return;
         setActivity((body?.data ?? null) as AgentActivity | null);
         setState("ready");
       })
       .catch(() => {
-        if (alive) setState("error");
+        if (alive && !controller.signal.aborted) setState("error");
       });
     return () => {
       alive = false;
+      controller.abort();
     };
   }, [reloadKey]);
 

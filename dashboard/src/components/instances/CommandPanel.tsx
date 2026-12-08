@@ -215,9 +215,10 @@ export function CommandPanel({
 
   useEffect(() => {
     let alive = true;
+    const controller = new AbortController();
     void (async () => {
       try {
-        const res = await fetch(`/api/instances/${instanceId}/activity`, { cache: 'no-store' });
+        const res = await fetch(`/api/instances/${encodeURIComponent(instanceId)}/activity`, { cache: 'no-store', signal: controller.signal });
         const json = (await res.json().catch(() => null)) as
           | { success?: boolean; data?: InstanceActivityDigest }
           | null;
@@ -243,6 +244,7 @@ export function CommandPanel({
     })();
     return () => {
       alive = false;
+      controller.abort();
     };
   }, [instanceId, instanceStatus]);
 
@@ -258,9 +260,10 @@ export function CommandPanel({
 
   useEffect(() => {
     let alive = true;
+    const controller = new AbortController();
     void (async () => {
       try {
-        const r = await fetch(`/api/instances/${instanceId}/integrations`, { cache: 'no-store' });
+        const r = await fetch(`/api/instances/${encodeURIComponent(instanceId)}/integrations`, { cache: 'no-store', signal: controller.signal });
         const j = (await r.json().catch(() => null)) as { data?: { statuses?: StatusMap } } | null;
         if (!alive) return;
         if (r.ok && j?.data?.statuses) {
@@ -284,6 +287,7 @@ export function CommandPanel({
     })();
     return () => {
       alive = false;
+      controller.abort();
     };
   }, [instanceId, instanceStatus, statusesVersion]);
 
@@ -294,11 +298,12 @@ export function CommandPanel({
   const [agentBrief, setAgentBrief] = useState<string | null>(null);
   useEffect(() => {
     activeInstanceIdRef.current = instanceId;
+    setAgentBrief(null);
     let alive = true;
     const controller = new AbortController();
     void (async () => {
       try {
-        const r = await fetch(`/api/instances/${instanceId}/daily-brief`, { cache: 'no-store', signal: controller.signal });
+        const r = await fetch(`/api/instances/${encodeURIComponent(instanceId)}/daily-brief`, { cache: 'no-store', signal: controller.signal });
         const j = (await r.json().catch(() => null)) as { data?: { text?: string | null } } | null;
         const text = j?.data?.text;
         if (alive && typeof text === 'string' && text.trim()) setAgentBrief(text.trim());

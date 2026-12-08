@@ -123,7 +123,7 @@ export default function DedicatedHermesTuiPage(_props: { params?: Promise<{ id: 
     instanceAbortRef.current = controller;
     const targetId = id;
     try {
-      const response = await fetch(`/api/instances/${targetId}?no_sync=true`, { signal: controller.signal });
+      const response = await fetch(`/api/instances/${encodeURIComponent(targetId)}?no_sync=true`, { signal: controller.signal });
       const payload = await response.json().catch(() => null);
       if (controller.signal.aborted || !mountedRef.current || activeIdRef.current !== targetId) return;
 
@@ -151,7 +151,7 @@ export default function DedicatedHermesTuiPage(_props: { params?: Promise<{ id: 
     setBrowserStatusHint('Checking the browser sidecar for this workspace.');
 
     try {
-      const response = await fetch(`/api/instances/${targetId}/browser-sessions`, { cache: 'no-store', signal: controller.signal });
+      const response = await fetch(`/api/instances/${encodeURIComponent(targetId)}/browser-sessions`, { cache: 'no-store', signal: controller.signal });
       if (controller.signal.aborted || !mountedRef.current || activeIdRef.current !== targetId) return;
 
       if (response.ok) {

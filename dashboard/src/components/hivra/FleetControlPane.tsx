@@ -395,8 +395,12 @@ function AttentionResolution({ agent, onResolved }: { agent: UnifiedAgent; onRes
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState<"remove" | "retry" | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const busyRef = useRef(false);
+  const resolvedTimerRef = useRef<number | null>(null);
   const reason = agent.failureReason || attentionFallbackReason(agent.attention);
   const failed = async (kind: "remove" | "retry", action: () => Promise<void>, fallback: string) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(kind);
     setMessage(null);
     try {
@@ -404,6 +408,8 @@ function AttentionResolution({ agent, onResolved }: { agent: UnifiedAgent; onRes
       onResolved?.();
     } catch (error) {
       setMessage(error instanceof Error && error.message ? error.message : fallback);
+    } finally {
+      busyRef.current = false;
       setBusy(null);
     }
   };
@@ -413,7 +419,10 @@ function AttentionResolution({ agent, onResolved }: { agent: UnifiedAgent; onRes
     return (
       <div data-testid="attention-resolution" className="flex flex-col gap-2 border border-t-0 border-[var(--etched-border)] bg-[var(--bg-surface)] px-4 py-3">
         <InboxAnswer agentId={agent.id} agentName={agent.name} chatHref={fleetEntryHref(agent)} prompt={agent.prompt}
-          onAnswered={() => window.setTimeout(() => onResolved?.(), 6000)} />
+          onAnswered={() => {
+            if (resolvedTimerRef.current !== null) window.clearTimeout(resolvedTimerRef.current);
+            resolvedTimerRef.current = window.setTimeout(() => { resolvedTimerRef.current = null; onResolved?.(); }, 6000);
+          }} />
       </div>
     );
   }

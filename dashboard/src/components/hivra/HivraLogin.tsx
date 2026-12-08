@@ -184,20 +184,33 @@ export function HivraLogin({
     };
   }, [isCodex, reauth, step, boxUrl, token, pollRound]);
 
+  const actionBusyRef = useRef(false);
   async function start() {
+    if (actionBusyRef.current) return;
+    actionBusyRef.current = true;
     setBusy(true);
     setError(null);
     try {
       const s = await boxLoginStartRaw(boxUrl, token);
-      setUrl(s.url);
+      let safeHttpUrl: string | null = null;
+      try {
+        const parsed = new URL(s.url);
+        if (parsed.protocol === "https:" || parsed.protocol === "http:") safeHttpUrl = parsed.toString();
+      } catch {
+        safeHttpUrl = null;
+      }
+      if (!safeHttpUrl && !untrustedLinks) {
+        throw new Error("The agent returned an invalid sign-in link.");
+      }
+      setUrl(safeHttpUrl ?? s.url);
       if (s.code) setDeviceCode(s.code);
       setStep("awaiting");
       // Runs after an await, outside the tap's user gesture, so mobile Safari
       // may block it. The "Open sign-in page" button below is always shown.
       // A link from an attached agent opens only on the trusted sign-in hosts.
-      if (!untrustedLinks || isTrustedSignInLink(s.url)) {
+      if (safeHttpUrl && (!untrustedLinks || isTrustedSignInLink(safeHttpUrl))) {
         try {
-          window.open(s.url, "_blank", "noopener,noreferrer");
+          window.open(safeHttpUrl, "_blank", "noopener,noreferrer");
         } catch {
           /* popup blocked — the button below opens it */
         }
@@ -205,6 +218,7 @@ export function HivraLogin({
     } catch (e) {
       setError((e as Error).message);
     } finally {
+      actionBusyRef.current = false;
       setBusy(false);
     }
   }
@@ -221,6 +235,8 @@ export function HivraLogin({
   // Hivra can't see a second Codex sign-in finish, so this trusts the person
   // and the box's own answer; a message to the agent is the real check.
   async function finishCodexReauth() {
+    if (actionBusyRef.current) return;
+    actionBusyRef.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -230,6 +246,7 @@ export function HivraLogin({
     } catch (e) {
       setError((e as Error).message);
     } finally {
+      actionBusyRef.current = false;
       setBusy(false);
     }
   }

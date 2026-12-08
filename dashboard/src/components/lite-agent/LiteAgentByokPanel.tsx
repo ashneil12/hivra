@@ -381,7 +381,7 @@ export function LiteAgentByokPanel({
     setVerifyingAction("active");
     clearErrors();
     try {
-      const res = await fetch(`/api/lite-agents/agents/${agent.id}/own-key/verify`, {
+      const res = await fetch(`/api/lite-agents/agents/${encodeURIComponent(agent.id)}/own-key/verify`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({}),

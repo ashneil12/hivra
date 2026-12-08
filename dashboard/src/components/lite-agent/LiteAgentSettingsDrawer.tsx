@@ -45,6 +45,7 @@ import styles from "./LiteAgentApp.module.css";
 
 function CopyRow({ label, value }: { label: string; value: string }) {
   const [copied, setCopied] = useState(false);
+  const timerRef = useRef<number | null>(null);
   return (
     <div className={styles.copyBox}>
       <span className={styles.copyBoxLabel}>{label}</span>
@@ -56,7 +57,8 @@ function CopyRow({ label, value }: { label: string; value: string }) {
           onClick={() => {
             void copyTextToClipboard(value).then((ok) => {
               setCopied(ok);
-              if (ok) window.setTimeout(() => setCopied(false), 2000);
+              if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+              if (ok) timerRef.current = window.setTimeout(() => { timerRef.current = null; setCopied(false); }, 2000);
             });
           }}
         >
@@ -207,6 +209,7 @@ export function LiteAgentSettingsDrawer({
     return () => window.clearTimeout(timer);
   }, [highlightedScheduleId, schedules]);
 
+  const copyCmdTimerRef = useRef<number | null>(null);
   const run = async (work: () => Promise<string | void>, fallbackDone: string): Promise<boolean> => {
     if (busyRef.current) return false;
     busyRef.current = true;
@@ -230,9 +233,9 @@ export function LiteAgentSettingsDrawer({
       const res = await liteApi<{
         agent: Agent;
         telegramSetup?: { botUsername?: string; webhookRegistered: boolean };
-      }>("PATCH", `/agents/${agent.id}`, body);
+      }>("PATCH", `/agents/${encodeURIComponent(agent.id)}`, body);
       const patched = res.agent;
-      const refreshed = await liteApi<{ agent: Agent }>("GET", `/agents/${agent.id}`)
+      const refreshed = await liteApi<{ agent: Agent }>("GET", `/agents/${encodeURIComponent(agent.id)}`)
         .then((r) => r.agent)
         .catch(() => ({
           ...patched,
@@ -255,8 +258,8 @@ export function LiteAgentSettingsDrawer({
     if (!file) return;
     await run(async () => {
       const dataUrl = await prepareAvatarDataUrl(file);
-      const res = await liteApi<{ agent: Agent }>("PATCH", `/agents/${agent.id}`, { avatarUrl: dataUrl });
-      const refreshed = await liteApi<{ agent: Agent }>("GET", `/agents/${agent.id}`)
+      const res = await liteApi<{ agent: Agent }>("PATCH", `/agents/${encodeURIComponent(agent.id)}`, { avatarUrl: dataUrl });
+      const refreshed = await liteApi<{ agent: Agent }>("GET", `/agents/${encodeURIComponent(agent.id)}`)
         .then((r) => r.agent)
         .catch(() => ({
           ...res.agent,
@@ -285,7 +288,7 @@ export function LiteAgentSettingsDrawer({
       if (!res.ok) {
         throw new Error(typeof data.error === "string" ? data.error : "Could not update shared memory.");
       }
-      const { agent: next } = await liteApi<{ agent: Agent }>("GET", `/agents/${agent.id}`);
+      const { agent: next } = await liteApi<{ agent: Agent }>("GET", `/agents/${encodeURIComponent(agent.id)}`);
       onChange(next);
     }, enable ? "Shared memory is on." : "Shared memory is off.");
 
@@ -747,7 +750,8 @@ export function LiteAgentSettingsDrawer({
                       onCopy={(cmd) => {
                         void copyTextToClipboard(cmd).then((ok) => {
                           setCopiedCommand(ok);
-                          if (ok) window.setTimeout(() => setCopiedCommand(false), 2000);
+                          if (copyCmdTimerRef.current !== null) window.clearTimeout(copyCmdTimerRef.current);
+                          if (ok) copyCmdTimerRef.current = window.setTimeout(() => { copyCmdTimerRef.current = null; setCopiedCommand(false); }, 2000);
                         });
                       }}
                     />

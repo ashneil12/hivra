@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import {useState, useRef} from 'react';
 import Link from 'next/link';
 
 import { Sparkline } from '@/components/stats/Sparkline';
@@ -688,19 +688,15 @@ function TelegramActivationSection({ telegram }: { telegram: TelegramActivationS
 
 function CopyButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   return (
-    <button
-      type="button"
-      className="action-button"
-      style={{ padding: '10px 20px', fontSize: 10, letterSpacing: '0.1em' }}
+    <button type="button" className="action-button" style={{ padding: '10px 20px', fontSize: 10, letterSpacing: '0.1em' }}
       onClick={async () => {
         try {
-          await navigator.clipboard.writeText(text);
-          setCopied(true);
-          setTimeout(() => setCopied(false), 2000);
-        } catch {
-          setCopied(false);
-        }
+          await navigator.clipboard.writeText(text); setCopied(true);
+          if (timerRef.current) clearTimeout(timerRef.current);
+          timerRef.current = setTimeout(() => { timerRef.current = null; setCopied(false); }, 2000);
+        } catch { setCopied(false); }
       }}
     >
       {copied ? 'Copied' : 'Copy Headline Numbers'}
