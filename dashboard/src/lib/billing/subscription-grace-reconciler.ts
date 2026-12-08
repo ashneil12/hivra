@@ -175,7 +175,7 @@ export async function reconcileSubscriptionGrace(
               entry.liveStripeStatus = live.status;
               entry.action = "skipped_active";
               entry.detail = `rebound to live sub ${live.id}`;
-              result.skippedActive += 1;
+              result.skipped += 1;
               result.entries.push(entry);
               continue;
             }
