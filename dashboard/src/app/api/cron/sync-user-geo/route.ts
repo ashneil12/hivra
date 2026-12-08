@@ -155,8 +155,11 @@ export async function GET(req: NextRequest) {
       if (!u?.id) continue;
       userIds.push(u.id);
       if (typeof u.created_at === "number" && Number.isFinite(u.created_at)) {
-        const day = new Date(u.created_at).toISOString().slice(0, 10);
-        signupsByDay[day] = (signupsByDay[day] ?? 0) + 1;
+        const createdDate = new Date(u.created_at);
+        if (Number.isFinite(createdDate.getTime())) {
+          const day = createdDate.toISOString().slice(0, 10);
+          signupsByDay[day] = (signupsByDay[day] ?? 0) + 1;
+        }
       }
     }
     if (batch.length < PAGE) break;

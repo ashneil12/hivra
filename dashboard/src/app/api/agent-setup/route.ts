@@ -10,6 +10,7 @@ export const dynamic = "force-dynamic";
 
 import type { NextRequest } from "next/server";
 import { apiError, apiSuccess } from "@/lib/api-response";
+import { readBoundedText } from "@/lib/mcp/bounded-body";
 import { getIP, enforceRateLimit } from "@/lib/rate-limit";
 import {
   SETUP_POLL_SECONDS,
@@ -33,11 +34,17 @@ export async function POST(req: NextRequest) {
   const limited = enforceRateLimit(`agent-setup:create:${getIP(req)}`, { limit: 10, windowMs: 60 * 60_000 });
   if (!limited.success) return refuse("Too many setup requests from this address. Try again later.", 429, "agent_setup_rate_limited");
 
+  const bounded = await readBoundedText(req, BODY_LIMIT);
+  if (!bounded.ok) {
+    return refuse(
+      bounded.status === 413 ? "Request body too large" : "Send a JSON body, for example {\"agent\":\"hermes\"}.",
+      bounded.status,
+      bounded.status === 413 ? "agent_setup_body_too_large" : "agent_setup_bad_json",
+    );
+  }
   let raw: unknown = {};
   try {
-    const text = await req.text();
-    if (text.length > BODY_LIMIT) return refuse("Request body too large", 413, "agent_setup_body_too_large");
-    raw = text.trim() ? JSON.parse(text) : {};
+    raw = bounded.text.trim() ? JSON.parse(bounded.text) : {};
   } catch {
     return refuse("Send a JSON body, for example {\"agent\":\"hermes\"}.", 400, "agent_setup_bad_json");
   }

@@ -112,6 +112,7 @@ export async function POST(request: NextRequest) {
 
     return noStore(NextResponse.json(response, { status: 200 }));
   } catch (error) {
+    console.error("[cli/mcp] unhandled JSON-RPC error:", error instanceof Error ? error.message : String(error));
     return noStore(
       NextResponse.json(
         {
@@ -119,7 +120,7 @@ export async function POST(request: NextRequest) {
           id: null,
           error: {
             code: -32603,
-            message: error instanceof Error ? error.message : "Internal error",
+            message: "Internal error",
           },
         },
         { status: 500 },

@@ -428,15 +428,13 @@ async function rpcCallOnce<T>(
   const response = await fetchImpl(rpcUrl, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: 1,
-      method,
-      params,
-    }),
-  });
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    redirect: "error",
+    signal: AbortSignal.timeout(15_000),
+  } as Parameters<JsonRpcFetch>[1]);
 
   if (!response.ok) {
+    await (response as { body?: { cancel?: () => Promise<unknown> } }).body?.cancel?.().catch(() => {});
     // Throw a typed error so the shared retry layer can classify the status:
     // 429 (rate-limited) and 5xx are retried with backoff; a 4xx that isn't 429
     // is deterministic and fails fast. The .message is unchanged from before so

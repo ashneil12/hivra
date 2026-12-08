@@ -199,8 +199,9 @@ async function rpcCallOnce<T>(
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+      redirect: "error",
       signal: AbortSignal.timeout(timeoutMs),
-    });
+    } as Parameters<JsonRpcFetch>[1]);
   } catch (error) {
     const name = (error as { name?: unknown } | null)?.name;
     if (name === "TimeoutError" || name === "AbortError") {
@@ -214,7 +215,7 @@ async function rpcCallOnce<T>(
     const httpError = new RpcHttpError(response.status, undefined, method);
     // 429/5xx are retried by the shared layer; anything else is deterministic,
     // so name the provider's reason instead of only the status.
-    if (isRetryableRpcError(httpError)) throw httpError;
+    if (isRetryableRpcError(httpError)) { await (response as { body?: { cancel?: () => Promise<unknown> } }).body?.cancel?.().catch(() => {}); throw httpError; }
     const detail = await readRpcErrorDetail(response);
     throw new Error(`Base RPC ${method} failed with status ${response.status}${detail ? `: ${detail}` : ""}`);
   }

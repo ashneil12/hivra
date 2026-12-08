@@ -56,7 +56,7 @@ export async function GET(request: NextRequest) {
 
   const { data, error } = await query;
   if (error) { logger.warn("infrastructure.ssh_access.list_failed", { source: "infrastructure/ssh-access", userId, code: error.code }); return NextResponse.json({ error: "Failed to list SSH access grants." }, { status: 500 }); }
-  return NextResponse.json({ grants: data ?? [] }, { status: 200 });
+  return NextResponse.json({ grants: data ?? [] }, { status: 200, headers: { "Cache-Control": "no-store" } });
 }
 
 export async function POST(request: NextRequest) {
@@ -136,7 +136,13 @@ export async function POST(request: NextRequest) {
     );
     queuedCommandId = queued.id;
   } catch (err) {
-    queueWarning = err instanceof Error ? err.message : "Could not dispatch SSH key to host.";
+    logger.warn("infrastructure.ssh_access.install_dispatch_failed", {
+      source: "infrastructure/ssh-access",
+      userId,
+      grantId: data.id,
+      errorMessage: err instanceof Error ? err.message : String(err),
+    });
+    queueWarning = "Could not dispatch SSH key to host.";
   }
 
   logger.info("infrastructure.ssh_access.grant", {
@@ -147,7 +153,7 @@ export async function POST(request: NextRequest) {
     ttlHours,
     queuedCommandId,
   });
-  return NextResponse.json({ grant: data, queuedCommandId, ...(queueWarning ? { queueWarning } : {}) }, { status: 201 });
+  return NextResponse.json({ grant: data, queuedCommandId, ...(queueWarning ? { queueWarning } : {}) }, { status: 201, headers: { "Cache-Control": "no-store" } });
 }
 
 export async function DELETE(request: NextRequest) {
@@ -181,12 +187,17 @@ export async function DELETE(request: NextRequest) {
     );
     queuedCommandId = queued.id;
   } catch (queueErr) {
-    await supabaseAdmin
+    const { error: rollbackErr } = await supabaseAdmin
       .from("host_ssh_access_grants")
       .update({ status: "active", revoked_at: null })
       .eq("id", id)
       .eq("user_id", userId)
       .eq("status", "revoked");
+    if (rollbackErr) {
+      logger.error("infrastructure.ssh_access.revoke_rollback_failed", rollbackErr, {
+        source: "infrastructure/ssh-access", userId, grantId: id, failureType: "ssh_revoke_rollback_failed",
+      });
+    }
     logger.warn("infrastructure.ssh_access.revoke_dispatch_failed", {
       source: "infrastructure/ssh-access", userId, grantId: id,
       errorMessage: queueErr instanceof Error ? queueErr.message : String(queueErr),
@@ -200,5 +211,5 @@ export async function DELETE(request: NextRequest) {
     grantId: id,
     queuedCommandId,
   });
-  return NextResponse.json({ ok: true, queuedCommandId }, { status: 200 });
+  return NextResponse.json({ ok: true, queuedCommandId }, { status: 200, headers: { "Cache-Control": "no-store" } });
 }

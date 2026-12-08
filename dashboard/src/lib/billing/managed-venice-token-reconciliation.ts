@@ -387,16 +387,12 @@ async function rpcCallOnce<T>(
     response = await fetchImpl(rpcUrl, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: 1,
-        method,
-        params,
-      }),
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
       // A provider that accepts the connection and then stalls must not hold
       // the cron tick (or the holdings run budget): time out, and retry below.
+      redirect: "error",
       signal: AbortSignal.timeout(DEFAULT_RPC_REQUEST_TIMEOUT_MS),
-    });
+    } as Parameters<JsonRpcFetch>[1]);
   } catch (error) {
     const name = (error as { name?: unknown } | null)?.name;
     if (name === "TimeoutError" || name === "AbortError") {
@@ -1093,7 +1089,7 @@ async function scanQuoteTransfers(params: {
       txLogs,
       dedupeLogIndex: dedupeLogIndexOf(transfer.logIndex, firstLogIndex),
       timestampMs: timestampSec * 1000,
-      observedAt: new Date(timestampSec * 1000).toISOString(),
+      observedAt: (() => { const d = new Date(timestampSec * 1000); if (!Number.isFinite(d.getTime())) throw new Error(`Invalid block timestamp: ${timestampSec}`); return d.toISOString(); })(),
     });
   }
   transfers.sort((a, b) => a.blockNumber - b.blockNumber || a.logIndex - b.logIndex);

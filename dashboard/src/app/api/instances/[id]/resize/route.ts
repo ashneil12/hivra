@@ -194,9 +194,14 @@ export async function PATCH(
   );
   if (preDispatchBlock) {
     if (!holder && !storedResizeOperationId) {
-      await supabaseAdmin.rpc("rollback_hermes_instance_resize_allocation", {
+      const { error: rbErr } = await supabaseAdmin.rpc("rollback_hermes_instance_resize_allocation", {
         p_instance_id: id, p_user_id: userId, p_operation_id: resizeOperationId,
       });
+      if (rbErr) {
+        log.error("instance resize pre-dispatch rollback failed", rbErr, {
+          source: "instances", route: "/api/instances/[id]/resize", method: "PATCH", instanceId: id, userId, failureType: "instance_resize_rollback_failed",
+        });
+      }
     }
     return apiError(preDispatchBlock, 409);
   }
@@ -208,9 +213,14 @@ export async function PATCH(
       hostConfig = getProxmoxHostRoutingConfigFromInfrastructure(infrastructure, { host_id: instance.host_id ?? null });
     } catch (routingErr) {
       if (resizeOperationPersisted && !storedResizeOperationId) {
-        await supabaseAdmin.rpc("rollback_hermes_instance_resize_allocation", {
+        const { error: rbErr } = await supabaseAdmin.rpc("rollback_hermes_instance_resize_allocation", {
           p_instance_id: id, p_user_id: userId, p_operation_id: resizeOperationId,
         });
+        if (rbErr) {
+          log.error("instance resize routing-failure rollback failed", rbErr, {
+            source: "instances", route: "/api/instances/[id]/resize", method: "PATCH", instanceId: id, userId, failureType: "instance_resize_rollback_failed",
+          });
+        }
       }
       log.error("instance resize host routing failed", routingErr instanceof Error ? routingErr : new Error(String(routingErr)), {
         source: "instances", route: "/api/instances/[id]/resize", method: "PATCH", instanceId: id, userId, failureType: "instance_resize_routing_failed",

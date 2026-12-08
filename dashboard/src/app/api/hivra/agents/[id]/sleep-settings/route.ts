@@ -124,7 +124,10 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         const revertPatch: Record<string, unknown> = {};
         if ("always_on" in patch) revertPatch.always_on = (seat as { always_on?: boolean }).always_on ?? false;
         if ("sleep_policy" in patch) revertPatch.sleep_policy = (seat as { sleep_policy?: string }).sleep_policy ?? "full";
-        await supabaseAdmin.from("hivra_agents").update(revertPatch).eq("id", id).eq("user_id", userId);
+        const { error: revertErr } = await supabaseAdmin.from("hivra_agents").update(revertPatch).eq("id", id).eq("user_id", userId);
+        if (revertErr) {
+          console.error("[sleep-settings] failed to revert always-on limit breach", { agentId: id, code: revertErr.code });
+        }
         return apiError(alwaysOnLimitMessage(ladder.name, ladder.alwaysOnLimit), 403, undefined, {
           reason: "always_on_limit",
           alwaysOnLimit: ladder.alwaysOnLimit,

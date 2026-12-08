@@ -15,6 +15,7 @@ export const dynamic = "force-dynamic";
 import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { apiError, apiSuccess } from "@/lib/api-response";
+import { readBoundedText } from "@/lib/mcp/bounded-body";
 import { enforceRateLimit } from "@/lib/rate-limit";
 import { runAfterResponse } from "@/lib/hivra/after-response";
 import { findAgentByKey, loadOwnedRow } from "@/lib/agent-links/store";
@@ -76,8 +77,9 @@ export async function POST(req: NextRequest) {
     if (who instanceof Response) return who;
     const limit = enforceRateLimit(`agent-bridge:submit:${who.agentId}`, { limit: 30, windowMs: 60_000 });
     if (!limit.success) return refuse("Too many requests. Wait a minute.", 429, "agent_bridge_rate_limited");
-    const text = await req.text();
-    if (text.length > BODY_LIMIT) return refuse("The request is too large.", 413, "agent_bridge_too_large");
+    const bounded = await readBoundedText(req, BODY_LIMIT);
+    if (!bounded.ok) return refuse(bounded.status === 413 ? "The request is too large." : "The request could not be read.", bounded.status, bounded.status === 413 ? "agent_bridge_too_large" : "agent_bridge_invalid");
+    const text = bounded.text;
     let json: unknown;
     try {
       json = JSON.parse(text);

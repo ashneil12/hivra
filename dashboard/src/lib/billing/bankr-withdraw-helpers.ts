@@ -44,6 +44,8 @@ export async function submitBankrTransfer(params: SubmitTransferParams): Promise
       amount: params.amountDisplay,
       isNativeToken: params.isNativeToken ?? false,
     }),
+    redirect: "error",
+    signal: AbortSignal.timeout(30_000),
   });
 
   if (!response.ok) {
@@ -82,8 +84,10 @@ export async function waitForTransferReceipt(params: {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_getTransactionReceipt", params: [params.txHash] }),
+        redirect: "error",
+        signal: AbortSignal.timeout(10_000),
       });
-      if (!response.ok) continue;
+      if (!response.ok) { await response.body?.cancel?.().catch(() => {}); continue; }
       const payload = (await response.json()) as { result?: { status?: string } | null };
       const status = payload.result?.status;
       if (typeof status === "string") return /^0x0*1$/i.test(status) ? "mined" : "failed";

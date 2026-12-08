@@ -163,6 +163,8 @@ export async function mintScopedTransferApiKey(params: MintApiKeyParams): Promis
           solana: [],
         },
       }),
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000),
     }
   );
 

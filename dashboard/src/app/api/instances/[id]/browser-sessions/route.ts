@@ -5,6 +5,7 @@ import { resolveInstanceIpv4 } from "@/lib/instance-resolvers";
 import { decryptApiKey } from "@/lib/crypto";
 import { fetchFirstReachableGatewayResponse } from "@/lib/agent-gateway";
 import { reportOpsEvent } from "@/lib/ops-events";
+import { trimTrailingSlashes } from "@/lib/string-utils";
 export const dynamic = 'force-dynamic';
 
 /**
@@ -31,7 +32,7 @@ export async function GET(
     instanceId = id;
 
     if (!supabaseAdmin) return new NextResponse("Database not configured", { status: 503 });
-    const { data: instance } = await supabaseAdmin
+    const { data: instance, error: instanceErr } = await supabaseAdmin
       .from("hermes_instances")
       .select("*")
       .eq("id", id)
@@ -39,7 +40,10 @@ export async function GET(
       .neq("status", "deleted")
       .single();
 
-    if (!instance) return new NextResponse("Not found", { status: 404 });
+    if (instanceErr && instanceErr.code !== "PGRST116") {
+      return new NextResponse("Database error", { status: 503, headers: { "Cache-Control": "no-store" } });
+    }
+    if (!instance) return new NextResponse("Not found", { status: 404, headers: { "Cache-Control": "no-store" } });
     if (instance.status !== "running")
       return new NextResponse("Instance is not running", { status: 400 });
 
@@ -50,7 +54,7 @@ export async function GET(
       ? decryptApiKey(instance.api_server_key_encrypted)
       : "";
 
-    let gatewayBase = instance.gateway_url?.replace(/\/$/, "") || `http://${ipv4}`;
+    let gatewayBase = (instance.gateway_url ? trimTrailingSlashes(instance.gateway_url) : "") || `http://${ipv4}`;
     if (gatewayBase.startsWith("http://") && /http:\/\/\d+\.\d+\.\d+\.\d+/.test(gatewayBase)) {
       const ipStr = gatewayBase.replace("http://", "");
       gatewayBase = `https://${ipStr.replace(/\./g, '-')}.sslip.io`;
@@ -74,7 +78,7 @@ export async function GET(
       return new NextResponse("Browser sidecar not ready", { status: 503 });
     }
 
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({ ok: true }, { headers: { "Cache-Control": "no-store" } });
   } catch (err) {
     // Treat connection errors as "not ready" — the UIs use the status code to
     // decide whether to show the Browser action, not whether to error.

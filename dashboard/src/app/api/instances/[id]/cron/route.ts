@@ -557,7 +557,11 @@ export async function DELETE(
 
   let jobId = searchParams.get("jobId") ?? "";
   if (!jobId) {
-    const rawBody = await request.text().catch(() => "");
+    const bounded = await readBoundedText(request, 16_384);
+    if (!bounded.ok) {
+      return NextResponse.json({ error: bounded.error }, { status: bounded.status });
+    }
+    const rawBody = bounded.text;
     if (rawBody.trim()) {
       const parsed = DELETE_SCHEMA.safeParse((() => {
         try {
