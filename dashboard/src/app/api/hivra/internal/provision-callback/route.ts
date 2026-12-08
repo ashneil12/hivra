@@ -79,16 +79,18 @@ export async function POST(req: NextRequest) {
       stage_updated_at: new Date().toISOString(),
     };
 
-    const { data: updatedAgent } = await supabaseAdmin
+    const { data: updatedAgent, error: updateError } = await supabaseAdmin
       .from("hivra_agents")
       .update({ operation_payload: nextPayload })
       .eq("id", agentId)
       .eq("operation_id", operationId)
       .select("*")
       .maybeSingle();
+    if (updateError) return apiError("Failed to record provision stage", 503);
+    if (!updatedAgent) return apiSuccess({ ok: true, stage, stageLabel, converged: false, stale: true });
 
     let converged = false;
-    const targetAgent = (updatedAgent ?? agent) as Record<string, unknown>;
+    const targetAgent = updatedAgent as Record<string, unknown>;
     if (
       stage === "ready" &&
       (targetAgent.status === "provisioning" || targetAgent.status === "starting")

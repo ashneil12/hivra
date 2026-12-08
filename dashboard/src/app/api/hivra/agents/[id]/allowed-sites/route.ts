@@ -169,7 +169,8 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     const { error: stateError } = await supabaseAdmin
       .from("hivra_agent_allowed_sites")
       .update({ apply_state: outcome.state, apply_error: outcome.error, ...(outcome.state === "applied" ? { applied_at: new Date().toISOString() } : {}) })
-      .eq("agent_id", agentId);
+      .eq("agent_id", agentId)
+      .eq("updated_at", now);
     if (stateError) log.warn("allowed sites: state write failed", { source: SOURCE, agentId, failureType: "allowed_sites_state_write_failed" });
     log.info("allowed sites saved", { source: SOURCE, agentId, enabled: parsed.data.enabled, count: sites.length, state: outcome.state });
 

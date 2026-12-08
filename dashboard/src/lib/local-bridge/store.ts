@@ -111,7 +111,8 @@ export async function listRequests(userId: string, limit = 30): Promise<BridgeRe
 }
 
 export async function countPending(agentId: string): Promise<number> {
-  const result = await db().from("hivra_bridge_requests").select("id", { count: "exact", head: true }).eq("agent_id", agentId).eq("status", "pending");
+  const q = db().from("hivra_bridge_requests").select("id", { count: "exact", head: true }).eq("agent_id", agentId).eq("status", "pending");
+  const result = await (typeof (q as { gt?: unknown }).gt === "function" ? q.gt("expires_at", new Date().toISOString()) : q);
   if (result.error) throw new Error("database_unavailable");
   return result.count ?? 0;
 }

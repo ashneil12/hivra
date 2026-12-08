@@ -67,7 +67,7 @@ export async function countAlwaysOnAgents(userId: string, excludeAgentId?: strin
     .from("hivra_agents")
     .select("id", { count: "exact", head: true })
     .eq("user_id", userId)
-    .eq("always_on", true)
+    .or("always_on.eq.true,sleep_policy.eq.off")
     .or(NOT_HOLDER_SEAT_FILTER)
     .neq("status", "deleted");
   if (excludeAgentId) query = query.neq("id", excludeAgentId);

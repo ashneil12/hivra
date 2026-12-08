@@ -141,10 +141,7 @@ echo "${FORCE_STOPPED_RECEIPT} vmid=$VMID"`;
 async function probeBoxBrowserEnabled(chatUrl: string | null, token: string | null): Promise<boolean> {
   if (!chatUrl) return true;
   try {
-    const r = await fetch(`${chatUrl.replace(/\/$/, "")}/api/browser/status`, {
-      cache: "no-store",
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    });
+    const r = await fetch(`${chatUrl.replace(/\/$/, "")}/api/browser/status`, { cache: "no-store", headers: token ? { Authorization: `Bearer ${token}` } : {}, signal: AbortSignal.timeout(5_000) });
     if (!r.ok) return true;
     const j = (await r.json().catch(() => ({}))) as { enabled?: boolean };
     return Boolean(j.enabled);
@@ -847,9 +844,8 @@ ${restorePrefix}${lifecycleVmAuthorityBody()}`
         operationId,
         snapshotId,
       });
-      if (!claimed) {
-        return apiError("This restore point no longer matches the computer or another lifecycle operation is already in progress.", 409);
-      }
+      if (!claimed) return apiError("This restore point no longer matches the computer or another lifecycle operation is already in progress.", 409);
+      if (!await invalidateDesktopBeforePower(operationId)) return desktopInvalidationFailure();
       const result = await runProxmoxHostScript(
         buildHivraSnapshotRestoreScript({
           vmid,
@@ -1203,6 +1199,7 @@ ${restorePrefix}${lifecycleVmAuthorityBody()}`
       const cpuunits = priorityToCpuUnits((pool as { priority?: number } | null)?.priority);
       const operationId = await claimProviderOperation("resize", "running", { cpu, ram, maximumCpu, maximumRam });
       if (!operationId) return claimRefusedResponse();
+      if (!await invalidateDesktopBeforePower(operationId)) return desktopInvalidationFailure();
       const reductionOnly = Number.isFinite(currentRam)
         && ram <= currentRam
         && maximumRam <= currentMaximumRam

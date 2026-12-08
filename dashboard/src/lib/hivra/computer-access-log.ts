@@ -259,10 +259,14 @@ export async function runAccessLogCollection(deps: AccessCollectionDeps = {}): P
       const fresh = drained.events.filter((e) => e.seq > cursor);
       if (fresh.length > 0) {
         const vmids = [...new Set(fresh.map((e) => e.vmid))];
-        const { data: agentData, error: agentError } = await db
-          .from("hivra_agents").select("id, user_id, vmid, proxmox_host, status, created_at").in("vmid", vmids);
-        if (agentError) { summary.errors += 1; return; }
-        const buckets = bucketAccessEvents(host, fresh, (agentData ?? []) as AgentCandidate[], env);
+        const agentCandidates: AgentCandidate[] = [];
+        for (let vi = 0; vi < vmids.length; vi += 100) {
+          const { data: agentData, error: agentError } = await db
+            .from("hivra_agents").select("id, user_id, vmid, proxmox_host, status, created_at").in("vmid", vmids.slice(vi, vi + 100));
+          if (agentError) { summary.errors += 1; return; }
+          agentCandidates.push(...((agentData ?? []) as AgentCandidate[]));
+        }
+        const buckets = bucketAccessEvents(host, fresh, agentCandidates, env);
         const { error: rpcError } = await db.rpc("hivra_record_computer_access", { entries: buckets });
         // Not stored: keep the cursor so the next run reads the same lines again.
         if (rpcError) { summary.errors += 1; log.warn("access log: store failed", { source: LOG_SOURCE, proxmoxHost: host, failureType: "access_log_store_failed" }); return; }
@@ -275,7 +279,8 @@ export async function runAccessLogCollection(deps: AccessCollectionDeps = {}): P
           .upsert({ proxmox_host: host, last_seq: cursor, collected_at: new Date().toISOString() }, { onConflict: "proxmox_host" });
         if (cursorError) { summary.errors += 1; return; }
       } else if (!cursorRow) {
-        await db.from("hivra_access_log_cursors").upsert({ proxmox_host: host, last_seq: cursor, collected_at: new Date().toISOString() }, { onConflict: "proxmox_host" });
+        const { error: initCursorError } = await db.from("hivra_access_log_cursors").upsert({ proxmox_host: host, last_seq: cursor, collected_at: new Date().toISOString() }, { onConflict: "proxmox_host" });
+        if (initCursorError) { summary.errors += 1; return; }
       }
       if (!drained.more) return;
     }

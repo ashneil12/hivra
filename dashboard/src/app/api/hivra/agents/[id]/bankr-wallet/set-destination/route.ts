@@ -72,7 +72,13 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     });
     if (stepUp) return stepUp;
 
-    const body = bodySchema.parse(await req.json());
+    let rawBody: unknown;
+    try {
+      rawBody = await req.json();
+    } catch {
+      return apiError("Invalid JSON body", 400);
+    }
+    const body = bodySchema.parse(rawBody);
     const record = await setWithdrawalDestinationForOwner({
       owner: { hivraAgentId: id },
       userId,

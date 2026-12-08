@@ -408,10 +408,12 @@ export async function runComputerBackupSweep(deps: ComputerBackupSweepDeps = {})
     }
     if (!receipt || !receipt.ok) {
       const reason = receipt?.reason ?? "no_receipt";
-      await db.from("hivra_computer_backups").update({
-        status: reason === "host_busy" || reason === "already_running" ? "skipped" : "failed",
-        reason, finished_at: new Date(now()).toISOString(),
-      }).eq("id", jobId);
+      if (receipt) {
+        await db.from("hivra_computer_backups").update({
+          status: reason === "host_busy" || reason === "already_running" ? "skipped" : "failed",
+          reason, finished_at: new Date(now()).toISOString(),
+        }).eq("id", jobId);
+      }
       count(summary.refused, reason);
       continue;
     }
@@ -485,6 +487,10 @@ export async function startComputerRestore(input: {
   if (!backup || backup.kind !== "backup" || backup.status !== "succeeded") return { ok: false, reason: "backup_not_found" };
   const { data: agent } = await db.from("hivra_agents").select("*").eq("id", input.agentId).neq("status", "deleted").maybeSingle();
   if (!agent) return { ok: false, reason: "agent_not_found" };
+  if (agent.status !== "stopped") return { ok: false, reason: "agent_not_stopped" };
+  if (agent.operation_id != null) return { ok: false, reason: "operation_in_progress" };
+  if ((agent.sleep_state ?? "awake") !== "awake") return { ok: false, reason: "agent_asleep" };
+  if (backup.proxmox_host && hostOf(agent as AgentRow) !== String(backup.proxmox_host)) return { ok: false, reason: "host_changed" };
   if (Number(agent.vmid) !== Number(backup.vmid)) return { ok: false, reason: "vmid_changed" };
   const resolved = await resolveTarget(agent, LOG_SOURCE).catch(() => null);
   if (!resolved || !resolved.ok || !resolved.target.bindingTag) return { ok: false, reason: "target_unavailable" };
@@ -510,7 +516,9 @@ export async function startComputerRestore(input: {
   const receipt = parseBackupStartReceipt(run?.stdout ?? "", jobId);
   if (!receipt || !receipt.ok) {
     const reason = receipt?.reason ?? "no_receipt";
-    await db.from("hivra_computer_backups").update({ status: "failed", reason, finished_at: new Date(now()).toISOString() }).eq("id", jobId);
+    if (receipt) {
+      await db.from("hivra_computer_backups").update({ status: "failed", reason, finished_at: new Date(now()).toISOString() }).eq("id", jobId);
+    }
     return { ok: false, reason };
   }
   return { ok: true, jobId };

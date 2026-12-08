@@ -42,10 +42,18 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
   const upstreamAbort = new AbortController();
   request.signal.addEventListener("abort", () => upstreamAbort.abort(), { once: true });
   const encoder = new TextEncoder();
+  let streamOpen = true;
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
-      let open = true;
-      const write = (text: string) => { if (open) controller.enqueue(encoder.encode(text)); };
+      const write = (text: string) => {
+        if (!streamOpen) return;
+        try {
+          controller.enqueue(encoder.encode(text));
+        } catch {
+          streamOpen = false;
+          upstreamAbort.abort();
+        }
+      };
       const heartbeat = setInterval(() => write(": keep-alive\n\n"), HEARTBEAT_MS);
       const windowTimer = setTimeout(() => upstreamAbort.abort(), STREAM_WINDOW_MS);
       write("retry: 2000\n\n");
@@ -68,11 +76,16 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
         clearInterval(heartbeat);
         clearTimeout(windowTimer);
         upstreamAbort.abort();
-        open = false;
-        controller.close();
+        streamOpen = false;
+        try {
+          controller.close();
+        } catch {
+          // Controller already closed by client disconnect.
+        }
       }
     },
     cancel() {
+      streamOpen = false;
       upstreamAbort.abort();
     },
   });

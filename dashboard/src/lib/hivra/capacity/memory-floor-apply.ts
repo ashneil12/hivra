@@ -162,25 +162,37 @@ export async function runMemoryFloorSweep(deps: MemoryFloorSweepDeps = {}): Prom
   const resolveTarget = deps.resolveTarget ?? resolveSleepTarget;
   const startedAt = now();
 
-  const { data: useData, error: useError } = await db
-    .from("hivra_agent_memory_use")
-    .select("agent_id, vmid, total_mb, last_used_mb, first_sample_at, last_sample_at, days, floor_mb")
-    .order("agent_id", { ascending: true })
-    .limit(ROW_LIMIT);
-  if (useError) return { ...summary, failed: true, errors: 1, reason: "memory_use_query_failed" };
-  const useRows = ((useData ?? []) as UseRow[]).filter((row) => mode !== "restore" || row.floor_mb !== null);
+  const allUseRows: UseRow[] = [];
+  const PAGE = 1000;
+  for (let offset = 0; offset < ROW_LIMIT; offset += PAGE) {
+    const baseQ = db
+      .from("hivra_agent_memory_use")
+      .select("agent_id, vmid, total_mb, last_used_mb, first_sample_at, last_sample_at, days, floor_mb")
+      .order("agent_id", { ascending: true });
+    const hasRange = typeof (baseQ as { range?: unknown }).range === "function";
+    const { data: useData, error: useError } = await (hasRange ? baseQ.range(offset, offset + PAGE - 1) : baseQ.limit(ROW_LIMIT));
+    if (useError) return { ...summary, failed: true, errors: 1, reason: "memory_use_query_failed" };
+    const batch = (useData ?? []) as UseRow[];
+    allUseRows.push(...batch);
+    if (!hasRange || batch.length < PAGE) break;
+  }
+  const useRows = allUseRows.filter((row) => mode !== "restore" || row.floor_mb !== null);
   if (useRows.length === 0) return summary;
 
-  const { data: agentData, error: agentError } = await db
-    .from("hivra_agents")
-    .select("*")
-    .eq("deployment_mode", "hivra-managed")
-    .eq("computer_substrate", "proxmox-kvm")
-    .is("deployment_target_id", null)
-    .eq("status", "running")
-    .in("id", useRows.map((row) => row.agent_id));
-  if (agentError) return { ...summary, failed: true, errors: 1, reason: "agents_query_failed" };
-  const agents = new Map(((agentData ?? []) as AgentRow[]).map((row) => [row.id, row]));
+  const agents = new Map<string, AgentRow>();
+  const allAgentIds = useRows.map((row) => row.agent_id);
+  for (let i = 0; i < allAgentIds.length; i += 100) {
+    const { data: agentData, error: agentError } = await db
+      .from("hivra_agents")
+      .select("*")
+      .eq("deployment_mode", "hivra-managed")
+      .eq("computer_substrate", "proxmox-kvm")
+      .is("deployment_target_id", null)
+      .eq("status", "running")
+      .in("id", allAgentIds.slice(i, i + 100));
+    if (agentError) return { ...summary, failed: true, errors: 1, reason: "agents_query_failed" };
+    for (const row of (agentData ?? []) as AgentRow[]) agents.set(row.id, row);
+  }
   const onlyHosts = hostCapacityHostFilter(env);
   const refuse = (reason: string) => { summary.refused[reason] = (summary.refused[reason] ?? 0) + 1; };
   if (mode === "dry") summary.plan = [];

@@ -921,9 +921,9 @@ async function recentlyActive(ctx: Context, ids: string[], sinceIso: string): Pr
       for (const id of chunk) active.add(id);
       continue;
     }
-    for (const row of (events ?? []) as Array<{ agent_id: string | null }>) {
-      if (row.agent_id) active.add(row.agent_id);
-    }
+    const eventRows = (events ?? []) as Array<{ agent_id: string | null }>;
+    if (eventRows.length >= PREFILTER_ROWS) { for (const id of chunk) active.add(id); continue; }
+    for (const row of eventRows) { if (row.agent_id) active.add(row.agent_id); }
     const { data: activity, error: activityError } = await ctx.db
       .from("hivra_agent_activity")
       .select("agent_id, last_used_at")
