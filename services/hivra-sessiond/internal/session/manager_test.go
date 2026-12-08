@@ -344,4 +344,37 @@ func TestSpawnBlockShellAllowlistEnvGuardAndActionSafety(t *testing.T) {
 	if _, err := mgr.RunAction("safe_echo", map[string]string{"msg": "bad\x00arg"}); err == nil {
 		t.Fatal("expected NUL byte in action arg to be rejected")
 	}
+
+	if _, _, err := mgr.CreateSession(SpawnOptions{
+		Label:   "bad-leading-dash",
+		Command: []string{"-c", "id"},
+		Shell:   "none",
+	}); err == nil {
+		t.Fatal("expected leading-dash command executable to be rejected")
+	}
+
+	if _, _, err := mgr.CreateSession(SpawnOptions{
+		Label:   "missing-bin",
+		Command: []string{"hivra-nonexistent-binary-test-12345"},
+		Shell:   "none",
+	}); err == nil {
+		t.Fatal("expected missing bare command executable to fail synchronously")
+	}
+
+	_, blk, err := mgr.CreateSession(SpawnOptions{
+		Label:   "literal-args-none-shell",
+		Command: []string{"/bin/echo", "hello; id"},
+		Shell:   "none",
+	})
+	if err != nil {
+		t.Fatalf("CreateSession with shell=none failed: %v", err)
+	}
+	code, err := blk.Wait()
+	if err != nil || code != 0 {
+		t.Fatalf("expected exit 0, got code=%d err=%v", code, err)
+	}
+	screen := blk.Capture(pty.CaptureOptions{Format: "text", Trim: true})
+	if !strings.Contains(screen, "hello; id") || strings.Contains(screen, "uid=") {
+		t.Fatalf("expected literal unexpanded output for shell=none, got %q", screen)
+	}
 }
