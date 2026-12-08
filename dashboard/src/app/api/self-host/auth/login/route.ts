@@ -82,7 +82,7 @@ export async function POST(request: Request) {
       name: record.name,
       secret: requireLocalJwtSecret(),
     });
-    const response = NextResponse.json({ authenticated: true });
+    const response = NextResponse.json({ authenticated: true }, { headers: { "Cache-Control": "no-store" } });
     response.cookies.set(SELF_HOST_SESSION_COOKIE, token, {
       httpOnly: true,
       maxAge: SELF_HOST_SESSION_TTL_SECONDS,
@@ -91,10 +91,10 @@ export async function POST(request: Request) {
       secure: isSecureCookieRequest(request),
     });
     return response;
-  } catch (error) {
+  } catch {
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Local authentication is unavailable." },
-      { status: 503 },
+      { error: "Local authentication is unavailable." },
+      { status: 503, headers: { "Cache-Control": "no-store" } },
     );
   }
 }

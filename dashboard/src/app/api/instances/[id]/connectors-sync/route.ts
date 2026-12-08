@@ -42,7 +42,8 @@ export async function POST(
       /* no/invalid body — routine sync */
     }
 
-    const q = supabaseAdmin!
+    if (!supabaseAdmin) return apiError("Database not configured", 503);
+    const q = supabaseAdmin
       .from("hermes_instances")
       .select("*")
       .eq("id", id)

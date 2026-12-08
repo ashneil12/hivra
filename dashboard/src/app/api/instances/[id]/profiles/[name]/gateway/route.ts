@@ -43,13 +43,17 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     // profiles/[name] route. The start/stop calls above already validate
     // ownership, but defense-in-depth keeps this SELECT from ever returning
     // another tenant's profile row on an instance_id+name collision.
-    const { data: profile } = await supabaseAdmin!
+    if (!supabaseAdmin) return apiError("Database not configured", 503);
+    const { data: profile, error: profileError } = await supabaseAdmin
        .from("profiles")
        .select("*")
        .eq("instance_id", instanceId)
        .eq("user_id", userId)
        .eq("name", name)
        .single();
+    if (profileError && profileError.code !== "PGRST116") {
+      return apiError("Failed to read profile status", 500);
+    }
 
     return apiSuccess({ status: profile?.status });
   } catch (err) {

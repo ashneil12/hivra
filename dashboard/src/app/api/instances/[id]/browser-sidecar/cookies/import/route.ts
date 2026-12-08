@@ -51,7 +51,8 @@ export async function POST(
       return NextResponse.json({ ok: false, error: "Cookie file is too large." }, { status: 413 });
     }
 
-    const { data: instance } = await supabaseAdmin!
+    if (!supabaseAdmin) return new NextResponse("Database not configured", { status: 503 });
+    const { data: instance, error: instError } = await supabaseAdmin
       .from("hermes_instances")
       .select("*")
       .eq("id", id)
@@ -59,6 +60,9 @@ export async function POST(
       .neq("status", "deleted")
       .single();
 
+    if (instError && instError.code !== "PGRST116") {
+      return new NextResponse("Failed to load instance", { status: 500 });
+    }
     if (!instance) return new NextResponse("Not found", { status: 404 });
     if (instance.status !== "running") {
       return new NextResponse("Instance is not running", { status: 400 });

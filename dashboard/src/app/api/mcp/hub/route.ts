@@ -284,11 +284,12 @@ export async function POST(request: NextRequest) {
           const hosts = await listLanHostNodes(authResult.userId);
           const host = findHostBySelector(hosts, String(args.host || ""));
           if (!host) throw new Error(`Host not found: ${String(args.host || "")}`);
-          const { data: polRows } = await supabaseAdmin
+          const { data: polRows, error: polErr } = await supabaseAdmin
             .from("host_policies")
             .select("id, name, is_default, position, match_rules, settings")
             .eq("user_id", authResult.userId)
             .order("position", { ascending: true });
+          if (polErr) throw new Error("Failed to load host policies");
           const policies: HostPolicyRecord[] = (polRows ?? []).map((r) => ({
             id: String(r.id),
             name: String(r.name),

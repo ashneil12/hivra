@@ -133,12 +133,15 @@ export async function POST(req: NextRequest) {
     const gatewayUrl = resolveGatewayUrl(req);
 
     if (matched) {
-      const { data: principalRow } = await supabaseAdmin
+      const { data: principalRow, error: principalError } = await supabaseAdmin
         .from("hivra_principals")
         .select("state")
         .eq("org_id", orgId)
         .eq("id", matched.principalId)
         .maybeSingle();
+      if (principalError) {
+        return noStore(apiError("Failed to verify enrolled client state.", 500));
+      }
 
       if (principalRow && principalRow.state === "pending") {
         const issued = await issueBrainNonce(supabaseAdmin, {

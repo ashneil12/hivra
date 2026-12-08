@@ -67,12 +67,13 @@ async function resolveOrgContext(req: NextRequest): Promise<{
   }
   const resolved = await resolveHubUserId(req);
   if (!resolved) return null;
-  const { data: org } = await supabaseAdmin
+  const { data: org, error: orgError } = await supabaseAdmin
     .from("hivra_orgs")
     .select("id")
     .eq("kind", "personal")
     .eq("personal_owner_user_id", resolved.userId)
     .maybeSingle();
+  if (orgError) throw new Error("Failed to resolve personal organization");
   if (!org?.id) return null;
   return {
     orgId: String(org.id),
@@ -89,12 +90,13 @@ async function principalOwnsOrTargetsMove(
 ): Promise<boolean> {
   if (row.initiated_by_principal_id === principalId) return true;
   if (!supabaseAdmin || typeof supabaseAdmin.from !== "function") return false;
-  const { data } = await supabaseAdmin
+  const { data, error: presenceError } = await supabaseAdmin
     .from("hivra_mesh_presence")
     .select("computer_id")
     .eq("org_id", orgId)
     .eq("principal_id", principalId)
     .maybeSingle();
+  if (presenceError) throw new Error("Failed to verify move ownership");
   return Boolean(data?.computer_id && data.computer_id === row.target_computer_id);
 }
 
@@ -103,7 +105,12 @@ export async function GET(
   context: { params: Promise<{ moveId: string }> },
 ) {
   if (!supabaseAdmin) return jsonNoStore({ error: "Database not configured" }, 503);
-  const ctx = await resolveOrgContext(req);
+  let ctx: Awaited<ReturnType<typeof resolveOrgContext>>;
+  try {
+    ctx = await resolveOrgContext(req);
+  } catch {
+    return jsonNoStore({ error: "Internal Server Error" }, 500);
+  }
   if (!ctx) return jsonNoStore({ error: "Unauthorized" }, 401);
   const { orgId } = ctx;
 
@@ -152,7 +159,12 @@ export async function PATCH(
   context: { params: Promise<{ moveId: string }> },
 ) {
   if (!supabaseAdmin) return jsonNoStore({ error: "Database not configured" }, 503);
-  const ctx = await resolveOrgContext(req);
+  let ctx: Awaited<ReturnType<typeof resolveOrgContext>>;
+  try {
+    ctx = await resolveOrgContext(req);
+  } catch {
+    return jsonNoStore({ error: "Internal Server Error" }, 500);
+  }
   if (!ctx) return jsonNoStore({ error: "Unauthorized" }, 401);
   if (ctx.hubUser && !hasCliScope(ctx.hubUser, "computers:manage")) {
     return jsonNoStore({ error: "Token lacks computers:manage scope." }, 403);

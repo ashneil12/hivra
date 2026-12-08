@@ -122,22 +122,22 @@ export async function POST(req: NextRequest) {
     let senderIsCloud = fromPeerId.toLowerCase().startsWith("cloud:");
     if (!senderIsCloud && toPeerId.toLowerCase().startsWith("local:") && typeof supabaseAdmin.from === "function") {
       try {
-        const { data: presenceRow } = await supabaseAdmin
+        const { data: presenceRow, error: presenceError } = await supabaseAdmin
           .from("hivra_mesh_presence")
           .select("location")
           .eq("org_id", orgId)
           .eq("principal_id", principalId)
           .maybeSingle();
-        if (presenceRow?.location === "cloud") {
+        if (presenceError || presenceRow?.location === "cloud") {
           senderIsCloud = true;
         } else if (!presenceRow) {
-          const { data: principalRow } = await supabaseAdmin
+          const { data: principalRow, error: principalError } = await supabaseAdmin
             .from("hivra_principals")
             .select("kind")
             .eq("org_id", orgId)
             .eq("id", principalId)
             .maybeSingle();
-          if (principalRow?.kind === "agent" || principalRow?.kind === "cloud") {
+          if (principalError || principalRow?.kind === "agent" || principalRow?.kind === "cloud") {
             senderIsCloud = true;
           }
         }
