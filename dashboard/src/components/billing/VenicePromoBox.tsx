@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import styles from "./BillingPanels.module.css";
 
@@ -19,23 +19,29 @@ export function VenicePromoBox() {
   const [code, setCode] = useState("");
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const redeemingRef = useRef(false);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
+    mountedRef.current = true;
     let cancelled = false;
     fetch("/api/billing/venice-promo")
-      .then((res) => (res.ok ? res.json() : null))
+      .then((res) => (res.ok ? res.json().catch(() => null) : null))
       .then((body) => {
         if (!cancelled && body?.data) setState(body.data as PromoState);
       })
       .catch(() => {});
     return () => {
       cancelled = true;
+      mountedRef.current = false;
     };
   }, []);
 
   if (!state?.enabled) return null;
 
   async function redeem() {
+    if (redeemingRef.current) return;
+    redeemingRef.current = true;
     setBusy(true);
     setMessage(null);
     try {
@@ -45,12 +51,14 @@ export function VenicePromoBox() {
         body: JSON.stringify({ code }),
       });
       const body = await res.json().catch(() => null);
+      if (!mountedRef.current) return;
       setMessage(body?.data?.message ?? body?.error ?? "That code did not work.");
       if (res.ok) setCode("");
     } catch {
-      setMessage("That code did not work.");
+      if (mountedRef.current) setMessage("That code did not work.");
     } finally {
-      setBusy(false);
+      redeemingRef.current = false;
+      if (mountedRef.current) setBusy(false);
     }
   }
 

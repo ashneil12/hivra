@@ -481,25 +481,23 @@ function AuthenticatedSurface({
       setConnectBusy(null);
     }
   }, [surfaceOrigin, destination, token, connectName]);
+  const surfaceKeyRef = useRef(surfaceResetKey); surfaceKeyRef.current = surfaceResetKey;
+  const connectBusyRef = useRef(false); const signinBusyRef = useRef(false); const copyTimerRef = useRef<number | null>(null);
   const revokeConnect = useCallback(async () => {
-    if (!surfaceOrigin || !token) return;
-    setConnectBusy("revoke");
-    setConnectError(null);
+    if (!surfaceOrigin || !token || connectBusyRef.current) return;
+    const key = surfaceKeyRef.current; connectBusyRef.current = true; setConnectBusy("revoke"); setConnectError(null);
     try {
       const response = await fetch(`${surfaceOrigin}/connect/grant`, { method: "DELETE", headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
       if (!response.ok) throw new Error(String(response.status));
-      setConnection(current => current?.kind === "grant" ? null : current);
-    } catch {
-      setConnectError("Couldn’t revoke browser links. Try again.");
-    } finally {
-      setConnectBusy(null);
-    }
+      if (surfaceKeyRef.current === key) setConnection(current => current?.kind === "grant" ? null : current);
+    } catch { if (surfaceKeyRef.current === key) setConnectError("Couldn’t revoke browser links. Try again."); }
+    finally { connectBusyRef.current = false; setConnectBusy(null); }
   }, [surfaceOrigin, token]);
   const copyConnect = useCallback(async (field: string, value: string) => {
     try {
-      await navigator.clipboard.writeText(value);
-      setConnectCopied(field);
-      window.setTimeout(() => setConnectCopied((now) => (now === field ? null : now)), 2000);
+      await navigator.clipboard.writeText(value); setConnectCopied(field);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => { copyTimerRef.current = null; setConnectCopied((now) => (now === field ? null : now)); }, 2000);
     } catch { setConnectCopied(null); }
   }, []);
   const connectLink = connectPair ? `${surfaceOrigin}/connect/${encodeURIComponent(connectPair.username)}:${encodeURIComponent(connectPair.password)}` : null;
@@ -507,7 +505,7 @@ function AuthenticatedSurface({
     if (!connectOpen) return;
     const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setConnectOpen(false); };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => { window.removeEventListener("keydown", onKey); if (copyTimerRef.current !== null) { window.clearTimeout(copyTimerRef.current); copyTimerRef.current = null; } };
   }, [connectOpen]);
 
   // "Direct sign-in": an owner-set password on the box itself. With one saved,
@@ -542,7 +540,8 @@ function AuthenticatedSurface({
   const saveSigninPassword = useCallback(async () => {
     const trimmedPw = signinPw.trim();
     if (!surfaceOrigin || !token || trimmedPw.length < 8 || trimmedPw.length > 128 || /\s/.test(trimmedPw)) { setSigninError("Password needs 8–128 characters, no spaces."); return; }
-    setSigninBusy("save"); setSigninError(null);
+    if (signinBusyRef.current) return;
+    const key = surfaceKeyRef.current; signinBusyRef.current = true; setSigninBusy("save"); setSigninError(null);
     try {
       const answer = await fetch(`${surfaceOrigin}/api/signin-password`, {
         method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
@@ -551,29 +550,22 @@ function AuthenticatedSurface({
       if (answer.status === 404 || answer.status === 405) throw new Error("unsupported");
       if (answer.status === 400) throw new Error("invalid");
       if (!answer.ok) throw new Error(String(answer.status));
-      setSigninSet(true);
-      setSigninPw("");
+      if (surfaceKeyRef.current === key) { setSigninSet(true); setSigninPw(""); }
     } catch (error) {
-      setSigninError(error instanceof Error && error.message === "unsupported" ? signinUnsupported
+      if (surfaceKeyRef.current === key) setSigninError(error instanceof Error && error.message === "unsupported" ? signinUnsupported
         : error instanceof Error && error.message === "invalid" ? "Password needs 8–128 characters, no spaces."
         : "The computer didn’t answer — try again.");
-    } finally {
-      setSigninBusy(null);
-    }
+    } finally { signinBusyRef.current = false; setSigninBusy(null); }
   }, [surfaceOrigin, token, signinPw]);
   const clearSigninPassword = useCallback(async () => {
-    if (!surfaceOrigin || !token) return;
-    setSigninBusy("clear");
-    setSigninError(null);
+    if (!surfaceOrigin || !token || signinBusyRef.current) return;
+    const key = surfaceKeyRef.current; signinBusyRef.current = true; setSigninBusy("clear"); setSigninError(null);
     try {
       const answer = await fetch(`${surfaceOrigin}/api/signin-password`, { method: "DELETE", headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
       if (!answer.ok) throw new Error(String(answer.status));
-      setSigninSet(false);
-    } catch {
-      setSigninError("The computer didn’t answer — try again.");
-    } finally {
-      setSigninBusy(null);
-    }
+      if (surfaceKeyRef.current === key) setSigninSet(false);
+    } catch { if (surfaceKeyRef.current === key) setSigninError("The computer didn’t answer — try again."); }
+    finally { signinBusyRef.current = false; setSigninBusy(null); }
   }, [surfaceOrigin, token]);
   useEffect(() => {
     if (!signinOpen) return;
@@ -1118,7 +1110,7 @@ function ProvisioningPersonalizationPanel({ agent }: { agent: HivraAgent }) {
   const latestDraftRef = useRef(draft);
   const persistDraft = useCallback((snapshot: WelcomePersonalizationDraft, keepalive = false) => {
     dirtyRef.current = false;
-    void fetch(`/api/hivra/agents/${agent.id}/action`, {
+    void fetch(`/api/hivra/agents/${encodeURIComponent(agent.id)}/action`, {
       method: "POST", headers: { "Content-Type": "application/json" }, ...(keepalive ? { keepalive: true } : {}),
       body: JSON.stringify({ action: "onboarding", goal: snapshot.goal, context: buildWelcomePersonalizationContext(snapshot), firstTask: snapshot.firstTask }),
     }).catch((error) => {

@@ -13,7 +13,7 @@
 // Renders as a small inline button so it can sit inside existing error
 // banners. A Discord link is offered alongside as a faster channel.
 
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { LifeBuoy, MessageCircle } from "lucide-react";
 
 import {
@@ -45,11 +45,14 @@ export function ReportProblemLink({
   style,
 }: ReportProblemLinkProps) {
   const [sent, setSent] = useState(false);
+  const sentRef = useRef(false);
 
   const ctx: ReportProblemContext = { summary, instanceId, errorContext };
   const mailto = buildSupportMailto(ctx);
 
   const handleReport = useCallback(() => {
+    if (sentRef.current) return;
+    sentRef.current = true;
     // Fire-and-forget the in-app breadcrumb; ignore the outcome entirely.
     try {
       void fetch("/api/support/report", {
