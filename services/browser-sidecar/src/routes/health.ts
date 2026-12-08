@@ -15,9 +15,12 @@ export function cdpBrowserProbe(port: number, timeoutMs = 1500): CdpProbe {
   return async () => {
     try {
       const response = await fetch(`http://127.0.0.1:${port}/json/version`, {
+        redirect: "error",
         signal: AbortSignal.timeout(timeoutMs),
       });
-      return response.ok;
+      const ok = response.ok;
+      await response.body?.cancel().catch(() => {});
+      return ok;
     } catch {
       return false;
     }

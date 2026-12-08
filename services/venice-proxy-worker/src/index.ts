@@ -253,6 +253,7 @@ function mergeSurchargeEvidence(seen: SurchargeEvidence, next: SurchargeEvidence
 const SETTLE_ATTEMPTS = 5;
 const SETTLE_RETRY_BASE_MS = 250;
 const SETTLE_ATTEMPT_TIMEOUT_MS = 5_000;
+const AUTHORIZE_TIMEOUT_MS = 15_000;
 const MAX_CHAT_BODY_BYTES = 2 * 1024 * 1024;
 const MAX_SSE_BUFFER_CHARS = 512 * 1024;
 
@@ -281,6 +282,7 @@ async function callSettle(env: Env, payload: Record<string, unknown>): Promise<b
           [INTERNAL_SECRET_HEADER]: env.MANAGED_VENICE_INTERNAL_SECRET,
         },
         body: JSON.stringify(payload),
+        redirect: "manual",
         signal: AbortSignal.timeout(SETTLE_ATTEMPT_TIMEOUT_MS),
       });
       await res.body?.cancel().catch(() => undefined);
@@ -380,6 +382,8 @@ async function proxyChatCompletion(request: Request, env: Env): Promise<ProxiedC
         acceptsBodyPatch: true,
         clientAddress: request.headers.get("CF-Connecting-IP"),
       }),
+      redirect: "manual",
+      signal: AbortSignal.timeout(AUTHORIZE_TIMEOUT_MS),
     });
   } catch (err) {
     console.error("managed-venice authorize call failed", String(err));
@@ -393,12 +397,14 @@ async function proxyChatCompletion(request: Request, env: Env): Promise<ProxiedC
   // 403 == our shared-secret is wrong (Worker misconfig), NOT the box's key.
   // Don't relay it as a key/billing error — surface a generic 502.
   if (authRes.status === 403) {
+    await authRes.body?.cancel().catch(() => undefined);
     console.error("managed-venice authorize rejected the internal secret (worker misconfigured)");
     return { response: jsonError(502, "Proxy authorization misconfigured.", "proxy_misconfigured") };
   }
   // A 5xx may follow a reservation (the function failed after reserving, or
   // the platform cut it off): release by reference and fail the request.
-  if (authRes.status >= 500) {
+  if (authRes.status >= 500 || (authRes.status >= 300 && authRes.status < 400)) {
+    await authRes.body?.cancel().catch(() => undefined);
     console.error("managed-venice authorize failed", authRes.status);
     return {
       response: jsonError(502, "Proxy authorization upstream failed.", "proxy_upstream_error"),
@@ -424,6 +430,9 @@ async function proxyChatCompletion(request: Request, env: Env): Promise<ProxiedC
     auth = (await authRes.json()) as AuthorizedChat;
     if (!auth || typeof auth.upstreamUrl !== "string" || typeof auth.upstreamKey !== "string") {
       throw new Error("authorize response is missing its upstream");
+    }
+    if (new URL(auth.upstreamUrl).protocol !== "https:") {
+      throw new Error("authorize response upstreamUrl must use https");
     }
   } catch (err) {
     console.error("managed-venice authorize response unreadable", String(err));
@@ -494,6 +503,7 @@ async function proxyChatCompletion(request: Request, env: Env): Promise<ProxiedC
         "Content-Type": "application/json",
       },
       body: JSON.stringify(upstreamBody),
+      redirect: "manual",
     });
   } catch (err) {
     console.error("managed-venice venice upstream fetch failed", String(err));

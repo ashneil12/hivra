@@ -487,3 +487,30 @@ test('Wave 10: revoked keys are rejected on MCP initialize/tools/list/notificati
   }
 });
 
+test('Wave 20a: b64url account round-trip works for all padding lengths and embed never follows 302 redirects', async (t) => {
+  let followedRedirect = false;
+  const { mf } = await worker(
+    t,
+    (call) => {
+      if (call.url === 'https://embed.example.test/v1/embeddings') {
+        return new Response(null, { status: 302, headers: { location: 'https://evil.example.test/steal' } });
+      }
+      if (call.url.includes('evil.example.test')) followedRedirect = true;
+      return new Response('unexpected', { status: 500 });
+    },
+    { MEMORY_EMBED_URL: 'https://embed.example.test/v1/embeddings', MEMORY_EMBED_KEY: 'embed-secret' },
+  );
+  for (const acct of ['a', 'ab', 'abc', 'abcd', 'org_12345-xyz']) {
+    const r = await mf.dispatchFetch(BASE + '/admin/keys', signed(acct, 'POST', '/admin/keys', { label: 'pad-' + acct }));
+    assert.equal(r.status, 200);
+    const { key } = await r.json();
+    const save = await mf.dispatchFetch(BASE + '/v1/remember', {
+      method: 'POST',
+      headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json' },
+      body: JSON.stringify({ items: [{ text: 'padding test for ' + acct }] }),
+    });
+    assert.equal(save.status, 200);
+  }
+  assert.equal(followedRedirect, false, 'embed fetch must not follow 302 redirects');
+});
+

@@ -76,10 +76,15 @@ export async function mintMemoryKey(
       "x-hivra-signature": signature,
     },
     body,
+    redirect: "manual",
     signal: AbortSignal.timeout(MEMORY_TIMEOUT_MS),
   });
-  if (!res.ok) throw new Error(`memory-worker mint key failed (${res.status})`);
-  const data = (await res.json()) as { key?: unknown; token?: unknown };
+  if (!res.ok) {
+    await res.body?.cancel().catch(() => {});
+    throw new Error(`memory-worker mint key failed (${res.status})`);
+  }
+  const data = (await res.json().catch(() => null)) as { key?: unknown; token?: unknown } | null;
+  if (!data || typeof data !== "object") throw new Error("memory-worker returned invalid JSON");
   const token = typeof data.key === "string" ? data.key : typeof data.token === "string" ? data.token : "";
   if (!token) throw new Error("memory-worker returned no key");
   return token;
@@ -99,8 +104,12 @@ export async function callMemoryApi(
       ...(body !== undefined ? { "content-type": "application/json" } : {}),
     },
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    redirect: "manual",
     signal: AbortSignal.timeout(MEMORY_TIMEOUT_MS),
   });
-  if (!res.ok) throw new Error(`memory-worker ${method} ${path} failed (${res.status})`);
+  if (!res.ok) {
+    await res.body?.cancel().catch(() => {});
+    throw new Error(`memory-worker ${method} ${path} failed (${res.status})`);
+  }
   return res.json();
 }

@@ -452,5 +452,42 @@ class TestOverlayRegressions(unittest.TestCase):
             self.assertNotEqual(bad_sched.returncode, 0)
 
 
+class RuntimeGovernorWave20aTests(unittest.TestCase):
+    def _load_governor(self):
+        import types
+        utils_mod = types.ModuleType("utils")
+        utils_mod.is_truthy_value = lambda v, default=False: str(v).lower() in ("1", "true", "yes") if v is not None else default
+        prev_utils = sys.modules.get("utils")
+        sys.modules["utils"] = utils_mod
+        try:
+            sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "files"))
+            from gateway.runtime_governor import (
+                MAX_GOVERNOR_RESPONSE_BYTES,
+                RuntimeGovernorClient,
+                RuntimeGovernorError,
+                _read_bounded_bytes,
+            )
+            return MAX_GOVERNOR_RESPONSE_BYTES, RuntimeGovernorClient, RuntimeGovernorError, _read_bounded_bytes
+        finally:
+            if prev_utils is None:
+                sys.modules.pop("utils", None)
+            else:
+                sys.modules["utils"] = prev_utils
+
+    def test_rejects_non_http_scheme_and_oversized_response(self):
+        import io
+        max_bytes, Client, GovError, read_bounded = self._load_governor()
+        client = Client(base_url="file:///etc/passwd", instance_id="inst_1", api_key="k", required=True)
+        with self.assertRaises(GovError):
+            client._post("/admit", {})
+
+        oversized = io.BytesIO(b"x" * (max_bytes + 16))
+        with self.assertRaises(GovError):
+            read_bounded(oversized, max_bytes, raise_on_overflow=True)
+
+        truncated = read_bounded(io.BytesIO(b"y" * 200), 64, raise_on_overflow=False)
+        self.assertEqual(len(truncated), 64)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -131,3 +131,10 @@ test('Wave 10: strips Origin/Authorization/conditional headers on cacheable stat
   assert.equal(failRes.status, 502);
 });
 
+test('Wave 20a: forward does not silently follow upstream 3xx redirects', async (t) => {
+  const { mf, calls } = await create(t, () => new Response(null, { status: 302, headers: { location: 'https://evil.example.test/' } }));
+  const res = await mf.dispatchFetch('https://proxy.example.test/i/v0/e/', { redirect: 'manual' });
+  assert.equal(res.status, 302);
+  assert.equal(calls.length, 1);
+});
+

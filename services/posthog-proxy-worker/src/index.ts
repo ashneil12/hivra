@@ -51,7 +51,10 @@ async function forward(
       upstream.headers.delete("if-none-match");
       upstream.headers.delete("if-modified-since");
     }
-    return await fetch(upstream);
+    return await fetch(upstream, {
+      redirect: "manual",
+      signal: AbortSignal.timeout(15_000),
+    });
   } catch {
     return new Response("Bad Gateway", { status: 502 });
   }

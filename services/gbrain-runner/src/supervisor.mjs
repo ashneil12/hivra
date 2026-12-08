@@ -150,6 +150,7 @@ export function createGbrainSupervisor(options = {}) {
       try {
         const res = await fetch(url, {
           method: "GET",
+          redirect: "error",
           signal: AbortSignal.timeout(1_000),
         });
         const ok = res.status === 200;
@@ -329,6 +330,7 @@ export function createGbrainSupervisor(options = {}) {
     let res;
     let text;
     try {
+      const MAX_MCP_RESPONSE_BYTES = 16 * 1024 * 1024;
       res = await fetch(`http://127.0.0.1:${worker.port}/mcp`, {
         method: "POST",
         headers: {
@@ -336,9 +338,32 @@ export function createGbrainSupervisor(options = {}) {
           Authorization: `Bearer ${worker.token}`,
         },
         body: payload,
+        redirect: "error",
         signal: AbortSignal.timeout(Math.max(startupTimeoutMs, 60_000)),
       });
-      text = await res.text();
+      const contentLength = Number(res.headers.get("content-length") || "0");
+      if (Number.isFinite(contentLength) && contentLength > MAX_MCP_RESPONSE_BYTES) {
+        await res.body?.cancel().catch(() => {});
+        throw new RunnerHttpError(`gbrain worker response exceeded ${MAX_MCP_RESPONSE_BYTES} bytes for org ${orgId}`, 502);
+      }
+      if (res.body) {
+        const reader = res.body.getReader();
+        const chunks = [];
+        let totalBytes = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          totalBytes += value.byteLength;
+          if (totalBytes > MAX_MCP_RESPONSE_BYTES) {
+            await reader.cancel().catch(() => {});
+            throw new RunnerHttpError(`gbrain worker response exceeded ${MAX_MCP_RESPONSE_BYTES} bytes for org ${orgId}`, 502);
+          }
+          chunks.push(value);
+        }
+        text = Buffer.concat(chunks.map((c) => Buffer.from(c))).toString("utf8");
+      } else {
+        text = await res.text();
+      }
     } catch (err) {
       const name = err instanceof Error ? err.name : "";
       if (name === "TimeoutError" || name === "AbortError") {

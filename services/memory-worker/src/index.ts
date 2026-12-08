@@ -88,14 +88,20 @@ function sameText(a: string, b: string): boolean {
   return diff === 0;
 }
 
-const b64url = (text: string): string =>
-  btoa(String.fromCharCode(...encoder.encode(text)))
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/, '');
+function b64url(text: string): string {
+  const encoded = encoder.encode(text);
+  let binary = '';
+  for (let i = 0; i < encoded.length; i += 1) binary += String.fromCharCode(encoded[i]);
+  const raw = btoa(binary).replace(/\+/g, '-').replace(/\//g, '_');
+  let end = raw.length;
+  while (end > 0 && raw.charCodeAt(end - 1) === 61) end -= 1;
+  return raw.slice(0, end);
+}
 
 function unb64url(text: string): string {
-  const bytes = atob(text.replace(/-/g, '+').replace(/_/g, '/'));
+  const normalized = text.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
+  const bytes = atob(padded);
   return new TextDecoder().decode(Uint8Array.from(bytes, (char) => char.charCodeAt(0)));
 }
 
@@ -247,8 +253,13 @@ async function embed(env: Env, texts: string[]): Promise<number[][] | null> {
           ...(env.MEMORY_EMBED_KEY ? { authorization: `Bearer ${env.MEMORY_EMBED_KEY}` } : {}),
         },
         body: JSON.stringify({ model, input: texts }),
+        redirect: 'manual',
+        signal: AbortSignal.timeout(15_000),
       });
-      if (!response.ok) return null;
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => {});
+        return null;
+      }
       const body = (await response.json()) as { data?: { embedding?: unknown }[] };
       if (
         !Array.isArray(body?.data) ||

@@ -1017,7 +1017,12 @@ func runUI(cli *cliClient, args []string) int {
 			return exitBadArgs
 		}
 		var items []any
-		_ = json.Unmarshal([]byte(*itemsJSON), &items)
+		if args[0] == "pick" {
+			if err := json.Unmarshal([]byte(*itemsJSON), &items); err != nil {
+				fmt.Fprintln(os.Stderr, "Error: invalid --items JSON:", err)
+				return exitBadArgs
+			}
+		}
 		params := map[string]any{
 			"kind":        args[0],
 			"title":       *title,

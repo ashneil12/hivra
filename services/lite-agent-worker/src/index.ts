@@ -3072,7 +3072,16 @@ export class LiteAgent extends DurableObject<Env> {
         if (!computeConfig || !owner || !agentId) {
           throw new Error("compute_bridge_unconfigured");
         }
-        const spec = JSON.parse(existing.instructions.slice(HOME_EXEC_PREFIX.length)) as
+        let parsedSpec: unknown;
+        try {
+          parsedSpec = JSON.parse(existing.instructions.slice(HOME_EXEC_PREFIX.length));
+        } catch {
+          throw new Error("invalid_home_exec_spec");
+        }
+        if (!parsedSpec || typeof parsedSpec !== "object" || Array.isArray(parsedSpec)) {
+          throw new Error("invalid_home_exec_spec");
+        }
+        const spec = parsedSpec as
           | {
               kind?: "command";
               targetId: string;
@@ -5630,15 +5639,18 @@ export class LiteAgent extends DurableObject<Env> {
         .exec<{ used: number }>(`SELECT used FROM fleet_usage WHERE member_id = ? AND day = ?`, memberKey, day)
         .toArray()[0]?.used ?? 0;
       if (used >= fleet.memberDailyLimit) {
-        await fetch(`https://api.telegram.org/bot${cfg.botToken}/sendMessage`, {
+        const limitRes = await fetch(`https://api.telegram.org/bot${cfg.botToken}/sendMessage`, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
             chat_id: chatId,
             text: `Daily group message limit (${fleet.memberDailyLimit}) reached. Try again tomorrow UTC.`,
           }),
-        });
-        return { ok: true, bubblesSent: 1 };
+          redirect: "manual",
+          signal: AbortSignal.timeout(10_000),
+        }).catch(() => null);
+        await limitRes?.body?.cancel().catch(() => {});
+        return { ok: true, bubblesSent: limitRes?.ok ? 1 : 0 };
       }
       this.sql.exec(
         `INSERT INTO fleet_usage (member_id, day, used) VALUES (?, ?, 1) ON CONFLICT(member_id, day) DO UPDATE SET used = used + 1`,
@@ -5681,26 +5693,31 @@ export class LiteAgent extends DurableObject<Env> {
       ...(isGroup && fleet?.enabled ? { disableManagedSearch: true } : {}),
     });
     for (const bubble of sent.reply.bubbles) {
-      await fetch(`https://api.telegram.org/bot${cfg.botToken}/sendChatAction`, {
+      const typingRes = await fetch(`https://api.telegram.org/bot${cfg.botToken}/sendChatAction`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ chat_id: chatId, action: "typing" }),
+        redirect: "manual",
         signal: AbortSignal.timeout(5_000),
-      }).catch(() => {});
+      }).catch(() => null);
+      await typingRes?.body?.cancel().catch(() => {});
       const htmlRes = await fetch(`https://api.telegram.org/bot${cfg.botToken}/sendMessage`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ chat_id: chatId, text: toTelegramHtml(bubble), parse_mode: "HTML" }),
+        redirect: "manual",
         signal: AbortSignal.timeout(10_000),
-      });
-      if (!htmlRes.ok) {
-        await htmlRes.body?.cancel().catch(() => {});
-        await fetch(`https://api.telegram.org/bot${cfg.botToken}/sendMessage`, {
+      }).catch(() => null);
+      await htmlRes?.body?.cancel().catch(() => {});
+      if (!htmlRes?.ok) {
+        const plainRes = await fetch(`https://api.telegram.org/bot${cfg.botToken}/sendMessage`, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ chat_id: chatId, text: bubble }),
+          redirect: "manual",
           signal: AbortSignal.timeout(10_000),
-        }).catch(() => {});
+        }).catch(() => null);
+        await plainRes?.body?.cancel().catch(() => {});
       }
     }
     return { ok: true, bubblesSent: sent.reply.bubbles.length };
@@ -5762,7 +5779,7 @@ export class LiteAgent extends DurableObject<Env> {
       throw new HttpError(400, "whatsapp_phone_id_invalid");
     }
     for (const bubble of sent.reply.bubbles) {
-      await fetch(`https://graph.facebook.com/v21.0/${encodeURIComponent(cfg.phoneNumberId)}/messages`, {
+      const waRes = await fetch(`https://graph.facebook.com/v21.0/${encodeURIComponent(cfg.phoneNumberId)}/messages`, {
         method: "POST",
         headers: {
           "content-type": "application/json",
@@ -5774,7 +5791,10 @@ export class LiteAgent extends DurableObject<Env> {
           type: "text",
           text: { body: bubble },
         }),
-      });
+        redirect: "manual",
+        signal: AbortSignal.timeout(10_000),
+      }).catch(() => null);
+      await waRes?.body?.cancel().catch(() => {});
     }
     return { ok: true, bubblesSent: sent.reply.bubbles.length };
   }
@@ -6051,6 +6071,7 @@ export class LiteAgent extends DurableObject<Env> {
               method: "POST",
               headers: { "content-type": "application/json" },
               body: JSON.stringify({ chat_id: chatId, text: toTelegramHtml(bubble), parse_mode: "HTML" }),
+              redirect: "manual",
               signal: AbortSignal.timeout(10_000),
             });
             await res.body?.cancel().catch(() => {});
@@ -6059,6 +6080,7 @@ export class LiteAgent extends DurableObject<Env> {
                 method: "POST",
                 headers: { "content-type": "application/json" },
                 body: JSON.stringify({ chat_id: chatId, text: bubble }),
+                redirect: "manual",
                 signal: AbortSignal.timeout(10_000),
               });
               await fallbackRes.body?.cancel().catch(() => {});
@@ -6075,7 +6097,7 @@ export class LiteAgent extends DurableObject<Env> {
       const recipient = wa?.ownerPhone || this.get("whatsapp_last_from");
       if (wa && recipient && WHATSAPP_PHONE_ID_RE.test(wa.phoneNumberId)) {
         for (const bubble of bubbles) {
-          await fetch(`https://graph.facebook.com/v21.0/${encodeURIComponent(wa.phoneNumberId)}/messages`, {
+          const waSchedRes = await fetch(`https://graph.facebook.com/v21.0/${encodeURIComponent(wa.phoneNumberId)}/messages`, {
             method: "POST",
             headers: {
               "content-type": "application/json",
@@ -6087,10 +6109,13 @@ export class LiteAgent extends DurableObject<Env> {
               type: "text",
               text: { body: bubble },
             }),
+            redirect: "manual",
             signal: AbortSignal.timeout(10_000),
           }).catch((error) => {
             console.warn(JSON.stringify({ event: "lite_schedule_whatsapp_failed", error: String(error) }));
+            return null;
           });
+          await waSchedRes?.body?.cancel().catch(() => {});
         }
       }
       return;
@@ -7446,12 +7471,14 @@ export class LiteAgent extends DurableObject<Env> {
       allowPrivilegedTools: false,
     });
     if (cfg.botToken && validPayloadChannel) {
-      await fetch(`https://discord.com/api/v10/channels/${encodeURIComponent(validPayloadChannel)}/messages`, {
+      const discordRes = await fetch(`https://discord.com/api/v10/channels/${encodeURIComponent(validPayloadChannel)}/messages`, {
         method: "POST",
         headers: { "content-type": "application/json", authorization: `Bot ${cfg.botToken}` },
         body: JSON.stringify({ content: sent.reply.bubbles.join("\n\n").slice(0, 1900) }),
+        redirect: "manual",
         signal: AbortSignal.timeout(10_000),
-      }).catch(() => {});
+      }).catch(() => null);
+      await discordRes?.body?.cancel().catch(() => {});
     }
     return {
       ok: true,
@@ -7622,7 +7649,7 @@ async function registerTelegramWebhook(
     const parsedOrigin = new URL(workerOrigin);
     if (parsedOrigin.protocol !== "https:") return { webhookRegistered: false };
     const [meRes, hookRes] = await Promise.all([
-      fetch(`https://api.telegram.org/bot${cfg.botToken}/getMe`, { signal: AbortSignal.timeout(6000) }).catch(() => null),
+      fetch(`https://api.telegram.org/bot${cfg.botToken}/getMe`, { redirect: "manual", signal: AbortSignal.timeout(6000) }).catch(() => null),
       fetch(`https://api.telegram.org/bot${cfg.botToken}/setWebhook`, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -7631,6 +7658,7 @@ async function registerTelegramWebhook(
           secret_token: cfg.webhookSecret,
           allowed_updates: ["message"],
         }),
+        redirect: "manual",
         signal: AbortSignal.timeout(6000),
       }).catch(() => null),
     ]);
@@ -7638,11 +7666,15 @@ async function registerTelegramWebhook(
     if (meRes?.ok) {
       const me = (await meRes.json().catch(() => null)) as { ok?: boolean; result?: { username?: string } } | null;
       if (me?.ok && typeof me.result?.username === "string") botUsername = me.result.username;
+    } else {
+      await meRes?.body?.cancel().catch(() => {});
     }
     let webhookRegistered = false;
     if (hookRes?.ok) {
       const hook = (await hookRes.json().catch(() => null)) as { ok?: boolean } | null;
       webhookRegistered = hook?.ok === true;
+    } else {
+      await hookRes?.body?.cancel().catch(() => {});
     }
     return { ...(botUsername ? { botUsername } : {}), webhookRegistered };
   } catch {

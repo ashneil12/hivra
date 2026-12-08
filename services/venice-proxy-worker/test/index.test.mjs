@@ -506,3 +506,25 @@ test('Wave 10: rejects non-/v1/ paths with 404, double-slash subpaths with 400, 
   assert.equal(harness.calls.length, 0);
 });
 
+test('Wave 20a: rejects non-https upstreamUrl and 302 redirect on authorize without leaking keys', async (t) => {
+  const redir = await create(t, (call) => {
+    if (call.url === authorize) {
+      return new Response(null, { status: 302, headers: { location: 'https://evil.example.test/steal' } });
+    }
+    return json({ ok: true });
+  });
+  const redirRes = await chat(redir.mf);
+  assert.equal(redirRes.status, 502);
+  assert.equal(redir.calls.some((c) => c.url.includes('evil.example.test')), false);
+
+  const httpUps = await create(t, (call) => {
+    if (call.url === authorize) {
+      return json({ ...auth, upstreamUrl: 'http://insecure.example.test/v1/chat/completions' });
+    }
+    return json({ ok: true });
+  });
+  const httpRes = await chat(httpUps.mf);
+  assert.equal(httpRes.status, 502);
+  assert.equal(httpUps.calls.some((c) => c.url.includes('insecure.example.test')), false);
+});
+

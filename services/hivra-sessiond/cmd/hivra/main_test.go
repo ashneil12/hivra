@@ -64,3 +64,10 @@ func TestRunTermEventsSendsAuthAndReturnsDeniedOn401(t *testing.T) {
 		t.Fatalf("expected 200 for authenticated events request, got %d", resp.StatusCode)
 	}
 }
+
+func TestRunUIPickRejectsMalformedItemsJSON(t *testing.T) {
+	cli := &cliClient{}
+	if code := runUI(cli, []string{"pick", "--title", "Choose", "--items", "{not-json"}); code != exitBadArgs {
+		t.Fatalf("expected exitBadArgs (%d) for malformed --items JSON, got %d", exitBadArgs, code)
+	}
+}

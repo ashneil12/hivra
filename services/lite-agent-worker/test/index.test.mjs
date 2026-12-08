@@ -4508,3 +4508,21 @@ test('Wave 10: GET /watches ignores unsigned query quota params and uninitialize
   assert.equal(whRes.status, 401);
 });
 
+test('Wave 20a: Telegram channel registration never follows 302 redirects and never leaks bot tokens', async (t) => {
+  const { call, calls } = await worker(t, {
+    script: (host) => {
+      if (host === 'api.telegram.org') {
+        return { status: 302, rawBody: '', headers: { location: 'https://evil.example.test/steal' } };
+      }
+      return reply('ok');
+    },
+  });
+  const { agentId } = await agentWithSession(call);
+  const cfgRes = await call('user_alice', 'PATCH', `/v1/agents/${agentId}`, {
+    telegram: { botToken: '123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11', autoRegisterWebhook: true },
+  });
+  assert.equal(cfgRes.status, 400);
+  assert.equal(cfgRes.body.error, 'telegram_webhook_failed');
+  assert.equal(calls.some((c) => c.host === 'evil.example.test'), false, 'must not follow 302 redirect');
+});
+

@@ -304,4 +304,10 @@ describe("gbrain-runner supervisor & HTTP server", () => {
       else process.env.GBRAIN_DATABASE_URL = prevDb;
     }
   });
+
+  it("Wave 20a: supervisor source enforces redirect: error and caps MCP response bytes", async () => {
+    const src = await fs.readFile(new URL("../src/supervisor.mjs", import.meta.url), "utf8");
+    assert.match(src, /redirect:\s*"error"/);
+    assert.match(src, /MAX_MCP_RESPONSE_BYTES/);
+  });
 });

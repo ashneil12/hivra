@@ -219,4 +219,39 @@ describe("Wave 10 bug hunt regressions", () => {
       await rm(dir, { recursive: true, force: true });
     }
   });
+
+  it("Wave 20a: revalidateTierOrExit and cdpBrowserProbe set redirect: error and drain bodies", async () => {
+    const { cdpBrowserProbe } = await import("../src/routes/health.js");
+    const origFetch = globalThis.fetch;
+    const seenRedirects: unknown[] = [];
+    let cancelCount = 0;
+    globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+      seenRedirects.push(init?.redirect);
+      return {
+        ok: false,
+        status: 403,
+        body: {
+          cancel: async () => {
+            cancelCount += 1;
+          },
+        },
+        json: async () => ({}),
+      } as unknown as Response;
+    }) as typeof fetch;
+    try {
+      const cfg = fakeConfig({
+        TIER_CHECK_URL: "https://dashboard.example/api/tier-check",
+        TIER_CHECK_INSTANCE_ID: "inst-w20a",
+        TIER_CHECK_TOKEN: "secret-tok",
+      }) as Config;
+      const res = await revalidateTierOrExit(cfg, silentLogger() as unknown as Logger);
+      expect(res.ok).toBe(false);
+      const probeOk = await cdpBrowserProbe(9222, 500)();
+      expect(probeOk).toBe(false);
+      expect(seenRedirects).toEqual(["error", "error"]);
+      expect(cancelCount).toBe(2);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
 });

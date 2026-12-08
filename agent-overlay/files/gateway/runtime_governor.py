@@ -23,6 +23,7 @@ import os
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
@@ -37,6 +38,24 @@ DEFAULT_UNAVAILABLE_MESSAGE = (
 DEFAULT_LIMIT_MESSAGE = (
     "HermesOS runtime limit reached. Upgrade or wait for your allowance to reset."
 )
+MAX_GOVERNOR_RESPONSE_BYTES = 1_048_576
+MAX_GOVERNOR_ERROR_BYTES = 65_536
+
+
+def _read_bounded_bytes(stream: Any, max_bytes: int, *, raise_on_overflow: bool) -> bytes:
+    try:
+        raw = stream.read(max_bytes + 1)
+    except TypeError:
+        raw = stream.read()
+    if isinstance(raw, str):
+        raw = raw.encode("utf-8", errors="replace")
+    if not isinstance(raw, (bytes, bytearray)):
+        return b""
+    if len(raw) > max_bytes:
+        if raise_on_overflow:
+            raise RuntimeGovernorError()
+        return bytes(raw[:max_bytes])
+    return bytes(raw)
 
 
 @dataclass(frozen=True)
@@ -230,6 +249,9 @@ class RuntimeGovernorClient:
         ).hexdigest()
 
         url = self.base_url + (path if path.startswith("/") else "/" + path)
+        parsed_url = urllib.parse.urlparse(url)
+        if parsed_url.scheme not in ("http", "https") or not parsed_url.netloc:
+            raise RuntimeGovernorError()
         request = urllib.request.Request(
             url,
             data=body,
@@ -243,15 +265,23 @@ class RuntimeGovernorClient:
 
         try:
             with urllib.request.urlopen(request, timeout=self.timeout_seconds) as response:
-                response_body = response.read().decode("utf-8")
+                raw_body = _read_bounded_bytes(
+                    response, MAX_GOVERNOR_RESPONSE_BYTES, raise_on_overflow=True
+                )
+                response_body = raw_body.decode("utf-8")
                 status = getattr(response, "status", response.getcode())
         except urllib.error.HTTPError as exc:
             status = exc.code
             try:
-                response_body = exc.read().decode("utf-8")
+                raw_err = _read_bounded_bytes(
+                    exc, MAX_GOVERNOR_ERROR_BYTES, raise_on_overflow=False
+                )
+                response_body = raw_err.decode("utf-8", errors="replace")
             except Exception:
                 response_body = ""
             raise RuntimeGovernorError(_safe_error_message(status, response_body)) from exc
+        except RuntimeGovernorError:
+            raise
         except Exception as exc:
             raise RuntimeGovernorError() from exc
 
