@@ -31,15 +31,15 @@ describe("Wave 5 core library regressions", () => {
       else process.env.VERCEL = origVercel;
     });
 
-    it("ignores spoofed x-forwarded-proto when forwarded headers are untrusted", () => {
+    it("ignores spoofed x-forwarded-proto downgrade when forwarded headers are untrusted", () => {
       delete process.env.HIVRA_TRUST_FORWARDED_HEADERS;
       delete process.env.VERCEL;
-      const req = new Request("http://localhost:3000/api/auth/login", {
+      const req = new Request("https://panel.example.com/api/auth/login", {
         method: "POST",
         headers: {
-          host: "localhost:3000",
-          origin: "https://localhost:3000",
-          "x-forwarded-proto": "https",
+          host: "panel.example.com",
+          origin: "http://panel.example.com",
+          "x-forwarded-proto": "http",
         },
       });
       expect(isSameOriginRequest(req)).toBe(false);
@@ -85,7 +85,6 @@ describe("Wave 5 core library regressions", () => {
 
     it("falls back to default Nous Portal URL on untrusted host", () => {
       const raw = serializeNousVaultBundle({
-        version: 1,
         portalBaseUrl: "https://evil.example.com",
         inferenceBaseUrl: "https://inference-api.nousresearch.com/v1",
         clientId: "hermes-cli",
@@ -97,7 +96,6 @@ describe("Wave 5 core library regressions", () => {
 
     it("keeps trusted Nous Portal URLs in vault bundle", () => {
       const raw = serializeNousVaultBundle({
-        version: 1,
         portalBaseUrl: "https://portal.nousresearch.com",
         inferenceBaseUrl: "https://inference-api.nousresearch.com/v1",
         clientId: "hermes-cli",
