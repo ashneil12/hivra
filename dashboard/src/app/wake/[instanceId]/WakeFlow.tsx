@@ -112,7 +112,7 @@ export default function WakeFlow({
       const query = withWakeId
         ? `?wake_id=${encodeURIComponent(wakeIdRef.current)}&elapsed_ms=${elapsedMs()}`
         : "";
-      const res = await fetch(`/api/instances/${instanceId}/wake${query}`, {
+      const res = await fetch(`/api/instances/${encodeURIComponent(instanceId)}/wake${query}`, {
         cache: "no-store",
         headers: { accept: "application/json" },
         signal: abortController.signal,
@@ -130,7 +130,7 @@ export default function WakeFlow({
         if (cancelled) return "terminal";
         let res: Response;
         try {
-          res = await fetch(`/api/instances/${instanceId}`, {
+          res = await fetch(`/api/instances/${encodeURIComponent(instanceId)}`, {
             method: "POST",
             headers: { "content-type": "application/json" },
             signal: abortController.signal,
@@ -186,7 +186,7 @@ export default function WakeFlow({
     const pollUntilReady = async (deadlineMs: number): Promise<boolean> => {
       while (!cancelled && elapsedMs() < deadlineMs) {
         try {
-          const res = await fetch(`/api/instances/${instanceId}/health`, {
+          const res = await fetch(`/api/instances/${encodeURIComponent(instanceId)}/health`, {
             cache: "no-store",
             headers: { accept: "application/json" },
             signal: abortController.signal,
@@ -278,6 +278,7 @@ export default function WakeFlow({
           );
           return;
         }
+        boxUrlRef.current = boxUrl;
         setPhase("redirecting");
         goToBox(boxUrl);
       } catch {

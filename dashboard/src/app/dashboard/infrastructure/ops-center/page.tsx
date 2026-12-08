@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useOncePerKey } from "@/hooks/primitives";
 
 interface HeldApproval {
@@ -101,31 +101,45 @@ export default function OpsSecurityCenterPage() {
   const [s3AccessKey, setS3AccessKey] = useState("");
   const [s3SecretKey, setS3SecretKey] = useState("");
   const [s3Result, setS3Result] = useState<string | null>(null);
+  const opsLocksRef = useRef<Set<string>>(new Set());
+
+  async function runOpsAction(lockKey: string, fallbackError: string, work: () => Promise<void>) {
+    if (opsLocksRef.current.has(lockKey)) return;
+    opsLocksRef.current.add(lockKey);
+    try {
+      await work();
+    } catch {
+      setStatusMessage(fallbackError);
+    } finally {
+      opsLocksRef.current.delete(lockKey);
+    }
+  }
 
   async function refreshAll() {
+    const opts = { cache: "no-store" as const };
     const [appRes, sshRes, fixRes, vaultRes, certRes, polRes, budRes, healthRes, pkRes] = await Promise.all([
-      fetch("/api/infrastructure/command-approvals?state=held").catch(() => null),
-      fetch("/api/infrastructure/ssh-access").catch(() => null),
-      fetch("/api/infrastructure/fix-proposals?state=needs_approval").catch(() => null),
-      fetch("/api/infrastructure/secret-vaults").catch(() => null),
-      fetch("/api/infrastructure/daemon-certs").catch(() => null),
-      fetch("/api/infrastructure/host-policies").catch(() => null),
-      fetch("/api/infrastructure/spend-budgets").catch(() => null),
-      fetch("/api/self-host/health").catch(() => null),
-      fetch("/api/self-host/auth/passkeys").catch(() => null),
+      fetch("/api/infrastructure/command-approvals?state=held", opts).catch(() => null),
+      fetch("/api/infrastructure/ssh-access", opts).catch(() => null),
+      fetch("/api/infrastructure/fix-proposals?state=needs_approval", opts).catch(() => null),
+      fetch("/api/infrastructure/secret-vaults", opts).catch(() => null),
+      fetch("/api/infrastructure/daemon-certs", opts).catch(() => null),
+      fetch("/api/infrastructure/host-policies", opts).catch(() => null),
+      fetch("/api/infrastructure/spend-budgets", opts).catch(() => null),
+      fetch("/api/self-host/health", opts).catch(() => null),
+      fetch("/api/self-host/auth/passkeys", opts).catch(() => null),
     ]);
 
-    if (appRes?.ok) setApprovals(((await appRes.json()) as { approvals?: HeldApproval[] }).approvals ?? []);
-    if (sshRes?.ok) setGrants(((await sshRes.json()) as { grants?: SshGrant[] }).grants ?? []);
-    if (fixRes?.ok) setProposals(((await fixRes.json()) as { proposals?: FixProposal[] }).proposals ?? []);
-    if (vaultRes?.ok) setVaults(((await vaultRes.json()) as { vaults?: SecretVault[] }).vaults ?? []);
-    if (certRes?.ok) setCerts(((await certRes.json()) as { certificates?: DaemonCert[] }).certificates ?? []);
-    if (polRes?.ok) setPolicies(((await polRes.json()) as { policies?: HostPolicySummary[] }).policies ?? []);
-    if (budRes?.ok) setBudgets(((await budRes.json()) as { budgets?: SpendBudgetSummary[] }).budgets ?? []);
+    if (appRes?.ok) { const d = (await appRes.json().catch(() => null)) as { approvals?: HeldApproval[] } | null; if (d) setApprovals(d.approvals ?? []); }
+    if (sshRes?.ok) { const d = (await sshRes.json().catch(() => null)) as { grants?: SshGrant[] } | null; if (d) setGrants(d.grants ?? []); }
+    if (fixRes?.ok) { const d = (await fixRes.json().catch(() => null)) as { proposals?: FixProposal[] } | null; if (d) setProposals(d.proposals ?? []); }
+    if (vaultRes?.ok) { const d = (await vaultRes.json().catch(() => null)) as { vaults?: SecretVault[] } | null; if (d) setVaults(d.vaults ?? []); }
+    if (certRes?.ok) { const d = (await certRes.json().catch(() => null)) as { certificates?: DaemonCert[] } | null; if (d) setCerts(d.certificates ?? []); }
+    if (polRes?.ok) { const d = (await polRes.json().catch(() => null)) as { policies?: HostPolicySummary[] } | null; if (d) setPolicies(d.policies ?? []); }
+    if (budRes?.ok) { const d = (await budRes.json().catch(() => null)) as { budgets?: SpendBudgetSummary[] } | null; if (d) setBudgets(d.budgets ?? []); }
     if (healthRes) setHealth((await healthRes.json().catch(() => null)) as SelfHostHealthSummary | null);
     if (pkRes?.ok) {
-      const data = (await pkRes.json()) as { passkeys?: unknown[] };
-      setPasskeyCount(Array.isArray(data.passkeys) ? data.passkeys.length : 0);
+      const data = (await pkRes.json().catch(() => null)) as { passkeys?: unknown[] } | null;
+      if (data) setPasskeyCount(Array.isArray(data.passkeys) ? data.passkeys.length : 0);
     }
   }
 
@@ -134,31 +148,37 @@ export default function OpsSecurityCenterPage() {
   });
 
   async function decideApproval(approvalId: string, action: "approve" | "deny") {
-    setStatusMessage(null);
-    const res = await fetch("/api/infrastructure/command-approvals", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action, approvalId }),
+    await runOpsAction(`approval:${approvalId}`, "Network error while updating command approval.", async () => {
+      setStatusMessage(null);
+      const res = await fetch("/api/infrastructure/command-approvals", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, approvalId }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      setStatusMessage(res.ok ? `Command ${action === "approve" ? "approved and queued" : "denied"}.` : data.error || "Action failed.");
+      if (res.ok) await refreshAll();
     });
-    const data = (await res.json().catch(() => ({}))) as { error?: string };
-    setStatusMessage(res.ok ? `Command ${action === "approve" ? "approved and queued" : "denied"}.` : data.error || "Action failed.");
-    if (res.ok) await refreshAll();
   }
 
   async function decideProposal(proposalId: string, action: "approve" | "decline") {
-    setStatusMessage(null);
-    const res = await fetch("/api/infrastructure/fix-proposals", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action, proposalId }),
+    await runOpsAction(`proposal:${proposalId}`, "Network error while updating fix proposal.", async () => {
+      setStatusMessage(null);
+      const res = await fetch("/api/infrastructure/fix-proposals", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, proposalId }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      setStatusMessage(res.ok ? `Fix proposal ${action}d.` : data.error || "Action failed.");
+      if (res.ok) await refreshAll();
     });
-    const data = (await res.json().catch(() => ({}))) as { error?: string };
-    setStatusMessage(res.ok ? `Fix proposal ${action}d.` : data.error || "Action failed.");
-    if (res.ok) await refreshAll();
   }
 
   async function handleConsoleUnlock(event: React.FormEvent) {
     event.preventDefault();
+    if (opsLocksRef.current.has("unlock")) return;
+    opsLocksRef.current.add("unlock");
     setUnlockBusy(true);
     setStatusMessage(null);
     try {
@@ -173,78 +193,96 @@ export default function OpsSecurityCenterPage() {
         setUnlockPassword("");
         setStatusMessage("Console unlocked for 15 minutes.");
       }
+    } catch {
+      setStatusMessage("Network error while unlocking console.");
     } finally {
+      opsLocksRef.current.delete("unlock");
       setUnlockBusy(false);
     }
   }
 
   async function handleCreateSshGrant(event: React.FormEvent) {
     event.preventDefault();
-    const res = await fetch("/api/infrastructure/ssh-access", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ hostNodeId: sshHostId, loginUser: sshLoginUser, publicKey: sshPubKey, ttlHours: sshTtlHours }),
+    await runOpsAction("ssh-grant", "Network error while granting SSH access.", async () => {
+      const res = await fetch("/api/infrastructure/ssh-access", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ hostNodeId: sshHostId, loginUser: sshLoginUser, publicKey: sshPubKey, ttlHours: sshTtlHours }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      setStatusMessage(res.ok ? "JIT SSH access granted." : data.error || "Failed to grant SSH access.");
+      if (res.ok) {
+        setSshPubKey("");
+        await refreshAll();
+      }
     });
-    const data = (await res.json().catch(() => ({}))) as { error?: string };
-    setStatusMessage(res.ok ? "JIT SSH access granted." : data.error || "Failed to grant SSH access.");
-    if (res.ok) {
-      setSshPubKey("");
-      await refreshAll();
-    }
   }
 
   async function revokeGrant(id: string) {
-    const res = await fetch(`/api/infrastructure/ssh-access?id=${encodeURIComponent(id)}`, { method: "DELETE" });
-    if (res.ok) {
-      setStatusMessage("SSH access grant revoked.");
-      await refreshAll();
-    }
+    await runOpsAction(`revoke-grant:${id}`, "Network error while revoking SSH grant.", async () => {
+      const res = await fetch(`/api/infrastructure/ssh-access?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      setStatusMessage(res.ok ? "SSH access grant revoked." : data.error || "Failed to revoke SSH grant.");
+      if (res.ok) await refreshAll();
+    });
   }
 
   async function deleteVault(id: string) {
-    const res = await fetch(`/api/infrastructure/secret-vaults?id=${encodeURIComponent(id)}`, { method: "DELETE" });
-    if (res.ok) {
-      setStatusMessage("External vault removed.");
-      await refreshAll();
-    }
+    await runOpsAction(`delete-vault:${id}`, "Network error while removing vault.", async () => {
+      const res = await fetch(`/api/infrastructure/secret-vaults?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      setStatusMessage(res.ok ? "External vault removed." : data.error || "Failed to remove vault.");
+      if (res.ok) await refreshAll();
+    });
   }
 
   async function revokeCert(id: string) {
-    const res = await fetch(`/api/infrastructure/daemon-certs?id=${encodeURIComponent(id)}`, { method: "DELETE" });
-    if (res.ok) {
-      setStatusMessage("Daemon mTLS certificate revoked.");
-      await refreshAll();
-    }
+    await runOpsAction(`revoke-cert:${id}`, "Network error while revoking certificate.", async () => {
+      const res = await fetch(`/api/infrastructure/daemon-certs?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      setStatusMessage(res.ok ? "Daemon mTLS certificate revoked." : data.error || "Failed to revoke certificate.");
+      if (res.ok) await refreshAll();
+    });
   }
 
   async function handleSaveBudget(event: React.FormEvent) {
     event.preventDefault();
-    const res = await fetch("/api/infrastructure/spend-budgets", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ scopeType: "agent", scopeId: budgetScopeId, maxUsd: Number(budgetMaxUsd) }),
+    await runOpsAction("save-budget", "Network error while saving budget.", async () => {
+      const res = await fetch("/api/infrastructure/spend-budgets", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scopeType: "agent", scopeId: budgetScopeId, maxUsd: Number(budgetMaxUsd) }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      setStatusMessage(res.ok ? "Spend circuit breaker saved." : data.error || "Failed to save budget.");
+      if (res.ok) await refreshAll();
     });
-    const data = (await res.json().catch(() => ({}))) as { error?: string };
-    setStatusMessage(res.ok ? "Spend circuit breaker saved." : data.error || "Failed to save budget.");
-    if (res.ok) await refreshAll();
   }
 
   async function handleS3Probe(event: React.FormEvent) {
     event.preventDefault();
+    if (opsLocksRef.current.has("s3-probe")) return;
+    opsLocksRef.current.add("s3-probe");
     setS3Result("Testing S3 write access...");
-    const res = await fetch("/api/self-host/backups/probe", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        endpoint: s3Endpoint,
-        region: s3Region,
-        bucket: s3Bucket,
-        accessKey: s3AccessKey,
-        secretKey: s3SecretKey,
-      }),
-    });
-    const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
-    setS3Result(data.ok ? "Write probe succeeded." : data.error || "Probe failed.");
+    try {
+      const res = await fetch("/api/self-host/backups/probe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          endpoint: s3Endpoint,
+          region: s3Region,
+          bucket: s3Bucket,
+          accessKey: s3AccessKey,
+          secretKey: s3SecretKey,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      setS3Result(res.ok && data.ok ? "Write probe succeeded." : data.error || "Probe failed.");
+    } catch {
+      setS3Result("Network error while testing S3 write access.");
+    } finally {
+      opsLocksRef.current.delete("s3-probe");
+    }
   }
 
   return (

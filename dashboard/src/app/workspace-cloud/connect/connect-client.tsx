@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isSafeHttpNavigationUrl } from "@/lib/safe-http-url";
 import { useSearchParams } from "next/navigation";
 import { pollWhenVisible } from "@/lib/poll-when-visible";
@@ -138,12 +138,21 @@ function ConnectInner() {
   const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [needsSubscription, setNeedsSubscription] = useState(false);
+  const busyRef = useRef(false);
+  const loadSeqRef = useRef(0);
+  const pollInFlightRef = useRef(false);
 
   const paramsValid = Boolean(callback) && Boolean(state) && Boolean(challenge) && isAllowedCallback(callback);
 
-  const loadInstances = useCallback(async () => {
-    const res = await fetch("/api/workspace-cloud/instances", { credentials: "include" });
+  const loadInstances = useCallback(async (signal?: AbortSignal) => {
+    const seq = ++loadSeqRef.current;
+    const res = await fetch("/api/workspace-cloud/instances", {
+      credentials: "include",
+      cache: "no-store",
+      signal,
+    });
     const body = await res.json().catch(() => ({}));
+    if (signal?.aborted || loadSeqRef.current !== seq) return;
     if (!res.ok) throw new Error(body?.error || "Failed to load instances");
     setInstances((body?.data ?? []) as LaneInstance[]);
   }, []);
@@ -153,23 +162,43 @@ function ConnectInner() {
       setLoading(false);
       return;
     }
-    loadInstances()
-      .catch((e) => setError(e instanceof Error ? e.message : String(e)))
-      .finally(() => setLoading(false));
+    const controller = new AbortController();
+    loadInstances(controller.signal)
+      .catch((e) => {
+        if (!controller.signal.aborted) setError(e instanceof Error ? e.message : String(e));
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
   }, [paramsValid, loadInstances]);
 
   // Auto-poll while a freshly launched agent is still provisioning.
   const anyPending = useMemo(() => instances.some((i) => PENDING_STATES.has((i.status || "").toLowerCase())), [instances]);
   useEffect(() => {
     if (!paramsValid || !anyPending) return;
+    const controller = new AbortController();
     const t = setInterval(
-      pollWhenVisible(() => loadInstances().catch(() => {})),
+      pollWhenVisible(() => {
+        if (pollInFlightRef.current) return;
+        pollInFlightRef.current = true;
+        loadInstances(controller.signal)
+          .catch(() => {})
+          .finally(() => {
+            pollInFlightRef.current = false;
+          });
+      }),
       5000,
     );
-    return () => clearInterval(t);
+    return () => {
+      controller.abort();
+      clearInterval(t);
+    };
   }, [paramsValid, anyPending, loadInstances]);
 
   const launchNew = useCallback(async () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy("launch");
     setError(null);
     try {
@@ -189,11 +218,14 @@ function ConnectInner() {
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
+      busyRef.current = false;
       setBusy(null);
     }
   }, [loadInstances]);
 
   const subscribe = useCallback(async (plan: "ws_cloud_pro" | "ws_cloud_power") => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(`sub:${plan}`);
     setError(null);
     try {
@@ -208,12 +240,15 @@ function ConnectInner() {
       window.location.href = body.data.url;
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+      busyRef.current = false;
       setBusy(null);
     }
   }, []);
 
   const connect = useCallback(
     async (instanceId: string) => {
+      if (busyRef.current) return;
+      busyRef.current = true;
       setBusy(`connect:${instanceId}`);
       setError(null);
       try {
@@ -234,6 +269,7 @@ function ConnectInner() {
         window.location.href = url.toString();
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e));
+        busyRef.current = false;
         setBusy(null);
       }
     },

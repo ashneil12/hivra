@@ -214,6 +214,8 @@ export default function AdvancedConsolePage({ params }: { params: Promise<{ id: 
   // A backdrop press closes the confirm modal only when it also started on the
   // backdrop, so a text selection dragged out of the card does not.
   const confirmBackdropPressRef = useRef(false);
+  const actionLoadingRef = useRef(false);
+  const autoUpdateLoadingRef = useRef(false);
   const tabStripRef = useRef<HTMLDivElement>(null);
 
   // Keep the selected tab visible in the horizontally scrolling strip.
@@ -255,7 +257,7 @@ export default function AdvancedConsolePage({ params }: { params: Promise<{ id: 
   }, []);
 
   const fetchConsoleSnapshot = useCallback(async () => {
-    const snapshotRes = await fetch(`/api/instances/${id}?no_sync=true`);
+    const snapshotRes = await fetch(`/api/instances/${encodeURIComponent(id)}?no_sync=true`, { cache: 'no-store' });
     // Non-JSON bodies (e.g. proxy/gateway error pages) reject res.json() —
     // Safari with a DOMException — so treat them as an unreadable snapshot.
     const snapshot = await snapshotRes.json().catch(() => null);
@@ -362,34 +364,23 @@ export default function AdvancedConsolePage({ params }: { params: Promise<{ id: 
   };
 
   const handleOpenAutoUpdate = useCallback(async () => {
+    if (autoUpdateLoadingRef.current) return;
+    autoUpdateLoadingRef.current = true;
     setAutoUpdateLoading(true);
-
-    try {
-      await fetchConsoleSnapshot();
-    } catch {
-      // If the snapshot cannot be read, fall back to the latest local/default view.
-    } finally {
-      setAutoUpdateLoading(false);
-      setAutoUpdateModalOpen(true);
-    }
+    try { await fetchConsoleSnapshot(); } catch { /* fallback to latest local view */ }
+    finally { autoUpdateLoadingRef.current = false; setAutoUpdateLoading(false); setAutoUpdateModalOpen(true); }
   }, [fetchConsoleSnapshot]);
 
   const handleSaveAutoUpdate = useCallback(
     async (nextAutoUpdate: AutoUpdateConfig) => {
-      const res = await fetch(`/api/instances/${id}`, {
+      const res = await fetch(`/api/instances/${encodeURIComponent(id)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ autoUpdate: nextAutoUpdate }),
       });
-      const data = await res.json();
-
-      if (!res.ok || !data.success) {
-        throw new Error(
-          normalizeSshWarmupMessage(
-            data.error,
-            'Unable to save auto-update settings.'
-          )
-        );
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        throw new Error(normalizeSshWarmupMessage(data?.error, 'Unable to save auto-update settings.'));
       }
 
       const nextConfig = data.data?.instance?.config
@@ -406,20 +397,19 @@ export default function AdvancedConsolePage({ params }: { params: Promise<{ id: 
   );
 
   const confirmAction = async () => {
-    if (!pendingAction) return;
+    if (!pendingAction || actionLoadingRef.current) return;
+    actionLoadingRef.current = true;
     const actionConfig = ACTION_CONFIG[pendingAction];
     setActionLoading(true);
     try {
-      const res = await fetch(`/api/instances/${id}`, {
+      const res = await fetch(`/api/instances/${encodeURIComponent(id)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: pendingAction })
       });
-      // Answered, so the agent's status may have changed: the sidebar, ⌘K and
-      // Home stop reusing the list of agents read before it.
       resourceInventory.invalidate('hermes');
-      const data = await res.json();
-      if (data.success) {
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.success) {
         setActionFeedback({
           tone: 'success',
           message: actionConfig.successMessage,
@@ -432,10 +422,7 @@ export default function AdvancedConsolePage({ params }: { params: Promise<{ id: 
       } else {
         setActionFeedback({
           tone: 'error',
-          message: `Action failed: ${normalizeSshWarmupMessage(
-            data.error,
-            "A server error occurred. Please try again."
-          )}`,
+          message: `Action failed: ${normalizeSshWarmupMessage(data?.error, "A server error occurred. Please try again.")}`,
         });
       }
     } catch {
@@ -446,9 +433,7 @@ export default function AdvancedConsolePage({ params }: { params: Promise<{ id: 
         tone: 'error',
         message: 'Network error executing command.',
       });
-    } finally {
-      setActionLoading(false);
-    }
+    } finally { actionLoadingRef.current = false; setActionLoading(false); }
   };
 
   const failureConsoleAction = failureAlert ? recoveryActionToConsoleAction(failureAlert.recoveryAction) : null;

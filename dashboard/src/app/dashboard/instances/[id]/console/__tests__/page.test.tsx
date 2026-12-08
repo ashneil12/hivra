@@ -443,7 +443,7 @@ describe("AdvancedConsolePage", () => {
       fireEvent.click(screen.getByRole("button", { name: /auto-update/i }));
     });
 
-    expect(global.fetch).toHaveBeenCalledWith("/api/instances/inst_123?no_sync=true");
+    expect(global.fetch).toHaveBeenCalledWith("/api/instances/inst_123?no_sync=true", { cache: "no-store" });
     expect(
       await screen.findByRole("heading", { name: /^daily auto-update$/i })
     ).toBeInTheDocument();
@@ -566,7 +566,7 @@ describe("AdvancedConsolePage", () => {
     });
 
     expect(screen.queryByText(/network error executing command\./i)).not.toBeInTheDocument();
-    expect(global.fetch).toHaveBeenCalledWith("/api/instances/inst_123?no_sync=true");
+    expect(global.fetch).toHaveBeenCalledWith("/api/instances/inst_123?no_sync=true", { cache: "no-store" });
   });
 
   it("normalizes raw SSH warmup errors in redeploy feedback", async () => {
@@ -627,7 +627,7 @@ describe("AdvancedConsolePage", () => {
     });
 
     expect(screen.queryByText(/network error executing command\./i)).not.toBeInTheDocument();
-    expect(global.fetch).toHaveBeenCalledWith("/api/instances/inst_123?no_sync=true");
+    expect(global.fetch).toHaveBeenCalledWith("/api/instances/inst_123?no_sync=true", { cache: "no-store" });
   });
 
   it("renders the default console when the initial snapshot fetch fails (Safari 'Load failed')", async () => {

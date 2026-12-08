@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { isSafeHttpNavigationUrl } from "@/lib/safe-http-url";
 import { UserButton } from "@clerk/nextjs";
 import {
@@ -106,24 +106,33 @@ export function BillingClient() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const busyRef = useRef(false);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (signal?: AbortSignal) => {
     try {
-      const res = await fetch("/api/workspace-cloud/status", { credentials: "include" });
+      const res = await fetch("/api/workspace-cloud/status", {
+        credentials: "include",
+        cache: "no-store",
+        signal,
+      });
       const body = await res.json().catch(() => ({}));
-      if (res.ok) setStatus(body?.data as LaneStatus);
+      if (!signal?.aborted && res.ok) setStatus(body?.data as LaneStatus);
     } catch {
       /* non-fatal */
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    void load();
+    const controller = new AbortController();
+    void load(controller.signal);
+    return () => controller.abort();
   }, [load]);
 
   const subscribe = useCallback(async () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy("subscribe");
     setError(null);
     try {
@@ -138,11 +147,14 @@ export function BillingClient() {
       window.location.href = body.data.url;
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+      busyRef.current = false;
       setBusy(null);
     }
   }, [status]);
 
   const manage = useCallback(async () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy("portal");
     setError(null);
     try {
@@ -156,13 +168,15 @@ export function BillingClient() {
       window.location.href = body.data.url;
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+      busyRef.current = false;
       setBusy(null);
     }
   }, []);
 
   const subscribed = status?.subscribed === true;
   const badge = statusBadge(status?.status ?? null);
-  const renew = status?.currentPeriodEnd ? new Date(status.currentPeriodEnd).toLocaleDateString() : null;
+  const renewDate = status?.currentPeriodEnd ? new Date(status.currentPeriodEnd) : null;
+  const renew = renewDate && !Number.isNaN(renewDate.getTime()) ? renewDate.toLocaleDateString() : null;
 
   return (
     <div className="wcb-shell">

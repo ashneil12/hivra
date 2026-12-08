@@ -823,6 +823,8 @@ export function useBillingController() {
   // ── Handlers ───────────────────────────────────────────────────────────────
 
   const handleSubscribe = async (planKey: string) => {
+    if (billingLocksRef.current.has("subscribe")) return;
+    billingLocksRef.current.add("subscribe");
     captureBillingEvent("upgrade_clicked", {
       surface: "billing",
       to_plan: planKey,
@@ -859,6 +861,7 @@ export function useBillingController() {
         alert(result.message);
       }
     } finally {
+      billingLocksRef.current.delete("subscribe");
       setSubscribing(null);
     }
   };
@@ -870,6 +873,8 @@ export function useBillingController() {
    * from up to 5 min down to seconds.
    */
   const handleCheckNow = useCallback(async () => {
+    if (billingLocksRef.current.has("check-now")) return;
+    billingLocksRef.current.add("check-now");
     setYearlyCheckingNow(true);
     try {
       const res = await fetch("/api/billing/yearly-token-quote/check-now", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
@@ -881,6 +886,7 @@ export function useBillingController() {
       setYearlyTokenError(err instanceof Error ? err.message : "Could not check payment right now.");
     } finally {
       await loadYearlyQuotes().catch(() => undefined);
+      billingLocksRef.current.delete("check-now");
       setYearlyCheckingNow(false);
     }
   }, [loadYearlyQuotes]);
@@ -900,6 +906,7 @@ export function useBillingController() {
   };
 
   const yearlyQuotePollInFlightRef = useRef(false);
+  const billingLocksRef = useRef<Set<string>>(new Set());
   // While a yearly $HermesOS quote is active, an expired quote may still
   // receive a late payment, OR an activated sub still has
   // sweep_status='pending', poll every 15 s so the dashboard banner animates
@@ -970,13 +977,14 @@ export function useBillingController() {
   };
 
   const handleChangePlan = async (newPlan: PlanKey) => {
+    if (billingLocksRef.current.has("change-plan")) return;
     setViolation(null);
     if (currentPlanKey === "free" || data?.plan?.canChangePlanInPlace === false) {
       setConfirmingPlan(null);
       await handleSubscribe(newPlan);
       return;
     }
-
+    billingLocksRef.current.add("change-plan");
     setChangingPlan(newPlan);
     // `currentPlanKey` is already narrowed to a paid tier here (the free /
     // canChangePlanInPlace===false case returned above), so this is a
@@ -997,9 +1005,9 @@ export function useBillingController() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ newPlan }),
       });
-      const result = await res.json();
+      const result = await res.json().catch(() => null);
 
-      if (result.success) {
+      if (res.ok && result?.success) {
         const planMessage = result.data?.message || "Plan changed successfully.";
         // The charge went through but the local record is still catching up.
         setSuccessMsg(result.data?.syncPending && result.data?.warning
@@ -1011,7 +1019,7 @@ export function useBillingController() {
         const returnAfterPlanChange = planReturnDestination(searchParams, newPlan);
         if (returnAfterPlanChange) router.push(returnAfterPlanChange);
       } else {
-        setViolation(result.error || "Failed to change plan.");
+        setViolation(result?.error || "Failed to change plan.");
       }
     } catch (err) {
       clientLog.error("Plan change request failed", err, {
@@ -1021,12 +1029,15 @@ export function useBillingController() {
       });
       setViolation("Failed to change plan. Please try again.");
     } finally {
+      billingLocksRef.current.delete("change-plan");
       setChangingPlan(null);
       setConfirmingPlan(null);
     }
   };
 
   const handleCreditTopUp = async (packageCredits: CreditTopUpPackageCredits) => {
+    if (billingLocksRef.current.has("credit-topup")) return;
+    billingLocksRef.current.add("credit-topup");
     setToppingUp(packageCredits);
     try {
       const result = await requestCreditTopUpCheckout(packageCredits);
@@ -1044,11 +1055,14 @@ export function useBillingController() {
         alert(result.message);
       }
     } finally {
+      billingLocksRef.current.delete("credit-topup");
       setToppingUp(null);
     }
   };
 
   const handleCryptoTopUp = async (packageCredits: CreditTopUpPackageCredits) => {
+    if (billingLocksRef.current.has("crypto-topup")) return;
+    billingLocksRef.current.add("crypto-topup");
     setCryptoToppingUp(packageCredits);
     setCryptoTopUpError(null);
     setCryptoTopUpIntent(null);
@@ -1072,11 +1086,14 @@ export function useBillingController() {
     } catch {
       setCryptoTopUpError("Could not create a crypto top-up.");
     } finally {
+      billingLocksRef.current.delete("crypto-topup");
       setCryptoToppingUp(null);
     }
   };
 
   const handleManagedVeniceHermesTopUp = async () => {
+    if (billingLocksRef.current.has("mv-deposit")) return;
+    billingLocksRef.current.add("mv-deposit");
     setManagedVeniceDepositLoading(true);
     setManagedVeniceDepositError(null);
     setManagedVeniceTokenQuote(null);
@@ -1105,11 +1122,14 @@ export function useBillingController() {
         "We couldn't start the $HermesOS top-up yet. Please try again in a moment, or use card credits for now."
       );
     } finally {
+      billingLocksRef.current.delete("mv-deposit");
       setManagedVeniceDepositLoading(false);
     }
   };
 
   const handleManagedVeniceCardTopUp = async () => {
+    if (billingLocksRef.current.has("mv-deposit")) return;
+    billingLocksRef.current.add("mv-deposit");
     setManagedVeniceDepositLoading(true);
     setManagedVeniceDepositError(null);
     try {
@@ -1137,6 +1157,7 @@ export function useBillingController() {
     } catch {
       setManagedVeniceDepositError("Could not start card checkout.");
     } finally {
+      billingLocksRef.current.delete("mv-deposit");
       setManagedVeniceDepositLoading(false);
     }
   };
@@ -1146,9 +1167,9 @@ export function useBillingController() {
     setTokenError(null);
     try {
       const res = await fetch("/api/billing/token-holding", { method: "POST" });
-      const result = await res.json();
+      const result = await res.json().catch(() => null);
 
-      if (result.success) {
+      if (res.ok && result?.success) {
         setTokenHolding((current) => ({
           token: result.data.token,
           wallet: result.data.refresh?.status === "no_verified_wallet"
@@ -1158,7 +1179,7 @@ export function useBillingController() {
           entitlement: result.data.entitlement,
         }));
       } else {
-        setTokenError(result.error || "Token status is unavailable right now.");
+        setTokenError(result?.error || "Token status is unavailable right now.");
       }
     } catch {
       setTokenError("Token status is unavailable right now.");
@@ -1251,43 +1272,53 @@ export function useBillingController() {
   };
 
   const handlePortal = async () => {
+    if (billingLocksRef.current.has("portal")) return;
+    billingLocksRef.current.add("portal");
     setPortalLoading(true);
     try {
       const res = await fetch("/api/billing/portal", { method: "POST" });
       const result = await res.json().catch(() => null);
       if (res.ok && result?.success && typeof result.data?.url === "string") {
-        redirectToCheckoutUrl(result.data.url);
+        const nav = redirectToCheckoutUrl(result.data.url);
+        if (!nav.ok) setCheckoutConfirmError(nav.message);
       } else {
         setCheckoutConfirmError(result?.error || "Could not open billing portal. Please try again.");
       }
     } catch {
       setCheckoutConfirmError("Could not open billing portal. Please try again.");
     } finally {
+      billingLocksRef.current.delete("portal");
       setPortalLoading(false);
     }
   };
 
   const handleEndTrial = async () => {
+    if (billingLocksRef.current.has("end-trial")) return;
+    billingLocksRef.current.add("end-trial");
     setEndingTrial(true);
     captureBillingEvent("upgrade_clicked", { surface: "billing", via: "end_trial", from_plan: "trial", to_plan: "operator" });
     try {
       const res = await fetch("/api/billing/end-trial", { method: "POST" });
-      const result = await res.json();
-      if (result.success) {
+      const result = await res.json().catch(() => null);
+      if (res.ok && result?.success) {
         setSuccessMsg("You're on full Pro now: 3 agents, 2 vCPU and 4 GB, and Keep awake.");
         await fetchUsage();
       } else {
-        setViolation(result.error || "Couldn't upgrade right now. Please try again.");
+        setViolation(result?.error || "Couldn't upgrade right now. Please try again.");
       }
     } catch (err) {
       clientLog.error("End trial request failed", err, { source: "billing-page" });
       setViolation("Couldn't upgrade right now. Please try again.");
     } finally {
+      billingLocksRef.current.delete("end-trial");
       setEndingTrial(false);
     }
   };
 
   const handleEnableBackup = async (instanceId: string) => {
+    const lockKey = `backup:${instanceId}`;
+    if (billingLocksRef.current.has(lockKey)) return;
+    billingLocksRef.current.add(lockKey);
     setEnablingBackup(instanceId);
     try {
       const res = await fetch("/api/billing/backup-addon", {
@@ -1295,17 +1326,17 @@ export function useBillingController() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ instanceId }),
       });
-      const result = await res.json();
-      if (result.success) {
-        // Keep the button busy until usage says backups are on.
+      const result = await res.json().catch(() => null);
+      if (res.ok && result?.success) {
         await fetchUsage();
         alert("Daily backups enabled successfully.");
       } else {
-        alert(result.error || "Failed to enable backups");
+        alert(result?.error || "Failed to enable backups");
       }
     } catch (err: unknown) {
       alert(err instanceof Error ? err.message : "Failed to enable backups");
     } finally {
+      billingLocksRef.current.delete(lockKey);
       setEnablingBackup(null);
     }
   };

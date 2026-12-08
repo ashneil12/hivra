@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useState } from "react";
+import { Suspense, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { CheckCircle2, Terminal, AlertCircle, ArrowLeft } from "lucide-react";
@@ -12,9 +12,12 @@ function CliAuthApproveContent() {
   const [submitting, setSubmitting] = useState(false);
   const [approvedLabel, setApprovedLabel] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const submittingRef = useRef(false);
 
   async function handleApprove(event: React.FormEvent) {
     event.preventDefault();
+    if (submittingRef.current || userCode.trim().length < 8) return;
+    submittingRef.current = true;
     setSubmitting(true);
     setError(null);
     try {
@@ -23,15 +26,16 @@ function CliAuthApproveContent() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ userCode }),
       });
-      const json = (await res.json()) as { ok?: boolean; label?: string; error?: string };
+      const json = (await res.json().catch(() => null)) as { ok?: boolean; label?: string; error?: string } | null;
       if (!res.ok) {
-        setError(json.error || "Could not approve this sign-in code.");
+        setError(json?.error || "Could not approve this sign-in code.");
         return;
       }
-      setApprovedLabel(json.label || "Coding Agent");
+      setApprovedLabel(json?.label || "Coding Agent");
     } catch {
       setError("Network error while approving sign-in. Try again.");
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   }

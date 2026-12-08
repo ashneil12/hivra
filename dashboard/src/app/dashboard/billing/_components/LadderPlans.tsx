@@ -4,7 +4,7 @@
 // ladder is on (GET /api/billing/plan-ladder). Every name, price and number
 // here comes from that answer, never from code.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, Loader2 } from "lucide-react";
 
 import type { PublicPlanLadder } from "@/lib/subscription/plan-ladder";
@@ -26,9 +26,9 @@ export interface PlanLadderAnswer {
   } | null;
 }
 
-async function fetchPlanLadder(): Promise<PlanLadderAnswer> {
+async function fetchPlanLadder(signal?: AbortSignal): Promise<PlanLadderAnswer> {
   try {
-    const res = await fetch("/api/billing/plan-ladder", { cache: "no-store" });
+    const res = await fetch("/api/billing/plan-ladder", { cache: "no-store", signal });
     const json = await res.json().catch(() => null);
     return res.ok && json?.success ? (json.data as PlanLadderAnswer) : { enabled: false };
   } catch {
@@ -38,17 +38,28 @@ async function fetchPlanLadder(): Promise<PlanLadderAnswer> {
 
 export function usePlanLadder() {
   const [answer, setAnswer] = useState<PlanLadderAnswer | null>(null);
+  const mountedRef = useRef(true);
+  const seqRef = useRef(0);
   useEffect(() => {
-    let live = true;
-    fetchPlanLadder().then((next) => {
-      if (live) setAnswer(next);
+    mountedRef.current = true;
+    const controller = new AbortController();
+    const seq = ++seqRef.current;
+    fetchPlanLadder(controller.signal).then((next) => {
+      if (mountedRef.current && !controller.signal.aborted && seqRef.current === seq) {
+        setAnswer(next);
+      }
     });
     return () => {
-      live = false;
+      mountedRef.current = false;
+      controller.abort();
     };
   }, []);
   const reload = useCallback(async () => {
-    setAnswer(await fetchPlanLadder());
+    const seq = ++seqRef.current;
+    const next = await fetchPlanLadder();
+    if (mountedRef.current && seqRef.current === seq) {
+      setAnswer(next);
+    }
   }, []);
   return { answer, reload };
 }
@@ -74,8 +85,16 @@ export function LadderPlans({
   const [changing, setChanging] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-  const [extras, setExtras] = useState<number>(answer.current?.alwaysOnExtra ?? 0);
+  const serverExtras = answer.current?.alwaysOnExtra ?? 0;
+  const [extrasDraft, setExtrasDraft] = useState<{ base: number; value: number }>({
+    base: serverExtras,
+    value: serverExtras,
+  });
+  const extras = extrasDraft.base === serverExtras ? extrasDraft.value : serverExtras;
+  const setExtras = (value: number) => setExtrasDraft({ base: serverExtras, value });
   const [savingExtras, setSavingExtras] = useState(false);
+  const changingRef = useRef(false);
+  const savingExtrasRef = useRef(false);
   if (!ladder) return null;
 
   const currentKey = answer.current?.plan ?? null;
@@ -83,6 +102,8 @@ export function LadderPlans({
   const cadence = hasYearly && !currentKey ? c.cadence : "monthly";
 
   const changePlan = async (planKey: string) => {
+    if (changingRef.current) return;
+    changingRef.current = true;
     setChanging(planKey);
     setMessage(null);
     try {
@@ -94,13 +115,18 @@ export function LadderPlans({
       const json = await res.json().catch(() => null);
       setMessage(json?.data?.message ?? json?.error ?? (res.ok ? "Plan changed." : "Could not change your plan."));
       await Promise.all([reload(), c.fetchUsage()]);
+    } catch {
+      setMessage("Network error while changing your plan. Please try again.");
     } finally {
+      changingRef.current = false;
       setChanging(null);
       setConfirming(null);
     }
   };
 
   const saveExtras = async () => {
+    if (savingExtrasRef.current) return;
+    savingExtrasRef.current = true;
     setSavingExtras(true);
     setMessage(null);
     try {
@@ -112,7 +138,10 @@ export function LadderPlans({
       const json = await res.json().catch(() => null);
       setMessage(res.ok ? "Saved. Your next invoice includes the change." : json?.error ?? "Could not save.");
       await reload();
+    } catch {
+      setMessage("Network error while saving add-ons. Please try again.");
     } finally {
+      savingExtrasRef.current = false;
       setSavingExtras(false);
     }
   };

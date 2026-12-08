@@ -10,6 +10,12 @@ function isRestoreConfirmation(input: string): boolean {
   return input.trim().toUpperCase() === 'RESTORE';
 }
 
+function formatBackupTime(created: string | undefined): string {
+  if (!created) return 'unknown time';
+  const parsed = new Date(created);
+  return Number.isNaN(parsed.getTime()) ? 'unknown time' : parsed.toLocaleString();
+}
+
 export default function BackupsTab({ instanceId }: { instanceId: string }) {
   const [backupsEnabled, setBackupsEnabled] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -22,6 +28,7 @@ export default function BackupsTab({ instanceId }: { instanceId: string }) {
   const [restoreInputText, setRestoreInputText] = useState('');
   const activeInstanceIdRef = useRef(instanceId);
   const backupsSeqRef = useRef(0);
+  const restoringRef = useRef(false);
 
   const loadBackups = async (signal?: AbortSignal) => {
     const seq = ++backupsSeqRef.current;
@@ -29,7 +36,7 @@ export default function BackupsTab({ instanceId }: { instanceId: string }) {
     setFetchingBackups(true);
     setBackupError('');
     try {
-      const res = await fetch(`/api/instances/${targetId}/backups`, signal ? { signal } : undefined);
+      const res = await fetch(`/api/instances/${encodeURIComponent(targetId)}/backups`, signal ? { signal } : undefined);
       if (signal?.aborted || activeInstanceIdRef.current !== targetId || backupsSeqRef.current !== seq) return 0;
       if (!res.ok) throw new Error('Failed to fetch restore points');
       const data = await res.json().catch(() => null);
@@ -63,7 +70,7 @@ export default function BackupsTab({ instanceId }: { instanceId: string }) {
     setLoading(true);
     (async () => {
       try {
-        const res = await fetch(`/api/instances/${instanceId}`, { signal: controller.signal });
+        const res = await fetch(`/api/instances/${encodeURIComponent(instanceId)}`, { signal: controller.signal });
         const json = await res.json().catch(() => null);
         if (cancelled) return;
         if (res.ok && json?.success && json.data) {
@@ -88,10 +95,11 @@ export default function BackupsTab({ instanceId }: { instanceId: string }) {
   }, [instanceId]);
 
   const restoreBackup = async (backupId: string) => {
-    if (restoring) return;
+    if (restoringRef.current) return;
+    restoringRef.current = true;
     setRestoring(true);
     try {
-      const res = await fetch(`/api/instances/${instanceId}/backups`, {
+      const res = await fetch(`/api/instances/${encodeURIComponent(instanceId)}/backups`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ backupId, confirm: isRestoreConfirmation(restoreInputText) ? 'RESTORE' : restoreInputText })
@@ -105,6 +113,7 @@ export default function BackupsTab({ instanceId }: { instanceId: string }) {
     } catch {
       alert("Network error during restoration request.");
     } finally {
+      restoringRef.current = false;
       setRestoring(false);
       setRestoreConfirmBackupId(null);
       setRestoreInputText('');
@@ -203,7 +212,7 @@ export default function BackupsTab({ instanceId }: { instanceId: string }) {
                  <div style={{ flex: '1 1 200px', minWidth: 0, overflowWrap: 'anywhere' }}>
                    <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11, fontWeight: 700 }}>{b.description || 'Data restore point'}</div>
                    <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>
-                     {b.created ? new Date(b.created).toLocaleString() : 'unknown time'} • chats + workspace files • restore point {b.id}
+                     {formatBackupTime(b.created)} • chats + workspace files • restore point {b.id}
                    </div>
                    {b.sha256 && (
                      <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4, fontFamily: 'var(--font-mono)' }}>

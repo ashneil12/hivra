@@ -25,26 +25,35 @@ export default function BillingActivityPage() {
   const sectionVariants = buildHermesFadeSlideVariants(Boolean(reduceMotion), { offset: 16 });
 
   useEffect(() => {
-    // Loading/error state is initialized via useState defaults so we don't
-    // call setState synchronously inside the effect body (forbidden by
-    // react-hooks/set-state-in-effect under React 19). All transitions
-    // happen inside async then/catch/finally callbacks instead.
-    fetch("/api/billing/activity")
-      .then((r) => r.json())
-      .then((d) => {
-        if (d.success) {
+    let cancelled = false;
+    const controller = new AbortController();
+    fetch("/api/billing/activity", { cache: "no-store", signal: controller.signal })
+      .then(async (r) => {
+        const d = await r.json().catch(() => null);
+        return { ok: r.ok !== false, d };
+      })
+      .then(({ ok, d }) => {
+        if (cancelled) return;
+        if (ok && d?.success) {
           setActivity(d.data);
         } else {
-          setError(d.error || "Billing activity is unavailable right now.");
+          setError(d?.error || "Billing activity is unavailable right now.");
         }
       })
       .catch((err) => {
+        if (cancelled || controller.signal.aborted) return;
         clientLog.error("Billing activity fetch failed", err, {
           source: "billing-activity-page",
         });
         setError("Billing activity is unavailable right now.");
       })
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
   }, []);
 
   return (

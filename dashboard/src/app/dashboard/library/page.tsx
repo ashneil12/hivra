@@ -43,8 +43,10 @@ export default function LibraryPage() {
   const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
   const [reloadKey, setReloadKey] = useState(0);
   const copyResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const previewAbortRef = useRef<AbortController | null>(null);
 
   const openTemplatePreview = (template: AgentTemplate) => {
+    previewAbortRef.current?.abort();
     const cached = fullTemplateCacheRef.current.get(template.id);
     if (cached) {
       setPreviewTemplate(cached);
@@ -55,9 +57,12 @@ export default function LibraryPage() {
       fullTemplateCacheRef.current.set(template.id, template);
       return;
     }
-    fetch(`/api/agency-templates?id=${encodeURIComponent(template.id)}`)
-      .then((res) => (res.ok ? res.json() : null))
+    const controller = new AbortController();
+    previewAbortRef.current = controller;
+    fetch(`/api/agency-templates?id=${encodeURIComponent(template.id)}`, { signal: controller.signal })
+      .then((res) => (res.ok ? res.json().catch(() => null) : null))
       .then((data) => {
+        if (controller.signal.aborted) return;
         if (data?.success && data.data) {
           fullTemplateCacheRef.current.set(template.id, data.data);
           setPreviewTemplate((curr) => (curr?.id === template.id ? data.data : curr));
@@ -68,11 +73,12 @@ export default function LibraryPage() {
 
   useEffect(() => {
     let alive = true;
-    fetch("/api/agency-templates?summary=true")
-      .then((res) => (res.ok ? res.json() : Promise.reject(new Error(String(res.status)))))
+    const controller = new AbortController();
+    fetch("/api/agency-templates?summary=true", { cache: "no-store", signal: controller.signal })
+      .then((res) => (res.ok ? res.json().catch(() => null) : Promise.reject(new Error(String(res.status)))))
       .then((data) => {
         if (!alive) return;
-        if (data.success) {
+        if (data?.success) {
           setAgencyTemplates(data.data);
           setLoadState("ready");
         } else {
@@ -80,7 +86,8 @@ export default function LibraryPage() {
         }
       })
       .catch((err) => {
-        if (alive) setLoadState("error");
+        if (!alive || controller.signal.aborted) return;
+        setLoadState("error");
         clientLog.error("Failed to load agent templates", err, {
           source: "prompt-library",
           route: "/api/agency-templates",
@@ -89,6 +96,8 @@ export default function LibraryPage() {
 
     return () => {
       alive = false;
+      controller.abort();
+      previewAbortRef.current?.abort();
       if (copyResetTimerRef.current) {
         clearTimeout(copyResetTimerRef.current);
       }

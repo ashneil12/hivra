@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useState } from "react";
+import { Suspense, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { ShieldCheck, AlertCircle } from "lucide-react";
 import { useOncePerKey } from "@/hooks/primitives";
@@ -10,6 +10,17 @@ const TIERS = [
   { id: "hub:write", label: "Launch & manage computers", desc: "Launch, start, stop, resize computers, manage jobs, and use fleet models." },
   { id: "hub:exec", label: "Run commands & manage secrets", desc: "Execute shell commands on hosts/computers and manage encrypted Fleet Secrets (includes write)." },
 ] as const;
+
+const BLOCKED_REDIRECT_SCHEMES = new Set(["javascript:", "data:", "vbscript:", "file:", "blob:"]);
+
+function isSafeOAuthRedirect(rawUri: string): boolean {
+  try {
+    const parsed = new URL(rawUri);
+    return !BLOCKED_REDIRECT_SCHEMES.has(parsed.protocol.toLowerCase());
+  } catch {
+    return false;
+  }
+}
 
 function displayOrigin(rawUri: string): string {
   try {
@@ -33,9 +44,16 @@ function OAuthAuthorizeInner() {
   const [selected, setSelected] = useState<string[]>(["hub:read"]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const validateSeqRef = useRef(0);
 
   const requestKey = `${clientId}|${redirectUri}|${codeChallenge}|${scopeParam}`;
   useOncePerKey(requestKey, () => {
+    const seq = ++validateSeqRef.current;
+    const controller = new AbortController();
+    setClientName(null);
+    setVerifiedRedirect(null);
+    setError(null);
     const qs = new URLSearchParams({
       client_id: clientId,
       redirect_uri: redirectUri,
@@ -43,26 +61,34 @@ function OAuthAuthorizeInner() {
       code_challenge_method: codeChallengeMethod,
       scope: scopeParam,
     });
-    fetch(`/api/oauth/authorize?${qs.toString()}`, { cache: "no-store" })
+    fetch(`/api/oauth/authorize?${qs.toString()}`, { cache: "no-store", signal: controller.signal })
       .then(async (res) => {
-        const json = (await res.json()) as {
+        if (validateSeqRef.current !== seq) return;
+        const json = (await res.json().catch(() => null)) as {
           client?: { clientName: string };
           redirectUri?: string;
           requestedScopes?: string[];
           error?: string;
-        };
-        if (!res.ok) {
-          setError(json.error || "Invalid OAuth authorization request.");
+        } | null;
+        if (validateSeqRef.current !== seq) return;
+        if (!res.ok || !json) {
+          setError(json?.error || "Invalid OAuth authorization request.");
           return;
         }
         setClientName(json.client?.clientName ?? "MCP Client");
         setVerifiedRedirect(json.redirectUri ?? redirectUri);
         if (Array.isArray(json.requestedScopes)) setSelected(json.requestedScopes);
       })
-      .catch(() => setError("Could not validate OAuth authorization request."));
+      .catch(() => {
+        if (controller.signal.aborted || validateSeqRef.current !== seq) return;
+        setError("Could not validate OAuth authorization request.");
+      });
+    return () => controller.abort();
   });
 
   async function approve() {
+    if (busyRef.current || !clientName) return;
+    busyRef.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -71,15 +97,20 @@ function OAuthAuthorizeInner() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ clientId, redirectUri, codeChallenge, scopes: selected, state }),
       });
-      const json = (await res.json()) as { redirectTo?: string; error?: string };
-      if (!res.ok || !json.redirectTo) {
-        setError(json.error || "Authorization failed.");
+      const json = (await res.json().catch(() => null)) as { redirectTo?: string; error?: string } | null;
+      if (!res.ok || !json?.redirectTo) {
+        setError(json?.error || "Authorization failed.");
+        return;
+      }
+      if (!isSafeOAuthRedirect(json.redirectTo)) {
+        setError("Authorization redirect URI uses an unsupported scheme.");
         return;
       }
       window.location.assign(json.redirectTo);
     } catch {
       setError("Network error while authorizing client.");
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   }

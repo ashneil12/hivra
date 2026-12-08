@@ -233,7 +233,7 @@ export function ConfigurationCustomServicesPanel({
     };
   }, []);
 
-  const mutating = submitting || busyId !== null;
+  const mutatingRef = useRef(false); const mutating = submitting || busyId !== null;
 
   const applyPreset = useCallback(
     (presetId: CustomServicePreset['id'], slugOverride?: string, portOverride?: string) => {
@@ -348,8 +348,8 @@ export function ConfigurationCustomServicesPanel({
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
-    if (mutating) return;
-    setSubmitting(true);
+    if (mutatingRef.current || mutating) return;
+    mutatingRef.current = true; setSubmitting(true);
     setFeedback(null);
     const presetObj = CUSTOM_SERVICE_PRESETS.find((p) => p.id === selectedPreset);
     const chosenStarter: CustomServiceStarter | undefined =
@@ -402,9 +402,7 @@ export function ConfigurationCustomServicesPanel({
       setShowAddForm(false);
     } catch {
       setFeedback({ tone: 'error', message: 'Network error while adding custom service.' });
-    } finally {
-      setSubmitting(false);
-    }
+    } finally { mutatingRef.current = false; setSubmitting(false); }
   }
 
   function startEdit(svc: CustomServiceView) {
@@ -420,8 +418,8 @@ export function ConfigurationCustomServicesPanel({
 
   async function handleSaveEdit(e: React.FormEvent, svc: CustomServiceView) {
     e.preventDefault();
-    if (mutating) return;
-    setBusyId(svc.id);
+    if (mutatingRef.current || mutating) return;
+    mutatingRef.current = true; setBusyId(svc.id);
     setFeedback(null);
     try {
       const res = await fetch(
@@ -454,14 +452,12 @@ export function ConfigurationCustomServicesPanel({
       });
     } catch {
       setFeedback({ tone: 'error', message: 'Network error while saving changes.' });
-    } finally {
-      setBusyId(null);
-    }
+    } finally { mutatingRef.current = false; setBusyId(null); }
   }
 
   async function handleRestart(svc: CustomServiceView) {
-    if (mutating) return;
-    setBusyId(svc.id);
+    if (mutatingRef.current || mutating) return;
+    mutatingRef.current = true; setBusyId(svc.id);
     setConfirmAction(null);
     setFeedback(null);
     try {
@@ -486,14 +482,12 @@ export function ConfigurationCustomServicesPanel({
       });
     } catch {
       setFeedback({ tone: 'error', message: 'Network error while restarting service.' });
-    } finally {
-      setBusyId(null);
-    }
+    } finally { mutatingRef.current = false; setBusyId(null); }
   }
 
   async function handleToggle(svc: CustomServiceView) {
-    if (mutating) return;
-    setBusyId(svc.id);
+    if (mutatingRef.current || mutating) return;
+    mutatingRef.current = true; setBusyId(svc.id);
     setConfirmAction(null);
     setFeedback(null);
     try {
@@ -522,14 +516,12 @@ export function ConfigurationCustomServicesPanel({
       });
     } catch {
       setFeedback({ tone: 'error', message: 'Network error while updating service.' });
-    } finally {
-      setBusyId(null);
-    }
+    } finally { mutatingRef.current = false; setBusyId(null); }
   }
 
   async function handleRotateToken(svc: CustomServiceView) {
-    if (mutating) return;
-    setBusyId(svc.id);
+    if (mutatingRef.current || mutating) return;
+    mutatingRef.current = true; setBusyId(svc.id);
     setConfirmAction(null);
     setFeedback(null);
     try {
@@ -561,14 +553,12 @@ export function ConfigurationCustomServicesPanel({
       });
     } catch {
       setFeedback({ tone: 'error', message: 'Network error while rotating token.' });
-    } finally {
-      setBusyId(null);
-    }
+    } finally { mutatingRef.current = false; setBusyId(null); }
   }
 
   async function handleDelete(svc: CustomServiceView) {
-    if (mutating) return;
-    setBusyId(svc.id);
+    if (mutatingRef.current || mutating) return;
+    mutatingRef.current = true; setBusyId(svc.id);
     setConfirmAction(null);
     setFeedback(null);
     try {
@@ -596,9 +586,7 @@ export function ConfigurationCustomServicesPanel({
       });
     } catch {
       setFeedback({ tone: 'error', message: 'Network error while removing service.' });
-    } finally {
-      setBusyId(null);
-    }
+    } finally { mutatingRef.current = false; setBusyId(null); }
   }
 
   const activePresetObj = CUSTOM_SERVICE_PRESETS.find((p) => p.id === selectedPreset);
