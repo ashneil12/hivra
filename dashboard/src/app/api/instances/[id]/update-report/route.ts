@@ -132,7 +132,7 @@ const HEALTH_BY_KIND: Record<ReleaseReportKind, string> = {
  * effort: a failure here never fails the status callback itself.
  */
 async function recordReleaseReport(
-  instance: { id: string; user_id: string },
+  instance: { id: string; user_id: string; status?: string | null; lifecycle_state?: string | null },
   report: NormalizedUpdateReport,
   release: ReleaseReport
 ): Promise<void> {
@@ -187,11 +187,12 @@ async function recordReleaseReport(
   const { data: releaseWrittenRows, error } = await releaseWrite.select("id");
   // Mark stale_attempt only when an explicit attemptStamp CAS failed (avoids false positives
   // on legacy reports where last_lifecycle_transition_at is NULL in Postgres).
+  const isRedeploying = instance.status === "redeploying" || instance.lifecycle_state === "redeploying";
   const staleAttempt =
-    !error &&
-    Boolean(report.attemptStamp) &&
-    Array.isArray(releaseWrittenRows) &&
-    releaseWrittenRows.length === 0;
+    !error && (
+      (!report.attemptStamp && !isRedeploying) ||
+      (Boolean(report.attemptStamp) && Array.isArray(releaseWrittenRows) && releaseWrittenRows.length === 0)
+    );
   if (error) {
     log.error("release report write failed", new Error("release_report_write_failed"), {
       source: "instance-update-status",
@@ -275,7 +276,12 @@ async function recordUpdateReport(params: {
   if (!instance) return refuseUpdateReport("unknown_or_deleted_instance");
   if (!instance.api_server_key_encrypted) return refuseUpdateReport("instance_has_no_key");
 
-  const expectedToken = decryptApiKey(instance.api_server_key_encrypted);
+  let expectedToken: string;
+  try {
+    expectedToken = decryptApiKey(instance.api_server_key_encrypted);
+  } catch {
+    return refuseUpdateReport("instance_key_decrypt_failed");
+  }
   if (!verifyBearerHeader(params.authHeader ?? null, expectedToken)) {
     return refuseUpdateReport("bearer_mismatch");
   }
@@ -644,12 +650,21 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const clientIp = getIP(req);
+    const preRateLimit = enforceUpdateReportIpRateLimit(clientIp);
+    if (preRateLimit) return preRateLimit;
     const { id } = await params;
-    const body = await req.json();
+    let body: Record<string, unknown>;
+    try {
+      const parsed = await req.json();
+      body = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+    } catch {
+      return apiError("Invalid JSON body", 400);
+    }
 
     return await recordUpdateReport({
       id,
-      clientIp: getIP(req),
+      clientIp,
       authHeader: req.headers.get("authorization"),
       report: {
         status: body?.status,

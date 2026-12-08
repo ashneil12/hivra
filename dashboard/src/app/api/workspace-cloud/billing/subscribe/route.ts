@@ -49,7 +49,24 @@ export async function POST(request: NextRequest) {
     if (!userId) return apiError("Unauthorized", 401, undefined, undefined, { route: ROUTE });
     if (!supabaseAdmin) return apiError("Database not configured", 500, undefined, undefined, { route: ROUTE });
 
-    const parsed = SubscribeSchema.safeParse(await request.json().catch(() => ({})));
+    let bodyObj: unknown = {};
+    if (typeof (request as { text?: unknown }).text === "function") {
+      const rawBody = await request.text();
+      if (rawBody.trim().length > 0) {
+        try {
+          bodyObj = JSON.parse(rawBody);
+        } catch {
+          return apiError("Invalid JSON body", 400, undefined, undefined, { route: ROUTE });
+        }
+      }
+    } else if (typeof (request as { json?: unknown }).json === "function") {
+      try {
+        bodyObj = (await request.json()) ?? {};
+      } catch {
+        return apiError("Invalid JSON body", 400, undefined, undefined, { route: ROUTE });
+      }
+    }
+    const parsed = SubscribeSchema.safeParse(bodyObj);
     if (!parsed.success) return apiError(parsed.error.issues[0].message, 400, undefined, undefined, { route: ROUTE });
 
     const { plan, cadence } = parsed.data;
@@ -100,11 +117,14 @@ export async function POST(request: NextRequest) {
     }
 
     // Already subscribed?
-    const { data: existing } = await supabaseAdmin
+    const { data: existing, error: existingErr } = await supabaseAdmin
       .from("workspace_cloud_subscriptions")
       .select("stripe_customer_id, status")
       .eq("user_id", userId)
       .maybeSingle<{ stripe_customer_id: string | null; status: string }>();
+    if (existingErr) {
+      return apiError("Could not verify existing subscription status", 503, undefined, undefined, { route: ROUTE });
+    }
 
     if (existing && ["active", "past_due", "trialing"].includes(existing.status)) {
       return apiError("You already have an active Workspace Cloud subscription.", 400, undefined, undefined, { route: ROUTE });
@@ -120,8 +140,9 @@ export async function POST(request: NextRequest) {
     // email, else create. One Stripe customer per user is fine across products.
     let customerId = existing?.stripe_customer_id ?? null;
     if (!customerId && email) {
-      const found = await stripe.customers.list({ email, limit: 1 });
-      customerId = found.data[0]?.id ?? null;
+      const found = await stripe.customers.list({ email, limit: 10 });
+      const owned = found.data.find((c) => !c.deleted && c.metadata?.clerk_user_id === userId);
+      customerId = owned?.id ?? null;
     }
     if (!customerId) {
       const created = await stripe.customers.create({

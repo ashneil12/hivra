@@ -193,14 +193,14 @@ export async function PUT(
       throw new Error("Database not configured");
     }
 
-    const { data: instance, error } = await supabaseAdmin
+    const q = supabaseAdmin
       .from("hermes_instances")
       .select("*")
       .eq("id", id)
-      .eq("user_id", userId)
-      .single();
+      .eq("user_id", userId);
+    const { data: instance, error } = await (typeof (q as { neq?: unknown }).neq === "function" ? q.neq("status", "deleted") : q).single();
 
-    if (error || !instance) {
+    if (error || !instance || instance.status === "deleted" || (instance as { deleted_at?: string | null }).deleted_at) {
       return apiError("Instance not found", 404);
     }
 

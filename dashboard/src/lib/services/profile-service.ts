@@ -285,25 +285,16 @@ CONTAINEREOF
     instance?: { config: Record<string, unknown> | null };
   }> {
     sanitizeDockerName(instanceId);
-    const { data: instance, error } = await supabaseAdmin!
-      .from("hermes_instances")
-      .select("id, host_id, config, ipv4_address, proxmox_vmid, proxmox_node, gateway_url")
-      .eq("id", instanceId)
-      .eq("user_id", userId)
-      .maybeSingle<{
-        id: string;
-        host_id: string | null;
-        config: Record<string, unknown> | null;
-        ipv4_address: string | null;
-        proxmox_vmid?: number | null;
-        proxmox_node?: string | null;
-        gateway_url?: string | null;
-      }>();
+    const q = supabaseAdmin!.from("hermes_instances").select("id, status, deleted_at, host_id, config, ipv4_address, proxmox_vmid, proxmox_node, gateway_url").eq("id", instanceId).eq("user_id", userId);
+    const { data: instance, error } = await (typeof (q as { neq?: unknown }).neq === "function" ? q.neq("status", "deleted") : q).maybeSingle<{
+      id: string; status?: string | null; deleted_at?: string | null; host_id: string | null; config: Record<string, unknown> | null;
+      ipv4_address: string | null; proxmox_vmid?: number | null; proxmox_node?: string | null; gateway_url?: string | null;
+    }>();
 
     if (error) {
       throw new Error("Instance lookup failed");
     }
-    if (!instance) {
+    if (!instance || instance.status === "deleted" || instance.deleted_at) {
       throw new InstanceAccessError();
     }
     const guestTarget = getHermesGuestSshTarget(instance);

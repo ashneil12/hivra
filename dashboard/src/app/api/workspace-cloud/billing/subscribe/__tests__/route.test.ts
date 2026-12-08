@@ -24,7 +24,10 @@ jest.mock("@/lib/supabase", () => {
 });
 jest.mock("@/lib/stripe", () => ({
   getStripe: () => ({
-    customers: { list: jest.fn().mockResolvedValue({ data: [{ id: "cus_ws" }] }), create: jest.fn() },
+    customers: {
+      list: jest.fn().mockResolvedValue({ data: [{ id: "cus_ws", metadata: { clerk_user_id: "user_ws" } }] }),
+      create: jest.fn().mockResolvedValue({ id: "cus_new_ws" }),
+    },
     checkout: { sessions: { create: (...args: unknown[]) => mockSessionsCreate(...args) } },
   }),
 }));

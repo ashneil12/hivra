@@ -72,8 +72,10 @@ export async function GET(
         const probeUrl = `${detectedPublicBase.replace(/^http:\/\//, "https://")}/vnc/core/rfb.js`;
         const probe = await fetch(probeUrl, {
           method: "HEAD",
+          redirect: "manual",
           signal: AbortSignal.timeout(2000),
         });
+        await probe.body?.cancel().catch(() => {});
         sidecarAutoDetected = probe.ok || probe.status === 304;
       } catch {
         sidecarAutoDetected = false;
@@ -111,7 +113,10 @@ export async function GET(
       const viewerUrl =
         `${gatewayBase}/vnc/vnc.html#path=vnc/websockify&autoconnect=true` +
         `&resize=scale&reconnect=true&password=${encodeURIComponent(vncPassword)}`;
-      return NextResponse.redirect(viewerUrl, 302);
+      const redirectRes = NextResponse.redirect(viewerUrl, 302);
+      redirectRes.headers.set("Cache-Control", "no-store, private");
+      redirectRes.headers.set("Pragma", "no-cache");
+      return redirectRes;
     }
 
     // No interactive browser for this instance (sidecar disabled, or not a

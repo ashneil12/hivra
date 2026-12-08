@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import { apiSuccess, apiError } from '@/lib/api-response';
 import { log } from '@/lib/logger';
 import { sshExec } from '@/lib/hetzner/ssh';
-import { isSshWarmupError } from '@/lib/ssh-warmup';
+import { isSshWarmupError } from '@/lib/ssh-warmup'; import { redactSensitiveCommandOutput } from '@/lib/command-output-redaction';
 import { telegramGetMe } from '@/lib/channels/telegram-api';
 import { isWebfreeBackend } from '@/lib/types/instance';
 import { runtimeComposeServiceExpr } from '@/lib/services/agent-container';
@@ -27,11 +27,7 @@ import {
 } from '@/lib/integrations/config';
 import { GATEWAY_SUBPROFILE_SUPERVISOR_SH_B64 } from '@/lib/services/gateway-supervisor';
 
-// The SSH apply path is bounded at INTEGRATIONS_SSH_TIMEOUT_MS (45s) and retried
-// up to INTEGRATIONS_APPLY_MAX_ATTEMPTS times on transient failures — a worst
-// case of ~140s. Declare the function duration explicitly (matching the other
-// long-running instance routes) so this can never be silently killed under a
-// lower default cap. Sibling routes: instances/route.ts, send-stream/route.ts.
+// Bounded at 3x45s SSH retries (~140s worst case); declare duration explicitly.
 export const maxDuration = 300;
 
 const SAFE_PROFILE_NAME = /^[a-zA-Z0-9_-]+$/;
@@ -234,7 +230,7 @@ docker exec agent-${instanceId} /opt/hermes/.venv/bin/hermes pairing approve tel
 
   if (!result.ok) {
     const sshError = result.stderr || result.error || 'Failed to run pairing approval on remote node';
-    log.error('telegram pairing approve SSH exec failed', new Error(sshError), {
+    log.error('telegram pairing approve SSH exec failed', new Error(redactSensitiveCommandOutput(sshError, 600)), {
       source: 'integrations',
       route: '/api/instances/[id]/integrations',
       method: 'POST',
@@ -517,7 +513,8 @@ export async function POST(
       resolveIntegrationRuntimeProfile(platform, profile)
     );
 
-    const { instance, apiServerKey } = await getSecureUserInstance({ id: instanceId, userId: access.userId, requireRunning: true });
+    const { instance, apiServerKey, error: secErr } = await getSecureUserInstance({ id: instanceId, userId: access.userId, requireRunning: true });
+    if (!instance) return apiError(secErr || 'Instance not found', secErr?.includes('not currently running') ? 409 : 404);
 
     // Telegram pairing-approve: run `hermes pairing approve telegram <code>`
     // inside the runtime container so the gateway's PairingStore (loaded once
@@ -829,7 +826,7 @@ export async function POST(
          });
 
          if (sidecarRes.ok) {
-           log.info('integrations sidecar handled config', {
+           await sidecarRes.body?.cancel().catch(() => {}); log.info('integrations sidecar handled config', {
              source: 'integrations',
              route: '/api/instances/[id]/integrations',
              method: 'POST',
@@ -868,7 +865,7 @@ export async function POST(
              sidecarStatus: sidecarRes.status,
            });
          } else {
-           log.info('integrations sidecar unavailable, falling back to SSH', {
+           await sidecarRes.body?.cancel().catch(() => {}); log.info('integrations sidecar unavailable, falling back to SSH', {
              source: 'integrations',
              route: '/api/instances/[id]/integrations',
              method: 'POST',
@@ -1004,7 +1001,7 @@ nohup sh -c "sleep 2 && docker restart agent-${instanceId}" >/dev/null 2>&1 &
 
     if (!result.ok) {
       const sshError = result.stderr || result.error || 'Failed to update settings on remote node';
-      log.error('integrations SSH exec failed', new Error(sshError), {
+      log.error('integrations SSH exec failed', new Error(redactSensitiveCommandOutput(sshError, 600)), {
         source: 'integrations',
         route: '/api/instances/[id]/integrations',
         method: 'POST',

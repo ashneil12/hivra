@@ -12,6 +12,7 @@ import {
 } from "@/lib/agent-network/brain-token";
 import { AgentNetworkError } from "@/lib/agent-network/store";
 import { ACCESS_TOKEN_TTL_SECONDS } from "@/lib/agent-network/types";
+import { enforceRateLimit, getIP } from "@/lib/rate-limit";
 import { supabaseAdmin } from "@/lib/supabase";
 
 const UUID_PATTERN = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
@@ -23,6 +24,8 @@ function jsonNoStore(body: unknown, status: number): NextResponse {
 }
 
 export async function POST(req: NextRequest) {
+  const rl = enforceRateLimit(`brain_token_${getIP(req)}`, { limit: 60, windowMs: 60_000 });
+  if (!rl.success) return jsonNoStore({ error: "Too Many Requests" }, 429);
   if (!supabaseAdmin) {
     return jsonNoStore({ error: "Database not configured" }, 503);
   }

@@ -21,6 +21,7 @@ import { auth } from "@clerk/nextjs/server";
 import { trimTrailingSlashes } from "@/lib/string-utils";
 
 import { apiError, apiSuccess } from "@/lib/api-response";
+import { enforceRateLimit } from "@/lib/rate-limit";
 import { deriveWebUIBaseUrl } from "@/lib/instance-backend";
 import { getSecureUserInstance } from "@/lib/services/instance-security";
 import { isWebfreeBackend } from "@/lib/types/instance";
@@ -39,6 +40,10 @@ export async function GET(
   const { userId } = await auth();
   if (!userId) {
     return apiError("Unauthorized", 401);
+  }
+  const rl = enforceRateLimit(`desktop_conn_${userId}`, { limit: 30, windowMs: 60_000 });
+  if (!rl.success) {
+    return apiError("Too Many Requests", 429);
   }
 
   const { id } = await params;
@@ -89,9 +94,11 @@ export async function GET(
   let ready = false;
   try {
     const probe = await fetch(`${gatewayUrl}/api/status`, {
+      redirect: "manual",
       signal: AbortSignal.timeout(4000),
       cache: "no-store",
     });
+    await probe.body?.cancel().catch(() => {});
     ready = probe.ok; // 200 = public discovery path live → app can connect
   } catch {
     ready = false; // unreachable / timeout → not ready

@@ -206,14 +206,14 @@ async function resolveAuthorizedInstanceIpv4(instanceId: string, clerkId: string
     return { error: NextResponse.json({ error: "DB not initialized" }, { status: 500 }) };
   }
 
-  const { data: instance, error } = await supabaseAdmin
+  const q = supabaseAdmin
     .from("hermes_instances")
     .select("*")
     .eq("id", instanceId)
-    .eq("user_id", clerkId)
-    .single();
+    .eq("user_id", clerkId);
+  const { data: instance, error } = await (typeof (q as { neq?: unknown }).neq === "function" ? q.neq("status", "deleted") : q).single();
 
-  if (error || !instance) {
+  if (error || !instance || instance.status === "deleted" || (instance as { deleted_at?: string | null }).deleted_at) {
     return {
       error: NextResponse.json({ error: "Instance not found or access denied" }, { status: 404 }),
     };
@@ -287,6 +287,7 @@ export async function GET(
         ),
         "Cache-Control": "private, max-age=60",
         "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'; sandbox",
       },
     });
   } catch (err) {

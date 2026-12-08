@@ -230,7 +230,7 @@ async function countExistingJobs(secureInstance: SecureInstanceOk): Promise<numb
       return null;
     }
     const payload = await readCronPayload(response);
-    if (!Array.isArray(payload)) return 0;
+    if (!Array.isArray(payload)) return null;
     // Exclude the platform-seeded "Daily brief" job — it's a system job, not one
     // of the user's own standing tasks, so it must not eat a Free user's slot.
     // Stricter (name + schedule) match so a user can't free-ride by naming a task
