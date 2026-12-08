@@ -10,7 +10,7 @@ describe("Wave 7A API & MCP security regressions", () => {
     const baseConfig: OrgBrainConfig = {
       orgId: "00000000-0000-4000-8000-000000000001",
       backend: "gbrain",
-      migrationState: "cutover",
+      migrationState: "idle",
       sharedMemoryOptedInAt: "2026-01-01T00:00:00Z",
       sharedMemoryConsentVersion: "v1",
       sharedMemoryOptedOutAt: null,
@@ -68,7 +68,7 @@ describe("Wave 7A API & MCP security regressions", () => {
         method: "tools/list",
       }));
       const res = await handleHubMcpPayload(oversized, {
-        scopes: ["hosts:read"],
+        user: { userId: "user_1", tokenId: "tok_1", scopes: ["hosts:read"], label: "test" },
         executeTool: async () => ({}),
       });
       expect(res).toMatchObject({
