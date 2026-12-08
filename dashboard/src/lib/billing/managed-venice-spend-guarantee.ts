@@ -125,7 +125,23 @@ export async function runSpendGuarantee(deps: {
     const { data, error } = await db.from("managed_venice_proxy_keys").select("id, metadata").in("id", ids.slice(i, i + 200));
     if (error) return { ...summary, errors: 1, reason: "keys_query_failed" };
     for (const row of (data ?? []) as Array<{ id: string; metadata: unknown }>) {
-      const cap = effectiveDailyCapMicroUsd(readAgentSpendCap(row.metadata), capConfig);
+      const meta = row.metadata && typeof row.metadata === "object" ? (row.metadata as Record<string, unknown>) : {};
+      const rawCap = meta.spendCap && typeof meta.spendCap === "object" ? (meta.spendCap as Record<string, unknown>) : {};
+      let cap = effectiveDailyCapMicroUsd(readAgentSpendCap(row.metadata), capConfig);
+      const highWaterMap = rawCap.highWaterByDay && typeof rawCap.highWaterByDay === "object" ? (rawCap.highWaterByDay as Record<string, unknown>) : null;
+      const dayHigh = highWaterMap ? highWaterMap[day] : undefined;
+      if (dayHigh === -1) {
+        cap = capConfig.defaultDailyMicroUsd;
+      } else if (typeof dayHigh === "number" && Number.isFinite(dayHigh) && dayHigh > 0) {
+        cap = cap === null ? dayHigh : Math.max(cap, dayHigh);
+      } else if (typeof rawCap.updatedAt === "string" && rawCap.updatedAt >= end) {
+        // Cap was edited after the UTC day ended: evaluate against the prior cap, not a retroactively lowered one.
+        const prevDaily = typeof rawCap.previousDailyMicroUsd === "number" && Number.isInteger(rawCap.previousDailyMicroUsd) && rawCap.previousDailyMicroUsd > 0
+          ? rawCap.previousDailyMicroUsd
+          : null;
+        const priorEffective = prevDaily ?? capConfig.defaultDailyMicroUsd;
+        cap = priorEffective === null ? null : (cap === null ? priorEffective : Math.max(cap, priorEffective));
+      }
       if (cap !== null) caps.set(row.id, cap);
     }
   }

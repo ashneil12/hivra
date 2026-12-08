@@ -53,16 +53,18 @@ export async function resolveGhcrTag(
     { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) }
   );
   if (!tokenRes.ok) {
+    await tokenRes.body?.cancel().catch(() => {});
     throw new ReleaseRegistryError(`GHCR token request failed (${tokenRes.status}).`);
   }
   const token = ((await tokenRes.json()) as { token?: string }).token;
   if (!token) throw new ReleaseRegistryError("GHCR returned no pull token.");
 
   const manifestRes = await fetchImpl(`https://${GHCR_HOST}/v2/${path}/manifests/${tag}`, {
-    method: "GET",
+    method: "HEAD",
     headers: { Authorization: `Bearer ${token}`, Accept: MANIFEST_ACCEPT },
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
+  await manifestRes.body?.cancel().catch(() => {});
   if (manifestRes.status === 404) {
     throw new ReleaseRegistryError(`Tag ${tag} was not found in ${imageRepo}.`);
   }

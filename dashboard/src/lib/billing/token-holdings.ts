@@ -615,7 +615,7 @@ export async function getLatestTokenHoldingSnapshot(
 ): Promise<HermesTokenHoldingSnapshot | null> {
   const admin = requireDb(db);
   const { data, error } = await table(admin, "token_holding_snapshots")
-    .select("*")
+    .select("id, user_id, wallet_id, wallet_address, normalized_wallet_address, chain_id, token_address, token_symbol, token_decimals, balance_raw::text, balance_display, qualifies_base_tier, block_number, source, checked_at")
     .eq("user_id", userId)
     .eq("chain_id", BASE_CHAIN_ID)
     .eq("token_address", tokenAddress)
@@ -638,7 +638,7 @@ export async function getLatestHermesTokenHoldingSnapshotForWallet(params: {
   const admin = requireDb(params.db ?? supabaseAdmin);
   const normalizedWalletAddress = normalizeEvmAddress(params.walletAddress);
   const { data, error } = await table(admin, "token_holding_snapshots")
-    .select("*")
+    .select("id, user_id, wallet_id, wallet_address, normalized_wallet_address, chain_id, token_address, token_symbol, token_decimals, balance_raw::text, balance_display, qualifies_base_tier, block_number, source, checked_at")
     .eq("user_id", params.userId)
     .eq("chain_id", BASE_CHAIN_ID)
     .eq("token_address", HERMESOS_TOKEN_ADDRESS)

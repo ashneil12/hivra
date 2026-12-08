@@ -92,20 +92,31 @@ async function collectOpenUncoveredOverages(
         break;
       } catch (err) {
         if (err instanceof ManagedVeniceInsufficientBalanceError) continue;
+        const errCode = (err as { code?: string } | null)?.code;
+        const errMsg = err instanceof Error ? err.message : String(err);
+        if (errCode === "23505" || /duplicate key/i.test(errMsg)) {
+          settled = true;
+          break;
+        }
         throw err;
       }
     }
 
     if (settled) {
-      collectedMicroUsd += owed;
       const upd = client.from("managed_venice_reconciliation_items") as Partial<DbUpdateChain>;
       if (typeof upd?.update === "function") {
-        await upd
+        const res = await upd
           .update({ status: "resolved", resolved_at: nowIso, updated_at: nowIso })
           .eq("id", item.id)
           .eq("user_id", userId)
-          .select("id");
+          .eq("status", "open")
+          .select("id") as { error?: QueryError };
+        if (res?.error) {
+          unsettled += 1;
+          continue;
+        }
       }
+      collectedMicroUsd += owed;
     } else {
       unsettled += 1;
     }

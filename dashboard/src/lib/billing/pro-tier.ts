@@ -6,6 +6,7 @@ import {
   evaluateComputeEntitlement,
   normalizeEntitlementInstance,
 } from "@/lib/billing/entitlements";
+import { resolveEffectiveSubscription } from "@/lib/billing/instance-entitlement";
 import type { TierKey } from "@/lib/services/tier-specs";
 
 // Single source of truth for "is this user entitled to a Pro+ feature?".
@@ -83,12 +84,22 @@ export async function isProTierUser(userId: string): Promise<ProTierCheck> {
       activeInstances: (instances ?? []).map(normalizeEntitlementInstance),
     });
 
-    if (!decision.allowedTier) {
-      return { ok: false, tier: null, reason: "no_entitlement" };
-    }
-    const tier = decision.allowedTier as TierKey;
-    if (PRO_PLUS_TIERS.has(tier)) {
+    const tier = (decision.allowedTier as TierKey | null) ?? null;
+    if (tier && PRO_PLUS_TIERS.has(tier)) {
       return { ok: true, tier };
+    }
+    // Check non-Stripe paid lanes (Apple IAP, Yearly Token, Token Holdings) before denying Pro+.
+    try {
+      const altSub = await resolveEffectiveSubscription(userId, { strict: true, excludeStripe: true });
+      const altPlan = (altSub?.plan ?? "") as TierKey;
+      if (altSub && PRO_PLUS_TIERS.has(altPlan)) {
+        return { ok: true, tier: altPlan };
+      }
+    } catch {
+      // Fail closed to the primary Stripe/credit decision on non-Stripe lookup failure.
+    }
+    if (!tier) {
+      return { ok: false, tier: null, reason: "no_entitlement" };
     }
     return { ok: false, tier, reason: "tier_below_pro" };
   } catch (err) {

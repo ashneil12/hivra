@@ -44,13 +44,20 @@ export async function checkDbHealth(): Promise<HealthCheckResult> {
   });
 
   try {
-    await Promise.race([
+    const result = await Promise.race([
       supabaseAdmin
         .from("hermes_instances")
         .select("*", { count: "exact", head: true })
         .limit(1),
       timeoutPromise,
     ]);
+    if (result && typeof result === "object" && "error" in result && result.error) {
+      throw new Error(
+        typeof result.error.message === "string" && result.error.message
+          ? result.error.message
+          : "DB health query returned error",
+      );
+    }
 
     const latency_ms = Date.now() - start;
 

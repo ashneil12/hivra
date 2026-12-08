@@ -217,7 +217,7 @@ export function shellHtml(opts: {
             ${opts.body}
             <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:18px 0 8px;">
               <tr><td style="background:#1a1a1a;border-radius:4px;">
-                <a href="${opts.ctaUrl}" style="display:inline-block;padding:14px 26px;font-family:${mono};font-size:12px;letter-spacing:0.12em;text-transform:uppercase;color:#ffffff;text-decoration:none;font-weight:700;">${opts.ctaText} &rarr;</a>
+                <a href="${opts.ctaUrl.replace(/["'<>]/g, (ch) => encodeURIComponent(ch))}" style="display:inline-block;padding:14px 26px;font-family:${mono};font-size:12px;letter-spacing:0.12em;text-transform:uppercase;color:#ffffff;text-decoration:none;font-weight:700;">${opts.ctaText} &rarr;</a>
               </td></tr>
             </table>
           </td></tr>

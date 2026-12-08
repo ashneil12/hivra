@@ -15,6 +15,8 @@
 import "server-only";
 
 import crypto from "node:crypto";
+import { checkOutboundUrlSafety } from "@/lib/url-safety";
+import { ssrfSafeFetch } from "@/lib/ssrf-safe-fetch";
 
 import { log } from "@/lib/logger";
 import { supabaseAdmin } from "@/lib/supabase";
@@ -190,6 +192,7 @@ export function isValidWebPushEndpoint(endpoint: unknown): endpoint is string {
   if (parsed.username || parsed.password) return false;
   if (!parsed.hostname || !parsed.hostname.includes(".")) return false;
   if (isPrivateOrLocalHostname(parsed.hostname)) return false;
+  if (!checkOutboundUrlSafety(trimmed).ok) return false;
   return true;
 }
 
@@ -320,17 +323,47 @@ export function buildVapidAuthorizationHeader(
   return `vapid t=${jwt}, k=${config.publicKey}`;
 }
 
+const MAX_WEB_PUSH_RESPONSE_BYTES = 4096;
+
+async function readBoundedPushText(res: Response): Promise<string> {
+  if (!res.body || typeof res.body.getReader !== "function") {
+    return (await res.text().catch(() => "")).slice(0, MAX_WEB_PUSH_RESPONSE_BYTES);
+  }
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (total < MAX_WEB_PUSH_RESPONSE_BYTES) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const remaining = MAX_WEB_PUSH_RESPONSE_BYTES - total;
+      chunks.push(value.byteLength > remaining ? value.subarray(0, remaining) : value);
+      total += value.byteLength;
+      if (total >= MAX_WEB_PUSH_RESPONSE_BYTES) {
+        await reader.cancel().catch(() => {});
+        break;
+      }
+    }
+  } catch {
+    await reader.cancel().catch(() => {});
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
 async function defaultFetchTransport(
   endpoint: string,
   init: { headers: Record<string, string>; body: Buffer },
 ): Promise<WebPushTransportResponse> {
-  const res = await fetch(endpoint, {
+  const res = await ssrfSafeFetch(endpoint, {
     method: "POST",
+    redirect: "error",
     headers: init.headers,
     body: new Uint8Array(init.body),
     signal: AbortSignal.timeout(15_000),
   });
-  const text = await res.text().catch(() => "");
+  const text = await readBoundedPushText(res);
   return { status: res.status, body: text };
 }
 

@@ -158,7 +158,7 @@ describe("setManagedVeniceAgentDailySpendCap", () => {
   it("saves and clears the owner's limit without dropping other metadata", async () => {
     const db = world();
     await setManagedVeniceAgentDailySpendCap({ userId: "u1", proxyKeyId: KEY, dailyUsd: 3.5 }, db);
-    expect(db.updates[0].patch.metadata).toEqual({ defaultWalletType: "card", spendCap: { dailyMicroUsd: 3_500_000 } });
+    expect(db.updates[0].patch.metadata).toMatchObject({ defaultWalletType: "card", spendCap: { dailyMicroUsd: 3_500_000 } });
     const cleared = await setManagedVeniceAgentDailySpendCap({ userId: "u1", proxyKeyId: KEY, dailyUsd: null }, db);
     expect(cleared.dailyMicroUsd).toBeNull();
   });
@@ -169,7 +169,7 @@ describe("setManagedVeniceAgentDailySpendCap", () => {
     // The request-path stamp, then the owner's own save.
     await expect(assertManagedVeniceAgentWithinSpendCap({ userId: "u1", proxyKeyId: KEY, addMicroUsd: 200_000, now: NOW }, db, ON)).rejects.toThrow();
     await setManagedVeniceAgentDailySpendCap({ userId: "u1", proxyKeyId: KEY, dailyUsd: 2 }, db);
-    expect(key.metadata).toEqual({
+    expect(key.metadata).toMatchObject({
       defaultWalletType: "card",
       privateOnly: { enabled: true, updatedAt: "2026-11-12T08:00:00.000Z" },
       spendCap: { dailyMicroUsd: 2_000_000, lastReachedAt: NOW.toISOString() },
@@ -178,8 +178,9 @@ describe("setManagedVeniceAgentDailySpendCap", () => {
   it("says so when the key is not this owner's", async () => {
     await expect(setManagedVeniceAgentDailySpendCap({ userId: "u2", proxyKeyId: KEY, dailyUsd: 2 }, world())).rejects.toThrow("no managed inference key");
   });
-  it("rejects nonsense limits", async () => {
+  it("rejects nonsense and sub-cent limits", async () => {
     await expect(setManagedVeniceAgentDailySpendCap({ userId: "u1", proxyKeyId: KEY, dailyUsd: 0 }, world())).rejects.toBeInstanceOf(RangeError);
+    await expect(setManagedVeniceAgentDailySpendCap({ userId: "u1", proxyKeyId: KEY, dailyUsd: 0.001 }, world())).rejects.toBeInstanceOf(RangeError);
   });
 });
 

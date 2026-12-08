@@ -59,12 +59,13 @@ export function buildAgentLaunchReadyEmail(params: AgentLaunchReadyEmailParams):
     "Hivra",
   ].join("\n");
 
+  const safeName = escapeHtml(name);
   const html = shellHtml({
-    preheader: `${name} is live and ready to open.`,
+    preheader: `${safeName} is live and ready to open.`,
     eyebrow: "Ready",
-    title: `${name} is ready.`,
+    title: `${safeName} is ready.`,
     body: [htmlGreeting(params.firstName), htmlParagraph(escapeHtml(intro))].join("\n"),
-    ctaText: `Open ${name}`,
+    ctaText: `Open ${safeName}`,
     ctaUrl,
     footerNote: "You received this because you launched a computer on Hivra.",
   });

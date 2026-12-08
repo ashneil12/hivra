@@ -42,6 +42,11 @@ describe("agent-launch-ready email", () => {
     expect(email.text).toContain("Hey Ash,");
     expect(email.text).toContain("n8n finished starting up and is live now.");
     expect(email.html).toContain("Open n8n");
+    const xss = buildAgentLaunchReadyEmail({
+      agentId: "agent_123",
+      agentName: 'Bot"><a href="https://evil.example">Click</a>',
+    });
+    expect(xss.html).not.toContain('<a href="https://evil.example">');
   });
 
   test("skips cleanly when RESEND_API_KEY is missing", async () => {

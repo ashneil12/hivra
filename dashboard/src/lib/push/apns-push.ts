@@ -182,28 +182,35 @@ const defaultHttp2Transport: ApnsTransport = {
   async send({ host, deviceToken, topic, bearerJwt, body }) {
     return await new Promise<ApnsSendResult>((resolve, reject) => {
       const client = http2.connect(host);
+      let req: http2.ClientHttp2Stream | null = null;
       let settled = false;
-      const finish = (fn: () => void) => {
+      const finish = (fn: () => void, forceDestroy = false) => {
         if (settled) return;
         settled = true;
         try {
-          client.close();
+          if (forceDestroy) {
+            try { req?.close(http2.constants.NGHTTP2_CANCEL); } catch {}
+            try { req?.destroy(); } catch {}
+            client.destroy();
+          } else {
+            client.close();
+          }
         } catch {
-          // ignore close errors
+          // ignore close/destroy errors
         }
         fn();
       };
 
       const timer = setTimeout(() => {
-        finish(() => reject(new Error("APNs request timed out")));
+        finish(() => reject(new Error("APNs request timed out")), true);
       }, APNS_REQUEST_TIMEOUT_MS);
 
       client.on("error", (err) => {
         clearTimeout(timer);
-        finish(() => reject(err));
+        finish(() => reject(err), true);
       });
 
-      const req = client.request({
+      req = client.request({
         ":method": "POST",
         ":path": `/3/device/${deviceToken}`,
         authorization: `bearer ${bearerJwt}`,
@@ -224,7 +231,7 @@ const defaultHttp2Transport: ApnsTransport = {
       });
       req.on("error", (err) => {
         clearTimeout(timer);
-        finish(() => reject(err));
+        finish(() => reject(err), true);
       });
       req.on("end", () => {
         clearTimeout(timer);

@@ -125,6 +125,8 @@ export function readManagedVeniceTokenQuote(value: Record<string, unknown> | nul
     tokenAmountRaw: value.tokenAmountRaw,
     tokenSymbol: value.tokenSymbol,
     tokenDecimals: value.tokenDecimals,
+    ...(typeof value.tokenAddress === "string" ? { tokenAddress: value.tokenAddress } : {}),
+    ...(typeof value.tokenKey === "string" ? { tokenKey: value.tokenKey } : {}),
     snapshotPriceUsd: value.snapshotPriceUsd,
     paidValueMicroUsd: value.paidValueMicroUsd,
     creditValueMicroUsd: value.creditValueMicroUsd,

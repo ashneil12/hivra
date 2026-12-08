@@ -179,9 +179,11 @@ export async function promoteRelease(
     .from("hermes_releases")
     .update({ ...patch, updated_at: new Date().toISOString() })
     .eq("id", id)
-    // Optimistic guard: two operators promoting at once must not skip a rung.
+    // Optimistic guard: two operators promoting at once must not skip a rung,
+    // and a concurrent auto-halt/operator-halt must block promotion.
     .eq("channel", release.channel)
     .eq("rollout_percent", release.rollout_percent)
+    .eq("halted", false)
     .select(RELEASE_COLUMNS)
     .maybeSingle();
   if (error) throw new ReleaseStoreError("Failed to promote release", 500);

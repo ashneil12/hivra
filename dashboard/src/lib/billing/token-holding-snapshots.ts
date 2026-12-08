@@ -33,26 +33,27 @@ async function fetchLatestSnapshotsByUserForToken(
   // Read the latest row per user_id for a SPECIFIC token address so the
   // Hivra tier balance and the VVV boost balance can never be mistaken
   // for one another.
-  const { data, error } = await (db.from("token_holding_snapshots") as SnapshotQuery)
-    // ::text casts the numeric(78,0) column to text at the database
-    // level so PostgREST ships it as a precise digit string. Without
-    // the cast, PostgREST emits a JSON number; values > 2^53 lose
-    // precision (e.g. 5e23 -> 499999999999999991611392).
-    .select("user_id, balance_raw::text, checked_at")
-    .in("user_id", userIds)
-    .eq("token_address", tokenAddress)
-    .order("checked_at", { ascending: false });
-
-  if (error || !Array.isArray(data)) return map;
-
-  for (const row of data as Array<SnapshotRow & { checked_at: string }>) {
-    if (map.has(row.user_id)) continue;
-    try {
-      map.set(row.user_id, BigInt(normalizeNumericToBigIntString(row.balance_raw)));
-    } catch {
-      // Skip malformed snapshot rows; the caller treats a missing balance
-      // as "do not evaluate this user" for that cron tick.
+  const pageSize = 1000;
+  const uniqueTargetCount = new Set(userIds).size;
+  for (let from = 0; ; from += pageSize) {
+    const base = (db.from("token_holding_snapshots") as SnapshotQuery)
+      .select("user_id, balance_raw::text, checked_at")
+      .in("user_id", userIds)
+      .eq("token_address", tokenAddress)
+      .order("checked_at", { ascending: false }) as SnapshotQuery & { range?: (a: number, b: number) => Promise<{ data?: unknown; error?: { message?: string } | null }> };
+    const canPage = typeof base.range === "function";
+    const { data, error } = canPage ? await base.range!(from, from + pageSize - 1) : await base;
+    if (error) throw new Error(error.message || "Failed to read token holding snapshots");
+    const rows = Array.isArray(data) ? (data as Array<SnapshotRow & { checked_at: string }>) : [];
+    for (const row of rows) {
+      if (map.has(row.user_id)) continue;
+      try {
+        map.set(row.user_id, BigInt(normalizeNumericToBigIntString(row.balance_raw)));
+      } catch {
+        // Skip malformed snapshot rows; caller treats missing balance as unevaluated.
+      }
     }
+    if (!canPage || rows.length < pageSize || map.size >= uniqueTargetCount) break;
   }
   return map;
 }
@@ -97,28 +98,33 @@ export async function fetchLatestPlatformTokenBalancesByUser(
     tokens.map((token) => [token.address, token.key] as const)
   );
 
-  const { data, error } = await (db.from("token_holding_snapshots") as SnapshotQuery)
-    // ::text casts numeric(78,0) to text so PostgREST keeps every digit (see
-    // fetchLatestSnapshotsByUserForToken).
-    .select("user_id, token_address, balance_raw::text, checked_at")
-    .in("user_id", userIds)
-    .in("token_address", tokens.map((token) => token.address))
-    .order("checked_at", { ascending: false });
-
-  if (error || !Array.isArray(data)) return out;
-
-  for (const row of data as Array<SnapshotRow & { token_address: string; checked_at: string }>) {
-    const key = keyByAddress.get(row.token_address);
-    if (!key) continue;
-    const byUser = out.get(row.user_id) ?? {};
-    if (byUser[key] !== undefined) continue;
-    try {
-      byUser[key] = BigInt(normalizeNumericToBigIntString(row.balance_raw));
-    } catch {
-      // Skip malformed snapshot rows; an older row for this token can still apply.
-      continue;
+  const pageSize = 1000;
+  const targetPairs = new Set(userIds).size * tokens.length;
+  let resolvedPairs = 0;
+  for (let from = 0; ; from += pageSize) {
+    const base = (db.from("token_holding_snapshots") as SnapshotQuery)
+      .select("user_id, token_address, balance_raw::text, checked_at")
+      .in("user_id", userIds)
+      .in("token_address", tokens.map((token) => token.address))
+      .order("checked_at", { ascending: false }) as SnapshotQuery & { range?: (a: number, b: number) => Promise<{ data?: unknown; error?: { message?: string } | null }> };
+    const canPage = typeof base.range === "function";
+    const { data, error } = canPage ? await base.range!(from, from + pageSize - 1) : await base;
+    if (error) throw new Error(error.message || "Failed to read platform token snapshots");
+    const rows = Array.isArray(data) ? (data as Array<SnapshotRow & { token_address: string; checked_at: string }>) : [];
+    for (const row of rows) {
+      const key = keyByAddress.get(row.token_address);
+      if (!key) continue;
+      const byUser = out.get(row.user_id) ?? {};
+      if (byUser[key] !== undefined) continue;
+      try {
+        byUser[key] = BigInt(normalizeNumericToBigIntString(row.balance_raw));
+      } catch {
+        continue;
+      }
+      out.set(row.user_id, byUser);
+      resolvedPairs += 1;
     }
-    out.set(row.user_id, byUser);
+    if (!canPage || rows.length < pageSize || resolvedPairs >= targetPairs) break;
   }
   return out;
 }

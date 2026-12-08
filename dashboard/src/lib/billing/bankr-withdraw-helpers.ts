@@ -145,17 +145,29 @@ export async function markWithdrawalClaimBroadcastAttempted(params: {
     };
   }
   try {
-    const table = params.db.from("bankr_withdrawals") as {
-      update?: (values: Record<string, unknown>) => {
-        eq?: (col: string, val: string) => Promise<{ error?: ClaimQueryError | null }>;
-      };
+    type CasChain = {
+      eq?: (col: string, val: string) => CasChain & Promise<{ data?: unknown[] | null; error?: ClaimQueryError | null }>;
+      select?: (cols: string) => Promise<{ data?: unknown[] | null; error?: ClaimQueryError | null }>;
+      then?: Promise<{ data?: unknown[] | null; error?: ClaimQueryError | null }>["then"];
     };
-    const result = await table
+    const table = params.db.from("bankr_withdrawals") as {
+      update?: (values: Record<string, unknown>) => CasChain;
+    };
+    let q = table
       .update?.({
         stage: BANKR_WITHDRAWAL_STAGE_BROADCAST_ATTEMPTED,
         updated_at: new Date().toISOString(),
       })
       ?.eq?.("id", params.claimId);
+    if (q && typeof q.eq === "function") {
+      q = q.eq("status", "in_flight");
+      if (q && typeof q.eq === "function") {
+        q = q.eq("stage", BANKR_WITHDRAWAL_STAGE_PRE_SEND);
+      }
+    }
+    const result = q
+      ? (typeof q.select === "function" ? await q.select("id") : await q)
+      : undefined;
     if (!result) {
       return {
         ok: false,
@@ -166,6 +178,12 @@ export async function markWithdrawalClaimBroadcastAttempted(params: {
       return {
         ok: false,
         errorMessage: `Failed to record broadcast stage before transfer: ${result.error.message ?? "unknown error"}`,
+      };
+    }
+    if (Array.isArray(result.data) && result.data.length === 0) {
+      return {
+        ok: false,
+        errorMessage: "Failed to record broadcast stage before transfer: claim is no longer active in pre-send stage",
       };
     }
     return { ok: true };
