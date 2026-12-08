@@ -189,6 +189,9 @@ export async function markCardOnFile(params: {
 
   const now = new Date().toISOString();
 
+  const existingRow = await getRiskAssessment(params.userId).catch(() => null);
+  if (existingRow?.decision === "block") return { collision: false };
+
   const { error } = await supabaseAdmin.from("signup_risk_assessments").upsert(
     {
       user_id: params.userId,

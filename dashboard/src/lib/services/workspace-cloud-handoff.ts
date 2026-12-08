@@ -75,7 +75,7 @@ export async function issueWorkspaceCloudHandoffCode(params: {
   if (!supabaseAdmin) {
     return { ok: false, status: 500, error: "Database not configured" };
   }
-  if (params.challenge && (params.challenge.length < 32 || params.challenge.length > 256)) {
+  if (params.challenge !== undefined && (params.challenge.length < 32 || params.challenge.length > 256)) {
     return { ok: false, status: 400, error: "Invalid PKCE challenge" };
   }
 
@@ -190,7 +190,7 @@ export async function exchangeWorkspaceCloudHandoffCode(params: {
 
   // Atomically claim the code. If another request consumed it first, this
   // returns no row and we reject.
-  const { data: claimed } = await supabaseAdmin
+  const { data: claimed, error: claimError } = await supabaseAdmin
     .from("workspace_cloud_handoff_codes")
     .update({ consumed_at: new Date().toISOString() })
     .eq("id", row.id)
@@ -198,6 +198,9 @@ export async function exchangeWorkspaceCloudHandoffCode(params: {
     .select("id")
     .maybeSingle<{ id: string }>();
 
+  if (claimError) {
+    return { ok: false, status: 500, error: "Failed to claim handoff code" };
+  }
   if (!claimed) {
     return { ok: false, status: 400, error: "Code already used" };
   }
@@ -208,6 +211,12 @@ export async function exchangeWorkspaceCloudHandoffCode(params: {
     applyModel: params.modelConfig,
   });
   if (!bundle.ok) {
+    if (bundle.status >= 500 || bundle.status === 409) {
+      await supabaseAdmin
+        .from("workspace_cloud_handoff_codes")
+        .update({ consumed_at: null })
+        .eq("id", row.id);
+    }
     return bundle;
   }
   return { ok: true, bundle: bundle.bundle };

@@ -151,17 +151,18 @@ export function createDefaultLiteBillingDeps(): LiteManagedBillingDeps {
       }
     },
     isStarterAccountActive: async (userId) => {
-      if (!supabaseAdmin) return true;
+      if (!supabaseAdmin) return false;
       try {
-        const { data: rows } = await supabaseAdmin
+        const { data: rows, error } = await supabaseAdmin
           .from("cloud_holder_qualifications")
           .select("status")
           .eq("user_id", userId);
+        if (error) return false;
         const list = (rows ?? []) as Array<{ status?: string }>;
         if (list.length === 0) return true;
         return list.some((r) => r.status === "active" || r.status === "breach_grace");
       } catch {
-        return true;
+        return false;
       }
     },
     consumeStarterAllowance: consumeCloudStarterAllowance,

@@ -30,7 +30,9 @@ export function isSameOriginRequest(request: Request): boolean {
     !trustForwarded
       ? hostHeader
       : forwardedHost || hostHeader;
-  const forwardedProtocol = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
+  const forwardedProtocol = trustForwarded
+    ? request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim()
+    : undefined;
   const protocol = forwardedProtocol || requestUrl.protocol.replace(/:$/, "");
   if (host && /^[A-Za-z0-9.:[\]-]+$/.test(host) && (protocol === "http" || protocol === "https")) {
     const publicOrigin = normalizedOrigin(`${protocol}://${host}`);

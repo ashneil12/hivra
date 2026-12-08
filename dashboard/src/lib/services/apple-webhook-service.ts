@@ -322,7 +322,8 @@ export class AppleWebhookService {
     userId: string,
     fields: Record<string, unknown>,
     notificationType: string,
-    originalTransactionId?: string | null
+    originalTransactionId?: string | null,
+    options?: { skipRevoked?: boolean }
   ): Promise<boolean> {
     const db = requireDb();
     const now = new Date().toISOString();
@@ -337,6 +338,9 @@ export class AppleWebhookService {
       .eq("user_id", userId);
     if (originalTransactionId) {
       query = query.eq("apple_original_transaction_id", originalTransactionId);
+    }
+    if (options?.skipRevoked && typeof query.neq === "function") {
+      query = query.neq("status", "revoked");
     }
     const { data, error } = await query.select("user_id");
     if (error) {
@@ -353,7 +357,8 @@ export class AppleWebhookService {
    */
   private static isStaleTransaction(
     existing: AppleSubscriptionRow | null,
-    transaction: JWSTransactionDecodedPayload
+    transaction: JWSTransactionDecodedPayload,
+    notificationType?: string
   ): boolean {
     if (!existing || !existing.current_period_end) return false;
     if (
@@ -364,7 +369,11 @@ export class AppleWebhookService {
     }
     const incomingEnd = transaction.expiresDate;
     if (typeof incomingEnd !== "number") return false;
-    return new Date(existing.current_period_end).getTime() > incomingEnd;
+    const storedEnd = new Date(existing.current_period_end).getTime();
+    if (existing.status === "revoked" && notificationType !== "REFUND_REVERSED") {
+      return storedEnd >= incomingEnd;
+    }
+    return storedEnd > incomingEnd;
   }
 
   /**
@@ -396,7 +405,7 @@ export class AppleWebhookService {
     }
 
     const existing = await this.getRowForUser(userId);
-    if (this.isStaleTransaction(existing, transaction)) {
+    if (this.isStaleTransaction(existing, transaction, notificationType)) {
       log.warn("skipping stale apple transaction (older period than stored row)", {
         source: LOG_SOURCE,
         failureType: "apple_stale_transaction_skipped",
@@ -565,7 +574,8 @@ export class AppleWebhookService {
         ...(gracePeriodEndsIso ? { current_period_end: gracePeriodEndsIso } : {}),
       },
       params.notificationType,
-      params.originalTransactionId
+      params.originalTransactionId,
+      { skipRevoked: true }
     );
     if (params.originalTransactionId && !updated) {
       return { action: "ignored", userId: params.userId };
@@ -578,7 +588,7 @@ export class AppleWebhookService {
     notificationType: string,
     originalTransactionId?: string | null
   ): Promise<AppleNotificationOutcome> {
-    const updated = await this.updateExistingRow(userId, { status: "past_due" }, notificationType, originalTransactionId);
+    const updated = await this.updateExistingRow(userId, { status: "past_due" }, notificationType, originalTransactionId, { skipRevoked: true });
     if (originalTransactionId && !updated) {
       return { action: "ignored", userId };
     }

@@ -109,6 +109,36 @@ export async function handleWorkspaceCloudSubscriptionChange(
     return;
   }
 
+  const mappedStatus = mapStripeStatus(subscription.status);
+  const subTable = supabaseAdmin.from("workspace_cloud_subscriptions") as unknown as {
+    select?: (cols: string) => { eq: (c: string, v: string) => { maybeSingle: () => Promise<{ data: { stripe_subscription_id?: string | null; status?: string | null } | null; error: { message?: string } | null }> } };
+  };
+  if (typeof subTable?.select === "function") {
+    const { data: existingSub, error: existingErr } = await subTable
+      .select("stripe_subscription_id, status")
+      .eq("user_id", userId)
+      .maybeSingle();
+    if (existingErr) {
+      throw new Error(existingErr.message || "Failed to read existing workspace_cloud subscription");
+    }
+    if (
+      existingSub?.stripe_subscription_id &&
+      existingSub.stripe_subscription_id !== subscription.id &&
+      (existingSub.status === "active" || existingSub.status === "trialing") &&
+      mappedStatus !== "active" &&
+      mappedStatus !== "trialing"
+    ) {
+      log.warn("ignoring superseded workspace_cloud subscription event", {
+        source: LOG_SOURCE,
+        failureType: "workspace_cloud_subscription_superseded",
+        subscriptionId: subscription.id,
+        currentSubscriptionId: existingSub.stripe_subscription_id,
+        userId,
+      });
+      return;
+    }
+  }
+
   const planKey = resolveLanePlanKey(subscription);
   const plan = getWorkspaceCloudPlan(planKey);
 

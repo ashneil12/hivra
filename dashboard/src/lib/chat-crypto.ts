@@ -54,7 +54,7 @@ function parseChatKey(
 
   return {
     key: buf,
-    keyHex: raw,
+    keyHex: raw.toLowerCase(),
     source,
   };
 }

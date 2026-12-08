@@ -170,14 +170,23 @@ type MiddlewareHandler = (
   request: NextRequest,
 ) => Promise<Response | undefined | void> | Response | undefined | void;
 
+class LocalAuthProtectionAbort extends Error {
+  readonly response: Response;
+  constructor(response: Response) {
+    super("local_auth_protection_abort");
+    this.response = response;
+  }
+}
+
 export function clerkMiddleware(handler: MiddlewareHandler) {
   return async function localOperatorMiddleware(request: NextRequest): Promise<Response> {
-    let rejection: Response | null = null;
     let checkedUserId: string | null | undefined;
 
     const resolveUserId = async (): Promise<string | null> => {
       if (checkedUserId !== undefined) return checkedUserId;
-      const token = readCookieValue(request.headers.get("cookie"), SELF_HOST_SESSION_COOKIE);
+      const token =
+        readCookieValue(request.headers.get("cookie"), SELF_HOST_SESSION_COOKIE) ??
+        readBearerToken(request.headers.get("authorization"));
       const claims = await verifyLocalSessionToken({ token, secret: requireLocalJwtSecret() });
       checkedUserId = claims?.sub ?? null;
       return checkedUserId;
@@ -187,13 +196,19 @@ export function clerkMiddleware(handler: MiddlewareHandler) {
       {
         protect: async () => {
           if (await resolveUserId()) return;
-          rejection = request.nextUrl.pathname.startsWith("/api/")
+          const rejection = request.nextUrl.pathname.startsWith("/api/")
             ? NextResponse.json({ error: "Unauthorized" }, { status: 401 })
             : NextResponse.redirect(new URL(`/sign-in?redirect_url=${encodeURIComponent(request.nextUrl.pathname + request.nextUrl.search)}`, request.url));
+          throw new LocalAuthProtectionAbort(rejection);
         },
       },
     ) as MiddlewareAuth;
-    const response = await handler(middlewareAuth, request);
-    return rejection ?? response ?? NextResponse.next();
+    try {
+      const response = await handler(middlewareAuth, request);
+      return response ?? NextResponse.next();
+    } catch (error) {
+      if (error instanceof LocalAuthProtectionAbort) return error.response;
+      throw error;
+    }
   };
 }

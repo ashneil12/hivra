@@ -26,7 +26,7 @@ function parseKey(raw: string | undefined, envName: string, source: ApiKeySource
   if (buf.length !== 32) throw new Error(`${envName} must be 32 bytes (64 hex chars)`);
   return {
     key: buf,
-    keyHex: raw,
+    keyHex: raw.toLowerCase(),
     source,
   };
 }

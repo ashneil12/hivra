@@ -116,12 +116,25 @@ export async function getManagedVeniceUsageSummary(
   db: SupabaseLike | null | undefined = supabaseAdmin
 ): Promise<ManagedVeniceUsageSummary> {
   const client = requireDb(db) as SupabaseLike;
-  const { data, error } = await (client.from("managed_venice_usage_events") as DbSelectChain)
-    .select("endpoint, model, charged_micro_usd, prompt_tokens, completion_tokens, created_at")
-    .eq("user_id", userId)
-    .gte("created_at", monthStartIso(now));
-  if (error) {
-    throw new Error(error.message || "Failed to load managed Venice usage summary");
+  const PAGE_SIZE = 1000;
+  const allRows: UsageEventRow[] = [];
+  const since = monthStartIso(now);
+  for (let from = 0; ; from += PAGE_SIZE) {
+    const q = (client.from("managed_venice_usage_events") as DbSelectChain)
+      .select("endpoint, model, charged_micro_usd, prompt_tokens, completion_tokens, created_at")
+      .eq("user_id", userId)
+      .gte("created_at", since) as unknown as {
+        order?: (c: string, o: { ascending: boolean }) => { range?: (a: number, b: number) => Promise<{ data: unknown; error: { message?: string } | null }> };
+      } & Promise<{ data: unknown; error: { message?: string } | null }>;
+    const ordered = typeof q.order === "function" ? q.order("id", { ascending: true }) : null;
+    const canPage = Boolean(ordered && typeof ordered.range === "function");
+    const { data, error } = canPage ? await ordered!.range!(from, from + PAGE_SIZE - 1) : await q;
+    if (error) {
+      throw new Error(error.message || "Failed to load managed Venice usage summary");
+    }
+    const page = (Array.isArray(data) ? data : []) as UsageEventRow[];
+    allRows.push(...page);
+    if (!canPage || page.length < PAGE_SIZE) break;
   }
-  return aggregateManagedVeniceUsage((Array.isArray(data) ? data : []) as UsageEventRow[], now);
+  return aggregateManagedVeniceUsage(allRows, now);
 }

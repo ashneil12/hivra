@@ -124,31 +124,41 @@ export async function reconcileAppleSubscriptions(
     return result;
   }
 
-  const { data: rows, error } = await supabaseAdmin
-    .from("apple_iap_subscriptions")
-    .select(
-      "user_id, apple_original_transaction_id, status, environment, current_period_end"
-    )
-    .in("status", APPLE_NON_TERMINAL_STATUSES as unknown as string[])
-    .not("current_period_end", "is", null)
-    .lt("current_period_end", nowIso);
-
-  if (error) {
-    log.error("failed to query stranded apple subscription rows", error, {
-      source: APPLE_RECONCILER_LOG_SOURCE,
-      failureType: "apple_reconcile_query_failed",
-    });
-    result.errors += 1;
-    return result;
+  const PAGE = 1000;
+  const stranded: StrandedAppleRow[] = [];
+  for (let offset = 0; offset < 25_000; offset += PAGE) {
+    const q = supabaseAdmin
+      .from("apple_iap_subscriptions")
+      .select(
+        "user_id, apple_original_transaction_id, status, environment, current_period_end"
+      )
+      .in("status", APPLE_NON_TERMINAL_STATUSES as unknown as string[])
+      .not("current_period_end", "is", null)
+      .lt("current_period_end", nowIso);
+    const hasRange = typeof (q as { range?: unknown }).range === "function";
+    const { data: rows, error } = await (hasRange ? q.range(offset, offset + PAGE - 1) : q);
+    if (error) {
+      log.error("failed to query stranded apple subscription rows", error, {
+        source: APPLE_RECONCILER_LOG_SOURCE,
+        failureType: "apple_reconcile_query_failed",
+      });
+      result.errors += 1;
+      return result;
+    }
+    const batch = (rows as StrandedAppleRow[] | null) ?? [];
+    stranded.push(...batch);
+    if (!hasRange || batch.length < PAGE) break;
   }
 
-  const stranded = (rows as StrandedAppleRow[] | null) ?? [];
   result.scanned = stranded.length;
 
   const getClient = deps.getClient ?? getAppStoreServerAPIClient;
   const getVerifier = deps.getVerifier ?? getAppleSignedDataVerifier;
+  const startedAtMs = Date.now();
+  const MAX_RECONCILE_WALL_MS = 240_000;
 
   for (const row of stranded) {
+    if (Date.now() - startedAtMs >= MAX_RECONCILE_WALL_MS) break;
     const entry: AppleReconcileEntry = {
       userId: row.user_id,
       originalTransactionId: row.apple_original_transaction_id,

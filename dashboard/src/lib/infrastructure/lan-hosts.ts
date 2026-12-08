@@ -436,7 +436,7 @@ export async function probeLanHostsFromControlPlane({
       try {
         const parsed = JSON.parse(msg.toString("utf8")) as Record<string, unknown>;
         if (parsed?.protocol !== HIVRA_LAN_PROTOCOL || parsed?.type !== "host-beacon") return;
-        if (typeof parsed.nonce === "string" && parsed.nonce && parsed.nonce !== nonce) return;
+        if (typeof parsed.nonce !== "string" || parsed.nonce !== nonce) return;
         if (typeof parsed.nodeId !== "string" || typeof parsed.name !== "string") return;
         found.set(parsed.nodeId, {
           nodeId: parsed.nodeId,
@@ -674,10 +674,14 @@ export async function claimLanHostWithToken(
       ? consumed.host_name.trim()
       : registrationInput.name;
 
-  return registerLanHostNode(ownerUserId, {
-    ...registrationInput,
-    name: effectiveName,
-  });
+  return registerLanHostNode(
+    ownerUserId,
+    {
+      ...registrationInput,
+      name: effectiveName,
+    },
+    { allowOverwriteExisting: false },
+  );
 }
 
 
@@ -850,19 +854,27 @@ export async function queueLanHostCommand(
       input.kind === "file_read" ||
       input.kind === "file_write" ||
       input.kind === "job_start" ||
+      input.kind === "job_status" ||
+      input.kind === "job_logs" ||
       input.kind === "job_kill" ||
+      input.kind === "power" ||
       input.kind === "service_list" ||
+      input.kind === "sync_status" ||
       input.kind === "sync_apply" ||
       input.kind === "sync_pause" ||
       input.kind === "sync_resume" ||
       input.kind === "sync_terminate" ||
       input.kind === "http_proxy" ||
+      input.kind === "nas_status" ||
       input.kind === "nas_mount") &&
     !settings.allowRemoteCommands
   ) {
     throw new Error("Remote terminal commands are disabled in this host's Customize settings.");
   }
-  if ((input.kind === "screenshot" || input.kind === "input") && !settings.allowScreenStream) {
+  if (
+    (input.kind === "screenshot" || input.kind === "input" || input.kind === "desktop_stream_info") &&
+    !settings.allowScreenStream
+  ) {
     throw new Error("Remote desktop screen control is disabled in this host's Customize settings.");
   }
 
@@ -929,13 +941,25 @@ export async function cancelQueuedLanHostCommand(
   commandId: string,
 ): Promise<void> {
   if (!supabaseAdmin) return;
-  await supabaseAdmin
+  const { data: cancelled } = await supabaseAdmin
     .from("hivra_host_commands")
     .update({ status: "cancelled", completed_at: new Date().toISOString() })
     .eq("id", commandId)
     .eq("user_id", userId)
     .eq("host_node_id", hostId)
-    .eq("status", "queued");
+    .eq("status", "queued")
+    .select("kind, command")
+    .maybeSingle();
+  if (cancelled) {
+    const scrubbed = redactHostCommandPayload(String(cancelled.kind ?? ""), String(cancelled.command ?? ""));
+    if (scrubbed.redacted) {
+      await supabaseAdmin
+        .from("hivra_host_commands")
+        .update({ command: scrubbed.command })
+        .eq("id", commandId)
+        .eq("user_id", userId);
+    }
+  }
 }
 
 export async function pollLanHostCommand(
@@ -1012,12 +1036,15 @@ export async function pollLanHostCommand(
   const scrubbed = redactHostCommandPayload(String(claimedRow.kind ?? ""), String(claimedRow.command ?? ""));
   if (scrubbed.redacted) {
     try {
-      await supabaseAdmin
+      const { error: scrubError } = await supabaseAdmin
         .from("hivra_host_commands")
         .update({ command: scrubbed.command })
         .eq("id", nextId);
-    } catch {
-      // Best-effort scrub; command is still redacted on all read paths.
+      if (scrubError) {
+        console.warn("[lan-hosts] Failed to scrub secret payload after command claim:", scrubError.message);
+      }
+    } catch (scrubErr) {
+      console.warn("[lan-hosts] Failed to scrub secret payload after command claim:", scrubErr instanceof Error ? scrubErr.message : String(scrubErr));
     }
   }
 

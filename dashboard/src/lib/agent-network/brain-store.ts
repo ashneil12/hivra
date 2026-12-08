@@ -313,7 +313,7 @@ export async function getOrgBrainConfig(db: SupabaseClient, orgId: string): Prom
   const { data, error } = await db
     .from("hivra_org_brain_config")
     .select(
-      "org_id, backend, migration_state, shared_memory_opted_in_at, shared_memory_consent_version, shared_memory_opted_out_at, auto_join_personal_default, gbrain_endpoint, gbrain_instance_id, gbrain_pool_profile, max_pages, updated_at"
+      "org_id, backend, migration_state, shared_memory_opted_in_at, shared_memory_consent_version, shared_memory_opted_out_at, auto_join_personal_default, gbrain_endpoint, gbrain_instance_id, gbrain_pool_profile, max_pages, summarizer_provider, summarizer_model, summarizer_base_url, summarizer_api_key_encrypted, summarizer_updated_at, embedding_provider, embedding_model, embedding_base_url, embedding_api_key_encrypted, embedding_updated_at, updated_at"
     )
     .eq("org_id", orgId)
     .maybeSingle();

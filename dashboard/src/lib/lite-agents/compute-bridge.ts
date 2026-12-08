@@ -4,7 +4,7 @@ import { execRefusalCopy, runLinkedCommand } from "@/lib/agent-links/exec";
 import { linkTarget } from "@/lib/agent-links/eligibility";
 import { loadOwnedRow } from "@/lib/agent-links/store";
 import { decryptSecret } from "@/lib/crypto";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   executeGvisorComputerCommand,
   GvisorComputerError,
@@ -24,7 +24,7 @@ import {
 } from "@/lib/infrastructure/host-relay";
 import { resolveHostRelayEntitlement } from "@/lib/infrastructure/host-relay-entitlement";
 import { isLocalBridgeEnabled } from "@/lib/local-bridge/flag";
-import { loadComputer } from "@/lib/local-bridge/store";
+import { findAllowance, loadComputer, loadRequestForAgent, transition } from "@/lib/local-bridge/store";
 
 export {
   listLiteComputeTargets,
@@ -196,12 +196,10 @@ export async function execLiteHomeComputer(input: {
   computerId: string;
   argv: unknown;
   cwd?: unknown;
-  ownerApproved: unknown;
+  ownerApproved?: unknown;
+  approvalId?: unknown;
   timeoutSeconds?: number;
 }): Promise<LiteComputeExecResult> {
-  if (input.ownerApproved !== true) {
-    return { ok: false, status: 403, error: "owner_approval_required" };
-  }
   if (!isLocalBridgeEnabled()) {
     return { ok: false, status: 404, error: "local_bridge_disabled" };
   }
@@ -220,6 +218,36 @@ export async function execLiteHomeComputer(input: {
     typeof input.cwd === "string" && input.cwd.trim() && input.cwd.trim().length <= 4096
       ? input.cwd.trim()
       : null;
+
+  // Enforce server-side owner authorization (active allowance or single-use approved bridge request)
+  // rather than trusting a caller-supplied ownerApproved boolean.
+  const allowance = await findAllowance(input.ownerId, input.agentId, input.computerId);
+  const hasActiveAllowance = Boolean(allowance && Date.parse(allowance.expires_at) > Date.now());
+  if (!hasActiveAllowance) {
+    const approvalId = typeof input.approvalId === "string" ? input.approvalId.trim() : "";
+    if (!UUID_PATTERN.test(approvalId)) {
+      return { ok: false, status: 403, error: "owner_approval_required" };
+    }
+    const reqRow = await loadRequestForAgent(input.ownerId, input.agentId, approvalId);
+    const argvSha = createHash("sha256").update(JSON.stringify(argv)).digest("hex");
+    if (
+      !reqRow ||
+      reqRow.status !== "approved" ||
+      reqRow.computer_id !== input.computerId ||
+      reqRow.argv_sha256 !== argvSha ||
+      (reqRow.cwd ?? null) !== cwd ||
+      Date.parse(reqRow.expires_at) <= Date.now()
+    ) {
+      return { ok: false, status: 403, error: "owner_approval_required" };
+    }
+    const claimed = await transition(reqRow.id, "approved", {
+      status: "running",
+      started_at: new Date().toISOString(),
+    });
+    if (!claimed) {
+      return { ok: false, status: 409, error: "approval_already_used" };
+    }
+  }
 
   const computer = await loadComputer(input.ownerId, input.computerId);
   if (!computer || computer.revoked_at || !computer.bridge_key_encrypted) {

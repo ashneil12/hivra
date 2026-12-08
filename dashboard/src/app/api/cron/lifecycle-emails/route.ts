@@ -19,6 +19,7 @@ import { log } from "@/lib/logger";
 import { supabaseAdmin } from "@/lib/supabase";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 300;
 
 const LOG_SOURCE = "cron:lifecycle-emails";
 

@@ -241,18 +241,30 @@ export async function deriveCreditBalance(
   db: SupabaseLike | null | undefined = supabaseAdmin
 ): Promise<number> {
   const client = requireDb(db);
-  const { data, error } = await table(client, "credit_ledger_entries")
-    .select("amount_credits")
-    .eq("user_id", userId);
-
-  if (error) {
-    throw new Error(error.message || "Failed to derive credit balance");
+  const PAGE_SIZE = 1000;
+  let sum = 0;
+  for (let from = 0; ; from += PAGE_SIZE) {
+    const baseQuery = table(client, "credit_ledger_entries")
+      .select("amount_credits")
+      .eq("user_id", userId) as DbChain & {
+        order?: (col: string, opts: { ascending: boolean }) => unknown;
+        range?: (a: number, b: number) => Promise<{ data: unknown; error: { message?: string } | null }>;
+      };
+    const pagedQuery =
+      typeof baseQuery.order === "function" && typeof baseQuery.range === "function"
+        ? (baseQuery.order("id", { ascending: true }) as { range: (a: number, b: number) => Promise<{ data: unknown; error: { message?: string } | null }> }).range(from, from + PAGE_SIZE - 1)
+        : baseQuery;
+    const { data, error } = await (pagedQuery as Promise<{ data: unknown; error: { message?: string } | null }>);
+    if (error) {
+      throw new Error(error.message || "Failed to derive credit balance");
+    }
+    const rows = (data || []) as Array<{ amount_credits?: number | null }>;
+    for (const row of rows) {
+      sum += Number(row.amount_credits || 0);
+    }
+    if (typeof baseQuery.range !== "function" || rows.length < PAGE_SIZE) break;
   }
-
-  return ((data || []) as Array<{ amount_credits?: number | null }>).reduce(
-    (sum, row) => sum + (row.amount_credits || 0),
-    0
-  );
+  return sum;
 }
 
 /**
@@ -493,7 +505,6 @@ export async function createCreditReservation(
   if (!existing) {
     throw new Error("Failed to create credit reservation");
   }
-
   return {
     id: existing.id,
     amountCredits: existing.amount_credits,

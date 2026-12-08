@@ -87,15 +87,24 @@ function normalizeCountry(raw: unknown): string | null {
 
 async function clerkGet(path: string, key: string, tries = 4): Promise<unknown> {
   for (let t = 0; t < tries; t++) {
-    const res = await fetch(`${CLERK_API}${path}`, {
-      headers: { Authorization: `Bearer ${key}` },
-    });
-    if (res.status === 429) {
-      await new Promise((r) => setTimeout(r, 1000 * (t + 1)));
-      continue;
+    try {
+      const res = await fetch(`${CLERK_API}${path}`, {
+        headers: { Authorization: `Bearer ${key}` },
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (res.status === 429) {
+        await new Promise((r) => setTimeout(r, 1000 * (t + 1)));
+        continue;
+      }
+      if (!res.ok) return null;
+      return await res.json();
+    } catch {
+      if (t + 1 < tries) {
+        await new Promise((r) => setTimeout(r, 500 * (t + 1)));
+        continue;
+      }
+      return null;
     }
-    if (!res.ok) return null;
-    return res.json();
   }
   return null;
 }

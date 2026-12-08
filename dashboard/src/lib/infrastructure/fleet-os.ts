@@ -733,16 +733,29 @@ export async function resolveSecretsForHostExecution(
   { environment, projectSlug = "", hostId }: { environment: string; projectSlug?: string; hostId: string },
 ): Promise<Record<string, string>> {
   if (!supabaseAdmin) throw new Error("Database unavailable.");
-  const { data, error } = await supabaseAdmin
-    .from("hivra_fleet_secrets")
-    .select("id,key_name,encrypted_value,project_slug,allowed_host_ids")
-    .eq("user_id", userId)
-    .eq("environment", environment)
-    .in("project_slug", projectSlug ? ["", projectSlug] : [""])
-    .limit(100);
-  if (error) throw new Error(`Failed to resolve fleet secrets: ${error.message}`);
-
-  const rows = (data ?? []) as Array<Record<string, unknown>>;
+  const PAGE_SIZE = 500;
+  const rows: Array<Record<string, unknown>> = [];
+  for (let offset = 0; offset < 10_000; offset += PAGE_SIZE) {
+    const baseQuery = supabaseAdmin
+      .from("hivra_fleet_secrets")
+      .select("id,key_name,encrypted_value,project_slug,allowed_host_ids")
+      .eq("user_id", userId)
+      .eq("environment", environment)
+      .in("project_slug", projectSlug ? ["", projectSlug] : [""]);
+    const orderedQuery =
+      typeof (baseQuery as { order?: unknown }).order === "function"
+        ? baseQuery.order("project_slug", { ascending: true }).order("key_name", { ascending: true })
+        : baseQuery;
+    const pagedQuery =
+      typeof (orderedQuery as { range?: unknown }).range === "function"
+        ? orderedQuery.range(offset, offset + PAGE_SIZE - 1)
+        : orderedQuery.limit(PAGE_SIZE);
+    const { data, error } = await pagedQuery;
+    if (error) throw new Error(`Failed to resolve fleet secrets: ${error.message}`);
+    const batch = (data ?? []) as Array<Record<string, unknown>>;
+    rows.push(...batch);
+    if (batch.length < PAGE_SIZE || typeof (orderedQuery as { range?: unknown }).range !== "function") break;
+  }
   // Apply global secrets ("") first, then project-scoped overrides.
   rows.sort((a, b) => String(a.project_slug || "").length - String(b.project_slug || "").length);
 
@@ -1038,8 +1051,17 @@ export async function dispatchFleetWorkload(
       "Fleet secret injection (secretsEnv) is only supported on paired LAN hosts, not cloud overflow computers.",
     );
   }
-  if (input.secretsEnv) {
-    throw new Error("No eligible online home host matched for secret-injected dispatch; cloud overflow does not silently drop secretsEnv.");
+  if (input.requireGpu) {
+    throw new FleetHttpError(
+      503,
+      "No online GPU home host matched, and Hivra Cloud gVisor overflow computers do not attach GPUs.",
+    );
+  }
+  if (typeof input.minMemoryGb === "number" && input.minMemoryGb > 8) {
+    throw new FleetHttpError(
+      503,
+      `No online home host matched minMemoryGb=${input.minMemoryGb}, and Hivra Cloud gVisor overflow computers do not satisfy that memory floor.`,
+    );
   }
 
   // Automatic cloud overflow onto a running Hivra Cloud gVisor computer
@@ -1062,7 +1084,11 @@ export async function dispatchFleetWorkload(
     );
   }
   const { executeGvisorComputerCommand } = await import("@/lib/hivra/gvisor-computer-service");
-  const result = await executeGvisorComputerCommand(userId, cloudBox.id, ["/bin/sh", "-lc", input.command]);
+  const trimmedCwd = input.cwd?.trim();
+  const cloudCommand = trimmedCwd
+    ? `cd '${trimmedCwd.replace(/'/g, "'\\''")}' && ${input.command}`
+    : input.command;
+  const result = await executeGvisorComputerCommand(userId, cloudBox.id, ["/bin/sh", "-lc", cloudCommand]);
   return {
     targetType: "cloud-overflow",
     computerId: cloudBox.id,

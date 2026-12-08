@@ -142,8 +142,8 @@ export async function getAgentSpendByDayMicroUsd(
   if (error) throw new Error(error.message || "Failed to read managed Venice agent spend");
   const byDay = new Map<string, number>();
   for (const row of (Array.isArray(data) ? data : []) as Array<{ charged_micro_usd?: unknown; created_at?: unknown }>) {
-    const v = row.charged_micro_usd;
-    if (typeof v !== "number" || !Number.isFinite(v)) continue;
+    const v = Number(row.charged_micro_usd);
+    if (!Number.isFinite(v)) continue;
     const day = typeof row.created_at === "string" ? row.created_at.slice(0, 10) : "";
     byDay.set(day, (byDay.get(day) ?? 0) + v);
   }
@@ -173,10 +173,15 @@ export async function getAgentCommittedTodayMicroUsd(
   let total = 0;
   for (const v of byDay.values()) total += v;
 
-  const { data: holds, error } = await (client.from("managed_venice_reservations") as DbChain)
+  const holdsQuery = (client.from("managed_venice_reservations") as DbChain)
     .select("reference_id, status, reserved_micro_usd, captured_micro_usd, captured_at, proxy_key_id, metadata")
     .eq("user_id", params.userId)
-    .in("status", ["active", "captured"]);
+    .in("status", ["active", "captured"]) as DbChain & { or?: (expr: string) => DbChain };
+  const scopedHolds =
+    typeof holdsQuery.or === "function"
+      ? holdsQuery.or(`status.eq.active,captured_at.gte.${dayStart}`)
+      : holdsQuery;
+  const { data: holds, error } = await scopedHolds;
   if (error) throw new Error(error.message || "Failed to read managed Venice holds");
   const capturedRefs: Array<{ ref: string; amount: number }> = [];
   for (const row of (Array.isArray(holds) ? holds : []) as Array<Record<string, unknown>>) {
