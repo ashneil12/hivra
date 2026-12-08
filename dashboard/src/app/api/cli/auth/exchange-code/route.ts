@@ -74,6 +74,6 @@ export async function POST(request: NextRequest) {
       deepLinkUrl,
     }));
   } catch (error) {
-    return noStore(apiError(error instanceof Error ? error.message : "Failed to create connect code.", 500));
+    return noStore(apiError("Failed to create connect code.", 500));
   }
 }

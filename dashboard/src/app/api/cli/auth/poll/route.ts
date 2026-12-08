@@ -48,6 +48,6 @@ export async function POST(request: NextRequest) {
 
     return noStore(apiSuccess(result));
   } catch (error) {
-    return noStore(apiError(error instanceof Error ? error.message : "Failed to check login status.", 500));
+    return noStore(apiError("Failed to check login status.", 500));
   }
 }

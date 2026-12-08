@@ -52,6 +52,6 @@ export async function POST(request: NextRequest) {
       scopes: redeemed.scopes,
     }));
   } catch (error) {
-    return noStore(apiError(error instanceof Error ? error.message : "Failed to redeem connect code.", 500));
+    return noStore(apiError("Failed to redeem connect code.", 500));
   }
 }

@@ -53,7 +53,13 @@ export async function PUT(req: Request, ctx: { params: Promise<{ id: string }> }
     const stepUp = withdrawDestinationStepUpResponse(authObject, { route: ROUTE, userId });
     if (stepUp) return stepUp;
 
-    const body = bodySchema.parse(await req.json());
+    let rawBody: unknown;
+    try {
+      rawBody = await req.json();
+    } catch {
+      return apiError("Invalid JSON body", 400);
+    }
+    const body = bodySchema.parse(rawBody);
     const record = await setWithdrawalDestination({
       instanceId: id,
       userId,

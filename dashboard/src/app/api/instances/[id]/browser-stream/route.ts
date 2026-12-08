@@ -23,7 +23,8 @@ export async function GET(
     const { id } = await params;
     instanceId = id;
 
-    const { data: instance } = await supabaseAdmin!
+    if (!supabaseAdmin) return new NextResponse("Database not configured", { status: 503 });
+    const { data: instance } = await supabaseAdmin
       .from("hermes_instances")
       .select("*")
       .eq("id", id)
@@ -113,7 +114,16 @@ export async function GET(
       const viewerUrl =
         `${gatewayBase}/vnc/vnc.html#path=vnc/websockify&autoconnect=true` +
         `&resize=scale&reconnect=true&password=${encodeURIComponent(vncPassword)}`;
-      const redirectRes = NextResponse.redirect(viewerUrl, 302);
+      let parsedViewer: URL;
+      try {
+        parsedViewer = new URL(viewerUrl);
+      } catch {
+        return new NextResponse("Invalid browser viewer URL", { status: 502 });
+      }
+      if (parsedViewer.protocol !== "https:") {
+        return new NextResponse("Invalid browser viewer URL", { status: 502 });
+      }
+      const redirectRes = NextResponse.redirect(parsedViewer.toString(), 302);
       redirectRes.headers.set("Cache-Control", "no-store, private");
       redirectRes.headers.set("Pragma", "no-cache");
       return redirectRes;

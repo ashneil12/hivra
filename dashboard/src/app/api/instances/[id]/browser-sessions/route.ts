@@ -30,7 +30,8 @@ export async function GET(
     const { id } = await params;
     instanceId = id;
 
-    const { data: instance } = await supabaseAdmin!
+    if (!supabaseAdmin) return new NextResponse("Database not configured", { status: 503 });
+    const { data: instance } = await supabaseAdmin
       .from("hermes_instances")
       .select("*")
       .eq("id", id)
@@ -66,8 +67,8 @@ export async function GET(
       timeoutMs: 5000,
     });
 
-    // Consume + discard the body; readiness is signalled by the status alone.
-    await res.text().catch(() => {});
+    // Cancel the body stream without buffering arbitrary bytes; readiness is signalled by the status alone.
+    await res.body?.cancel?.().catch(() => {});
 
     if (!res.ok && res.status !== 304) {
       return new NextResponse("Browser sidecar not ready", { status: 503 });

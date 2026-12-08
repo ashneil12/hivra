@@ -20,6 +20,6 @@ export async function GET(request: NextRequest) {
       { status: 200, headers: { "Cache-Control": "no-store" } },
     );
   } catch (error) {
-    return apiError(error instanceof Error ? error.message : "Failed to list gateway models.", 500);
+    return apiError("Failed to list gateway models.", 500);
   }
 }

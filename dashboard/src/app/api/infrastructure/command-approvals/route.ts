@@ -53,7 +53,7 @@ export async function GET(request: NextRequest) {
     .order("created_at", { ascending: false })
     .limit(50);
 
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return NextResponse.json({ error: "Failed to load command approvals." }, { status: 500 });
   return NextResponse.json({ approvals: data ?? [] }, { status: 200 });
 }
 
@@ -93,7 +93,7 @@ export async function POST(request: NextRequest) {
       .eq("user_id", userId)
       .neq("status", "revoked")
       .maybeSingle();
-    if (hostErr) return NextResponse.json({ error: hostErr.message }, { status: 500 });
+    if (hostErr) return NextResponse.json({ error: "Failed to look up host node." }, { status: 500 });
     if (!hostRow) return NextResponse.json({ error: "Host node not found." }, { status: 404 });
 
     const risk = classifyCommandRisk(command);

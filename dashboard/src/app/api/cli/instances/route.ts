@@ -28,7 +28,7 @@ export async function GET(request: NextRequest) {
     return noStore(apiSuccess(result.data));
   } catch (error) {
     return noStore(
-      apiError(error instanceof Error ? error.message : "Failed to list Hermes instances.", 500),
+      apiError("Failed to list Hermes instances.", 500),
     );
   }
 }

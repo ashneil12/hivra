@@ -47,15 +47,15 @@ export async function GET(
       return noStore(apiSuccess({ command, commands: [command] }));
     }
     const limitParam = Number(request.nextUrl.searchParams.get("limit") || "20");
+    const safeLimit = Number.isFinite(limitParam) ? Math.max(1, Math.min(100, Math.trunc(limitParam))) : 20;
     const commands = await listLanHostCommands(
       userId,
       id,
-      Number.isFinite(limitParam) ? limitParam : 20,
+      safeLimit,
     );
     return noStore(apiSuccess({ commands }));
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Failed to list host commands.";
-    return noStore(apiError(message, 500));
+  } catch {
+    return noStore(apiError("Failed to list host commands.", 500));
   }
 }
 

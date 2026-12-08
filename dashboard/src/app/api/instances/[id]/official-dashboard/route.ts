@@ -55,9 +55,18 @@ function shouldReturnJsonHandoff(request: Request): boolean {
 }
 
 function respondWithDashboardLoginUrl(request: Request, loginUrl: string): NextResponse {
+  let safeUrl: URL;
+  try {
+    safeUrl = new URL(loginUrl);
+  } catch {
+    return NextResponse.json({ error: "Invalid dashboard handoff URL" }, { status: 502, headers: { "Cache-Control": "no-store" } });
+  }
+  if (safeUrl.protocol !== "https:" && safeUrl.protocol !== "http:") {
+    return NextResponse.json({ error: "Invalid dashboard handoff URL" }, { status: 502, headers: { "Cache-Control": "no-store" } });
+  }
   if (shouldReturnJsonHandoff(request)) {
     return NextResponse.json(
-      { url: loginUrl },
+      { url: safeUrl.toString() },
       {
         headers: {
           "Cache-Control": "no-store, no-cache, must-revalidate",
@@ -66,7 +75,7 @@ function respondWithDashboardLoginUrl(request: Request, loginUrl: string): NextR
     );
   }
 
-  const redirectRes = NextResponse.redirect(loginUrl);
+  const redirectRes = NextResponse.redirect(safeUrl.toString());
   redirectRes.headers.set("Cache-Control", "no-store, private");
   redirectRes.headers.set("Pragma", "no-cache");
   return redirectRes;

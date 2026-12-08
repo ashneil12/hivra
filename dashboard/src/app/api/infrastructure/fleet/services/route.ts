@@ -31,7 +31,7 @@ export async function GET(request: NextRequest) {
     const services = await listFleetServices(resolved.userId);
     return noStore(apiSuccess({ services }));
   } catch (error) {
-    return noStore(apiError(error instanceof Error ? error.message : "Failed to list network services.", 500));
+    return noStore(apiError("Failed to list network services.", 500));
   }
 }
 
@@ -54,6 +54,6 @@ export async function POST(request: NextRequest) {
     return noStore(apiSuccess({ service }, 201));
   } catch (error) {
     if (error instanceof FleetHttpError) return noStore(apiError(error.message, error.statusCode));
-    return noStore(apiError(error instanceof Error ? error.message : "Failed to pin network service.", 500));
+    return noStore(apiError("Failed to pin network service.", 500));
   }
 }

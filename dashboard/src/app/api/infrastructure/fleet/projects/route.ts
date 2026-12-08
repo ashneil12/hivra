@@ -31,7 +31,7 @@ export async function GET(request: NextRequest) {
     const projects = await listFleetProjects(resolved.userId);
     return noStore(apiSuccess({ projects }));
   } catch (error) {
-    return noStore(apiError(error instanceof Error ? error.message : "Failed to list shared projects.", 500));
+    return noStore(apiError("Failed to list shared projects.", 500));
   }
 }
 
@@ -54,6 +54,6 @@ export async function POST(request: NextRequest) {
     return noStore(apiSuccess({ project }, 201));
   } catch (error) {
     if (error instanceof FleetHttpError) return noStore(apiError(error.message, error.statusCode));
-    return noStore(apiError(error instanceof Error ? error.message : "Failed to create shared project.", 500));
+    return noStore(apiError("Failed to create shared project.", 500));
   }
 }

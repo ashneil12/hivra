@@ -39,7 +39,8 @@ export async function GET(req: NextRequest) {
   }
 
   const url = new URL(req.url);
-  const limitParam = Number(url.searchParams.get("limit"));
+  const rawLimit = url.searchParams.get("limit");
+  const limitParam = rawLimit ? Number(rawLimit) : Number.NaN;
   // Accept the common truthy spellings, not just "1". Previously ?dryRun=true
   // silently fell through to a REAL resume (wakes paid VMs) because only "1"
   // matched — a dangerous footgun for a destructive-adjacent endpoint.
@@ -48,7 +49,7 @@ export async function GET(req: NextRequest) {
 
   try {
     const summary = await runResumeMispausedPaidSweep({
-      limit: Number.isFinite(limitParam) ? limitParam : undefined,
+      limit: Number.isFinite(limitParam) && limitParam > 0 ? Math.trunc(limitParam) : undefined,
       dryRun,
     });
     log.info("resume-mispaused-paid sweep complete", {
