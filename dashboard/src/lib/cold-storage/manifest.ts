@@ -46,7 +46,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-
  */
 const COLD_TS_COMPACT_RE = /^[0-9A-Za-z_-]{8,32}$/;
 const COLD_ARCHIVE_URI_RE =
-  /^(?:free|paid)\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/data-([0-9A-Za-z_-]{8,32})\.tar\.zst(?:\.age)?$/i;
+  /^(?:free|paid)\/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\/data-([0-9A-Za-z_-]{8,32})\.tar\.zst(?:\.age)?$/;
 
 /** True iff `ts` is a safe compact timestamp segment (no shell metacharacters). */
 export function isValidColdTimestampCompact(ts: string): boolean {
@@ -162,6 +162,12 @@ export function parseColdStorageManifest(
   const tier = readString(manifest, manifestPath, "tier");
   if (tier !== "free" && tier !== "paid") {
     fail(manifestPath, "tier", "must be free or paid");
+  }
+  if (!isColdArchiveUriForInstance(archiveUri, instanceId)) {
+    fail(manifestPath, "archive_path", "must match canonical archive layout for instance_id");
+  }
+  if (!archiveUri.startsWith(`${tier}/`)) {
+    fail(manifestPath, "archive_path", `must start with tier prefix "${tier}/"`);
   }
 
   // Optional encryption fields (additive, schema_version stays 1). Plain

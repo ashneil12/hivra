@@ -150,34 +150,58 @@ try:
         emit({"ok": True, "files": files})
     elif action == "read":
         max_bytes = int(payload.get("maxBytes", 2 * 1024 * 1024))
-        size = os.stat(target_path).st_size
-        if size > max_bytes:
-            emit({"ok": False, "code": "EFBIG", "error": "File too large to read in browser (max 2MB)"})
-        else:
-            with open(target_path, "rb") as handle:
-                data = handle.read(max_bytes + 1)
-            if len(data) > max_bytes:
+        fd = os.open(target_path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode):
+                raise PermissionError("Refusing to read non-regular file")
+            if st.st_size > max_bytes:
                 emit({"ok": False, "code": "EFBIG", "error": "File too large to read in browser (max 2MB)"})
             else:
-                emit({"ok": True, "content": data.decode("utf-8", errors="replace")})
+                with os.fdopen(fd, "rb") as handle:
+                    fd = -1
+                    data = handle.read(max_bytes + 1)
+                if len(data) > max_bytes:
+                    emit({"ok": False, "code": "EFBIG", "error": "File too large to read in browser (max 2MB)"})
+                else:
+                    emit({"ok": True, "content": data.decode("utf-8", errors="replace")})
+        finally:
+            if fd >= 0:
+                os.close(fd)
     elif action == "readBinary":
         max_bytes = int(payload.get("maxBytes", 8 * 1024 * 1024))
-        size = os.stat(target_path).st_size
-        if size > max_bytes:
-            emit({"ok": False, "code": "EFBIG", "error": "File too large to preview"})
-        else:
-            with open(target_path, "rb") as handle:
-                data = handle.read(max_bytes + 1)
-            if len(data) > max_bytes:
+        fd = os.open(target_path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode):
+                raise PermissionError("Refusing to preview non-regular file")
+            if st.st_size > max_bytes:
                 emit({"ok": False, "code": "EFBIG", "error": "File too large to preview"})
             else:
-                emit({"ok": True, "contentBase64": base64.b64encode(data).decode("ascii")})
+                with os.fdopen(fd, "rb") as handle:
+                    fd = -1
+                    data = handle.read(max_bytes + 1)
+                if len(data) > max_bytes:
+                    emit({"ok": False, "code": "EFBIG", "error": "File too large to preview"})
+                else:
+                    emit({"ok": True, "contentBase64": base64.b64encode(data).decode("ascii")})
+        finally:
+            if fd >= 0:
+                os.close(fd)
     elif action == "write":
         content = payload.get("content", "")
         if not isinstance(content, str):
             raise ValueError("Content must be a string")
-        with open(target_path, "w", encoding="utf-8") as handle:
-            handle.write(content)
+        fd = os.open(target_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise PermissionError("Refusing to write non-regular file")
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                fd = -1
+                handle.write(content)
+        finally:
+            if fd >= 0:
+                os.close(fd)
         emit({"ok": True})
     else:
         raise ValueError("Unsupported action")

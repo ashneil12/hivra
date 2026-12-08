@@ -27,8 +27,9 @@ export async function stopDeletedUserInstances(userId: string): Promise<{ stoppe
     // Defense in depth: never let a malformed query response cross tenants.
     if (row.user_id !== userId) throw new Error("Instance owner mismatch");
     try {
-      const result = await shutdown(row);
-      if (!result.ok) {
+      const alreadyCold = (row as { lifecycle_state?: string | null }).lifecycle_state === "cold_archived";
+      const result = alreadyCold ? { ok: true as const } : await shutdown(row);
+      if (!result.ok && !result.skipped) {
         log.warn("Deleted owner runtime shutdown not confirmed", { source: "deleted-user-runtime", instanceId: row.id, failureType: "deleted_owner_shutdown_failed", detail: result.detail });
         failed = true; continue;
       }

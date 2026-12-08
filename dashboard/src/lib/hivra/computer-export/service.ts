@@ -7,7 +7,7 @@ import { resolveHivraAgentExecutionContext } from "../agent-execution-context";
 import { hasOwnershipBinding } from "../lifecycle-support";
 import { buildComputerExportHostScript, ComputerExportError, parseComputerExportResult } from "./host";
 import {
-  abortMultipartUpload, completeMultipartUpload, presignExportUrl, readExportBucketConfig,
+  abortMultipartUpload, completeMultipartUpload, headExportObject, presignExportUrl, readExportBucketConfig,
   startMultipartUpload, type ExportBucketConfig, type UploadedPart,
 } from "./r2";
 
@@ -267,7 +267,8 @@ export async function getComputerExport(userId: string, exportId: string,
     if (!reread.error && reread.data?.status === "failed") {
       return view(reread.data);
     }
-    throw error;
+    const alreadyUploaded = await headExportObject(bucket, String(row.object_key)).catch(() => false);
+    if (!alreadyUploaded) throw error;
   }
   const update = await supabaseAdmin!.from("hivra_computer_exports")
     .update({ status: "ready", byte_count: bytes, sha256: answer.sha256, completed_at: new Date().toISOString() })

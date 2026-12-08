@@ -453,7 +453,7 @@ export function createDigitalOceanManagedAgentsClient(
     init: { body?: string; contentType?: string; accept?: string; headers?: Record<string, string>; signal?: AbortSignal; stream?: boolean } = {},
   ): Promise<{ response: Response; cleanup: () => void; controller: AbortController }> {
     const controller = new AbortController();
-    const timer = init.stream ? null : setTimeout(() => controller.abort(), timeoutMs);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     const abortFromCaller = () => controller.abort();
     if (init.signal?.aborted) {
       controller.abort();
@@ -669,15 +669,29 @@ export function createDigitalOceanManagedAgentsClient(
       const query = new URLSearchParams({ path: input.path });
       if (input.asArchive) query.set("as_archive", "true");
       const path = `${sessionPath(sessionId)}/workspace/download?${query}`;
-      const response = await request("GET", path, {
+      const { response, cleanup } = await requestWithCleanup("GET", path, {
         accept: "application/octet-stream",
         signal: input.signal,
         stream: true,
       });
-      if (!response.body) throw new DigitalOceanApiError("response_invalid", response.status, "GET", `${SESSIONS_PATH}/workspace/download`);
+      if (!response.body) {
+        cleanup();
+        throw new DigitalOceanApiError("response_invalid", response.status, "GET", `${SESSIONS_PATH}/workspace/download`);
+      }
       const hint = Number.parseInt(response.headers.get("X-Workspace-Size-Bytes")?.trim() ?? "", 10);
+      const verified = verifyWorkspaceDownloadBody(response.body, { maxBytes: input.maxBytes, path: `${SESSIONS_PATH}/workspace/download` });
+      const reader = verified.getReader();
+      const wrappedBody = new ReadableStream<Uint8Array>({
+        async pull(ctrl) {
+          try {
+            const { done, value } = await reader.read();
+            if (done) { cleanup(); ctrl.close(); } else { ctrl.enqueue(value); }
+          } catch (err) { cleanup(); ctrl.error(err); }
+        },
+        async cancel(reason) { cleanup(); await reader.cancel(reason).catch(() => {}); },
+      });
       return {
-        body: verifyWorkspaceDownloadBody(response.body, { maxBytes: input.maxBytes, path: `${SESSIONS_PATH}/workspace/download` }),
+        body: wrappedBody,
         isArchive: response.headers.get("X-Workspace-Is-Archive")?.trim().toLowerCase() === "true",
         sizeBytes: Number.isSafeInteger(hint) && hint >= 0 ? hint : null,
       };
@@ -696,16 +710,20 @@ export function createDigitalOceanManagedAgentsClient(
       }
       const encoded = query.toString();
       const suffix = encoded ? `?${encoded}` : "";
-      const response = await request("GET", `${sessionPath(sessionId)}/events${suffix}`, {
+      const { response, cleanup } = await requestWithCleanup("GET", `${sessionPath(sessionId)}/events${suffix}`, {
         accept: "text/event-stream",
         headers,
         signal: streamOptions.signal,
         stream: true,
       });
-      if (!response.body) throw new DigitalOceanApiError("response_invalid", response.status, "GET", SESSIONS_PATH);
-      for await (const frame of readServerSentEvents(response.body)) {
-        const event = parseDigitalOceanSessionEvent(frame.data, frame.id);
-        if (event) yield event;
+      try {
+        if (!response.body) throw new DigitalOceanApiError("response_invalid", response.status, "GET", SESSIONS_PATH);
+        for await (const frame of readServerSentEvents(response.body)) {
+          const event = parseDigitalOceanSessionEvent(frame.data, frame.id);
+          if (event) yield event;
+        }
+      } finally {
+        cleanup();
       }
     },
   };

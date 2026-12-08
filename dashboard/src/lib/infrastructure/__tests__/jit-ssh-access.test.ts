@@ -39,7 +39,13 @@ describe("jit-ssh-access", () => {
     const line = buildGrantAuthorizedKeyLine({ id: "grant_123", keyType: parsed.type, keyBody: parsed.keyBody });
     expect(line).toContain("hivra-jit:grant_123");
     expect(buildInstallGrantCommand({ id: "grant_123", loginUser: "ubuntu", keyType: parsed.type, keyBody: parsed.keyBody })).toContain("authorized_keys");
-    expect(buildRevokeGrantCommand("grant_123")).toContain("grep -vF 'hivra-jit:grant_123'");
+    const installCmd = buildInstallGrantCommand({ id: "grant_123", loginUser: "ubuntu", keyType: parsed.type, keyBody: parsed.keyBody });
+    expect(installCmd).not.toContain(":-$HOME");
+    expect(installCmd).toContain("User not found");
+    expect(installCmd).toContain("chown -R 'ubuntu'");
+    expect(buildRevokeGrantCommand("grant_123")).toContain("grep -vE '[[:space:]]hivra-jit:grant_123$'");
+    expect(() => buildGrantAuthorizedKeyLine({ id: "grant_123", keyType: "ssh-ed25519;id", keyBody: parsed.keyBody })).toThrow();
+    expect(() => buildGrantAuthorizedKeyLine({ id: "grant_123", keyType: parsed.type, keyBody: "bad key body!" })).toThrow();
 
     const now = Date.parse("2026-12-04T22:00:00.000Z");
     expect(isGrantExpired({ status: "active", expiresAt: "2026-12-05T22:00:00.000Z" }, now)).toBe(false);

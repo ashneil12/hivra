@@ -108,4 +108,12 @@ describe("snapshotInstalledTemplateSkillIds", () => {
     global.fetch = jest.fn().mockRejectedValue(new Error("ECONNREFUSED")) as unknown as typeof fetch;
     expect(await snapshotInstalledTemplateSkillIds("https://box.example", "t")).toEqual([]);
   });
+
+  it("blocks private/metadata box URLs before calling fetch", async () => {
+    const spy = jest.fn();
+    global.fetch = spy as unknown as typeof fetch;
+    expect(await snapshotInstalledTemplateSkillIds("http://169.254.169.254", "t")).toEqual([]);
+    expect(await snapshotInstalledTemplateSkillIds("http://127.0.0.1:8080", "t")).toEqual([]);
+    expect(spy).not.toHaveBeenCalled();
+  });
 });

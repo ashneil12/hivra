@@ -769,7 +769,7 @@ async function discoverLiveVmsForHost(hostId: string): Promise<
   const hostConfig: ProxmoxHostRoutingConfig = {
     hostId,
     hostSlug: hostId,
-    failClosed: false,
+    failClosed: true,
   };
   let env: ResolvedHostEnv;
   try {

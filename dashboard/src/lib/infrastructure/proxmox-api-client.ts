@@ -106,7 +106,7 @@ export class ProxmoxApiClient implements InfrastructureProvider, ManagesServers,
       "/access/permissions",
     );
     const effectivePerms: Record<string, number> = {};
-    for (const scope of ["/", "/vms", "/nodes"]) {
+    for (const scope of ["/", "/vms", "/nodes", "/storage"]) {
       const bucket = permsRes.data?.[scope];
       if (!bucket) continue;
       for (const [priv, granted] of Object.entries(bucket)) {
@@ -243,6 +243,7 @@ export class ProxmoxApiClient implements InfrastructureProvider, ManagesServers,
         PveEnvelope<{
           exited: number;
           exitcode?: number;
+          signal?: number;
           "out-data"?: string;
           "err-data"?: string;
         }>
@@ -252,7 +253,7 @@ export class ProxmoxApiClient implements InfrastructureProvider, ManagesServers,
       );
       if (statusRes.data?.exited === 1) {
         return {
-          exitCode: statusRes.data.exitcode ?? 0,
+          exitCode: statusRes.data.exitcode ?? (typeof statusRes.data.signal === "number" ? 128 + statusRes.data.signal : 0),
           stdout: statusRes.data["out-data"] ?? "",
           stderr: statusRes.data["err-data"] ?? "",
         };

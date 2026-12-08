@@ -526,19 +526,19 @@ async function stepWaitForComputer(row: MoveRow, deps: MoveDeps, leaseToken: str
 
 async function startPack(row: MoveRow, agent: AgentRow, deps: MoveDeps, leaseToken: string): Promise<MovePatch> {
   const instance = await oldInstance(row, deps);
-  if (instance.status !== "running") {
-    return failBeforeChange(row, "move_old_not_running", "Your agent was not running when the move reached it.", `old status ${instance.status}`, deps, true, leaseToken);
+  const priorStatus = instance.status === "running" || (row.prev_instance_status === "running" && instance.status === "stopped") ? "running" : null;
+  if (!priorStatus) return failBeforeChange(row, "move_old_not_running", "Your agent was not running when the move reached it.", `old status ${instance.status}`, deps, true, leaseToken);
+  const packKey = keyHex(row, deps);
+  await patchFencedOrThrow(deps.store, row.id, leaseToken, { prev_instance_status: priorStatus }); await deps.store.patchInstance(instance.id, buildInstanceLifecyclePatch("stopped", { now: deps.now() }));
+  let res: SshResult;
+  try { res = await deps.sshOld(instance, buildPackCommand({ moveId: row.id, instanceId: instance.id, keyHex: packKey }), 60_000); } catch (err) {
+    await assertLeaseHeld(deps.store, row.id, leaseToken, deps.now()); await deps.store.patchInstance(instance.id, buildInstanceLifecyclePatch(priorStatus, { now: deps.now() })); throw err;
   }
-  await patchFencedOrThrow(deps.store, row.id, leaseToken, { prev_instance_status: instance.status });
-  // Stopped (paused) first so the old lane's restart and health crons leave it alone while it is packed.
-  await deps.store.patchInstance(instance.id, buildInstanceLifecyclePatch("stopped", { now: deps.now() }));
-  const res = await deps.sshOld(instance, buildPackCommand({ moveId: row.id, instanceId: instance.id, keyHex: keyHex(row, deps) }), 60_000);
   if (!startedOk(res)) {
-    await assertLeaseHeld(deps.store, row.id, leaseToken, deps.now());
-    await deps.store.patchInstance(instance.id, buildInstanceLifecyclePatch(instance.status ?? "running", { now: deps.now() }));
+    await assertLeaseHeld(deps.store, row.id, leaseToken, deps.now()); await deps.store.patchInstance(instance.id, buildInstanceLifecyclePatch(priorStatus, { now: deps.now() }));
     return failBeforeChange({ ...row, agent_id: agent.id }, "move_pack_not_started", "Your data could not be packed.", (res.error || res.stderr || "pack did not start").slice(0, 300), deps, true, leaseToken);
   }
-  return { state: "packing", step: "pack-running", message: "Packing your data.", prev_instance_status: instance.status, step_started_at: iso(deps.now()), step_attempts: 0 };
+  return { state: "packing", step: "pack-running", message: "Packing your data.", prev_instance_status: priorStatus, step_started_at: iso(deps.now()), step_attempts: 0 };
 }
 
 async function stepWatchPack(row: MoveRow, deps: MoveDeps): Promise<MovePatch> {

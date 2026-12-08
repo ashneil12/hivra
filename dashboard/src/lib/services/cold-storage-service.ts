@@ -1513,11 +1513,10 @@ async function restoreInstanceAfterLock(
   }
 
   if (options.beforeActiveTransition) {
-    await options.beforeActiveTransition({
-      newVmid,
-      newPveHost: newHost!,
-      newIpv4: newIp!,
-    });
+    try { await options.beforeActiveTransition({ newVmid, newPveHost: newHost!, newIpv4: newIp! }); } catch (beforeErr) {
+      await supabase.from("hermes_instances").update({ lifecycle_state: "restoring", lifecycle_substate: "restore_health_pending", proxmox_node: newHost, proxmox_vmid: newVmid, ipv4_address: newIp, config: updatedConfig, last_lifecycle_transition_at: restoredAt }).eq("id", instanceId).eq("lifecycle_state", "restoring");
+      throw beforeErr;
+    }
   }
 
   const transition = await supabase

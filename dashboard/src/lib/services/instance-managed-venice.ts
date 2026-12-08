@@ -96,7 +96,7 @@ export async function mintAndPersistManagedVeniceForInstance(params: {
     if (supabaseAdmin) {
       await supabaseAdmin
         .from("hermes_instances")
-        .update({ status: "error", error_message: MANAGED_VENICE_UNAVAILABLE_MESSAGE })
+        .update({ status: "error", lifecycle_state: "failed", error_message: MANAGED_VENICE_UNAVAILABLE_MESSAGE })
         .eq("id", instanceId)
         .then(() => undefined, () => undefined);
     }

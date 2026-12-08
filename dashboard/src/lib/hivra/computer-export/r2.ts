@@ -103,7 +103,7 @@ export function presignExportUrl(config: ExportBucketConfig, input: {
 
 /** A header-signed request (used for the multipart calls, which carry a body). */
 async function signedFetch(config: ExportBucketConfig, input: {
-  method: "POST" | "DELETE";
+  method: "POST" | "DELETE" | "HEAD";
   key: string;
   query: Record<string, string>;
   body?: string;
@@ -160,6 +160,12 @@ export async function completeMultipartUpload(config: ExportBucketConfig, key: s
   const text = await response.text();
   // S3 can answer 200 with an <Error> body for a failed completion.
   if (!response.ok || text.includes("<Error>")) throw new Error(`Export bucket did not complete the upload (${response.status})`);
+}
+
+export async function headExportObject(config: ExportBucketConfig, key: string, fetchImpl?: typeof fetch): Promise<boolean> {
+  const response = await signedFetch(config, { method: "HEAD", key, query: {}, fetchImpl });
+  await response.body?.cancel().catch(() => undefined);
+  return response.ok;
 }
 
 export async function abortMultipartUpload(config: ExportBucketConfig, key: string, uploadId: string, fetchImpl?: typeof fetch): Promise<void> {

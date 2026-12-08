@@ -100,21 +100,39 @@ interface RawSession {
 
 // ---- box reads (best-effort; never throw) -----------------------------------
 
+import { checkOutboundUrlSafety } from "@/lib/url-safety";
+const MAX_BOX_JSON_BYTES = 10 * 1024 * 1024;
 /** One box read: stops at its own timeout or when the export budget ends. */
 function boxReadSignal(budget: AbortSignal): AbortSignal {
   return AbortSignal.any([budget, AbortSignal.timeout(BOX_READ_TIMEOUT_MS)]);
 }
+async function readBoundedBoxJson<T>(r: Response): Promise<T | null> {
+  if (!r.ok) { await r.body?.cancel().catch(() => {}); return null; }
+  const cl = Number(r.headers?.get?.("content-length") ?? 0);
+  if (Number.isFinite(cl) && cl > MAX_BOX_JSON_BYTES) { await r.body?.cancel().catch(() => {}); return null; }
+  if (!r.body || typeof r.body.getReader !== "function") return (await r.json()) as T;
+  const reader = r.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > MAX_BOX_JSON_BYTES) { await reader.cancel().catch(() => {}); return null; }
+      chunks.push(value);
+    }
+  } finally { reader.releaseLock(); }
+  return JSON.parse(Buffer.concat(chunks).toString("utf8")) as T;
+}
 
 async function fetchSessions(boxUrl: string, token: string | null | undefined, budget: AbortSignal): Promise<RawSession[]> {
   try {
-    const r = await fetch(`${boxBase(boxUrl)}/api/sessions`, {
-      cache: "no-store",
-      headers: boxHeaders(token),
-      signal: boxReadSignal(budget),
-    });
-    if (!r.ok) return [];
-    const sessions = ((await r.json()) as { sessions?: RawSession[] }).sessions;
-    return Array.isArray(sessions) ? sessions : [];
+    const target = `${boxBase(boxUrl)}/api/sessions`;
+    if (!checkOutboundUrlSafety(target).ok) return [];
+    const r = await fetch(target, { cache: "no-store", redirect: "error", headers: boxHeaders(token), signal: boxReadSignal(budget) });
+    const data = await readBoundedBoxJson<{ sessions?: RawSession[] }>(r);
+    return Array.isArray(data?.sessions) ? data.sessions : [];
   } catch {
     return [];
   }
@@ -127,14 +145,11 @@ async function fetchSessionMessages(
   budget: AbortSignal,
 ): Promise<ExportMessage[]> {
   try {
-    const r = await fetch(`${boxBase(boxUrl)}/api/sessions/${encodeURIComponent(id)}`, {
-      cache: "no-store",
-      headers: boxHeaders(token),
-      signal: boxReadSignal(budget),
-    });
-    if (!r.ok) return [];
-    const messages = ((await r.json()) as { messages?: ExportMessage[] }).messages;
-    return Array.isArray(messages) ? messages : [];
+    const target = `${boxBase(boxUrl)}/api/sessions/${encodeURIComponent(id)}`;
+    if (!checkOutboundUrlSafety(target).ok) return [];
+    const r = await fetch(target, { cache: "no-store", redirect: "error", headers: boxHeaders(token), signal: boxReadSignal(budget) });
+    const data = await readBoundedBoxJson<{ messages?: ExportMessage[] }>(r);
+    return Array.isArray(data?.messages) ? data.messages : [];
   } catch {
     return [];
   }
@@ -147,14 +162,11 @@ async function fetchFile(
   budget: AbortSignal,
 ): Promise<string | null> {
   try {
-    const r = await fetch(`${boxBase(boxUrl)}/api/file?path=${encodeURIComponent(path)}`, {
-      cache: "no-store",
-      headers: boxHeaders(token),
-      signal: boxReadSignal(budget),
-    });
-    if (!r.ok) return null;
-    const content = ((await r.json()) as { content?: string }).content;
-    return typeof content === "string" ? content : null;
+    const target = `${boxBase(boxUrl)}/api/file?path=${encodeURIComponent(path)}`;
+    if (!checkOutboundUrlSafety(target).ok) return null;
+    const r = await fetch(target, { cache: "no-store", redirect: "error", headers: boxHeaders(token), signal: boxReadSignal(budget) });
+    const data = await readBoundedBoxJson<{ content?: string }>(r);
+    return typeof data?.content === "string" ? data.content : null;
   } catch {
     return null;
   }

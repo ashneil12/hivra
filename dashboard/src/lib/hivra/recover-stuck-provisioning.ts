@@ -281,8 +281,8 @@ if qm status "$VMID" >/dev/null 2>&1; then
       && printf '%s\\n' "$TAGS" | tr ';' '\\n' | grep -Fxq "$BINDING_TAG" \
       || { echo "VM ownership changed during cancellation" >&2; exit 1; }
     ${REFUSE_COMPUTER_BACKUP_SNAPSHOTS}
-    qm stop "$VMID" --timeout 30 >/dev/null 2>&1 || true
-    qm destroy "$VMID" --purge 1 --destroy-unreferenced-disks 1 >/dev/null 2>&1 || true
+    SKIP_LOCK=""; [ "$(qm config "$VMID" 2>/dev/null | awk '$1=="lock:"{print $2;exit}' || true)" = "suspended" ] && SKIP_LOCK="--skiplock 1"
+    qm stop "$VMID" --timeout 30 $SKIP_LOCK >/dev/null 2>&1 || true; qm destroy "$VMID" --purge 1 --destroy-unreferenced-disks 1 $SKIP_LOCK >/dev/null 2>&1 || true
     sleep 1
   done
 fi
@@ -356,8 +356,8 @@ if qm status "$VMID" >/dev/null 2>&1; then
     qm status "$VMID" >/dev/null 2>&1 || break
     owned || { echo "VM ownership changed during delete reconciliation" >&2; exit 1; }
     ${REFUSE_COMPUTER_BACKUP_SNAPSHOTS}
-    qm stop "$VMID" --timeout 30 >/dev/null 2>&1 || true
-    qm destroy "$VMID" --purge 1 --destroy-unreferenced-disks 1 >/dev/null 2>&1 || true
+    SKIP_LOCK=""; [ "$(qm config "$VMID" 2>/dev/null | awk '$1=="lock:"{print $2;exit}' || true)" = "suspended" ] && SKIP_LOCK="--skiplock 1"
+    qm stop "$VMID" --timeout 30 $SKIP_LOCK >/dev/null 2>&1 || true; qm destroy "$VMID" --purge 1 --destroy-unreferenced-disks 1 $SKIP_LOCK >/dev/null 2>&1 || true
     sleep 1
   done
 fi

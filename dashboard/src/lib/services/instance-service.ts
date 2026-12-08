@@ -3323,11 +3323,8 @@ export class InstanceService {
       // paths; re-validate at the signing site so a future refactor can't
       // turn this into a sign-anything oracle for other tenants' objects.
       if (!isOwnedMigrationStoragePath(migrationPath, userId)) {
-        return {
-          success: false,
-          status: 403,
-          message: "Invalid or unauthorized migration archive path.",
-        };
+        await supabaseAdmin.from("hermes_instances").update({ status: "error", lifecycle_state: "failed", error_message: "Invalid or unauthorized migration archive path." }).eq("id", instance.id).then(() => undefined, () => undefined);
+        return { success: false, status: 403, message: "Invalid or unauthorized migration archive path." };
       }
       const { data: signData, error: signError } = await supabaseAdmin.storage
         .from("hermes-attachments")
@@ -3356,11 +3353,8 @@ export class InstanceService {
         resolvedHost.hetzner_server_id
       );
       if (!hs.ipv4) {
-        return {
-          success: false,
-          status: 503,
-          message: `Could not resolve the IP address of existing host (Hetzner server #${resolvedHost.hetzner_server_id}). The server may still be initialising. Please retry in a few minutes.`,
-        };
+        await supabaseAdmin.from("hermes_instances").update({ status: "error", lifecycle_state: "failed", error_message: "Host IP unavailable during deploy." }).eq("id", instance.id).then(() => undefined, () => undefined);
+        return { success: false, status: 503, message: `Could not resolve the IP address of existing host (Hetzner server #${resolvedHost.hetzner_server_id}). The server may still be initialising. Please retry in a few minutes.` };
       }
       hostIp = hs.ipv4;
       await supabaseAdmin

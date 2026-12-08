@@ -347,7 +347,16 @@ async function recoverApiServerKeyFromManagedHost(
     return null;
   }
 
+  const isSharedDockerHost = !proxmoxInfra && Boolean(instance.host_id);
+  const ownedPrefix = `agent-${instance.id}`;
   for (const candidate of parseApiServerKeyRecoveryOutput(recoveryResult.stdout)) {
+    if (candidate.recoverySource === "discovered_dashboard_sidecar") {
+      const name = candidate.containerName;
+      const matchesOwned = name === ownedPrefix || name.startsWith(`${ownedPrefix}-`) || name.includes(instance.id);
+      if (isSharedDockerHost && !matchesOwned) {
+        continue;
+      }
+    }
     if (shouldUseRecoveredApiServerKey(candidate.apiServerKey, options)) {
       return {
         apiServerKey: candidate.apiServerKey,

@@ -209,8 +209,16 @@ if [ "$__st" != "stopped" ]; then
   echo "[hivra-archive] vmid ${vmid} is '\${__st:-absent}', refusing (only parked boxes are archivable)" >&2
   exit 1
 fi
-__have=$(${SSH_COLD} "ls ${remote}" 2>/dev/null | grep -E '^vzdump-qemu-${vmid}-.*\\.vma\\.zst(\\.age)?$' || true)
+__have=$(${SSH_COLD} "ls ${remote}" 2>/dev/null | grep -E '^vzdump-qemu-${vmid}-.*\\.vma\\.zst(\\.age)?$' | head -1 || true)
+__verified=""
 if [ -n "$__have" ]; then
+  __msha=$(${SSH_COLD} "cat ${remote}/manifest.json" 2>/dev/null | grep -oE '[a-f0-9]{64}' | head -1 || true)
+  __esum=$(${SSH_COLD} "sha256sum ${remote}/$__have" 2>/dev/null | cut -d' ' -f1 || true)
+  if [ -n "$__msha" ] && [ "$__msha" = "$__esum" ]; then
+    __verified=1
+  fi
+fi
+if [ -n "$__verified" ]; then
   echo "[hivra-archive] archive already present for vmid ${vmid}; skipping vzdump"
 else
   [ -e /var/run/vzdump.lock ] && ! pgrep -x vzdump >/dev/null 2>&1 && rm -f /var/run/vzdump.lock

@@ -433,13 +433,17 @@ export async function mintInstanceDns(
   // Reconcile every existing record: keep one, repoint it to the new IP,
   // delete the rest; only create when none exist.
   let recordId: string;
+  let previousRecord: { ip: string; proxied: boolean } | null = null;
+  let repointedExisting = false;
   const existingRecords = await findAllDnsRecords(config, fqdn).catch(
     () => [] as CloudflareDnsRecord[],
   );
 
   if (existingRecords.length > 0) {
     const [primary, ...duplicates] = existingRecords;
+    previousRecord = { ip: primary.content, proxied: Boolean(primary.proxied) };
     const needsRepoint = primary.content !== params.ip || Boolean(primary.proxied) !== proxied;
+    repointedExisting = needsRepoint;
 
     const deleteDuplicatesPromise = Promise.all(
       duplicates.map(async (dup) => {
@@ -595,13 +599,29 @@ export async function mintInstanceDns(
       ip: params.ip,
       recordId,
     });
-    await deleteDnsRecordById(config, recordId).catch((err) => {
-      log.error("cloudflare DNS rollback delete failed", err, {
-        source: LOG_SOURCE,
-        fqdn,
-        recordId,
+    if (previousRecord) {
+      if (repointedExisting) {
+        await updateDnsRecordContent(config, recordId, {
+          ip: previousRecord.ip,
+          proxied: previousRecord.proxied,
+          comment: params.comment,
+        }).catch((err) => {
+          log.error("cloudflare DNS rollback restore failed", err, {
+            source: LOG_SOURCE,
+            fqdn,
+            recordId,
+          });
+        });
+      }
+    } else {
+      await deleteDnsRecordById(config, recordId).catch((err) => {
+        log.error("cloudflare DNS rollback delete failed", err, {
+          source: LOG_SOURCE,
+          fqdn,
+          recordId,
+        });
       });
-    });
+    }
     return { ok: false, error: "dns_propagation_timeout" };
   }
 

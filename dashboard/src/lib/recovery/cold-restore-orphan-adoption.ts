@@ -395,7 +395,7 @@ async function discoverAgentVmsForHost(hostSlug: string): Promise<HostDiscoveryO
   const hostConfig: ProxmoxHostRoutingConfig = {
     hostId: hostSlug,
     hostSlug,
-    failClosed: false,
+    failClosed: true,
   };
   let env: ResolvedHostEnv;
   try {
@@ -473,7 +473,7 @@ async function adoptKeeper(
     provider: "proxmox",
     privateIpv4: keeper.privateIp,
     gatewayHost,
-    hostEnvPrefix: `PROXMOX_${keeper.hostSlug.toUpperCase()}_`,
+    hostEnvPrefix: `PROXMOX_${keeper.hostSlug.replace(/-/g, "_").toUpperCase()}_`,
   };
   const adoptedAt = new Date().toISOString();
   const claim = await supabase
@@ -510,15 +510,13 @@ async function adoptKeeper(
     newHostSlug: keeper.hostSlug,
     oldHostSlug: candidate.proxmox_node,
   });
-  if (!routing.hostCaddy.ok) {
-    // Leave the row 'restoring' (coords now persisted) for the next sweep to
-    // retry routing; the VM is live and claimed, so we won't re-clone.
-    log.warn("cold-restore self-heal: routing host-caddy failed, leaving for retry", {
+  if (!routing.hostCaddy.ok || (routing.cloudflareDns && !routing.cloudflareDns.ok)) {
+    log.warn("cold-restore self-heal: routing failed, leaving for retry", {
       source: SOURCE,
       failureType: "cold_restore_adopt_routing_failed",
       instanceId: candidate.id,
       hostSlug: keeper.hostSlug,
-      reason: routing.hostCaddy.reason,
+      reason: !routing.hostCaddy.ok ? routing.hostCaddy.reason : routing.cloudflareDns?.reason,
     });
     return "pending";
   }
@@ -573,7 +571,7 @@ async function reapDuplicates(
   for (const [hostSlug, vms] of byHost) {
     let env: ResolvedHostEnv;
     try {
-      env = resolveProxmoxHostEnv({ hostId: hostSlug, hostSlug, failClosed: false }, process.env);
+      env = resolveProxmoxHostEnv({ hostId: hostSlug, hostSlug, failClosed: true }, process.env);
     } catch {
       continue;
     }

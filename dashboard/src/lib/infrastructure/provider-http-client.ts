@@ -135,10 +135,13 @@ export class ProviderHttpClient {
           ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
           signal: controller.signal,
         });
-        clearTimeout(timer);
-
         if (res.ok) {
-          const text = await res.text();
+          let text: string;
+          try {
+            text = await res.text();
+          } finally {
+            clearTimeout(timer);
+          }
           if (!text.trim()) return {} as T;
           try {
             return JSON.parse(text) as T;
@@ -152,6 +155,8 @@ export class ProviderHttpClient {
           }
         }
 
+        clearTimeout(timer);
+        await res.body?.cancel().catch(() => {});
         const err = this.mapHttpError(res.status);
         if (isIdempotent && err.retryable && attempt < this.maxAttempts) {
           lastError = err;

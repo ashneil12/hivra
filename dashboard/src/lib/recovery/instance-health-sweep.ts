@@ -135,13 +135,10 @@ export async function probeInstanceGateway(input: {
       redirect: "manual",
       signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
     });
+    await response.body?.cancel().catch(() => {});
     return {
-      instanceId: input.instanceId,
-      gatewayUrl: input.gatewayUrl,
-      status: response.status,
-      ok: response.status < 500,
-      durationMs: Math.round(performance.now() - start),
-      clockSkewMs: readClockSkewMs(response),
+      instanceId: input.instanceId, gatewayUrl: input.gatewayUrl, status: response.status,
+      ok: response.status < 500, durationMs: Math.round(performance.now() - start), clockSkewMs: readClockSkewMs(response),
     };
   } catch (err) {
     primaryError = err instanceof Error ? err : new Error(String(err));
@@ -157,16 +154,11 @@ export async function probeInstanceGateway(input: {
         // the standard fetch type; runtime supports it on Node 18+.
         dispatcher: getHttp11Dispatcher(),
       });
+      await h11Response.body?.cancel().catch(() => {});
       if (h11Response.status < 500) {
         return {
-          instanceId: input.instanceId,
-          gatewayUrl: input.gatewayUrl,
-          status: h11Response.status,
-          ok: false,
-          durationMs: Math.round(performance.now() - start),
-          errorName: primaryError.name,
-          errorMessage: primaryError.message,
-          tlsWedged: true,
+          instanceId: input.instanceId, gatewayUrl: input.gatewayUrl, status: h11Response.status, ok: false,
+          durationMs: Math.round(performance.now() - start), errorName: primaryError.name, errorMessage: primaryError.message, tlsWedged: true,
         };
       }
     } catch {

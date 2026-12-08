@@ -70,9 +70,15 @@ export function isGrantExpired(grant: Pick<JitSshGrant, "expiresAt" | "status">,
   return !Number.isFinite(exp) || exp <= nowMs;
 }
 
+const ALLOWED_JIT_KEY_TYPE_PATTERN = /^(ssh-(ed25519|rsa|dss)|ecdsa-sha2-nistp(256|384|521)|sk-(ssh-ed25519|ecdsa-sha2-nistp256)@openssh\.com)$/;
+const ALLOWED_JIT_KEY_BODY_PATTERN = /^[A-Za-z0-9+/=]{16,8192}$/;
+
 export function buildGrantAuthorizedKeyLine(grant: Pick<JitSshGrant, "id" | "keyType" | "keyBody">): string {
   if (!GRANT_ID_PATTERN.test(grant.id)) {
     throw new Error("Invalid grant ID.");
+  }
+  if (!ALLOWED_JIT_KEY_TYPE_PATTERN.test(grant.keyType) || !ALLOWED_JIT_KEY_BODY_PATTERN.test(grant.keyBody)) {
+    throw new Error("Invalid SSH public key.");
   }
   return `restrict,pty ${grant.keyType} ${grant.keyBody} hivra-jit:${grant.id}`;
 }
@@ -85,8 +91,8 @@ export function buildInstallGrantCommand(grant: Pick<JitSshGrant, "id" | "loginU
   const b64 = Buffer.from(`${line}\n`, "utf8").toString("base64");
   return [
     `TARGET_HOME="$(getent passwd '${grant.loginUser}' 2>/dev/null | cut -d: -f6)";`,
-    'TARGET_HOME="${TARGET_HOME:-$HOME}";',
-    `umask 077 && mkdir -p "$TARGET_HOME/.ssh" && printf '%s' '${b64}' | base64 -d >> "$TARGET_HOME/.ssh/authorized_keys" && chmod 600 "$TARGET_HOME/.ssh/authorized_keys"`,
+    `if [ -z "$TARGET_HOME" ]; then echo "User not found: ${grant.loginUser}" >&2; exit 1; fi;`,
+    `umask 077 && mkdir -p "$TARGET_HOME/.ssh" && printf '%s' '${b64}' | base64 -d >> "$TARGET_HOME/.ssh/authorized_keys" && chmod 600 "$TARGET_HOME/.ssh/authorized_keys" && { [ "$(id -u)" -ne 0 ] || chown -R '${grant.loginUser}' "$TARGET_HOME/.ssh"; }`,
   ].join(" ");
 }
 
@@ -94,12 +100,15 @@ export function buildRevokeGrantCommand(grantId: string, loginUser?: string): st
   if (!GRANT_ID_PATTERN.test(grantId)) {
     throw new Error("Invalid grant ID.");
   }
-  const homeLookup = loginUser && isValidLoginUser(loginUser)
-    ? `TARGET_HOME="$(getent passwd '${loginUser}' 2>/dev/null | cut -d: -f6)"; TARGET_HOME="${"$"}{TARGET_HOME:-$HOME}";`
+  if (loginUser !== undefined && !isValidLoginUser(loginUser)) {
+    throw new Error("Invalid login user.");
+  }
+  const homeLookup = loginUser
+    ? `TARGET_HOME="$(getent passwd '${loginUser}' 2>/dev/null | cut -d: -f6)"; if [ -z "$TARGET_HOME" ]; then echo "User not found: ${loginUser}" >&2; exit 1; fi;`
     : 'TARGET_HOME="$HOME";';
   return [
     homeLookup,
     'AK="$TARGET_HOME/.ssh/authorized_keys";',
-    `if [ -f "$AK" ]; then grep -vF 'hivra-jit:${grantId}' "$AK" > "$AK.tmp"; rc=$?; if [ "$rc" -gt 1 ]; then rm -f "$AK.tmp"; exit "$rc"; fi; mv "$AK.tmp" "$AK" && chmod 600 "$AK"; fi`,
+    `if [ -f "$AK" ]; then grep -vE '[[:space:]]hivra-jit:${grantId}$' "$AK" > "$AK.tmp"; rc=$?; if [ "$rc" -gt 1 ]; then rm -f "$AK.tmp"; exit "$rc"; fi; mv "$AK.tmp" "$AK" && chmod 600 "$AK"; fi`,
   ].join(" ");
 }

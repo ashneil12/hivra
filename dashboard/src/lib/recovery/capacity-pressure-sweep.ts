@@ -289,7 +289,7 @@ function rankParkCandidates(
   }
 
   const byOldestActivity = (a: ParkCandidate, b: ParkCandidate) =>
-    (parseTime(a.last_activity_at) ?? 0) - (parseTime(b.last_activity_at) ?? 0);
+    (getMostRecentActivityAnchor(a) ?? 0) - (getMostRecentActivityAnchor(b) ?? 0);
   free.sort(byOldestActivity);
   paid.sort(byOldestActivity);
 
@@ -361,7 +361,7 @@ async function parkInstance(
   }
 
   const pausedAtIso = new Date().toISOString();
-  const { error: updateError } = await supabase
+  const parkUpd = supabase
     .from("hermes_instances")
     .update({
       lifecycle_state: "paused",
@@ -370,6 +370,8 @@ async function parkInstance(
       last_lifecycle_transition_at: pausedAtIso,
     })
     .eq("id", candidate.id);
+  const guardedParkUpd = typeof parkUpd.is === "function" ? parkUpd.eq("lifecycle_state", "active").is("deleted_at", null) : parkUpd;
+  const { error: updateError } = await guardedParkUpd;
 
   if (updateError) {
     // The VM is already shut down but the row still reads active: the next run

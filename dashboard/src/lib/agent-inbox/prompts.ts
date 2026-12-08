@@ -180,6 +180,18 @@ export async function recordPending(computer: InboxComputer, input: PendingInput
     typeof upsertQuery.select === "function" ? await upsertQuery.select("prompt_id") : await upsertQuery;
   if (error) throw new Error(`could not record a prompt: ${error.message}`);
   if (Array.isArray(insertedRows) && insertedRows.length === 0) {
+    const { data: existing } = await db()
+      .from("agent_inbox_prompts")
+      .select("answer_choice")
+      .eq("agent_id", computer.id)
+      .eq("prompt_id", input.promptId)
+      .maybeSingle();
+    const existingChoice = existing && typeof (existing as { answer_choice?: unknown }).answer_choice === "string"
+      ? cleanChoices([(existing as { answer_choice: string }).answer_choice])[0]
+      : undefined;
+    if (existingChoice === "once" || existingChoice === "session" || existingChoice === "always" || existingChoice === "deny") {
+      return { choice: existingChoice };
+    }
     return null;
   }
   return auto;
