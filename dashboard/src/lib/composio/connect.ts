@@ -90,12 +90,13 @@ export async function validateComposioKey(apiKey: string): Promise<ComposioKeyCh
       },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
       cache: "no-store",
+      redirect: "error",
       signal: AbortSignal.timeout(15_000),
     });
     if (res.ok) {
       // The Tool Router streams an SSE `data: {...}` frame; confirm it's a real
       // tools/list result (not an HTML/error 200) before accepting the key.
-      const text = (await res.text().catch(() => "")) || "";
+      const text = ((await res.text().catch(() => "")) || "").slice(0, 262_144);
       if (/"tools"\s*:/.test(text) || /COMPOSIO_/.test(text)) return { ok: true };
       return rejected;
     }

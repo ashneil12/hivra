@@ -266,6 +266,7 @@ export async function fetchLiveProviderModels(
     cache: "no-store",
     method: "GET",
     headers: request.headers,
+    redirect: "error",
     signal: AbortSignal.timeout(10000),
   });
 

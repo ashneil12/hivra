@@ -9,6 +9,7 @@ async function readReadiness(url: string, options: RequestInit, recover: boolean
     try {
       const response = await fetch(url, options);
       if (!recover || attempt !== 0 || ![502, 503, 504].includes(response.status)) return response;
+      await response.body?.cancel?.().catch(() => {});
     } catch (error) {
       if (!recover || attempt !== 0 || !(error instanceof TypeError)) throw error;
     }
@@ -29,7 +30,10 @@ async function readReadiness(url: string, options: RequestInit, recover: boolean
 async function inspectNativeLogin(base: string, options: RequestInit, recover: boolean): Promise<ChatReadiness> {
   try {
     const response = await readReadiness(`${base}/api/login/status`, options, recover);
-    if (!response?.ok) return "unavailable";
+    if (!response?.ok) {
+      await response?.body?.cancel?.().catch(() => {});
+      return "unavailable";
+    }
     const state = await response.json();
     if (options.signal?.aborted) return "unavailable";
     return state?.loggedIn === true ? "native_connected" : state?.loggedIn === false ? "sign_in_required" : "unavailable";

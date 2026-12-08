@@ -63,6 +63,7 @@ export async function lookupIp(ip: string): Promise<NetworkSignals | null> {
   try {
     response = await fetch(url, {
       method: "GET",
+      redirect: "error",
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       headers: { Accept: "application/json" },
     });
@@ -76,6 +77,7 @@ export async function lookupIp(ip: string): Promise<NetworkSignals | null> {
   }
 
   if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
     log.warn("proxycheck returned non-2xx", {
       source: LOG_SOURCE,
       failureType: "proxycheck_http_error",

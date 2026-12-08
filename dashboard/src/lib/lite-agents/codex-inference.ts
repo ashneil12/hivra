@@ -393,6 +393,7 @@ async function refreshCodexVaultBundle(
         "user-agent": CODEX_USER_AGENT,
       },
       body: form.toString(),
+      redirect: "error",
       signal: AbortSignal.timeout(AUTH_TIMEOUT_MS),
     });
     if (!res.ok) {
@@ -458,8 +459,12 @@ export async function fetchLiveCodexModels(
     const res = await fetchFn(CODEX_MODELS_URL, {
       method: "GET",
       headers,
+      redirect: "error",
       signal: AbortSignal.timeout(MODELS_TIMEOUT_MS),
     });
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
+    }
     if (res.ok) {
       const body = (await res.json().catch(() => null)) as {
         models?: unknown;
@@ -562,6 +567,7 @@ export async function startLiteCodexDeviceAuth(
         "user-agent": CODEX_USER_AGENT,
       },
       body: JSON.stringify({ client_id: resolveCodexClientId() }),
+      redirect: "error",
       signal: AbortSignal.timeout(AUTH_TIMEOUT_MS),
     });
     if (!res.ok) {
@@ -643,6 +649,7 @@ export async function pollLiteCodexDeviceAuth(
         device_auth_id: verified.did,
         user_code: verified.code,
       }),
+      redirect: "error",
       signal: AbortSignal.timeout(AUTH_TIMEOUT_MS),
     });
     if (pollRes.status === 403 || pollRes.status === 404) {
@@ -680,6 +687,7 @@ export async function pollLiteCodexDeviceAuth(
         "user-agent": CODEX_USER_AGENT,
       },
       body: form.toString(),
+      redirect: "error",
       signal: AbortSignal.timeout(AUTH_TIMEOUT_MS),
     });
     if (!tokenRes.ok) {
@@ -1063,6 +1071,7 @@ export async function runLiteCodexInference(
       method: "POST",
       headers,
       body: requestBody,
+      redirect: "error",
       signal: requestSignal,
     });
   };

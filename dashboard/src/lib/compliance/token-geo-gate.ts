@@ -129,6 +129,7 @@ export async function readLatestSessionCountry(userId: string): Promise<string |
       signal: AbortSignal.timeout(CLERK_TIMEOUT_MS),
     });
     if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
       log.warn("token geo: Clerk session country read failed; treating it as unknown", {
         source: LOG_SOURCE,
         userId,
@@ -175,6 +176,7 @@ export async function readVerifiedPrimaryEmail(userId: string): Promise<string |
       signal: AbortSignal.timeout(CLERK_TIMEOUT_MS),
     });
     if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
       log.warn("token geo: Clerk user read failed; not treating the user as an ops admin", {
         source: LOG_SOURCE,
         userId,

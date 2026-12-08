@@ -106,14 +106,17 @@ export async function getComposioCatalog(): Promise<ComposioCatalog> {
       const res = await fetch(CATALOG_URL, {
         headers: cache?.etag ? { "if-none-match": cache.etag } : {},
         cache: "no-store",
+        redirect: "error",
         signal: AbortSignal.timeout(10_000),
       });
       if (res.status === 304 && cache) {
+        await res.body?.cancel().catch(() => {});
         cache = { at: Date.now(), etag: cache.etag, data: cache.data };
         failedAt = 0;
         return cache.data;
       }
       if (!res.ok) {
+        await res.body?.cancel().catch(() => {});
         failedAt = Date.now();
         return cache?.data ?? FALLBACK_CATALOG;
       }

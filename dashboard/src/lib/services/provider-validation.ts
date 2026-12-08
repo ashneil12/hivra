@@ -92,6 +92,7 @@ function buildRequest(provider: string, apiKey: string): { url: string; options:
       options: {
         method: "GET",
         headers: { Authorization: `Bearer ${apiKey}` },
+        redirect: "error",
         signal: AbortSignal.timeout(VALIDATION_TIMEOUT_MS),
       },
     };
@@ -107,6 +108,7 @@ function buildRequest(provider: string, apiKey: string): { url: string; options:
   const options: RequestInit = {
     method: isAnthropic ? "POST" : "GET",
     headers,
+    redirect: "error",
     signal: AbortSignal.timeout(VALIDATION_TIMEOUT_MS),
   };
 

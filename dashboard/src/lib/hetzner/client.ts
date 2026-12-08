@@ -176,7 +176,7 @@ async function hetznerFetch<T = unknown>(
     }
 
     if (expectedStatus !== undefined && res.status !== expectedStatus) {
-      throw new HetznerCloudApiError(
+      await res.body?.cancel().catch(() => {}); throw new HetznerCloudApiError(
         res.status,
         options.method || "GET",
         path,
