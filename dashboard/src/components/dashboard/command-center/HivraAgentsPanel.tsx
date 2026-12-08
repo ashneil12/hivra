@@ -479,17 +479,16 @@ function AgentRow({
 }
 
 function useHermesBrowserReady(instanceId?: string): boolean {
-  const [ready, setReady] = useState(false);
+  const [readyForId, setReadyForId] = useState<string | null>(null);
   useEffect(() => {
-    setReady(false);
     if (!instanceId) return;
     let alive = true;
     fetch(`/api/instances/${instanceId}/browser-sessions`, { cache: "no-store" })
-      .then((response) => { if (alive) setReady(response.ok); })
-      .catch(() => { if (alive) setReady(false); });
+      .then((response) => { if (alive) setReadyForId(response.ok ? instanceId : null); })
+      .catch(() => { if (alive) setReadyForId(null); });
     return () => { alive = false; };
   }, [instanceId]);
-  return ready;
+  return Boolean(instanceId && readyForId === instanceId);
 }
 
 function HermesBrowserButton({

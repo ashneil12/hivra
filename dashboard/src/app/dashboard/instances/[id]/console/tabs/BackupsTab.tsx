@@ -173,7 +173,7 @@ export default function BackupsTab({ instanceId }: { instanceId: string }) {
           </div>
           <button
              type="button"
-             onClick={loadBackups}
+             onClick={() => void loadBackups()}
              disabled={fetchingBackups}
              className={styles.touchTarget}
              style={{

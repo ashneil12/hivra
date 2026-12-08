@@ -513,14 +513,14 @@ export function SharedMemorySettingsPanel() {
     }
   }, []);
 
-  const pagesAbortRef = useRef<AbortController | null>(null);
-  const detailAbortRef = useRef<AbortController | null>(null);
+  const pagesSeqRef = useRef(0);
+  const detailSeqRef = useRef(0);
   const episodesAbortRef = useRef<AbortController | null>(null);
   const selectedPrincipalIdRef = useRef(selectedEpisodePrincipalId);
   selectedPrincipalIdRef.current = selectedEpisodePrincipalId;
 
   const loadPages = useCallback(async (opts?: { q?: string; pinnedOnly?: boolean; includeArchived?: boolean }) => {
-    pagesAbortRef.current?.abort(); const controller = new AbortController(); pagesAbortRef.current = controller;
+    const seq = ++pagesSeqRef.current;
     setPagesLoading(true);
     try {
       const params = new URLSearchParams();
@@ -529,27 +529,27 @@ export function SharedMemorySettingsPanel() {
       if (pinned) params.set("pinnedOnly", "true");
       if (archived) params.set("includeArchived", "true");
       const queryString = params.toString();
-      const res = await fetch(`/api/account/shared-memory/pages${queryString ? `?${queryString}` : ""}`, { cache: "no-store", signal: controller.signal });
+      const res = await fetch(`/api/account/shared-memory/pages${queryString ? `?${queryString}` : ""}`, { cache: "no-store" });
       const payload = await res.json().catch(() => null) as { success?: boolean; error?: string; data?: { pages?: SharedMemoryPageView[] } } | null;
-      if (controller.signal.aborted) return;
+      if (seq !== pagesSeqRef.current) return;
       if (!res.ok || !payload?.success) { setError(payload?.error || "Could not load shared memory pages."); setPagesLoading(false); return; }
       setPages(Array.isArray(payload.data?.pages) ? payload.data.pages : []);
       setPagesLoading(false);
-    } catch { if (!controller.signal.aborted) { setError("Could not load shared memory pages."); setPagesLoading(false); } }
+    } catch { if (seq === pagesSeqRef.current) { setError("Could not load shared memory pages."); setPagesLoading(false); } }
   }, [searchQuery, pinnedOnly, includeArchived]);
 
   const loadPageDetail = useCallback(async (pageId: string) => {
-    detailAbortRef.current?.abort(); const controller = new AbortController(); detailAbortRef.current = controller;
+    const seq = ++detailSeqRef.current;
     setSelectedPageId(pageId); setDetailLoading(true); setError(null);
     try {
-      const res = await fetch(`/api/account/shared-memory/pages/${encodeURIComponent(pageId)}`, { cache: "no-store", signal: controller.signal });
+      const res = await fetch(`/api/account/shared-memory/pages/${encodeURIComponent(pageId)}`, { cache: "no-store" });
       const payload = await res.json().catch(() => null) as { success?: boolean; error?: string; data?: { page?: SharedMemoryPageView; revisions?: BrainPageRevision[] } } | null;
-      if (controller.signal.aborted) return;
+      if (seq !== detailSeqRef.current) return;
       if (!res.ok || !payload?.success || !payload.data?.page) { setError(payload?.error || "Could not load page details."); setDetailLoading(false); return; }
       setSelectedPage(payload.data.page);
       setSelectedRevisions(Array.isArray(payload.data.revisions) ? payload.data.revisions : []);
       setDetailLoading(false);
-    } catch { if (!controller.signal.aborted) { setError("Could not load page details."); setDetailLoading(false); } }
+    } catch { if (seq === detailSeqRef.current) { setError("Could not load page details."); setDetailLoading(false); } }
   }, []);
 
   const loadMorningBrief = useCallback(async (opts?: { silent?: boolean }) => {

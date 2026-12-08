@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { ThinkingOrb } from "@/components/ui/ThinkingOrb";
 import { captureClient } from "@/lib/telemetry/posthog-client";
 import { AlertTriangle, Cpu, ExternalLink, Layers, Loader2, Monitor, Terminal } from 'lucide-react';

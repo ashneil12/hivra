@@ -436,10 +436,6 @@ function AuthenticatedSurface({
   const [connectCopied, setConnectCopied] = useState<string | null>(null);
   const [connection, setConnection] = useState<{ kind: "grant"; url: string; username: string; password: string } | { kind: "hermes-desktop"; url: string; sessionToken: string } | null>(null);
   const surfaceResetKey = `${surfaceOrigin ?? ""}|${token ?? ""}`;
-  const [seenSurfaceResetKey, setSeenSurfaceResetKey] = useState(surfaceResetKey);
-  if (seenSurfaceResetKey !== surfaceResetKey) {
-    setSeenSurfaceResetKey(surfaceResetKey); setConnection(null); setConnectOpen(false); setConnectError(null); setSigninOpen(false); setSigninSet(null); setSigninPw(""); setSigninError(null);
-  }
   const connectPair = connection?.kind === "grant" ? connection : null;
   const mintConnect = useCallback(async (mode = connectName === "Hermes" ? "desktop" : "browser") => {
     if (!surfaceOrigin || !destination || !token) return;
@@ -522,6 +518,10 @@ function AuthenticatedSurface({
   const [signinError, setSigninError] = useState<string | null>(null);
   const [signinSet, setSigninSet] = useState<boolean | null>(null);
   const [signinPw, setSigninPw] = useState("");
+  const [seenSurfaceResetKey, setSeenSurfaceResetKey] = useState(surfaceResetKey);
+  if (seenSurfaceResetKey !== surfaceResetKey) {
+    setSeenSurfaceResetKey(surfaceResetKey); setConnection(null); setConnectOpen(false); setConnectError(null); setSigninOpen(false); setSigninSet(null); setSigninPw(""); setSigninError(null);
+  }
   const signinUnsupported = "This computer’s connection service doesn’t support direct sign-in yet. Open Manage and choose Update connection service, then try again.";
   const loadSigninStatus = useCallback(async () => {
     if (!surfaceOrigin || !token) return;

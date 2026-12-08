@@ -203,7 +203,7 @@ export function HivraConsoleDesktop({ computerId, name, profile, active = true, 
     const stored = readStoredNativeActivation(computerId);
     if (!stored) {
       writeStoredNativeActivation(computerId, null);
-      renewalIdRef.current = null; setNativeActivation(null); setNativeState("idle"); setNativeMessage(null);
+      renewalIdRef.current = null; setNativeActivation(null); setNativeState("idle"); setNativeMessage("");
       return;
     }
     let cancelled = false;

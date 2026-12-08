@@ -148,7 +148,7 @@ export function CookieImportModal({ instanceId, endpoint, authToken, onClose, on
       setPreview(null);
       setDone(null);
       setFileName(null);
-      setFileText(null);
+      setFileText("");
       if (file.size > 8 * 1024 * 1024) {
         setError("That file is too large (max 8 MB).");
         return;
