@@ -70,10 +70,17 @@ function buildDb(instances: Array<{ id: string; name: string | null }>, computer
         }),
       };
     }
-    if (table === "hivra_remote_desktop_sessions") {
+    if (table === "hivra_remote_desktop_sessions" || table === "hivra_cli_tokens") {
       return {
         update: jest.fn().mockReturnValue({
           eq: jest.fn().mockReturnValue({ is: jest.fn().mockResolvedValue({ error: null }) }),
+        }),
+      };
+    }
+    if (table === "hivra_host_nodes") {
+      return {
+        update: jest.fn().mockReturnValue({
+          eq: jest.fn().mockReturnValue({ neq: jest.fn().mockResolvedValue({ error: null }) }),
         }),
       };
     }
@@ -83,7 +90,16 @@ function buildDb(instances: Array<{ id: string; name: string | null }>, computer
     if (table === "user_memory") {
       return { delete: jest.fn().mockReturnValue({ eq: memoryDeleteEq }) };
     }
-    if (table === "apple_iap_account_tokens" || table === "user_api_keys") {
+    if ([
+      "apple_iap_account_tokens",
+      "user_api_keys",
+      "hivra_cli_auth_sessions",
+      "mcp_oauth_codes",
+      "hivra_fleet_secrets",
+      "external_secret_vaults",
+      "web_push_subscriptions",
+      "hivra_fleet_model_accounts",
+    ].includes(table)) {
       return { delete: jest.fn().mockReturnValue({ eq: jest.fn().mockResolvedValue({ error: null }) }) };
     }
     throw new Error(`unexpected table ${table}`);

@@ -89,8 +89,8 @@ async function checkUrl(url: string): Promise<InventoryRow> {
   let response: Response | null = null;
   try {
     response = await fetchWithTimeout(url, { method: "HEAD" });
-    // Some frameworks reject HEAD outright; retry those as GET.
     if (response.status === 405 || response.status === 501) {
+      await response.body?.cancel().catch(() => {});
       response = await fetchWithTimeout(url, { method: "GET" });
     }
   } catch {
@@ -103,9 +103,11 @@ async function checkUrl(url: string): Promise<InventoryRow> {
   }
 
   row.last_status = response.status;
+  const redirectLocation = response.headers.get("location");
+  await response.body?.cancel().catch(() => {});
 
   if (response.status >= 300 && response.status < 400) {
-    row.redirect_target = response.headers.get("location");
+    row.redirect_target = redirectLocation;
     return row;
   }
 
@@ -125,6 +127,8 @@ async function checkUrl(url: string): Promise<InventoryRow> {
           row.canonical_ok = false;
           row.notes = "no canonical tag";
         }
+      } else {
+        await pageResponse.body?.cancel().catch(() => {});
       }
     } catch {
       row.notes = "canonical check failed";

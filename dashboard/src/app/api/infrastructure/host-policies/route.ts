@@ -61,7 +61,7 @@ export async function GET(request: NextRequest) {
     .select("id, name, is_default, position, match_rules, settings, created_at, updated_at")
     .eq("user_id", userId)
     .order("position", { ascending: true });
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) { logger.warn("infrastructure.host_policy.list_failed", { source: "infrastructure/host-policies", userId, code: error.code }); return NextResponse.json({ error: "Failed to list host policies." }, { status: 500 }); }
 
   const policies = (data ?? []).map((r) => toPolicyRecord(r as Record<string, unknown>));
   const hostNodeId = request.nextUrl.searchParams.get("hostNodeId")?.trim();
@@ -79,7 +79,7 @@ export async function GET(request: NextRequest) {
     .eq("user_id", userId)
     .neq("status", "revoked")
     .maybeSingle();
-  if (hostErr) return NextResponse.json({ error: hostErr.message }, { status: 500 });
+  if (hostErr) { logger.warn("infrastructure.host_policy.host_lookup_failed", { source: "infrastructure/host-policies", userId, code: hostErr.code }); return NextResponse.json({ error: "Failed to load host node." }, { status: 500 }); }
   if (!hostRow) return NextResponse.json({ error: "Host node not found." }, { status: 404 });
 
   const resolved = resolveHostPolicy(
@@ -128,7 +128,11 @@ export async function POST(request: NextRequest) {
 
   let body: Record<string, unknown>;
   try {
-    body = JSON.parse(raw.text) as Record<string, unknown>;
+    const parsed = JSON.parse(raw.text);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return NextResponse.json({ error: "Request body must be a JSON object." }, { status: 400 });
+    }
+    body = parsed as Record<string, unknown>;
   } catch {
     return NextResponse.json({ error: "Invalid JSON." }, { status: 400 });
   }
@@ -155,7 +159,7 @@ export async function POST(request: NextRequest) {
     })
     .select("id, name, is_default, position, match_rules, settings, created_at")
     .single();
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) { logger.warn("infrastructure.host_policy.create_failed", { source: "infrastructure/host-policies", userId, code: error.code }); return NextResponse.json({ error: "Failed to create host policy." }, { status: 500 }); }
 
   logger.info("infrastructure.host_policy.created", {
     source: "infrastructure/host-policies",
@@ -180,7 +184,7 @@ export async function DELETE(request: NextRequest) {
     .eq("user_id", userId)
     .select("id")
     .maybeSingle();
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) { logger.warn("infrastructure.host_policy.delete_failed", { source: "infrastructure/host-policies", userId, code: error.code }); return NextResponse.json({ error: "Failed to delete host policy." }, { status: 500 }); }
   if (!data) return NextResponse.json({ error: "Host policy not found." }, { status: 404 });
 
   logger.info("infrastructure.host_policy.deleted", { source: "infrastructure/host-policies", userId, policyId: id });

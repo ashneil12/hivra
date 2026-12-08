@@ -152,6 +152,7 @@ async function fetchLiveVenicePricing(): Promise<Map<string, LiveModelPricing> |
   }
 
   if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
     log.warn("venice-pricing-drift-check live fetch returned non-2xx", {
       source: SOURCE,
       route: ROUTE,

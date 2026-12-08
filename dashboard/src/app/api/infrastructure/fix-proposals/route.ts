@@ -78,7 +78,7 @@ export async function GET(request: NextRequest) {
   if (state) query = query.eq("state", state);
 
   const { data, error } = await query;
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) { logger.warn("infrastructure.fix_proposal.list_failed", { source: "infrastructure/fix-proposals", userId, code: error.code }); return NextResponse.json({ error: "Failed to list fix proposals." }, { status: 500 }); }
   return NextResponse.json({ proposals: data ?? [] }, { status: 200 });
 }
 
@@ -92,7 +92,11 @@ export async function POST(request: NextRequest) {
 
   let body: Record<string, unknown>;
   try {
-    body = JSON.parse(raw.text) as Record<string, unknown>;
+    const parsed = JSON.parse(raw.text);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return NextResponse.json({ error: "Request body must be a JSON object." }, { status: 400 });
+    }
+    body = parsed as Record<string, unknown>;
   } catch {
     return NextResponse.json({ error: "Invalid JSON." }, { status: 400 });
   }
@@ -113,7 +117,7 @@ export async function POST(request: NextRequest) {
       .eq("user_id", userId)
       .neq("status", "revoked")
       .maybeSingle();
-    if (hostErr) return NextResponse.json({ error: hostErr.message }, { status: 500 });
+    if (hostErr) { logger.warn("infrastructure.fix_proposal.host_lookup_failed", { source: "infrastructure/fix-proposals", userId, code: hostErr.code }); return NextResponse.json({ error: "Failed to verify host node." }, { status: 500 }); }
     if (!hostRow) return NextResponse.json({ error: "Host node not found." }, { status: 404 });
 
     const managedServices = Array.isArray(body.managedServices)
@@ -149,7 +153,7 @@ export async function POST(request: NextRequest) {
       })
       .select("id, host_node_id, title, confidence, actions, state, created_at")
       .single();
-    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    if (error) { logger.warn("infrastructure.fix_proposal.create_failed", { source: "infrastructure/fix-proposals", userId, code: error.code }); return NextResponse.json({ error: "Failed to create fix proposal." }, { status: 500 }); }
 
     logger.info("infrastructure.fix_proposal.created", {
       source: "infrastructure/fix-proposals",
@@ -172,7 +176,7 @@ export async function POST(request: NextRequest) {
       .eq("id", proposalId)
       .eq("user_id", userId)
       .maybeSingle();
-    if (fetchErr) return NextResponse.json({ error: fetchErr.message }, { status: 500 });
+    if (fetchErr) { logger.warn("infrastructure.fix_proposal.fetch_failed", { source: "infrastructure/fix-proposals", userId, code: fetchErr.code }); return NextResponse.json({ error: "Failed to load fix proposal." }, { status: 500 }); }
     if (!existing) return NextResponse.json({ error: "Fix proposal not found." }, { status: 404 });
 
     const transition = transitionFixProposal(existing.state as FixProposalState, action);
@@ -192,7 +196,7 @@ export async function POST(request: NextRequest) {
       .eq("state", "needs_approval")
       .select("id, state, decided_by, decided_at")
       .maybeSingle();
-    if (updateErr) return NextResponse.json({ error: updateErr.message }, { status: 500 });
+    if (updateErr) { logger.warn("infrastructure.fix_proposal.update_failed", { source: "infrastructure/fix-proposals", userId, code: updateErr.code }); return NextResponse.json({ error: "Failed to update fix proposal." }, { status: 500 }); }
     if (!updated) return NextResponse.json({ error: "Fix proposal was already decided concurrently." }, { status: 409 });
 
     let queuedCommandId: string | null = null;
@@ -207,8 +211,18 @@ export async function POST(request: NextRequest) {
             { isAgentCaller: false },
           );
           queuedCommandId = queued.id;
-        } catch {
-          queuedCommandId = null;
+        } catch (queueErr) {
+          await supabaseAdmin
+            .from("agent_fix_proposals")
+            .update({ state: "needs_approval", decided_by: null, decided_at: null })
+            .eq("id", proposalId)
+            .eq("user_id", userId)
+            .eq("state", transition.nextState);
+          logger.warn("infrastructure.fix_proposal.queue_failed", {
+            source: "infrastructure/fix-proposals", userId, proposalId,
+            errorMessage: queueErr instanceof Error ? queueErr.message : String(queueErr),
+          });
+          return NextResponse.json({ error: "Failed to dispatch fix proposal command to host; reverted to needs_approval." }, { status: 502 });
         }
       }
     }

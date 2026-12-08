@@ -2,10 +2,12 @@ import { NextResponse, type NextRequest } from "next/server";
 import { resolvePublicHubOrigin } from "@/lib/infrastructure/cli-auth";
 import { log as logger } from "@/lib/logger";
 import { readBoundedText } from "@/lib/mcp/bounded-body";
+import { reserveFailureBudget, resetFailureBudget } from "@/lib/rate-limit";
 import {
   CONSOLE_LOCK_COOKIE,
   CONSOLE_LOCK_TTL_SECONDS,
   createConsoleUnlockToken,
+  verifyConsoleUnlockToken,
 } from "@/lib/security/console-lock";
 import {
   requireLocalAuthMode,
@@ -19,7 +21,7 @@ import {
   validateSpkiPublicKey,
   verifyPasskeyAssertion,
 } from "@/lib/self-host/passkeys";
-import { isSecureCookieRequest } from "@/lib/self-host/request-origin";
+import { isSameOriginRequest, isSecureCookieRequest } from "@/lib/self-host/request-origin";
 import { readCookieValue, verifyLocalSessionToken } from "@/lib/self-host/session-token";
 import { supabaseAdmin } from "@/lib/supabase";
 
@@ -78,6 +80,9 @@ export async function POST(request: NextRequest) {
   try {
     const claims = await requireOperator(request);
     if (!claims) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    if (!isSameOriginRequest(request)) {
+      return NextResponse.json({ error: "Cross-origin passkey requests are not allowed." }, { status: 403 });
+    }
 
     const raw = await readBoundedText(request, 16_384);
     if (!raw.ok) return NextResponse.json({ error: raw.error }, { status: raw.status });
@@ -96,6 +101,11 @@ export async function POST(request: NextRequest) {
     const action = typeof body.action === "string" ? body.action.trim() : "register";
 
     if (action === "verify") {
+      const verifyBudgetKey = `passkey-verify:${claims.sub}`;
+      const budget = reserveFailureBudget(verifyBudgetKey, { maxAttempts: 10, windowMs: 10 * 60 * 1000, maxLockoutMs: 60 * 60 * 1000 });
+      if (!budget.success) {
+        return NextResponse.json({ error: "Too many passkey verification attempts. Wait before retrying." }, { status: 429 });
+      }
       if (!supabaseAdmin) return NextResponse.json({ error: "Database unavailable." }, { status: 503 });
       const credentialId = typeof body.credentialId === "string" ? body.credentialId.trim() : "";
       const clientDataJsonB64Url = typeof body.clientDataJsonB64Url === "string" ? body.clientDataJsonB64Url.trim() : "";
@@ -114,7 +124,7 @@ export async function POST(request: NextRequest) {
         .eq("operator_id", SELF_HOST_USER_ID)
         .eq("credential_id", credentialId)
         .maybeSingle();
-      if (rowErr) return NextResponse.json({ error: rowErr.message }, { status: 500 });
+      if (rowErr) { logger.warn("self_host.passkey.lookup_failed", { source: "self-host/passkeys", userId: claims.sub, code: rowErr.code }); return NextResponse.json({ error: "Failed to look up passkey." }, { status: 500 }); }
       if (!row) return NextResponse.json({ error: "Passkey not found." }, { status: 404 });
 
       const check = verifyPasskeyAssertion({
@@ -138,6 +148,7 @@ export async function POST(request: NextRequest) {
         .update({ sign_count: check.nextSignCount, last_used_at: new Date().toISOString() })
         .eq("id", row.id);
 
+      resetFailureBudget(verifyBudgetKey);
       const unlockToken = createConsoleUnlockToken({ userId: claims.sub });
       const res = NextResponse.json({ ok: true, unlocked: true }, { status: 200 });
       const isHttps = isSecureCookieRequest(request);
@@ -152,6 +163,10 @@ export async function POST(request: NextRequest) {
       return res;
     }
 
+    const unlockCookie = readCookieValue(request.headers.get("cookie"), CONSOLE_LOCK_COOKIE);
+    if (!verifyConsoleUnlockToken({ token: unlockCookie, expectedUserId: claims.sub }).unlocked) {
+      return NextResponse.json({ error: "Console unlock required before registering a passkey.", code: "console_locked" }, { status: 403 });
+    }
     const credentialId = typeof body.credentialId === "string" ? body.credentialId.trim() : "";
     const publicKeySpkiB64 = typeof body.publicKeySpkiB64 === "string" ? body.publicKeySpkiB64.trim() : "";
     const algorithm = typeof body.algorithm === "number" ? body.algorithm : -7;
@@ -179,7 +194,7 @@ export async function POST(request: NextRequest) {
       .select("id, credential_id, label, created_at")
       .single();
 
-    if (error) return NextResponse.json({ error: error.message }, { status: 400 });
+    if (error) { logger.warn("self_host.passkey.register_failed", { source: "self-host/passkeys", userId: claims.sub, code: error.code }); return NextResponse.json({ error: "Failed to register passkey." }, { status: 400 }); }
     logger.info("self_host.passkey.register", { source: "self-host/passkeys", userId: claims.sub, passkeyId: data.id });
     return NextResponse.json({ passkey: data }, { status: 201 });
   } catch (error) {
@@ -194,6 +209,13 @@ export async function DELETE(request: NextRequest) {
   try {
     const claims = await requireOperator(request);
     if (!claims) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    if (!isSameOriginRequest(request)) {
+      return NextResponse.json({ error: "Cross-origin passkey deletion is not allowed." }, { status: 403 });
+    }
+    const unlockCookie = readCookieValue(request.headers.get("cookie"), CONSOLE_LOCK_COOKIE);
+    if (!verifyConsoleUnlockToken({ token: unlockCookie, expectedUserId: claims.sub }).unlocked) {
+      return NextResponse.json({ error: "Console unlock required before deleting a passkey.", code: "console_locked" }, { status: 403 });
+    }
     if (!supabaseAdmin) return NextResponse.json({ error: "Database unavailable." }, { status: 503 });
 
     const id = request.nextUrl.searchParams.get("id")?.trim() || "";
@@ -206,7 +228,7 @@ export async function DELETE(request: NextRequest) {
       .eq("operator_id", SELF_HOST_USER_ID)
       .select("id")
       .maybeSingle();
-    if (error) return NextResponse.json({ error: error.message }, { status: 400 });
+    if (error) { logger.warn("self_host.passkey.delete_failed", { source: "self-host/passkeys", userId: claims.sub, code: error.code }); return NextResponse.json({ error: "Failed to delete passkey." }, { status: 400 }); }
     if (!data) return NextResponse.json({ error: "Passkey not found." }, { status: 404 });
     logger.info("self_host.passkey.delete", { source: "self-host/passkeys", userId: claims.sub, passkeyId: id });
     return NextResponse.json({ ok: true }, { status: 200 });

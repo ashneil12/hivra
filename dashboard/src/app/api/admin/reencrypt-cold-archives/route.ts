@@ -57,7 +57,13 @@ export async function POST(req: NextRequest) {
   let body: { limit?: unknown; cursor?: unknown } = {};
   try {
     const text = await req.text();
-    if (text.trim()) body = JSON.parse(text) as typeof body;
+    if (text.trim()) {
+      const parsed = JSON.parse(text);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return apiError("Request body must be a JSON object", 400);
+      }
+      body = parsed as typeof body;
+    }
   } catch {
     return apiError("Invalid JSON body", 400);
   }

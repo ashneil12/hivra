@@ -103,12 +103,24 @@ export async function POST(request: NextRequest) {
   const nonNeg = (v: unknown): number =>
     typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0;
 
+  const { data: existingBudget } = await supabaseAdmin
+    .from("agent_spend_budgets")
+    .select("used_usd, used_tokens, used_wall_seconds, halted_at")
+    .eq("user_id", userId)
+    .eq("scope_type", scopeType)
+    .eq("scope_id", scopeId)
+    .eq("window_period", windowPeriod)
+    .maybeSingle();
+
   const maxUsd = optPos(body.maxUsd);
   const maxTokens = optPos(body.maxTokens);
   const maxWallSeconds = optPos(body.maxWallSeconds);
-  const usedUsd = nonNeg(body.usedUsd);
-  const usedTokens = Math.floor(nonNeg(body.usedTokens));
-  const usedWallSeconds = Math.floor(nonNeg(body.usedWallSeconds));
+  const existingUsedUsd = nonNeg(existingBudget?.used_usd);
+  const existingUsedTokens = Math.floor(nonNeg(existingBudget?.used_tokens));
+  const existingUsedWallSeconds = Math.floor(nonNeg(existingBudget?.used_wall_seconds));
+  const usedUsd = body.usedUsd !== undefined ? Math.max(existingUsedUsd, nonNeg(body.usedUsd)) : existingUsedUsd;
+  const usedTokens = body.usedTokens !== undefined ? Math.max(existingUsedTokens, Math.floor(nonNeg(body.usedTokens))) : existingUsedTokens;
+  const usedWallSeconds = body.usedWallSeconds !== undefined ? Math.max(existingUsedWallSeconds, Math.floor(nonNeg(body.usedWallSeconds))) : existingUsedWallSeconds;
 
   const evaluation = evaluateSpendCircuitBreaker(
     { maxUsd, maxTokens, maxWallSeconds },

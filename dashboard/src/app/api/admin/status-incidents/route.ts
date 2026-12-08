@@ -54,7 +54,9 @@ export async function POST(req: NextRequest) {
 
   let input: Record<string, unknown>;
   try {
-    input = (await req.json()) as Record<string, unknown>;
+    const parsed = await req.json();
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return apiError("Body must be a JSON object", 400);
+    input = parsed as Record<string, unknown>;
   } catch {
     return apiError("Invalid JSON", 400);
   }
@@ -95,7 +97,9 @@ export async function PATCH(req: NextRequest) {
 
   let input: Record<string, unknown>;
   try {
-    input = (await req.json()) as Record<string, unknown>;
+    const parsed = await req.json();
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return apiError("Body must be a JSON object", 400);
+    input = parsed as Record<string, unknown>;
   } catch {
     return apiError("Invalid JSON", 400);
   }

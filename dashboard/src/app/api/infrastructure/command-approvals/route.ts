@@ -142,7 +142,7 @@ export async function POST(request: NextRequest) {
       .select("id, host_node_id, risk_level, risk_reasons, state, snapshot_ref, created_at")
       .single();
 
-    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    if (error) { logger.warn("infrastructure.command_approval.hold_failed", { source: "infrastructure/command-approvals", userId, code: error.code }); return NextResponse.json({ error: "Failed to hold command for approval." }, { status: 500 }); }
     logger.info("infrastructure.command_approval.held", {
       source: "infrastructure/command-approvals",
       userId,
@@ -165,13 +165,13 @@ export async function POST(request: NextRequest) {
       .eq("user_id", userId)
       .maybeSingle();
 
-    if (fetchErr) return NextResponse.json({ error: fetchErr.message }, { status: 500 });
+    if (fetchErr) { logger.warn("infrastructure.command_approval.fetch_failed", { source: "infrastructure/command-approvals", userId, code: fetchErr.code }); return NextResponse.json({ error: "Failed to load approval request." }, { status: 500 }); }
     if (!existing) return NextResponse.json({ error: "Approval request not found." }, { status: 404 });
     if (existing.state !== "held") {
       return NextResponse.json({ error: `Command approval is already ${existing.state}.` }, { status: 409 });
     }
 
-    if (action === "approve" && existing.risk_level === "critical") {
+    if (action === "approve" && existing.risk_level === "critical" && isLocalAuthMode()) {
       const unlockCookie = readCookieValue(request.headers.get("cookie"), CONSOLE_LOCK_COOKIE);
       const unlock = verifyConsoleUnlockToken({ token: unlockCookie, expectedUserId: userId });
       if (!unlock.unlocked) {
@@ -196,7 +196,7 @@ export async function POST(request: NextRequest) {
       .select("id, state, decided_by, decided_at")
       .maybeSingle();
 
-    if (updateErr) return NextResponse.json({ error: updateErr.message }, { status: 500 });
+    if (updateErr) { logger.warn("infrastructure.command_approval.update_failed", { source: "infrastructure/command-approvals", userId, code: updateErr.code }); return NextResponse.json({ error: "Failed to update approval request." }, { status: 500 }); }
     if (!updated) return NextResponse.json({ error: "Approval was already decided concurrently." }, { status: 409 });
 
     let queuedCommand: { id: string } | null = null;
@@ -211,11 +211,21 @@ export async function POST(request: NextRequest) {
             timeoutSeconds: 60,
             ...(existing.cwd ? { cwd: String(existing.cwd) } : {}),
           },
-          { isAgentCaller: true },
+          { isAgentCaller: false },
         );
         queuedCommand = { id: queued.id };
-      } catch {
-        queuedCommand = null;
+      } catch (queueErr) {
+        await supabaseAdmin
+          .from("host_command_approvals")
+          .update({ state: "held", decided_by: null, decided_at: null })
+          .eq("id", approvalId)
+          .eq("user_id", userId)
+          .eq("state", "approved");
+        logger.warn("infrastructure.command_approval.queue_failed", {
+          source: "infrastructure/command-approvals", userId, approvalId,
+          errorMessage: queueErr instanceof Error ? queueErr.message : String(queueErr),
+        });
+        return NextResponse.json({ error: "Failed to dispatch approved command to host; approval reverted to held." }, { status: 502 });
       }
     }
 

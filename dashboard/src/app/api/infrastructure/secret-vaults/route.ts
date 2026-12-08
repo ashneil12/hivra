@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { enforceAuthenticatedRouteRateLimit } from "@/lib/authenticated-rate-limit";
 import { auth } from "@clerk/nextjs/server";
 import { encryptSecret } from "@/lib/crypto";
 import { OpenBaoClient } from "@/lib/infrastructure/openbao-client";
@@ -42,13 +43,15 @@ export async function GET(request: NextRequest) {
     .eq("user_id", userId)
     .order("created_at", { ascending: false })
     .limit(25);
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  return NextResponse.json({ vaults: data ?? [] }, { status: 200 });
+  if (error) { logger.warn("infrastructure.secret_vault.list_failed", { source: "infrastructure/secret-vaults", userId, code: error.code }); return NextResponse.json({ error: "Failed to list secret vaults." }, { status: 500 }); }
+  return NextResponse.json({ vaults: data ?? [] }, { status: 200, headers: { "Cache-Control": "no-store" } });
 }
 
 export async function POST(request: NextRequest) {
   const userId = await resolveUserId(request);
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const rateLimit = enforceAuthenticatedRouteRateLimit(request, { routeKey: "secret_vaults_create", userId, limit: 15, windowMs: 60_000 });
+  if (rateLimit) return rateLimit;
   if (!supabaseAdmin) return NextResponse.json({ error: "Database unavailable." }, { status: 503 });
 
   const raw = await readBoundedText(request, 16_384);
@@ -121,7 +124,7 @@ export async function POST(request: NextRequest) {
     })
     .select("id, provider, name, base_url, namespace, auth_mount, kv_mount, status, last_verified_at, created_at")
     .single();
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) { logger.warn("infrastructure.secret_vault.create_failed", { source: "infrastructure/secret-vaults", userId, code: error.code }); return NextResponse.json({ error: "Failed to save secret vault." }, { status: 500 }); }
 
   logger.info("infrastructure.secret_vault.connected", {
     source: "infrastructure/secret-vaults",
@@ -146,7 +149,7 @@ export async function DELETE(request: NextRequest) {
     .eq("user_id", userId)
     .select("id")
     .maybeSingle();
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) { logger.warn("infrastructure.secret_vault.delete_failed", { source: "infrastructure/secret-vaults", userId, code: error.code }); return NextResponse.json({ error: "Failed to delete secret vault." }, { status: 500 }); }
   if (!data) return NextResponse.json({ error: "External secret vault not found." }, { status: 404 });
 
   logger.info("infrastructure.secret_vault.deleted", { source: "infrastructure/secret-vaults", userId, vaultId: id });

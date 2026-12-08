@@ -1,7 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { auth } from "@clerk/nextjs/server";
+import { enforceAuthenticatedRouteRateLimit } from "@/lib/authenticated-rate-limit";
 import { log as logger } from "@/lib/logger";
 import { readBoundedText } from "@/lib/mcp/bounded-body";
+import { CONSOLE_LOCK_COOKIE, verifyConsoleUnlockToken } from "@/lib/security/console-lock";
 import { isCertificateActive, signDaemonCsrAsync } from "@/lib/security/daemon-ca";
 import {
   isLocalAuthMode,
@@ -41,7 +43,7 @@ export async function GET(request: NextRequest) {
     .eq("user_id", userId)
     .order("created_at", { ascending: false })
     .limit(100);
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) { logger.warn("infrastructure.daemon_cert.list_failed", { source: "infrastructure/daemon-certs", userId, code: error.code }); return NextResponse.json({ error: "Failed to list daemon certificates." }, { status: 500 }); }
 
   const certificates = (data ?? []).map((c) => ({
     ...c,
@@ -57,6 +59,14 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   const userId = await resolveUserId(request);
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const rateLimit = enforceAuthenticatedRouteRateLimit(request, { routeKey: "daemon_certs_issue", userId, limit: 10, windowMs: 60_000 });
+  if (rateLimit) return rateLimit;
+  if (isLocalAuthMode()) {
+    const unlockCookie = readCookieValue(request.headers.get("cookie"), CONSOLE_LOCK_COOKIE);
+    if (!verifyConsoleUnlockToken({ token: unlockCookie, expectedUserId: userId }).unlocked) {
+      return NextResponse.json({ error: "Console unlock required before issuing a daemon certificate.", code: "console_locked" }, { status: 403 });
+    }
+  }
   if (!supabaseAdmin) return NextResponse.json({ error: "Database unavailable." }, { status: 503 });
 
   const raw = await readBoundedText(request, 32_768);
@@ -87,7 +97,7 @@ export async function POST(request: NextRequest) {
     .eq("user_id", userId)
     .neq("status", "revoked")
     .maybeSingle();
-  if (hostErr) return NextResponse.json({ error: hostErr.message }, { status: 500 });
+  if (hostErr) { logger.warn("infrastructure.daemon_cert.host_lookup_failed", { source: "infrastructure/daemon-certs", userId, code: hostErr.code }); return NextResponse.json({ error: "Failed to verify host node." }, { status: 500 }); }
   if (!hostRow) return NextResponse.json({ error: "Host node not found." }, { status: 404 });
 
   const caCertPem = process.env.HIVRA_DAEMON_CA_CERT_PEM?.trim();
@@ -119,7 +129,7 @@ export async function POST(request: NextRequest) {
     })
     .select("id, host_node_id, serial_hex, fingerprint_sha256, not_before, not_after, created_at")
     .single();
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) { logger.warn("infrastructure.daemon_cert.insert_failed", { source: "infrastructure/daemon-certs", userId, code: error.code }); return NextResponse.json({ error: "Failed to record issued certificate." }, { status: 500 }); }
 
   logger.info("infrastructure.daemon_cert.issued", {
     source: "infrastructure/daemon-certs",
@@ -146,7 +156,7 @@ export async function DELETE(request: NextRequest) {
     .is("revoked_at", null)
     .select("id, serial_hex")
     .maybeSingle();
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) { logger.warn("infrastructure.daemon_cert.revoke_failed", { source: "infrastructure/daemon-certs", userId, code: error.code }); return NextResponse.json({ error: "Failed to revoke daemon certificate." }, { status: 500 }); }
   if (!data) return NextResponse.json({ error: "Active daemon certificate not found." }, { status: 404 });
 
   logger.info("infrastructure.daemon_cert.revoked", {

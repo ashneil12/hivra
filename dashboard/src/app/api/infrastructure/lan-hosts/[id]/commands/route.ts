@@ -105,6 +105,14 @@ export async function POST(
     }
 
     let commandPayload = validated.data.command;
+    if (kind === "shell" && commandPayload.trim().startsWith("{")) {
+      try {
+        const maybeEnv = JSON.parse(commandPayload) as Record<string, unknown>;
+        if (maybeEnv && typeof maybeEnv === "object" && "__hivraShellEnvelope" in maybeEnv) {
+          return noStore(apiError("Reserved shell envelope payload is not permitted.", 400));
+        }
+      } catch {}
+    }
 
     if (resolved?.authMethod === "cli_token" && (kind === "shell" || kind === "job_start")) {
       let commandForRisk = commandPayload;
@@ -122,6 +130,19 @@ export async function POST(
       if (risk.requiresApproval) {
         if (!supabaseAdmin) {
           return noStore(apiError("Database not configured.", 503));
+        }
+        const { data: ownedHost, error: hostCheckErr } = await supabaseAdmin
+          .from("hivra_host_nodes")
+          .select("id")
+          .eq("id", id)
+          .eq("user_id", userId)
+          .neq("status", "revoked")
+          .maybeSingle();
+        if (hostCheckErr) {
+          return noStore(apiError("Failed to verify host ownership.", 500));
+        }
+        if (!ownedHost) {
+          return noStore(apiError("Host node not found.", 404));
         }
         const { data: held, error: holdErr } = await supabaseAdmin
           .from("host_command_approvals")
