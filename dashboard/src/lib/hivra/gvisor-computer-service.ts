@@ -942,7 +942,7 @@ export async function executeGvisorComputerCommand(userId: string, agentId: stri
     try {
       result = await invokeOnTarget(binding.operatorId, binding.targetId, { operation: "exec", ownerHash: ownerHash(userId), computerId: agent.id, sandboxId: binding.sandboxId, argv }, managedGvisorHostBinding(binding), true, "mutation");
     } catch (execErr) {
-      if (commandClaim && execErr instanceof GvisorComputerError && execErr.definiteAdmissionRejection) await db().rpc("release_hivra_managed_gvisor_pilot_command", { p_customer: userId, p_computer: agent.id, p_claim: commandClaim }).catch(() => {});
+      if (commandClaim && execErr instanceof GvisorComputerError && execErr.definiteAdmissionRejection) { try { await db().rpc("release_hivra_managed_gvisor_pilot_command", { p_customer: userId, p_computer: agent.id, p_claim: commandClaim }); } catch { /* ignore */ } }
       throw execErr;
     }
     if (commandClaim) {
