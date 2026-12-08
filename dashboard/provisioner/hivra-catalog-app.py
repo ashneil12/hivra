@@ -934,6 +934,26 @@ def _detect_default_gateway():
     return None
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(
+            req.full_url, code, f"Unexpected redirect ({code}) rejected", headers, fp
+        )
+
+
+class _HttpsOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        parsed = urllib.parse.urlparse(newurl)
+        if parsed.scheme != "https" or not parsed.netloc:
+            raise CatalogAppError(f"release redirect to non-https URL rejected: {parsed.scheme!r}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_NO_REDIRECT_OPENER = urllib.request.build_opener(_NoRedirectHandler())
+_HTTPS_ONLY_OPENER = urllib.request.build_opener(_HttpsOnlyRedirectHandler())
+_DEFAULT_URLOPEN = urllib.request.urlopen
+
+
 def _probe_host_registry_mirror():
     gw = _detect_default_gateway()
     if not gw:
@@ -941,7 +961,12 @@ def _probe_host_registry_mirror():
     mirror_url = f"http://{gw}:5000"
     req = urllib.request.Request(f"{mirror_url}/v2/", method="GET")
     try:
-        with urllib.request.urlopen(req, timeout=0.5) as resp:
+        opener = (
+            urllib.request.urlopen
+            if urllib.request.urlopen is not _DEFAULT_URLOPEN
+            else _NO_REDIRECT_OPENER.open
+        )
+        with opener(req, timeout=0.5) as resp:
             if resp.status in (200, 401):
                 return mirror_url
     except urllib.error.HTTPError as exc:
@@ -964,7 +989,12 @@ def _configure_docker_daemon():
             existing = {}
     desired = dict(existing)
     changed = False
-    if int(desired.get("max-concurrent-downloads", 0) or 0) < 10:
+    try:
+        raw_max_dl = desired.get("max-concurrent-downloads", 0)
+        current_max_dl = 0 if isinstance(raw_max_dl, bool) else int(raw_max_dl or 0)
+    except (TypeError, ValueError):
+        current_max_dl = 0
+    if current_max_dl < 10:
         desired["max-concurrent-downloads"] = 10
         changed = True
     mirror_url = _probe_host_registry_mirror()
@@ -1197,9 +1227,18 @@ def _safe_extract_binary(archive_bytes: bytes, asset_name: str, dest_dir: Path, 
 
 
 def _download_github_release(repo: str, asset_name: str) -> bytes:
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo or "") or ".." in repo:
+        raise CatalogAppError("invalid GitHub release repository")
+    if not re.fullmatch(r"[A-Za-z0-9_.+-]+", asset_name or "") or ".." in asset_name:
+        raise CatalogAppError("invalid GitHub release asset name")
     url = f"https://github.com/{repo}/releases/latest/download/{asset_name}"
     req = urllib.request.Request(url, headers={"User-Agent": "hivra-catalog-app/1"})
-    with urllib.request.urlopen(req, timeout=300) as resp:
+    opener = (
+        urllib.request.urlopen
+        if urllib.request.urlopen is not _DEFAULT_URLOPEN
+        else _HTTPS_ONLY_OPENER.open
+    )
+    with opener(req, timeout=300) as resp:
         data = resp.read(MAX_ARCHIVE_BYTES + 1)
         if len(data) > MAX_ARCHIVE_BYTES:
             raise CatalogAppError("release archive exceeds size limit")

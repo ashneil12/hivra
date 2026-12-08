@@ -473,7 +473,7 @@ if ! uses_standalone_access_base && [ -z "$ACCESS_HOSTNAME" ] && { ! command -v 
   say "installing verified cloudflared ${CLOUDFLARED_VERSION}"
   CLOUDFLARED_TMP="$(mktemp /tmp/cloudflared.XXXXXX)"
   trap 'rm -f -- "${CLOUDFLARED_TMP:-}"' EXIT
-  curl --fail --location --proto '=https' --tlsv1.2 --retry 3 --retry-connrefused --retry-delay 3 \
+  curl --fail --location --proto '=https' --tlsv1.2 --retry 3 --retry-connrefused --retry-delay 3 --connect-timeout 15 --max-time 300 \
     "https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/cloudflared-linux-amd64" \
     -o "$CLOUDFLARED_TMP"
   printf '%s  %s\n' "$CLOUDFLARED_LINUX_AMD64_SHA256" "$CLOUDFLARED_TMP" | sha256sum -c - >/dev/null \
@@ -497,7 +497,7 @@ if [ -n "$ACCESS_HOSTNAME" ]; then
     say "installing verified Caddy ${CADDY_VERSION} for standalone HTTPS"
     CADDY_TMP_DIR="$(mktemp -d /tmp/hivra-caddy.XXXXXX)"
     trap 'rm -rf -- "${CADDY_TMP_DIR:-}"' EXIT
-    curl --fail --location --proto '=https' --tlsv1.2 --retry 3 --retry-connrefused --retry-delay 3 \
+    curl --fail --location --proto '=https' --tlsv1.2 --retry 3 --retry-connrefused --retry-delay 3 --connect-timeout 15 --max-time 300 \
       "https://github.com/caddyserver/caddy/releases/download/v${CADDY_VERSION}/caddy_${CADDY_VERSION}_linux_amd64.tar.gz" \
       -o "$CADDY_TMP_DIR/caddy.tar.gz"
     printf '%s  %s\n' "$CADDY_LINUX_AMD64_SHA256" "$CADDY_TMP_DIR/caddy.tar.gz" | sha256sum -c - >/dev/null \
@@ -561,7 +561,7 @@ if uses_standalone_access_base; then
     if [ "$NEED_CLOUDFLARED" = 1 ]; then
       say "downloading verified cloudflared ${CLOUDFLARED_VERSION}"
       (
-        curl --fail --location --proto '=https' --tlsv1.2 --retry 3 --retry-connrefused --retry-delay 3 \
+        curl --fail --location --proto '=https' --tlsv1.2 --retry 3 --retry-connrefused --retry-delay 3 --connect-timeout 15 --max-time 300 \
           "https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/cloudflared-linux-amd64" \
           -o "${STANDALONE_DL_DIR}/cloudflared" \
         && printf '%s  %s\n' "$CLOUDFLARED_LINUX_AMD64_SHA256" "${STANDALONE_DL_DIR}/cloudflared" | sha256sum -c - >/dev/null
@@ -570,7 +570,7 @@ if uses_standalone_access_base; then
     fi
     if [ "$NEED_NODE" = 1 ]; then
       (
-        curl --fail --location --proto '=https' --tlsv1.2 --retry 3 --retry-connrefused --retry-delay 3 \
+        curl --fail --location --proto '=https' --tlsv1.2 --retry 3 --retry-connrefused --retry-delay 3 --connect-timeout 15 --max-time 300 \
           "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz" \
           -o "${STANDALONE_DL_DIR}/node.tar.xz" \
         && printf '%s  %s\n' "$NODE_LINUX_X64_SHA256" "${STANDALONE_DL_DIR}/node.tar.xz" | sha256sum -c - >/dev/null
@@ -579,7 +579,7 @@ if uses_standalone_access_base; then
     fi
     if [ "$NEED_TTYD" = 1 ]; then
       (
-        curl --fail --location --proto '=https' --tlsv1.2 --retry 3 --retry-connrefused --retry-delay 3 \
+        curl --fail --location --proto '=https' --tlsv1.2 --retry 3 --retry-connrefused --retry-delay 3 --connect-timeout 15 --max-time 300 \
           "https://github.com/tsl0922/ttyd/releases/download/${TTYD_VERSION}/ttyd.x86_64" \
           -o "${STANDALONE_DL_DIR}/ttyd" \
         && printf '%s  %s\n' "$TTYD_LINUX_X64_SHA256" "${STANDALONE_DL_DIR}/ttyd" | sha256sum -c - >/dev/null

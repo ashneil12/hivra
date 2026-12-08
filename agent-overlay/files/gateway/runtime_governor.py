@@ -42,6 +42,27 @@ MAX_GOVERNOR_RESPONSE_BYTES = 1_048_576
 MAX_GOVERNOR_ERROR_BYTES = 65_536
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(
+            req.full_url,
+            code,
+            f"Unexpected redirect ({code}) rejected",
+            headers,
+            fp,
+        )
+
+
+_NO_REDIRECT_OPENER = urllib.request.build_opener(_NoRedirectHandler())
+_DEFAULT_URLOPEN = urllib.request.urlopen
+
+
+def _open_no_redirect(req: urllib.request.Request, timeout: float):
+    if urllib.request.urlopen is not _DEFAULT_URLOPEN:
+        return urllib.request.urlopen(req, timeout=timeout)
+    return _NO_REDIRECT_OPENER.open(req, timeout=timeout)
+
+
 def _read_bounded_bytes(stream: Any, max_bytes: int, *, raise_on_overflow: bool) -> bytes:
     try:
         raw = stream.read(max_bytes + 1)
@@ -264,7 +285,7 @@ class RuntimeGovernorClient:
         )
 
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout_seconds) as response:
+            with _open_no_redirect(request, timeout=self.timeout_seconds) as response:
                 raw_body = _read_bounded_bytes(
                     response, MAX_GOVERNOR_RESPONSE_BYTES, raise_on_overflow=True
                 )

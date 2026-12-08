@@ -187,7 +187,7 @@ GSSH=(ssh -i "$VM_KEY" -o BatchMode=yes -o IdentitiesOnly=yes \
 # wait for the box to boot + its chat server to answer
 GUEST_READY=0
 for _ in $(seq 1 48); do
-  if "${GSSH[@]}" "ubuntu@${IP}" 'curl -sf -o /dev/null http://127.0.0.1:'"${CHAT_PORT}"'/healthz && echo ok' 2>/dev/null | grep -q ok; then GUEST_READY=1; break; fi
+  if "${GSSH[@]}" "ubuntu@${IP}" 'curl -sf --max-time 5 -o /dev/null http://127.0.0.1:'"${CHAT_PORT}"'/healthz && echo ok' 2>/dev/null | grep -q ok; then GUEST_READY=1; break; fi
   sleep 5
 done
 if [ "$GUEST_READY" != "1" ]; then
@@ -328,7 +328,7 @@ set -e
 if ! command -v cloudflared >/dev/null 2>&1; then
   tmp="$(mktemp /tmp/cloudflared.XXXXXX)"
   trap 'rm -f -- "$tmp"' EXIT
-  curl --fail --location --proto '=https' --tlsv1.2 --retry 3 \
+  curl --fail --location --proto '=https' --tlsv1.2 --retry 3 --connect-timeout 15 --max-time 180 \
     "https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/cloudflared-linux-amd64" \
     -o "$tmp"
   printf '%s  %s\n' "$CLOUDFLARED_LINUX_AMD64_SHA256" "$tmp" | sha256sum -c - >/dev/null

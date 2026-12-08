@@ -432,7 +432,18 @@ class VeniceImageGenProvider(ImageGenProvider):
                 headers=headers,
                 json=payload,
                 timeout=DEFAULT_TIMEOUT_SECONDS,
+                allow_redirects=False,
             )
+            resp_status = getattr(response, "status_code", None)
+            if isinstance(resp_status, int) and 300 <= resp_status < 400:
+                return error_response(
+                    error=f"Venice image generation returned unexpected redirect ({resp_status})",
+                    error_type="api_error",
+                    provider="venice",
+                    model=model_id,
+                    prompt=prompt,
+                    aspect_ratio=aspect,
+                )
             response.raise_for_status()
         except requests.HTTPError as exc:
             resp = exc.response

@@ -72,7 +72,7 @@ tmp_xfs_workspace="$(mktemp /tmp/hivra-gvisor-xfs-workspace.XXXXXXXX)"
 tmp_storage_probe="$(mktemp /tmp/hivra-gvisor-storage-probe.XXXXXXXX)"
 tmp_dir="$(mktemp -d /tmp/hivra-gvisor-bin.XXXXXXXX)"
 prepare_stage="bundle-download"
-curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location "$BUNDLE_URL" -o "$tmp_bundle"
+curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location --connect-timeout 15 --max-time 300 "$BUNDLE_URL" -o "$tmp_bundle"
 prepare_stage="bundle-checksum"
 printf '%s  %s\n' "$BUNDLE_SHA256" "$tmp_bundle" | sha256sum -c -
 prepare_stage="bundle-validation"

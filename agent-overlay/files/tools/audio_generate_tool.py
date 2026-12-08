@@ -133,7 +133,7 @@ async def _queue_and_poll(
         "User-Agent": "hermes-agent/audio-gen-venice",
     }
 
-    async with httpx.AsyncClient() as client:
+    async with httpx.AsyncClient(follow_redirects=False) as client:
         submit = await client.post(
             f"{base_url}/audio/queue",
             headers=headers,
@@ -141,7 +141,10 @@ async def _queue_and_poll(
             timeout=60,
         )
         submit.raise_for_status()
-        submit_body = submit.json()
+        try:
+            submit_body = submit.json()
+        except Exception as exc:
+            raise RuntimeError(f"Venice audio queue returned invalid JSON: {exc}") from exc
         if not isinstance(submit_body, dict):
             raise RuntimeError("Venice audio queue response was not a JSON object")
         queue_id = submit_body.get("queue_id") or submit_body.get("id")
@@ -165,6 +168,10 @@ async def _queue_and_poll(
                 timeout=60,
             )
             content_type = (poll.headers.get("content-type") or "").split(";")[0].strip().lower()
+            if 300 <= poll.status_code < 400:
+                raise RuntimeError(
+                    f"Venice audio retrieve returned unexpected redirect ({poll.status_code})"
+                )
             if poll.status_code == 200 and content_type.startswith("audio/"):
                 ext = _AUDIO_EXT_BY_CT.get(content_type, "mp3")
                 return queue_id, poll.content, ext

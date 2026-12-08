@@ -109,7 +109,7 @@ class VeniceWebSearchProvider(WebSearchProvider):
         if search_provider not in VALID_SEARCH_PROVIDERS:
             search_provider = DEFAULT_SEARCH_PROVIDER
 
-        clamped_limit = max(1, min(20, int(limit) if isinstance(limit, int) else 5))
+        clamped_limit = max(1, min(20, int(limit) if isinstance(limit, int) and not isinstance(limit, bool) else 5))
 
         payload = {
             "query": str(query)[:400],
@@ -123,12 +123,14 @@ class VeniceWebSearchProvider(WebSearchProvider):
                 headers=_venice_headers(api_key),
                 json=payload,
                 timeout=30,
+                follow_redirects=False,
             )
             response.raise_for_status()
             body = response.json()
         except httpx.HTTPStatusError as exc:
+            status_code = exc.response.status_code if exc.response is not None else 0
             detail = exc.response.text[:300] if exc.response is not None else str(exc)
-            return {"success": False, "error": f"Venice search failed ({exc.response.status_code}): {detail}"}
+            return {"success": False, "error": f"Venice search failed ({status_code}): {detail}"}
         except Exception as exc:
             return {"success": False, "error": f"Venice search error: {exc}"}
 
@@ -171,7 +173,7 @@ class VeniceWebSearchProvider(WebSearchProvider):
 
         base_url = _resolve_base_url()
         out: List[Dict[str, Any]] = []
-        with httpx.Client(timeout=60) as client:
+        with httpx.Client(timeout=60, follow_redirects=False) as client:
             for url in urls:
                 if not isinstance(url, str) or not url.strip():
                     continue
@@ -196,6 +198,7 @@ class VeniceWebSearchProvider(WebSearchProvider):
                         }
                     )
                 except httpx.HTTPStatusError as exc:
+                    status_code = exc.response.status_code if exc.response is not None else 0
                     detail = exc.response.text[:300] if exc.response is not None else str(exc)
                     out.append(
                         {
@@ -204,7 +207,7 @@ class VeniceWebSearchProvider(WebSearchProvider):
                             "content": "",
                             "raw_content": "",
                             "metadata": {},
-                            "error": f"Venice scrape failed ({exc.response.status_code}): {detail}",
+                            "error": f"Venice scrape failed ({status_code}): {detail}",
                         }
                     )
                 except Exception as exc:

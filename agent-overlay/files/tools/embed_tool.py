@@ -110,6 +110,7 @@ def text_embed_tool(
             },
             json=payload,
             timeout=60,
+            allow_redirects=False,
         )
     except Exception as exc:
         return json.dumps(

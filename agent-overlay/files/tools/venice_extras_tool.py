@@ -206,6 +206,18 @@ def check_venice_requirements() -> bool:
     return bool(key)
 
 
+def _venice_request(method: str, url: str, **kwargs: Any):
+    import requests
+
+    kwargs["allow_redirects"] = False
+    resp = getattr(requests, method)(url, **kwargs)
+    status_code = getattr(resp, "status_code", None)
+    if isinstance(status_code, int) and 300 <= status_code < 400:
+        raise RuntimeError(f"Venice API returned unexpected redirect ({status_code})")
+    resp.raise_for_status()
+    return resp
+
+
 def _headers(extra: Optional[dict] = None) -> dict:
     key, _ = _creds()
     h = {"Authorization": f"Bearer {key}", "User-Agent": "hermes-agent/venice-extras"}
@@ -226,8 +238,7 @@ def image_styles_tool() -> str:
     try:
         import requests
 
-        resp = requests.get(f"{base}/image/styles", headers=_headers(), timeout=30)
-        resp.raise_for_status()
+        resp = _venice_request("get", f"{base}/image/styles", headers=_headers(), timeout=30)
         data = resp.json()
         styles = data.get("data") if isinstance(data, dict) else data
         return json.dumps({"success": True, "styles": styles})
@@ -254,8 +265,7 @@ def text_parser_tool(url: str) -> str:
         filename = Path(urllib.parse.urlsplit(url.strip()).path).name or "document"
         ctype = (src_ctype or "application/octet-stream").split(";")[0]
         files = {"file": (filename, src_bytes, ctype)}
-        resp = requests.post(f"{base}/augment/text-parser", headers=_headers(), files=files, timeout=_HTTP_TIMEOUT)
-        resp.raise_for_status()
+        resp = _venice_request("post", f"{base}/augment/text-parser", headers=_headers(), files=files, timeout=_HTTP_TIMEOUT)
         body = resp.json()
         text = body.get("text") if isinstance(body, dict) else None
         return json.dumps({"success": True, "text": text if text is not None else body, "source": url.strip()})
@@ -304,8 +314,7 @@ def voice_clone_tool(action: str = "list", sample_url: Optional[str] = None, mod
         ctype = (src_ctype or "audio/mpeg").split(";")[0]
         files = {"file": ("sample", src_bytes, ctype)}
         data = {"model": model} if (model and str(model).strip()) else {}
-        resp = requests.post(f"{base}/audio/voices", headers=_headers(), files=files, data=data, timeout=_HTTP_TIMEOUT)
-        resp.raise_for_status()
+        resp = _venice_request("post", f"{base}/audio/voices", headers=_headers(), files=files, data=data, timeout=_HTTP_TIMEOUT)
         return json.dumps({"success": True, "voice": resp.json()})
     except Exception as exc:  # noqa: BLE001
         logger.debug("voice clone failed", exc_info=True)
@@ -329,13 +338,13 @@ def video_transcribe_tool(url: str, response_format: Optional[str] = None) -> st
     try:
         import requests
 
-        resp = requests.post(
+        resp = _venice_request(
+            "post",
             f"{base}/video/transcriptions",
             headers=_headers({"Content-Type": "application/json"}),
             json=payload,
             timeout=180,
         )
-        resp.raise_for_status()
         body = resp.json() if "application/json" in resp.headers.get("content-type", "").lower() else {"text": resp.text}
         transcript = (body.get("transcript") or body.get("text")) if isinstance(body, dict) else None
         return json.dumps({"success": True, "transcript": transcript if transcript is not None else body,
@@ -364,8 +373,7 @@ def audio_quote_tool(model: str, duration_seconds: Optional[int] = None, charact
     try:
         import requests
 
-        resp = requests.post(f"{base}/audio/quote", headers=_headers({"Content-Type": "application/json"}), json=payload, timeout=30)
-        resp.raise_for_status()
+        resp = _venice_request("post", f"{base}/audio/quote", headers=_headers({"Content-Type": "application/json"}), json=payload, timeout=30)
         return json.dumps({"success": True, "quote": resp.json()})
     except Exception as exc:  # noqa: BLE001
         return json.dumps({"success": False, "error": f"Venice audio quote failed: {exc}", "error_type": "api_error"})
@@ -385,8 +393,7 @@ def video_quote_tool(model: str, duration: Optional[str] = None) -> str:
     try:
         import requests
 
-        resp = requests.post(f"{base}/video/quote", headers=_headers({"Content-Type": "application/json"}), json=payload, timeout=30)
-        resp.raise_for_status()
+        resp = _venice_request("post", f"{base}/video/quote", headers=_headers({"Content-Type": "application/json"}), json=payload, timeout=30)
         return json.dumps({"success": True, "quote": resp.json()})
     except Exception as exc:  # noqa: BLE001
         return json.dumps({"success": False, "error": f"Venice video quote failed: {exc}", "error_type": "api_error"})
@@ -428,8 +435,7 @@ def crypto_rpc_tool(
         import requests
 
         if not net or net.lower() in ("list", "networks"):
-            resp = requests.get(f"{base}/crypto/rpc/networks", headers=_headers(), timeout=30)
-            resp.raise_for_status()
+            resp = _venice_request("get", f"{base}/crypto/rpc/networks", headers=_headers(), timeout=30)
             data = resp.json()
             if isinstance(data, dict):
                 nets = data.get("networks") or data.get("data")
@@ -466,13 +472,13 @@ def crypto_rpc_tool(
                 "error": f"Invalid network name {net!r}. Use network='list' to see supported networks.",
                 "error_type": "invalid_network",
             })
-        resp = requests.post(
+        resp = _venice_request(
+            "post",
             f"{base}/crypto/rpc/{urllib.parse.quote(net, safe='')}",
             headers=_headers({"Content-Type": "application/json"}),
             json=payload,
             timeout=_HTTP_TIMEOUT,
         )
-        resp.raise_for_status()
         return json.dumps({"success": True, "network": net, "result": resp.json()})
     except Exception as exc:  # noqa: BLE001
         logger.debug("crypto rpc failed", exc_info=True)

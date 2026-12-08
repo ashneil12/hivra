@@ -302,7 +302,7 @@ class TestOverlayRegressions(unittest.TestCase):
                     return self._responses.pop(0)
 
             httpx_stub = types.ModuleType("httpx")
-            httpx_stub.AsyncClient = lambda: _Client([
+            httpx_stub.AsyncClient = lambda *a, **kw: _Client([
                 _Resp(200, {"queue_id": "q1"}),
                 _Resp(404, {"error": "Queue item not found"}),
             ])
@@ -525,6 +525,188 @@ class ProvisionerWave23aTests(unittest.TestCase):
             def read(self, n=-1): return b"{not-json"
         with patch.object(keeper_mod.urllib.request, "urlopen", return_value=_BadResp()):
             self.assertEqual(keeper_mod.devtools_ws(), "")
+
+
+class Wave23bOverlayProvisionerTests(unittest.TestCase):
+    def test_runtime_governor_no_redirect_handler_rejects_3xx(self):
+        with mock.patch.dict(sys.modules, _optional_stubs()):
+            rg = importlib.reload(importlib.import_module("gateway.runtime_governor"))
+            handler = rg._NoRedirectHandler()
+            req = rg.urllib.request.Request("https://governor.example/admit", method="POST")
+            with self.assertRaises(rg.urllib.error.HTTPError) as ctx:
+                handler.redirect_request(req, None, 302, "Found", {}, "https://evil.example/")
+            self.assertEqual(ctx.exception.code, 302)
+
+    def test_venice_stt_tts_image_characters_extras_redirect_and_input_guards(self):
+        import asyncio
+        req_mod = types.ModuleType("requests")
+        req_mod.HTTPError = type("HTTPError", (Exception,), {})
+        req_mod.Timeout = type("Timeout", (Exception,), {})
+        req_mod.ConnectionError = type("ConnectionError", (Exception,), {})
+        req_mod.RequestException = Exception
+        seen_kwargs = []
+
+        class _Resp:
+            def __init__(self, status_code, payload=None, content=b"audio", text=""):
+                self.status_code = status_code
+                self._payload = payload
+                self.content = content
+                self.text = text
+                self.headers = {"content-type": "application/json"}
+            def raise_for_status(self):
+                if self.status_code >= 400:
+                    raise req_mod.HTTPError(f"HTTP {self.status_code}")
+            def json(self):
+                if isinstance(self._payload, Exception):
+                    raise self._payload
+                return self._payload
+
+        stubs = _optional_stubs()
+        stubs["requests"] = req_mod
+        # Stub base provider modules for plugin imports
+        for mod_name, cls_name in [
+            ("agent.transcription_provider", "TranscriptionProvider"),
+            ("agent.tts_provider", "TTSProvider"),
+            ("agent.web_search_provider", "WebSearchProvider"),
+            ("agent.image_gen_provider", "ImageGenProvider"),
+            ("agent.video_gen_provider", "VideoGenProvider"),
+        ]:
+            m = types.ModuleType(mod_name)
+            setattr(m, cls_name, object)
+            m.error_response = lambda **kw: {"success": False, **kw}
+            m.success_response = lambda **kw: {"success": True, **kw}
+            m.resolve_aspect_ratio = lambda ar, *a, **kw: ar or "1:1"
+            stubs[mod_name] = m
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(sys.modules, stubs),              mock.patch.dict("os.environ", {"VENICE_API_KEY": "k"}):
+            # STT: allow_redirects=False + non-dict JSON on 200
+            audio_p = Path(tmp) / "clip.mp3"
+            audio_p.write_bytes(b"ID3")
+            def stt_post(*a, **kw):
+                seen_kwargs.append(("stt", kw.get("allow_redirects")))
+                return _Resp(200, payload=["not-a-dict"])
+            req_mod.post = stt_post
+            stt = importlib.reload(importlib.import_module("plugins.stt.venice"))
+            res = stt.VeniceTranscriptionProvider().transcribe(str(audio_p))
+            self.assertFalse(res["success"])
+            self.assertIn("non-object JSON", res["error"])
+            self.assertEqual(seen_kwargs[-1], ("stt", False))
+
+            # TTS: NaN speed falls back to 1.0, rejects 302 redirect, rejects empty body
+            sent_payloads = []
+            def tts_post_redirect(*a, **kw):
+                sent_payloads.append(kw.get("json"))
+                seen_kwargs.append(("tts", kw.get("allow_redirects")))
+                return _Resp(302, content=b"")
+            req_mod.post = tts_post_redirect
+            tts = importlib.reload(importlib.import_module("plugins.tts.venice"))
+            with self.assertRaises(RuntimeError) as ctx:
+                tts.VeniceTTSProvider().synthesize("hi", str(Path(tmp) / "out.mp3"), speed=float("nan"))
+            self.assertIn("redirect", str(ctx.exception))
+            self.assertEqual(sent_payloads[-1]["speed"], 1.0)
+            self.assertEqual(seen_kwargs[-1], ("tts", False))
+
+            req_mod.post = lambda *a, **kw: _Resp(200, content=b"")
+            with self.assertRaises(RuntimeError) as ctx2:
+                tts.VeniceTTSProvider().synthesize("hi", str(Path(tmp) / "out.mp3"))
+            self.assertIn("empty", str(ctx2.exception))
+
+            # Characters: rejects 302 redirect + bool limit falls back to 20
+            req_mod.get = lambda *a, **kw: (seen_kwargs.append(("chars", kw.get("allow_redirects"))) or _Resp(302))
+            ch = importlib.reload(importlib.import_module("tools.venice_characters_tool"))
+            ch_302 = json.loads(ch.venice_characters_tool())
+            self.assertFalse(ch_302["success"])
+            self.assertIn("redirect", ch_302["error"])
+            self.assertEqual(seen_kwargs[-1], ("chars", False))
+
+            req_mod.get = lambda *a, **kw: _Resp(200, payload={"data": [{"name": f"C{i}"} for i in range(5)]})
+            ch_bool = json.loads(ch.venice_characters_tool(limit=True))
+            self.assertTrue(ch_bool["success"])
+            self.assertEqual(ch_bool["count"], 5)
+
+            # Extras: _venice_request passes allow_redirects=False and rejects 302
+            req_mod.get = lambda *a, **kw: (seen_kwargs.append(("extras", kw.get("allow_redirects"))) or _Resp(307))
+            ex = importlib.reload(importlib.import_module("tools.venice_extras_tool"))
+            ex_out = json.loads(ex.image_styles_tool())
+            self.assertFalse(ex_out["success"])
+            self.assertIn("redirect", ex_out["error"])
+            self.assertEqual(seen_kwargs[-1], ("extras", False))
+
+            # Web search: bool limit -> 5 + HTTPStatusError(response=None) does not AttributeError
+            httpx_stub = types.ModuleType("httpx")
+            class _HTTPErr(Exception):
+                def __init__(self, msg, response=None):
+                    super().__init__(msg)
+                    self.response = response
+            httpx_stub.HTTPStatusError = _HTTPErr
+            captured_search = {}
+            def fake_httpx_post(url, **kw):
+                captured_search.update(kw)
+                raise _HTTPErr("boom", response=None)
+            httpx_stub.post = fake_httpx_post
+            with mock.patch.dict(sys.modules, {"httpx": httpx_stub}):
+                wp = importlib.reload(importlib.import_module("plugins.web.venice.provider"))
+                wres = wp.VeniceWebSearchProvider().search("test", limit=True)
+                self.assertFalse(wres["success"])
+                self.assertEqual(captured_search["json"]["limit"], 5)
+                self.assertIs(captured_search["follow_redirects"], False)
+
+            # Audio generate: 302 on retrieve fails immediately instead of spinning
+            const_mod = types.ModuleType("hermes_constants")
+            const_mod.get_hermes_home = lambda: Path(tmp)
+            class _AudioClient:
+                def __init__(self):
+                    self.calls = 0
+                async def __aenter__(self): return self
+                async def __aexit__(self, *a): return False
+                async def post(self, url, **kw):
+                    self.calls += 1
+                    if self.calls == 1:
+                        return _Resp(200, payload={"queue_id": "q-redir"})
+                    return _Resp(302, payload={})
+            audio_client = _AudioClient()
+            httpx_stub.AsyncClient = lambda *a, **kw: audio_client
+            with mock.patch.dict(sys.modules, {"httpx": httpx_stub, "hermes_constants": const_mod}):
+                ag = importlib.reload(importlib.import_module("tools.audio_generate_tool"))
+                with mock.patch.object(ag, "DEFAULT_POLL_INTERVAL_SECONDS", 0.001):
+                    ares = json.loads(ag.audio_generate_tool(prompt="beat"))
+                self.assertFalse(ares["success"])
+                self.assertIn("redirect", ares["error"])
+                self.assertEqual(audio_client.calls, 2)
+
+    def test_catalog_app_redirect_traversal_and_shell_curl_timeouts(self):
+        import importlib.util
+        root = Path(__file__).resolve().parents[2]
+        spec = importlib.util.spec_from_file_location(
+            "hivra_catalog_app_w23b",
+            root / "dashboard/provisioner/hivra-catalog-app.py",
+        )
+        cat = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cat)
+        # Rejects repo/asset traversal
+        with self.assertRaises(cat.CatalogAppError):
+            cat._download_github_release("../evil/repo", "asset.tgz")
+        with self.assertRaises(cat.CatalogAppError):
+            cat._download_github_release("owner/repo", "../escape.tgz")
+        # HTTPS-only redirect handler rejects http:// downgrade
+        h = cat._HttpsOnlyRedirectHandler()
+        req = cat.urllib.request.Request("https://github.com/o/r/releases/latest/download/a.tgz")
+        with self.assertRaises(cat.CatalogAppError):
+            h.redirect_request(req, None, 302, "Found", {}, "http://downgrade.example/a.tgz")
+        # No-redirect handler rejects 302 on mirror probe
+        nh = cat._NoRedirectHandler()
+        with self.assertRaises(cat.urllib.error.HTTPError):
+            nh.redirect_request(req, None, 302, "Found", {}, "http://169.254.169.254/")
+        # Shell scripts have bounded curl timeouts
+        for rel in [
+            "self-host/install.sh",
+            "dashboard/provisioner/gvisor/prepare-gvisor-host.sh",
+            "dashboard/provisioner/hivra-start-on-host.sh",
+            "dashboard/provisioner/prepare-proxmox-host.sh",
+            "dashboard/provisioner/provision-claude-code-box.sh",
+        ]:
+            src = (root / rel).read_text(encoding="utf-8")
+            self.assertIn("--max-time", src, f"{rel} missing --max-time on curl")
 
 
 if __name__ == "__main__":

@@ -305,15 +305,15 @@ else
   else
     command -v curl >/dev/null 2>&1 || die "curl is required to download self-host compose files."
     say "Downloading Hivra self-host compose configuration into $WORK_DIR..."
-    curl -fsSL "$HIVRA_RAW_BASE/docker-compose.yml" -o "$WORK_DIR/docker-compose.yml"
-    curl -fsSL "$HIVRA_RAW_BASE/Caddyfile" -o "$WORK_DIR/Caddyfile"
-    curl -fsSL "$HIVRA_RAW_BASE/docker-compose.https.yml" -o "$WORK_DIR/docker-compose.https.yml"
+    curl -fsSL --connect-timeout 15 --max-time 60 "$HIVRA_RAW_BASE/docker-compose.yml" -o "$WORK_DIR/docker-compose.yml"
+    curl -fsSL --connect-timeout 15 --max-time 60 "$HIVRA_RAW_BASE/Caddyfile" -o "$WORK_DIR/Caddyfile"
+    curl -fsSL --connect-timeout 15 --max-time 60 "$HIVRA_RAW_BASE/docker-compose.https.yml" -o "$WORK_DIR/docker-compose.https.yml"
     if [ -n "$HIVRA_TUNNEL_TOKEN" ]; then
-      curl -fsSL "$HIVRA_RAW_BASE/docker-compose.tunnel.yml" -o "$WORK_DIR/docker-compose.tunnel.yml"
+      curl -fsSL --connect-timeout 15 --max-time 60 "$HIVRA_RAW_BASE/docker-compose.tunnel.yml" -o "$WORK_DIR/docker-compose.tunnel.yml"
     else
-      curl -fsSL "$HIVRA_RAW_BASE/docker-compose.tunnel.yml" -o "$WORK_DIR/docker-compose.tunnel.yml" || true
+      curl -fsSL --connect-timeout 15 --max-time 60 "$HIVRA_RAW_BASE/docker-compose.tunnel.yml" -o "$WORK_DIR/docker-compose.tunnel.yml" || true
     fi
-    curl -fsSL "$HIVRA_RAW_BASE/hivra-panel" -o "$WORK_DIR/hivra-panel" && chmod 755 "$WORK_DIR/hivra-panel" || true
+    curl -fsSL --connect-timeout 15 --max-time 60 "$HIVRA_RAW_BASE/hivra-panel" -o "$WORK_DIR/hivra-panel" && chmod 755 "$WORK_DIR/hivra-panel" || true
   fi
   if [ -f "$WORK_DIR/hivra-panel" ]; then
     if [ -w /usr/local/bin ]; then
@@ -501,7 +501,7 @@ if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/scripts/generate-secrets.mjs" ]; th
   GEN_SECRETS_SCRIPT="$SCRIPT_DIR/scripts/generate-secrets.mjs"
 elif [ "$SECRET_RUNTIME" = "node" ] && command -v curl >/dev/null 2>&1; then
   mkdir -p "$WORK_DIR/scripts"
-  if curl -fsSL "$HIVRA_RAW_BASE/scripts/generate-secrets.mjs" -o "$WORK_DIR/scripts/generate-secrets.mjs"; then
+  if curl -fsSL --connect-timeout 15 --max-time 60 "$HIVRA_RAW_BASE/scripts/generate-secrets.mjs" -o "$WORK_DIR/scripts/generate-secrets.mjs"; then
     GEN_SECRETS_SCRIPT="$WORK_DIR/scripts/generate-secrets.mjs"
   fi
 fi

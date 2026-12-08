@@ -258,6 +258,7 @@ def _post_multipart(
         files={"image": (image_name, image_bytes)},
         data=data_fields,
         timeout=timeout,
+        allow_redirects=False,
     )
 
 
@@ -808,6 +809,7 @@ def image_compose_tool(
             },
             json=payload,
             timeout=240,
+            allow_redirects=False,
         )
     except Exception as exc:
         return _error(f"Venice request failed: {exc}", tool="image_compose", error_type="connection_error")
@@ -925,6 +927,7 @@ def image_remove_background_tool(image: str) -> str:
                 },
                 json={"image_url": candidate},
                 timeout=180,
+                allow_redirects=False,
             )
         except Exception as exc:
             return _error(f"Venice request failed: {exc}", tool="image_remove_background", error_type="connection_error")

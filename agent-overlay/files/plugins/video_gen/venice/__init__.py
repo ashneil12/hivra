@@ -206,6 +206,7 @@ def _video_model_ids() -> List[str]:
             f"{base_url}/models?type=video",
             headers={"Authorization": f"Bearer {api_key}", "Accept": "application/json"},
             timeout=8,
+            follow_redirects=False,
         )
         resp.raise_for_status()
         data = resp.json()
@@ -313,7 +314,7 @@ def _normalize_reference_images(refs: Optional[List[str]]) -> Optional[List[str]
 
 
 def _clamp_duration(duration: Optional[int]) -> int:
-    value = duration if isinstance(duration, int) else DEFAULT_DURATION_SECONDS
+    value = duration if isinstance(duration, int) and not isinstance(duration, bool) else DEFAULT_DURATION_SECONDS
     if value < MIN_DURATION_SECONDS:
         value = MIN_DURATION_SECONDS
     if value > MAX_DURATION_SECONDS:
@@ -335,7 +336,10 @@ async def _submit_job(
         timeout=60,
     )
     response.raise_for_status()
-    body = response.json()
+    try:
+        body = response.json()
+    except Exception as exc:
+        raise RuntimeError(f"Venice video submit returned invalid JSON: {exc}") from exc
     if not isinstance(body, dict):
         raise RuntimeError("Venice video submit response was not a JSON object")
     queue_id = body.get("queue_id") or body.get("id") or body.get("request_id")
@@ -381,7 +385,10 @@ async def _poll_job(
                 continue
             raise
         transient_errors = 0
-        body = response.json()
+        try:
+            body = response.json()
+        except Exception as exc:
+            raise RuntimeError(f"Venice video poll returned invalid JSON: {exc}") from exc
         if not isinstance(body, dict):
             raise RuntimeError("Venice video poll response was not a JSON object")
         last_status = str(body.get("status") or "").lower()
@@ -608,7 +615,7 @@ class VeniceVideoGenProvider(VideoGenProvider):
             payload["aspect_ratio"] = normalized_aspect_ratio
         if audio is not None:
             payload["audio"] = bool(audio)
-        if isinstance(seed, int):
+        if isinstance(seed, int) and not isinstance(seed, bool):
             payload["seed"] = seed
         if isinstance(negative_prompt, str) and negative_prompt.strip():
             payload["negative_prompt"] = negative_prompt.strip()
@@ -617,19 +624,20 @@ class VeniceVideoGenProvider(VideoGenProvider):
         if refs:
             payload["reference_image_urls"] = refs
 
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(follow_redirects=False) as client:
             try:
                 queue_id = await _submit_job(
                     client, payload, api_key=api_key, base_url=base_url
                 )
             except httpx.HTTPStatusError as exc:
+                status_code = exc.response.status_code if exc.response is not None else 0
                 detail = ""
                 try:
-                    detail = exc.response.text[:500]
+                    detail = exc.response.text[:500] if exc.response is not None else ""
                 except Exception:
                     pass
                 return error_response(
-                    error=f"Venice submit failed ({exc.response.status_code}): {detail or exc}",
+                    error=f"Venice submit failed ({status_code}): {detail or exc}",
                     error_type="api_error",
                     provider="venice",
                     model=model_id,
@@ -644,13 +652,14 @@ class VeniceVideoGenProvider(VideoGenProvider):
                     poll_interval=DEFAULT_POLL_INTERVAL_SECONDS,
                 )
             except httpx.HTTPStatusError as exc:
+                status_code = exc.response.status_code if exc.response is not None else 0
                 detail = ""
                 try:
-                    detail = exc.response.text[:500]
+                    detail = exc.response.text[:500] if exc.response is not None else ""
                 except Exception:
                     pass
                 return error_response(
-                    error=f"Venice poll failed ({exc.response.status_code}): {detail or exc}",
+                    error=f"Venice poll failed ({status_code}): {detail or exc}",
                     error_type="api_error",
                     provider="venice",
                     model=model_id,
