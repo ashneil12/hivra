@@ -386,7 +386,14 @@ export async function provisionWorkspaceCloudAgent(params: {
       .eq("product_surface", "workspace_cloud")
       .neq("status", "deleted");
     if (postCountError || postInsertCount === null || postInsertCount > params.instanceLimit) {
-      await supabaseAdmin.from("hermes_instances").delete().eq("id", row.id);
+      const { error: rollbackDeleteErr } = await supabaseAdmin.from("hermes_instances").delete().eq("id", row.id);
+      if (rollbackDeleteErr) {
+        log.error("failed to delete over-quota workspace_cloud row during rollback", rollbackDeleteErr, {
+          source: "workspace-cloud-provisioner",
+          failureType: "quota_rollback_delete_failed",
+          instanceId: row.id,
+        });
+      }
       if (postCountError || postInsertCount === null) {
         return { ok: false, status: 500, error: "Failed to verify Workspace Cloud agent limit." };
       }

@@ -966,7 +966,7 @@ export interface BoxLoginStart {
 }
 
 export async function boxLoginStartRaw(boxUrl: string, token?: string | null): Promise<BoxLoginStart> {
-  const r = await fetch(`${boxBase(boxUrl)}/api/login/start`, { method: "POST", headers: boxHeaders(token) });
+  const r = await fetch(`${boxBase(boxUrl)}/api/login/start`, { method: "POST", headers: boxHeaders(token), redirect: "error", signal: AbortSignal.timeout(15_000) });
   const j = (await r.json().catch(() => ({}))) as { url?: string; code?: string; deviceAuth?: boolean; error?: string };
   if (!r.ok || !j.url) throw new Error(j.error || "Could not start login");
   // The box's sign-in address is opened and linked by the caller, so only https is returned.
@@ -996,6 +996,7 @@ export async function boxLoginComplete(
     method: "POST",
     headers: { "Content-Type": "application/json", ...boxHeaders(token) },
     body: JSON.stringify(venice ? { code, venice } : { code }),
+    redirect: "error", signal: AbortSignal.timeout(30_000),
   });
   const j = (await r.json().catch(() => ({}))) as { ok?: boolean; error?: string; venice?: string };
   if (!r.ok || !j.ok) throw new Error(j.error || "Login failed");
@@ -1393,7 +1394,7 @@ export async function setBoxModel(boxUrl: string, model: string | null, token?: 
 // `supported` is false and Manage asks for the update instead.
 export async function getBoxRestorePoints(boxUrl: string, token?: string | null): Promise<{ enabled: boolean; supported: boolean; error: string | null }> {
   try {
-    const r = await fetch(`${boxBase(boxUrl)}/api/restore-points`, { cache: "no-store", headers: boxHeaders(token) });
+    const r = await fetch(`${boxBase(boxUrl)}/api/restore-points`, { cache: "no-store", headers: boxHeaders(token), redirect: "error", signal: AbortSignal.timeout(15_000) });
     const j = (await r.json().catch(() => ({}))) as { enabled?: boolean; hermesConfig?: boolean; error?: string };
     if (r.status === 404) return { enabled: false, supported: false, error: null };
     if (!r.ok) return { enabled: false, supported: false, error: j.error || `HTTP ${r.status}` };
@@ -1402,7 +1403,7 @@ export async function getBoxRestorePoints(boxUrl: string, token?: string | null)
 }
 export async function setBoxRestorePoints(boxUrl: string, enabled: boolean, token?: string | null): Promise<{ ok: boolean; enabled?: boolean; error: string | null }> {
   try {
-    const r = await fetch(`${boxBase(boxUrl)}/api/restore-points`, { method: "POST", headers: { "Content-Type": "application/json", ...boxHeaders(token) }, body: JSON.stringify({ enabled }) });
+    const r = await fetch(`${boxBase(boxUrl)}/api/restore-points`, { method: "POST", headers: { "Content-Type": "application/json", ...boxHeaders(token) }, body: JSON.stringify({ enabled }), redirect: "error", signal: AbortSignal.timeout(15_000) });
     const j = (await r.json().catch(() => ({}))) as { ok?: boolean; enabled?: boolean; error?: string };
     if (!r.ok || !j.ok) return { ok: false, error: j.error || `HTTP ${r.status}` };
     return { ok: true, enabled: j.enabled === true, error: null };

@@ -3075,7 +3075,7 @@ export class InstanceService {
           const safeValidationError = validation.error
             ? redactSensitiveCommandOutput(validation.error, 300)
             : "Unknown validation error";
-          const validationDetail = safeValidationError.replace(/[.!?]+$/, "");
+          const validationDetail = (() => { let e = safeValidationError.length; while (e > 0 && ".!?".includes(safeValidationError[e - 1]!)) e -= 1; return safeValidationError.slice(0, e); })();
           log.warn("rejecting provider API key during instance create", {
             source: LOG_SOURCE,
             operation: "createInstance",

@@ -162,6 +162,7 @@ export async function getAccessToken(sa: GscServiceAccount): Promise<string> {
       assertion,
     }).toString(),
     cache: "no-store",
+    redirect: "error",
     signal: AbortSignal.timeout(15_000),
   });
 
@@ -251,6 +252,7 @@ export async function searchAnalyticsQuery(
         startRow,
       }),
       cache: "no-store",
+      redirect: "error",
       signal: AbortSignal.timeout(15_000),
     });
 
@@ -360,6 +362,7 @@ export async function inspectUrl(
     },
     body: JSON.stringify({ inspectionUrl, siteUrl, languageCode: "en-US" }),
     cache: "no-store",
+    redirect: "error",
     signal: AbortSignal.timeout(15_000),
   });
 

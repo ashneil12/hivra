@@ -256,7 +256,8 @@ export function planIdlePolicy(key: string | null | undefined): string {
  * card can never borrow another plan's label (the old Free card read "Power").
  */
 export function planCardEyebrow(key: PlanKey): string {
-  return PLANS[key].tagline.replace(/\.\s*$/, "");
+  const trimmed = PLANS[key].tagline.trimEnd();
+  return trimmed.endsWith(".") ? trimmed.slice(0, -1) : trimmed;
 }
 
 /**

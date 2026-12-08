@@ -382,14 +382,14 @@ export function parseTokenAmountToRaw(amount: string | number, decimals: number)
 }
 
 export function formatRawTokenBalance(raw: string | bigint, decimals: number): string {
-  const value = typeof raw === "bigint" ? raw : BigInt(raw);
-  const negative = value < 0n;
-  const absolute = negative ? -value : value;
-  const padded = absolute.toString().padStart(decimals + 1, "0");
-  const whole = padded.slice(0, -decimals) || "0";
-  const fractional = padded.slice(-decimals).replace(/0+$/, "");
-
-  return `${negative ? "-" : ""}${whole}${fractional ? `.${fractional}` : ""}`;
+  let value: bigint; try { value = typeof raw === "bigint" ? raw : BigInt(String(raw).trim()); } catch { return "0"; }
+  const negative = value < 0n, absolute = negative ? -value : value;
+  const safeDecimals = Number.isInteger(decimals) && decimals > 0 ? decimals : 0;
+  if (safeDecimals === 0) return `${negative ? "-" : ""}${absolute.toString()}`;
+  const padded = absolute.toString().padStart(safeDecimals + 1, "0");
+  const whole = padded.slice(0, -safeDecimals) || "0", fracRaw = padded.slice(-safeDecimals);
+  let end = fracRaw.length; while (end > 0 && fracRaw.charCodeAt(end - 1) === 48) end -= 1;
+  return `${negative ? "-" : ""}${whole}${end > 0 ? `.${fracRaw.slice(0, end)}` : ""}`;
 }
 
 function tokenBalanceRawToNumber(raw: string, decimals: number): number {

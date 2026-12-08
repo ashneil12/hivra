@@ -271,7 +271,11 @@ export function checkDiscordToken(raw: string): TokenCheck {
   let value = tidied;
   if (/^bot\s+/i.test(value)) {
     notes.push("The word Bot in front is how an HTTP request names the token. It is not part of the token.");
-    value = value.replace(/^bot\s+/i, "").replace(/^["'`]+|["'`]+$/g, "");
+    const stripped = value.replace(/^bot\s+/i, "");
+    let qs = 0, qe = stripped.length;
+    while (qs < qe && "\"'`".includes(stripped[qs]!)) qs += 1;
+    while (qe > qs && "\"'`".includes(stripped[qe - 1]!)) qe -= 1;
+    value = stripped.slice(qs, qe);
   }
   const wrong = (headline: string, ...details: string[]): TokenCheck => ({ level: "wrong", headline, details: [...notes, ...details] });
 

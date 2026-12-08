@@ -28,12 +28,19 @@ function isTerminalWorkspaceTabStatus(value: unknown): value is TerminalWorkspac
   return value === "active" || value === "idle";
 }
 
+let fallbackTerminalSeq = 0;
+
 function createTerminalWorkspaceId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return crypto.randomUUID();
   }
-
-  return `terminal_${Math.random().toString(36).slice(2, 10)}`;
+  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+    const bytes = new Uint8Array(8);
+    crypto.getRandomValues(bytes);
+    return `terminal_${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`;
+  }
+  fallbackTerminalSeq += 1;
+  return `terminal_${Date.now().toString(36)}_${fallbackTerminalSeq}`;
 }
 
 function clampTerminalCounter(value: unknown): number {

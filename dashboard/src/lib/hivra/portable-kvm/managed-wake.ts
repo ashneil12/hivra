@@ -223,7 +223,9 @@ async function advanceManagedPortableKvmHandoff(pilot: PortableKvmPilot, agent: 
       if (!targetSlot.ok || targetSlot.stdout.trim() !== "HIVRA_PORTABLE_SLOT_V1 verify") return false;
       return [sourceCpu, targetCpu].every(result => {
         if (!result.ok) return false;
-        const observed = portableKvmManagedDestinationProfileSchema.shape.cpu.safeParse(JSON.parse(result.stdout));
+        let parsedCpu: unknown;
+        try { parsedCpu = JSON.parse(result.stdout); } catch { return false; }
+        const observed = portableKvmManagedDestinationProfileSchema.shape.cpu.safeParse(parsedCpu);
         return observed.success && observed.data.vendor === profile.managed.cpu.vendor
           && profile.managed.cpu.requiredFlags.every(flag => observed.data.requiredFlags.includes(flag));
       });

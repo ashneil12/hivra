@@ -75,9 +75,10 @@ export function preparedOmarchyRefreshPending(row: Record<string, unknown>): boo
 export function readOmarchyRefreshHostStatus(stdout: string): OmarchyRefreshHostStatus {
   const lines = stdout.split(/\r?\n/).filter(line => line.startsWith(PREPARED_OMARCHY_REFRESH_MARKER));
   if (lines.length !== 1) throw new Error("prepared_refresh_unconfirmed");
-  const value = JSON.parse(lines[0].slice(PREPARED_OMARCHY_REFRESH_MARKER.length));
+  let value: { state?: unknown; phase?: unknown; receipt?: unknown };
+  try { value = JSON.parse(lines[0].slice(PREPARED_OMARCHY_REFRESH_MARKER.length)); } catch { throw new Error("prepared_refresh_unconfirmed"); }
   if (value?.state === "terminal") return { state: "terminal", receipt: OmarchyRefreshReceiptSchema.parse(value.receipt) };
-  if (!["queued", "running", "unconfirmed"].includes(value?.state)
+  if ((value?.state !== "queued" && value?.state !== "running" && value?.state !== "unconfirmed")
     || (value.phase !== undefined && (typeof value.phase !== "string" || !/^[a-z_]{1,32}$/.test(value.phase)))) {
     throw new Error("prepared_refresh_unconfirmed");
   }

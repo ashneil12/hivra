@@ -64,6 +64,7 @@ export async function verifyRequest(
   try {
     response = await fetch(url, {
       method: "GET",
+      redirect: "error",
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       headers: {
         "Auth-API-Key": apiKey,
@@ -80,6 +81,7 @@ export async function verifyRequest(
   }
 
   if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined);
     log.warn("fingerprint returned non-2xx", {
       source: LOG_SOURCE,
       failureType: "fingerprint_http_error",

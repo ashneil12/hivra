@@ -862,7 +862,7 @@ values = {}
 for k in ${JSON.stringify(keys)}:
     v = env_value(text, k)
     if v: values[k] = v
-${spec.extraPython === undefined ? "" : `${spec.extraPython.replace(/\n+$/, "")}\n`}sys.stdout.write("${spec.prefix}" + json.dumps({"fp": fp, "values": values}, separators=(",", ":")) + "\n")
+${spec.extraPython === undefined ? "" : `${(() => { let e = spec.extraPython.length; while (e > 0 && spec.extraPython.charCodeAt(e - 1) === 10) e -= 1; return spec.extraPython.slice(0, e); })()}\n`}sys.stdout.write("${spec.prefix}" + json.dumps({"fp": fp, "values": values}, separators=(",", ":")) + "\n")
 `;
 }
 

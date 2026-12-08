@@ -85,6 +85,7 @@ const DASHBOARD_SIDECAR_SCRIPT_VERSION = crypto
   .update(DASHBOARD_SIDECAR_SERVER_SCRIPT_VERSION)
   .digest("hex");
 const SAFE_INSTANCE_ID = /^[a-zA-Z0-9_-]+$/;
+const MAX_SIDECAR_REFRESH_CACHE_ENTRIES = 512;
 const managedSidecarRefreshCache = new Map<string, { refreshedAt: number; version: string }>();
 type ManagedSidecarComposeService = "sidecar" | "dashboard-sidecar";
 interface ManagedSidecarRefreshParams {
@@ -387,12 +388,20 @@ async function recoverApiServerKeyFromManagedHost(
 }
 
 async function persistRecoveredApiServerKey(instanceId: string, apiServerKey: string): Promise<void> {
-  await supabaseAdmin
-    ?.from("hermes_instances")
+  if (!supabaseAdmin) return;
+  const { error } = await supabaseAdmin
+    .from("hermes_instances")
     .update({
       api_server_key_encrypted: encryptApiKey(apiServerKey),
     })
     .eq("id", instanceId);
+  if (error) {
+    log.error("failed to persist recovered API server key", error, {
+      source: "instance-security",
+      instanceId,
+      failureType: "persist_recovered_api_key_failed",
+    });
+  }
 }
 
 export async function recoverAndPersistApiServerKeyFromManagedHost(
@@ -639,6 +648,12 @@ export async function ensureManagedSidecarScript(
     hostId: params.hostId,
   });
   if (refreshed) {
+    managedSidecarRefreshCache.delete(cacheKey);
+    while (managedSidecarRefreshCache.size >= MAX_SIDECAR_REFRESH_CACHE_ENTRIES) {
+      const oldest = managedSidecarRefreshCache.keys().next().value;
+      if (oldest === undefined) break;
+      managedSidecarRefreshCache.delete(oldest);
+    }
     managedSidecarRefreshCache.set(cacheKey, {
       refreshedAt: Date.now(),
       version: expectedVersion,

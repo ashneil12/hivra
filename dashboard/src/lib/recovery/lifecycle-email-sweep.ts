@@ -350,7 +350,7 @@ type ClerkUser = {
 
 export async function fetchClerkUser(secretKey: string, userId: string): Promise<ClerkUser | null> {
   const response = await fetch(`${CLERK_API_BASE_URL}/users/${encodeURIComponent(userId)}`, {
-    headers: { Authorization: `Bearer ${secretKey}` }, signal: AbortSignal.timeout(10_000),
+    headers: { Authorization: `Bearer ${secretKey}` }, redirect: "error", signal: AbortSignal.timeout(10_000),
   });
   if (response.status === 404) { await response.body?.cancel().catch(() => {}); return null; }
   if (!response.ok) {

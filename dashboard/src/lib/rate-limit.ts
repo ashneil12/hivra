@@ -318,7 +318,9 @@ function parseRightmostIp(rawValue: string | null): string | null {
   if (candidate.startsWith("[") && candidate.includes("]")) {
     candidate = candidate.slice(1, candidate.indexOf("]")).trim();
   } else if (candidate.includes(":") && net.isIP(candidate) === 0) {
-    const withoutPort = candidate.replace(/:\d+$/, "");
+    const colonIdx = candidate.lastIndexOf(":");
+    const portPart = colonIdx >= 0 ? candidate.slice(colonIdx + 1) : "";
+    const withoutPort = colonIdx > 0 && portPart.length > 0 && /^\d+$/.test(portPart) ? candidate.slice(0, colonIdx) : candidate;
     if (net.isIP(withoutPort) === 4) {
       candidate = withoutPort;
     }

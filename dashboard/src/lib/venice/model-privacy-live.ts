@@ -51,6 +51,7 @@ async function requestAllModels(key: string | null, signal: AbortSignal): Promis
   return fetch(VENICE_ALL_MODELS_URL, {
     headers: key ? { Authorization: `Bearer ${key}` } : {},
     cache: "no-store",
+    redirect: "error",
     signal,
   });
 }

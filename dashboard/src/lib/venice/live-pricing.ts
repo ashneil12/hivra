@@ -146,6 +146,7 @@ async function requestLiveModels(key: string | null, signal: AbortSignal): Promi
   return fetch(VENICE_LIVE_MODELS_URL, {
     headers: key ? { Authorization: `Bearer ${key}` } : {},
     cache: "no-store",
+    redirect: "error",
     signal,
   });
 }

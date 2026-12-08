@@ -110,7 +110,8 @@ export function responsesUsageObserver() {
   function frame(text: string) {
     const data = text.split(/\r?\n/).filter(line => line.startsWith("data:")).map(line => line.slice(5).trimStart()).join("\n");
     if (!data || data === "[DONE]") return;
-    const event: unknown = JSON.parse(data);
+    let event: unknown;
+    try { event = JSON.parse(data); } catch { throw new MissingVeniceUsageError(); }
     if (!record(event)) throw new MissingVeniceUsageError();
     meter.observeResponsesEvent(event);
     if (record(event.response) && typeof event.response.id === "string") {

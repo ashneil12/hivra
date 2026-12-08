@@ -50,7 +50,10 @@ export function parseSshPublicKey(raw: string): ParsedSshPublicKey | null {
 
   const rawComment = parts.slice(2).join(" ");
   const cleanComment = rawComment.replace(/[^\x20-\x7E]/g, "").trim().slice(0, 120);
-  const digest = createHash("sha256").update(blob).digest("base64").replace(/=+$/, "");
+  const digestB64 = createHash("sha256").update(blob).digest("base64");
+  let digestEnd = digestB64.length;
+  while (digestEnd > 0 && digestB64.charCodeAt(digestEnd - 1) === 61) digestEnd -= 1;
+  const digest = digestB64.slice(0, digestEnd);
 
   return {
     type,

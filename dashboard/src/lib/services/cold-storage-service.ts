@@ -759,7 +759,7 @@ ${encryptionEnv}${coldStorageHostTimeout(scriptTimeoutMs)} /usr/local/sbin/archi
   await removeInstanceDnsBestEffort(row.subdomain, { source: "cold-storage-service", instanceId });
   try {
     const infra = (row.config?.infrastructure ?? null) as Record<string, unknown> | null;
-    const dnsDomain = (d.env.CLOUDFLARE_DNS_DOMAIN?.trim() || "hermesos.cloud").replace(/^\.+|\.+$/g, "");
+    const dnsDomain = (() => { const v = d.env.CLOUDFLARE_DNS_DOMAIN?.trim() || "hermesos.cloud"; let s = 0, e = v.length; while (s < e && v.charCodeAt(s) === 46) s += 1; while (e > s && v.charCodeAt(e - 1) === 46) e -= 1; return v.slice(s, e); })();
     const gatewayHost =
       typeof infra?.gatewayHost === "string" && infra.gatewayHost.trim()
         ? infra.gatewayHost.trim()
@@ -1514,7 +1514,8 @@ async function restoreInstanceAfterLock(
 
   if (options.beforeActiveTransition) {
     try { await options.beforeActiveTransition({ newVmid, newPveHost: newHost!, newIpv4: newIp! }); } catch (beforeErr) {
-      await supabase.from("hermes_instances").update({ lifecycle_state: "restoring", lifecycle_substate: "restore_health_pending", proxmox_node: newHost, proxmox_vmid: newVmid, ipv4_address: newIp, config: updatedConfig, last_lifecycle_transition_at: restoredAt }).eq("id", instanceId).eq("lifecycle_state", "restoring");
+      const { error: parkErr } = await supabase.from("hermes_instances").update({ lifecycle_state: "restoring", lifecycle_substate: "restore_health_pending", proxmox_node: newHost, proxmox_vmid: newVmid, ipv4_address: newIp, config: updatedConfig, last_lifecycle_transition_at: restoredAt }).eq("id", instanceId).eq("lifecycle_state", "restoring");
+      if (parkErr) log.error("failed to park restoring instance after beforeActiveTransition error", parkErr, { source: "cold-storage-service", instanceId, failureType: "restore_park_failed" });
       throw beforeErr;
     }
   }
