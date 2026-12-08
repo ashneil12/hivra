@@ -219,11 +219,15 @@ export async function fetchClerkAnnouncementUsers(secretKey = requireEnv("CLERK_
     });
 
     if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
       throw new Error(`Failed to fetch Clerk users: ${response.status}`);
     }
 
-    const page = (await response.json()) as ClerkAnnouncementUser[];
-    users.push(...page);
+    const page = (await response.json().catch(() => null)) as unknown;
+    if (!Array.isArray(page)) {
+      throw new Error("Clerk users API returned a non-array response");
+    }
+    users.push(...(page as ClerkAnnouncementUser[]));
 
     if (page.length < CLERK_PAGE_SIZE) break;
   }

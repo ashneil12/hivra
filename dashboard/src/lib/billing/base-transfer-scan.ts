@@ -88,7 +88,9 @@ export async function blockTimestampsFor(
  * ten-thousandth of one whole token.
  */
 export function tokenDustFloor(decimals: number): bigint {
-  return 10n ** BigInt(Math.max(0, Math.trunc(decimals) - 4));
+  if (!Number.isFinite(decimals)) return 1n;
+  const exp = Math.min(77, Math.max(0, Math.trunc(decimals) - 4));
+  return 10n ** BigInt(exp);
 }
 // A provider that accepts the connection and then stalls would otherwise hold
 // the request until the platform kills the function (undici's default header

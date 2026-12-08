@@ -50,18 +50,20 @@ export async function resolveGhcrTag(
 
   const tokenRes = await fetchImpl(
     `https://${GHCR_HOST}/token?service=${GHCR_HOST}&scope=${encodeURIComponent(`repository:${path}:pull`)}`,
-    { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) }
+    { redirect: "error", signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) }
   );
   if (!tokenRes.ok) {
     await tokenRes.body?.cancel().catch(() => {});
     throw new ReleaseRegistryError(`GHCR token request failed (${tokenRes.status}).`);
   }
-  const token = ((await tokenRes.json()) as { token?: string }).token;
+  const tokenJson = (await tokenRes.json().catch(() => null)) as { token?: unknown } | null;
+  const token = tokenJson && typeof tokenJson.token === "string" ? tokenJson.token : "";
   if (!token) throw new ReleaseRegistryError("GHCR returned no pull token.");
 
   const manifestRes = await fetchImpl(`https://${GHCR_HOST}/v2/${path}/manifests/${tag}`, {
     method: "HEAD",
     headers: { Authorization: `Bearer ${token}`, Accept: MANIFEST_ACCEPT },
+    redirect: "error",
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
   await manifestRes.body?.cancel().catch(() => {});

@@ -323,11 +323,11 @@ async function fetchSidecarIntegrationKeys(baseUrl: string, apiServerKey: string
   });
 
   if (!response.ok) {
-    return { ok: false, status: response.status, text: await response.text() };
+    return { ok: false as const, status: response.status, text: await response.text() };
   }
 
-  const data = await response.json();
-  return { ok: true, keysPresent: Array.isArray(data.keysPresent) ? data.keysPresent : [] };
+  const data = (await response.json().catch(() => null)) as { keysPresent?: unknown } | null;
+  return { ok: true as const, keysPresent: Array.isArray(data?.keysPresent) ? (data.keysPresent as string[]) : [] };
 }
 
 async function fetchEnvContentViaSsh(hostIp: string, instanceId: string, profileName: string, proxmoxHostConfig?: ProxmoxHostRoutingConfig | null) {

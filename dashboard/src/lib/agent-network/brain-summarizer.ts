@@ -245,14 +245,15 @@ async function callSmallLlm(
         system: messages.system,
         messages: [{ role: "user", content: messages.user }],
       }),
+      redirect: "error",
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) {
       await res.body?.cancel().catch(() => {});
       throw new Error(`Anthropic summarizer HTTP ${res.status}`);
     }
-    const json = (await res.json()) as { content?: Array<{ type?: string; text?: string }> };
-    const text = (json.content ?? [])
+    const json = (await res.json().catch(() => null)) as { content?: Array<{ type?: string; text?: string }> } | null;
+    const text = (Array.isArray(json?.content) ? json.content : [])
       .filter((b) => b?.type === "text" && typeof b.text === "string")
       .map((b) => b.text)
       .join(" ");
@@ -292,15 +293,17 @@ async function callSmallLlm(
         { role: "user", content: messages.user },
       ],
     }),
+    redirect: "error",
     signal: AbortSignal.timeout(timeoutMs),
   });
   if (!res.ok) {
+    await res.body?.cancel().catch(() => {});
     throw new Error(`Summarizer HTTP ${res.status}`);
   }
-  const json = (await res.json()) as {
+  const json = (await res.json().catch(() => null)) as {
     choices?: Array<{ message?: { content?: string } }>;
-  };
-  return String(json.choices?.[0]?.message?.content ?? "").trim();
+  } | null;
+  return String(json?.choices?.[0]?.message?.content ?? "").trim();
 }
 
 /**

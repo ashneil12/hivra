@@ -427,10 +427,15 @@ export async function createManagedVeniceReservation(
     reservedMicroUsd: wallet.reservedMicroUsd,
     availableMicroUsd: wallet.availableMicroUsd,
   };
+  const safeAmountMicroUsd = Number.isFinite(params.amountMicroUsd) ? Math.ceil(params.amountMicroUsd) : Number.POSITIVE_INFINITY;
+  const safeAvailableMicroUsd = Number.isFinite(balance.availableMicroUsd) ? Math.floor(balance.availableMicroUsd) : 0;
   const overShare =
     shareBps !== undefined &&
-    BigInt(params.amountMicroUsd) * BigInt(10_000) >
-      BigInt(Math.floor(balance.availableMicroUsd)) * BigInt(shareBps);
+    (!Number.isSafeInteger(safeAmountMicroUsd) ||
+      !Number.isSafeInteger(safeAvailableMicroUsd) ||
+      !Number.isSafeInteger(shareBps) ||
+      BigInt(safeAmountMicroUsd) * BigInt(10_000) >
+        BigInt(safeAvailableMicroUsd) * BigInt(shareBps));
   if (balance.availableMicroUsd < params.amountMicroUsd || overShare) {
     throw new ManagedVeniceInsufficientBalanceError(undefined, balance);
   }

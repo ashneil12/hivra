@@ -190,7 +190,9 @@ export async function evaluateAndRecordCloudHolderEligibility(
   // Existing rows never consult geo-policy and are never repriced on dips.
   for (const row of existingRows) {
     if (row.status === "suspended") continue;
-    const lockedQty = BigInt(row.qualifying_quantity);
+    const rawLocked = String(row.qualifying_quantity ?? "").trim();
+    if (!/^\d+$/.test(rawLocked)) continue;
+    const lockedQty = BigInt(rawLocked);
     const sameToken =
       row.token_key === params.token.key &&
       row.token_address.toLowerCase() === params.token.address.toLowerCase();

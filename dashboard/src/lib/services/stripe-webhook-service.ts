@@ -774,7 +774,8 @@ export class StripeWebhookService {
     }
 
     if (subscription.status === "canceled" && subscription.metadata[CARD_TRIAL_METADATA_KEY]) {
-      const { data: existingTrial } = await supabaseAdmin.from("hermes_subscriptions").select("stripe_subscription_id").eq("stripe_subscription_id", subscription.id).maybeSingle();
+      const { data: existingTrial, error: existingTrialError } = await supabaseAdmin.from("hermes_subscriptions").select("stripe_subscription_id").eq("stripe_subscription_id", subscription.id).maybeSingle();
+      if (existingTrialError) throw existingTrialError;
       if (!existingTrial) return "trial_rejected" as const;
     }
 

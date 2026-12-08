@@ -88,10 +88,13 @@ async function dispatchRestTool(
 
   const mcpRes = await handleHubMcpPost(forwarded);
   if (mcpRes.status !== 200) return mcpRes;
-  const body = (await mcpRes.json()) as {
+  const body = (await mcpRes.json().catch(() => null)) as {
     result?: { isError?: boolean; content?: Array<{ text?: string }> };
     error?: { message?: string };
-  };
+  } | null;
+  if (!body || typeof body !== "object") {
+    return NextResponse.json({ error: "Invalid tool response." }, { status: 502 });
+  }
   if (body.error) {
     return NextResponse.json({ error: body.error.message ?? "Tool error." }, { status: 400 });
   }

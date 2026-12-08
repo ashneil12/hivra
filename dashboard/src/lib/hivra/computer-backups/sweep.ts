@@ -285,10 +285,17 @@ export async function runComputerBackupSweep(deps: ComputerBackupSweepDeps = {})
       // A job the host no longer knows, or one far past its time limit, is lost.
       const lost = (seen?.state === "missing" && age > 10 * 60_000) || age > (settings.maxHours + 1) * 3_600_000;
       if (lost) {
-        await db.from("hivra_computer_backups").update({
-          status: "failed", reason: seen?.state === "missing" ? "job_lost" : "timed_out", finished_at: new Date(now()).toISOString(),
+        const finishedAt = new Date(now()).toISOString();
+        const { error: lostErr } = await db.from("hivra_computer_backups").update({
+          status: "failed", reason: seen?.state === "missing" ? "job_lost" : "timed_out", finished_at: finishedAt,
         }).eq("id", job.id).eq("status", "running");
-        Object.assign(job, { status: "failed", finished_at: new Date(now()).toISOString() });
+        if (lostErr) {
+          log.error("failed to mark lost computer backup job as failed", new Error(lostErr.message), { source: LOG_SOURCE, instanceId: job.agent_id, jobId: job.id });
+          summary.errors += 1;
+          busyHosts.add(host);
+          continue;
+        }
+        Object.assign(job, { status: "failed", finished_at: finishedAt });
         count(summary.finished, `${job.kind}_failed`);
         continue;
       }
@@ -338,10 +345,14 @@ export async function runComputerBackupSweep(deps: ComputerBackupSweepDeps = {})
       if (since === undefined) {
         // First time seen gone: note it, and remove the copies only once the grace period has passed.
         const iso = new Date(now()).toISOString();
-        await db.from("hivra_computer_backups").insert({
+        const { error: waitErr } = await db.from("hivra_computer_backups").insert({
           id: newId(), agent_id: agentId, user_id: source.user_id, kind: "purge", status: "skipped",
           proxmox_host: source.proxmox_host, vmid: source.vmid, reason: PURGE_WAIT_REASON, started_at: iso, finished_at: iso,
         });
+        if (waitErr) {
+          log.error("failed to record backup purge grace start", new Error(waitErr.message), { source: LOG_SOURCE, instanceId: agentId });
+          summary.errors += 1;
+        }
         count(summary.refused, "purge_waiting");
         continue;
       }
@@ -357,12 +368,15 @@ export async function runComputerBackupSweep(deps: ComputerBackupSweepDeps = {})
         receipt = null;
       }
       const iso = new Date(now()).toISOString();
-      await db.from("hivra_computer_backups").insert({
+      const { error: purgeInsertErr } = await db.from("hivra_computer_backups").insert({
         id: newId(), agent_id: agentId, user_id: source.user_id, kind: "purge",
         status: receipt?.ok ? "succeeded" : "failed", proxmox_host: source.proxmox_host,
         vmid: source.vmid, reason: receipt?.reason ?? "no_receipt", started_at: iso, finished_at: iso,
       });
-      if (receipt?.ok) summary.purged += 1; else summary.errors += 1;
+      if (purgeInsertErr) {
+        log.error("failed to record backup purge result", new Error(purgeInsertErr.message), { source: LOG_SOURCE, instanceId: agentId });
+        summary.errors += 1;
+      } else if (receipt?.ok) summary.purged += 1; else summary.errors += 1;
     }
   }
 
@@ -409,10 +423,14 @@ export async function runComputerBackupSweep(deps: ComputerBackupSweepDeps = {})
     if (!receipt || !receipt.ok) {
       const reason = receipt?.reason ?? "no_receipt";
       if (receipt) {
-        await db.from("hivra_computer_backups").update({
+        const { error: refuseErr } = await db.from("hivra_computer_backups").update({
           status: reason === "host_busy" || reason === "already_running" ? "skipped" : "failed",
           reason, finished_at: new Date(now()).toISOString(),
         }).eq("id", jobId);
+        if (refuseErr) {
+          log.error("failed to record refused backup job", new Error(refuseErr.message), { source: LOG_SOURCE, instanceId: next.agent.id, jobId });
+          summary.errors += 1;
+        }
       }
       count(summary.refused, reason);
       continue;
@@ -481,11 +499,13 @@ export async function startComputerRestore(input: {
   const newId = deps.newId ?? randomUUID;
   const password = computerBackupPassword(input.agentId, env);
   if (!password) return { ok: false, reason: "no_backup_key" };
-  const { data: backup } = await db.from("hivra_computer_backups")
+  const { data: backup, error: backupErr } = await db.from("hivra_computer_backups")
     .select("id, agent_id, user_id, kind, status, proxmox_host, vmid, disks")
     .eq("id", input.backupId).eq("agent_id", input.agentId).maybeSingle();
+  if (backupErr) return { ok: false, reason: "db_error" };
   if (!backup || backup.kind !== "backup" || backup.status !== "succeeded") return { ok: false, reason: "backup_not_found" };
-  const { data: agent } = await db.from("hivra_agents").select("*").eq("id", input.agentId).neq("status", "deleted").maybeSingle();
+  const { data: agent, error: agentErr } = await db.from("hivra_agents").select("*").eq("id", input.agentId).neq("status", "deleted").maybeSingle();
+  if (agentErr) return { ok: false, reason: "db_error" };
   if (!agent) return { ok: false, reason: "agent_not_found" };
   if (agent.status !== "stopped") return { ok: false, reason: "agent_not_stopped" };
   if (agent.operation_id != null) return { ok: false, reason: "operation_in_progress" };
@@ -521,7 +541,8 @@ export async function startComputerRestore(input: {
   if (!receipt || !receipt.ok) {
     const reason = receipt?.reason ?? "no_receipt";
     if (receipt) {
-      await db.from("hivra_computer_backups").update({ status: "failed", reason, finished_at: new Date(now()).toISOString() }).eq("id", jobId);
+      const { error: failErr } = await db.from("hivra_computer_backups").update({ status: "failed", reason, finished_at: new Date(now()).toISOString() }).eq("id", jobId);
+      if (failErr) log.error("failed to record failed restore job", new Error(failErr.message), { source: LOG_SOURCE, instanceId: input.agentId, jobId });
     }
     return { ok: false, reason };
   }

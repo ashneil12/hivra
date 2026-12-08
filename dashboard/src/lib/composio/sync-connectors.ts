@@ -230,7 +230,11 @@ export async function syncComposioToInstance(params: {
       `Agent config read returned ${configRes.status} for instance ${instanceId}; skipping composio sync to avoid clobbering config`,
     );
   }
-  const current = (await configRes.json()) as Record<string, unknown>;
+  const rawCurrent = await configRes.json().catch(() => null);
+  if (!rawCurrent || typeof rawCurrent !== "object" || Array.isArray(rawCurrent)) {
+    throw new Error(`Agent config read returned non-object JSON for instance ${instanceId}; skipping composio sync to avoid clobbering config`);
+  }
+  const current = rawCurrent as Record<string, unknown>;
   const currentEntry = readCurrentComposioEntry(current);
 
   // No change needed → no-op (unless forced).

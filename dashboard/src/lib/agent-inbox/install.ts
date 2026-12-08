@@ -170,7 +170,8 @@ export async function sweepInboxInstalls(now = new Date()): Promise<InstallSweep
   for (const agent of due) {
     const agentId = String(agent.id);
     const attempts = (byAgent.get(agentId)?.attempts ?? 0) + 1;
-    await db.from("agent_inbox_installs").upsert({ agent_id: agentId, attempted_at: now.toISOString(), attempts }, { onConflict: "agent_id" });
+    const { error: attemptErr } = await db.from("agent_inbox_installs").upsert({ agent_id: agentId, attempted_at: now.toISOString(), attempts }, { onConflict: "agent_id" });
+    if (attemptErr) log.warn("could not stamp Needs you install attempt", { source: SOURCE, failureType: "inbox_attempt_stamp_failed", agentId });
     let outcome: { ok: boolean; detail: string };
     try {
       outcome = await runOnComputer(String(agent.user_id), agent, buildInboxInstallGuestScript(origin));
@@ -178,13 +179,19 @@ export async function sweepInboxInstalls(now = new Date()): Promise<InstallSweep
       outcome = { ok: false, detail: cause instanceof Error ? cause.message : String(cause) };
     }
     if (outcome.ok) {
-      installed += 1;
-      await db.from("agent_inbox_installs").update({
+      const { error: stampErr } = await db.from("agent_inbox_installs").update({
         version: INBOX_PLUGIN_VERSION, installed_at: new Date().toISOString(), attempts: 0, last_error: null,
       }).eq("agent_id", agentId);
+      if (stampErr) {
+        failed += 1;
+        log.error("could not record Needs you add-on version", new Error(stampErr.message), { source: SOURCE, failureType: "inbox_version_stamp_failed", agentId });
+      } else {
+        installed += 1;
+      }
     } else {
       failed += 1;
-      await db.from("agent_inbox_installs").update({ last_error: outcome.detail.slice(0, 300) }).eq("agent_id", agentId);
+      const { error: errStampErr } = await db.from("agent_inbox_installs").update({ last_error: outcome.detail.slice(0, 300) }).eq("agent_id", agentId);
+      if (errStampErr) log.warn("could not record Needs you add-on failure", { source: SOURCE, failureType: "inbox_error_stamp_failed", agentId });
       log.warn("could not put the Needs you add-on on a Hermes computer", {
         source: SOURCE, failureType: "inbox_install_failed", agentId, attempts,
       });

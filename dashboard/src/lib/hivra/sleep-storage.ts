@@ -231,9 +231,10 @@ export async function runSleepStorage(input: SleepStorageInput): Promise<SleepSt
               else Object.assign(job, { status: seen.status, reason: seen.reason, disks: seen.disks });
             } else if ((seen?.state === "missing" && age > JOB_LOST_AFTER_MS) || age > maxMs) {
               const reason = seen?.state === "missing" ? "job_lost" : "timed_out";
-              await db.from("hivra_computer_backups").update({ status: "failed", reason, finished_at: iso() })
+              const { error: lostErr } = await db.from("hivra_computer_backups").update({ status: "failed", reason, finished_at: iso() })
                 .eq("id", jobId).eq("status", "running");
-              Object.assign(job, { status: "failed", reason });
+              if (lostErr) problem("failed to mark lost storage job as failed", lostErr, "sleep_storage_job_lost_record_failed", agentId);
+              else Object.assign(job, { status: "failed", reason });
             }
           } catch (error) {
             problem("failed to ask a host about a storage job", error, "sleep_storage_poll_failed", agentId);
@@ -352,7 +353,8 @@ export async function runSleepStorage(input: SleepStorageInput): Promise<SleepSt
         .is(column, null)
         .select("id");
     if (claimError || (canaryQa ? claimed !== true : !Array.isArray(claimed) || claimed.length !== 1)) {
-      await db.from("hivra_computer_backups").update({ status: "skipped", reason: "agent_changed", finished_at: iso() }).eq("id", jobId);
+      const { error: skipErr } = await db.from("hivra_computer_backups").update({ status: "skipped", reason: "agent_changed", finished_at: iso() }).eq("id", jobId);
+      if (skipErr) problem("failed to mark unclaimed storage job skipped", skipErr, "sleep_storage_skip_record_failed", agentId);
       return "refused";
     }
     let receipt: ReturnType<typeof parseBackupStartReceipt> = null;
@@ -391,8 +393,9 @@ export async function runSleepStorage(input: SleepStorageInput): Promise<SleepSt
     const host = hostOf(row);
     if (!isAgentStored(row)) {
       // Not stored any more (or never was): the request has nothing to do.
-      await db.from("hivra_agents").update({ sleep_unstore_requested_at: null }).eq("id", agentId);
-      row.sleep_unstore_requested_at = null;
+      const { error: clearErr } = await db.from("hivra_agents").update({ sleep_unstore_requested_at: null }).eq("id", agentId);
+      if (clearErr) problem("failed to clear stale unstore request", clearErr, "sleep_storage_unstore_clear_failed", agentId);
+      else row.sleep_unstore_requested_at = null;
       continue;
     }
     reservedHosts.add(host);

@@ -1701,7 +1701,7 @@ export async function readInstanceBankrWalletBalances(params: {
       tokenSymbol: "ETH",
       tokenAddress: null,
       tokenDecimals: 18,
-      balanceDisplay: formatEthDisplay(BigInt(ethResult).toString()),
+      balanceDisplay: formatEthDisplay(typeof ethResult === "string" && /^0x[0-9a-fA-F]+$/.test(ethResult) ? BigInt(ethResult).toString() : "0"),
     },
     ...tokenBalances,
   ];
