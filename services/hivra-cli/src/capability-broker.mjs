@@ -59,7 +59,10 @@ function isWithinRoot(candidatePath, rootPath) {
 function hasEnvSegment(resolvedPath) {
   const segments = resolvedPath.replaceAll("\\", "/").split("/");
   for (const seg of segments) {
-    const clean = seg.trim().replace(/[. ]+$/, "").toLowerCase();
+    const trimmed = seg.trim();
+    let end = trimmed.length;
+    while (end > 0 && (trimmed.charCodeAt(end - 1) === 46 || trimmed.charCodeAt(end - 1) === 32)) end -= 1;
+    const clean = trimmed.slice(0, end).toLowerCase();
     if (clean === ".env" || clean.startsWith(".env.")) return true;
   }
   return false;

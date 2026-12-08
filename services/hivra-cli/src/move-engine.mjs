@@ -505,7 +505,16 @@ export function unpackMoveBundle(bundleBase64) {
   const buf = zlib.gunzipSync(Buffer.from(String(bundleBase64 || ""), "base64"), {
     maxOutputLength: 32 * 1024 * 1024,
   });
-  return JSON.parse(buf.toString("utf8"));
+  let parsed;
+  try {
+    parsed = JSON.parse(buf.toString("utf8"));
+  } catch (err) {
+    throw new Error(`Invalid move bundle JSON: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("Invalid move bundle: expected a JSON object.");
+  }
+  return parsed;
 }
 
 function writeJsonAtomicSecure(filePath, payload) {
@@ -1846,7 +1855,15 @@ export function rollbackLocalMove(moveId, { homeDir = os.homedir() } = {}) {
   if (!fs.existsSync(filePath)) {
     throw new Error(`Move record "${safeId}" not found.`);
   }
-  const record = JSON.parse(fs.readFileSync(filePath, "utf8"));
+  let record;
+  try {
+    record = JSON.parse(fs.readFileSync(filePath, "utf8"));
+  } catch (err) {
+    throw new Error(`Move record "${safeId}" is corrupted: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  if (!record || typeof record !== "object" || Array.isArray(record)) {
+    throw new Error(`Move record "${safeId}" is corrupted.`);
+  }
   if (record.state === "rolled_back") {
     throw new Error(`Move "${safeId}" has already been rolled back.`);
   }

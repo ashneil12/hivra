@@ -606,7 +606,16 @@ export class MacOSCuaBackend {
       return warmWins.windows;
     }
     const raw = await this.runJxa(JXA_WINDOWS_SCRIPT, 10_000, { HIVRA_INC_OFF: includeOffscreen ? "1" : "0" });
-    const list = raw ? JSON.parse(raw) : [];
+    let list = [];
+    if (raw) {
+      try {
+        const parsedList = JSON.parse(raw);
+        if (!Array.isArray(parsedList)) throw new Error("expected JSON array");
+        list = parsedList;
+      } catch (err) {
+        throw new Error(`macOS window enumeration returned invalid JSON: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
     this.windowCache = { at: Date.now(), includeOffscreen, list };
     return list;
   }
@@ -812,7 +821,7 @@ export class MacOSCuaBackend {
       nativeId,
     };
     const warmRes = await this.callWarm(payload, 12_000);
-    const parsed = warmRes ?? JSON.parse((await this.runJxa(JXA_CGEVENT_SCRIPT, 12_000, { HIVRA_CUA_PAYLOAD: JSON.stringify(payload) })) || "{}");
+    const parsed = warmRes ?? parseJxaActionJson(await this.runJxa(JXA_CGEVENT_SCRIPT, 12_000, { HIVRA_CUA_PAYLOAD: JSON.stringify(payload) }), "click");
     if (parsed && parsed.ok === false) throw new Error(parsed.error || "macOS CUA click failed");
     return {
       ok: true,
@@ -858,7 +867,7 @@ export class MacOSCuaBackend {
       y: Math.round(y),
     };
     const warmRes = await this.callWarm(payload, 20_000);
-    const parsed = warmRes ?? JSON.parse((await this.runJxa(JXA_CGEVENT_SCRIPT, 20_000, { HIVRA_CUA_PAYLOAD: JSON.stringify(payload) })) || "{}");
+    const parsed = warmRes ?? parseJxaActionJson(await this.runJxa(JXA_CGEVENT_SCRIPT, 20_000, { HIVRA_CUA_PAYLOAD: JSON.stringify(payload) }), "type");
     if (parsed && parsed.ok === false) throw new Error(parsed.error || "macOS CUA type failed");
     return {
       ok: true,
@@ -885,7 +894,8 @@ export class MacOSCuaBackend {
       delivery: opts.delivery ?? "background",
     };
     const warmRes = await this.callWarm(payload, 10_000);
-    const parsed = warmRes ?? JSON.parse((await this.runJxa(JXA_CGEVENT_SCRIPT, 10_000, { HIVRA_CUA_PAYLOAD: JSON.stringify(payload) })) || "{}");
+    const parsed = warmRes ?? parseJxaActionJson(await this.runJxa(JXA_CGEVENT_SCRIPT, 10_000, { HIVRA_CUA_PAYLOAD: JSON.stringify(payload) }), "key");
+    if (parsed && parsed.ok === false) throw new Error(parsed.error || "macOS CUA key failed");
     return {
       ok: true,
       route: parsed.route || "macos_cgevent_pid_key",
@@ -922,7 +932,8 @@ export class MacOSCuaBackend {
       delivery: opts.delivery ?? "background",
     };
     const warmRes = await this.callWarm(payload, 10_000);
-    const parsed = warmRes ?? JSON.parse((await this.runJxa(JXA_CGEVENT_SCRIPT, 10_000, { HIVRA_CUA_PAYLOAD: JSON.stringify(payload) })) || "{}");
+    const parsed = warmRes ?? parseJxaActionJson(await this.runJxa(JXA_CGEVENT_SCRIPT, 10_000, { HIVRA_CUA_PAYLOAD: JSON.stringify(payload) }), "scroll");
+    if (parsed && parsed.ok === false) throw new Error(parsed.error || "macOS CUA scroll failed");
     return {
       ok: true,
       route: parsed.route || "macos_cgevent_pid_scroll",
@@ -956,7 +967,8 @@ export class MacOSCuaBackend {
       delivery: opts.delivery ?? "background",
     };
     const warmRes = await this.callWarm(payload, 12_000);
-    const parsed = warmRes ?? JSON.parse((await this.runJxa(JXA_CGEVENT_SCRIPT, 12_000, { HIVRA_CUA_PAYLOAD: JSON.stringify(payload) })) || "{}");
+    const parsed = warmRes ?? parseJxaActionJson(await this.runJxa(JXA_CGEVENT_SCRIPT, 12_000, { HIVRA_CUA_PAYLOAD: JSON.stringify(payload) }), "drag");
+    if (parsed && parsed.ok === false) throw new Error(parsed.error || "macOS CUA drag failed");
     return {
       ok: true,
       route: parsed.route || "macos_cgevent_pid_drag",
@@ -984,5 +996,15 @@ export class MacOSCuaBackend {
       this.socketClient = null;
     }
     return { ok: true, stopped: true };
+  }
+}
+
+function parseJxaActionJson(raw, op) {
+  if (!raw || !String(raw).trim()) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch (err) {
+    throw new Error(`macOS CUA ${op} returned invalid JSON: ${err instanceof Error ? err.message : String(err)}`);
   }
 }

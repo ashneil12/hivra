@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -25,7 +25,7 @@ export function ensureWindowsWarmWorkerScriptFile({ cacheDir } = {}) {
     needsWrite = true;
   }
   if (needsWrite) {
-    const tmp = `${scriptPath}.tmp.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2, 8)}`;
+    const tmp = `${scriptPath}.tmp.${process.pid}.${Date.now()}.${randomBytes(6).toString("hex")}`;
     fs.writeFileSync(tmp, script, { encoding: "utf8", mode: 0o600 });
     try {
       fs.renameSync(tmp, scriptPath);

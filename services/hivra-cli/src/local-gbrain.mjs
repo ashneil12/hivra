@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -351,7 +352,7 @@ export async function installLocalGbrain({
   const pagesDir = path.join(localDir, "pages");
   let syncedPages = false;
   if (!dryRun && binPath && fs.existsSync(pagesDir) && fs.readdirSync(pagesDir).some((f) => f.endsWith(".md"))) {
-    const mirrorDir = path.join(localDir, `.gbrain-mirror-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`);
+    const mirrorDir = path.join(localDir, `.gbrain-mirror-${process.pid}-${Date.now()}-${crypto.randomBytes(6).toString("hex")}`);
     let importRes;
     try {
       mirrorLocalPagesForGbrain(pagesDir, mirrorDir);
@@ -421,7 +422,7 @@ export async function syncLocalMemoryToGbrain({
   if (!fs.existsSync(pagesDir) || !fs.readdirSync(pagesDir).some((f) => f.endsWith(".md"))) {
     return { ok: true, synced: false, message: "No local Markdown pages to sync yet." };
   }
-  const mirrorDir = path.join(localDir, `.gbrain-mirror-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`);
+  const mirrorDir = path.join(localDir, `.gbrain-mirror-${process.pid}-${Date.now()}-${crypto.randomBytes(6).toString("hex")}`);
   const effectiveCliDir = resolveEffectiveCliDir({ cliDir, homeDir, env });
   const gHome = resolveGbrainProcessHome(status.brainDir, homeDir);
   let res;

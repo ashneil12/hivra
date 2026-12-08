@@ -14,7 +14,10 @@ const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/;
 function isSensitiveRelPath(relPath) {
   const segments = String(relPath || "").replaceAll("\\", "/").split("/");
   for (const seg of segments) {
-    const lower = seg.trim().replace(/[. ]+$/, "").toLowerCase();
+    const trimmed = seg.trim();
+    let end = trimmed.length;
+    while (end > 0 && (trimmed.charCodeAt(end - 1) === 46 || trimmed.charCodeAt(end - 1) === 32)) end -= 1;
+    const lower = trimmed.slice(0, end).toLowerCase();
     if (!lower) continue;
     if (
       lower === ".env" ||

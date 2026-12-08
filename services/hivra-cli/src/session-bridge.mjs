@@ -107,6 +107,7 @@ function isExecutableFile(filePath) {
 
 const companionBinaryCache = new Map();
 const COMPANION_CACHE_TTL_MS = 10_000;
+const MAX_COMPANION_CACHE_ENTRIES = 128;
 
 export function findCompanionBinary(name, { homeDir = os.homedir(), env = process.env } = {}) {
   const pathKey = typeof env?.PATH === "string" ? env.PATH : "";
@@ -134,6 +135,17 @@ export function findCompanionBinary(name, { homeDir = os.homedir(), env = proces
     if (isExecutableFile(candidate)) {
       found = candidate;
       break;
+    }
+  }
+  companionBinaryCache.delete(cacheKey);
+  if (companionBinaryCache.size >= MAX_COMPANION_CACHE_ENTRIES) {
+    for (const [k, v] of companionBinaryCache) {
+      if (now - v.checkedAt >= COMPANION_CACHE_TTL_MS) companionBinaryCache.delete(k);
+    }
+    while (companionBinaryCache.size >= MAX_COMPANION_CACHE_ENTRIES) {
+      const oldest = companionBinaryCache.keys().next().value;
+      if (oldest === undefined) break;
+      companionBinaryCache.delete(oldest);
     }
   }
   companionBinaryCache.set(cacheKey, { bin: found, checkedAt: now });

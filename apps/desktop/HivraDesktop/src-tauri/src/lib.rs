@@ -163,7 +163,7 @@ fn flush_window_bounds(app: &AppHandle) {
     if !shell.window_bounds_dirty.swap(false, Ordering::AcqRel) {
         return;
     }
-    let snapshot = *shell.window_bounds.lock().unwrap();
+    let snapshot = *shell.window_bounds.lock().unwrap_or_else(|e| e.into_inner());
     save_window_bounds(app, snapshot);
 }
 
@@ -577,7 +577,7 @@ async fn begin_sign_in(app: AppHandle, intent: String) -> Result<(), String> {
         let url = request
             .browser_url(&shell.connection, intent)
             .ok_or("This connection can't open browser sign-in.")?;
-        *shell.pending.lock().unwrap() = Some((request, intent));
+        *shell.pending.lock().unwrap_or_else(|e| e.into_inner()) = Some((request, intent));
         url
     };
     let open_app = app.clone();
@@ -591,7 +591,7 @@ async fn begin_sign_in(app: AppHandle, intent: String) -> Result<(), String> {
     .map_err(|_| "Couldn't open your browser.".to_string())
     .and_then(|inner| inner);
     if res.is_err() {
-        *app.state::<Shell>().pending.lock().unwrap() = None;
+        *app.state::<Shell>().pending.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
     res
 }
@@ -607,7 +607,7 @@ fn reopen_url(
 async fn reopen_browser(app: AppHandle) -> Result<(), String> {
     let url = {
         let shell = app.state::<Shell>();
-        let pending = shell.pending.lock().unwrap();
+        let pending = shell.pending.lock().unwrap_or_else(|e| e.into_inner());
         reopen_url(&pending, &shell.connection)
     };
     if let Some(url) = url {
@@ -626,13 +626,13 @@ async fn reopen_browser(app: AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 fn cancel_sign_in(app: AppHandle) {
-    *app.state::<Shell>().pending.lock().unwrap() = None;
+    *app.state::<Shell>().pending.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
 #[tauri::command]
 fn use_embedded_sign_in(app: AppHandle) {
     let shell = app.state::<Shell>();
-    *shell.pending.lock().unwrap() = None;
+    *shell.pending.lock().unwrap_or_else(|e| e.into_inner()) = None;
     shell.embedded.store(true, Ordering::Release);
     if let Ok(url) = shell.connection.join("/sign-in") {
         navigate(&app, url);
@@ -733,7 +733,7 @@ fn handle_link(app: &AppHandle, url: &Url) {
     let Some(callback) = sign_in::callback(url) else { return };
     show(app);
     let shell = app.state::<Shell>();
-    let pending = take_matching_pending(&mut shell.pending.lock().unwrap(), &callback.state);
+    let pending = take_matching_pending(&mut shell.pending.lock().unwrap_or_else(|e| e.into_inner()), &callback.state);
     let Some((request, _)) = pending else {
         // Never log the callback itself: its code is a sign-in credential.
         eprintln!("hivra: ignored an out-of-date browser sign-in callback");
@@ -964,7 +964,7 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let bounds = load_window_bounds(app);
     let connection_origin = {
         let shell = app.state::<Shell>();
-        *shell.window_bounds.lock().unwrap() = bounds;
+        *shell.window_bounds.lock().unwrap_or_else(|e| e.into_inner()) = bounds;
         shell.connection.origin().ascii_serialization()
     };
     let handle = app.clone();
@@ -1096,7 +1096,7 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         WindowEvent::Resized(size) => {
             let maximized = event_window.is_maximized().unwrap_or(false);
             let shell = event_handle.state::<Shell>();
-            let mut stored = shell.window_bounds.lock().unwrap();
+            let mut stored = shell.window_bounds.lock().unwrap_or_else(|e| e.into_inner());
             let mut next = *stored;
             next.maximized = maximized;
             if !maximized && size.width > 0 && size.height > 0 {

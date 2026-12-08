@@ -47,7 +47,14 @@ export function defaultBoundaryForDriver(driver) {
 }
 
 export function validateQaPlan(rawPlan) {
-  const parsed = typeof rawPlan === "string" ? JSON.parse(rawPlan) : rawPlan;
+  let parsed = rawPlan;
+  if (typeof rawPlan === "string") {
+    try {
+      parsed = JSON.parse(rawPlan);
+    } catch (err) {
+      throw new Error(`QA plan must be valid JSON: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     throw new Error("QA plan must be a JSON object.");
   }

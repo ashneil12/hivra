@@ -130,8 +130,13 @@ export function loadConfig(stateDir) {
   if (!fs.existsSync(configPath)) {
     return null;
   }
-  const raw = fs.readFileSync(configPath, "utf8");
-  const parsed = JSON.parse(raw);
+  let parsed;
+  try {
+    const raw = fs.readFileSync(configPath, "utf8");
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
   if (!parsed || typeof parsed !== "object") {
     return null;
   }

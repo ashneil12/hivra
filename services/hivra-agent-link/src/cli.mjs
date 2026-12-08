@@ -218,9 +218,15 @@ export async function runCli(
 
       if (flags["stdin-json"]) {
         const raw = fs.readFileSync(0, "utf8").trim();
-        const decoded = raw.startsWith("{")
-          ? JSON.parse(raw)
-          : JSON.parse(Buffer.from(raw, "base64").toString("utf8"));
+        let decoded;
+        try {
+          decoded = raw.startsWith("{")
+            ? JSON.parse(raw)
+            : JSON.parse(Buffer.from(raw, "base64").toString("utf8"));
+        } catch {
+          stderr.write("Error: invalid JSON or base64 payload on stdin for --stdin-json\n");
+          return 1;
+        }
         gatewayUrl = gatewayUrl || (typeof decoded?.gatewayUrl === "string" ? decoded.gatewayUrl : "");
         orgId = orgId || (typeof decoded?.orgId === "string" ? decoded.orgId : "");
         principalId = principalId || (typeof decoded?.principalId === "string" ? decoded.principalId : "");

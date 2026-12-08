@@ -5036,3 +5036,33 @@ test("Wave 9 bug hunt regressions: CLI core/MCP, CUA/QA, and host/network/sessio
     rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("Wave 20b: CLI JSON error guards, linear path/tag checks, and bounded companionBinaryCache", async () => {
+  const { validateQaPlan } = await import("../src/qa/plan.mjs");
+  const { unpackMoveBundle, rollbackLocalMove } = await import("../src/move-engine.mjs");
+  const { createCapabilityBroker } = await import("../src/capability-broker.mjs");
+  const { findCompanionBinary } = await import("../src/session-bridge.mjs");
+  const zlibMod = await import("node:zlib");
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), "hivra-cli-w20b-"));
+  try {
+    assert.throws(() => validateQaPlan("{not-valid-json"), /QA plan must be valid JSON/);
+    const badGz = zlibMod.gzipSync(Buffer.from("{not-json", "utf8")).toString("base64");
+    assert.throws(() => unpackMoveBundle(badGz), /Invalid move bundle JSON/);
+
+    const movesDir = path.join(tmpDir, ".hivra", "moves");
+    mkdirSync(movesDir, { recursive: true });
+    writeFileSync(path.join(movesDir, "move-corrupt-1.json"), "{broken", "utf8");
+    assert.throws(() => rollbackLocalMove("move-corrupt-1", { homeDir: tmpDir }), /corrupted/);
+
+    const broker = createCapabilityBroker({ allowedRoots: [tmpDir], denyEnvFiles: true });
+    const envCheck = broker.checkPath(path.join(tmpDir, ".env.local... "));
+    assert.equal(envCheck.allowed, false);
+
+    // Exercise > 128 distinct PATH keys to verify bounded cache never throws
+    for (let i = 0; i < 140; i += 1) {
+      assert.equal(findCompanionBinary("nonexistent-hivra-bin-w20b", { homeDir: tmpDir, env: { PATH: `/no-such-dir-${i}` } }), null);
+    }
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

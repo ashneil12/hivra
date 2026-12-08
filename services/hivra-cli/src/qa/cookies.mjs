@@ -322,7 +322,12 @@ export function loadScopedQaCookiesForUrl({
   if (!fs.existsSync(target)) {
     throw new Error(`QA cookie profile "${profile}" not found. Import scoped cookies first with 'hivra qa cookies import'.`);
   }
-  const parsed = JSON.parse(fs.readFileSync(target, "utf8"));
+  let parsed;
+  try {
+    parsed = JSON.parse(fs.readFileSync(target, "utf8"));
+  } catch (err) {
+    throw new Error(`QA cookie profile "${profile}" is corrupted: ${err instanceof Error ? err.message : String(err)}`);
+  }
   const allowDomains = Array.isArray(parsed?.allowDomains) ? parsed.allowDomains : [];
   const allCookies = Array.isArray(parsed?.cookies) ? parsed.cookies : [];
   if (!targetUrl) {

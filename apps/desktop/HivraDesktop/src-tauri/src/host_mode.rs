@@ -279,7 +279,7 @@ fn upsert_json_mcp_server(path: &std::path::Path) -> Result<(), String> {
     if !root.is_object() {
         root = serde_json::json!({});
     }
-    let obj = root.as_object_mut().unwrap();
+    let obj = root.as_object_mut().ok_or_else(|| "MCP config root is not a JSON object".to_string())?;
     let servers = obj
         .entry("mcpServers".to_string())
         .or_insert_with(|| serde_json::json!({}));
@@ -290,7 +290,7 @@ fn upsert_json_mcp_server(path: &std::path::Path) -> Result<(), String> {
         "command": "npx",
         "args": ["-y", "@hivra/cli", "mcp"]
     });
-    let map = servers.as_object_mut().unwrap();
+    let map = servers.as_object_mut().ok_or_else(|| "MCP servers entry is not a JSON object".to_string())?;
     if map.get("hivra") == Some(&desired) && path.exists() {
         return Ok(());
     }
@@ -862,7 +862,7 @@ fn probe_tool_capabilities() -> (bool, bool) {
 pub(crate) fn try_collect_capabilities_fast(lid_closed_awake: bool) -> Option<HostCapabilities> {
     let &(cpu_cores, memory_gb) = HARDWARE_SPECS.get()?;
     let cache = TOOL_CAPS_CACHE.get()?;
-    let (captured_at, docker_available, wsl_available) = (*cache.lock().unwrap())?;
+    let (captured_at, docker_available, wsl_available) = (*cache.lock().unwrap_or_else(|e| e.into_inner()))?;
     if captured_at.elapsed() >= TOOL_CAPS_TTL {
         return None;
     }
@@ -879,7 +879,7 @@ pub fn collect_capabilities_cached(lid_closed_awake: bool) -> HostCapabilities {
     let (cpu_cores, memory_gb) = cached_hardware_specs();
     let cache = TOOL_CAPS_CACHE.get_or_init(|| Mutex::new(None));
     let now = Instant::now();
-    if let Some((captured_at, docker_available, wsl_available)) = *cache.lock().unwrap() {
+    if let Some((captured_at, docker_available, wsl_available)) = *cache.lock().unwrap_or_else(|e| e.into_inner()) {
         if now.duration_since(captured_at) < TOOL_CAPS_TTL {
             return HostCapabilities {
                 cpu_cores,
@@ -891,7 +891,7 @@ pub fn collect_capabilities_cached(lid_closed_awake: bool) -> HostCapabilities {
         }
     }
     let (docker_available, wsl_available) = probe_tool_capabilities();
-    *cache.lock().unwrap() = Some((Instant::now(), docker_available, wsl_available));
+    *cache.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), docker_available, wsl_available));
     HostCapabilities {
         cpu_cores,
         memory_gb,
@@ -1105,14 +1105,14 @@ impl HostModeManager {
 
     pub fn update_settings(&self, next: HostSettings) -> HostModeStatus {
         self.lan_discoverable.store(next.lan_discoverable, Ordering::Release);
-        *self.settings.lock().unwrap() = next;
+        *self.settings.lock().unwrap_or_else(|e| e.into_inner()) = next;
         self.status()
     }
 
     pub fn status(&self) -> HostModeStatus {
-        let name = self.name.lock().unwrap().clone();
-        let settings = self.settings.lock().unwrap().clone();
-        let state = self.state.lock().unwrap();
+        let name = self.name.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let settings = self.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let paired_hub_url = state.paired_hub_url.clone();
         match state.active.as_ref() {
             Some(state) => HostModeStatus {
@@ -1150,10 +1150,10 @@ impl HostModeManager {
         if let Some(custom) = name_override {
             let trimmed = custom.trim();
             if !trimmed.is_empty() {
-                *self.name.lock().unwrap() = trimmed.to_string();
+                *self.name.lock().unwrap_or_else(|e| e.into_inner()) = trimmed.to_string();
             }
         }
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if state.active.is_some() {
             drop(state);
             return Ok(self.status());
@@ -1208,7 +1208,7 @@ impl HostModeManager {
         let thread_stop = Arc::clone(&stop_flag);
         let thread_lan_discoverable = Arc::clone(&self.lan_discoverable);
         let node_id = self.node_id.clone();
-        let name = self.name.lock().unwrap().clone();
+        let name = self.name.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let pairing_hint = mask_pairing_code(&pairing_code);
         let platform = current_platform().to_string();
         let arch = std::env::consts::ARCH.to_string();
@@ -1301,7 +1301,7 @@ impl HostModeManager {
 
     pub fn disable(&self) -> HostModeStatus {
         let (control, active_to_drop) = {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
             state.session_gen = state.session_gen.wrapping_add(1);
             state.paired_hub_url = None;
             state.heartbeat_token = None;
@@ -1324,7 +1324,7 @@ impl HostModeManager {
 
     fn disable_if_generation(&self, expected_gen: u64) {
         let (control, active_to_drop) = {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let matches = state.active.as_ref().is_some_and(|a| a.session_gen == expected_gen);
             if !matches {
                 return;
@@ -1354,7 +1354,7 @@ impl HostModeManager {
         hub_url: String,
         heartbeat_token: String,
     ) -> Option<Arc<PollControl>> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let matches = state.active.as_ref().is_some_and(|a| a.session_gen == expected_gen);
         if !matches {
             return None;
@@ -1373,22 +1373,22 @@ impl HostModeManager {
         req: HostEnableDeepLink,
         http: reqwest::Client,
     ) -> Result<HostModeStatus, String> {
-        let was_already_active = self.state.lock().unwrap().active.is_some();
+        let was_already_active = self.state.lock().unwrap_or_else(|e| e.into_inner()).active.is_some();
         self.lan_discoverable.store(req.settings.lan_discoverable, Ordering::Release);
-        *self.settings.lock().unwrap() = req.settings.clone();
+        *self.settings.lock().unwrap_or_else(|e| e.into_inner()) = req.settings.clone();
         let manager_for_enable = Arc::clone(self);
         let enable_name = req.name.clone();
         let lid_closed = req.settings.lid_closed_awake;
         let _ = tokio::task::spawn_blocking(move || manager_for_enable.enable(enable_name, lid_closed))
             .await
             .map_err(|e| format!("Host Mode enable worker failed: {e}"))??;
-        let claimed_gen = match self.state.lock().unwrap().active.as_ref() {
+        let claimed_gen = match self.state.lock().unwrap_or_else(|e| e.into_inner()).active.as_ref() {
             Some(active) => active.session_gen,
             None => return Err("Host Mode was disabled before claim started".to_string()),
         };
 
         let node_id = self.node_id.clone();
-        let name = self.name.lock().unwrap().clone();
+        let name = self.name.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let capabilities = match try_collect_capabilities_fast(lid_closed) {
             Some(c) => c,
             None => tokio::task::spawn_blocking(move || collect_capabilities_cached(lid_closed))
@@ -1647,7 +1647,7 @@ async fn run_remote_control_poll_loop(
     let mut cached_poll: Option<(HostCapabilities, String)> = None;
 
     while !control.is_stopped() {
-        let lid_closed = shared_settings.lock().unwrap().lid_closed_awake;
+        let lid_closed = shared_settings.lock().unwrap_or_else(|e| e.into_inner()).lid_closed_awake;
         let caps = match try_collect_capabilities_fast(lid_closed) {
             Some(c) => c,
             None => match tokio::task::spawn_blocking(move || collect_capabilities_cached(lid_closed)).await {
@@ -1697,7 +1697,7 @@ async fn run_remote_control_poll_loop(
                     if let Some(cmd_obj) = maybe_cmd {
                         let timeout_secs = cmd_obj.timeout_seconds.unwrap_or(60).clamp(5, 300);
                         if !cmd_obj.id.is_empty() {
-                            let local = shared_settings.lock().unwrap().clone();
+                            let local = shared_settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
                             let s_clone = match remote_settings {
                                 Some(parsed) => clamp_remote_settings(&local, parsed),
                                 None => local,
@@ -1823,7 +1823,7 @@ pub(crate) fn run_shell_with_timeout(command: &str, timeout: Duration) -> Comman
             let data = read_capped(out, MAX_COMMAND_OUTPUT_BYTES);
             let _ = out_tx.send(data);
             let (lock, cvar) = &*eof;
-            *lock.lock().unwrap() += 1;
+            *lock.lock().unwrap_or_else(|e| e.into_inner()) += 1;
             cvar.notify_one();
         });
     }
@@ -1835,7 +1835,7 @@ pub(crate) fn run_shell_with_timeout(command: &str, timeout: Duration) -> Comman
             let data = read_capped(err, MAX_COMMAND_OUTPUT_BYTES);
             let _ = err_tx.send(data);
             let (lock, cvar) = &*eof;
-            *lock.lock().unwrap() += 1;
+            *lock.lock().unwrap_or_else(|e| e.into_inner()) += 1;
             cvar.notify_one();
         });
     }
@@ -1867,7 +1867,7 @@ pub(crate) fn run_shell_with_timeout(command: &str, timeout: Duration) -> Comman
                 }
                 let sleep_for = wait_step.min(deadline - now);
                 let (lock, cvar) = &*eof_signal;
-                let guard = lock.lock().unwrap();
+                let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
                 if *guard < expected_pipes {
                     let _ = cvar.wait_timeout_while(guard, sleep_for, |done| *done < expected_pipes);
                 } else {
@@ -2057,7 +2057,7 @@ static WINDOWS_SCREEN_WORKER: OnceLock<Mutex<Option<WindowsScreenWorker>>> = Onc
 fn shutdown_windows_screen_worker() {
     #[cfg(target_os = "windows")]
     if let Some(lock) = WINDOWS_SCREEN_WORKER.get() {
-        *lock.lock().unwrap() = None;
+        *lock.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 }
 
@@ -2204,7 +2204,7 @@ fn capture_screen_jpeg_payload() -> CommandResult {
     {
         const WORKER_IDLE_TTL: Duration = Duration::from_secs(120);
         let lock = WINDOWS_SCREEN_WORKER.get_or_init(|| Mutex::new(None));
-        let mut slot = lock.lock().unwrap();
+        let mut slot = lock.lock().unwrap_or_else(|e| e.into_inner());
         if slot.as_ref().is_some_and(|w| w.last_used.elapsed() >= WORKER_IDLE_TTL) {
             *slot = None;
         }
@@ -2266,12 +2266,12 @@ fn capture_screen_jpeg_payload() -> CommandResult {
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
         let cache = LINUX_CAPTURE_TOOL.get_or_init(|| Mutex::new(None));
-        let cached = *cache.lock().unwrap();
+        let cached = *cache.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(tool) = cached {
             if let Some(data) = try_capture_with_linux_tool(tool) {
                 return screenshot_completed(&data);
             }
-            *cache.lock().unwrap() = None;
+            *cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
         }
         let is_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
         for &tool in linux_capture_tool_order(is_wayland) {
@@ -2279,7 +2279,7 @@ fn capture_screen_jpeg_payload() -> CommandResult {
                 continue;
             }
             if let Some(data) = try_capture_with_linux_tool(tool) {
-                *cache.lock().unwrap() = Some(tool);
+                *cache.lock().unwrap_or_else(|e| e.into_inner()) = Some(tool);
                 return screenshot_completed(&data);
             }
         }
@@ -4164,6 +4164,13 @@ mod tests {
             let alive = unsafe { kill(grandchild_pid, 0) } == 0;
             assert!(!alive, "grandchild pid {grandchild_pid} should be terminated with its process group");
         }
+    }
+
+    #[test]
+    fn wave20b_production_code_has_no_panicking_mutex_lock_unwraps() {
+        let src = include_str!("host_mode.rs");
+        let prod = src.split("\n#[cfg(test)]\n").next().unwrap_or(src);
+        assert!(!prod.contains(".lock().unwrap()"), "production host_mode.rs must recover poisoned mutexes");
     }
 
 }

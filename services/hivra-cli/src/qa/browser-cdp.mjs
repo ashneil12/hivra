@@ -145,9 +145,12 @@ function safeArtifactPath(artifactDir, scenarioId, explicitOutPath) {
   }
   if (!artifactDir) return null;
   const baseDir = path.resolve(artifactDir);
-  const slug = String(scenarioId || "browser")
-    .replace(/[^a-z0-9._-]+/gi, "-")
-    .replace(/^[-.]+|[-.]+$/g, "") || "browser";
+  const rawSlug = String(scenarioId || "browser").replace(/[^a-z0-9._-]+/gi, "-");
+  let slugStart = 0;
+  let slugEnd = rawSlug.length;
+  while (slugStart < slugEnd && (rawSlug.charCodeAt(slugStart) === 45 || rawSlug.charCodeAt(slugStart) === 46)) slugStart += 1;
+  while (slugEnd > slugStart && (rawSlug.charCodeAt(slugEnd - 1) === 45 || rawSlug.charCodeAt(slugEnd - 1) === 46)) slugEnd -= 1;
+  const slug = rawSlug.slice(slugStart, slugEnd) || "browser";
   const resolved = path.resolve(baseDir, `${slug}.png`);
   if (!resolved.startsWith(baseDir + path.sep) && resolved !== baseDir) {
     throw new Error(`Invalid scenario artifact path for "${scenarioId}".`);

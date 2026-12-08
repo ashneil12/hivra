@@ -488,7 +488,16 @@ async function runDesktopCuaScenario({ scenario, target, cuaBackend, env = proce
 
 function applyEnvironmentOverrides(rawPlanInput, envOverride) {
   if (!envOverride || typeof envOverride !== "object") return rawPlanInput;
-  const parsed = typeof rawPlanInput === "string" ? JSON.parse(rawPlanInput) : structuredClone(rawPlanInput);
+  let parsed;
+  if (typeof rawPlanInput === "string") {
+    try {
+      parsed = JSON.parse(rawPlanInput);
+    } catch (err) {
+      throw new Error(`Invalid QA plan JSON: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  } else {
+    parsed = structuredClone(rawPlanInput);
+  }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return parsed;
   const currentEnv = parsed.environment && typeof parsed.environment === "object" ? parsed.environment : {};
   const nextEnv = { ...currentEnv };
