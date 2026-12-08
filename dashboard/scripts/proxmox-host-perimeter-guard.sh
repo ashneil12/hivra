@@ -275,7 +275,9 @@ HOST_SERVICE_PORTS = (22, 80, 443, 8006)
 
 def opens_host_service_port(dport_expr):
     # True when a dport expression (single port, set, or range) covers any
-    # host service port. Unparseable expressions count as covering one.
+    # host service port. Negated, relational, or unparseable expressions count as covering one.
+    if any(op in dport_expr for op in ("!=", "<", ">")):
+        return True
     for token in re.findall(r"[0-9]+(?:-[0-9]+)?|[A-Za-z_]+", dport_expr):
         if token.isalpha() or "_" in token:
             if token in ("accept", "jump", "goto", "comment", "counter"):
@@ -654,7 +656,7 @@ while queue:
                 pending = []
             else:
                 pending += addresses(line)
-        depth += raw.count("{") - raw.count("}")
+        depth += line.count("{") - line.count("}")
     if blocks == 0 and first_line and not first_line.startswith(("{", "(", "import")):
         hosts.update(addresses(first_line))
 
@@ -775,8 +777,10 @@ if [ "$MODE" = "apply" ]; then
 
   # Note which out-of-band guest-security tables are live now, so the flush
   # that the reload performs can be undone immediately below.
+  EGRESS_ALLOW_UNIT="${EGRESS_ALLOW_UNIT:-hivra-vm-egress.service}"
   ANTISPOOF_BEFORE="no"; nft_table_present bridge hermes_vm_antispoof && ANTISPOOF_BEFORE="yes"
   INGRESS_PIN_BEFORE="no"; nft_table_present bridge hivra_ingress_pin && INGRESS_PIN_BEFORE="yes"
+  EGRESS_ALLOW_BEFORE="no"; nft_table_present inet hivra_vm_egress && EGRESS_ALLOW_BEFORE="yes"
 
   log "applying perimeter nftables guard"
   NFT_BACKUP="$NFT_CONF.bak-hermes-perimeter-$STAMP"
@@ -785,15 +789,18 @@ if [ "$MODE" = "apply" ]; then
   if ! nft -f "$NFT_CONF" || ! nft_runtime_is_hardened; then
     cp -p "$NFT_BACKUP" "$NFT_CONF"
     nft -f "$NFT_CONF" || log "WARNING: restoring the previous ruleset also failed; check nftables now"
+    restore_flushed_table bridge hermes_vm_antispoof "$ANTISPOOF_UNIT" "$ANTISPOOF_BEFORE" || true
+    restore_flushed_table bridge hivra_ingress_pin "$INGRESS_PIN_UNIT" "$INGRESS_PIN_BEFORE" || true
+    restore_flushed_table inet hivra_vm_egress "$EGRESS_ALLOW_UNIT" "$EGRESS_ALLOW_BEFORE" || true
     fatal "applied ruleset failed or lacked required rules; restored $NFT_CONF from $NFT_BACKUP"
   fi
 
-  # `nft -f` ran `flush ruleset`, which drops the antispoof and ingress-pin
-  # tables that live outside /etc/nftables.conf. Their own units would rebuild
-  # them within a minute (antispoof) or only at next boot (ingress pins), so
-  # rebuild them now and confirm they are back before reporting success.
+  # `nft -f` ran `flush ruleset`, which drops the antispoof, ingress-pin, and
+  # vm-egress tables that live outside /etc/nftables.conf. Rebuild all three now
+  # and confirm they are back before reporting success.
   restore_flushed_table bridge hermes_vm_antispoof "$ANTISPOOF_UNIT" "$ANTISPOOF_BEFORE"
   restore_flushed_table bridge hivra_ingress_pin "$INGRESS_PIN_UNIT" "$INGRESS_PIN_BEFORE"
+  restore_flushed_table inet hivra_vm_egress "$EGRESS_ALLOW_UNIT" "$EGRESS_ALLOW_BEFORE"
 else
   require_command sshd
   require_command nft

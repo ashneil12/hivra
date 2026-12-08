@@ -40,13 +40,17 @@ if [ -z "$target_json" ] || [ "$target_json" = "null" ]; then
   exit 75
 fi
 printf '%s\n' "$target_json" >"$tmp/target.json"
-target="$(node -e 'const j=require(process.argv[1]);process.stdout.write(j.profileId)' "$tmp/target.json")"
+target="$(node -e 'const j=require(process.argv[1]);process.stdout.write(String(j.profileId??""))' "$tmp/target.json")"
+if ! [[ "$target" =~ ^[a-z0-9][a-z0-9._-]{0,80}$ ]]; then
+  echo "[fixer] invalid profileId: $target" >&2
+  exit 2
+fi
 stamp="$(date -u +%Y%m%d%H%M%S)"
 run_id="$(openssl rand -hex 4)"
 branch="catalog-fix/$target-$stamp"
-evidence_file="$(node -e 'const j=require(process.argv[1]);process.stdout.write(j.evidenceFile??"")' "$tmp/target.json")"
+evidence_file="$(node -e 'const j=require(process.argv[1]);process.stdout.write(String(j.evidenceFile??""))' "$tmp/target.json")"
 raw_evidence=""
-if [ -n "$evidence_file" ]; then
+if [ -n "$evidence_file" ] && [[ "$evidence_file" =~ ^[A-Za-z0-9._-]{1,160}$ ]]; then
   raw_evidence="$(find "$STATE" -type f -name "$evidence_file" 2>/dev/null | head -1 || true)"
 fi
 runner_log=""
@@ -70,7 +74,13 @@ NODE
 
 echo "[fixer] target=$target branch=$branch evidence=$evidence model=$MODEL"
 target_arg="$(cat "$tmp/target.json")"
-node "$SCRIPT_DIR/catalog-remediation.mjs" --append --remediation-ledger "$remediation_ledger" --target-json "$target_arg" --status started --branch "$branch" --run-id "$run_id" >/dev/null
+
+repo_root="$(cd "$SCRIPT_DIR/../../.." && pwd)"
+skill_file="${FIXER_SKILL_FILE:-$repo_root/.devin/skills/catalog-certification-fixer/SKILL.md}"
+if [ ! -f "$skill_file" ]; then
+  echo "[fixer] missing fixer skill at $skill_file" >&2
+  exit 2
+fi
 
 git -C "$REPO" fetch -q origin canary
 if [ -e "$WORKTREE/.git" ]; then
@@ -83,12 +93,7 @@ else
 fi
 [ -e "$WORKTREE/dashboard/node_modules" ] || ln -s "$REPO/dashboard/node_modules" "$WORKTREE/dashboard/node_modules"
 
-repo_root="$(cd "$SCRIPT_DIR/../../.." && pwd)"
-skill_file="${FIXER_SKILL_FILE:-$repo_root/.devin/skills/catalog-certification-fixer/SKILL.md}"
-if [ ! -f "$skill_file" ]; then
-  echo "[fixer] missing fixer skill at $skill_file" >&2
-  exit 2
-fi
+node "$SCRIPT_DIR/catalog-remediation.mjs" --append --remediation-ledger "$remediation_ledger" --target-json "$target_arg" --status started --branch "$branch" --run-id "$run_id" >/dev/null
 log="$STATE/remediation/$target-$stamp-agent.log"
 prompt="Read and follow $skill_file exactly. You are in prepared worktree $WORKTREE on branch $branch. TARGET=$target BRANCH=$branch EVIDENCE=$evidence RUN_LOG=$runner_log. Repair exactly this one live catalog certification failure. You are unattended; do not ask questions."
 set +e

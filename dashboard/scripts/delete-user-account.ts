@@ -332,24 +332,34 @@ async function collectStoragePaths(
   // a truncated list would leave uploads behind while the run reports completed.
   const MIGRATION_LIST_PAGE_SIZE = 1000;
   const migrationEntries: { name: string }[] = [];
-  for (let offset = 0; ; offset += MIGRATION_LIST_PAGE_SIZE) {
-    const page = await supabase.storage
-      .from("hermes-attachments")
-      .list(migrationPrefix, {
-        limit: MIGRATION_LIST_PAGE_SIZE,
-        offset,
-        sortBy: { column: "name", order: "asc" },
-      });
-    if (page.error) {
-      throw new Error(`Failed to list migration uploads: ${page.error.message}`);
+  const listPrefixRecursive = async (prefix: string): Promise<string[]> => {
+    const collected: string[] = [];
+    for (let offset = 0; ; offset += MIGRATION_LIST_PAGE_SIZE) {
+      const page = await supabase.storage
+        .from("hermes-attachments")
+        .list(prefix, {
+          limit: MIGRATION_LIST_PAGE_SIZE,
+          offset,
+          sortBy: { column: "name", order: "asc" },
+        });
+      if (page.error) {
+        throw new Error(`Failed to list migration uploads: ${page.error.message}`);
+      }
+      const entries = page.data || [];
+      for (const entry of entries) {
+        if (!entry.name) continue;
+        const fullPath = `${prefix}/${entry.name}`;
+        if (entry.id === null || entry.id === undefined) {
+          collected.push(...(await listPrefixRecursive(fullPath)));
+        } else {
+          collected.push(fullPath);
+        }
+      }
+      if (entries.length < MIGRATION_LIST_PAGE_SIZE) break;
     }
-    const entries = page.data || [];
-    migrationEntries.push(...entries);
-    if (entries.length < MIGRATION_LIST_PAGE_SIZE) break;
-  }
-  const migrationPaths = migrationEntries
-    .filter((entry) => entry.name)
-    .map((entry) => `${migrationPrefix}/${entry.name}`);
+    return collected;
+  };
+  const migrationPaths = await listPrefixRecursive(migrationPrefix);
   if (migrationPaths.length) out.push({ bucket: "hermes-attachments", paths: migrationPaths });
 
   const { data: profiles, error: profileError } = await supabase
@@ -376,8 +386,12 @@ async function removeStoragePaths(
 ): Promise<void> {
   for (const batch of batches) {
     if (batch.paths.length === 0) continue;
-    const { error } = await supabase.storage.from(batch.bucket).remove(batch.paths);
-    if (error) throw new Error(`Failed to remove ${batch.bucket} objects: ${error.message}`);
+    const REMOVE_CHUNK_SIZE = 100;
+    for (let i = 0; i < batch.paths.length; i += REMOVE_CHUNK_SIZE) {
+      const chunk = batch.paths.slice(i, i + REMOVE_CHUNK_SIZE);
+      const { error } = await supabase.storage.from(batch.bucket).remove(chunk);
+      if (error) throw new Error(`Failed to remove ${batch.bucket} objects: ${error.message}`);
+    }
     console.log(`[delete-user] removed ${batch.paths.length} object(s) from ${batch.bucket}`);
   }
 }
@@ -516,22 +530,31 @@ async function deleteOwnedHostsWhenUnshared(
 async function deleteStripeCustomers(stripe: Stripe | null, customerIds: string[]): Promise<void> {
   if (!stripe) {
     if (customerIds.length > 0) {
-      console.warn("[delete-user] Stripe customer ids exist but STRIPE_SECRET_KEY is missing; Stripe deletion skipped");
+      throw new Error(
+        `Refusing to skip Stripe cleanup for ${customerIds.length} customer(s): STRIPE_SECRET_KEY is not set.`,
+      );
     }
     return;
   }
 
+  const NON_CANCELABLE_SUB_STATUSES = new Set(["canceled", "incomplete_expired"]);
   for (const customerId of customerIds) {
-    const subscriptions = await stripe.subscriptions.list({
-      customer: customerId,
-      status: "all",
-      limit: 100,
-    });
-    for (const subscription of subscriptions.data) {
-      if (subscription.status !== "canceled") {
-        await stripe.subscriptions.cancel(subscription.id);
-        console.log(`[delete-user] canceled Stripe subscription ${subscription.id}`);
+    let startingAfter: string | undefined;
+    for (;;) {
+      const subscriptions = await stripe.subscriptions.list({
+        customer: customerId,
+        status: "all",
+        limit: 100,
+        ...(startingAfter ? { starting_after: startingAfter } : {}),
+      });
+      for (const subscription of subscriptions.data) {
+        if (!NON_CANCELABLE_SUB_STATUSES.has(subscription.status)) {
+          await stripe.subscriptions.cancel(subscription.id);
+          console.log(`[delete-user] canceled Stripe subscription ${subscription.id}`);
+        }
       }
+      if (!subscriptions.has_more || subscriptions.data.length === 0) break;
+      startingAfter = subscriptions.data[subscriptions.data.length - 1].id;
     }
 
     try {

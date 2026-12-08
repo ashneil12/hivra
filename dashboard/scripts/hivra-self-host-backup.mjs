@@ -215,7 +215,8 @@ async function readHeader(file) {
     ) {
       fail("The encrypted backup header uses an unsupported format.");
     }
-    return { header, dataOffset: prefix.length + headerLength };
+    const rawHeader = Buffer.concat([prefix, headerBytes]);
+  return { header, rawHeader, dataOffset: prefix.length + headerLength };
   } finally {
     await handle.close();
   }
@@ -234,6 +235,7 @@ export async function encryptBackupArchive({ archive, output, passphrase }) {
     salt: salt.toString("hex"),
     iv: iv.toString("hex"),
   });
+  cipher.setAAD(header);
   const target = createWriteStream(output, { flags: "wx", mode: 0o600 });
   try {
     target.write(header);
@@ -244,13 +246,15 @@ export async function encryptBackupArchive({ archive, output, passphrase }) {
     return { format: BACKUP_FORMAT, bytes: statSync(output).size };
   } catch (error) {
     target.destroy();
-    await rm(output, { force: true });
+    if (error?.code !== "EEXIST") {
+      await rm(output, { force: true });
+    }
     throw error;
   }
 }
 
 export async function decryptBackupArchive({ input, output, passphrase }) {
-  const { header, dataOffset } = await readHeader(input);
+  const { header, rawHeader, dataOffset } = await readHeader(input);
   const totalBytes = statSync(input).size;
   if (totalBytes <= dataOffset + TAG_BYTES) fail("The encrypted backup payload is truncated.");
   const handle = await open(input, "r");
@@ -265,6 +269,7 @@ export async function decryptBackupArchive({ input, output, passphrase }) {
   const key = deriveKey(passphrase, Buffer.from(header.salt, "hex"));
   const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(header.iv, "hex"));
   key.fill(0);
+  decipher.setAAD(rawHeader);
   decipher.setAuthTag(tag);
   try {
     await pipeline(
@@ -274,7 +279,8 @@ export async function decryptBackupArchive({ input, output, passphrase }) {
     );
     await chmod(output, 0o600);
     return { format: BACKUP_FORMAT, bytes: statSync(output).size };
-  } catch {
+  } catch (error) {
+    if (error?.code === "EEXIST") throw error;
     await rm(output, { force: true });
     fail("Backup authentication failed. The passphrase is wrong or the file was modified.");
   }

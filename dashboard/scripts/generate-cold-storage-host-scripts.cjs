@@ -30,7 +30,7 @@ function b64(rel) {
 }
 
 // Long base64 on one line is unreadable in diffs and review; chunk it.
-function chunk(s, n = 100) {
+function chunk(s, n = 128) {
   const out = [];
   for (let i = 0; i < s.length; i += n) out.push(s.slice(i, i + n));
   return out.map((l) => '  "' + l + '"').join(" +\n");

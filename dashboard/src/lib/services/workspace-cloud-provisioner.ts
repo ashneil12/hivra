@@ -6,7 +6,11 @@ import {
   runProxmoxHostScript,
   resolveProxmoxTargetConfiguration,
 } from "@/lib/services/proxmox-instance-service";
-import { createDnsRecord, type CloudflareDnsConfig } from "@/lib/services/cloudflare-dns";
+import {
+  createDnsRecord,
+  deleteDnsRecordById,
+  type CloudflareDnsConfig,
+} from "@/lib/services/cloudflare-dns";
 import { log } from "@/lib/logger";
 import { shellQuote } from "@/lib/hivra/proxmox-target";
 import {
@@ -63,7 +67,7 @@ function cloudflareConfig(): CloudflareDnsConfig | null {
 }
 
 /** Next free VMID in the lane range + its derived private IP. */
-async function allocateVmid(): Promise<{ vmid: number; ip: string }> {
+async function allocateVmid(excluded?: ReadonlySet<number>): Promise<{ vmid: number; ip: string }> {
   if (!supabaseAdmin) throw new Error("Database not configured");
   const { data } = await supabaseAdmin
     .from("hermes_instances")
@@ -77,7 +81,7 @@ async function allocateVmid(): Promise<{ vmid: number; ip: string }> {
       .filter((v): v is number => typeof v === "number")
   );
   for (let vmid = VMID_MIN; vmid <= VMID_MAX; vmid += 1) {
-    if (!used.has(vmid)) {
+    if (!used.has(vmid) && !excluded?.has(vmid)) {
       return { vmid, ip: `${LANE_SUBNET_PREFIX}.${50 + (vmid - VMID_MIN)}` };
     }
   }
@@ -300,6 +304,7 @@ export interface WorkspaceCloudInstanceResult {
 export async function provisionWorkspaceCloudAgent(params: {
   userId: string;
   name: string;
+  instanceLimit?: number;
 }): Promise<
   | { ok: true; instance: WorkspaceCloudInstanceResult }
   | { ok: false; status: number; error: string }
@@ -311,59 +316,134 @@ export async function provisionWorkspaceCloudAgent(params: {
   const cf = cloudflareConfig();
   if (!cf) return { ok: false, status: 503, error: "Cloudflare DNS is not configured" };
 
-  const { vmid, ip } = await allocateVmid();
   const subdomain = `wsc-${crypto.randomBytes(8).toString("hex")}`;
   const fqdn = `${subdomain}.${LANE_DOMAIN}`;
   const gatewayUrl = `https://${fqdn}`;
   const apiKey = crypto.randomBytes(32).toString("hex");
 
-  // 1. Persist a provisioning row up-front (so a crash leaves a traceable row).
-  const { data: row, error: insertError } = await supabaseAdmin
-    .from("hermes_instances")
-    .insert({
-      user_id: params.userId,
-      name: params.name,
-      subdomain,
-      status: "provisioning",
-      lifecycle_state: "provisioning",
-      provider: "openrouter",
-      product_surface: "workspace_cloud",
-      backend: "gateway",
-      infrastructure_provider: "proxmox",
-      proxmox_node: LANE_HOST_SLUG,
-      proxmox_vmid: vmid,
-      ipv4_address: ip,
-      gateway_url: gatewayUrl,
-      api_server_key_encrypted: encryptApiKey(apiKey),
-      api_key_preview: formatKeyPreview(apiKey),
-    })
-    .select("id")
-    .single<{ id: string }>();
-  if (insertError || !row) {
+  // 1. Allocate a VMID and persist a provisioning row up-front, retrying on unique VMID collisions (23505).
+  const attemptedVmids = new Set<number>();
+  let vmid = 0;
+  let ip = "";
+  let row: { id: string } | null = null;
+  const MAX_VMID_RETRIES = 5;
+  for (let attempt = 0; attempt < MAX_VMID_RETRIES; attempt += 1) {
+    let allocated: { vmid: number; ip: string };
+    try {
+      allocated = await allocateVmid(attemptedVmids);
+    } catch {
+      return { ok: false, status: 503, error: "No free Workspace Cloud capacity available" };
+    }
+    vmid = allocated.vmid;
+    ip = allocated.ip;
+    attemptedVmids.add(vmid);
+
+    const { data: inserted, error: insertError } = await supabaseAdmin
+      .from("hermes_instances")
+      .insert({
+        user_id: params.userId,
+        name: params.name,
+        subdomain,
+        status: "provisioning",
+        lifecycle_state: "provisioning",
+        provider: "openrouter",
+        product_surface: "workspace_cloud",
+        backend: "gateway",
+        infrastructure_provider: "proxmox",
+        proxmox_node: LANE_HOST_SLUG,
+        proxmox_vmid: vmid,
+        ipv4_address: ip,
+        gateway_url: gatewayUrl,
+        api_server_key_encrypted: encryptApiKey(apiKey),
+        api_key_preview: formatKeyPreview(apiKey),
+      })
+      .select("id")
+      .single<{ id: string }>();
+
+    if (!insertError && inserted) {
+      row = inserted;
+      break;
+    }
+    if (insertError?.code === "23505" && attempt + 1 < MAX_VMID_RETRIES) {
+      continue;
+    }
     return { ok: false, status: 500, error: "Failed to create instance record" };
   }
+  if (!row) {
+    return { ok: false, status: 500, error: "Failed to create instance record" };
+  }
+
+  // Post-insert quota verification closes the TOCTOU race between pre-check and insert
+  // before any external DNS or Proxmox VM resources are created.
+  if (typeof params.instanceLimit === "number" && Number.isFinite(params.instanceLimit)) {
+    const { count: postInsertCount, error: postCountError } = await supabaseAdmin
+      .from("hermes_instances")
+      .select("id", { count: "exact", head: true })
+      .eq("user_id", params.userId)
+      .eq("product_surface", "workspace_cloud")
+      .neq("status", "deleted");
+    if (postCountError || postInsertCount === null || postInsertCount > params.instanceLimit) {
+      await supabaseAdmin.from("hermes_instances").delete().eq("id", row.id);
+      if (postCountError || postInsertCount === null) {
+        return { ok: false, status: 500, error: "Failed to verify Workspace Cloud agent limit." };
+      }
+      return {
+        ok: false,
+        status: 403,
+        error: `Workspace Cloud agent limit reached (${params.instanceLimit}).`,
+      };
+    }
+  }
+
+  let dnsRecordId: string | null = null;
+  let vmStarted = false;
 
   const rollback = async (reason: string) => {
     log.warn("workspace_cloud provision failed; rolling back", {
       source: "workspace-cloud-provisioner",
       failureType: "workspace_cloud_provision_rollback",
-      instanceId: row.id,
+      instanceId: row!.id,
       vmid,
       reason,
     });
-    await runProxmoxHostScript(buildTeardownScript(vmid, subdomain), env).catch(() => undefined);
-    await supabaseAdmin!.from("hermes_instances").delete().eq("id", row.id);
+    if (dnsRecordId) {
+      await deleteDnsRecordById(cf, dnsRecordId).catch(() => undefined);
+    }
+    let teardownOk = !vmStarted;
+    if (vmStarted) {
+      const teardownRes = await runProxmoxHostScript(buildTeardownScript(vmid, subdomain), env).catch(
+        () => null,
+      );
+      teardownOk = Boolean(teardownRes?.ok);
+    }
+    if (teardownOk) {
+      await supabaseAdmin!.from("hermes_instances").delete().eq("id", row!.id);
+    } else {
+      // Keep the row claimed in status="error" so allocateVmid() never re-issues an occupied VMID.
+      log.error("workspace_cloud rollback teardown failed; preserving row to prevent VMID reuse", new Error("rollback_teardown_failed"), {
+        source: "workspace-cloud-provisioner",
+        failureType: "workspace_cloud_rollback_teardown_failed",
+        instanceId: row!.id,
+        vmid,
+      });
+      await supabaseAdmin!
+        .from("hermes_instances")
+        .update({ status: "error", lifecycle_state: "error", updated_at: new Date().toISOString() })
+        .eq("id", row!.id);
+    }
   };
 
   // 2. DNS A record → wrk1 public IP.
   try {
-    await createDnsRecord(cf, { fqdn, ip: publicIp, comment: "workspace-cloud agent" });
+    const dns = await createDnsRecord(cf, { fqdn, ip: publicIp, comment: "workspace-cloud agent" });
+    dnsRecordId = dns?.id ?? null;
   } catch (err) {
     await rollback(`dns: ${err instanceof Error ? err.message : String(err)}`);
     return { ok: false, status: 502, error: "Failed to create DNS record" };
   }
 
   // 3. Clone + boot + key + caddy + health, on wrk1.
+  vmStarted = true;
   const res = await runProxmoxHostScript(
     buildProvisionScript({ templateVmid: templateVmid(), vmid, ip, subdomain, fqdn, apiKey }),
     env,

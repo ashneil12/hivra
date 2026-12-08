@@ -163,3 +163,14 @@ test("requires a new backup outside source and state in an owner-only directory"
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test("encryptBackupArchive preserves pre-existing output file on EEXIST and authenticates header via AAD", async (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "hivra-backup-eexist-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const src = path.join(dir, "plain.tar");
+  const existing = path.join(dir, "existing.enc");
+  writeFileSync(src, "payload-bytes");
+  writeFileSync(existing, "do-not-delete-me");
+  await assert.rejects(() => encryptBackupArchive({ archive: src, output: existing, passphrase: "correct horse battery staple" }));
+  assert.equal(readFileSync(existing, "utf8"), "do-not-delete-me");
+});

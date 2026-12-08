@@ -294,16 +294,21 @@ verify_firewall_rules() {
   local rules="$1" token line cidr normalized approved matches count payload destination source
   shift
   while IFS= read -r line; do
-    [[ "$line" == *"ALLOW IN"* ]] || continue
+    [[ "$line" == *"ALLOW IN"* || "$line" == *"LIMIT IN"* ]] || continue
     payload="$line"
     if [[ "$payload" =~ ^\[[^]]+\][[:space:]]*(.*)$ ]]; then
       payload="${BASH_REMATCH[1]}"
     fi
-    destination="${payload%%ALLOW IN*}"
+    if [[ "$payload" == *"ALLOW IN"* ]]; then
+      destination="${payload%%ALLOW IN*}"
+      source="${payload#*ALLOW IN}"
+    else
+      destination="${payload%%LIMIT IN*}"
+      source="${payload#*LIMIT IN}"
+    fi
     destination="${destination#"${destination%%[![:space:]]*}"}"
     destination="${destination%"${destination##*[![:space:]]}"}"
     sunshine_destination_overlaps "$destination" || continue
-    source="${payload#*ALLOW IN}"
     source="${source#"${source%%[![:space:]]*}"}"
     source="${source%%[[:space:]]*}"
     firewall_source_approved "$source" || {
@@ -312,7 +317,7 @@ verify_firewall_rules() {
     }
   done <<<"$rules"
   for token in "$@"; do
-    matches="$(printf '%s\n' "$rules" | awk -v token="$token" 'index($0, token) && index($0, "ALLOW IN")')"
+    matches="$(printf '%s\n' "$rules" | awk -v token="$token" '($0 ~ ("(^|[[:space:]])" token "([[:space:]]|$)")) && (index($0, "ALLOW IN") || index($0, "LIMIT IN"))')"
     if [[ -n "$matches" ]]; then
       while IFS= read -r line; do
         [[ -n "$line" ]] || continue
@@ -366,12 +371,16 @@ for _ in {1..15}; do
 done
 [[ -n "$encoder" ]] || { echo "Sunshine started without an observed H.264 encoder" >&2; exit 7; }
 
-http_status="$(curl -kfsS -o /dev/null -w '%{http_code}' https://127.0.0.1:47990/)"
+http_status="$(curl -kfsS --max-time 5 -o /dev/null -w '%{http_code}' https://127.0.0.1:47990/)"
 [[ "$http_status" == "200" || "$http_status" == "307" ]] || {
   echo "Sunshine administration endpoint is not ready: HTTP $http_status" >&2
   exit 7
 }
 
 preparation_complete=1
-printf 'HIVRA_OMARCHY_SUNSHINE_READY {"omarchy":"%s","sunshine":"%s","unit":"%s","encoder":"%s","firewallCidrs":%s}\n' \
-  "$omarchy_version" "$sunshine_version" "$SUNSHINE_UNIT" "$encoder" "${#allowed_cidrs[@]}"
+if command -v python3 >/dev/null 2>&1; then
+  printf 'HIVRA_OMARCHY_SUNSHINE_READY %s\n' "$(python3 -c 'import json, sys; print(json.dumps({"omarchy": sys.argv[1], "sunshine": sys.argv[2], "unit": sys.argv[3], "encoder": sys.argv[4], "firewallCidrs": int(sys.argv[5])}, separators=(",", ":")))' "$omarchy_version" "$sunshine_version" "$SUNSHINE_UNIT" "$encoder" "${#allowed_cidrs[@]}")"
+else
+  printf 'HIVRA_OMARCHY_SUNSHINE_READY {"omarchy":"%s","sunshine":"%s","unit":"%s","encoder":"%s","firewallCidrs":%s}\n' \
+    "$omarchy_version" "$sunshine_version" "$SUNSHINE_UNIT" "$encoder" "${#allowed_cidrs[@]}"
+fi

@@ -4,7 +4,7 @@ import { readFile, rm } from "node:fs/promises";
 import { spawn, spawnSync } from "node:child_process";
 import { pipeline } from "node:stream/promises";
 
-const INSPECT = '{"id":{{json .Id}},"image":{{json .Image}},"user":{{json .Config.User}},"labels":{{json .Config.Labels}},"mounts":{{json .Mounts}},"running":{{json .State.Running}},"fileBackend":{{range .Config.Env}}{{if eq . "STORAGE_BACKEND=file"}}true{{end}}{{end}},"localTenant":{{range .Config.Env}}{{if eq . "TENANT_ID=stub"}}true{{end}}{{end}},"mountedFilePath":{{range .Config.Env}}{{if eq . "FILE_STORAGE_BACKEND_PATH=/mnt"}}true{{end}}{{end}}}';
+const INSPECT = '{"id":{{json .Id}},"image":{{json .Image}},"user":{{json .Config.User}},"labels":{{json .Config.Labels}},"mounts":{{json .Mounts}},"running":{{json .State.Running}},"env":{{json .Config.Env}}}';
 function fail(message) { throw new Error(message); }
 function runDocker(docker, args) {
   const result = spawnSync(docker, args, { encoding: "utf8", timeout: 60_000, maxBuffer: 1024 * 1024 });
@@ -13,11 +13,15 @@ function runDocker(docker, args) {
 }
 
 export function validateStorageTarget(value, projectId) {
+  const envList = Array.isArray(value?.env) ? value.env : null;
+  const hasFileBackend = envList ? envList.includes("STORAGE_BACKEND=file") : value?.fileBackend === true;
+  const hasLocalTenant = envList ? envList.includes("TENANT_ID=stub") : value?.localTenant === true;
+  const hasMountedPath = envList ? envList.includes("FILE_STORAGE_BACKEND_PATH=/mnt") : value?.mountedFilePath === true;
   if (!/^hivra-[a-f0-9]{10}$/.test(projectId) ||
       !/^[a-f0-9]{64}$/.test(value?.id || "") || !/^sha256:[a-f0-9]{64}$/.test(value?.image || "") ||
       value?.labels?.["com.supabase.cli.project"] !== projectId ||
       typeof value.running !== "boolean" || typeof value.user !== "string" ||
-      value.fileBackend !== true || value.localTenant !== true || value.mountedFilePath !== true ||
+      !hasFileBackend || !hasLocalTenant || !hasMountedPath ||
       !Array.isArray(value.mounts) || value.mounts.length !== 1 ||
       value.mounts[0].Type !== "volume" || value.mounts[0].Destination !== "/mnt" ||
       value.mounts[0].Name !== `supabase_storage_${projectId}`) {
@@ -52,7 +56,8 @@ export async function withQuiescedStorage(docker, projectId, action) {
         const deadline = Date.now() + 30_000;
         let healthy = false;
         while (Date.now() < deadline) {
-          if (runDocker(docker, ["inspect", "--format", "{{.State.Health.Status}}", target.id]).trim() === "healthy") { healthy = true; break; }
+          const healthStatus = runDocker(docker, ["inspect", "--format", "{{if .State.Health}}{{.State.Health.Status}}{{else if .State.Running}}running{{end}}", target.id]).trim();
+          if (healthStatus === "healthy") { healthy = true; break; }
           await new Promise(resolve => setTimeout(resolve, 500));
         }
         if (!healthy) fail("Local storage did not become healthy after backup/restore; the snapshot operation is not complete.");
@@ -96,9 +101,9 @@ export async function transferStorageSnapshot({ docker, target, file, restore = 
       exited,
       restore ? pipeline(createReadStream(file), child.stdin) : pipeline(child.stdout, createWriteStream(file, { flags: "wx", mode: 0o600 })),
     ]);
-  } catch {
+  } catch (error) {
     child.kill("SIGTERM");
-    if (!restore) await rm(file, { force: true });
+    if (!restore && error?.code !== "EEXIST") await rm(file, { force: true });
     fail(`Local storage snapshot transfer failed (${safeFailureCode}); file bytes and paths were not logged.`);
   } finally {
     clearTimeout(deadline);
