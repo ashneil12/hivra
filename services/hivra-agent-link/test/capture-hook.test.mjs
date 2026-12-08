@@ -343,6 +343,27 @@ describe("capture-hook", () => {
       fs.rmSync(kDir, { recursive: true, force: true });
     }
   });
+
+  it("scrubs short/underscore live keys and preserves markdown/shell delimiters in key=value tails", () => {
+    const shortSkDash = ["sk", "live", "12345678"].join("-");
+    const underscoreSk = ["sk", "live", "abc", "1234567890123456"].join("_");
+    const shortRk = ["rk", "live", "abc", "12345678"].join("_");
+    const hyphenRk = ["rk", "live", "abc-12345678"].join("_");
+    const keyInput = [shortSkDash, underscoreSk, shortRk, hyphenRk].join(" ");
+    const scrubbedKeys = scrubSecretsFromText(keyInput);
+    for (const key of [shortSkDash, underscoreSk, shortRk, hyphenRk]) {
+      assert.equal(scrubbedKeys.includes(key), false, `expected key to be scrubbed: ${key}`);
+    }
+
+    const backtickCmd = "`node -e API_KEY=mysecret1234` -> exit 0 (1)";
+    assert.equal(scrubSecretsFromText(backtickCmd), "`node -e API_KEY=[REDACTED]` -> exit 0 (1)");
+
+    const parenCmd = "Check failed (TOKEN=supersecret99): exited 1";
+    assert.equal(scrubSecretsFromText(parenCmd), "Check failed (TOKEN=[REDACTED]): exited 1");
+
+    const quotedWithParen = 'PASSWORD="my)secret123"';
+    assert.equal(scrubSecretsFromText(quotedWithParen), 'PASSWORD="[REDACTED]"');
+  });
 });
 
 

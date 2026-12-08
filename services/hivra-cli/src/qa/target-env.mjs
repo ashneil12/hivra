@@ -65,7 +65,7 @@ export async function runLocalShellCommand(command, { cwd = process.cwd(), timeo
 export async function listLocalProcesses({ execFileImpl = execFileAsync } = {}) {
   if (process.platform === "win32") return [];
   try {
-    const res = await execFileImpl("ps", ["-eo", "pid=,command="], { timeout: 3000, maxBuffer: 4 * 1024 * 1024 });
+    const res = await execFileImpl("ps", ["-eo", "pid=,command="], { timeout: 8000, maxBuffer: 4 * 1024 * 1024 });
     return String(res?.stdout || "")
       .split(/\r?\n/)
       .map((line) => line.trim())

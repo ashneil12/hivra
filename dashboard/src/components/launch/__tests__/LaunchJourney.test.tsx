@@ -1,6 +1,8 @@
 /** @jest-environment jsdom */
 
 import "@testing-library/jest-dom";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 import { setupLaunchPath } from "@/lib/agent-setup/core";
@@ -461,5 +463,11 @@ describe("LaunchJourney", () => {
     await screen.findByRole("heading", { name: "What do you want to launch?" });
 
     expect(await screen.findByRole("button", { name: /^Omarchy/ })).toBeInTheDocument();
+  });
+
+  it("reserves bottom clearance on the Launch Review stage for the fixed cookie banner", () => {
+    const css = readFileSync(path.join(__dirname, "..", "LaunchJourney.module.css"), "utf8");
+    const match = css.match(/\.page\[data-stage="review"\]\s+\.stage\s*\{([^}]*)\}/);
+    expect(match?.[1]).toMatch(/padding-bottom:\s*calc\(10\.5rem\s*\+/);
   });
 });

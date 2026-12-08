@@ -8,6 +8,7 @@ import {
   createConsoleUnlockToken,
 } from "@/lib/security/console-lock";
 import {
+  isLocalAuthMode,
   requireLocalAuthMode,
   requireLocalJwtSecret,
   SELF_HOST_SESSION_COOKIE,
@@ -40,6 +41,9 @@ async function requireOperator(request: NextRequest) {
 }
 
 export async function GET(request: NextRequest) {
+  if (!isLocalAuthMode()) {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
   try {
     const claims = await requireOperator(request);
     if (!claims) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -75,6 +79,9 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  if (!isLocalAuthMode()) {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
   try {
     const claims = await requireOperator(request);
     if (!claims) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -191,6 +198,9 @@ export async function POST(request: NextRequest) {
 }
 
 export async function DELETE(request: NextRequest) {
+  if (!isLocalAuthMode()) {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
   try {
     const claims = await requireOperator(request);
     if (!claims) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });

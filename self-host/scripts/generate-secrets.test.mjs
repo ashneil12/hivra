@@ -144,3 +144,23 @@ test("ensureSelfHostEnvFile preserves custom port/image when omitted and updates
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("ensureSelfHostEnvFile preserves existing HIVRA_SETUP_CODE_REQUIRED unless explicitly overridden", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "hivra-secrets-setup-code-"));
+  try {
+    const envFile = path.join(dir, ".env");
+    writeFileSync(envFile, "HIVRA_SETUP_CODE_REQUIRED=1\n", "utf8");
+
+    // Re-running without setupCodeRequired must preserve HIVRA_SETUP_CODE_REQUIRED=1
+    ensureSelfHostEnvFile({ envFile, port: 3200 });
+    const preserved = parseEnvText(readFileSync(envFile, "utf8"));
+    assert.equal(preserved.HIVRA_SETUP_CODE_REQUIRED, "1");
+
+    // Explicit setupCodeRequired="0" overrides existing value
+    ensureSelfHostEnvFile({ envFile, setupCodeRequired: "0" });
+    const overridden = parseEnvText(readFileSync(envFile, "utf8"));
+    assert.equal(overridden.HIVRA_SETUP_CODE_REQUIRED, "0");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

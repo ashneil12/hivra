@@ -95,6 +95,7 @@ export function sanitizeMemorySlug(rawSlug) {
       trimEdgeChar(
         seg
           .normalize("NFKD")
+          .replace(/[\u0300-\u036f]/g, "")
           .replace(/[^a-z0-9._-]+/g, "-")
           .replace(/-{2,}/g, "-"),
         "-",
@@ -143,7 +144,7 @@ function sanitizeTags(tags) {
   const out = [];
   for (const raw of tags) {
     const cleaned = trimEdgeChar(
-      String(raw || "")
+      scrubSecretsFromText(String(raw || ""))
         .trim()
         .toLowerCase()
         .replace(/[^a-z0-9._/-]+/g, "-"),
@@ -242,8 +243,10 @@ function rebuildIndexFromDisk(baseDir) {
         const raw = fs.readFileSync(full, "utf8");
         const parsed = parseGbrainMarkdownPage(raw);
         if (!parsed.meta.slug) continue;
-        pages[parsed.meta.slug] = {
+        const safeSlug = sanitizeMemorySlug(parsed.meta.slug);
+        pages[safeSlug] = {
           ...parsed.meta,
+          slug: safeSlug,
           file: entry.name,
           excerpt: parsed.body.slice(0, 260),
         };
@@ -735,8 +738,12 @@ export function createVerifiedCheckpoint({
   homeDir = os.homedir(),
   env = process.env,
 } = {}) {
+  const resolvedCwd = cwd && typeof cwd === "string" ? path.resolve(cwd) : "";
+  if (!resolvedCwd || !fs.existsSync(resolvedCwd) || !fs.statSync(resolvedCwd).isDirectory()) {
+    throw new Error(`Checkpoint workspace directory does not exist or is not a directory: ${cwd}`);
+  }
   const dir = resolveLocalMemoryDir(localMemoryDir, { homeDir, env });
-  const git = inspectGitWorkspace(cwd);
+  const git = inspectGitWorkspace(resolvedCwd);
   const repoSlug = git?.repoSlug || deriveRepoSlug(path.basename(path.resolve(cwd || ".")) || "workspace");
   const repoName = git?.repoName || path.basename(path.resolve(cwd || ".")) || "workspace";
   const slug = `checkpoint/${repoSlug}`;

@@ -193,9 +193,11 @@ export function ensureSelfHostEnvFile({
   if (/[\r\n]/.test(effectiveTunnelToken) || /[\r\n]/.test(normalizedDomain) || /[\r\n]/.test(String(image))) {
     throw new Error("Environment values must not contain newline characters.");
   }
+  const explicitSetupCodeRequired = String(setupCodeRequired || "").trim();
+  const existingSetupCodeRequired = String(existing.HIVRA_SETUP_CODE_REQUIRED || "").trim();
   const effectiveSetupCodeRequired =
-    String(setupCodeRequired || "").trim() ||
-    existing.HIVRA_SETUP_CODE_REQUIRED ||
+    explicitSetupCodeRequired ||
+    existingSetupCodeRequired ||
     (normalizedDomain || effectiveTunnelToken ? "1" : "0");
 
   const merged = {

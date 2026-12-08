@@ -98,14 +98,35 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "scopeType must be user, agent, host, or computer." }, { status: 400 });
   }
 
-  const optPos = (v: unknown): number | null =>
-    typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null;
+  const parseOptionalPositiveLimit = (
+    v: unknown,
+    field: string,
+  ): { ok: true; value: number | null } | { ok: false; error: string } => {
+    if (v === undefined || v === null) return { ok: true, value: null };
+    if (typeof v !== "number" || !Number.isFinite(v) || v <= 0) {
+      return { ok: false, error: `${field} must be a positive number.` };
+    }
+    return { ok: true, value: v };
+  };
   const nonNeg = (v: unknown): number =>
     typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0;
 
-  const maxUsd = optPos(body.maxUsd);
-  const maxTokens = optPos(body.maxTokens);
-  const maxWallSeconds = optPos(body.maxWallSeconds);
+  const parsedMaxUsd = parseOptionalPositiveLimit(body.maxUsd, "maxUsd");
+  if (!parsedMaxUsd.ok) {
+    return NextResponse.json({ error: parsedMaxUsd.error }, { status: 400 });
+  }
+  const parsedMaxTokens = parseOptionalPositiveLimit(body.maxTokens, "maxTokens");
+  if (!parsedMaxTokens.ok) {
+    return NextResponse.json({ error: parsedMaxTokens.error }, { status: 400 });
+  }
+  const parsedMaxWallSeconds = parseOptionalPositiveLimit(body.maxWallSeconds, "maxWallSeconds");
+  if (!parsedMaxWallSeconds.ok) {
+    return NextResponse.json({ error: parsedMaxWallSeconds.error }, { status: 400 });
+  }
+
+  const maxUsd = parsedMaxUsd.value;
+  const maxTokens = parsedMaxTokens.value;
+  const maxWallSeconds = parsedMaxWallSeconds.value;
   const usedUsd = nonNeg(body.usedUsd);
   const usedTokens = Math.floor(nonNeg(body.usedTokens));
   const usedWallSeconds = Math.floor(nonNeg(body.usedWallSeconds));

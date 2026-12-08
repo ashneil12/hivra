@@ -70,6 +70,7 @@ function trimEdgeChars(value, chars) {
 export function slugifySegment(raw, fallback = "notes", maxLen = 48) {
   const normalized = String(raw || "")
     .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
     .replace(/[^a-z0-9_-]+/g, "-")
     .replace(/-{2,}/g, "-");

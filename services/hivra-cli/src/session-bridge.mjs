@@ -237,6 +237,13 @@ export async function ensureSessionDaemon({
     );
   }
 
+  const maxSunPathBytes = process.platform === "darwin" ? 104 : 108;
+  if (process.platform !== "win32" && Buffer.byteLength(resolvedSocket, "utf8") >= maxSunPathBytes) {
+    throw new Error(
+      `Session daemon socket path exceeds Unix sun_path limit (${maxSunPathBytes} bytes): ${resolvedSocket}. Set HIVRA_SERVER or HIVRA_RUNTIME_DIR to a shorter directory.`,
+    );
+  }
+
   fs.mkdirSync(path.dirname(resolvedSocket), { recursive: true, mode: 0o700 });
   const effectiveTier = tier || readAgentPolicy({ homeDir, env }).tier;
   const child = spawn(
@@ -249,7 +256,9 @@ export async function ensureSessionDaemon({
     },
   );
   let spawnError = null;
+  let earlyExit = null;
   child.once("error", (err) => { spawnError = err; });
+  child.once("exit", (code, signal) => { earlyExit = { code, signal }; });
   child.unref();
 
   const pollSteps = [15, 25, 40, 60, 80];
@@ -258,6 +267,15 @@ export async function ensureSessionDaemon({
   while (Date.now() < deadline) {
     if (spawnError) {
       throw new Error(`Failed to spawn hivra-sessiond: ${spawnError.message}`);
+    }
+    if (earlyExit) {
+      const healthNow = await checkSessionDaemonHealth({ socketPath: resolvedSocket, homeDir, env, timeoutMs: 250 });
+      if (healthNow.running) {
+        return { started: true, socketPath: resolvedSocket, health: healthNow };
+      }
+      throw new Error(
+        `hivra-sessiond exited prematurely (code=${earlyExit.code ?? "null"}, signal=${earlyExit.signal ?? "null"}) before becoming ready at ${resolvedSocket}.`,
+      );
     }
     const delay = pollSteps[Math.min(stepIdx, pollSteps.length - 1)];
     stepIdx += 1;

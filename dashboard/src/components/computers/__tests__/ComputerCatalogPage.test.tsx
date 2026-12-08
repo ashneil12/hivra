@@ -1,6 +1,8 @@
 /** @jest-environment jsdom */
 
 import "@testing-library/jest-dom";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import {
   fireEvent,
   render,
@@ -604,5 +606,12 @@ describe("ComputerCatalogPage", () => {
     await waitFor(() => expect(global.fetch).toHaveBeenCalledWith("/api/hivra/attached-agents", expect.anything()));
     expect(within(row).queryByText(/Adds a new Codex|Not available to add/)).not.toBeInTheDocument();
     expect(row.getAttribute("href")).not.toContain("addAgent");
+  });
+
+  it("uses currentColor on primaryButton icons so CTA icons stay high-contrast", () => {
+    const css = readFileSync(path.join(__dirname, "..", "ComputerCatalogPage.module.css"), "utf8");
+    const match = css.match(/\.primaryButton\s+svg\s*\{([^}]*)\}/);
+    expect(match?.[1]).toMatch(/color:\s*currentColor/);
+    expect(match?.[1]).not.toMatch(/var\(--hg-fg\)/);
   });
 });

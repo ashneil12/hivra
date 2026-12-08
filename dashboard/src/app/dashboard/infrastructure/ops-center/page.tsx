@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useOncePerKey } from "@/hooks/primitives";
+import { isLocalAuthMode } from "@/lib/self-host/config";
 
 interface HeldApproval {
   id: string;
@@ -94,6 +95,7 @@ export default function OpsSecurityCenterPage() {
 
   const [budgetScopeId, setBudgetScopeId] = useState("default");
   const [budgetMaxUsd, setBudgetMaxUsd] = useState("25");
+  const [budgetError, setBudgetError] = useState<string | null>(null);
 
   const [s3Endpoint, setS3Endpoint] = useState("");
   const [s3Region, setS3Region] = useState("us-east-1");
@@ -103,7 +105,7 @@ export default function OpsSecurityCenterPage() {
   const [s3Result, setS3Result] = useState<string | null>(null);
 
   async function refreshAll() {
-    const [appRes, sshRes, fixRes, vaultRes, certRes, polRes, budRes, healthRes, pkRes] = await Promise.all([
+    const [appRes, sshRes, fixRes, vaultRes, certRes, polRes, budRes, healthRes] = await Promise.all([
       fetch("/api/infrastructure/command-approvals?state=held").catch(() => null),
       fetch("/api/infrastructure/ssh-access").catch(() => null),
       fetch("/api/infrastructure/fix-proposals?state=needs_approval").catch(() => null),
@@ -112,7 +114,6 @@ export default function OpsSecurityCenterPage() {
       fetch("/api/infrastructure/host-policies").catch(() => null),
       fetch("/api/infrastructure/spend-budgets").catch(() => null),
       fetch("/api/self-host/health").catch(() => null),
-      fetch("/api/self-host/auth/passkeys").catch(() => null),
     ]);
 
     if (appRes?.ok) setApprovals(((await appRes.json()) as { approvals?: HeldApproval[] }).approvals ?? []);
@@ -122,10 +123,23 @@ export default function OpsSecurityCenterPage() {
     if (certRes?.ok) setCerts(((await certRes.json()) as { certificates?: DaemonCert[] }).certificates ?? []);
     if (polRes?.ok) setPolicies(((await polRes.json()) as { policies?: HostPolicySummary[] }).policies ?? []);
     if (budRes?.ok) setBudgets(((await budRes.json()) as { budgets?: SpendBudgetSummary[] }).budgets ?? []);
-    if (healthRes) setHealth((await healthRes.json().catch(() => null)) as SelfHostHealthSummary | null);
-    if (pkRes?.ok) {
-      const data = (await pkRes.json()) as { passkeys?: unknown[] };
-      setPasskeyCount(Array.isArray(data.passkeys) ? data.passkeys.length : 0);
+
+    const healthData =
+      healthRes && healthRes.status !== 404
+        ? ((await healthRes.json().catch(() => null)) as (SelfHostHealthSummary & { mode?: string }) | null)
+        : null;
+    if (healthRes) setHealth(healthData);
+
+    if (isLocalAuthMode() || healthData?.mode === "self-host") {
+      const pkRes = await fetch("/api/self-host/auth/passkeys").catch(() => null);
+      if (pkRes?.ok) {
+        const data = (await pkRes.json().catch(() => null)) as { passkeys?: unknown[] } | null;
+        setPasskeyCount(Array.isArray(data?.passkeys) ? data.passkeys.length : 0);
+      } else if (pkRes?.status === 404) {
+        setPasskeyCount(null);
+      }
+    } else {
+      setPasskeyCount(null);
     }
   }
 
@@ -219,10 +233,17 @@ export default function OpsSecurityCenterPage() {
 
   async function handleSaveBudget(event: React.FormEvent) {
     event.preventDefault();
+    const trimmed = budgetMaxUsd.trim();
+    const parsedMaxUsd = trimmed === "" ? Number.NaN : Number(trimmed);
+    if (!Number.isFinite(parsedMaxUsd) || parsedMaxUsd <= 0) {
+      setBudgetError("Enter a valid positive USD amount (greater than 0).");
+      return;
+    }
+    setBudgetError(null);
     const res = await fetch("/api/infrastructure/spend-budgets", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ scopeType: "agent", scopeId: budgetScopeId, maxUsd: Number(budgetMaxUsd) }),
+      body: JSON.stringify({ scopeType: "agent", scopeId: budgetScopeId, maxUsd: parsedMaxUsd }),
     });
     const data = (await res.json().catch(() => ({}))) as { error?: string };
     setStatusMessage(res.ok ? "Spend circuit breaker saved." : data.error || "Failed to save budget.");
@@ -404,9 +425,23 @@ export default function OpsSecurityCenterPage() {
           <h2 className="text-base font-medium">Fleet Policies ({policies.length}) &amp; Spend Breakers ({budgets.length})</h2>
           <form onSubmit={(e) => void handleSaveBudget(e)} className="flex gap-2 text-xs">
             <input value={budgetScopeId} onChange={(e) => setBudgetScopeId(e.target.value)} placeholder="Agent / Scope ID" className="flex-1 rounded border border-neutral-700 bg-neutral-900 px-2 py-1.5" />
-            <input value={budgetMaxUsd} onChange={(e) => setBudgetMaxUsd(e.target.value)} placeholder="Max USD" className="w-24 rounded border border-neutral-700 bg-neutral-900 px-2 py-1.5" />
+            <input
+              value={budgetMaxUsd}
+              onChange={(e) => {
+                setBudgetMaxUsd(e.target.value);
+                if (budgetError) setBudgetError(null);
+              }}
+              aria-invalid={budgetError ? true : undefined}
+              placeholder="Max USD"
+              className="w-24 rounded border border-neutral-700 bg-neutral-900 px-2 py-1.5"
+            />
             <button type="submit" className="rounded border border-neutral-600 px-3 py-1.5 hover:bg-neutral-800">Save Cap</button>
           </form>
+          {budgetError ? (
+            <p role="alert" className="text-xs text-red-400">
+              {budgetError}
+            </p>
+          ) : null}
           <div className="space-y-2 text-xs">
             {policies.map((p) => (
               <div key={p.id} className="flex items-center justify-between rounded border border-neutral-800 px-3 py-2">

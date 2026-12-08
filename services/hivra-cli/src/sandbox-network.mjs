@@ -113,9 +113,13 @@ export function planAgentSubnet({
     ? networkName
     : DEFAULT_AGENT_NETWORK_NAME;
   const validatedCidr = validateSubnetCidr(subnetCidr, lanAddresses);
-  const policy = ["internet-no-lan", "offline", "lan-allowed"].includes(egressPolicy)
-    ? egressPolicy
-    : "internet-no-lan";
+  const VALID_EGRESS_POLICIES = ["internet-no-lan", "offline", "lan-allowed"];
+  if (!VALID_EGRESS_POLICIES.includes(egressPolicy)) {
+    throw new Error(
+      `Invalid --egress policy "${egressPolicy}". Choose one of: ${VALID_EGRESS_POLICIES.join(", ")}.`,
+    );
+  }
+  const policy = egressPolicy;
 
   const bridgeName = `br-${safeName.replace(/[^a-zA-Z0-9]/g, "").slice(0, 12).toLowerCase()}`;
   const commands = [];

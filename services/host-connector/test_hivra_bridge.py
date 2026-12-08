@@ -325,6 +325,8 @@ class ConfigTests(unittest.TestCase):
 class ControlSocketTests(BridgeCase):
     def test_revoked_exits_with_status_3(self):
         client, server, _ = connected_pair()
+        self.addCleanup(server.sock.close)
+        self.addCleanup(client.close)
         server.send_frame(0x1, json.dumps({"type": "closing", "reason": "revoked"}).encode())
         original = hc.WebSocket
         hc.WebSocket = lambda *args, **kwargs: client
@@ -335,6 +337,8 @@ class ControlSocketTests(BridgeCase):
 
     def test_an_exec_over_the_socket_gets_a_reply(self):
         client, server, _ = connected_pair()
+        self.addCleanup(server.sock.close)
+        self.addCleanup(client.close)
         ticket = make_ticket(["uname", "-s"])
         server.send_frame(0x1, json.dumps({"type": "exec", "id": "abc", "ticket": ticket, "request": {"argv": ["uname", "-s"]}}).encode())
         result = {}

@@ -1161,15 +1161,15 @@ async fn host_mode_enable(
     host: State<'_, Arc<host_mode::HostModeManager>>,
     name: Option<String>,
     lid_closed: Option<bool>,
-    settings: Option<host_mode::HostSettings>,
+    settings: Option<host_mode::HostSettingsPatch>,
 ) -> Result<host_mode::HostModeStatus, String> {
     let manager = Arc::clone(&*host);
     let lid_closed = lid_closed
-        .or_else(|| settings.as_ref().map(|s| s.lid_closed_awake))
-        .unwrap_or(true);
+        .or_else(|| settings.as_ref().and_then(|s| s.lid_closed_awake))
+        .unwrap_or_else(|| manager.status().settings.lid_closed_awake);
     tokio::task::spawn_blocking(move || {
         if let Some(next_settings) = settings {
-            let _ = manager.update_settings(next_settings);
+            let _ = manager.merge_settings(next_settings);
         }
         manager.enable(name, lid_closed)
     })
@@ -1190,9 +1190,9 @@ async fn host_mode_disable(
 #[tauri::command]
 fn host_mode_update_settings(
     host: State<'_, Arc<host_mode::HostModeManager>>,
-    settings: host_mode::HostSettings,
+    settings: host_mode::HostSettingsPatch,
 ) -> host_mode::HostModeStatus {
-    host.update_settings(settings)
+    host.merge_settings(settings)
 }
 
 #[tauri::command]
@@ -1265,6 +1265,23 @@ async fn install_hivra_cli() -> Result<serde_json::Value, String> {
         .map_err(|e| format!("CLI install task failed: {e}"))
 }
 
+fn apply_host_mode_toggle<E, D>(
+    enabled: bool,
+    enable_fn: E,
+    disable_fn: D,
+) -> Result<(), String>
+where
+    E: FnOnce() -> Result<host_mode::HostModeStatus, String>,
+    D: FnOnce() -> host_mode::HostModeStatus,
+{
+    if enabled {
+        enable_fn()?;
+    } else {
+        let _ = disable_fn();
+    }
+    Ok(())
+}
+
 #[tauri::command]
 async fn set_feature_flag(
     host: State<'_, Arc<host_mode::HostModeManager>>,
@@ -1274,14 +1291,15 @@ async fn set_feature_flag(
     let canonical = host_mode::validate_feature_id(&feature)?;
     if canonical == "host-mode" {
         let manager = Arc::clone(&*host);
-        let _ = tokio::task::spawn_blocking(move || {
-            if enabled {
-                let _ = manager.enable(None, true);
-            } else {
-                let _ = manager.disable();
-            }
+        tokio::task::spawn_blocking(move || {
+            apply_host_mode_toggle(
+                enabled,
+                || manager.enable(None, manager.status().settings.lid_closed_awake),
+                || manager.disable(),
+            )
         })
-        .await;
+        .await
+        .map_err(|e| format!("Host Mode worker failed: {e}"))??;
     }
 
     let args = host_mode::build_feature_toggle_args(canonical, enabled)?;
@@ -1400,9 +1418,8 @@ async fn scan_local_memories(
     custom_path: Option<String>,
     max_pages: Option<u32>,
 ) -> Result<serde_json::Value, String> {
-    let src_list = sources.unwrap_or_default();
-    let args = host_mode::build_memory_backfill_args(
-        &src_list,
+    let args = host_mode::prepare_memory_backfill_args(
+        sources.as_deref(),
         include_transcripts.unwrap_or(false),
         custom_path.as_deref(),
         true,
@@ -1420,9 +1437,8 @@ async fn import_local_memories(
     custom_path: Option<String>,
     max_pages: Option<u32>,
 ) -> Result<serde_json::Value, String> {
-    let src_list = sources.unwrap_or_default();
-    let args = host_mode::build_memory_backfill_args(
-        &src_list,
+    let args = host_mode::prepare_memory_backfill_args(
+        sources.as_deref(),
         include_transcripts.unwrap_or(false),
         custom_path.as_deref(),
         false,
@@ -1516,11 +1532,6 @@ pub fn run() {
                     handle_link(&links, &url);
                 }
             });
-            if let Ok(Some(initial_urls)) = handle.deep_link().get_current() {
-                for url in initial_urls {
-                    handle_link(&handle, &url);
-                }
-            }
             // Create the window immediately, and run OS protocol registration +
             // the browser sign-in capability probe in parallel so first paint is
             // never blocked on xdg-mime or a network round-trip.
@@ -1874,5 +1885,23 @@ x-scheme-handler/hivra=hivra-desktop-handler.desktop;
         assert!(!should_reset_embedded(&Url::parse("https://hivra.cloud/sign-in").unwrap(), &connection));
         assert!(!should_reset_embedded(&Url::parse("https://hivra.cloud/sign-up/verify").unwrap(), &connection));
         assert!(!should_reset_embedded(&Url::parse("https://accounts.google.com/o/oauth2").unwrap(), &connection));
+    }
+
+    #[test]
+    fn apply_host_mode_toggle_propagates_enable_errors() {
+        let err = apply_host_mode_toggle(
+            true,
+            || Err("Could not bind LAN discovery socket: permission denied".to_string()),
+            || unreachable!("disable should not run when enabling"),
+        )
+        .unwrap_err();
+        assert!(err.contains("permission denied"));
+
+        let ok = apply_host_mode_toggle(
+            false,
+            || unreachable!("enable should not run when disabling"),
+            || host_mode::HostModeManager::new().status(),
+        );
+        assert!(ok.is_ok());
     }
 }

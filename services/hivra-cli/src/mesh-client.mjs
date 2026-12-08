@@ -164,7 +164,7 @@ export async function ensureMeshDaemon({
   cliDir = null,
   homeDir = null,
   env = process.env,
-  waitMs = 1500,
+  waitMs = 6000,
 } = {}) {
   if (await isMeshDaemonHealthy({ socketPath })) {
     return { started: false, socketPath };
@@ -1386,7 +1386,8 @@ export async function runAgentHook({
   if (env?.HIVRA_CAPTURE_HOOK_SKIP === "1") {
     return { emitted: false, additionalContext: null };
   }
-  const features = loadFeatures(cliDir);
+  const effectiveCliDir = resolveEffectiveCliDir({ cliDir, homeDir, env });
+  const features = loadFeatures(effectiveCliDir);
   if (!features["agent-hooks"]) {
     return { emitted: false, disabled: "agent-hooks", additionalContext: null };
   }
@@ -1401,7 +1402,6 @@ export async function runAgentHook({
   const sessionRef = typeof rawSessionRef === "string" && rawSessionRef.trim() ? rawSessionRef.trim() : undefined;
   const peerId = deriveLocalPeerId({ runtime: normalizedRuntime, cwd: effectiveCwd, sessionRef });
   const isHotFastEvent = event === "working" || event === "prompt";
-  const effectiveCliDir = resolveEffectiveCliDir({ cliDir, homeDir, env });
   const stopHookActive = Boolean(stdinPayload?.stop_hook_active === true || stdinPayload?.stop_hook_active === "true");
   const cursorLoopCount = Number(stdinPayload?.loop_count || 0);
   const stopSuppressed = event === "done" && (stopHookActive || (normalizedRuntime === "cursor" && cursorLoopCount > 0));
@@ -1458,12 +1458,12 @@ export async function runAgentHook({
     if (fastHookMode) {
       if (!meshSocketExists) {
         spawnDetachedHookHelper(
-          ["mesh", "start", "--socket", socketPath, ...(cliDir ? ["--state-dir", cliDir] : [])],
+          ["mesh", "start", "--socket", socketPath, "--state-dir", effectiveCliDir],
           { env: { ...env, HOME: homeDir } },
         );
       }
     } else if (!(await isMeshDaemonHealthy({ socketPath, timeoutMs: 80 }))) {
-      await ensureMeshDaemon({ socketPath, cliDir, homeDir, env, waitMs: 300 }).catch(() => {});
+      await ensureMeshDaemon({ socketPath, cliDir: effectiveCliDir, homeDir, env, waitMs: 300 }).catch(() => {});
       meshSocketExists = fs.existsSync(socketPath) || fs.existsSync(`${socketPath}.json`);
     }
   }
@@ -1502,13 +1502,13 @@ export async function runAgentHook({
             include_peers: event === "session-start",
             include_delta: event === "prompt",
           },
-          timeoutMs: 120,
+          timeoutMs: 400,
         })
           .then((r) => (r.status === 200 ? r.body : null))
           .catch(() => {
             if (fastHookMode && event === "session-start" && env?.HIVRA_MESH_NO_AUTOSTART !== "1") {
               spawnDetachedHookHelper(
-                ["mesh", "start", "--socket", socketPath, ...(cliDir ? ["--state-dir", cliDir] : [])],
+                ["mesh", "start", "--socket", socketPath, "--state-dir", effectiveCliDir],
                 { env: { ...env, HOME: homeDir } },
               );
             }
@@ -1519,7 +1519,7 @@ export async function runAgentHook({
       ? getMemoryBriefSafe({
           brainStateDir,
           localMemoryDir: resolvedLocalMemDir,
-          cliDir,
+          cliDir: effectiveCliDir,
           cwd: effectiveCwd,
           homeDir,
           env,
@@ -1532,7 +1532,7 @@ export async function runAgentHook({
 
   if (fastHookMode && memoryEnabled && event === "session-start") {
     try {
-      const memStatus = getSharedMemoryLocalStatus({ brainStateDir, localMemoryDir: resolvedLocalMemDir, cliDir, homeDir, env });
+      const memStatus = getSharedMemoryLocalStatus({ brainStateDir, localMemoryDir: resolvedLocalMemDir, cliDir: effectiveCliDir, homeDir, env });
       if (memStatus.enrolled) {
         const cached = readBriefCache(memStatus.stateDir);
         if (!cached || Date.now() - cached.cachedAtMs >= 90_000) {
@@ -1541,7 +1541,7 @@ export async function runAgentHook({
               "mem",
               "brief",
               "--refresh-cache-only",
-              ...(cliDir ? ["--state-dir", cliDir] : []),
+              "--state-dir", effectiveCliDir,
               ...(brainStateDir ? ["--brain-state-dir", brainStateDir] : []),
             ],
             { env: { ...env, HOME: homeDir } },
@@ -1614,7 +1614,7 @@ export async function runAgentHook({
               "hook",
               normalizedRuntime,
               "capture-cloud-bg",
-              ...(cliDir ? ["--state-dir", cliDir] : []),
+              "--state-dir", effectiveCliDir,
               ...(brainStateDir ? ["--brain-state-dir", brainStateDir] : []),
             ],
             { env: { ...env, HOME: homeDir }, extraEnv: { HIVRA_CAPTURE_STDIN_FILE: captureFile } },

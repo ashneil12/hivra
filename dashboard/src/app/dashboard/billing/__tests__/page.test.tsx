@@ -2229,6 +2229,8 @@ describe("BillingPage", () => {
     // Segmented slot meter: one cell per slot, filled for slots in use.
     const slots = screen.getByRole("meter", { name: "Agents & computers" });
     expect(slots).toHaveAttribute("aria-valuetext", "1 of 3 slots in use");
+    expect(screen.getByText("1 of 3 agents")).toBeInTheDocument();
+    expect(screen.queryByText("1 of 8 agents")).not.toBeInTheDocument();
     expect(slots.querySelectorAll('li[data-used="true"]')).toHaveLength(1);
     expect(slots.querySelectorAll("li")).toHaveLength(3);
     // The row is sized for exactly one cell per slot.

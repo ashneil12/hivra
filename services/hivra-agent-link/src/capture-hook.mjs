@@ -21,8 +21,8 @@ const SECRET_PATTERNS = [
   { re: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/g, rep: "[REDACTED]" },
   { re: /\bhvra_(?:brain|otlp)_v1[._][A-Za-z0-9_.-]{8,}\b/g, rep: "[REDACTED]" },
   { re: /\b(?:hvu|hvd|hvx|hvo|hvc|hvn)_[A-Za-z0-9_-]{8,}\b/g, rep: "[REDACTED]" },
-  { re: /\bsk-(?:or-v1-|ant-api\d*-|proj-|svcacct-|admin-)?[A-Za-z0-9_-]{16,}\b/g, rep: "[REDACTED]" },
-  { re: /\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}\b/g, rep: "[REDACTED]" },
+  { re: /\bsk-(?:or-v1-|ant-api\d*-|proj-|svcacct-|admin-)?[A-Za-z0-9_-]{12,}\b/g, rep: "[REDACTED]" },
+  { re: /\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9_-]{12,}\b/g, rep: "[REDACTED]" },
   { re: /\b(?:whsec_|glpat-)[A-Za-z0-9_-]{12,}\b/g, rep: "[REDACTED]" },
   { re: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/g, rep: "[REDACTED]" },
   { re: /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g, rep: "[REDACTED]" },
@@ -36,7 +36,8 @@ const SECRET_PATTERNS = [
   { re: /(Bearer\s+|Basic\s+)[A-Za-z0-9._~+/=-]{8,}/gi, rep: "$1[REDACTED]" },
   { re: /\b([a-z][a-z0-9+.-]{1,15}:\/\/[^\s:@/]*:)[^\s@/]+(@)/gi, rep: "$1[REDACTED]$2" },
   { re: /([?&#](?:token|code|api_?key|secret|password|access_token|refresh_token)=)([^&#\s"']+)/gi, rep: "$1[REDACTED]" },
-  { re: /\b([A-Za-z0-9_]*(?:api_?key|secret_?key|access_?key|private_?key|password|passwd|auth_?token|token|secret|pass|pwd)["']?[\t ]*[:=][\t ]*)(["']?)([^\s"'\r\n,;]{8,})\2/gi, rep: "$1$2[REDACTED]$2" },
+  { re: /\b([A-Za-z0-9_]*(?:api_?key|secret_?key|access_?key|private_?key|password|passwd|auth_?token|token|secret|pass|pwd)["']?[\t ]*[:=][\t ]*)(["'])([^\s"'\r\n,;]{8,})\2/gi, rep: "$1$2[REDACTED]$2" },
+  { re: /\b([A-Za-z0-9_]*(?:api_?key|secret_?key|access_?key|private_?key|password|passwd|auth_?token|token|secret|pass|pwd)["']?[\t ]*[:=][\t ]*)([^\s"'\r\n,;)`]{8,})/gi, rep: "$1[REDACTED]" },
 ];
 
 /**
