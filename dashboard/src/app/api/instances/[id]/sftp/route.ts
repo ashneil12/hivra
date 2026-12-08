@@ -3,6 +3,11 @@ import { apiError } from "@/lib/api-response";
 import { NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import { z } from "zod";
+import { enforceAuthenticatedRouteRateLimit } from "@/lib/authenticated-rate-limit";
+import { readBoundedText } from "@/lib/mcp/bounded-body";
+
+const MAX_SFTP_BODY_BYTES = 4 * 1024 * 1024;
+const MAX_SFTP_WRITE_CHARS = 2 * 1024 * 1024;
 import { supabaseAdmin } from "@/lib/supabase";
 import { type HermesInstanceRow } from "@/app/api/instances/[id]/route";
 import { resolveInstanceIpv4 } from "@/lib/instance-resolvers";
@@ -29,7 +34,7 @@ const SftpSchema = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("write"),
     path: z.string().min(1),
-    content: z.string()
+    content: z.string().max(MAX_SFTP_WRITE_CHARS, "File content exceeds maximum write limit (2 MB).")
   })
 ]);
 
@@ -313,10 +318,22 @@ export async function POST(
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
+    const limited = enforceAuthenticatedRouteRateLimit(request, {
+      routeKey: "instance_sftp_post",
+      userId: clerkId,
+      limit: 60,
+      windowMs: 60_000,
+    });
+    if (limited) return limited;
+
     const { id: instanceId } = await params;
+    const bounded = await readBoundedText(request, MAX_SFTP_BODY_BYTES);
+    if (!bounded.ok) {
+      return apiError(bounded.error, bounded.status);
+    }
     let raw: unknown;
     try {
-      raw = await request.json();
+      raw = JSON.parse(bounded.text);
     } catch {
       return apiError("Invalid JSON body.", 400);
     }

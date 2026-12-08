@@ -2,7 +2,7 @@ export async function readBoundedText(
   request: Request,
   maxBytes: number,
 ): Promise<{ ok: true; text: string } | { ok: false; status: 413 | 400; error: string }> {
-  const headerLen = Number(request.headers.get("content-length") || 0);
+  const headerLen = Number(request.headers?.get?.("content-length") || 0);
   if (Number.isFinite(headerLen) && headerLen > maxBytes) {
     return { ok: false, status: 413, error: "Request body too large." };
   }
@@ -33,4 +33,50 @@ export async function readBoundedText(
     return { ok: false, status: 400, error: "Failed to read request body." };
   }
   return { ok: true, text: Buffer.concat(chunks).toString("utf8") };
+}
+
+export async function readBoundedFormData(
+  request: Request,
+  maxBytes: number,
+): Promise<{ ok: true; formData: FormData } | { ok: false; status: 413 | 400; error: string }> {
+  const headerLen = Number(request.headers?.get?.("content-length") || 0);
+  if (Number.isFinite(headerLen) && headerLen > maxBytes) {
+    return { ok: false, status: 413, error: "Upload payload too large." };
+  }
+  const contentType = request.headers?.get?.("content-type") || "";
+  if (request.body && typeof request.body.getReader === "function" && contentType.includes("boundary=")) {
+    const reader = request.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          total += value.byteLength;
+          if (total > maxBytes) {
+            await reader.cancel().catch(() => undefined);
+            return { ok: false, status: 413, error: "Upload payload too large." };
+          }
+          chunks.push(value);
+        }
+      }
+    } catch {
+      return { ok: false, status: 400, error: "Failed to read upload body." };
+    }
+    try {
+      const formData = await new Response(Buffer.concat(chunks), {
+        headers: { "content-type": contentType },
+      }).formData();
+      return { ok: true, formData };
+    } catch {
+      return { ok: false, status: 400, error: "Invalid multipart form data." };
+    }
+  }
+  try {
+    const formData = await request.formData();
+    return { ok: true, formData };
+  } catch {
+    return { ok: false, status: 400, error: "Invalid multipart form data." };
+  }
 }

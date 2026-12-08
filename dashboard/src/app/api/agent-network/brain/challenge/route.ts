@@ -7,6 +7,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { issueBrainNonce } from "@/lib/agent-network/brain-store";
 import { AgentNetworkError } from "@/lib/agent-network/store";
 import { retryAfterSeconds } from "@/lib/authenticated-rate-limit";
+import { readBoundedText } from "@/lib/mcp/bounded-body";
 import { enforceRateLimit, getIP } from "@/lib/rate-limit";
 import { supabaseAdmin } from "@/lib/supabase";
 
@@ -40,9 +41,13 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const bounded = await readBoundedText(req, 16 * 1024);
+  if (!bounded.ok) {
+    return jsonNoStore({ error: bounded.error }, bounded.status);
+  }
   let body: unknown;
   try {
-    body = await req.json();
+    body = JSON.parse(bounded.text);
   } catch {
     return jsonNoStore({ error: "Invalid JSON body" }, 400);
   }

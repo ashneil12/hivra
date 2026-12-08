@@ -7,10 +7,12 @@ import {
   enforceAuthenticatedRouteRateLimit,
 } from "@/lib/authenticated-rate-limit";
 import { randomBytes } from "crypto";
+import { readBoundedFormData } from "@/lib/mcp/bounded-body";
 
 // SCRIPTURE_ANCHOR: migration-crossing | Joshua 3:4 | Verse: That you may know the way by which you must go; for you have not passed this way before.
 /** Max accepted upload size: 50 MB */
 const MAX_FILE_SIZE_BYTES = 50 * 1024 * 1024;
+const MAX_MIGRATION_MULTIPART_BYTES = MAX_FILE_SIZE_BYTES + 256 * 1024;
 
 /** Allowed MIME types for migration archives */
 const ALLOWED_MIME_TYPES = new Set(["application/zip", "application/x-zip-compressed", "application/octet-stream"]);
@@ -31,12 +33,16 @@ export async function POST(req: NextRequest) {
     });
     if (rateLimitError) return rateLimitError;
 
-    let formData: FormData;
-    try {
-      formData = await req.formData();
-    } catch {
-      return apiError("Invalid multipart form data", 400);
+    const bounded = await readBoundedFormData(req, MAX_MIGRATION_MULTIPART_BYTES);
+    if (!bounded.ok) {
+      return apiError(
+        bounded.status === 413
+          ? `File too large — maximum allowed size is ${MAX_FILE_SIZE_BYTES / 1024 / 1024} MB`
+          : "Invalid multipart form data",
+        bounded.status,
+      );
     }
+    const formData = bounded.formData;
     const file = formData.get("file");
     // A form field can be a string instead of a File (forged or malformed
     // multipart). The `as File` cast hid that and file.size/file.name

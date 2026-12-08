@@ -84,6 +84,7 @@ async function fetchGitHubApi(
     });
     if (response.status === 301 || response.status === 302 || response.status === 307 || response.status === 308) {
       const location = response.headers.get("location");
+      await response.body?.cancel().catch(() => {});
       if (!location || hop === MAX_GITHUB_API_REDIRECTS) {
         throw new GitHubInspectError("GitHub redirected unexpectedly while reading that repository.", 502, "github_error");
       }
@@ -157,7 +158,10 @@ async function fetchRawGitHubFile(
       redirect: "error",
       signal: AbortSignal.timeout(RAW_FILE_TIMEOUT_MS),
     });
-    if (!response.ok) return null;
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      return null;
+    }
     return await readBoundedText(response, maxBytes);
   } catch {
     return null;
@@ -184,8 +188,13 @@ async function fetchRepoTreePaths(
   const treeUrl = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/trees/${encodeURIComponent(branch)}?recursive=1`;
   try {
     const res = await fetchGitHubApi(treeUrl, headers, fetchImpl);
-    if (!res.ok) return null;
-    const data = (await res.json()) as { tree?: unknown };
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
+      return null;
+    }
+    const rawTree = await readBoundedText(res, 2 * 1024 * 1024);
+    if (!rawTree) return null;
+    const data = JSON.parse(rawTree) as { tree?: unknown };
     if (!Array.isArray(data.tree)) return null;
     const paths: string[] = [];
     for (const entry of data.tree) {

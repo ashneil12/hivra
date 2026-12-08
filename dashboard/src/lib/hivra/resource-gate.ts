@@ -60,7 +60,7 @@ export async function loadCurrentComputeUsage(
     await Promise.all([
       supabaseAdmin
         .from("hivra_agents")
-        .select("id, cpu, ram, status, type")
+        .select("id, cpu, ram, status, type, operation_kind, operation_payload")
         .eq("user_id", userId)
         .eq("deployment_mode", "hivra-managed")
         .neq("status", "deleted"),
@@ -110,8 +110,14 @@ export async function loadCurrentComputeUsage(
   const excludedSlots = activeLegacy.length - legacy.length;
   // Pool-exempt agents (e.g. Aeon) consume a slot but not the CPU/RAM pool, so
   // their reserved compute is excluded from the budget other agents draw from.
-  const usedHivraCpu = hivra.reduce((sum, row) => sum + (isPoolExempt(String(row.type)) ? 0 : (Number(row.cpu) || 0)), 0);
-  const usedHivraRamGb = hivra.reduce((sum, row) => sum + (isPoolExempt(String(row.type)) ? 0 : (Number(row.ram) || 0)), 0);
+  const reservedResizeNum = (row: Record<string, unknown>, field: "cpu" | "ram"): number => {
+    const base = Number(row[field]) || 0;
+    if (row.operation_kind !== "resize" || !row.operation_payload || typeof row.operation_payload !== "object") return base;
+    const pending = Number((row.operation_payload as Record<string, unknown>)[field]);
+    return Number.isFinite(pending) && pending > base ? pending : base;
+  };
+  const usedHivraCpu = hivra.reduce((sum, row) => sum + (isPoolExempt(String(row.type)) ? 0 : reservedResizeNum(row as Record<string, unknown>, "cpu")), 0);
+  const usedHivraRamGb = hivra.reduce((sum, row) => sum + (isPoolExempt(String(row.type)) ? 0 : reservedResizeNum(row as Record<string, unknown>, "ram")), 0);
   const usedLegacyCpu = legacy.reduce((sum, row) => sum + (Number(row.cpu_limit) || 0), 0);
   const usedLegacyRamGb = legacy.reduce((sum, row) => sum + ((Number(row.ram_limit) || 0) / 1024), 0);
 
@@ -120,6 +126,37 @@ export async function loadCurrentComputeUsage(
     usedRamGb: usedHivraRamGb + usedLegacyRamGb,
     activeCount: Math.max(0, (slotCount as number) - excludedSlots),
   };
+}
+
+/** Active managed hivra_agents compute (CPU + RAM in MB), including in-flight resize payloads. */
+export async function loadActiveHivraAgentsComputeMb(
+  userId: string,
+): Promise<{ cpu: number; ramMb: number; error: unknown }> {
+  if (!supabaseAdmin) return { cpu: 0, ramMb: 0, error: null };
+  const { data, error } = await supabaseAdmin
+    .from("hivra_agents")
+    .select("id, cpu, ram, status, type, operation_kind, operation_payload")
+    .eq("user_id", userId)
+    .eq("deployment_mode", "hivra-managed")
+    .neq("status", "deleted");
+  if (error) return { cpu: 0, ramMb: 0, error };
+  const rows = (Array.isArray(data) ? data : []).filter((r) => isActiveComputeStatus((r as { status?: unknown }).status));
+  let cpu = 0;
+  let ramMb = 0;
+  for (const raw of rows) {
+    const row = raw as Record<string, unknown>;
+    if (isPoolExempt(String(row.type))) continue;
+    const baseCpu = Number(row.cpu) || 0;
+    const baseRamGb = Number(row.ram) || 0;
+    const op = row.operation_kind === "resize" && row.operation_payload && typeof row.operation_payload === "object"
+      ? (row.operation_payload as Record<string, unknown>)
+      : null;
+    const effCpu = op && Number.isFinite(Number(op.cpu)) && Number(op.cpu) > baseCpu ? Number(op.cpu) : baseCpu;
+    const effRamGb = op && Number.isFinite(Number(op.ram)) && Number(op.ram) > baseRamGb ? Number(op.ram) : baseRamGb;
+    cpu += effCpu;
+    ramMb += effRamGb * 1024;
+  }
+  return { cpu, ramMb, error: null };
 }
 
 /** The launch copy for a full plan. The database refusal maps to the same words. */

@@ -5,11 +5,13 @@ import { reportOpsEvent } from "@/lib/ops-events";
 
 import {
   DIGEST_PATTERN,
+  isReleaseEligible,
   RELEASE_COLUMNS,
   releaseStage,
   shouldHaltRelease,
   stagePatch,
   type HermesRelease,
+  type ReleaseChannel,
   type ReleaseStage,
 } from "./policy";
 
@@ -268,23 +270,28 @@ export async function loadReleaseHealth(db: SupabaseClient, releaseId: string): 
     .order("created_at", { ascending: false })
     .limit(2000);
   if (error) throw new ReleaseStoreError("Failed to load release outcomes", 500);
-  const latest = new Map<string, ReleaseEventKind>();
+  const latest = new Map<string, { kind: ReleaseEventKind; voterKey: string }>();
   for (const row of (data ?? []) as Array<{ instance_id: string | null; kind: ReleaseEventKind; actor?: string | null }>) {
-    if (row.actor === "stale_attempt") continue;
-    if (row.instance_id && !latest.has(row.instance_id)) latest.set(row.instance_id, row.kind);
+    if (row.actor === "stale_attempt" || row.actor === "ineligible_instance") continue;
+    if (row.instance_id && !latest.has(row.instance_id)) {
+      const voterKey = row.actor && row.actor.startsWith("user:") ? row.actor : row.instance_id;
+      latest.set(row.instance_id, { kind: row.kind, voterKey });
+    }
   }
   let succeededBoxes = 0;
-  let failedBoxes = 0;
-  for (const kind of latest.values()) {
-    if (FAILURE_KINDS.includes(kind)) failedBoxes += 1;
+  const failedVoters = new Set<string>();
+  for (const { kind, voterKey } of latest.values()) {
+    if (FAILURE_KINDS.includes(kind)) failedVoters.add(voterKey);
     else succeededBoxes += 1;
   }
+  const failedBoxes = failedVoters.size;
   return { succeededBoxes, failedBoxes };
 }
 
 export interface BoxOutcome {
   instanceId: string;
   userId?: string | null;
+  channel?: ReleaseChannel | null;
   kind: Extract<ReleaseEventKind, "updated" | "failed" | "rolled_back" | "paused">;
   /** Digest the box was asked to run (the release being judged). */
   targetDigest: string | null;
@@ -311,15 +318,27 @@ export async function recordBoxOutcome(
       .maybeSingle();
     release = (data as unknown as HermesRelease | null) ?? null;
   }
+  const ineligible = Boolean(
+    release &&
+    outcome.channel &&
+    !isReleaseEligible(release, { instanceId: outcome.instanceId, channel: outcome.channel })
+  );
+  const eventActor = outcome.staleAttempt
+    ? "stale_attempt"
+    : ineligible
+      ? "ineligible_instance"
+      : outcome.userId
+        ? `user:${outcome.userId}`
+        : null;
   await recordEvent(db, {
     releaseId: release?.id ?? null,
     instanceId: outcome.instanceId,
     kind: outcome.kind,
     digest: outcome.targetDigest,
     detail: outcome.detail,
-    actor: outcome.staleAttempt ? "stale_attempt" : null,
+    actor: eventActor,
   });
-  if (!release || release.halted || outcome.kind === "updated" || outcome.staleAttempt) {
+  if (!release || release.halted || outcome.kind === "updated" || outcome.staleAttempt || ineligible) {
     return { releaseId: release?.id ?? null, halted: false };
   }
 

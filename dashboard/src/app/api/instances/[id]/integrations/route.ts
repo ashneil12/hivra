@@ -156,7 +156,7 @@ function buildWebUIIntegrationSshScript(params: {
   // never abort the CONNECT. buildPythonEnvPatchScript chowns the file to the
   // runtime UID, so after the first success the file is no longer root-owned.
   const hostEnvPatch = isDefaultProfile
-    ? `sudo -n python3 - <<'PY' || echo "[integrations] host env_file sync skipped (non-fatal)" >&2\n${buildPythonEnvPatchScript({
+    ? `sudo -n python3 -I - <<'PY' || echo "[integrations] host env_file sync skipped (non-fatal)" >&2\n${buildPythonEnvPatchScript({
         targetPath: `/opt/hermes/instances/${params.instanceId}/.env`,
         envUpdates: params.envUpdates,
         keysToRemove: params.keysToRemove,
@@ -173,7 +173,7 @@ cd "$INSTANCE_DIR"
 #    regardless of host-side file ownership. If this fails, the CONNECT fails.
 #    Resolve the runtime compose service: webfree has no webui service (it runs
 #    gateway), so hard-coding webui aborts the whole CONNECT under set -e.
-docker compose exec -T --user root ${runtimeComposeServiceExpr()} python - <<'PY'
+docker compose exec -T --user root ${runtimeComposeServiceExpr()} python -I - <<'PY'
 ${webuiPatch}
 PY
 # 2. Best-effort: keep the host-side compose env_file in sync (dashboard status

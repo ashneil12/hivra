@@ -59,8 +59,18 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
 
     // The box finished the move: record it so every later update path keeps the box on upstream.
     if (progress?.state === "done" && !offer.alreadyUpstream) {
-      const config = { ...(instance.config ?? {}), webuiAgentImage: NOFORK_UPSTREAM_ALIAS, agentSource: "upstream-overlay" };
-      const { error } = await supabaseAdmin.from("hermes_instances").update({ config }).eq("id", access.id!).eq("user_id", access.userId!);
+      const tbl = supabaseAdmin.from("hermes_instances") as unknown as {
+        select?: (cols: string) => { eq: (k: string, v: string) => { eq: (k: string, v: string) => { maybeSingle: () => Promise<{ data?: { config?: unknown; updated_at?: string | null } | null }> } } };
+      };
+      const latestRow = typeof tbl.select === "function"
+        ? (await tbl.select("config, updated_at").eq("id", access.id!).eq("user_id", access.userId!).maybeSingle())?.data ?? null
+        : null;
+      const baseConfig = (latestRow?.config && typeof latestRow.config === "object" ? latestRow.config : instance.config) ?? {};
+      const config = { ...(baseConfig as Record<string, unknown>), webuiAgentImage: NOFORK_UPSTREAM_ALIAS, agentSource: "upstream-overlay" };
+      const patch = latestRow?.updated_at ? { config, updated_at: new Date().toISOString() } : { config };
+      let upd = supabaseAdmin.from("hermes_instances").update(patch).eq("id", access.id!).eq("user_id", access.userId!);
+      if (latestRow?.updated_at && typeof upd.eq === "function") upd = upd.eq("updated_at", latestRow.updated_at);
+      const { error } = await upd;
       if (error) log.warn("could not record the upstream move", { source: SOURCE, instanceId: access.id, cause: error.message });
       else offer = await loadOffer({ ...instance, config });
     }

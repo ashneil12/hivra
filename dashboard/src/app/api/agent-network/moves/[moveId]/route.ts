@@ -12,10 +12,16 @@ import {
   updateSessionMoveState,
   type MoveState,
 } from "@/lib/agent-network/move-store";
-import { AgentNetworkError } from "@/lib/agent-network/store";
+import { authorizeNetworkRequest } from "@/lib/agent-network/authorize";
+import { AgentNetworkError, createSupabaseAuthzStore } from "@/lib/agent-network/store";
 import { isSameOriginMutationRequest } from "@/app/api/infrastructure/connections/request-security";
 import { hasCliScope, isDirectCliTokenRequest, resolveHubUserId, type ResolvedHubUser } from "@/lib/infrastructure/cli-auth";
+import { readBoundedText } from "@/lib/mcp/bounded-body";
+import { enforceRateLimit } from "@/lib/rate-limit";
 import { supabaseAdmin } from "@/lib/supabase";
+
+const MAX_MOVE_PATCH_BYTES = 64 * 1024;
+const MOVE_ITEM_RATE_LIMIT = { limit: 60, windowMs: 60_000 };
 
 const UUID_PATTERN = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 const VALID_STATES = new Set<MoveState>([
@@ -36,6 +42,7 @@ function jsonNoStore(body: unknown, status: number): NextResponse {
 
 async function resolveOrgContext(req: NextRequest): Promise<{
   orgId: string;
+  principalId: string | null;
   isCookieSession: boolean;
   hubUser: ResolvedHubUser | null;
 } | null> {
@@ -44,14 +51,19 @@ async function resolveOrgContext(req: NextRequest): Promise<{
   if (brainToken) {
     const verified = verifyBrainAccessToken(brainToken);
     if (!verified.ok) return null;
-    const { data: principalRow } = await supabaseAdmin
-      .from("hivra_principals")
-      .select("state")
-      .eq("org_id", verified.claims.orgId)
-      .eq("id", verified.claims.principalId)
-      .maybeSingle();
-    if (!principalRow || principalRow.state !== "joined") return null;
-    return { orgId: verified.claims.orgId, isCookieSession: false, hubUser: null };
+    const decision = await authorizeNetworkRequest(createSupabaseAuthzStore(supabaseAdmin), {
+      orgId: verified.claims.orgId,
+      principalId: verified.claims.principalId,
+      action: "brain.read",
+      source: "org",
+    });
+    if (!decision.allow) return null;
+    return {
+      orgId: verified.claims.orgId,
+      principalId: verified.claims.principalId,
+      isCookieSession: false,
+      hubUser: null,
+    };
   }
   const resolved = await resolveHubUserId(req);
   if (!resolved) return null;
@@ -64,9 +76,26 @@ async function resolveOrgContext(req: NextRequest): Promise<{
   if (!org?.id) return null;
   return {
     orgId: String(org.id),
+    principalId: null,
     isCookieSession: !isDirectCliTokenRequest(req, resolved),
     hubUser: resolved,
   };
+}
+
+async function principalOwnsOrTargetsMove(
+  orgId: string,
+  principalId: string,
+  row: { initiated_by_principal_id: string | null; target_computer_id: string },
+): Promise<boolean> {
+  if (row.initiated_by_principal_id === principalId) return true;
+  if (!supabaseAdmin || typeof supabaseAdmin.from !== "function") return false;
+  const { data } = await supabaseAdmin
+    .from("hivra_mesh_presence")
+    .select("computer_id")
+    .eq("org_id", orgId)
+    .eq("principal_id", principalId)
+    .maybeSingle();
+  return Boolean(data?.computer_id && data.computer_id === row.target_computer_id);
 }
 
 export async function GET(
@@ -89,9 +118,15 @@ export async function GET(
     }
   }
 
+  const rl = enforceRateLimit(`agent_network_move_get:${orgId}:${ctx.principalId ?? ctx.hubUser?.userId ?? "owner"}`, MOVE_ITEM_RATE_LIMIT);
+  if (!rl.success) return jsonNoStore({ error: "Too Many Requests" }, 429);
+
   try {
     const row = await getSessionMoveRow(supabaseAdmin, orgId, moveId);
     if (!row) return jsonNoStore({ error: "Move not found" }, 404);
+    if (ctx.principalId && !(await principalOwnsOrTargetsMove(orgId, ctx.principalId, row))) {
+      return jsonNoStore({ error: "Forbidden" }, 403);
+    }
     const move = mapSessionMoveRow(row);
 
     if (includeBundle) {
@@ -130,9 +165,15 @@ export async function PATCH(
   const { moveId } = await context.params;
   if (!UUID_PATTERN.test(moveId)) return jsonNoStore({ error: "Invalid moveId" }, 400);
 
+  const rl = enforceRateLimit(`agent_network_move_patch:${orgId}:${ctx.principalId ?? ctx.hubUser?.userId ?? "owner"}`, MOVE_ITEM_RATE_LIMIT);
+  if (!rl.success) return jsonNoStore({ error: "Too Many Requests" }, 429);
+
+  const bounded = await readBoundedText(req, MAX_MOVE_PATCH_BYTES);
+  if (!bounded.ok) return jsonNoStore({ error: bounded.error }, bounded.status);
+
   let body: Record<string, unknown>;
   try {
-    const parsed = await req.json();
+    const parsed = JSON.parse(bounded.text);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       return jsonNoStore({ error: "Request body must be a JSON object" }, 400);
     }
@@ -147,6 +188,13 @@ export async function PATCH(
   }
 
   try {
+    if (ctx.principalId) {
+      const existing = await getSessionMoveRow(supabaseAdmin, orgId, moveId);
+      if (!existing) return jsonNoStore({ error: "Move not found" }, 404);
+      if (!(await principalOwnsOrTargetsMove(orgId, ctx.principalId, existing))) {
+        return jsonNoStore({ error: "Forbidden" }, 403);
+      }
+    }
     const move = await updateSessionMoveState(supabaseAdmin, {
       orgId,
       moveId,

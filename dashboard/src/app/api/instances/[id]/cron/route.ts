@@ -8,6 +8,24 @@ import { fetchFirstReachableGatewayResponse } from "@/lib/agent-gateway";
 import { isPlatformDailyBriefJob } from "@/lib/daily-brief";
 import { getSecureUserInstance } from "@/lib/services/instance-security";
 import { isProTierUser } from "@/lib/billing/pro-tier";
+import { readBoundedText } from "@/lib/mcp/bounded-body";
+
+const MAX_CRON_BODY_BYTES = 16 * 1024;
+const freeCreateLocks = new Map<string, Promise<void>>();
+async function withFreeCreateLock<T>(instanceId: string, fn: () => Promise<T>): Promise<T> {
+  const prev = freeCreateLocks.get(instanceId) ?? Promise.resolve();
+  let release!: () => void;
+  const next = new Promise<void>((resolve) => { release = resolve; });
+  const tail = prev.then(() => next);
+  freeCreateLocks.set(instanceId, tail);
+  await prev;
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (freeCreateLocks.get(instanceId) === tail) freeCreateLocks.delete(instanceId);
+  }
+}
 import {
   enforceAuthenticatedRouteRateLimit,
   RATE_LIMIT_PRESETS,
@@ -395,9 +413,13 @@ export async function POST(
   }
 
   // Create a job.
+  const boundedCreate = await readBoundedText(request, MAX_CRON_BODY_BYTES);
+  if (!boundedCreate.ok) {
+    return NextResponse.json({ error: boundedCreate.error }, { status: boundedCreate.status });
+  }
   let body: z.infer<typeof CREATE_SCHEMA>;
   try {
-    body = CREATE_SCHEMA.parse(JSON.parse(await request.text()));
+    body = CREATE_SCHEMA.parse(JSON.parse(boundedCreate.text));
   } catch (error) {
     const message =
       error instanceof z.ZodError
@@ -412,41 +434,39 @@ export async function POST(
     return NextResponse.json({ error: "Invalid profile name" }, { status: 400 });
   }
 
-  // Free keeps ONE standing task: a non-Pro user may create only while they
-  // have < FREE_STANDING_TASK_LIMIT jobs. Pro users skip the list round-trip.
-  const createGate = await requireCreateAllowed(userId, guard.secureInstance);
-  if (createGate) return createGate;
+  return withFreeCreateLock(id, async () => {
+    const createGate = await requireCreateAllowed(userId, guard.secureInstance);
+    if (createGate) return createGate;
 
-  const proxyParams = new URLSearchParams({ profile: parsedProfile.data });
-  // Send the box exactly what its CronJobCreate model expects: the prompt and
-  // the RAW cron schedule string (not a parsed dict), plus name + deliver.
-  const rawBody = JSON.stringify({
-    prompt: body.prompt,
-    schedule: body.schedule,
-    name: body.name,
-    deliver: body.deliver,
-  });
-
-  try {
-    const response = await forwardCronRequest({
-      secureInstance: guard.secureInstance,
-      pathname: buildSidecarCronPath("", proxyParams),
-      method: "POST",
-      rawBody,
+    const proxyParams = new URLSearchParams({ profile: parsedProfile.data });
+    const rawBody = JSON.stringify({
+      prompt: body.prompt,
+      schedule: body.schedule,
+      name: body.name,
+      deliver: body.deliver,
     });
 
-    if (!response.ok) {
-      await response.text().catch(() => "");
-      logRejectedCronRequest(id, "POST", response, "create");
-      return NextResponse.json({ error: CRON_REQUEST_ERROR }, { status: response.status });
-    }
+    try {
+      const response = await forwardCronRequest({
+        secureInstance: guard.secureInstance,
+        pathname: buildSidecarCronPath("", proxyParams),
+        method: "POST",
+        rawBody,
+      });
 
-    const payload = await readCronPayload(response);
-    return NextResponse.json(payload ?? { ok: true }, { status: response.status });
-  } catch (err) {
-    logFailedCronRequest(id, "POST", err, "create");
-    return NextResponse.json({ error: CRON_REQUEST_ERROR }, { status: 502 });
-  }
+      if (!response.ok) {
+        await response.text().catch(() => "");
+        logRejectedCronRequest(id, "POST", response, "create");
+        return NextResponse.json({ error: CRON_REQUEST_ERROR }, { status: response.status });
+      }
+
+      const payload = await readCronPayload(response);
+      return NextResponse.json(payload ?? { ok: true }, { status: response.status });
+    } catch (err) {
+      logFailedCronRequest(id, "POST", err, "create");
+      return NextResponse.json({ error: CRON_REQUEST_ERROR }, { status: 502 });
+    }
+  });
 }
 
 // PUT — update an existing job. Open to any owner (managing a task they already
@@ -470,9 +490,13 @@ export async function PUT(
   const { id } = await params;
   const { searchParams } = new URL(request.url);
 
+  const boundedUpdate = await readBoundedText(request, MAX_CRON_BODY_BYTES);
+  if (!boundedUpdate.ok) {
+    return NextResponse.json({ error: boundedUpdate.error }, { status: boundedUpdate.status });
+  }
   let body: z.infer<typeof UPDATE_SCHEMA>;
   try {
-    body = UPDATE_SCHEMA.parse(JSON.parse(await request.text()));
+    body = UPDATE_SCHEMA.parse(JSON.parse(boundedUpdate.text));
   } catch (error) {
     const message =
       error instanceof z.ZodError

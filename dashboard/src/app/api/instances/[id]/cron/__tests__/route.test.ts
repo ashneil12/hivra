@@ -390,4 +390,14 @@ describe("/api/instances/[id]/cron", () => {
     );
     expect(res.status).toBe(400);
   });
+
+  it("rejects oversized cron create payloads with 413", async () => {
+    const huge = new NextRequest("http://localhost/api/instances/inst-123/cron", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Content-Length": String(64 * 1024) },
+      body: JSON.stringify({ prompt: "x".repeat(20_000), schedule: "0 9 * * *" }),
+    });
+    const res = await POST(huge, { params: Promise.resolve({ id: "inst-123" }) });
+    expect(res.status).toBe(413);
+  });
 });

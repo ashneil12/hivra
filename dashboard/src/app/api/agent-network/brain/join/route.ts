@@ -12,13 +12,20 @@ import {
   registerPrincipalKey,
   transitionPrincipal,
 } from "@/lib/agent-network/store";
+import { retryAfterSeconds } from "@/lib/authenticated-rate-limit";
+import { readBoundedText } from "@/lib/mcp/bounded-body";
+import { enforceRateLimit, getIP } from "@/lib/rate-limit";
 import { supabaseAdmin } from "@/lib/supabase";
 
 const UUID_PATTERN = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+const MAX_BRAIN_JOIN_BYTES = 16 * 1024;
+const JOIN_IP_RATE_LIMIT = { limit: 20, windowMs: 60_000 };
+const JOIN_PRINCIPAL_RATE_LIMIT = { limit: 10, windowMs: 60_000 };
 
-function jsonNoStore(body: unknown, status: number): NextResponse {
+function jsonNoStore(body: unknown, status: number, retryAfter?: number): NextResponse {
   const res = NextResponse.json(body, { status });
   res.headers.set("Cache-Control", "no-store");
+  if (retryAfter !== undefined) res.headers.set("Retry-After", String(retryAfter));
   return res;
 }
 
@@ -27,9 +34,19 @@ export async function POST(req: NextRequest) {
     return jsonNoStore({ error: "Database not configured" }, 503);
   }
 
+  const ipLimit = enforceRateLimit(`brain_join_ip:${getIP(req)}`, JOIN_IP_RATE_LIMIT);
+  if (!ipLimit.success) {
+    return jsonNoStore({ error: "Too Many Requests" }, 429, retryAfterSeconds(ipLimit.retryAfterMs));
+  }
+
+  const bounded = await readBoundedText(req, MAX_BRAIN_JOIN_BYTES);
+  if (!bounded.ok) {
+    return jsonNoStore({ error: bounded.error }, bounded.status);
+  }
+
   let body: unknown;
   try {
-    body = await req.json();
+    body = JSON.parse(bounded.text);
   } catch {
     return jsonNoStore({ error: "Invalid JSON body" }, 400);
   }
@@ -55,6 +72,11 @@ export async function POST(req: NextRequest) {
       { error: "orgId, principalId, publicKey, nonce, and signature are required" },
       400
     );
+  }
+
+  const principalLimit = enforceRateLimit(`brain_join_principal:${orgId}:${principalId}`, JOIN_PRINCIPAL_RATE_LIMIT);
+  if (!principalLimit.success) {
+    return jsonNoStore({ error: "Too Many Requests" }, 429, retryAfterSeconds(principalLimit.retryAfterMs));
   }
 
   try {

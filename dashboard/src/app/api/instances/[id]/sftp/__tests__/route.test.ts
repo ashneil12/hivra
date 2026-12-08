@@ -425,4 +425,14 @@ describe("GET /api/instances/[id]/sftp", () => {
     const res = await POST(req, { params: Promise.resolve({ id: "inst-123" }) });
     expect(res.status).toBe(400);
   });
+
+  it("rejects oversized SFTP payloads with 413 before parsing", async () => {
+    const req = new Request("http://localhost:3000/api/instances/inst-123/sftp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Content-Length": String(5 * 1024 * 1024) },
+      body: JSON.stringify({ action: "list", path: "/root" }),
+    });
+    const res = await POST(req, { params: Promise.resolve({ id: "inst-123" }) });
+    expect(res.status).toBe(413);
+  });
 });

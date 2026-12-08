@@ -315,24 +315,35 @@ export function validateCustomVariable(key: string): { valid: boolean; error?: s
     return { valid: false, error: 'Invalid Variable Name. Only letters, numbers, and underscores are allowed.' };
   }
 
-  // Prevent overriding critical system orchestration variables
+  // Prevent overriding critical system orchestration, Compose, linker, and runtime-loader variables
   const restrictedPrefixes = [
-    'HERMES_', 
-    'API_SERVER_KEY', 
-    'AWS_', 
-    'STRIPE_', 
-    'NEXT_PUBLIC_', 
-    'SSH_', 
-    'DOCKER_', 
-    'MYSQL_', 
-    'POSTGRES_', 
+    'HERMES_',
+    'API_SERVER_',
+    'GATEWAY_',
+    'AWS_',
+    'STRIPE_',
+    'NEXT_PUBLIC_',
+    'SSH_',
+    'DOCKER_',
+    'COMPOSE_',
+    'LD_',
+    'DYLD_',
+    'PYTHON',
+    'SUDO_',
+    'MYSQL_',
+    'POSTGRES_',
     'REDIS_'
   ];
-  
+  const restrictedExact = new Set([
+    'PORT', 'HOST', 'PATH', 'HOME', 'USER', 'SHELL', 'IFS',
+    'BASH_ENV', 'ENV', 'ZDOTDIR', 'PROMPT_COMMAND',
+    'NODE_OPTIONS', 'NODE_PATH', 'OPENSSL_CONF', 'GCONV_PATH', 'LOCPATH',
+    'PERL5OPT', 'RUBYOPT', 'JAVA_TOOL_OPTIONS'
+  ]);
+
   const upperKey = safeKey.toUpperCase();
-  const isRestricted = restrictedPrefixes.some(prefix => upperKey.startsWith(prefix)) || 
-                      upperKey === 'PORT' || 
-                      upperKey === 'HOST';
+  const isRestricted = restrictedPrefixes.some(prefix => upperKey.startsWith(prefix)) ||
+                      restrictedExact.has(upperKey);
 
   if (isRestricted) {
     return { valid: false, error: `The variable name "${safeKey}" is reserved for system use and cannot be modified.` };

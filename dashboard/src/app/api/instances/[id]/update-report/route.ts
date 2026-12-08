@@ -31,6 +31,7 @@ interface InstanceUpdateReportRecord {
   api_server_key_encrypted: string | null;
   status: string | null;
   lifecycle_state?: string | null;
+  release_channel?: string | null;
   deleted_at: string | null;
 }
 
@@ -190,7 +191,7 @@ async function recordReleaseReport(
   const isRedeploying = instance.status === "redeploying" || instance.lifecycle_state === "redeploying";
   const staleAttempt =
     !error && (
-      (!report.attemptStamp && !isRedeploying) ||
+      !isRedeploying ||
       (Boolean(report.attemptStamp) && Array.isArray(releaseWrittenRows) && releaseWrittenRows.length === 0)
     );
   if (error) {
@@ -202,9 +203,11 @@ async function recordReleaseReport(
   }
   if (kind) {
     try {
+      const channel = instance.release_channel === "canary" ? "canary" : instance.release_channel === "stable" ? "stable" : null;
       await recordBoxOutcome(supabaseAdmin, {
         instanceId: instance.id,
         userId: instance.user_id,
+        channel,
         kind,
         targetDigest: kind === "updated" ? (release.targetDigest ?? release.digest ?? null) : (release.targetDigest ?? null),
         detail: report.reason ?? report.detail ?? null,
@@ -252,9 +255,12 @@ async function recordUpdateReport(params: {
     attempt?: string;
   };
   release?: ReleaseReport;
+  skipIpRateLimit?: boolean;
 }) {
-  const ipRateLimitError = enforceUpdateReportIpRateLimit(params.clientIp);
-  if (ipRateLimitError) return ipRateLimitError;
+  if (!params.skipIpRateLimit) {
+    const ipRateLimitError = enforceUpdateReportIpRateLimit(params.clientIp);
+    if (ipRateLimitError) return ipRateLimitError;
+  }
 
   if (!supabaseAdmin) return apiError("Database not configured", 500);
   // A malformed id cannot name an instance, so it is refused before any query.
@@ -262,7 +268,7 @@ async function recordUpdateReport(params: {
 
   const { data: instance, error } = await supabaseAdmin
     .from("hermes_instances")
-    .select("id, user_id, api_server_key_encrypted, status, lifecycle_state, deleted_at")
+    .select("id, user_id, api_server_key_encrypted, status, lifecycle_state, release_channel, deleted_at")
     .eq("id", params.id)
     .is("deleted_at", null)
     .maybeSingle<InstanceUpdateReportRecord>();
@@ -665,6 +671,7 @@ export async function POST(
     return await recordUpdateReport({
       id,
       clientIp,
+      skipIpRateLimit: true,
       authHeader: req.headers.get("authorization"),
       report: {
         status: normalizeOptionalString(body?.status),

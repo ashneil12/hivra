@@ -62,12 +62,13 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     // billing reads, and before any write or wake: a holder-funded seat rejects
     // always-on/override attempts before any side effect, while a paid seat
     // keeps every existing control even when its owner separately holds tokens.
-    const { data: seat, error: seatError } = await supabaseAdmin
+    let seatQuery = supabaseAdmin
       .from("hivra_agents")
-      .select("id, seat_funding")
+      .select("id, seat_funding, always_on, sleep_policy")
       .eq("id", id)
-      .eq("user_id", userId)
-      .maybeSingle();
+      .eq("user_id", userId);
+    if (typeof seatQuery.neq === "function") seatQuery = seatQuery.neq("status", "deleted");
+    const { data: seat, error: seatError } = await seatQuery.maybeSingle();
     if (seatError) {
       if (["PGRST116", "22P02"].includes(seatError.code)) return apiError("Agent not found", 404);
       return apiError("Could not save this setting.", 503);
@@ -91,24 +92,25 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
     // Plans bought on the plan ladder include a set number of agents kept
     // awake. Plans from before the ladder have no such limit.
-    if (patch.always_on === true || patch.sleep_policy === "off") {
-      const ladder = await loadLadderEntitlement(userId);
-      if (ladder) {
-        const awake = await countAlwaysOnAgents(userId, id);
-        if (awake >= ladder.alwaysOnLimit) {
-          return apiError(alwaysOnLimitMessage(ladder.name, ladder.alwaysOnLimit), 403, undefined, {
-            reason: "always_on_limit",
-            alwaysOnLimit: ladder.alwaysOnLimit,
-          });
-        }
+    const enablingAwake = patch.always_on === true || patch.sleep_policy === "off";
+    const ladder = enablingAwake ? await loadLadderEntitlement(userId) : null;
+    if (enablingAwake && ladder) {
+      const awake = await countAlwaysOnAgents(userId, id);
+      if (awake >= ladder.alwaysOnLimit) {
+        return apiError(alwaysOnLimitMessage(ladder.name, ladder.alwaysOnLimit), 403, undefined, {
+          reason: "always_on_limit",
+          alwaysOnLimit: ladder.alwaysOnLimit,
+        });
       }
     }
 
-    const { data, error } = await supabaseAdmin
+    let updateQuery = supabaseAdmin
       .from("hivra_agents")
       .update(patch)
       .eq("id", id)
-      .eq("user_id", userId)
+      .eq("user_id", userId);
+    if (typeof updateQuery.neq === "function") updateQuery = updateQuery.neq("status", "deleted");
+    const { data, error } = await updateQuery
       .select("id, always_on, sleep_policy, seat_funding")
       .maybeSingle();
     if (error) {
@@ -116,6 +118,19 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       return apiError("Could not save this setting.", 503);
     }
     if (!data) return apiError("Agent not found", 404);
+    if (enablingAwake && ladder) {
+      const postAwake = await countAlwaysOnAgents(userId, id);
+      if (postAwake >= ladder.alwaysOnLimit) {
+        const revertPatch: Record<string, unknown> = {};
+        if ("always_on" in patch) revertPatch.always_on = (seat as { always_on?: boolean }).always_on ?? false;
+        if ("sleep_policy" in patch) revertPatch.sleep_policy = (seat as { sleep_policy?: string }).sleep_policy ?? "full";
+        await supabaseAdmin.from("hivra_agents").update(revertPatch).eq("id", id).eq("user_id", userId);
+        return apiError(alwaysOnLimitMessage(ladder.name, ladder.alwaysOnLimit), 403, undefined, {
+          reason: "always_on_limit",
+          alwaysOnLimit: ladder.alwaysOnLimit,
+        });
+      }
+    }
     const effective = { always_on: effectiveAlwaysOn(data), sleep_policy: effectiveSleepPolicy(data) };
     if (effective.always_on === true || effective.sleep_policy === "off") {
       // A no-op for an awake agent (one read). The wake itself carries on after the answer.
