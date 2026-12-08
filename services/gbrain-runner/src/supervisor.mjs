@@ -97,10 +97,13 @@ export function createGbrainSupervisor(options = {}) {
     options.databaseUrl !== undefined
       ? options.databaseUrl
       : process.env.GBRAIN_DATABASE_URL || null;
+  const envIdleTimeout = Number(process.env.GBRAIN_IDLE_TIMEOUT_MS);
   const idleTimeoutMs =
-    typeof options.idleTimeoutMs === "number" && options.idleTimeoutMs > 0
+    typeof options.idleTimeoutMs === "number" && Number.isFinite(options.idleTimeoutMs) && options.idleTimeoutMs > 0
       ? options.idleTimeoutMs
-      : Number(process.env.GBRAIN_IDLE_TIMEOUT_MS || 5 * 60 * 1000);
+      : Number.isFinite(envIdleTimeout) && envIdleTimeout > 0
+        ? envIdleTimeout
+        : 5 * 60 * 1000;
   const reaperIntervalMs =
     typeof options.reaperIntervalMs === "number" && options.reaperIntervalMs > 0
       ? options.reaperIntervalMs
@@ -149,7 +152,9 @@ export function createGbrainSupervisor(options = {}) {
           method: "GET",
           signal: AbortSignal.timeout(1_000),
         });
-        if (res.status === 200) {
+        const ok = res.status === 200;
+        await res.body?.cancel().catch(() => {});
+        if (ok) {
           return;
         }
       } catch {
@@ -178,16 +183,35 @@ export function createGbrainSupervisor(options = {}) {
     await fs.mkdir(orgHome, { recursive: true });
 
     const token = crypto.randomBytes(32).toString("hex");
-    const childEnv = {
-      ...baseEnv,
-      GBRAIN_HOME: orgHome,
-      GBRAIN_ADMIN_BOOTSTRAP_TOKEN: token,
-      GBRAIN_DISABLE_UPDATE_CHECK: "1",
-      NO_UPDATE_NOTIFIER: "1",
-    };
-    delete childEnv.HIVRA_GBRAIN_RUNNER_SECRET;
-    if (databaseUrl) {
-      childEnv.GBRAIN_DATABASE_URL = databaseUrl;
+    const SAFE_BASE_ENV_KEYS = ["PATH", "HOME", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "TZ", "NODE_ENV", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS"];
+    const childEnv = {};
+    for (const k of SAFE_BASE_ENV_KEYS) {
+      if (typeof baseEnv[k] === "string") childEnv[k] = baseEnv[k];
+    }
+    childEnv.GBRAIN_HOME = orgHome;
+    childEnv.GBRAIN_ADMIN_BOOTSTRAP_TOKEN = token;
+    childEnv.GBRAIN_DISABLE_UPDATE_CHECK = "1";
+    childEnv.NO_UPDATE_NOTIFIER = "1";
+    const resolvedDbUrl =
+      typeof options.resolveDatabaseUrl === "function"
+        ? options.resolveDatabaseUrl(orgId)
+        : databaseUrl
+          ? (() => {
+              try {
+                const u = new URL(databaseUrl);
+                const schemaName = `org_${orgId.replace(/[^a-z0-9_]/gi, "_")}`;
+                const existingOpts = u.searchParams.get("options") || "";
+                if (!/search_path=/i.test(existingOpts)) {
+                  u.searchParams.set("options", `${existingOpts ? existingOpts + " " : ""}-c search_path=${schemaName}`);
+                }
+                return u.toString();
+              } catch {
+                return databaseUrl;
+              }
+            })()
+          : null;
+    if (resolvedDbUrl) {
+      childEnv.GBRAIN_DATABASE_URL = resolvedDbUrl;
     }
 
     const args = [
@@ -261,9 +285,11 @@ export function createGbrainSupervisor(options = {}) {
       throw new RunnerHttpError("Supervisor is shutting down", 503);
     }
 
-    const pendingSleep = inflightSleeps.get(orgId);
-    if (pendingSleep) {
-      await pendingSleep.catch(() => {});
+    while (inflightSleeps.has(orgId)) {
+      await inflightSleeps.get(orgId)?.catch(() => {});
+    }
+    if (closed) {
+      throw new RunnerHttpError("Supervisor is shutting down", 503);
     }
 
     const existing = workers.get(orgId);
@@ -313,6 +339,15 @@ export function createGbrainSupervisor(options = {}) {
         signal: AbortSignal.timeout(Math.max(startupTimeoutMs, 60_000)),
       });
       text = await res.text();
+    } catch (err) {
+      const name = err instanceof Error ? err.name : "";
+      if (name === "TimeoutError" || name === "AbortError") {
+        throw new RunnerHttpError(`gbrain worker request timed out for org ${orgId}`, 504);
+      }
+      throw new RunnerHttpError(
+        `gbrain worker upstream error for org ${orgId}: ${err instanceof Error ? err.message : String(err)}`,
+        502,
+      );
     } finally {
       worker.inflight = Math.max(0, worker.inflight - 1);
       worker.lastActivityAt = Date.now();
@@ -346,6 +381,11 @@ export function createGbrainSupervisor(options = {}) {
     const pendingWake = inflightWakes.get(orgId);
     if (pendingWake) {
       await pendingWake.catch(() => {});
+    }
+    const raceSleep = inflightSleeps.get(orgId);
+    if (raceSleep) {
+      await raceSleep.catch(() => {});
+      return { orgId, slept: false };
     }
     const worker = workers.get(orgId);
     if (!worker) {
@@ -394,11 +434,18 @@ export function createGbrainSupervisor(options = {}) {
   async function shutdownAll() {
     closed = true;
     clearInterval(reaperTimer);
-    if (inflightWakes.size > 0) {
-      await Promise.allSettled([...inflightWakes.values()]);
+    while (inflightWakes.size > 0 || workers.size > 0 || inflightSleeps.size > 0) {
+      if (inflightWakes.size > 0) {
+        await Promise.allSettled([...inflightWakes.values()]);
+      }
+      if (workers.size > 0) {
+        const activeIds = [...workers.keys()];
+        await Promise.allSettled(activeIds.map((id) => sleepOrg(id)));
+      }
+      if (inflightSleeps.size > 0) {
+        await Promise.allSettled([...inflightSleeps.values()]);
+      }
     }
-    const activeIds = [...workers.keys()];
-    await Promise.allSettled(activeIds.map((id) => sleepOrg(id)));
   }
 
   return {

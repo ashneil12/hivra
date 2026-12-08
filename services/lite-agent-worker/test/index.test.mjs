@@ -4483,3 +4483,28 @@ test('security regressions: SSRF URLs, channel path injection, JSON null webhook
   assert.match(tgSend.body.text, /<a href="https:\/\/example\.test\/docs">R&amp;D<\/a>/);
   assert.doesNotMatch(tgSend.body.text, /&amp;amp;/);
 });
+
+test('Wave 10: GET /watches ignores unsigned query quota params and uninitialized webhook UUID returns 401 without error', async (t) => {
+  const { mf, call } = await worker(t);
+  const { agentId } = await agentWithSession(call);
+
+  // Unsigned query params on GET /watches must not raise persisted maxActiveWatches
+  const getRes = await mf.dispatchFetch(
+    `${BASE}/v1/agents/${agentId}/watches?maxActiveWatches=25&minWatchIntervalMinutes=60`,
+    signed('user_alice', 'GET', `/v1/agents/${agentId}/watches`),
+  );
+  assert.equal(getRes.status, 200);
+  const getJson = await getRes.json();
+  assert.equal(getJson.limits.maxActive, 1);
+  assert.equal(getJson.limits.minIntervalMinutes, 1440);
+
+  // Random uninitialized UUID webhook probe returns 401 cleanly
+  const randId = '00000000-0000-4000-8000-000000000999';
+  const whRes = await mf.dispatchFetch(`${BASE}/telegram/webhook/${randId}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': 'nope' },
+    body: JSON.stringify({ message: { chat: { id: 1 }, text: 'hi' } }),
+  });
+  assert.equal(whRes.status, 401);
+});
+

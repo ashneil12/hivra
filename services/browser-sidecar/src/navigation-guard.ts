@@ -19,6 +19,7 @@
 
 import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP } from "node:net";
+import { hostname as osHostname, networkInterfaces } from "node:os";
 
 const BLOCKED_HOSTS = new Set<string>([
   "warden",
@@ -44,53 +45,85 @@ function stripBrackets(host: string): string {
   return out;
 }
 
-function hexPairToIpv4(tail: string): string | null {
-  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(tail)) return tail;
-  const hex = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(tail);
-  if (!hex) return null;
-  const high = Number.parseInt(hex[1], 16);
-  const low = Number.parseInt(hex[2], 16);
-  if (!Number.isFinite(high) || !Number.isFinite(low)) return null;
-  return [(high >> 8) & 0xff, high & 0xff, (low >> 8) & 0xff, low & 0xff].join(".");
-}
-
-// Extract embedded IPv4 from IPv4-mapped (::ffff:), IPv4-translated (::ffff:0:),
-// or deprecated IPv4-compatible (::a.b.c.d) IPv6 addresses.
-function embeddedMappedIpv4(host: string): string | null {
-  for (const prefix of ["::ffff:0:", "::ffff:", "0:0:0:0:0:ffff:"]) {
-    if (host.startsWith(prefix)) {
-      const ip = hexPairToIpv4(host.slice(prefix.length));
-      if (ip) return ip;
+function getOwnInterfaceAddresses(): Set<string> {
+  const own = new Set<string>();
+  try {
+    const h = osHostname().toLowerCase().trim();
+    if (h) own.add(h);
+  } catch {}
+  try {
+    const ifaces = networkInterfaces();
+    for (const entries of Object.values(ifaces)) {
+      if (!entries) continue;
+      for (const entry of entries) {
+        if (entry?.address) own.add(stripBrackets(entry.address.toLowerCase()));
+      }
     }
-  }
-  if (host.startsWith("::") && host.includes(".")) {
-    const ip = hexPairToIpv4(host.slice(2));
-    if (ip) return ip;
-  }
-  return null;
+  } catch {}
+  return own;
 }
 
-function isIpv6LoopbackOrUnspecified(host: string): boolean {
-  if (!host.includes(":")) return false;
-  if (host === "::" || host === "::1") return true;
-  if (/^(?:0+:){7}0+$/.test(host)) return true;
-  if (/^(?:0+:){7}0*1$/.test(host)) return true;
+function expandIpv6Words(host: string): number[] | null {
+  if (!host.includes(":")) return null;
+  let addr = host.toLowerCase();
+  const lastColon = addr.lastIndexOf(":");
+  if (addr.includes(".") && lastColon >= 0) {
+    const v4Part = addr.slice(lastColon + 1);
+    const octets = v4Part.split(".").map(Number);
+    if (octets.length !== 4 || octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+    const h1 = ((octets[0] << 8) | octets[1]).toString(16);
+    const h2 = ((octets[2] << 8) | octets[3]).toString(16);
+    addr = `${addr.slice(0, lastColon)}:${h1}:${h2}`;
+  }
+  const halves = addr.split("::");
+  if (halves.length > 2) return null;
+  const left = halves[0] ? halves[0].split(":") : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(":") : [];
+  const missing = 8 - (left.length + right.length);
+  if (missing < 0 || (halves.length === 1 && missing !== 0)) return null;
+  const full = [...left, ...Array<string>(missing).fill("0"), ...right];
+  const words = full.map((h) => (/^[0-9a-f]{1,4}$/.test(h) ? Number.parseInt(h, 16) : -1));
+  return words.some((w) => w < 0) ? null : words;
+}
+
+function wordsToIpv4(hi: number, lo: number): string {
+  return [(hi >> 8) & 0xff, hi & 0xff, (lo >> 8) & 0xff, lo & 0xff].join(".");
+}
+
+function isIpv4Blocked(ip: string): boolean {
+  if (ip === "127.0.0.1" || ip.startsWith("127.")) return true;
+  if (ip === "0.0.0.0" || /^0\./.test(ip)) return true;
+  if (/^169\.254\./.test(ip)) return true;
   return false;
 }
 
-function isLoopbackOrUnspecified(host: string): boolean {
-  if (host === "localhost" || host.endsWith(".localhost")) return true;
-  if (host === "127.0.0.1" || host.startsWith("127.")) return true;
-  if (host === "0.0.0.0" || /^0\./.test(host)) return true;
-  if (isIpv6LoopbackOrUnspecified(host)) return true;
-  return false;
-}
-
-// 169.254.0.0/16, IPv6 fe80::/10 link-local, and AWS IMDSv2 IPv6 fd00:ec2::254.
-function isLinkLocalOrMetadata(host: string): boolean {
-  if (/^169\.254\./.test(host)) return true;
-  if (/^fe[89ab][0-9a-f]?:/i.test(host)) return true;
-  if (host === "fd00:ec2::254" || host === "fd00:0ec2::254") return true;
+function isBlockedIpv6(host: string): boolean {
+  const w = expandIpv6Words(host);
+  if (!w) return false;
+  const zero0_4 = w[0] === 0 && w[1] === 0 && w[2] === 0 && w[3] === 0 && w[4] === 0;
+  // :: and ::1
+  if (zero0_4 && w[5] === 0 && w[6] === 0 && (w[7] === 0 || w[7] === 1)) return true;
+  // IPv4-mapped (::ffff:0:0/96) and IPv4-compatible (::/96, incl. WHATWG hex [::7f00:1], [::a9fe:a9fe])
+  if (zero0_4 && (w[5] === 0xffff || w[5] === 0)) {
+    if (isIpv4Blocked(wordsToIpv4(w[6], w[7]))) return true;
+  }
+  // IPv4-translated SIIT (::ffff:0:0:0/96)
+  if (w[0] === 0 && w[1] === 0 && w[2] === 0 && w[3] === 0 && w[4] === 0xffff && w[5] === 0) {
+    if (isIpv4Blocked(wordsToIpv4(w[6], w[7]))) return true;
+  }
+  // NAT64 well-known prefix (64:ff9b::/96) & local NAT64 (64:ff9b:1::/48)
+  if (w[0] === 0x0064 && w[1] === 0xff9b) {
+    if (w[2] === 0x0001) return true;
+    if (w[2] === 0 && w[3] === 0 && w[4] === 0 && w[5] === 0 && isIpv4Blocked(wordsToIpv4(w[6], w[7]))) return true;
+  }
+  // 6to4 (2002::/16) embeds IPv4 in words 1..2
+  if (w[0] === 0x2002 && isIpv4Blocked(wordsToIpv4(w[1], w[2]))) return true;
+  // Link-local fe80::/10
+  if ((w[0] & 0xffc0) === 0xfe80) return true;
+  // AWS IMDSv2 IPv6 fd00:ec2::254 in any compressed/expanded form
+  if (w[0] === 0xfd00 && w[1] === 0x0ec2 && w[2] === 0 && w[3] === 0 && w[4] === 0 && w[5] === 0 && w[6] === 0 && w[7] === 0x0254) {
+    return true;
+  }
   return false;
 }
 
@@ -98,11 +131,11 @@ export function isBlockedNavigationHost(hostname: string): boolean {
   let lower = stripBrackets(hostname.toLowerCase().trim());
   while (lower.endsWith(".")) lower = lower.slice(0, -1);
   if (!lower) return true;
-  const candidate = embeddedMappedIpv4(lower) ?? lower;
-  if (isLoopbackOrUnspecified(candidate)) return true;
-  if (isLinkLocalOrMetadata(candidate)) return true;
-  if (BLOCKED_HOSTS.has(candidate)) return true;
+  if (lower === "localhost" || lower.endsWith(".localhost")) return true;
+  if (isIpv4Blocked(lower)) return true;
+  if (lower.includes(":") && isBlockedIpv6(lower)) return true;
   if (BLOCKED_HOSTS.has(lower)) return true;
+  if (getOwnInterfaceAddresses().has(lower)) return true;
   return false;
 }
 
@@ -217,7 +250,8 @@ export interface WatchedFrame {
   url(): string;
 }
 export interface WatchedResponse {
-  request(): { resourceType(): string };
+  url?(): string;
+  request(): { resourceType(): string; url?(): string };
   serverAddr(): Promise<{ ipAddress: string; port: number } | null>;
 }
 export interface WatchedPage {
@@ -249,6 +283,15 @@ export function installPageNavigationWatchdog(page: WatchedPage): void {
     if (urlHostBlocked(frame.url())) park();
   });
   page.on("response", (response) => {
+    const resUrl = typeof response.url === "function"
+      ? response.url()
+      : typeof response.request?.().url === "function"
+        ? response.request().url!()
+        : "";
+    if (resUrl && urlHostBlocked(resUrl)) {
+      park();
+      return;
+    }
     void response
       .serverAddr()
       .then((addr) => {
@@ -290,32 +333,49 @@ async function urlResolvesToBlockedHost(rawUrl: string): Promise<boolean> {
   if (!NETWORK_PROTOCOLS.has(parsed.protocol)) return false;
   const host = stripBrackets(parsed.hostname.toLowerCase().trim());
   if (!host || isIP(host) !== 0) return false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
   try {
-    const records = await dnsLookup(host, { all: true });
+    const records = await Promise.race([
+      dnsLookup(host, { all: true }),
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error("DNS lookup timed out")), 5_000);
+        timer.unref?.();
+      }),
+    ]);
     for (const rec of records) {
       if (isBlockedNavigationHost(rec.address)) return true;
     }
   } catch {
-    // Non-existent / offline domains will fail in Chromium or be caught by serverAddr watchdog.
+    // Non-existent / offline / slow domains will fail in Chromium or be caught by serverAddr watchdog.
+  } finally {
+    if (timer) clearTimeout(timer);
   }
   return false;
 }
 
 export async function installNavigationRouteGuard(ctx: GuardedContext): Promise<void> {
   await ctx.route("**/*", async (route) => {
-    if (await urlResolvesToBlockedHost(route.request().url())) {
-      await route.abort("blockedbyclient");
-      return;
+    try {
+      if (await urlResolvesToBlockedHost(route.request().url())) {
+        await route.abort("blockedbyclient");
+        return;
+      }
+      await route.fallback();
+    } catch {
+      // Ignore Target closed / already handled errors during page or context teardown.
     }
-    await route.fallback();
   });
   // WebSockets skip context.route and the same-origin rules, so a page could
   // otherwise talk to a WebSocket server on loopback or a sibling container.
   await ctx.routeWebSocket(/.*/, async (ws) => {
-    if (await urlResolvesToBlockedHost(ws.url())) {
-      await ws.close({ code: 1008, reason: "blocked destination" });
-      return;
+    try {
+      if (await urlResolvesToBlockedHost(ws.url())) {
+        await ws.close({ code: 1008, reason: "blocked destination" });
+        return;
+      }
+      ws.connectToServer();
+    } catch {
+      // Ignore Target closed errors during teardown.
     }
-    ws.connectToServer();
   });
 }

@@ -140,8 +140,18 @@ func (c *cliClient) ensureRunning() error {
 }
 
 func (c *cliClient) call(method string, params map[string]any) (any, int, error) {
-	if err := c.ensureRunning(); err != nil {
-		return nil, exitErr, err
+	return c.callInternal(method, params, true)
+}
+
+func (c *cliClient) callNoAutostart(method string, params map[string]any) (any, int, error) {
+	return c.callInternal(method, params, false)
+}
+
+func (c *cliClient) callInternal(method string, params map[string]any, autostart bool) (any, int, error) {
+	if autostart {
+		if err := c.ensureRunning(); err != nil {
+			return nil, exitErr, err
+		}
 	}
 	body, _ := json.Marshal(api.CallRequest{Method: method, Params: params})
 	resp, err := c.doRequest(context.Background(), http.MethodPost, "http://hivra/v1/api/call", bytes.NewReader(body), "application/json")
@@ -595,8 +605,8 @@ func runTerm(cli *cliClient, args []string) int {
 
 	case "resize":
 		fs := flag.NewFlagSet("term resize", flag.ContinueOnError)
-		sess := fs.String("s", "", "Session target")
-		blk := fs.String("b", "", "Block target")
+		sess := fs.String("s", defaultSess, "Session target")
+		blk := fs.String("b", defaultBlk, "Block target")
 		rows := fs.Int("rows", 0, "Terminal rows (1..500)")
 		cols := fs.Int("cols", 0, "Terminal columns (1..500)")
 		ratio := fs.Int("ratio", 0, "Split ratio (10..90)")
@@ -748,13 +758,31 @@ func runAttach(cli *cliClient, args []string) int {
 		defer restoreTTY()
 	}
 
-	if rows, cols, err := pty.GetWinsize(os.Stdin); err == nil && rows > 0 && cols > 0 {
-		_, _, _ = cli.call("block.resize", map[string]any{"block_id": hello.BlockID, "rows": int(rows), "cols": int(cols)})
+	if !hello.Exited {
+		if rows, cols, err := pty.GetWinsize(os.Stdin); err == nil && rows > 0 && cols > 0 {
+			_, _, _ = cli.callNoAutostart("block.resize", map[string]any{"block_id": hello.BlockID, "rows": int(rows), "cols": int(cols)})
+		}
 	}
 	if sb, err := base64.StdEncoding.DecodeString(hello.Scrollback); err == nil && len(sb) > 0 {
 		_, _ = os.Stdout.Write(sb)
 	}
 	if hello.Exited {
+		for sc.Scan() {
+			var frame struct {
+				Type       string `json:"type"`
+				DataBase64 string `json:"data_base64"`
+			}
+			if err := json.Unmarshal(sc.Bytes(), &frame); err != nil {
+				continue
+			}
+			if frame.Type == "output" {
+				if raw, err := base64.StdEncoding.DecodeString(frame.DataBase64); err == nil {
+					_, _ = os.Stdout.Write(raw)
+				}
+			} else if frame.Type == "exit" {
+				break
+			}
+		}
 		return exitOK
 	}
 
@@ -772,7 +800,7 @@ func runAttach(cli *cliClient, args []string) int {
 					return
 				}
 				if rows, cols, err := pty.GetWinsize(os.Stdin); err == nil && rows > 0 && cols > 0 {
-					_, _, _ = cli.call("block.resize", map[string]any{"block_id": hello.BlockID, "rows": int(rows), "cols": int(cols)})
+					_, _, _ = cli.callNoAutostart("block.resize", map[string]any{"block_id": hello.BlockID, "rows": int(rows), "cols": int(cols)})
 				}
 			}
 		}
@@ -788,7 +816,7 @@ func runAttach(cli *cliClient, args []string) int {
 					cancelAttach()
 					return
 				}
-				if _, _, werr := cli.call("block.write", map[string]any{
+				if _, _, werr := cli.callNoAutostart("block.write", map[string]any{
 					"block_id":    hello.BlockID,
 					"data_base64": base64.StdEncoding.EncodeToString(buf[:n]),
 				}); werr != nil {
@@ -1376,7 +1404,7 @@ func runServer(cli *cliClient, args []string) int {
 		fmt.Println("hivra-sessiond started at", cli.sockPath)
 		return exitOK
 	case "status":
-		res, code, err := cli.call("server.status", map[string]any{})
+		res, code, err := cli.callNoAutostart("server.status", map[string]any{})
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "Error:", err)
 			return code
@@ -1384,7 +1412,7 @@ func runServer(cli *cliClient, args []string) int {
 		printJSON(res)
 		return exitOK
 	case "stop":
-		res, code, err := cli.call("server.stop", map[string]any{})
+		res, code, err := cli.callNoAutostart("server.stop", map[string]any{})
 		if err != nil && !errors.Is(err, io.EOF) {
 			fmt.Fprintln(os.Stderr, "Error:", err)
 			return code

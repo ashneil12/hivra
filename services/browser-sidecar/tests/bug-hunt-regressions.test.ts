@@ -144,3 +144,79 @@ describe("browser-sidecar regression guards", () => {
     expect(r3.statusCode).toBe(400);
   });
 });
+
+describe("Wave 10 bug hunt regressions", () => {
+  it("blocks WHATWG-normalized IPv6 IPv4-compatible, NAT64, 6to4, and expanded AWS IMDSv2 URLs", async () => {
+    const { assertNavigationAllowed, isBlockedNavigationHost } = await import("../src/navigation-guard.js");
+    for (const url of [
+      "http://[::127.0.0.1]/",
+      "http://[::169.254.169.254]/latest/meta-data/",
+      "http://[64:ff9b::127.0.0.1]/",
+      "http://[64:ff9b::169.254.169.254]/",
+      "http://[0:0:0:0:0:0:127.0.0.1]/",
+      "http://[2002:7f00:0001::1]/",
+    ]) {
+      expect(() => assertNavigationAllowed(url)).toThrow();
+    }
+    expect(isBlockedNavigationHost("fd00:ec2:0:0:0:0:0:254")).toBe(true);
+  });
+
+  it("parks page on blocked response.url() even when serverAddr is RFC1918 and catches closed-route rejections", async () => {
+    const { installPageNavigationWatchdog, installNavigationRouteGuard } = await import("../src/navigation-guard.js");
+    const listeners: Record<string, ((arg: unknown) => void)[]> = {};
+    const gotoCalls: string[] = [];
+    const fakePage = {
+      goto: async (u: string) => { gotoCalls.push(u); },
+      on: (ev: string, fn: (arg: unknown) => void) => {
+        (listeners[ev] ??= []).push(fn);
+      },
+    };
+    installPageNavigationWatchdog(fakePage as never);
+    for (const fn of listeners.response ?? []) {
+      fn({
+        url: () => "http://warden:8080/internal",
+        request: () => ({ resourceType: () => "fetch", url: () => "http://warden:8080/internal" }),
+        serverAddr: async () => ({ ipAddress: "172.18.0.2", port: 8080 }),
+      });
+    }
+    expect(gotoCalls).toContain("about:blank");
+
+    let routeHandler: ((r: unknown) => Promise<void>) | null = null;
+    let wsHandler: ((w: unknown) => Promise<void>) | null = null;
+    await installNavigationRouteGuard({
+      route: async (_pat, h) => { routeHandler = h as never; },
+      routeWebSocket: async (_pat, h) => { wsHandler = h as never; },
+    });
+    await expect(routeHandler!({
+      request: () => ({ url: () => "http://127.0.0.1/" }),
+      abort: async () => { throw new Error("Target page, context or browser has been closed"); },
+      fallback: async () => {},
+    })).resolves.toBeUndefined();
+    await expect(wsHandler!({
+      url: () => "ws://127.0.0.1/",
+      close: async () => { throw new Error("Target page, context or browser has been closed"); },
+      connectToServer: () => {},
+    })).resolves.toBeUndefined();
+  });
+
+  it("pruneIdentityScreenshots only removes exact identity screenshots, not prefix siblings", async () => {
+    const { mkdtemp, writeFile, readdir, rm } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { pruneIdentityScreenshots } = await import("../src/routes/capture.js");
+    const dir = await mkdtemp(join(tmpdir(), "hivra-shot-w10-"));
+    try {
+      const sid = "a".repeat(32);
+      const nonce = "b".repeat(12);
+      const mine = `vex-${sid}-1700000000000-${nonce}.png`;
+      const sibling = `vex-staging-${sid}-1700000000000-${nonce}.png`;
+      await writeFile(join(dir, mine), "1");
+      await writeFile(join(dir, sibling), "2");
+      await pruneIdentityScreenshots(dir, "vex");
+      const left = await readdir(dir);
+      expect(left).toEqual([sibling]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});

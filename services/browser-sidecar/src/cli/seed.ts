@@ -53,13 +53,26 @@ program
         if (!opts.publicBase) {
           throw new Error("--public-base required for --novnc mode");
         }
-        const url = mintSignedUrl({
-          baseUrl: opts.publicBase,
-          path: `/browser-sidecar/novnc/vnc.html`,
-          scope: `novnc:${opts.identity}` as const,
-          secret: config.SIGNING_SECRET,
-          ttlMs: NOVNC_TTL_MS,
-        });
+        const wsSigned = new URL(
+          mintSignedUrl({
+            baseUrl: opts.publicBase,
+            path: `/browser-sidecar/novnc/websockify`,
+            scope: `novnc:${opts.identity}` as const,
+            secret: config.SIGNING_SECRET,
+            ttlMs: NOVNC_TTL_MS,
+          }),
+        );
+        const pageSigned = new URL(
+          mintSignedUrl({
+            baseUrl: opts.publicBase,
+            path: `/browser-sidecar/novnc/vnc.html`,
+            scope: `novnc:${opts.identity}` as const,
+            secret: config.SIGNING_SECRET,
+            ttlMs: NOVNC_TTL_MS,
+          }),
+        );
+        pageSigned.searchParams.set("path", `${wsSigned.pathname.slice(1)}${wsSigned.search}`);
+        const url = pageSigned.toString();
         // eslint-disable-next-line no-console
         console.log(`\nnoVNC URL (valid 10 min):\n  ${url}\n`);
         // eslint-disable-next-line no-console

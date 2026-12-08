@@ -35,11 +35,26 @@ const DEFAULT_ASSET_HOST = "us-assets.i.posthog.com";
  * first-party cookies, and forwarding them would needlessly leak session
  * cookies to a third party (and defeat any edge caching).
  */
-async function forward(request: Request, host: string, pathWithSearch: string): Promise<Response> {
-  const upstream = new Request(`https://${host}${pathWithSearch}`, request);
-  upstream.headers.set("host", host);
-  upstream.headers.delete("cookie");
-  return fetch(upstream);
+async function forward(
+  request: Request,
+  host: string,
+  pathWithSearch: string,
+  stripForCache = false,
+): Promise<Response> {
+  try {
+    const upstream = new Request(`https://${host}${pathWithSearch}`, request);
+    upstream.headers.set("host", host);
+    upstream.headers.delete("cookie");
+    if (stripForCache) {
+      upstream.headers.delete("authorization");
+      upstream.headers.delete("origin");
+      upstream.headers.delete("if-none-match");
+      upstream.headers.delete("if-modified-since");
+    }
+    return await fetch(upstream);
+  } catch {
+    return new Response("Bad Gateway", { status: 502 });
+  }
 }
 
 /**
@@ -64,7 +79,7 @@ async function retrieveStatic(
   const cacheKey = new Request(request.url, { method: "GET" });
   let response = hasRange ? undefined : await cache.match(cacheKey);
   if (!response) {
-    response = await forward(request, assetHost, pathWithSearch);
+    response = await forward(request, assetHost, pathWithSearch, !hasRange);
     if (response.status === 200 && request.method === "GET" && !hasRange) {
       const cacheable = new Response(response.clone().body, response);
       cacheable.headers.delete("set-cookie");
@@ -72,11 +87,15 @@ async function retrieveStatic(
     }
   }
   if (request.method === "HEAD") {
-    return new Response(null, {
+    const headResp = new Response(null, {
       status: response.status,
       statusText: response.statusText,
       headers: response.headers,
     });
+    if (response.body) {
+      ctx.waitUntil(response.body.cancel().catch(() => {}));
+    }
+    return headResp;
   }
   return response;
 }

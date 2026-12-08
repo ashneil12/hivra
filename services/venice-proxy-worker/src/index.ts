@@ -252,6 +252,9 @@ function mergeSurchargeEvidence(seen: SurchargeEvidence, next: SurchargeEvidence
 
 const SETTLE_ATTEMPTS = 5;
 const SETTLE_RETRY_BASE_MS = 250;
+const SETTLE_ATTEMPT_TIMEOUT_MS = 5_000;
+const MAX_CHAT_BODY_BYTES = 2 * 1024 * 1024;
+const MAX_SSE_BUFFER_CHARS = 512 * 1024;
 
 /**
  * How long the Worker keeps reading Venice after the box disconnects, waiting
@@ -278,7 +281,9 @@ async function callSettle(env: Env, payload: Record<string, unknown>): Promise<b
           [INTERNAL_SECRET_HEADER]: env.MANAGED_VENICE_INTERNAL_SECRET,
         },
         body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(SETTLE_ATTEMPT_TIMEOUT_MS),
       });
+      await res.body?.cancel().catch(() => undefined);
       if (res.ok) return true;
       if (res.status < 500 && res.status !== 408 && res.status !== 429) {
         console.error("managed-venice settle call rejected", res.status, String(payload.outcome));
@@ -326,15 +331,26 @@ async function handleChatCompletions(
 
 async function proxyChatCompletion(request: Request, env: Env): Promise<ProxiedChat> {
   const plaintextKey = readBearer(request);
+  const declaredLen = Number(request.headers.get("content-length") || "0");
+  if (Number.isFinite(declaredLen) && declaredLen > MAX_CHAT_BODY_BYTES) {
+    return { response: jsonError(413, "Request body too large.", "invalid_request_error", "invalid_request_error") };
+  }
 
   let rawBody: unknown;
   try {
-    rawBody = await request.json();
+    const rawText = await request.text();
+    if (new TextEncoder().encode(rawText).byteLength > MAX_CHAT_BODY_BYTES) {
+      return { response: jsonError(413, "Request body too large.", "invalid_request_error", "invalid_request_error") };
+    }
+    rawBody = JSON.parse(rawText);
   } catch {
     return { response: jsonError(400, "Invalid JSON body.", "invalid_request_error", "invalid_request_error") };
   }
   if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
     return { response: jsonError(400, "Request body must be a JSON object.", "invalid_request_error", "invalid_request_error") };
+  }
+  if (!plaintextKey) {
+    return { response: jsonError(401, "Missing API key.", "invalid_api_key", "authentication_error") };
   }
   const body = rawBody as Record<string, unknown>;
 
@@ -591,7 +607,8 @@ function streamToBox(
   const observe = (text: string, flush: boolean) => {
     buffer += text;
     const frames = buffer.split(/\r?\n\r?\n/);
-    buffer = flush ? "" : frames.pop() ?? "";
+    const tail = flush ? "" : frames.pop() ?? "";
+    buffer = tail.length > MAX_SSE_BUFFER_CHARS ? tail.slice(-MAX_SSE_BUFFER_CHARS) : tail;
     for (const frame of frames) {
       const observed = meter.observeChatSseFrame(frame);
       if (observed.usage) finalUsage = observed.usage;
@@ -659,6 +676,9 @@ function streamToBox(
         } catch (err) {
           if (boxGone) return;
           console.error("managed-venice upstream stream failed", String(err));
+          if (buffer) {
+            observe(decoder.decode(), true);
+          }
           try {
             controller.error(err);
           } catch {
@@ -695,7 +715,9 @@ function normalizeSafeSubpath(raw: string): string | null {
   let end = raw.length;
   while (start < end && raw.charCodeAt(start) === 47) start += 1;
   while (end > start && raw.charCodeAt(end - 1) === 47) end -= 1;
-  return raw.slice(start, end);
+  const trimmed = raw.slice(start, end);
+  if (trimmed.includes("//")) return null;
+  return trimmed;
 }
 
 async function reverseProxyToVercel(
@@ -753,7 +775,10 @@ export default {
     // the box was configured with (.../v1 or .../api/managed-venice/v1).
     const marker = "/v1/";
     const idx = url.pathname.indexOf(marker);
-    const rawSubpath = idx >= 0 ? url.pathname.slice(idx + marker.length) : "";
+    if (idx < 0) {
+      return jsonError(404, "Not found.", "not_found", "invalid_request_error");
+    }
+    const rawSubpath = url.pathname.slice(idx + marker.length);
     const subpath = normalizeSafeSubpath(rawSubpath);
     if (subpath === null) {
       return jsonError(400, "Invalid path.", "invalid_request_error", "invalid_request_error");

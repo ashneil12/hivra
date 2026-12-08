@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"net/http/httptest"
 	"testing"
 	"github.com/ashneil12/hivra/services/hivra-sessiond/internal/agent"
@@ -505,5 +506,47 @@ func TestFileWriteRejectsDanglingSymlinkEscape(t *testing.T) {
 	}
 	if _, err := os.Stat(targetOutside); !os.IsNotExist(err) {
 		t.Fatalf("dangling symlink created file outside allowedRoots!")
+	}
+}
+
+func TestWave10FIFORejectAndNegativeRatioAndEffectiveTier(t *testing.T) {
+	mgr := session.NewManager(session.ManagerConfig{ComputerID: "test"})
+	srv := NewServer(mgr, "", "", func() {})
+	dir := t.TempDir()
+	srv.allowedRoots = append(srv.allowedRoots, dir)
+	fifoPath := filepath.Join(dir, "test.fifo")
+	if err := syscall.Mkfifo(fifoPath, 0o600); err != nil {
+		t.Fatalf("Mkfifo: %v", err)
+	}
+
+	// file.read on FIFO must fail immediately without blocking
+	reqBody, _ := json.Marshal(CallRequest{Method: "file.read", Params: map[string]any{"path": fifoPath}})
+	req := httptest.NewRequest(http.MethodPost, "/v1/api/call", bytes.NewReader(reqBody))
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code == http.StatusOK {
+		t.Fatalf("expected file.read on FIFO to fail, got 200")
+	}
+
+	// file.write on FIFO must fail immediately without blocking
+	wBody, _ := json.Marshal(CallRequest{Method: "file.write", Params: map[string]any{"path": fifoPath, "content_base64": "aGk="}})
+	wReq := httptest.NewRequest(http.MethodPost, "/v1/api/call", bytes.NewReader(wBody))
+	wRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(wRec, wReq)
+	if wRec.Code == http.StatusOK {
+		t.Fatalf("expected file.write on FIFO to fail, got 200")
+	}
+
+	// Narrowed header tier error must name effective tier ("observe"), not empty enforcedTier
+	tBody, _ := json.Marshal(CallRequest{Method: "session.create", Params: map[string]any{"label": "denied"}})
+	tReq := httptest.NewRequest(http.MethodPost, "/v1/api/call", bytes.NewReader(tBody))
+	tReq.Header.Set("X-Hivra-Agent-Tier", "observe")
+	tRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(tRec, tReq)
+	if tRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for observe tier, got %d", tRec.Code)
+	}
+	if !strings.Contains(tRec.Body.String(), "observe") {
+		t.Fatalf("expected effective tier 'observe' in 403 error, got %s", tRec.Body.String())
 	}
 }

@@ -97,7 +97,7 @@ describe("browser-sidecar Chromium is patched and sandboxed", () => {
     const drop = entrypoint.indexOf('exec setpriv --reuid="$BROWSER_USER" --regid="$BROWSER_USER" --init-groups --inh-caps=-all');
     expect(drop).toBeGreaterThan(0);
     // Nothing starts before the drop: the display stack and Node come after it.
-    for (const marker of ["supervise Xvfb", "node /app/cdp-proxy.mjs", "exec node dist/server.js"]) {
+    for (const marker of ["supervise Xvfb", "node /app/cdp-proxy.mjs", "node dist/server.js"]) {
       expect(entrypoint.indexOf(marker)).toBeGreaterThan(drop);
     }
   });

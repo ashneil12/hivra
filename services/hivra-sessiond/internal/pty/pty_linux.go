@@ -22,15 +22,30 @@ func openPTY() (master *os.File, slave *os.File, err error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("open /dev/ptmx: %w", err)
 	}
-	var lock int32 = 0
-	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, m.Fd(), ioctlTIOCSPTLCK, uintptr(unsafe.Pointer(&lock))); errno != 0 {
+	rawConn, err := m.SyscallConn()
+	if err != nil {
 		m.Close()
-		return nil, nil, fmt.Errorf("TIOCSPTLCK: %w", errno)
+		return nil, nil, fmt.Errorf("pty SyscallConn: %w", err)
 	}
 	var ptn uint32
-	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, m.Fd(), ioctlTIOCGPTN, uintptr(unsafe.Pointer(&ptn))); errno != 0 {
+	var ioctlErr error
+	if ctrlErr := rawConn.Control(func(fd uintptr) {
+		var lock int32 = 0
+		if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, fd, ioctlTIOCSPTLCK, uintptr(unsafe.Pointer(&lock))); errno != 0 {
+			ioctlErr = fmt.Errorf("TIOCSPTLCK: %w", errno)
+			return
+		}
+		if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, fd, ioctlTIOCGPTN, uintptr(unsafe.Pointer(&ptn))); errno != 0 {
+			ioctlErr = fmt.Errorf("TIOCGPTN: %w", errno)
+			return
+		}
+	}); ctrlErr != nil {
 		m.Close()
-		return nil, nil, fmt.Errorf("TIOCGPTN: %w", errno)
+		return nil, nil, ctrlErr
+	}
+	if ioctlErr != nil {
+		m.Close()
+		return nil, nil, ioctlErr
 	}
 	slavePath := fmt.Sprintf("/dev/pts/%d", ptn)
 	s, err := os.OpenFile(slavePath, os.O_RDWR|syscall.O_NOCTTY, 0)

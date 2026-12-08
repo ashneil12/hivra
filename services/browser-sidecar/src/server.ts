@@ -68,7 +68,7 @@ async function main() {
     sessions,
     startedAt,
     tierOk: tierResult.ok,
-    cdpProbe: cdpEnabled ? cdpBrowserProbe(Number(process.env.AGENT_CDP_PORT || 9223)) : undefined,
+    cdpProbe: cdpEnabled ? cdpBrowserProbe(Number(process.env.AGENT_CDP_PROXY_PORT || process.env.AGENT_CDP_PORT || 9224)) : undefined,
   });
   registerSessionRoutes(app, { sessions });
   registerNavigationRoutes(app, { sessions });

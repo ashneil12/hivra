@@ -5,11 +5,12 @@ import { join } from "node:path";
 const MAX_SCREENSHOTS = 200;
 
 export async function pruneIdentityScreenshots(dir: string, identity: string): Promise<void> {
-  const prefix = `${identity}-`;
+  const escaped = identity.replace(/[.*+?^$()|[\]\\]/g, "\\$&");
+  const pattern = new RegExp(`^${escaped}-[0-9a-f]{32}-\\d+-[0-9a-f]{12}\\.png$`, "i");
   const entries = await readdir(dir).catch(() => [] as string[]);
   await Promise.all(
     entries
-      .filter((name) => name.startsWith(prefix) && name.endsWith(".png"))
+      .filter((name) => pattern.test(name))
       .map((name) => unlink(join(dir, name)).catch(() => {})),
   );
 }

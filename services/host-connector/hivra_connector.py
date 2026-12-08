@@ -156,7 +156,8 @@ class WebSocket:
             self.closed = False
             key = base64.b64encode(os.urandom(16)).decode()
             path = parsed.path or "/"
-            host = parsed.hostname if parsed.port is None else "%s:%d" % (parsed.hostname, parsed.port)
+            host_name = "[%s]" % parsed.hostname if ":" in (parsed.hostname or "") else parsed.hostname
+            host = host_name if parsed.port is None else "%s:%d" % (host_name, parsed.port)
             lines = [
                 "GET %s HTTP/1.1" % path,
                 "Host: %s" % host,
@@ -179,7 +180,7 @@ class WebSocket:
                     fields[name.strip().lower()] = value.strip()
             if fields.get("sec-websocket-accept") != accept_key(key):
                 raise ConnectorError("relay handshake did not verify")
-            self.sock.settimeout(None)
+            self.sock.setblocking(False)
         except Exception:
             try:
                 raw.close()
@@ -202,8 +203,23 @@ class WebSocket:
         while len(self.buffer) - self.read_offset < count:
             if self.closed:
                 raise ConnectorError("connection closed")
-            has_ssl_pending = isinstance(self.sock, ssl.SSLSocket) and self.sock.pending() > 0
-            if not has_ssl_pending:
+            if deadline is not None and time.monotonic() >= deadline:
+                raise ConnectorError("connection timed out")
+            want_write = False
+            chunk = None
+            with self.io_lock:
+                if self.closed:
+                    raise ConnectorError("connection closed")
+                try:
+                    chunk = self.sock.recv(READ_CHUNK)
+                except ssl.SSLWantReadError:
+                    chunk = None
+                except ssl.SSLWantWriteError:
+                    chunk = None
+                    want_write = True
+                except BlockingIOError:
+                    chunk = None
+            if chunk is None:
                 wait = 0.25
                 if deadline is not None:
                     remaining = deadline - time.monotonic()
@@ -211,15 +227,13 @@ class WebSocket:
                         raise ConnectorError("connection timed out")
                     wait = min(wait, remaining)
                 try:
-                    ready, _, _ = select.select([self.sock], [], [], wait)
+                    if want_write:
+                        select.select([], [self.sock], [], wait)
+                    else:
+                        select.select([self.sock], [], [], wait)
                 except (OSError, ValueError):
                     raise ConnectorError("connection closed")
-                if not ready:
-                    continue
-            with self.io_lock:
-                if self.closed:
-                    raise ConnectorError("connection closed")
-                chunk = self.sock.recv(READ_CHUNK)
+                continue
             if not chunk:
                 raise ConnectorError("connection closed")
             # Drop the bytes already handed out so the buffer stays bounded, then append.
@@ -230,12 +244,41 @@ class WebSocket:
         self.read_offset += count
         return bytes(self.buffer[start : self.read_offset])
 
-    def send(self, opcode, payload):
-        with self.send_lock:
+    def _send_all_nonblocking(self, data, timeout=15.0):
+        view = memoryview(data)
+        sent = 0
+        deadline = time.monotonic() + timeout
+        while sent < len(view):
+            want_read = False
             with self.io_lock:
                 if self.closed:
                     raise ConnectorError("socket closed")
-                self.sock.sendall(encode_frame(opcode, payload))
+                try:
+                    n = self.sock.send(view[sent:])
+                    if n == 0:
+                        raise ConnectorError("socket closed")
+                    sent += n
+                    continue
+                except ssl.SSLWantReadError:
+                    want_read = True
+                except (ssl.SSLWantWriteError, BlockingIOError):
+                    want_read = False
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise ConnectorError("send timed out")
+            wait = min(0.25, remaining)
+            try:
+                if want_read:
+                    select.select([self.sock], [], [], wait)
+                else:
+                    select.select([], [self.sock], [], wait)
+            except (OSError, ValueError):
+                raise ConnectorError("socket closed")
+
+    def send(self, opcode, payload):
+        frame = encode_frame(opcode, payload)
+        with self.send_lock:
+            self._send_all_nonblocking(frame)
 
     def send_text(self, text):
         self.send(0x1, text.encode())
@@ -282,25 +325,33 @@ class WebSocket:
                 return message_opcode, message
 
     def close(self):
-        acquired = self.send_lock.acquire(timeout=1.0)
+        acquired_send = self.send_lock.acquire(timeout=1.0)
         try:
             if self.closed:
                 return
             self.closed = True
-            if acquired:
+            if acquired_send:
+                acquired_io = self.io_lock.acquire(timeout=0.5)
                 try:
-                    self.sock.settimeout(1.0)
-                    self.sock.sendall(encode_frame(0x8, struct.pack("!H", 1000)))
-                except OSError:
-                    pass
+                    if acquired_io:
+                        try:
+                            self.sock.send(encode_frame(0x8, struct.pack("!H", 1000)))
+                        except OSError:
+                            pass
+                finally:
+                    if acquired_io:
+                        self.io_lock.release()
         finally:
-            if acquired:
+            if acquired_send:
                 self.send_lock.release()
         try:
             self.sock.shutdown(socket.SHUT_RDWR)
         except OSError:
             pass
-        self.sock.close()
+        try:
+            self.sock.close()
+        except OSError:
+            pass
 
 
 # --- streams and the control loop -------------------------------------------

@@ -220,3 +220,26 @@ func TestScannerOversizedOSCDoesNotSpoofAndHandlesRIS(t *testing.T) {
 		t.Fatalf("expected EventRIS from stOscEsc on ESC c, got %+v", evs2)
 	}
 }
+
+func TestWave10StatusApplyInheritsAppAndRejectsBoolInlineFlag(t *testing.T) {
+	store := NewStatusStore()
+	root := StatusRecord{ID: "", App: "claude", State: StateWorking}
+	_, changed, _ := store.Apply(root)
+	if !changed {
+		t.Fatal("expected root apply to change store")
+	}
+	applied, changed, _ := store.Apply(StatusRecord{ID: "sub/task", State: StateWorking})
+	if !changed || applied.App != "claude" {
+		t.Fatalf("expected applied record to inherit App=claude, got %+v", applied)
+	}
+
+	rules := DefaultTrustRules()
+	// Boolean flag --continue (does not take value) must reject inline =evil
+	rec := EvaluateResume(ResumeReport{
+		Argv: []string{"claude", "--continue=evil"},
+		PID:  1234,
+	}, rules, func(int, string) (bool, string) { return true, "" })
+	if rec.Summary.Trusted {
+		t.Fatalf("expected boolean flag with inline value to be untrusted, got %+v", rec)
+	}
+}

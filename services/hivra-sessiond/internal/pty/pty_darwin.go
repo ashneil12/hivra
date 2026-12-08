@@ -24,18 +24,33 @@ func openPTY() (master *os.File, slave *os.File, err error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("open /dev/ptmx: %w", err)
 	}
-	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, m.Fd(), ioctlTIOCPTYGRANT, 0); errno != 0 {
+	rawConn, err := m.SyscallConn()
+	if err != nil {
 		m.Close()
-		return nil, nil, fmt.Errorf("TIOCPTYGRANT: %w", errno)
-	}
-	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, m.Fd(), ioctlTIOCPTYUNLK, 0); errno != 0 {
-		m.Close()
-		return nil, nil, fmt.Errorf("TIOCPTYUNLK: %w", errno)
+		return nil, nil, fmt.Errorf("pty SyscallConn: %w", err)
 	}
 	var nameBuf [128]byte
-	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, m.Fd(), ioctlTIOCPTYGNAME, uintptr(unsafe.Pointer(&nameBuf[0]))); errno != 0 {
+	var ioctlErr error
+	if ctrlErr := rawConn.Control(func(fd uintptr) {
+		if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, fd, ioctlTIOCPTYGRANT, 0); errno != 0 {
+			ioctlErr = fmt.Errorf("TIOCPTYGRANT: %w", errno)
+			return
+		}
+		if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, fd, ioctlTIOCPTYUNLK, 0); errno != 0 {
+			ioctlErr = fmt.Errorf("TIOCPTYUNLK: %w", errno)
+			return
+		}
+		if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, fd, ioctlTIOCPTYGNAME, uintptr(unsafe.Pointer(&nameBuf[0]))); errno != 0 {
+			ioctlErr = fmt.Errorf("TIOCPTYGNAME: %w", errno)
+			return
+		}
+	}); ctrlErr != nil {
 		m.Close()
-		return nil, nil, fmt.Errorf("TIOCPTYGNAME: %w", errno)
+		return nil, nil, ctrlErr
+	}
+	if ioctlErr != nil {
+		m.Close()
+		return nil, nil, ioctlErr
 	}
 	n := bytes.IndexByte(nameBuf[:], 0)
 	if n < 0 {

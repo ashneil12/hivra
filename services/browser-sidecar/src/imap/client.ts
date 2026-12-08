@@ -94,10 +94,20 @@ export async function fetchVerificationCode(
     }
     throw new Error("IMAP_POLL_FAILED");
   } finally {
+    let logoutTimer: ReturnType<typeof setTimeout> | null = null;
     try {
-      await Promise.race([client.logout(), sleep(3_000)]);
+      const logoutPromise = Promise.resolve(client.logout()).catch(() => undefined);
+      await Promise.race([
+        logoutPromise,
+        new Promise<void>((resolve) => {
+          logoutTimer = setTimeout(resolve, 3_000);
+          logoutTimer.unref?.();
+        }),
+      ]);
     } catch {
       // swallow — we tried, the connection is going away anyway
+    } finally {
+      if (logoutTimer) clearTimeout(logoutTimer);
     }
     try {
       if (typeof client.close === "function") client.close();
@@ -118,7 +128,10 @@ async function scanOnce(
     // Pass 1: envelopes only. Bodies are the expensive part of every poll, so
     // they are downloaded below for matching messages only.
     const matches: { uid: number; subject: string }[] = [];
-    for await (const msg of client.fetch({ since }, { envelope: true, uid: true, internalDate: true })) {
+    // Pad IMAP SEARCH SINCE by 24h so UTC/server-timezone midnight boundaries never drop fresh mail;
+    // exact millisecond filtering below enforces the real `since` cutoff.
+    const searchSince = new Date(since.getTime() - 24 * 60 * 60_000);
+    for await (const msg of client.fetch({ since: searchSince }, { envelope: true, uid: true, internalDate: true })) {
       const msgTime = msg.internalDate
         ? new Date(msg.internalDate).getTime()
         : msg.envelope?.date

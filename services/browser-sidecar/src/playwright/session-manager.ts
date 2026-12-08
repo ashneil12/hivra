@@ -55,10 +55,10 @@ export class SessionManager {
 
   private async reapIdleSessions(): Promise<void> {
     const cutoff = Date.now() - IDLE_SESSION_TTL_MS;
-    for (const [session_id, session] of this.sessions) {
+    for (const [session_id, session] of [...this.sessions.entries()]) {
       if (session.last_used_at < cutoff) {
         this.logger.info({ session_id, identity: session.identity }, "reaping idle browser session");
-        await this.end(session_id).catch(() => {});
+        await this.end(session_id, { force: true }).catch(() => {});
       }
     }
     const activeIdentities = new Set([...this.sessions.values()].map((s) => s.identity));
@@ -98,7 +98,9 @@ export class SessionManager {
 
     this.pendingStarts += 1;
     try {
-      await this.resetting.get(identity)?.catch(() => {});
+      while (this.resetting.has(identity)) {
+        await this.resetting.get(identity)?.catch(() => {});
+      }
       if (this.shuttingDown) {
         throw new Error("session manager is shutting down");
       }
@@ -134,21 +136,29 @@ export class SessionManager {
     }
   }
 
-  async end(session_id: string): Promise<void> {
+  async end(session_id: string, opts?: { force?: boolean }): Promise<void> {
     const s = this.sessions.get(session_id);
     if (!s) return;
-    // Close BEFORE removing from the map, and surface the failure. The old
-    // order (delete then close) orphaned the Page on a close error — it was no
-    // longer tracked, so neither a retry nor shutdown() could reap it — and
-    // the route reported ok:true regardless. Keeping it tracked on failure
-    // means shutdown()'s context.close() still reaps it.
+    let closeTimer: ReturnType<typeof setTimeout> | null = null;
     try {
-      await s.page.close();
+      await Promise.race([
+        s.page.close(),
+        new Promise<never>((_res, rej) => {
+          closeTimer = setTimeout(() => rej(new Error("page close timed out")), 5_000);
+          closeTimer.unref?.();
+        }),
+      ]);
+      this.sessions.delete(session_id);
     } catch (err) {
       this.logger.warn({ err: (err as Error).message, session_id }, "page close failed");
+      const alreadyClosed = typeof s.page.isClosed === "function" && s.page.isClosed();
+      if (opts?.force || alreadyClosed) {
+        this.sessions.delete(session_id);
+      }
       throw err;
+    } finally {
+      if (closeTimer) clearTimeout(closeTimer);
     }
-    this.sessions.delete(session_id);
   }
 
   get(session_id: string): Session | undefined {
@@ -309,9 +319,13 @@ export class SessionManager {
     if (pendingLaunches.length > 0) {
       await Promise.allSettled(pendingLaunches);
     }
+    const pendingResets = [...this.resetting.values()];
+    if (pendingResets.length > 0) {
+      await Promise.allSettled(pendingResets);
+    }
     for (const [id] of [...this.sessions.entries()]) {
       try {
-        await this.end(id);
+        await this.end(id, { force: true });
       } catch {
         /* logged in end(); context close below reaps the page */
       }
@@ -340,7 +354,9 @@ export class SessionManager {
   }
 
   private async getOrCreateContext(identity: string): Promise<BrowserContext> {
-    await this.resetting.get(identity)?.catch(() => {});
+    while (this.resetting.has(identity)) {
+      await this.resetting.get(identity)?.catch(() => {});
+    }
     if (this.shuttingDown) {
       throw new Error("session manager is shutting down");
     }
@@ -360,6 +376,7 @@ export class SessionManager {
   }
 
   private async launchContext(identity: string): Promise<BrowserContext> {
+    const genBefore = this.resetGeneration.get(identity) ?? 0;
     const dir = this.profileDir(identity);
     await mkdir(dir, { recursive: true });
     // A previous container left Chrome's Singleton* symlinks bound to its
@@ -404,8 +421,20 @@ export class SessionManager {
       await ctx.close().catch(() => {});
       throw new Error("session manager is shutting down");
     }
+    if (this.resetting.has(identity) || (this.resetGeneration.get(identity) ?? 0) !== genBefore) {
+      await ctx.close().catch(() => {});
+      throw new Error("identity reset during context launch");
+    }
 
+    if (typeof ctx.pages === "function") {
+      for (const existingPage of ctx.pages()) {
+        installPageNavigationWatchdog(existingPage);
+      }
+    }
     if (typeof ctx.on === "function") {
+      ctx.on("page", (p) => {
+        installPageNavigationWatchdog(p);
+      });
       ctx.on("close", () => {
         if (this.contexts.get(identity) === ctx) {
           this.contexts.delete(identity);

@@ -3,7 +3,7 @@ import { resolve, sep } from "node:path";
 import { parse as parseYaml } from "yaml";
 import type { Page } from "playwright";
 import type { Config } from "../config.js";
-import type { Logger } from "../logger.js";
+import { logSafeUrl, type Logger } from "../logger.js";
 import type { SessionManager } from "./session-manager.js";
 import { fetchVerificationCode } from "../imap/client.js";
 import { gotoWithNavigationGuard } from "../navigation-guard.js";
@@ -47,9 +47,9 @@ function interpolate(value: unknown, env: NodeJS.ProcessEnv, args: Record<string
     return value;
   }
   return value.replace(/\$\{(env|args|state):([A-Za-z][A-Za-z0-9_]*)\}/g, (_m, src, key) => {
-    if (src === "env") return env[key] ?? "";
-    if (src === "args") return String(args[key] ?? "");
-    if (src === "state") return String(state[key] ?? "");
+    if (src === "env") return Object.hasOwn(env, key) ? (env[key] ?? "") : "";
+    if (src === "args") return Object.hasOwn(args, key) ? String(args[key] ?? "") : "";
+    if (src === "state") return Object.hasOwn(state, key) ? String(state[key] ?? "") : "";
     return _m;
   });
 }
@@ -84,6 +84,16 @@ export class FlowRunner {
     const def = await this.loadFlow(opts.flow_id);
     const flowArgs = opts.args ?? {};
     const state: Record<string, unknown> = {};
+    const secretStateKeys = new Set<string>();
+    const publicState = (): Record<string, unknown> => {
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(state)) {
+        if (!secretStateKeys.has(k)) out[k] = v;
+      }
+      return out;
+    };
+    const isFlowEnvAllowed = (k: string): boolean =>
+      /^(?:CLERK_|FLOW_|PUBLIC_|SEED_)/.test(k) && !/(?:SECRET|TOKEN|PASS|KEY|AUTH)/i.test(k);
     const page = session.page;
     const stepLog = this.logger.child({ flow: opts.flow_id, session_id: opts.session_id });
 
@@ -94,12 +104,12 @@ export class FlowRunner {
       }
       const mergedEnv: NodeJS.ProcessEnv = {};
       for (const [k, v] of Object.entries(this.config)) {
-        if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") {
+        if ((typeof v === "string" || typeof v === "number" || typeof v === "boolean") && isFlowEnvAllowed(k)) {
           mergedEnv[k] = String(v);
         }
       }
       for (const [k, v] of Object.entries(process.env)) {
-        if (v !== undefined) mergedEnv[k] = v;
+        if (v !== undefined && isFlowEnvAllowed(k)) mergedEnv[k] = v;
       }
       const step: FlowStep = {
         ...rawStep,
@@ -108,9 +118,9 @@ export class FlowRunner {
       stepLog.debug({ step_id: step.id, type: step.type }, "step");
 
       try {
-        const result = await this.runStep(step, page, state);
+        const result = await this.runStep(step, page, state, secretStateKeys);
         if (result?.terminate) {
-          return { ok: true, output: state };
+          return { ok: true, output: publicState() };
         }
       } catch (err) {
         if (step.optional) {
@@ -126,10 +136,15 @@ export class FlowRunner {
         };
       }
     }
-    return { ok: true, output: state };
+    return { ok: true, output: publicState() };
   }
 
-  private async runStep(step: FlowStep, page: Page, state: Record<string, unknown>): Promise<{ terminate?: boolean } | undefined> {
+  private async runStep(
+    step: FlowStep,
+    page: Page,
+    state: Record<string, unknown>,
+    secretStateKeys: Set<string>,
+  ): Promise<{ terminate?: boolean } | undefined> {
     const a = step.args ?? {};
     switch (step.type) {
       case "goto": {
@@ -176,7 +191,7 @@ export class FlowRunner {
         const matched = needle.length > 0 && String(current).includes(needle);
         if (matched && step.on_match === "return_ok") return { terminate: true };
         if (!matched && a.required === true) {
-          throw new Error(`check_url required mismatch: current=${current} contains=${needle}`);
+          throw new Error(`check_url required mismatch: current=${logSafeUrl(current)} contains=${needle}`);
         }
         return;
       }
@@ -187,11 +202,17 @@ export class FlowRunner {
           subjectPattern: a.subject_pattern ? String(a.subject_pattern) : undefined,
           since: typeof a.since_ms === "number" ? Date.now() - a.since_ms : Date.now() - 5 * 60_000,
         });
-        state[String(a.into ?? "code")] = code;
+        const stateKey = String(a.into ?? "code");
+        secretStateKeys.add(stateKey);
+        state[stateKey] = code;
         return;
       }
       case "log": {
-        this.logger.info({ flow_state: state, message: a.message }, "flow log");
+        const safeLogState: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(state)) {
+          safeLogState[k] = secretStateKeys.has(k) ? "[REDACTED]" : v;
+        }
+        this.logger.info({ flow_state: safeLogState, message: a.message }, "flow log");
         return;
       }
       default:

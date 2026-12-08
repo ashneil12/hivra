@@ -54,6 +54,8 @@ const server = http.createServer((req, res) => {
             echoedMethod: body.method ?? null,
             pid: process.pid,
             home: process.env.GBRAIN_HOME || null,
+            leakedSecret: process.env.GBRAIN_RUNNER_SECRET || null,
+            dbUrl: process.env.GBRAIN_DATABASE_URL || null,
           },
         })
       );
@@ -272,5 +274,34 @@ describe("gbrain-runner supervisor & HTTP server", () => {
     await assert.rejects(() => badSup.ensureRunning("org_44444444"), /failed to spawn|ENOENT/i);
     assert.ok(Date.now() - t0 < 2_000, "spawn ENOENT must fail fast");
     await badSup.shutdownAll();
+  });
+
+  it("Wave 10: isolates child worker env, scopes per-org DATABASE_URL search_path, and rejects NaN idleTimeoutMs", async () => {
+    const prevSecret = process.env.GBRAIN_RUNNER_SECRET;
+    const prevDb = process.env.GBRAIN_DATABASE_URL;
+    process.env.GBRAIN_RUNNER_SECRET = "super-sensitive-host-secret";
+    process.env.GBRAIN_DATABASE_URL = "postgres://user:pass@127.0.0.1:5432/gbrain";
+    const isolatedSup = createGbrainSupervisor({
+      gbrainBin: mockBinPath,
+      dataRoot,
+      idleTimeoutMs: Number.NaN,
+      reaperIntervalMs: 10_000,
+      startupTimeoutMs: 5_000,
+      healthPollIntervalMs: 25,
+      killGraceMs: 1_000,
+    });
+    try {
+      const resp = await isolatedSup.proxyMcp("org_55555555", JSON.stringify({ jsonrpc: "2.0", id: 99, method: "ping" }));
+      assert.equal(resp.status, 200);
+      const parsed = typeof resp.body === "string" ? JSON.parse(resp.body) : resp.body;
+      assert.equal(parsed.result.leakedSecret, null, "runner secret must never leak to child worker");
+      assert.match(parsed.result.dbUrl || "", /search_path%3Dorg_org_55555555|search_path=org_org_55555555/);
+    } finally {
+      await isolatedSup.shutdownAll();
+      if (prevSecret === undefined) delete process.env.GBRAIN_RUNNER_SECRET;
+      else process.env.GBRAIN_RUNNER_SECRET = prevSecret;
+      if (prevDb === undefined) delete process.env.GBRAIN_DATABASE_URL;
+      else process.env.GBRAIN_DATABASE_URL = prevDb;
+    }
   });
 });

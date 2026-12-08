@@ -27,16 +27,34 @@ persist() {
       runtime_dir="${HOME:?HOME is required}/.local/state/hivra/run"
     fi
     local sock_path="${runtime_dir}/sessiond.sock"
-    local need_create=1
-    if hivra -S "$sock_path" api call session.view "{\"session_id\":\"${session}\"}" >/dev/null 2>&1; then
-      need_create=0
-    fi
-    if [ "$need_create" -eq 1 ]; then
-      if [ -n "$command" ]; then
-        hivra -S "$sock_path" term new "$session" -- /bin/sh -lc "$command" >/dev/null 2>&1 || true
-      else
-        hivra -S "$sock_path" term new "$session" >/dev/null 2>&1 || true
+    mkdir -p "$runtime_dir" 2>/dev/null || true
+    local lock_file="${runtime_dir}/slot-${session}.lock"
+    _ensure_sessiond_slot() {
+      local view_out=""
+      local need_create=1
+      if view_out="$(hivra -S "$sock_path" api call session.view "{\"session_id\":\"${session}\"}" 2>/dev/null)"; then
+        if printf '%s' "$view_out" | grep -q '"exited":false'; then
+          need_create=0
+        else
+          hivra -S "$sock_path" api call session.close "{\"session_id\":\"${session}\"}" >/dev/null 2>&1 || true
+          need_create=1
+        fi
       fi
+      if [ "$need_create" -eq 1 ]; then
+        if [ -n "$command" ]; then
+          hivra -S "$sock_path" term new "$session" -- /bin/bash -lc "$command" >/dev/null 2>&1 || true
+        else
+          hivra -S "$sock_path" term new "$session" >/dev/null 2>&1 || true
+        fi
+      fi
+    }
+    if command -v flock >/dev/null 2>&1; then
+      (
+        flock -w 5 9 || true
+        _ensure_sessiond_slot
+      ) 9>"$lock_file"
+    else
+      _ensure_sessiond_slot
     fi
     if hivra -S "$sock_path" server status >/dev/null 2>&1; then
       exec hivra -S "$sock_path" attach "$session"

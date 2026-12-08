@@ -4,6 +4,7 @@ import {
   resolveStateDir,
   saveConfig,
   signProof,
+  validateGatewayUrl,
 } from "./key-store.mjs";
 
 export const JOIN_PROOF_CONTEXT = "hivra-agent-key-proof:v1";
@@ -91,7 +92,7 @@ export async function joinWithNonce({
   if (!gatewayUrl || !orgId || !principalId || !nonce) {
     throw new Error("joinWithNonce requires gatewayUrl, orgId, principalId, and nonce");
   }
-  const baseUrl = stripTrailingSlashes(gatewayUrl);
+  const baseUrl = validateGatewayUrl(gatewayUrl);
   const { publicKey } = ensureAgentKeyPair(stateDir);
   const signature = signProof(stateDir, {
     context: JOIN_PROOF_CONTEXT,

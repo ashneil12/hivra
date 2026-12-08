@@ -219,9 +219,17 @@ export class HostRelay extends DurableObject<Env> {
     if (typeof minGeneration !== "number" || !Number.isSafeInteger(minGeneration) || minGeneration < 1 || minGeneration > MAX_GENERATION) {
       return json(400, { error: "invalid_request" });
     }
-    const next = Math.max(await this.minGeneration(), minGeneration);
-    await this.ctx.storage.put("minGeneration", next);
-    this.cachedMinGeneration = next;
+    const runExclusive: <T>(fn: () => Promise<T>) => Promise<T> =
+      typeof this.ctx.blockConcurrencyWhile === "function"
+        ? this.ctx.blockConcurrencyWhile.bind(this.ctx)
+        : (fn) => fn();
+    const next = await runExclusive(async () => {
+      const current = await this.minGeneration();
+      const updated = Math.max(current, minGeneration);
+      await this.ctx.storage.put("minGeneration", updated);
+      this.cachedMinGeneration = updated;
+      return updated;
+    });
     for (const socket of this.ctx.getWebSockets("agent")) {
       const tag = this.ctx.getTags(socket).find((value) => value.startsWith("gen:"));
       const gen = Number(tag?.slice(4));
@@ -310,6 +318,7 @@ export class HostRelay extends DurableObject<Env> {
   private async acceptAgent(request: Request, master: string, connectionId: string): Promise<Response> {
     const generation = await this.verifyConnector(request, master, "agent", connectionId, "");
     if (generation === null) return json(401, { error: "unauthorized" });
+    if (generation < await this.minGeneration()) return json(401, { error: "unauthorized" });
     // One control socket per machine: a reconnect replaces the old one and clears any orphaned exec.
     for (const socket of this.ctx.getWebSockets("agent")) {
       if (this.exec && this.exec.socketId === socketId(socket)) {
@@ -384,6 +393,7 @@ export class HostRelay extends DurableObject<Env> {
   private async acceptStream(request: Request, master: string, connectionId: string, streamId: string): Promise<Response> {
     const generation = await this.verifyConnector(request, master, "stream", connectionId, streamId);
     if (generation === null) return json(401, { error: "unauthorized" });
+    if (generation < await this.minGeneration()) return json(401, { error: "unauthorized" });
     const entry = this.streams.get(streamId);
     if (!entry) return json(404, { error: "unknown_stream" });
     if (entry.stream) return json(409, { error: "stream_attached" });
@@ -465,7 +475,13 @@ export class HostRelay extends DurableObject<Env> {
 
   // Hibernation handlers: only the agent control socket is hibernatable.
   async webSocketMessage(socket: WebSocket, message: string | ArrayBuffer) {
-    if (typeof message !== "string" || message.length > MAX_EXEC_REPLY_BYTES) return;
+    if (typeof message !== "string") return;
+    if (message.length > MAX_EXEC_REPLY_BYTES) {
+      if (this.exec && socketId(socket) === this.exec.socketId) {
+        this.exec.settle({ ok: false, error: "reply_too_large" });
+      }
+      return;
+    }
     try {
       const body = JSON.parse(message) as Record<string, unknown>;
       if (body.type === "ping") socket.send(JSON.stringify({ type: "pong" }));

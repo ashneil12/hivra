@@ -19,24 +19,25 @@ const MISTAKE_SIGNAL_RE = /\b(mistake|regression|rollback|reverted|fixed bug|pos
 
 const SECRET_PATTERNS = [
   { re: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/g, rep: "[REDACTED]" },
-  { re: /\bhvra_(?:brain|otlp)_v1[._][A-Za-z0-9_.-]{8,}\b/g, rep: "[REDACTED]" },
-  { re: /\b(?:hvu|hvd|hvx|hvo|hvc|hvn)_[A-Za-z0-9_-]{8,}\b/g, rep: "[REDACTED]" },
-  { re: /\bsk-(?:or-v1-|ant-api\d*-|proj-|svcacct-|admin-)?[A-Za-z0-9_-]{16,}\b/g, rep: "[REDACTED]" },
+  { re: /\bhvra_(?:brain|otlp)_v1[._][A-Za-z0-9_.-]{8,}(?![A-Za-z0-9_-])/g, rep: "[REDACTED]" },
+  { re: /\b(?:hvu|hvd|hvx|hvo|hvc|hvn|hvb)_[A-Za-z0-9_-]{8,}(?![A-Za-z0-9_-])/g, rep: "[REDACTED]" },
+  { re: /\bsk-(?:or-v1-|ant-api\d*-|proj-|svcacct-|admin-)?[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])/g, rep: "[REDACTED]" },
   { re: /\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}\b/g, rep: "[REDACTED]" },
-  { re: /\b(?:whsec_|glpat-)[A-Za-z0-9_-]{12,}\b/g, rep: "[REDACTED]" },
+  { re: /\b(?:whsec_|glpat-)[A-Za-z0-9_-]{12,}(?![A-Za-z0-9_-])/g, rep: "[REDACTED]" },
   { re: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/g, rep: "[REDACTED]" },
   { re: /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g, rep: "[REDACTED]" },
   { re: /\b(?:AKIA|ASIA|AIDA|AROA|AIPA|ANPA|ANVA)[0-9A-Z]{16}\b/g, rep: "[REDACTED]" },
-  { re: /\bAIza[0-9A-Za-z_-]{35}\b/g, rep: "[REDACTED]" },
+  { re: /\bAIza[0-9A-Za-z_-]{35}(?![A-Za-z0-9_-])/g, rep: "[REDACTED]" },
   { re: /\b(?:npm|hf|sbp)_[A-Za-z0-9]{20,}\b/g, rep: "[REDACTED]" },
-  { re: /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g, rep: "[REDACTED]" },
-  { re: /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, rep: "[REDACTED]" },
-  { re: /("(?:Proxy-)?Authorization"\s*:\s*")([^"\r\n]+)(")/gi, rep: "$1[REDACTED]$3" },
+  { re: /\bxox[baprs]-[A-Za-z0-9-]{10,}(?![A-Za-z0-9_-])/g, rep: "[REDACTED]" },
+  { re: /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}(?![A-Za-z0-9_-])/g, rep: "[REDACTED]" },
+  { re: /("(?:(?:Proxy-)?Authorization|Set-Cookie|Cookie)"\s*:\s*")([^"\r\n]+)(")/gi, rep: "$1[REDACTED]$3" },
   { re: /\b((?:Proxy-)?Authorization|Set-Cookie|Cookie)(\s*[:=]\s*)[^\r\n]+/gi, rep: "$1$2[REDACTED]" },
   { re: /(Bearer\s+|Basic\s+)[A-Za-z0-9._~+/=-]{8,}/gi, rep: "$1[REDACTED]" },
   { re: /\b([a-z][a-z0-9+.-]{1,15}:\/\/[^\s:@/]*:)[^\s@/]+(@)/gi, rep: "$1[REDACTED]$2" },
-  { re: /([?&#](?:token|code|api_?key|secret|password|access_token|refresh_token)=)([^&#\s"']+)/gi, rep: "$1[REDACTED]" },
-  { re: /\b([A-Za-z0-9_]*(?:api_?key|secret_?key|access_?key|private_?key|password|passwd|auth_?token|token|secret|pass|pwd)["']?[\t ]*[:=][\t ]*)(["']?)([^\s"'\r\n,;]{8,})\2/gi, rep: "$1$2[REDACTED]$2" },
+  { re: /([?&#](?:token|code|api[-_]?key|secret|password|access_token|refresh_token)=)([^&#\s"']+)/gi, rep: "$1[REDACTED]" },
+  { re: /\b([A-Za-z0-9_-]*(?:api[-_]?key|secret[-_]?key|access[-_]?key|private[-_]?key|client[-_]?secret|password|passwd|auth[-_]?token|token|secret|pass|pwd)["']?[\t ]*[:=][\t ]*)(["'])([^"'\r\n]{4,})\2/gi, rep: "$1$2[REDACTED]$2" },
+  { re: /\b([A-Za-z0-9_-]*(?:api[-_]?key|secret[-_]?key|access[-_]?key|private[-_]?key|client[-_]?secret|password|passwd|auth[-_]?token|token|secret|pass|pwd)["']?[\t ]*[:=][\t ]*)([^\s"'\r\n,;]{8,})/gi, rep: "$1[REDACTED]" },
 ];
 
 /**
@@ -111,9 +112,15 @@ function saveHookState(stateDir, state) {
     state.sessions = Object.fromEntries(entries.slice(0, MAX_TRACKED_SESSIONS));
   }
   fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 });
-  const tmp = `${filePath}.tmp.${process.pid}`;
-  fs.writeFileSync(tmp, JSON.stringify(state, null, 2) + "\n", { mode: 0o600 });
-  fs.renameSync(tmp, filePath);
+  const tmp = `${filePath}.tmp.${process.pid}.${crypto.randomBytes(4).toString("hex")}`;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(state, null, 2) + "\n", { mode: 0o600 });
+    try { fs.chmodSync(tmp, 0o600); } catch {}
+    fs.renameSync(tmp, filePath);
+  } catch (err) {
+    try { fs.rmSync(tmp, { force: true }); } catch {}
+    throw err;
+  }
 }
 
 function readTranscriptDelta(transcriptPath, fromLineOffset = 0) {
@@ -180,41 +187,62 @@ function readTranscriptDelta(transcriptPath, fromLineOffset = 0) {
   };
 }
 
-function readBoundedStdin() {
-  if (process.stdin.isTTY) return "";
-  try {
-    const chunk = Buffer.allocUnsafe(4096);
+function readBoundedStdin(maxWaitMs = 1000) {
+  if (process.stdin.isTTY) return Promise.resolve("");
+  return new Promise((resolve) => {
     const parts = [];
     let total = 0;
-    while (total < MAX_STDIN_BYTES) {
-      let bytesRead = 0;
-      try {
-        bytesRead = fs.readSync(0, chunk, 0, Math.min(chunk.length, MAX_STDIN_BYTES - total), null);
-      } catch (err) {
-        if (err?.code === "EAGAIN") continue;
-        break;
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      process.stdin.off("data", onData);
+      process.stdin.off("end", finish);
+      process.stdin.off("error", finish);
+      try { process.stdin.pause(); } catch {}
+      resolve(total === 0 ? "" : Buffer.concat(parts, total).toString("utf8").trim());
+    };
+    const onData = (chunk) => {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), "utf8");
+      const remaining = MAX_STDIN_BYTES - total;
+      if (remaining <= 0) {
+        finish();
+        return;
       }
-      if (bytesRead <= 0) break;
-      parts.push(Buffer.from(chunk.subarray(0, bytesRead)));
-      total += bytesRead;
-    }
-    if (total === 0) return "";
-    return Buffer.concat(parts, total).toString("utf8").trim();
-  } catch {
-    return "";
-  }
+      const slice = buf.length > remaining ? buf.subarray(0, remaining) : buf;
+      parts.push(slice);
+      total += slice.length;
+      if (total >= MAX_STDIN_BYTES) finish();
+    };
+    const timer = setTimeout(finish, Math.max(50, Math.min(Number(maxWaitMs) || 1000, 2000)));
+    timer.unref?.();
+    process.stdin.on("data", onData);
+    process.stdin.once("end", finish);
+    process.stdin.once("error", finish);
+    try { process.stdin.resume(); } catch { finish(); }
+  });
 }
 
-function isCaptureDisabledByCliConfig(cliDir) {
-  if (!cliDir) return false;
+export function resolveDefaultCliDir(cliDir) {
+  if (typeof cliDir === "string" && cliDir.trim()) return path.resolve(cliDir.trim());
+  if (typeof process.env.HIVRA_CLI_DIR === "string" && process.env.HIVRA_CLI_DIR.trim()) {
+    return path.resolve(process.env.HIVRA_CLI_DIR.trim());
+  }
+  return path.join(os.homedir(), ".hivra");
+}
+
+export function isCaptureDisabledByCliConfig(cliDir) {
+  const effectiveDir = resolveDefaultCliDir(cliDir);
+  if (!effectiveDir) return false;
   try {
-    const fPath = path.join(cliDir, "features.json");
+    const fPath = path.join(effectiveDir, "features.json");
     if (fs.existsSync(fPath)) {
       const parsed = JSON.parse(fs.readFileSync(fPath, "utf8"));
       const map = parsed?.features && typeof parsed.features === "object" ? parsed.features : parsed;
       if (map?.["shared-memory"] === false || map?.["agent-hooks"] === false) return true;
     }
-    const ePath = path.join(cliDir, "memory-engine.json");
+    const ePath = path.join(effectiveDir, "memory-engine.json");
     if (fs.existsSync(ePath)) {
       const eng = JSON.parse(fs.readFileSync(ePath, "utf8"));
       if (eng?.memoryMode === "off") return true;
@@ -239,8 +267,11 @@ export async function runCaptureHook({
   spawnWorkerImpl = spawnDetachedSummarizeWorker,
 } = {}) {
   try {
-    if (process.env[RECURSION_GUARD_ENV] === "1" || isCaptureDisabledByCliConfig(cliDir)) {
+    if (process.env[RECURSION_GUARD_ENV] === "1") {
       return { ok: true, captured: false, reason: "recursion_guard" };
+    }
+    if (isCaptureDisabledByCliConfig(cliDir)) {
+      return { ok: true, captured: false, reason: "disabled_by_config" };
     }
     const dir = resolveStateDir(stateDir);
     const cfg = loadConfig(dir);
@@ -253,7 +284,7 @@ export async function runCaptureHook({
         ? payloadArg.trim()
         : typeof stdinText === "string"
           ? stdinText.trim()
-          : readBoundedStdin();
+          : await readBoundedStdin(Math.min(timeoutMs, 1000));
 
     if (!rawInput) {
       return { ok: true, captured: false, reason: "empty_input" };
@@ -380,12 +411,13 @@ export async function runCaptureHook({
       return { ok: false, captured: false, reason: "gateway_error" };
     }
 
-    hookState.sessions[sessionId] = {
+    const latestHookState = loadHookState(dir);
+    latestHookState.sessions[sessionId] = {
       lastLineOffset: nextLineOffset,
       lastDigestHash: digestHash,
       lastCapturedAt: new Date().toISOString(),
     };
-    saveHookState(dir, hookState);
+    saveHookState(dir, latestHookState);
 
     const localCliHandoff = resp.result?.structuredContent?.localCliSummarizer;
     let backgroundSummarizeSpawned = false;
@@ -408,9 +440,15 @@ export async function runCaptureHook({
 
 function atomicWrite(filePath, content, mode = 0o600) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  const tmp = `${filePath}.hivra.${process.pid}`;
-  fs.writeFileSync(tmp, content, { mode });
-  fs.renameSync(tmp, filePath);
+  const tmp = `${filePath}.hivra.${process.pid}.${crypto.randomBytes(4).toString("hex")}`;
+  try {
+    fs.writeFileSync(tmp, content, { mode });
+    try { fs.chmodSync(tmp, mode); } catch {}
+    fs.renameSync(tmp, filePath);
+  } catch (err) {
+    try { fs.rmSync(tmp, { force: true }); } catch {}
+    throw err;
+  }
 }
 
 const CLAUDE_HOOK_SPECS = [
@@ -430,12 +468,17 @@ function installClaudeHooks(homeDir, linkBinPath, op) {
     const raw = fs.readFileSync(settingsPath, "utf8");
     if (raw.trim()) {
       const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        settings = parsed;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new Error(`Existing Claude settings at ${settingsPath} is not a JSON object; refusing to overwrite.`);
       }
+      settings = parsed;
     }
-  } catch {
-    settings = {};
+  } catch (err) {
+    if (err?.code === "ENOENT") {
+      settings = {};
+    } else {
+      throw new Error(`Refusing to overwrite unreadable/malformed Claude settings at ${settingsPath}: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 
   if (!settings.hooks || typeof settings.hooks !== "object") {
@@ -488,8 +531,12 @@ function installCodexNotifyHook(homeDir, linkBinPath, op) {
   let text = "";
   try {
     text = fs.readFileSync(tomlPath, "utf8");
-  } catch {
-    text = "";
+  } catch (err) {
+    if (err?.code === "ENOENT") {
+      text = "";
+    } else {
+      throw new Error(`Refusing to overwrite unreadable Codex config at ${tomlPath}: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 
   const blockRe = new RegExp("\\n?" + CODEX_NOTIFY_BEGIN + "[\\s\\S]*?" + CODEX_NOTIFY_END + "\\n?", "g");

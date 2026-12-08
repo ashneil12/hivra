@@ -20,7 +20,8 @@ export function resolveMemoryConfig(env: {
   MEMORY_WORKER_URL?: string;
   MEMORY_WORKER_SECRET?: string;
 }): MemoryConfig | null {
-  const url = env.MEMORY_WORKER_URL?.trim().replace(/\/+$/, "");
+  let url = env.MEMORY_WORKER_URL?.trim() ?? "";
+  while (url.endsWith("/")) url = url.slice(0, -1);
   const secret = env.MEMORY_WORKER_SECRET?.trim();
   if (!url || !secret || secret.length < MIN_SECRET_LENGTH) return null;
   try {

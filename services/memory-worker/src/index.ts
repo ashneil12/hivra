@@ -423,6 +423,26 @@ export class MemoryStore extends DurableObject<Env> {
     return Number.isFinite(value) && value > 0 ? value : fallback;
   }
 
+  private verifyCallerStillValid(caller: Caller, writes: boolean): void {
+    const [key] = this.run<{ scope: string }>('SELECT scope FROM keys WHERE id = ?', caller.keyId);
+    if (!key) throw new Refusal(401, 'key_revoked', 'This key is not valid any more.');
+    if (writes && (key.scope !== 'rw' || caller.scope !== 'rw')) {
+      throw new Refusal(403, 'read_only', 'This key can read memory but not change it.');
+    }
+  }
+
+  /** Checks the key is known here and under its rate limit for non-tool MCP requests. */
+  async checkCaller(caller: Caller): Promise<unknown> {
+    try {
+      this.admit(caller, false);
+      return { ok: true };
+    } catch (error) {
+      return refusalBody(error);
+    } finally {
+      this.settle();
+    }
+  }
+
   /** Checks the key is known here and under its rate limit; returns its label and project. */
   private admit(caller: Caller, writes: boolean): { label: string; project: string } {
     const [key] = this.run<{ label: string; scope: string; project: string }>(
@@ -532,7 +552,32 @@ export class MemoryStore extends DurableObject<Env> {
       if (rawVectors && embedTexts.length > 0) {
         embedIndices.forEach((origIdx, pos) => vectorByIndex.set(origIdx, rawVectors[pos]));
       }
-      const hasMeaningSearch = rawVectors !== null;
+      // If a pre-embed duplicate was concurrently forgotten while awaiting embed(),
+      // embed it now so newly inserted rows never silently drop their vector.
+      if (rawVectors !== null) {
+        const vanishedIndices: number[] = [];
+        const vanishedTexts: string[] = [];
+        for (let i = 0; i < cleaned.length; i += 1) {
+          if (vectorByIndex.has(i)) continue;
+          if (!existingByDigest.has(digests[i])) continue;
+          const [stillLive] = this.run<{ id: string }>(
+            'SELECT id FROM memories WHERE digest = ? AND valid_to IS NULL LIMIT 1',
+            digests[i],
+          );
+          if (!stillLive) {
+            vanishedIndices.push(i);
+            vanishedTexts.push(cleaned[i].text);
+          }
+        }
+        if (vanishedTexts.length > 0) {
+          this.settle();
+          const retryVecs = await embed(this.env, vanishedTexts);
+          if (retryVecs) {
+            vanishedIndices.forEach((origIdx, pos) => vectorByIndex.set(origIdx, retryVecs[pos]));
+          }
+        }
+      }
+      let hasMeaningSearch = rawVectors !== null;
       const replaceAbove = Number(this.env.MEMORY_REPLACE_ABOVE) || 0.97;
       const saved: { id: string; replaced?: string[]; duplicate?: boolean; similar?: { n: number; id: string; text: string }[] }[] = [];
       let merges: { range: string; a: string; b: string }[] = [];
@@ -542,6 +587,7 @@ export class MemoryStore extends DurableObject<Env> {
       // read the same logLength() or write duplicate seq numbers.
       try {
         this.ctx.storage.transactionSync(() => {
+          this.verifyCallerStillValid(caller, true);
           if (this.active() + cleaned.length > this.limit('MEMORY_MAX_ITEMS', 10000)) {
             throw new Refusal(403, 'memory_full', 'This memory is full. Forget some memories or upgrade for more room.');
           }
@@ -579,6 +625,7 @@ export class MemoryStore extends DurableObject<Env> {
             }
             const id = crypto.randomUUID().replace(/-/g, '').slice(0, 20);
             const rawVec = vectorByIndex.get(index);
+            if (!rawVec) hasMeaningSearch = false;
             const vec = rawVec ? pack(rawVec) : null;
             const replaced: string[] = [];
             const close: { id: string; score: number }[] = [];
@@ -777,24 +824,51 @@ export class MemoryStore extends DurableObject<Env> {
         if (!cache.has(name)) cache.set(name, this.line(lo, hi));
         return cache.get(name);
       };
-      // Start from the fewest aligned runs that cover the log, opening any whose summary is not written yet.
-      let cover: [number, number][] = [];
-      const place = (lo: number, hi: number) => {
-        if (lo !== hi && line(lo, hi) === undefined) {
-          const mid = lo + (hi - lo + 1) / 2 - 1;
-          place(lo, mid);
-          place(mid + 1, hi);
-        } else cover.push([lo, hi]);
+      // Preload existing summaries in a single query to avoid O(2N) SQLite queries when unsummarized.
+      const treeRows = this.run<{ lo: number; hi: number; text: string }>('SELECT lo, hi, text FROM tree');
+      const treeMap = new Map<string, string>();
+      for (const row of treeRows) treeMap.set(`${row.lo}-${row.hi}`, row.text);
+      const lineFast = (lo: number, hi: number): string | undefined => {
+        if (lo !== hi) return treeMap.get(`${lo}-${hi}`);
+        return line(lo, hi);
       };
+      // Build top-level aligned power-of-two runs covering [0, length), then expand from newest
+      // to oldest while bounding total output lines to `budget`.
+      const topRuns: [number, number][] = [];
       for (let lo = 0, span = 2 ** Math.floor(Math.log2(Math.max(1, length))); lo < length && span >= 1; span /= 2) {
         if (lo + span <= length) {
-          place(lo, lo + span - 1);
+          topRuns.push([lo, lo + span - 1]);
           lo += span;
         }
       }
+      let cover: [number, number][] = [];
+      const expandFromNewest = (lo: number, hi: number, remaining: number, out: [number, number][]): number => {
+        if (remaining <= 0) return 0;
+        if (lo === hi) {
+          const text = lineFast(lo, hi);
+          if (text === '') return remaining;
+          out.push([lo, hi]);
+          return remaining - 1;
+        }
+        const summary = lineFast(lo, hi);
+        if (summary !== undefined) {
+          if (summary === '') return remaining;
+          out.push([lo, hi]);
+          return remaining - 1;
+        }
+        const mid = lo + (hi - lo + 1) / 2 - 1;
+        const leftRem = expandFromNewest(mid + 1, hi, remaining, out);
+        return expandFromNewest(lo, mid, leftRem, out);
+      };
+      let remainingBudget = budget;
+      const revCover: [number, number][] = [];
+      for (let i = topRuns.length - 1; i >= 0 && remainingBudget > 0; i -= 1) {
+        remainingBudget = expandFromNewest(topRuns[i][0], topRuns[i][1], remainingBudget, revCover);
+      }
+      cover = revCover.reverse();
       // Open the run that is widest for its age, until the budget is used.
       for (;;) {
-        cover = cover.filter(([lo, hi]) => line(lo, hi) !== '');
+        cover = cover.filter(([lo, hi]) => lineFast(lo, hi) !== '');
         if (cover.length >= budget) break;
         let best = -1;
         let bestScore = 0;
@@ -808,14 +882,15 @@ export class MemoryStore extends DurableObject<Env> {
         if (best < 0) break;
         const [lo, hi] = cover[best];
         const mid = lo + (hi - lo + 1) / 2 - 1;
-        const halves: [number, number][] = [];
-        const before = cover;
-        cover = halves;
-        place(lo, mid);
-        place(mid + 1, hi);
-        cover = [...before.slice(0, best), ...halves, ...before.slice(best + 1)];
+        const halvesRev: [number, number][] = [];
+        const room = Math.max(1, budget - (cover.length - 1));
+        const remAfterRight = expandFromNewest(mid + 1, hi, room, halvesRev);
+        expandFromNewest(lo, mid, remAfterRight, halvesRev);
+        const halves = halvesRev.reverse();
+        cover = [...cover.slice(0, best), ...halves, ...cover.slice(best + 1)];
       }
-      const view = cover.map(([lo, hi]) => `#${lo === hi ? lo : `${lo}-${hi}`} ${line(lo, hi)}`);
+      if (cover.length > budget) cover = cover.slice(-budget);
+      const view = cover.map(([lo, hi]) => `#${lo === hi ? lo : `${lo}-${hi}`} ${lineFast(lo, hi)}`);
       const [profile] = this.run<{ value: string }>("SELECT value FROM settings WHERE name = 'profile'");
       const merges = this.dueMerges(length, 2);
       this.count('wakes', 1);
@@ -900,6 +975,7 @@ export class MemoryStore extends DurableObject<Env> {
 
       this.settle();
       const vectors = await embed(this.env, [query]);
+      this.verifyCallerStillValid(caller, false);
       if (vectors) {
         this.count('embed_tokens', tokens(query));
         this.ensureVectorIndex();
@@ -1207,19 +1283,63 @@ function readable(outcome: Record<string, unknown>): string {
   return lines.join('\n');
 }
 
+const MAX_ADMIN_BODY_BYTES = 256 * 1024;
+const MAX_API_BODY_BYTES = 512 * 1024;
+
+async function readBoundedText(request: Request, maxBytes: number): Promise<string> {
+  const declared = Number(request.headers.get('content-length') ?? '0');
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    throw new Refusal(413, 'too_large', 'Request body is too large.');
+  }
+  if (!request.body) return '';
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new Refusal(413, 'too_large', 'Request body is too large.');
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(merged);
+}
+
 async function mcp(request: Request, store: DurableObjectStub<MemoryStore>, caller: Caller): Promise<Response> {
   if (request.method !== 'POST') return new Response(null, { status: 405, headers: { allow: 'POST' } });
+  const rawText = await readBoundedText(request, MAX_API_BODY_BYTES);
   let message: { jsonrpc?: string; id?: unknown; method?: string; params?: Record<string, unknown> };
   try {
-    message = await request.json();
+    message = JSON.parse(rawText);
   } catch {
     return json({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }, 400);
   }
   if (Array.isArray(message)) return json({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Batches are not supported' } }, 400);
   if (!message || typeof message !== 'object') return json({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } }, 400);
+  const isNotification = message.id === undefined || message.id === null;
+  if (isNotification || message.method !== 'tools/call') {
+    const check = (await store.checkCaller(caller)) as { ok: boolean; status?: number; code?: string; message?: string };
+    if (!check.ok) {
+      return json({ ok: false, code: check.code ?? 'unauthorized', message: check.message ?? 'Not signed in.' }, check.status ?? 401);
+    }
+  }
   const reply = (result: unknown) => json({ jsonrpc: '2.0', id: message.id, result });
   // Notifications carry no id and get no body back.
-  if (message.id === undefined || message.id === null) return new Response(null, { status: 202 });
+  if (isNotification) return new Response(null, { status: 202 });
   switch (message.method) {
     case 'initialize':
       return reply({
@@ -1277,7 +1397,12 @@ export default {
       if (path === '/health') return json({ ok: true });
 
       if (path.startsWith('/admin/')) {
-        const text = request.method === 'GET' ? '' : await request.text();
+        const adminAccountHdr = request.headers.get('x-hivra-account') ?? '';
+        const adminTsHdr = request.headers.get('x-hivra-timestamp') ?? '';
+        if (!adminAccountHdr || adminAccountHdr.length > 120 || !/^\d{9,11}$/.test(adminTsHdr) || Math.abs(Date.now() / 1000 - Number(adminTsHdr)) > 300) {
+          throw new Refusal(401, 'unauthorized', 'Not signed in.');
+        }
+        const text = request.method === 'GET' ? '' : await readBoundedText(request, MAX_ADMIN_BODY_BYTES);
         const account = await verifyAdmin(request, env, path, text);
         const store = env.MEMORY.get(env.MEMORY.idFromName(account));
         let parsedAdmin: unknown = {};
@@ -1322,8 +1447,9 @@ export default {
       if (path === '/mcp') return mcp(request, store, caller);
       let parsedBody: unknown = {};
       if (request.method === 'POST' || request.method === 'PUT') {
+        const rawApiBody = await readBoundedText(request, MAX_API_BODY_BYTES);
         try {
-          parsedBody = await request.json();
+          parsedBody = JSON.parse(rawApiBody);
         } catch {
           return json({ ok: false, code: 'bad_request', message: 'Invalid JSON body.' }, 400);
         }

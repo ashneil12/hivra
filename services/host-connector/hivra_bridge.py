@@ -254,6 +254,9 @@ class TicketVerifier:
 def _path_within(path, root):
     p = os.path.normcase(path)
     r = os.path.normcase(root).rstrip(os.path.sep + (os.path.altsep or ""))
+    if sys.platform == "darwin":
+        p = p.lower()
+        r = r.lower()
     return p == r or p.startswith(r + os.path.sep)
 
 
@@ -341,11 +344,10 @@ def _run_command_threaded(process, request, started, deadline, cap):
     grace_end = time.monotonic() + DRAIN_GRACE_SECONDS
     for stream, reader in reader_pairs:
         reader.join(max(0.0, grace_end - time.monotonic()))
-        if not reader.is_alive():
-            try:
-                stream.close()
-            except OSError:
-                pass
+        try:
+            stream.close()
+        except OSError:
+            pass
     with lock:
         stdout = b"".join(chunks["out"]).decode("utf-8", errors="replace")
         stderr = b"".join(chunks["err"]).decode("utf-8", errors="replace")
@@ -533,25 +535,34 @@ class Bridge:
         self.config = config
         self.verifier = TicketVerifier(config, clock=clock)
         self.running = threading.Lock()  # one command at a time
+        self.exec_slots = threading.BoundedSemaphore(4)
         self.current = None
         self.log_lock = threading.Lock()
 
     def log_request(self, agent, request, cwd, exit_code, decision, reason=None):
+        raw_argv = request.get("argv") if isinstance(request, dict) else None
+        safe_argv = None
+        if isinstance(raw_argv, list):
+            safe_argv = [str(a)[:256] for a in raw_argv[:32]]
         entry = {
             "time": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + "Z",
             "computer": self.config["computerId"],
             "agent": agent,
-            "argv": request.get("argv") if isinstance(request, dict) else None,
-            "cwd": cwd,
+            "argv": safe_argv,
+            "cwd": str(cwd)[:512] if cwd is not None else None,
             "exitCode": exit_code,
             "decision": decision,
         }
         if reason:
             entry["reason"] = reason
-        with self.log_lock:
-            fd = os.open(self.config["logPath"], os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-            with os.fdopen(fd, "a", encoding="utf-8") as handle:
-                handle.write(json.dumps(entry) + "\n")
+        flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+        try:
+            with self.log_lock:
+                fd = os.open(self.config["logPath"], flags, 0o600)
+                with os.fdopen(fd, "a", encoding="utf-8") as handle:
+                    handle.write(json.dumps(entry) + "\n")
+        except OSError as error:
+            hc.log("failed to write bridge audit log: %s" % error)
 
     def handle_exec(self, message):
         """Returns the reply for one exec message. Never raises."""
@@ -612,11 +623,14 @@ class Bridge:
                     return
 
         def execute(message):
-            reply = self.handle_exec(message)
             try:
-                control.send_text(json.dumps(reply))
-            except (OSError, hc.ConnectorError):
-                pass
+                reply = self.handle_exec(message)
+                try:
+                    control.send_text(json.dumps(reply))
+                except (OSError, hc.ConnectorError):
+                    pass
+            finally:
+                self.exec_slots.release()
 
         threading.Thread(target=keepalive, daemon=True).start()
         try:
@@ -635,7 +649,20 @@ class Bridge:
                     continue
                 kind = body.get("type")
                 if kind == "exec":
-                    threading.Thread(target=execute, args=(body,), daemon=True).start()
+                    if self.exec_slots.acquire(blocking=False):
+                        threading.Thread(target=execute, args=(body,), daemon=True).start()
+                    else:
+                        req_id = body.get("id") if isinstance(body.get("id"), str) and 1 <= len(body.get("id")) <= 128 else ""
+                        try:
+                            control.send_text(json.dumps({
+                                "type": "exec_result",
+                                "id": req_id,
+                                "ok": False,
+                                "error": "busy",
+                                "message": "The bridge is already running a command.",
+                            }))
+                        except (OSError, hc.ConnectorError):
+                            pass
                 elif kind == "closing":
                     return "revoked" if body.get("reason") == "revoked" else "reconnect"
         except (OSError, hc.ConnectorError):

@@ -455,3 +455,35 @@ test('project-scoped keys cannot read /v1/activity or overwrite /v1/profile, and
   const nullRes = await call(projKey, 'POST', '/v1/recall', null);
   assert.equal(nullRes.status, 400);
 });
+
+test('Wave 10: revoked keys are rejected on MCP initialize/tools/list/notifications and wake respects lines budget', async (t) => {
+  const { mf, call, newKey } = await worker(t);
+  const minted = await newKey('ash', { label: 'mcp-bot', scope: 'rw' });
+  const listRes = await mf.dispatchFetch(BASE + '/admin/keys', signed('ash', 'GET', '/admin/keys'));
+  const keys = (await listRes.json()).keys;
+  const keyId = keys.find((k) => k.label === 'mcp-bot').id;
+
+  // Fill 20 unsummarized memories and confirm wake(lines=8) never exceeds 8 lines
+  await call(minted, 'POST', '/v1/remember', {
+    items: Array.from({ length: 20 }, (_, i) => ({ text: 'Wave10 fact number ' + i + ' with unique detail ' + (i * 17) })),
+  });
+  const wakeRes = await (await call(minted, 'GET', '/v1/wake?lines=8')).json();
+  assert.equal(wakeRes.ok, true);
+  assert.ok(wakeRes.view.length <= 8, 'expected <= 8 lines, got ' + wakeRes.view.length);
+
+  // Revoke key and verify MCP initialize, tools/list, and notifications fail with 401
+  await mf.dispatchFetch(BASE + '/admin/keys', signed('ash', 'DELETE', '/admin/keys', { keyId }));
+  for (const payload of [
+    { jsonrpc: '2.0', id: 1, method: 'initialize', params: {} },
+    { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} },
+    { jsonrpc: '2.0', method: 'notifications/initialized' },
+  ]) {
+    const r = await mf.dispatchFetch(BASE + '/mcp', {
+      method: 'POST',
+      headers: { authorization: 'Bearer ' + minted, 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    assert.equal(r.status, 401, 'revoked key must be rejected on ' + payload.method);
+  }
+});
+

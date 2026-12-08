@@ -479,10 +479,6 @@ class CrossPlatformCuaBridgeTests(BridgeCase):
         self.assertEqual(out["stderr"], "")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
     def test_fit_reply_terminates_and_handle_exec_rejects_oversized_id(self):
         reply = {"type": "exec_result", "id": "x" * (hb.MAX_REPLY_BYTES + 100), "stdout": "abc", "stderr": "def", "truncated": False}
         fitted = hb.fit_reply(reply)
@@ -490,12 +486,47 @@ if __name__ == "__main__":
         self.assertEqual(fitted["stdout"], "")
         self.assertEqual(fitted["stderr"], "")
 
-        out = self.bridge.handle_exec({"type": "exec", "id": "y" * 5000, "ticket": "bad", "request": {"argv": ["echo"]}})
+        config = {
+            "relay": "ws://127.0.0.1:1",
+            "connectionId": "comp-w10",
+            "ownerId": "owner-w10",
+            "computerId": "comp-w10",
+            "bridgeKey": "k" * 32,
+            "allowedFolders": [self.work],
+            "logPath": os.path.join(self.work, "log.jsonl"),
+        }
+        bridge = hb.Bridge(config)
+        out = bridge.handle_exec({"type": "exec", "id": "y" * 5000, "ticket": "bad", "request": {"argv": ["echo"]}})
         self.assertEqual(out["id"], "")
         self.assertFalse(out["ok"])
 
     def test_post_exit_drain_does_not_falsely_flag_truncated(self):
-        req = {"argv": [sys.executable, "-c", "import sys; sys.stdout.write('a' * 600)"], "cwd": None, "timeoutSeconds": 5, "maxOutputBytes": 1000}
-        res = hb.run_command(req, self.allowed)
+        req = {"argv": [hb.sys.executable, "-c", "import sys; sys.stdout.write('a' * 600)"], "cwd": None, "timeoutSeconds": 5, "maxOutputBytes": 1000}
+        res = hb.run_command(req, self.work)
         self.assertEqual(len(res["stdout"]), 600)
         self.assertFalse(res["truncated"])
+
+    def test_handle_exec_survives_unwritable_or_symlink_log_path(self):
+        target = os.path.join(self.work, "real-target.txt")
+        with open(target, "w") as fh:
+            fh.write("untouched")
+        symlink_log = os.path.join(self.work, "symlink-log.jsonl")
+        os.symlink(target, symlink_log)
+        config = {
+            "relay": "ws://127.0.0.1:1",
+            "connectionId": "comp-w10",
+            "ownerId": "owner-w10",
+            "computerId": "comp-w10",
+            "bridgeKey": "k" * 32,
+            "allowedFolders": [self.work],
+            "logPath": symlink_log,
+        }
+        bridge = hb.Bridge(config)
+        out = bridge.handle_exec({"type": "exec", "id": "req-1", "ticket": "bad", "request": {"argv": ["echo"]}})
+        self.assertFalse(out["ok"])
+        with open(target) as fh:
+            self.assertEqual(fh.read(), "untouched")
+
+
+if __name__ == "__main__":
+    unittest.main()

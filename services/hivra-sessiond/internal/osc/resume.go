@@ -467,6 +467,10 @@ func EvaluateResume(rep ResumeReport, rules map[string]ResumeTrustRule, verify P
 				filtered = append(filtered, flagName, val)
 			}
 		} else {
+			if hasInline {
+				summary.UntrustedReason = "unexpected_flag_value:" + flagName
+				return ResumeRecord{Summary: summary}
+			}
 			idx++
 			if action == FlagKeep {
 				filtered = append(filtered, tok)
