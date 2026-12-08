@@ -22,7 +22,7 @@ test("the hero copy and call to action ship visible, before any script runs", ()
   expect(readable(copy)).toContain("Give your");
   expect(copy).toContain("Launch an agent");
   expect(copy).toContain("See how Hivra works");
-  expect(readable(copy)).toContain("Close your laptop and let Claude Code, Codex, Hermes and OpenClaw keep working on isolated cloud computers instead of your daily machine.");
+  expect(readable(copy)).toContain("Close your laptop and your AI keeps working.");
   // Only the illustration may start hidden and animate in; the words never do.
   expect(copy.length).toBeGreaterThan(0);
   expect(copy).not.toMatch(HIDDEN);
