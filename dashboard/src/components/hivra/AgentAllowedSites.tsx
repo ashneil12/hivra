@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useManageSectionVisible } from "./ManageLayout";
 import { Loader2 } from "lucide-react";
 import styles from "./AgentModelSettings.module.css";
@@ -44,6 +44,9 @@ export function AgentAllowedSites({ agentId }: { agentId: string }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const saveBusyRef = useRef(false);
+  const activeAgentRef = useRef(agentId);
+  activeAgentRef.current = agentId;
 
   const load = useCallback(async (signal?: AbortSignal) => {
     try {
@@ -68,12 +71,16 @@ export function AgentAllowedSites({ agentId }: { agentId: string }) {
   if (!view && !error) return null;
 
   const save = async (nextEnabled: boolean) => {
+    if (saveBusyRef.current) return;
+    const targetAgentId = agentId;
+    saveBusyRef.current = true;
     setSaving(true); setError(null); setNotice(null);
     try {
-      const next = await call(agentId, {
+      const next = await call(targetAgentId, {
         method: "PUT", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ enabled: nextEnabled, sites: fromLines(draft) }),
       });
+      if (activeAgentRef.current !== targetAgentId) return;
       setView(next);
       setEnabled(next?.enabled ?? nextEnabled);
       setDraft(toLines(next?.sites ?? []));
@@ -81,8 +88,9 @@ export function AgentAllowedSites({ agentId }: { agentId: string }) {
         setNotice(nextEnabled ? "Saved. This computer can now reach only the sites below." : "Limit off. This computer can reach any site again.");
       }
     } catch (cause) {
-      setError((cause as Error).message);
+      if (activeAgentRef.current === targetAgentId) setError((cause as Error).message);
     } finally {
+      saveBusyRef.current = false;
       setSaving(false);
     }
   };

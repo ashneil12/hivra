@@ -42,7 +42,7 @@ export function CodeBlock({ language, value }: ChatCodeBlockProps) {
   };
 
   const lang = language ? language.toLowerCase() : "text";
-  const source = String(value).replace(/\n+$/, "");
+  const rawSource = String(value); let srcEnd = rawSource.length; while (srcEnd > 0 && rawSource.charCodeAt(srcEnd - 1) === 10) srcEnd -= 1; const source = rawSource.slice(0, srcEnd);
 
   return (
     <div className={styles.code} dir="ltr">

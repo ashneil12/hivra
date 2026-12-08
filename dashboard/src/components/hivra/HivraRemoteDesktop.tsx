@@ -236,7 +236,7 @@ function formatTimingSample(sample: BrowserTimingSample): string {
 function base64Url(bytes: Uint8Array): string {
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
-  return window.btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+  const b64u = window.btoa(binary).replace(/\+/g, "-").replace(/\//g, "_"); let bEnd = b64u.length; while (bEnd > 0 && b64u.charCodeAt(bEnd - 1) === 61) bEnd -= 1; return b64u.slice(0, bEnd);
 }
 
 async function newPkce(): Promise<{ verifier: string; challenge: string }> {

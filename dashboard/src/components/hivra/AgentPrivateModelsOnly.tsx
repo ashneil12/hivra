@@ -36,6 +36,9 @@ export function AgentPrivateModelsOnly({ agentId, refreshKey, onChange }: {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   // Kept in a ref so a parent that passes a new function each render does not restart the load.
+  const saveBusyRef = useRef(false);
+  const activeAgentRef = useRef(agentId);
+  activeAgentRef.current = agentId;
   const report = useRef(onChange);
   useEffect(() => { report.current = onChange; }, [onChange]);
 
@@ -61,23 +64,29 @@ export function AgentPrivateModelsOnly({ agentId, refreshKey, onChange }: {
   if (!view && !error) return null;
 
   const save = async (enabled: boolean) => {
-    if (saving) return;
+    if (saving || saveBusyRef.current) return;
+    const targetAgentId = agentId;
+    saveBusyRef.current = true;
     setSaving(true);
     setOptimisticEnabled(enabled);
     setError(null);
     setNotice(null);
     try {
-      const next = await call(agentId, {
+      const next = await call(targetAgentId, {
         method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled }),
       });
+      if (activeAgentRef.current !== targetAgentId) return;
       setView(next);
       setOptimisticEnabled(null);
       report.current?.(next?.enabled === true);
       setNotice(enabled ? "Private models only is on. It applies to the next request." : "Private models only is off.");
     } catch (cause) {
-      setOptimisticEnabled(null);
-      setError((cause as Error).message);
+      if (activeAgentRef.current === targetAgentId) {
+        setOptimisticEnabled(null);
+        setError((cause as Error).message);
+      }
     } finally {
+      saveBusyRef.current = false;
       setSaving(false);
     }
   };

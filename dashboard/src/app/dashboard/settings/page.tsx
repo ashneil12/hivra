@@ -117,8 +117,11 @@ function ControlRow({ id, icon, title, description, children, className }: {
  */
 function SelfHostSignOutButton({ labels }: { labels: { signOut: string; signingOut: string; failed: string } }) {
   const [state, setState] = useState<'idle' | 'busy' | 'failed'>('idle');
+  const busyRef = useRef(false);
 
   const signOut = async () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setState('busy');
     try {
       const response = await fetch('/api/self-host/auth/logout', { method: 'POST' });
@@ -132,6 +135,7 @@ function SelfHostSignOutButton({ labels }: { labels: { signOut: string; signingO
         source: 'settings',
         failureType: 'self_host_sign_out_failed',
       });
+      busyRef.current = false;
       setState('failed');
     }
   };

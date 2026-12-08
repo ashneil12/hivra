@@ -430,8 +430,10 @@ function InstallDialogPanel({ tool, targets, onClose, onDone }: InstallDialogPro
     });
   };
 
+  const runBusyRef = useRef(false);
   const run = useCallback(async (op: "install" | "uninstall") => {
-    if (busy || picked.size === 0) return;
+    if (busy || runBusyRef.current || picked.size === 0) return;
+    runBusyRef.current = true;
     setBusy(op); setErr(null); setResults(null);
     try {
       const body: Record<string, unknown> = { toolId: tool.id, targets: Array.from(picked), op };
@@ -452,6 +454,7 @@ function InstallDialogPanel({ tool, targets, onClose, onDone }: InstallDialogPro
     } catch (e) {
       setErr((e as Error).message || "Network error");
     } finally {
+      runBusyRef.current = false;
       setBusy(null);
     }
   }, [busy, picked, tool.id, env, onDone]);
