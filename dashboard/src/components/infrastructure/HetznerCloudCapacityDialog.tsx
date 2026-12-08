@@ -173,9 +173,16 @@ function errorMessage(error: unknown): string {
     : "Hivra couldn't complete this Hetzner request.";
 }
 
+function normalizeDecimal(value: string): [string, string] {
+  const trimmed = value.trim();
+  if (!/^\d+(?:\.\d+)?$/.test(trimmed)) return ["0", ""];
+  const [integer, fraction = ""] = trimmed.split(".");
+  return [integer, fraction];
+}
+
 function compareDecimal(left: string, right: string): number {
-  const [leftInteger, leftFraction = ""] = left.split(".");
-  const [rightInteger, rightFraction = ""] = right.split(".");
+  const [leftInteger, leftFraction] = normalizeDecimal(left);
+  const [rightInteger, rightFraction] = normalizeDecimal(right);
   const integerLength = Math.max(leftInteger.length, rightInteger.length);
   const fractionLength = Math.max(leftFraction.length, rightFraction.length);
   const normalizedLeft = `${leftInteger.padStart(integerLength, "0")}${leftFraction.padEnd(fractionLength, "0")}`;
@@ -185,13 +192,11 @@ function compareDecimal(left: string, right: string): number {
 }
 
 function addDecimals(...values: string[]): string {
-  const fractionLength = values.reduce((maximum, value) => (
-    Math.max(maximum, value.split(".")[1]?.length ?? 0)
-  ), 0);
-  const total = values.reduce((sum, value) => {
-    const [integer, fraction = ""] = value.split(".");
-    return sum + BigInt(`${integer}${fraction.padEnd(fractionLength, "0")}`);
-  }, 0n);
+  const parsed = values.map(normalizeDecimal);
+  const fractionLength = parsed.reduce((maximum, [, fraction]) => Math.max(maximum, fraction.length), 0);
+  const total = parsed.reduce((sum, [integer, fraction]) => (
+    sum + BigInt(`${integer}${fraction.padEnd(fractionLength, "0")}`)
+  ), 0n);
   const raw = total.toString().padStart(fractionLength + 1, "0");
   if (fractionLength === 0) return raw;
   return `${raw.slice(0, -fractionLength)}.${raw.slice(-fractionLength)}`;

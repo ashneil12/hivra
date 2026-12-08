@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { SlidersHorizontal } from "lucide-react";
 
 import {
@@ -33,14 +33,19 @@ export function PoolControlPanel({
   const [mode, setMode] = useState<PoolControlMode>(initialMode);
   const [oversub, setOversub] = useState<number>(2.0);
   const [saveNote, setSaveNote] = useState<string | null>(null);
+  const userMutatedRef = useRef(false);
+  const saveSeqRef = useRef(0);
+  const saveAbortRef = useRef<AbortController | null>(null);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
-    if (!persistPreference) return;
-    let cancelled = false;
-    fetch("/api/pools/telemetry", { cache: "no-store" })
-      .then((res) => (res.ok ? res.json() : null))
+    mountedRef.current = true;
+    if (!persistPreference) return () => { mountedRef.current = false; saveAbortRef.current?.abort(); };
+    const controller = new AbortController();
+    fetch("/api/pools/telemetry", { cache: "no-store", signal: controller.signal })
+      .then((res) => (res.ok ? res.json().catch(() => null) : null))
       .then((data: { preference?: { mode?: PoolControlMode; oversubscriptionRatio?: number } } | null) => {
-        if (cancelled || !data?.preference) return;
+        if (controller.signal.aborted || userMutatedRef.current || !data?.preference) return;
         if (data.preference.mode === "basic" || data.preference.mode === "advanced") {
           setMode(data.preference.mode);
         }
@@ -52,22 +57,32 @@ export function PoolControlPanel({
         // Keep local defaults if preference read fails.
       });
     return () => {
-      cancelled = true;
+      mountedRef.current = false;
+      controller.abort();
+      saveAbortRef.current?.abort();
     };
   }, [persistPreference]);
 
   const save = (nextMode: PoolControlMode, nextRatio: number) => {
+    userMutatedRef.current = true;
     if (!persistPreference) return;
+    saveAbortRef.current?.abort();
+    const controller = new AbortController();
+    saveAbortRef.current = controller;
+    const seq = ++saveSeqRef.current;
     setSaveNote("Saving...");
     fetch("/api/pools/telemetry", {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ mode: nextMode, oversubscriptionRatio: nextRatio }),
+      signal: controller.signal,
     })
       .then((res) => {
+        if (!mountedRef.current || seq !== saveSeqRef.current || controller.signal.aborted) return;
         setSaveNote(res.ok ? "Saved" : "Could not save right now");
       })
       .catch(() => {
+        if (!mountedRef.current || seq !== saveSeqRef.current || controller.signal.aborted) return;
         setSaveNote("Could not save right now");
       });
   };

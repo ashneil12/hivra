@@ -104,7 +104,10 @@ describe("TaskModal", () => {
     );
 
     await waitFor(() => {
-      expect(global.fetch).toHaveBeenCalledWith("/api/instances/inst_1/profiles");
+      expect(global.fetch).toHaveBeenCalledWith(
+        "/api/instances/inst_1/profiles",
+        expect.objectContaining({ cache: "no-store", signal: expect.any(AbortSignal) }),
+      );
     });
   });
 

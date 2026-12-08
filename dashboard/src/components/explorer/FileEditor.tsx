@@ -20,26 +20,32 @@ export function FileEditor({ instanceId, filePath, onClose, onSave }: FileEditor
   const [saveError, setSaveError] = useState<string | null>(null);
   const targetKeyRef = useRef(`${instanceId}:${filePath}`);
   const mountedRef = useRef(true);
+  const savingRef = useRef(false);
   const reduceMotion = Boolean(useReducedMotion());
   const editorVariants = buildHermesFadeSlideVariants(reduceMotion, { offset: 14 });
 
   useEffect(() => {
-    let mounted = true;
+    const controller = new AbortController();
     mountedRef.current = true;
     targetKeyRef.current = `${instanceId}:${filePath}`;
+    savingRef.current = false;
+    setSaving(false);
     setSaveError(null);
+    setContent('');
+    setOriginalContent('');
     const fetchContent = async () => {
       try {
         setLoading(true);
         setError(null);
-        const res = await fetch(`/api/instances/${instanceId}/sftp`, {
+        const res = await fetch(`/api/instances/${encodeURIComponent(instanceId)}/sftp`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ action: 'read', path: filePath }),
+          signal: controller.signal,
         });
         const data = await res.json().catch(() => null);
-        if (!mounted) return;
-        
+        if (controller.signal.aborted) return;
+
         if (res.ok !== false && data?.ok) {
           setContent(data.content || '');
           setOriginalContent(data.content || '');
@@ -47,24 +53,25 @@ export function FileEditor({ instanceId, filePath, onClose, onSave }: FileEditor
           setError(data?.error || 'Failed to read file');
         }
       } catch (err: unknown) {
-        if (mounted) setError(err instanceof Error ? err.message : 'Network error');
+        if (!controller.signal.aborted) setError(err instanceof Error ? err.message : 'Network error');
       } finally {
-        if (mounted) setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
     };
-    
-    fetchContent();
-    return () => { mounted = false; mountedRef.current = false; };
+
+    void fetchContent();
+    return () => { controller.abort(); mountedRef.current = false; };
   }, [instanceId, filePath]);
 
   const handleSave = async () => {
-    if (saving || loading) return;
+    if (savingRef.current || loading) return;
+    savingRef.current = true;
     const targetKey = `${instanceId}:${filePath}`;
     const submittedContent = content;
     try {
       setSaving(true);
       setSaveError(null);
-      const res = await fetch(`/api/instances/${instanceId}/sftp`, {
+      const res = await fetch(`/api/instances/${encodeURIComponent(instanceId)}/sftp`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'write', path: filePath, content: submittedContent }),
@@ -82,6 +89,7 @@ export function FileEditor({ instanceId, filePath, onClose, onSave }: FileEditor
       setSaveError(err instanceof Error ? err.message : 'Network error during save');
     } finally {
       if (mountedRef.current && targetKeyRef.current === targetKey) {
+        savingRef.current = false;
         setSaving(false);
       }
     }

@@ -111,6 +111,8 @@ export function CodexOAuthModal({ instanceId, profileName, autoStart = false, on
   // False once the modal has unmounted. A request still in flight then must not
   // start the success timer (it calls onSuccess and onClose) or log events.
   const mountedRef = useRef(true);
+  const startingRef = useRef(false);
+  const pollAttemptRef = useRef(0);
   // A backdrop press closes only when it also started on the backdrop, so a
   // drag-select out of the URL or code mid-sign-in does not.
   const backdropPressRef = useRef(false);
@@ -128,6 +130,8 @@ export function CodexOAuthModal({ instanceId, profileName, autoStart = false, on
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      startingRef.current = false;
+      pollAttemptRef.current += 1;
       if (codexPollRef.current) clearInterval(codexPollRef.current);
       startAbortRef.current?.abort();
       if (successTimerRef.current) clearTimeout(successTimerRef.current);
@@ -206,7 +210,8 @@ export function CodexOAuthModal({ instanceId, profileName, autoStart = false, on
   }, [handleCodexCopy, handleOpenInNewTab]);
 
   const handleCodexStart = useCallback(async () => {
-    if (!instanceId) return;
+    if (!instanceId || startingRef.current) return;
+    startingRef.current = true;
     const startSearchParams = new URLSearchParams();
     if (profileName && profileName !== 'default') {
       startSearchParams.set('profile', profileName);
@@ -253,7 +258,7 @@ export function CodexOAuthModal({ instanceId, profileName, autoStart = false, on
         controller.abort();
       }, CODEX_OAUTH_START_TIMEOUT_MS);
 
-      const res = await fetch(`/api/instances/${instanceId}/oauth/codex/start${profileQuery}`, {
+      const res = await fetch(`/api/instances/${encodeURIComponent(instanceId)}/oauth/codex/start${profileQuery}`, {
         method: 'POST',
         signal: controller.signal,
       });
@@ -300,17 +305,19 @@ export function CodexOAuthModal({ instanceId, profileName, autoStart = false, on
       setCodexUrl(startUrl);
       setCodexCode(typeof data?.data?.code === 'string' ? data.data.code : null);
       setCodexStep('waiting');
+      const pollAttempt = ++pollAttemptRef.current;
       const pollStartedAt = Date.now();
       transientPollFailuresRef.current = 0;
       const pollStatus = pollWhenVisible(async () => {
-        if (pollInFlightRef.current) return;
+        if (pollInFlightRef.current || !mountedRef.current || pollAttemptRef.current !== pollAttempt) return;
         pollInFlightRef.current = true;
         let pollHttpStatus: number | null = null;
         try {
           setCodexPollCount((count) => count + 1);
-          const sr = await fetch(`/api/instances/${instanceId}/oauth/codex/status${statusQuery}`);
+          const sr = await fetch(`/api/instances/${encodeURIComponent(instanceId)}/oauth/codex/status${statusQuery}`);
           pollHttpStatus = sr.status;
           const sd = await sr.json().catch(() => null);
+          if (!mountedRef.current || pollAttemptRef.current !== pollAttempt) return;
           if (!sr.ok) {
             const transient = sr.status >= 500 || sr.status === 429;
             const err = new Error(
@@ -328,9 +335,11 @@ export function CodexOAuthModal({ instanceId, profileName, autoStart = false, on
             throw new Error(`Codex connected on this agent, but reusable Vault save failed: ${sd.data.persistenceError}`);
           }
           if (readCodexAuthenticatedFlag(sd)) {
-            clearInterval(codexPollRef.current!);
-            codexPollRef.current = null;
-            if (!mountedRef.current) return;
+            if (codexPollRef.current) {
+              clearInterval(codexPollRef.current);
+              codexPollRef.current = null;
+            }
+            if (!mountedRef.current || pollAttemptRef.current !== pollAttempt) return;
             setCodexStep('success');
             captureOauthEvent('provider_oauth_completed', {
               ...codexOauthBaseProperties(instanceId),
@@ -343,6 +352,7 @@ export function CodexOAuthModal({ instanceId, profileName, autoStart = false, on
             }
             successTimerRef.current = setTimeout(() => {
               successTimerRef.current = null;
+              if (!mountedRef.current || pollAttemptRef.current !== pollAttempt) return;
               if (onSuccess) onSuccess({ vaultKeyId: sd?.data?.vaultKeyId ?? null });
               onClose();
             }, 3000);
@@ -413,6 +423,7 @@ export function CodexOAuthModal({ instanceId, profileName, autoStart = false, on
         void pollStatus();
       }, 4000);
     } catch (err: unknown) {
+      if (!mountedRef.current) return;
       if (isAbortError(err)) {
         if (!timedOut) return;
         setCodexError('Timed out starting Codex login. Please try again.');
@@ -442,8 +453,9 @@ export function CodexOAuthModal({ instanceId, profileName, autoStart = false, on
       }
       setCodexStep('error');
     } finally {
+      startingRef.current = false;
       if (timeoutId) clearTimeout(timeoutId);
-      startAbortRef.current = null;
+      if (startAbortRef.current?.signal.aborted === false) startAbortRef.current = null;
     }
   }, [instanceId, onClose, onSuccess, profileName]);
 

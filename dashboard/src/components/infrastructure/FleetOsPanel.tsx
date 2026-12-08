@@ -134,6 +134,7 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
 
   const loadAbortRef = useRef<AbortController | null>(null);
   const loadGenRef = useRef(0);
+  const actionBusyRef = useRef(false);
   const loadTab = useCallback(async (targetTab: FleetTab, { preserveSuccess = false } = {}) => {
     loadAbortRef.current?.abort();
     const controller = new AbortController();
@@ -160,9 +161,10 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
       if (targetTab === "projects") setProjects((body.data?.projects as FleetProject[]) ?? []);
       if (targetTab === "previews") {
         setPreviews((body.data?.previews as FleetPreview[]) ?? []);
-        fetch("/api/cli/computers", { cache: "no-store" })
-          .then((r) => (r.ok ? r.json() : null))
+        fetch("/api/cli/computers", { cache: "no-store", signal: controller.signal })
+          .then((r) => (r.ok ? r.json().catch(() => null) : null))
           .then((compBody) => {
+            if (controller.signal.aborted || loadGenRef.current !== gen) return;
             const list = (compBody as { data?: { computers?: Array<{ id: string; name: string; status: string; execSupported?: boolean }> } } | null)?.data?.computers;
             if (Array.isArray(list)) setCloudComputers(list.filter((c) => c.execSupported !== false && c.status !== "deleted"));
           })
@@ -192,32 +194,32 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
     void loadTab(next);
   }
 
+  async function runAction(fallbackError: string, work: () => Promise<void>) {
+    if (actionBusyRef.current) return;
+    actionBusyRef.current = true;
+    setBusy(true); setErrorMsg(null); setSuccessMsg(null);
+    try { await work(); }
+    catch (err) { setErrorMsg(err instanceof Error ? err.message : fallbackError); }
+    finally { actionBusyRef.current = false; setBusy(false); }
+  }
+
   async function deleteResource(targetTab: FleetTab, endpoint: string, label: string) {
+    if (actionBusyRef.current) return;
     const key = `${targetTab}:${endpoint}`;
-    if (confirmDeleteKey !== key) {
-      setConfirmDeleteKey(key);
-      return;
-    }
+    if (confirmDeleteKey !== key) { setConfirmDeleteKey(key); return; }
     setConfirmDeleteKey(null);
-    setBusy(true);
-    setErrorMsg(null);
-    setSuccessMsg(null);
-    try {
+    await runAction(`Failed to remove ${label}.`, async () => {
       const res = await fetch(endpoint, { method: "DELETE" });
       const body = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) throw new Error(body.error || `Failed to remove ${label}.`);
       setSuccessMsg(`Removed ${label}.`);
       await loadTab(targetTab, { preserveSuccess: true });
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : `Failed to remove ${label}.`);
-    } finally {
-      setBusy(false);
-    }
+    });
   }
 
   async function createProject(e: React.FormEvent) {
     e.preventDefault();
-    if (busy) return;
+    if (actionBusyRef.current) return;
     const alphaHostId = resolveHostId(projHostId);
     if (!alphaHostId) {
       setErrorMsg("Pair at least one host before creating a shared project.");
@@ -231,6 +233,7 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
       setErrorMsg("Enter a remote Mutagen peer target (e.g. user@mac-machine:~/Projects/app).");
       return;
     }
+    actionBusyRef.current = true;
     setBusy(true);
     setErrorMsg(null);
     setSuccessMsg(null);
@@ -256,29 +259,21 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Failed to create shared project.");
     } finally {
+      actionBusyRef.current = false;
       setBusy(false);
     }
   }
 
   async function runProjectAction(projectId: string, action: "sync_now" | "pause" | "resume") {
-    setBusy(true);
-    setErrorMsg(null);
-    setSuccessMsg(null);
-    try {
-      const res = await fetch(`/api/infrastructure/fleet/projects/${projectId}`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action }),
+    await runAction("Sync action failed.", async () => {
+      const res = await fetch(`/api/infrastructure/fleet/projects/${encodeURIComponent(projectId)}`, {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action }),
       });
       const body = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) throw new Error(body.error || "Sync action failed.");
       setSuccessMsg(`Queued ${action} on host.`);
       await loadTab("projects", { preserveSuccess: true });
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Sync action failed.");
-    } finally {
-      setBusy(false);
-    }
+    });
   }
 
   const previewTargetOptions = [
@@ -291,12 +286,13 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
 
   async function createPreview(e: React.FormEvent) {
     e.preventDefault();
-    if (busy) return;
+    if (actionBusyRef.current) return;
     if (!resolvedPreviewTarget || !prevLabel.trim() || !prevSlug.trim()) {
       setErrorMsg("Enter a preview label, slug, and select a host or cloud computer.");
       return;
     }
     const [targetKind, targetId] = resolvedPreviewTarget.split(":");
+    actionBusyRef.current = true;
     setBusy(true);
     setErrorMsg(null);
     setSuccessMsg(null);
@@ -320,13 +316,14 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Failed to create preview link.");
     } finally {
+      actionBusyRef.current = false;
       setBusy(false);
     }
   }
 
   async function createModelAccount(e: React.FormEvent) {
     e.preventDefault();
-    if (busy) return;
+    if (actionBusyRef.current) return;
     const isLocal = modProvider === "ollama-host" || modProvider === "vllm-host";
     const resolvedLocalHostId = resolveHostId(modHostId);
     if (!modLabel.trim()) {
@@ -341,6 +338,7 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
       setErrorMsg("Enter an API key for this cloud model provider.");
       return;
     }
+    actionBusyRef.current = true;
     setBusy(true);
     setErrorMsg(null);
     setSuccessMsg(null);
@@ -365,17 +363,19 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Failed to add model account.");
     } finally {
+      actionBusyRef.current = false;
       setBusy(false);
     }
   }
 
   async function saveSecret(e: React.FormEvent) {
     e.preventDefault();
-    if (busy) return;
+    if (actionBusyRef.current) return;
     if (!secKeyName.trim() || !secValue.trim()) {
       setErrorMsg("Enter both a secret key name and value.");
       return;
     }
+    actionBusyRef.current = true;
     setBusy(true);
     setErrorMsg(null);
     setSuccessMsg(null);
@@ -399,17 +399,20 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Failed to save secret.");
     } finally {
+      actionBusyRef.current = false;
       setBusy(false);
     }
   }
 
   async function pinService(e: React.FormEvent) {
     e.preventDefault();
+    if (actionBusyRef.current) return;
     const hostId = resolveHostId(svcHostId);
     if (!hostId || !svcName.trim()) {
       setErrorMsg("Enter a service name and select a host.");
       return;
     }
+    actionBusyRef.current = true;
     setBusy(true);
     setErrorMsg(null);
     setSuccessMsg(null);
@@ -436,39 +439,26 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Failed to pin service.");
     } finally {
+      actionBusyRef.current = false;
       setBusy(false);
     }
   }
 
   async function checkServiceHealth(serviceId: string, serviceName: string) {
-    setBusy(true);
-    setErrorMsg(null);
-    setSuccessMsg(null);
-    try {
-      const res = await fetch(`/api/infrastructure/fleet/services/${serviceId}`, { method: "POST" });
+    await runAction("Health check failed.", async () => {
+      const res = await fetch(`/api/infrastructure/fleet/services/${encodeURIComponent(serviceId)}`, { method: "POST" });
       const body = (await res.json().catch(() => ({}))) as { data?: { service?: FleetService }; error?: string };
       if (!res.ok) throw new Error(body.error || "Health check failed.");
-      const status = body.data?.service?.status ?? "checked";
-      setSuccessMsg(`${serviceName}: ${status}`);
+      setSuccessMsg(`${serviceName}: ${body.data?.service?.status ?? "checked"}`);
       await loadTab("services", { preserveSuccess: true });
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Health check failed.");
-    } finally {
-      setBusy(false);
-    }
+    });
   }
 
   async function runOverflowDispatch(e: React.FormEvent) {
     e.preventDefault();
-    if (!dispatchCmd.trim()) {
-      setErrorMsg("Enter a command to dispatch.");
-      return;
-    }
-    setBusy(true);
-    setErrorMsg(null);
-    setSuccessMsg(null);
+    if (!dispatchCmd.trim()) { setErrorMsg("Enter a command to dispatch."); return; }
     setDispatchOutput(null);
-    try {
+    await runAction("Dispatch failed.", async () => {
       const res = await fetch("/api/infrastructure/fleet/dispatch", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -484,11 +474,7 @@ export function FleetOsPanel({ hosts }: { hosts: FleetOsHostOption[] }) {
       setDispatchOutput(JSON.stringify(body.data, null, 2));
       setSuccessMsg("Workload dispatched.");
       setDispatchCmd("");
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Dispatch failed.");
-    } finally {
-      setBusy(false);
-    }
+    });
   }
 
   const hostNameById = new Map(hosts.map((h) => [h.id, h.name]));

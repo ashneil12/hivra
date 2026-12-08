@@ -120,4 +120,19 @@ describe("SwitchAccessStep", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't confirm the switch. Reload this page to see whether it went through.");
     expect(refresh).not.toHaveBeenCalled();
   });
+
+  it("ignores rapid double-click on the irreversible switch button", async () => {
+    let resolvePost!: (v: unknown) => void;
+    const fetchMock = jest.fn(() => new Promise((resolve) => { resolvePost = resolve; }));
+    global.fetch = fetchMock as unknown as typeof fetch;
+    render(<SwitchAccessStep />);
+
+    fireEvent.click(screen.getByRole("checkbox"));
+    const btn = screen.getByRole("button", { name: "Switch my access to $HIVRA" });
+    fireEvent.click(btn);
+    fireEvent.click(btn);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    resolvePost({ ok: true, status: 200, json: async () => ({ success: true }) });
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+  });
 });

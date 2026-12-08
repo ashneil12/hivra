@@ -180,6 +180,8 @@ export function TasksPanel({
   const jobsSeqRef = useRef(0);
   const jobsAbortRef = useRef<AbortController | null>(null);
   const activeInstanceIdRef = useRef(instanceId);
+  const savingRef = useRef(false);
+  const busyJobRef = useRef<string | null>(null);
 
   const loadJobs = useCallback(async () => {
     const seq = ++jobsSeqRef.current;
@@ -264,7 +266,8 @@ export function TasksPanel({
       },
       isEdit: boolean,
     ) => {
-      if (saving) return;
+      if (savingRef.current) return;
+      savingRef.current = true;
       setSaving(true);
       setActionError(null);
       try {
@@ -350,6 +353,7 @@ export function TasksPanel({
         });
         setActionError("Could not save the task.");
       } finally {
+        savingRef.current = false;
         setSaving(false);
       }
     },
@@ -358,6 +362,8 @@ export function TasksPanel({
 
   const runLifecycle = useCallback(
     async (job: BoxJob, action: "pause" | "resume" | "trigger") => {
+      if (busyJobRef.current !== null) return;
+      busyJobRef.current = job.id;
       // Lifecycle on an existing task is open to the owner (incl. Free).
       setBusyJobId(job.id);
       setActionError(null);
@@ -386,6 +392,7 @@ export function TasksPanel({
         });
         setActionError(`Could not ${action} the task.`);
       } finally {
+        busyJobRef.current = null;
         setBusyJobId(null);
       }
     },
@@ -394,11 +401,13 @@ export function TasksPanel({
 
   const deleteJob = useCallback(
     async (job: BoxJob) => {
+      if (busyJobRef.current !== null) return;
       // Deleting an existing task is open to the owner (incl. Free) — it frees
       // their single standing-task slot.
       if (typeof window !== "undefined" && !window.confirm(`Delete scheduled task "${job.name}"?`)) {
         return;
       }
+      busyJobRef.current = job.id;
       setBusyJobId(job.id);
       setActionError(null);
       try {
@@ -425,6 +434,7 @@ export function TasksPanel({
         });
         setActionError("Could not delete the task.");
       } finally {
+        busyJobRef.current = null;
         setBusyJobId(null);
       }
     },

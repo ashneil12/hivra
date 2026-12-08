@@ -362,28 +362,25 @@ export function TelegramConnect({
   }, [adapter, botToken, busy, channelProps, handlePairingSuccess, ownerId]);
 
   async function disconnect() {
-    if (busy) return;
+    if (busy || connectingRef.current) return;
+    connectingRef.current = true;
     setBusy(true);
     pollAbortRef.current?.abort();
     try {
       await adapter.disconnect();
+      setConnectedUsername(null);
+      setStep("token");
+      setBotToken("");
+      setCode("");
+      setOwnerId("");
+      setBotUsername(null);
+      setDeeplinkUrl(null);
+      setManualOpen(false);
+      setTokenAttempted(false);
+      refresh();
     } catch (e) {
-      // The bot may still be live on the box: keep the connected state and say so.
       setError(`Couldn't disconnect Telegram (${(e as Error).message || "unknown error"}). Your bot is still connected. Try again.`);
-      setBusy(false);
-      return;
-    }
-    setConnectedUsername(null);
-    setStep("token");
-    setBotToken("");
-    setCode("");
-    setOwnerId("");
-    setBotUsername(null);
-    setDeeplinkUrl(null);
-    setManualOpen(false);
-    setTokenAttempted(false);
-    refresh();
-    setBusy(false);
+    } finally { connectingRef.current = false; setBusy(false); }
   }
 
   const connected = Boolean(status?.connected);

@@ -83,4 +83,14 @@ describe("StorageUsageBanner", () => {
 
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it("resets stale storage warning when switching instances and ignores unknown levels", async () => {
+    mockStorageFetch({ level: "critical", percent: 97 });
+    const { rerender, container } = render(<StorageUsageBanner instanceId="inst-a" />);
+    expect(await screen.findByText("Storage almost full")).toBeInTheDocument();
+
+    mockStorageFetch({ level: "bogus" as "ok", percent: 10 });
+    rerender(<StorageUsageBanner instanceId="inst-b" />);
+    await waitFor(() => expect(container).toBeEmptyDOMElement());
+  });
 });

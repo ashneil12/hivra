@@ -94,16 +94,21 @@ export function MemoryUsageBanner({ instanceId, upgradeHref = "/dashboard/billin
   };
 
   useEffect(() => {
+    setUsage(null);
+    setDismissedRank(0);
     if (!instanceId) return;
-    let cancelled = false;
+    const controller = new AbortController();
 
     (async () => {
       try {
-        const res = await fetch(`/api/instances/${instanceId}/memory-pressure`);
+        const res = await fetch(`/api/instances/${encodeURIComponent(instanceId)}/memory-pressure`, {
+          cache: "no-store",
+          signal: controller.signal,
+        });
         if (!res.ok) return;
-        const json = await res.json();
+        const json = await res.json().catch(() => null);
         const data = json?.data;
-        if (!cancelled && data && typeof data.level === "string") {
+        if (!controller.signal.aborted && data && (data.level === "ok" || data.level === "warn" || data.level === "critical")) {
           if (data.level === "ok") {
             // Pressure recovered: forget the dismissal so the next episode shows.
             clearDismissedRank(instanceId);
@@ -113,7 +118,7 @@ export function MemoryUsageBanner({ instanceId, upgradeHref = "/dashboard/billin
           }
           setUsage({
             level: data.level as MemoryLevel,
-            percent: typeof data.percent === "number" ? data.percent : 0,
+            percent: typeof data.percent === "number" && Number.isFinite(data.percent) ? data.percent : 0,
             isPaidTier: data.is_paid_tier === true,
           });
         }
@@ -123,11 +128,11 @@ export function MemoryUsageBanner({ instanceId, upgradeHref = "/dashboard/billin
     })();
 
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [instanceId]);
 
-  if (!usage || usage.level === "ok") return null;
+  if (!usage || (usage.level !== "warn" && usage.level !== "critical")) return null;
   if (memoryLevelRank(usage.level) <= dismissedRank) return null;
 
   const level = usage.level as WarnLevel;
