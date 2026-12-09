@@ -95,6 +95,8 @@ export function HivraGitHubConnect({
 
   const [pat, setPat] = useState("");
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const mountedRef = useRef(true);
   const [error, setError] = useState<string | null>(null);
   const [useManagedCredits, setUseManagedCredits] = useState(reconnect ? false : defaultManagedCredits);
   const patRef = useRef<HTMLInputElement>(null);
@@ -102,6 +104,7 @@ export function HivraGitHubConnect({
   // Focus the token field for keyboard users only: on touch the raised
   // keyboard would cover step 1, which is where the token gets created.
   useEffect(() => {
+    mountedRef.current = true;
     let coarse = false;
     try {
       coarse = typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches;
@@ -109,6 +112,9 @@ export function HivraGitHubConnect({
       /* treat as a fine pointer */
     }
     if (!coarse) patRef.current?.focus();
+    return () => {
+      mountedRef.current = false;
+    };
   }, []);
 
   // Mint a managed-Venice proxy key for this box and shape the wiring payload.
@@ -121,11 +127,11 @@ export function HivraGitHubConnect({
       let walletType: "card" | "hermesos" = "card";
       try {
         const s = await fetch("/api/billing/managed-venice/summary", { cache: "no-store" });
-        const sj = (await s.json()) as {
+        const sj = (s.ok ? await s.json().catch(() => null) : null) as {
           data?: { wallets?: { card?: { availableMicroUsd?: number }; hermesos?: { availableMicroUsd?: number } } };
-        };
-        const card = sj.data?.wallets?.card?.availableMicroUsd ?? 0;
-        const hermesos = sj.data?.wallets?.hermesos?.availableMicroUsd ?? 0;
+        } | null;
+        const card = sj?.data?.wallets?.card?.availableMicroUsd ?? 0;
+        const hermesos = sj?.data?.wallets?.hermesos?.availableMicroUsd ?? 0;
         if (card <= 0 && hermesos > 0) walletType = "hermesos";
       } catch {
         // Balance unknown — card is the right default for fiat top-up users.
@@ -135,8 +141,8 @@ export function HivraGitHubConnect({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name: `Aeon box ${who}`.slice(0, 80), walletType }),
       });
-      const j = (await r.json()) as { success?: boolean; data?: { plaintextKey?: string } };
-      if (!r.ok || !j.success || !j.data?.plaintextKey) return null;
+      const j = (await r.json().catch(() => null)) as { success?: boolean; data?: { plaintextKey?: string } } | null;
+      if (!r.ok || !j?.success || !j.data?.plaintextKey) return null;
       return {
         key: j.data.plaintextKey,
         baseUrl: `${window.location.origin}/api/managed-venice/v1/chat/completions`,
@@ -149,7 +155,8 @@ export function HivraGitHubConnect({
 
   async function connect() {
     const value = pat.trim();
-    if (!value) return;
+    if (!value || busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     setError(null);
     const channelProps = { channel: "github", box_id: boxId ?? boxUrl };
@@ -162,12 +169,15 @@ export function HivraGitHubConnect({
         managed_credits_requested: useManagedCredits,
         managed_credits_wiring: result.venice ?? (venice ? "not_reported" : "off"),
       });
+      if (!mountedRef.current) return;
+      setPat("");
       onDone();
     } catch (e) {
       captureChannelEvent("channel_connect_failed", channelProps);
-      setError((e as Error).message);
+      if (mountedRef.current) setError(e instanceof Error ? e.message : "Could not connect GitHub.");
     } finally {
-      setBusy(false);
+      busyRef.current = false;
+      if (mountedRef.current) setBusy(false);
     }
   }
 

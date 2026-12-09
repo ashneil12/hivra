@@ -172,6 +172,9 @@ export function ConnectAgentPanel({
   const [testingMcp, setTestingMcp] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const loadSeqRef = useRef(0);
+  const creatingRef = useRef(false);
+  const testingMcpRef = useRef(false);
+  const revokingRef = useRef(false);
 
   const loadKeys = useCallback(async () => {
     const seq = ++loadSeqRef.current;
@@ -216,7 +219,8 @@ export function ConnectAgentPanel({
 
   const handleCreate = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (creating) return;
+    if (creatingRef.current || creating) return;
+    creatingRef.current = true;
     setCreating(true);
     setError(null);
     try {
@@ -243,12 +247,14 @@ export function ConnectAgentPanel({
     } catch {
       setError('Network error while creating agent key.');
     } finally {
+      creatingRef.current = false;
       setCreating(false);
     }
   };
 
   const handleTestConnection = async () => {
-    if (!minted || testingMcp) return;
+    if (!minted || testingMcpRef.current || testingMcp) return;
+    testingMcpRef.current = true;
     setTestingMcp(true);
     setTestResult(null);
     try {
@@ -265,15 +271,15 @@ export function ConnectAgentPanel({
         result?: { tools?: unknown[] };
         error?: string | { message?: string };
       };
-      if (!res.ok) {
+      if (!res.ok || json.error || !Array.isArray(json.result?.tools)) {
         const msg =
           typeof json.error === 'string'
             ? json.error
-            : json.error?.message || `Verification failed (HTTP ${res.status}).`;
+            : json.error?.message || (!res.ok ? `Verification failed (HTTP ${res.status}).` : 'Unexpected response from Remote MCP endpoint.');
         setTestResult({ ok: false, message: msg });
         return;
       }
-      const count = Array.isArray(json.result?.tools) ? json.result.tools.length : 0;
+      const count = json.result.tools.length;
       setTestResult({
         ok: true,
         message: `Connected — ${count} MCP tools verified and ready.`,
@@ -281,12 +287,14 @@ export function ConnectAgentPanel({
     } catch {
       setTestResult({ ok: false, message: 'Network error while testing Remote MCP.' });
     } finally {
+      testingMcpRef.current = false;
       setTestingMcp(false);
     }
   };
 
   const handleRevoke = async (id: string) => {
-    if (revokingId) return;
+    if (revokingRef.current || revokingId) return;
+    revokingRef.current = true;
     setRevokingId(id);
     setError(null);
     try {
@@ -299,11 +307,13 @@ export function ConnectAgentPanel({
         return;
       }
       loadSeqRef.current += 1;
+      setLoading(false);
       setKeys((prev) => prev.filter((item) => item.id !== id));
       setMinted((prev) => (prev?.id === id ? null : prev));
     } catch {
       setError('Network error while revoking agent key.');
     } finally {
+      revokingRef.current = false;
       setRevokingId(null);
     }
   };

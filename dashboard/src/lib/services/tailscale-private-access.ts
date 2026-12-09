@@ -148,7 +148,10 @@ export function buildTailscaleDisableScript(): string {
 }
 
 export function parseTailscaleStatusJson(raw: string): TailscaleStatusSnapshot {
-  const parsed = JSON.parse(raw) as {
+  let parsedRaw: unknown;
+  try { parsedRaw = JSON.parse(raw); } catch { throw new Error("Invalid Tailscale status JSON."); }
+  if (!parsedRaw || typeof parsedRaw !== "object" || Array.isArray(parsedRaw)) throw new Error("Invalid Tailscale status JSON.");
+  const parsed = parsedRaw as {
     Self?: {
       HostName?: string;
       DNSName?: string;

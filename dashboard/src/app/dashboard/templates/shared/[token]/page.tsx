@@ -34,16 +34,29 @@ export default function SharedTemplatePage({ params }: { params: Promise<{ token
 
   useEffect(() => {
     let cancelled = false;
-    fetch(`/api/hivra/templates/shared/${token}`)
-      .then((r) => r.json())
-      .then((data) => {
+    const controller = new AbortController();
+    fetch(`/api/hivra/templates/shared/${encodeURIComponent(token)}`, {
+      cache: "no-store",
+      signal: controller.signal,
+    })
+      .then(async (r) => {
+        const data = await r.json().catch(() => null);
+        return { ok: r.ok !== false, data };
+      })
+      .then(({ ok, data }) => {
         if (cancelled) return;
-        if (data?.success) setTemplate(data.data.template as SharedTemplate);
-        else setNotFound(true);
+        if (ok && data?.success && data?.data?.template) {
+          setTemplate(data.data.template as SharedTemplate);
+          setNotFound(false);
+        } else {
+          setTemplate(null);
+          setNotFound(true);
+        }
       })
       .catch((err) => {
-        if (cancelled) return;
+        if (cancelled || controller.signal.aborted) return;
         clientLog.error("Failed to load shared template", err, { source: "hivra-templates-shared" });
+        setTemplate(null);
         setNotFound(true);
       })
       .finally(() => {
@@ -51,6 +64,7 @@ export default function SharedTemplatePage({ params }: { params: Promise<{ token
       });
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [token]);
 

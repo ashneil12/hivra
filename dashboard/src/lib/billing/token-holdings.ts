@@ -382,14 +382,14 @@ export function parseTokenAmountToRaw(amount: string | number, decimals: number)
 }
 
 export function formatRawTokenBalance(raw: string | bigint, decimals: number): string {
-  const value = typeof raw === "bigint" ? raw : BigInt(raw);
-  const negative = value < 0n;
-  const absolute = negative ? -value : value;
-  const padded = absolute.toString().padStart(decimals + 1, "0");
-  const whole = padded.slice(0, -decimals) || "0";
-  const fractional = padded.slice(-decimals).replace(/0+$/, "");
-
-  return `${negative ? "-" : ""}${whole}${fractional ? `.${fractional}` : ""}`;
+  let value: bigint; try { value = typeof raw === "bigint" ? raw : BigInt(String(raw).trim()); } catch { return "0"; }
+  const negative = value < 0n, absolute = negative ? -value : value;
+  const safeDecimals = Number.isInteger(decimals) && decimals > 0 ? decimals : 0;
+  if (safeDecimals === 0) return `${negative ? "-" : ""}${absolute.toString()}`;
+  const padded = absolute.toString().padStart(safeDecimals + 1, "0");
+  const whole = padded.slice(0, -safeDecimals) || "0", fracRaw = padded.slice(-safeDecimals);
+  let end = fracRaw.length; while (end > 0 && fracRaw.charCodeAt(end - 1) === 48) end -= 1;
+  return `${negative ? "-" : ""}${whole}${end > 0 ? `.${fracRaw.slice(0, end)}` : ""}`;
 }
 
 function tokenBalanceRawToNumber(raw: string, decimals: number): number {
@@ -428,15 +428,13 @@ async function rpcCallOnce<T>(
   const response = await fetchImpl(rpcUrl, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: 1,
-      method,
-      params,
-    }),
-  });
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    redirect: "error",
+    signal: AbortSignal.timeout(15_000),
+  } as Parameters<JsonRpcFetch>[1]);
 
   if (!response.ok) {
+    await (response as { body?: { cancel?: () => Promise<unknown> } }).body?.cancel?.().catch(() => {});
     // Throw a typed error so the shared retry layer can classify the status:
     // 429 (rate-limited) and 5xx are retried with backoff; a 4xx that isn't 429
     // is deterministic and fails fast. The .message is unchanged from before so
@@ -444,7 +442,8 @@ async function rpcCallOnce<T>(
     throw new RpcHttpError(response.status);
   }
 
-  const payload = (await response.json()) as JsonRpcResponse;
+  let payload: JsonRpcResponse;
+  try { payload = ((await response.json()) ?? {}) as JsonRpcResponse; } catch { throw new Error(`Base RPC ${method} returned invalid JSON`); }
   if (payload.error) {
     // A JSON-RPC error body is a deterministic application-level failure, not a
     // transport hiccup — a plain Error so it is NOT retried.
@@ -615,7 +614,7 @@ export async function getLatestTokenHoldingSnapshot(
 ): Promise<HermesTokenHoldingSnapshot | null> {
   const admin = requireDb(db);
   const { data, error } = await table(admin, "token_holding_snapshots")
-    .select("*")
+    .select("id, user_id, wallet_id, wallet_address, normalized_wallet_address, chain_id, token_address, token_symbol, token_decimals, balance_raw::text, balance_display, qualifies_base_tier, block_number, source, checked_at")
     .eq("user_id", userId)
     .eq("chain_id", BASE_CHAIN_ID)
     .eq("token_address", tokenAddress)
@@ -638,7 +637,7 @@ export async function getLatestHermesTokenHoldingSnapshotForWallet(params: {
   const admin = requireDb(params.db ?? supabaseAdmin);
   const normalizedWalletAddress = normalizeEvmAddress(params.walletAddress);
   const { data, error } = await table(admin, "token_holding_snapshots")
-    .select("*")
+    .select("id, user_id, wallet_id, wallet_address, normalized_wallet_address, chain_id, token_address, token_symbol, token_decimals, balance_raw::text, balance_display, qualifies_base_tier, block_number, source, checked_at")
     .eq("user_id", params.userId)
     .eq("chain_id", BASE_CHAIN_ID)
     .eq("token_address", HERMESOS_TOKEN_ADDRESS)

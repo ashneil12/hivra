@@ -192,6 +192,7 @@ func StripANSI(raw []byte) string {
 	)
 	state := stNormal
 	lineStart := 0
+	pendingCR := false
 	for i := 0; i < len(raw); i++ {
 		b := raw[i]
 		switch state {
@@ -199,14 +200,16 @@ func StripANSI(raw []byte) string {
 			if b == 0x1b {
 				state = stEsc
 			} else if b == '\r' {
-				if i+1 < len(raw) && raw[i+1] == '\n' {
-					continue
-				}
-				out = out[:lineStart]
+				pendingCR = true
 			} else if b == '\n' {
+				pendingCR = false
 				out = append(out, '\n')
 				lineStart = len(out)
 			} else {
+				if pendingCR {
+					out = out[:lineStart]
+					pendingCR = false
+				}
 				out = append(out, b)
 			}
 		case stEsc:

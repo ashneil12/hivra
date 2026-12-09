@@ -344,25 +344,65 @@ public struct HivraSnapshotsResponse: Codable, Sendable {
     public let maximum: Int?
 }
 
+public struct HivraToolEnvField: Codable, Sendable, Hashable, Identifiable {
+    public var id: String { key }
+    public let key: String
+    public let label: String?
+    public let secret: Bool
+    public let required: Bool
+    public let placeholder: String?
+
+    public init(
+        key: String,
+        label: String? = nil,
+        secret: Bool = true,
+        required: Bool = true,
+        placeholder: String? = nil
+    ) {
+        self.key = key
+        self.label = label
+        self.secret = secret
+        self.required = required
+        self.placeholder = placeholder
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: DynamicCodingKey.self)
+        key = c.decodeString(forKeys: ["key", "name"]) ?? ""
+        label = c.decodeString(forKeys: ["label"])
+        secret = (try? c.decodeIfPresent(Bool.self, forKey: DynamicCodingKey("secret"))) ?? true
+        required = (try? c.decodeIfPresent(Bool.self, forKey: DynamicCodingKey("required"))) ?? true
+        placeholder = c.decodeString(forKeys: ["placeholder"])
+    }
+}
+
 public struct HivraCatalogTool: Codable, Sendable, Hashable, Identifiable {
     public let id: String
     public let name: String
     public let description: String
     public let category: String?
     public let envKeys: [String]
+    public let envFields: [HivraToolEnvField]
 
     public init(
         id: String,
         name: String,
         description: String,
         category: String? = nil,
-        envKeys: [String] = []
+        envKeys: [String] = [],
+        envFields: [HivraToolEnvField]? = nil
     ) {
         self.id = id
         self.name = name
         self.description = description
         self.category = category
-        self.envKeys = envKeys
+        if let envFields {
+            self.envFields = envFields
+            self.envKeys = envKeys.isEmpty ? envFields.map(\.key) : envKeys
+        } else {
+            self.envKeys = envKeys
+            self.envFields = envKeys.map { HivraToolEnvField(key: $0) }
+        }
     }
 
     public init(from decoder: Decoder) throws {
@@ -371,13 +411,88 @@ public struct HivraCatalogTool: Codable, Sendable, Hashable, Identifiable {
         name = c.decodeString(forKeys: ["name", "title"]) ?? id
         description = c.decodeString(forKeys: ["description", "tagline"]) ?? ""
         category = c.decodeString(forKeys: ["category"])
-        if let keys = try? c.decodeIfPresent([String].self, forKey: DynamicCodingKey("envKeys")) {
+        if let fields = try? c.decodeIfPresent([HivraToolEnvField].self, forKey: DynamicCodingKey("env")),
+           !fields.isEmpty {
+            let validFields = fields.filter { !$0.key.isEmpty }
+            envFields = validFields
+            envKeys = validFields.map(\.key)
+        } else if let keys = try? c.decodeIfPresent([String].self, forKey: DynamicCodingKey("envKeys")),
+                  !keys.isEmpty {
             envKeys = keys
-        } else if let keys = try? c.decodeIfPresent([String].self, forKey: DynamicCodingKey("requiredEnv")) {
+            envFields = keys.map { HivraToolEnvField(key: $0) }
+        } else if let keys = try? c.decodeIfPresent([String].self, forKey: DynamicCodingKey("requiredEnv")),
+                  !keys.isEmpty {
             envKeys = keys
+            envFields = keys.map { HivraToolEnvField(key: $0) }
         } else {
             envKeys = []
+            envFields = []
         }
+    }
+}
+
+public enum SandboxCommandTokenizer {
+    /// Quote-aware POSIX-like argv tokenizer for direct execve (supports single/double quotes and backslash escapes).
+    public static func tokenize(_ input: String) throws -> [String] {
+        var args: [String] = []
+        var current = ""
+        var hasToken = false
+        var inSingle = false
+        var inDouble = false
+        var escaping = false
+
+        for ch in input {
+            if escaping {
+                current.append(ch)
+                hasToken = true
+                escaping = false
+                continue
+            }
+            if inSingle {
+                if ch == "'" {
+                    inSingle = false
+                } else {
+                    current.append(ch)
+                }
+                continue
+            }
+            if inDouble {
+                if ch == "\\" {
+                    escaping = true
+                } else if ch == "\"" {
+                    inDouble = false
+                } else {
+                    current.append(ch)
+                }
+                continue
+            }
+            if ch == "\\" {
+                escaping = true
+                hasToken = true
+            } else if ch == "'" {
+                inSingle = true
+                hasToken = true
+            } else if ch == "\"" {
+                inDouble = true
+                hasToken = true
+            } else if ch.isWhitespace {
+                if hasToken {
+                    args.append(current)
+                    current = ""
+                    hasToken = false
+                }
+            } else {
+                current.append(ch)
+                hasToken = true
+            }
+        }
+        if escaping || inSingle || inDouble {
+            throw HivraAPIError.network("Unclosed quote or trailing backslash in command.")
+        }
+        if hasToken {
+            args.append(current)
+        }
+        return args
     }
 }
 

@@ -60,7 +60,14 @@ export function parseChangelog(source: string): ParsedChangelog {
 function finalize(raw: { date: string; title: string; body: string[] }): ChangelogEntry {
   let body = raw.body.join("\n");
   body = body.replace(/^\s*\n/, "");
-  body = body.replace(/\n+---\s*$/, "");
+  const trimmedBody = body.trimEnd();
+  if (trimmedBody.endsWith("---")) {
+    let idx = trimmedBody.length - 3;
+    if (idx > 0 && trimmedBody.charCodeAt(idx - 1) === 10) {
+      while (idx > 0 && trimmedBody.charCodeAt(idx - 1) === 10) idx -= 1;
+      body = trimmedBody.slice(0, idx);
+    }
+  }
   return { date: raw.date, title: raw.title, body: body.trimEnd() };
 }
 

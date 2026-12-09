@@ -257,7 +257,7 @@ async function recoverStaleRecreateMetadataConflict(params: {
     return { recovered: false };
   }
 
-  const { error: clearError } = await supabaseAdmin
+  const clearQ = supabaseAdmin
     .from("hermes_instances")
     .update({
       gateway_url: null,
@@ -274,6 +274,7 @@ async function recoverStaleRecreateMetadataConflict(params: {
     .eq("id", staleConflict.id)
     .eq("proxmox_node", updatePayload.proxmox_node)
     .eq("proxmox_vmid", updatePayload.proxmox_vmid);
+  const { error: clearError } = await (typeof clearQ.in === "function" ? clearQ.in("lifecycle_state", ["failed", "deleted", "cold_archived", "purged"]) : clearQ);
 
   if (clearError) {
     log.error("failed to clear stale Proxmox recreate metadata conflict", new Error("conflict_clear_failed"), {
@@ -507,13 +508,15 @@ export async function recreateMissingProxmoxInstanceById(
       ? instance.config.model.trim()
       : "";
 
+  let result: Awaited<ReturnType<typeof provisionProxmoxInstance>>;
+  try {
   const storedCustomServices = getStoredCustomServices(instance.config ?? undefined);
   const customServices =
     storedCustomServices.length > 0 && (await isProTierUser(instance.user_id)).ok
       ? getRuntimeCustomServices(instance.config ?? undefined)
       : undefined;
 
-  const result = await provisionProxmoxInstance(
+  result = await provisionProxmoxInstance(
     {
       userId: instance.user_id,
       instanceId: instance.id,
@@ -555,6 +558,23 @@ export async function recreateMissingProxmoxInstanceById(
     },
     { hostConfig },
   );
+  } catch (provisionErr) {
+    await markFailed(instance.id, releasedConfig);
+    log.error("Proxmox recreate provisioning threw", provisionErr, {
+      source: SOURCE,
+      route: ROUTE,
+      method: "POST",
+      failureType: "recreate_missing_proxmox_provision_threw",
+      instanceId: instance.id,
+      userId: instance.user_id,
+    });
+    return {
+      ok: false,
+      httpStatus: 502,
+      message: "Proxmox recreate provisioning failed",
+      failureType: "recreate_missing_proxmox_provision_threw",
+    };
+  }
 
   if (!result.ok) {
     await markFailed(instance.id, releasedConfig);

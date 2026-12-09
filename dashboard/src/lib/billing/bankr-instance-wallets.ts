@@ -639,7 +639,7 @@ function formatEthDisplay(balanceRaw: string): string {
   const [whole, fraction = ""] = value.split(".");
   if (!fraction) return `${whole}.0000`;
   if (whole === "0") return `${whole}.${fraction.padEnd(4, "0").slice(0, Math.max(4, Math.min(6, fraction.length)))}`;
-  return `${whole}.${fraction.slice(0, 4).replace(/0+$/, "") || "0"}`;
+  return `${whole}.${(() => { const f = fraction.slice(0, 4); let e = f.length; while (e > 0 && f.charCodeAt(e - 1) === 48) e -= 1; return f.slice(0, e) || "0"; })()}`;
 }
 
 function formatAgentWalletTokenDisplay(balanceRaw: string, decimals: number): string {
@@ -1701,12 +1701,12 @@ export async function readInstanceBankrWalletBalances(params: {
       tokenSymbol: "ETH",
       tokenAddress: null,
       tokenDecimals: 18,
-      balanceDisplay: formatEthDisplay(BigInt(ethResult).toString()),
+      balanceDisplay: formatEthDisplay(typeof ethResult === "string" && /^0x[0-9a-fA-F]+$/.test(ethResult) ? BigInt(ethResult).toString() : "0"),
     },
     ...tokenBalances,
   ];
 
-  tokenBalanceCache.set(normalizedAddress, {
+  if (tokenBalanceCache.size >= 1024 && !tokenBalanceCache.has(normalizedAddress)) { const oldest = tokenBalanceCache.keys().next().value; if (oldest !== undefined) tokenBalanceCache.delete(oldest); } tokenBalanceCache.set(normalizedAddress, {
     value: balances,
     expiresAt: Date.now() + BALANCE_CACHE_TTL_MS,
   });

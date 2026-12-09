@@ -197,8 +197,11 @@ if (isEntrypoint) {
     );
   });
 
+  let shuttingDown = false;
   const shutdown = async () => {
-    server.close();
+    if (shuttingDown) return;
+    shuttingDown = true;
+    await new Promise((resolve) => server.close(() => resolve()));
     await supervisor.shutdownAll();
     process.exit(0);
   };

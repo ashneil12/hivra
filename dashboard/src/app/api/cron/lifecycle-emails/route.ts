@@ -46,9 +46,8 @@ async function handle(req: NextRequest) {
     log.info("lifecycle-emails cron complete", { source: LOG_SOURCE, ...summary });
     return apiSuccess({ ok: true, enabled: true, ...summary });
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
     log.error("lifecycle-emails cron failed", err, { source: LOG_SOURCE });
-    return apiError(`lifecycle email sweep failed: ${message}`, 500);
+    return apiError("Lifecycle email sweep failed", 500);
   }
 }
 

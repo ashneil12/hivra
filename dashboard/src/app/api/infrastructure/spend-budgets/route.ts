@@ -1,3 +1,4 @@
+import { isSameOriginRequest } from "@/lib/self-host/request-origin";
 import { NextResponse, type NextRequest } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import { evaluateSpendCircuitBreaker } from "@/lib/agents/spend-breaker";
@@ -30,7 +31,7 @@ async function resolveUserId(request: NextRequest): Promise<string | null> {
   return session.userId ?? null;
 }
 
-export async function GET(request: NextRequest) {
+async function handleGET(request: NextRequest) {
   const userId = await resolveUserId(request);
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!supabaseAdmin) return NextResponse.json({ error: "Database unavailable." }, { status: 503 });
@@ -69,7 +70,7 @@ export async function GET(request: NextRequest) {
   return NextResponse.json({ budgets }, { status: 200 });
 }
 
-export async function POST(request: NextRequest) {
+async function handlePOST(request: NextRequest) {
   const userId = await resolveUserId(request);
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!supabaseAdmin) return NextResponse.json({ error: "Database unavailable." }, { status: 503 });
@@ -124,12 +125,27 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: parsedMaxWallSeconds.error }, { status: 400 });
   }
 
+  const { data: existingBudget, error: existingBudgetError } = await supabaseAdmin
+    .from("agent_spend_budgets")
+    .select("used_usd, used_tokens, used_wall_seconds, halted_at")
+    .eq("user_id", userId)
+    .eq("scope_type", scopeType)
+    .eq("scope_id", scopeId)
+    .eq("window_period", windowPeriod)
+    .maybeSingle();
+  if (existingBudgetError) {
+    return NextResponse.json({ error: "Failed to load current spend budget." }, { status: 500 });
+  }
+
   const maxUsd = parsedMaxUsd.value;
   const maxTokens = parsedMaxTokens.value;
   const maxWallSeconds = parsedMaxWallSeconds.value;
-  const usedUsd = nonNeg(body.usedUsd);
-  const usedTokens = Math.floor(nonNeg(body.usedTokens));
-  const usedWallSeconds = Math.floor(nonNeg(body.usedWallSeconds));
+  const existingUsedUsd = nonNeg(existingBudget?.used_usd != null ? Number(existingBudget.used_usd) : 0);
+  const existingUsedTokens = Math.floor(nonNeg(existingBudget?.used_tokens != null ? Number(existingBudget.used_tokens) : 0));
+  const existingUsedWallSeconds = Math.floor(nonNeg(existingBudget?.used_wall_seconds != null ? Number(existingBudget.used_wall_seconds) : 0));
+  const usedUsd = body.usedUsd !== undefined ? Math.max(existingUsedUsd, nonNeg(body.usedUsd)) : existingUsedUsd;
+  const usedTokens = body.usedTokens !== undefined ? Math.max(existingUsedTokens, Math.floor(nonNeg(body.usedTokens))) : existingUsedTokens;
+  const usedWallSeconds = body.usedWallSeconds !== undefined ? Math.max(existingUsedWallSeconds, Math.floor(nonNeg(body.usedWallSeconds))) : existingUsedWallSeconds;
 
   const evaluation = evaluateSpendCircuitBreaker(
     { maxUsd, maxTokens, maxWallSeconds },
@@ -173,4 +189,21 @@ export async function POST(request: NextRequest) {
     action: evaluation.action,
   });
   return NextResponse.json({ budget: data, evaluation }, { status: 200 });
+}
+
+export async function GET(request: NextRequest) {
+  const res = await handleGET(request);
+  res.headers.set("Cache-Control", "no-store");
+  return res;
+}
+
+export async function POST(request: NextRequest) {
+  if (!isSameOriginRequest(request)) {
+    const denied = NextResponse.json({ error: "Same-origin request required." }, { status: 403 });
+    denied.headers.set("Cache-Control", "no-store");
+    return denied;
+  }
+  const res = await handlePOST(request);
+  res.headers.set("Cache-Control", "no-store");
+  return res;
 }

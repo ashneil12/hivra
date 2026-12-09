@@ -470,7 +470,8 @@ export default function InstanceDetailPage() {
     let cancelled = false;
     void (async () => {
       try {
-        const r = await fetch(`/api/instances/${id}/integrations`, { cache: "no-store" });
+        const r = await fetch(`/api/instances/${encodeURIComponent(id)}/integrations`, { cache: "no-store" });
+        if (!r.ok) return;
         const j = (await r.json().catch(() => null)) as {
           data?: { statuses?: Record<string, { configured?: boolean }>; configuredPlatforms?: string[] };
         } | null;
@@ -550,7 +551,7 @@ export default function InstanceDetailPage() {
     const controller = new AbortController(); fetchAbortRef.current = controller;
     const targetId = id;
     try {
-      const res = await fetch(`/api/instances/${targetId}${noSync ? "?no_sync=true" : ""}`, { signal: controller.signal });
+      const res = await fetch(`/api/instances/${encodeURIComponent(targetId)}${noSync ? "?no_sync=true" : ""}`, { signal: controller.signal });
       const data = await res.json().catch(() => null);
       if (controller.signal.aborted || !mountedRef.current || activeIdRef.current !== targetId) return;
       if (data?.success && data.data?.id === targetId) {
@@ -751,7 +752,7 @@ export default function InstanceDetailPage() {
     if (powerInFlightRef.current) return;
     powerInFlightRef.current = true; const targetId = id; setActionLoading(true);
     try {
-      const res = await fetch(`/api/instances/${targetId}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action }) });
+      const res = await fetch(`/api/instances/${encodeURIComponent(targetId)}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action }) });
       // Answered, so the agent's status may have changed: the sidebar, ⌘K and
       // Home stop reusing the list of agents read before it.
       resourceInventory.invalidate("hermes");
@@ -839,8 +840,8 @@ export default function InstanceDetailPage() {
 
       if (action === "redeploy" || action === "update" || action === "repair_runtime" || action === "rebuild_runtime") {
         try {
-          const snapshotRes = await fetch(`/api/instances/${id}?no_sync=true`);
-          const snapshot = await snapshotRes.json();
+          const snapshotRes = await fetch(`/api/instances/${encodeURIComponent(targetId)}?no_sync=true`);
+          const snapshot = await snapshotRes.json().catch(() => null);
           if (
             snapshotRes.ok &&
             snapshot.success &&

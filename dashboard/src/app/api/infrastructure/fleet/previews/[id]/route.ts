@@ -46,7 +46,7 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
     return noStore(apiSuccess({ preview }));
   } catch (error) {
     if (error instanceof FleetHttpError) return noStore(apiError(error.message, error.statusCode));
-    return noStore(apiError(error instanceof Error ? error.message : "Failed to update preview link.", 500));
+    return noStore(apiError("Failed to update preview link.", 500));
   }
 }
 
@@ -64,6 +64,6 @@ export async function DELETE(request: NextRequest, context: { params: Promise<{ 
     if (!deleted) return noStore(apiError("Preview link not found.", 404));
     return noStore(apiSuccess({ deleted: true, id }));
   } catch (error) {
-    return noStore(apiError(error instanceof Error ? error.message : "Failed to delete preview link.", 500));
+    return noStore(apiError("Failed to delete preview link.", 500));
   }
 }

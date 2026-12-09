@@ -80,7 +80,7 @@ export const NO_SURCHARGE_EVIDENCE: ManagedChatSurchargeEvidence = {
 const BILLED_OPTIONS = new Set(["enable_web_search", "enable_web_scraping", "enable_x_search"]);
 
 // Documented options that change the response but not the price.
-const FREE_OPTIONS = new Set([
+export const FREE_VENICE_CHAT_OPTIONS = new Set([
   // The Hermes agent sends this for a profile's base character
   // (agent/chat_completion_helpers.py, _maybe_add_venice_character).
   "character_slug",
@@ -97,7 +97,7 @@ const FREE_OPTIONS = new Set([
 
 // Client-executed tools cost nothing extra. Venice runs `web_search` and
 // `x_search` itself; they are priced below. Any other type is refused.
-const CLIENT_TOOL_TYPES = new Set(["function", "custom"]);
+export const CLIENT_VENICE_TOOL_TYPES = new Set(["function", "custom"]);
 
 const URL_PATTERN = /\bhttps?:\/\/[^\s<>"'`]+|\bwww\.[a-z0-9-]+(?:\.[a-z0-9-]+)+[^\s<>"'`]*/gi;
 
@@ -159,7 +159,7 @@ export function planManagedChatSurcharges(
   const params = body.venice_parameters;
   if (params !== undefined && params !== null) {
     if (!isRecord(params)) return { ok: false, error: "venice_parameters must be an object." };
-    const unknown = Object.keys(params).find((name) => !FREE_OPTIONS.has(name) && !BILLED_OPTIONS.has(name));
+    const unknown = Object.keys(params).find((name) => !FREE_VENICE_CHAT_OPTIONS.has(name) && !BILLED_OPTIONS.has(name));
     if (unknown !== undefined) {
       return { ok: false, error: `venice_parameters.${unknown.slice(0, 64)} is not supported on managed Venice.` };
     }
@@ -174,7 +174,7 @@ export function planManagedChatSurcharges(
       const type = isRecord(tool) ? String(tool.type) : "";
       if (type === "web_search") webSearch = strongerWebSearch(webSearch, "auto");
       else if (type === "x_search") xSearch = true;
-      else if (!CLIENT_TOOL_TYPES.has(type)) {
+      else if (!CLIENT_VENICE_TOOL_TYPES.has(type)) {
         return { ok: false, error: `Tool type "${type.slice(0, 32)}" is not supported on managed Venice.` };
       }
     }
@@ -183,7 +183,7 @@ export function planManagedChatSurcharges(
     const type = String(body.tool_choice.type);
     if (type === "web_search") webSearch = "on";
     else if (type === "x_search") xSearch = true;
-    else if (!CLIENT_TOOL_TYPES.has(type)) {
+    else if (!CLIENT_VENICE_TOOL_TYPES.has(type)) {
       return { ok: false, error: `tool_choice type "${type.slice(0, 32)}" is not supported on managed Venice.` };
     }
   }

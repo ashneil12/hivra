@@ -183,7 +183,15 @@ async function runHttpScenario({ scenario, fetchImpl }) {
   return {
     status: failures.length === 0 ? "pass" : "fail",
     detail: failures.length === 0 ? `HTTP ${lastStatus} on ${lastUrl}` : failures.join("; "),
-    executedAgainst: /canary\./i.test(lastUrl) ? "canary" : "live_service",
+    executedAgainst: (() => {
+      try {
+        const host = new URL(lastUrl).hostname.toLowerCase().replace(/^\[/, "").replace(/\]$/, "");
+        if (!host || host === "localhost" || /^[\d.]+$/.test(host) || host.includes(":")) return "live_service";
+        return host.startsWith("canary.") || host.includes(".canary.") ? "canary" : "live_service";
+      } catch {
+        return "live_service";
+      }
+    })(),
     evidence: {
       url: lastUrl,
       status: lastStatus,
@@ -481,7 +489,16 @@ async function runDesktopCuaScenario({ scenario, target, cuaBackend, env = proce
 
 function applyEnvironmentOverrides(rawPlanInput, envOverride) {
   if (!envOverride || typeof envOverride !== "object") return rawPlanInput;
-  const parsed = typeof rawPlanInput === "string" ? JSON.parse(rawPlanInput) : structuredClone(rawPlanInput);
+  let parsed;
+  if (typeof rawPlanInput === "string") {
+    try {
+      parsed = JSON.parse(rawPlanInput);
+    } catch (err) {
+      throw new Error(`Invalid QA plan JSON: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  } else {
+    parsed = structuredClone(rawPlanInput);
+  }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return parsed;
   const currentEnv = parsed.environment && typeof parsed.environment === "object" ? parsed.environment : {};
   const nextEnv = { ...currentEnv };
@@ -630,9 +647,11 @@ export async function runQaPlan({
     }
 
     // 2. Baseline processes for orphan-process hygiene check
+    const watchPatterns = (plan.hygiene?.watchPatterns || []).map((w) => String(w || "").trim().toLowerCase()).filter(Boolean);
+    const canCheckProcesses = Boolean(plan.hygiene?.checkOrphanProcesses) && target.supportsProcessCheck !== false && watchPatterns.length > 0;
     const baselinePids = new Set();
     let baselineError = null;
-    if (plan.hygiene?.checkOrphanProcesses) {
+    if (canCheckProcesses) {
       try {
         const before = await target.listProcesses();
         for (const p of before) baselinePids.add(p.pid);
@@ -721,66 +740,80 @@ export async function runQaPlan({
 
     // 4. Orphan process hygiene check
     if (plan.hygiene?.checkOrphanProcesses) {
-      try {
-        if (baselineError) throw new Error(`Baseline process snapshot failed: ${baselineError}`);
-        const watch = (plan.hygiene.watchPatterns || []).map((w) => w.toLowerCase());
-        const allow = (plan.hygiene.allowNewProcesses || []).map((w) => w.toLowerCase());
-        const isBrowserWatchPattern = (w) => w === "chrome" || w === "chromium" || w === "playwright";
-        const isRunOwnedProcess = (p) => {
-          if (spawnedChromePids.has(p.pid)) return true;
-          if (p.command.includes(runId)) return true;
-          for (const dir of runChromeUserDataDirs) {
-            if (dir && p.command.includes(dir)) return true;
-          }
-          return false;
-        };
-        const isUnrelatedConcurrentBrowser = (p, lower) => {
-          if (isRunOwnedProcess(p)) return false;
-          if (lower.includes("--user-data-dir=")) return true;
-          if (/--type=(?:renderer|gpu-process|utility|zygote|crashpad|broker|network-service|storage-service)\b/.test(lower)) {
-            return true;
-          }
-          if (lower.includes("chrome helper") || lower.includes("chromium helper") || lower.includes("crashpad_handler")) {
-            return true;
-          }
-          if (lower.includes("playwright_chromiumdev_profile") || lower.includes("ms-playwright")) {
-            return true;
-          }
-          return false;
-        };
-        const findLeaked = (procs) =>
-          procs.filter((p) => {
-            if (baselinePids.has(p.pid)) return false;
-            const lower = p.command.toLowerCase();
-            if (allow.some((a) => lower.includes(a))) return false;
-            if (watch.length === 0) return false;
-            return watch.some((w) => {
-              if (!lower.includes(w)) return false;
-              if (isBrowserWatchPattern(w) && isUnrelatedConcurrentBrowser(p, lower)) return false;
-              return true;
-            });
-          });
-        let leaked = findLeaked(await target.listProcesses());
-        if (leaked.length > 0) {
-          await sleep(450);
-          leaked = findLeaked(await target.listProcesses());
-        }
+      if (target.supportsProcessCheck === false) {
         hygiene = {
-          checked: true,
-          passed: leaked.length === 0,
-          leakedProcesses: leaked.slice(0, 20),
-          detail:
-            leaked.length === 0
-              ? "No orphan processes leaked."
-              : `Detected ${leaked.length} leaked process(es): ${leaked.map((l) => l.pid).join(", ")}.`,
-        };
-      } catch (hygErr) {
-        hygiene = {
-          checked: true,
-          passed: false,
+          checked: false,
+          passed: true,
           leakedProcesses: [],
-          detail: `Orphan process check failed: ${scrubText(hygErr instanceof Error ? hygErr.message : String(hygErr))}`,
+          detail: `Orphan process check is unsupported on target environment "${target.env}" (${target.os}).`,
         };
+      } else if (watchPatterns.length === 0) {
+        hygiene = {
+          checked: false,
+          passed: true,
+          leakedProcesses: [],
+          detail: "Orphan process check skipped because no watchPatterns were configured.",
+        };
+      } else {
+        try {
+          if (baselineError) throw new Error(`Baseline process snapshot failed: ${baselineError}`);
+          const allow = (plan.hygiene.allowNewProcesses || []).map((w) => String(w || "").toLowerCase()).filter(Boolean);
+          const isBrowserWatchPattern = (w) => w === "chrome" || w === "chromium" || w === "playwright";
+          const isRunOwnedProcess = (p) => {
+            if (spawnedChromePids.has(p.pid)) return true;
+            if (p.command.includes(runId)) return true;
+            for (const dir of runChromeUserDataDirs) {
+              if (dir && p.command.includes(dir)) return true;
+            }
+            return false;
+          };
+          const isUnrelatedConcurrentBrowser = (p, lower) => {
+            if (isRunOwnedProcess(p)) return false;
+            if (lower.includes("--user-data-dir=")) return true;
+            if (/--type=(?:renderer|gpu-process|utility|zygote|crashpad|broker|network-service|storage-service)\b/.test(lower)) {
+              return true;
+            }
+            if (lower.includes("chrome helper") || lower.includes("chromium helper") || lower.includes("crashpad_handler")) {
+              return true;
+            }
+            if (lower.includes("playwright_chromiumdev_profile") || lower.includes("ms-playwright")) {
+              return true;
+            }
+            return false;
+          };
+          const findLeaked = (procs) =>
+            procs.filter((p) => {
+              if (baselinePids.has(p.pid)) return false;
+              const lower = p.command.toLowerCase();
+              if (allow.some((a) => lower.includes(a))) return false;
+              return watchPatterns.some((w) => {
+                if (!lower.includes(w)) return false;
+                if (isBrowserWatchPattern(w) && isUnrelatedConcurrentBrowser(p, lower)) return false;
+                return true;
+              });
+            });
+          let leaked = findLeaked(await target.listProcesses());
+          if (leaked.length > 0) {
+            await sleep(450);
+            leaked = findLeaked(await target.listProcesses());
+          }
+          hygiene = {
+            checked: true,
+            passed: leaked.length === 0,
+            leakedProcesses: leaked.slice(0, 20),
+            detail:
+              leaked.length === 0
+                ? "No orphan processes leaked."
+                : `Detected ${leaked.length} leaked process(es): ${leaked.map((l) => l.pid).join(", ")}.`,
+          };
+        } catch (hygErr) {
+          hygiene = {
+            checked: true,
+            passed: false,
+            leakedProcesses: [],
+            detail: `Orphan process check failed: ${scrubText(hygErr instanceof Error ? hygErr.message : String(hygErr))}`,
+          };
+        }
       }
     }
   } finally {

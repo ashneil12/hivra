@@ -134,18 +134,27 @@ export async function getAgentSpendByDayMicroUsd(
   db: SupabaseLike | null | undefined = supabaseAdmin
 ): Promise<Map<string, number>> {
   const client = requireDb(db) as SupabaseLike;
-  const { data, error } = await (client.from("managed_venice_usage_events") as DbChain)
-    .select("charged_micro_usd, created_at")
-    .eq("user_id", params.userId)
-    .eq("proxy_key_id", params.proxyKeyId)
-    .gte("created_at", params.sinceIso);
-  if (error) throw new Error(error.message || "Failed to read managed Venice agent spend");
   const byDay = new Map<string, number>();
-  for (const row of (Array.isArray(data) ? data : []) as Array<{ charged_micro_usd?: unknown; created_at?: unknown }>) {
-    const v = Number(row.charged_micro_usd);
-    if (!Number.isFinite(v)) continue;
-    const day = typeof row.created_at === "string" ? row.created_at.slice(0, 10) : "";
-    byDay.set(day, (byDay.get(day) ?? 0) + v);
+  const pageSize = 1000;
+  for (let from = 0; ; from += pageSize) {
+    const base = (client.from("managed_venice_usage_events") as DbChain)
+      .select("charged_micro_usd, created_at")
+      .eq("user_id", params.userId)
+      .eq("proxy_key_id", params.proxyKeyId)
+      .gte("created_at", params.sinceIso) as DbChain & { order?: (c: string) => { range?: (a: number, b: number) => Promise<{ data?: unknown; error: QueryError }> } };
+    const canPage = typeof base.order === "function";
+    const { data, error } = canPage
+      ? await (base.order!("id").range ? base.order!("id").range!(from, from + pageSize - 1) : base)
+      : await base;
+    if (error) throw new Error(error.message || "Failed to read managed Venice agent spend");
+    const rows = (Array.isArray(data) ? data : []) as Array<{ charged_micro_usd?: unknown; created_at?: unknown }>;
+    for (const row of rows) {
+      const v = Number(row.charged_micro_usd);
+      if (!Number.isFinite(v)) continue;
+      const day = typeof row.created_at === "string" ? row.created_at.slice(0, 10) : "";
+      byDay.set(day, (byDay.get(day) ?? 0) + v);
+    }
+    if (!canPage || rows.length < pageSize) break;
   }
   return byDay;
 }
@@ -173,18 +182,31 @@ export async function getAgentCommittedTodayMicroUsd(
   let total = 0;
   for (const v of byDay.values()) total += v;
 
-  const holdsQuery = (client.from("managed_venice_reservations") as DbChain)
-    .select("reference_id, status, reserved_micro_usd, captured_micro_usd, captured_at, proxy_key_id, metadata")
-    .eq("user_id", params.userId)
-    .in("status", ["active", "captured"]) as DbChain & { or?: (expr: string) => DbChain };
-  const scopedHolds =
-    typeof holdsQuery.or === "function"
-      ? holdsQuery.or(`status.eq.active,captured_at.gte.${dayStart}`)
-      : holdsQuery;
-  const { data: holds, error } = await scopedHolds;
-  if (error) throw new Error(error.message || "Failed to read managed Venice holds");
+  const allHolds: Array<Record<string, unknown>> = [];
+  const pageSize = 1000;
+  for (let from = 0; ; from += pageSize) {
+    const holdsQuery = (client.from("managed_venice_reservations") as DbChain)
+      .select("reference_id, status, reserved_micro_usd, captured_micro_usd, captured_at, proxy_key_id, metadata")
+      .eq("user_id", params.userId)
+      .in("status", ["active", "captured"]) as DbChain & {
+        or?: (expr: string) => DbChain & { order?: (c: string) => { range?: (a: number, b: number) => Promise<{ data?: unknown; error: QueryError }> } };
+        order?: (c: string) => { range?: (a: number, b: number) => Promise<{ data?: unknown; error: QueryError }> };
+      };
+    const scopedHolds =
+      typeof holdsQuery.or === "function"
+        ? holdsQuery.or(`status.eq.active,captured_at.gte.${dayStart}`)
+        : holdsQuery;
+    const canPage = typeof scopedHolds.order === "function";
+    const { data: holds, error } = canPage
+      ? await (scopedHolds.order!("id").range ? scopedHolds.order!("id").range!(from, from + pageSize - 1) : scopedHolds)
+      : await scopedHolds;
+    if (error) throw new Error(error.message || "Failed to read managed Venice holds");
+    const batch = (Array.isArray(holds) ? holds : []) as Array<Record<string, unknown>>;
+    allHolds.push(...batch);
+    if (!canPage || batch.length < pageSize) break;
+  }
   const capturedRefs: Array<{ ref: string; amount: number }> = [];
-  for (const row of (Array.isArray(holds) ? holds : []) as Array<Record<string, unknown>>) {
+  for (const row of allHolds) {
     const meta = row.metadata && typeof row.metadata === "object" ? (row.metadata as Record<string, unknown>) : {};
     const key = typeof row.proxy_key_id === "string" ? row.proxy_key_id : typeof meta.proxyKeyId === "string" ? meta.proxyKeyId : null;
     if (key !== params.proxyKeyId) continue;
@@ -327,15 +349,42 @@ export async function setManagedVeniceAgentDailySpendCap(
   db: SupabaseLike | null | undefined = supabaseAdmin
 ): Promise<AgentSpendCapSetting> {
   const { dailyUsd } = params;
-  if (dailyUsd !== null && !(Number.isFinite(dailyUsd) && dailyUsd > 0 && dailyUsd <= MAX_AGENT_DAILY_SPEND_CAP_USD)) {
+  if (dailyUsd !== null && !(Number.isFinite(dailyUsd) && dailyUsd >= 0.01 && dailyUsd <= MAX_AGENT_DAILY_SPEND_CAP_USD)) {
     throw new RangeError(`Daily limit must be between $0.01 and $${MAX_AGENT_DAILY_SPEND_CAP_USD}`);
   }
   const client = requireDb(db) as SupabaseLike;
   const dailyMicroUsd = dailyUsd === null ? null : Math.round(dailyUsd * 1_000_000);
+  const nowIso = new Date().toISOString();
+  const todayUtc = nowIso.slice(0, 10);
   const stored = await updateManagedVeniceProxyKeyMetadata(
     client,
     { userId: params.userId, proxyKeyId: params.proxyKeyId },
-    (meta) => ({ ...meta, spendCap: { ...spendCapObject(meta), dailyMicroUsd } })
+    (meta) => {
+      const prev = spendCapObject(meta);
+      const prevDaily = typeof prev.dailyMicroUsd === "number" && Number.isInteger(prev.dailyMicroUsd) && prev.dailyMicroUsd > 0 ? prev.dailyMicroUsd : null;
+      const prevHighWater = prev.highWaterByDay && typeof prev.highWaterByDay === "object"
+        ? { ...(prev.highWaterByDay as Record<string, number>) }
+        : {};
+      // Record the highest cap active today (-1 means uncapped) so lowering a cap cannot retroactively farm spend-guarantee credits.
+      const priorForToday = prevHighWater[todayUtc];
+      if (priorForToday === -1 || prevDaily === null || dailyMicroUsd === null) {
+        prevHighWater[todayUtc] = -1;
+      } else {
+        prevHighWater[todayUtc] = Math.max(typeof priorForToday === "number" ? priorForToday : 0, prevDaily, dailyMicroUsd);
+      }
+      const trimmedHighWater: Record<string, number> = {};
+      for (const k of Object.keys(prevHighWater).sort().slice(-14)) trimmedHighWater[k] = prevHighWater[k];
+      return {
+        ...meta,
+        spendCap: {
+          ...prev,
+          dailyMicroUsd,
+          previousDailyMicroUsd: prevDaily,
+          updatedAt: nowIso,
+          highWaterByDay: trimmedHighWater,
+        },
+      };
+    }
   );
   if (stored === null) throw new AgentSpendCapKeyNotFoundError();
   return readAgentSpendCap(stored);

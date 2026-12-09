@@ -50,13 +50,16 @@ export async function GET(
 
     const { id } = await params;
 
-    const { data: instance } = await supabaseAdmin
+    const { data: instance, error: instError } = await supabaseAdmin
       .from("hermes_instances")
       .select("id, status, lifecycle_state, paused_reason, gateway_url")
       .eq("id", id)
       .eq("user_id", userId)
       .neq("status", "deleted")
       .single<WakeStatusRow>();
+    if (instError && instError.code !== "PGRST116") {
+      return apiError("Failed to look up instance", 500);
+    }
     if (!instance) return apiError("Instance not found or unauthorized", 404);
 
     const status = instance.status ?? null;
@@ -64,7 +67,8 @@ export async function GET(
 
     const wakeId = req.nextUrl.searchParams.get("wake_id")?.trim().slice(0, 64) || null;
     if (running && wakeId) {
-      const elapsedMsRaw = Number(req.nextUrl.searchParams.get("elapsed_ms"));
+      const rawElapsed = req.nextUrl.searchParams.get("elapsed_ms");
+      const elapsedMsRaw = rawElapsed !== null && rawElapsed.trim() !== "" ? Number(rawElapsed) : Number.NaN;
       captureWakeEvent("wake_succeeded", {
         userId,
         instanceId: id,

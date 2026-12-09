@@ -101,11 +101,14 @@ export async function POST(request: Request) {
         "Content-Type": "application/json; charset=utf-8",
       },
       body: JSON.stringify(payload),
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000),
     });
 
     const statusCode = indexNowResponse.status;
 
     if (indexNowResponse.ok) {
+      await indexNowResponse.body?.cancel().catch(() => undefined);
       return NextResponse.json({
         success: true,
         message: "IndexNow submission successful",

@@ -76,7 +76,7 @@ export async function POST(request: NextRequest) {
     },
     onApprove: async (approvalId) => {
       if (!supabaseAdmin || !UUID_PATTERN.test(approvalId)) return "Invalid approval ID.";
-      const { data } = await supabaseAdmin
+      const { data, error } = await supabaseAdmin
         .from("host_command_approvals")
         .update({ state: "approved", decided_by: userId, decided_at: new Date().toISOString() })
         .eq("id", approvalId)
@@ -85,13 +85,14 @@ export async function POST(request: NextRequest) {
         .neq("risk_level", "critical")
         .select("id")
         .maybeSingle();
+      if (error) return "Failed to update approval due to a database error. Try again.";
       return data
         ? `Approved command ${approvalId}.`
         : "Approval not found, already decided, or requires web Console Unlock (critical risk).";
     },
     onDeny: async (approvalId) => {
       if (!supabaseAdmin || !UUID_PATTERN.test(approvalId)) return "Invalid approval ID.";
-      const { data } = await supabaseAdmin
+      const { data, error } = await supabaseAdmin
         .from("host_command_approvals")
         .update({ state: "denied", decided_by: userId, decided_at: new Date().toISOString() })
         .eq("id", approvalId)
@@ -99,6 +100,7 @@ export async function POST(request: NextRequest) {
         .eq("state", "held")
         .select("id")
         .maybeSingle();
+      if (error) return "Failed to update approval due to a database error. Try again.";
       return data ? `Denied command ${approvalId}.` : "Approval not found or already decided.";
     },
     onMute: async (target, duration) => `Muted alerts for ${target} (${duration}).`,

@@ -14,10 +14,16 @@ import {
   type SessionStrategy,
   type WorkspaceStrategy,
 } from "@/lib/agent-network/move-store";
-import { AgentNetworkError } from "@/lib/agent-network/store";
+import { authorizeNetworkRequest } from "@/lib/agent-network/authorize";
+import { AgentNetworkError, createSupabaseAuthzStore } from "@/lib/agent-network/store";
 import { isSameOriginMutationRequest } from "@/app/api/infrastructure/connections/request-security";
 import { hasCliScope, isDirectCliTokenRequest, resolveHubUserId, type ResolvedHubUser } from "@/lib/infrastructure/cli-auth";
+import { readBoundedText } from "@/lib/mcp/bounded-body";
+import { enforceRateLimit } from "@/lib/rate-limit";
 import { supabaseAdmin } from "@/lib/supabase";
+
+const MAX_MOVE_POST_BYTES = 10 * 1024 * 1024;
+const MOVE_RATE_LIMIT = { limit: 60, windowMs: 60_000 };
 
 const UUID_PATTERN = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 
@@ -39,13 +45,13 @@ async function resolveMoveActor(req: NextRequest): Promise<{
   if (brainToken) {
     const verified = verifyBrainAccessToken(brainToken);
     if (!verified.ok) return null;
-    const { data: principalRow } = await supabaseAdmin
-      .from("hivra_principals")
-      .select("state")
-      .eq("org_id", verified.claims.orgId)
-      .eq("id", verified.claims.principalId)
-      .maybeSingle();
-    if (!principalRow || principalRow.state !== "joined") return null;
+    const decision = await authorizeNetworkRequest(createSupabaseAuthzStore(supabaseAdmin), {
+      orgId: verified.claims.orgId,
+      principalId: verified.claims.principalId,
+      action: "brain.read",
+      source: "org",
+    });
+    if (!decision.allow) return null;
     const { data: orgRow } = await supabaseAdmin
       .from("hivra_orgs")
       .select("personal_owner_user_id")
@@ -84,9 +90,14 @@ export async function GET(req: NextRequest) {
   if (actor.hubUser && !hasCliScope(actor.hubUser, "computers:read")) {
     return jsonNoStore({ error: "Token lacks computers:read scope." }, 403);
   }
+  const rl = enforceRateLimit(`agent_network_moves_get:${actor.orgId}:${actor.principalId ?? actor.userId}`, MOVE_RATE_LIMIT);
+  if (!rl.success) return jsonNoStore({ error: "Too Many Requests" }, 429);
   try {
     const limit = Math.max(1, Math.min(Number(req.nextUrl.searchParams.get("limit")) || 25, 100));
-    const moves = await listSessionMoves(supabaseAdmin, actor.orgId, limit);
+    const allMoves = await listSessionMoves(supabaseAdmin, actor.orgId, limit);
+    const moves = actor.principalId
+      ? allMoves.filter((m) => m.initiatedByPrincipalId === actor.principalId)
+      : allMoves;
     return jsonNoStore({ ok: true, moves }, 200);
   } catch (err) {
     if (err instanceof AgentNetworkError) return jsonNoStore({ error: err.message }, err.status);
@@ -105,9 +116,15 @@ export async function POST(req: NextRequest) {
     return jsonNoStore({ error: "Forbidden" }, 403);
   }
 
+  const rl = enforceRateLimit(`agent_network_moves_post:${actor.orgId}:${actor.principalId ?? actor.userId}`, MOVE_RATE_LIMIT);
+  if (!rl.success) return jsonNoStore({ error: "Too Many Requests" }, 429);
+
+  const bounded = await readBoundedText(req, MAX_MOVE_POST_BYTES);
+  if (!bounded.ok) return jsonNoStore({ error: bounded.error }, bounded.status);
+
   let body: Record<string, unknown>;
   try {
-    const parsed = await req.json();
+    const parsed = JSON.parse(bounded.text);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       return jsonNoStore({ error: "Request body must be a JSON object" }, 400);
     }

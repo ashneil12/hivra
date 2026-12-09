@@ -1,6 +1,7 @@
 import "server-only";
 
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, hkdfSync, timingSafeEqual } from "node:crypto";
+import { PUBLIC_SUPABASE_DEFAULT_JWT_SECRET } from "@/lib/self-host/config";
 import { readCookieValue } from "@/lib/self-host/session-token";
 
 export const CONSOLE_LOCK_COOKIE = "hivra_console_unlock";
@@ -12,15 +13,17 @@ interface ConsoleUnlockPayload {
   iat: number;
 }
 
-function getSigningSecret(override?: string): string {
+function getSigningSecret(override?: string): Buffer {
   const secret = (override || process.env.HIVRA_LOCAL_JWT_SECRET || process.env.API_SERVER_KEY || "").trim();
-  if (secret.length < 16) {
+  if (secret.length < 16 || secret === PUBLIC_SUPABASE_DEFAULT_JWT_SECRET) {
     throw new Error("Console lock signing secret is not configured.");
   }
-  return secret;
+  return Buffer.from(
+    hkdfSync("sha256", Buffer.from(secret, "utf8"), "hivra-console-lock", "console-unlock-v1", 32)
+  );
 }
 
-function signPayload(encoded: string, secret: string): string {
+function signPayload(encoded: string, secret: Buffer): string {
   return createHmac("sha256", secret).update(encoded, "utf8").digest("base64url");
 }
 

@@ -78,6 +78,7 @@ function runDockerWithStdin(args, stdinText, timeoutMs = 60_000) {
         else reject(new Error(`docker exited ${code}: ${stderr.trim().slice(0, 200)}`));
       }
     });
+    child.stdin.on("error", () => {});
     child.stdin.end(stdinText);
   });
 }
@@ -145,7 +146,7 @@ export function createHttpSandboxAdapter(name, baseUrl, apiKey, options = {}) {
         body: JSON.stringify({}),
         signal: AbortSignal.timeout(timeoutMs),
       });
-      if (!res.ok) throw new Error(`${name} create failed: HTTP ${res.status}`);
+      if (!res.ok) { await res.body?.cancel().catch(() => {}); throw new Error(`${name} create failed: HTTP ${res.status}`); }
       const data = await res.json();
       const rawId = data?.id ?? data?.sandboxId;
       if (typeof rawId !== "string" && typeof rawId !== "number") {
@@ -162,7 +163,7 @@ export function createHttpSandboxAdapter(name, baseUrl, apiKey, options = {}) {
         body: JSON.stringify({ cmd }),
         signal: AbortSignal.timeout(timeoutMs),
       });
-      if (!res.ok) throw new Error(`${name} exec failed: HTTP ${res.status}`);
+      if (!res.ok) { await res.body?.cancel().catch(() => {}); throw new Error(`${name} exec failed: HTTP ${res.status}`); }
       const data = await res.json();
       if (typeof data?.exitCode === "number" && data.exitCode !== 0) {
         throw new Error(`${name} exec exited with code ${data.exitCode}`);
@@ -176,6 +177,7 @@ export function createHttpSandboxAdapter(name, baseUrl, apiKey, options = {}) {
         body: JSON.stringify({ path: guestPath, contentBase64 }),
         signal: AbortSignal.timeout(timeoutMs),
       });
+      await res.body?.cancel().catch(() => {});
       if (!res.ok) throw new Error(`${name} writeFile failed: HTTP ${res.status}`);
     },
     async readFile(handle, guestPath) {
@@ -183,16 +185,17 @@ export function createHttpSandboxAdapter(name, baseUrl, apiKey, options = {}) {
         `${cleanBase}/sandboxes/${encodeURIComponent(handle.id)}/files?path=${encodeURIComponent(guestPath)}`,
         { headers, signal: AbortSignal.timeout(timeoutMs) },
       );
-      if (!res.ok) throw new Error(`${name} readFile failed: HTTP ${res.status}`);
+      if (!res.ok) { await res.body?.cancel().catch(() => {}); throw new Error(`${name} readFile failed: HTTP ${res.status}`); }
       const data = await res.json();
       return String(data?.contentBase64 ?? "");
     },
     async destroy(handle) {
-      await fetchFn(`${cleanBase}/sandboxes/${encodeURIComponent(handle.id)}`, {
+      const res = await fetchFn(`${cleanBase}/sandboxes/${encodeURIComponent(handle.id)}`, {
         method: "DELETE",
         headers,
         signal: AbortSignal.timeout(30_000),
-      }).catch(() => {});
+      }).catch(() => null);
+      await res?.body?.cancel().catch(() => {});
     },
   };
 }

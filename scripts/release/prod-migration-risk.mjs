@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 // Static risk flags for the migrations a production catch-up would apply, read
@@ -22,9 +22,54 @@ const MIGRATIONS = 'dashboard/supabase/migrations';
 // scans see only top-level SQL. Returns the stripped text and the bodies.
 export function stripBodies(sql) {
   const bodies = [];
-  let text = sql.replace(/--[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '');
-  text = text.replace(/(\$[A-Za-z_]*\$)([\s\S]*?)\1/g, (_, _tag, body) => { bodies.push(body); return ' $body$ '; });
-  return { text, bodies };
+  let out = '';
+  let i = 0;
+  const n = sql.length;
+  while (i < n) {
+    const ch = sql[i];
+    const next = sql[i + 1];
+    if (ch === '-' && next === '-') {
+      while (i < n && sql[i] !== '\n') i += 1;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      let depth = 1;
+      i += 2;
+      while (i < n && depth > 0) {
+        if (sql[i] === '/' && sql[i + 1] === '*') { depth += 1; i += 2; }
+        else if (sql[i] === '*' && sql[i + 1] === '/') { depth -= 1; i += 2; }
+        else { i += 1; }
+      }
+      out += ' ';
+      continue;
+    }
+    if (ch === "'") {
+      out += "''";
+      i += 1;
+      while (i < n) {
+        if (sql[i] === "'" && sql[i + 1] === "'") { i += 2; continue; }
+        if (sql[i] === "'") { i += 1; break; }
+        i += 1;
+      }
+      continue;
+    }
+    if (ch === '$') {
+      const m = /^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$/.exec(sql.slice(i));
+      if (m) {
+        const tag = m[0];
+        const end = sql.indexOf(tag, i + tag.length);
+        if (end >= 0) {
+          bodies.push(sql.slice(i + tag.length, end));
+          out += ' $body$ ';
+          i = end + tag.length;
+          continue;
+        }
+      }
+    }
+    out += ch;
+    i += 1;
+  }
+  return { text: out, bodies };
 }
 
 const ident = String.raw`(?:public\.)?"?([A-Za-z_][A-Za-z0-9_]*)"?`;
@@ -38,29 +83,44 @@ export function analyseMigration(name, sql, prod) {
   const flags = [];
   const add = (code, detail) => { if (!flags.some((f) => f.code === code && f.detail === detail)) flags.push({ code, detail }); };
 
-  const created = [...lower.matchAll(new RegExp(String.raw`create table (if not exists )?${ident}`, 'gi'))];
+  const created = [...lower.matchAll(new RegExp(String.raw`create\s+table\s+(if\s+not\s+exists\s+)?${ident}`, 'gi'))];
   for (const m of created) {
     if (prodTables.has(m[2])) add('CREATE_EXISTING_TABLE', `${m[2]} already exists on prod${m[1] ? ' (IF NOT EXISTS silently skips; column/constraint shape is not updated)' : ' (plain CREATE fails)'}`);
   }
-  const altered = new Set([...lower.matchAll(new RegExp(String.raw`alter table (?:if exists )?(?:only )?${ident}`, 'gi'))].map((m) => m[1]));
+  const altered = new Set([...lower.matchAll(new RegExp(String.raw`alter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?${ident}`, 'gi'))].map((m) => m[1]));
   for (const t of altered) {
     if (!prodTables.has(t)) continue;
     const n = rows.get(t);
-    const stmts = lower.split(';').filter((s) => new RegExp(String.raw`alter table (?:if exists )?(?:only )?(?:public\.)?"?${t}"?\b`).test(s));
+    const stmts = lower.split(';').filter((s) => new RegExp(String.raw`alter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?(?:public\.)?"?${t}"?\b`).test(s));
     const body = stmts.join(';');
-    if (/set not null/.test(body) || /add column[^,;]*not null(?![^,;]*default)/.test(body)) add('NOT_NULL_ON_PROD_TABLE', `${t} (~${n ?? '?'} rows)`);
-    if (/add constraint[\s\S]*?(check|foreign key|unique)/.test(body) && !/not valid/.test(body)) add('CONSTRAINT_ON_PROD_TABLE', `${t} (~${n ?? '?'} rows): validated against existing rows`);
-    if (/drop column|rename column|alter column [^;]* type /.test(body)) add('DESTRUCTIVE_ALTER', t);
-    if (/enable row level security/.test(body)) add('RLS_ON_PROD_TABLE', `${t}: old code must use service_role or have policies`);
+    if (/set\s+not\s+null/.test(body) || /add\s+column[^,;]*not\s+null(?![^,;]*default)/.test(body)) add('NOT_NULL_ON_PROD_TABLE', `${t} (~${n ?? '?'} rows)`);
+    const hasValidatedConstraint = stmts.some((stmt) =>
+      stmt.split(',').some((clause) => /add\s+constraint[\s\S]*?\b(check|foreign\s+key|unique)\b/.test(clause) && !/\bnot\s+valid\b/.test(clause))
+    );
+    if (hasValidatedConstraint) add('CONSTRAINT_ON_PROD_TABLE', `${t} (~${n ?? '?'} rows): validated against existing rows`);
+    if (/drop\s+column|rename\s+column|alter\s+column\s+[^;]*\btype\b/.test(body)) add('DESTRUCTIVE_ALTER', t);
+    if (/enable\s+row\s+level\s+security/.test(body)) add('RLS_ON_PROD_TABLE', `${t}: old code must use service_role or have policies`);
   }
-  if (/\bdrop (table|function|policy|trigger|view|type|index)\b/.test(lower)) add('DROP', 'drops an object (check it is not one prod-only code or the live build uses)');
-  if (/(^|;|\s)(insert into|update\s+(?:public\.)?\w+\s+set|delete from)\s/.test(lower)) add('DATA', 'top-level data statement: row effects depend on prod data');
+  if (/\bdrop\s+(table|function|policy|trigger|view|type|index)\b/.test(lower)) add('DROP', 'drops an object (check it is not one prod-only code or the live build uses)');
+  if (/(^|;|\s)(insert\s+into|update\s+(?:public\.)?\w+\s+set|delete\s+from)\s/.test(lower)) add('DATA', 'top-level data statement: row effects depend on prod data');
   if (/\bdo\s+\$body\$/.test(lower)) add('DO_BLOCK', 'procedural block: effects not visible to object checks');
   if (bodies.some((b) => /\bexecute\s+(format|'|\w+\s*;)/i.test(b))) add('DYNAMIC_SQL', 'EXECUTE inside a body');
   if (/concurrently/.test(lower)) add('CONCURRENTLY', 'cannot run inside the atomic wrapper');
-  const replaced = [...lower.matchAll(new RegExp(String.raw`create (?:or replace )?function ${ident}`, 'gi'))].map((m) => m[1]);
+  const replaced = [...lower.matchAll(new RegExp(String.raw`create\s+(?:or\s+replace\s+)?function\s+${ident}`, 'gi'))].map((m) => m[1]);
   for (const f of new Set(replaced)) if (prodFunctions.has(f)) add('REPLACES_PROD_FUNCTION', `${f} exists on prod (body/grants change for the live build too)`);
-  if (/security definer/i.test(sql) && !/revoke[^;]*from[^;]*anon/i.test(sql)) add('SECDEF_NO_REVOKE', 'SECURITY DEFINER without revoke from anon/authenticated in this file');
+  const topStmts = lower.split(';');
+  const secdefStmts = topStmts.filter((s) => /\bsecurity\s+definer\b/.test(s));
+  if (secdefStmts.length > 0) {
+    const missingRevoke = secdefStmts.some((stmt) => {
+      const fnMatch = new RegExp(String.raw`create\s+(?:or\s+replace\s+)?function\s+${ident}`, 'i').exec(stmt);
+      const fnName = fnMatch?.[1];
+      const revokeStmts = topStmts.filter((s) => /\brevoke\b/.test(s) && (!fnName || new RegExp(`\\b${fnName}\\b`).test(s)));
+      const revokedAnon = revokeStmts.some((s) => /\bfrom\b[\s\S]*\b(anon|public)\b/.test(s));
+      const revokedAuth = revokeStmts.some((s) => /\bfrom\b[\s\S]*\b(authenticated|public)\b/.test(s));
+      return !revokedAnon || !revokedAuth;
+    });
+    if (missingRevoke) add('SECDEF_NO_REVOKE', 'SECURITY DEFINER without revoke from anon/authenticated in this file');
+  }
   // Table-position references only (auth.users and prose are not prod-only tables).
   const prodOnly = (prod.prodOnlyTables || []).filter((t) => new RegExp(
     String.raw`(?:from|join|table|references|into|update|on)\s+(?:only\s+)?(?:public\.)?"?${t}"?(?:\s|\(|;|,|$)`, 'i',
@@ -95,7 +155,8 @@ function main(argv) {
     const sql = execFileSync('git', ['show', `${rev}:${MIGRATIONS}/${file}`], { encoding: 'utf8', maxBuffer: 64 << 20 });
     return analyseMigration(file.replace(/\.sql$/, ''), sql, prod);
   }).sort((a, b) => a.name.localeCompare(b.name));
-  if (arg('--json')) import('node:fs').then((fs) => fs.writeFileSync(arg('--json'), JSON.stringify(results, null, 2)));
+  if (arg('--json')) writeFileSync(arg('--json'), JSON.stringify(results, null, 2));
+  if (results.some((r) => r.verdict === 'MISSING-FILE')) process.exitCode = 1;
   const counts = results.reduce((m, r) => ({ ...m, [r.verdict]: (m[r.verdict] || 0) + 1 }), {});
   process.stdout.write(`rev ${rev}: ${results.length} migrations; ${Object.entries(counts).map(([k, v]) => `${k}=${v}`).join(' ')}\n\n`);
   for (const r of results) {

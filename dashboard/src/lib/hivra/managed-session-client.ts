@@ -53,10 +53,19 @@ const SanitizedEventSchema = z.object({
 
 async function request<T>(input: string, init: RequestInit, schema: z.ZodType<T>): Promise<T> {
   let response: Response;
+  const timeoutSignal =
+    typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+      ? AbortSignal.timeout(30_000)
+      : undefined;
+  const effectiveSignal =
+    init.signal && timeoutSignal && typeof AbortSignal.any === "function"
+      ? AbortSignal.any([init.signal, timeoutSignal])
+      : init.signal ?? timeoutSignal;
   try {
     response = await fetch(input, {
       cache: "no-store",
       ...init,
+      ...(effectiveSignal ? { signal: effectiveSignal } : {}),
       headers: { ...(init.body ? { "Content-Type": "application/json" } : {}), ...init.headers },
     });
   } catch {

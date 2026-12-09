@@ -83,7 +83,7 @@ export async function PATCH(
     return noStore(apiSuccess(result.data));
   } catch (error) {
     return noStore(
-      apiError(error instanceof Error ? error.message : "Failed to update custom service.", 500),
+      apiError("Failed to update custom service.", 500),
     );
   }
 }
@@ -125,7 +125,7 @@ export async function DELETE(
     return noStore(apiSuccess(result.data));
   } catch (error) {
     return noStore(
-      apiError(error instanceof Error ? error.message : "Failed to delete custom service.", 500),
+      apiError("Failed to delete custom service.", 500),
     );
   }
 }

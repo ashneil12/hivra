@@ -183,7 +183,8 @@ function infrastructureHostHints(config: Record<string, unknown> | null | undefi
  * without guest SSH or secret replacement.
  */
 function buildDiscoveryScript(instanceId: string): string {
-  const fullId = isHermesInstanceId(instanceId) ? instanceId.toLowerCase() : "";
+  if (!isHermesInstanceId(instanceId)) throw new Error("Invalid instanceId for orphan discovery");
+  const fullId = instanceId.toLowerCase();
   const idPrefix = instanceId.slice(0, 8).toLowerCase();
   const guestSshPrelude = buildHermesVmidBoundGuestSshPrelude({
     sshUser: "hermes",
@@ -287,8 +288,8 @@ if [ -z "$PRIVIP" ]; then
   exit 0
 fi
 
-FQDN=$(grep -lE "reverse_proxy[^#]*$PRIVIP" /etc/caddy/hermes.d/*.caddy 2>/dev/null | while IFS= read -r site; do
-  if grep -q "${instanceId}" "$site" 2>/dev/null; then
+ESCAPED_PRIVIP=$(printf '%s' "$PRIVIP" | sed 's/[.[\\*^$()+?{|]/\\&/g'); FQDN=$(grep -lE "reverse_proxy[^#]*$ESCAPED_PRIVIP([^0-9]|$)" /etc/caddy/hermes.d/*.caddy 2>/dev/null | while IFS= read -r site; do
+  if grep -Fq "${instanceId}" "$site" 2>/dev/null; then
     basename "$site" .caddy
     break
   fi
@@ -625,24 +626,13 @@ async function clearStaleMetadataConflict(params: {
     return { cleared: false };
   }
 
-  const { error: clearError } = await supabaseAdmin
-    .from("hermes_instances")
-    .update({
-      gateway_url: null,
-      ipv4_address: null,
-      proxmox_node: null,
-      proxmox_vmid: null,
-      proxmox_template_vmid: null,
-      config: stripInfrastructureWithMarker(
-        staleConflict.config,
-        "post_provision_stale_conflict",
-      ),
+  const clearQuery = supabaseAdmin.from("hermes_instances").update({
+      gateway_url: null, ipv4_address: null, proxmox_node: null, proxmox_vmid: null, proxmox_template_vmid: null,
+      config: stripInfrastructureWithMarker(staleConflict.config, "post_provision_stale_conflict"),
       updated_at: new Date().toISOString(),
-    })
-    .eq("id", staleConflict.id)
-    .eq("proxmox_node", found.hostSlug)
-    .eq("proxmox_vmid", found.vmid);
-
+    }).eq("id", staleConflict.id).eq("proxmox_node", found.hostSlug).eq("proxmox_vmid", found.vmid);
+  const casQuery = typeof clearQuery.in === "function" ? clearQuery.in("lifecycle_state", ["failed", "deleted", "cold_archived", "purged"]) : clearQuery;
+  const { error: clearError } = await casQuery;
   if (clearError) {
     return { cleared: false, error: clearError, staleInstanceId: staleConflict.id };
   }
@@ -670,7 +660,7 @@ async function reconcileRow(row: RecoverableProxmoxRow, found: FoundProxmoxVm): 
     vmid: found.vmid,
     privateIpv4: found.privateIpv4,
     gatewayHost: found.gatewayFqdn,
-    hostEnvPrefix: `PROXMOX_${found.hostSlug.toUpperCase()}_`,
+    hostEnvPrefix: `PROXMOX_${found.hostSlug.replace(/-/g, "_").toUpperCase()}_`,
     ...(typeof row.proxmox_template_vmid === "number"
       ? { templateVmid: row.proxmox_template_vmid }
       : {}),
@@ -805,7 +795,7 @@ export async function recoverProxmoxInstanceAcrossFleet(
       provider: "proxmox",
       node: found.hostSlug,
       hostSlug: found.hostSlug,
-      hostEnvPrefix: `PROXMOX_${found.hostSlug.toUpperCase()}_`,
+      hostEnvPrefix: `PROXMOX_${found.hostSlug.replace(/-/g, "_").toUpperCase()}_`,
       vmid: found.vmid,
       privateIpv4: found.privateIpv4,
       gatewayHost: found.gatewayFqdn,

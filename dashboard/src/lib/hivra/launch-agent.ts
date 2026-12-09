@@ -2345,6 +2345,7 @@ export async function launchHivraAgentForUser(
         async () => {
           try {
             if (!qaHolderDeadline && !emittedBoxCreatedAgentIds.has(agent.id)) {
+              if (emittedBoxCreatedAgentIds.size >= 2048) { const o = emittedBoxCreatedAgentIds.values().next().value; if (o !== undefined) emittedBoxCreatedAgentIds.delete(o); }
               emittedBoxCreatedAgentIds.add(agent.id);
               posthogClient.capture({
                 distinctId: userId,

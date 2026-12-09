@@ -122,6 +122,7 @@ export function CookieImportModal({ instanceId, endpoint, authToken, onClose, on
   const fileReqIdRef = useRef(0);
   const fileAbortRef = useRef<AbortController | null>(null);
   const importAbortRef = useRef<AbortController | null>(null);
+  const importingRef = useRef(false);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -136,7 +137,7 @@ export function CookieImportModal({ instanceId, endpoint, authToken, onClose, on
     };
   }, [onClose]);
 
-  const apiUrl = endpoint ?? `/api/instances/${instanceId}/browser-sidecar/cookies/import`;
+  const apiUrl = endpoint ?? `/api/instances/${encodeURIComponent(instanceId ?? "")}/browser-sidecar/cookies/import`;
 
   const handleFile = useCallback(
     async (file: File) => {
@@ -190,8 +191,8 @@ export function CookieImportModal({ instanceId, endpoint, authToken, onClose, on
   );
 
   const handleImport = useCallback(async () => {
-    if (!fileText) return;
-    importAbortRef.current?.abort();
+    if (!fileText || importingRef.current) return;
+    importingRef.current = true;
     const controller = new AbortController();
     importAbortRef.current = controller;
     setBusy(true);
@@ -209,10 +210,12 @@ export function CookieImportModal({ instanceId, endpoint, authToken, onClose, on
         setError(json?.error || "Import failed. Try again.");
         return;
       }
+      setFileText("");
       setDone({ imported: json.imported ?? 0, skipped: json.skipped ?? 0, domains: json.domains ?? [] });
     } catch {
       if (mountedRef.current && !controller.signal.aborted) setError("Couldn't reach your agent. Try again.");
     } finally {
+      importingRef.current = false;
       if (mountedRef.current && !controller.signal.aborted) setBusy(false);
     }
   }, [apiUrl, fileText, authToken]);
@@ -421,6 +424,7 @@ export function CookieImportModal({ instanceId, endpoint, authToken, onClose, on
                     style={{ display: "none" }}
                     onChange={(e) => {
                       const f = e.target.files?.[0];
+                      e.target.value = "";
                       if (f) void handleFile(f);
                     }}
                   />

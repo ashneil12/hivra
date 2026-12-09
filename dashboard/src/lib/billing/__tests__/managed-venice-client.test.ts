@@ -81,3 +81,26 @@ describe("managed Venice billing client", () => {
     });
   });
 });
+
+import { readManagedVeniceTokenQuote } from "../managed-venice-client";
+describe("readManagedVeniceTokenQuote", () => {
+  it("preserves tokenAddress and tokenKey when provided", () => {
+    const parsed = readManagedVeniceTokenQuote({
+      id: "q1",
+      tokenAmountRaw: "1000000000000000000",
+      tokenSymbol: "HIVRA",
+      tokenDecimals: 18,
+      tokenAddress: "0x0000000000000000000000000000000000000001",
+      tokenKey: "hivra",
+      snapshotPriceUsd: "1.00",
+      paidValueMicroUsd: 10_000_000,
+      creditValueMicroUsd: 12_000_000,
+      bonusValueMicroUsd: 2_000_000,
+      depositAddress: "0x0000000000000000000000000000000000000002",
+      expiresAt: "2026-12-09T00:00:00.000Z",
+      status: "active",
+    });
+    expect(parsed?.tokenAddress).toBe("0x0000000000000000000000000000000000000001");
+    expect(parsed?.tokenKey).toBe("hivra");
+  });
+});

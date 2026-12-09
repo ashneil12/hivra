@@ -107,7 +107,6 @@ export async function GET(req: NextRequest) {
       method: "GET",
       failureType: "proxmox_orphan_sweep_failed",
     });
-    const message = err instanceof Error ? err.message : "Proxmox orphan sweep failed";
-    return apiError(message, 500);
+    return apiError("Proxmox orphan sweep failed", 500);
   }
 }

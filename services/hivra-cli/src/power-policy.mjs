@@ -99,7 +99,7 @@ export function applyPowerPolicy({
   if (platform === "win32") {
     try {
       for (const [cmd, ...args] of plan.commands) {
-        execFileSync(cmd, args, { stdio: "ignore" });
+        execFileSync(cmd, args, { stdio: "ignore", timeout: 15_000 });
       }
       writeFileSync(
         statePath,
@@ -161,7 +161,7 @@ export function restorePowerPolicy({ platform = process.platform, cliDir, dryRun
   if (existsSync(statePath)) {
     try {
       const saved = JSON.parse(readFileSync(statePath, "utf8"));
-      if (typeof saved.pid === "number" && saved.pid > 0) {
+      if (saved && typeof saved === "object" && Number.isInteger(saved.pid) && saved.pid > 0) {
         try {
           process.kill(saved.pid, "SIGTERM");
         } catch {
@@ -177,7 +177,7 @@ export function restorePowerPolicy({ platform = process.platform, cliDir, dryRun
   if (platform === "win32") {
     try {
       for (const [cmd, ...args] of plan.restoreCommands) {
-        execFileSync(cmd, args, { stdio: "ignore" });
+        execFileSync(cmd, args, { stdio: "ignore", timeout: 15_000 });
       }
     } catch (error) {
       return {

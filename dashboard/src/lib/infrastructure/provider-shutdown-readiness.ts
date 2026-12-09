@@ -58,5 +58,7 @@ export function parseProviderShutdownReadiness(output: string): ProviderShutdown
   if (output.length > 1_024) throw new Error("Invalid shutdown readiness receipt");
   const lines = output.trim().split("\n");
   if (lines.length !== 1 || !lines[0].startsWith(PREFIX)) throw new Error("Invalid shutdown readiness receipt");
-  return Receipt.parse(JSON.parse(lines[0].slice(PREFIX.length)));
+  let parsed: unknown;
+  try { parsed = JSON.parse(lines[0].slice(PREFIX.length)); } catch { throw new Error("Invalid shutdown readiness receipt"); }
+  return Receipt.parse(parsed);
 }

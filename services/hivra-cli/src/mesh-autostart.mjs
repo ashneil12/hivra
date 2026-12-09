@@ -144,6 +144,7 @@ export function enableMeshAutostart({
   let serviceLoaded = false;
 
   if (!dryRun) {
+    const existed = fs.existsSync(cfg.filePath);
     fs.mkdirSync(path.dirname(cfg.filePath), { recursive: true });
     fs.mkdirSync(cfg.logDir, { recursive: true });
     fs.writeFileSync(cfg.filePath, cfg.content, { encoding: "utf8", mode: 0o644 });
@@ -151,6 +152,13 @@ export function enableMeshAutostart({
     if (!skipSystemCtl) {
       try {
         if (platform === "darwin") {
+          if (existed) {
+            try {
+              execImpl("launchctl", ["unload", cfg.filePath], { stdio: "ignore", timeout: 4000 });
+            } catch {
+              // Best-effort unload before reload.
+            }
+          }
           execImpl("launchctl", ["load", "-w", cfg.filePath], { stdio: "ignore", timeout: 4000 });
           serviceLoaded = true;
         } else if (platform === "linux") {

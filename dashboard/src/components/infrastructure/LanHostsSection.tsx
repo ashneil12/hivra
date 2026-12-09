@@ -250,7 +250,7 @@ export function LanHostsSection() {
     }
   }, []);
 
-  const activeHostIdRef = useRef(activeHostId); activeHostIdRef.current = activeHostId;
+  const activeHostIdRef = useRef(activeHostId); activeHostIdRef.current = activeHostId; const mutBusyRef = useRef<Set<string>>(new Set());
   const cmdAbortRef = useRef<AbortController | null>(null);
   const pendingTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
   const scheduleTimer = useCallback((fn: () => void, ms: number) => {
@@ -261,7 +261,7 @@ export function LanHostsSection() {
   const loadCommands = useCallback(async (hostId: string) => {
     cmdAbortRef.current?.abort(); const controller = new AbortController(); cmdAbortRef.current = controller;
     try {
-      const response = await fetch(`/api/infrastructure/lan-hosts/${hostId}/commands?limit=20`, { cache: "no-store", signal: controller.signal });
+      const response = await fetch(`/api/infrastructure/lan-hosts/${encodeURIComponent(hostId)}/commands?limit=20`, { cache: "no-store", signal: controller.signal });
       if (!response.ok || controller.signal.aborted || activeHostIdRef.current !== hostId) return;
       const body = await response.json().catch(() => null);
       if (controller.signal.aborted || activeHostIdRef.current !== hostId) return;
@@ -304,26 +304,19 @@ export function LanHostsSection() {
       setSendingCommand(true);
       setError(null);
       try {
-        const response = await fetch(`/api/infrastructure/lan-hosts/${hostId}/commands`, {
+        const response = await fetch(`/api/infrastructure/lan-hosts/${encodeURIComponent(hostId)}/commands`, {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            kind: payload.kind,
-            command: payload.command ?? "",
-            timeoutSeconds: payload.timeoutSeconds ?? 60,
-          }),
+          body: JSON.stringify({ kind: payload.kind, command: payload.command ?? "", timeoutSeconds: payload.timeoutSeconds ?? 60 }),
         });
         const body = await response.json().catch(() => ({}));
-        if (!response.ok) {
-          setError(body?.error || "Could not send command to host.");
-          return;
-        }
+        if (!response.ok) { setError(body?.error || "Could not send command to host."); return false; }
         await loadCommands(hostId);
+        return true;
       } catch {
         setError("Could not reach Hivra to queue the command.");
-      } finally {
-        setSendingCommand(false);
-      }
+        return false;
+      } finally { setSendingCommand(false); }
     },
     [loadCommands],
   );
@@ -483,35 +476,26 @@ export function LanHostsSection() {
   }
 
   async function revokeCliKey(keyId: string) {
-    setRevokingKeyId(keyId);
-    setError(null);
+    const lock = `revoke:${keyId}`; if (mutBusyRef.current.has(lock)) return; mutBusyRef.current.add(lock);
+    setRevokingKeyId(keyId); setError(null);
     try {
-      const response = await fetch(`/api/cli/sessions/${keyId}`, { method: "DELETE" });
-      if (!response.ok) {
-        const body = await response.json().catch(() => ({}));
-        setError(body?.error || "Could not revoke coding-agent key.");
-        return;
-      }
-      setCliKeys((prev) => prev.filter((k) => k.id !== keyId));
-      setMessage("Revoked coding-agent key immediately.");
-    } catch {
-      setError("Could not reach Hivra to revoke that key.");
-    } finally {
-      setRevokingKeyId(null);
-    }
+      const response = await fetch(`/api/cli/sessions/${encodeURIComponent(keyId)}`, { method: "DELETE" });
+      if (!response.ok) { const body = await response.json().catch(() => ({})); setError(body?.error || "Could not revoke coding-agent key."); return; }
+      setCliKeys((prev) => prev.filter((k) => k.id !== keyId)); setMessage("Revoked coding-agent key immediately.");
+    } catch { setError("Could not reach Hivra to revoke that key."); }
+    finally { mutBusyRef.current.delete(lock); setRevokingKeyId(null); }
   }
 
   async function submitBackgroundJob(event: React.FormEvent) {
     event.preventDefault();
-    if (!activeHostId || !jobInput.trim()) return;
-    const cmd = jobInput.trim();
-    setJobInput("");
-    await queueCommand(activeHostId, {
-      kind: "job_start",
-      command: JSON.stringify({ command: cmd }),
-      timeoutSeconds: 30,
-    });
-    const targetHostId = activeHostId; scheduleTimer(() => { if (activeHostIdRef.current === targetHostId) void queueCommand(targetHostId, { kind: "job_status", command: "{}", timeoutSeconds: 15 }); }, 600);
+    if (!activeHostId || !jobInput.trim() || mutBusyRef.current.has("job")) return;
+    mutBusyRef.current.add("job"); const cmd = jobInput.trim();
+    try {
+      const ok = await queueCommand(activeHostId, { kind: "job_start", command: JSON.stringify({ command: cmd }), timeoutSeconds: 30 });
+      if (!ok) return;
+      setJobInput("");
+      const targetHostId = activeHostId; scheduleTimer(() => { if (activeHostIdRef.current === targetHostId) void queueCommand(targetHostId, { kind: "job_status", command: "{}", timeoutSeconds: 15 }); }, 600);
+    } finally { mutBusyRef.current.delete("job"); }
   }
 
   async function generateJoinCommand() {
@@ -540,7 +524,7 @@ export function LanHostsSection() {
   }
 
   async function scanNetwork() {
-    setScanning(true);
+    if (mutBusyRef.current.has("scan")) return; mutBusyRef.current.add("scan"); setScanning(true);
     setError(null);
     setMessage(null);
     try {
@@ -562,18 +546,15 @@ export function LanHostsSection() {
       }
     } catch {
       setError("Network scan failed.");
-    } finally {
-      setScanning(false);
-    }
+    } finally { mutBusyRef.current.delete("scan"); setScanning(false); }
   }
 
   async function submitPair(event: React.FormEvent) {
     event.preventDefault();
     const address = pairTarget ? pairTarget.address : manualAddress.trim();
     const port = pairTarget ? pairTarget.daemonPort : 41235;
-    if (!address || !pairingCode.trim()) return;
-
-    setPairing(true);
+    if (!address || !pairingCode.trim() || mutBusyRef.current.has("pair")) return;
+    mutBusyRef.current.add("pair"); setPairing(true);
     setError(null);
     setMessage(null);
     try {
@@ -599,9 +580,7 @@ export function LanHostsSection() {
       await loadHosts();
     } catch {
       setError("Could not reach the computer to complete pairing.");
-    } finally {
-      setPairing(false);
-    }
+    } finally { mutBusyRef.current.delete("pair"); setPairing(false); }
   }
 
   async function removeHost(id: string) {
@@ -609,51 +588,31 @@ export function LanHostsSection() {
       setConfirmRemoveHostId(id);
       return;
     }
-    setConfirmRemoveHostId(null);
-    setRemovingHostId(id);
-    setError(null);
+    const lock = `remove:${id}`; if (mutBusyRef.current.has(lock)) return; mutBusyRef.current.add(lock);
+    setConfirmRemoveHostId(null); setRemovingHostId(id); setError(null);
     try {
-      const response = await fetch(`/api/infrastructure/lan-hosts/${id}`, {
-        method: "DELETE",
-      });
-      if (!response.ok) {
-        setError("Could not disconnect computer.");
-        return;
-      }
-      if (activeHostId === id) {
-        setActiveHostId(null);
-        setLiveScreenAuto(false);
-      }
+      const response = await fetch(`/api/infrastructure/lan-hosts/${encodeURIComponent(id)}`, { method: "DELETE" });
+      if (!response.ok) { setError("Could not disconnect computer."); return; }
+      if (activeHostId === id) { setActiveHostId(null); setLiveScreenAuto(false); }
       setHosts((prev) => prev.filter((item) => item.id !== id));
-    } catch {
-      setError("Could not disconnect computer.");
-    } finally {
-      setRemovingHostId(null);
-    }
+    } catch { setError("Could not disconnect computer."); }
+    finally { mutBusyRef.current.delete(lock); setRemovingHostId(null); }
   }
 
   async function saveHostSettings(hostId: string, patch: Partial<LanHostSettings>) {
-    setSavingSettings(true);
-    setError(null);
+    const lock = `settings:${hostId}`; if (mutBusyRef.current.has(lock)) return; mutBusyRef.current.add(lock);
+    setSavingSettings(true); setError(null);
     try {
-      const response = await fetch(`/api/infrastructure/lan-hosts/${hostId}`, {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(patch),
+      const response = await fetch(`/api/infrastructure/lan-hosts/${encodeURIComponent(hostId)}`, {
+        method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(patch),
       });
       const body = await response.json().catch(() => ({}));
       const data = body?.data ?? body;
-      if (!response.ok || !data?.host) {
-        setError(body?.error || "Could not update host settings.");
-        return;
-      }
+      if (!response.ok || !data?.host) { setError(body?.error || "Could not update host settings."); return; }
       setHosts((prev) => prev.map((item) => (item.id === hostId ? data.host : item)));
       setMessage("Host settings saved and synced.");
-    } catch {
-      setError("Could not save host settings.");
-    } finally {
-      setSavingSettings(false);
-    }
+    } catch { setError("Could not save host settings."); }
+    finally { mutBusyRef.current.delete(lock); setSavingSettings(false); }
   }
 
   async function submitShellCommand(event: React.FormEvent) {

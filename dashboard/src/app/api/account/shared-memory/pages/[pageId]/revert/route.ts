@@ -13,7 +13,7 @@ import { supabaseAdmin } from "@/lib/supabase";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export async function POST(
+async function handlePOST(
   req: NextRequest,
   context: { params: Promise<{ pageId: string }> }
 ) {
@@ -68,4 +68,10 @@ export async function POST(
     }
     return handleApiError(err);
   }
+}
+
+export async function POST(request: NextRequest, context: { params: Promise<{ pageId: string }> }) {
+  const res = await handlePOST(request, context);
+  res.headers.set("Cache-Control", "no-store");
+  return res;
 }

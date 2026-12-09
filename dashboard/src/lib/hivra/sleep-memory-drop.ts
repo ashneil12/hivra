@@ -83,7 +83,18 @@ export async function runSleepMemoryDrops(
 
   for (const agentId of candidates.slice(0, MEMORY_DROP_MAX_PER_RUN)) {
     if (input.now() >= (input.startBy ?? input.deadline) || input.deadline - input.now() < MEMORY_DROP_SCRIPT_TIMEOUT_MS) break;
-    cooldowns.set(agentId, input.now() + MEMORY_DROP_COOLDOWN_MS);
+    const nowMs = input.now();
+    if (cooldowns.size >= 512) {
+      for (const [k, until] of cooldowns) {
+        if (until <= nowMs) cooldowns.delete(k);
+      }
+      while (cooldowns.size >= 512) {
+        const oldest = cooldowns.keys().next().value;
+        if (oldest === undefined) break;
+        cooldowns.delete(oldest);
+      }
+    }
+    cooldowns.set(agentId, nowMs + MEMORY_DROP_COOLDOWN_MS);
     try {
       const row = await readHivraAgentRow(agentId);
       if (!row || row.status !== "running" || row.sleep_state !== "hibernated" || row.operation_id) {

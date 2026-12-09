@@ -330,6 +330,9 @@ export async function enqueueMeshMessage(
   if (error) throwRpcFailure("enqueue mesh message", error);
 
   const mapped = mapMessageRow(data as MeshMessageRow);
+  if (mapped.fromPrincipalId !== input.fromPrincipalId) {
+    throw new AgentNetworkError("Message ID already belongs to another principal", 409, "HN409");
+  }
   const digest = createHash("sha256").update(trimmedBody, "utf8").digest("hex");
   await appendAudit(db, {
     orgId: input.orgId,

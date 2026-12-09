@@ -25,6 +25,7 @@ export function useAgentRunningReadiness(agentId: string | null | undefined): He
   useEffect(() => {
     if (!agentId || ready) return;
     let cancelled = false;
+    let done = false;
     let inFlight = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const deadline = Date.now() + POLL_DEADLINE_MS;
@@ -43,10 +44,12 @@ export function useAgentRunningReadiness(agentId: string | null | undefined): He
         const agent = await getAgent(agentId);
         if (cancelled) return;
         if (agent?.status === "running" && agent.chat_url) {
+          done = true;
           setReadyFor(agentId);
           return;
         }
         if (agent?.status === "error") {
+          done = true;
           setFailedFor(agentId);
           setStopped({ agentId, round });
           return;
@@ -59,7 +62,7 @@ export function useAgentRunningReadiness(agentId: string | null | undefined): He
       next();
     };
     const onVisibilityChange = () => {
-      if (typeof document !== "undefined" && document.visibilityState === "visible" && Date.now() < deadline) {
+      if (!done && !cancelled && typeof document !== "undefined" && document.visibilityState === "visible" && Date.now() < deadline) {
         if (timer) {
           clearTimeout(timer);
           timer = null;
@@ -80,7 +83,10 @@ export function useAgentRunningReadiness(agentId: string | null | undefined): He
     };
   }, [agentId, ready, round]);
 
-  const recheck = useCallback(() => setRound(value => value + 1), []);
+  const recheck = useCallback(() => {
+    setFailedFor(null);
+    setRound(value => value + 1);
+  }, []);
   const failed = !ready && Boolean(agentId) && failedFor === agentId && gaveUp;
   return { ready, checking: Boolean(agentId) && !ready && !gaveUp, recheck, failed };
 }

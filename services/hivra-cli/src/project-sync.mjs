@@ -15,7 +15,11 @@ export function validateProjectSlug(slug) {
 
 export function mutagenSessionName(slug, peerIndex = 0) {
   const safeSlug = validateProjectSlug(slug);
-  return peerIndex === 0 ? `hivra-${safeSlug}` : `hivra-${safeSlug}-${peerIndex}`;
+  const idx = typeof peerIndex === "string" && peerIndex.trim() !== "" ? Number(peerIndex) : peerIndex;
+  if (!Number.isInteger(idx) || idx < 0 || idx > 9999) {
+    throw new Error(`Invalid peerIndex "${String(peerIndex)}": expected an integer between 0 and 9999.`);
+  }
+  return idx === 0 ? `hivra-${safeSlug}` : `hivra-${safeSlug}-${idx}`;
 }
 
 export function validatePeerTarget(peerTarget) {
@@ -26,9 +30,9 @@ export function validatePeerTarget(peerTarget) {
   if (clean.startsWith("-") || /[\0\r\n\s]/.test(clean)) {
     throw new Error("Peer sync target contains forbidden characters or leading dash.");
   }
-  const isRemoteScheme = /^(?:ssh|docker):\/\/[A-Za-z0-9._@:-]+\/.+/.test(clean);
-  const isUserHostPath = /^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+:.+/.test(clean);
-  const isHostPath = /^[A-Za-z0-9][A-Za-z0-9._-]+:.+/.test(clean);
+  const isRemoteScheme = /^(?:ssh|docker):\/\/(?:[A-Za-z0-9._-]+@)?[A-Za-z0-9][A-Za-z0-9._:-]*\/.+/.test(clean);
+  const isUserHostPath = /^[A-Za-z0-9._-]+@[A-Za-z0-9][A-Za-z0-9._-]*:.+/.test(clean);
+  const isHostPath = !clean.includes("://") && /^[A-Za-z0-9][A-Za-z0-9._-]+:.+/.test(clean);
   if (!isRemoteScheme && !isUserHostPath && !isHostPath) {
     throw new Error("Peer sync target must use a remote transport (user@host:/path, ssh://..., or docker://...) — bare local paths are not allowed.");
   }

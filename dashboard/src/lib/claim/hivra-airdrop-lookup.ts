@@ -204,7 +204,7 @@ export function lookupHivraAirdrop(airdrop: ParsedHivraAirdrop, input: string): 
 export function formatHivraAmount(wei: string): string {
   const value = BigInt(wei);
   const whole = (value / WEI_PER_TOKEN).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-  const fraction = (value % WEI_PER_TOKEN).toString().padStart(DECIMALS, "0").replace(/0+$/, "");
+  const fracRaw = (value % WEI_PER_TOKEN).toString().padStart(DECIMALS, "0"); let fEnd = fracRaw.length; while (fEnd > 0 && fracRaw.charCodeAt(fEnd - 1) === 48) fEnd -= 1; const fraction = fracRaw.slice(0, fEnd);
   return fraction ? `${whole}.${fraction}` : whole;
 }
 

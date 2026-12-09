@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowUpRight, Send } from "lucide-react";
 
@@ -57,6 +57,7 @@ export default function WebhookDebuggerTool() {
   const [echoResponse, setEchoResponse] = useState<string | null>(null);
   const [echoStatus, setEchoStatus] = useState<string>("Ready");
   const [sending, setSending] = useState(false);
+  const sendingRef = useRef(false);
 
   // Offline HMAC verifier (secret never leaves browser).
   const [hmacSecret, setHmacSecret] = useState("");
@@ -110,11 +111,13 @@ export default function WebhookDebuggerTool() {
       : absoluteLinkFor(shareSearch);
 
   async function sendLiveEcho() {
+    if (sendingRef.current) return;
+    sendingRef.current = true;
     setSending(true);
     setEchoStatus("Sending...");
     try {
       const [hdrName, hdrVal] = WEBHOOK_PRESET_SPECS[input.preset].eventHeader.split(/:\s*/);
-      const res = await fetch(`/api/public/echo?preset=${input.preset}`, {
+      const res = await fetch(`/api/public/echo?preset=${encodeURIComponent(input.preset)}`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -122,13 +125,14 @@ export default function WebhookDebuggerTool() {
         },
         body: payloadText,
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({ ok: false, status: res.status, error: "Non-JSON response from /api/public/echo." }));
       setEchoStatus(`HTTP ${res.status}`);
       setEchoResponse(JSON.stringify(data, null, 2));
     } catch {
       setEchoStatus("Request failed");
       setEchoResponse(JSON.stringify({ ok: false, error: "Could not reach /api/public/echo." }, null, 2));
     } finally {
+      sendingRef.current = false;
       setSending(false);
     }
   }

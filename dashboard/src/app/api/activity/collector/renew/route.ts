@@ -4,6 +4,7 @@ import { apiError } from "@/lib/api-response";
 import { inspectActivityCollectorToken, mintActivityCollectorToken } from "@/lib/activity-observability/auth";
 import { ACTIVITY_COLLECTOR_TTL_SECONDS, recordCollectorRenewed, supportsNativeTracing } from "@/lib/activity-observability/collectors";
 import { log } from "@/lib/logger";
+import { enforceRateLimit } from "@/lib/rate-limit";
 import { supabaseAdmin } from "@/lib/supabase";
 
 export const runtime = "nodejs";
@@ -61,6 +62,12 @@ export async function POST(request:NextRequest){
   if(error) return refuse("Failed to validate collector resource",500,"resource_lookup_failed");
   if(!agent||agent.status==="deleted"||agent.desired_state==="deleted") return refuse("Collector resource not found",404,"resource_not_owned");
   if(!supportsNativeTracing(agent)) return refuse("Agent run reporting is not available for this computer",403,"unsupported_agent");
+  const renewRl=enforceRateLimit(`activity_collector_renew:${resourceId}`,{limit:2,windowMs:MIN_RENEW_AGE_SECONDS*1000});
+  if(!renewRl.success){
+    const response=refuse("Collector credential was renewed too recently",429,"renew_rate_limited");
+    response.headers.set("Retry-After",String(Math.max(1,Math.ceil(renewRl.retryAfterMs/1000))));
+    return response;
+  }
   const exp=now+ACTIVITY_COLLECTOR_TTL_SECONDS;
   let token:string;
   try { token=mintActivityCollectorToken({userId:claims.userId,resourceIds:[agent.id],iat:now,exp}); }

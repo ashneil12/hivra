@@ -53,4 +53,14 @@ describe("MemoryUsageBanner", () => {
     render(<MemoryUsageBanner instanceId="inst-4" />);
     expect(await screen.findByText("Approaching your plan's RAM")).toBeInTheDocument();
   });
+
+  it("clears stale warning and ignores unknown severity levels when switching instances", async () => {
+    mockPressure("critical", 102);
+    const { rerender, container } = render(<MemoryUsageBanner instanceId="inst-a" />);
+    expect(await screen.findByText("Out of RAM on the free plan")).toBeInTheDocument();
+
+    mockPressure("unknown-level" as "ok", 50);
+    rerender(<MemoryUsageBanner instanceId="inst-b" />);
+    await waitFor(() => expect(container).toBeEmptyDOMElement());
+  });
 });

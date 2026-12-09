@@ -103,7 +103,11 @@ export function ComposioAppPicker({
   // (which already tracks the surfaced apps) at read time — kept separate so we
   // never write state synchronously from an effect.
   const [batchConnected, setBatchConnected] = useState<Set<string>>(() => new Set());
+  const [reloadToken, setReloadToken] = useState(0);
   const startedRef = useRef(false);
+  const loadedRef = useRef(false);
+  const connectedCheckAbortRef = useRef<AbortController | null>(null);
+  const connectedCheckSeqRef = useRef(0);
   const triggerRef = useRef<HTMLElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -115,20 +119,35 @@ export function ComposioAppPicker({
     [connectedApps, batchConnected],
   );
 
-  // Load the catalog once, the first time the modal opens. setState only ever
-  // runs inside the async .then/.catch, never synchronously in the effect body.
+  // Load the catalog once, the first time the modal opens (and allow retry on failure).
   useEffect(() => {
     if (!open || startedRef.current) return;
     startedRef.current = true;
-    fetch('/api/account/composio/catalog', { cache: 'no-store' })
-      .then((r) => r.json())
-      .then((j) => {
+    const controller = new AbortController();
+    fetch('/api/account/composio/catalog', { cache: 'no-store', signal: controller.signal })
+      .then(async (r) => ({ ok: r.ok, j: await r.json().catch(() => null) }))
+      .then(({ ok, j }) => {
+        if (controller.signal.aborted) return;
         const data = j?.data as Catalog | undefined;
-        if (data && Array.isArray(data.apps)) setCatalog(data);
-        else setError('Could not load the app catalog.');
+        if (ok && data && Array.isArray(data.apps)) {
+          loadedRef.current = true;
+          setError(null);
+          setCatalog(data);
+        } else {
+          startedRef.current = false;
+          setError('Could not load the app catalog.');
+        }
       })
-      .catch(() => setError('Could not load the app catalog.'));
-  }, [open]);
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        startedRef.current = false;
+        setError('Could not load the app catalog.');
+      });
+    return () => {
+      controller.abort();
+      if (!loadedRef.current) startedRef.current = false;
+    };
+  }, [open, reloadToken]);
 
   // Remember what opened the picker and hand focus back to it on close.
   useEffect(() => {
@@ -205,20 +224,32 @@ export function ComposioAppPicker({
   // debounced so typing doesn't spam the endpoint.
   const shownSlugsKey = shown.map((a) => a.slug).join(',');
   const checkConnected = useCallback((slugs: string[]) => {
-    if (!slugs.length) return;
+    const batch = slugs.slice(0, BATCH_CAP);
+    if (!batch.length) return;
+    connectedCheckAbortRef.current?.abort();
+    const controller = new AbortController();
+    connectedCheckAbortRef.current = controller;
+    const seq = ++connectedCheckSeqRef.current;
     fetch('/api/account/composio/connected-apps', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ slugs: slugs.slice(0, BATCH_CAP) }),
+      body: JSON.stringify({ slugs: batch }),
       cache: 'no-store',
+      signal: controller.signal,
     })
-      .then((r) => r.json())
-      .then((j) => {
+      .then(async (r) => ({ ok: r.ok, j: await r.json().catch(() => null) }))
+      .then(({ ok, j }) => {
+        if (!ok || seq !== connectedCheckSeqRef.current || controller.signal.aborted) return;
         const active = j?.data?.apps;
-        if (!Array.isArray(active) || !active.length) return;
+        if (!Array.isArray(active)) return;
+        const activeSet = new Set(active.filter((s): s is string => typeof s === 'string').map((s) => s.toLowerCase()));
         setBatchConnected((prev) => {
           const next = new Set(prev);
-          for (const s of active) if (typeof s === 'string') next.add(s.toLowerCase());
+          for (const s of batch) {
+            const lower = s.toLowerCase();
+            if (activeSet.has(lower)) next.add(lower);
+            else next.delete(lower);
+          }
           return next;
         });
       })
@@ -229,7 +260,10 @@ export function ComposioAppPicker({
     if (!open || !shownSlugsKey) return;
     const slugs = shownSlugsKey.split(',');
     const t = setTimeout(() => checkConnected(slugs), 350);
-    return () => clearTimeout(t);
+    return () => {
+      clearTimeout(t);
+      connectedCheckAbortRef.current?.abort();
+    };
   }, [open, shownSlugsKey, checkConnected]);
 
   // Re-check the visible page when the user returns from the OAuth popup.
@@ -354,7 +388,16 @@ export function ComposioAppPicker({
               <ThinkingOrb state="searching" size={20} /> Loading the app catalog…
             </div>
           ) : error ? (
-            <div style={{ fontSize: 13, color: 'var(--hg-bad)', padding: '24px 0' }}>{error}</div>
+            <div style={{ fontSize: 13, color: 'var(--hg-bad)', padding: '24px 0', display: 'flex', alignItems: 'center', gap: 10 }}>
+              <span>{error}</span>
+              <button
+                type="button"
+                onClick={() => { startedRef.current = false; setError(null); setReloadToken((n) => n + 1); }}
+                style={{ border: '1px solid var(--etched-border)', background: 'transparent', color: 'var(--ink-black)', padding: '5px 10px', fontSize: 12, cursor: 'pointer' }}
+              >
+                Retry
+              </button>
+            </div>
           ) : shown.length === 0 ? (
             <div style={{ fontSize: 13, color: 'var(--text-muted)', padding: '24px 0' }}>
               No apps match “{query}”.

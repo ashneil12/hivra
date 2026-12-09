@@ -1,7 +1,7 @@
 import {
   getIntegrationState,
   getIntegrationStatesFromEnvContent,
-  resolveIntegrationRuntimeProfile,
+  resolveIntegrationRuntimeProfile, validateCustomVariable,
   validateIntegrationCredentials,
 } from '../config';
 
@@ -97,6 +97,15 @@ X_ACCESS_TOKEN=access
   describe('resolveIntegrationRuntimeProfile', () => {
     it('keeps Telegram scoped to the active profile', () => {
       expect(resolveIntegrationRuntimeProfile('Telegram', 'marcus')).toBe('marcus');
+    });
+  });
+
+  describe('validateCustomVariable', () => {
+    it('blocks Compose, linker, Python, shell-hook, and execution-path injection keys', () => {
+      for (const dangerous of ['COMPOSE_FILE', 'COMPOSE_PROJECT_NAME', 'LD_PRELOAD', 'LD_LIBRARY_PATH', 'PYTHONPATH', 'PYTHONSTARTUP', 'BASH_ENV', 'NODE_OPTIONS', 'PATH', 'HOME', 'SUDO_ASKPASS', 'API_SERVER_URL']) {
+        expect(validateCustomVariable(dangerous).valid).toBe(false);
+      }
+      expect(validateCustomVariable('MY_APP_WEBHOOK_TOKEN').valid).toBe(true);
     });
   });
 });

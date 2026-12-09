@@ -33,6 +33,12 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const HOST_SLUG_RE = /^[A-Za-z0-9._-]{1,64}$/;
 
 export async function POST(req: NextRequest) {
+  const res = await handleReencryptPost(req);
+  res.headers.set("Cache-Control", "no-store");
+  return res;
+}
+
+async function handleReencryptPost(req: NextRequest) {
   const functionStart = Date.now();
   const cronSecret = process.env.CRON_SECRET;
   if (!cronSecret) return apiError("CRON_SECRET not configured", 500);
@@ -54,10 +60,23 @@ export async function POST(req: NextRequest) {
     return apiError("HERMES_BACKUP_REENCRYPT_HOST (or COLD_STORAGE_AUDIT_HOST) is not configured", 500);
   }
 
+  const contentLength = Number(req.headers.get("content-length") ?? "0");
+  if (Number.isFinite(contentLength) && contentLength > 8_192) {
+    return apiError("Request body too large", 413);
+  }
   let body: { limit?: unknown; cursor?: unknown } = {};
   try {
     const text = await req.text();
-    if (text.trim()) body = JSON.parse(text) as typeof body;
+    if (Buffer.byteLength(text, "utf8") > 8_192) {
+      return apiError("Request body too large", 413);
+    }
+    if (text.trim()) {
+      const parsed = JSON.parse(text);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return apiError("Request body must be a JSON object", 400);
+      }
+      body = parsed as typeof body;
+    }
   } catch {
     return apiError("Invalid JSON body", 400);
   }

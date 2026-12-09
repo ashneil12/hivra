@@ -432,8 +432,11 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
     [],
   );
 
+  const spinningSandboxRef = useRef(false);
   const handleSpinSandbox = useCallback(async (): Promise<EnsureSandboxResponse | null> => {
-    if (!agent || spinningSandbox) return null;
+    if (!agent || spinningSandbox || spinningSandboxRef.current) return null;
+    const startAgentId = activeContextRef.current.agentId;
+    spinningSandboxRef.current = true;
     setSpinningSandbox(true);
     setSandboxStatus({ tone: "info", text: "Checking and preparing your Linux cloud sandbox..." });
     try {
@@ -446,7 +449,7 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
       const data = (await res.json().catch(() => ({}))) as EnsureSandboxResponse;
       if (!res.ok || !data.ok) {
         const msg = data.error || "Could not start a cloud sandbox right now.";
-        setSandboxStatus({ tone: "error", text: msg });
+        if (activeContextRef.current.agentId === startAgentId) setSandboxStatus({ tone: "error", text: msg });
         return { ...data, ok: false, error: msg };
       }
       const msg =
@@ -454,14 +457,15 @@ export function LiteAgentApp({ explicitInference = false }: { explicitInference?
         (data.created
           ? `Cloud sandbox "${data.target?.name || "Sandbox"}" is running and ready.`
           : `Your cloud sandbox "${data.target?.name || "Sandbox"}" is already online.`);
-      setSandboxStatus({ tone: "ok", text: msg });
+      if (activeContextRef.current.agentId === startAgentId) setSandboxStatus({ tone: "ok", text: msg });
       await refreshAgent().catch(() => {});
       return data;
     } catch (e) {
       const msg = (e as Error).message || "Could not reach Hivra to start a sandbox.";
-      setSandboxStatus({ tone: "error", text: msg });
+      if (activeContextRef.current.agentId === startAgentId) setSandboxStatus({ tone: "error", text: msg });
       return { ok: false, error: msg };
     } finally {
+      spinningSandboxRef.current = false;
       setSpinningSandbox(false);
     }
   }, [agent, spinningSandbox, refreshAgent]);

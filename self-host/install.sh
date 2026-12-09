@@ -182,7 +182,7 @@ if command -v docker >/dev/null 2>&1; then
 fi
 
 SECRET_RUNTIME=""
-if command -v node >/dev/null 2>&1 && [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/scripts/generate-secrets.mjs" ]; then
+if command -v node >/dev/null 2>&1; then
   SECRET_RUNTIME="node"
 elif command -v python3 >/dev/null 2>&1; then
   SECRET_RUNTIME="python3"
@@ -190,11 +190,20 @@ fi
 
 port_owner() {
   if command -v ss >/dev/null 2>&1; then
-    ss -ltnH "sport = :$1" 2>/dev/null | grep -q . || return 1
-    ss -ltnpH "sport = :$1" 2>/dev/null | sed -n 's/.*users:(("\([^"]*\)".*/\1/p' | head -n 1
+    local listeners owner
+    listeners="$(ss -ltnH "sport = :$1" 2>/dev/null || true)"
+    [ -n "$listeners" ] || return 1
+    owner="$(ss -ltnpH "sport = :$1" 2>/dev/null | sed -n 's/.*users:(("\([^"]*\)".*/\1/p' | head -n 1 || true)"
+    printf '%s' "${owner:-unknown}"
   elif command -v lsof >/dev/null 2>&1; then
-    lsof -nP -iTCP:"$1" -sTCP:LISTEN 2>/dev/null | grep -q LISTEN || return 1
-    lsof -nP -iTCP:"$1" -sTCP:LISTEN 2>/dev/null | awk 'NR==2 {print $1}'
+    local lsof_out owner
+    lsof_out="$(lsof -nP -iTCP:"$1" -sTCP:LISTEN 2>/dev/null || true)"
+    case "$lsof_out" in
+      *LISTEN*) ;;
+      *) return 1 ;;
+    esac
+    owner="$(printf '%s\n' "$lsof_out" | awk 'NR==2 {print $1}')"
+    printf '%s' "${owner:-unknown}"
   else
     return 1
   fi
@@ -285,6 +294,7 @@ if [ "$HIVRA_FROM_SOURCE" -eq 1 ]; then
   WORK_DIR="$SCRIPT_DIR"
 else
   mkdir -p "$WORK_DIR"
+  WORK_DIR="$(cd "$WORK_DIR" && pwd)"
   chmod 700 "$WORK_DIR"
   if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/docker-compose.yml" ] && [ -f "$SCRIPT_DIR/Caddyfile" ]; then
     if [ "$(cd "$SCRIPT_DIR" && pwd)" != "$(cd "$WORK_DIR" && pwd)" ]; then
@@ -300,15 +310,15 @@ else
   else
     command -v curl >/dev/null 2>&1 || die "curl is required to download self-host compose files."
     say "Downloading Hivra self-host compose configuration into $WORK_DIR..."
-    curl -fsSL "$HIVRA_RAW_BASE/docker-compose.yml" -o "$WORK_DIR/docker-compose.yml"
-    curl -fsSL "$HIVRA_RAW_BASE/Caddyfile" -o "$WORK_DIR/Caddyfile"
-    curl -fsSL "$HIVRA_RAW_BASE/docker-compose.https.yml" -o "$WORK_DIR/docker-compose.https.yml"
+    curl -fsSL --connect-timeout 15 --max-time 60 "$HIVRA_RAW_BASE/docker-compose.yml" -o "$WORK_DIR/docker-compose.yml"
+    curl -fsSL --connect-timeout 15 --max-time 60 "$HIVRA_RAW_BASE/Caddyfile" -o "$WORK_DIR/Caddyfile"
+    curl -fsSL --connect-timeout 15 --max-time 60 "$HIVRA_RAW_BASE/docker-compose.https.yml" -o "$WORK_DIR/docker-compose.https.yml"
     if [ -n "$HIVRA_TUNNEL_TOKEN" ]; then
-      curl -fsSL "$HIVRA_RAW_BASE/docker-compose.tunnel.yml" -o "$WORK_DIR/docker-compose.tunnel.yml"
+      curl -fsSL --connect-timeout 15 --max-time 60 "$HIVRA_RAW_BASE/docker-compose.tunnel.yml" -o "$WORK_DIR/docker-compose.tunnel.yml"
     else
-      curl -fsSL "$HIVRA_RAW_BASE/docker-compose.tunnel.yml" -o "$WORK_DIR/docker-compose.tunnel.yml" || true
+      curl -fsSL --connect-timeout 15 --max-time 60 "$HIVRA_RAW_BASE/docker-compose.tunnel.yml" -o "$WORK_DIR/docker-compose.tunnel.yml" || true
     fi
-    curl -fsSL "$HIVRA_RAW_BASE/hivra-panel" -o "$WORK_DIR/hivra-panel" && chmod 755 "$WORK_DIR/hivra-panel" || true
+    curl -fsSL --connect-timeout 15 --max-time 60 "$HIVRA_RAW_BASE/hivra-panel" -o "$WORK_DIR/hivra-panel" && chmod 755 "$WORK_DIR/hivra-panel" || true
   fi
   if [ -f "$WORK_DIR/hivra-panel" ]; then
     if [ -w /usr/local/bin ]; then
@@ -358,7 +368,7 @@ label_re = re.compile(r"^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$")
 
 def unescape_dq(val: str) -> str:
     return re.sub(
-        r"\\([\\\"nrt])",
+        r"\\([\\\"$nrt])",
         lambda m: {"n": "\n", "r": "\r", "t": "\t"}.get(m.group(1), m.group(1)),
         val,
     )
@@ -369,6 +379,7 @@ def format_env_val(val: str) -> str:
         escaped = (
             s.replace("\\", "\\\\")
             .replace('"', '\\"')
+            .replace("$", "\\$")
             .replace("\n", "\\n")
             .replace("\r", "\\r")
             .replace("\t", "\\t")
@@ -419,7 +430,7 @@ if existing.get("SUPABASE_SERVICE_ROLE_KEY", "").strip() and "POSTGREST_JWT_SECR
 else:
     service_key = make_service_jwt(pgrst_secret)
 
-local_jwt = keep_or_gen("HIVRA_LOCAL_JWT_SECRET", 32)
+local_jwt = keep_or_gen("HIVRA_LOCAL_JWT_SECRET", 32, min_len=32)
 if local_jwt == pgrst_secret:
     local_jwt = secrets.token_hex(32)
 
@@ -462,15 +473,23 @@ if effective_tunnel:
     merged["CLOUDFLARE_TUNNEL_TOKEN"] = effective_tunnel
 
 os.makedirs(os.path.dirname(os.path.abspath(env_path)), mode=0o700, exist_ok=True)
-tmp_path = f"{env_path}.tmp.{os.getpid()}"
-with open(tmp_path, "w", encoding="utf-8") as fh:
-    fh.write("# Hivra self-host environment (generated automatically; mode 0600).\n")
-    fh.write("# Re-running install.sh preserves existing secret values.\n\n")
-    for k, v in merged.items():
-        fh.write(f"{k}={format_env_val(v)}\n")
-os.chmod(tmp_path, 0o600)
-os.replace(tmp_path, env_path)
-os.chmod(env_path, 0o600)
+tmp_path = f"{env_path}.tmp.{os.getpid()}.{secrets.token_hex(4)}"
+fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+try:
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write("# Hivra self-host environment (generated automatically; mode 0600).\n")
+        fh.write("# Re-running install.sh preserves existing secret values.\n\n")
+        for k, v in merged.items():
+            fh.write(f"{k}={format_env_val(v)}\n")
+    os.chmod(tmp_path, 0o600)
+    os.replace(tmp_path, env_path)
+    os.chmod(env_path, 0o600)
+except Exception:
+    try:
+        os.unlink(tmp_path)
+    except OSError:
+        pass
+    raise
 PYEOF
 }
 
@@ -486,7 +505,17 @@ elif [ "$HIVRA_DOMAIN_EXPLICIT" -eq 1 ] || [ "$HIVRA_TUNNEL_EXPLICIT" -eq 1 ]; t
   fi
 fi
 
-if [ "$SECRET_RUNTIME" = "node" ]; then
+GEN_SECRETS_SCRIPT=""
+if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/scripts/generate-secrets.mjs" ]; then
+  GEN_SECRETS_SCRIPT="$SCRIPT_DIR/scripts/generate-secrets.mjs"
+elif [ "$SECRET_RUNTIME" = "node" ] && command -v curl >/dev/null 2>&1; then
+  mkdir -p "$WORK_DIR/scripts"
+  if curl -fsSL --connect-timeout 15 --max-time 60 "$HIVRA_RAW_BASE/scripts/generate-secrets.mjs" -o "$WORK_DIR/scripts/generate-secrets.mjs"; then
+    GEN_SECRETS_SCRIPT="$WORK_DIR/scripts/generate-secrets.mjs"
+  fi
+fi
+
+if [ "$SECRET_RUNTIME" = "node" ] && [ -n "$GEN_SECRETS_SCRIPT" ]; then
   NODE_ARGS=(--out "$ENV_FILE")
   if [ -n "$SETUP_CODE_REQ" ]; then
     NODE_ARGS+=(--setup-code-required "$SETUP_CODE_REQ")
@@ -503,9 +532,11 @@ if [ "$SECRET_RUNTIME" = "node" ]; then
   if [ -n "$HIVRA_TUNNEL_TOKEN" ]; then
     NODE_ARGS+=(--tunnel-token "$HIVRA_TUNNEL_TOKEN")
   fi
-  node "$SCRIPT_DIR/scripts/generate-secrets.mjs" "${NODE_ARGS[@]}" >/dev/null
-else
+  node "$GEN_SECRETS_SCRIPT" "${NODE_ARGS[@]}" >/dev/null
+elif command -v python3 >/dev/null 2>&1; then
   generate_env_python
+else
+  die "Could not load generate-secrets.mjs for node and python3 is unavailable."
 fi
 
 read_env_value() {
@@ -525,6 +556,10 @@ EFFECTIVE_DOMAIN="$HIVRA_DOMAIN"
 if [ -z "$EFFECTIVE_DOMAIN" ] && [ -f "$ENV_FILE" ]; then
   EFFECTIVE_DOMAIN="$(read_env_value HIVRA_DOMAIN "$ENV_FILE")"
 fi
+EFFECTIVE_TUNNEL_TOKEN="$HIVRA_TUNNEL_TOKEN"
+if [ -z "$EFFECTIVE_TUNNEL_TOKEN" ] && [ -f "$ENV_FILE" ]; then
+  EFFECTIVE_TUNNEL_TOKEN="$(read_env_value CLOUDFLARE_TUNNEL_TOKEN "$ENV_FILE")"
+fi
 EFFECTIVE_PORT="$HIVRA_PORT"
 if [ -f "$ENV_FILE" ]; then
   ENV_PORT="$(read_env_value HIVRA_PORT "$ENV_FILE")"
@@ -542,7 +577,7 @@ COMPOSE_FILES=(-f "$WORK_DIR/docker-compose.yml")
 if [ "$HIVRA_FROM_SOURCE" -eq 1 ]; then
   COMPOSE_FILES+=(-f "$WORK_DIR/docker-compose.build.yml")
 fi
-if [ -n "$HIVRA_TUNNEL_TOKEN" ] && [ -f "$WORK_DIR/docker-compose.tunnel.yml" ]; then
+if [ -n "$EFFECTIVE_TUNNEL_TOKEN" ] && [ -f "$WORK_DIR/docker-compose.tunnel.yml" ]; then
   COMPOSE_FILES+=(-f "$WORK_DIR/docker-compose.tunnel.yml")
 elif [ -n "$EFFECTIVE_DOMAIN" ]; then
   COMPOSE_FILES+=(-f "$WORK_DIR/docker-compose.https.yml")

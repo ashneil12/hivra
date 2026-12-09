@@ -204,14 +204,35 @@ export function unbilledVeniceChatOption(body: Record<string, unknown>): string 
   const fallbacks = unpricedVeniceChatFallbacks(body);
   if (fallbacks) return fallbacks;
   const params = body.venice_parameters;
-  if (params === undefined || params === null) return null;
-  if (typeof params !== "object" || Array.isArray(params)) return "venice_parameters";
-  const record = params as Record<string, unknown>;
-  const off = (value: unknown, ...offValues: unknown[]) =>
-    value === undefined || value === null || offValues.includes(value);
-  if (!off(record.enable_web_search, "off", false)) return "venice_parameters.enable_web_search";
-  if (!off(record.enable_web_scraping, false)) return "venice_parameters.enable_web_scraping";
-  if (!off(record.enable_x_search, false)) return "venice_parameters.enable_x_search";
+  if (params !== undefined && params !== null) {
+    if (typeof params !== "object" || Array.isArray(params)) return "venice_parameters";
+    const record = params as Record<string, unknown>;
+    const off = (value: unknown, ...offValues: unknown[]) =>
+      value === undefined || value === null || offValues.includes(value);
+    if (!off(record.enable_web_search, "off", false)) return "venice_parameters.enable_web_search";
+    if (!off(record.enable_web_scraping, false)) return "venice_parameters.enable_web_scraping";
+    if (!off(record.enable_x_search, false)) return "venice_parameters.enable_x_search";
+    if (!off(record.strip_thinking_response, false)) return "venice_parameters.strip_thinking_response";
+    const billedKeys = new Set(["enable_web_search", "enable_web_scraping", "enable_x_search", "strip_thinking_response"]);
+    const allowedFree = new Set([
+      "character_slug", "disable_thinking", "enable_e2ee", "include_venice_system_prompt",
+      "enable_web_citations", "include_search_results_in_stream", "return_search_results_as_documents",
+    ]);
+    const unknownKey = Object.keys(record).find((k) => !allowedFree.has(k) && !billedKeys.has(k));
+    if (unknownKey) return `venice_parameters.${unknownKey.slice(0, 64)}`;
+  }
+  const clientToolTypes = new Set(["function", "custom"]);
+  if (body.tools !== undefined && body.tools !== null) {
+    if (!Array.isArray(body.tools)) return "tools";
+    for (const tool of body.tools) {
+      const type = tool && typeof tool === "object" && !Array.isArray(tool) ? String((tool as Record<string, unknown>).type ?? "") : "";
+      if (!clientToolTypes.has(type)) return type ? `tools.${type.slice(0, 32)}` : "tools";
+    }
+  }
+  if (body.tool_choice && typeof body.tool_choice === "object" && !Array.isArray(body.tool_choice)) {
+    const type = String((body.tool_choice as Record<string, unknown>).type ?? "");
+    if (!clientToolTypes.has(type)) return type ? `tool_choice.${type.slice(0, 32)}` : "tool_choice";
+  }
   return null;
 }
 

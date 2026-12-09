@@ -153,8 +153,19 @@ describe("/api/infrastructure/fleet/* routes", () => {
     );
     expect(deniedSecretDispatch.status).toBe(403);
 
+    // Dispatch without computers:exec scope (hosts:write only) is refused
+    mockResolveHubUserId.mockResolvedValueOnce({ userId: "u1", authMethod: "cli_token", scopes: ["hosts:write"] });
+    const deniedNoExec = await postDispatch(
+      new NextRequest("https://hivra.cloud/api/infrastructure/fleet/dispatch", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: "Bearer hvu_test" },
+        body: JSON.stringify({ command: "echo hi" }),
+      }),
+    );
+    expect(deniedNoExec.status).toBe(403);
+
     // Services, Previews, Secrets GET + Dispatch POST
-    mockResolveHubUserId.mockResolvedValue({ userId: "u1", authMethod: "cli_token", scopes: ["hosts:read", "hosts:write"] });
+    mockResolveHubUserId.mockResolvedValue({ userId: "u1", authMethod: "cli_token", scopes: ["hosts:read", "hosts:write", "computers:exec"] });
     mockListPreviews.mockResolvedValueOnce([]);
     mockListSecrets.mockResolvedValueOnce([]);
     mockListServices.mockResolvedValueOnce([]);

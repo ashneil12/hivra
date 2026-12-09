@@ -97,8 +97,15 @@ export async function collectLocalCapabilitiesAsync({
         tailnetName: tailnetRaw.tailnetName ?? null,
       }
     : undefined;
+  const {
+    localLlmRuntimes: _staleRuntimes,
+    tailnet: _staleTailnet,
+    nasMounts: _staleNas,
+    powerState: _stalePower,
+    ...cleanBase
+  } = base || {};
   return {
-    ...base,
+    ...cleanBase,
     ...(localLlmRuntimes.length > 0 ? { localLlmRuntimes } : {}),
     ...(tailnet ? { tailnet } : {}),
     ...(nasMounts.length > 0 ? { nasMounts } : {}),

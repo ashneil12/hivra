@@ -124,7 +124,14 @@ export function buildUniversalAgentJoinPack({
   const slugName = trimDashes(cleanLabel.toLowerCase().replace(/[^a-z0-9]+/g, "-")).slice(0, 32) || preset.runtime;
   const peerId = (preset.surface === "local" ? "local" : "cloud") + ":" + preset.runtime + ":" + slugName;
 
-  const hasNonce = Boolean(enrollment?.ok && enrollment?.orgId && enrollment?.principalId && enrollment?.joinNonce);
+  const hasNonce = Boolean(
+    enrollment &&
+      enrollment.ok !== false &&
+      enrollment.code !== "consent_required" &&
+      enrollment.orgId &&
+      enrollment.principalId &&
+      enrollment.joinNonce,
+  );
   const cliInitCommand = hasNonce
     ? [
         "npx -y @hivra/agent-link init",

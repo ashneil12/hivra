@@ -317,3 +317,18 @@ test('local bridge: a reconnect sends the command to the new control socket, not
   assert.equal(answer.status, 200);
   assert.equal((await answer.json()).exitCode, 0);
 });
+
+test('Wave 10: oversized exec_result settles in-flight exec immediately instead of wedging bridge_busy', async (t) => {
+  const mf = await relay(t);
+  const control = await agent(mf);
+  const pending = execCall(mf, { ticket: 'ticket.value', request: { argv: ['cat', 'huge'], timeoutSeconds: 60 } });
+  const sent = JSON.parse(await control.next('the exec request'));
+  assert.equal(sent.type, 'exec');
+  control.socket.send('x'.repeat(1024 * 1024 + 32));
+  const answer = await pending;
+  assert.equal(answer.status, 200);
+  const body = await answer.json();
+  assert.equal(body.ok, false);
+  assert.equal(body.error, 'reply_too_large');
+});
+

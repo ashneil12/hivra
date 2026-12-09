@@ -115,7 +115,7 @@ export class PersistentJsonLineTransport {
         this.stop();
         rejectReady(new WarmTransportUnavailableError(`Timed out starting ${this.label}.`));
       }
-    }, Math.max(timeoutMs, this.startupTimeoutMs));
+    }, Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.max(timeoutMs, this.startupTimeoutMs) : this.startupTimeoutMs);
     startupTimer.unref();
 
     const failForChild = (err) => {
@@ -192,9 +192,10 @@ export class PersistentJsonLineTransport {
   }
 
   async call(payload, timeoutMs = 15_000) {
+    const effectiveTimeoutMs = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 15_000;
     const task = this.queue.then(async () => {
       this.clearIdle();
-      await this.ensureStarted(timeoutMs);
+      await this.ensureStarted(effectiveTimeoutMs);
       const child = this.child;
       if (!child || child.killed || child.exitCode !== null) {
         throw new WarmTransportUnavailableError(`${this.label} is not running.`);
@@ -207,9 +208,9 @@ export class PersistentJsonLineTransport {
             if (this.activePending?.id === id) {
               this.activePending = null;
               this.stop();
-              reject(new Error(`${this.label} op "${String(payload.op)}" timed out after ${timeoutMs}ms.`));
+              reject(new Error(`${this.label} op "${String(payload.op)}" timed out after ${effectiveTimeoutMs}ms.`));
             }
-          }, timeoutMs);
+          }, effectiveTimeoutMs);
           timer.unref();
           this.activePending = { id, resolve, reject, timer };
           child.stdin.write(line, "utf8");

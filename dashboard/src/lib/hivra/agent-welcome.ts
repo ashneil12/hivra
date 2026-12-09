@@ -127,8 +127,11 @@ export async function sendTelegramWelcomeMessage(params: {
       text: params.text,
       disable_web_page_preview: true,
     }),
+    redirect: "error",
+    signal: AbortSignal.timeout(10_000),
   });
 
+  await response.body?.cancel?.().catch(() => {});
   if (!response.ok) {
     throw new Error(`Telegram welcome send failed (${response.status})`);
   }

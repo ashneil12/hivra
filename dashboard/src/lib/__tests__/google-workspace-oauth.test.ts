@@ -65,3 +65,9 @@ describe('google-workspace-oauth helpers', () => {
     expect(command).not.toContain("--auth-code 'oauth-code");
   });
 });
+
+describe("Wave 12: shell injection guard", () => {
+  it("rejects instanceId with shell metacharacters", () => {
+    expect(() => buildGoogleWorkspaceSetupCommand("abc; id", "{}")).toThrow(/Invalid instanceId/);
+  });
+});

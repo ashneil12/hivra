@@ -37,22 +37,23 @@ export function useAgentsDeployedPolling({
 
   useEffect(() => {
     let cancelled = false;
+    let inFlight = false;
+    const controller = new AbortController();
     const url = includeSeries
       ? "/api/stats/agents-deployed?series=1"
       : "/api/stats/agents-deployed";
 
     async function fetchOnce() {
+      if (inFlight || cancelled) return;
+      inFlight = true;
       try {
         // Plain fetch (no `cache: "no-store"`): the route returns a
         // `public, s-maxage` response, so polls collapse onto Vercel's edge
         // cache instead of hitting the Fluid function on every visitor's tick.
-        // `no-store` sent a no-cache request header that bypassed the edge and
-        // ran the 2 GB function ~once per visitor per poll — the dominant
-        // source of this endpoint's invocation + Fluid cost.
-        const res = await fetch(url);
+        const res = await fetch(url, { signal: controller.signal });
         if (!res.ok) return;
-        const data = (await res.json()) as AgentsDeployedPollState;
-        if (cancelled) return;
+        const data = (await res.json().catch(() => null)) as AgentsDeployedPollState | null;
+        if (cancelled || !data || typeof data.total !== "number") return;
         const prevTotal = lastTotalRef.current;
         lastTotalRef.current = data.total;
         if (prevTotal !== null && data.total > prevTotal) {
@@ -66,6 +67,8 @@ export function useAgentsDeployedPolling({
         setStats(data);
       } catch {
         // ignore — next poll retries
+      } finally {
+        inFlight = false;
       }
     }
 
@@ -73,6 +76,7 @@ export function useAgentsDeployedPolling({
     const id = window.setInterval(pollWhenVisible(fetchOnce), pollMs);
     return () => {
       cancelled = true;
+      controller.abort();
       window.clearInterval(id);
     };
   }, [includeSeries, pollMs, bumpDurationMs]);

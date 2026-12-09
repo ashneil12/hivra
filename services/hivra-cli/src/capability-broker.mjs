@@ -52,13 +52,17 @@ function resolvePathSafely(targetPath) {
 
 function isWithinRoot(candidatePath, rootPath) {
   const rel = path.relative(rootPath, candidatePath);
-  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+  const escapes = rel === ".." || rel.startsWith(`..${path.sep}`) || rel.startsWith("../");
+  return rel === "" || (!escapes && !path.isAbsolute(rel));
 }
 
 function hasEnvSegment(resolvedPath) {
   const segments = resolvedPath.replaceAll("\\", "/").split("/");
   for (const seg of segments) {
-    const clean = seg.trim().replace(/[. ]+$/, "").toLowerCase();
+    const trimmed = seg.trim();
+    let end = trimmed.length;
+    while (end > 0 && (trimmed.charCodeAt(end - 1) === 46 || trimmed.charCodeAt(end - 1) === 32)) end -= 1;
+    const clean = trimmed.slice(0, end).toLowerCase();
     if (clean === ".env" || clean.startsWith(".env.")) return true;
   }
   return false;

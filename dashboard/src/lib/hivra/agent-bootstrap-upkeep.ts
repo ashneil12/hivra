@@ -197,10 +197,14 @@ export async function maybeSeedBootstrap(
       });
     }
   }
-  await supabaseAdmin
+  const { error: bootStampErr } = await supabaseAdmin
     .from("hivra_agents")
     .update({ bootstrapped_at: new Date().toISOString() })
     .eq("id", agent.id as string);
+  if (bootStampErr) {
+    log.warn("failed to persist bootstrapped_at timestamp", { source: "hivra/agent-bootstrap-upkeep", userId, agentId: String(agent.id), code: bootStampErr.code });
+    return false;
+  }
   await logHivraAgentEvent({ userId, event: "bootstrapped", agentId: agent.id as string, agentType: agent.type as string });
   return true;
 }
@@ -223,10 +227,14 @@ export async function maybeSeedBankrSkills(
     authority,
   );
   if (!res.ok) return false;
-  await supabaseAdmin
+  const { error: bankrStampErr } = await supabaseAdmin
     .from("hivra_agents")
     .update({ bankr_skills_seeded_at: new Date().toISOString() })
     .eq("id", agent.id as string);
+  if (bankrStampErr) {
+    log.warn("failed to persist bankr_skills_seeded_at timestamp", { source: "hivra/agent-bootstrap-upkeep", userId, agentId: String(agent.id), code: bankrStampErr.code });
+    return false;
+  }
   await logHivraAgentEvent({
     userId,
     event: "bankr_skills_seeded",
@@ -258,10 +266,14 @@ export async function maybeSeedTemplateSkills(
     authority,
   );
   if (!res.ok) return false;
-  await supabaseAdmin
+  const { error: tmplStampErr } = await supabaseAdmin
     .from("hivra_agents")
     .update({ template_skills_seeded_at: new Date().toISOString() })
     .eq("id", agent.id as string);
+  if (tmplStampErr) {
+    log.warn("failed to persist template_skills_seeded_at timestamp", { source: "hivra/agent-bootstrap-upkeep", userId, agentId: String(agent.id), code: tmplStampErr.code });
+    return false;
+  }
   await logHivraAgentEvent({
     userId,
     event: "template_skills_seeded",

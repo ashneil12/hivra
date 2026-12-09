@@ -71,7 +71,7 @@ export function parseEnvText(text) {
     if (value.startsWith('"') && value.endsWith('"') && value.length >= 2) {
       value = value
         .slice(1, -1)
-        .replace(/\\([\\"nrt])/g, (_, ch) => {
+        .replace(/\\([\\"$nrt])/g, (_, ch) => {
           if (ch === "n") return "\n";
           if (ch === "r") return "\r";
           if (ch === "t") return "\t";
@@ -95,6 +95,7 @@ function formatEnvValue(value) {
     const escaped = str
       .replace(/\\/g, "\\\\")
       .replace(/"/g, '\\"')
+      .replace(/\$/g, "\\$")
       .replace(/\n/g, "\\n")
       .replace(/\r/g, "\\r")
       .replace(/\t/g, "\\t");
@@ -153,7 +154,7 @@ export function ensureSelfHostEnvFile({
           return createServiceRoleJwt(postgrestJwtSecret);
         })();
 
-  let localJwtSecret = keepOrGenerate("HIVRA_LOCAL_JWT_SECRET", () => generateHexSecret(32));
+  let localJwtSecret = keepOrGenerate("HIVRA_LOCAL_JWT_SECRET", () => generateHexSecret(32), 32);
   if (localJwtSecret === postgrestJwtSecret) {
     localJwtSecret = generateHexSecret(32);
     if (!generatedKeys.includes("HIVRA_LOCAL_JWT_SECRET")) {

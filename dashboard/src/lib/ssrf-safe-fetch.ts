@@ -112,27 +112,48 @@ type RequestInitWithDispatcher = RequestInit & { dispatcher?: Agent };
  * the dashboard fetches a user-supplied / agent-supplied URL. Pair it with a
  * `checkOutboundUrlSafety` pre-check for the cheap literal-IP rejection.
  */
+const localNetworkAgent = new Agent();
+
 export async function ssrfSafeFetch(
   url: string,
   options: RequestInit = {},
+  policy?: { allowPrivateNetwork?: boolean },
 ): Promise<Response> {
+  const allowPrivateNetwork = policy?.allowPrivateNetwork === true;
   // Node's net.connect skips custom lookup for literal IPs, so enforce URL/IP safety upfront too.
-  const safety = checkOutboundUrlSafety(url);
+  const safety = checkOutboundUrlSafety(url, { allowPrivateNetwork });
   if (!safety.ok) {
     throw new BlockedAddressError(url, url, safety.reason ?? "unsafe_url");
   }
-  return fetch(url, {
-    // A redirect would hand the request to a host that nobody validated with
-    // checkOutboundUrlSafety, so redirects are not followed unless a caller asks
-    // for it (every caller today passes "manual" itself).
-    redirect: "manual",
+  const parsed = new URL(url);
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new BlockedAddressError(url, url, "unsupported_protocol");
+  }
+  if (parsed.username || parsed.password) {
+    throw new BlockedAddressError(url, url, "embedded_credentials");
+  }
+  if (options.redirect === "follow") {
+    throw new BlockedAddressError(url, url, "redirect_follow_disallowed");
+  }
+  return fetch(parsed.toString(), {
     ...(options as RequestInitWithDispatcher),
-    dispatcher: (options as RequestInitWithDispatcher).dispatcher ?? ssrfSafeAgent,
+    redirect: options.redirect === "error" ? "error" : "manual",
+    dispatcher: allowPrivateNetwork ? localNetworkAgent : ssrfSafeAgent,
   } as RequestInitWithDispatcher);
 }
 
 export async function directSslipSafeFetch(url: string, options: RequestInit = {}): Promise<Response> {
   const parsed = new URL(url);
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error("direct_sslip_protocol_invalid");
+  }
   if (!directSslipAddress(parsed.hostname)) throw new Error("direct_sslip_address_invalid");
-  return fetch(url, { redirect: "manual", ...(options as RequestInitWithDispatcher), dispatcher: directSslipSafeAgent } as RequestInitWithDispatcher);
+  if (options.redirect === "follow") {
+    throw new BlockedAddressError(url, url, "redirect_follow_disallowed");
+  }
+  return fetch(url, {
+    ...(options as RequestInitWithDispatcher),
+    redirect: options.redirect === "error" ? "error" : "manual",
+    dispatcher: directSslipSafeAgent,
+  } as RequestInitWithDispatcher);
 }

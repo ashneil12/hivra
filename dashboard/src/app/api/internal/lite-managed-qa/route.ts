@@ -62,7 +62,7 @@ export async function POST(request: Request) {
   const config = await readCanaryLiteManagedQaConfig(ownerId);
   if (!config || !supabaseAdmin) return hidden();
   const raw = await readBody(request).catch(() => null);
-  if (raw === null) return respond(413, { error: "body_too_large" });
+  if (raw === null) return hidden();
   const expected = liteSignatureHeaders(config.secret, "POST", LITE_MANAGED_QA_CALLBACK_PATH, ownerId, raw,
     Number(timestamp) * 1000, LITE_MANAGED_QA_SIGNATURE_VERSION)["x-hivra-signature"];
   if (!timingSafeEqual(Buffer.from(signature, "hex"), Buffer.from(expected, "hex"))) return hidden();

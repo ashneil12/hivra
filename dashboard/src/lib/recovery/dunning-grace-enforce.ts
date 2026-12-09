@@ -171,7 +171,7 @@ export async function enforceGraceExpiredComputeStop(
         .is("deleted_at", null);
       const { data: stillEligible, error: recheckError } = await (
         candidate.entitlement_reason === null
-          ? recheckBase.is("entitlement_reason", null)
+          ? recheckBase.eq("entitlement_state", "suspended").is("entitlement_reason", null)
           : recheckBase.in("entitlement_reason", STOPPABLE_ENTITLEMENT_REASONS)
       );
       if (recheckError) throw new Error(recheckError.message || "eligibility re-check failed");
@@ -216,7 +216,7 @@ export async function enforceGraceExpiredComputeStop(
         .is("deleted_at", null);
       const { error: updateError } = await (
         candidate.entitlement_reason === null
-          ? baseUpdate.is("entitlement_reason", null)
+          ? baseUpdate.eq("entitlement_state", "suspended").is("entitlement_reason", null)
           : baseUpdate.in("entitlement_reason", STOPPABLE_ENTITLEMENT_REASONS)
       );
 

@@ -28,8 +28,8 @@ final class AuthService {
 
     func configure(environment: HivraEnvironment) async {
         Clerk.configure(publishableKey: environment.clerkPublishableKey)
-        // Wait briefly for Clerk's environment and initial session restoration.
-        for _ in 0 ..< 10 {
+        // Wait for Clerk's environment and initial session restoration (up to 8s on slow cellular).
+        for _ in 0 ..< 80 {
             if Clerk.shared.isLoaded { break }
             try? await Task.sleep(for: .milliseconds(100))
         }
@@ -63,7 +63,8 @@ final class AuthService {
         }
     }
 
-    private static func isNetworkConnectionLost(_ error: Error) -> Bool {
+    private static func isNetworkConnectionLost(_ error: Error, depth: Int = 0) -> Bool {
+        guard depth < 8 else { return false }
         if let urlError = error as? URLError, urlError.code == .networkConnectionLost {
             return true
         }
@@ -72,12 +73,13 @@ final class AuthService {
             return true
         }
         if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? Error {
-            return isNetworkConnectionLost(underlying)
+            return isNetworkConnectionLost(underlying, depth: depth + 1)
         }
         return false
     }
 
     func signInWithApple() async -> Bool {
+        guard !isBusy else { return false }
         isBusy = true
         errorMessage = nil
         defer { isBusy = false }
@@ -96,6 +98,7 @@ final class AuthService {
     }
 
     func signInWithGoogle() async -> Bool {
+        guard !isBusy else { return false }
         isBusy = true
         errorMessage = nil
         defer { isBusy = false }
@@ -114,6 +117,7 @@ final class AuthService {
     }
 
     func startEmailCode(email: String) async -> Bool {
+        guard !isBusy else { return false }
         let trimmed = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard trimmed.contains("@"), trimmed.contains(".") else {
             errorMessage = "Enter a valid email address."
@@ -128,8 +132,14 @@ final class AuthService {
             let signIn = try await Clerk.shared.auth.signInWithEmailCode(emailAddress: trimmed)
             activeEmailFlow = .signIn(signIn)
             return true
-        } catch {
-            // If no account exists yet, fall through cleanly to sign-up with email OTP.
+        } catch let signInError {
+            // Only fall through to sign-up when Clerk reports no existing account for this email.
+            let desc = signInError.localizedDescription.lowercased()
+            let looksMissing = desc.contains("not found") || desc.contains("couldn't find") || desc.contains("no account") || desc.contains("identifier")
+            guard looksMissing else {
+                errorMessage = signInError.localizedDescription
+                return false
+            }
             do {
                 let signUp = try await Clerk.shared.auth.signUp(emailAddress: trimmed)
                 let prepared = try await signUp.sendEmailCode()
@@ -143,6 +153,7 @@ final class AuthService {
     }
 
     func verifyEmailCode(_ code: String) async -> Bool {
+        guard !isBusy else { return false }
         let cleaned = code.trimmingCharacters(in: .whitespacesAndNewlines)
         guard cleaned.count >= 4 else {
             errorMessage = "Enter the verification code sent to your email."
@@ -178,10 +189,14 @@ final class AuthService {
                     try await attemptVerify()
                 }
             }
-            activeEmailFlow = nil
             syncFromClerk()
+            guard isSignedIn else {
+                errorMessage = "Verification did not complete sign-in. Please try again."
+                return false
+            }
+            activeEmailFlow = nil
             HivraHaptics.success()
-            return isSignedIn
+            return true
         } catch {
             errorMessage = error.localizedDescription
             return false
@@ -194,6 +209,7 @@ final class AuthService {
     }
 
     func signOut() async {
+        guard !isBusy else { return }
         isBusy = true
         errorMessage = nil
         defer { isBusy = false }

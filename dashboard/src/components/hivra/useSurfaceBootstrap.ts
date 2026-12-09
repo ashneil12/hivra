@@ -299,15 +299,19 @@ export function createSurfaceMetadataCache(): SurfaceMetadataCache {
     read(metadataUrl, token, fresh = false) {
       const known = entries.get(metadataUrl);
       if (known && known.token === token && !fresh) return known.result;
+      if (entries.size >= 128 && !entries.has(metadataUrl)) {
+        const oldest = entries.keys().next().value;
+        if (oldest !== undefined) entries.delete(oldest);
+      }
       const entry = { token, result: fetchMetadata(metadataUrl) };
       entries.set(metadataUrl, entry);
+      const forget = () => { if (entries.get(metadataUrl) === entry) entries.delete(metadataUrl); };
       void entry.result.then((result) => {
         const record = result.metadata && typeof result.metadata === "object" ? result.metadata as Record<string, unknown> : null;
         const reusable = record?.surfaceAuth === "post-cookie-v1" && record.nativeReady !== false;
-        const forget = () => { if (entries.get(metadataUrl) === entry) entries.delete(metadataUrl); };
         if (!reusable) forget();
         else window.setTimeout(forget, SURFACE_RECHECK_INTERVAL_MS);
-      });
+      }, forget);
       return entry.result;
     },
   };
