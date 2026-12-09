@@ -26,11 +26,11 @@ The contract does **not** price credits, settle subscriptions, manage Venice acc
 
 ## Setup
 
-Install Foundry, then dependencies:
+CI uses Foundry v1.5.1. From a clean checkout, install the matching libraries and run the tests:
 
 ```bash
 cd contracts
-forge install foundry-rs/forge-std OpenZeppelin/openzeppelin-contracts
+forge install foundry-rs/forge-std@v1.9.7 OpenZeppelin/openzeppelin-contracts@v5.1.0
 forge test -vvv
 ```
 
