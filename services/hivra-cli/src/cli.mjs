@@ -70,6 +70,7 @@ import {
 } from "./mesh-autostart.mjs";
 import { discoverLocalSessions } from "./mesh-sessions.mjs";
 import {
+  approveMeshJoinCode,
   askPeer,
   broadcastPeerMessage,
   cancelPeerWake,
@@ -83,6 +84,7 @@ import {
   getPeerThread,
   getPeerWake,
   isMeshDaemonHealthy,
+  joinMeshLocally,
   listMeshChannels,
   listPeerAliases,
   listPeers,
@@ -90,6 +92,7 @@ import {
   listPeerWakes,
   postMeshChannel,
   readPeerInbox,
+  removePeer,
   removePeerAlias,
   replyToPeerMessage,
   reportPresence,
@@ -1636,6 +1639,69 @@ export async function runCli(
         process.off("SIGINT", onStop);
         process.off("SIGTERM", onStop);
       }
+      return 0;
+    }
+
+    if (sub === "join") {
+      const cwdResolved = path.resolve(typeof flags.cwd === "string" ? flags.cwd : process.cwd());
+      const res = await joinMeshLocally({
+        name: typeof flags.name === "string" ? flags.name : undefined,
+        runtime: typeof flags.runtime === "string" ? flags.runtime : "custom",
+        alias: typeof flags.alias === "string" ? flags.alias : undefined,
+        summary: typeof flags.summary === "string" ? flags.summary : "Online and ready",
+        cwd: cwdResolved,
+        sessionRef: typeof flags.session === "string" ? flags.session : undefined,
+        socketPath,
+        cliDir: stateDir,
+        fetchImpl,
+      });
+      emit(res, {
+        json,
+        stdout,
+        lines: [
+          `JOINED  ${res.peer_id}${res.alias ? ` (alias: ${res.alias})` : ""} — local mesh ready${res.cloud_enrolled ? " + cloud mesh synced" : ""}`,
+        ],
+      });
+      return 0;
+    }
+
+    if (sub === "approve") {
+      const codeArg = positionals[2];
+      if (!codeArg) throw new Error("Usage: hivra peer approve <code|approve_url> [--deny] [--json]");
+      const res = await approveMeshJoinCode(codeArg, {
+        deny: Boolean(flags.deny),
+        cliDir: stateDir,
+        fetchImpl,
+      });
+      emit(res, {
+        json,
+        stdout,
+        lines: [
+          res.status === "denied"
+            ? `DENIED  join request ${codeArg}`
+            : `APPROVED  ${res.name || "Agent"} (${res.runtime || "agent"}) -> ${res.peer_id || ""}`,
+        ],
+      });
+      return 0;
+    }
+
+    if (sub === "remove" || sub === "rm" || sub === "kick") {
+      const targetArg = positionals[2];
+      if (!targetArg) throw new Error("Usage: hivra peer remove <peer_id_or_alias> [--local-only] [--no-revoke] [--reason <text>] [--json]");
+      const res = await removePeer(targetArg, {
+        localOnly: Boolean(flags["local-only"]),
+        revoke: !flags["no-revoke"],
+        reason: typeof flags.reason === "string" ? flags.reason : undefined,
+        location: flags.local ? "local" : flags.cloud ? "cloud" : undefined,
+        socketPath,
+      });
+      emit(res, {
+        json,
+        stdout,
+        lines: [
+          `REMOVED  ${res.peer_id}${res.cloud?.revoked ? " (cloud access revoked)" : ""}`,
+        ],
+      });
       return 0;
     }
 

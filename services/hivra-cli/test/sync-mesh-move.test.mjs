@@ -4593,3 +4593,73 @@ test("memory-backfill scans Antigravity transcript.jsonl with secret scrubbing",
   assert.match(agyEntry.content, /45-second teaser/);
   assert.equal(agyEntry.content.includes("sk-ant-api03-"), false);
 });
+
+
+test("joinMeshLocally joins with zero clicks and removePeer removes locally and revokes on cloud", async (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-mesh-join-rm-"));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+  const sockPath = path.join(tmpDir, "mesh.sock");
+  const cliDir = path.join(tmpDir, ".hivra");
+  const brainDir = path.join(tmpDir, "brain");
+  fs.mkdirSync(cliDir, { recursive: true });
+  fs.mkdirSync(brainDir, { recursive: true });
+
+  const { ensureAgentKeyPair, saveConfig } = await import("../../hivra-agent-link/src/key-store.mjs");
+  const { publicKey } = ensureAgentKeyPair(brainDir);
+  saveConfig(brainDir, {
+    gatewayUrl: "http://127.0.0.1:49994",
+    orgId: "00000000-0000-4000-8000-000000000010",
+    principalId: "00000000-0000-4000-8000-000000000022",
+    publicKey,
+  });
+
+  let cloudRemovePayload = null;
+  const mockFetch = async (url, init = {}) => {
+    const u = String(url);
+    if (u.endsWith("/api/agent-network/brain/challenge")) return new Response(JSON.stringify({ nonce: "n-rm" }), { status: 200 });
+    if (u.endsWith("/api/agent-network/brain/token")) return new Response(JSON.stringify({ token: "tok-rm", expiresIn: 3600 }), { status: 200 });
+    if (u.endsWith("/api/agent-network/mesh/peers/remove")) {
+      cloudRemovePayload = JSON.parse(init.body);
+      return new Response(JSON.stringify({ ok: true, removed: true, revoked: true, peer_id: cloudRemovePayload.peer_id }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ ok: true, peers: [], messages: [] }), { status: 200 });
+  };
+
+  const daemon = await startMeshDaemon({
+    socketPath: sockPath,
+    cliDir,
+    brainStateDir: brainDir,
+    homeDir: tmpDir,
+    enablePersistence: false,
+    autoNotifyOnSend: false,
+    cloudSyncIntervalMs: 0,
+    fetchImpl: mockFetch,
+  });
+  t.after(() => daemon.stop());
+
+  const { joinMeshLocally, removePeer } = await import("../src/mesh-client.mjs");
+  const joined = await joinMeshLocally({
+    name: "Local Helper",
+    runtime: "claude-code",
+    alias: "helper",
+    cwd: tmpDir,
+    socketPath: sockPath,
+    cliDir,
+    brainStateDir: brainDir,
+    fetchImpl: mockFetch,
+  });
+  assert.equal(joined.ok, true);
+  assert.equal(joined.alias, "helper");
+
+  const beforePeers = await listPeers({ socketPath: sockPath });
+  assert.equal(beforePeers.some((p) => p.peer_id === joined.peer_id), true);
+
+  const removed = await removePeer("helper", { socketPath: sockPath, reason: "cleanup" });
+  assert.equal(removed.ok, true);
+  assert.equal(removed.peer_id, joined.peer_id);
+  assert.equal(cloudRemovePayload?.peer_id, joined.peer_id);
+  assert.equal(cloudRemovePayload?.revoke, true);
+
+  const afterPeers = await listPeers({ socketPath: sockPath });
+  assert.equal(afterPeers.some((p) => p.peer_id === joined.peer_id), false);
+});

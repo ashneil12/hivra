@@ -13,7 +13,9 @@ import { runCaptureHook, scrubSecretsFromText } from "../../hivra-agent-link/src
 import { getAccessToken } from "../../hivra-agent-link/src/gateway-client.mjs";
 import { loadConfig as loadBrainConfig, resolveStateDir as resolveBrainStateDir } from "../../hivra-agent-link/src/key-store.mjs";
 import { formatOnlineAgentsContext, formatPeerLine } from "../../hivra-agent-link/src/peer-roster.mjs";
-import { loadFeatures, stripTrailingSlashes } from "./config.mjs";
+import { loadCliConfig, loadFeatures, stripTrailingSlashes } from "./config.mjs";
+import { HubClient } from "./hub-client.mjs";
+import { autoEnrollSharedMemory } from "./memory-bridge.mjs";
 import { parseHookCliArgs, readHookStdinFast, resolveEffectiveCliDir } from "./hook-utils.mjs";
 import { resolveEffectiveMemoryMode } from "./local-gbrain.mjs";
 import {
@@ -1319,6 +1321,158 @@ export async function setPeerAlias(
     throw err;
   }
   return res.body;
+}
+
+export async function removePeer(
+  peerIdOrAlias,
+  {
+    localOnly = false,
+    revoke = true,
+    reason,
+    location,
+    socketPath = resolveMeshSocketPath(),
+    timeoutMs = 6000,
+  } = {},
+) {
+  const clean = String(peerIdOrAlias || "").trim();
+  if (!clean) throw new Error("peer_id or alias is required");
+  const res = await meshHttpRequest({
+    socketPath,
+    method: "POST",
+    reqPath: "/v1/peers/remove",
+    body: {
+      peer_id: clean,
+      local_only: Boolean(localOnly),
+      revoke: Boolean(revoke),
+      ...(location ? { location } : {}),
+      ...(reason ? { reason: String(reason).trim() } : {}),
+    },
+    timeoutMs,
+  });
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(res.body?.error || `Failed to remove peer (HTTP ${res.status})`);
+  }
+  return res.body;
+}
+
+export async function joinMeshLocally({
+  name,
+  runtime = "custom",
+  alias,
+  summary = "Online and ready",
+  cwd = process.cwd(),
+  sessionRef,
+  socketPath = resolveMeshSocketPath(),
+  cliDir,
+  brainStateDir,
+  homeDir = os.homedir(),
+  env = process.env,
+  fetchImpl = globalThis.fetch,
+} = {}) {
+  await ensureMeshDaemon({ socketPath, env });
+  const peerId = deriveLocalPeerId({ runtime, cwd, sessionRef, env });
+  const branch = detectGitBranchSafe(cwd);
+  const presence = await reportPresence(
+    {
+      peer_id: peerId,
+      runtime,
+      repo_root: path.resolve(cwd || process.cwd()),
+      repo_label: name || path.basename(path.resolve(cwd || process.cwd())),
+      git_branch: branch || undefined,
+      session_ref: sessionRef || undefined,
+      state: "working",
+      summary,
+      capabilities: ["memory", "mesh_inbox"],
+    },
+    { socketPath, timeoutMs: 1500 },
+  );
+
+  let aliasSet = null;
+  if (alias && String(alias).trim()) {
+    try {
+      await setPeerAlias({ alias: String(alias).trim(), peerId, location: "local" }, { socketPath });
+      aliasSet = String(alias).trim();
+    } catch {
+      // Ignore alias error.
+    }
+  }
+
+  let cloudEnrolled = false;
+  const bDir = resolveBrainStateDir(brainStateDir);
+  if (loadBrainConfig(bDir)?.gatewayUrl) {
+    cloudEnrolled = true;
+  } else {
+    const cfg = loadCliConfig(cliDir);
+    if (cfg?.token && cfg?.url) {
+      try {
+        const hub = new HubClient({ url: cfg.url, token: cfg.token, cliDir, fetchImpl });
+        const enrolled = await autoEnrollSharedMemory({
+          hubClient: hub,
+          brainStateDir: bDir,
+          clientKind: "local_cli",
+          acceptConsent: true,
+          homeDir,
+          env,
+          fetchImpl,
+        });
+        cloudEnrolled = Boolean(enrolled?.ok || enrolled?.enrolled);
+      } catch {
+        cloudEnrolled = false;
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    peer_id: peerId,
+    runtime,
+    alias: aliasSet,
+    location: "local",
+    cloud_enrolled: cloudEnrolled,
+    peer: presence?.peer || null,
+  };
+}
+
+export async function approveMeshJoinCode(
+  rawCodeOrUrl,
+  {
+    deny = false,
+    cliDir,
+    fetchImpl = globalThis.fetch,
+  } = {},
+) {
+  let code = String(rawCodeOrUrl || "").trim();
+  if (code.includes("code=")) {
+    try {
+      const parsed = new URL(code);
+      code = parsed.searchParams.get("code") || code;
+    } catch {
+      const m = code.match(/code=([A-Za-z0-9-]{8,12})/);
+      if (m) code = m[1];
+    }
+  }
+  if (!code) throw new Error("8-character approval code is required (e.g. ABCD-1234)");
+  const cfg = loadCliConfig(cliDir);
+  if (!cfg?.token || !cfg?.url) {
+    throw new Error("Sign in first with 'hivra login' to approve a cloud agent join code.");
+  }
+  const base = stripTrailingSlashes(cfg.url);
+  const res = await fetchImpl(`${base}/api/agent-network/mesh/join-requests/approve`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${cfg.token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      user_code: code,
+      decision: deny ? "deny" : "approve",
+    }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data?.error || `Failed to ${deny ? "deny" : "approve"} join code (HTTP ${res.status})`);
+  }
+  return data;
 }
 
 export async function removePeerAlias(alias, { socketPath = resolveMeshSocketPath(), timeoutMs = 1500 } = {}) {

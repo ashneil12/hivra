@@ -1362,6 +1362,39 @@ export class LocalMeshStore {
     return entry;
   }
 
+  removePeer(needle, { location } = {}) {
+    const raw = String(needle || "").trim();
+    if (!raw) throw Object.assign(new Error("peer_id or alias is required"), { status: 400 });
+    const resolution = this.resolvePeer(raw, { location, command: "hivra peer remove" });
+    if (resolution.status === "ambiguous") {
+      throw Object.assign(new Error(resolution.error), {
+        status: 409,
+        code: "ambiguous_peer",
+        candidates: resolution.candidates,
+      });
+    }
+    const target = resolution.peer || this.knownLocalPeers.get(raw) || null;
+    const aliasTarget = this.resolveAliasTarget(raw);
+    const peerId = target?.peer_id || aliasTarget || raw;
+    const removedLocal = this.localPeers.delete(peerId);
+    const removedKnown = this.knownLocalPeers.delete(peerId);
+    const removedCloud = this.cloudPeers.delete(peerId);
+    const removedAliases = [];
+    for (const [k, v] of this.aliases.entries()) {
+      if (v === peerId || k === raw.toLowerCase()) {
+        this.aliases.delete(k);
+        removedAliases.push(k);
+      }
+    }
+    return {
+      peer_id: peerId,
+      principal_id: target?.principal_id && target.principal_id !== "local" ? target.principal_id : null,
+      location: target?.location || (peerId.startsWith("cloud:") ? "cloud" : "local"),
+      existed_locally: removedLocal || removedKnown || removedCloud || removedAliases.length > 0,
+      removed_aliases: removedAliases,
+    };
+  }
+
   exportKnownLocalPeersSnapshot() {
     this.pruneExpired({ force: true });
     const out = [];
@@ -2180,6 +2213,72 @@ export async function startMeshDaemon({
         wakeManager.touchPeerActivity(peer.peer_id);
         emitMeshEvent("peer_upsert", { peer });
         return sendJson(res, 200, { ok: true, peer: decoratePeerWithWake(peer) });
+      }
+
+      if (
+        (req.method === "POST" && pathname === "/v1/peers/remove") ||
+        (req.method === "DELETE" && pathname.startsWith("/v1/peers/") && pathname.split("/").length === 4)
+      ) {
+        const body = req.method === "POST" ? await readJsonBody(req) : {};
+        const needle =
+          req.method === "DELETE"
+            ? decodeURIComponent(pathname.split("/")[3] || "")
+            : String(body.peer_id || body.peer || "").trim();
+        const location = body.location === "local" || body.location === "cloud" ? body.location : undefined;
+        const removed = store.removePeer(needle, { location });
+        // Cancel any active or queued wake for this peer
+        try {
+          const wakes = wakeManager.listWakes({ peerId: removed.peer_id });
+          for (const w of wakes) {
+            if (w.state === "running" || w.state === "queued") {
+              wakeManager.cancelWake(w.wake_id, "Peer removed from mesh");
+            }
+          }
+        } catch {
+          // Ignore wake cancel error.
+        }
+        scheduleInboxPersist();
+        emitMeshEvent("peer_removed", { peer_id: removed.peer_id, removed_aliases: removed.removed_aliases });
+
+        let cloudResult = null;
+        if (!body.local_only) {
+          try {
+            const bDir = resolveBrainStateDir(brainStateDir);
+            const cfg = loadBrainConfig(bDir);
+            if (cfg?.gatewayUrl && cfg?.orgId && cfg?.principalId) {
+              const token = await getAccessToken({ stateDir: bDir, fetchImpl, timeoutMs: 5000 });
+              const base = stripTrailingSlashes(cfg.gatewayUrl);
+              const cRes = await fetchImpl(`${base}/api/agent-network/mesh/peers/remove`, {
+                method: "POST",
+                headers: {
+                  Authorization: `Bearer ${token}`,
+                  "Content-Type": "application/json",
+                },
+                signal: AbortSignal.timeout(10_000),
+                body: JSON.stringify({
+                  peer_id: removed.peer_id,
+                  ...(removed.principal_id || body.principal_id
+                    ? { principal_id: body.principal_id || removed.principal_id }
+                    : {}),
+                  revoke: body.revoke !== false,
+                  ...(typeof body.reason === "string" && body.reason.trim() ? { reason: body.reason.trim() } : {}),
+                }),
+              });
+              cloudResult = await cRes.json().catch(() => ({ ok: cRes.ok }));
+            }
+          } catch (cloudErr) {
+            cloudResult = { ok: false, error: cloudErr instanceof Error ? cloudErr.message : String(cloudErr) };
+          }
+        }
+
+        return sendJson(res, 200, {
+          ok: true,
+          removed: true,
+          peer_id: removed.peer_id,
+          principal_id: removed.principal_id,
+          removed_aliases: removed.removed_aliases,
+          ...(cloudResult ? { cloud: cloudResult } : {}),
+        });
       }
 
       // Durable wake queue & activity inspection routes

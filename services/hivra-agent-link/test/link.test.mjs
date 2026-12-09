@@ -1354,3 +1354,110 @@ it("agent-link CLI supports peer history, thread, ask --wake, share video, fetch
   assert.equal(listRes.code, 0, listRes.err);
   assert.match(listRes.out, /art_clip001/);
 });
+
+
+it("agent-link CLI supports 1-command self-join (device approval) and peer remove", async (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hivra-link-selfjoin-"));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+  const stateDir = path.join(tmpDir, "state");
+  fs.mkdirSync(stateDir, { recursive: true });
+
+  let pollCount = 0;
+  let joinedPublicKey = null;
+  let removedBody = null;
+  const mockFetch = async (url, init = {}) => {
+    const u = String(url);
+    const method = (init.method || "GET").toUpperCase();
+    if (u.endsWith("/api/agent-network/mesh/join-requests") && method === "POST") {
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          request_id: "00000000-0000-4000-8000-000000000077",
+          user_code: "K7M2-9P4Q",
+          poll_token: "a".repeat(64),
+          approve_url: "http://127.0.0.1:49995/dashboard/mesh-join?code=K7M2-9P4Q",
+          poll_interval_ms: 250,
+        }),
+        { status: 201 },
+      );
+    }
+    if (u.includes("/api/agent-network/mesh/join-requests/00000000-0000-4000-8000-000000000077")) {
+      pollCount += 1;
+      if (pollCount === 1) {
+        return new Response(JSON.stringify({ ok: true, status: "pending" }), { status: 200 });
+      }
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          status: "approved",
+          org_id: "00000000-0000-4000-8000-000000000010",
+          principal_id: "00000000-0000-4000-8000-000000000021",
+          nonce: "join-nonce-1",
+          peer_id: "cloud:grok-bot:post-writer",
+          gateway_url: "http://127.0.0.1:49995",
+        }),
+        { status: 200 },
+      );
+    }
+    if (u.endsWith("/api/agent-network/brain/join") && method === "POST") {
+      joinedPublicKey = JSON.parse(init.body).publicKey;
+      return new Response(JSON.stringify({ joined: true }), { status: 200 });
+    }
+    if (u.endsWith("/api/agent-network/brain/challenge")) return new Response(JSON.stringify({ nonce: "ch-1" }), { status: 200 });
+    if (u.endsWith("/api/agent-network/brain/token")) return new Response(JSON.stringify({ token: "tok-1", expiresIn: 3600 }), { status: 200 });
+    if (u.endsWith("/api/agent-network/mesh/presence") && method === "POST") {
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }
+    if (u.endsWith("/api/agent-network/mesh/presence") && method === "GET") {
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          peers: [
+            {
+              peerId: "cloud:custom:old-bot",
+              principalId: "00000000-0000-4000-8000-000000000099",
+              runtime: "custom",
+              location: "cloud",
+              state: "idle",
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    }
+    if (u.endsWith("/api/agent-network/mesh/peers/remove") && method === "POST") {
+      removedBody = JSON.parse(init.body);
+      return new Response(JSON.stringify({ ok: true, removed: true, revoked: true, peer_id: removedBody.peer_id }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ ok: true }), { status: 200 });
+  };
+
+  let joinOut = "";
+  let joinErr = "";
+  const joinCode = await runCli(
+    ["join", "--name", "Post Writer", "--runtime", "grok-bot", "--alias", "post-writer", "--cloud", "--gateway", "http://127.0.0.1:49995", "--timeout", "5000"],
+    {
+      stateDir,
+      fetchImpl: mockFetch,
+      stdout: { write: (s) => { joinOut += s; } },
+      stderr: { write: (s) => { joinErr += s; } },
+    },
+  );
+  assert.equal(joinCode, 0, joinErr);
+  assert.ok(joinedPublicKey, "expected Ed25519 key registration");
+  assert.match(joinOut, /Approve this agent in 1 click/);
+  assert.match(joinOut, /JOINED\s+cloud:grok-bot:post-writer/);
+
+  let rmOut = "";
+  let rmErr = "";
+  const rmCode = await runCli(["peer", "remove", "old-bot", "--reason", "retired"], {
+    stateDir,
+    fetchImpl: mockFetch,
+    stdout: { write: (s) => { rmOut += s; } },
+    stderr: { write: (s) => { rmErr += s; } },
+  });
+  assert.equal(rmCode, 0, rmErr);
+  assert.equal(removedBody?.peer_id, "cloud:custom:old-bot");
+  assert.equal(removedBody?.principal_id, "00000000-0000-4000-8000-000000000099");
+  assert.match(rmOut, /REMOVED\s+cloud:custom:old-bot/);
+});

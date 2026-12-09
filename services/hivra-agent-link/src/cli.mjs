@@ -56,6 +56,7 @@ const VALUE_FLAGS = new Set([
   "name",
   "out",
   "kind",
+  "alias",
 ]);
 
 const WORKFLOW_STATUSES = new Set(["open", "in_progress", "blocked", "done"]);
@@ -71,6 +72,9 @@ const BOOLEAN_FLAGS = new Set([
   "cloud",
   "wake",
   "no-wake",
+  "no-wait",
+  "no-revoke",
+  "self",
 ]);
 
 const MAX_CLOUD_ARTIFACT_BYTES = 500 * 1024 * 1024;
@@ -226,7 +230,10 @@ export function formatUsage() {
     "                 [--slug s] [--tags a,b] [--evidence id1,id2] [--source S]",
     "  init --gateway <url> --org <id> --principal <id> --nonce <n>",
     "                                                        Generate keypair and join Shared Memory",
+    "  join [--name N] [--runtime R] [--alias A] [--gateway U] Self-join the mesh (zero-click local or 1-click cloud link)",
+    "  peer join [--name N] [--runtime R] [--alias A]        Alias for join",
     "  peer ls [--local|--cloud] [--json]                    List online peers on the Unified Agent Mesh",
+    "  peer remove <peer|--self> [--no-revoke] [--reason R]  Remove and revoke a peer from the mesh",
     "  peer send <peer> <msg> [--wake] [--thread id]         Send a peer message (optionally waking idle target)",
     "  peer ask <peer> <question> [--wake] [--timeout ms]    Ask a peer, wake if idle, and wait for its reply",
     "  peer inbox [--ack] [--peer id] [--json]               Read unread peer inbox messages",
@@ -309,6 +316,186 @@ export async function runCli(
         ) + "\n",
       );
       return 0;
+    }
+
+    if (cmd === "join" || (cmd === "peer" && positionals[1] === "join")) {
+      const rawGateway = typeof flags.gateway === "string" && flags.gateway.trim()
+        ? flags.gateway.trim()
+        : "https://hivra.cloud";
+      let base = rawGateway;
+      while (base.endsWith("/")) base = base.slice(0, -1);
+      const name = typeof flags.name === "string" && flags.name.trim()
+        ? flags.name.trim()
+        : (positionals[cmd === "join" ? 1 : 2] || os.hostname() || "Agent");
+      const runtime = typeof flags.runtime === "string" && flags.runtime.trim()
+        ? flags.runtime.trim().toLowerCase()
+        : "custom";
+      const alias = typeof flags.alias === "string" && flags.alias.trim() ? flags.alias.trim() : undefined;
+      const location = flags.local ? "local" : "cloud";
+
+      // Smart local fast-path: if running on a laptop already signed into @hivra/cli (and not forced --cloud),
+      // auto-enroll silently with zero browser popups!
+      if (!flags.cloud) {
+        const localCliConfigPath = path.join(os.homedir(), ".hivra", "config.json");
+        try {
+          if (fs.existsSync(localCliConfigPath)) {
+            const localCfg = JSON.parse(fs.readFileSync(localCliConfigPath, "utf8"));
+            if (localCfg?.token && localCfg?.url) {
+              let localBase = String(localCfg.url).trim();
+              while (localBase.endsWith("/")) localBase = localBase.slice(0, -1);
+              const enrollRes = await fetchImpl(`${localBase}/api/account/shared-memory/clients/auto-enroll`, {
+                method: "POST",
+                headers: {
+                  Authorization: `Bearer ${localCfg.token}`,
+                  "Content-Type": "application/json",
+                },
+                body: JSON.stringify({
+                  label: name,
+                  clientKind: "local_cli",
+                  acceptConsent: true,
+                }),
+              });
+              const enrollData = await enrollRes.json().catch(() => ({}));
+              const payload = enrollData?.data ?? enrollData;
+              if (enrollRes.ok && payload?.orgId && payload?.principalId && payload?.joinNonce) {
+                const joined = await joinWithNonce({
+                  stateDir: effectiveStateDir,
+                  gatewayUrl: payload.gatewayUrl || localBase,
+                  orgId: payload.orgId,
+                  principalId: payload.principalId,
+                  nonce: payload.joinNonce,
+                  fetchImpl,
+                  timeoutMs,
+                });
+                const peerId = `local:${runtime}:${name.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 32) || "agent"}`;
+                const token = await getAccessToken({ stateDir: effectiveStateDir, fetchImpl, timeoutMs });
+                await fetchImpl(`${joined.config.gatewayUrl}/api/agent-network/mesh/presence`, {
+                  method: "POST",
+                  headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    peer_id: peerId,
+                    runtime,
+                    location: "local",
+                    host_label: os.hostname(),
+                    state: "working",
+                    summary: "Online and ready",
+                    capabilities: ["memory", "mesh_inbox"],
+                  }),
+                }).catch(() => {});
+                if (flags.json) {
+                  stdout.write(`${JSON.stringify({ ok: true, mode: "local_auto", peer_id: peerId, org_id: payload.orgId, principal_id: payload.principalId, gateway_url: joined.config.gatewayUrl })}\n`);
+                } else {
+                  stdout.write(`JOINED  ${peerId} (zero-click local auto-join)\n`);
+                }
+                return 0;
+              }
+            }
+          }
+        } catch {
+          // Fall through to 1-click approval flow.
+        }
+      }
+
+      // Remote / cloud 1-click approval flow (RFC 8628-style)
+      const startRes = await fetchImpl(`${base}/api/agent-network/mesh/join-requests`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name,
+          runtime,
+          ...(alias ? { alias } : {}),
+          location,
+        }),
+      });
+      const started = await startRes.json().catch(() => ({}));
+      if (!startRes.ok || !started?.request_id || !started?.poll_token) {
+        stderr.write(`${started?.error || "Failed to start self-join request"}\n`);
+        return 1;
+      }
+
+      if (flags["no-wait"]) {
+        if (flags.json) {
+          stdout.write(`${JSON.stringify(started)}\n`);
+        } else {
+          stdout.write(
+            `APPROVE_URL: ${started.approve_url}\nCODE: ${started.user_code}\nShare this 1-click link with your owner (or have another agent run: hivra peer approve ${started.user_code}).\n`,
+          );
+        }
+        return 0;
+      }
+
+      if (!flags.json) {
+        stdout.write(
+          `Approve this agent in 1 click: ${started.approve_url}\nCode: ${started.user_code} (or ask another Hivra agent: hivra peer approve ${started.user_code})\nWaiting for approval...\n`,
+        );
+      }
+
+      const waitMs = flags.timeout !== undefined ? parseIntFlag(flags.timeout, "timeout", 500) : 300_000;
+      const pollInterval = Math.max(250, Math.min(Number(started.poll_interval_ms) || 2000, 5000));
+      const deadline = Date.now() + waitMs;
+
+      while (Date.now() < deadline) {
+        const pollRes = await fetchImpl(
+          `${base}/api/agent-network/mesh/join-requests/${encodeURIComponent(started.request_id)}`,
+          {
+            method: "GET",
+            headers: { "x-hivra-poll-token": started.poll_token },
+          },
+        ).catch(() => null);
+        if (pollRes?.ok) {
+          const pollData = await pollRes.json().catch(() => ({}));
+          if (pollData.status === "denied") {
+            stderr.write("Join request was denied by the owner.\n");
+            return 1;
+          }
+          if (pollData.status === "expired") {
+            stderr.write("Join request expired before approval.\n");
+            return 1;
+          }
+          if (pollData.status === "approved" && pollData.org_id && pollData.principal_id && pollData.nonce) {
+            const joined = await joinWithNonce({
+              stateDir: effectiveStateDir,
+              gatewayUrl: pollData.gateway_url || base,
+              orgId: pollData.org_id,
+              principalId: pollData.principal_id,
+              nonce: pollData.nonce,
+              fetchImpl,
+              timeoutMs,
+            });
+            const peerId =
+              pollData.peer_id ||
+              `${location}:${runtime}:${(alias || name).toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 32) || "agent"}`;
+            const token = await getAccessToken({ stateDir: effectiveStateDir, fetchImpl, timeoutMs });
+            await fetchImpl(`${joined.config.gatewayUrl}/api/agent-network/mesh/presence`, {
+              method: "POST",
+              headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+              body: JSON.stringify({
+                peer_id: peerId,
+                runtime,
+                location,
+                host_label: os.hostname(),
+                state: "working",
+                summary: "Online and ready",
+                capabilities: ["memory", "mesh_inbox"],
+              }),
+            }).catch(() => {});
+            if (flags.json) {
+              stdout.write(
+                `${JSON.stringify({ ok: true, mode: "device_approval", peer_id: peerId, org_id: pollData.org_id, principal_id: pollData.principal_id, gateway_url: joined.config.gatewayUrl })}\n`,
+              );
+            } else {
+              stdout.write(`JOINED  ${peerId} (connected to Hivra Shared Memory & Agent Mesh)\n`);
+            }
+            return 0;
+          }
+        }
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) break;
+        await new Promise((r) => setTimeout(r, Math.min(pollInterval, remaining)));
+      }
+
+      stderr.write(`Timed out waiting for approval after ${waitMs}ms. Re-run join or open: ${started.approve_url}\n`);
+      return 1;
     }
 
     if (cmd === "init") {
@@ -1055,6 +1242,57 @@ export async function runCli(
         }
         return 0;
       }
+      if (sub === "remove" || sub === "rm" || sub === "kick") {
+        const targetNeedle = positionals[2];
+        let targetPeerId = null;
+        let targetPrincipalId = null;
+        if (flags.self) {
+          targetPrincipalId = cfg.principalId;
+        } else {
+          if (!targetNeedle) {
+            stderr.write("Usage: hivra-mem peer remove <peer_id_or_name|--self> [--no-revoke] [--reason <text>] [--json]\n");
+            return 1;
+          }
+          if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(targetNeedle)) {
+            targetPrincipalId = targetNeedle;
+          } else {
+            const listRes = await fetchImpl(`${base}/api/agent-network/mesh/presence`, { headers });
+            const listData = await listRes.json().catch(() => ({}));
+            const peers = listData?.peers || listData?.data?.peers || [];
+            const resolved = resolvePeerMatch(peers, targetNeedle, { command: "hivra-mem peer remove" });
+            if (resolved.status === "matched" && resolved.peer) {
+              targetPeerId = resolved.peer.peer_id;
+              targetPrincipalId = resolved.peer.principal_id;
+            } else if (targetNeedle.includes(":")) {
+              targetPeerId = targetNeedle;
+            } else {
+              stderr.write(`${resolved.error || `Peer "${targetNeedle}" not found online. Pass full peer_id or principal UUID.`}\n`);
+              return 1;
+            }
+          }
+        }
+        const remRes = await fetchImpl(`${base}/api/agent-network/mesh/peers/remove`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            ...(targetPeerId ? { peer_id: targetPeerId } : {}),
+            ...(targetPrincipalId ? { principal_id: targetPrincipalId } : {}),
+            revoke: !flags["no-revoke"],
+            ...(typeof flags.reason === "string" ? { reason: flags.reason } : {}),
+          }),
+        });
+        const remData = await remRes.json().catch(() => ({}));
+        if (!remRes.ok) {
+          stderr.write(`${remData?.error || "Failed to remove peer"}\n`);
+          return 1;
+        }
+        if (flags.json) {
+          stdout.write(`${JSON.stringify(remData)}\n`);
+        } else {
+          stdout.write(`REMOVED  ${remData.peer_id || remData.principal_id}${remData.revoked ? " (access revoked)" : ""}\n`);
+        }
+        return 0;
+      }
       if (sub === "inbox") {
         const qs = typeof flags.peer === "string" ? `?peer=${encodeURIComponent(flags.peer)}` : "";
         const res = await fetchImpl(`${base}/api/agent-network/mesh/messages${qs}`, { headers });
@@ -1091,7 +1329,7 @@ export async function runCli(
         }
         return 0;
       }
-      stderr.write("Usage: hivra-mem peer <ls|send|ask|inbox|history|thread|share|fetch|artifacts>\n");
+      stderr.write("Usage: hivra-mem peer <join|ls|send|ask|inbox|history|thread|share|fetch|artifacts|remove>\n");
       return 1;
     } else {
       stderr.write(`Unknown command: ${cmd}\n${formatUsage()}\n`);

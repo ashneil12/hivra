@@ -5,6 +5,7 @@ import { inspectActiveRepoCheckpoint } from "./local-memory.mjs";
 import { getSharedMemoryLocalStatus, runMemoryCommand } from "./memory-bridge.mjs";
 import { discoverLocalSessions } from "./mesh-sessions.mjs";
 import {
+  approveMeshJoinCode,
   askPeer,
   cancelPeerWake,
   deriveLocalPeerId,
@@ -17,6 +18,7 @@ import {
   getPeerThread,
   getPeerWake,
   isMeshDaemonHealthy,
+  joinMeshLocally,
   listMeshChannels,
   listPeerAliases,
   listPeers,
@@ -24,6 +26,7 @@ import {
   listPeerWakes,
   postMeshChannel,
   readPeerInbox,
+  removePeer,
   removePeerAlias,
   replyToPeerMessage,
   reportPresence,
@@ -1046,6 +1049,53 @@ export const MCP_TOOLS = [
         max_duration_ms: { type: "number" },
         limit: { type: "number" },
         cwd: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_peer_join",
+    description:
+      "Self-join the current local agent onto the Hivra Agent Mesh with zero manual user steps (auto-starts local mesh daemon, checks in, sets optional alias, and attaches to cloud mesh when signed in).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "Display label for this agent." },
+        runtime: { type: "string", description: "Runtime name (e.g. 'antigravity', 'claude-code', 'codex', 'custom')." },
+        alias: { type: "string", description: "Optional short alias (e.g. 'post-writer', 'reviewer')." },
+        summary: { type: "string" },
+        session_ref: { type: "string" },
+        cwd: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_peer_approve",
+    description:
+      "Approve or deny a pending cloud/remote agent's 8-character self-join code (e.g. 'ABCD-1234' or approval URL) on behalf of the signed-in user so the agent joins immediately without opening a browser.",
+    inputSchema: {
+      type: "object",
+      required: ["code"],
+      properties: {
+        code: { type: "string", description: "8-character join code (e.g. 'ABCD-1234') or full approve URL." },
+        deny: { type: "boolean", description: "Set true to deny instead of approve." },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hivra_peer_remove",
+    description:
+      "Remove a local or cloud agent from the Hivra Agent Mesh by peer_id or alias, clearing its presence, aliases, and queued wakes, and revoking its cloud access by default.",
+    inputSchema: {
+      type: "object",
+      required: ["peer_id"],
+      properties: {
+        peer_id: { type: "string", description: "Target peer_id or alias to remove." },
+        local_only: { type: "boolean", description: "Remove from local daemon only without revoking cloud access." },
+        revoke: { type: "boolean", description: "Revoke cloud principal access (default true)." },
+        reason: { type: "string" },
       },
       additionalProperties: false,
     },
@@ -2366,6 +2416,43 @@ export async function callHubTool(
           enrollment,
         });
         return toolResult(pack);
+      }
+      case "hivra_peer_join": {
+        const socketPath = resolveMeshSocketPath({ homeDir, env });
+        const cwdResolved = path.resolve(typeof args?.cwd === "string" && args.cwd.trim() ? args.cwd : process.cwd());
+        const res = await joinMeshLocally({
+          name: typeof args?.name === "string" ? args.name : undefined,
+          runtime: typeof args?.runtime === "string" ? args.runtime : "custom",
+          alias: typeof args?.alias === "string" ? args.alias : undefined,
+          summary: typeof args?.summary === "string" ? args.summary : "Online and ready",
+          cwd: cwdResolved,
+          sessionRef: typeof args?.session_ref === "string" ? args.session_ref : undefined,
+          socketPath,
+          cliDir,
+          homeDir,
+          env,
+          fetchImpl,
+        });
+        return toolResult(res);
+      }
+      case "hivra_peer_approve": {
+        const res = await approveMeshJoinCode(String(args?.code || ""), {
+          deny: Boolean(args?.deny),
+          cliDir,
+          fetchImpl,
+        });
+        return toolResult(res);
+      }
+      case "hivra_peer_remove": {
+        const socketPath = resolveMeshSocketPath({ homeDir, env });
+        await ensureMeshDaemon({ socketPath });
+        const res = await removePeer(String(args?.peer_id || ""), {
+          localOnly: Boolean(args?.local_only),
+          revoke: args?.revoke !== false,
+          reason: typeof args?.reason === "string" ? args.reason : undefined,
+          socketPath,
+        });
+        return toolResult(res);
       }
       case "hivra_peer_inbox": {
         const socketPath = resolveMeshSocketPath({ homeDir, env });
