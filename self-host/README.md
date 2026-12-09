@@ -26,15 +26,18 @@ On public installs, the container prints a one-time **Terminal Setup Code** (`se
 ## Day-2 Operations (`hivra-panel`)
 
 ```bash
-hivra-panel status              # container health & current image
-hivra-panel logs                # tail control-plane logs
-hivra-panel backup [--quiet]    # back up Postgres, /data, and .env
-hivra-panel restore <stamp|dir> # restore a backup snapshot
-hivra-panel upgrade [tag]       # pull & roll forward with healthcheck + auto-rollback
-hivra-panel rollback            # revert to previous image
-hivra-panel domain <fqdn>       # update Caddy domain
-hivra-panel schedule            # install systemd timer / cron for background updates & heartbeat
+hivra-panel status                 # show running services
+hivra-panel logs [service]         # follow container logs
+hivra-panel setup-code             # print pending first-run setup code
+hivra-panel backup [--quiet]       # back up Postgres, /data, and .env
+hivra-panel restore <stamp|path>   # restore a backup snapshot
+hivra-panel upgrade [version]      # back up, pull image, refresh compose, and restart
+hivra-panel domain <fqdn>          # update Caddy domain
+hivra-panel schedule               # write /etc/cron.d/hivra-panel from settings
+hivra-panel restart | stop | start # control stack lifecycle
 ```
+
+To revert after a bad upgrade, restore a snapshot with `hivra-panel restore <stamp|path>` (or re-run `hivra-panel upgrade <previous-version>`).
 
 ## Ops & Security Center, APIs & MCP
 

@@ -21,6 +21,7 @@ func TestSessionLifecycleStatusInboxAndRestore(t *testing.T) {
 		ComputerID: "computer:test-box",
 		StatePath:  stateFile,
 	})
+	defer mgr.Close()
 
 	msgB64 := base64.StdEncoding.EncodeToString([]byte("All 12 tests passed"))
 	script := "printf '\\033]7501;state=working:app=vitest\\033\\\\'; sleep 0.05; printf 'RESULT_OK\\n'; printf '\\033]7501;state=done:app=vitest:msg=" + msgB64 + "\\033\\\\'"
@@ -86,6 +87,7 @@ func TestSessionLifecycleStatusInboxAndRestore(t *testing.T) {
 
 func TestCloseBlockPreservesActiveWindowOnSplit(t *testing.T) {
 	mgr := NewManager(ManagerConfig{ComputerID: "computer:split-test"})
+	defer mgr.Close()
 	view1, _, err := mgr.CreateSession(SpawnOptions{
 		Label:   "work",
 		Command: []string{"/bin/sh", "-c", "sleep 5"},
@@ -142,6 +144,7 @@ func TestConcurrentMutationsAndSinglePassRunAction(t *testing.T) {
 			},
 		},
 	})
+	defer mgr.Close()
 	view, blk, err := mgr.CreateSession(SpawnOptions{
 		Label:   "race",
 		Command: []string{"/bin/sh", "-c", "sleep 5"},
@@ -180,6 +183,7 @@ func TestManagerDebouncedPersistAndFlush(t *testing.T) {
 	dir := t.TempDir()
 	stateFile := filepath.Join(dir, "state.json")
 	mgr := NewManager(ManagerConfig{StatePath: stateFile})
+	defer mgr.Close()
 
 	view, _, err := mgr.CreateSession(SpawnOptions{
 		Label:   "burst-a",
@@ -203,6 +207,7 @@ func TestManagerDebouncedPersistAndFlush(t *testing.T) {
 
 func TestManagerClearDoneInboxPreservesBlockedAndWorking(t *testing.T) {
 	mgr := NewManager(ManagerConfig{ComputerID: "computer:clear-done"})
+	defer mgr.Close()
 	subID, ch := mgr.SubscribeEvents()
 	defer mgr.UnsubscribeEvents(subID)
 
@@ -274,6 +279,7 @@ func TestManagerClearDoneInboxPreservesBlockedAndWorking(t *testing.T) {
 
 func TestManagerGetSessionViewDirectLookup(t *testing.T) {
 	mgr := NewManager(ManagerConfig{ComputerID: "computer:view-direct"})
+	defer mgr.Close()
 	v1, _, err := mgr.CreateSession(SpawnOptions{
 		Label:   "backend",
 		Command: []string{"/bin/sh", "-c", "sleep 0.1"},
@@ -297,6 +303,7 @@ func TestManagerGetSessionViewDirectLookup(t *testing.T) {
 
 func TestSpawnBlockShellAllowlistEnvGuardAndActionSafety(t *testing.T) {
 	mgr := NewManager(ManagerConfig{ComputerID: "computer:sec-test"})
+	defer mgr.Close()
 
 	if _, _, err := mgr.CreateSession(SpawnOptions{Label: "bad-shell", Shell: "/tmp/not-a-shell"}); err == nil {
 		t.Fatal("expected unsupported shell to be rejected")
@@ -428,5 +435,36 @@ func TestWave10RunActionSanitizesEnvAndOptionalArgsAndLiveSessionCount(t *testin
 	_, _ = blk.Wait()
 	if got := mgr.LiveSessionCount(); got != 0 {
 		t.Fatalf("expected LiveSessionCount=0 after child exit, got %d", got)
+	}
+}
+
+func TestManagerCloseCancelsPersistTimerAndPreventsLateFlush(t *testing.T) {
+	dir := t.TempDir()
+	stateFile := filepath.Join(dir, "nested", "state.json")
+	mgr := NewManager(ManagerConfig{
+		ComputerID: "computer:close-test",
+		StatePath:  stateFile,
+	})
+
+	_, blk, err := mgr.CreateSession(SpawnOptions{
+		Label:   "long-lived",
+		Command: []string{"/bin/sh", "-c", "sleep 30"},
+		Shell:   "none",
+	})
+	if err != nil {
+		t.Fatalf("CreateSession failed: %v", err)
+	}
+
+	mgr.Close()
+	mgr.FlushState()
+
+	// Wait longer than the 100ms persist debounce to ensure no timer fires after Close.
+	time.Sleep(150 * time.Millisecond)
+
+	if _, err := os.Stat(stateFile); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected no state file after Close, got err=%v", err)
+	}
+	if _, err := blk.Wait(); err != nil {
+		t.Fatalf("expected closed block Wait to complete, got %v", err)
 	}
 }

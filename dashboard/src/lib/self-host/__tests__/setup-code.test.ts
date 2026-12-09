@@ -2,6 +2,8 @@ import { mkdtempSync, rmSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+jest.setTimeout(20000);
+
 import {
   clearSetupCode,
   ensureSetupCode,

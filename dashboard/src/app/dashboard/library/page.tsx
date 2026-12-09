@@ -160,9 +160,9 @@ export default function LibraryPage() {
         <button onClick={() => router.push("/dashboard")} style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 44, padding: "0 2px", background: "none", border: "none", cursor: "pointer", marginBottom: "1.25rem", fontFamily: "var(--font-sans)", fontSize: 10, textTransform: "uppercase", letterSpacing: "0.2em", opacity: 0.5 }}>
           <ArrowLeft size={12} /> {libraryCopy.returnToCommandCenter}
         </button>
-        <h2 className="serif" style={{ fontSize: "2.2rem", fontWeight: 600, letterSpacing: "-0.03em", lineHeight: 1.1, marginBottom: "1rem" }}>
+        <h1 className="serif" style={{ fontSize: "2.2rem", fontWeight: 600, letterSpacing: "-0.03em", lineHeight: 1.1, marginBottom: "1rem" }}>
           {libraryCopy.titlePrefix}{libraryCopy.titleSeparator}<em style={{ fontStyle: "normal" }}>{libraryCopy.titleEmphasis}</em>{libraryCopy.titleSuffix}
-        </h2>
+        </h1>
         <p style={{ opacity: 0.8, fontSize: 14, maxWidth: "600px", lineHeight: 1.6 }}>{libraryCopy.intro}</p>
         <p style={{ opacity: 0.5, fontSize: 12, marginTop: "0.5rem" }}>
           {libraryCopy.sourcePrefix} <a href="https://github.com/msitarzewski/agency-agents" target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'underline', color: 'inherit' }}>{libraryCopy.sourceLinkLabel}</a>{libraryCopy.sourceSuffix}
@@ -184,6 +184,7 @@ export default function LibraryPage() {
           <Search size={16} style={{ position: "absolute", left: "12px", top: "50%", transform: "translateY(-50%)", opacity: 0.4 }} />
           <input
             type="search"
+            aria-label={libraryCopy.searchPlaceholder}
             enterKeyHint="search"
             autoCapitalize="none"
             placeholder={libraryCopy.searchPlaceholder}
@@ -267,7 +268,7 @@ export default function LibraryPage() {
                   <div style={{ display: "flex", gap: "0.5rem" }}>
                     <button 
                       onClick={() => openTemplatePreview(t)}
-                      aria-label={libraryCopy.viewPrompt}
+                      aria-label={`${libraryCopy.viewPrompt}: ${t.name}`}
                       style={{
                         minWidth: 44,
                         minHeight: 44,
@@ -326,7 +327,7 @@ export default function LibraryPage() {
                   <div style={{ display: "flex", gap: "0.5rem" }}>
                     <button 
                       onClick={() => openTemplatePreview(t)}
-                      aria-label={libraryCopy.viewPrompt}
+                      aria-label={`${libraryCopy.viewPrompt}: ${t.name}`}
                       style={{
                         minWidth: 44,
                         minHeight: 44,

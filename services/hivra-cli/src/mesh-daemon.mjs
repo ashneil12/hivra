@@ -129,16 +129,26 @@ function readJsonBody(req, maxBytes = 64 * 1024) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let total = 0;
+    let aborted = false;
+    let settled = false;
     req.on("data", (chunk) => {
+      if (aborted) return;
       total += chunk.length;
       if (total > maxBytes) {
-        reject(Object.assign(new Error("Payload too large"), { status: 413 }));
-        req.destroy();
+        aborted = true;
+        chunks.length = 0;
+        req.pause();
+        if (!settled) {
+          settled = true;
+          reject(Object.assign(new Error("Payload too large"), { status: 413 }));
+        }
         return;
       }
       chunks.push(chunk);
     });
     req.on("end", () => {
+      if (aborted || settled) return;
+      settled = true;
       const raw = Buffer.concat(chunks).toString("utf8").trim();
       if (!raw) return resolve({});
       try {
@@ -147,7 +157,11 @@ function readJsonBody(req, maxBytes = 64 * 1024) {
         reject(Object.assign(new Error("Invalid JSON body"), { status: 400 }));
       }
     });
-    req.on("error", reject);
+    req.on("error", (err) => {
+      if (aborted || settled) return;
+      settled = true;
+      reject(err);
+    });
   });
 }
 
@@ -158,6 +172,7 @@ function sendJson(res, status, body) {
     "Content-Type": "application/json",
     "Content-Length": Buffer.byteLength(payload),
     "Cache-Control": "no-store",
+    ...(status === 413 ? { Connection: "close" } : {}),
   });
   res.end(payload);
 }
@@ -1436,6 +1451,7 @@ export async function startMeshDaemon({
   enableCloudBridge = true,
   enablePersistence = true,
   cloudSyncIntervalMs = 20_000,
+  socketLivenessIntervalMs = 2000,
 } = {}) {
   const effectiveCliDir = resolveEffectiveCliDir({ cliDir, homeDir, env });
   const effectiveBrainDir =
@@ -2803,10 +2819,28 @@ export async function startMeshDaemon({
     }
   }
 
+  let livenessTimer = null;
+  if (!isWindows && socketLivenessIntervalMs > 0) {
+    livenessTimer = setInterval(() => {
+      try {
+        const st = fs.statSync(socketPath);
+        if (ownedSocketIno !== null && st.ino !== ownedSocketIno) {
+          stopDaemon().catch(() => {});
+        }
+      } catch (err) {
+        if (err?.code === "ENOENT" || err?.code === "ENOTDIR") {
+          stopDaemon().catch(() => {});
+        }
+      }
+    }, socketLivenessIntervalMs);
+    livenessTimer.unref?.();
+  }
+
   let stopped = false;
   async function stopDaemon() {
     if (stopped) return;
     stopped = true;
+    if (livenessTimer) clearInterval(livenessTimer);
     if (syncTimer) clearInterval(syncTimer);
     for (const client of sseClients) {
       clearInterval(client.keepalive);

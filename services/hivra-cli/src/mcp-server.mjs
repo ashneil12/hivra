@@ -345,6 +345,7 @@ export const MCP_TOOLS = [
         host: { type: "string", description: "Paired host name, nodeId, or UUID" },
       },
       required: ["host"],
+      additionalProperties: false,
     },
   },
   {

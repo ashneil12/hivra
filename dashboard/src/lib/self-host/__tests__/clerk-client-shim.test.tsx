@@ -163,6 +163,29 @@ describe("local operator sign-in redirect", () => {
       render(<SignIn />);
     });
 
-    expect(await screen.findByLabelText("Setup code")).toBeInTheDocument();
+    const setupCodeInput = await screen.findByLabelText("Setup code");
+    expect(setupCodeInput).toBeInTheDocument();
+    const expectedIds = [
+      "hivra-local-setup-code",
+      "hivra-local-name",
+      "hivra-local-email",
+      "hivra-local-password",
+      "hivra-local-confirm-password",
+    ];
+    for (const id of expectedIds) {
+      const el = document.getElementById(id) as HTMLInputElement;
+      expect(el).toBeInTheDocument();
+      expect(el.style.borderRadius).toBe("var(--hg-radius-md)");
+      expect(el.style.padding).toBe("12px 14px");
+      const reactPropsKey = Object.keys(el).find((key) => key.startsWith("__reactProps$"));
+      const style = reactPropsKey
+        ? (el as unknown as Record<string, { style?: Record<string, unknown> }>)[reactPropsKey]?.style
+        : undefined;
+      expect(style).toMatchObject({
+        border: "1px solid var(--hg-stroke-strong)",
+        borderRadius: "var(--hg-radius-md)",
+        background: "var(--hg-fill-1)",
+      });
+    }
   });
 });

@@ -126,6 +126,24 @@ export default clerkMiddleware(async (auth, request) => {
     return blockedResponse;
   }
   if (isProtectedPath(request.nextUrl.pathname) || requiresAuth(request)) {
+    if (request.nextUrl.pathname.startsWith("/api/")) {
+      let userId: string | null = null;
+      try {
+        userId = (await auth())?.userId ?? null;
+      } catch {
+        userId = null;
+      }
+      if (!userId) {
+        const unauthorized = NextResponse.json(
+          { error: "Unauthorized" },
+          { status: 401, headers: { "Cache-Control": "no-store" } },
+        );
+        if (noIndexHost) {
+          unauthorized.headers.set("X-Robots-Tag", "noindex, nofollow");
+        }
+        return unauthorized;
+      }
+    }
     await auth.protect();
   }
 

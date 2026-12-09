@@ -9,6 +9,7 @@ import {
   HOMEPAGE_FAQ,
   HOME_AGENTS,
   PRICING,
+  SELF_HOST_SOURCE_URL,
   SEPARATE,
   STEPS,
   STICKY,
@@ -60,7 +61,7 @@ describe("homepage copy", () => {
 
   it("leads with the agent's own computer", () => {
     expect(`${HERO.titleLead} ${HERO.titleWord} ${HERO.titleTail}`).toBe("Give your AI agent a computer of its own.");
-    expect(HERO.proof).toEqual(["Isolated cloud computer per agent", "Verified browser and test receipts", "Hivra Cloud or your own server"]);
+    expect(HERO.proof).toEqual(["Own computer for every agent", "Real test and browser proof", "Hivra Cloud or your own server"]);
     expect(TOOLBOX.installCommand).toBe("hivra setup");
     expect(HERO.secondaryHref).toBe("#how");
     expect(`${SEPARATE.title} ${SEPARATE.titleTail}`).toBe("Your agent needs a real machine. It doesn't need yours.");
@@ -122,10 +123,13 @@ describe("homepage copy", () => {
   });
 
   // Implementation notes 7 and 8.
-  it("does not advertise a finished open-source release or the starter credit", () => {
+  it("links the live open-source repository and self-host installer without naming a licence or starter credit", () => {
     const openSource = HOMEPAGE_FAQ.find(({ q }) => q === "Is Hivra open source?");
-    expect(openSource?.a).toContain("will be provided when the release is ready");
-    expect(VISIBLE_COPY.filter(text => /starter credit|\$2\b/i.test(text))).toEqual([]);
+    expect(openSource?.a).toContain(SELF_HOST_SOURCE_URL);
+    expect(openSource?.a).toContain("self-host/install.sh");
+    expect(PRICING.free.body.join(" ")).toContain(SELF_HOST_SOURCE_URL);
+    expect(PRICING.free.features.join(" ")).toContain("self-host/install.sh");
+    expect(VISIBLE_COPY.filter(text => /public domain|\bapache\b|\bmit\b|\bgpl\b|starter credit|\$2\b/i.test(text))).toEqual([]);
   });
 
   it("states the prices and sizes checkout sells", () => {

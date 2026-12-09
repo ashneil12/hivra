@@ -408,6 +408,7 @@ type Manager struct {
 	persistTimer    *time.Timer
 	persistDirty    bool
 	suppressPersist bool
+	closed          bool
 	cfg             ManagerConfig
 	sessions   []*Session
 	clients    map[string]ClientInfo
@@ -1911,6 +1912,10 @@ func (m *Manager) persistState() {
 		return
 	}
 	m.persistMu.Lock()
+	if m.closed {
+		m.persistMu.Unlock()
+		return
+	}
 	m.persistDirty = true
 	if m.persistTimer == nil {
 		m.persistTimer = time.AfterFunc(100*time.Millisecond, func() {
@@ -1930,7 +1935,8 @@ func (m *Manager) FlushState() {
 		m.persistTimer.Stop()
 		m.persistTimer = nil
 	}
-	if !m.persistDirty {
+	if m.closed || !m.persistDirty {
+		m.persistDirty = false
 		m.persistMu.Unlock()
 		return
 	}
@@ -1938,6 +1944,51 @@ func (m *Manager) FlushState() {
 	m.persistMu.Unlock()
 
 	m.writeStateNow()
+}
+
+// Close cancels pending persistence timers, prevents late flushes, and terminates active session blocks.
+func (m *Manager) Close() {
+	m.persistMu.Lock()
+	m.closed = true
+	if m.persistTimer != nil {
+		m.persistTimer.Stop()
+		m.persistTimer = nil
+	}
+	m.persistDirty = false
+	m.persistMu.Unlock()
+
+	m.mu.Lock()
+	var blocks []*Block
+	for _, s := range m.sessions {
+		for _, w := range s.Windows {
+			blocks = append(blocks, w.Blocks...)
+		}
+	}
+	m.sessions = nil
+	m.mu.Unlock()
+
+	for _, b := range blocks {
+		b.mu.Lock()
+		if !b.Exited && !b.reaping && b.ptyHandle != nil && b.ptyHandle.Cmd != nil && b.ptyHandle.Cmd.Process != nil {
+			_ = syscall.Kill(-b.ptyHandle.Cmd.Process.Pid, syscall.SIGTERM)
+			_ = syscall.Kill(-b.ptyHandle.Cmd.Process.Pid, syscall.SIGKILL)
+			b.closeMaster()
+		}
+		b.mu.Unlock()
+		b.closeAllStreams()
+	}
+
+	if len(blocks) > 0 {
+		deadline := time.NewTimer(2 * time.Second)
+		defer deadline.Stop()
+		for _, b := range blocks {
+			select {
+			case <-b.doneCh:
+			case <-deadline.C:
+				return
+			}
+		}
+	}
 }
 
 func (m *Manager) writeStateNow() {
@@ -1980,6 +2031,9 @@ func (m *Manager) writeStateNow() {
 
 	m.persistMu.Lock()
 	defer m.persistMu.Unlock()
+	if m.closed {
+		return
+	}
 	dir := filepath.Dir(m.cfg.StatePath)
 	_ = os.MkdirAll(dir, 0o700)
 	data, err := json.Marshal(st)

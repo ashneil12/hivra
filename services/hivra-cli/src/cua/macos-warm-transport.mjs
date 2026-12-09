@@ -81,13 +81,22 @@ export class PersistentMacOSSwiftTransport extends PersistentJsonLineTransport {
         try {
           writeFileSync(srcPath, source, { mode: 0o600 });
           await execFileAsync("swiftc", ["-O", srcPath, "-o", tmpBin], {
-            timeout: 30_000,
+            timeout: 120_000,
             env: { ...process.env, ...this.env },
           });
           renameSync(tmpBin, binPath);
         } catch (err) {
-          this.unavailableReason = `swiftc compile failed: ${err instanceof Error ? err.message : String(err)}`;
-          throw new WarmTransportUnavailableError(this.unavailableReason);
+          const msg = `swiftc compile failed: ${err instanceof Error ? err.message : String(err)}`;
+          const isTransient = Boolean(
+            err?.killed ||
+            err?.signal === "SIGTERM" ||
+            err?.signal === "SIGKILL" ||
+            /timed out/i.test(String(err?.message || "")),
+          );
+          if (!isTransient) {
+            this.unavailableReason = msg;
+          }
+          throw new WarmTransportUnavailableError(msg);
         } finally {
           try { rmSync(srcPath, { force: true }); } catch {}
           try { rmSync(tmpBin, { force: true }); } catch {}

@@ -7,7 +7,8 @@ import { createZipBuffer } from "./zip.mjs";
 
 import { detectCodingAgents, inspectAgentHooks } from "./agent-installer.mjs";
 import { detectCliInstallation } from "./cli-installer.mjs";
-import { loadCliConfig, loadFeatures, resolveCliDir } from "./config.mjs";
+import { loadCliConfig, loadFeatures } from "./config.mjs";
+import { resolveEffectiveCliDir } from "./hook-utils.mjs";
 import { getSharedMemoryLocalStatus } from "./memory-bridge.mjs";
 import { isMeshDaemonHealthy, resolveMeshSocketPath } from "./mesh-client.mjs";
 import { HubClient } from "./hub-client.mjs";
@@ -85,7 +86,7 @@ export async function runDoctor({
   homeDir = os.homedir(),
   env = process.env,
 } = {}) {
-  const dir = resolveCliDir(cliDir);
+  const dir = resolveEffectiveCliDir({ cliDir, homeDir, env });
   const config = loadCliConfig(dir);
   const client = config?.url && config?.token ? new HubClient({ cliDir: dir, fetchImpl }) : null;
 
@@ -300,15 +301,43 @@ export async function runDoctor({
 
   // 8. Standalone CLI on PATH & feature toggles
   const enabledFeatureCount = Object.values(features).filter(Boolean).length;
+  const isWorktreeEntry = (() => {
+    const rawEntry = String(cliInstall.entryPath || "").trim();
+    if (!rawEntry) return false;
+    let dir = path.dirname(path.resolve(rawEntry));
+    for (let depth = 0; depth < 8; depth += 1) {
+      const dotGit = path.join(dir, ".git");
+      try {
+        const st = fs.lstatSync(dotGit);
+        if (st.isFile()) {
+          const content = fs.readFileSync(dotGit, "utf8");
+          if (/^gitdir:\s*.*[/\\]worktrees[/\\]/m.test(content)) return true;
+        }
+        if (st.isDirectory()) return false;
+      } catch {
+        // continue walking up
+      }
+      const parent = path.dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+    return false;
+  })();
   checks.push({
     id: "cli-install",
     name: "Hivra CLI installation & features",
-    status: cliInstall.cliInstalled ? "pass" : "warn",
-    detail: cliInstall.cliInstalled
-      ? `Installed at ${cliInstall.cliPath} (on PATH: ${cliInstall.onPath ? "yes" : "no"}); ${enabledFeatureCount}/${Object.keys(features).length} features enabled.`
-      : `hivra binary not found on PATH yet; ${enabledFeatureCount}/${Object.keys(features).length} features enabled.`,
-    fix: !cliInstall.cliInstalled ? "Run: hivra cli install  (or install from Hivra Desktop in 1 click)" : null,
-    meta: { cliInstall, features },
+    status: !cliInstall.cliInstalled || isWorktreeEntry ? "warn" : "pass",
+    detail: !cliInstall.cliInstalled
+      ? `hivra binary not found on PATH yet; ${enabledFeatureCount}/${Object.keys(features).length} features enabled.`
+      : isWorktreeEntry
+        ? `Installed at ${cliInstall.cliPath}, but entryPath points inside a temporary git worktree (${cliInstall.entryPath}); ${enabledFeatureCount}/${Object.keys(features).length} features enabled.`
+        : `Installed at ${cliInstall.cliPath} (on PATH: ${cliInstall.onPath ? "yes" : "no"}); ${enabledFeatureCount}/${Object.keys(features).length} features enabled.`,
+    fix: !cliInstall.cliInstalled
+      ? "Run: hivra cli install  (or install from Hivra Desktop in 1 click)"
+      : isWorktreeEntry
+        ? "Re-run: hivra cli install from your main checkout so the shim does not depend on a temporary git worktree."
+        : null,
+    meta: { cliInstall, isWorktreeEntry, features },
   });
 
   // 9. Local-First Shared Memory + Encrypted Cloud Sync + Optional Managed gbrain
@@ -326,24 +355,28 @@ export async function runDoctor({
   });
 
   // 10. Unified Agent Mesh & passive hooks
+  const unwiredHooks = agentHooks.detected.filter(
+    (a) => !agentHooks.wired.some((w) => w.agent === a),
+  );
+  const hasUnwiredHooks = Boolean(features["agent-hooks"]) && unwiredHooks.length > 0;
   checks.push({
     id: "agent-mesh-and-hooks",
     name: "Unified Agent Mesh & passive hooks",
     status: !features["agent-mesh"] && !features["agent-hooks"]
       ? "pass"
-      : meshHealthy || agentHooks.wired.length > 0
+      : (meshHealthy || agentHooks.wired.length > 0) && !hasUnwiredHooks
         ? "pass"
         : "warn",
-    detail: `Mesh: ${!features["agent-mesh"] ? "disabled" : meshHealthy ? "running" : "stopped (auto-starts on demand)"}; Hooks: ${!features["agent-hooks"] ? "disabled" : `${agentHooks.wired.length}/${agentHooks.detected.length} wired`}.`,
-    fix: features["agent-hooks"] && agentHooks.detected.length > 0 && agentHooks.wired.length === 0
-      ? "Run: hivra features enable agent-hooks"
+    detail: `Mesh: ${!features["agent-mesh"] ? "disabled" : meshHealthy ? "running" : "stopped (auto-starts on demand)"}; Hooks: ${!features["agent-hooks"] ? "disabled" : `${agentHooks.wired.length}/${agentHooks.detected.length} wired${hasUnwiredHooks ? ` (missing: ${unwiredHooks.join(", ")})` : ""}`}.`,
+    fix: hasUnwiredHooks
+      ? "Run: hivra setup"
       : null,
     meta: {
       meshEnabled: features["agent-mesh"],
       meshRunning: meshHealthy,
       socketPath: meshSocket,
       hooksEnabled: features["agent-hooks"],
-      hooks: agentHooks,
+      hooks: { ...agentHooks, unwired: unwiredHooks },
     },
   });
 
@@ -373,8 +406,8 @@ function readTailUtf8(filePath, maxBytes = 1_048_576) {
   }
 }
 
-export function writeDoctorSupportBundle(report, { outputPath, cliDir, env = process.env } = {}) {
-  const dir = resolveCliDir(cliDir);
+export function writeDoctorSupportBundle(report, { outputPath, cliDir, homeDir = os.homedir(), env = process.env } = {}) {
+  const dir = resolveEffectiveCliDir({ cliDir, homeDir, env });
   const cliConfig = loadCliConfig(dir);
   const extraSecrets = cliConfig?.token ? [cliConfig.token] : [];
   try {

@@ -13,6 +13,7 @@ import type { PlanKey } from "@/lib/subscription/plans";
 
 interface PoolControlPanelProps {
   planKey: PlanKey;
+  maxAgents?: number;
   agents: PoolAgentAllocation[];
   initialMode?: PoolControlMode;
   persistPreference?: boolean;
@@ -26,6 +27,7 @@ interface PoolControlPanelProps {
  */
 export function PoolControlPanel({
   planKey,
+  maxAgents,
   agents,
   initialMode = "basic",
   persistPreference = false,
@@ -97,6 +99,10 @@ export function PoolControlPanel({
       }),
     [planKey, mode, oversub, agents],
   );
+  const resolvedMaxAgents =
+    typeof maxAgents === "number" && Number.isFinite(maxAgents) && maxAgents >= 0
+      ? maxAgents
+      : telemetry.maxAgents;
 
   return (
     <section
@@ -113,7 +119,9 @@ export function PoolControlPanel({
       <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
         <div style={{ fontSize: 13, color: "var(--text-secondary)" }}>
           <strong style={{ color: "var(--text-primary)" }}>
-            {telemetry.agentCount} of {telemetry.maxAgents} agents
+            {resolvedMaxAgents >= 999
+              ? `${telemetry.agentCount} agents`
+              : `${telemetry.agentCount} of ${resolvedMaxAgents} agents`}
           </strong>{" "}
           · {telemetry.storageUsedGb} of {telemetry.storagePoolGb} GB storage
           {mode === "advanced" ? ` · ${telemetry.appliedOversubscriptionRatio}× shared headroom` : ""}

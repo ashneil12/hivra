@@ -10,8 +10,8 @@
 //   person provides and pays for. Holder-funded access is separate.
 // - A promised login always carries "subject to the provider's terms".
 // - No unlimited or counted agents, no speed promises, no complete-security
-//   claim, no public open-source release until it is verified, and no starter
-//   credit until it is active.
+//   claim, and no starter credit until it is active. Copy may link the live
+//   open-source repository (never say "public domain" or name the licence).
 // - Agents keep their own interfaces; nothing promises a generic chat.
 
 import {
@@ -55,12 +55,12 @@ export const HERO = {
   titleWord: "AI agent",
   titleTail: "a computer of its own.",
   subhead:
-    "Close your laptop and let Claude Code, Codex, Hermes and OpenClaw keep working on isolated cloud computers instead of your daily machine. Keep your files separate, verify real browser and test runs, and run on Hivra Cloud or your own server.",
+    "Close your laptop and your AI keeps working. Claude Code, Codex, Hermes and OpenClaw each get their own computer, remember your project between chats, and prove their work passed. Run on Hivra Cloud or your own machine.",
   primary: "Launch an agent",
   secondary: "See how Hivra works",
   secondaryHref: "#how",
   /** Three short trust points under the buttons, in this order (one icon each in Hero.tsx). */
-  proof: ["Isolated cloud computer per agent", "Verified browser and test receipts", "Hivra Cloud or your own server"],
+  proof: ["Own computer for every agent", "Real test and browser proof", "Hivra Cloud or your own server"],
 } as const;
 
 /** Straight under the hero: why the agent gets a computer of its own. */
@@ -68,25 +68,24 @@ export const SEPARATE = {
   title: "Your agent needs a real machine.",
   titleTail: "It doesn't need yours.",
   paragraphs: [
-    "Capable agents run shell commands, install packages, browse logged-in sites and edit code. That's why they're useful.",
-    "Your daily laptop holds your SSH keys, browser sessions, personal files and client work. One stray command reaches all of it, and closing the lid puts the machine to sleep.",
-    "Hivra puts each agent on a separate cloud computer built for the job. Give it the repo it needs, watch its screen from any browser, and step in whenever you want.",
+    "Your laptop holds your passwords, personal files and signed-in accounts. One bad command can touch all of them, and shutting the lid stops your agent cold.",
+    "Hivra gives each agent its own separate computer. Hand it the project it needs, watch its screen from any browser, and step in whenever you want.",
   ],
   comparison: {
     laptop: {
       label: "On your laptop",
       items: [
-        "Shares disk with personal files and SSH keys",
-        "Browser holds your signed-in accounts",
-        "Goes to sleep when you shut the lid",
+        "Can touch your personal files and passwords",
+        "Uses your signed-in browser accounts",
+        "Stops the moment you shut the lid",
       ],
     },
     hivra: {
       label: "On a Hivra computer",
       items: [
-        "Isolated cloud VM with its own disk",
-        "Only the repo and AI key you hand it",
-        "Paid Hivra Cloud stays on when your laptop closes",
+        "Its own separate computer and disk",
+        "Sees only the project and AI key you give it",
+        "Paid Hivra Cloud keeps working after your laptop closes",
       ],
     },
   },
@@ -127,7 +126,7 @@ export interface HomeAgent {
 export const AGENTS_SECTION = {
   title: "Pick your agent.",
   titleTail: "We give it a computer.",
-  intro: "Choose the agent you already trust. Each one gets its own isolated environment, persistent files and native interface.",
+  intro: "Pick the agent you already trust. Each one gets its own separate computer, saved files and native screen.",
   compare: "Compare all agents",
   compareAlternatives: "Compare Hivra vs alternatives",
   compareAlternativesHref: "/compare",
@@ -139,7 +138,7 @@ export const HOME_AGENTS: HomeAgent[] = [
     id: "hermes",
     name: "Hermes Agent",
     role: "Research and automation",
-    line: "Research topics, browse the web, automate repeat tasks and keep memory across runs on its own computer.",
+    line: "Researches topics, browses the web, runs repeat tasks and remembers past runs on its own computer.",
     badge: "Recommended",
     href: buildLaunchHref({ start: true, profile: "hermes" }),
     detailsHref: "/agents/hermes",
@@ -150,7 +149,7 @@ export const HOME_AGENTS: HomeAgent[] = [
     id: "claude-code",
     name: "Claude Code",
     role: "Coding with Claude",
-    line: "Build features, fix bugs and run test suites in an isolated cloud environment, off your laptop.",
+    line: "Builds features, fixes bugs and runs tests on its own cloud computer, off your laptop.",
     detail: "Sign in with your Claude account, subject to the provider's terms, or use Hivra credits where supported.",
     href: buildLaunchHref({ start: true, profile: "claude-code" }),
     detailsHref: "/agents/claude-code",
@@ -161,7 +160,7 @@ export const HOME_AGENTS: HomeAgent[] = [
     id: "codex",
     name: "OpenAI Codex",
     role: "Coding with Codex",
-    line: "Write, debug and test code on a dedicated cloud computer without exposing your local machine.",
+    line: "Writes, debugs and tests code on its own cloud computer without touching your laptop.",
     detail: "Sign in with your ChatGPT account, subject to the provider's terms, or use a supported API key.",
     href: buildLaunchHref({ start: true, profile: "codex" }),
     detailsHref: "/agents/codex",
@@ -172,7 +171,7 @@ export const HOME_AGENTS: HomeAgent[] = [
     id: "openclaw",
     name: "OpenClaw",
     role: "Your agent in your messaging apps",
-    line: "Message your agent from supported chat apps while every command runs on a separate computer.",
+    line: "Message your agent from your chat apps while every command runs on a separate computer.",
     href: buildLaunchHref({ start: true, profile: "openclaw" }),
     detailsHref: "/agents/openclaw",
     detailsLabel: "Read guide",
@@ -182,7 +181,7 @@ export const HOME_AGENTS: HomeAgent[] = [
     id: "agent-zero",
     name: "Agent Zero",
     role: "For more involved tasks",
-    line: "Hand over multi-step work and let it plan, run tools and report back on its own screen.",
+    line: "Hand over bigger multi-step jobs and let it plan, run tools and report back on its own screen.",
     href: buildLaunchHref({ start: true, profile: "agent-zero" }),
     detailsHref: "/agents/agent-zero",
     detailsLabel: "Read guide",
@@ -200,13 +199,13 @@ export interface ToolboxCapability {
 
 /** Built-in capabilities on every Hivra computer and local-first CLI. Anchor #toolbox. */
 export const TOOLBOX = {
-  title: "Built into every Hivra computer.",
+  title: "Give your agents superpowers.",
   titleTail: "Local first, cloud when you need it.",
   intro:
-    "Everything a bare server does not give you: shared memory across chats, verified browser and test proof, and dedicated cloud computers when you close your laptop. Local tools work offline with no account required.",
+    "Everything a bare server does not give you: shared memory between chats, proof that tests really ran, and a cloud computer that works while your laptop is shut.",
   installCommand: "hivra setup",
-  installNote: "Local memory and QA run offline with no account. Run hivra login only when launching cloud computers.",
-  moreSummary: "Under the hood: more built-in tools (agent mesh, desktop automation, local knowledge graph)",
+  installNote: "Runs offline on your laptop with no account. Run hivra login only when you want a cloud computer.",
+  moreSummary: "Under the hood: more built-in tools (agent mesh, desktop control, local memory search)",
   guideLabel: "Read the agent handbook",
   guideHref: "/agent-guide.md",
   sandboxesLabel: "Explore Linux sandboxes",
@@ -214,47 +213,47 @@ export const TOOLBOX = {
   items: [
     {
       id: "compute",
-      tag: "On demand",
-      title: "Cloud computers and sandboxes",
+      tag: "Own computer",
+      title: "Runs while your laptop is shut",
       command: "hivra computers launch",
-      body: "Spin up isolated Linux computers and gVisor sandboxes on Hivra Cloud, your own Proxmox server or a paired spare laptop.",
+      body: "Give your AI its own Linux computer on Hivra Cloud, your own server or a spare laptop.",
     },
     {
       id: "memory",
-      tag: "Local first",
-      title: "Shared memory and verified handoffs",
+      tag: "Shared memory",
+      title: "Stops forgetting between chats",
       command: "hivra checkpoint",
-      body: "Keep shared memory offline across Claude Code, Codex and Cursor, and record verified git state and check output before starting a fresh chat.",
+      body: "Claude Code, Codex and Cursor share one memory offline on your laptop, so you never explain the same thing twice.",
     },
     {
       id: "qa",
       tag: "Real proof",
-      title: "Real browser and test proof",
+      title: "Catches AI when it lies",
       command: "hivra qa run",
-      body: "Catch agents claiming tests passed without running them. Grade real CLI, HTTP and isolated browser runs with SHA-256 receipts.",
+      body: "Checks real test runs and real browser clicks, and saves a signed receipt before your agent says it is done.",
     },
   ] as readonly ToolboxCapability[],
   moreItems: [
     {
       id: "mesh",
       tag: "Local and cloud",
-      title: "Local and cloud agent mesh",
+      title: "Agents that talk to each other",
       command: "hivra peer ls",
-      body: "Discover active agents across your laptop and cloud computers, exchange context with secrets scrubbed and wake idle peers on demand.",
+      body: "Find active agents on your laptop and cloud computers, share notes with secrets scrubbed, and wake idle agents when needed.",
     },
     {
       id: "cua",
       tag: "Desktop control",
-      title: "Cross-platform desktop automation",
+      title: "Safe background desktop control",
       command: "hivra cua see",
-      body: "Inspect pruned accessibility trees and run batched local desktop workflows with built-in blocks for OS auth dialogs and password managers.",
+      body: "Let agents see and click local apps in the background, with built-in blocks on password managers and system logins.",
     },
     {
       id: "gbrain",
       tag: "Optional",
-      title: "Managed local knowledge graph",
+      title: "Local memory search",
       command: "hivra mem status",
-      body: "Turn on optional local knowledge-graph indexing and optional encrypted cloud sync while coexisting with memory tools you already use.",
+      body: "Turn on fast local search and optional encrypted cloud sync while keeping the memory tools you already use.",
     },
   ] as readonly ToolboxCapability[],
 } as const;
@@ -277,7 +276,7 @@ export const STEPS = {
     {
       n: "1",
       title: "Choose your agent",
-      body: "Pick Hermes, Claude Code, Codex, OpenClaw or Agent Zero. Each gets its own isolated computer, persistent files and tools.",
+      body: "Pick Hermes, Claude Code, Codex, OpenClaw or Agent Zero. Each gets its own separate computer and files.",
     },
     {
       n: "2",
@@ -287,12 +286,12 @@ export const STEPS = {
     {
       n: "3",
       title: "Choose where it runs",
-      body: "Run it on Hivra Cloud so we handle the machine, or connect a supported Proxmox VE server you already control.",
+      body: "Run on Hivra Cloud so we handle the machine, or connect a supported Proxmox VE server you own.",
     },
     {
       n: "4",
       title: "Launch and get to work",
-      body: "Open your agent from any browser in its native interface. On a paid Hivra Cloud plan the computer stays on when you close your laptop.",
+      body: "Open your agent from any browser. On a paid Hivra Cloud plan the computer stays on when you close your laptop.",
     },
   ],
 } as const;
@@ -350,12 +349,13 @@ export const PRICING = {
     tagline: "No Hivra hosting charge",
     body: [
       "You provide and maintain the server. Hivra doesn't charge you for hosting it.",
-      "You can also self-host the open-source platform independently, once using a supported public release.",
+      `You can also self-host the open-source control plane directly from ${SELF_HOST_SOURCE_URL} with self-host/install.sh.`,
     ],
     features: [
       "Connect a supported Proxmox VE server you own",
       "Hivra doesn't charge you for hosting it",
       "Compatible agents run on your own hardware",
+      "Self-host the open-source control plane via self-host/install.sh",
       "Hermes currently requires Hivra Cloud through the hosted service",
     ],
     cta: "Connect your server",
@@ -453,8 +453,8 @@ export function homepageFaq(showTokenSentence = false): { q: string; a: string }
     {
       q: "Is Hivra open source?",
       a: [
-        "Hivra is being developed as an open-source platform, with the aim of letting people operate the functional platform on infrastructure they control.",
-        "The public repository and supported self-hosting instructions will be provided when the release is ready.",
+        `Yes. Hivra is open source and self-hostable, with the public repository at ${SELF_HOST_SOURCE_URL}.`,
+        "You can run the self-host control plane on your own machine or server using self-host/install.sh in the repository, with no Hivra account required.",
       ].join("\n\n"),
     },
   ];

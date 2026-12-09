@@ -112,6 +112,54 @@ impl Default for HostSettings {
     }
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct HostSettingsPatch {
+    pub lid_closed_awake: Option<bool>,
+    pub allow_remote_commands: Option<bool>,
+    pub allow_screen_stream: Option<bool>,
+    pub allow_agents: Option<bool>,
+    pub lan_discoverable: Option<bool>,
+    pub agent_isolation_mode: Option<String>,
+    pub agent_subnet_cidr: Option<String>,
+    pub agent_egress_policy: Option<String>,
+    pub workspace_root: Option<String>,
+    pub machine_role: Option<String>,
+    pub role_tags: Option<Vec<String>>,
+    pub nas_mount_point: Option<String>,
+}
+
+impl HostSettings {
+    pub fn merged_with(&self, patch: HostSettingsPatch) -> Self {
+        Self {
+            lid_closed_awake: patch.lid_closed_awake.unwrap_or(self.lid_closed_awake),
+            allow_remote_commands: patch.allow_remote_commands.unwrap_or(self.allow_remote_commands),
+            allow_screen_stream: patch.allow_screen_stream.unwrap_or(self.allow_screen_stream),
+            allow_agents: patch.allow_agents.unwrap_or(self.allow_agents),
+            lan_discoverable: patch.lan_discoverable.unwrap_or(self.lan_discoverable),
+            agent_isolation_mode: patch
+                .agent_isolation_mode
+                .unwrap_or_else(|| self.agent_isolation_mode.clone()),
+            agent_subnet_cidr: patch
+                .agent_subnet_cidr
+                .unwrap_or_else(|| self.agent_subnet_cidr.clone()),
+            agent_egress_policy: patch
+                .agent_egress_policy
+                .unwrap_or_else(|| self.agent_egress_policy.clone()),
+            workspace_root: patch
+                .workspace_root
+                .unwrap_or_else(|| self.workspace_root.clone()),
+            machine_role: patch
+                .machine_role
+                .unwrap_or_else(|| self.machine_role.clone()),
+            role_tags: patch.role_tags.unwrap_or_else(|| self.role_tags.clone()),
+            nas_mount_point: patch
+                .nas_mount_point
+                .unwrap_or_else(|| self.nas_mount_point.clone()),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostEnableDeepLink {
     pub hub_url: String,
@@ -1103,9 +1151,19 @@ impl HostModeManager {
         let _ = self.disable();
     }
 
+    #[cfg(test)]
     pub fn update_settings(&self, next: HostSettings) -> HostModeStatus {
         self.lan_discoverable.store(next.lan_discoverable, Ordering::Release);
         *self.settings.lock().unwrap_or_else(|e| e.into_inner()) = next;
+        self.status()
+    }
+
+    pub fn merge_settings(&self, patch: HostSettingsPatch) -> HostModeStatus {
+        let mut guard = self.settings.lock().unwrap();
+        let next = guard.merged_with(patch);
+        self.lan_discoverable.store(next.lan_discoverable, Ordering::Release);
+        *guard = next;
+        drop(guard);
         self.status()
     }
 
@@ -2731,6 +2789,37 @@ pub fn build_memory_backfill_args(
     Ok(args)
 }
 
+pub fn prepare_memory_backfill_args(
+    sources: Option<&[String]>,
+    include_transcripts: bool,
+    custom_path: Option<&str>,
+    dry_run: bool,
+    max_pages: Option<u32>,
+) -> Result<Vec<String>, String> {
+    let Some(raw_sources) = sources else {
+        return build_memory_backfill_args(&[], include_transcripts, custom_path, dry_run, max_pages);
+    };
+    let mut effective: Vec<String> = raw_sources
+        .iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if custom_path.map(str::trim).is_some_and(|p| !p.is_empty())
+        && !effective.iter().any(|s| s.eq_ignore_ascii_case("markdown"))
+    {
+        effective.push("markdown".to_string());
+    }
+    if include_transcripts
+        && !effective.iter().any(|s| s.eq_ignore_ascii_case("transcripts"))
+    {
+        effective.push("transcripts".to_string());
+    }
+    if effective.is_empty() {
+        return Err("Select at least one memory source.".to_string());
+    }
+    build_memory_backfill_args(&effective, include_transcripts, custom_path, dry_run, max_pages)
+}
+
 const ALLOWED_GBRAIN_ACTIONS: &[&str] = &["status", "install", "enable", "disable", "sync", "doctor"];
 
 pub fn build_local_gbrain_args(action: &str, postgres: bool, dry_run: bool) -> Result<Vec<String>, String> {
@@ -4173,4 +4262,62 @@ mod tests {
         assert!(!prod.contains(".lock().unwrap()"), "production host_mode.rs must recover poisoned mutexes");
     }
 
+    #[test]
+    fn merge_settings_preserves_omitted_fields() {
+        let manager = HostModeManager::new();
+        let initial = HostSettings {
+            lid_closed_awake: true,
+            allow_remote_commands: true,
+            allow_screen_stream: true,
+            allow_agents: true,
+            lan_discoverable: true,
+            agent_isolation_mode: "sandbox".to_string(),
+            agent_subnet_cidr: "192.0.2.0/24".to_string(),
+            agent_egress_policy: "allowlist".to_string(),
+            workspace_root: "/srv/workspaces".to_string(),
+            machine_role: "gpu-worker".to_string(),
+            role_tags: vec!["cuda".to_string(), "nas".to_string()],
+            nas_mount_point: "/mnt/nas".to_string(),
+        };
+        manager.update_settings(initial);
+
+        let patch: HostSettingsPatch = serde_json::from_str(
+            r#"{"lidClosedAwake":false,"lanDiscoverable":false}"#,
+        )
+        .unwrap();
+        let status = manager.merge_settings(patch);
+        assert!(!status.settings.lid_closed_awake);
+        assert!(!status.settings.lan_discoverable);
+        assert!(status.settings.allow_remote_commands);
+        assert_eq!(status.settings.agent_isolation_mode, "sandbox");
+        assert_eq!(status.settings.agent_subnet_cidr, "192.0.2.0/24");
+        assert_eq!(status.settings.agent_egress_policy, "allowlist");
+        assert_eq!(status.settings.workspace_root, "/srv/workspaces");
+        assert_eq!(status.settings.machine_role, "gpu-worker");
+        assert_eq!(status.settings.role_tags, vec!["cuda".to_string(), "nas".to_string()]);
+        assert_eq!(status.settings.nas_mount_point, "/mnt/nas");
+    }
+
+    #[test]
+    fn prepare_memory_backfill_args_rejects_explicit_empty_selection_and_honors_transcripts_only() {
+        let empty: Vec<String> = Vec::new();
+        assert!(prepare_memory_backfill_args(Some(&empty), false, None, true, None).is_err());
+
+        let transcripts_only =
+            prepare_memory_backfill_args(Some(&empty), true, None, true, None).unwrap();
+        assert_eq!(
+            transcripts_only,
+            vec!["mem", "backfill", "--json", "--sources", "transcripts", "--include-transcripts", "--dry-run"]
+        );
+
+        let md_only =
+            prepare_memory_backfill_args(Some(&empty), false, Some("/tmp/notes"), false, None).unwrap();
+        assert_eq!(
+            md_only,
+            vec!["mem", "backfill", "--json", "--sources", "markdown", "--path", "/tmp/notes"]
+        );
+
+        let omitted = prepare_memory_backfill_args(None, false, None, false, None).unwrap();
+        assert_eq!(omitted, vec!["mem", "backfill", "--json"]);
+    }
 }

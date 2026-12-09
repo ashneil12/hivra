@@ -75,6 +75,7 @@ export function domainMatchesAllowed(cookieDomain, allowedDomains) {
   const cd = normalizeDomainEntry(cookieDomain);
   if (!cd) return false;
   for (const rawAllowed of allowedDomains || []) {
+    if (String(rawAllowed || "").includes("*")) continue;
     const allowed = normalizeDomainEntry(rawAllowed);
     if (!isAllowedScopeDomain(allowed)) continue;
     if (cd === allowed) return true;
@@ -227,9 +228,17 @@ export function importScopedQaCookies({
   env = process.env,
 } = {}) {
   const safeProfile = validateProfileName(profile);
+  const rawAllowList = Array.isArray(allowDomains) ? allowDomains : [allowDomains];
+  for (const entry of rawAllowList) {
+    if (String(entry || "").includes("*")) {
+      throw new Error(
+        `Wildcard domain "${entry}" is rejected in --allow-domains. Provide exact domain(s) (e.g. app.example.com or 127.0.0.1).`,
+      );
+    }
+  }
   const domains = Array.from(
     new Set(
-      (Array.isArray(allowDomains) ? allowDomains : [allowDomains])
+      rawAllowList
         .map(normalizeDomainEntry)
         .filter(isAllowedScopeDomain),
     ),

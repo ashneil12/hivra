@@ -504,6 +504,37 @@ function formatRecallHits(hits, gbrainBlock = null) {
   return lines.join("\n");
 }
 
+const VALID_HANDOFF_STATUSES = new Set(["open", "in_progress", "blocked", "done"]);
+
+function validateHandoffStatus(raw, fallback) {
+  if (raw === undefined) return fallback;
+  if (typeof raw === "boolean") {
+    throw new Error(`Invalid --status "${raw}". Expected one of: open, in_progress, blocked, done.`);
+  }
+  const val = String(raw).trim();
+  if (!VALID_HANDOFF_STATUSES.has(val)) {
+    throw new Error(`Invalid --status "${raw}". Expected one of: open, in_progress, blocked, done.`);
+  }
+  return val;
+}
+
+function parseExpectedRevisionFlag(raw, { required = false } = {}) {
+  if (raw === undefined) {
+    if (required) {
+      throw new Error("Missing required --expected-revision <n>.");
+    }
+    return undefined;
+  }
+  if (typeof raw === "boolean" || String(raw).trim() === "") {
+    throw new Error(`Invalid --expected-revision "${raw}". Expected a non-negative integer.`);
+  }
+  const num = Number(raw);
+  if (!Number.isInteger(num) || num < 0) {
+    throw new Error(`Invalid --expected-revision "${raw}". Expected a non-negative integer.`);
+  }
+  return num;
+}
+
 export async function runMemoryCommand(
   sub,
   positionals = [],
@@ -663,6 +694,10 @@ export async function runMemoryCommand(
   }
 
   if (action === "checkpoint") {
+    const resolvedCwd = cwd && typeof cwd === "string" ? path.resolve(cwd) : "";
+    if (!resolvedCwd || !fs.existsSync(resolvedCwd) || !fs.statSync(resolvedCwd).isDirectory()) {
+      throw new Error(`Checkpoint workspace directory does not exist or is not a directory: ${cwd}`);
+    }
     const goal = positionals.join(" ").trim() || (typeof flags.goal === "string" ? flags.goal.trim() : "");
     const verifiedChecks = parseListFlag(flags.verified);
     const runCommands = parseListFlag(flags.run, { allowSemicolonSplit: false });
@@ -775,7 +810,8 @@ export async function runMemoryCommand(
     for (const pos of positionals) {
       if (typeof pos === "string" && pos.trim()) customPaths.push(pos.trim());
     }
-    return runLocalMemoryBackfill({
+    const isDryRun = action === "scan" || Boolean(flags["dry-run"]);
+    const bfRes = await runLocalMemoryBackfill({
       homeDir,
       brainStateDir: dir,
       localMemoryDir: resolvedLocal,
@@ -784,10 +820,17 @@ export async function runMemoryCommand(
       customPaths,
       maxPages: flags["max-pages"] !== undefined ? Number(flags["max-pages"]) : undefined,
       sinceDays: flags["since-days"] !== undefined ? Number(flags["since-days"]) : undefined,
-      dryRun: action === "scan" || Boolean(flags["dry-run"]),
+      dryRun: isDryRun,
       force: Boolean(flags.force),
       fetchImpl,
     });
+    if (!isDryRun && bfRes?.ok !== false) {
+      const bfEngine = loadMemoryEngineConfig(effectiveCliDir);
+      if (bfEngine.localEngine === "gbrain") {
+        await syncLocalMemoryToGbrain({ cliDir: effectiveCliDir, localMemoryDir: resolvedLocal, homeDir, env, whichImpl, execFileImpl }).catch(() => {});
+      }
+    }
+    return bfRes;
   }
 
   const cfg = loadConfig(dir);
@@ -893,7 +936,7 @@ export async function runMemoryCommand(
       tags,
       source: flags.source ? String(flags.source) : "org",
       trust,
-      expectedRevision: flags["expected-revision"] !== undefined ? Number(flags["expected-revision"]) : undefined,
+      expectedRevision: parseExpectedRevisionFlag(flags["expected-revision"]),
       localMemoryDir: resolvedLocal,
       homeDir,
       env,
@@ -1057,7 +1100,8 @@ export async function runMemoryCommand(
       throw new Error("Usage: hivra mem handoff <title> --slug <slug> [--status open|in_progress|blocked|done] [--assigned-to <peer>] [--body <markdown>]");
     }
     const body = scrubSecretsFromText(typeof flags.body === "string" && flags.body ? flags.body : title);
-    const statusVal = typeof flags.status === "string" ? flags.status : "open";
+    const statusVal = validateHandoffStatus(flags.status, "open");
+    const expectedRevision = parseExpectedRevisionFlag(flags["expected-revision"]);
     const localPage = rememberLocalMemory({
       title,
       slug,
@@ -1067,6 +1111,7 @@ export async function runMemoryCommand(
       source: "handoff",
       trust: "note",
       tags: ["handoff", statusVal],
+      ...(expectedRevision !== undefined ? { expectedRevision } : {}),
       localMemoryDir: resolvedLocal,
       homeDir,
       env,
@@ -1106,7 +1151,8 @@ export async function runMemoryCommand(
 
   if (action === "claim") {
     const slug = (positionals[0] || flags.slug || "").trim();
-    const expected = flags["expected-revision"] !== undefined ? Number(flags["expected-revision"]) : undefined;
+    const expected = parseExpectedRevisionFlag(flags["expected-revision"]);
+    const statusVal = validateHandoffStatus(flags.status, "in_progress");
     if (!slug) {
       throw new Error("Usage: hivra mem claim <slug> [--expected-revision <n>] [--status in_progress|done|blocked] [--note <text>]");
     }
@@ -1117,7 +1163,6 @@ export async function runMemoryCommand(
       const existing = readLocalMemoryPage({ slug, localMemoryDir: resolvedLocal, homeDir, env });
       if (!existing) return { ok: false, error: `Local handoff "${slug}" not found.` };
       const note = flags.note ? scrubSecretsFromText(String(flags.note)) : "Claimed locally";
-      const statusVal = typeof flags.status === "string" ? flags.status : "in_progress";
       const updated = rememberLocalMemory({
         title: existing.title,
         slug: existing.slug,
@@ -1140,7 +1185,7 @@ export async function runMemoryCommand(
         text: `Claimed local handoff "${updated.slug}" (rev ${updated.revision}, status=${statusVal}).`,
       };
     }
-    if (expected === undefined || !Number.isFinite(expected)) {
+    if (expected === undefined) {
       throw new Error("Usage: hivra mem claim <slug> --expected-revision <n> [--status in_progress|done|blocked] [--note <text>]");
     }
     const resp = await callTool({
@@ -1149,7 +1194,7 @@ export async function runMemoryCommand(
       arguments: {
         slug,
         expected_revision: expected,
-        status: typeof flags.status === "string" ? flags.status : "in_progress",
+        status: statusVal,
         ...(flags.note ? { note: scrubSecretsFromText(String(flags.note)) } : {}),
       },
       fetchImpl,

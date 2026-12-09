@@ -72,7 +72,11 @@ export function llmsTxtSections(
         { label: "Set up from your coding agent", path: "/setup.md", note: "Step-by-step instructions for an AI coding agent (Claude Code, Codex, Cursor) to set its person up with an agent on Hivra, and to carry its current work over" },
         { label: "Complete agent handbook", path: "/agent-guide.md", note: "Full reference for any AI agent on Hivra capabilities, CLI, MCP, Shared Memory, Unified Agent Mesh, self-hosting and guiding a user step by step" },
         { label: "Pricing", path: "/pricing", note: `Self-host the open-source platform at no software cost, or use Hivra Cloud at ${sizes.map((size) => `${size.price} a month for ${size.cpu} vCPU and ${size.ramGb} GB of RAM`).join(" or ")}, with a ${MONEY_BACK_GUARANTEE}. The plan does not include AI usage. ${CONNECTED_SERVER_ELIGIBILITY}` },
-        { label: "Free tools", path: "/tools", note: "Keep-awake commands, a tmux cheat sheet, Claude Code plan and limit-reset calculators, Codex pricing calculator, permissions risk check, Mac mini vs cloud cost calculator, AGENTS.md generator, agent survival check and hosting cost calculator. Free, with no signup" },
+        {
+          label: "Free tools",
+          path: "/tools",
+          note: `Keep-awake commands, a tmux cheat sheet, Claude Code plan and limit-reset calculators, Codex pricing calculator, permissions risk check, Mac mini vs cloud cost calculator, AGENTS.md and CLAUDE.md generator, headless agent daemon builder, subagent fan-out cost simulator, prompt-cache prefix auditor, agent webhook debugger, agent environment preflight check, agent survival check and AI agent hosting cost calculator${agentTools ? ", plus the 7 Free Agent Tools (Hermes vs OpenClaw agent picker, AI agent running cost calculator, free and cheap models table, AI agent jobs library, Telegram and Discord bot setup, AI agent security checklist and SOUL.md generator)" : ""}. Free, with no signup`,
+        },
         { label: "Claude Code plan calculator", path: "/tools/claude-code-plan-calculator", note: "Compares Anthropic Pro ($20), Max 5x ($100), Max 20x ($200) and estimated API list price for your weekly Claude Code schedule" },
         { label: "Codex pricing calculator", path: "/tools/codex-pricing-calculator", note: "Compares ChatGPT Free, Go, Plus ($20), Pro 100, Pro 200, Pro 500 and API keys for OpenAI Codex by surface and speed mode" },
         { label: "Claude Code and Codex permissions check", path: "/tools/claude-code-permissions-check", note: "Checks the blast radius of skip-permissions or Codex bypass mode and generates an example settings.json or sandbox command" },
@@ -183,6 +187,7 @@ export function buildLlmsTxt({
   phase = getHivraTokenPhase(),
   restricted = false,
   tokenSurfaces = true,
+  agentTools = isAgentToolsEnabled(),
   entryMonthlyCents,
   paidSleep,
 }: {
@@ -191,6 +196,7 @@ export function buildLlmsTxt({
   restricted?: boolean;
   /** False while HIVRA_NEW_TOKEN_SURFACES is off: no papers section, no token sentence. */
   tokenSurfaces?: boolean;
+  agentTools?: boolean;
   entryMonthlyCents?: number;
   paidSleep?: boolean;
 }): string {
@@ -213,7 +219,7 @@ export function buildLlmsTxt({
   lines.push(NON_AFFILIATION_LINE);
   lines.push("");
 
-  for (const section of llmsTxtSections(phase, { restricted, tokenSurfaces, entryMonthlyCents, paidSleep })) {
+  for (const section of llmsTxtSections(phase, { restricted, tokenSurfaces, agentTools, entryMonthlyCents, paidSleep })) {
     lines.push(`## ${section.heading}`);
     lines.push("");
     for (const link of section.links) {

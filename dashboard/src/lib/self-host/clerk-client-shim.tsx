@@ -2,6 +2,7 @@
 
 import {
   createContext,
+  type CSSProperties,
   type FormEvent,
   type ReactNode,
   useCallback,
@@ -144,6 +145,15 @@ function safeRedirect(value: unknown, fallback: string): string {
   return safeInternalPath(value) ?? fallback;
 }
 
+const LOCAL_INPUT_STYLE: CSSProperties = {
+  width: "100%",
+  border: "1px solid var(--hg-stroke-strong)",
+  borderRadius: "var(--hg-radius-md)",
+  background: "var(--hg-fill-1)",
+  padding: "12px 14px",
+  marginBottom: 18,
+};
+
 function LocalOperatorSignIn(props: Record<string, unknown>) {
   const [mode, setMode] = useState<"signin" | "setup">("signin");
   const [setupCodeRequired, setSetupCodeRequired] = useState(false);
@@ -261,7 +271,7 @@ function LocalOperatorSignIn(props: Record<string, unknown>) {
             required
             value={setupCode}
             onChange={(event) => setSetupCode(event.target.value)}
-            style={{ width: "100%", border: "1px solid var(--etched-border)", background: "transparent", padding: "12px 14px", marginBottom: 6, fontFamily: "monospace", letterSpacing: "0.08em" }}
+            style={{ ...LOCAL_INPUT_STYLE, marginBottom: 6, fontFamily: "monospace", letterSpacing: "0.08em" }}
           />
           <p style={{ color: "var(--text-secondary)", fontSize: 11, margin: "0 0 18px" }}>
             Run <code>hivra-panel setup-code</code> on your server.
@@ -281,7 +291,7 @@ function LocalOperatorSignIn(props: Record<string, unknown>) {
             required
             value={name}
             onChange={(event) => setName(event.target.value)}
-            style={{ width: "100%", border: "1px solid var(--etched-border)", background: "transparent", padding: "12px 14px", marginBottom: 18 }}
+            style={LOCAL_INPUT_STYLE}
           />
         </>
       ) : null}
@@ -296,7 +306,7 @@ function LocalOperatorSignIn(props: Record<string, unknown>) {
         required
         value={email}
         onChange={(event) => setEmail(event.target.value)}
-        style={{ width: "100%", border: "1px solid var(--hg-stroke-strong)", borderRadius: "var(--hg-radius-md)", background: "var(--hg-fill-1)", padding: "12px 14px", marginBottom: 18 }}
+        style={LOCAL_INPUT_STYLE}
       />
       <label className="mono" htmlFor="hivra-local-password" style={{ display: "block", fontSize: 9, letterSpacing: "0.14em", textTransform: "uppercase", marginBottom: 7 }}>
         {mode === "setup" ? "Password (12+ characters)" : "Password"}
@@ -310,7 +320,7 @@ function LocalOperatorSignIn(props: Record<string, unknown>) {
         minLength={mode === "setup" ? 12 : undefined}
         value={password}
         onChange={(event) => setPassword(event.target.value)}
-        style={{ width: "100%", border: "1px solid var(--hg-stroke-strong)", borderRadius: "var(--hg-radius-md)", background: "var(--hg-fill-1)", padding: "12px 14px", marginBottom: 18 }}
+        style={LOCAL_INPUT_STYLE}
       />
       {mode === "setup" ? (
         <>
@@ -326,7 +336,7 @@ function LocalOperatorSignIn(props: Record<string, unknown>) {
             minLength={12}
             value={confirmPassword}
             onChange={(event) => setConfirmPassword(event.target.value)}
-            style={{ width: "100%", border: "1px solid var(--etched-border)", background: "transparent", padding: "12px 14px", marginBottom: 18 }}
+            style={LOCAL_INPUT_STYLE}
           />
         </>
       ) : null}

@@ -6,9 +6,11 @@ HIVRA_DIR="${HIVRA_DIR:-$HOME/.hivra}"
 HIVRA_PORT_EXPLICIT=0
 HIVRA_DOMAIN_EXPLICIT=0
 HIVRA_IMAGE_EXPLICIT=0
+HIVRA_TUNNEL_EXPLICIT=0
 if [ -n "${HIVRA_PORT:-}" ]; then HIVRA_PORT_EXPLICIT=1; fi
 if [ -n "${HIVRA_DOMAIN:-}" ]; then HIVRA_DOMAIN_EXPLICIT=1; fi
 if [ -n "${HIVRA_IMAGE:-}" ]; then HIVRA_IMAGE_EXPLICIT=1; fi
+if [ -n "${CLOUDFLARE_TUNNEL_TOKEN:-}" ]; then HIVRA_TUNNEL_EXPLICIT=1; fi
 HIVRA_PORT="${HIVRA_PORT:-3000}"
 HIVRA_DOMAIN="${HIVRA_DOMAIN:-}"
 HIVRA_IMAGE="${HIVRA_IMAGE:-ghcr.io/ashneil12/hivra:latest}"
@@ -100,6 +102,7 @@ while [ $# -gt 0 ]; do
     --tunnel-token)
       [ $# -ge 2 ] || die "Missing value for --tunnel-token"
       HIVRA_TUNNEL_TOKEN="$2"
+      HIVRA_TUNNEL_EXPLICIT=1
       shift 2
       ;;
     --local)
@@ -224,7 +227,7 @@ if [ "$HIVRA_CHECK" -eq 1 ]; then
   DISK_FREE_MB="$(df -Pm "$CHECK_DIR" 2>/dev/null | awk 'NR==2 {print $4}' || echo 0)"
   P80="$(port_owner 80 || true)"
   P443="$(port_owner 443 || true)"
-  P3000="$(port_owner "$HIVRA_PORT" || true)"
+  P_APP="$(port_owner "$HIVRA_PORT" || true)"
   IS_INSTALLED="no"
   [ -f "$HIVRA_DIR/docker-compose.yml" ] && IS_INSTALLED="yes"
   printf 'os=%s\n' "$OS_NAME"
@@ -237,9 +240,33 @@ if [ "$HIVRA_CHECK" -eq 1 ]; then
   printf 'docker_compose=%s\n' "$([ "$COMPOSE_AVAILABLE" -eq 1 ] && echo yes || echo no)"
   printf 'port_80_owner=%s\n' "${P80:-none}"
   printf 'port_443_owner=%s\n' "${P443:-none}"
-  printf 'port_3000_owner=%s\n' "${P3000:-none}"
+  printf 'port_%s_owner=%s\n' "$HIVRA_PORT" "${P_APP:-none}"
   printf 'installed=%s\n' "$IS_INSTALLED"
   printf 'install_dir=%s\n' "$HIVRA_DIR"
+  exit 0
+fi
+
+if [ "$HIVRA_DRY_RUN" -eq 1 ]; then
+  if [ "$HIVRA_JSON" -eq 1 ]; then
+    printf '{"ok":true,"dryRun":true,"installDir":"%s","appUrl":"%s","port":%s,"domain":%s,"autoHttps":%s,"fromSource":%s,"docker":%s,"dockerCompose":%s,"secretRuntime":"%s"}\n' \
+      "$(json_escape "$HIVRA_DIR")" \
+      "$(json_escape "$APP_URL")" \
+      "$HIVRA_PORT" \
+      "$([ -n "$HIVRA_DOMAIN" ] && printf '"%s"' "$(json_escape "$HIVRA_DOMAIN")" || printf 'null')" \
+      "$([ "$HIVRA_AUTO_HTTPS" -eq 1 ] && printf 'true' || printf 'false')" \
+      "$([ "$HIVRA_FROM_SOURCE" -eq 1 ] && printf 'true' || printf 'false')" \
+      "$([ "$DOCKER_AVAILABLE" -eq 1 ] && printf 'true' || printf 'false')" \
+      "$([ "$COMPOSE_AVAILABLE" -eq 1 ] && printf 'true' || printf 'false')" \
+      "$(json_escape "$SECRET_RUNTIME")"
+  else
+    say "DRY RUN  Hivra self-host installer"
+    say "  Install dir : $HIVRA_DIR"
+    say "  Target URL  : $APP_URL"
+    say "  Auto HTTPS  : $HIVRA_AUTO_HTTPS"
+    say "  From source : $HIVRA_FROM_SOURCE"
+    say "  Docker      : $DOCKER_AVAILABLE (compose: $COMPOSE_AVAILABLE)"
+    say "  Secret gen  : ${SECRET_RUNTIME:-none}"
+  fi
   exit 0
 fi
 
@@ -252,28 +279,6 @@ if [ "$HIVRA_AUTO_HTTPS" -eq 1 ] && [ -z "$HIVRA_DOMAIN" ] && [ "$HIVRA_LOCAL" -
   else
     die "Could not detect public IPv4 for --auto-https. Pass --domain <fqdn> instead."
   fi
-fi
-
-if [ "$HIVRA_DRY_RUN" -eq 1 ]; then
-  if [ "$HIVRA_JSON" -eq 1 ]; then
-    printf '{"ok":true,"dryRun":true,"installDir":"%s","appUrl":"%s","port":%s,"domain":%s,"fromSource":%s,"docker":%s,"dockerCompose":%s,"secretRuntime":"%s"}\n' \
-      "$(json_escape "$HIVRA_DIR")" \
-      "$(json_escape "$APP_URL")" \
-      "$HIVRA_PORT" \
-      "$([ -n "$HIVRA_DOMAIN" ] && printf '"%s"' "$(json_escape "$HIVRA_DOMAIN")" || printf 'null')" \
-      "$([ "$HIVRA_FROM_SOURCE" -eq 1 ] && printf 'true' || printf 'false')" \
-      "$([ "$DOCKER_AVAILABLE" -eq 1 ] && printf 'true' || printf 'false')" \
-      "$([ "$COMPOSE_AVAILABLE" -eq 1 ] && printf 'true' || printf 'false')" \
-      "$(json_escape "$SECRET_RUNTIME")"
-  else
-    say "DRY RUN  Hivra self-host installer"
-    say "  Install dir : $HIVRA_DIR"
-    say "  Target URL  : $APP_URL"
-    say "  From source : $HIVRA_FROM_SOURCE"
-    say "  Docker      : $DOCKER_AVAILABLE (compose: $COMPOSE_AVAILABLE)"
-    say "  Secret gen  : ${SECRET_RUNTIME:-none}"
-  fi
-  exit 0
 fi
 
 [ "$DOCKER_AVAILABLE" -eq 1 ] || die "Docker is required. Install Docker Desktop, OrbStack, or Docker Engine first."
@@ -492,8 +497,12 @@ say "Ensuring installation secrets in $ENV_FILE (0600)..."
 SETUP_CODE_REQ=""
 if [ "$HIVRA_LOCAL" -eq 1 ]; then
   SETUP_CODE_REQ="0"
-elif [ -n "$HIVRA_DOMAIN" ] || [ -n "$HIVRA_TUNNEL_TOKEN" ]; then
-  SETUP_CODE_REQ="1"
+elif [ "$HIVRA_DOMAIN_EXPLICIT" -eq 1 ] || [ "$HIVRA_TUNNEL_EXPLICIT" -eq 1 ]; then
+  if [ -n "$HIVRA_DOMAIN" ] || [ -n "$HIVRA_TUNNEL_TOKEN" ]; then
+    SETUP_CODE_REQ="1"
+  else
+    SETUP_CODE_REQ="0"
+  fi
 fi
 
 GEN_SECRETS_SCRIPT=""

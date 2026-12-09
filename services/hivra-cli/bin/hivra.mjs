@@ -22,6 +22,14 @@ main()
     }
   })
   .catch((error) => {
-    process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+    const sepIdx = argv.indexOf("--");
+    const flagArgs = sepIdx === -1 ? argv : argv.slice(0, sepIdx);
+    const wantsJson = flagArgs.includes("--json");
+    const msg = error instanceof Error ? error.message : String(error);
+    if (wantsJson) {
+      process.stdout.write(`${JSON.stringify({ ok: false, error: msg })}\n`);
+    } else {
+      process.stderr.write(`${msg}\n`);
+    }
     process.exitCode = 1;
   });

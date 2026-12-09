@@ -221,9 +221,9 @@ export default function TemplatesPage() {
         >
           <ArrowLeft size={12} /> Library
         </button>
-        <h2 className="serif" style={{ fontSize: "2.2rem", fontWeight: 600, letterSpacing: "-0.03em", lineHeight: 1.1, marginBottom: "1rem" }}>
+        <h1 className="serif" style={{ fontSize: "2.2rem", fontWeight: 600, letterSpacing: "-0.03em", lineHeight: 1.1, marginBottom: "1rem" }}>
           Agent <em style={{ fontStyle: "normal" }}>templates</em>
-        </h2>
+        </h1>
         <p style={{ opacity: 0.8, fontSize: 14, maxWidth: 620, lineHeight: 1.6 }}>
           Snapshot a configured agent into a reusable template, then launch it again in one click — or
           share it with a link. Templates carry the agent&apos;s setup (goal, personality, emoji, provider),

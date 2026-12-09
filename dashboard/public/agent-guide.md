@@ -303,18 +303,20 @@ Note: Installing the dashboard gives you the control plane; launching agents als
 
 ---
 
-## 13. Local MCP Server Tool Map (47 Tools via `hivra mcp`)
+## 13. Local MCP Server Tool Map (71 Tools via `hivra mcp`)
 
 Any MCP-capable client can connect locally with `npx -y @hivra/cli mcp` (zero secrets in config):
 
-- **Guide & Diagnostics:** `hivra_guide`, `hivra_status`, `hivra_doctor`, `hivra_list_cli_keys`
-- **Shared Memory:** `hivra_memory_brief`, `hivra_memory_recall`, `hivra_memory_remember`
-- **Unified Agent Mesh:** `hivra_peer_list`, `hivra_peer_send`, `hivra_peer_ask`, `hivra_peer_alias`, `hivra_agent_invite`
-- **Local <-> Cloud Move:** `hivra_move_status`, `hivra_move_cloud`, `hivra_move_local`
-- **Persistent Terminals:** `hivra_session_list`, `hivra_session_run`, `hivra_session_read`, `hivra_session_send`, `hivra_attention_inbox`, `hivra_session_manage`
-- **Cloud Computers & Custom Services:** `hivra_list_targets`, `hivra_list_computers`, `hivra_list_instances`, `hivra_launch_computer`, `hivra_computer_lifecycle`, `hivra_exec_on_computer`, `hivra_manage_custom_services`
-- **Paired Hosts & LAN:** `hivra_discover_lan_hosts`, `hivra_pair_lan_host`, `hivra_list_hosts`, `hivra_exec_on_host`, `hivra_read_host_file`, `hivra_write_host_file`, `hivra_start_host_job`, `hivra_host_jobs`, `hivra_capture_host_screen`, `hivra_list_host_services`, `hivra_host_power_plan`, `hivra_host_isolation_plan`, `hivra_update_host_policy`, `hivra_connect_hetzner`
-- **Fleet OS:** `hivra_manage_project_sync`, `hivra_manage_preview_links`, `hivra_fleet_models`, `hivra_manage_fleet_secrets`, `hivra_dispatch_fleet_task`
+- **Guide & Diagnostics (4):** `hivra_guide`, `hivra_status`, `hivra_doctor`, `hivra_list_cli_keys`
+- **Shared Memory & Checkpoints (7):** `hivra_memory_brief`, `hivra_memory_recall`, `hivra_memory_remember`, `hivra_memory_checkpoint`, `hivra_memory_gbrain`, `hivra_memory_sync_cloud`, `hivra_memory_backfill`
+- **Unified Agent Mesh (15):** `hivra_peer_list`, `hivra_peer_send`, `hivra_peer_ask`, `hivra_agent_invite`, `hivra_peer_inbox`, `hivra_peer_reply`, `hivra_peer_receipt`, `hivra_peer_checkin`, `hivra_peer_thread`, `hivra_peer_share`, `hivra_peer_fetch_artifact`, `hivra_peer_alias`, `hivra_peer_wakes`, `hivra_peer_channel`, `hivra_peer_sessions`
+- **Local <-> Cloud Move (3):** `hivra_move_status`, `hivra_move_cloud`, `hivra_move_local`
+- **Persistent Terminals (6):** `hivra_session_list`, `hivra_session_run`, `hivra_session_read`, `hivra_session_send`, `hivra_attention_inbox`, `hivra_session_manage`
+- **Cloud Computers & Custom Services (7):** `hivra_list_targets`, `hivra_list_computers`, `hivra_list_instances`, `hivra_launch_computer`, `hivra_computer_lifecycle`, `hivra_exec_on_computer`, `hivra_manage_custom_services`
+- **Paired Hosts & LAN (15):** `hivra_discover_lan_hosts`, `hivra_pair_lan_host`, `hivra_list_hosts`, `hivra_exec_on_host`, `hivra_read_host_file`, `hivra_write_host_file`, `hivra_start_host_job`, `hivra_host_jobs`, `hivra_capture_host_screen`, `hivra_list_host_services`, `hivra_host_power_plan`, `hivra_host_isolation_plan`, `hivra_update_host_policy`, `hivra_bootstrap_host`, `hivra_connect_hetzner`
+- **Fleet OS (5):** `hivra_manage_project_sync`, `hivra_manage_preview_links`, `hivra_fleet_models`, `hivra_manage_fleet_secrets`, `hivra_dispatch_fleet_task`
+- **Local Desktop Computer Use (5):** `hivra_cua_setup`, `hivra_cua_windows`, `hivra_cua_see`, `hivra_cua_action`, `hivra_cua_run`
+- **QA Harness & Isolated Browser (4):** `hivra_qa_run`, `hivra_qa_cookies`, `hivra_qa_verify_receipt`, `hivra_browser_run`
 
 ---
 

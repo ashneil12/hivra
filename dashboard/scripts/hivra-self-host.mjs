@@ -47,7 +47,7 @@ export function parseArgs(argv) {
   const [command = "doctor", ...rest] = argv;
   const allowedOptions = {
     // The native client supplies its state directory uniformly, including doctor.
-    doctor: ["state-dir"],
+    doctor: ["state-dir", "json"],
     init: ["state-dir", "email", "name"],
     start: ["state-dir", "public-url"],
     status: ["state-dir"],
@@ -61,6 +61,7 @@ export function parseArgs(argv) {
   if (!Object.hasOwn(allowedOptions, command)) {
     fail(`Unknown self-host command. Choose: ${Object.keys(allowedOptions).join(", ")}.`);
   }
+  const booleanOptions = new Set(["json"]);
   const options = {};
   for (let index = 0; index < rest.length; index += 1) {
     const entry = rest[index];
@@ -70,6 +71,10 @@ export function parseArgs(argv) {
       fail(`Unknown option for ${command}. Allowed options: ${allowedOptions[command].map(name => `--${name}`).join(", ")}.`);
     }
     if (Object.hasOwn(options, key)) fail(`Duplicate option --${key}; supply it exactly once.`);
+    if (booleanOptions.has(key)) {
+      options[key] = true;
+      continue;
+    }
     const value = rest[index + 1];
     if (!value || value.startsWith("--")) fail(`Missing value for --${key}`);
     options[key] = value;
@@ -1600,8 +1605,13 @@ export async function main(argv = process.argv.slice(2)) {
   const { command, options } = parseArgs(argv);
   if (command === "doctor") {
     const checks = doctorChecks();
-    printDoctor(checks);
-    if (Object.values(checks).some((check) => !check.ok)) process.exitCode = 1;
+    const ok = Object.values(checks).every((check) => check.ok);
+    if (options.json) {
+      line(JSON.stringify({ ok, checks }, null, 2));
+    } else {
+      printDoctor(checks);
+    }
+    if (!ok) process.exitCode = 1;
     return;
   }
   if (command === "init") return initialize(options);

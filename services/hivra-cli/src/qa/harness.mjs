@@ -5,7 +5,7 @@ import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 import { scrubSecretsFromText } from "../../../hivra-agent-link/src/capture-hook.mjs";
-import { createCuaBackend, enforceCuaWindowSafety, handleCuaTool, runCuaScript } from "../cua/index.mjs";
+import { createCuaBackend, enforceCuaWindowSafety, handleCuaTool, runCuaScript, stopAllCuaBackends } from "../cua/index.mjs";
 import { createVerifiedCheckpoint } from "../local-memory.mjs";
 import { SecretRedactor } from "../redactor.mjs";
 import { runLocalChromeCdpSteps, runSidecarBrowserSteps, scrubBrowserText } from "./browser-cdp.mjs";
@@ -201,7 +201,7 @@ async function runHttpScenario({ scenario, fetchImpl }) {
   };
 }
 
-async function runBrowserDriverScenario({ scenario, plan, target, runId, artifactDir, sidecarToken, chromeBinary, cookiesDir, homeDir, env, fetchImpl }) {
+async function runBrowserDriverScenario({ scenario, plan, target, runId, artifactDir, sidecarToken, chromeBinary, cookiesDir, homeDir, env, fetchImpl, onSpawnChrome }) {
   const envSidecarUrl = String(env?.HIVRA_BROWSER_SIDECAR_URL || "").trim();
   const sidecarUrl = String(plan.environment?.sidecarUrl || envSidecarUrl || "").trim();
   let effectiveSidecarToken = sidecarToken || "";
@@ -269,6 +269,7 @@ async function runBrowserDriverScenario({ scenario, plan, target, runId, artifac
         chromeBinary,
         timeoutMs: scenario.timeoutMs,
         fetchImpl,
+        onSpawn: onSpawnChrome,
       });
 
   if (outcome.blockedEnv) {
@@ -594,6 +595,9 @@ export async function runQaPlan({
   let hygiene = { checked: false, passed: true, leakedProcesses: [], detail: "No orphan-process check configured." };
   const scenarioResults = [];
   let teardownResult = null;
+  const spawnedChromePids = new Set();
+  const runChromeUserDataDirs = new Set();
+  let ranDesktopCua = false;
 
   try {
     // 1. Preflight target parity check
@@ -678,8 +682,13 @@ export async function runQaPlan({
             homeDir,
             env,
             fetchImpl,
+            onSpawnChrome: ({ pid, userDataDir }) => {
+              if (Number.isFinite(pid)) spawnedChromePids.add(pid);
+              if (typeof userDataDir === "string" && userDataDir) runChromeUserDataDirs.add(userDataDir);
+            },
           });
         } else if (scenario.driver === "desktop_cua") {
+          ranDesktopCua = true;
           res = await runDesktopCuaScenario({ scenario, target, cuaBackend, env });
         } else {
           res = {
@@ -725,6 +734,10 @@ export async function runQaPlan({
       });
     }
 
+    if (!cuaBackend && ranDesktopCua) {
+      await stopAllCuaBackends().catch(() => {});
+    }
+
     // 4. Orphan process hygiene check
     if (plan.hygiene?.checkOrphanProcesses) {
       if (target.supportsProcessCheck === false) {
@@ -745,12 +758,39 @@ export async function runQaPlan({
         try {
           if (baselineError) throw new Error(`Baseline process snapshot failed: ${baselineError}`);
           const allow = (plan.hygiene.allowNewProcesses || []).map((w) => String(w || "").toLowerCase()).filter(Boolean);
+          const isBrowserWatchPattern = (w) => w === "chrome" || w === "chromium" || w === "playwright";
+          const isRunOwnedProcess = (p) => {
+            if (spawnedChromePids.has(p.pid)) return true;
+            if (p.command.includes(runId)) return true;
+            for (const dir of runChromeUserDataDirs) {
+              if (dir && p.command.includes(dir)) return true;
+            }
+            return false;
+          };
+          const isUnrelatedConcurrentBrowser = (p, lower) => {
+            if (isRunOwnedProcess(p)) return false;
+            if (lower.includes("--user-data-dir=")) return true;
+            if (/--type=(?:renderer|gpu-process|utility|zygote|crashpad|broker|network-service|storage-service)\b/.test(lower)) {
+              return true;
+            }
+            if (lower.includes("chrome helper") || lower.includes("chromium helper") || lower.includes("crashpad_handler")) {
+              return true;
+            }
+            if (lower.includes("playwright_chromiumdev_profile") || lower.includes("ms-playwright")) {
+              return true;
+            }
+            return false;
+          };
           const findLeaked = (procs) =>
             procs.filter((p) => {
               if (baselinePids.has(p.pid)) return false;
               const lower = p.command.toLowerCase();
               if (allow.some((a) => lower.includes(a))) return false;
-              return watchPatterns.some((w) => lower.includes(w));
+              return watchPatterns.some((w) => {
+                if (!lower.includes(w)) return false;
+                if (isBrowserWatchPattern(w) && isUnrelatedConcurrentBrowser(p, lower)) return false;
+                return true;
+              });
             });
           let leaked = findLeaked(await target.listProcesses());
           if (leaked.length > 0) {
@@ -777,6 +817,9 @@ export async function runQaPlan({
       }
     }
   } finally {
+    if (!cuaBackend && ranDesktopCua) {
+      await stopAllCuaBackends().catch(() => {});
+    }
     teardownResult = await target.teardown().catch((err) => ({
       attempted: target.env === "ephemeral_vm",
       deleted: false,

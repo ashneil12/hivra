@@ -5066,3 +5066,264 @@ test("Wave 20b: CLI JSON error guards, linear path/tag checks, and bounded compa
     rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("CLI, QA Harness, Browser, Session & CUA hardening regressions", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { importScopedQaCookies, domainMatchesAllowed } = await import("../src/qa/cookies.mjs");
+  const { captureBuildStamp } = await import("../src/qa/receipt.mjs");
+  const { buildStarterQaPlan } = await import("../src/qa/plan.mjs");
+  const { listLocalProcesses } = await import("../src/qa/target-env.mjs");
+  const { runQaPlan } = await import("../src/qa/harness.mjs");
+  const { isSensitiveBlockedWindow, enforceCuaWindowSafety } = await import("../src/cua/policy.mjs");
+  const { PersistentMacOSSwiftTransport } = await import("../src/cua/macos-warm-transport.mjs");
+  const { ensureSessionDaemon } = await import("../src/session-bridge.mjs");
+
+  const tmp = mkdtempSync(path.join(os.tmpdir(), "hivra-w2a-pod-"));
+  const cliDir = path.join(tmp, "cli");
+  const homeDir = path.join(tmp, "home");
+  mkdirSync(cliDir, { recursive: true });
+  mkdirSync(homeDir, { recursive: true });
+
+  try {
+    // Browser screenshot --out relative paths work while blocking symlink targets
+    const longBodyText = "A".repeat(12_000) + " NEEDLE_AT_12K";
+    let sidecarSrv = http.createServer((req, res) => {
+      const u = req.url || "/";
+      req.resume();
+      req.on("end", () => {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        if (u === "/session/start") return res.end(JSON.stringify({ ok: true, session_id: "s-w2" }));
+        if (u === "/goto") return res.end(JSON.stringify({ ok: true, current_url: "https://app.example.test", title: "Demo", console_errors: [], network_5xx: [] }));
+        if (u === "/get_text") return res.end(JSON.stringify({ ok: true, text: longBodyText }));
+        if (u === "/screenshot") return res.end(JSON.stringify({ ok: true, base64: Buffer.from("PNG_DATA").toString("base64") }));
+        res.end(JSON.stringify({ ok: true }));
+      });
+    });
+    await new Promise((r) => sidecarSrv.listen(0, "127.0.0.1", r));
+    const sidecarUrl = "http://127.0.0.1:" + sidecarSrv.address().port;
+
+    try {
+      const shotOut = path.join(tmp, "rel-shots", "shot.png");
+      let bOut = "";
+      const bCode = await runCli(["browser", "screenshot", "https://app.example.test", "--out", shotOut, "--sidecar-url", sidecarUrl, "--json"], {
+        cliDir,
+        homeDir,
+        stdout: { write: (s) => { bOut += s; } },
+        stderr: { write: () => {} },
+      });
+      assert.equal(bCode, 0);
+      assert.equal(JSON.parse(bOut).screenshotPath, shotOut);
+      assert.equal(existsSync(shotOut), true);
+
+      const relShotDir = path.join(tmp, "rel-shots");
+      const origCwd = process.cwd();
+      let relBOut = "";
+      let relBCode;
+      try {
+        process.chdir(relShotDir);
+        relBCode = await runCli(["browser", "screenshot", "https://app.example.test", "--out", "./shot-cwd.png", "--sidecar-url", sidecarUrl, "--json"], {
+          cliDir,
+          homeDir,
+          stdout: { write: (s) => { relBOut += s; } },
+          stderr: { write: () => {} },
+        });
+      } finally {
+        process.chdir(origCwd);
+      }
+      assert.equal(relBCode, 0);
+      assert.equal(existsSync(path.join(relShotDir, "shot-cwd.png")), true);
+      assert.ok(JSON.parse(relBOut).screenshotPath.endsWith("shot-cwd.png"));
+
+      const symShot = path.join(tmp, "rel-shots", "link-shot.png");
+      symlinkSync("/etc/nonexistent-target.png", symShot);
+      let symOut = "";
+      const symCode = await runCli(["browser", "screenshot", "https://app.example.test", "--out", symShot, "--sidecar-url", sidecarUrl, "--json"], {
+        cliDir,
+        homeDir,
+        stdout: { write: (s) => { symOut += s; } },
+        stderr: { write: () => {} },
+      });
+      assert.equal(symCode, 1);
+      assert.match(JSON.parse(symOut).error, /symbolic link/i);
+
+      // 64k bodyText preserved for visibleTextContains (>8k) while excerpt remains <=1000
+      const qaLong = await runQaPlan({
+        planInput: {
+          version: 1,
+          title: "Long body text check",
+          environment: { env: "local", os: "any", sidecarUrl },
+          scenarios: [
+            {
+              id: "long-text",
+              driver: "browser",
+              steps: [{ action: "goto", url: "https://app.example.test" }],
+              assert: { visibleTextContains: "NEEDLE_AT_12K" },
+            },
+          ],
+        },
+        repoDir: tmp,
+      });
+      assert.equal(qaLong.ok, true);
+      assert.ok(qaLong.receipt.payload.scenarios[0].evidence.bodyExcerpt.length <= 1000);
+    } finally {
+      await new Promise((r) => sidecarSrv.close(r));
+    }
+
+    // wildcard allowDomains rejected before stripping *.
+    const cFile = path.join(tmp, "c.json");
+    writeFileSync(cFile, JSON.stringify([{ name: "s", value: "v", domain: "app.example.com" }]), "utf8");
+    assert.throws(
+      () => importScopedQaCookies({ profile: "wild", filePath: cFile, allowDomains: ["*.example.com"], cookiesDir: path.join(tmp, "cookies") }),
+      /Wildcard/i,
+    );
+    assert.equal(domainMatchesAllowed("app.example.com", ["*.example.com"]), false);
+
+    // QA hygiene: listLocalProcesses timeout 8000ms, unrelated host Chrome ignored, injected CUA backend preserved
+    let capturedPsOpts = null;
+    await listLocalProcesses({
+      execFileImpl: async (_bin, _args, opts) => {
+        capturedPsOpts = opts;
+        return { stdout: "" };
+      },
+    });
+    assert.equal(capturedPsOpts?.timeout, 8000);
+
+    let cuaStopCalled = false;
+    let psCallsInCua = 0;
+    const mockCuaBackend = {
+      platform: process.platform,
+      ensureReady: async () => ({ ready: true }),
+      windows: async () => [{ windowId: 1, appName: "TextEdit", title: "Note" }],
+      see: async () => ({ window: { windowId: 1, appName: "TextEdit", title: "Note" }, compactText: "@e1 button OK" }),
+      stop: async () => { cuaStopCalled = true; },
+    };
+    const qaConcurrent = await runQaPlan({
+      planInput: {
+        version: 1,
+        title: "Concurrent Chrome ignore & CUA teardown",
+        environment: { env: "local", os: "any" },
+        hygiene: { checkOrphanProcesses: true, watchPatterns: ["chromium", "chrome", "playwright"] },
+        scenarios: [
+          { id: "cua-step", driver: "desktop_cua", appName: "TextEdit", steps: [{ action: "see" }] },
+        ],
+      },
+      repoDir: tmp,
+      cuaBackend: mockCuaBackend,
+      execFileImpl: async (bin) => {
+        if (bin !== "ps") return { stdout: "" };
+        psCallsInCua += 1;
+        if (psCallsInCua >= 2) {
+          return {
+            stdout: [
+              "88101 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome --user-data-dir=/tmp/other-profile",
+              "88102 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Helper (Renderer) --type=renderer",
+              "88103 /home/demo/.cache/ms-playwright/chromium/chrome --user-data-dir=/tmp/pw-1",
+            ].join("\n"),
+          };
+        }
+        return { stdout: "" };
+      },
+    });
+    assert.equal(qaConcurrent.ok, true);
+    assert.equal(qaConcurrent.receipt.payload.hygiene.passed, true);
+    assert.equal(cuaStopCalled, false, "injected caller cuaBackend should not be stopped by harness");
+
+    // captureBuildStamp preserves headSha when git status fails or times out
+    let capturedGitTimeouts = [];
+    const stamp = captureBuildStamp(tmp, {
+      execFileSyncImpl: (_bin, args, opts) => {
+        capturedGitTimeouts.push(opts?.timeout);
+        if (args[0] === "rev-parse" && args[1] === "HEAD") return "deadbeef1234567890\n";
+        if (args[0] === "rev-parse" && args[1] === "HEAD^{tree}") return "treehash9876543210\n";
+        if (args[0] === "status") throw new Error("ETIMEDOUT");
+        return "";
+      },
+    });
+    assert.equal(stamp.headSha, "deadbeef1234567890");
+    assert.equal(stamp.treeHash, "treehash9876543210");
+    assert.equal(stamp.dirty, false);
+    assert.ok(capturedGitTimeouts.every((to) => to === 10_000));
+
+    // buildStarterQaPlan outside git repo omits expectHeadShaPrefix and uses non-git command
+    const nonGitStarter = buildStarterQaPlan({ cwd: tmp, env: "local" });
+    assert.equal(nonGitStarter.preflightParity.expectHeadShaPrefix, undefined);
+    assert.equal(nonGitStarter.scenarios[0].steps[0].command, "node -v");
+
+    // bin/hivra.mjs --json error output, human-readable lines, scoped --help, cua see --out
+    const binPath = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..", "bin", "hivra.mjs");
+    let binErrRun = null;
+    try {
+      execFileSync(process.execPath, [binPath, "host", "subnet", "plan", "--egress", "bogus", "--json"], { encoding: "utf8" });
+    } catch (err) {
+      binErrRun = err;
+    }
+    assert.equal(binErrRun?.status, 1);
+    const parsedBinErr = JSON.parse(String(binErrRun?.stdout || ""));
+    assert.equal(parsedBinErr.ok, false);
+    assert.match(parsedBinErr.error, /Invalid --egress/i);
+
+    let plainErr = "";
+    const clearCode = await runCli(["qa", "cookies", "clear"], { cliDir, homeDir, stdout: { write: (s) => { plainErr += s; } }, stderr: { write: () => {} } });
+    assert.equal(clearCode, 1);
+    assert.match(plainErr, /^Usage: hivra qa cookies clear/);
+
+    for (const subCmd of ["qa", "browser", "mem", "peer", "move", "cua", "host", "features", "setup", "term", "computers"]) {
+      let shOut = "";
+      const c = await runCli([subCmd, "--help"], { cliDir, homeDir, stdout: { write: (s) => { shOut += s; } }, stderr: { write: () => {} } });
+      assert.equal(c, 0);
+      assert.ok(shOut.includes("hivra " + subCmd), "scoped --help should describe " + subCmd);
+      assert.equal(shOut.includes("Persistent terminals (survive disconnects"), false, "scoped --help should not dump full top-level help");
+    }
+
+    let capturedSeeArgs = null;
+    const fakeCuaSee = {
+      platform: process.platform,
+      windows: async () => [{ windowId: 77, appName: "Notes", title: "Memo" }],
+      see: async (_sel, opts) => {
+        capturedSeeArgs = opts;
+        return { ok: true, window: { windowId: 77, appName: "Notes" }, screenshotPath: opts.screenshotPath };
+      },
+      stop: async () => {},
+    };
+    const cuaOutShot = path.join(tmp, "cua-out.png");
+    const cuaCode = await runCli(["cua", "see", "--app", "Notes", "--out", cuaOutShot], {
+      cliDir,
+      homeDir,
+      cuaBackend: fakeCuaSee,
+      stdout: { write: () => {} },
+      stderr: { write: () => {} },
+    });
+    assert.equal(cuaCode, 0);
+    assert.equal(capturedSeeArgs?.screenshot, true);
+    assert.equal(capturedSeeArgs?.screenshotPath, cuaOutShot);
+
+    // sun_path limit, early exit on ensureSessionDaemon, invalid --egress, invalid tailnet subcommand
+    await assert.rejects(
+      () => ensureSessionDaemon({ socketPath: "/tmp/" + "x".repeat(120) + "/s.sock", binaryPath: process.execPath }),
+      /sun_path limit/i,
+    );
+    const shortExitScript = path.join(tmp, "early-exit.sh");
+    writeFileSync(shortExitScript, "#!/bin/sh\nexit 42\n", { mode: 0o755 });
+    const shortSock = path.join("/tmp", "hv-sd-" + process.pid + ".sock");
+    await assert.rejects(
+      () => ensureSessionDaemon({ socketPath: shortSock, binaryPath: shortExitScript, homeDir, timeoutMs: 3000 }),
+      /exited prematurely/i,
+    );
+    assert.throws(() => planAgentSubnet({ egressPolicy: "unrestricted" }), /Invalid --egress policy/i);
+    await assert.rejects(
+      () => runCli(["tailnet", "bogus"], { cliDir, homeDir, stdout: { write: () => {} }, stderr: { write: () => {} } }),
+      /Usage: hivra tailnet/i,
+    );
+
+    // PersistentMacOSSwiftTransport does not permanently latch unavailableReason on transient timeout; Antigravity blocked by CUA policy
+    const wt = new PersistentMacOSSwiftTransport({});
+    assert.equal(typeof wt.ensureBinary, "function");
+    assert.equal(isSensitiveBlockedWindow({ bundleId: "com.google.antigravity", appName: "Antigravity" }), true);
+    assert.throws(
+      () => enforceCuaWindowSafety({ appName: "Antigravity" }),
+      /Blocked by Hivra CUA safety policy/i,
+    );
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});

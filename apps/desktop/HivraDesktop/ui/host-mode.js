@@ -58,9 +58,11 @@ let cloudMemoryEnrolled = false;
 let toggling = false;
 let scanning = false;
 let settingsSeq = 0;
+let lastKnownSettings = null;
 
 function readSettings() {
   return {
+    ...(lastKnownSettings || {}),
     lidClosedAwake: Boolean(optLid?.checked),
     allowRemoteCommands: Boolean(optCmd?.checked),
     allowScreenStream: Boolean(optScreen?.checked),
@@ -72,6 +74,7 @@ function readSettings() {
 function renderStatus(status) {
   if (!status) return;
   if (status.settings) {
+    lastKnownSettings = { ...status.settings };
     if (optLid) optLid.checked = Boolean(status.settings.lidClosedAwake);
     if (optCmd) optCmd.checked = Boolean(status.settings.allowRemoteCommands);
     if (optScreen) optScreen.checked = Boolean(status.settings.allowScreenStream);
@@ -555,11 +558,19 @@ copyAgentInviteBtn?.addEventListener("click", async () => {
   }
 });
 
+function readBackfillSources() {
+  return backfillSourceCheckboxes
+    .filter((b) => b.checked)
+    .map((b) => b.dataset.backfillSource)
+    .filter(Boolean);
+}
+
 function readBackfillPayload() {
-  const sources = backfillSourceCheckboxes.filter((b) => b.checked).map((b) => b.dataset.backfillSource).filter(Boolean);
+  const sources = readBackfillSources();
   const includeTranscripts = Boolean(optBackfillTranscripts?.checked);
   const customPath = backfillCustomPathEl?.value?.trim() || null;
   if (customPath && !sources.includes("markdown")) sources.push("markdown");
+  if (includeTranscripts && !sources.includes("transcripts")) sources.push("transcripts");
   return { sources, includeTranscripts, customPath };
 }
 
@@ -588,10 +599,19 @@ function renderBackfillSummary(res, isDryRun) {
 
 scanLocalMemoriesBtn?.addEventListener("click", async () => {
   if (!invoke) return;
+  const payload = readBackfillPayload();
+  if (payload.sources.length === 0) {
+    if (backfillStatusEl) backfillStatusEl.textContent = "Select at least one memory source.";
+    if (backfillResultsEl) {
+      backfillResultsEl.textContent = "";
+      backfillResultsEl.hidden = true;
+    }
+    return;
+  }
   scanLocalMemoriesBtn.disabled = true;
   if (backfillStatusEl) backfillStatusEl.textContent = "Scanning local memories…";
   try {
-    const res = await invoke("scan_local_memories", readBackfillPayload());
+    const res = await invoke("scan_local_memories", payload);
     if (backfillStatusEl) {
       backfillStatusEl.textContent = `Found ${res?.scannedFiles ?? 0} item(s) -> ${res?.plannedPages ?? 0} consolidated page(s) (${res?.pendingUploadPages ?? 0} new/changed, ${res?.skippedDuplicate ?? 0} duplicates, ${res?.skippedSensitive ?? 0} sensitive skipped).`;
     }
@@ -605,11 +625,20 @@ scanLocalMemoriesBtn?.addEventListener("click", async () => {
 
 importLocalMemoriesBtn?.addEventListener("click", async () => {
   if (!invoke) return;
+  const payload = readBackfillPayload();
+  if (payload.sources.length === 0) {
+    if (backfillStatusEl) backfillStatusEl.textContent = "Select at least one memory source.";
+    if (backfillResultsEl) {
+      backfillResultsEl.textContent = "";
+      backfillResultsEl.hidden = true;
+    }
+    return;
+  }
   importLocalMemoriesBtn.disabled = true;
   if (scanLocalMemoriesBtn) scanLocalMemoriesBtn.disabled = true;
   if (backfillStatusEl) backfillStatusEl.textContent = "Scrubbing secrets & importing into Shared Memory…";
   try {
-    const res = await invoke("import_local_memories", readBackfillPayload());
+    const res = await invoke("import_local_memories", payload);
     if (backfillStatusEl) {
       if (res?.ok === false && res?.error) {
         backfillStatusEl.textContent = `Import blocked: ${res.error}`;

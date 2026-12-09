@@ -907,6 +907,11 @@ export class WakeManager {
       }
 
       if (child?.pid) job.pid = child.pid;
+      child?.once?.("spawn", () => {
+        if (job.bytes_received === 0) {
+          job.last_activity_at_ms = this.now();
+        }
+      });
 
       const processLine = (rawLine) => {
         const line = String(rawLine || "").trim();
@@ -1015,7 +1020,11 @@ export class WakeManager {
         }
         const silentFor = t - (job.last_activity_at_ms || job.started_at_ms || t);
         const totalElapsed = t - (job.started_at_ms || t);
-        if (job.silence_ms > 0 && silentFor >= job.silence_ms) {
+        const silenceThresholdMs =
+          job.bytes_received === 0 && job.silence_ms > 0
+            ? Math.min(3000, Math.max(1500, job.silence_ms))
+            : job.silence_ms;
+        if (silenceThresholdMs > 0 && silentFor >= silenceThresholdMs) {
           terminateChild(
             `Wake stalled after ${Math.round(silentFor / 1000)}s of silence (phase: ${job.phase || "unknown"})`,
             true,

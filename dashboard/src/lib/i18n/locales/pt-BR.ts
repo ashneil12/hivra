@@ -243,7 +243,7 @@ export const PT_BR_OVERRIDES: DeepPartial<BaseMarketingCopy> = {
           "copied": "Copiado",
           "copy": "Copiar",
           "warningPrefix": "Sempre verifique o endereço do contrato em",
-          "warningLink": "hermesos.cloud/token",
+          "warningLink": "hivra.cloud/token",
           "warningSuffix": "antes de enviar fundos. Ignore endereços copiados de DMs, respostas ou capturas de tela."
         },
         "verification": {

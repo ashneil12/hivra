@@ -92,6 +92,12 @@ describe("i18n locale support", () => {
     expect(LOCALE_COOKIE_NAME).toBe("hermes_locale");
   });
 
+  it("uses hivra.cloud/token as the wallet warningLink in all supported locales", () => {
+    for (const locale of SUPPORTED_LOCALES) {
+      expect(MARKETING_COPY[locale].dashboard.wallet.buyToken.warningLink).toBe("hivra.cloud/token");
+    }
+  });
+
   it("maps supported locales to valid html lang values", () => {
     expect(localeToHtmlLang("en")).toBe("en");
     expect(localeToHtmlLang("zh-CN")).toBe("zh-CN");

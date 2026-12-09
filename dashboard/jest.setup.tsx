@@ -88,3 +88,12 @@ if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout !== 'functi
     },
   });
 }
+
+// jsdom logs an unimplemented error on canvas getContext(); stub it cleanly.
+if (typeof HTMLCanvasElement !== 'undefined') {
+  Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', {
+    configurable: true,
+    writable: true,
+    value: () => null,
+  });
+}

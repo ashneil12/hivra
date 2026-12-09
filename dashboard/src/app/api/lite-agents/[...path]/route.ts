@@ -379,7 +379,7 @@ async function handle(request: Request, context: Context, method: "GET" | "POST"
             ...vaultPatch,
             ...(brainBackend
               ? { sharedMemoryConnected: true, sharedMemoryBackend: brainBackend }
-              : {}),
+              : { sharedMemoryConnected: false, sharedMemoryBackend: null }),
             ...(compute ? { compute } : {}),
           },
         };

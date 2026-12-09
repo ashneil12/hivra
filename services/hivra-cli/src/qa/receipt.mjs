@@ -20,25 +20,37 @@ function stableStringify(value) {
   return `{${keys.map((k) => `${JSON.stringify(k)}:${stableStringify(value[k])}`).join(",")}}`;
 }
 
-export function captureBuildStamp(repoDir = process.cwd()) {
+export function captureBuildStamp(repoDir = process.cwd(), { execFileSyncImpl = execFileSync } = {}) {
+  const resolved = path.resolve(repoDir);
+  const opts = { cwd: resolved, encoding: "utf8", timeout: 10_000, stdio: ["ignore", "pipe", "ignore"] };
+  let headSha = "non-git";
+  let treeHash = "non-git";
   try {
-    const resolved = path.resolve(repoDir);
-    const opts = { cwd: resolved, encoding: "utf8", timeout: 2500, stdio: ["ignore", "pipe", "ignore"] };
-    const headSha = execFileSync("git", ["rev-parse", "HEAD"], opts).trim();
-    const treeHash = execFileSync("git", ["rev-parse", "HEAD^{tree}"], opts).trim();
-    const porcelain = execFileSync("git", ["status", "--porcelain=v1"], opts);
+    headSha = String(execFileSyncImpl("git", ["rev-parse", "HEAD"], opts) || "").trim() || "non-git";
+  } catch {
+    return { headSha: "non-git", treeHash: "non-git", dirty: false, dirtyHash: null };
+  }
+  try {
+    treeHash = String(execFileSyncImpl("git", ["rev-parse", "HEAD^{tree}"], opts) || "").trim() || "non-git";
+  } catch {
+    treeHash = "non-git";
+  }
+  let dirty = false;
+  let dirtyHash = null;
+  try {
+    const porcelain = String(execFileSyncImpl("git", ["status", "--porcelain=v1"], opts) || "");
     const dirtyLines = porcelain
       .split(/\r?\n/)
       .map((l) => l.trimEnd())
       .filter(Boolean);
-    const dirty = dirtyLines.length > 0;
-    const dirtyHash = dirty
+    dirty = dirtyLines.length > 0;
+    dirtyHash = dirty
       ? createHash("sha256").update(dirtyLines.join("\n"), "utf8").digest("hex").slice(0, 16)
       : null;
-    return { headSha, treeHash, dirty, dirtyHash };
   } catch {
-    return { headSha: "non-git", treeHash: "non-git", dirty: false, dirtyHash: null };
+    // Preserve captured headSha and treeHash if git status fails or times out.
   }
+  return { headSha, treeHash, dirty, dirtyHash };
 }
 
 export function computeReceiptIntegrity(payload, hmacKey) {

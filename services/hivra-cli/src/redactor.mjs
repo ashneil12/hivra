@@ -16,6 +16,19 @@ const URL_QUERY_SECRET_PATTERN = /([?&](?:token|code|api_?key|secret|password|ac
 const PREFIXED_TOKEN_PATTERN =
   /\b(?:hvu|hvd|hvx|hvo|hvc)_[A-Za-z0-9_-]{8,}|\bhvra_brain_v1_[A-Za-z0-9_-]{8,}|\b(?:ghp|gho|github_pat|glpat)_[A-Za-z0-9_-]{8,}|\b(?:sk-|sk_live_|whsec_)[A-Za-z0-9_-]{12,}/g;
 
+function isBenignPublicHubUrl(value) {
+  try {
+    const parsed = new URL(String(value || "").trim());
+    if (parsed.protocol !== "https:") return false;
+    if (parsed.username || parsed.password || parsed.search || parsed.hash) return false;
+    const host = parsed.hostname.toLowerCase();
+    if (host !== "hivra.cloud" && host !== "canary.hermesos.cloud") return false;
+    return parsed.pathname === "" || parsed.pathname === "/";
+  } catch {
+    return false;
+  }
+}
+
 export class SecretRedactor {
   constructor(knownSecrets = []) {
     const deduped = new Set();
@@ -29,6 +42,7 @@ export class SecretRedactor {
     const secrets = [];
     for (const [key, value] of Object.entries(env || {})) {
       if (typeof value === "string" && value.length >= 6 && ENV_SECRET_KEY_PATTERN.test(key)) {
+        if (isBenignPublicHubUrl(value)) continue;
         secrets.push(value);
       }
     }

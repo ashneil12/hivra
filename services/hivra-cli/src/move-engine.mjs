@@ -106,7 +106,7 @@ function stripSecretAndSymlinkDiffs(rawDiff, secretPredicate) {
       if (!excludedSecretPaths.includes(secretHit)) excludedSecretPaths.push(secretHit);
       continue;
     }
-    if (/^(?:new file |old |new )?mode 120000$/m.test(sec)) {
+    if (/^(?:(?:new file |old |new )?mode 120000|index [0-9a-f]+\.\.[0-9a-f]+ 120000)$/m.test(sec)) {
       hadSymlinkMode = true;
       continue;
     }
@@ -120,7 +120,8 @@ function assertSafeTargetWithinRoot(rootDir, relPath) {
   const dest = path.resolve(rootDir, relPath);
   if (!dest.startsWith(path.resolve(rootDir) + path.sep)) return null;
   const rel = path.relative(path.resolve(rootDir), dest);
-  if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return null;
+  const outside = rel === ".." || rel.startsWith(".." + path.sep) || rel.startsWith("../");
+  if (!rel || outside || path.isAbsolute(rel)) return null;
   const parts = rel.split(path.sep).filter(Boolean);
   let cursor = realRoot;
   for (const part of parts) {
@@ -264,8 +265,8 @@ export function packageWorkspace({ cwd = process.cwd() } = {}) {
     gitRemoteUrl = gitExec(absCwd, ["remote", "get-url", "origin"], { allowFail: true }).trim() || null;
 
     const rawDiff = gitHeadSha
-      ? gitExec(absCwd, ["-c", "core.quotepath=false", "diff", "HEAD"], { allowFail: true })
-      : gitExec(absCwd, ["-c", "core.quotepath=false", "diff", "--cached"], { allowFail: true });
+      ? gitExec(absCwd, ["-c", "core.quotePath=false", "diff", "HEAD"], { allowFail: true })
+      : gitExec(absCwd, ["-c", "core.quotePath=false", "diff", "--cached"], { allowFail: true });
     const filteredDiff = stripSecretAndSymlinkDiffs(rawDiff, isSecretPath);
     for (const sPath of filteredDiff.excludedSecretPaths) {
       if (!excludedSecretPaths.includes(sPath)) excludedSecretPaths.push(sPath);
@@ -286,13 +287,13 @@ export function packageWorkspace({ cwd = process.cwd() } = {}) {
       }
     }
 
-    const untrackedRaw = gitExec(absCwd, ["-c", "core.quotepath=false", "ls-files", "--others", "--exclude-standard"], { allowFail: true })
+    const untrackedRaw = gitExec(absCwd, ["-c", "core.quotePath=false", "ls-files", "--others", "--exclude-standard"], { allowFail: true })
       .split(/\r?\n/)
       .map((s) => s.trim())
       .filter(Boolean);
 
     if (!gitHeadSha) {
-      const stagedRaw = gitExec(absCwd, ["-c", "core.quotepath=false", "diff", "--cached", "--name-only"], { allowFail: true })
+      const stagedRaw = gitExec(absCwd, ["-c", "core.quotePath=false", "diff", "--cached", "--name-only"], { allowFail: true })
         .split(/\r?\n/)
         .map((s) => s.trim())
         .filter(Boolean);
@@ -322,7 +323,7 @@ export function packageWorkspace({ cwd = process.cwd() } = {}) {
     }
 
     if (gitHeadSha) {
-      const trackedAll = gitExec(absCwd, ["ls-files"], { allowFail: true })
+      const trackedAll = gitExec(absCwd, ["-c", "core.quotePath=false", "ls-files"], { allowFail: true })
         .split(/\r?\n/)
         .map((s) => s.trim())
         .filter(Boolean);
@@ -700,7 +701,7 @@ function _remoteRestoreRunner(rawBase64, rawRemoteCwd) {
   }
 
   if (data.workspace && data.workspace.diffPatch && data.workspace.diffPatch.trim()) {
-    if (/^(?:new file |old |new )?mode 120000$/m.test(data.workspace.diffPatch)) {
+    if (/^(?:(?:new file |old |new )?mode 120000|index [0-9a-f]+\.\.[0-9a-f]+ 120000)$/m.test(data.workspace.diffPatch)) {
       throw new Error("Refused applying workspace patch containing symbolic link mode 120000.");
     }
     const safePatch = String(data.workspace.diffPatch)
@@ -885,13 +886,13 @@ function _remotePackRunner(rawCwd, rawRuntime, rawRepoSlug) {
     const baseline = logLines.find((line) => line.endsWith(":hivra-move-baseline"));
     if (baseline) diffBase = baseline.split(":")[0];
   }
-  const rawRemoteDiff = isGit ? g(["-c", "core.quotepath=false", "diff", diffBase]) : "";
+  const rawRemoteDiff = isGit ? g(["-c", "core.quotePath=false", "diff", diffBase]) : "";
   const filteredRemoteDiff = rawRemoteDiff
     ? rawRemoteDiff
         .split(/(?=^diff --git )/m)
         .filter((sec) => {
           if (diffSectionHasSecret(sec)) return false;
-          if (/^(?:new file |old |new )?mode 120000$/m.test(sec)) return false;
+          if (/^(?:(?:new file |old |new )?mode 120000|index [0-9a-f]+\.\.[0-9a-f]+ 120000)$/m.test(sec)) return false;
           return true;
         })
         .join("")
@@ -901,8 +902,8 @@ function _remotePackRunner(rawCwd, rawRuntime, rawRepoSlug) {
   const gitBranch = isGit ? g(["rev-parse", "--abbrev-ref", "HEAD"]).trim() || null : null;
   const headFiles = [];
   if (isGit) {
-    const trackedAll = g(["-c", "core.quotepath=false", "ls-files", "--with-tree=" + diffBase]).split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
-    const trackedList = trackedAll.length > 0 ? trackedAll : g(["-c", "core.quotepath=false", "ls-files"]).split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+    const trackedAll = g(["-c", "core.quotePath=false", "ls-files", "--with-tree=" + diffBase]).split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+    const trackedList = trackedAll.length > 0 ? trackedAll : g(["-c", "core.quotePath=false", "ls-files"]).split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
     const changedTracked = [...new Set([...diffPatch.matchAll(/^\+\+\+ b\/(.+)$/gm)].map((m) => m[1].trim()).filter(Boolean))];
     const changedSet = new Set(changedTracked);
     const orderedTracked = [...changedTracked.filter((r) => trackedList.includes(r)), ...trackedList.filter((r) => !changedSet.has(r))];
@@ -922,7 +923,7 @@ function _remotePackRunner(rawCwd, rawRuntime, rawRepoSlug) {
   }
   const untrackedFiles = [];
   const candidateRels = isGit
-    ? g(["-c", "core.quotepath=false", "ls-files", "--others", "--exclude-standard"]).split(/\r?\n/).filter(Boolean).slice(0, 30)
+    ? g(["-c", "core.quotePath=false", "ls-files", "--others", "--exclude-standard"]).split(/\r?\n/).filter(Boolean).slice(0, 30)
     : (() => {
         const list = [];
         const walk = (d, depth) => {
@@ -943,7 +944,7 @@ function _remotePackRunner(rawCwd, rawRuntime, rawRepoSlug) {
       })();
 
   if (isGit && diffBase !== "HEAD") {
-    const newlyCommitted = g(["diff", "--name-only", "--diff-filter=A", diffBase, "HEAD"]).split(/\r?\n/).filter(Boolean);
+    const newlyCommitted = g(["-c", "core.quotePath=false", "diff", "--name-only", "--diff-filter=A", diffBase, "HEAD"]).split(/\r?\n/).filter(Boolean);
     for (const rel of newlyCommitted) {
       if (!candidateRels.includes(rel)) candidateRels.push(rel);
     }
@@ -1734,7 +1735,7 @@ export function applyCloudBundleLocally({
   if (incomingPatch && !isGitRepo) {
     throw new Error("Cannot apply git diff patch to a non-git local directory.");
   }
-  if (incomingPatch && /^(?:new file |old |new )?mode 120000$/m.test(incomingPatch)) {
+  if (incomingPatch && /^(?:(?:new file |old |new )?mode 120000|index [0-9a-f]+\.\.[0-9a-f]+ 120000)$/m.test(incomingPatch)) {
     throw new Error("Refused applying cloud bundle patch containing symbolic link mode 120000.");
   }
   const filteredIncoming = incomingPatch ? stripSecretAndSymlinkDiffs(incomingPatch, isSecretPath) : { cleanDiff: "" };

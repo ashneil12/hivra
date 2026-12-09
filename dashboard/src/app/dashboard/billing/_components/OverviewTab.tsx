@@ -255,6 +255,7 @@ export function OverviewTab({
       {hasPlan && plan && usage && plan.key in PLANS && plan.key !== "free" && (
         <PoolControlPanel
           planKey={plan.key as PlanKey}
+          maxAgents={usage.maxAgents}
           persistPreference
           agents={usage.instances.map((inst) => ({
             id: inst.id,

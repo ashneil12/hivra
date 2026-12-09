@@ -1,5 +1,9 @@
 import { verifyAgentKeyProof } from "../agent-key";
-import { handleLiteBrainBridgeCall, liteAgentClientLabel } from "../lite-brain-bridge";
+import {
+  handleLiteBrainBridgeCall,
+  liteAgentClientLabel,
+  resolveUserSharedMemoryBackend,
+} from "../lite-brain-bridge";
 
 const mockCreateGbrainAdapter = jest.fn();
 const mockCreatePgAdapter = jest.fn();
@@ -54,15 +58,24 @@ function makeDb(opts: {
   orgId?: string | null;
   clientPrincipalId?: string | null;
   principalState?: string | null;
+  orgSettings?: { network_enabled: boolean; paused: boolean } | null;
 }) {
+  const settings =
+    opts.orgSettings === undefined
+      ? (opts.orgId ? { network_enabled: true, paused: false } : null)
+      : opts.orgSettings;
   return {
     from: (table: string) => {
       const chain = {
         select: () => chain,
         eq: () => chain,
+        is: () => chain,
         maybeSingle: async () => {
           if (table === "hivra_orgs") {
             return { data: opts.orgId ? { id: opts.orgId } : null, error: null };
+          }
+          if (table === "hivra_org_settings") {
+            return { data: settings, error: null };
           }
           if (table === "hivra_brain_external_clients") {
             return {
@@ -225,6 +238,32 @@ describe("handleLiteBrainBridgeCall", () => {
 
     expect(res).toEqual({ optedIn: false, revoked: true, backend: "gbrain", rpc: null });
     expect(mockTransitionPrincipal).not.toHaveBeenCalled();
+    expect(mockHandleBrainMcpRequest).not.toHaveBeenCalled();
+  });
+
+  it("returns optedIn=false and null backend when hivra_org_settings is paused or disabled", async () => {
+    mockGetOrgBrainConfig.mockResolvedValue({
+      orgId: ORG_ID,
+      backend: "hivra_pg",
+      gbrainEndpoint: null,
+      sharedMemoryOptedInAt: "2026-12-01T00:00:00Z",
+      sharedMemoryOptedOutAt: null,
+    });
+
+    for (const orgSettings of [
+      { network_enabled: true, paused: true },
+      { network_enabled: false, paused: false },
+      null,
+    ]) {
+      const db = makeDb({ orgId: ORG_ID, orgSettings });
+      expect(await resolveUserSharedMemoryBackend(db, "user_alice")).toBeNull();
+      const res = await handleLiteBrainBridgeCall(db, {
+        ownerUserId: "user_alice",
+        agentId: AGENT_ID,
+        rpcBody: { jsonrpc: "2.0", id: "4", method: "tools/call" },
+      });
+      expect(res).toEqual({ optedIn: false, backend: null, rpc: null });
+    }
     expect(mockHandleBrainMcpRequest).not.toHaveBeenCalled();
   });
 });

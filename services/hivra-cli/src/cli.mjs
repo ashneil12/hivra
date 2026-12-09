@@ -214,6 +214,42 @@ const BOOLEAN_FLAGS = new Set([
   "no-lan",
 ]);
 const REPEATABLE_STRING_FLAGS = new Set(["verified", "run", "constraint", "constraints", "next"]);
+const STRING_VALUE_FLAGS = new Set([
+  "body",
+  "slug",
+  "tags",
+  "note",
+  "reason",
+  "verified",
+  "run",
+  "constraint",
+  "constraints",
+  "next",
+  "title",
+  "message",
+]);
+const DAEMON_BACKED_PEER_SUBCOMMANDS = new Set([
+  "",
+  "ls",
+  "list",
+  "checkin",
+  "status",
+  "send",
+  "ask",
+  "reply",
+  "receipt",
+  "thread",
+  "share",
+  "fetch",
+  "inbox",
+  "broadcast",
+  "alias",
+  "watch",
+  "wakes",
+  "wake",
+  "channel",
+  "channels",
+]);
 
 function parsePositiveIntFlag(raw, fallback, label, { min = 1, max = 65535 } = {}) {
   if (raw === undefined) return fallback;
@@ -293,7 +329,7 @@ export function parseFlags(argv) {
           } else {
             flags[key] = true;
           }
-        } else if (next === undefined || next.startsWith("--")) {
+        } else if (next === undefined || (next.startsWith("--") && !STRING_VALUE_FLAGS.has(key))) {
           flags[key] = true;
         } else if (REPEATABLE_STRING_FLAGS.has(key) && !isMemNonCheckpoint) {
           if (Array.isArray(flags[key])) flags[key].push(next);
@@ -414,9 +450,134 @@ function helpText() {
     "  hivra qa cookies <list|import|clear> [profile] [--file <cookies.json|cookies.txt>] [--allow-domains <d1,d2>] [--json]",
     "  hivra browser <status|goto|screenshot> [url] [--out <shot.png>] [--cookie-profile <name>] [--sidecar-url <url>] [--json]",
     "  hivra mcp",
-    "  hivra mcp-config [--client t3-code|claude|codex|cursor|windsurf|antigravity]",
+    "  hivra mcp-config [--client t3-code|claude|codex|cursor|windsurf|antigravity|opencode|grok]",
   ].join("\n");
 }
+
+const SCOPED_HELP = {
+  qa: [
+    "hivra qa — Tamper-evident multi-surface QA harness",
+    "",
+    "Usage:",
+    "  hivra qa init [plan.json] [--env local|cloud_computer|ephemeral_vm] [--url <url>] [--cookie-profile <name>] [--json]",
+    "  hivra qa run [plan.json] [--env local|cloud_computer|ephemeral_vm] [--out <receipt.json>] [--artifacts <dir>] [--sidecar-url <url>] [--hmac-env <VAR>] [--checkpoint] [--json]",
+    "  hivra qa verify <receipt.json> [--hmac-env <VAR>] [--json]",
+    "  hivra qa cookies <list|import|clear> [profile] [--file <cookies.json|cookies.txt>] [--allow-domains <d1,d2>] [--json]",
+  ].join("\n"),
+  browser: [
+    "hivra browser — Isolated local CDP & Cloud Sidecar browser automation",
+    "",
+    "Usage:",
+    "  hivra browser status [--json]",
+    "  hivra browser goto <url> [--out <shot.png>] [--cookie-profile <name>] [--sidecar-url <url>] [--json]",
+    "  hivra browser screenshot <url> [--out <shot.png>] [--cookie-profile <name>] [--sidecar-url <url>] [--json]",
+  ].join("\n"),
+  mem: [
+    "hivra mem — Local-first Shared Memory, verified checkpoints & encrypted Cloud Sync",
+    "",
+    "Usage:",
+    "  hivra mem brief [--limit <n>] [--json]",
+    "  hivra mem recall <query> [--limit <n>] [--json]",
+    "  hivra mem remember <title> --slug <slug> --body <markdown> [--mode replace|append] [--tags <a,b>] [--pinned] [--verified] [--json]",
+    "  hivra mem read <slug> [--json]",
+    "  hivra mem forget <slug> [--reason <text>] [--json]",
+    "  hivra mem list [--tag <tag>] [--pinned] [--verified] [--limit <n>] [--json]",
+    "  hivra mem checkpoint <goal> (--verified <check> | --run <cmd>) [--constraint <text>] [--next <step>] [--json]",
+    "  hivra mem handoff <title> --slug <slug> [--status open|in_progress|blocked|done] [--assigned-to <peer>] [--body <md>] [--json]",
+    "  hivra mem claim <slug> [--expected-revision <n>] [--status in_progress|done|blocked] [--note <text>] [--json]",
+    "  hivra mem mode <auto|primary|coexist|off> [--json]",
+    "  hivra mem gbrain <status|install|enable|disable|sync|doctor> [--json]",
+    "  hivra mem backfill|scan [--sources <list>] [--dry-run] [--json]",
+    "  hivra mem sync-cloud [--dry-run] [--json] | status [--json]",
+  ].join("\n"),
+  peer: [
+    "hivra peer — Unified Local + Cloud Agent Mesh",
+    "",
+    "Usage:",
+    "  hivra peer ls [--local|--cloud] [--json]",
+    "  hivra peer checkin [--peer <id>] [--runtime <rt>] [--cwd <dir>] [--state <state>] [--alias <name>] [--json]",
+    "  hivra peer status <state> [--summary <text>] [--json]",
+    "  hivra peer send <peer> <message> [--wake] [--with-git] [--no-ping] [--json]",
+    "  hivra peer ask <peer> <question> [--wake] [--timeout <ms>] [--json]",
+    "  hivra peer reply <message-id> <reply> [--json]",
+    "  hivra peer receipt <message-id> [--wait <ms>] [--json]",
+    "  hivra peer thread <message-id|thread-id> [--json]",
+    "  hivra peer share <peer> --file <path>|--diff|--text <str> [--json]",
+    "  hivra peer fetch <artifact-id> [--json]",
+    "  hivra peer inbox [--ack] [--json]",
+    "  hivra peer broadcast <message> [--json]",
+    "  hivra peer alias <ls|set|rm> [args...] [--json]",
+    "  hivra peer wakes [status|pause|resume|cancel] [--json]",
+    "  hivra peer channel <ls|create|post|read|members> [args...] [--json]",
+    "  hivra peer sessions [--runtime <all|claude-code|codex|antigravity>] [--json]",
+    "  hivra peer invite [agent] [--name <label>] [--alias <alias>] [--json]",
+  ].join("\n"),
+  move: [
+    "hivra move — Local <-> Cloud Lift-and-Shift",
+    "",
+    "Usage:",
+    "  hivra move cloud [--mode transfer|delegate] [--computer <id>] [--cwd <dir>] [--json]",
+    "  hivra move local [--move-id <id>] [--computer <id>] [--apply-mode branch|current] [--cwd <dir>] [--json]",
+    "  hivra move status [--json]",
+    "  hivra move rollback <move-id> [--json]",
+  ].join("\n"),
+  cua: [
+    "hivra cua — Cross-OS Computer Use (macOS / Windows / Linux)",
+    "",
+    "Usage:",
+    "  hivra cua setup [--require-screen] [--json]",
+    "  hivra cua windows [--app <name>] [--title <text>] [--onscreen-only] [--json]",
+    "  hivra cua see [--window-id <id>|--app <name>] [--screenshot] [--out <path>|--screenshot-path <path>] [--base64] [--json]",
+    "  hivra cua action <click|double_click|right_click|click_text|fill|type|key|scroll|drag|stop> [flags...] [--json]",
+    "  hivra cua run --code <js> [--window-id <id>|--app <name>] [--timeout-ms <ms>] [--json]",
+  ].join("\n"),
+  host: [
+    "hivra host — Spare-laptop Host Mode & subnet isolation",
+    "",
+    "Usage:",
+    "  hivra host up [--name <name>] [--lid-closed] [--bg] [--hub <url> --claim-token <hvc_...>] [--dry-run] [--json]",
+    "  hivra host down [--restore-power] [--dry-run] [--json]",
+    "  hivra host status [--json]",
+    "  hivra host bootstrap <host-name-or-id> [--egress internet-no-lan|offline] [--isolation docker-subnet|host] [--dry-run] [--json]",
+    "  hivra host subnet <plan|apply|status> [--cidr 10.240.42.0/24] [--egress internet-no-lan|offline|lan-allowed] [--json]",
+  ].join("\n"),
+  features: [
+    "hivra features — Enable, disable, or inspect local Hivra feature toggles",
+    "",
+    "Usage:",
+    "  hivra features list [--json]",
+    "  hivra features enable <feature|all> [--dry-run] [--json]",
+    "  hivra features disable <feature|all> [--dry-run] [--json]",
+    "  hivra features reset [--dry-run] [--json]",
+  ].join("\n"),
+  setup: [
+    "hivra setup — Unified local agent setup (MCP, hooks, Shared Memory, Agent Mesh)",
+    "",
+    "Usage:",
+    "  hivra setup [--no-mcp|--with-mcp] [--no-hooks] [--no-mesh] [--no-memory] [--no-autostart] [--tier observe|workspace-coop|fleet-operator] [--agents <csv>] [--accept-memory-consent] [--dry-run] [--json]",
+  ].join("\n"),
+  term: [
+    "hivra term — Persistent local terminals (via hivra-sessiond)",
+    "",
+    "Usage:",
+    "  hivra attach [session]               Attach to a persistent terminal (Ctrl+] to detach)",
+    "  hivra term new [command...]          Create a new persistent terminal session",
+    "  hivra term ls                        List active persistent terminal sessions",
+    "  hivra term run <session> <cmd...>    Execute command in a persistent terminal",
+    "  hivra term capture <session>         Capture terminal output",
+    "  hivra term send <session> <input>    Send input to a terminal",
+    "  hivra term close <session>           Close a persistent terminal",
+  ].join("\n"),
+  computers: [
+    "hivra computers — Cloud Computers / Sandboxes lifecycle",
+    "",
+    "Usage:",
+    "  hivra computers list [--json]",
+    "  hivra computers launch --name <name> [--type linux-terminal] [--cpu <n>] [--ram <gb>] [--target <id>] [--json]",
+    "  hivra computers inspect <name-or-id> [--json]",
+    "  hivra computers start|stop|resize|delete <name-or-id> [--cpu <n>] [--ram <gb>] [--json]",
+  ].join("\n"),
+};
 
 function parseAgentList(flagValue) {
   if (typeof flagValue !== "string" || !flagValue.trim()) return null;
@@ -436,12 +597,27 @@ export async function runCli(
   const cmd = positionals[0];
   const sub = positionals[1];
 
+  if (cmd === "term" && (flags.help || sub === "help")) {
+    stdout.write(`${SCOPED_HELP.term}\n`);
+    return 0;
+  }
+
   if (argv.length > 0 && SESSION_PASSTHROUGH_COMMANDS.has(argv[0])) {
     return runSessionCliPassthrough(argv, { homeDir, stderr });
   }
 
   if (cmd === "version" || flags.version) {
     emit({ version: CLI_VERSION, node: process.version }, { json, stdout, lines: [`hivra v${CLI_VERSION}`] });
+    return 0;
+  }
+
+  if (cmd === "help" && sub && SCOPED_HELP[sub]) {
+    stdout.write(`${SCOPED_HELP[sub]}\n`);
+    return 0;
+  }
+
+  if (flags.help && cmd && SCOPED_HELP[cmd]) {
+    stdout.write(`${SCOPED_HELP[cmd]}\n`);
     return 0;
   }
 
@@ -699,7 +875,7 @@ export async function runCli(
       ? { disabled: true, socketPath: meshSocket, started: false }
       : dryRun
         ? { dryRun: true, socketPath: meshSocket, healthy: await isMeshDaemonHealthy({ socketPath: meshSocket }) }
-        : await ensureMeshDaemon({ socketPath: meshSocket });
+        : await ensureMeshDaemon({ socketPath: meshSocket, cliDir: stateDir, homeDir });
 
     let autostart = { enabled: false, skipped: true };
     if (enableMesh && !dryRun && !flags["no-autostart"]) {
@@ -822,7 +998,7 @@ export async function runCli(
       if (!isFeatureEnabled("agent-mesh", stateDir)) {
         saveFeatures({ "agent-mesh": true }, stateDir);
       }
-      const res = await ensureMeshDaemon({ socketPath });
+      const res = await ensureMeshDaemon({ socketPath, cliDir: stateDir, homeDir });
       emit(
         { ok: !res.warning, ...res },
         {
@@ -849,7 +1025,7 @@ export async function runCli(
 
     if (action === "restart") {
       await stopMeshDaemon({ socketPath });
-      const res = await ensureMeshDaemon({ socketPath });
+      const res = await ensureMeshDaemon({ socketPath, cliDir: stateDir, homeDir });
       emit(
         { ok: !res.warning, restarted: true, ...res },
         { json, stdout, lines: [`RESTARTED  Hivra local agent mesh (${res.socketPath})`] },
@@ -870,12 +1046,23 @@ export async function runCli(
         { json, stdout, lines: [`READY  Hivra local agent mesh listening on ${daemon.socketPath}`] },
       );
       await new Promise((resolve) => {
-        const stop = async () => {
-          await daemon.stop();
+        let done = false;
+        const cleanup = () => {
+          process.off("SIGINT", onSignal);
+          process.off("SIGTERM", onSignal);
+        };
+        const finish = () => {
+          if (done) return;
+          done = true;
+          cleanup();
           resolve();
         };
-        process.once("SIGINT", stop);
-        process.once("SIGTERM", stop);
+        const onSignal = () => {
+          daemon.stop().then(finish, finish);
+        };
+        daemon.server.once("close", finish);
+        process.once("SIGINT", onSignal);
+        process.once("SIGTERM", onSignal);
       });
       return 0;
     }
@@ -928,7 +1115,9 @@ export async function runCli(
       return 1;
     }
     const socketPath = typeof flags.socket === "string" ? flags.socket : resolveMeshSocketPath({ homeDir });
-    await ensureMeshDaemon({ socketPath });
+    if (DAEMON_BACKED_PEER_SUBCOMMANDS.has(sub || "")) {
+      await ensureMeshDaemon({ socketPath, cliDir: stateDir, homeDir });
+    }
 
     const location = flags.local ? "local" : flags.cloud ? "cloud" : undefined;
 
@@ -2074,19 +2263,25 @@ export async function runCli(
     }
 
     if (action === "uninstall") {
+      const dryRun = flagBool(flags["dry-run"]);
       const result = uninstallHivraForAgents({
         agents: parseAgentList(flags.agent),
         customConfigPath: typeof flags.config === "string" ? flags.config : null,
         homeDir,
-        dryRun: flagBool(flags["dry-run"]),
+        dryRun,
       });
-      emit(result, {
+      const hooks = uninstallAgentHooks({ homeDir, dryRun });
+      const payload = { ...result, hooks };
+      const lines = [
+        ...(result.removed.length > 0
+          ? result.removed.map((item) => `REMOVED  ${item.name} (${item.configPath})`)
+          : ["No Hivra MCP entries found to remove."]),
+        `Hooks removed: ${hooks.removed.length} file(s)${dryRun ? " (dry-run)" : ""}`,
+      ];
+      emit(payload, {
         json,
         stdout,
-        lines:
-          result.removed.length > 0
-            ? result.removed.map((item) => `REMOVED  ${item.name} (${item.configPath})`)
-            : ["No Hivra MCP entries found to remove."],
+        lines,
       });
       return 0;
     }
@@ -2190,7 +2385,7 @@ export async function runCli(
     let running = false;
     try {
       const res = await fetchImpl(`http://127.0.0.1:${probePort}/v1/health`, {
-        signal: AbortSignal.timeout(900),
+        signal: AbortSignal.timeout(2500),
       });
       if (res.ok) {
         liveHealth = await res.json();
@@ -2796,7 +2991,7 @@ export async function runCli(
     const report = await runDoctor({ cliDir: stateDir, homeDir, fetchImpl });
     if (flags.bundle) {
       const bundlePath = typeof flags.bundle === "string" ? flags.bundle : undefined;
-      const bundle = writeDoctorSupportBundle(report, { outputPath: bundlePath, cliDir: stateDir });
+      const bundle = writeDoctorSupportBundle(report, { outputPath: bundlePath, cliDir: stateDir, homeDir });
       report.bundle = bundle;
     }
     if (json) {
@@ -2925,6 +3120,10 @@ export async function runCli(
   }
 
   if (cmd === "tailnet") {
+    const tailnetAction = (sub || "status").toLowerCase();
+    if (tailnetAction !== "status") {
+      throw new Error("Usage: hivra tailnet [status] [--json]");
+    }
     const status = detectTailnetStatus();
     emit(status, { json, stdout });
     return 0;
@@ -3539,7 +3738,10 @@ export async function runCli(
       if (cAction === "clear" || cAction === "delete") {
         const profile = positionals[3] || (typeof flags.profile === "string" ? flags.profile : "");
         if (!profile) {
-          emit({ ok: false, error: "Usage: hivra qa cookies clear <profile>" }, { json, stdout });
+          emit(
+            { ok: false, error: "Usage: hivra qa cookies clear <profile>" },
+            { json, stdout, lines: ["Usage: hivra qa cookies clear <profile>"] },
+          );
           return 1;
         }
         const res = clearQaCookieProfile({ profile, homeDir });
@@ -3551,7 +3753,10 @@ export async function runCli(
         return 0;
       }
       const isHelp = cAction === "help";
-      emit({ ok: isHelp, ...(isHelp ? {} : { error: `Unknown qa cookies action: ${cAction}` }), usage: "hivra qa cookies <list|import|clear>" }, { json, stdout });
+      emit(
+        { ok: isHelp, ...(isHelp ? {} : { error: `Unknown qa cookies action: ${cAction}` }), usage: "hivra qa cookies <list|import|clear>" },
+        { json, stdout, lines: [isHelp ? "Usage: hivra qa cookies <list|import|clear>" : `ERROR  Unknown qa cookies action: ${cAction}`] },
+      );
       return isHelp ? 0 : 1;
     }
 
@@ -3624,16 +3829,24 @@ export async function runCli(
     if (bAction === "goto" || bAction === "screenshot") {
       const url = positionals[2] || (typeof flags.url === "string" ? flags.url : "");
       if (!url) {
-        emit({ ok: false, error: `Usage: hivra browser ${bAction} <url> [--out shot.png] [--cookie-profile <name>] [--sidecar-url URL]` }, { json, stdout });
+        const usage = `Usage: hivra browser ${bAction} <url> [--out shot.png] [--cookie-profile <name>] [--sidecar-url URL]`;
+        emit({ ok: false, error: usage }, { json, stdout, lines: [usage] });
         return 1;
       }
+      if (flags.out === true) {
+        const msg = "--out requires a file path (e.g. --out ./shot.png).";
+        emit({ ok: false, error: msg }, { json, stdout, lines: [`ERROR  ${msg}`] });
+        return 1;
+      }
+      const explicitOut = typeof flags.out === "string" && flags.out.trim() ? flags.out.trim() : undefined;
       const steps = [{ action: "goto", url }];
-      if (bAction === "screenshot" || flags.out) {
-        steps.push({ action: "screenshot", ...(typeof flags.out === "string" ? { outPath: flags.out } : {}) });
+      if (bAction === "screenshot" || explicitOut) {
+        steps.push({ action: "screenshot", ...(explicitOut ? { outPath: explicitOut } : {}) });
       }
       try {
         const res = await runIsolatedBrowser({
           steps,
+          artifactDir: explicitOut ? path.dirname(path.resolve(explicitOut)) : undefined,
           cookieProfile: typeof flags["cookie-profile"] === "string" ? flags["cookie-profile"] : undefined,
           homeDir,
           sidecarUrl: typeof flags["sidecar-url"] === "string" ? flags["sidecar-url"] : undefined,
@@ -3706,10 +3919,16 @@ export async function runCli(
       };
     } else if (sub === "see") {
       toolName = "hivra_cua_see";
+      const seeOutPath =
+        typeof flags["screenshot-path"] === "string"
+          ? flags["screenshot-path"]
+          : typeof flags.out === "string"
+            ? flags.out
+            : undefined;
       toolArgs = {
         ...selArgs,
-        screenshot: Boolean(flags.screenshot || flags["screenshot-path"] || flags.base64),
-        screenshotPath: typeof flags["screenshot-path"] === "string" ? flags["screenshot-path"] : undefined,
+        screenshot: Boolean(flags.screenshot || seeOutPath || flags.base64),
+        screenshotPath: seeOutPath,
         screenshotBase64: Boolean(flags.base64),
         maxElements: numFlag("max-elements"),
         includeStaticText:
@@ -3802,13 +4021,25 @@ export async function runCli(
   }
 
   if (cmd === "mcp-config") {
-    const clientName = typeof flags.client === "string" ? flags.client : "t3-code";
+    const clientName = String(typeof flags.client === "string" ? flags.client : "t3-code").trim().toLowerCase();
     const entry = defaultMcpServerEntry({ stateDir });
     const escToml = (s) => String(s).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
-    const snippet =
-      clientName === "codex"
-        ? `[mcp_servers.hivra]\ncommand = "${escToml(entry.command)}"\nargs = [${entry.args.map((a) => `"${escToml(a)}"`).join(", ")}]\n`
-        : `${JSON.stringify({ mcpServers: { hivra: entry } }, null, 2)}\n`;
+    let snippet;
+    if (clientName === "codex" || clientName === "grok" || clientName === "grok-cli") {
+      snippet = `[mcp_servers.hivra]\ncommand = "${escToml(entry.command)}"\nargs = [${entry.args.map((a) => `"${escToml(a)}"`).join(", ")}]\n`;
+    } else if (clientName === "opencode") {
+      snippet = `${JSON.stringify({
+        mcp: {
+          hivra: {
+            type: "local",
+            command: [entry.command, ...(Array.isArray(entry.args) ? entry.args : [])],
+            enabled: true,
+          },
+        },
+      }, null, 2)}\n`;
+    } else {
+      snippet = `${JSON.stringify({ mcpServers: { hivra: entry } }, null, 2)}\n`;
+    }
     stdout.write(snippet);
     return 0;
   }
@@ -3817,7 +4048,8 @@ export async function runCli(
     "login", "setup", "features", "cli", "mesh", "mem", "checkpoint", "peer", "move", "cua", "qa", "browser",
     "uninstall", "guide", "doctor", "status", "version", "agents", "host",
     "hosts", "computers", "exec", "files", "jobs", "instances", "services",
-    "sync", "tailnet", "previews", "models", "secrets", "fleet", "auth", "qa", "browser", "mcp", "help",
+    "sync", "tailnet", "previews", "models", "secrets", "fleet", "auth",
+    "export", "import", "egress-proxy", "discover", "mcp", "mcp-config", "help",
   ];
   const levenshtein = (a, b) => {
     const m = a.length;

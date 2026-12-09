@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
 
+import { findGitRootFast } from "../local-memory.mjs";
+
 export const QA_TARGET_ENVS = ["local", "cloud_computer", "ephemeral_vm"];
 export const QA_TARGET_OSES = ["macos", "linux", "windows", "any"];
 export const QA_SURFACE_DRIVERS = ["cli_daemon", "http_api", "browser", "desktop_cua"];
@@ -201,17 +203,28 @@ export function buildStarterQaPlan({ cwd = process.cwd(), repoName, env = "local
     throw new Error(`Invalid QA environment "${env}". Expected one of: ${QA_TARGET_ENVS.join(", ")}.`);
   }
   const name = repoName || path.basename(path.resolve(cwd)) || "project";
+  const isGitRepo = cleanEnv === "local" ? Boolean(findGitRootFast(cwd)) : false;
   const scenarios = [
     cleanEnv === "local"
-      ? {
-          id: "repo-health-cli",
-          title: "Verify working tree and test runner command",
-          driver: "cli_daemon",
-          boundary: "installed_binary",
-          required: true,
-          steps: [{ action: "exec", command: "git status --short" }],
-          assert: { exitCode: 0 },
-        }
+      ? isGitRepo
+        ? {
+            id: "repo-health-cli",
+            title: "Verify working tree and test runner command",
+            driver: "cli_daemon",
+            boundary: "installed_binary",
+            required: true,
+            steps: [{ action: "exec", command: "git status --short" }],
+            assert: { exitCode: 0 },
+          }
+        : {
+            id: "local-health-cli",
+            title: "Verify local runtime environment",
+            driver: "cli_daemon",
+            boundary: "installed_binary",
+            required: true,
+            steps: [{ action: "exec", command: "node -v" }],
+            assert: { exitCode: 0 },
+          }
       : {
           id: "sandbox-health-cli",
           title: "Verify remote Linux sandbox environment",
@@ -261,10 +274,15 @@ export function buildStarterQaPlan({ cwd = process.cwd(), repoName, env = "local
     },
     preflightParity:
       cleanEnv === "local"
-        ? {
-            command: "git rev-parse --short=12 HEAD",
-            expectHeadShaPrefix: true,
-          }
+        ? isGitRepo
+          ? {
+              command: "git rev-parse --short=12 HEAD",
+              expectHeadShaPrefix: true,
+            }
+          : {
+              command: "node -v",
+              expectContains: "v",
+            }
         : {
             command: "uname -s",
             expectContains: "Linux",

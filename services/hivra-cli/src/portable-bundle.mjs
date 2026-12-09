@@ -175,13 +175,13 @@ function readZipEntriesBounded(buf) {
   return entries;
 }
 
-function isEscapingRel(rel) {
-  return rel === ".." || rel.startsWith(`..${path.sep}`) || rel.startsWith("../");
+function isOutsideRelativePath(rel) {
+  return rel === ".." || rel.startsWith(".." + path.sep) || rel.startsWith("../");
 }
 
 function assertDestinationWithinRealRoot(realRoot, destPath) {
   const rel = path.relative(realRoot, destPath);
-  if (!rel || isEscapingRel(rel) || path.isAbsolute(rel)) {
+  if (!rel || isOutsideRelativePath(rel) || path.isAbsolute(rel)) {
     throw new Error(`Symlink escape detected for destination: ${destPath}`);
   }
   let current = realRoot;
@@ -251,7 +251,7 @@ export function importAgentBundle({ bundlePath, targetDir } = {}) {
 
     const dest = path.resolve(realTarget, rel);
     const relCheck = path.relative(realTarget, dest);
-    if (isEscapingRel(relCheck) || path.isAbsolute(relCheck)) {
+    if (isOutsideRelativePath(relCheck) || path.isAbsolute(relCheck)) {
       throw new Error(`Path traversal detected for ${entry.name}`);
     }
     assertDestinationWithinRealRoot(realTarget, dest);

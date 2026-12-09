@@ -99,10 +99,31 @@ async function handlePOST(request: NextRequest) {
     return NextResponse.json({ error: "scopeType must be user, agent, host, or computer." }, { status: 400 });
   }
 
-  const optPos = (v: unknown): number | null =>
-    typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null;
+  const parseOptionalPositiveLimit = (
+    v: unknown,
+    field: string,
+  ): { ok: true; value: number | null } | { ok: false; error: string } => {
+    if (v === undefined || v === null) return { ok: true, value: null };
+    if (typeof v !== "number" || !Number.isFinite(v) || v <= 0) {
+      return { ok: false, error: `${field} must be a positive number.` };
+    }
+    return { ok: true, value: v };
+  };
   const nonNeg = (v: unknown): number =>
     typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0;
+
+  const parsedMaxUsd = parseOptionalPositiveLimit(body.maxUsd, "maxUsd");
+  if (!parsedMaxUsd.ok) {
+    return NextResponse.json({ error: parsedMaxUsd.error }, { status: 400 });
+  }
+  const parsedMaxTokens = parseOptionalPositiveLimit(body.maxTokens, "maxTokens");
+  if (!parsedMaxTokens.ok) {
+    return NextResponse.json({ error: parsedMaxTokens.error }, { status: 400 });
+  }
+  const parsedMaxWallSeconds = parseOptionalPositiveLimit(body.maxWallSeconds, "maxWallSeconds");
+  if (!parsedMaxWallSeconds.ok) {
+    return NextResponse.json({ error: parsedMaxWallSeconds.error }, { status: 400 });
+  }
 
   const { data: existingBudget, error: existingBudgetError } = await supabaseAdmin
     .from("agent_spend_budgets")
@@ -116,9 +137,9 @@ async function handlePOST(request: NextRequest) {
     return NextResponse.json({ error: "Failed to load current spend budget." }, { status: 500 });
   }
 
-  const maxUsd = optPos(body.maxUsd);
-  const maxTokens = optPos(body.maxTokens);
-  const maxWallSeconds = optPos(body.maxWallSeconds);
+  const maxUsd = parsedMaxUsd.value;
+  const maxTokens = parsedMaxTokens.value;
+  const maxWallSeconds = parsedMaxWallSeconds.value;
   const existingUsedUsd = nonNeg(existingBudget?.used_usd);
   const existingUsedTokens = Math.floor(nonNeg(existingBudget?.used_tokens));
   const existingUsedWallSeconds = Math.floor(nonNeg(existingBudget?.used_wall_seconds));

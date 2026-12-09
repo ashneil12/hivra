@@ -223,9 +223,9 @@ export default async function LandingPage(_props: { searchParams?: Promise<{ lan
       <main id="main-content" className={styles.home}>
         <HomeMotion>
           <Hero agentsDeployed={agentsDeployed} desktopDownload={heroDesktopDownload} isSignedIn={isSignedIn} />
+          <Toolbox />
           <Separate />
           <Agents isSignedIn={isSignedIn} />
-          <Toolbox />
           <Steps isSignedIn={isSignedIn} />
           <Pricing />
           {hasDesktopDownloads ? <DownloadsSection downloads={downloads} detectedPlatform={detectedPlatform} /> : null}

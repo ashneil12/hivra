@@ -366,3 +366,121 @@ fi
     rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("panel-update-worker.mjs passes -q to psql and ignores trailing UPDATE tags in claim()", async () => {
+  const { chmodSync, mkdtempSync, readFileSync: readFs, rmSync, writeFileSync } = await import("node:fs");
+  const os = await import("node:os");
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), "hivra-worker-test-"));
+  const workerScript = path.join(SELF_HOST_DIR, "scripts", "panel-update-worker.mjs");
+  const argsLog = path.join(tmpDir, "psql-args.log");
+  const fakePsql = path.join(tmpDir, "psql");
+  const claimId = "123e4567-e89b-12d3-a456-426614174000";
+  writeFileSync(
+    fakePsql,
+    [
+      "#!/usr/bin/env bash",
+      'printf "%s\n" "$*" >> "$HIVRA_TEST_PSQL_ARGS"',
+      'if printf "%s" "$*" | grep -q "returning"; then',
+      '  printf "\n%s v2.4.0\nUPDATE 1\n" "$HIVRA_TEST_CLAIM_ID"',
+      "fi",
+      "",
+    ].join("\n"),
+    "utf8",
+  );
+  chmodSync(fakePsql, 0o755);
+
+  try {
+    const out = execFileSync("node", [workerScript, "claim"], {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        PATH: `${tmpDir}:${process.env.PATH || ""}`,
+        HIVRA_TEST_PSQL_ARGS: argsLog,
+        HIVRA_TEST_CLAIM_ID: claimId,
+      },
+    });
+    assert.equal(out, `${claimId} v2.4.0\n`);
+    const loggedArgs = readFs(argsLog, "utf8");
+    assert.match(loggedArgs, /(?:^|\s)-q(?:\s|$)/m);
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("install.sh --dry-run --auto-https skips ipify curl and --check uses HIVRA_PORT in port owner key", async () => {
+  const { chmodSync, mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
+  const os = await import("node:os");
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), "hivra-install-dry-auto-"));
+  const fakeCurl = path.join(tmpDir, "curl");
+  writeFileSync(fakeCurl, "#!/usr/bin/env bash\necho curl should not run >&2\nexit 99\n", "utf8");
+  chmodSync(fakeCurl, 0o755);
+
+  try {
+    const autoHttpsOut = execFileSync(
+      "bash",
+      [INSTALL_SCRIPT, "--dry-run", "--json", "--auto-https"],
+      {
+        encoding: "utf8",
+        env: { ...process.env, PATH: `${tmpDir}:${process.env.PATH || ""}` },
+      },
+    );
+    const autoParsed = JSON.parse(autoHttpsOut.trim());
+    assert.equal(autoParsed.ok, true);
+    assert.equal(autoParsed.dryRun, true);
+    assert.equal(autoParsed.autoHttps, true);
+    assert.equal(autoParsed.domain, null);
+
+    const plainOut = execFileSync("bash", [INSTALL_SCRIPT, "--dry-run", "--json"], { encoding: "utf8" });
+    const plainParsed = JSON.parse(plainOut.trim());
+    assert.equal(plainParsed.autoHttps, false);
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  const checkCustomPort = execFileSync(
+    "bash",
+    [INSTALL_SCRIPT, "--check", "--port", "4567", "--dir", "/tmp/hivra-check-nonexistent"],
+    { encoding: "utf8" },
+  );
+  assert.match(checkCustomPort, /^port_4567_owner=.+$/m);
+  assert.doesNotMatch(checkCustomPort, /^port_3000_owner=/m);
+});
+
+test("install.sh preserves HIVRA_SETUP_CODE_REQUIRED when re-run without --local, --domain, or --tunnel-token", () => {
+  const scriptSrc = readFileSync(INSTALL_SCRIPT, "utf8");
+  assert.ok(scriptSrc.includes("HIVRA_TUNNEL_EXPLICIT=1"));
+  assert.ok(scriptSrc.includes('NODE_ARGS=(--out "$ENV_FILE")'));
+  assert.ok(scriptSrc.includes('NODE_ARGS+=(--setup-code-required "$SETUP_CODE_REQ")'));
+
+  const match = scriptSrc.match(/^generate_env_python\(\) \{\n[\s\S]*?\n\}$/m);
+  assert.ok(match, "generate_env_python function should exist in install.sh");
+
+  const out = execFileSync(
+    "bash",
+    [
+      "-c",
+      `set -euo pipefail
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+ENV_FILE="$tmp/.env"
+printf 'HIVRA_SETUP_CODE_REQUIRED=1\n' > "$ENV_FILE"
+HIVRA_PORT_EXPLICIT=0
+HIVRA_DOMAIN_EXPLICIT=0
+HIVRA_IMAGE_EXPLICIT=0
+HIVRA_PORT=3000
+HIVRA_DOMAIN=""
+HIVRA_IMAGE="ghcr.io/ashneil12/hivra:latest"
+HIVRA_TUNNEL_TOKEN=""
+SETUP_CODE_REQ=""
+${match[0]}
+generate_env_python
+grep -q '^HIVRA_SETUP_CODE_REQUIRED=1$' "$ENV_FILE"
+SETUP_CODE_REQ="0"
+generate_env_python
+grep -q '^HIVRA_SETUP_CODE_REQUIRED=0$' "$ENV_FILE"
+echo SETUP_CODE_OK`,
+    ],
+    { encoding: "utf8" },
+  );
+  assert.equal(out.trim(), "SETUP_CODE_OK");
+});
